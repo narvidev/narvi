@@ -259,7 +259,8 @@ func (q *Queries) ListIdentitiesForUser(ctx context.Context, userID pgtype.UUID)
 const listVerifiedIdentityUserIDsByEmail = `-- name: ListVerifiedIdentityUserIDsByEmail :many
 
 SELECT DISTINCT user_id FROM identities
-WHERE email_verified = true
+WHERE provider IN ('github', 'oidc')
+  AND email_verified = true
   AND lower(email) = lower($1)
   AND email_checked_at > now() - $2::interval
 `
@@ -271,22 +272,24 @@ type ListVerifiedIdentityUserIDsByEmailParams struct {
 
 // §13.2 ("identities + full RBAC", §13.2/§13.3) additions --
 // ListVerifiedIdentityUserIDsByEmail is the auto-link algorithm's whole
-// "match against identity emails confirmed recently" step (users.
+// "match against sign-in identity emails confirmed recently" step (users.
 // primary_email is not evidence on its own); ListIdentitiesForUser/
 // DeleteIdentity back the members API's own "linked identities incl.
 // pending-link state" listing and admin manual-unlink endpoint (§13.2
 // point 5, "admin can force-link").
 // The one rule for what counts as evidence (§13.2 step 2): a verified
-// email its provider confirmed within max_age (platform.Timeouts.
-// IdentityEmailEvidenceMaxAge), against the database clock. A row with no
-// email_checked_at never counts -- that includes a Slack automatic link
-// nothing has checked since migrations/000178 (identitylink's
-// autoLinkUnchecked, until Resolve re-checks and stamps it), and every
-// sign-in row created before sign-ins stamped theirs, until its next
+// email on a GitHub or OIDC identity -- one a person signs in through,
+// whose email their own sign-ins refresh (internal/app/identitylink.
+// RefreshSignInEvidence) -- confirmed within max_age (platform.Timeouts.
+// IdentityEmailEvidenceMaxAge), against the database clock. Evidence is
+// first-hand only: a Slack or Linear row never counts, so an automatic
+// link Slack or Linear made on some user's evidence can never renew that
+// user's evidence. A row with no email_checked_at never counts either --
+// every sign-in row created before sign-ins stamped theirs, until its next
 // sign-in. Case-insensitive, as GetUserByPrimaryEmail is.
 //
 // DISTINCT: the SAME user could plausibly have two verified identities
-// (e.g. Slack AND Linear) sharing one email -- this must still count as
+// (e.g. GitHub AND OIDC) sharing one email -- this must still count as
 // ONE match for §13.2's own "exactly one verified match" test, never two.
 func (q *Queries) ListVerifiedIdentityUserIDsByEmail(ctx context.Context, arg ListVerifiedIdentityUserIDsByEmailParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listVerifiedIdentityUserIDsByEmail, arg.Email, arg.MaxAge)

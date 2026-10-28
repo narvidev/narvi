@@ -72,10 +72,12 @@ const (
 	// pinned to whichever row Postgres happens to scan first -- often
 	// the OLDER one, never the account that just signed in.
 	firstTimeSameProviderConflict
-	// firstTimeEmailHeld (§13.2): no user's evidence matched recently, but
-	// the email is some member's primary email. Refused, never merged --
-	// that primary email is no evidence on its own -- and never created
-	// either, since users.primary_email is UNIQUE.
+	// firstTimeEmailHeld (§13.2): the email is some member's primary email,
+	// and that member is not the one user the recent evidence names --
+	// either no evidence names anyone, or it names someone else. Refused,
+	// never merged (a primary email is no evidence on its own, and never
+	// given to anyone else) and never created (users.primary_email is
+	// UNIQUE). Audited with the holder, for an admin's force-link.
 	firstTimeEmailHeld
 )
 
@@ -98,69 +100,82 @@ const (
 // OIDC-only user's LATER GitHub sign-in with the SAME verified email hit
 // users.primary_email's own UNIQUE constraint and failed with a 500, and
 // a case-DIFFERENT verified email (users.primary_email is a plain,
-// case-sensitive UNIQUE; MatchUserIDs/GetByPrimaryEmail compare
-// lower(email) on both sides) silently created a SECOND user for the same
+// case-sensitive UNIQUE) silently created a SECOND user for the same
 // person instead of erroring -- either way, never the §13.2 merge §41.3
 // promises ("an OIDC-only user can link GitHub later through the
 // ordinary GitHub flow"). Sharing this ONE function between both
 // callbacks is what makes that structurally impossible now: neither
-// caller ever reaches its own createFirstTime closure without first
-// proving that no existing user's recently confirmed identity email
-// matches (MatchUserIDs) and that no existing user holds the email as
-// their primary_email (GetByPrimaryEmail, the held check below), both
-// case-insensitively -- so createUserAndIdentity/createOIDCUserAndIdentity
-// can never again attempt to INSERT a users row whose lower(primary_email)
-// collides with an existing one.
+// caller ever reaches its own createFirstTime closure without
+// identitylink.MatchEmail first proving that no user's recent evidence
+// carries the email and that no member holds it as their primary email,
+// both case-insensitively -- so createUserAndIdentity/
+// createOIDCUserAndIdentity can never again attempt to INSERT a users row
+// whose lower(primary_email) collides with an existing one.
 //
-// # Recent evidence only (§13.2)
+// # Recent first-hand evidence, and held addresses (§13.2)
 //
-// MatchUserIDs counts only an identity email its provider confirmed within
+// identitylink.MatchEmail decides, the same way it does for Slack and
+// Linear. Evidence is a GitHub or OIDC identity's email confirmed within
 // IdentityEmailEvidenceMaxAge; users.primary_email is not evidence on its
-// own. So an email whose only trace is old -- a primary email seeded from
-// a manifest, or left behind by a sign-in identity an admin has since
-// unlinked, or an identity nobody has signed in with for longer than the
-// limit -- merges onto no one. When such an email is still some member's
-// primary email, the sign-in is refused (firstTimeEmailHeld) rather than
-// merged or created; the holder recovers by signing in once through their
-// own provider, which refreshes their evidence (identitylink.
-// RefreshSignInEvidence) and moves their primary email if it changed.
+// own, but a member's primary email is never given to anyone else. So an
+// email whose only trace is old -- a primary email seeded from a manifest,
+// one left behind by a sign-in identity an admin has since unlinked, an
+// identity nobody has signed in with for longer than the limit -- merges
+// onto no one, and when some member holds it, so does an email whose
+// recent evidence names another user: the sign-in is refused
+// (firstTimeEmailHeld), never merged or created.
+//
+// The recovery from a held refusal is an admin's force-link of the refused
+// identity onto the holder (POST /api/members/{userID}/identities, body
+// {provider, externalId}): the held audit entry carries exactly that --
+// provider, external_id and held_by_user_id -- and the identity's next
+// sign-in is then a returning one, onto the holder. Moving a deployment to
+// a new OIDC issuer takes this path for every OIDC-only member: their
+// first sign-in through the new issuer finds their old-issuer row
+// unstamped or past the limit, and the old issuer can no longer be signed
+// in through, so each is refused as held until an admin force-links the
+// new subject -- the move needs an admin who can still sign in (through
+// GitHub, or with a session from before the move). Signing in through the
+// original provider first helps only while that provider still presents
+// the held address, which then refreshes the holder's evidence; it never
+// does for a seeded member's manifest address, which no provider
+// confirmed.
 //
 // # The five branches
 //
-//   - Exactly one existing user matches verifiedEmail (by another
-//     identity's recently confirmed email, case-insensitively,
-//     domain/identitylink.Decide) AND that user has no CONFLICTING
-//     identity for THIS SAME provider already (identityConflictsWithExistingProvider)
-//     -> identitylink.AutoLink's onto that SAME account
-//     (firstTimeAutoLinked). checkAllowed is NEVER called on this branch:
-//     this user already passed the allowlist once, under whichever
-//     identity first created their account -- mirrors resolveOIDCUser's
-//     own pre-existing "the allowlist is skipped here too" behavior, now
-//     shared rather than re-derived per caller.
-//   - Exactly one existing user matches, but that user ALREADY has a
-//     conflicting identity for this same provider (review round 2,
-//     findings P2/P3) -> refused, never merged (firstTimeSameProviderConflict),
-//     audited under sameProviderAuditAction -- see
-//     identityConflictsWithExistingProvider's own doc comment for what
-//     "conflicting" means per provider.
-//   - Zero existing users match, but verifiedEmail is some member's
-//     primary email, ignoring case -> refused (firstTimeEmailHeld),
-//     audited under heldAuditAction with the holder's id, best effort like
-//     the ambiguous-match refusal below. checkAllowed is never called.
-//   - Zero existing users match and no member holds verifiedEmail ->
-//     checkAllowed() decides between
-//     createFirstTime (a brand-new user+identity, firstTimeCreated) and a
-//     denial (firstTimeDenied, no row ever created). checkAllowed is a
-//     func, called LAZILY -- exactly once, only on this branch -- so a
-//     GitHub caller's own org-membership check (a real network round trip
-//     to the GitHub API, checkAnyOrgMembership) is never spent when a
-//     merge match already resolved this identity for free.
-//   - More than one existing user matches -> refused, never a guess
-//     (firstTimeAmbiguous), audited under auditAction (each caller's own
-//     action string -- e.g. the OIDC callback keeps writing exactly
-//     "identity.oidc_ambiguous_match", asserted by this package's own
-//     pre-existing tests) -- regardless of what checkAllowed would have
-//     said; this branch never even calls it.
+//   - MatchEmail names exactly one user and no other member holds
+//     verifiedEmail (domain/identitylink.VerdictLink), AND that user has no
+//     CONFLICTING identity for THIS SAME provider already
+//     (identityConflictsWithExistingProvider) -> identitylink.AutoLink's
+//     onto that SAME account (firstTimeAutoLinked). checkAllowed is NEVER
+//     called on this branch: this user already passed the allowlist once,
+//     under whichever identity first created their account -- mirrors
+//     resolveOIDCUser's own pre-existing "the allowlist is skipped here
+//     too" behavior, now shared rather than re-derived per caller.
+//   - The same, but that user ALREADY has a conflicting identity for this
+//     same provider (review round 2, findings P2/P3) -> refused, never
+//     merged (firstTimeSameProviderConflict), audited under
+//     sameProviderAuditAction -- see identityConflictsWithExistingProvider's
+//     own doc comment for what "conflicting" means per provider.
+//   - A member holds verifiedEmail as their primary email, ignoring case,
+//     and the evidence does not name that member alone (VerdictHeld) ->
+//     refused (firstTimeEmailHeld), audited under heldAuditAction with
+//     provider, external_id and held_by_user_id, best effort like the
+//     ambiguous-match refusal below. checkAllowed is never called.
+//   - No evidence and no holder (VerdictNone) -> checkAllowed() decides
+//     between createFirstTime (a brand-new user+identity,
+//     firstTimeCreated) and a denial (firstTimeDenied, no row ever
+//     created). checkAllowed is a func, called LAZILY -- exactly once,
+//     only on this branch -- so a GitHub caller's own org-membership check
+//     (a real network round trip to the GitHub API, checkAnyOrgMembership)
+//     is never spent when a merge match already resolved this identity
+//     for free.
+//   - More than one user's evidence matches (VerdictAmbiguous) -> refused,
+//     never a guess (firstTimeAmbiguous), audited under auditAction (each
+//     caller's own action string -- e.g. the OIDC callback keeps writing
+//     exactly "identity.oidc_ambiguous_match", asserted by this package's
+//     own pre-existing tests) -- regardless of what checkAllowed would
+//     have said; this branch never even calls it.
 //
 // # Return shape
 //
@@ -170,10 +185,10 @@ const (
 // nil) on a clean, already-handled refusal -- err is nil here on
 // purpose, exactly like resolveOIDCUser's own pre-existing httpStatus!=0
 // convention: these are not failures, they are this function's OWN
-// considered verdicts, and the
-// caller's only job is to translate the outcome into the right HTTP
-// response; or (pgtype.UUID{}, 0, err) on a genuine failure (a DB error, a
-// broken invariant) the caller must turn into a 500.
+// considered verdicts, and the caller's only job is to translate the
+// outcome into the right HTTP response; or (pgtype.UUID{}, 0, err) on a
+// genuine failure (a DB error, a broken invariant) the caller must turn
+// into a 500.
 func resolveFirstTimeIdentity(
 	ctx context.Context,
 	deps firstTimeIdentityDeps,
@@ -188,14 +203,15 @@ func resolveFirstTimeIdentity(
 ) (pgtype.UUID, firstTimeOutcome, error) {
 	linkDeps := deps.linkDeps()
 
-	matched, err := identitylink.MatchUserIDs(ctx, linkDeps, verifiedEmail)
+	match, err := identitylink.MatchEmail(ctx, linkDeps, verifiedEmail)
 	if err != nil {
-		return pgtype.UUID{}, 0, fmt.Errorf("auth: match user ids: %w", err)
+		return pgtype.UUID{}, 0, fmt.Errorf("auth: match email: %w", err)
 	}
 
-	if matchedUserIDStr, ok := domainidentitylink.Decide(matched); ok {
+	switch match.Verdict {
+	case domainidentitylink.VerdictLink:
 		var matchedUserID pgtype.UUID
-		if err := matchedUserID.Scan(matchedUserIDStr); err != nil {
+		if err := matchedUserID.Scan(match.UserID); err != nil {
 			return pgtype.UUID{}, 0, fmt.Errorf("auth: parse matched user id: %w", err)
 		}
 
@@ -221,7 +237,7 @@ func resolveFirstTimeIdentity(
 			auditErr := auditlog.Record(ctx, deps.auditLog, pgtype.UUID{}, sameProviderAuditAction, "identity", externalID, map[string]any{
 				"provider":        string(provider),
 				"external_id":     externalID,
-				"matched_user_id": matchedUserIDStr,
+				"matched_user_id": match.UserID,
 			})
 			if auditErr != nil {
 				_ = auditErr
@@ -238,47 +254,29 @@ func resolveFirstTimeIdentity(
 		// Verified: true -- verifiedEmail is the provider-verified email
 		// both callers pass (GitHub's verified primary email, the OIDC ID
 		// token's email with email_verified true).
-		res, err := identitylink.AutoLink(ctx, linkDeps, provider, externalID, identitylink.ProfileEmail{Address: verifiedEmail, Verified: true}, matchedUserIDStr, encryptedToken)
+		res, err := identitylink.AutoLink(ctx, linkDeps, provider, externalID, identitylink.ProfileEmail{Address: verifiedEmail, Verified: true}, match.UserID, encryptedToken)
 		if err != nil {
 			return pgtype.UUID{}, 0, fmt.Errorf("auth: auto-link first-time identity: %w", err)
 		}
 		return res.UserID, firstTimeAutoLinked, nil
-	}
 
-	switch len(matched) {
-	case 0:
-		// §13.2: no recent evidence names anyone, but an address some
-		// member holds as their primary email is never merged onto them
-		// (it is no evidence on its own) nor given to a second user (it
-		// is UNIQUE). Checked after matching, so a holder whose evidence is
-		// recent still merges above. Audited best effort, exactly like the
-		// ambiguous-match refusal below: the refusal is the safe direction.
-		holder, err := deps.users.GetByPrimaryEmail(ctx, verifiedEmail)
-		switch {
-		case err == nil:
-			auditErr := auditlog.Record(ctx, deps.auditLog, pgtype.UUID{}, heldAuditAction, "identity", externalID, map[string]any{
-				"provider":        string(provider),
-				"external_id":     externalID,
-				"held_by_user_id": holder.ID.String(),
-			})
-			if auditErr != nil {
-				_ = auditErr
-			}
-			return pgtype.UUID{}, firstTimeEmailHeld, nil
-		case !errors.Is(err, pgx.ErrNoRows):
-			return pgtype.UUID{}, 0, fmt.Errorf("auth: look up the holder of the email: %w", err)
+	case domainidentitylink.VerdictHeld:
+		// §13.2: another member's address is never merged onto anyone
+		// else, nor given to a second user. The entry names exactly what
+		// an admin's force-link of this identity onto the holder takes.
+		// Audited best effort, exactly like the ambiguous-match refusal
+		// below: the refusal is the safe direction.
+		auditErr := auditlog.Record(ctx, deps.auditLog, pgtype.UUID{}, heldAuditAction, "identity", externalID, map[string]any{
+			"provider":        string(provider),
+			"external_id":     externalID,
+			"held_by_user_id": match.UserID,
+		})
+		if auditErr != nil {
+			_ = auditErr
 		}
+		return pgtype.UUID{}, firstTimeEmailHeld, nil
 
-		if !checkAllowed() {
-			return pgtype.UUID{}, firstTimeDenied, nil
-		}
-		createdUserID, createErr := createFirstTime(ctx)
-		if createErr != nil {
-			return pgtype.UUID{}, 0, fmt.Errorf("auth: create first-time user: %w", createErr)
-		}
-		return createdUserID, firstTimeCreated, nil
-
-	default:
+	case domainidentitylink.VerdictAmbiguous:
 		// More than one existing user matches this verified email --
 		// §13.2's own "never guess" rule. Audited: a human should look at
 		// why more than one account shares a verified email. Never blocks
@@ -289,13 +287,23 @@ func resolveFirstTimeIdentity(
 		auditErr := auditlog.Record(ctx, deps.auditLog, pgtype.UUID{}, auditAction, "identity", externalID, map[string]any{
 			"provider":         string(provider),
 			"external_id":      externalID,
-			"matched_user_ids": matched,
-			"matched_count":    len(matched),
+			"matched_user_ids": match.MatchedUserIDs,
+			"matched_count":    len(match.MatchedUserIDs),
 		})
 		if auditErr != nil {
 			_ = auditErr
 		}
 		return pgtype.UUID{}, firstTimeAmbiguous, nil
+
+	default: // domainidentitylink.VerdictNone
+		if !checkAllowed() {
+			return pgtype.UUID{}, firstTimeDenied, nil
+		}
+		createdUserID, createErr := createFirstTime(ctx)
+		if createErr != nil {
+			return pgtype.UUID{}, 0, fmt.Errorf("auth: create first-time user: %w", createErr)
+		}
+		return createdUserID, firstTimeCreated, nil
 	}
 }
 

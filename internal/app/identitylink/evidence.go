@@ -73,13 +73,17 @@ func newEvidenceRefreshesCounter() metric.Int64Counter {
 //   - When the identity held no email, an unverified one, or a different
 //     address ignoring case, an identity.email_updated audit entry names
 //     the previous and new email.
-//   - When it held a different address, the user's primary email follows
-//     it, in a savepoint: only while the primary email still is the
-//     identity's previous email, and only when no other member holds the
-//     new one (UserStore.FollowPrimaryEmail), audited as
-//     user.primary_email_changed. A unique violation from a concurrent
-//     insert of the same address leaves the primary email as it was and
-//     the sign-in goes on: the primary email is not evidence.
+//   - When it held a different address, and held it verified -- an address
+//     this provider itself confirmed before -- the user's primary email
+//     follows it, in a savepoint: only while the primary email still is
+//     the identity's previous email, and only when no other member holds
+//     the new one (UserStore.FollowPrimaryEmail), audited as
+//     user.primary_email_changed. An unverified previous email -- a seeded
+//     member's manifest address, which no provider confirmed -- never
+//     moves the primary email: it stays held by that member. A unique
+//     violation from a concurrent insert of the same address leaves the
+//     primary email as it was and the sign-in goes on: the primary email
+//     is not evidence.
 //
 // Any other failure -- the row is gone, a write or an audit entry fails
 // -- rolls the whole refresh back and returns an error: the caller answers
@@ -131,7 +135,7 @@ func RefreshSignInEvidence(ctx context.Context, deps Deps, identityID pgtype.UUI
 		}
 	}
 
-	if addressChanged {
+	if addressChanged && before.EmailVerified {
 		if err := followPrimaryEmail(ctx, deps, tx, after, *before.Email, email.Address); err != nil {
 			return sqlcgen.Identity{}, err
 		}

@@ -1,16 +1,18 @@
 // Package identitylink implements the pure, I/O-free HALF of §13.2's
-// auto-link algorithm's own step 2/3 verdict: "Match against identity
-// emails whose provider confirmed them recently. Exactly one verified
-// match -> auto-link... Zero or multiple matches -> never guess."
+// auto-link algorithm's own step 2/3 verdict: "Match against sign-in
+// identity emails whose provider confirmed them recently. Exactly one
+// verified match -> auto-link... Zero or multiple matches -> never
+// guess", and a member's primary email is never linked to anyone else.
 //
 // No I/O, no time.Now(), no randomness (§11) -- Decide below takes the
-// ALREADY-QUERIED, deduplicated set of user ids a caller's own Postgres
-// lookup (verified identities.email confirmed within
-// IdentityEmailEvidenceMaxAge, internal/app/identitylink.MatchUserIDs)
-// found to match a fetched provider profile email, and renders nothing
-// more than that one verdict: exactly one -> auto-link that user;
-// anything else (zero, or more than one) -> never guess, create a link
-// prompt instead.
+// ALREADY-QUERIED, deduplicated sets of user ids a caller's own Postgres
+// lookups found for a fetched provider profile email: the users whose
+// recent first-hand evidence carries it (internal/app/identitylink.
+// MatchUserIDs) and the members who hold it as their primary email --
+// and renders nothing more than that one verdict: exactly one match and
+// no other holder -> auto-link that user; a holder the evidence does not
+// name alone -> held; anything else (zero, or more than one) -> never
+// guess.
 //
 // This mirrors internal/domain/authz's own "the matrix lives here as
 // data, the caller resolves whatever context it needs first" shape: just

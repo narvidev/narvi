@@ -2070,13 +2070,14 @@ type Timeouts struct {
 
 	// IdentityEmailEvidenceMaxAge is how long an identity's verified email
 	// counts as evidence for linking another identity automatically
-	// (§13.2 step 2): only an identities row with email_verified whose
-	// email_checked_at lies within this age of the database clock is
-	// matched (internal/app/identitylink.MatchUserIDs, queries/
-	// identities.sql's ListVerifiedIdentityUserIDsByEmail). Every GitHub or
-	// OIDC sign-in stamps the email its provider presents for that identity
-	// (identitylink.RefreshSignInEvidence), and Slack and Linear stamp theirs
-	// when they link or re-check. Age never removes a link or stops it
+	// (§13.2 step 2): only a GitHub or OIDC identities row -- one a person
+	// signs in through -- with email_verified whose email_checked_at lies
+	// within this age of the database clock is matched (internal/app/
+	// identitylink.MatchUserIDs, queries/identities.sql's
+	// ListVerifiedIdentityUserIDsByEmail). Every GitHub or OIDC sign-in
+	// stamps the email its provider presents for that identity
+	// (identitylink.RefreshSignInEvidence); a Slack or Linear row never
+	// counts, whatever its stamp. Age never removes a link or stops it
 	// resolving; it only stops its email counting as evidence.
 	//
 	// Not specified in the plan; chosen as 45 days, one UserSessionTTL plus

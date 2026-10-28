@@ -132,16 +132,21 @@ func auditOIDCRefusal(ctx context.Context, auditLog *postgres.AuditLogStore, out
 //     The allowlist is skipped entirely, exactly like GitHub's own
 //     returning-user branch.
 //   - Identity not linked, but the verified email matches EXACTLY ONE
-//     existing user (by another identity's recently confirmed email,
-//     §13.2) -> auto-linked onto that SAME user (OIDCOutcomeAutoLinked,
+//     existing user (by another GitHub or OIDC identity's recently
+//     confirmed email, §13.2), and no other member holds it as their
+//     primary email -> auto-linked onto that SAME user (OIDCOutcomeAutoLinked,
 //     identitylink.AutoLink) -- §41.3: "the graph merges on verified email
 //     exactly as §13.2 step 3 does for Slack and Linear." The allowlist is
 //     skipped here too: this user already passed it once, under whichever
 //     identity first created their account.
-//   - Identity not linked, zero existing users match, but the verified
-//     email is some member's primary email -> 403 (OIDCOutcomeEmailHeld),
-//     audited as identity.oidc_email_held, no row ever created: a primary
-//     email is no evidence on its own (§13.2), so it is never merged onto.
+//   - Identity not linked, the verified email is some member's primary
+//     email, and the recent evidence does not name that member alone ->
+//     403 (OIDCOutcomeEmailHeld), audited as identity.oidc_email_held with
+//     provider, external_id and held_by_user_id, no row ever created: a
+//     member's address is never merged onto anyone else (§13.2). The
+//     recovery is an admin's force-link of that external_id onto the
+//     holder -- the path every OIDC-only member takes after a move to a
+//     new issuer.
 //   - Identity not linked, zero existing users match the verified email,
 //     no member holds it, allowlist passes -> a BRAND NEW user+identity is
 //     created
@@ -483,9 +488,10 @@ const auditActionOIDCAmbiguousMatch = "identity.oidc_ambiguous_match"
 const auditActionOIDCSameProviderConflict = "identity.oidc_already_linked"
 
 // auditActionOIDCEmailHeld is the audit_log action recorded when a
-// first-time OIDC sign-in's verified email matches no user's recently
-// confirmed evidence but is some member's primary email (§13.2) -- refused
-// rather than merged. Like auditActionOIDCSameProviderConflict, written
+// first-time OIDC sign-in's verified email is some member's primary email
+// and the recent evidence does not name that member alone (§13.2) --
+// refused rather than merged, with what an admin's force-link onto the
+// holder takes. Like auditActionOIDCSameProviderConflict, written
 // inside resolveFirstTimeIdentity itself and deliberately NOT in
 // auditActionForOIDCOutcome, so auditOIDCRefusal stays a no-op for it.
 const auditActionOIDCEmailHeld = "identity.oidc_email_held"

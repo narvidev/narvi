@@ -33,9 +33,9 @@ type CreateUserParams struct {
 //
 // §13.2 ("identities + full RBAC", §13.2/§13.3) additions --
 // ListUsersOrderedByCreatedAt/UpdateUserRole back the members API
-// (internal/adapters/inbound/httpapi/members.go); GetUserByPrimaryEmail
-// backs a first sign-in's check that no member already holds its email
-// (internal/adapters/inbound/auth). UpdateUserRole and
+// (internal/adapters/inbound/httpapi/members.go);
+// ListUserIDsByPrimaryEmail backs the match step's held-address rule
+// (internal/app/identitylink.MatchEmail). UpdateUserRole and
 // FollowUserPrimaryEmail are the ONLY writes to an existing user's own row
 // this codebase makes past creation time.
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, error) {
@@ -118,8 +118,7 @@ WHERE lower(primary_email) = lower($1)
 // to, never user-supplied free text -- matching lower(email) on both sides
 // is the same convention ListVerifiedIdentityUserIDsByEmail
 // (identities.sql) uses for its own verified-identity-email match. Not
-// evidence for linking (§13.2 step 2): a first sign-in uses it only to
-// refuse an email some member already holds.
+// evidence for linking (§13.2 step 2).
 func (q *Queries) GetUserByPrimaryEmail(ctx context.Context, lower string) (User, error) {
 	row := q.db.QueryRow(ctx, getUserByPrimaryEmail, lower)
 	var i User
@@ -155,6 +154,37 @@ FOR UPDATE
 // snapshot and both proceeding.
 func (q *Queries) ListActiveAdminIDsForUpdate(ctx context.Context) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listActiveAdminIDsForUpdate)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUserIDsByPrimaryEmail = `-- name: ListUserIDsByPrimaryEmail :many
+SELECT id FROM users
+WHERE lower(primary_email) = lower($1)
+ORDER BY created_at ASC, id ASC
+`
+
+// Every member who holds email as their primary email, ignoring case,
+// oldest first. users.primary_email's own UNIQUE is case-sensitive, so
+// more than one member can hold the same address in different cases; the
+// held-address rule (§13.2, internal/app/identitylink.MatchEmail) must see
+// every one of them, never whichever row a ":one" read happens to return.
+func (q *Queries) ListUserIDsByPrimaryEmail(ctx context.Context, email string) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listUserIDsByPrimaryEmail, email)
 	if err != nil {
 		return nil, err
 	}

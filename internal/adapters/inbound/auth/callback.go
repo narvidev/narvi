@@ -85,10 +85,10 @@ const auditActionGitHubAmbiguousMatch = "identity.github_ambiguous_match"
 const auditActionGitHubSameProviderConflict = "identity.github_already_linked"
 
 // auditActionGitHubEmailHeld is the audit_log action recorded when a
-// first-time GitHub sign-in's verified email matches no user's recently
-// confirmed evidence but is some member's primary email (§13.2) -- refused
-// rather than merged, see resolveFirstTimeIdentity's own "Recent evidence
-// only" doc comment.
+// first-time GitHub sign-in's verified email is some member's primary
+// email and the recent evidence does not name that member alone (§13.2)
+// -- refused rather than merged, with what an admin's force-link onto the
+// holder takes; see resolveFirstTimeIdentity's own doc comment.
 const auditActionGitHubEmailHeld = "identity.github_email_held"
 
 // NewCallbackHandler backs GET /auth/github/callback (§13.1/§13.2/§13.4).

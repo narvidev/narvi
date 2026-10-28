@@ -14,14 +14,17 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/internal/adapters/inbound/auth"
+	"github.com/narvidev/narvi/internal/adapters/inbound/httpapi"
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/identitylink"
@@ -416,16 +419,17 @@ func TestFirstSignIn_AgedEvidenceDoesNotMerge(t *testing.T) {
 				ctx := context.Background()
 				target := newSignInTarget(t, provider, allowlist, email, "aged-code")
 
-				// The old owner: another primary email, and a Slack link on
-				// the shared address confirmed longer ago than the limit.
+				// The old owner: another primary email, and a sign-in
+				// identity under an earlier OIDC issuer whose last
+				// confirmation of the shared address is older than the limit.
 				owner, err := narvipg.NewUserStore(target.pool).Create(ctx, sqlcgen.CreateUserParams{PrimaryEmail: "aged-owner@example.com", DisplayName: "Old Owner", Role: sqlcgen.UserRoleMember})
 				if err != nil {
 					t.Fatalf("create owner: %v", err)
 				}
 				shared := email
 				aged, err := narvipg.NewIdentityStore(target.pool).Create(ctx, sqlcgen.CreateIdentityParams{
-					UserID: owner.ID, Provider: sqlcgen.IdentityProviderSlack, ExternalID: "U-AGED-OWNER",
-					Email: &shared, EmailVerified: true, LinkedVia: sqlcgen.IdentityLinkedViaAutoEmail,
+					UserID: owner.ID, Provider: sqlcgen.IdentityProviderOidc, ExternalID: "https://old-issuer.example|aged-owner",
+					Email: &shared, EmailVerified: true, LinkedVia: sqlcgen.IdentityLinkedViaAdmin,
 				})
 				if err != nil {
 					t.Fatalf("create owner identity: %v", err)
@@ -546,5 +550,375 @@ func TestCrossProvider_AddressMovedAtProvider(t *testing.T) {
 	}
 	if !res.AutoLinked || res.UserID != identityB.UserID {
 		t.Errorf("Slack member on %s after B = %+v, want an automatic link to B %v", e1, res, identityB.UserID)
+	}
+}
+
+// auditDetailOf decodes one audit row's detail.
+func auditDetailOf(t *testing.T, row sqlcgen.AuditLog) map[string]any {
+	t.Helper()
+	var detail map[string]any
+	if err := json.Unmarshal(row.DetailJson, &detail); err != nil {
+		t.Fatalf("decode audit detail: %v", err)
+	}
+	return detail
+}
+
+// slackDepsOnPool is the identitylink.Deps Slack ingress resolves with,
+// on pool.
+func slackDepsOnPool(pool *pgxpool.Pool) identitylink.Deps {
+	return identitylink.Deps{
+		Pool:           pool,
+		Users:          narvipg.NewUserStore(pool),
+		Identities:     narvipg.NewIdentityStore(pool),
+		LinkPrompts:    narvipg.NewIdentityLinkPromptStore(pool),
+		AuditLog:       narvipg.NewAuditLogStore(pool),
+		PublicBaseURL:  "https://narvi.example.com",
+		PromptTTL:      time.Hour,
+		EvidenceMaxAge: platform.DefaultTimeouts().IdentityEmailEvidenceMaxAge,
+	}
+}
+
+// TestFirstSignIn_AnAddressAnotherMemberHoldsIsNeverMerged proves the
+// held-address rule against a returning sign-in that presents another
+// member's address. M signs in with GitHub; V signs in with OIDC and holds
+// V's address as their primary email; then M's GitHub account presents
+// V's address and M signs in again, which stamps it on M's GitHub
+// identity. From then on, recent evidence names M for V's address, but V
+// holds it: V's new Slack account gets the link prompt, and V's first
+// sign-in under a new OIDC subject is refused -- as held when V's own
+// evidence has aged out, as ambiguous when it is still recent. Neither
+// ever lands on M, and M's primary email does not move onto V's address.
+func TestFirstSignIn_AnAddressAnotherMemberHoldsIsNeverMerged(t *testing.T) {
+	const (
+		emailM = "member-m@example.com"
+		emailV = "member-v@example.com"
+	)
+	for _, tt := range []struct {
+		name       string
+		ageV       bool
+		wantAction string
+	}{
+		{"the holder's own evidence aged out", true, "identity.oidc_email_held"},
+		{"the holder's own evidence still recent", false, "identity.oidc_ambiguous_match"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			githubRig := newTestRig(t, defaultRiggedOptions())
+			githubRig.github.setEmails([]map[string]any{{"email": emailM, "primary": true, "verified": true}})
+			if resp := githubSignIn(t, githubRig, "m-first"); resp.StatusCode != http.StatusFound {
+				t.Fatalf("M's first sign-in status = %d, want %d", resp.StatusCode, http.StatusFound)
+			}
+			identityM, err := githubRig.identities.GetByProviderAndExternalID(ctx, sqlcgen.IdentityProviderGithub, fakeGitHubUserID)
+			if err != nil {
+				t.Fatalf("GetByProviderAndExternalID (M): %v", err)
+			}
+
+			oidcRig := oidcRigOnPool(t, githubRig.pool, defaultOIDCRiggedOptions())
+			if resp := oidcSignIn(t, oidcRig, "member-v", emailV, "v-first"); resp.StatusCode != http.StatusFound {
+				t.Fatalf("V's first sign-in status = %d, want %d", resp.StatusCode, http.StatusFound)
+			}
+			identityV, err := oidcRig.identities.GetByProviderAndExternalID(ctx, sqlcgen.IdentityProviderOidc, oidcRig.provider.issuer()+"|member-v")
+			if err != nil {
+				t.Fatalf("GetByProviderAndExternalID (V): %v", err)
+			}
+			if tt.ageV {
+				stampIdentityAgo(ctx, t, githubRig.pool, identityV.ID, agedEvidence)
+			}
+
+			githubRig.github.setEmails([]map[string]any{{"email": emailV, "primary": true, "verified": true}})
+			resp := githubSignIn(t, githubRig, "m-second")
+			if resp.StatusCode != http.StatusFound || sessionUser(ctx, t, githubRig.userSessions, resp) != identityM.UserID {
+				t.Fatalf("M's returning sign-in = %d, want 302 into M's own account", resp.StatusCode)
+			}
+			m, err := githubRig.users.GetByID(ctx, identityM.UserID)
+			if err != nil || m.PrimaryEmail != emailM {
+				t.Errorf("M's primary email = %q (%v), want %s: V holds the presented address", m.PrimaryEmail, err, emailM)
+			}
+
+			res, err := identitylink.Resolve(ctx, slackDepsOnPool(githubRig.pool), sqlcgen.IdentityProviderSlack, "U-MEMBER-V-NEW", identitylink.ProfileEmail{Address: emailV, Verified: true}, true)
+			if err != nil {
+				t.Fatalf("Resolve: %v", err)
+			}
+			if res.UserID.Valid || res.AutoLinked || res.MagicLinkURL == "" {
+				t.Errorf("V's new Slack account = %+v, want the link prompt and no link (never M %v)", res, identityM.UserID)
+			}
+
+			resp = oidcSignIn(t, oidcRig, "member-v-new", emailV, "v-new-subject")
+			if resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("V's new OIDC subject status = %d, want 403", resp.StatusCode)
+			}
+			for _, c := range resp.Cookies() {
+				if c.Name == platform.AuthSessionCookieName && c.Value != "" {
+					t.Errorf("a session was minted for the refused sign-in")
+				}
+			}
+			newSubject := oidcRig.provider.issuer() + "|member-v-new"
+			if row, err := oidcRig.identities.GetByProviderAndExternalID(ctx, sqlcgen.IdentityProviderOidc, newSubject); !errorsIsNoRows(err) {
+				t.Errorf("identity for V's new subject = %+v (%v), want none", row, err)
+			}
+			rows := getAuditLogRowsForResource(ctx, t, githubRig.pool, "identity", newSubject)
+			if len(rows) != 1 || rows[0].Action != tt.wantAction {
+				t.Fatalf("audit rows for V's new subject = %+v, want exactly one %s", rows, tt.wantAction)
+			}
+			if tt.wantAction == "identity.oidc_email_held" {
+				if held := auditDetailOf(t, rows[0])["held_by_user_id"]; held != identityV.UserID.String() {
+					t.Errorf("held_by_user_id = %v, want V %v", held, identityV.UserID)
+				}
+			}
+		})
+	}
+}
+
+// TestFirstSignIn_HeldAfterAnIssuerMoveRecoversByAdminForceLink proves the
+// recovery from a held refusal, on the case that needs it most: a
+// deployment moved to a new OIDC issuer. D signed in through the old
+// issuer, whose row is now unstamped (as every row is right after this
+// change ships) or past the limit. D's first sign-in through the new
+// issuer finds no recent evidence and D's own primary email, and is
+// refused as held; the audit entry names the provider, the new subject's
+// external id and D. An admin force-links exactly that through the members
+// API (an identity that has never signed in), and D's next sign-in through
+// the new issuer lands on D, recording the email it presents.
+func TestFirstSignIn_HeldAfterAnIssuerMoveRecoversByAdminForceLink(t *testing.T) {
+	const email = "dana@example.com"
+	for _, tt := range []struct {
+		name  string
+		stamp func(ctx context.Context, t *testing.T, pool *pgxpool.Pool, id pgtype.UUID)
+	}{
+		{"the old issuer's row unstamped", func(ctx context.Context, t *testing.T, pool *pgxpool.Pool, id pgtype.UUID) {
+			if _, err := pool.Exec(ctx, `UPDATE identities SET email_checked_at = NULL WHERE id = $1`, id); err != nil {
+				t.Fatalf("unstamp: %v", err)
+			}
+		}},
+		{"the old issuer's row past the limit", func(ctx context.Context, t *testing.T, pool *pgxpool.Pool, id pgtype.UUID) {
+			stampIdentityAgo(ctx, t, pool, id, agedEvidence)
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			oldIssuer := newOIDCTestRig(t, defaultOIDCRiggedOptions())
+			if resp := oidcSignIn(t, oldIssuer, "dana", email, "old-issuer"); resp.StatusCode != http.StatusFound {
+				t.Fatalf("sign-in through the old issuer = %d, want 302", resp.StatusCode)
+			}
+			oldRow, err := oldIssuer.identities.GetByProviderAndExternalID(ctx, sqlcgen.IdentityProviderOidc, oldIssuer.provider.issuer()+"|dana")
+			if err != nil {
+				t.Fatalf("GetByProviderAndExternalID (old issuer): %v", err)
+			}
+			dana := oldRow.UserID
+			tt.stamp(ctx, t, oldIssuer.pool, oldRow.ID)
+
+			newIssuer := oidcRigOnPool(t, oldIssuer.pool, defaultOIDCRiggedOptions())
+			if resp := oidcSignIn(t, newIssuer, "dana", email, "new-issuer-refused"); resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("first sign-in through the new issuer = %d, want 403 (held)", resp.StatusCode)
+			}
+			newExternalID := newIssuer.provider.issuer() + "|dana"
+			rows := getAuditLogRowsForResource(ctx, t, oldIssuer.pool, "identity", newExternalID)
+			if len(rows) != 1 || rows[0].Action != "identity.oidc_email_held" {
+				t.Fatalf("audit rows = %+v, want exactly one identity.oidc_email_held", rows)
+			}
+			detail := auditDetailOf(t, rows[0])
+			if detail["provider"] != "oidc" || detail["external_id"] != newExternalID || detail["held_by_user_id"] != dana.String() {
+				t.Fatalf("held detail = %v, want provider oidc, external_id %s, held_by_user_id %v", detail, newExternalID, dana)
+			}
+
+			// An admin force-links exactly what the entry names, through the
+			// members API.
+			pool := oldIssuer.pool
+			users, identities, sessions := narvipg.NewUserStore(pool), narvipg.NewIdentityStore(pool), narvipg.NewUserSessionStore(pool)
+			admin, err := users.Create(ctx, sqlcgen.CreateUserParams{PrimaryEmail: "issuer-move-admin@example.com", DisplayName: "Admin", Role: sqlcgen.UserRoleAdmin})
+			if err != nil {
+				t.Fatalf("create admin: %v", err)
+			}
+			const adminToken = "issuer-move-admin-session"
+			if _, err := sessions.Create(ctx, sqlcgen.CreateUserSessionParams{
+				UserID: admin.ID, TokenHash: platform.HashToken(adminToken),
+				ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
+			}); err != nil {
+				t.Fatalf("create admin session: %v", err)
+			}
+			router := chi.NewRouter()
+			router.With(auth.Middleware(sessions, users)).Post("/api/members/{userID}/identities",
+				httpapi.LinkMemberIdentity(pool, users, identities, narvipg.NewAuditLogStore(pool)))
+			api := httptest.NewServer(router)
+			t.Cleanup(api.Close)
+			body, err := json.Marshal(map[string]any{"provider": detail["provider"], "externalId": detail["external_id"]})
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, api.URL+"/api/members/"+detail["held_by_user_id"].(string)+"/identities", strings.NewReader(string(body)))
+			if err != nil {
+				t.Fatalf("build request: %v", err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.AddCookie(&http.Cookie{Name: platform.AuthSessionCookieName, Value: adminToken})
+			linkResp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("POST force-link: %v", err)
+			}
+			_ = linkResp.Body.Close()
+			if linkResp.StatusCode != http.StatusCreated {
+				t.Fatalf("force-link status = %d, want 201", linkResp.StatusCode)
+			}
+
+			resp := oidcSignIn(t, newIssuer, "dana", email, "new-issuer-linked")
+			if resp.StatusCode != http.StatusFound {
+				t.Fatalf("sign-in through the new issuer after the force-link = %d, want 302", resp.StatusCode)
+			}
+			if got := sessionUser(ctx, t, sessions, resp); got != dana {
+				t.Errorf("session user = %v, want D %v", got, dana)
+			}
+			linked, err := identities.GetByProviderAndExternalID(ctx, sqlcgen.IdentityProviderOidc, newExternalID)
+			if err != nil {
+				t.Fatalf("GetByProviderAndExternalID (new issuer): %v", err)
+			}
+			if linked.UserID != dana || linked.LinkedVia != sqlcgen.IdentityLinkedViaAdmin || linked.Email == nil || *linked.Email != email || !identityStampedJustNow(ctx, t, pool, linked.ID) {
+				t.Errorf("new-issuer identity = %v via %s carrying %v, want D's admin link carrying %s, stamped just now", linked.UserID, linked.LinkedVia, linked.Email, email)
+			}
+		})
+	}
+}
+
+// TestFirstSignIn_SeededMember follows a member seeded from a manifest --
+// primary email the manifest address, and a GitHub identity carrying it
+// unverified, as seeding writes them -- through both orders of sign-in.
+// The manifest address stays theirs: a GitHub sign-in presenting another
+// address never moves their primary email, since no provider confirmed
+// the manifest address. Their OIDC sign-in on the manifest address merges
+// onto them only once their GitHub identity confirmed it; otherwise it is
+// refused as held, naming them, and never becomes a second account.
+func TestFirstSignIn_SeededMember(t *testing.T) {
+	const (
+		manifest = "alice@corp.example"
+		personal = "alice@personal.example"
+	)
+	for _, tt := range []struct {
+		name string
+		// githubPresents is the address GitHub presents at a GitHub sign-in
+		// before the OIDC one; "" for no GitHub sign-in.
+		githubPresents string
+		wantMerged     bool
+	}{
+		{"GitHub first, presenting the manifest address", manifest, true},
+		{"GitHub first, presenting another address", personal, false},
+		{"OIDC first", "", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			allow := auth.AllowlistConfig{EmailDomains: []string{"corp.example", "personal.example"}}
+			githubRig := newTestRig(t, riggedOptions{allowlist: allow})
+			seeded, err := githubRig.users.Create(ctx, sqlcgen.CreateUserParams{PrimaryEmail: manifest, DisplayName: "Alice", Role: sqlcgen.UserRoleAdmin})
+			if err != nil {
+				t.Fatalf("seed user: %v", err)
+			}
+			m := manifest
+			if _, err := githubRig.identities.Create(ctx, sqlcgen.CreateIdentityParams{
+				UserID: seeded.ID, Provider: sqlcgen.IdentityProviderGithub, ExternalID: fakeGitHubUserID,
+				Email: &m, EmailVerified: false, LinkedVia: sqlcgen.IdentityLinkedViaAdmin,
+			}); err != nil {
+				t.Fatalf("seed identity: %v", err)
+			}
+
+			if tt.githubPresents != "" {
+				githubRig.github.setEmails([]map[string]any{{"email": tt.githubPresents, "primary": true, "verified": true}})
+				resp := githubSignIn(t, githubRig, "seeded-github")
+				if resp.StatusCode != http.StatusFound || sessionUser(ctx, t, githubRig.userSessions, resp) != seeded.ID {
+					t.Fatalf("GitHub sign-in = %d, want 302 into the seeded member", resp.StatusCode)
+				}
+			}
+			if reread, err := githubRig.users.GetByID(ctx, seeded.ID); err != nil || reread.PrimaryEmail != manifest {
+				t.Errorf("primary email = %q (%v), want the manifest address %s kept", reread.PrimaryEmail, err, manifest)
+			}
+			if moves := auditActions(ctx, t, githubRig.pool, "user", seeded.ID.String())["user.primary_email_changed"]; len(moves) != 0 {
+				t.Errorf("user.primary_email_changed entries = %d, want 0", len(moves))
+			}
+
+			oidcRig := oidcRigOnPool(t, githubRig.pool, oidcRiggedOptions{allowlist: allow})
+			resp := oidcSignIn(t, oidcRig, "alice", manifest, "seeded-oidc")
+			externalID := oidcRig.provider.issuer() + "|alice"
+			row, rowErr := oidcRig.identities.GetByProviderAndExternalID(ctx, sqlcgen.IdentityProviderOidc, externalID)
+			var users int
+			if err := githubRig.pool.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&users); err != nil {
+				t.Fatalf("count users: %v", err)
+			}
+			if users != 1 {
+				t.Errorf("users = %d, want the seeded member alone: never a second account", users)
+			}
+			if tt.wantMerged {
+				if resp.StatusCode != http.StatusFound || rowErr != nil || row.UserID != seeded.ID || sessionUser(ctx, t, oidcRig.userSessions, resp) != seeded.ID {
+					t.Errorf("OIDC sign-in = %d (identity %+v, %v), want a merge onto the seeded member %v", resp.StatusCode, row, rowErr, seeded.ID)
+				}
+				return
+			}
+			if resp.StatusCode != http.StatusForbidden || !errorsIsNoRows(rowErr) {
+				t.Fatalf("OIDC sign-in = %d (identity %+v, %v), want 403 and no identity", resp.StatusCode, row, rowErr)
+			}
+			rows := getAuditLogRowsForResource(ctx, t, githubRig.pool, "identity", externalID)
+			if len(rows) != 1 || rows[0].Action != "identity.oidc_email_held" || auditDetailOf(t, rows[0])["held_by_user_id"] != seeded.ID.String() {
+				t.Errorf("audit rows = %+v, want one identity.oidc_email_held naming the seeded member %v", rows, seeded.ID)
+			}
+		})
+	}
+}
+
+// TestFirstSignIn_AnAutomaticLinkNeverRenewsEvidence proves evidence is
+// first-hand: U signs in with GitHub, and while U's confirmation is still
+// inside the limit a Slack account presenting the same address links to U
+// automatically, stamped now. Once U's own confirmation is past the limit
+// -- the Slack row's still within it -- nothing names U any more: another
+// Slack account gets the link prompt, and a first OIDC sign-in on the
+// address is refused as held by U, never merged onto U.
+func TestFirstSignIn_AnAutomaticLinkNeverRenewsEvidence(t *testing.T) {
+	ctx := context.Background()
+	const email = "chain@example.com"
+	day := 24 * time.Hour
+
+	githubRig := newTestRig(t, defaultRiggedOptions())
+	githubRig.github.setEmails([]map[string]any{{"email": email, "primary": true, "verified": true}})
+	if resp := githubSignIn(t, githubRig, "chain-github"); resp.StatusCode != http.StatusFound {
+		t.Fatalf("U's sign-in status = %d, want 302", resp.StatusCode)
+	}
+	identityU, err := githubRig.identities.GetByProviderAndExternalID(ctx, sqlcgen.IdentityProviderGithub, fakeGitHubUserID)
+	if err != nil {
+		t.Fatalf("GetByProviderAndExternalID (U): %v", err)
+	}
+	stampIdentityAgo(ctx, t, githubRig.pool, identityU.ID, 40*day)
+
+	deps := slackDepsOnPool(githubRig.pool)
+	res, err := identitylink.Resolve(ctx, deps, sqlcgen.IdentityProviderSlack, "U-CHAIN-FIRST", identitylink.ProfileEmail{Address: email, Verified: true}, true)
+	if err != nil {
+		t.Fatalf("Resolve (inside the window): %v", err)
+	}
+	if !res.AutoLinked || res.UserID != identityU.UserID {
+		t.Fatalf("Slack account inside the window = %+v, want an automatic link to U %v", res, identityU.UserID)
+	}
+	slackRow, err := githubRig.identities.GetByProviderAndExternalID(ctx, sqlcgen.IdentityProviderSlack, "U-CHAIN-FIRST")
+	if err != nil {
+		t.Fatalf("GetByProviderAndExternalID (Slack): %v", err)
+	}
+
+	// Thirty days later.
+	stampIdentityAgo(ctx, t, githubRig.pool, identityU.ID, 70*day)
+	stampIdentityAgo(ctx, t, githubRig.pool, slackRow.ID, 30*day)
+
+	res, err = identitylink.Resolve(ctx, deps, sqlcgen.IdentityProviderSlack, "U-CHAIN-SECOND", identitylink.ProfileEmail{Address: email, Verified: true}, true)
+	if err != nil {
+		t.Fatalf("Resolve (after the window): %v", err)
+	}
+	if res.UserID.Valid || res.AutoLinked || res.MagicLinkURL == "" {
+		t.Errorf("Slack account after the window = %+v, want the link prompt and no link", res)
+	}
+
+	oidcRig := oidcRigOnPool(t, githubRig.pool, defaultOIDCRiggedOptions())
+	resp := oidcSignIn(t, oidcRig, "chain", email, "chain-oidc")
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("first OIDC sign-in after the window = %d, want 403 (held by U, never merged)", resp.StatusCode)
+	}
+	externalID := oidcRig.provider.issuer() + "|chain"
+	if row, err := oidcRig.identities.GetByProviderAndExternalID(ctx, sqlcgen.IdentityProviderOidc, externalID); !errorsIsNoRows(err) {
+		t.Errorf("identity = %+v (%v), want none", row, err)
+	}
+	rows := getAuditLogRowsForResource(ctx, t, githubRig.pool, "identity", externalID)
+	if len(rows) != 1 || rows[0].Action != "identity.oidc_email_held" || auditDetailOf(t, rows[0])["held_by_user_id"] != identityU.UserID.String() {
+		t.Errorf("audit rows = %+v, want one identity.oidc_email_held naming U %v", rows, identityU.UserID)
 	}
 }

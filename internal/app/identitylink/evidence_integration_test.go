@@ -109,11 +109,13 @@ type evidenceRow struct {
 }
 
 // TestMatchUserIDs_CountsOnlyCurrentEvidence proves §13.2 step 2's one
-// rule: an email matches a user only through an identity row whose email
-// is verified and was confirmed within EvidenceMaxAge of the database
-// clock, compared ignoring case. A row never stamped -- a sign-in row from
-// before sign-ins stamped, or a Slack automatic link nothing has checked --
-// is no evidence, and neither is a user's primary email on its own.
+// rule: an email matches a user only through a GitHub or OIDC identity row
+// -- first-hand -- whose email is verified and was confirmed within
+// EvidenceMaxAge of the database clock, compared ignoring case. A Slack or
+// Linear row never counts, however recently stamped; a row never stamped
+// -- a sign-in row from before sign-ins stamped, or a Slack automatic link
+// nothing has checked -- is no evidence, and neither is a user's primary
+// email on its own.
 func TestMatchUserIDs_CountsOnlyCurrentEvidence(t *testing.T) {
 	ctx := context.Background()
 	pool := newTestPool(t)
@@ -136,10 +138,12 @@ func TestMatchUserIDs_CountsOnlyCurrentEvidence(t *testing.T) {
 		{name: "a sign-in row never stamped", rows: []evidenceRow{{provider: sqlcgen.IdentityProviderGithub, via: sqlcgen.IdentityLinkedViaAdmin, verified: true, unstamped: true}}},
 		{name: "unverified, checked now", rows: []evidenceRow{{provider: sqlcgen.IdentityProviderGithub, via: sqlcgen.IdentityLinkedViaAdmin}}},
 		{name: "a Slack automatic link nothing has checked", rows: []evidenceRow{{provider: sqlcgen.IdentityProviderSlack, via: sqlcgen.IdentityLinkedViaAutoEmail, verified: true, unstamped: true}}},
+		{name: "a Slack automatic link checked now", rows: []evidenceRow{{provider: sqlcgen.IdentityProviderSlack, via: sqlcgen.IdentityLinkedViaAutoEmail, verified: true}}},
+		{name: "a Linear automatic link checked now", rows: []evidenceRow{{provider: sqlcgen.IdentityProviderLinear, via: sqlcgen.IdentityLinkedViaAutoEmail, verified: true}}},
 		{name: "the primary email alone", primary: true},
 		{name: "the primary email and two recent identities, counted once", primary: true, rows: []evidenceRow{
 			signIn,
-			{provider: sqlcgen.IdentityProviderLinear, via: sqlcgen.IdentityLinkedViaAutoEmail, verified: true, age: time.Minute},
+			{provider: sqlcgen.IdentityProviderOidc, via: sqlcgen.IdentityLinkedViaAutoEmail, verified: true, age: time.Minute},
 		}, want: true},
 		{name: "asked in another case", rows: []evidenceRow{signIn}, lookup: strings.ToUpper, want: true},
 	}
@@ -255,6 +259,71 @@ func TestResolve_EvidenceOutsideTheMaxAgeGetsTheLinkPrompt(t *testing.T) {
 			}
 			if !errors.Is(rowErr, pgx.ErrNoRows) {
 				t.Errorf("identity = %+v (%v), want none stored", row, rowErr)
+			}
+		})
+	}
+}
+
+// TestResolve_AnAddressAnotherMemberHoldsGetsTheLinkPrompt proves the
+// held-address rule for Slack and Linear (§13.2, MatchEmail): when a
+// member holds an email as their primary email, recent evidence naming
+// anyone else -- here, another user's sign-in identity that presented it
+// -- links no one; the identity gets the link prompt, whether the holder's
+// own evidence for it has aged out (one match, on someone else) or is
+// still recent (two matches). When the evidence names the holder alone,
+// it links to the holder.
+func TestResolve_AnAddressAnotherMemberHoldsGetsTheLinkPrompt(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	deps := newDeps(pool)
+	deps.EvidenceMaxAge = testEvidenceMaxAge
+
+	tests := []struct {
+		name     string
+		provider sqlcgen.IdentityProvider
+		// otherPresented is whether another user's sign-in identity carries
+		// the holder's address, confirmed now; holderAge how long ago the
+		// holder's own sign-in identity confirmed it.
+		otherPresented bool
+		holderAge      time.Duration
+		wantLink       bool
+	}{
+		{"slack, another user's evidence, the holder's aged out", sqlcgen.IdentityProviderSlack, true, 2 * testEvidenceMaxAge, false},
+		{"linear, another user's evidence, the holder's aged out", sqlcgen.IdentityProviderLinear, true, 2 * testEvidenceMaxAge, false},
+		{"slack, another user's evidence, the holder's still recent", sqlcgen.IdentityProviderSlack, true, time.Minute, false},
+		{"slack, the holder's own evidence alone", sqlcgen.IdentityProviderSlack, false, time.Minute, true},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			held := fmt.Sprintf("held-%02d@example.com", i)
+			holder := createFixtureUser(ctx, t, deps.Users, held)
+			stampAgo(ctx, t, pool, addCurrentEvidence(ctx, t, deps, holder, held).ID, tt.holderAge)
+			other := createFixtureUser(ctx, t, deps.Users, fmt.Sprintf("other-%02d@example.com", i))
+			if tt.otherPresented {
+				seedIdentity(ctx, t, deps, sqlcgen.CreateIdentityParams{
+					UserID: other.ID, Provider: sqlcgen.IdentityProviderOidc, ExternalID: fmt.Sprintf("issuer|other-%02d", i),
+					Email: strPtr(held), EmailVerified: true, LinkedVia: sqlcgen.IdentityLinkedViaAdmin,
+					EmailCheckedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+				})
+			}
+
+			externalID := fmt.Sprintf("X-HELD-%02d", i)
+			res, err := identitylink.Resolve(ctx, deps, tt.provider, externalID, identitylink.ProfileEmail{Address: held, Verified: true}, true)
+			if err != nil {
+				t.Fatalf("Resolve: %v", err)
+			}
+			row, rowErr := deps.Identities.GetByProviderAndExternalID(ctx, tt.provider, externalID)
+			if tt.wantLink {
+				if !res.AutoLinked || res.UserID != holder.ID || rowErr != nil || row.UserID != holder.ID {
+					t.Errorf("Resolve = %+v (row %+v, %v), want an automatic link to the holder %v", res, row, rowErr, holder.ID)
+				}
+				return
+			}
+			if res.UserID.Valid || res.AutoLinked || !strings.HasPrefix(res.MagicLinkURL, deps.PublicBaseURL+identitylink.MagicLinkPath) {
+				t.Errorf("Resolve = %+v, want no link and the link prompt", res)
+			}
+			if !errors.Is(rowErr, pgx.ErrNoRows) {
+				t.Errorf("identity = %+v (%v), want none stored: never linked to %v or %v", row, rowErr, other.ID, holder.ID)
 			}
 		})
 	}
@@ -498,8 +567,10 @@ func TestRefreshSignInEvidence_NeverChangesTheLink(t *testing.T) {
 // TestRefreshSignInEvidence_PrimaryEmailFollows proves a user's primary
 // email follows the sign-in identity it came from to the email that
 // identity's provider now presents, audited as user.primary_email_changed
-// in the same transaction -- and stays put when it came from elsewhere, or
-// when another member already holds the new address, whatever its case.
+// in the same transaction -- and stays put when it came from elsewhere,
+// when the identity held it unverified (a seeded member's manifest
+// address, which no provider confirmed), or when another member already
+// holds the new address, whatever its case.
 func TestRefreshSignInEvidence_PrimaryEmailFollows(t *testing.T) {
 	ctx := context.Background()
 	pool := newTestPool(t)
@@ -510,12 +581,15 @@ func TestRefreshSignInEvidence_PrimaryEmailFollows(t *testing.T) {
 		// primary is the user's primary email, identity the identity's
 		// email, before the sign-in; held, if set, another member's.
 		primary, identity, presented, held string
-		wantMoved                          bool
+		// unverified seeds the identity's email unverified, as seeding does.
+		unverified bool
+		wantMoved  bool
 	}{
 		{name: "the primary email came from this identity", primary: "follow-a-old@example.com", identity: "follow-a-old@example.com", presented: "follow-a-new@example.com", wantMoved: true},
 		{name: "the primary email came from this identity, in another case", primary: "Follow-B-Old@Example.com", identity: "follow-b-old@example.com", presented: "follow-b-new@example.com", wantMoved: true},
 		{name: "the primary email came from another identity", primary: "follow-c-elsewhere@example.com", identity: "follow-c-old@example.com", presented: "follow-c-new@example.com"},
 		{name: "another member holds the new address, in another case", primary: "follow-d-old@example.com", identity: "follow-d-old@example.com", presented: "follow-d-taken@example.com", held: "FOLLOW-D-TAKEN@example.com"},
+		{name: "the identity held it unverified, as seeded", primary: "follow-e-manifest@example.com", identity: "follow-e-manifest@example.com", presented: "follow-e-provider@example.com", unverified: true},
 	}
 	for i, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -525,7 +599,7 @@ func TestRefreshSignInEvidence_PrimaryEmailFollows(t *testing.T) {
 			}
 			row := seedIdentity(ctx, t, deps, sqlcgen.CreateIdentityParams{
 				UserID: user.ID, Provider: sqlcgen.IdentityProviderGithub, ExternalID: fmt.Sprintf("X-FOLLOW-%02d", i),
-				Email: strPtr(tt.identity), EmailVerified: true, LinkedVia: sqlcgen.IdentityLinkedViaAdmin,
+				Email: strPtr(tt.identity), EmailVerified: !tt.unverified, LinkedVia: sqlcgen.IdentityLinkedViaAdmin,
 			})
 
 			if _, err := identitylink.RefreshSignInEvidence(ctx, deps, row.ID, identitylink.ProfileEmail{Address: tt.presented, Verified: true}, nil); err != nil {

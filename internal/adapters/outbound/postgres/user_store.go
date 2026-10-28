@@ -49,10 +49,17 @@ func (s *UserStore) GetByID(ctx context.Context, id pgtype.UUID) (sqlcgen.User, 
 // GetByPrimaryEmail fetches a user by primary_email (case-insensitive --
 // see queries/users.sql's own doc comment on GetUserByPrimaryEmail).
 // pgx.ErrNoRows means no user has this email as their primary_email. Not
-// evidence for linking (§13.2 step 2): internal/adapters/inbound/auth's
-// first sign-in uses it only to refuse an email a member already holds.
+// evidence for linking (§13.2 step 2).
 func (s *UserStore) GetByPrimaryEmail(ctx context.Context, email string) (sqlcgen.User, error) {
 	return s.q.GetUserByPrimaryEmail(ctx, email)
+}
+
+// ListIDsByPrimaryEmail returns the id of every user whose primary_email
+// is email, ignoring case, oldest first -- the holders §13.2's
+// held-address rule checks (internal/app/identitylink.MatchEmail). Empty
+// when no member holds it.
+func (s *UserStore) ListIDsByPrimaryEmail(ctx context.Context, email string) ([]pgtype.UUID, error) {
+	return s.q.ListUserIDsByPrimaryEmail(ctx, email)
 }
 
 // List returns every user, oldest-first -- backs the members API's own

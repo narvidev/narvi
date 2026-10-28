@@ -28,21 +28,26 @@
 //     this workspace -- slackapi.UserEmail.Verified). An email the provider
 //     does not vouch for is never matched: it goes straight to the link
 //     prompt of step 4.
-//  2. Match against identity emails a provider confirmed recently
-//     (MatchUserIDs, postgres.IdentityStore.ListVerifiedUserIDsByEmail):
-//     verified, with email_checked_at within Deps.EvidenceMaxAge
-//     (platform.Timeouts.IdentityEmailEvidenceMaxAge) of the database
-//     clock, deduplicated by user id. users.primary_email is not evidence
-//     on its own, and neither is a row with no email_checked_at -- a Slack
-//     automatic link nothing has confirmed since migrations/000178, or a
-//     sign-in row from before sign-ins stamped theirs.
-//  3. internal/domain/identitylink.Decide renders the pure verdict.
+//  2. Match against first-hand evidence (MatchEmail, MatchUserIDs,
+//     postgres.IdentityStore.ListVerifiedUserIDsByEmail): the email of a
+//     GitHub or OIDC identity -- one a person signs in through -- verified,
+//     with email_checked_at within Deps.EvidenceMaxAge (platform.Timeouts.
+//     IdentityEmailEvidenceMaxAge) of the database clock, deduplicated by
+//     user id. A Slack or Linear row never counts, so an automatic link
+//     never renews the evidence it was made on; users.primary_email is not
+//     evidence on its own, and neither is a row with no email_checked_at
+//     (a sign-in row from before sign-ins stamped theirs). MatchEmail also
+//     reads every member holding the email as their primary email
+//     (postgres.UserStore.ListIDsByPrimaryEmail).
+//  3. internal/domain/identitylink.Decide renders the pure verdict: a
+//     member's primary email is never linked to anyone else -- it vetoes a
+//     match on another user -- and otherwise exactly one match links.
 //  4. Exactly one match: INSERT the identities row (linked_via=auto_email,
 //     email_verified and email_checked_at as the provider attested)
 //     and an audit_log row, in ONE transaction, then delete any
 //     still-pending link prompt for this same identity (a later,
 //     resolved auto-link supersedes an earlier "we couldn't tell"
-//     prompt). Zero or multiple matches: reuse a still-unexpired
+//     prompt). Zero or multiple matches, or a held address: reuse a still-unexpired
 //     identity_link_prompts row if one already exists for this
 //     (provider, external_id) (never re-mint/re-send a magic link on
 //     every single inbound message -- see this package's own service.go
@@ -87,10 +92,11 @@
 //
 // # Sign-in evidence -- RefreshSignInEvidence
 //
-// Evidence ages: an email counts only while its provider confirmed it
-// within Deps.EvidenceMaxAge, because a previous owner of an address who
-// never signs in again never presents anything that could retire it. So
-// every presentation re-stamps it:
+// Evidence is first-hand and ages: only a GitHub or OIDC identity's email
+// counts, and only while its provider confirmed it within
+// Deps.EvidenceMaxAge, because a previous owner of an address who never
+// signs in again never presents anything that could retire it. So every
+// sign-in re-stamps it:
 //
 //   - Every returning GitHub or OIDC sign-in (internal/adapters/inbound/
 //     auth) calls RefreshSignInEvidence with the verified email its
@@ -101,19 +107,25 @@
 //     creating its user stamps the identity when it inserts it, and a
 //     first sign-in that merges onto an existing user goes through
 //     AutoLink, which stamps too.
-//   - The user's primary email follows the sign-in identity it came from,
-//     in a savepoint of the same transaction, unless another member holds
-//     the new address (user.primary_email_changed). It is what Members,
-//     /api/me and MCP consent display, never evidence.
-//   - Slack and Linear fetch no more than before: AutoLink stamps a new
-//     link, and Resolve's re-check stamps a confirmed one.
+//   - The user's primary email follows the sign-in identity it came from
+//     -- only when that identity's previous email was verified, so a
+//     seeded member's unverified manifest address stays theirs -- in a
+//     savepoint of the same transaction, unless another member holds the
+//     new address (user.primary_email_changed). It is what Members,
+//     /api/me and MCP consent display, never evidence, but never given to
+//     anyone else either (MatchEmail).
+//   - Slack and Linear fetch no more than before, and their rows are
+//     never evidence: AutoLink stamps a new link and Resolve's re-check
+//     stamps a confirmed one only for the unchecked-link rule of
+//     migrations/000178 (autoLinkUnchecked).
 //
 // Age never removes a link and never stops it resolving: Resolve's
 // re-check of an unchecked Slack automatic link stays the only thing that
 // removes one. Aged evidence simply stops matching; the identity then gets
 // the link prompt (Slack, Linear), or a first sign-in creates a new user
 // behind the allowlist -- or is refused when its email is a member's
-// primary email (internal/adapters/inbound/auth's resolveFirstTimeIdentity).
+// primary email the evidence does not name alone (internal/adapters/
+// inbound/auth's resolveFirstTimeIdentity), for an admin's force-link.
 //
 // # Consume -- the magic-link counterpart (§13.2 step 4's own "connect
 // your account" link)
