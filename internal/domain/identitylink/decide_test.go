@@ -8,34 +8,40 @@ import (
 
 // TestDecide is exhaustive over the shapes §13.2 step 2/3/4 names: zero
 // matches, exactly one, and more than one -- proving the "never guess"
-// rule holds for every non-unique case, not just the empty one.
+// rule holds for every non-unique case, not just the empty one -- each
+// with no holder, with a matched user as the holder, and with another
+// member holding the address, which vetoes any match.
 func TestDecide(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name           string
 		matchedUserIDs []string
+		holderUserIDs  []string
 		wantUserID     string
-		wantOK         bool
+		wantVerdict    identitylink.Verdict
 	}{
-		{"zero matches", nil, "", false},
-		{"zero matches, empty slice", []string{}, "", false},
-		{"exactly one match", []string{"user-1"}, "user-1", true},
-		{"two matches", []string{"user-1", "user-2"}, "", false},
-		{"three matches", []string{"user-1", "user-2", "user-3"}, "", false},
+		{"zero matches", nil, nil, "", identitylink.VerdictNone},
+		{"zero matches, empty slices", []string{}, []string{}, "", identitylink.VerdictNone},
+		{"exactly one match", []string{"user-1"}, nil, "user-1", identitylink.VerdictLink},
+		{"two matches", []string{"user-1", "user-2"}, nil, "", identitylink.VerdictAmbiguous},
+		{"three matches", []string{"user-1", "user-2", "user-3"}, nil, "", identitylink.VerdictAmbiguous},
+		{"exactly one match, who holds the address", []string{"user-1"}, []string{"user-1"}, "user-1", identitylink.VerdictLink},
+		{"two matches, one of whom holds the address", []string{"user-1", "user-2"}, []string{"user-2"}, "", identitylink.VerdictAmbiguous},
+		{"zero matches, held", nil, []string{"holder"}, "holder", identitylink.VerdictHeld},
+		{"exactly one match, held by another member", []string{"user-1"}, []string{"holder"}, "holder", identitylink.VerdictHeld},
+		{"two matches, held by another member", []string{"user-1", "user-2"}, []string{"holder"}, "holder", identitylink.VerdictHeld},
+		{"one match among two holders in different cases", []string{"user-1"}, []string{"user-1", "holder"}, "holder", identitylink.VerdictHeld},
+		{"two holders, neither matched: the first is named", nil, []string{"holder-a", "holder-b"}, "holder-a", identitylink.VerdictHeld},
 	}
 
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			gotUserID, gotOK := identitylink.Decide(tt.matchedUserIDs)
-			if gotOK != tt.wantOK {
-				t.Errorf("Decide(%v) ok = %v, want %v", tt.matchedUserIDs, gotOK, tt.wantOK)
-			}
-			if gotUserID != tt.wantUserID {
-				t.Errorf("Decide(%v) userID = %q, want %q", tt.matchedUserIDs, gotUserID, tt.wantUserID)
+			gotUserID, gotVerdict := identitylink.Decide(tt.matchedUserIDs, tt.holderUserIDs)
+			if gotVerdict != tt.wantVerdict || gotUserID != tt.wantUserID {
+				t.Errorf("Decide(%v, %v) = (%q, %v), want (%q, %v)", tt.matchedUserIDs, tt.holderUserIDs, gotUserID, gotVerdict, tt.wantUserID, tt.wantVerdict)
 			}
 		})
 	}
