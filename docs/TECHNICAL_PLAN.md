@@ -534,10 +534,10 @@ it depends on, the sandbox's boot, runtime and stored transcript, and the inbox,
 and automations.
 *Exit: as the implementation plan's Phase 22 milestone states.*
 
-**Phase 23: Adopted on 2026-12-02 (Steps 266-274; additive)**
+**Phase 23: Adopted on 2026-12-02 (Steps 267-275; additive)**
 An evaluation bench; a runtime off for the platform switches; a finding's repair scope and defect
-class; a count of what every guard refuses; pi pinned, locked and catalogued, replacing OpenCode;
-a catalogue managed from Settings and a model router in shadow; and one formal model of a turn.
+class; a count of what every guard refuses; pi pinned, offline and catalogued, replacing OpenCode
+(D-14); a catalogue managed from Settings and a model router in shadow; and one formal model of a turn.
 *Exit: as the implementation plan's Phase 23 milestone states.*
 
 ## 11. Working conventions for the implementing agent
@@ -7891,7 +7891,7 @@ items remain listed, those whose repository has auto-merge armed marked as held,
 kept; the workflow runs whose advance is held are listed under the banner to whoever may decide
 their steps; and a freeze the inbox could not read is shown as unknown, never as "not frozen".
 
-**Amendment (Step 267): the freeze's discipline extends to the platform switches.**
+**Amendment (Step 268): the freeze's discipline extends to the platform switches.**
 `NARVI_INGRESS_ENABLED`, `NARVI_OUTBOUND_ENABLED`, `NARVI_MCP_ENABLED`, `NARVI_MCP_CIMD_ENABLED` and
 `NARVI_MCP_DCR_ENABLED` gain a runtime off, set by an administrator in an interactive session with a
 required reason, in one audited write; off behaves as the environment's off, clearing it returns to
@@ -8837,7 +8837,7 @@ dynamic registration is off. Switching either off also refuses every client it a
 exactly like a disabled client — a pause, not a deletion: nothing it issued is deleted, and switching it
 back on restores whatever has not lapsed meanwhile (§43.15).
 
-**Amendment (Step 267):** an administrator can also turn the surface off at runtime, never on
+**Amendment (Step 268):** an administrator can also turn the surface off at runtime, never on
 beyond this variable (§40.2's amendment).
 
 ### 43.12 Tests
@@ -11000,16 +11000,18 @@ CI, which no mock stands in for.
 the runtime's declared capabilities, is recorded on the turn beside `model_id`, and never changes a
 running session.
 
-**Amendment (2026-12-02, owner decision): the second runtime is pi, and it replaces OpenCode.** pi
-(`@earendil-works/pi-coding-agent`) is a harness, not a provider's SDK: it drives the providers itself
-and is controlled over RPC on stdio. It ships without sub-agents, plan mode or a per-tool permission
-model, so what §45.2 requires of a runtime beyond a plain turn comes from a Narvi-owned extension,
-pinned with the runtime: its `tool_call` handler blocks what a turn's mode forbids (edits in plan
-mode, edits outside the sentinel fix's scope), and the verdict tool and the review sub-agents are
-registered through it. A block in the agent's own process is a guard, not a boundary: the sandbox and
-the server-side checks stay the authority, as this section already says of OpenCode's plan guard. A
-repository's own `.pi/` never loads, since an extension is code the runtime executes. OpenCode's
-version bump is dropped; OpenCode is removed once pi holds parity (Steps 270, 271).
+**Amendment (2026-12-02, owner decision D-14): the second runtime is pi, and it replaces OpenCode.**
+pi (`@earendil-works/pi-coding-agent`) is a harness, not a provider's SDK: it drives the providers
+itself and is controlled over RPC on stdio; "the pinned SDK" above reads "the pinned runtime". Its
+cost per message, compaction and session resume are its own. It ships without sub-agents, plan mode
+or a per-tool permission model, so plan mode, the restrictions and the verdict tool come from a
+Narvi-owned extension that allows, per mode, a closed list of tools and blocks every other, and each
+sub-agent is a pi process of its own with its own allowlist (Step 210, amended). A block in the
+agent's own process is a guard, not a boundary: the sandbox and the server-side checks stay the
+authority, as §45.2 already says of OpenCode's plan guard. pi runs offline, from an agent directory
+the runtime's user cannot write, and a repository's `.pi/` never loads (Step 271). §45.3's "never
+changes a running session" has one exception, OpenCode's removal (Step 272). Phasing: Steps 271 and
+272, Phase 23, follow Steps 210 and 211.
 
 ### 45.4 Phasing
 
