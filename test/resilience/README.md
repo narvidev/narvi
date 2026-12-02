@@ -583,6 +583,47 @@ a snapshot that never reports and the composition with the spend cap, the
 freeze and the review checkout are pinned on the actor in
 `internal/app/sessionactor`'s `runway_integration_test.go`.
 
+## Scenario #19 (Step 139, §35.5)
+
+### #19 — a fresh-lineage respawn after a sandbox is lost
+
+> Fresh-lineage respawn after a sandbox is lost → the recap reaches the
+> agent framed as a third-party report, the continuity warning is
+> persisted and survives a reload, and no claim in the recap is presented
+> as the agent's own memory (§35.5).
+
+**Status: covered.** One database and the control plane's components: a
+registry with a real wshub commander, the real sandbox and client socket
+handlers and the real event history endpoint behind a test server. Each
+sandbox gen is a real `wsbridge.Bridge` dialling that server with its
+gen's SessionConfig; its agent streams a step and its final text through
+the bridge and completes the prompt, and opens a conversation when the
+prompt names none. The provider takes no snapshots, and its
+`CreateSandbox` starts the new gen's agent with the SessionConfig the
+claim minted.
+
+- `TestResilience_Scenario19_FreshLineageRespawn_RecapAsAThirdPartyReport_NoticeSurvivesAReload`:
+  gen 1 runs two turns, then goes silent: its liveness check finds it
+  stale, it is suspected, and its terminal grace runs out, failed. A third
+  turn spawns gen 2 fresh, never restored. Exactly one warning is stored,
+  `sandbox_fresh_lineage:2` at gen 2 with `scope: "continuity"`, and no
+  outbox row. The prompt gen 2's agent receives names no conversation and
+  opens with the recap: each earlier request and final text only on its
+  own `> ` line, every other line one of the template's, the framing a
+  third-party report, not the agent's memory, to check against the
+  repository, and the current request after the closing line. The agent's
+  first event clears the mark; a reload by `fetch_history` from the start
+  and by `GET /api/sessions/:id/events` still shows the notice; a fourth
+  turn carries no recap and names the conversation gen 2 opened.
+  — `scenario19_fresh_lineage_test.go`
+
+Every path that starts a fresh lineage, the mark, the recap, its
+clearing, and how the notice composes with a refused restore, a repeated
+downgrade, the review checkout's and the repository-hooks gate's
+retirements and a rotation are pinned on the actor in
+`internal/app/sessionactor`'s `freshlineage_integration_test.go` and
+`continuitynotice_integration_test.go`.
+
 ## Scenario #20, the freeze half (Step 149, §40.2)
 
 ### #20 — the freeze flipped with candidates pending
@@ -875,6 +916,8 @@ message's `step_start` is stored in that turn.
 | 15 | Refresh-in-flight spawn | Covered — Step 42 |
 | 16 | Non-idempotent-setup boot | Covered — Step 42 |
 | 17 | Restore-with-docker | Covered — Step 74 |
+| 18 | Runway rotation; the interrupted turn | Rotation half covered, Step 137; interruption half waits on Step 140 |
+| 19 | Fresh-lineage respawn | Covered — Step 139 |
 | 20 | Spend cap mid-run; the freeze | Freeze half covered, Step 149; cap half waits on Step 148 |
 | 22 | A prompt lost between dispatch and the sandbox | Covered — Step 226 |
 | 23 | Frames over 32 KiB on the sandbox socket | Covered — Step 228 |
@@ -882,5 +925,6 @@ message's `step_start` is stored in that turn.
 
 Numbers 18-21 are taken by the scenarios `docs/TECHNICAL_PLAN.md` §9.3 appends for Phases 13, 15
 and 18 (rotation and the interrupted turn, fresh-lineage continuity, the spend cap and freeze, the
-Kubernetes provider); of those, only 20's freeze half is built (Step 149). 22 is Step 226's, 23 is
-Step 228's, and 24 is Step 204's. A new scenario takes 25.
+Kubernetes provider); of those, 18's rotation half (Step 137), 19 (Step 139) and 20's freeze half
+(Step 149) are built. 22 is Step 226's, 23 is Step 228's, and 24 is Step 204's. A new scenario
+takes 25.
