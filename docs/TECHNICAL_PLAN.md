@@ -515,10 +515,11 @@ alone: none gates another, and each lands whenever its own dependencies allow. S
 `docs/IMPLEMENTATION_PLAN.md`'s own Phase 19 block and in `docs/DECISIONS.md`.
 *Exit: as the implementation plan's Phase 19 block states, row by row.*
 
-**Phase 20: GitHub App pool (Steps 190-197; additive; see §44)**
+**Phase 20: GitHub App pool (Steps 190-197 and 266; additive; see §44)**
 A pool of GitHub Apps with roles, budgets and retirement, headed by the three Steps that repair shipped
 GitHub writes: the create-once formal review, GitHub's own rate-limit deadlines, and a publish App for
-the review check.
+the review check. Step 266, filed beside the `work` binding it bounds, keeps every write-capable
+repository credential on the control plane (§30.4).
 *Exit: a verdict leaves one formal review on the commit it reviewed; the review check is still updated
 a day after boot; a rate limit delays and loses nothing; several Apps process an event once and drain
 cleanly on retirement.*
@@ -4704,7 +4705,9 @@ recommendation:**
    `narvi/sentinel-fix/<id>` branch (`TestSentinelAutoFixChild_IsNotAReviewSessionSoItsPushIsSent`).
    Whether that push reaches GitHub on a live repository is a separate, pre-existing question this
    amendment does not change: the child has no creator, so its own credential request is refused
-   there (`TestScmCredentials_SentinelFixChild_IsNotServedAsAReviewSession`).
+   there while its sandbox boots or pushes, and outside those windows it is served the read-only
+   token like any build sandbox (the build-window amendment below;
+   `TestScmCredentials_SentinelFixChild_IsNotServedAsAReviewSession`).
 
    **The GitHub App must be installed wherever a review session clones.** The mint above now serves
    every live review session's clone, not only shadow sandboxes and build boots, so the App must be
@@ -4813,6 +4816,42 @@ the helper's cache buffer elapse, and the underlying OAuth token itself never ex
 clock. Demotion therefore **must terminate (or respawn) every sandbox of the repo** and cancel
 in-flight push signals. Under shadow-by-default-at-onboarding (§30.8), this window exists only
 for demotion of a formerly-live repo — a fresh evaluation's sandboxes have never held write.
+
+**Amendment — a build sandbox is served its creator's credential only while it boots or its branch
+is being pushed (Step 266, PR 1 of 4).** A build session's sandbox makes credentialed git calls at
+two moments only: its boot, which clones and syncs the session's repositories (`gitclone.CloneAll`
+and `SyncAll`, both run from `runBootSequence`), and the push of a completed turn's branch, which the
+control plane starts (`HandlePush`). `ScmCredentials` therefore serves the creator's credential only
+inside one of two windows, each a pure predicate in `internal/domain/sandbox` (§9.1's corpus): the
+boot window (`BootWindow`: `spawning`, `connecting` or `booting`; never `suspect`, so a sandbox
+suspected mid-boot fails toward read-only), and the push window (`PushDeliveryOpen`: the turn's push
+decision is live — `pending_push_suppressed_in_shadow` false, not NULL — not cancelled by a demotion,
+and its delivery stamped in `pr_delivery_started_at`, which the pull request's creation after
+`push_complete`, a `push_error`, a failed send and every new gen clear). No turn is dispatched to a
+gen before `ready` (§3.2), so no prompt reaches a sandbox inside the boot window. At any other time a
+build sandbox is served the read-only installation token review sessions use, through the same
+scope-checked mint. That mint is no shadow-mode substitution, so it writes nothing to the shadow
+ledger (only a shadow sandbox or a build boot is recorded), and a repository the App is not installed
+on is refused 403 with a log line rather than the session warning, since nothing in the sandbox
+clones then. A session with no creator (the sentinel auto-fix child, an automation's session) is
+refused inside the windows as before, and served the read-only token outside them. Separately, a
+credential is served only for a supported source-control host (`ports.SupportedSourceControlHosts()`,
+compared case-insensitively), refused 403 before any mint and before any identity is read: the host
+check above asks only that the requested host be one of the session's repo hosts, and a session's
+repo URL may name any https host. No contract changes and no migration; during a rolling deploy a
+previous replica serves as before until it drains, and the rollback is the previous image. A residual,
+stated: an agent built before the boot-evidence fix (§3.2) that `BootEvidenceFallback` reads as
+`ready` mid-boot is served the read-only token for the rest of its clone, failing toward read-only.
+This narrows when a sandbox holds the creator's credential; the rest of Step 266 moves the push onto
+the control plane, so that no sandbox holds a write-capable repository credential at all.
+`TestBootWindow`, `TestPushDeliveryOpen`,
+`TestScmCredentials_BuildSession_Booting_ServesCreatorToken`,
+`TestScmCredentials_BuildSession_PushInDelivery_ServesCreatorToken`,
+`TestScmCredentials_BuildSession_ReadyOutsidePush_ServesReadOnlyToken`,
+`TestScmCredentials_BuildSession_ShadowOrCancelledPush_ServesReadOnly`,
+`TestScmCredentials_OutsideWindow_MintsUnrecorded`,
+`TestScmCredentials_OutsideWindow_AppNotInstalled_RefusedWithoutWarning` and
+`TestScmCredentials_UnsupportedHost_RefusedBeforeAnyMint` pin it.
 
 ### 30.5 OS-level isolation between sandbox-agent and the agent runtime
 
@@ -10806,7 +10845,8 @@ rest with `platform.EncryptToken`, never readable back through any API), its ins
 repositories reached, permissions as GitHub reports them), one role and one state.
 
 - **Roles.** `read`: every sandbox clone that needs no write, which is what §30.4's read-only mint
-  serves: shadow sessions, build boots and review sessions (a review session is read-only). `publish`: the writes the control plane makes on its own behalf (formal reviews, labels,
+  serves: shadow sessions, build boots and review sessions (a review session is read-only), and a
+  build session's sandbox outside its boot and push windows (§30.4). `publish`: the writes the control plane makes on its own behalf (formal reviews, labels,
   comments, check runs), never `contents:write`. `work`: a push or pull request for a session that no
   human GitHub credential covers. The bot token's writes outside publication stay on it, outside the
   pool, until a decision moves them: auto-merge's merge, sentinel fix pull requests, description
