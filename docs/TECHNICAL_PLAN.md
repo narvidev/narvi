@@ -534,6 +534,11 @@ it depends on, the sandbox's boot, runtime and stored transcript, and the inbox,
 and automations.
 *Exit: as the implementation plan's Phase 22 milestone states.*
 
+**Phase 23: Adopted on 2026-12-02 (Steps 266-269; additive)**
+An evaluation bench, a runtime off for the platform switches, a finding's repair scope and defect
+class, and a count of what every guard refuses.
+*Exit: as the implementation plan's Phase 23 milestone states.*
+
 ## 11. Working conventions for the implementing agent
 
 - Never put I/O, `time.Now()`, or randomness in `/internal/domain` — inject `Clock`/`IDGen`.
@@ -7885,6 +7890,14 @@ items remain listed, those whose repository has auto-merge armed marked as held,
 kept; the workflow runs whose advance is held are listed under the banner to whoever may decide
 their steps; and a freeze the inbox could not read is shown as unknown, never as "not frozen".
 
+**Amendment (Step 267): the freeze's discipline extends to the platform switches.**
+`NARVI_INGRESS_ENABLED`, `NARVI_OUTBOUND_ENABLED`, `NARVI_MCP_ENABLED`, `NARVI_MCP_CIMD_ENABLED` and
+`NARVI_MCP_DCR_ENABLED` gain a runtime off, set by an administrator in an interactive session with a
+required reason, in one audited write; off behaves as the environment's off, clearing it returns to
+the environment's value and never beyond, and a value unreadable past its bound reads as off.
+`NARVI_ROLLOUT_MODE` and `NARVI_SHADOW_MODE` stay boot-time, and per-repository switches stay in
+`repo_settings`.
+
 ### 40.3 Session bounds: turns and wall-clock
 
 **What exists.** `turn_deadline` bounds one turn; the provider's cap bounds one sandbox and §35
@@ -8822,6 +8835,9 @@ unmounts a route: `POST /oauth/register` is mounted unconditionally and answers 
 dynamic registration is off. Switching either off also refuses every client it already registered,
 exactly like a disabled client — a pause, not a deletion: nothing it issued is deleted, and switching it
 back on restores whatever has not lapsed meanwhile (§43.15).
+
+**Amendment (Step 267):** an administrator can also turn the surface off at runtime, never on
+beyond this variable (§40.2's amendment).
 
 ### 43.12 Tests
 
