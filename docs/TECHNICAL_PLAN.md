@@ -7895,7 +7895,7 @@ their steps; and a freeze the inbox could not read is shown as unknown, never as
 `NARVI_INGRESS_ENABLED`, `NARVI_OUTBOUND_ENABLED`, `NARVI_MCP_ENABLED`, `NARVI_MCP_CIMD_ENABLED` and
 `NARVI_MCP_DCR_ENABLED` gain a runtime off, set by an administrator in an interactive session with a
 required reason, in one audited write; off behaves as the environment's off, clearing it returns to
-the environment's value and never beyond, a delivery whose surface's outbound is off (GitHub's under GitHub outbound, Slack's and Linear's under their ingress, on which their outbound rides) is held as the freeze holds its kinds, and a failed read, a snapshot past its bound, and a process that has not read it yet read as off.
+the environment's value and never beyond, a delivery whose surface's outbound is off at runtime (GitHub's under GitHub outbound, Slack's and Linear's under their ingress, on which their outbound rides) is held as the freeze holds its kinds, and a failed read, a snapshot past its bound, and a process that has not read it yet read as off.
 `NARVI_ROLLOUT_MODE` and `NARVI_SHADOW_MODE` stay boot-time, and per-repository switches stay in
 `repo_settings`.
 
