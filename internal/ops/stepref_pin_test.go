@@ -37,7 +37,7 @@ var stepRefPins = []stepRefPin{
 	{"deploy/sandbox-image/Dockerfile", "74", "sandbox substrate: docker, egress policy, toolchain"},
 	{"deploy/seed/example.yaml", "75", "config/data seeding"},
 	{"docs/DECISIONS.md", "175", "the pinned agent runtime, its stream, its catalogue and its image drift apart (closed 2026-12-02 by D-14)"},
-	{"docs/DECISIONS.md", "271", "pi is pinned once, runs offline from a read-only agent directory, and its catalogue is generated"},
+	{"docs/DECISIONS.md", "271", "pi is pinned once, starts closed and offline, and its catalogue is generated"},
 	{"docs/DECISIONS.md", "272", "OpenCode is removed once pi holds parity"},
 	{"docs/DECISIONS.md", "107", "mode A: arch-decisions block, mode buffer, write hygiene"},
 	{"docs/DECISIONS.md", "57", "RWX provider + previews"},
