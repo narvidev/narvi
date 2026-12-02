@@ -1019,9 +1019,11 @@ type MarkSandboxFreshLineageParams struct {
 // Technical plan §35.5 (the sandbox_fresh_lineage migration): marks gen as
 // a fresh lineage whose recap is still owed. The claim that spawns it calls
 // it in its own transaction, after UpsertSandboxForSpawn created the gen,
-// when sandbox.DecideFreshLineage says Mark. Guarded on gen, so a mark is
-// only ever written for the gen that is live; it counts only while it
-// equals gen.
+// when sandbox.DecideFreshLineage says Mark; a retirement that writes the
+// notice of the context it discards calls it on the gen it retires, so the
+// next fresh claim carries the mark without a second notice. Guarded on
+// gen, so a mark is only ever written for the gen that is live; it counts
+// only while it equals gen.
 func (q *Queries) MarkSandboxFreshLineage(ctx context.Context, arg MarkSandboxFreshLineageParams) error {
 	_, err := q.db.Exec(ctx, markSandboxFreshLineage, arg.SessionID, arg.Gen)
 	return err

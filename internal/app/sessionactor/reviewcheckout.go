@@ -693,11 +693,17 @@ func (a *Actor) retireGenForCheckout(ctx context.Context, tx pgx.Tx, sandboxRow 
 // the sandbox has a snapshot, clears it first, recording warning(snapshotID)
 // as the session warning its discarding owes (recordSnapshotRefusal), so
 // the next gen boots fresh. retireGenForCheckout's and the repository-hooks
-// gate's retirement (repohooksgate.go).
+// gate's retirement (repohooksgate.go). That warning is the notice of the
+// fresh lineage the next gen starts (technical plan §35.5): when a turn
+// was dispatched at or before the retired gen, it says the recap the new
+// sandbox carries, and the retired gen is marked, so the next claim
+// carries the mark without a notice of its own (noticeRetiredLoss).
 func (a *Actor) retireGenClearingSnapshot(ctx context.Context, tx pgx.Tx, sandboxRow sqlcgen.Sandbox, warning func(snapshotID string) string) (*retiredGen, error) {
 	if sandboxRow.SnapshotID != nil && *sandboxRow.SnapshotID != "" {
 		snapshotID := *sandboxRow.SnapshotID
-		if err := a.recordSnapshotRefusal(ctx, tx, int(sandboxRow.Gen), snapshotID, warning(snapshotID)); err != nil {
+		if err := a.noticeRetiredLoss(ctx, tx, sandboxRow.Gen, func(suffix string) (bool, error) {
+			return a.recordSnapshotRefusal(ctx, tx, int(sandboxRow.Gen), snapshotID, warning(snapshotID)+suffix)
+		}); err != nil {
 			return nil, err
 		}
 		if _, err := a.stores.sandbox.WithTx(tx).ClearSnapshot(ctx, a.sessionID, snapshotID); err != nil {

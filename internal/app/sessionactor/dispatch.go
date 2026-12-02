@@ -1511,9 +1511,10 @@ func (a *Actor) tryPlanSpawn(
 	// rotated (runway.go) is this ordinary decision's, and says what it did:
 	// a restore of the rotation's own snapshot, a restore of the one before
 	// it -- the rotation's was never recorded -- which writes the fallback
-	// warning in this claim's transaction, or a fresh spawn, which writes
-	// none (a refused restore writes its own above). Read off the replaced
-	// row, before the claim's upsert clears its rotation.
+	// warning in this claim's transaction, or a fresh spawn, a fresh
+	// lineage, which writes the lineage notice instead (a refused restore
+	// writes its own above, which stands for it; §35.5). Read off the
+	// replaced row, before the claim's upsert clears its rotation.
 	wasRotating := hasSandbox && rotating(sandboxRow)
 
 	switch action.Kind {
@@ -1528,17 +1529,18 @@ func (a *Actor) tryPlanSpawn(
 		// Technical plan §35.5: a fresh spawn holds no runtime
 		// conversation, so the session's recorded id is forgotten, and the
 		// claim decides, on the row it replaces, whether it starts a fresh
-		// lineage, marking its gen when it does (continuity.go).
+		// lineage, marking its gen when it does, and writes the one notice
+		// the loss owes: the refused restore's warning, or the lineage
+		// notice (continuity.go).
 		if plan.lineage, err = a.decideFreshLineage(ctx, tx, sandboxRow, hasSandbox, plan.gen, refusal, wasRotating, dockerRequired); err != nil {
 			return nil, err
 		}
-		if refusal == nil {
-			return plan, nil
-		}
-		if err := a.applySnapshotRefusal(ctx, tx, plan, refusal); err != nil {
+		if err := a.noticeFreshSpawn(ctx, tx, plan, refusal); err != nil {
 			return nil, err
 		}
-		plan.restoreDecision = restoreDecision
+		if refusal != nil {
+			plan.restoreDecision = restoreDecision
+		}
 		return plan, nil
 	case sandbox.SpawnActionRestore:
 		// Only reachable when hasSandbox is true (EvaluateSpawnDecision's

@@ -481,27 +481,17 @@ func rotationFallbackWarning(snapshotID string, mintedAt pgtype.Timestamptz) str
 // snapshot (technical plan §35.3's amendment): at gen, the new one, under
 // the deterministic messageId sandbox_rotation_fallback:{retiredGen},
 // which the event store dedupes on, naming the snapshot restored and when
-// it was taken. It is stored, so fetch_history and a reload show it, and
-// broadcast after the commit; it is not posted to any channel. Only the
-// claim that actually restores such a snapshot writes it: a restore
-// downgraded or refused writes its own warning instead, and a fresh spawn
-// writes none -- that is a fresh lineage (§35.5).
+// it was taken. The agent's context is rewound to that snapshot, so it is a
+// continuity warning (recordContinuityWarning, §35.5): stored, so
+// fetch_history and a reload show it, and sent to open pages after the
+// commit; it is not posted to any channel. Only the claim that actually
+// restores such a snapshot writes it: a restore downgraded or refused
+// writes its own warning instead, and a fresh spawn is a fresh lineage,
+// whose own notice says the loss (§35.5) -- so no claim writes both.
 func (a *Actor) recordRotationFallback(ctx context.Context, tx pgx.Tx, gen int, retiredGen int32, snapshotID string, mintedAt pgtype.Timestamptz) error {
-	msg := sandboxws.Warning{
-		Type:      "warning",
-		MessageId: fmt.Sprintf("%s%d", rotationFallbackMessageIDPrefix, retiredGen),
-		SessionId: a.sessionID.String(),
-		Gen:       gen,
-		Message:   rotationFallbackWarning(snapshotID, mintedAt),
-	}
-	raw, err := json.Marshal(msg)
-	if err != nil {
-		return fmt.Errorf("sessionactor: marshal the rotation fallback warning: %w", err)
-	}
-	if _, err := a.appendRawEvent(ctx, tx, "warning", msg.MessageId, raw); err != nil {
-		return fmt.Errorf("sessionactor: append the rotation fallback warning: %w", err)
-	}
-	return nil
+	messageID := fmt.Sprintf("%s%d", rotationFallbackMessageIDPrefix, retiredGen)
+	_, err := a.recordContinuityWarning(ctx, tx, gen, messageID, rotationFallbackWarning(snapshotID, mintedAt))
+	return err
 }
 
 // runwayRuledOutResume reports whether a resume of row's provider object is

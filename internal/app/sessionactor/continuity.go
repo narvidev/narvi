@@ -52,8 +52,25 @@
 // that fails, a stop, a refusal or a deadline with no such evidence leave
 // it, and the next turn sent to the gen carries a recap of its own.
 //
-// Nothing here waits: no state, edge, timer or timeout is added. The notice
-// that tells a person the context was lost is not written here.
+// # One notice for each lost context
+//
+// A person is told once that the session's context was lost, by one
+// persisted warning whose scope is continuity (recordContinuityWarning):
+// stored like every event, so fetch_history, the session's event history
+// and every reload show it, sent to open pages after its commit, never
+// broadcast alone and never posted to a channel. A claim that announces a
+// fresh lineage writes the lineage notice, sandbox_fresh_lineage:{gen}
+// (noticeFreshSpawn), unless a refusal or downgrade of a restore in the
+// same claim was written for the first time: that notice, with the
+// recap's sentence appended, says the loss instead. A retirement that
+// discards a gen's context writes its own notice, with the sentence when a
+// turn was dispatched at or before that gen, and then marks the retired
+// gen (noticeRetiredLoss), so the next fresh claim carries the mark and
+// says nothing more. A carried mark, and a restore marked because its
+// snapshot never received the recap, announce nothing: the loss was
+// announced when the lineage began.
+//
+// Nothing here waits: no state, edge, timer or timeout is added.
 
 package sessionactor
 
@@ -62,12 +79,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/domain/continuity"
 	"github.com/narvidev/narvi/internal/domain/sandbox"
@@ -100,6 +119,10 @@ type freshLineageNote struct {
 	// conversationCleared is whether the claim forgot a recorded
 	// agent-runtime conversation id.
 	conversationCleared bool
+	// notice is the messageId of the notice that announced the loss in
+	// this claim: the lineage notice, or the refusal that stood for it;
+	// "" when the claim announced nothing (noticeFreshSpawn).
+	notice string
 }
 
 // lineageRefusal is the restore a fresh-spawn claim refused, as
@@ -175,6 +198,148 @@ func (a *Actor) decideFreshLineage(
 	return note, nil
 }
 
+// continuityWarningScope is the scope of every warning that tells a reader
+// the agent's working context was lost or rewound (technical plan §35.5,
+// the sandbox-ws warning's scope).
+const continuityWarningScope = "continuity"
+
+// lineageNoticeMessageIDPrefix keys the lineage notice:
+// sandbox_fresh_lineage:{gen}, the gen that starts the fresh lineage.
+const lineageNoticeMessageIDPrefix = "sandbox_fresh_lineage:"
+
+// lineageNoticeMessageID is the lineage notice's messageId for gen.
+func lineageNoticeMessageID(gen int) string {
+	return lineageNoticeMessageIDPrefix + strconv.Itoa(gen)
+}
+
+// recordContinuityWarning writes, in tx, a persisted session warning at
+// gen whose scope is continuity -- one that tells a reader the agent's
+// working context was lost or rewound (technical plan §35.5) -- under
+// messageID, which the event store dedupes on, and reports whether it was
+// stored for the first time. It is stored through appendRawEvent, so
+// fetch_history, the session's event history and every reload show it,
+// and sent to open pages after the commit like every stored event; it is
+// never broadcast alone, and never enqueued to the outbox or posted to a
+// channel.
+func (a *Actor) recordContinuityWarning(ctx context.Context, tx pgx.Tx, gen int, messageID, text string) (bool, error) {
+	scope := continuityWarningScope
+	raw, err := json.Marshal(sandboxws.Warning{
+		Type:      "warning",
+		MessageId: messageID,
+		SessionId: a.sessionID.String(),
+		Gen:       gen,
+		Message:   text,
+		Scope:     &scope,
+	})
+	if err != nil {
+		return false, fmt.Errorf("sessionactor: marshal the continuity warning: %w", err)
+	}
+	inserted, err := a.appendRawEvent(ctx, tx, "warning", messageID, raw)
+	if err != nil {
+		return false, fmt.Errorf("sessionactor: append the continuity warning: %w", err)
+	}
+	return inserted, nil
+}
+
+// lineageNoticeText is the lineage notice of a claim that announced a fresh
+// lineage for cause: why the sandbox was started fresh, what the new one
+// lacks, and the recap its next turn carries. refusal is the restore the
+// claim refused, whose own text it repeats when that refusal's warning was
+// deduped; snapshotID is the snapshot the replaced row recorded, "" for
+// none; dockerRequired is whether the session's environment runs a
+// container daemon, which is never snapshotted (§27.8).
+func lineageNoticeText(cause sandbox.LineageCause, refusal *snapshotRefusal, snapshotID string, dockerRequired bool) string {
+	if refusal != nil {
+		return refusal.warning + continuityRecapNotice
+	}
+	var opening string
+	switch {
+	case cause == sandbox.LineageCauseRotationNoSnapshot:
+		opening = lineageRotationOpening
+	case cause == sandbox.LineageCauseStuckRespawn && snapshotID != "":
+		opening = fmt.Sprintf(lineageStuckSnapshotOpening, snapshotID)
+	case cause == sandbox.LineageCauseStuckRespawn:
+		opening = lineageStuckOpening
+	case dockerRequired:
+		opening = lineageDaemonOpening
+	default:
+		opening = lineageNoSnapshotOpening
+	}
+	return opening + lineageLost + continuityRecapNotice
+}
+
+// noticeFreshSpawn writes, in a fresh-spawn claim's transaction, the one
+// notice the claim owes (technical plan §35.5), plan.lineage being what it
+// decided and refusal the restore it refused, if any. A refused restore's
+// warning is written first, as it always is, with continuityRecapNotice
+// appended when the claim marks: when it is stored for the first time, it
+// is the loss's notice. Otherwise a claim that announces writes the
+// lineage notice at the new gen, sandbox_fresh_lineage:{gen} -- for a
+// refusal deduped, a kept snapshot downgraded again, its text and the
+// sentence. A carried mark announces nothing.
+func (a *Actor) noticeFreshSpawn(ctx context.Context, tx pgx.Tx, plan *spawnPlan, refusal *snapshotRefusal) error {
+	note := plan.lineage
+	if refusal != nil {
+		suffix := ""
+		if note.decision.Mark {
+			suffix = continuityRecapNotice
+		}
+		inserted, err := a.applySnapshotRefusal(ctx, tx, plan, refusal, suffix)
+		if err != nil {
+			return err
+		}
+		if inserted {
+			if note.decision.Announce {
+				note.notice = snapshotRefusalMessageIDPrefix + refusal.snapshotID
+			}
+			return nil
+		}
+	}
+	if !note.decision.Announce {
+		return nil
+	}
+	messageID := lineageNoticeMessageID(plan.gen)
+	text := lineageNoticeText(note.decision.Cause, refusal, note.snapshotID, note.dockerRequired)
+	if _, err := a.recordContinuityWarning(ctx, tx, plan.gen, messageID, text); err != nil {
+		return err
+	}
+	note.notice = messageID
+	return nil
+}
+
+// noticeRetiredLoss writes, in the transaction of a retirement that
+// discards gen's context -- the review checkout's and the repository-hooks
+// gate's (retireGenClearingSnapshot), and the gate's retirement of a gen
+// that was not told to skip the hooks -- the retirement's own notice
+// through write, which is handed the suffix to append and reports whether
+// the notice was stored for the first time. When a turn was dispatched at
+// or before gen, the next fresh claim starts a fresh lineage: the notice
+// says the recap the new sandbox will carry, and once it is stored the
+// retired gen is marked, so that claim carries the mark and writes no
+// notice of its own (sandbox.DecideFreshLineage's carried row). A notice
+// deduped marks nothing, and the claim announces the loss itself.
+func (a *Actor) noticeRetiredLoss(ctx context.Context, tx pgx.Tx, gen int32, write func(suffix string) (bool, error)) error {
+	owed, err := a.stores.turn.WithTx(tx).HasTurnDispatchedBeforeGen(ctx, a.sessionID, gen+1)
+	if err != nil {
+		return fmt.Errorf("sessionactor: read whether a turn was dispatched to the retired gen: %w", err)
+	}
+	suffix := ""
+	if owed {
+		suffix = continuityRecapNotice
+	}
+	inserted, err := write(suffix)
+	if err != nil {
+		return err
+	}
+	if !owed || !inserted {
+		return nil
+	}
+	if err := a.stores.sandbox.WithTx(tx).MarkFreshLineage(ctx, a.sessionID, gen); err != nil {
+		return fmt.Errorf("sessionactor: mark the retired gen's lost context: %w", err)
+	}
+	return nil
+}
+
 // snapshotUnrecapped reports whether row records snapshotID as minted by a
 // gen whose fresh-lineage recap had not reached it
 // (sandboxes.snapshot_recap_owed_id, keyed by the snapshot's id).
@@ -235,7 +400,7 @@ func (a *Actor) logFreshLineage(ctx context.Context, plan *spawnPlan) {
 	fields := []any{
 		"session_id", a.sessionID.String(), "gen", n.gen, "cause", string(n.decision.Cause), "carried", n.decision.Carried,
 		"replaced_gen", n.replacedGen, "replaced_status", n.replacedStatus, "snapshot_id", n.snapshotID,
-		"docker_required", n.dockerRequired, "conversation_cleared", n.conversationCleared,
+		"docker_required", n.dockerRequired, "conversation_cleared", n.conversationCleared, "notice", n.notice,
 	}
 	switch {
 	case n.decision.Announce:
