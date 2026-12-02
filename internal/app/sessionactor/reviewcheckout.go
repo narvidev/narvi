@@ -663,13 +663,27 @@ func (a *Actor) refusePendingTurn(ctx context.Context, tx pgx.Tx, sessionRow sql
 // A snapshot cleared here takes the session's context with it, so its
 // clearing is made visible as a refused restore's is (technical plan
 // §35.5b): one persisted session warning, at the retired gen, through
-// recordSnapshotRefusal, naming the snapshot and why it was discarded.
+// recordSnapshotRefusal, naming the snapshot and why it was discarded. A
+// gen with no snapshot -- checkouts that kept failing need none, on a
+// provider without snapshots or in a session that runs a container
+// daemon -- loses its context all the same: its warning,
+// sandbox_review_checkout_retired:{gen}, names why it was stopped
+// (technical plan §35.5). Either is the notice of that loss, and marks the
+// retired gen (noticeRetiredLoss).
 func (a *Actor) retireGenForCheckout(ctx context.Context, tx pgx.Tx, sandboxRow sqlcgen.Sandbox, target sqlcgen.Turn, verdict turn.CheckoutVerdict) (*retiredGen, error) {
-	retired, err := a.retireGenClearingSnapshot(ctx, tx, sandboxRow, func(snapshotID string) string {
+	retired, err := a.retireGenClearingSnapshot(ctx, tx, sandboxRow, sandbox.LineageCauseCheckoutRetired, func(snapshotID string) string {
 		return checkoutRetirementWarning(sandboxRow, snapshotID, verdict)
 	})
 	if err != nil {
 		return nil, err
+	}
+	if sandboxRow.SnapshotID == nil || *sandboxRow.SnapshotID == "" {
+		if err := a.noticeRetiredLoss(ctx, tx, sandboxRow.Gen, sandbox.LineageCauseCheckoutRetired, func(suffix string) (bool, error) {
+			return a.recordContinuityWarning(ctx, tx, int(sandboxRow.Gen), reviewCheckoutRetiredMessageID(sandboxRow.Gen),
+				checkoutRetirementNoSnapshotWarning(verdict)+suffix)
+		}); err != nil {
+			return nil, err
+		}
 	}
 	if verdict.Retirement == turn.CheckoutRetiredFailing {
 		if _, err := a.stores.turn.WithTx(tx).SetCheckoutRetiredGen(ctx, target.ID, sandboxRow.Gen); err != nil {
@@ -693,15 +707,16 @@ func (a *Actor) retireGenForCheckout(ctx context.Context, tx pgx.Tx, sandboxRow 
 // the sandbox has a snapshot, clears it first, recording warning(snapshotID)
 // as the session warning its discarding owes (recordSnapshotRefusal), so
 // the next gen boots fresh. retireGenForCheckout's and the repository-hooks
-// gate's retirement (repohooksgate.go). That warning is the notice of the
-// fresh lineage the next gen starts (technical plan §35.5): when a turn
-// was dispatched at or before the retired gen, it says the recap the new
-// sandbox carries, and the retired gen is marked, so the next claim
-// carries the mark without a notice of its own (noticeRetiredLoss).
-func (a *Actor) retireGenClearingSnapshot(ctx context.Context, tx pgx.Tx, sandboxRow sqlcgen.Sandbox, warning func(snapshotID string) string) (*retiredGen, error) {
+// gate's retirement (repohooksgate.go), cause naming which. That warning is
+// the notice of the fresh lineage the next gen starts (technical plan
+// §35.5): when a turn was dispatched at or before the retired gen, it says
+// the recap the new sandbox carries, and the retired gen is marked with
+// cause, so the next claim is marked under it without a notice of its own
+// (noticeRetiredLoss). A gen with no snapshot gets its caller's warning.
+func (a *Actor) retireGenClearingSnapshot(ctx context.Context, tx pgx.Tx, sandboxRow sqlcgen.Sandbox, cause sandbox.LineageCause, warning func(snapshotID string) string) (*retiredGen, error) {
 	if sandboxRow.SnapshotID != nil && *sandboxRow.SnapshotID != "" {
 		snapshotID := *sandboxRow.SnapshotID
-		if err := a.noticeRetiredLoss(ctx, tx, sandboxRow.Gen, func(suffix string) (bool, error) {
+		if err := a.noticeRetiredLoss(ctx, tx, sandboxRow.Gen, cause, func(suffix string) (bool, error) {
 			return a.recordSnapshotRefusal(ctx, tx, int(sandboxRow.Gen), snapshotID, warning(snapshotID)+suffix)
 		}); err != nil {
 			return nil, err
@@ -731,6 +746,31 @@ func checkoutRetirementWarning(sandboxRow sqlcgen.Sandbox, snapshotID string, ve
 	}
 	return fmt.Sprintf(opening, snapshotID) +
 		"the sandbox's agent cannot check out the commit a review is asked about, and a restore of the snapshot may bring that agent back (" + recorded + ")." + closing
+}
+
+// reviewCheckoutRetiredMessageIDPrefix keys
+// checkoutRetirementNoSnapshotWarning: sandbox_review_checkout_retired:{retired gen},
+// one per gen retired.
+const reviewCheckoutRetiredMessageIDPrefix = "sandbox_review_checkout_retired:"
+
+// reviewCheckoutRetiredMessageID is checkoutRetirementNoSnapshotWarning's
+// messageId for the retired gen.
+func reviewCheckoutRetiredMessageID(gen int32) string {
+	return fmt.Sprintf("%s%d", reviewCheckoutRetiredMessageIDPrefix, gen)
+}
+
+// checkoutRetirementNoSnapshotWarning is the session warning of a gen
+// retireGenForCheckout retires with no snapshot to discard: why it was
+// stopped, and what the new sandbox lacks. A gen whose agent cannot check
+// out is retired only to discard a snapshot that may restore it, so in
+// practice this is the warning of checkouts that kept failing.
+func checkoutRetirementNoSnapshotWarning(verdict turn.CheckoutVerdict) string {
+	const opening = "This review's sandbox was stopped: "
+	const closing = " A fresh sandbox is starting from the repository. Work that was not pushed, and the agent's own conversation, are not in the new sandbox."
+	if verdict.Retirement == turn.CheckoutRetiredFailing {
+		return opening + "checkouts of the commit this review is asked about kept failing on what the sandbox's worktree holds." + closing
+	}
+	return opening + "the sandbox's agent cannot check out the commit a review is asked about." + closing
 }
 
 // reviewCheckoutOutstanding is §24.9's pre-read asking whether row's turn

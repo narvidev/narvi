@@ -15,6 +15,7 @@ import (
 
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/domain/sandbox"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -314,44 +315,96 @@ func TestContinuityNotice_DowngradeRepeated_LineageNoticeWhenTheRefusalIsDeduped
 	}
 }
 
-// TestContinuityNotice_CheckoutRetirement_OneNoticeThenCarried: the review
-// checkout's retirement of a gen whose snapshot it clears writes its own
-// warning at the retired gen, scope continuity, with the recap's sentence
-// -- a turn was dispatched to that gen -- and marks the retired gen, so
-// the fresh claim that replaces it carries the mark and writes nothing.
-func TestContinuityNotice_CheckoutRetirement_OneNoticeThenCarried(t *testing.T) {
-	ctx := context.Background()
-	pool := newTestPool(t)
-	logs := captureDefaultLoggerLocked(t)
-	f := checkoutFixture(ctx, t, pool, "acme/co-continuity", 7391)
-	seedDispatchedTurn(ctx, t, pool, f.sessionID, 1)
-	seedReviewTurn(ctx, t, f, coHead, nil, true)
-	const snapshotID = "snap-old-agent-continuity"
-	if _, err := narvipg.NewSandboxStore(pool).UpdateSnapshotID(ctx, sqlcgen.UpdateSandboxSnapshotIDParams{
-		SessionID: f.sessionID, SnapshotID: strPtr(snapshotID), SnapshotSuppressedInShadow: true, AgentProtocol: strPtr("1.25.0"),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	rig := newContextRig(ctx, t, pool, f.sessionID, nil)
-
-	deliver(ctx, t, rig.actor, checkoutReady(1, false))
-
-	if rig.provider.restoreCallCount() != 0 || rig.provider.callCount() != 1 {
-		t.Fatalf("restores %d, fresh spawns %d; want the next gen spawned fresh", rig.provider.restoreCallCount(), rig.provider.callCount())
-	}
-	notice := assertOneContinuityNotice(ctx, t, pool, f.sessionID, snapshotRefusalMessageIDPrefix+snapshotID, 1)
-	if !strings.Contains(notice.message, "cannot check out the commit") || !strings.HasSuffix(notice.message, continuityRecapNotice) {
-		t.Fatalf("retirement warning %q, want the retirement's reason closed by the recap's sentence", notice.message)
-	}
-	row, err := narvipg.NewSandboxStore(pool).Get(ctx, f.sessionID)
+// assertMarkedAfterARetirement fails unless the claim that replaced a gen
+// retirement took out marked gen 2 as its own, was logged as a fresh
+// lineage after a retirement under cause, and counted once under cause,
+// never carried, with no other bucket of sandbox_fresh_lineage_total moved
+// since counts.
+func assertMarkedAfterARetirement(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID, logs *lockedLog, counts map[string]int64, cause sandbox.LineageCause) {
+	t.Helper()
+	row, err := narvipg.NewSandboxStore(pool).Get(ctx, sessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.Gen != 2 || row.FreshLineageGen == nil || *row.FreshLineageGen != 2 {
-		t.Fatalf("sandbox at gen %d marked %v, want gen 2 carrying the retired gen's mark", row.Gen, row.FreshLineageGen)
+	if row.Gen != 2 || row.FreshLineageGen == nil || *row.FreshLineageGen != 2 || row.FreshLineageCause != nil {
+		t.Fatalf("sandbox at gen %d marked %v (cause %v), want gen 2 marked by its own claim", row.Gen, row.FreshLineageGen, row.FreshLineageCause)
 	}
-	if line := logs.entry(t, freshLineageCarriedLogMessage); line["gen"] != float64(2) || line["carried"] != true {
-		t.Fatalf("carried line = %v, want gen 2, carried", line)
+	line := logs.entry(t, freshLineageRetiredLogMessage)
+	if line["gen"] != float64(2) || line["cause"] != string(cause) || line["carried"] != false || line["notice"] != "" || line["level"] != "INFO" {
+		t.Fatalf("fresh lineage line = %v, want gen 2 after a retirement, cause %s, not carried, naming no notice, at INFO", line, cause)
+	}
+	if n := lockedLogCount(logs, freshLineageCarriedLogMessage) + lockedLogCount(logs, freshLineageLogMessage); n != 0 {
+		t.Fatalf("%d carried or announced fresh-lineage lines, want none: the retirement announced the loss", n)
+	}
+	if got := countDelta(counts, freshLineageCounts(ctx, t)); len(got) != 1 || got[string(cause)] != 1 {
+		t.Fatalf("sandbox_fresh_lineage_total moved by %v, want %s, not carried, by 1 alone", got, cause)
+	}
+}
+
+// TestContinuityNotice_CheckoutRetirement_OneNoticeThenCarried: the review
+// checkout's retirement writes its own warning at the retired gen, scope
+// continuity, with the recap's sentence -- a turn was dispatched to that
+// gen -- naming why: the snapshot it discards and the agent that cannot
+// check out, or, on a gen with no snapshot, the checkouts that kept
+// failing. It marks the retired gen with its cause, so the fresh claim
+// that replaces it writes nothing, and is logged and counted under
+// checkout_retired, never as a carried lineage.
+func TestContinuityNotice_CheckoutRetirement_OneNoticeThenCarried(t *testing.T) {
+	timeouts := platform.DefaultTimeouts()
+	tests := []struct {
+		name string
+		// snapshot is the retired gen's snapshot, "" for none.
+		snapshot string
+		// capable: the gen's agent can check out; its checkouts then fail.
+		capable   bool
+		messageID string
+		reason    string
+	}{
+		{name: "AnOldAgentWithItsSnapshot", snapshot: "snap-old-agent-continuity",
+			messageID: snapshotRefusalMessageIDPrefix + "snap-old-agent-continuity", reason: "cannot check out the commit"},
+		{name: "FailingCheckoutsWithoutSnapshot", capable: true,
+			messageID: reviewCheckoutRetiredMessageIDPrefix + "1", reason: "checkouts of the commit this review is asked about kept failing"},
+	}
+	for i, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			pool := newTestPool(t)
+			logs := captureDefaultLoggerLocked(t)
+			counts := freshLineageCounts(ctx, t)
+			f := checkoutFixture(ctx, t, pool, fmt.Sprintf("acme/co-continuity-%d", i), int32(7391+i))
+			seedDispatchedTurn(ctx, t, pool, f.sessionID, 1)
+			reviewTurn := seedReviewTurn(ctx, t, f, coHead, nil, true)
+			if tc.snapshot != "" {
+				if _, err := narvipg.NewSandboxStore(pool).UpdateSnapshotID(ctx, sqlcgen.UpdateSandboxSnapshotIDParams{
+					SessionID: f.sessionID, SnapshotID: strPtr(tc.snapshot), SnapshotSuppressedInShadow: true, AgentProtocol: strPtr("1.25.0"),
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rig := newContextRig(ctx, t, pool, f.sessionID, nil)
+
+			deliver(ctx, t, rig.actor, checkoutReady(1, tc.capable))
+			if tc.capable {
+				n := timeouts.ReviewCheckoutFailuresBeforeRetire
+				for k := 1; k <= n; k++ {
+					cmd := lastCheckout(t, rig.commander, k)
+					deliver(ctx, t, rig.actor, checkoutReply(t, cmd, 1, "failed", nil, strp(coHead), strp("fatal: Unable to create '.git/index.lock': File exists.")))
+					if k < n {
+						backdateCheckout(ctx, t, pool, reviewTurn.ID, time.Minute, timeouts.ReviewCheckoutRefetchInterval<<(k-1))
+						settle(ctx, t, rig.actor)
+					}
+				}
+			}
+
+			if rig.provider.restoreCallCount() != 0 || rig.provider.callCount() != 1 {
+				t.Fatalf("restores %d, fresh spawns %d; want the next gen spawned fresh", rig.provider.restoreCallCount(), rig.provider.callCount())
+			}
+			notice := assertOneContinuityNotice(ctx, t, pool, f.sessionID, tc.messageID, 1)
+			if !strings.Contains(notice.message, tc.reason) || !strings.HasSuffix(notice.message, continuityRecapNotice) {
+				t.Fatalf("retirement warning %q, want %q closed by the recap's sentence", notice.message, tc.reason)
+			}
+			assertMarkedAfterARetirement(ctx, t, pool, f.sessionID, logs, counts, sandbox.LineageCauseCheckoutRetired)
+		})
 	}
 }
 
@@ -364,7 +417,8 @@ func TestContinuityNotice_CheckoutRetirement_OneNoticeThenCarried(t *testing.T) 
 // snapshot's warning was already written, so the retirement's is deduped,
 // nothing is marked, and the fresh claim announces the loss itself. A
 // retirement before any turn was dispatched loses nothing: its warning
-// promises no recap, and nothing is marked.
+// promises no recap, and nothing is marked. A claim after a retirement that
+// marked is logged and counted under hooks_retired, never as carried.
 func TestContinuityNotice_HooksGateRetirement_OneNoticeThenCarried(t *testing.T) {
 	tests := []struct {
 		name string
@@ -384,6 +438,8 @@ func TestContinuityNotice_HooksGateRetirement_OneNoticeThenCarried(t *testing.T)
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			pool := newTestPool(t)
+			logs := captureDefaultLoggerLocked(t)
+			counts := freshLineageCounts(ctx, t)
 			fork := repoHooksSessionCases()[2]
 			sessionID, pending, rig := seedRepoHooksReadySession(ctx, t, pool, fork, fmt.Sprintf("hooks-continuity-%d", i), int32(931+i), false)
 			if !tc.noTurnBefore {
@@ -429,6 +485,9 @@ func TestContinuityNotice_HooksGateRetirement_OneNoticeThenCarried(t *testing.T)
 				t.Fatalf("sandbox at gen %d marked %v, want gen 2 marked", row.Gen, row.FreshLineageGen)
 			}
 			if tc.announced {
+				if got := countDelta(counts, freshLineageCounts(ctx, t)); len(got) != 1 || got[string(sandbox.LineageCauseNoSnapshot)] != 1 {
+					t.Fatalf("sandbox_fresh_lineage_total moved by %v, want no_snapshot, announced, by 1 alone", got)
+				}
 				warnings := historyWarnings(ctx, t, pool, sessionID)
 				if len(warnings) != 2 || warnings[0].message != "announced before" || warnings[1].messageID != "sandbox_fresh_lineage:2" ||
 					warnings[1].gen != 2 || warnings[1].scope != continuityWarningScope ||
@@ -445,6 +504,7 @@ func TestContinuityNotice_HooksGateRetirement_OneNoticeThenCarried(t *testing.T)
 			if !strings.Contains(notice.message, "booted with the") || !strings.HasSuffix(notice.message, continuityRecapNotice) {
 				t.Fatalf("retirement warning %q, want the not-told reason closed by the recap's sentence", notice.message)
 			}
+			assertMarkedAfterARetirement(ctx, t, pool, sessionID, logs, counts, sandbox.LineageCauseHooksRetired)
 		})
 	}
 }
@@ -515,4 +575,60 @@ func TestContinuityNotice_UnrecappedSnapshotRestores_NeverAnnouncedAgain(t *test
 	waitForConnecting(ctx, t, rig.pool, rig.sessionID)
 	rig.assertMarked(ctx, t, 4)
 	assertOneContinuityNotice(ctx, t, rig.pool, rig.sessionID, "sandbox_fresh_lineage:2", 2)
+}
+
+// TestContinuityNotice_ReachesAnOpenPageAfterItsCommit: a continuity
+// warning is sent to open pages once the claim that wrote it has
+// committed, like every stored event -- the lineage notice and a refused
+// restore's warning standing for it alike -- once each, as stored.
+func TestContinuityNotice_ReachesAnOpenPageAfterItsCommit(t *testing.T) {
+	tests := []struct {
+		name      string
+		seed      []string
+		messageID string
+	}{
+		{name: "TheLineageNotice", seed: []string{`UPDATE sandboxes SET status = 'failed' WHERE session_id = $1`},
+			messageID: "sandbox_fresh_lineage:2"},
+		{name: "ARefusalStandingForIt", seed: []string{`UPDATE sandboxes SET status = 'stopped', snapshot_id = 'snap-refused-live' WHERE session_id = $1`,
+			`UPDATE sandboxes SET snapshot_provenance_id = snapshot_id, snapshot_agent_protocol = '0.9.0', snapshot_minted_at = now() WHERE session_id = $1`},
+			messageID: snapshotRefusalMessageIDPrefix + "snap-refused-live"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			page := &lockedBroadcaster{}
+			rig := newLineageRig(ctx, t, lineageRigOptions{broadcaster: page, seed: func(ctx context.Context, t *testing.T, rig *lineageRig) {
+				rig.seedEarlierTurn(ctx, t, 1, sqlcgen.TurnStatusCompleted)
+				for _, sql := range tc.seed {
+					rig.exec(ctx, t, sql)
+				}
+			}})
+
+			rig.respawn(ctx, t, "carry on")
+			stored := assertOneContinuityNotice(ctx, t, rig.pool, rig.sessionID, tc.messageID, 2)
+			sentWarnings := func() []historyWarning {
+				page.mu.Lock()
+				defer page.mu.Unlock()
+				var out []historyWarning
+				for _, payload := range page.payloads {
+					var w struct {
+						Type      string  `json:"type"`
+						MessageID string  `json:"messageId"`
+						Gen       int     `json:"gen"`
+						Message   string  `json:"message"`
+						Scope     *string `json:"scope"`
+					}
+					if json.Unmarshal([]byte(payload), &w) == nil && w.Type == "warning" {
+						out = append(out, historyWarning{messageID: w.MessageID, gen: w.Gen, message: w.Message, scope: stringOrEmpty(w.Scope)})
+					}
+				}
+				return out
+			}
+			waitUntil(t, 5*time.Second, func() bool { return len(sentWarnings()) > 0 })
+			settle(ctx, t, rig.actor)
+			if sent := sentWarnings(); len(sent) != 1 || sent[0] != stored {
+				t.Fatalf("warnings sent to the open page %+v, want the stored notice %+v, once", sent, stored)
+			}
+		})
+	}
 }

@@ -77,6 +77,51 @@ func TestUpsertSandboxForSpawn_ClearsTheFreshLineageMark(t *testing.T) {
 	}
 }
 
+// TestMarkSandboxFreshLineage_RecordsARetirementsCause: a retirement's
+// mark records its cause with the mark, a claim's mark records none and
+// replaces a cause left over, and every claim's upsert clears the cause
+// with the mark.
+func TestMarkSandboxFreshLineage_RecordsARetirementsCause(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	store := narvipg.NewSandboxStore(pool)
+	sessionID := createTestSession(ctx, t, pool)
+	if _, err := store.Create(ctx, sessionID); err != nil {
+		t.Fatal(err)
+	}
+	read := func() (gen int32, mark *int32, cause *string) {
+		t.Helper()
+		row, err := store.Get(ctx, sessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.Gen, row.FreshLineageGen, row.FreshLineageCause
+	}
+	if err := store.MarkFreshLineageRetired(ctx, sessionID, 1, "checkout_retired"); err != nil {
+		t.Fatalf("MarkFreshLineageRetired: %v", err)
+	}
+	if gen, mark, cause := read(); mark == nil || *mark != gen || cause == nil || *cause != "checkout_retired" {
+		t.Fatalf("gen %d marked %v with cause %v, want marked for itself, cause checkout_retired", gen, mark, cause)
+	}
+	if err := store.MarkFreshLineage(ctx, sessionID, 1); err != nil {
+		t.Fatalf("MarkFreshLineage: %v", err)
+	}
+	if _, mark, cause := read(); mark == nil || cause != nil {
+		t.Fatalf("a claim's mark left cause %v (mark %v), want none", cause, mark)
+	}
+	if err := store.MarkFreshLineageRetired(ctx, sessionID, 1, "hooks_retired"); err != nil {
+		t.Fatal(err)
+	}
+	token := "token-hash-fresh-lineage-cause"
+	row, err := store.UpsertForSpawn(ctx, sqlcgen.UpsertSandboxForSpawnParams{SessionID: sessionID, TokenHash: &token})
+	if err != nil {
+		t.Fatalf("UpsertForSpawn: %v", err)
+	}
+	if row.Gen != 2 || row.FreshLineageGen != nil || row.FreshLineageCause != nil {
+		t.Fatalf("after the claim: gen %d, mark %v, cause %v; want gen 2, neither", row.Gen, row.FreshLineageGen, row.FreshLineageCause)
+	}
+}
+
 // TestUpdateSandboxSnapshotID_RecordsAnOwedRecapKeyedToTheSnapshot: the
 // statement that records a snapshot records it as owing a recap exactly
 // when the gen that minted it -- the live gen -- is a fresh lineage whose

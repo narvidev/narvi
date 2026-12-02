@@ -7154,7 +7154,9 @@ nothing was ever in progress. Without what follows, nothing tells the user that 
   gen given up on while still spawning, connecting, booting or ready (`stuck_respawn`, a slow
   restore among them), or a dead gen with nothing to restore or resume (`no_snapshot`). A session's
   first gen, a fresh spawn before any turn was dispatched, and a resume never do; a restore does
-  only as the last paragraph says.
+  only as the last paragraph says. A fresh spawn in place of a gen a retirement took out, whose
+  own warning announced the loss (below), is marked under the retirement's cause,
+  `checkout_retired` or `hooks_retired`.
 - **The mark** is `sandboxes.fresh_lineage_gen` (migration 000179), set to the new gen in the
   claim's transaction. It counts only while it equals `gen`, and every claim's upsert clears it, so
   no restore or resume inherits it. A fresh claim that replaces a gen whose mark is still pending —
@@ -7200,9 +7202,13 @@ nothing was ever in progress. Without what follows, nothing tells the user that 
   kept snapshot downgraded again — the lineage notice repeats its text with the sentence. A
   retirement that discards a gen's context — the review checkout's (§21.1), and the
   repository-hooks gate's (§6.4), with or without a snapshot — writes its own warning at the retired
-  gen, with the sentence when a turn was dispatched at or before that gen, and marks the retired
-  gen, so the fresh claim that replaces it carries the mark and writes nothing; a retirement
-  warning that is deduped marks nothing, and that claim announces the loss itself. A carried mark,
+  gen: the discarded snapshot's (`snapshot_restore_refused:{snapshot id}`, §35.5b) or, with none,
+  one naming why the gen was stopped (`sandbox_review_checkout_retired:{gen}` for checkouts that
+  kept failing, `sandbox_repo_hooks_retired:{gen}` for a gen not told to skip the hooks). It carries
+  the sentence when a turn was dispatched at or before that gen, and the retirement then marks the
+  retired gen with its cause (`sandboxes.fresh_lineage_cause`, migration 000181), so the fresh
+  claim that replaces it is marked under that cause and writes nothing; a retirement warning that
+  is deduped marks nothing, and that claim announces the loss itself. A carried mark,
   and a restore marked for an unrecapped snapshot, announce nothing: the loss was announced when the
   lineage began. A rotation's fallback to an older snapshot (§35.3) is a restore and keeps its own
   warning, which rewinds the context and carries the scope too; a rotation with no snapshot to
@@ -7210,7 +7216,11 @@ nothing was ever in progress. Without what follows, nothing tells the user that 
   texts and the carried mark assume the next claim spawns fresh, which holds while no provider
   resumes (both adapters declare `Resume: false`); the first provider that resumes revisits them.
 - **Counted.** Once the claim commits, `sandbox_fresh_lineage_total{cause, carried}` counts every
-  mark, an announced one logged at WARN naming its notice, a carried one at INFO;
+  mark, an announced one logged at WARN naming its notice, a carried one at INFO, one after a
+  retirement at INFO under the retirement's cause. `carried` is true only for a mark taken over
+  from a fresh lineage whose recap never arrived, so every announced loss is counted once with
+  `carried=false`, under the cause that says where it was announced (a restore of an unrecapped
+  snapshot marked again, `unrecapped_snapshot`, is no new loss);
   `turn_continuity_recap_total{outcome}` counts `attached`, `trimmed`, `no_room` and, once the
   evidence clears the mark, `delivered`. §9.3 scenario 19 runs the whole on the real stack.
 
@@ -7293,9 +7303,11 @@ snapshots older than X") and `MinRestorableRuntimeVersion` (none):
   announced once whichever path discards it: §27.8's and §30.4(3)'s restore
   downgrades write theirs through the same helper (`recordSnapshotRefusal`) and keep the snapshot,
   as each always did: a shadow session may leave shadow mode, while a Docker-required session's
-  environment never changes, so its snapshot is downgraded again at every death, without a second
-  warning. The review checkout's retirement of a gen whose snapshot it clears writes one too
-  (§3.3). The warning is in `fetch_history` and the session's event history, so it survives a
+  environment never changes, so its snapshot is downgraded again at every death, and that
+  refusal's warning is not written again: a death after the earlier loss's recap reached its gen is
+  a new loss, which the claim's §35.5 lineage notice announces, repeating the downgrade's text with
+  the recap's sentence. The review checkout's retirement of a gen whose snapshot it clears writes
+  one too (§3.3). The warning is in `fetch_history` and the session's event history, so it survives a
   reload; it is posted to no channel. The fresh lineage it starts is §35.5's: when the claim
   marks one, the warning also says the next turn carries the recap, and stands for that loss's one
   notice.

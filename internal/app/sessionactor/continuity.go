@@ -65,10 +65,10 @@
 // recap's sentence appended, says the loss instead. A retirement that
 // discards a gen's context writes its own notice, with the sentence when a
 // turn was dispatched at or before that gen, and then marks the retired
-// gen (noticeRetiredLoss), so the next fresh claim carries the mark and
-// says nothing more. A carried mark, and a restore marked because its
-// snapshot never received the recap, announce nothing: the loss was
-// announced when the lineage began.
+// gen with its own cause (noticeRetiredLoss), so the next fresh claim is
+// marked under that cause and says nothing more. A carried mark, and a
+// restore marked because its snapshot never received the recap, announce
+// nothing: the loss was announced when the lineage began.
 //
 // Nothing here waits: no state, edge, timer or timeout is added.
 
@@ -98,6 +98,17 @@ import (
 // whose recap has not yet reached it: its mark names it.
 func freshLineagePending(row sqlcgen.Sandbox) bool {
 	return row.FreshLineageGen != nil && *row.FreshLineageGen == row.Gen
+}
+
+// freshLineageRetirement is the cause a retirement recorded with row's
+// mark while the mark counts for its live gen (sandboxes.fresh_lineage_cause),
+// LineageCauseNone when a claim set it or none counts.
+// sandbox.DecideFreshLineage reads only a retirement's cause from it.
+func freshLineageRetirement(row sqlcgen.Sandbox) sandbox.LineageCause {
+	if !freshLineagePending(row) || row.FreshLineageCause == nil {
+		return sandbox.LineageCauseNone
+	}
+	return sandbox.LineageCause(*row.FreshLineageCause)
 }
 
 // freshLineageNote is what a fresh-spawn claim decided about the fresh
@@ -174,6 +185,7 @@ func (a *Actor) decideFreshLineage(
 		note.replacedGen, note.replacedStatus = sandboxRow.Gen, string(sandboxRow.Status)
 		note.snapshotID = stringOrEmpty(sandboxRow.SnapshotID)
 		facts.ReplacedMarkPending = freshLineagePending(sandboxRow)
+		facts.ReplacedMarkRetirement = freshLineageRetirement(sandboxRow)
 		facts.ReplacedLive = replacedLive(sandbox.State(sandboxRow.Status))
 
 		cleared, err := a.stores.session.WithTx(tx).ClearConversationID(ctx, a.sessionID)
@@ -309,16 +321,16 @@ func (a *Actor) noticeFreshSpawn(ctx context.Context, tx pgx.Tx, plan *spawnPlan
 
 // noticeRetiredLoss writes, in the transaction of a retirement that
 // discards gen's context -- the review checkout's and the repository-hooks
-// gate's (retireGenClearingSnapshot), and the gate's retirement of a gen
-// that was not told to skip the hooks -- the retirement's own notice
+// gate's, with or without a snapshot -- the retirement's own notice
 // through write, which is handed the suffix to append and reports whether
 // the notice was stored for the first time. When a turn was dispatched at
 // or before gen, the next fresh claim starts a fresh lineage: the notice
 // says the recap the new sandbox will carry, and once it is stored the
-// retired gen is marked, so that claim carries the mark and writes no
-// notice of its own (sandbox.DecideFreshLineage's carried row). A notice
-// deduped marks nothing, and the claim announces the loss itself.
-func (a *Actor) noticeRetiredLoss(ctx context.Context, tx pgx.Tx, gen int32, write func(suffix string) (bool, error)) error {
+// retired gen is marked with cause, the retirement's, so that claim is
+// marked under it and writes no notice of its own
+// (sandbox.DecideFreshLineage's row 5). A notice deduped marks nothing,
+// and the claim announces the loss itself.
+func (a *Actor) noticeRetiredLoss(ctx context.Context, tx pgx.Tx, gen int32, cause sandbox.LineageCause, write func(suffix string) (bool, error)) error {
 	owed, err := a.stores.turn.WithTx(tx).HasTurnDispatchedBeforeGen(ctx, a.sessionID, gen+1)
 	if err != nil {
 		return fmt.Errorf("sessionactor: read whether a turn was dispatched to the retired gen: %w", err)
@@ -334,7 +346,7 @@ func (a *Actor) noticeRetiredLoss(ctx context.Context, tx pgx.Tx, gen int32, wri
 	if !owed || !inserted {
 		return nil
 	}
-	if err := a.stores.sandbox.WithTx(tx).MarkFreshLineage(ctx, a.sessionID, gen); err != nil {
+	if err := a.stores.sandbox.WithTx(tx).MarkFreshLineageRetired(ctx, a.sessionID, gen, string(cause)); err != nil {
 		return fmt.Errorf("sessionactor: mark the retired gen's lost context: %w", err)
 	}
 	return nil
@@ -374,11 +386,15 @@ func (a *Actor) decideRestoreLineage(ctx context.Context, tx pgx.Tx, sandboxRow 
 	return note, nil
 }
 
-// freshLineageLogMessage, freshLineageCarriedLogMessage and
-// freshLineageRemarkedLogMessage are logFreshLineage's messages.
+// freshLineageLogMessage, freshLineageCarriedLogMessage,
+// freshLineageRetiredLogMessage and freshLineageRemarkedLogMessage are
+// logFreshLineage's messages.
 const (
 	freshLineageLogMessage        = "sessionactor: a fresh lineage: the sandbox was spawned fresh in place of an earlier gen, without the agent's conversation or any work that was not pushed; its first turn carries a recap"
 	freshLineageCarriedLogMessage = "sessionactor: a fresh lineage carried over: the gen it replaces never received its recap, so this one owes it"
+	// freshLineageRetiredLogMessage is a fresh spawn in place of a gen a
+	// retirement took out, whose own warning announced the loss.
+	freshLineageRetiredLogMessage = "sessionactor: a fresh lineage after a retirement: the retired gen's own warning announced the loss, so this claim announces nothing; its first turn carries a recap"
 	// freshLineageRemarkedLogMessage is a restore of a snapshot minted
 	// before its fresh lineage's recap arrived, after the recap reached a
 	// later gen: the restored runtime owes it again.
@@ -387,9 +403,9 @@ const (
 
 // logFreshLineage logs and counts what plan's claim decided about the fresh
 // lineage, after the claim committed (executePlans), never inside it: an
-// announced mark at WARN, a carried one at INFO, and a restore of an
-// unrecapped snapshot marked again at INFO, each on
-// sandbox_fresh_lineage_total. A claim that marked nothing -- a restore of
+// announced mark at WARN, a carried one at INFO, one after a retirement at
+// INFO under the retirement's cause, and a restore of an unrecapped
+// snapshot marked again at INFO, each on sandbox_fresh_lineage_total. A claim that marked nothing -- a restore of
 // any other snapshot, a resume, a session's first spawn, one before any
 // turn was dispatched -- records nothing.
 func (a *Actor) logFreshLineage(ctx context.Context, plan *spawnPlan) {
@@ -407,6 +423,8 @@ func (a *Actor) logFreshLineage(ctx context.Context, plan *spawnPlan) {
 		a.logger.Warn(freshLineageLogMessage, fields...)
 	case n.decision.Carried:
 		a.logger.Info(freshLineageCarriedLogMessage, fields...)
+	case n.decision.Cause.IsRetirement():
+		a.logger.Info(freshLineageRetiredLogMessage, fields...)
 	default:
 		a.logger.Info(freshLineageRemarkedLogMessage, fields...)
 	}

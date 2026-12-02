@@ -134,7 +134,8 @@ RETURNING *;
 -- a snapshot minted before its recap arrived -- marks its new gen
 -- afterwards, in its own transaction (MarkSandboxFreshLineage). Like the
 -- rotation, the mark counts only while it equals gen, so this is hygiene
--- as well.
+-- as well. fresh_lineage_cause, the cause a retirement recorded with its
+-- mark (the sandbox_fresh_lineage_cause migration), goes with it.
 --
 -- A NULL lifetime_seconds is a resume's (planResume): the same provider
 -- object, never younger than it was, so a fresh stamp would be later than
@@ -168,6 +169,7 @@ SET gen = sandboxes.gen + 1,
     heartbeat_ready_seq = NULL,
     heartbeats_since_ready = NULL,
     fresh_lineage_gen = NULL,
+    fresh_lineage_cause = NULL,
     lifetime_deadline_at = CASE
         WHEN sqlc.narg('lifetime_seconds')::integer IS NOT NULL THEN EXCLUDED.lifetime_deadline_at
         WHEN sandboxes.lifetime_deadline_gen = sandboxes.gen THEN sandboxes.lifetime_deadline_at
@@ -368,13 +370,16 @@ WHERE session_id = $1
 -- Technical plan §35.5 (the sandbox_fresh_lineage migration): marks gen as
 -- a fresh lineage whose recap is still owed. The claim that spawns it calls
 -- it in its own transaction, after UpsertSandboxForSpawn created the gen,
--- when sandbox.DecideFreshLineage says Mark; a retirement that writes the
--- notice of the context it discards calls it on the gen it retires, so the
--- next fresh claim carries the mark without a second notice. Guarded on
--- gen, so a mark is only ever written for the gen that is live; it counts
--- only while it equals gen.
+-- when sandbox.DecideFreshLineage says Mark, with no cause; a retirement
+-- that writes the notice of the context it discards calls it on the gen it
+-- retires with its own cause (fresh_lineage_cause, the
+-- sandbox_fresh_lineage_cause migration), so the next fresh claim is
+-- marked under that cause without a second notice. Guarded on gen, so a
+-- mark is only ever written for the gen that is live; it counts only while
+-- it equals gen.
 UPDATE sandboxes
 SET fresh_lineage_gen = gen,
+    fresh_lineage_cause = sqlc.narg('cause'),
     updated_at = now()
 WHERE session_id = sqlc.arg('session_id')
   AND gen = sqlc.arg('gen');
