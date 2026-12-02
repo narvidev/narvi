@@ -35,6 +35,10 @@
 //     restoreconversation.go; §35.5): whether a restored snapshot was
 //     minted under the conversation its prompt will name -- held, differs,
 //     none or unknown -- counted, never acted on.
+//   - The credential windows (BootWindow and PushDeliveryOpen,
+//     credentialwindow.go; §30.4): whether a build sandbox is booting or
+//     its branch is being pushed, the two moments it is served its
+//     session creator's credential rather than the read-only one.
 //
 // Every function here is pure per §11: no I/O, no time.Now(), no
 // randomness. Anything needing "the current time" takes it as an explicit
