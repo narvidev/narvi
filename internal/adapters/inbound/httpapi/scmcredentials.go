@@ -110,6 +110,16 @@
 // write-capable credential, for a session with no use for write at all;
 // the read-only installation token now replaces it, and this handler is
 // no longer given the bot token.
+//
+// A build session's sandbox holds its creator's credential only while it
+// needs one. It makes credentialed git calls at two moments: its boot,
+// which clones and syncs the session's repositories, and the push of a
+// completed turn's branch, which the control plane starts. Outside both
+// (sandbox.BootWindow, sandbox.PushDeliveryOpen) it is served the same
+// read-only installation token a review session is (step 7.5 below). And a
+// credential is served only for a supported source-control host (step
+// 6.2): matching one of the session's own repo hosts is not enough, since
+// a session's repo may name any https host.
 
 package httpapi
 
@@ -253,6 +263,14 @@ type ReadOnlyMinter interface {
 //     the session's own repos don't actually use, e.g. a compromised
 //     in-sandbox dependency probing an arbitrary host via the
 //     credential-helper protocol).
+//     6.2. req.Host is not a supported source-control host
+//     (ports.SupportedSourceControlHosts, compared case-insensitively)
+//     -> 403, the SAME generic body, before any mint and before any
+//     identity is read. The host-scoping check above accepts any host
+//     one of the session's repos names, and session creation accepts a
+//     repo URL on any https host; every credential this endpoint serves
+//     is the supported code host's own, so a request for any other host
+//     is answered with none.
 //     6.5. §30.4's own shadow substitution -- a SINGLE, server-side-only
 //     interception covering every session, review session or not
 //     (§30.4(1): "a dedicated test asserts a review session in shadow
@@ -285,7 +303,8 @@ type ReadOnlyMinter interface {
 //     its spec names for a pull request from a fork too, §30.4) is
 //     refused like any failed mint, but as a 403, with a session-visible
 //     warning naming the repository and the remedy, once per session and
-//     repository (a shadow or build-boot mint gets the same). The
+//     repository (a shadow or build-boot mint gets the same; step 7.5's
+//     does not). The
 //     creator-guard/identity/decrypt path (steps 8-10 below) never runs
 //     for a review session: it exists to find and gate a PER-USER OAuth
 //     credential, which a review session has no legitimate use for at
@@ -294,6 +313,20 @@ type ReadOnlyMinter interface {
 //     established "row absent vs genuine failure" discipline (step 9's
 //     identical distinction, and sessions.Get/sandboxes.Get above) -- and
 //     never a fall-through to steps 8-10.
+//     7.5. Otherwise -- not shadow, not a review session -- the creator's
+//     own credential (steps 8-10) is served only inside one of the two
+//     windows in which a build sandbox makes a credentialed git call:
+//     while it boots (sandbox.BootWindow: spawning, connecting or booting,
+//     never suspect), and while the control plane is pushing the
+//     session's branch (sandbox.PushDeliveryOpen: the turn's push
+//     decision is live and not cancelled, and its delivery is stamped).
+//     Outside both, the request takes step 7's outcome: the read-only
+//     installation token through the SAME scope-checked mint, unrecorded,
+//     since it is no shadow-mode substitution. A repository the GitHub
+//     App is not installed on is still refused 403, but logged only: no
+//     session warning is recorded, since nothing in the sandbox needs to
+//     clone then. A session with no creator (step 8) takes this outcome
+//     too outside the windows; inside them it is refused as before.
 //  8. The session's own created_by is NULL -> 403, the SAME generic body
 //     as steps 6/9/10 -- no bot/service-account fallback exists (§8.11),
 //     nothing further to even check once a session has no creator at all.
@@ -467,6 +500,18 @@ func ScmCredentials(
 			return
 		}
 
+		// Supported-host check (this func's own doc comment step 6.2):
+		// a session's repo may name any https host, and step 6 only asks
+		// that req.Host be one of them. Every credential below is the
+		// supported code host's own, so any other host is refused here,
+		// before any mint and before any identity is read.
+		if !supportedSourceControlHost(req.Host) {
+			logger.Warn("httpapi: scm-credentials: rejecting: requested host is not a supported source-control host",
+				"requested_host", req.Host)
+			writeError(w, http.StatusForbidden, "no usable git credential for this session")
+			return
+		}
+
 		// §30.4's own shadow substitution (this func's own doc comment
 		// step 6.5): a SINGLE interception, server-side only, ahead of
 		// every other branch below -- the review-session rule (step 7)
@@ -537,14 +582,40 @@ func ScmCredentials(
 		// never "not a review session": that would fall through to a
 		// write-capable branch.
 		readOnly := shadow
+		review := false
 		if !readOnly {
 			if _, err := prSessions.GetBySessionID(ctx, sessionID); err == nil {
-				readOnly = true
+				readOnly, review = true, true
 			} else if !errors.Is(err, pgx.ErrNoRows) {
 				logger.Error("httpapi: scm-credentials: get github pr session failed", "error", err)
 				writeError(w, http.StatusInternalServerError, "internal error")
 				return
 			}
+		}
+
+		// A build session's sandbox is served its creator's credential
+		// only while it can need one (this func's own doc comment step
+		// 7.5): while it boots, to clone and sync, and while the control
+		// plane is pushing the session's branch. Its turns run past boot,
+		// and its push is the control plane's own, so at any other time
+		// it is served what a review session is: the read-only
+		// installation token, through the same scope-checked mint below.
+		outsideWindow := false
+		if !readOnly && !sandbox.BootWindow(sandbox.State(sandboxRow.Status)) && !sandbox.PushDeliveryOpen(sandbox.PushDeliveryFacts{
+			SuppressedInShadow: sandboxRow.PendingPushSuppressedInShadow,
+			Cancelled:          sandboxRow.PendingPushCancelled,
+			DeliveryStarted:    sandboxRow.PrDeliveryStartedAt.Valid,
+		}) {
+			readOnly, outsideWindow = true, true
+		}
+		// readOnlyReason names, in every log line below, why the
+		// read-only mint was chosen.
+		readOnlyReason := "shadow or build boot"
+		switch {
+		case review:
+			readOnlyReason = "review session"
+		case outsideWindow:
+			readOnlyReason = "outside the boot and push windows"
 		}
 
 		if readOnly {
@@ -578,28 +649,30 @@ func ScmCredentials(
 			// two copies of a security rule is one that can silently
 			// drift out from under the other's tests.
 			//
-			// A shadow sandbox or a build boot is a shadow-mode
-			// substitution, recorded in the shadow ledger exactly as
-			// §30.6 requires (readonlymint.Mint). A review session on a
-			// live repository is not: it is read-only in every mode, and
-			// the ledger -- the record of what shadow mode suppressed or
-			// substituted, which the shadow operator's summary reads back
-			// -- is not the place for its ordinary clone credential. It
-			// runs the same mint and the same scope check with nothing
-			// recorded (readonlymint.MintUnrecorded), and each outcome is
-			// logged here instead; a ledger failure cannot fail it. A
-			// review session on a shadow repository, or in a build boot,
-			// is a shadow mint like any other and is recorded.
-			reviewOnly := !shadow
+			// Only a shadow-mode substitution is recorded: a shadow
+			// sandbox or a build boot, recorded in the shadow ledger
+			// exactly as §30.6 requires (readonlymint.Mint). A review
+			// session on a live repository is not one -- it is read-only
+			// in every mode -- and neither is a build sandbox outside its
+			// boot and push windows: the ledger, the record of what shadow
+			// mode suppressed or substituted, which the shadow operator's
+			// summary reads back, is not the place for either's ordinary
+			// read-only credential. Both run the same mint and the same
+			// scope check with nothing recorded (readonlymint.
+			// MintUnrecorded), and each outcome is logged here instead; a
+			// ledger failure cannot fail them. A review session on a
+			// shadow repository, or in a build boot, is a shadow mint like
+			// any other and is recorded.
+			recorded := shadow
 			mintCtx, cancel := context.WithTimeout(ctx, timeouts.GitHubAppMintTimeout)
 			var (
 				token   githubapp.Token
 				mintErr error
 			)
-			if reviewOnly {
-				token, mintErr = readonlymint.MintUnrecorded(mintCtx, readOnlyMinter, owner, repoNames)
-			} else {
+			if recorded {
 				token, mintErr = readonlymint.Mint(mintCtx, readOnlyMinter, ledger, owner, repoNames, hostRepoFullNames[0], req.Host, sessionID)
+			} else {
+				token, mintErr = readonlymint.MintUnrecorded(mintCtx, readOnlyMinter, owner, repoNames)
 			}
 			cancel()
 			var refused *readonlymint.ErrRefusedByScopeCheck
@@ -615,10 +688,17 @@ func ScmCredentials(
 				// state someone can fix, not an outage, so it is named
 				// where the session is read (a warning, once per session
 				// and repository) and answered 403, not a bare 500.
+				//
+				// Not for a build sandbox outside its boot and push
+				// windows: it has nothing to clone then, so a warning
+				// that it cannot would tell its session something untrue.
+				// Logged only.
 				notInstalledRepo := notInstalled.Owner + "/" + notInstalled.Repo
 				logger.Warn("httpapi: scm-credentials: refusing: the GitHub App is not installed on the repository this sandbox clones; serving no credential",
-					"repo", notInstalledRepo, "requested_host", req.Host, "review_session", reviewOnly)
-				recordGitHubAppNotInstalledWarning(ctx, events, broadcaster, sessionID, int(sandboxRow.Gen), notInstalledRepo)
+					"repo", notInstalledRepo, "requested_host", req.Host, "read_only_reason", readOnlyReason)
+				if !outsideWindow {
+					recordGitHubAppNotInstalledWarning(ctx, events, broadcaster, sessionID, int(sandboxRow.Gen), notInstalledRepo)
+				}
 				writeError(w, http.StatusForbidden, "no usable git credential for this session")
 				return
 			case errors.As(mintErr, &refused):
@@ -626,7 +706,7 @@ func ScmCredentials(
 				// credential exists to serve.
 				logger.Warn("httpapi: scm-credentials: refusing: minted installation token failed the read-only scope check",
 					"error", mintErr, "requested_host", req.Host, "owner", owner, "repo_names", repoNames,
-					"granted_permissions", refused.GrantedPermissions, "review_session", reviewOnly, "recorded_in_shadow_ledger", !reviewOnly)
+					"granted_permissions", refused.GrantedPermissions, "read_only_reason", readOnlyReason, "recorded_in_shadow_ledger", recorded)
 				writeError(w, http.StatusForbidden, "no usable git credential for this session")
 				return
 			case mintErr != nil:
@@ -636,13 +716,14 @@ func ScmCredentials(
 				// violation the ledger exists to prevent, so it must
 				// never present as a quiet 403.
 				logger.Error("httpapi: scm-credentials: read-only installation token unavailable", "error", mintErr,
-					"requested_host", req.Host, "owner", owner, "repo_names", repoNames, "review_session", reviewOnly)
+					"requested_host", req.Host, "owner", owner, "repo_names", repoNames, "read_only_reason", readOnlyReason)
 				writeError(w, http.StatusInternalServerError, "internal error")
 				return
 			}
-			if reviewOnly {
-				logger.Info("httpapi: scm-credentials: served a pull request review session its read-only installation token",
-					"requested_host", req.Host, "owner", owner, "repo_names", repoNames, "granted_permissions", token.Permissions)
+			if !recorded {
+				logger.Info("httpapi: scm-credentials: served a read-only installation token",
+					"requested_host", req.Host, "owner", owner, "repo_names", repoNames, "granted_permissions", token.Permissions,
+					"read_only_reason", readOnlyReason)
 			}
 
 			writeJSON(w, http.StatusOK, scmCredentialsResponse{
@@ -893,6 +974,19 @@ func sessionHasRepoHost(rawRepos []byte, host string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// supportedSourceControlHost reports whether host case-insensitively
+// equals one of ports.SupportedSourceControlHosts -- the one allowlist
+// every reposource.CheckRepoHost call site uses, asked here of the host a
+// credential request names rather than of a repo URL.
+func supportedSourceControlHost(host string) bool {
+	for _, supported := range ports.SupportedSourceControlHosts() {
+		if strings.EqualFold(host, supported) {
+			return true
+		}
+	}
+	return false
 }
 
 // hostReposUnparseable reports whether any repo on host is one this code
