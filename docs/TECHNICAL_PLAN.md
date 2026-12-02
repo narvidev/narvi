@@ -7895,7 +7895,7 @@ their steps; and a freeze the inbox could not read is shown as unknown, never as
 `NARVI_INGRESS_ENABLED`, `NARVI_OUTBOUND_ENABLED`, `NARVI_MCP_ENABLED`, `NARVI_MCP_CIMD_ENABLED` and
 `NARVI_MCP_DCR_ENABLED` gain a runtime off, set by an administrator in an interactive session with a
 required reason, in one audited write; off behaves as the environment's off, clearing it returns to
-the environment's value and never beyond, an outbound delivery due meanwhile is held as the freeze holds its kinds, and a failed read, a snapshot past its bound, and a process that has not read it yet read as off.
+the environment's value and never beyond, a delivery whose surface's outbound is off (GitHub's under GitHub outbound, Slack's and Linear's under their ingress, on which their outbound rides) is held as the freeze holds its kinds, and a failed read, a snapshot past its bound, and a process that has not read it yet read as off.
 `NARVI_ROLLOUT_MODE` and `NARVI_SHADOW_MODE` stay boot-time, and per-repository switches stay in
 `repo_settings`.
 
@@ -11015,4 +11015,4 @@ before Step 210, and Step 272 after Steps 210 and 211 (Phase 21); 271 and 272 ar
 
 ### 45.4 Phasing
 
-Steps 209-211, Phase 21: accounts and the adapter in either order, then the choice.
+Steps 209-211, Phase 21: accounts and the adapter in either order, then the choice. Step 210 comes after Step 271 (Phase 23, D-14).
