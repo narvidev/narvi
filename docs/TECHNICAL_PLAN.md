@@ -7895,7 +7895,7 @@ their steps; and a freeze the inbox could not read is shown as unknown, never as
 `NARVI_INGRESS_ENABLED`, `NARVI_OUTBOUND_ENABLED`, `NARVI_MCP_ENABLED`, `NARVI_MCP_CIMD_ENABLED` and
 `NARVI_MCP_DCR_ENABLED` gain a runtime off, set by an administrator in an interactive session with a
 required reason, in one audited write; off behaves as the environment's off, clearing it returns to
-the environment's value and never beyond, and a value unreadable past its bound reads as off.
+the environment's value and never beyond, an outbound delivery due meanwhile is held as the freeze holds its kinds, and a failed read, a snapshot past its bound, and a process that has not read it yet read as off.
 `NARVI_ROLLOUT_MODE` and `NARVI_SHADOW_MODE` stay boot-time, and per-repository switches stay in
 `repo_settings`.
 
@@ -11011,7 +11011,7 @@ agent's own process is a guard, not a boundary: the sandbox and the server-side 
 authority, as §45.2 already says of OpenCode's plan guard. pi runs offline, from an agent directory
 the runtime's user cannot write, and a repository's `.pi/`, context files and skills never load (Step 271). §45.3's "never
 changes a running session" has one exception, OpenCode's removal (Step 272). Phasing: Step 271 comes
-before Step 210, and Step 272 after Steps 210 and 211, all in Phase 23.
+before Step 210, and Step 272 after Steps 210 and 211 (Phase 21); 271 and 272 are in Phase 23.
 
 ### 45.4 Phasing
 

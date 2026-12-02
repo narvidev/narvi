@@ -455,12 +455,13 @@ replaced by pi (`@earendil-works/pi-coding-agent`), a smaller harness driven ove
 
 **Why it cannot be defaulted.** OpenCode carries what this design relies on natively (plan mode,
 sub-agents, per-tool permissions), and its behaviour is pinned by real-binary tests across the
-adapter; pi has none of the three and would carry them in a Narvi-owned extension. An upgrade keeps
+adapter; pi has none of the three and would carry them through its per-process tool allowlist, a Narvi-owned
+extension and one process per sub-agent. An upgrade keeps
 that coverage; a replacement trades it for a lighter runtime Narvi controls more of.
 
 **As adopted.** Replace. Step 175's upgrade is closed by this decision and its preservation criteria
 move to Steps 210 and 272. Step 210 builds pi to §45.2's parity, its missing capabilities from its own
-per-process tool allowlist, a Narvi extension and one pi process per sub-agent; Step 271 pins it, runs it offline from a read-only
+per-process tool allowlist, a Narvi extension and one pi process per sub-agent; Step 271 pins it, starts it closed and offline from a read-only
 agent directory and generates the catalogue from it; Step 272 flips the default once the stated
 criteria hold and removes OpenCode within one release. Rejected: upgrading OpenCode; and pi as a
 second runtime beside OpenCode, which would keep two adapters, two catalogues and two sets of
