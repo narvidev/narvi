@@ -56,6 +56,12 @@ type Deps struct {
 
 	PublicBaseURL string
 	PromptTTL     time.Duration
+
+	// EvidenceMaxAge is platform.Timeouts.IdentityEmailEvidenceMaxAge: how
+	// long an identity's verified email counts as evidence for MatchUserIDs
+	// after its provider last confirmed it. MatchUserIDs refuses a zero or
+	// negative value with an error rather than matching no one.
+	EvidenceMaxAge time.Duration
 }
 
 // Resolution is Resolve's own verdict for one inbound event from
@@ -125,11 +131,15 @@ type ProfileEmail struct {
 // definition of a verified email: one whose email is not verified, or a
 // Slack one with no email_checked_at -- made by a binary that took any
 // Slack profile email as verified (migrations/000178). Such a link is not
-// used: LookupLinkedUserID reads it as not linked, Resolve re-checks it
-// before resolving it to anyone, and its email is not evidence for
-// MatchUserIDs (queries/identities.sql's ListVerifiedIdentityUserIDsByEmail
-// and DeleteUncheckedAutoLinkedIdentity name the same rows). A link a
-// person or an admin made (linked_via prompt or admin) is never unchecked.
+// used: LookupLinkedUserID reads it as not linked, and Resolve re-checks it
+// before resolving it to anyone (queries/identities.sql's
+// DeleteUncheckedAutoLinkedIdentity names the same rows). Its email is no
+// evidence for MatchUserIDs either, which counts only a GitHub or OIDC
+// email stamped within EvidenceMaxAge. A link a person or an admin made
+// (linked_via prompt or admin) is never unchecked. Age alone never makes
+// a link unchecked: an automatic link whose email has aged past
+// EvidenceMaxAge still resolves; only its email stops counting as
+// evidence.
 func autoLinkUnchecked(i sqlcgen.Identity) bool {
 	if i.LinkedVia != sqlcgen.IdentityLinkedViaAutoEmail {
 		return false
@@ -238,20 +248,22 @@ func Resolve(ctx context.Context, deps Deps, provider sqlcgen.IdentityProvider, 
 		return createOrReuseLinkPrompt(ctx, deps, provider, externalID)
 	}
 
-	matchedUserIDs, err := MatchUserIDs(ctx, deps, email.Address)
+	match, err := MatchEmail(ctx, deps, email.Address)
 	if err != nil {
-		return Resolution{}, fmt.Errorf("identitylink: match user ids: %w", err)
+		return Resolution{}, fmt.Errorf("identitylink: match email: %w", err)
 	}
 
-	if userIDStr, ok := domainidentitylink.Decide(matchedUserIDs); ok {
+	if match.Verdict == domainidentitylink.VerdictLink {
 		// nil: Resolve's own Slack/Linear callers never have a provider
 		// access token to store on the auto-linked identity row -- see
 		// AutoLink's own accessTokenEncrypted parameter doc comment for
 		// the ONE caller that does (internal/adapters/inbound/auth's own
 		// GitHub-side first-time merge).
-		return AutoLink(ctx, deps, provider, externalID, email, userIDStr, nil)
+		return AutoLink(ctx, deps, provider, externalID, email, match.UserID, nil)
 	}
 
+	// No match, several, or an address another member holds (§13.2): never
+	// guess, the link prompt.
 	return createOrReuseLinkPrompt(ctx, deps, provider, externalID)
 }
 
@@ -358,53 +370,85 @@ func revokeAutoLink(ctx context.Context, deps Deps, existing sqlcgen.Identity, r
 	return true, nil
 }
 
-// MatchUserIDs runs §13.2 step 2's own two lookups (users.primary_email,
-// verified identities.email) and returns the DEDUPLICATED union of user
-// ids either matched -- the same user matching both ways at once (e.g.
-// their GitHub-derived primary_email happens to equal their own Slack
-// profile email, which is ALSO independently verified on some other
-// identity) must still count as exactly one match, never two.
+// EmailMatch is MatchEmail's answer for one verified email.
+type EmailMatch struct {
+	// Verdict is internal/domain/identitylink.Decide's answer.
+	Verdict domainidentitylink.Verdict
+	// UserID names the user to link (VerdictLink) or the member who holds
+	// the address (VerdictHeld); "" otherwise.
+	UserID string
+	// MatchedUserIDs is MatchUserIDs' answer, for an ambiguous refusal's
+	// audit entry.
+	MatchedUserIDs []string
+}
+
+// MatchEmail is §13.2 steps 2-3 for one verified email, the single place
+// both automatic-linking paths decide: Resolve (Slack, Linear) and
+// internal/adapters/inbound/auth's first sign-in (GitHub, OIDC). It reads
+// the users whose recent first-hand evidence carries the email
+// (MatchUserIDs) and every member who holds it as their primary email,
+// ignoring case (UserStore.ListIDsByPrimaryEmail), and lets
+// internal/domain/identitylink.Decide render the verdict: a member's
+// address is never linked to anyone else -- it vetoes a match on another
+// user, and links no one when no evidence names the holder -- and
+// otherwise exactly one match links, never more.
 //
-// Exported (capital M) so internal/adapters/inbound/auth's own OIDC
-// callback (§41.3) can run the EXACT SAME email-based graph
-// merge Resolve's own zero-match branch below does for Slack/Linear,
-// rather than a second, drifting copy of these two lookups -- that
-// caller's own "zero matches" case differs from Resolve's (a brand new
-// sign-in creates a user instead of minting a link prompt), so it cannot
-// just call Resolve itself, but the MATCHING half is identical either
-// way.
+// Exported for internal/adapters/inbound/auth, whose "no match" differs
+// from Resolve's (a first sign-in may create a user instead of sending a
+// link prompt), so it cannot call Resolve itself; the matching is
+// identical either way.
+func MatchEmail(ctx context.Context, deps Deps, email string) (EmailMatch, error) {
+	matched, err := MatchUserIDs(ctx, deps, email)
+	if err != nil {
+		return EmailMatch{}, err
+	}
+	holders, err := deps.Users.ListIDsByPrimaryEmail(ctx, email)
+	if err != nil {
+		return EmailMatch{}, fmt.Errorf("list members holding the email: %w", err)
+	}
+	holderIDs := make([]string, 0, len(holders))
+	for _, h := range holders {
+		holderIDs = append(holderIDs, h.String())
+	}
+	userID, verdict := domainidentitylink.Decide(matched, holderIDs)
+	return EmailMatch{Verdict: verdict, UserID: userID, MatchedUserIDs: matched}, nil
+}
+
+// MatchUserIDs runs §13.2 step 2's evidence lookup: the users whose GitHub
+// or OIDC identity -- one they sign in through, refreshed by their own
+// sign-ins -- carries email, verified, and confirmed within
+// deps.EvidenceMaxAge of the database clock (queries/identities.sql's
+// ListVerifiedIdentityUserIDsByEmail, the one place that rule lives),
+// deduplicated by user id -- one user matching through two identities is
+// still exactly one match. Evidence is first-hand only: a Slack or Linear
+// row never counts, so an automatic link Slack or Linear made on a user's
+// evidence never renews it. users.primary_email is not evidence on its
+// own: an address a provider confirmed long ago, or one seeded from a
+// manifest, links nothing (MatchEmail still keeps it from being linked to
+// anyone else).
+//
+// A zero or negative deps.EvidenceMaxAge is a configuration mistake, and
+// an error here, never a silent "no match": Slack and Linear then leave
+// the actor unlinked, and a sign-in answers 500.
 func MatchUserIDs(ctx context.Context, deps Deps, email string) ([]string, error) {
-	seen := make(map[string]struct{}, 2)
+	if deps.EvidenceMaxAge <= 0 {
+		return nil, fmt.Errorf("identitylink: email evidence max age is %v, want > 0 (platform.Timeouts.IdentityEmailEvidenceMaxAge)", deps.EvidenceMaxAge)
+	}
+
+	ids, err := deps.Identities.ListVerifiedUserIDsByEmail(ctx, email, deps.EvidenceMaxAge)
+	if err != nil {
+		return nil, fmt.Errorf("list verified identity user ids by email: %w", err)
+	}
+
+	seen := make(map[string]struct{}, len(ids))
 	var out []string
-	add := func(id pgtype.UUID) {
+	for _, id := range ids {
 		s := id.String()
 		if _, ok := seen[s]; !ok {
 			seen[s] = struct{}{}
 			out = append(out, s)
 		}
 	}
-
-	byPrimaryEmail, err := deps.Users.GetByPrimaryEmail(ctx, email)
-	switch {
-	case err == nil:
-		add(byPrimaryEmail.ID)
-	case errors.Is(err, pgx.ErrNoRows):
-		// no primary_email match -- fine, the verified-identity-email
-		// half below might still match.
-	default:
-		return nil, fmt.Errorf("get user by primary email: %w", err)
-	}
-
-	// An automatic link awaiting its re-check (autoLinkUnchecked) is left
-	// out by the query itself: its email is no evidence until confirmed.
-	byVerifiedIdentity, err := deps.Identities.ListVerifiedUserIDsByEmail(ctx, email)
-	if err != nil {
-		return nil, fmt.Errorf("list verified identity user ids by email: %w", err)
-	}
-	for _, id := range byVerifiedIdentity {
-		add(id)
-	}
-
 	return out, nil
 }
 
@@ -414,21 +458,22 @@ func MatchUserIDs(ctx context.Context, deps Deps, email string) ([]string, error
 // prompt for this same identity -- a resolved auto-link supersedes an
 // earlier "we couldn't tell yet" prompt.
 //
-// Exported (capital A) for the SAME reason MatchUserIDs above is:
+// Exported (capital A) for the SAME reason MatchEmail above is:
 // internal/adapters/inbound/auth's own resolveFirstTimeIdentity (shared,
 // verbatim, by BOTH the GitHub and OIDC callbacks, §41.3/review round 1
 // findings O1/O2/O9) calls this EXACT function -- never a second copy --
 // once its own caller-supplied email/provider/externalID resolve to
-// exactly one existing user via MatchUserIDs+domain/identitylink.Decide,
+// exactly one existing user via MatchEmail (domain/identitylink.Decide),
 // so a second sign-in through a DIFFERENT provider that happens to share
 // a verified email merges onto the same user row exactly like an
 // unrecognized Slack/Linear identity already does (§13.2 step 3).
 //
 // email.Verified is stored as identities.email_verified exactly as the
 // caller attests it, never assumed: "verified" means the provider vouches
-// for the email under §13.2's definition for that provider, and only a
-// verified email is evidence for matching another identity (MatchUserIDs)
-// or leaves this link usable (autoLinkUnchecked). Resolve passes only a
+// for the email under §13.2's definition for that provider; only a
+// verified email leaves this link usable (autoLinkUnchecked), and only a
+// verified GitHub or OIDC email is evidence for matching another identity
+// (MatchUserIDs) -- a Slack or Linear row never is. Resolve passes only a
 // Verified email -- for Slack, one Slack reports as confirmed, for a full
 // member of this workspace (slackapi.UserEmail.Verified); for Linear, the
 // email Linear returns for the user. The GitHub callback passes its
@@ -437,7 +482,8 @@ func MatchUserIDs(ctx context.Context, deps Deps, email string) ([]string, error
 // carries email_verified true (checked before this is ever called). A
 // Verified email is also stamped email_checked_at, which tells a Slack
 // automatic link made under §13.2's Slack definition from one an older
-// binary made without it (migrations/000178).
+// binary made without it (migrations/000178), and starts a GitHub or OIDC
+// row's evidence; that row's own later sign-ins keep it current.
 //
 // accessTokenEncrypted is nil for every caller except the GitHub-side
 // first-time merge (resolveFirstTimeIdentity's own encryptedToken
@@ -649,7 +695,7 @@ var (
 // candidate set (§13.2's own SECOND fix-pass re-review)
 //
 // One sub-case of createOrReuseLinkPrompt's own "zero or multiple
-// matches -> never guess" branch (identitylink.Decide) is narrower than
+// matches -> never guess" branch (MatchEmail) is narrower than
 // the other: "multiple matches" (createOrReuseLinkPrompt reached via more
 // than one already-matched candidate user id) at least has a small,
 // KNOWN set of legitimate recipients, unlike "zero matches" (any
@@ -658,9 +704,8 @@ var (
 // own candidate ids would shrink (not close) the hijack window for that
 // one sub-case.
 //
-// This was investigated and deliberately NOT implemented here: Decide
-// (internal/domain/identitylink) does not distinguish "zero" from
-// "multiple" in its own return value, createOrReuseLinkPrompt takes no
+// This was investigated and deliberately NOT implemented here:
+// createOrReuseLinkPrompt takes no
 // candidate list parameter today, and identity_link_prompts itself
 // (migrations/000036) has no column to persist one -- landing this would
 // require a new migration, a sqlc-generated column/query change, a new

@@ -34,9 +34,27 @@
 //     created.
 //   - Identity already linked (GetByProviderAndExternalID hits) ->
 //     "returning user" (OutcomeReturningUser): the allowlist is SKIPPED
-//     entirely (§13.1: "evaluated at first sign-in"), the stored
-//     access_token_encrypted is refreshed, a fresh session is minted --
-//     302 to "/".
+//     entirely (§13.1: "evaluated at first sign-in"); the verified primary
+//     email GitHub just presented is recorded on the identity, stamped
+//     now, with the refreshed access_token_encrypted, in one transaction
+//     (identitylink.RefreshSignInEvidence, §13.2 -- a failure answers 500
+//     and mints nothing); a fresh session is minted for the identity's
+//     user -- 302 to "/".
+//   - Identity not linked, the verified email matches exactly one user's
+//     recently confirmed GitHub or OIDC identity email, and no other member
+//     holds it as their primary email -> merged onto that user
+//     (OutcomeAutoLinked), unless that user already has a GitHub identity
+//     (OutcomeSameProviderConflict, 403, audited); more than one match ->
+//     403 (OutcomeAmbiguousMatch), audited. See firsttimeidentity.go.
+//   - Identity not linked, the verified email is some member's primary
+//     email, and the recent evidence does not name that member alone (no
+//     match, or a match on someone else) -> 403 (OutcomeEmailHeld),
+//     audited as identity.github_email_held with provider, external_id and
+//     held_by_user_id: a member's address is never merged onto anyone
+//     else, and never given to a second user either. The recovery is an
+//     admin's force-link of that identity onto the holder. When the holder
+//     already has a GitHub identity, the sign-in is refused as
+//     OutcomeSameProviderConflict instead, as a match on them would be.
 //   - Identity not linked, allowlist check fails on ALL 3 mechanisms
 //     (exact email, email domain, GitHub org membership) -> 403
 //     (OutcomeFirstTimeDenied); no user/identity/session row is ever
@@ -48,9 +66,10 @@
 //     callback.go) -- role = admin iff the verified email is in
 //     InitialAdminEmails, else member; linked_via = "admin", a deliberate,
 //     documented overload (see that function's own comment, a §13.2
-//     hand-off note) -- then a session is minted -- 302 to "/".
+//     hand-off note); the identity's email is stamped email_checked_at --
+//     then a session is minted -- 302 to "/".
 //
-// Either of the last two branches then mints a fresh user_sessions row
+// Every branch that signs someone in then mints a fresh user_sessions row
 // (platform.GenerateToken + HashToken, expires_at = now +
 // timeouts.UserSessionTTL), sets the narvi_auth_session cookie
 // (platform.WithAuthSessionCookie) to the PLAINTEXT token, and redirects
@@ -110,8 +129,8 @@
 //     flow and land back on the magic-link URL afterward.
 //
 // The actual identity auto-linking ALGORITHM (matching a fetched provider
-// profile email against users.primary_email/verified identities.email,
-// auto-linking or creating a magic-link prompt) and the members API both
+// profile email against recently confirmed identity emails, auto-linking
+// or creating a magic-link prompt) and the members API both
 // still live OUTSIDE this package -- internal/app/identitylink and
 // internal/adapters/inbound/{identitylink,httpapi} respectively; this
 // package still only ever links a user to a provider identity at
@@ -174,4 +193,38 @@
 // Slack/Linear algorithm, §13.2 step 3) rather than creating a duplicate
 // account -- oidccallback.go's own NewOIDCCallbackHandler doc comment has
 // the complete outcome table.
+//
+// # §13.2 email evidence
+//
+// Only a GitHub or OIDC identity's verified email counts as evidence for
+// linking another identity -- first-hand, from an identity a person signs
+// in through -- and only while its provider confirmed it within
+// IdentityEmailEvidenceMaxAge; a Slack or Linear row never counts. Every
+// sign-in through either provider therefore records the email its
+// provider presents for the identity it authenticated, never changing the
+// link (identitylink.RefreshSignInEvidence), and the user's primary email
+// follows it when the identity's previous email was verified, unless
+// another member holds that address. A member's primary email is never
+// linked to anyone else: a first sign-in whose email some member holds,
+// without recent evidence naming that member alone, is refused and
+// audited (OutcomeEmailHeld, OIDCOutcomeEmailHeld) with the identity's
+// provider and external_id and the holder, never merged.
+//
+// The recovery is an admin's force-link of the refused identity onto the
+// holder (POST /api/members/{userID}/identities with that provider and
+// externalId); the identity's next sign-in is then a returning one onto
+// the holder. A holder who already has a conflicting identity for the
+// same provider is refused as a same-provider conflict
+// (OutcomeSameProviderConflict, OIDCOutcomeSameProviderConflict), never
+// held, since a force-link would give them two identities of one
+// provider; were an admin ever to force-link one anyway, the member's
+// existing identity for that provider must be unlinked first. After a move
+// to a new OIDC issuer, a member whose old-issuer identity was confirmed
+// within IdentityEmailEvidenceMaxAge is linked automatically at their
+// first sign-in through the new issuer; the others, whose old-issuer row
+// is unstamped or past the limit and can no longer be refreshed, are
+// refused as held until an admin force-links the new subject, so the move
+// needs an admin who can still sign in (through GitHub, or with a session
+// from before the move). Signing in through the original provider first
+// helps only while that provider still presents the held address.
 package auth

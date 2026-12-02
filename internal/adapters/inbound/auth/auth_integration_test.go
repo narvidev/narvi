@@ -921,8 +921,9 @@ func TestCallback_NoVerifiedPrimaryEmail(t *testing.T) {
 // TestOIDCCallback_AmbiguousMatch_Refused (oidc_integration_test.go)
 // covered the OIDC variant. Mirrors that test exactly, one provider over:
 // two existing users each already have their OWN verified identity
-// sharing the SAME email (via Slack, so this test proves the merge logic
-// itself, not merely a users.primary_email collision) -- a first-time
+// sharing the SAME email (via an OIDC sign-in identity, so this test
+// proves the merge logic itself, not merely a users.primary_email
+// collision) -- a first-time
 // GitHub sign-in reporting that same verified email must be refused,
 // never guessed, and audited under auditActionGitHubAmbiguousMatch.
 func TestCallback_AmbiguousMatch_Refused(t *testing.T) {
@@ -948,26 +949,26 @@ func TestCallback_AmbiguousMatch_Refused(t *testing.T) {
 	ambiguousEmail := "gh-ambiguous@example.com"
 	if _, err := rig.identities.Create(ctx, sqlcgen.CreateIdentityParams{
 		UserID:        userA.ID,
-		Provider:      sqlcgen.IdentityProviderSlack,
-		ExternalID:    "gh-ambiguous-slack-a",
+		Provider:      sqlcgen.IdentityProviderOidc,
+		ExternalID:    "https://sso.example|gh-ambiguous-a",
 		Email:         &ambiguousEmail,
 		EmailVerified: true,
-		LinkedVia:     sqlcgen.IdentityLinkedViaAutoEmail,
-		// Checked under §13.2's Slack definition: an automatic Slack link
-		// without email_checked_at is no evidence (migrations/000178).
+		LinkedVia:     sqlcgen.IdentityLinkedViaAdmin,
+		// A sign-in identity confirmed recently: §13.2's evidence is
+		// first-hand (GitHub and OIDC) and stamped within the limit.
 		EmailCheckedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
 	}); err != nil {
 		t.Fatalf("create identity for userA: %v", err)
 	}
 	if _, err := rig.identities.Create(ctx, sqlcgen.CreateIdentityParams{
 		UserID:        userB.ID,
-		Provider:      sqlcgen.IdentityProviderSlack,
-		ExternalID:    "gh-ambiguous-slack-b",
+		Provider:      sqlcgen.IdentityProviderOidc,
+		ExternalID:    "https://sso.example|gh-ambiguous-b",
 		Email:         &ambiguousEmail,
 		EmailVerified: true,
-		LinkedVia:     sqlcgen.IdentityLinkedViaAutoEmail,
-		// Checked under §13.2's Slack definition: an automatic Slack link
-		// without email_checked_at is no evidence (migrations/000178).
+		LinkedVia:     sqlcgen.IdentityLinkedViaAdmin,
+		// A sign-in identity confirmed recently: §13.2's evidence is
+		// first-hand (GitHub and OIDC) and stamped within the limit.
 		EmailCheckedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
 	}); err != nil {
 		t.Fatalf("create identity for userB: %v", err)
