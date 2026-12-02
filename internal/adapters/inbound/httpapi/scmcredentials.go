@@ -115,11 +115,15 @@
 // needs one. It makes credentialed git calls at two moments: its boot,
 // which clones and syncs the session's repositories, and the push of a
 // completed turn's branch, which the control plane starts. Outside both
-// (sandbox.BootWindow, sandbox.PushDeliveryOpen) it is served the same
-// read-only installation token a review session is (step 7.5 below). And a
-// credential is served only for a supported source-control host (step
-// 6.2): matching one of the session's own repo hosts is not enough, since
-// a session's repo may name any https host.
+// (sessionactor.ReadCreatorCredentialWindow: sandbox.BootWindow, which a
+// turn dispatched to the gen ends, and sandbox.PushDeliveryOpen, bounded
+// in time like every other reader of the delivery stamp) it is served the
+// same read-only installation token a review session is (step 7.5
+// below), unless its creator has been disabled or demoted, which is
+// refused at any time (step 9). And a credential is served only for a
+// supported source-control host (step 6.2): matching one of the session's
+// own repo hosts is not enough, since a session's repo may name any https
+// host.
 
 package httpapi
 
@@ -129,6 +133,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -313,28 +318,42 @@ type ReadOnlyMinter interface {
 //     established "row absent vs genuine failure" discipline (step 9's
 //     identical distinction, and sessions.Get/sandboxes.Get above) -- and
 //     never a fall-through to steps 8-10.
-//     7.5. Otherwise -- not shadow, not a review session -- the creator's
-//     own credential (steps 8-10) is served only inside one of the two
-//     windows in which a build sandbox makes a credentialed git call:
-//     while it boots (sandbox.BootWindow: spawning, connecting or booting,
-//     never suspect), and while the control plane is pushing the
-//     session's branch (sandbox.PushDeliveryOpen: the turn's push
-//     decision is live and not cancelled, and its delivery is stamped).
-//     Outside both, the request takes step 7's outcome: the read-only
+//     7.5. Otherwise -- not shadow, not a review session -- step 9's
+//     creator recheck runs first, for a session with a creator, so a
+//     disabled or demoted creator's session is refused whatever the
+//     windows say. Then the creator's own credential (steps 8-10) is
+//     served only inside one of the two windows in which a build sandbox
+//     makes a credentialed git call, read in one statement for the gen
+//     this request authenticated as (sessionactor.
+//     ReadCreatorCredentialWindow; a gen that moved since step 3 is
+//     refused 403, as step 3 would): while it boots (sandbox.BootWindow:
+//     spawning, connecting or booting, or suspect after one of those --
+//     a watchdog can suspect a gen mid-clone -- and only while no turn
+//     has been dispatched to the gen, so no prompt ever runs inside it),
+//     and while the control plane is pushing the session's branch
+//     (sandbox.PushDeliveryOpen: the turn's push decision is live and not
+//     cancelled, and its delivery stamp is less than
+//     MCPStatusDeliveryWindow old on the database's clock, the bound
+//     session.PRDeliveryOpen puts on every reader of that stamp). Outside
+//     both, the request takes step 7's outcome: the read-only
 //     installation token through the SAME scope-checked mint, unrecorded,
 //     since it is no shadow-mode substitution. A repository the GitHub
 //     App is not installed on is still refused 403, but logged only: no
-//     session warning is recorded, since nothing in the sandbox needs to
-//     clone then. A session with no creator (step 8) takes this outcome
-//     too outside the windows; inside them it is refused as before.
+//     session warning is recorded, since nothing in the sandbox clones
+//     outside its boot window (inside it no mint is asked at all). A
+//     session with no creator (step 8), or whose creator has no usable
+//     GitHub identity or token (step 10), takes this outcome too outside
+//     the windows; inside them it is refused as before.
 //  8. The session's own created_by is NULL -> 403, the SAME generic body
 //     as steps 6/9/10 -- no bot/service-account fallback exists (§8.11),
 //     nothing further to even check once a session has no creator at all.
 //  9. OR the session's own created_by user is now Disabled, OR their Role
 //     is now viewer -> 403, the SAME generic body as steps 6/8/10 (M8 audit
-//     finding: re-checked FRESH here, right before step 10's identity/token
-//     lookup even begins -- not the role/disabled state as of session
-//     creation). Calls internal/app/sessionactor's own CheckCreatorGuard
+//     finding: re-checked FRESH, before step 7.5 reads the windows and so
+//     before step 10's identity/token lookup -- not the role/disabled
+//     state as of session creation). It holds inside the windows and
+//     outside them: an offboarded creator's build sandbox is served no
+//     credential at all, not even the read-only one (creatorStillEligible). Calls internal/app/sessionactor's own CheckCreatorGuard
 //     (githubtoken.go) -- the SAME §13.3 viewer-guard threshold
 //     creatorMayGetPRAttribution itself uses, via the SAME shared function
 //     (not a separately-maintained copy) -- see this file's own top
@@ -595,18 +614,41 @@ func ScmCredentials(
 
 		// A build session's sandbox is served its creator's credential
 		// only while it can need one (this func's own doc comment step
-		// 7.5): while it boots, to clone and sync, and while the control
-		// plane is pushing the session's branch. Its turns run past boot,
-		// and its push is the control plane's own, so at any other time
-		// it is served what a review session is: the read-only
+		// 7.5): while its gen boots, to clone and sync, and while the
+		// control plane is pushing the session's branch. Its turns run
+		// past boot, and its push is the control plane's own, so at any
+		// other time it is served what a review session is: the read-only
 		// installation token, through the same scope-checked mint below.
+		//
+		// Before the windows are read, a session with a creator has that
+		// creator re-checked (step 9): a disabled or demoted creator's
+		// session is refused at any time, inside the windows or outside
+		// them, never served even the read-only token. A session with no
+		// creator has no one to re-check; inside the windows step 8
+		// refuses it, outside them it takes the read-only branch.
 		outsideWindow := false
-		if !readOnly && !sandbox.BootWindow(sandbox.State(sandboxRow.Status)) && !sandbox.PushDeliveryOpen(sandbox.PushDeliveryFacts{
-			SuppressedInShadow: sandboxRow.PendingPushSuppressedInShadow,
-			Cancelled:          sandboxRow.PendingPushCancelled,
-			DeliveryStarted:    sandboxRow.PrDeliveryStartedAt.Valid,
-		}) {
-			readOnly, outsideWindow = true, true
+		if !readOnly {
+			if sessionRow.CreatedBy.Valid && !creatorStillEligible(ctx, w, logger, users, sessionRow.CreatedBy) {
+				return
+			}
+			window, err := sessionactor.ReadCreatorCredentialWindow(ctx, sandboxes, sessionID, sandboxRow.Gen, timeouts.MCPStatusDeliveryWindow)
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					// The sandbox moved to another gen since step 3
+					// compared it: this request's gen is no longer
+					// the live one, refused exactly as step 3 would.
+					logger.Warn("httpapi: scm-credentials: rejecting: gen mismatch while reading the credential windows",
+						"presented_gen", sandboxRow.Gen)
+					writeError(w, http.StatusForbidden, "no usable git credential for this session")
+					return
+				}
+				logger.Error("httpapi: scm-credentials: read credential windows failed", "error", err)
+				writeError(w, http.StatusInternalServerError, "internal error")
+				return
+			}
+			if !window.Open() {
+				readOnly, outsideWindow = true, true
+			}
 		}
 		// readOnlyReason names, in every log line below, why the
 		// read-only mint was chosen.
@@ -740,53 +782,9 @@ func ScmCredentials(
 			return
 		}
 
-		// Creator disabled/role recheck (this func's own doc comment step
-		// 8, M8 audit finding): re-read the creator's CURRENT row fresh,
-		// right here, before ever looking up their identity/token below --
-		// calls internal/app/sessionactor's own CheckCreatorGuard
-		// (githubtoken.go), the SAME shared function creatorMayGetPRAttribution
-		// itself now calls (same Disabled-then-Role order, same §13.3
-		// viewer-guard threshold), which already gates the LATER
-		// PR-creation step of this SAME push_complete chain. A session can
-		// outlive the moment its creator was disabled or demoted -- that
-		// function's own doc comment's full rationale applies here
-		// identically, since this endpoint mints the very credential that
-		// later push uses.
-		//
-		// A genuine, unexpected GetByID failure (Err set, ErrNotFound
-		// false) is a 500 -- matching sessions.Get/sandboxes.Get's own
-		// established discipline above, and this SAME handler's own
-		// identities.GetByUserAndProvider handling five lines below --
-		// distinct from the expected "row absent" case (Err set,
-		// ErrNotFound true), which denies exactly like Disabled/Viewer:
-		// this endpoint's own first version of this check logged Warn and
-		// returned 403 unconditionally for ANY GetByID failure, never
-		// distinguishing the two (a nitpick this same audit sweep raised).
-		guard := sessionactor.CheckCreatorGuard(ctx, users, sessionRow.CreatedBy)
-		if guard.Err != nil {
-			if !guard.ErrNotFound {
-				logger.Error("httpapi: scm-credentials: get session creator for disabled/role recheck failed",
-					"error", guard.Err, "user_id", sessionRow.CreatedBy.String())
-				writeError(w, http.StatusInternalServerError, "internal error")
-				return
-			}
-			logger.Warn("httpapi: scm-credentials: session creator row not found for disabled/role recheck; denying",
-				"user_id", sessionRow.CreatedBy.String())
-			writeError(w, http.StatusForbidden, "no usable git credential for this session")
-			return
-		}
-		if guard.Disabled {
-			logger.Warn("httpapi: scm-credentials: session creator is now disabled; refusing credential (audit M8, §13.3 viewer guard parity)",
-				"user_id", sessionRow.CreatedBy.String())
-			writeError(w, http.StatusForbidden, "no usable git credential for this session")
-			return
-		}
-		if guard.Viewer {
-			logger.Warn("httpapi: scm-credentials: session creator is now a viewer; refusing credential (audit M8, §13.3 viewer guard parity)",
-				"user_id", sessionRow.CreatedBy.String())
-			writeError(w, http.StatusForbidden, "no usable git credential for this session")
-			return
-		}
+		// The creator's disabled/role recheck (step 9) already ran, before
+		// the windows were read (creatorStillEligible): a creator who
+		// reaches this point passed it.
 
 		identity, err := identities.GetByUserAndProvider(ctx, sessionRow.CreatedBy, sqlcgen.IdentityProviderGithub)
 		if err != nil {
@@ -853,6 +851,57 @@ func ScmCredentials(
 			ExpiresAt: time.Now().Add(timeouts.ScmCredentialTTL),
 		})
 	}
+}
+
+// creatorStillEligible is step 9 of ScmCredentials' outcome table: the
+// creator's disabled/role recheck (M8 audit finding). It re-reads the
+// creator's CURRENT row fresh, through internal/app/sessionactor's own
+// CheckCreatorGuard (githubtoken.go), the SAME shared function
+// creatorMayGetPRAttribution itself calls (same Disabled-then-Role order,
+// same §13.3 viewer-guard threshold), which already gates the LATER
+// PR-creation step of the same push_complete chain. A session can outlive
+// the moment its creator was disabled or demoted -- that function's own
+// doc comment's full rationale applies here identically, since this
+// endpoint mints the very credential that later push uses. It runs for
+// every build session with a creator before the credential windows are
+// read, so the refusal holds inside the windows and outside them: an
+// offboarded creator's sandbox is served nothing at all.
+//
+// It writes the refusal itself and reports false; true means the caller
+// goes on. A genuine, unexpected GetByID failure (Err set, ErrNotFound
+// false) is a 500 -- matching sessions.Get/sandboxes.Get's own
+// established discipline in the handler -- distinct from the expected
+// "row absent" case (Err set, ErrNotFound true), which denies exactly
+// like Disabled/Viewer: this endpoint's own first version of this check
+// logged Warn and returned 403 unconditionally for ANY GetByID failure,
+// never distinguishing the two (a nitpick the same audit sweep raised).
+func creatorStillEligible(ctx context.Context, w http.ResponseWriter, logger *slog.Logger, users *postgres.UserStore, createdBy pgtype.UUID) bool {
+	guard := sessionactor.CheckCreatorGuard(ctx, users, createdBy)
+	if guard.Err != nil {
+		if !guard.ErrNotFound {
+			logger.Error("httpapi: scm-credentials: get session creator for disabled/role recheck failed",
+				"error", guard.Err, "user_id", createdBy.String())
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return false
+		}
+		logger.Warn("httpapi: scm-credentials: session creator row not found for disabled/role recheck; denying",
+			"user_id", createdBy.String())
+		writeError(w, http.StatusForbidden, "no usable git credential for this session")
+		return false
+	}
+	if guard.Disabled {
+		logger.Warn("httpapi: scm-credentials: session creator is now disabled; refusing credential (audit M8, §13.3 viewer guard parity)",
+			"user_id", createdBy.String())
+		writeError(w, http.StatusForbidden, "no usable git credential for this session")
+		return false
+	}
+	if guard.Viewer {
+		logger.Warn("httpapi: scm-credentials: session creator is now a viewer; refusing credential (audit M8, §13.3 viewer guard parity)",
+			"user_id", createdBy.String())
+		writeError(w, http.StatusForbidden, "no usable git credential for this session")
+		return false
+	}
+	return true
 }
 
 // bearerTokenFromHeader extracts the bearer token from r's Authorization

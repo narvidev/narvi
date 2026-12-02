@@ -92,6 +92,15 @@ type windowCase struct {
 	push    []pushWrite
 	respawn bool
 	status  sqlcgen.SandboxStatus
+	// preSuspect, with status suspect, is the state the gen was
+	// suspected from (sandboxes.pre_suspect_status).
+	preSuspect sqlcgen.SandboxStatus
+	// turnOnGen, when not zero, is the gen a turn was dispatched to
+	// (turns.dispatched_sandbox_gen), written before any respawn.
+	turnOnGen int32
+	// stampAge, when set, backdates the delivery stamp by that Postgres
+	// interval, on the database's clock.
+	stampAge string
 	// ledgerFails makes every shadow ledger write fail.
 	ledgerFails bool
 }
@@ -124,17 +133,23 @@ func runWindowCase(t *testing.T, i int, tc windowCase) windowOutcome {
 	session := createSessionWithGitHubIdentityAndRepos(ctx, t, rig, windowCreatorToken,
 		`[{"name":"`+repoName+`","url":"https://github.com/`+repoFullName+`.git","branch":"feature-x"}]`)
 	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	if tc.turnOnGen != 0 {
+		dispatchTurnToGen(ctx, t, rig, session.ID, tc.turnOnGen)
+	}
 	for _, w := range tc.push {
 		w.apply(ctx, t, rig, session.ID)
+	}
+	if tc.stampAge != "" {
+		if _, err := rig.pool.Exec(ctx, `UPDATE sandboxes SET pr_delivery_started_at = now() - $2::interval WHERE session_id = $1`, session.ID, tc.stampAge); err != nil {
+			t.Fatalf("backdate the delivery stamp: %v", err)
+		}
 	}
 	bearer, gen := "sandbox-bearer-token", "1"
 	if tc.respawn {
 		row := bumpSandboxGen(ctx, t, rig, session.ID, "respawned-bearer-token")
 		bearer, gen = "respawned-bearer-token", fmt.Sprintf("%d", row.Gen)
 	}
-	if tc.status != sqlcgen.SandboxStatusPending {
-		moveSandboxStatus(ctx, t, rig, session.ID, tc.status)
-	}
+	moveSandboxTo(ctx, t, rig, session.ID, tc.status, tc.preSuspect)
 
 	status, got := postScmCredentialsFull(t, rig, session.ID.String(), bearer, gen, "github.com")
 	rows, err := narvipg.NewShadowSCMWriteStore(rig.pool).ListForRepo(ctx, repoFullName, 10)
@@ -142,6 +157,35 @@ func runWindowCase(t *testing.T, i int, tc windowCase) windowOutcome {
 		t.Fatalf("ListForRepo: %v", err)
 	}
 	return windowOutcome{status: status, password: got.Password, minter: minter, ledgerRows: len(rows)}
+}
+
+// dispatchTurnToGen records a turn dispatched to gen, as tryPlanDispatch
+// stamps one (turns.dispatched_at and dispatched_sandbox_gen, in the
+// transaction that commits before the prompt is sent).
+func dispatchTurnToGen(ctx context.Context, t *testing.T, r testRig, sessionID pgtype.UUID, gen int32) {
+	t.Helper()
+	turn, err := r.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionID, Status: sqlcgen.TurnStatusProcessing})
+	if err != nil {
+		t.Fatalf("create turn: %v", err)
+	}
+	if _, err := r.pool.Exec(ctx, `UPDATE turns SET dispatched_at = now(), dispatched_sandbox_gen = $2 WHERE id = $1`, turn.ID, gen); err != nil {
+		t.Fatalf("stamp the turn's dispatch to gen %d: %v", gen, err)
+	}
+}
+
+// moveSandboxTo moves sessionID's sandbox to status; a suspect status
+// records preSuspect as the state it was suspected from, as the watchdog's
+// suspect write does.
+func moveSandboxTo(ctx context.Context, t *testing.T, r testRig, sessionID pgtype.UUID, status, preSuspect sqlcgen.SandboxStatus) {
+	t.Helper()
+	switch {
+	case status == sqlcgen.SandboxStatusSuspect && preSuspect != "":
+		if _, err := r.pool.Exec(ctx, `UPDATE sandboxes SET status = 'suspect', pre_suspect_status = $2 WHERE session_id = $1`, sessionID, preSuspect); err != nil {
+			t.Fatalf("suspect the sandbox from %s: %v", preSuspect, err)
+		}
+	case status != sqlcgen.SandboxStatusPending:
+		moveSandboxStatus(ctx, t, r, sessionID, status)
+	}
 }
 
 // assertCreatorToken: 200 with the creator's own token, and no read-only
@@ -180,14 +224,20 @@ func assertReadOnlyUnrecorded(t *testing.T, got windowOutcome) {
 var livePushInDelivery = []pushWrite{pushDecided(false), deliveryStarted}
 
 // TestScmCredentials_BuildSession_Booting_ServesCreatorToken: every state
-// of the boot window -- spawning, connecting, booting -- is served the
-// creator's own token, which the clone and the boot sync need.
+// of the boot window -- spawning, connecting, booting, and suspect after
+// one of those, since a watchdog can suspect a gen mid-clone -- is served
+// the creator's own token, which the clone and the boot sync need. A turn
+// dispatched to an earlier gen does not close a new gen's boot.
 func TestScmCredentials_BuildSession_Booting_ServesCreatorToken(t *testing.T) {
 	for i, tc := range []windowCase{
 		{name: "spawning", status: sqlcgen.SandboxStatusSpawning},
 		{name: "connecting", status: sqlcgen.SandboxStatusConnecting},
 		{name: "booting", status: sqlcgen.SandboxStatusBooting},
 		{name: "booting, a new gen", respawn: true, status: sqlcgen.SandboxStatusBooting},
+		{name: "suspect, suspected while spawning", status: sqlcgen.SandboxStatusSuspect, preSuspect: sqlcgen.SandboxStatusSpawning},
+		{name: "suspect, suspected while connecting", status: sqlcgen.SandboxStatusSuspect, preSuspect: sqlcgen.SandboxStatusConnecting},
+		{name: "suspect, suspected while booting", status: sqlcgen.SandboxStatusSuspect, preSuspect: sqlcgen.SandboxStatusBooting},
+		{name: "booting, a new gen, a turn dispatched to the previous one", turnOnGen: 1, respawn: true, status: sqlcgen.SandboxStatusBooting},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assertCreatorToken(t, runWindowCase(t, i, tc))
@@ -197,13 +247,16 @@ func TestScmCredentials_BuildSession_Booting_ServesCreatorToken(t *testing.T) {
 
 // TestScmCredentials_BuildSession_PushInDelivery_ServesCreatorToken: while
 // the control plane is pushing the session's branch -- a live push decided
-// and its delivery started -- the sandbox is served the creator's own
+// and its delivery started less than MCPStatusDeliveryWindow (10 minutes)
+// ago on the database's clock -- the sandbox is served the creator's own
 // token, whatever its status.
 func TestScmCredentials_BuildSession_PushInDelivery_ServesCreatorToken(t *testing.T) {
 	for i, tc := range []windowCase{
 		{name: "ready", push: livePushInDelivery, status: sqlcgen.SandboxStatusReady},
 		{name: "snapshotting", push: livePushInDelivery, status: sqlcgen.SandboxStatusSnapshotting},
 		{name: "suspect", push: livePushInDelivery, status: sqlcgen.SandboxStatusSuspect},
+		{name: "ready, a turn dispatched to the gen", turnOnGen: 1, push: livePushInDelivery, status: sqlcgen.SandboxStatusReady},
+		{name: "ready, its stamp nine minutes old", push: livePushInDelivery, stampAge: "9 minutes", status: sqlcgen.SandboxStatusReady},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assertCreatorToken(t, runWindowCase(t, i, tc))
@@ -214,8 +267,10 @@ func TestScmCredentials_BuildSession_PushInDelivery_ServesCreatorToken(t *testin
 // TestScmCredentials_BuildSession_ReadyOutsidePush_ServesReadOnlyToken: a
 // sandbox past its boot with no push in delivery is served the read-only
 // installation token -- including once a push has ended, by push_error or
-// by push_complete, and once a new gen replaced the one a push was sent
-// to.
+// by push_complete, once a new gen replaced the one a push was sent to,
+// and once a delivery that never reported back is older than
+// MCPStatusDeliveryWindow: its stamp still set, but past the bound every
+// reader of it applies.
 func TestScmCredentials_BuildSession_ReadyOutsidePush_ServesReadOnlyToken(t *testing.T) {
 	for i, tc := range []windowCase{
 		{name: "pending", status: sqlcgen.SandboxStatusPending},
@@ -226,6 +281,9 @@ func TestScmCredentials_BuildSession_ReadyOutsidePush_ServesReadOnlyToken(t *tes
 		{name: "ready, live push ended by push_error", push: append(append([]pushWrite{}, livePushInDelivery...), deliveryEnded), status: sqlcgen.SandboxStatusReady},
 		{name: "ready, live push ended by push_complete", push: append(append([]pushWrite{}, livePushInDelivery...), pushConsumed, deliveryEnded), status: sqlcgen.SandboxStatusReady},
 		{name: "ready, a new gen replaced the pushing one", push: livePushInDelivery, respawn: true, status: sqlcgen.SandboxStatusReady},
+		{name: "suspect, suspected while ready", status: sqlcgen.SandboxStatusSuspect, preSuspect: sqlcgen.SandboxStatusReady},
+		{name: "ready, live push in delivery, its stamp eleven minutes old", push: livePushInDelivery, stampAge: "11 minutes", status: sqlcgen.SandboxStatusReady},
+		{name: "ready, live push in delivery, its stamp three hours old", push: livePushInDelivery, stampAge: "3 hours", status: sqlcgen.SandboxStatusReady},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assertReadOnlyUnrecorded(t, runWindowCase(t, i, tc))
@@ -248,6 +306,154 @@ func TestScmCredentials_BuildSession_ShadowOrCancelledPush_ServesReadOnly(t *tes
 		t.Run(tc.name, func(t *testing.T) {
 			assertReadOnlyUnrecorded(t, runWindowCase(t, i, tc))
 		})
+	}
+}
+
+// TestScmCredentials_BuildSession_TurnDispatchedToGen_EndsBootWindow: a
+// turn dispatched to a gen ends that gen's boot window, whatever its
+// status says afterwards -- a suspect gen is dispatched to, and its next
+// frame returns it to the state it was suspected from, booting included.
+// So no prompt ever runs inside the boot window.
+func TestScmCredentials_BuildSession_TurnDispatchedToGen_EndsBootWindow(t *testing.T) {
+	for i, tc := range []windowCase{
+		{name: "spawning", turnOnGen: 1, status: sqlcgen.SandboxStatusSpawning},
+		{name: "connecting", turnOnGen: 1, status: sqlcgen.SandboxStatusConnecting},
+		{name: "booting", turnOnGen: 1, status: sqlcgen.SandboxStatusBooting},
+		{name: "suspect, suspected while booting", turnOnGen: 1, status: sqlcgen.SandboxStatusSuspect, preSuspect: sqlcgen.SandboxStatusBooting},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertReadOnlyUnrecorded(t, runWindowCase(t, i, tc))
+		})
+	}
+}
+
+// TestScmCredentials_SuspectedMidBoot_ServedAsWhileBooting: a sandbox a
+// watchdog suspected mid-boot, with no turn dispatched to it, may still be
+// cloning. A build session's is served its creator's token, as while
+// booting, so a repository the GitHub App is not installed on still
+// clones and no read-only mint is even asked. A read-only request inside
+// that window -- a shadow session's -- whose repository lacks the App is
+// refused with the session warning that names the remedy, once.
+func TestScmCredentials_SuspectedMidBoot_ServedAsWhileBooting(t *testing.T) {
+	for i, tc := range []struct {
+		name   string
+		shadow bool
+		// wantCreator: 200 with the creator's own token and no mint;
+		// otherwise 403 with one warning.
+		wantCreator bool
+	}{
+		{name: "a build session: the creator's token, no mint", wantCreator: true},
+		{name: "a shadow session: refused, the warning recorded", shadow: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			minter := newFakeReadOnlyMinter()
+			broadcaster := &recordingBroadcaster{}
+			rig := newTestRig(t, func(r *testRig) {
+				r.readOnlyMinter = minter
+				r.broadcaster = broadcaster
+			})
+			ctx := context.Background()
+
+			repoName := fmt.Sprintf("midboot-%d-%d", i, time.Now().UnixNano())
+			repoFullName := "window-owner/" + repoName
+			minter.Err = &githubapp.InstallationNotFoundError{Owner: "window-owner", Repo: repoName}
+			session := createSessionWithGitHubIdentityAndRepos(ctx, t, rig, windowCreatorToken,
+				`[{"name":"`+repoName+`","url":"https://github.com/`+repoFullName+`.git","branch":"feature-x"}]`)
+			if tc.shadow {
+				if _, err := rig.repoSettings.UpsertLiveEgressEnabled(ctx, repoFullName, false); err != nil {
+					t.Fatalf("demote %s to shadow: %v", repoFullName, err)
+				}
+			}
+			createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+			moveSandboxTo(ctx, t, rig, session.ID, sqlcgen.SandboxStatusSuspect, sqlcgen.SandboxStatusBooting)
+
+			status, got := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
+			events, err := rig.events.ListForSession(ctx, session.ID, 0, 100)
+			if err != nil {
+				t.Fatalf("list events: %v", err)
+			}
+			warnings := 0
+			for _, e := range events {
+				if e.Type == "warning" {
+					warnings++
+				}
+			}
+			if tc.wantCreator {
+				if status != http.StatusOK || got.Password != windowCreatorToken {
+					t.Fatalf("status = %d, password = %q; want 200 and the creator's own token", status, got.Password)
+				}
+				if minter.CallCount != 0 || warnings != 0 {
+					t.Errorf("%d mints, %d warnings; want none: the creator's token needs no installation", minter.CallCount, warnings)
+				}
+				return
+			}
+			if status != http.StatusForbidden || got.Password != "" {
+				t.Fatalf("status = %d, password = %q; want 403 and no credential", status, got.Password)
+			}
+			if minter.CallCount != 1 || warnings != 1 || len(broadcaster.all()) != 1 {
+				t.Errorf("%d mints, %d warnings, %d broadcasts; want one each", minter.CallCount, warnings, len(broadcaster.all()))
+			}
+		})
+	}
+}
+
+// TestScmCredentials_DisabledOrViewerCreator_RefusedInsideAndOutsideTheWindows:
+// a build session whose creator has been disabled or demoted to viewer is
+// refused, 403, whenever its sandbox asks -- booting, pushing, or outside
+// both windows, where any other build sandbox is served the read-only
+// token. An offboarded creator's sandbox is served no credential at all.
+func TestScmCredentials_DisabledOrViewerCreator_RefusedInsideAndOutsideTheWindows(t *testing.T) {
+	sandboxes := []windowCase{
+		{name: "ready, no push", status: sqlcgen.SandboxStatusReady},
+		{name: "booting", status: sqlcgen.SandboxStatusBooting},
+		{name: "ready, a live push in delivery", push: livePushInDelivery, status: sqlcgen.SandboxStatusReady},
+	}
+	creators := []struct {
+		name  string
+		apply func(ctx context.Context, t *testing.T, r testRig, user pgtype.UUID)
+	}{
+		{name: "disabled", apply: func(ctx context.Context, t *testing.T, r testRig, user pgtype.UUID) {
+			t.Helper()
+			if _, err := r.pool.Exec(ctx, `UPDATE users SET disabled = true WHERE id = $1`, user); err != nil {
+				t.Fatalf("disable the creator: %v", err)
+			}
+		}},
+		{name: "demoted to viewer", apply: func(ctx context.Context, t *testing.T, r testRig, user pgtype.UUID) {
+			t.Helper()
+			if _, err := r.users.UpdateRole(ctx, user, sqlcgen.UserRoleViewer); err != nil {
+				t.Fatalf("demote the creator: %v", err)
+			}
+		}},
+	}
+	for i, sb := range sandboxes {
+		for j, c := range creators {
+			t.Run(c.name+", "+sb.name, func(t *testing.T) {
+				minter := newFakeReadOnlyMinter()
+				rig := newTestRig(t, func(r *testRig) { r.readOnlyMinter = minter })
+				ctx := context.Background()
+
+				repoName := fmt.Sprintf("offboarded-%d-%d-%d", i, j, time.Now().UnixNano())
+				session := createSessionWithGitHubIdentityAndRepos(ctx, t, rig, windowCreatorToken,
+					`[{"name":"`+repoName+`","url":"https://github.com/window-owner/`+repoName+`.git","branch":"feature-x"}]`)
+				createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+				for _, w := range sb.push {
+					w.apply(ctx, t, rig, session.ID)
+				}
+				moveSandboxTo(ctx, t, rig, session.ID, sb.status, "")
+				c.apply(ctx, t, rig, session.CreatedBy)
+
+				status, got := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
+				if status != http.StatusForbidden {
+					t.Errorf("status = %d, want %d", status, http.StatusForbidden)
+				}
+				if got.Username != "" || got.Password != "" {
+					t.Errorf("credential %q/%q served to an offboarded creator's sandbox, want none", got.Username, got.Password)
+				}
+				if minter.CallCount != 0 {
+					t.Errorf("read-only minter called %d times, want 0", minter.CallCount)
+				}
+			})
+		}
 	}
 }
 

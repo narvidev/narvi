@@ -570,6 +570,72 @@ func (q *Queries) GetSandboxBootingElapsed(ctx context.Context, arg GetSandboxBo
 	return elapsed_nanos, err
 }
 
+const getSandboxCredentialWindowFacts = `-- name: GetSandboxCredentialWindowFacts :one
+SELECT s.status,
+       s.pre_suspect_status,
+       s.pending_push_suppressed_in_shadow,
+       s.pending_push_cancelled,
+       s.pr_delivery_started_at,
+       EXISTS (
+           SELECT 1 FROM turns t
+           WHERE t.session_id = s.session_id
+             AND t.dispatched_at IS NOT NULL
+             AND t.dispatched_sandbox_gen = s.gen
+       )::boolean AS turn_dispatched_to_gen,
+       now()::timestamptz AS observed_at
+FROM sandboxes s
+WHERE s.session_id = $1
+  AND s.gen = $2::integer
+`
+
+type GetSandboxCredentialWindowFactsParams struct {
+	SessionID pgtype.UUID `json:"session_id"`
+	Gen       int32       `json:"gen"`
+}
+
+type GetSandboxCredentialWindowFactsRow struct {
+	Status                        SandboxStatus      `json:"status"`
+	PreSuspectStatus              *SandboxStatus     `json:"pre_suspect_status"`
+	PendingPushSuppressedInShadow *bool              `json:"pending_push_suppressed_in_shadow"`
+	PendingPushCancelled          bool               `json:"pending_push_cancelled"`
+	PrDeliveryStartedAt           pgtype.Timestamptz `json:"pr_delivery_started_at"`
+	TurnDispatchedToGen           bool               `json:"turn_dispatched_to_gen"`
+	ObservedAt                    pgtype.Timestamptz `json:"observed_at"`
+}
+
+// Technical plan §30.4: what scm-credentials (internal/adapters/inbound/
+// httpapi, through sessionactor.ReadCreatorCredentialWindow) decides a
+// build sandbox's credential windows on, for the gen the request
+// authenticated as. The boot window: the gen's status, the state a suspect
+// gen was suspected from (pre_suspect_status), and whether any turn has
+// been dispatched to the gen -- a turn ends it, since a prompt must never
+// run inside it. dispatched_sandbox_gen is stamped with dispatched_at, in
+// the transaction that commits before the prompt is sent, and a re-send
+// only ever re-stamps it with the live gen, so for the live gen this
+// answer is exact; dispatched_at IS NOT NULL lets the read use
+// turns_session_dispatched_idx. The push window: the turn's push decision
+// (pending_push_suppressed_in_shadow, pending_push_cancelled) and its
+// delivery stamp (pr_delivery_started_at), with observed_at, now() on the
+// database's clock -- the clock that wrote the stamp -- so the delivery's
+// bound (session.PRDeliveryOpen, MCPStatusDeliveryWindow) is measured on
+// one clock, as GetSandboxPRDelivery's readers measure it. One statement,
+// so one snapshot. Gen-fenced: no row once the sandbox has moved to
+// another gen.
+func (q *Queries) GetSandboxCredentialWindowFacts(ctx context.Context, arg GetSandboxCredentialWindowFactsParams) (GetSandboxCredentialWindowFactsRow, error) {
+	row := q.db.QueryRow(ctx, getSandboxCredentialWindowFacts, arg.SessionID, arg.Gen)
+	var i GetSandboxCredentialWindowFactsRow
+	err := row.Scan(
+		&i.Status,
+		&i.PreSuspectStatus,
+		&i.PendingPushSuppressedInShadow,
+		&i.PendingPushCancelled,
+		&i.PrDeliveryStartedAt,
+		&i.TurnDispatchedToGen,
+		&i.ObservedAt,
+	)
+	return i, err
+}
+
 const getSandboxPRDelivery = `-- name: GetSandboxPRDelivery :one
 SELECT status, gen, pr_delivery_started_at, stop_retire_gen, now()::timestamptz AS observed_at
 FROM sandboxes

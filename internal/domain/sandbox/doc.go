@@ -39,9 +39,10 @@
 //     differs, none or unknown -- counted; the caller then names the
 //     snapshot's conversation whenever one was recorded for it.
 //   - The credential windows (BootWindow and PushDeliveryOpen,
-//     credentialwindow.go; §30.4): whether a build sandbox is booting or
-//     its branch is being pushed, the two moments it is served its
-//     session creator's credential rather than the read-only one.
+//     credentialwindow.go; §30.4): whether a build sandbox's gen is still
+//     booting, with no turn dispatched to it, or its branch is being
+//     pushed, the two moments it is served its session creator's
+//     credential rather than the read-only one.
 //
 // Every function here is pure per §11: no I/O, no time.Now(), no
 // randomness. Anything needing "the current time" takes it as an explicit

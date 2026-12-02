@@ -904,10 +904,12 @@ func TestScmCredentials_DeadSandboxStatus(t *testing.T) {
 // deliberately NOT in the dead-status deny-list -- still succeeds, exactly
 // like wshub's own "Suspect is deliberately not dead" precedent: a
 // sandbox merely suspected of having missed a heartbeat must still be
-// able to mint git credentials. What it is served is the read-only
-// installation token, never its creator's own: suspect is outside the
-// boot window (sandbox.BootWindow fails toward read-only), even for a
-// sandbox suspected mid-boot.
+// able to mint git credentials. What it is served here is the read-only
+// installation token, never its creator's own: a suspect sandbox with no
+// boot state recorded as the one it was suspected from is outside the
+// boot window (sandbox.BootWindow fails toward read-only). One suspected
+// mid-boot, with no turn dispatched to it, is inside it
+// (TestScmCredentials_SuspectedMidBoot_ServedAsWhileBooting).
 func TestScmCredentials_SuspectSandbox_NotDead(t *testing.T) {
 	const plaintextAccessToken = "gho_realGitHubAccessToken"
 	minter := newFakeReadOnlyMinter()

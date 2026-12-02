@@ -2206,6 +2206,70 @@ func TestTimeouts_Validate_MCPStatusDeliveryWindow(t *testing.T) {
 	}
 }
 
+// TestTimeouts_Validate_MCPStatusDeliveryWindow_SecondPushStartsInside
+// proves the link the scm-credentials push window rests on (technical plan
+// §30.4): the second repository's push of a delivery -- after the snapshot
+// mint, the first repository's remote URL read, push and head sha read,
+// and its own remote URL read -- starts inside MCPStatusDeliveryWindow by
+// MinTimeoutMargin, so a delivery of two repositories at their slowest is
+// served the creator's credential for both. A sha discovery limit raised
+// past it is refused even where the one-repository chain still holds.
+func TestTimeouts_Validate_MCPStatusDeliveryWindow_SecondPushStartsInside(t *testing.T) {
+	t.Parallel()
+
+	const chain = "MCPStatusDeliveryWindow > SnapshotMintTimeout + RepoSHADiscoveryTimeout + RepoCloneTimeout + RepoSHADiscoveryTimeout + RepoSHADiscoveryTimeout"
+	const oneRepoChain = "MCPStatusDeliveryWindow > SnapshotMintTimeout + RepoSHADiscoveryTimeout + RepoCloneTimeout + RepoSHADiscoveryTimeout + RepoSHAResolutionTimeout + PRCreateTimeout"
+	inside := func(to platform.Timeouts) time.Duration {
+		return to.SnapshotMintTimeout + 3*to.RepoSHADiscoveryTimeout + to.RepoCloneTimeout
+	}
+	for _, tc := range []struct {
+		name          string
+		mutate        func(*platform.Timeouts)
+		broken        bool
+		oneRepoBroken bool
+	}{
+		{name: "the shipped defaults hold", mutate: func(*platform.Timeouts) {}},
+		{name: "exactly the margin above is accepted", mutate: func(to *platform.Timeouts) {
+			to.MCPStatusDeliveryWindow = inside(*to) + platform.MinTimeoutMargin
+			to.PRCreateTimeout, to.RepoSHAResolutionTimeout = to.RepoSHADiscoveryTimeout, 0
+		}},
+		{name: "one millisecond short of the margin", mutate: func(to *platform.Timeouts) {
+			to.MCPStatusDeliveryWindow = inside(*to) + platform.MinTimeoutMargin - time.Millisecond
+			to.PRCreateTimeout, to.RepoSHAResolutionTimeout = 0, 0
+		}, broken: true},
+		{name: "a sha discovery limit the one-repository chain still holds", mutate: func(to *platform.Timeouts) {
+			to.RepoSHADiscoveryTimeout = 75 * time.Second
+		}, broken: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			to := platform.DefaultTimeouts()
+			tc.mutate(&to)
+			err := to.Validate()
+			var errs []error
+			if joined, ok := err.(interface{ Unwrap() []error }); ok {
+				errs = joined.Unwrap()
+			} else if err != nil {
+				errs = []error{err}
+			}
+			found, oneRepoFound := false, false
+			for _, e := range errs {
+				var inv *platform.TimeoutInvariantError
+				if errors.As(e, &inv) {
+					found = found || inv.Chain == chain
+					oneRepoFound = oneRepoFound || inv.Chain == oneRepoChain
+				}
+			}
+			if found != tc.broken {
+				t.Fatalf("Validate() = %v; link %q broken = %v, want %v", err, chain, found, tc.broken)
+			}
+			if oneRepoFound != tc.oneRepoBroken {
+				t.Fatalf("Validate() = %v; link %q broken = %v, want %v", err, oneRepoChain, oneRepoFound, tc.oneRepoBroken)
+			}
+		})
+	}
+}
+
 // TestDefaultTimeouts_MCPWaitFields pins the bounded wait's shipped values
 // (technical plan §43.20, row 182's piece (b), owner decisions D2 and D4,
 // the latter strengthened by review round 1): a 25-second maximum polled
