@@ -534,9 +534,10 @@ it depends on, the sandbox's boot, runtime and stored transcript, and the inbox,
 and automations.
 *Exit: as the implementation plan's Phase 22 milestone states.*
 
-**Phase 23: Adopted on 2026-12-02 (Steps 266-269; additive)**
-An evaluation bench, a runtime off for the platform switches, a finding's repair scope and defect
-class, and a count of what every guard refuses.
+**Phase 23: Adopted on 2026-12-02 (Steps 266-274; additive)**
+An evaluation bench; a runtime off for the platform switches; a finding's repair scope and defect
+class; a count of what every guard refuses; pi pinned, locked and catalogued, replacing OpenCode;
+a catalogue managed from Settings and a model router in shadow; and one formal model of a turn.
 *Exit: as the implementation plan's Phase 23 milestone states.*
 
 ## 11. Working conventions for the implementing agent
@@ -10998,6 +10999,17 @@ CI, which no mock stands in for.
 `runtime` on a session and on an automation defaults to today's, is validated at creation against
 the runtime's declared capabilities, is recorded on the turn beside `model_id`, and never changes a
 running session.
+
+**Amendment (2026-12-02, owner decision): the second runtime is pi, and it replaces OpenCode.** pi
+(`@earendil-works/pi-coding-agent`) is a harness, not a provider's SDK: it drives the providers itself
+and is controlled over RPC on stdio. It ships without sub-agents, plan mode or a per-tool permission
+model, so what §45.2 requires of a runtime beyond a plain turn comes from a Narvi-owned extension,
+pinned with the runtime: its `tool_call` handler blocks what a turn's mode forbids (edits in plan
+mode, edits outside the sentinel fix's scope), and the verdict tool and the review sub-agents are
+registered through it. A block in the agent's own process is a guard, not a boundary: the sandbox and
+the server-side checks stay the authority, as this section already says of OpenCode's plan guard. A
+repository's own `.pi/` never loads, since an extension is code the runtime executes. OpenCode's
+version bump is dropped; OpenCode is removed once pi holds parity (Steps 270, 271).
 
 ### 45.4 Phasing
 
