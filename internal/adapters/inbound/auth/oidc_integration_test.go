@@ -531,6 +531,20 @@ func TestOIDCCallback_GraphMergesOnVerifiedEmail_AutoLinksExistingUser(t *testin
 	if err != nil {
 		t.Fatalf("create existing user: %v", err)
 	}
+	// The existing user's GitHub sign-in identity, which GitHub confirmed
+	// recently: that, not the primary email, is the evidence (§13.2).
+	sharedEmail := "shared@example.com"
+	if _, err := rig.identities.Create(ctx, sqlcgen.CreateIdentityParams{
+		UserID:         existingUser.ID,
+		Provider:       sqlcgen.IdentityProviderGithub,
+		ExternalID:     "github-merge-existing",
+		Email:          &sharedEmail,
+		EmailVerified:  true,
+		LinkedVia:      sqlcgen.IdentityLinkedViaAdmin,
+		EmailCheckedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+	}); err != nil {
+		t.Fatalf("create existing user's github identity: %v", err)
+	}
 
 	client := newClient(t)
 	state, nonce := doOIDCLogin(t, client, rig.server.URL)
@@ -594,26 +608,26 @@ func TestOIDCCallback_AmbiguousMatch_Refused(t *testing.T) {
 	ambiguousEmail := "ambiguous@example.com"
 	if _, err := rig.identities.Create(ctx, sqlcgen.CreateIdentityParams{
 		UserID:        userA.ID,
-		Provider:      sqlcgen.IdentityProviderSlack,
-		ExternalID:    "slack-a",
+		Provider:      sqlcgen.IdentityProviderGithub,
+		ExternalID:    "github-ambiguous-a",
 		Email:         &ambiguousEmail,
 		EmailVerified: true,
-		LinkedVia:     sqlcgen.IdentityLinkedViaAutoEmail,
-		// Checked under §13.2's Slack definition: an automatic Slack link
-		// without email_checked_at is no evidence (migrations/000178).
+		LinkedVia:     sqlcgen.IdentityLinkedViaAdmin,
+		// A sign-in identity confirmed recently: §13.2's evidence is
+		// first-hand (GitHub and OIDC) and stamped within the limit.
 		EmailCheckedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
 	}); err != nil {
 		t.Fatalf("create identity for userA: %v", err)
 	}
 	if _, err := rig.identities.Create(ctx, sqlcgen.CreateIdentityParams{
 		UserID:        userB.ID,
-		Provider:      sqlcgen.IdentityProviderSlack,
-		ExternalID:    "slack-b",
+		Provider:      sqlcgen.IdentityProviderGithub,
+		ExternalID:    "github-ambiguous-b",
 		Email:         &ambiguousEmail,
 		EmailVerified: true,
-		LinkedVia:     sqlcgen.IdentityLinkedViaAutoEmail,
-		// Checked under §13.2's Slack definition: an automatic Slack link
-		// without email_checked_at is no evidence (migrations/000178).
+		LinkedVia:     sqlcgen.IdentityLinkedViaAdmin,
+		// A sign-in identity confirmed recently: §13.2's evidence is
+		// first-hand (GitHub and OIDC) and stamped within the limit.
 		EmailCheckedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
 	}); err != nil {
 		t.Fatalf("create identity for userB: %v", err)
