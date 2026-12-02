@@ -129,17 +129,23 @@ const (
 // identity onto the holder (POST /api/members/{userID}/identities, body
 // {provider, externalId}): the held audit entry carries exactly that --
 // provider, external_id and held_by_user_id -- and the identity's next
-// sign-in is then a returning one, onto the holder. Moving a deployment to
-// a new OIDC issuer takes this path for every OIDC-only member: their
-// first sign-in through the new issuer finds their old-issuer row
-// unstamped or past the limit, and the old issuer can no longer be signed
-// in through, so each is refused as held until an admin force-links the
-// new subject -- the move needs an admin who can still sign in (through
-// GitHub, or with a session from before the move). Signing in through the
-// original provider first helps only while that provider still presents
-// the held address, which then refreshes the holder's evidence; it never
-// does for a seeded member's manifest address, which no provider
-// confirmed.
+// sign-in is then a returning one, onto the holder. A holder who already
+// has a conflicting identity for the same provider is never held: that
+// sign-in is refused as a same-provider conflict instead, as a match on
+// them would be, since a force-link would give them two identities of one
+// provider; were an admin ever to force-link one anyway, the member's
+// existing identity for that provider must be unlinked first. After a
+// deployment moves to a new OIDC issuer -- a different issuer is no
+// same-provider conflict -- a member whose old-issuer identity was
+// confirmed within IdentityEmailEvidenceMaxAge is linked automatically at
+// their first sign-in through the new issuer; the others (an old-issuer
+// row unstamped or past the limit, which the old issuer can no longer
+// refresh) are refused as held until an admin force-links the new subject,
+// so the move needs an admin who can still sign in (through GitHub, or
+// with a session from before the move). Signing in through the original
+// provider first helps only while that provider still presents the held
+// address, which then refreshes the holder's evidence; it never does for a
+// seeded member's manifest address, which no provider confirmed.
 //
 // # The five branches
 //
@@ -159,9 +165,14 @@ const (
 //     own doc comment for what "conflicting" means per provider.
 //   - A member holds verifiedEmail as their primary email, ignoring case,
 //     and the evidence does not name that member alone (VerdictHeld) ->
-//     refused (firstTimeEmailHeld), audited under heldAuditAction with
-//     provider, external_id and held_by_user_id, best effort like the
-//     ambiguous-match refusal below. checkAllowed is never called.
+//     refused. When the holder already has a conflicting identity for
+//     this same provider, as a same-provider conflict
+//     (firstTimeSameProviderConflict, audited under
+//     sameProviderAuditAction), exactly as a match on them would be;
+//     otherwise as held (firstTimeEmailHeld), audited under
+//     heldAuditAction with provider, external_id and held_by_user_id, best
+//     effort like the ambiguous-match refusal below. checkAllowed is never
+//     called.
 //   - No evidence and no holder (VerdictNone) -> checkAllowed() decides
 //     between createFirstTime (a brand-new user+identity,
 //     firstTimeCreated) and a denial (firstTimeDenied, no row ever
@@ -210,38 +221,14 @@ func resolveFirstTimeIdentity(
 
 	switch match.Verdict {
 	case domainidentitylink.VerdictLink:
-		var matchedUserID pgtype.UUID
-		if err := matchedUserID.Scan(match.UserID); err != nil {
-			return pgtype.UUID{}, 0, fmt.Errorf("auth: parse matched user id: %w", err)
-		}
-
 		// Review round 2, findings P2/P3: never attach a SECOND identity
-		// of the same provider onto matchedUserID -- see
-		// identityConflictsWithExistingProvider's own doc comment for
-		// exactly what "conflicting" means per provider. Checked BEFORE
-		// AutoLink, which has no such guard of its own (identities only
-		// enforces UNIQUE(provider, external_id), never UNIQUE(user_id,
-		// provider), so the INSERT below would otherwise succeed).
-		conflict, err := identityConflictsWithExistingProvider(ctx, deps.identities, matchedUserID, provider, externalID)
+		// of the same provider onto the matched user -- see
+		// refuseSameProviderConflict.
+		refused, err := refuseSameProviderConflict(ctx, deps, match.UserID, provider, externalID, sameProviderAuditAction)
 		if err != nil {
-			return pgtype.UUID{}, 0, fmt.Errorf("auth: check same-provider identity conflict: %w", err)
+			return pgtype.UUID{}, 0, err
 		}
-		if conflict {
-			// Audited exactly like the ambiguous-match refusal below --
-			// same sink (auditlog.Record), same actor_user_id=NULL
-			// (system-driven refusal, no human actor), same
-			// never-block-the-refusal-on-the-audit-write discipline.
-			// Never blocks the refusal on the audit write failing -- the
-			// refusal itself is the safe direction either way; a lost
-			// audit row here is an observability gap, not a security one.
-			auditErr := auditlog.Record(ctx, deps.auditLog, pgtype.UUID{}, sameProviderAuditAction, "identity", externalID, map[string]any{
-				"provider":        string(provider),
-				"external_id":     externalID,
-				"matched_user_id": match.UserID,
-			})
-			if auditErr != nil {
-				_ = auditErr
-			}
+		if refused {
 			return pgtype.UUID{}, firstTimeSameProviderConflict, nil
 		}
 
@@ -261,6 +248,21 @@ func resolveFirstTimeIdentity(
 		return res.UserID, firstTimeAutoLinked, nil
 
 	case domainidentitylink.VerdictHeld:
+		// A holder who already has a conflicting identity for this same
+		// provider -- another GitHub account, or an OIDC subject under the
+		// same issuer -- is refused as a same-provider conflict, exactly as
+		// a match on them would be: the held entry's force-link onto the
+		// holder would give them two identities of one provider. A
+		// different OIDC issuer is no conflict (an issuer move), so that
+		// stays held, for the admin's force-link.
+		refused, err := refuseSameProviderConflict(ctx, deps, match.UserID, provider, externalID, sameProviderAuditAction)
+		if err != nil {
+			return pgtype.UUID{}, 0, err
+		}
+		if refused {
+			return pgtype.UUID{}, firstTimeSameProviderConflict, nil
+		}
+
 		// §13.2: another member's address is never merged onto anyone
 		// else, nor given to a second user. The entry names exactly what
 		// an admin's force-link of this identity onto the holder takes.
@@ -305,6 +307,43 @@ func resolveFirstTimeIdentity(
 		}
 		return createdUserID, firstTimeCreated, nil
 	}
+}
+
+// refuseSameProviderConflict refuses -- audited under auditAction, best
+// effort -- a first-time (provider, externalID) identity that would give
+// userIDStr a SECOND identity of the same provider
+// (identityConflictsWithExistingProvider): the user the email matches, or
+// the member who holds it. Reports whether it refused. Audited exactly
+// like the ambiguous-match refusal -- same sink (auditlog.Record), same
+// actor_user_id=NULL (system-driven refusal, no human actor), same
+// never-block-the-refusal-on-the-audit-write discipline: the refusal
+// itself is the safe direction either way; a lost audit row here is an
+// observability gap, not a security one. Checked BEFORE AutoLink, which
+// has no such guard of its own (identities only enforces
+// UNIQUE(provider, external_id), never UNIQUE(user_id, provider)), and
+// before a held refusal, whose force-link would attach that second
+// identity just the same.
+func refuseSameProviderConflict(ctx context.Context, deps firstTimeIdentityDeps, userIDStr string, provider sqlcgen.IdentityProvider, externalID, auditAction string) (bool, error) {
+	var userID pgtype.UUID
+	if err := userID.Scan(userIDStr); err != nil {
+		return false, fmt.Errorf("auth: parse matched user id: %w", err)
+	}
+	conflict, err := identityConflictsWithExistingProvider(ctx, deps.identities, userID, provider, externalID)
+	if err != nil {
+		return false, fmt.Errorf("auth: check same-provider identity conflict: %w", err)
+	}
+	if !conflict {
+		return false, nil
+	}
+	auditErr := auditlog.Record(ctx, deps.auditLog, pgtype.UUID{}, auditAction, "identity", externalID, map[string]any{
+		"provider":        string(provider),
+		"external_id":     externalID,
+		"matched_user_id": userIDStr,
+	})
+	if auditErr != nil {
+		_ = auditErr
+	}
+	return true, nil
 }
 
 // identityConflictsWithExistingProvider reports whether matchedUserID

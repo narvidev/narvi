@@ -36,7 +36,8 @@
 //     user id. A Slack or Linear row never counts, so an automatic link
 //     never renews the evidence it was made on; users.primary_email is not
 //     evidence on its own, and neither is a row with no email_checked_at
-//     (a sign-in row from before sign-ins stamped theirs). MatchEmail also
+//     (a sign-in row created before sign-ins stamped theirs, other than by
+//     a first-sign-in merge, which AutoLink always stamped). MatchEmail also
 //     reads every member holding the email as their primary email
 //     (postgres.UserStore.ListIDsByPrimaryEmail).
 //  3. internal/domain/identitylink.Decide renders the pure verdict: a

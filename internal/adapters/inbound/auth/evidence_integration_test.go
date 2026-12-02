@@ -281,14 +281,6 @@ func TestFirstSignIn_StampsEvidence(t *testing.T) {
 	}
 }
 
-// heldIdentity is an identity of the holder carrying the presented email:
-// verified or not, stamped agedEvidence ago when stamped.
-type heldIdentity struct {
-	provider sqlcgen.IdentityProvider
-	verified bool
-	stamped  bool
-}
-
 // signInTarget is one provider's first sign-in against a fresh rig, with
 // what a test reads back about it.
 type signInTarget struct {
@@ -334,15 +326,29 @@ func newSignInTarget(t *testing.T, provider string, allowlist auth.AllowlistConf
 // with the generic 403 and audited with the holder, through either
 // provider: never merged onto the holder, never a second user. The
 // allowlist allows the address, so the refusal is the held check's own.
+// When the holder already has an identity of the signing-in provider
+// (seeding writes a GitHub one; an OIDC one counts only under the same
+// issuer), the refusal is the same-provider conflict instead, naming the
+// holder, as on main: a force-link would give them two of one provider.
 func TestFirstSignIn_EmailHeldWithoutCurrentEvidenceIsRefused(t *testing.T) {
 	const email = "held@example.com"
+	type holderIdentity struct {
+		// provider is fixed when set ("seeded" writes a GitHub row);
+		// otherwise sameProvider picks the signing-in provider or the other
+		// one, an OIDC row then sitting under the signing-in issuer.
+		provider     sqlcgen.IdentityProvider
+		sameProvider bool
+		verified     bool
+		stamped      bool
+	}
 	holders := []struct {
 		name     string
 		primary  string
-		identity *heldIdentity
+		identity *holderIdentity
 	}{
-		{name: "seeded", primary: email, identity: &heldIdentity{provider: sqlcgen.IdentityProviderGithub}},
-		{name: "aged-out sign-in", primary: email, identity: &heldIdentity{provider: sqlcgen.IdentityProviderGithub, verified: true, stamped: true}},
+		{name: "seeded", primary: email, identity: &holderIdentity{provider: sqlcgen.IdentityProviderGithub}},
+		{name: "aged-out sign-in of the other provider", primary: email, identity: &holderIdentity{verified: true, stamped: true}},
+		{name: "aged-out sign-in of the same provider", primary: email, identity: &holderIdentity{sameProvider: true, verified: true, stamped: true}},
 		{name: "another case", primary: strings.ToUpper(email)},
 	}
 	for _, provider := range []string{"github", "oidc"} {
@@ -355,10 +361,28 @@ func TestFirstSignIn_EmailHeldWithoutCurrentEvidenceIsRefused(t *testing.T) {
 				if err != nil {
 					t.Fatalf("create holder: %v", err)
 				}
+				conflict := false
 				if spec := holder.identity; spec != nil {
+					idProvider := spec.provider
+					if idProvider == "" {
+						idProvider = sqlcgen.IdentityProviderGithub
+						if (provider == "oidc") == spec.sameProvider {
+							idProvider = sqlcgen.IdentityProviderOidc
+						}
+					}
+					externalID := "holder-github"
+					if idProvider == sqlcgen.IdentityProviderOidc {
+						// Under the signing-in rig's issuer for a GitHub sign-in
+						// too: a GitHub sign-in never conflicts with an OIDC row.
+						externalID = strings.SplitN(target.externalID, "|", 2)[0] + "|holder"
+						if provider == "github" {
+							externalID = "https://old-issuer.example|holder"
+						}
+					}
+					conflict = string(idProvider) == provider
 					e := email
 					row, err := narvipg.NewIdentityStore(target.pool).Create(ctx, sqlcgen.CreateIdentityParams{
-						UserID: holderUser.ID, Provider: spec.provider, ExternalID: "holder-identity",
+						UserID: holderUser.ID, Provider: idProvider, ExternalID: externalID,
 						Email: &e, EmailVerified: spec.verified, LinkedVia: sqlcgen.IdentityLinkedViaAdmin,
 					})
 					if err != nil {
@@ -381,7 +405,10 @@ func TestFirstSignIn_EmailHeldWithoutCurrentEvidenceIsRefused(t *testing.T) {
 					t.Errorf("identity for the refused sign-in = %+v (%v), want none", row, err)
 				}
 
-				action := "identity." + provider + "_email_held"
+				action, holderKey := "identity."+provider+"_email_held", "held_by_user_id"
+				if conflict {
+					action, holderKey = "identity."+provider+"_already_linked", "matched_user_id"
+				}
 				rows := getAuditLogRowsForResource(ctx, t, target.pool, "identity", target.externalID)
 				if len(rows) != 1 || rows[0].Action != action {
 					t.Fatalf("audit rows for the refusal = %+v, want exactly one %s", rows, action)
@@ -389,12 +416,9 @@ func TestFirstSignIn_EmailHeldWithoutCurrentEvidenceIsRefused(t *testing.T) {
 				if rows[0].ActorUserID.Valid {
 					t.Errorf("actor = %v, want none", rows[0].ActorUserID)
 				}
-				var detail map[string]any
-				if err := json.Unmarshal(rows[0].DetailJson, &detail); err != nil {
-					t.Fatalf("decode detail: %v", err)
-				}
-				if detail["held_by_user_id"] != holderUser.ID.String() || detail["provider"] != provider || detail["external_id"] != target.externalID {
-					t.Errorf("detail = %v, want held_by_user_id %v, provider %s, external_id %s", detail, holderUser.ID, provider, target.externalID)
+				detail := auditDetailOf(t, rows[0])
+				if detail[holderKey] != holderUser.ID.String() || detail["provider"] != provider || detail["external_id"] != target.externalID {
+					t.Errorf("detail = %v, want %s %v, provider %s, external_id %s", detail, holderKey, holderUser.ID, provider, target.externalID)
 				}
 			})
 		}
@@ -585,9 +609,11 @@ func slackDepsOnPool(pool *pgxpool.Pool) identitylink.Deps {
 // V's address and M signs in again, which stamps it on M's GitHub
 // identity. From then on, recent evidence names M for V's address, but V
 // holds it: V's new Slack account gets the link prompt, and V's first
-// sign-in under a new OIDC subject is refused -- as held when V's own
-// evidence has aged out, as ambiguous when it is still recent. Neither
-// ever lands on M, and M's primary email does not move onto V's address.
+// sign-in under a new OIDC subject is refused -- as a same-provider
+// conflict naming V when V's own evidence has aged out (V already has an
+// identity under that issuer, so a force-link onto V would give V two), as
+// ambiguous when it is still recent. Neither ever lands on M, and M's
+// primary email does not move onto V's address.
 func TestFirstSignIn_AnAddressAnotherMemberHoldsIsNeverMerged(t *testing.T) {
 	const (
 		emailM = "member-m@example.com"
@@ -598,7 +624,7 @@ func TestFirstSignIn_AnAddressAnotherMemberHoldsIsNeverMerged(t *testing.T) {
 		ageV       bool
 		wantAction string
 	}{
-		{"the holder's own evidence aged out", true, "identity.oidc_email_held"},
+		{"the holder's own evidence aged out", true, "identity.oidc_already_linked"},
 		{"the holder's own evidence still recent", false, "identity.oidc_ambiguous_match"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -660,9 +686,9 @@ func TestFirstSignIn_AnAddressAnotherMemberHoldsIsNeverMerged(t *testing.T) {
 			if len(rows) != 1 || rows[0].Action != tt.wantAction {
 				t.Fatalf("audit rows for V's new subject = %+v, want exactly one %s", rows, tt.wantAction)
 			}
-			if tt.wantAction == "identity.oidc_email_held" {
-				if held := auditDetailOf(t, rows[0])["held_by_user_id"]; held != identityV.UserID.String() {
-					t.Errorf("held_by_user_id = %v, want V %v", held, identityV.UserID)
+			if tt.wantAction == "identity.oidc_already_linked" {
+				if holder := auditDetailOf(t, rows[0])["matched_user_id"]; holder != identityV.UserID.String() {
+					t.Errorf("matched_user_id = %v, want V %v", holder, identityV.UserID)
 				}
 			}
 		})
@@ -920,5 +946,133 @@ func TestFirstSignIn_AnAutomaticLinkNeverRenewsEvidence(t *testing.T) {
 	rows := getAuditLogRowsForResource(ctx, t, githubRig.pool, "identity", externalID)
 	if len(rows) != 1 || rows[0].Action != "identity.oidc_email_held" || auditDetailOf(t, rows[0])["held_by_user_id"] != identityU.UserID.String() {
 		t.Errorf("audit rows = %+v, want one identity.oidc_email_held naming U %v", rows, identityU.UserID)
+	}
+}
+
+// setUserID makes the fake GitHub API sign in another GitHub account.
+func (f *fakeGitHubAPI) setUserID(id int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.userID = id
+}
+
+// TestFirstSignIn_HeldByAMemberWithTheSameProviderIsASameProviderConflict
+// proves a held address never sends the admin to a force-link that would
+// give the holder two identities of one provider. G1 signs in and holds
+// the address; G1's identity is then unstamped or past the limit, so no
+// recent evidence names G1. A second account of the same provider on the
+// same address -- another GitHub account, or another subject under the
+// same OIDC issuer -- is refused as a same-provider conflict naming G1, as
+// on a match, never as held. (A different OIDC issuer is no conflict and
+// stays held: TestFirstSignIn_HeldAfterAnIssuerMoveRecoversByAdminForceLink.)
+func TestFirstSignIn_HeldByAMemberWithTheSameProviderIsASameProviderConflict(t *testing.T) {
+	const email = "gina@example.com"
+	stamps := []struct {
+		name  string
+		apply func(ctx context.Context, t *testing.T, pool *pgxpool.Pool, id pgtype.UUID)
+	}{
+		{"unstamped", func(ctx context.Context, t *testing.T, pool *pgxpool.Pool, id pgtype.UUID) {
+			if _, err := pool.Exec(ctx, `UPDATE identities SET email_checked_at = NULL WHERE id = $1`, id); err != nil {
+				t.Fatalf("unstamp: %v", err)
+			}
+		}},
+		{"past the limit", func(ctx context.Context, t *testing.T, pool *pgxpool.Pool, id pgtype.UUID) {
+			stampIdentityAgo(ctx, t, pool, id, agedEvidence)
+		}},
+	}
+	for _, provider := range []string{"github", "oidc"} {
+		for _, stamp := range stamps {
+			t.Run(provider+", "+stamp.name, func(t *testing.T) {
+				ctx := context.Background()
+				var (
+					pool         *pgxpool.Pool
+					first        sqlcgen.Identity
+					signInSecond func() *http.Response
+					secondID     string
+					action       string
+				)
+				if provider == "github" {
+					rig := newTestRig(t, defaultRiggedOptions())
+					rig.github.setEmails([]map[string]any{{"email": email, "primary": true, "verified": true}})
+					if resp := githubSignIn(t, rig, "g1"); resp.StatusCode != http.StatusFound {
+						t.Fatalf("G1's sign-in status = %d, want 302", resp.StatusCode)
+					}
+					var err error
+					if first, err = rig.identities.GetByProviderAndExternalID(ctx, sqlcgen.IdentityProviderGithub, fakeGitHubUserID); err != nil {
+						t.Fatalf("GetByProviderAndExternalID (G1): %v", err)
+					}
+					pool, secondID, action = rig.pool, "777000222", "identity.github_already_linked"
+					signInSecond = func() *http.Response {
+						rig.github.setUserID(777000222)
+						return githubSignIn(t, rig, "g2")
+					}
+				} else {
+					rig := newOIDCTestRig(t, defaultOIDCRiggedOptions())
+					if resp := oidcSignIn(t, rig, "g1", email, "g1"); resp.StatusCode != http.StatusFound {
+						t.Fatalf("G1's sign-in status = %d, want 302", resp.StatusCode)
+					}
+					var err error
+					if first, err = rig.identities.GetByProviderAndExternalID(ctx, sqlcgen.IdentityProviderOidc, rig.provider.issuer()+"|g1"); err != nil {
+						t.Fatalf("GetByProviderAndExternalID (G1): %v", err)
+					}
+					pool, secondID, action = rig.pool, rig.provider.issuer()+"|g2", "identity.oidc_already_linked"
+					signInSecond = func() *http.Response { return oidcSignIn(t, rig, "g2", email, "g2") }
+				}
+				stamp.apply(ctx, t, pool, first.ID)
+
+				resp := signInSecond()
+				body, _ := io.ReadAll(resp.Body)
+				if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "not authorized to sign up") {
+					t.Fatalf("second account's sign-in = %d %q, want 403 with the generic refusal", resp.StatusCode, body)
+				}
+				var identities int
+				if err := pool.QueryRow(ctx, `SELECT count(*) FROM identities WHERE external_id = $1`, secondID).Scan(&identities); err != nil {
+					t.Fatalf("count identities: %v", err)
+				}
+				if identities != 0 {
+					t.Errorf("identities for the second account = %d, want 0", identities)
+				}
+				rows := getAuditLogRowsForResource(ctx, t, pool, "identity", secondID)
+				if len(rows) != 1 || rows[0].Action != action {
+					t.Fatalf("audit rows for the second account = %+v, want exactly one %s (never a held entry)", rows, action)
+				}
+				detail := auditDetailOf(t, rows[0])
+				if detail["matched_user_id"] != first.UserID.String() || detail["provider"] != provider || detail["external_id"] != secondID {
+					t.Errorf("detail = %v, want matched_user_id %v, provider %s, external_id %s", detail, first.UserID, provider, secondID)
+				}
+			})
+		}
+	}
+}
+
+// TestFirstSignIn_IssuerMoveWithRecentEvidenceLinksAutomatically is the
+// other half of an issuer move: a member whose old-issuer identity was
+// confirmed within IdentityEmailEvidenceMaxAge needs no admin -- their
+// first sign-in through the new issuer is linked onto them automatically,
+// a different issuer being no same-provider conflict.
+func TestFirstSignIn_IssuerMoveWithRecentEvidenceLinksAutomatically(t *testing.T) {
+	ctx := context.Background()
+	const email = "ivy@example.com"
+	oldIssuer := newOIDCTestRig(t, defaultOIDCRiggedOptions())
+	if resp := oidcSignIn(t, oldIssuer, "ivy", email, "old-issuer"); resp.StatusCode != http.StatusFound {
+		t.Fatalf("sign-in through the old issuer = %d, want 302", resp.StatusCode)
+	}
+	oldRow, err := oldIssuer.identities.GetByProviderAndExternalID(ctx, sqlcgen.IdentityProviderOidc, oldIssuer.provider.issuer()+"|ivy")
+	if err != nil {
+		t.Fatalf("GetByProviderAndExternalID (old issuer): %v", err)
+	}
+	stampIdentityAgo(ctx, t, oldIssuer.pool, oldRow.ID, 10*24*time.Hour)
+
+	newIssuer := oidcRigOnPool(t, oldIssuer.pool, defaultOIDCRiggedOptions())
+	resp := oidcSignIn(t, newIssuer, "ivy", email, "new-issuer")
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("first sign-in through the new issuer = %d, want 302 (linked automatically)", resp.StatusCode)
+	}
+	if got := sessionUser(ctx, t, newIssuer.userSessions, resp); got != oldRow.UserID {
+		t.Errorf("session user = %v, want the member %v", got, oldRow.UserID)
+	}
+	linked, err := newIssuer.identities.GetByProviderAndExternalID(ctx, sqlcgen.IdentityProviderOidc, newIssuer.provider.issuer()+"|ivy")
+	if err != nil || linked.UserID != oldRow.UserID || linked.LinkedVia != sqlcgen.IdentityLinkedViaAutoEmail {
+		t.Errorf("new-issuer identity = %+v (%v), want an automatic link onto %v", linked, err, oldRow.UserID)
 	}
 }

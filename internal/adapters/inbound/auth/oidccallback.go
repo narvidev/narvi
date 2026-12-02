@@ -145,8 +145,11 @@ func auditOIDCRefusal(ctx context.Context, auditLog *postgres.AuditLogStore, out
 //     provider, external_id and held_by_user_id, no row ever created: a
 //     member's address is never merged onto anyone else (§13.2). The
 //     recovery is an admin's force-link of that external_id onto the
-//     holder -- the path every OIDC-only member takes after a move to a
-//     new issuer.
+//     holder -- the path a member takes after a move to a new issuer when
+//     their old-issuer identity was not confirmed within
+//     IdentityEmailEvidenceMaxAge. A holder who already has an OIDC
+//     identity under the SAME issuer is refused as a same-provider conflict
+//     (OIDCOutcomeSameProviderConflict) instead.
 //   - Identity not linked, zero existing users match the verified email,
 //     no member holds it, allowlist passes -> a BRAND NEW user+identity is
 //     created

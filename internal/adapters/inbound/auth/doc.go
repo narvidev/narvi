@@ -52,7 +52,9 @@
 //     audited as identity.github_email_held with provider, external_id and
 //     held_by_user_id: a member's address is never merged onto anyone
 //     else, and never given to a second user either. The recovery is an
-//     admin's force-link of that identity onto the holder.
+//     admin's force-link of that identity onto the holder. When the holder
+//     already has a GitHub identity, the sign-in is refused as
+//     OutcomeSameProviderConflict instead, as a match on them would be.
 //   - Identity not linked, allowlist check fails on ALL 3 mechanisms
 //     (exact email, email domain, GitHub org membership) -> 403
 //     (OutcomeFirstTimeDenied); no user/identity/session row is ever
@@ -211,11 +213,18 @@
 // The recovery is an admin's force-link of the refused identity onto the
 // holder (POST /api/members/{userID}/identities with that provider and
 // externalId); the identity's next sign-in is then a returning one onto
-// the holder. Moving to a new OIDC issuer takes this path for every
-// OIDC-only member, whose old-issuer row can no longer be signed in
-// through: each first sign-in through the new issuer is refused as held
-// until an admin force-links the new subject, so the move needs an admin
-// who can still sign in (through GitHub, or with a session from before
-// the move). Signing in through the original provider first helps only
-// while that provider still presents the held address.
+// the holder. A holder who already has a conflicting identity for the
+// same provider is refused as a same-provider conflict
+// (OutcomeSameProviderConflict, OIDCOutcomeSameProviderConflict), never
+// held, since a force-link would give them two identities of one
+// provider; were an admin ever to force-link one anyway, the member's
+// existing identity for that provider must be unlinked first. After a move
+// to a new OIDC issuer, a member whose old-issuer identity was confirmed
+// within IdentityEmailEvidenceMaxAge is linked automatically at their
+// first sign-in through the new issuer; the others, whose old-issuer row
+// is unstamped or past the limit and can no longer be refreshed, are
+// refused as held until an admin force-links the new subject, so the move
+// needs an admin who can still sign in (through GitHub, or with a session
+// from before the move). Signing in through the original provider first
+// helps only while that provider still presents the held address.
 package auth

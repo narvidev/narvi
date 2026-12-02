@@ -285,7 +285,8 @@ type ListVerifiedIdentityUserIDsByEmailParams struct {
 // first-hand only: a Slack or Linear row never counts, so an automatic
 // link Slack or Linear made on some user's evidence can never renew that
 // user's evidence. A row with no email_checked_at never counts either --
-// every sign-in row created before sign-ins stamped theirs, until its next
+// a sign-in row created before sign-ins stamped theirs (rows a first
+// sign-in merged through AutoLink were always stamped), until its next
 // sign-in. Case-insensitive, as GetUserByPrimaryEmail is.
 //
 // DISTINCT: the SAME user could plausibly have two verified identities
