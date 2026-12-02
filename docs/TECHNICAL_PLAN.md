@@ -522,7 +522,8 @@ the review check. Step 266, filed beside the `work` binding it bounds, keeps eve
 repository credential on the control plane (§30.4).
 *Exit: a verdict leaves one formal review on the commit it reviewed; the review check is still updated
 a day after boot; a rate limit delays and loses nothing; several Apps process an event once and drain
-cleanly on retirement.*
+cleanly on retirement; and no sandbox, of any session kind, is served a write-capable repository
+credential (Step 266).*
 
 **Phase 21: Adopted on 2026-09-28 (Steps 206-215; additive; see §21.5, §45)**
 Review quality measured with stated populations, a second agent runtime with provider accounts, the
@@ -4822,18 +4823,41 @@ is being pushed (Step 266, PR 1 of 4).** A build session's sandbox makes credent
 two moments only: its boot, which clones and syncs the session's repositories (`gitclone.CloneAll`
 and `SyncAll`, both run from `runBootSequence`), and the push of a completed turn's branch, which the
 control plane starts (`HandlePush`). `ScmCredentials` therefore serves the creator's credential only
-inside one of two windows, each a pure predicate in `internal/domain/sandbox` (§9.1's corpus): the
-boot window (`BootWindow`: `spawning`, `connecting` or `booting`; never `suspect`, so a sandbox
-suspected mid-boot fails toward read-only), and the push window (`PushDeliveryOpen`: the turn's push
-decision is live — `pending_push_suppressed_in_shadow` false, not NULL — not cancelled by a demotion,
-and its delivery stamped in `pr_delivery_started_at`, which the pull request's creation after
-`push_complete`, a `push_error`, a failed send and every new gen clear). No turn is dispatched to a
-gen before `ready` (§3.2), so no prompt reaches a sandbox inside the boot window. At any other time a
-build sandbox is served the read-only installation token review sessions use, through the same
-scope-checked mint. That mint is no shadow-mode substitution, so it writes nothing to the shadow
-ledger (only a shadow sandbox or a build boot is recorded), and a repository the App is not installed
-on is refused 403 with a log line rather than the session warning, since nothing in the sandbox
-clones then. A session with no creator (the sentinel auto-fix child, an automation's session) is
+inside one of two windows, each a pure predicate in `internal/domain/sandbox` (§9.1's corpus), read
+for the gen the request authenticated as in one statement (`sessionactor.ReadCreatorCredentialWindow`;
+a gen that has moved since is refused 403, as the gen check is):
+
+- **The boot window** (`BootWindow`): the gen is `spawning`, `connecting` or `booting`, or `suspect`
+  after one of those (`pre_suspect_status`), since a watchdog can suspect a gen mid-clone and the
+  clone goes on; **and no turn has ever been dispatched to the gen** (`turns.dispatched_sandbox_gen`).
+  A turn is normally dispatched only past `booting`, but a suspect gen is dispatched to, and its next
+  frame returns it to the state it was suspected from, `booting` included; so the window does not
+  rest on the status alone, and a turn on the gen ends it for good. No prompt runs inside it.
+- **The push window** (`PushDeliveryOpen`): the turn's push decision is live —
+  `pending_push_suppressed_in_shadow` false, not NULL — not cancelled by a demotion, and its delivery
+  stamp, `pr_delivery_started_at`, is under way as every other reader of that stamp counts it
+  (`session.PRDeliveryOpen` with `MCPStatusDeliveryWindow`, 10 minutes, on the database's clock: the
+  session's status, the runway gate and the stop hold). The stamp is cleared by the pull request's
+  creation after `push_complete`, a `push_error`, a failed send and every new gen; the bound ends a
+  delivery that never reports back, so an orphaned stamp does not keep the credential on offer for the
+  turns that follow. The agent asks for a credential at each repository's push and caches it for 10
+  minutes, and `Validate` holds the second repository's push start inside the window, so a delivery
+  of two repositories at their slowest is covered. A third or later repository at its slowest can
+  start past the window with no fresh credential cached: it is served the read-only token, its push
+  fails (`push_error`), and the next turn's push carries those commits — once more failing the same
+  way if it comes while the agent still caches that read-only token. No fixed bound would cover every
+  count, since a session's repositories are not bounded in number.
+
+Before the windows are read, a build session's creator is re-checked (§13.3's viewer guard, M8's
+recheck): a session whose creator has been disabled or demoted to viewer is refused 403 at any time,
+inside the windows and outside them, so an offboarded creator's sandbox is served no credential at
+all. Outside both windows any other build sandbox is served the read-only installation token review
+sessions use, through the same scope-checked mint. That mint is no shadow-mode substitution, so it
+writes nothing to the shadow ledger (only a shadow sandbox or a build boot is recorded), and a
+repository the App is not installed on is refused 403 with a log line rather than the session warning,
+since nothing in the sandbox clones outside its boot window (inside it, a build sandbox is served the
+creator's credential and no installation is asked for). A session with no creator (the sentinel
+auto-fix child, an automation's session), or whose creator has no usable GitHub identity or token, is
 refused inside the windows as before, and served the read-only token outside them. Separately, a
 credential is served only for a supported source-control host (`ports.SupportedSourceControlHosts()`,
 compared case-insensitively), refused 403 before any mint and before any identity is read: the host
@@ -4849,9 +4873,15 @@ the control plane, so that no sandbox holds a write-capable repository credentia
 `TestScmCredentials_BuildSession_PushInDelivery_ServesCreatorToken`,
 `TestScmCredentials_BuildSession_ReadyOutsidePush_ServesReadOnlyToken`,
 `TestScmCredentials_BuildSession_ShadowOrCancelledPush_ServesReadOnly`,
+`TestScmCredentials_BuildSession_TurnDispatchedToGen_EndsBootWindow`,
+`TestScmCredentials_SuspectedMidBoot_ServedAsWhileBooting`,
+`TestScmCredentials_DisabledOrViewerCreator_RefusedInsideAndOutsideTheWindows`,
 `TestScmCredentials_OutsideWindow_MintsUnrecorded`,
-`TestScmCredentials_OutsideWindow_AppNotInstalled_RefusedWithoutWarning` and
-`TestScmCredentials_UnsupportedHost_RefusedBeforeAnyMint` pin it.
+`TestScmCredentials_OutsideWindow_AppNotInstalled_RefusedWithoutWarning`,
+`TestScmCredentials_UnsupportedHost_RefusedBeforeAnyMint`,
+`TestCreatorCredentialWindow_UnansweredPushThenNextTurn_ClosesOnceTheBoundPasses`,
+`TestCreatorCredentialWindow_SuspectGenDispatchedTo_EndsItsBootWindow` and
+`TestTimeouts_Validate_MCPStatusDeliveryWindow_SecondPushStartsInside` pin it.
 
 ### 30.5 OS-level isolation between sandbox-agent and the agent runtime
 
