@@ -292,6 +292,73 @@ jobs:
           merge_base="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
           make contracts-compat BASE="$merge_base"
 
+  # eval-recorded is ADVISORY: no ruleset requires it, and nothing should.
+  # It runs the review bench's recorded mode (evals/README.md, technical
+  # plan §21.5): the recorded set under evals/recorded/, replayed through
+  # the verdict endpoint's own parsing path, with no key and no network --
+  # the binary runs in an empty environment inside a network namespace of
+  # its own, so a key or a network call it should never make cannot happen.
+  # It proves the harness; a quality result comes only from a live run.
+  #
+  # On a pull request it also names the PR as needing a live run when it
+  # changes evals/prompt-hashes.json (a review prompt changed:
+  # TestPromptHashes, in the checks job, fails when a prompt changes
+  # without that file) or evals/target.json (the model, effort or runtime
+  # the bench measures; TestTarget_PinsTheRuntimeVersion ties the runtime to
+  # its pin). fetch-depth 0 reaches the base sha; BASE/PR travel through env
+  # vars, never interpolated into the shell body, like commit-scope above.
+  eval-recorded:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build narvi-eval
+        run: go build -o "$RUNNER_TEMP/narvi-eval" ./cmd/narvi-eval
+
+      - name: Name a pull request that needs a live run
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          files="evals/prompt-hashes.json evals/target.json"
+          # shellcheck disable=SC2086 # $files is a fixed list of paths
+          changed="$(git diff --name-only "$BASE" HEAD -- $files)"
+          if [ -z "$changed" ]; then
+            echo "Pull request #$PR changes no review prompt and not the bench's target: no live run is needed for them." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "## Pull request #$PR needs a live run"
+            echo
+            echo "It changes what the review bench's stamp is computed from, so its recorded run reads \"not measured\" and only a live run measures the review it would ship:"
+            echo
+            printf '%s\n' "$changed" | sed 's/^/- `/; s/$/`/'
+            echo
+            echo '```diff'
+            # shellcheck disable=SC2086
+            git diff "$BASE" HEAD -- $files
+            echo '```'
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning title=Needs a live run::Pull request #$PR changes $(printf '%s ' $changed)- its review quality is not measured until a live run (evals/README.md)."
+
+      - name: Recorded run (no key, no network)
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- env -i "$RUNNER_TEMP/narvi-eval" recorded -root "$GITHUB_WORKSPACE" > "$RUNNER_TEMP/eval-report.md"
+          cat "$RUNNER_TEMP/eval-report.md" >> "$GITHUB_STEP_SUMMARY"
+
   test-integration:
     needs: checks
     runs-on: ubuntu-latest
