@@ -108,6 +108,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The review bench's triage check (below) diffs each case's
+          # commits, so it needs the full history.
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -179,6 +183,22 @@ jobs:
 
       - name: Test
         run: make test
+
+      # The review bench (evals/README.md, §21.5) replays each case at the
+      # depth its stored triage signals give it, and those signals are left
+      # out of the case hash; this step keeps them what production's
+      # parsers read off the case's diff today, so a parser change or a
+      # hand edit cannot merge with a case at a depth production no longer
+      # gives it. Commits only on a pull request's branch are reached
+      # through its ref (the repository is public: no credential needed);
+      # a commit it cannot read fails the step.
+      - name: Review bench triage signals
+        run: |
+          set -euo pipefail
+          for ref in $(jq -r '.fetchRef' evals/cases/*.json | sort -u | grep '^refs/pull/' || true); do
+            git fetch --no-tags --quiet origin "+$ref:refs/bench/${ref#refs/}"
+          done
+          make eval-triage
 
       - name: Contracts (schema codegen drift + TS typecheck)
         run: make contracts-check
@@ -308,28 +328,29 @@ jobs:
   # the parsing path, a case -- must therefore update the seed set under
   # evals/recorded/ in the same pull request.
   #
-  # It also checks every case's triage signals against the case's diff
-  # (make eval-triage): replay recomputes each case's depth from those
-  # signals, so they must be what production's parsers read off the diff
-  # today. fetch-depth 0 and a fetch of each case's pull-request ref give
-  # it every commit; a commit it cannot read fails the step.
+  # The cases' triage signals are checked against their diffs in the
+  # required checks job above (make eval-triage), not here.
   #
   # On a pull request it also names, on the job's summary, what the PR
   # changes that a recorded result is bound to, and what that does to the
   # recorded run, reading the recorded set's source: evals/prompt-hashes.json
   # (a review prompt), evals/target.json (a model, effort or the runtime;
-  # TestTarget_PinsTheRuntimeVersion ties the runtime to its pin) or the
-  # extension lockfile target.json names make every case read "not
-  # measured" until a live run; internal/domain/reviewtriage/ outside its
-  # tests makes "not measured" only the cases whose recomputed depth moves;
+  # TestTarget_PinsTheRuntimeVersion ties the runtime to its pin), the
+  # extension lockfile target.json names, and reviewtriage's costbudget.go
+  # and modeleffort.go (the optional passes' budget check and the model and
+  # effort per depth, which move no depth and no prompt hash) need a live
+  # run; the rest of internal/domain/reviewtriage/ outside its tests makes
+  # "not measured" only the cases whose recomputed depth moves;
   # evals/cases/ makes each changed case "not measured" and leaves an added
   # one "not run", the others still measured under a live set (under the
   # seed set nothing is measured either way); evals/recorded/ is a new
   # recorded set, to check by hand while its "source: live" stays
   # declarative, until the live workflow records its run id. HEAD is the
   # pull request merged into its base, so HEAD^1..HEAD is exactly what the
-  # pull request changes. PR travels through an env var, never
-  # interpolated into the shell body, like commit-scope above.
+  # pull request changes; fetch-depth 2 reaches HEAD^1. The summary and the
+  # recorded run still run when a step before them fails. PR travels
+  # through an env var, never interpolated into the shell body, like
+  # commit-scope above.
   eval-recorded:
     runs-on: ubuntu-latest
     permissions:
@@ -338,7 +359,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Set up Go
@@ -350,30 +371,22 @@ jobs:
       - name: Build narvi-eval
         run: go build -o "$RUNNER_TEMP/narvi-eval" ./cmd/narvi-eval
 
-      - name: Check the cases' triage signals against their diffs
-        run: |
-          set -euo pipefail
-          # Commits only on a pull request's branch are reached through its
-          # ref; the repository is public, so no credential is needed.
-          for ref in $(jq -r '.fetchRef' evals/cases/*.json | sort -u | grep '^refs/pull/' || true); do
-            git fetch --no-tags --quiet origin "+$ref:refs/bench/${ref#refs/}"
-          done
-          make eval-triage
-
       - name: Name a pull request that needs a live run
-        if: github.event_name == 'pull_request'
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
           PR: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
           lock="$(jq -r '.extensionLockfile // empty' evals/target.json)"
           source="$(jq -r '.source' evals/recorded/set.json)"
-          stamp=(evals/prompt-hashes.json evals/target.json)
+          # The cost-budget check and the model and effort resolution change
+          # the review without moving a depth or a prompt hash.
+          stamp=(evals/prompt-hashes.json evals/target.json internal/domain/reviewtriage/costbudget.go internal/domain/reviewtriage/modeleffort.go)
           if [ -n "$lock" ]; then
             stamp+=("$lock")
           fi
           stampChanged="$(git diff --name-only HEAD^1 HEAD -- "${stamp[@]}")"
-          triageChanged="$(git diff --name-only HEAD^1 HEAD -- internal/domain/reviewtriage ':(exclude)*_test.go')"
+          triageChanged="$(git diff --name-only HEAD^1 HEAD -- internal/domain/reviewtriage ':(exclude)*_test.go' ':(exclude)internal/domain/reviewtriage/costbudget.go' ':(exclude)internal/domain/reviewtriage/modeleffort.go')"
           casesChanged="$(git diff --name-only HEAD^1 HEAD -- evals/cases)"
           recordedChanged="$(git diff --name-only HEAD^1 HEAD -- evals/recorded)"
           if [ -z "$stampChanged$triageChanged$casesChanged$recordedChanged" ]; then
@@ -387,7 +400,7 @@ jobs:
             echo "The recorded set's source is \`$source\`."
             echo
             if [ -n "$stampChanged" ]; then
-              echo "**It needs a live run.** It changes a review prompt, the target or the runtime extension, so every case of a recorded set reads \"not measured\" until a live run under the new values:"
+              echo "**It needs a live run.** It changes a review prompt, the target, the runtime extension, the cost-budget check or the model and effort resolution, so the review a recorded set measured is not the one this code runs:"
               echo
               list "$stampChanged"
               echo
@@ -398,7 +411,7 @@ jobs:
               echo
             fi
             if [ -n "$triageChanged" ]; then
-              echo "It changes the review triage. Replay recomputes each case's depth, so only the cases whose depth moves read \"not measured\"; the triage check above fails if a case's signals moved."
+              echo "It changes the review triage. Replay recomputes each case's depth, so only the cases whose depth moves read \"not measured\"; the required checks job fails if a case's signals moved."
               echo
               list "$triageChanged"
               echo
@@ -425,13 +438,14 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           if [ -n "$stampChanged" ]; then
-            echo "::warning title=Needs a live run::Pull request #$PR changes a review prompt, the target or the extension lockfile; its review quality is not measured until a live run (evals/README.md)."
+            echo "::warning title=Needs a live run::Pull request #$PR changes a review prompt, the target, the extension lockfile, the cost-budget check or the model and effort resolution; its review quality is not measured until a live run (evals/README.md)."
           fi
           if [ -n "$triageChanged$casesChanged$recordedChanged" ]; then
             echo "::notice title=Bench triage, cases or recorded set changed::Pull request #$PR changes internal/domain/reviewtriage/, evals/cases/ or evals/recorded/ (see the job's summary)."
           fi
 
       - name: Recorded run (no key, no network)
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups \
