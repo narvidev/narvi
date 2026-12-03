@@ -309,6 +309,15 @@ func (s *SandboxStore) PRDelivery(ctx context.Context, sessionID pgtype.UUID) (s
 	return s.q.GetSandboxPRDelivery(ctx, sessionID)
 }
 
+// CredentialWindowFacts returns, for gen, what a build sandbox's
+// credential windows are decided on (technical plan §30.4), with the
+// database's now() -- see GetSandboxCredentialWindowFacts' own generated
+// doc comment. Returns pgx.ErrNoRows (unwrapped) when the session has no
+// sandbox, or its sandbox is no longer at gen.
+func (s *SandboxStore) CredentialWindowFacts(ctx context.Context, sessionID pgtype.UUID, gen int32) (sqlcgen.GetSandboxCredentialWindowFactsRow, error) {
+	return s.q.GetSandboxCredentialWindowFacts(ctx, sqlcgen.GetSandboxCredentialWindowFactsParams{SessionID: sessionID, Gen: gen})
+}
+
 // SetStopRetireGen records that a person's stop has still to retire gen
 // (technical plan §3.3), while the row is at gen -- see
 // SetSandboxStopRetireGen's own generated doc comment.

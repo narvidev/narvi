@@ -4291,6 +4291,30 @@ type Timeouts struct {
 	// and PRCreateTimeout (createPRBestEffort). A session's repositories
 	// are pushed one after another, so several slow ones can outlast it.
 	// 10 minutes.
+	//
+	// The scm-credentials endpoint reads the same bound for a build
+	// sandbox's push window (technical plan §30.4, sessionactor.
+	// ReadCreatorCredentialWindow): past its boot, the sandbox is served
+	// its session creator's credential only while the stamp is younger
+	// than this, on the database's clock, so a push that never reports
+	// back does not keep that credential on offer for the rest of the gen.
+	// What a slow delivery can still lose to it: the agent asks for a
+	// credential at each repository's git push (each push bounded by
+	// RepoSHADiscoveryTimeout, RepoCloneTimeout and RepoSHADiscoveryTimeout
+	// again, 5m10s) and caches what it gets for ScmCredentialTTL less
+	// CredentialExpiryBuffer (10 minutes), so a push that starts after this
+	// window still uses a credential fetched inside it while that fetch is
+	// under 10 minutes old. Two repositories pushing at their slowest both
+	// start inside the window (the snapshot mint, one push chain and the
+	// next repository's remote lookup, 6m15s; Validate holds that below
+	// the window by MinTimeoutMargin); a third or later one at its
+	// slowest can start after it with no fresh credential cached. It is
+	// then served the read-only token, its push fails (push_error), and the
+	// next turn's push carries those commits -- unless that push comes
+	// while the agent still caches the read-only token (its 10 minutes),
+	// which fails the same way, once; the first push after that succeeds.
+	// No fixed bound would cover every count, since a session's
+	// repositories are not bounded in number.
 	MCPStatusDeliveryWindow time.Duration
 
 	// -- technical plan §43.20 (the bounded wait, row 182's piece (b)) --
@@ -5498,6 +5522,17 @@ func (t Timeouts) Validate() error {
 		"MCPStatusDeliveryWindow", t.MCPStatusDeliveryWindow,
 		"SnapshotMintTimeout+2*RepoSHADiscoveryTimeout+RepoCloneTimeout+RepoSHAResolutionTimeout+PRCreateTimeout",
 		t.SnapshotMintTimeout+2*t.RepoSHADiscoveryTimeout+t.RepoCloneTimeout+t.RepoSHAResolutionTimeout+t.PRCreateTimeout)
+	// §30.4: the scm-credentials endpoint's push window reads the same
+	// bound (the field's own doc comment), and the agent asks for a
+	// credential at each repository's push. The second repository's push
+	// starts after the snapshot mint, the first repository's remote URL
+	// read, push and head sha read, and its own remote URL read; it must
+	// start inside the window, so a delivery of two repositories at their
+	// slowest is served the creator's credential for both.
+	check("MCPStatusDeliveryWindow > SnapshotMintTimeout + RepoSHADiscoveryTimeout + RepoCloneTimeout + RepoSHADiscoveryTimeout + RepoSHADiscoveryTimeout",
+		"MCPStatusDeliveryWindow", t.MCPStatusDeliveryWindow,
+		"SnapshotMintTimeout+3*RepoSHADiscoveryTimeout+RepoCloneTimeout",
+		t.SnapshotMintTimeout+3*t.RepoSHADiscoveryTimeout+t.RepoCloneTimeout)
 
 	// §43.20 (182b): the bounded wait (the MCPWait* fields' own block
 	// comment on the struct). Orderings with no margin, like the status
