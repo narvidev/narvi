@@ -242,40 +242,67 @@ func TestScmCredentials_ReadOnlyMint_OnlyShadowAndBuildBootAreRecorded(t *testin
 // sentinel auto-fix child is spawned by a review session but is not one --
 // it has no github_pr_sessions row of its own, and no creator
 // (internal/app/outboxworker's sentinelautofix.go). So the read-only rule
-// for review sessions does not reach it: on a live repository its request
-// takes the same path it took before that rule existed, which, with no
-// creator, is step 8's refusal. Pinned so that any change to what this
-// child is served is a deliberate one.
+// for review sessions does not reach it: on a live repository, while its
+// sandbox boots, its request takes the same path it took before that rule
+// existed, which, with no creator, is step 8's refusal. Outside its boot
+// and push windows it is served what any build sandbox is then: the
+// read-only installation token, unrecorded. Pinned so that any change to
+// what this child is served is a deliberate one.
 func TestScmCredentials_SentinelFixChild_IsNotServedAsAReviewSession(t *testing.T) {
-	minter := newFakeReadOnlyMinter()
-	rig := newTestRig(t, func(r *testRig) { r.readOnlyMinter = minter })
-	ctx := context.Background()
+	for i, tc := range []struct {
+		name       string
+		status     sqlcgen.SandboxStatus
+		wantStatus int
+		wantMints  int
+	}{
+		{name: "booting: refused, no creator", status: sqlcgen.SandboxStatusBooting, wantStatus: http.StatusForbidden},
+		{name: "ready, no push: the read-only token", status: sqlcgen.SandboxStatusReady, wantStatus: http.StatusOK, wantMints: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			minter := newFakeReadOnlyMinter()
+			rig := newTestRig(t, func(r *testRig) { r.readOnlyMinter = minter })
+			ctx := context.Background()
 
-	const reposJSON = `[{"name":"widgets","url":"https://github.com/sentinel-owner/widgets.git","branch":"feature-fix-me"}]`
-	parent := rig.createOwnedGitHubReviewSessionWithRepos(ctx, t, pgtype.UUID{}, "sentinel-owner/widgets", 9, reposJSON)
+			repoFullName := fmt.Sprintf("sentinel-owner/widgets-%d-%d", i, time.Now().UnixNano())
+			reposJSON := `[{"name":"widgets","url":"https://github.com/` + repoFullName + `.git","branch":"feature-fix-me"}]`
+			parent := rig.createOwnedGitHubReviewSessionWithRepos(ctx, t, pgtype.UUID{}, repoFullName, 9, reposJSON)
 
-	tag := provenance.SentinelAutoFix
-	child, err := rig.sessions.Create(ctx, sqlcgen.CreateSessionParams{
-		SpawnSource:     sqlcgen.SessionSpawnSourceGithub,
-		Repos:           []byte(`[{"name":"widgets","url":"https://github.com/sentinel-owner/widgets.git","branch":"narvi/sentinel-fix/1"}]`),
-		ProvenanceTag:   &tag,
-		ParentSessionID: parent.ID,
-		SpawnDepth:      1,
-	})
-	if err != nil {
-		t.Fatalf("create sentinel fix child: %v", err)
-	}
-	createSandboxWithToken(ctx, t, rig, child.ID, "sandbox-bearer-token")
+			tag := provenance.SentinelAutoFix
+			child, err := rig.sessions.Create(ctx, sqlcgen.CreateSessionParams{
+				SpawnSource:     sqlcgen.SessionSpawnSourceGithub,
+				Repos:           []byte(`[{"name":"widgets","url":"https://github.com/` + repoFullName + `.git","branch":"narvi/sentinel-fix/1"}]`),
+				ProvenanceTag:   &tag,
+				ParentSessionID: parent.ID,
+				SpawnDepth:      1,
+			})
+			if err != nil {
+				t.Fatalf("create sentinel fix child: %v", err)
+			}
+			createSandboxWithToken(ctx, t, rig, child.ID, "sandbox-bearer-token")
+			moveSandboxStatus(ctx, t, rig, child.ID, tc.status)
 
-	status, got := postScmCredentials(t, rig, child.ID.String(), "sandbox-bearer-token")
-	if got.Username != "" || got.Password != "" {
-		t.Errorf("credential %q/%q served to the sentinel fix child, want none", got.Username, got.Password)
-	}
-	if minter.CallCount != 0 {
-		t.Errorf("minter called %d times, want 0: the child is not a review session", minter.CallCount)
-	}
-	if status != http.StatusForbidden {
-		t.Errorf("status = %d, want %d: no creator, so step 8 refuses, as before the review-session rule", status, http.StatusForbidden)
+			status, got := postScmCredentials(t, rig, child.ID.String(), "sandbox-bearer-token")
+			if status != tc.wantStatus {
+				t.Errorf("status = %d, want %d", status, tc.wantStatus)
+			}
+			if minter.CallCount != tc.wantMints {
+				t.Errorf("minter called %d times, want %d", minter.CallCount, tc.wantMints)
+			}
+			wantPassword := ""
+			if tc.wantStatus == http.StatusOK {
+				wantPassword = minter.Token.Value
+			}
+			if got.Password != wantPassword {
+				t.Errorf("Password = %q, want %q", got.Password, wantPassword)
+			}
+			rows, err := narvipg.NewShadowSCMWriteStore(rig.pool).ListForRepo(ctx, repoFullName, 10)
+			if err != nil {
+				t.Fatalf("ListForRepo: %v", err)
+			}
+			if len(rows) != 0 {
+				t.Errorf("shadow ledger rows = %+v, want none: the child's repository is live", rows)
+			}
+		})
 	}
 }
 
@@ -394,8 +421,10 @@ func TestScmCredentials_ReviewSession_OtherMintFailureIsStill500(t *testing.T) {
 // a review session", which would go on to the creator-token path. The
 // session here is not a review session, on a live repository, with a
 // creator whose own GitHub token that path serves: exactly what a wrong
-// answer would hand out. The control request, once the table is readable
-// again, is served that token, proving the refusal is the lookup's doing.
+// answer would hand out; its sandbox is booting, inside the window in
+// which that path is taken. The control request, once the table is
+// readable again, is served that token, proving the refusal is the
+// lookup's doing.
 // No integration test in this package runs in parallel, so no other test
 // can observe the table renamed away.
 func TestScmCredentials_ReviewSessionLookupFails_ServesNothing(t *testing.T) {
@@ -405,7 +434,7 @@ func TestScmCredentials_ReviewSessionLookupFails_ServesNothing(t *testing.T) {
 	ctx := context.Background()
 
 	session := createSessionWithGitHubIdentity(ctx, t, rig, personalToken)
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	if _, err := rig.pool.Exec(ctx, `ALTER TABLE github_pr_sessions RENAME TO github_pr_sessions_unreadable_for_test`); err != nil {
 		t.Fatalf("rename github_pr_sessions away: %v", err)

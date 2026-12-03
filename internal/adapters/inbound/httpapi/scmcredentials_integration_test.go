@@ -137,6 +137,20 @@ func createSandboxWithToken(ctx context.Context, t *testing.T, r testRig, sessio
 	}
 }
 
+// createBootingSandboxWithToken is createSandboxWithToken with the
+// sandbox moved to booting: inside its boot window (sandbox.BootWindow),
+// the one state besides a live push in which a build session's sandbox is
+// served its creator's own credential. Every test in this file that
+// proves something about the creator path (steps 8-10) starts here, so it
+// keeps proving that rather than the read-only branch a sandbox outside
+// both windows takes; createSandboxWithToken alone leaves the row at its
+// default, pending, which is outside both.
+func createBootingSandboxWithToken(ctx context.Context, t *testing.T, r testRig, sessionID pgtype.UUID, plaintextToken string) {
+	t.Helper()
+	createSandboxWithToken(ctx, t, r, sessionID, plaintextToken)
+	moveSandboxStatus(ctx, t, r, sessionID, sqlcgen.SandboxStatusBooting)
+}
+
 // createSessionWithGitHubIdentity creates a session whose created_by user
 // has a real, encrypted GitHub access token -- the SAME real
 // EncryptToken flow §13.1's own OAuth callback uses, not a shortcut --
@@ -338,7 +352,7 @@ func TestScmCredentials_Success(t *testing.T) {
 
 	const plaintextAccessToken = "gho_realGitHubAccessToken"
 	session := createSessionWithGitHubIdentity(ctx, t, rig, plaintextAccessToken)
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	before := time.Now()
 	status, got := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
@@ -363,7 +377,7 @@ func TestScmCredentials_MissingBearer(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
 	session := createSessionWithGitHubIdentity(ctx, t, rig, "gho_x")
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, _ := postScmCredentials(t, rig, session.ID.String(), "")
 	if status != http.StatusUnauthorized {
@@ -377,7 +391,7 @@ func TestScmCredentials_InvalidBearer(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
 	session := createSessionWithGitHubIdentity(ctx, t, rig, "gho_x")
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, _ := postScmCredentials(t, rig, session.ID.String(), "totally-wrong-token")
 	if status != http.StatusUnauthorized {
@@ -430,7 +444,7 @@ func TestScmCredentials_NoCreatedBy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, _ := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
 	if status != http.StatusForbidden {
@@ -462,7 +476,7 @@ func TestScmCredentials_NoGitHubIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, _ := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
 	if status != http.StatusForbidden {
@@ -503,7 +517,7 @@ func TestScmCredentials_NoGitHubIdentity_NeverFallsBackToBotToken_EvenWhenConfig
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, got := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
 	if status != http.StatusForbidden {
@@ -552,7 +566,7 @@ func TestScmCredentials_TamperedCiphertext(t *testing.T) {
 	ctx := context.Background()
 
 	session := createSessionWithGitHubIdentity(ctx, t, rig, "gho_realGitHubAccessToken")
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	// Corrupt the stored ciphertext directly, in place -- a real tampered
 	// value, not a mock -- so DecryptToken's own AES-GCM authentication
@@ -603,7 +617,7 @@ func TestScmCredentials_NoStoredToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, _ := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
 	if status != http.StatusForbidden {
@@ -648,7 +662,7 @@ func TestScmCredentials_GitHubIdentityNoStoredToken_NeverFallsBackToBot(t *testi
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, got := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
 	if status != http.StatusForbidden {
@@ -675,7 +689,7 @@ func TestScmCredentials_TamperedCiphertext_WithBotToken_NeverFallsBackToBot(t *t
 	ctx := context.Background()
 
 	session := createSessionWithGitHubIdentity(ctx, t, rig, "gho_realGitHubAccessToken")
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	if _, err := rig.pool.Exec(ctx,
 		`UPDATE identities SET access_token_encrypted = access_token_encrypted || '\xff'::bytea WHERE user_id = $1`,
@@ -732,7 +746,7 @@ func TestScmCredentials_IdentityLookupError_WithBotToken_NeverFallsBackToBot(t *
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	if _, err := rig.pool.Exec(ctx, `ALTER TABLE identities RENAME TO identities_disabled_for_test`); err != nil {
 		t.Fatalf("rename identities table away: %v", err)
@@ -766,7 +780,7 @@ func TestScmCredentials_HostMismatch_Rejected(t *testing.T) {
 
 	session := createSessionWithGitHubIdentityAndRepos(ctx, t, rig, "gho_realGitHubAccessToken",
 		`[{"name":"other","url":"https://gitlab.example.com/foo/bar","branch":null}]`)
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, _ := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
 	if status != http.StatusForbidden {
@@ -787,7 +801,7 @@ func TestScmCredentials_HostMatch_Succeeds(t *testing.T) {
 
 	session := createSessionWithGitHubIdentityAndRepos(ctx, t, rig, "gho_realGitHubAccessToken",
 		`[{"name":"narvi","url":"https://GitHub.COM/narvidev/narvi","branch":null}]`)
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, got := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
 	if status != http.StatusOK {
@@ -806,7 +820,7 @@ func TestScmCredentials_NoRepos_Rejected(t *testing.T) {
 	ctx := context.Background()
 
 	session := createSessionWithGitHubIdentityAndRepos(ctx, t, rig, "gho_x", `[]`)
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, _ := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
 	if status != http.StatusForbidden {
@@ -829,7 +843,7 @@ func TestScmCredentials_MalformedReposJSON(t *testing.T) {
 	ctx := context.Background()
 
 	session := createSessionWithGitHubIdentity(ctx, t, rig, "gho_realGitHubAccessToken")
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	if _, err := rig.pool.Exec(ctx,
 		`UPDATE sessions SET repos = '"not an array"'::jsonb WHERE id = $1`,
@@ -875,7 +889,7 @@ func TestScmCredentials_DeadSandboxStatus(t *testing.T) {
 			ctx := context.Background()
 
 			session := createSessionWithGitHubIdentity(ctx, t, rig, "gho_realGitHubAccessToken")
-			createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+			createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 			moveSandboxStatus(ctx, t, rig, session.ID, tc.status)
 
 			status, _ := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
@@ -890,18 +904,31 @@ func TestScmCredentials_DeadSandboxStatus(t *testing.T) {
 // deliberately NOT in the dead-status deny-list -- still succeeds, exactly
 // like wshub's own "Suspect is deliberately not dead" precedent: a
 // sandbox merely suspected of having missed a heartbeat must still be
-// able to mint git credentials.
+// able to mint git credentials. What it is served here is the read-only
+// installation token, never its creator's own: a suspect sandbox with no
+// boot state recorded as the one it was suspected from is outside the
+// boot window (sandbox.BootWindow fails toward read-only). One suspected
+// mid-boot, with no turn dispatched to it, is inside it
+// (TestScmCredentials_SuspectedMidBoot_ServedAsWhileBooting).
 func TestScmCredentials_SuspectSandbox_NotDead(t *testing.T) {
-	rig := newTestRig(t)
+	const plaintextAccessToken = "gho_realGitHubAccessToken"
+	minter := newFakeReadOnlyMinter()
+	rig := newTestRig(t, func(r *testRig) { r.readOnlyMinter = minter })
 	ctx := context.Background()
 
-	session := createSessionWithGitHubIdentity(ctx, t, rig, "gho_realGitHubAccessToken")
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	session := createSessionWithGitHubIdentity(ctx, t, rig, plaintextAccessToken)
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 	moveSandboxStatus(ctx, t, rig, session.ID, sqlcgen.SandboxStatusSuspect)
 
-	status, _ := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
+	status, got := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
 	if status != http.StatusOK {
-		t.Errorf("status = %d, want %d (Suspect is not a dead status)", status, http.StatusOK)
+		t.Fatalf("status = %d, want %d (Suspect is not a dead status)", status, http.StatusOK)
+	}
+	if got.Password == plaintextAccessToken {
+		t.Fatal("a suspect sandbox received its creator's own token; suspect is outside the boot window")
+	}
+	if got.Password != minter.Token.Value || minter.CallCount != 1 {
+		t.Errorf("Password = %q after %d mints, want the read-only installation token %q from one mint", got.Password, minter.CallCount, minter.Token.Value)
 	}
 }
 
@@ -915,7 +942,7 @@ func TestScmCredentials_GenMismatch_Rejected(t *testing.T) {
 	ctx := context.Background()
 
 	session := createSessionWithGitHubIdentity(ctx, t, rig, "gho_realGitHubAccessToken")
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token") // gen 1
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token") // gen 1
 
 	status, _ := postScmCredentialsFull(t, rig, session.ID.String(), "sandbox-bearer-token", "999", "github.com")
 	if status != http.StatusForbidden {
@@ -933,7 +960,7 @@ func TestScmCredentials_MissingGen_Rejected(t *testing.T) {
 	ctx := context.Background()
 
 	session := createSessionWithGitHubIdentity(ctx, t, rig, "gho_realGitHubAccessToken")
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, _ := postScmCredentialsFull(t, rig, session.ID.String(), "sandbox-bearer-token", "" /* no X-Sandbox-Gen header at all */, "github.com")
 	if status != http.StatusForbidden {
@@ -951,7 +978,7 @@ func TestScmCredentials_CorrectCurrentGen_Succeeds(t *testing.T) {
 	ctx := context.Background()
 
 	session := createSessionWithGitHubIdentity(ctx, t, rig, "gho_realGitHubAccessToken")
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token") // gen 1
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token") // gen 1
 	bumped := bumpSandboxGen(ctx, t, rig, session.ID, "respawned-bearer-token")
 
 	if bumped.Gen != 2 {
@@ -984,7 +1011,7 @@ func TestScmCredentials_DisabledCreator_Denied(t *testing.T) {
 	ctx := context.Background()
 
 	session := createSessionWithGitHubIdentity(ctx, t, rig, "gho_realGitHubAccessToken")
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	// Disable the session creator mid-turn, after the session/sandbox
 	// already exist. No UserStore mutation exists for Disabled today
@@ -1017,7 +1044,7 @@ func TestScmCredentials_DemotedToViewerCreator_Denied(t *testing.T) {
 	ctx := context.Background()
 
 	session := createSessionWithGitHubIdentity(ctx, t, rig, "gho_realGitHubAccessToken")
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	if _, err := rig.users.UpdateRole(ctx, session.CreatedBy, sqlcgen.UserRoleViewer); err != nil {
 		t.Fatalf("demote session creator to viewer: %v", err)
@@ -1043,7 +1070,7 @@ func TestScmCredentials_StillMemberCreator_Succeeds(t *testing.T) {
 	ctx := context.Background()
 
 	session := createSessionWithGitHubIdentity(ctx, t, rig, "gho_realGitHubAccessToken")
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, got := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
 	if status != http.StatusOK {
@@ -1110,7 +1137,7 @@ func TestScmCredentials_NonReviewSession_HostScopingStillEnforced(t *testing.T) 
 
 	session := createSessionWithGitHubIdentityAndRepos(ctx, t, rig, "gho_realGitHubAccessToken",
 		`[{"name":"narvi","url":"https://gitlab.com/narvidev/narvi","branch":null}]`)
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, _ := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
 	if status != http.StatusForbidden {
@@ -1178,7 +1205,7 @@ func TestScmCredentials_Shadow_ReviewSessionReceivesReadOnlyCredential(t *testin
 	if err := rig.prSessions.SetSessionID(ctx, "shadow-owner/shadow-repo-review", 21, session.ID); err != nil {
 		t.Fatalf("set github_pr_sessions session id: %v", err)
 	}
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, got := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
 	if status != http.StatusOK {
@@ -1234,7 +1261,7 @@ func TestScmCredentials_Shadow_NonReviewSessionReceivesReadOnlyCredential(t *tes
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, got := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
 	if status != http.StatusOK {
@@ -1260,7 +1287,7 @@ func TestScmCredentials_Shadow_ForceReadOnlyAppliesEvenWhenLive(t *testing.T) {
 
 	const plaintextAccessToken = "gho_realGitHubAccessTokenForceReadOnlyTest"
 	session := createSessionWithGitHubIdentity(ctx, t, rig, plaintextAccessToken)
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, got := postScmCredentialsForceReadOnly(t, rig, session.ID.String(), "sandbox-bearer-token", "1", "github.com")
 	if status != http.StatusOK {
@@ -1295,7 +1322,7 @@ func TestScmCredentials_Shadow_MultiOwnerRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, _ := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
 	if status != http.StatusForbidden {
@@ -1325,7 +1352,7 @@ func TestScmCredentials_Shadow_ScopeCheckFailureRefusesAndRecordsLedger(t *testi
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, got := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
 	if status != http.StatusForbidden {
@@ -1376,7 +1403,7 @@ func TestScmCredentials_Shadow_LedgerRecordFailureIs500(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, _ := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
 	if status != http.StatusInternalServerError {
@@ -1401,7 +1428,7 @@ func TestScmCredentials_Shadow_MintErrorIsInternalError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, _ := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
 	if status != http.StatusInternalServerError {
@@ -1458,7 +1485,7 @@ func TestScmCredentials_UnparseableRepoIsNotWriteCapable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	// The outcome is a refusal, not a read-only token, and that is the
 	// correct end of this path: with no owner/repo the mint has nothing
@@ -1503,7 +1530,7 @@ func TestScmCredentials_Shadow_SubstitutionIsRecorded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, got := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
 	if status != http.StatusOK {
@@ -1551,7 +1578,7 @@ func TestScmCredentials_Shadow_SubstitutionLedgerFailureIs500(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
 
 	status, got := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
 	if status != http.StatusInternalServerError {
