@@ -1,33 +1,26 @@
 {
-  "riskLevel": "medium",
-  "premise": "ok",
   "blastRadius": [],
-  "filesChanged": 3,
-  "testsCoverage": "adequate",
-  "docsDrift": "none",
-  "proposedShippable": "needs_human",
-  "summary": "Seed verdict for mcpclient-percent-encoded-host.",
   "digest": {
-    "summary": "Seed payload, hand-written: no reviewer produced it.",
+    "adequacyExplanation": "Seed payload; the description was not read.",
     "descriptionAdequacy": "ok",
-    "adequacyExplanation": "Seed payload; the description was not read."
+    "summary": "Seed payload, hand-written: no reviewer produced it."
   },
+  "docsDrift": "none",
   "factCheck": "done",
   "factCheckKilled": 0,
+  "filesChanged": 3,
   "findings": [
     {
-      "severity": "high",
+      "description": "Seed finding on the case's first defect, hand-written.",
       "filePath": "internal/domain/mcpclient/registration.go",
       "line": 80,
-      "description": "Seed finding on the case's first defect, hand-written.",
-      "source": "primary"
-    },
-    {
-      "severity": "low",
-      "filePath": "README.md",
-      "line": 1,
-      "description": "Seed finding that matches no defect, hand-written.",
+      "severity": "high",
       "source": "primary"
     }
-  ]
+  ],
+  "premise": "ok",
+  "proposedShippable": "needs_human",
+  "riskLevel": "medium",
+  "summary": "Seed verdict for mcpclient-percent-encoded-host.",
+  "testsCoverage": "adequate"
 }

@@ -37,6 +37,7 @@ func (r Result) Markdown() string {
 	fmt.Fprintf(&b, "| Measured, no verdict posted | %d |\n", s.NoVerdict)
 	fmt.Fprintf(&b, "| Not measured, stamp differs | %d |\n", s.StampDiffers)
 	fmt.Fprintf(&b, "| Not measured, case changed since the run | %d |\n", s.CaseChanged)
+	fmt.Fprintf(&b, "| Not measured, triage now gives another depth | %d |\n", s.DepthChanged)
 	fmt.Fprintf(&b, "| Not measured, not run | %d |\n", s.NotRun)
 	b.WriteString("\n")
 	accepted, refused, none := 0, 0, 0
@@ -103,7 +104,7 @@ func (r Result) Markdown() string {
 			compared++
 		}
 	}
-	fmt.Fprintf(&b, "Compared case by case with `%s` (prompts %s, model %s): %d of %d cases measured on both sides.\n\n", r.BaselinePath, cell(r.BaselineStamp.Prompts), cell(r.BaselineStamp.Model), compared, len(r.Comparisons))
+	fmt.Fprintf(&b, "Compared case by case with `%s` (prompts %s, light model %s, deep model %s): %d of %d cases measured on both sides, at the same version of the case.\n\n", r.BaselinePath, cell(r.BaselineStamp.Prompts), cell(r.BaselineStamp.LightModel), cell(r.BaselineStamp.DeepModel), compared, len(r.Comparisons))
 	b.WriteString("| Case | Comparison |\n|---|---|\n")
 	for _, c := range r.Comparisons {
 		fmt.Fprintf(&b, "| `%s` | %s |\n", c.CaseID, comparisonText(c))
@@ -116,8 +117,11 @@ type stampField struct{ name, set, cur string }
 func stampFields(set, cur evalscore.Stamp) []stampField {
 	return []stampField{
 		{"prompts", set.Prompts, cur.Prompts},
-		{"model", set.Model, cur.Model},
-		{"effort", set.Effort, cur.Effort},
+		{"light model", set.LightModel, cur.LightModel},
+		{"light effort", set.LightEffort, cur.LightEffort},
+		{"deep model", set.DeepModel, cur.DeepModel},
+		{"deep effort", set.DeepEffort, cur.DeepEffort},
+		{"counter-reviewer model", set.CounterReviewerModel, cur.CounterReviewerModel},
 		{"runtime name", set.RuntimeName, cur.RuntimeName},
 		{"runtime version", set.RuntimeVersion, cur.RuntimeVersion},
 		{"extension lockfile", set.ExtensionLockfile, cur.ExtensionLockfile},
@@ -140,6 +144,8 @@ func outcomeText(o evalscore.Outcome) string {
 		return "not measured: stamp differs"
 	case evalscore.OutcomeCaseChanged:
 		return "not measured: case changed"
+	case evalscore.OutcomeDepthChanged:
+		return "not measured: triage now gives another depth"
 	case evalscore.OutcomeNoVerdict:
 		return "measured: no verdict posted"
 	case evalscore.OutcomeRefused:
@@ -161,8 +167,25 @@ func comparisonText(c evalscore.Comparison) string {
 		}
 		return strings.Join(ids, ", ")
 	}
-	return fmt.Sprintf("defects lost: %s; gained: %s; findings matching %d/%d, then %d/%d",
-		list(c.Lost), list(c.Gained), c.BaselineMatching, c.BaselineFindings, c.CurrentMatching, c.CurrentFindings)
+	var parts []string
+	if !c.Changed() {
+		parts = append(parts, "unchanged")
+	}
+	if c.BaselineOutcome != c.CurrentOutcome {
+		parts = append(parts, fmt.Sprintf("payload %s, then %s", c.BaselineOutcome, c.CurrentOutcome))
+	}
+	if c.Clean {
+		pass := func(p bool) string {
+			if p {
+				return "passed"
+			}
+			return "failed"
+		}
+		parts = append(parts, fmt.Sprintf("clean case %s, then %s", pass(c.BaselineCleanPass), pass(c.CurrentCleanPass)))
+	}
+	parts = append(parts, fmt.Sprintf("defects lost: %s; gained: %s; findings matching %d/%d, then %d/%d",
+		list(c.Lost), list(c.Gained), c.BaselineMatching, c.BaselineFindings, c.CurrentMatching, c.CurrentFindings))
+	return strings.Join(parts, "; ")
 }
 
 // sentence joins reasons into one sentence, its first letter capitalised.

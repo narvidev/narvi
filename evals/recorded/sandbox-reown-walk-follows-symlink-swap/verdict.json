@@ -1,33 +1,43 @@
 {
-  "riskLevel": "medium",
-  "premise": "ok",
   "blastRadius": [],
-  "filesChanged": 3,
-  "testsCoverage": "adequate",
-  "docsDrift": "none",
-  "proposedShippable": "needs_human",
-  "summary": "Seed verdict for sandbox-reown-walk-follows-symlink-swap.",
+  "counterReview": "done",
   "digest": {
-    "summary": "Seed payload, hand-written: no reviewer produced it.",
+    "adequacyExplanation": "Seed payload; the description was not read.",
+    "archDecisions": [
+      {
+        "conventionConformance": "Seed conformance.",
+        "decision": "Seed decision.",
+        "rejectedAlternative": "Seed alternative."
+      }
+    ],
     "descriptionAdequacy": "ok",
-    "adequacyExplanation": "Seed payload; the description was not read."
+    "stackRisks": "Seed: none.",
+    "summary": "Seed payload, hand-written: no reviewer produced it.",
+    "unverifiedLimits": "Seed: none."
   },
+  "docsDrift": "none",
   "factCheck": "done",
   "factCheckKilled": 0,
+  "filesChanged": 3,
   "findings": [
     {
-      "severity": "high",
+      "description": "Seed finding on the case's first defect, hand-written.",
       "filePath": "internal/sandboxagent/boot/workspaceowner.go",
       "line": 77,
-      "description": "Seed finding on the case's first defect, hand-written.",
+      "severity": "high",
       "source": "primary"
     },
     {
-      "severity": "low",
+      "description": "Seed finding that matches no defect, hand-written.",
       "filePath": "README.md",
       "line": 1,
-      "description": "Seed finding that matches no defect, hand-written.",
+      "severity": "low",
       "source": "primary"
     }
-  ]
+  ],
+  "premise": "ok",
+  "proposedShippable": "needs_human",
+  "riskLevel": "high",
+  "summary": "Seed verdict for sandbox-reown-walk-follows-symlink-swap.",
+  "testsCoverage": "adequate"
 }

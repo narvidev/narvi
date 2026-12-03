@@ -12,6 +12,8 @@ import (
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/narvidev/narvi/internal/domain/evalscore"
+	"github.com/narvidev/narvi/internal/domain/review"
+	"github.com/narvidev/narvi/internal/domain/reviewtriage"
 )
 
 // Case kinds.
@@ -38,6 +40,9 @@ type Case struct {
 	// Base and Head are full commit ids; the reviewer reviews Base..Head.
 	Base string `json:"base"`
 	Head string `json:"head"`
+	// Triage holds the signals production's triage reads off Base..Head,
+	// from which ExpectedDepth recomputes the depth the review runs at.
+	Triage Triage `json:"triage"`
 	// Defects are the defects this project's reviews confirmed in
 	// Base..Head, present at Head.
 	Defects []Defect `json:"defects"`
@@ -68,9 +73,54 @@ type Location struct {
 	EndLine   int    `json:"endLine"`
 }
 
+// Triage is what reviewtriage.Decide reads of a case's diff, as
+// reviewcontext.Fetch and the triage's signal assembly compute it from the
+// full diff of Base..Head: the line counts, the changed paths, and each
+// file's added and deleted lines. A first review of a fully read diff has
+// no needs-human label and no prior high-risk verdict.
+type Triage struct {
+	Additions    int         `json:"additions"`
+	Deletions    int         `json:"deletions"`
+	ChangedPaths []string    `json:"changedPaths"`
+	FileLines    []FileLines `json:"fileLines"`
+}
+
+// FileLines is reviewtriage.FileLines.
+type FileLines struct {
+	Path    string `json:"path"`
+	OldPath string `json:"oldPath"`
+	Added   int    `json:"added"`
+	Deleted int    `json:"deleted"`
+}
+
+// TriageConfig is the triage configuration a case is decided under: the
+// default a repository with no settings gets, with the deployment's
+// default size exclusions, as production wires it.
+func TriageConfig() reviewtriage.Config {
+	cfg := reviewtriage.DefaultConfig()
+	cfg.SizeExclusions = reviewtriage.DefaultSizeExclusions()
+	return cfg
+}
+
+// ExpectedDepth is the depth the current triage gives the case. A
+// recorded run at another depth ran another model, effort and set of
+// passes than the current code would, and measures nothing.
+func (c Case) ExpectedDepth() reviewtriage.ReviewDepth {
+	sig := reviewtriage.Signals{
+		Additions:    c.Triage.Additions,
+		Deletions:    c.Triage.Deletions,
+		ChangedPaths: c.Triage.ChangedPaths,
+		InputRead:    review.InputReadComplete,
+	}
+	for _, f := range c.Triage.FileLines {
+		sig.FileLines = append(sig.FileLines, reviewtriage.FileLines(f))
+	}
+	return reviewtriage.Decide(sig, TriageConfig()).Depth
+}
+
 // Score converts the case into what evalscore reads.
 func (c Case) Score() evalscore.Case {
-	out := evalscore.Case{ID: c.ID}
+	out := evalscore.Case{ID: c.ID, Hash: CaseHash(c)}
 	for _, d := range c.Defects {
 		sd := evalscore.Defect{ID: d.ID}
 		for _, l := range d.Locations {

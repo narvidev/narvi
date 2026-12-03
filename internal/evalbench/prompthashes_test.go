@@ -223,7 +223,9 @@ func TestPromptHashes_EachPromptCounts(t *testing.T) {
 
 // TestTarget_PinsTheRuntimeVersion fails when the pinned runtime moved and
 // evals/target.json did not, so a runtime bump changes the target and is
-// named as needing a live run.
+// named as needing a live run. It also pins the deep path's effort to the
+// one production forces (reviewtriage.ModelAndEffort): the bench must not
+// measure an effort no review runs at.
 func TestTarget_PinsTheRuntimeVersion(t *testing.T) {
 	target, err := evalbench.LoadTarget(repoLayout.Target())
 	if err != nil {
@@ -232,5 +234,9 @@ func TestTarget_PinsTheRuntimeVersion(t *testing.T) {
 	if target.Runtime.Name != "opencode" || target.Runtime.Version != platform.DefaultOpenCodeRuntimeVersion() {
 		t.Errorf("evals/target.json runtime = %s %s, want opencode %s (platform.DefaultOpenCodeRuntimeVersion)",
 			target.Runtime.Name, target.Runtime.Version, platform.DefaultOpenCodeRuntimeVersion())
+	}
+	_, deepEffort := reviewtriage.ModelAndEffort(reviewtriage.DepthDeep, "")
+	if deepEffort == nil || target.Deep.Effort == nil || *target.Deep.Effort != *deepEffort {
+		t.Errorf("evals/target.json deep.effort = %v, want %v, the effort production forces on the deep path", target.Deep.Effort, deepEffort)
 	}
 }

@@ -6,6 +6,35 @@
   "fetchRef": "refs/heads/main",
   "base": "8ca8180c8522a7cf7560dcc7853c8e6087233a74",
   "head": "1d67399048cc9d77e601b323e2e2bac1dca384bc",
+  "triage": {
+    "additions": 189,
+    "changedPaths": [
+      "cmd/control-plane/main.go",
+      "internal/adapters/inbound/auth/auth_integration_test.go",
+      "internal/adapters/inbound/auth/callback.go"
+    ],
+    "deletions": 5,
+    "fileLines": [
+      {
+        "added": 1,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "cmd/control-plane/main.go"
+      },
+      {
+        "added": 152,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/adapters/inbound/auth/auth_integration_test.go"
+      },
+      {
+        "added": 36,
+        "deleted": 5,
+        "oldPath": "",
+        "path": "internal/adapters/inbound/auth/callback.go"
+      }
+    ]
+  },
   "defects": [],
   "provenance": "Merged into main with a merge commit whose first parent is base, the merge base of head (the pull request's last commit). The pull request's body records its review: \"Review came back with zero findings\". No later fix commit names this code."
 }

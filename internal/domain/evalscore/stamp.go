@@ -9,11 +9,19 @@ import (
 // something about the review only under the stamp it was recorded with.
 // Every field is an opaque string compared for equality; a seed set, which
 // no reviewer produced, carries "seed" in each.
+//
+// The model and effort are per depth, as production resolves them
+// (reviewtriage.ModelAndEffort): a light review runs the default model and
+// effort, a deep one the deep model at high effort, with the
+// counter-reviewer model for its counter-review pass.
 type Stamp struct {
 	// Prompts is the combined hash of the rendered review prompts.
-	Prompts string `json:"prompts"`
-	Model   string `json:"model"`
-	Effort  string `json:"effort"`
+	Prompts              string `json:"prompts"`
+	LightModel           string `json:"lightModel"`
+	LightEffort          string `json:"lightEffort"`
+	DeepModel            string `json:"deepModel"`
+	DeepEffort           string `json:"deepEffort"`
+	CounterReviewerModel string `json:"counterReviewerModel"`
 	// RuntimeName and RuntimeVersion name the agent runtime.
 	RuntimeName    string `json:"runtimeName"`
 	RuntimeVersion string `json:"runtimeVersion"`
@@ -25,21 +33,51 @@ type Stamp struct {
 	PolicyVersion string `json:"policyVersion"`
 }
 
+// Depths a review runs at; the same strings as reviewtriage's depths.
+const (
+	DepthLight = "light"
+	DepthDeep  = "deep"
+)
+
+// ForDepth is the model, effort and counter-reviewer model a review at
+// depth runs under this stamp; a light review runs no counter-review, so
+// its counter-reviewer model is "". ok is false for an unknown depth.
+func (s Stamp) ForDepth(depth string) (model, effort, counterReviewer string, ok bool) {
+	switch depth {
+	case DepthLight:
+		return s.LightModel, s.LightEffort, "", true
+	case DepthDeep:
+		return s.DeepModel, s.DeepEffort, s.CounterReviewerModel, true
+	default:
+		return "", "", "", false
+	}
+}
+
+type stampField struct {
+	name     string
+	value    func(Stamp) string
+	required bool
+}
+
+var stampFields = []stampField{
+	{"prompts", func(s Stamp) string { return s.Prompts }, true},
+	{"lightModel", func(s Stamp) string { return s.LightModel }, true},
+	{"lightEffort", func(s Stamp) string { return s.LightEffort }, true},
+	{"deepModel", func(s Stamp) string { return s.DeepModel }, true},
+	{"deepEffort", func(s Stamp) string { return s.DeepEffort }, true},
+	{"counterReviewerModel", func(s Stamp) string { return s.CounterReviewerModel }, true},
+	{"runtimeName", func(s Stamp) string { return s.RuntimeName }, true},
+	{"runtimeVersion", func(s Stamp) string { return s.RuntimeVersion }, true},
+	{"extensionLockfile", func(s Stamp) string { return s.ExtensionLockfile }, true},
+	{"policyVersion", func(s Stamp) string { return s.PolicyVersion }, false},
+}
+
 // Missing lists the fields a stamp must carry and does not, in a fixed
 // order. PolicyVersion may be empty.
 func (s Stamp) Missing() []string {
 	var out []string
-	for _, f := range []struct {
-		name, value string
-	}{
-		{"prompts", s.Prompts},
-		{"model", s.Model},
-		{"effort", s.Effort},
-		{"runtimeName", s.RuntimeName},
-		{"runtimeVersion", s.RuntimeVersion},
-		{"extensionLockfile", s.ExtensionLockfile},
-	} {
-		if f.value == "" {
+	for _, f := range stampFields {
+		if f.required && f.value(s) == "" {
 			out = append(out, f.name)
 		}
 	}
@@ -52,20 +90,9 @@ func (s Stamp) Missing() []string {
 // current value never matches anything.
 func (s Stamp) Differences(current Stamp) []string {
 	var out []string
-	for _, f := range []struct {
-		name     string
-		set, cur string
-		required bool
-	}{
-		{"prompts", s.Prompts, current.Prompts, true},
-		{"model", s.Model, current.Model, true},
-		{"effort", s.Effort, current.Effort, true},
-		{"runtimeName", s.RuntimeName, current.RuntimeName, true},
-		{"runtimeVersion", s.RuntimeVersion, current.RuntimeVersion, true},
-		{"extensionLockfile", s.ExtensionLockfile, current.ExtensionLockfile, true},
-		{"policyVersion", s.PolicyVersion, current.PolicyVersion, false},
-	} {
-		if f.set != f.cur || f.required && f.cur == "" {
+	for _, f := range stampFields {
+		set, cur := f.value(s), f.value(current)
+		if set != cur || f.required && cur == "" {
 			out = append(out, f.name)
 		}
 	}
@@ -76,10 +103,17 @@ func (s Stamp) Differences(current Stamp) []string {
 // result.
 type Comparison struct {
 	CaseID string
-	// Measured is true only when both sides measured the case; otherwise
-	// Reason says which did not, and nothing else is set.
+	Clean  bool
+	// Measured is true only when both sides measured the same version of
+	// the case; otherwise Reason says why not, and nothing else is set.
 	Measured bool
 	Reason   string
+	// BaselineOutcome and CurrentOutcome are both sides' outcomes, so a
+	// case that went from accepted to refused, or to no verdict, shows.
+	BaselineOutcome, CurrentOutcome Outcome
+	// BaselineCleanPass and CurrentCleanPass are CaseScore.CleanPass on a
+	// clean case: passed, or failed.
+	BaselineCleanPass, CurrentCleanPass bool
 	// Lost are defects the baseline found and the new result missed;
 	// Gained the reverse. Sorted.
 	Lost   []string
@@ -89,9 +123,19 @@ type Comparison struct {
 	CurrentFindings, CurrentMatching   int
 }
 
+// Changed reports whether anything differs between the two sides of a
+// measured comparison: an outcome, a clean pass, a defect found, or a
+// finding count.
+func (c Comparison) Changed() bool {
+	return c.BaselineOutcome != c.CurrentOutcome || c.BaselineCleanPass != c.CurrentCleanPass ||
+		len(c.Lost) > 0 || len(c.Gained) > 0 ||
+		c.BaselineFindings != c.CurrentFindings || c.BaselineMatching != c.CurrentMatching
+}
+
 // Compare compares a baseline with a new result case by case, over the
 // union of their cases, sorted by case id. A case either side did not
-// measure is "not measured", never "unchanged".
+// measure, or measured at another version of the case, is "not
+// measured", never "unchanged".
 func Compare(baseline, current []CaseScore) []Comparison {
 	base := make(map[string]CaseScore, len(baseline))
 	for _, s := range baseline {
@@ -116,12 +160,14 @@ func Compare(baseline, current []CaseScore) []Comparison {
 	for _, id := range ids {
 		b, inBase := base[id]
 		c, inCur := cur[id]
-		cmp := Comparison{CaseID: id}
+		cmp := Comparison{CaseID: id, Clean: b.Clean || c.Clean}
 		switch {
 		case !inBase:
 			cmp.Reason = "not in the baseline"
 		case !inCur:
 			cmp.Reason = "not in the new result"
+		case b.CaseHash != c.CaseHash:
+			cmp.Reason = "case changed since the baseline"
 		case !b.Measured() && !c.Measured():
 			cmp.Reason = "measured by neither"
 		case !b.Measured():
@@ -130,6 +176,8 @@ func Compare(baseline, current []CaseScore) []Comparison {
 			cmp.Reason = "not measured by the new result"
 		default:
 			cmp.Measured = true
+			cmp.BaselineOutcome, cmp.CurrentOutcome = b.Outcome, c.Outcome
+			cmp.BaselineCleanPass, cmp.CurrentCleanPass = b.CleanPass(), c.CleanPass()
 			cmp.Lost = difference(b.Found, c.Found)
 			cmp.Gained = difference(c.Found, b.Found)
 			cmp.BaselineFindings, cmp.BaselineMatching = b.Findings, b.MatchingFindings

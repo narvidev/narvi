@@ -20,7 +20,10 @@ type baselineJSON struct {
 }
 
 type baselineCaseJSON struct {
-	CaseID           string            `json:"caseId"`
+	CaseID string `json:"caseId"`
+	// CaseHash is the version of the case the result is for: a baseline
+	// compares a case only with the same version (evalscore.Compare).
+	CaseHash         string            `json:"caseHash"`
 	Clean            bool              `json:"clean"`
 	Outcome          evalscore.Outcome `json:"outcome"`
 	Defects          int               `json:"defects"`
@@ -48,6 +51,9 @@ func LoadBaseline(path string) (Baseline, error) {
 	for _, c := range bj.Cases {
 		if c.CaseID == "" || seen[c.CaseID] {
 			return Baseline{}, fmt.Errorf("evalbench: baseline %s: empty or repeated case id %q", path, c.CaseID)
+		}
+		if !caseHashPattern.MatchString(c.CaseHash) {
+			return Baseline{}, fmt.Errorf("evalbench: baseline %s: case %q has case hash %q, want sha256:<64 hex>", path, c.CaseID, c.CaseHash)
 		}
 		if !c.Outcome.Known() {
 			return Baseline{}, fmt.Errorf("evalbench: baseline %s: case %q has unknown outcome %q", path, c.CaseID, c.Outcome)

@@ -53,7 +53,11 @@ type Location struct {
 // Case is one bench case: a review case holds at least one defect, a clean
 // case none.
 type Case struct {
-	ID      string
+	ID string
+	// Hash fingerprints the case's version (its commits, its defects, its
+	// triage signals); a baseline compares a case only with the same
+	// version.
+	Hash    string
 	Defects []Defect
 }
 
@@ -80,6 +84,10 @@ const (
 	// OutcomeCaseChanged means the set ran an earlier version of the case:
 	// its commits or its defects have changed since.
 	OutcomeCaseChanged Outcome = "case_changed"
+	// OutcomeDepthChanged means the run reviewed the case at a depth the
+	// current triage no longer gives it: the model, effort and passes that
+	// ran are not the ones the current code would run.
+	OutcomeDepthChanged Outcome = "depth_changed"
 	// OutcomeNoVerdict means the case ran and its reviewer posted no verdict.
 	OutcomeNoVerdict Outcome = "no_verdict"
 	// OutcomeRefused means the shared parsing path (decode or validation)
@@ -93,7 +101,7 @@ const (
 // Known reports whether o is one of the outcomes above.
 func (o Outcome) Known() bool {
 	switch o {
-	case OutcomeNotRun, OutcomeStampDiffers, OutcomeCaseChanged, OutcomeNoVerdict, OutcomeRefused, OutcomeAccepted:
+	case OutcomeNotRun, OutcomeStampDiffers, OutcomeCaseChanged, OutcomeDepthChanged, OutcomeNoVerdict, OutcomeRefused, OutcomeAccepted:
 		return true
 	default:
 		return false
@@ -158,9 +166,11 @@ func (r Ratio) String(unit string) string {
 
 // CaseScore is one case's result.
 type CaseScore struct {
-	CaseID  string
-	Clean   bool
-	Outcome Outcome
+	CaseID string
+	// CaseHash is Case.Hash: the version of the case this score is for.
+	CaseHash string
+	Clean    bool
+	Outcome  Outcome
 	// Defects is the number of defects the case holds, measured or not.
 	Defects int
 	// Found and Missed are defect ids, sorted; both empty when the case is
@@ -195,6 +205,7 @@ type Summary struct {
 	NotRun       int
 	StampDiffers int
 	CaseChanged  int
+	DepthChanged int
 	NoVerdict    int
 	Refused      int
 	Accepted     int
@@ -275,6 +286,8 @@ func Score(cases []Case, runs []Run) (Summary, error) {
 			s.StampDiffers++
 		case OutcomeCaseChanged:
 			s.CaseChanged++
+		case OutcomeDepthChanged:
+			s.DepthChanged++
 		case OutcomeNoVerdict:
 			s.NoVerdict++
 		case OutcomeRefused:
@@ -329,10 +342,11 @@ func checkCase(c Case) error {
 
 func scoreCase(c Case, run Run) CaseScore {
 	cs := CaseScore{
-		CaseID:  c.ID,
-		Clean:   c.Clean(),
-		Outcome: run.Outcome,
-		Defects: len(c.Defects),
+		CaseID:   c.ID,
+		CaseHash: c.Hash,
+		Clean:    c.Clean(),
+		Outcome:  run.Outcome,
+		Defects:  len(c.Defects),
 	}
 	if !run.Outcome.Measured() {
 		return cs

@@ -6,26 +6,62 @@
   "fetchRef": "refs/pull/333/head",
   "base": "c97bde241cb09cfd6f49b9950db9d9d91af9b1a3",
   "head": "60232a33941ca95a6a334d752b213dbd7ee2666a",
+  "triage": {
+    "additions": 445,
+    "changedPaths": [
+      "internal/adapters/outbound/postgres/queries/sessions.sql",
+      "internal/adapters/outbound/postgres/session_activity_integration_test.go",
+      "internal/adapters/outbound/postgres/session_store.go",
+      "internal/adapters/outbound/postgres/sqlcgen/sessions.sql.go"
+    ],
+    "deletions": 0,
+    "fileLines": [
+      {
+        "added": 105,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/adapters/outbound/postgres/queries/sessions.sql"
+      },
+      {
+        "added": 172,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/adapters/outbound/postgres/session_activity_integration_test.go"
+      },
+      {
+        "added": 11,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/adapters/outbound/postgres/session_store.go"
+      },
+      {
+        "added": 157,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/adapters/outbound/postgres/sqlcgen/sessions.sql.go"
+      }
+    ]
+  },
   "defects": [
     {
-      "id": "needs-review-run-gates-forever",
-      "severity": "high",
-      "severityRecorded": true,
-      "statement": "The escalation lookup takes any needs_review workflow run of the session, a state nothing leaves, so once one run escalates the session reads awaiting approval forever.",
       "confirmedBy": "#333 review, L1/L2",
       "fixedBy": "68ac97cac668749b5bc56bf618398033b550905c",
+      "id": "needs-review-run-gates-forever",
       "locations": [
         {
+          "endLine": 312,
           "path": "internal/adapters/outbound/postgres/queries/sessions.sql",
-          "startLine": 306,
-          "endLine": 312
+          "startLine": 306
         },
         {
+          "endLine": 245,
           "path": "internal/adapters/outbound/postgres/sqlcgen/sessions.sql.go",
-          "startLine": 239,
-          "endLine": 245
+          "startLine": 239
         }
-      ]
+      ],
+      "severity": "high",
+      "severityRecorded": true,
+      "statement": "The escalation lookup takes any needs_review workflow run of the session, a state nothing leaves, so once one run escalates the session reads awaiting approval forever."
     }
   ],
   "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head."

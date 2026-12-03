@@ -6,36 +6,79 @@
   "fetchRef": "refs/pull/330/head",
   "base": "8d818a99ecf57cb414377f438846576148931a4d",
   "head": "3a8a28d6819dc689963246f70c562d5dbdaf9463",
+  "triage": {
+    "additions": 1060,
+    "changedPaths": [
+      "internal/adapters/outbound/cimdfetch/doc.go",
+      "internal/adapters/outbound/cimdfetch/fetch.go",
+      "internal/adapters/outbound/cimdfetch/fetch_test.go",
+      "internal/adapters/outbound/cimdfetch/guard.go",
+      "internal/adapters/outbound/cimdfetch/policy_test.go"
+    ],
+    "deletions": 0,
+    "fileLines": [
+      {
+        "added": 41,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/adapters/outbound/cimdfetch/doc.go"
+      },
+      {
+        "added": 161,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/adapters/outbound/cimdfetch/fetch.go"
+      },
+      {
+        "added": 414,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/adapters/outbound/cimdfetch/fetch_test.go"
+      },
+      {
+        "added": 285,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/adapters/outbound/cimdfetch/guard.go"
+      },
+      {
+        "added": 159,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/adapters/outbound/cimdfetch/policy_test.go"
+      }
+    ]
+  },
   "defects": [
     {
-      "id": "cross-origin-redirect-followed",
-      "severity": "medium",
-      "severityRecorded": true,
-      "statement": "The redirect policy only caps hops and requires https, so a redirect to another host or port is followed and its document is taken as the client_id host's own.",
       "confirmedBy": "#330 review round 1, C3/C4",
       "fixedBy": "fd5de58fada3ae6ce58ac198204bcb93ee489398",
+      "id": "cross-origin-redirect-followed",
       "locations": [
         {
+          "endLine": 268,
           "path": "internal/adapters/outbound/cimdfetch/guard.go",
-          "startLine": 260,
-          "endLine": 268
+          "startLine": 260
         }
-      ]
+      ],
+      "severity": "medium",
+      "severityRecorded": true,
+      "statement": "The redirect policy only caps hops and requires https, so a redirect to another host or port is followed and its document is taken as the client_id host's own."
     },
     {
-      "id": "truncated-body-returned",
-      "severity": "low",
-      "severityRecorded": false,
-      "statement": "Fetch returns whatever io.ReadAll read without checking that its own timeout did not cut the body short, so a truncated document can be returned as whole.",
       "confirmedBy": "#330 review round 2, the CI failure analysed as a defect in Fetch",
       "fixedBy": "3f3f5bc39d285643cc816ca1df6f7f0cb6c6096d",
+      "id": "truncated-body-returned",
       "locations": [
         {
+          "endLine": 107,
           "path": "internal/adapters/outbound/cimdfetch/fetch.go",
-          "startLine": 99,
-          "endLine": 107
+          "startLine": 99
         }
-      ]
+      ],
+      "severity": "low",
+      "severityRecorded": false,
+      "statement": "Fetch returns whatever io.ReadAll read without checking that its own timeout did not cut the body short, so a truncated document can be returned as whole."
     }
   ],
   "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head."

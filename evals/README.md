@@ -21,10 +21,10 @@ recorded results and its baselines; `cmd/narvi-eval` runs it, `internal/evalbenc
 | Path | What it is |
 |---|---|
 | `case.schema.json` | JSON Schema of a case file. |
-| `cases/<id>.json` | One case: a commit pair of this repository (`base`, `head`, the `fetchRef` that reaches `head`), and the defects this project's reviews confirmed in `base..head`, present at `head`. A `review` case holds at least one defect, a `clean` case none. |
+| `cases/<id>.json` | One case: a commit pair of this repository (`base`, `head`, the `fetchRef` that reaches `head`), the triage signals of its full diff (`triage`), and the defects this project's reviews confirmed in `base..head`, present at `head`. A `review` case holds at least one defect, a `clean` case none. |
 | `prompt-hashes.json` | The hash of every rendered review prompt, from fixed inputs, and their combination. |
-| `target.json` | What the bench measures besides the prompts: model and effort (`null` until a live run names them), runtime name and version, the runtime extension's lockfile (or `null`), the routing policy version (or `""`). |
-| `recorded/set.json` | The recorded set's source (`live`, or `seed` for hand-written payloads), its stamp, and its runs: case id, the case's hash and head as it ran, review depth, and whether a verdict was posted. |
+| `target.json` | What the bench measures besides the prompts, per depth as production resolves it (`reviewtriage.ModelAndEffort`): the light path's model and effort, the deep path's model, effort (`high`, pinned by a test) and counter-reviewer model, each `null` until a live run names it; the runtime's name and version; the runtime extension's lockfile (or `null`); the routing policy version (or `""`). |
+| `recorded/set.json` | The recorded set's source (`live`, or `seed` for hand-written payloads), its stamp, and its runs: case id, the case's hash and head as it ran, the review depth with the model, effort and counter-reviewer model that ran at it (which must be the stamp's for that depth), and whether a verdict was posted. |
 | `recorded/<id>/verdict.json` | The verdict payload the reviewer posted, byte for byte. Present exactly when the run says a verdict was posted. |
 | `recorded/<id>/passes.json` | The review passes' outputs; present for every run, so a missing run directory is refused, never read as "no verdict". |
 | `baselines/*.json` | Stored results; `baselines/baseline.json` is compared with by default. |
@@ -41,6 +41,10 @@ commit ids, and a run reads the code with git.
   never "no regression".
 - **Cases.** Each run carries the hash and head of the case it ran. A run whose case changed since
   (its commits, its defects, any field) reads "not measured"; a new case reads "not run".
+- **Depth.** Replay recomputes each case's depth with the current `reviewtriage.Decide` over the
+  case's `triage` signals, under the default configuration and size exclusions a repository with no
+  settings gets. A run at another depth ran another model, effort and set of passes than the current
+  code would, and reads "not measured".
 - **Parsing.** A payload goes through the verdict endpoint's own path, body cap included
   (`verdictwire.Decode`, 1 MiB). Whether the prompt asked for finding sources is read off the
   current instruction, as the endpoint reads it off the turn's stored prompt.
@@ -56,7 +60,10 @@ commit ids, and a run reads the code with git.
 - **Measured or not.** A case not run, run under another stamp, or whose case changed, is not
   measured. A case run whose reviewer posted no verdict, or a payload the parsing path refused, is
   measured: its defects are missed, it reports no finding, and the report counts it apart.
-- **Baselines** are compared case by case; a case either side did not measure reads "not measured".
+- **Baselines** are compared case by case, each bound to the case's hash: a case either side did not
+  measure, or whose version changed since the baseline, reads "not measured". A measured comparison
+  shows both sides' outcomes and, for a clean case, whether it passed, so a case that went from
+  accepted to refused or to no verdict is never read as unchanged.
 - A real defect a case does not list counts against precision when a reviewer finds it. Each case
   lists every defect its review rounds confirmed in that diff, to keep that error small.
 
@@ -85,9 +92,15 @@ go test ./internal/evalbench -run TestPromptHashes -update-prompt-hashes
 the prompts itself (that takes the session actor and the runtime's adapter). It can trust the file
 because `TestPromptHashes` runs in the required checks job: a stale file cannot reach main.
 
-`TestTarget_PinsTheRuntimeVersion` fails when the pinned runtime moves and `target.json` does not.
-CI's `eval-recorded` job names a pull request that changes `prompt-hashes.json`, `target.json`, the
-extension lockfile it names, `cases/` or `recorded/` as needing a live run, on the job's summary. The
-job is advisory.
+`TestTarget_PinsTheRuntimeVersion` fails when the pinned runtime moves and `target.json` does not,
+and when `target.json`'s deep effort is not the one production forces.
+CI's `eval-recorded` job names on its summary what a pull request changes that a recorded result is
+bound to: `prompt-hashes.json`, `target.json`, the extension lockfile it names, or
+`internal/domain/reviewtriage/` (every case needs a live run); `cases/` (the changed cases do);
+`recorded/` (a new recorded set). The job is advisory.
+
+A recorded set's `source: live` is declarative until the live mode's workflow records its run id
+in the set, the live half's work; until then a pull request changing `recorded/` must be checked by
+hand.
 
 To store a run's result as a baseline: `go run ./cmd/narvi-eval recorded -write-baseline evals/baselines/<name>.json`.

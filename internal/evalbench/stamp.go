@@ -68,14 +68,15 @@ func LoadPromptHashes(path string) (PromptHashes, error) {
 }
 
 // Target is evals/target.json: what the bench measures besides the
-// prompts, named explicitly because the review's model is deployment
-// configuration, not code. A pull request that changes it is named as
-// needing a live run, like one that changes a prompt.
+// prompts, named explicitly because the review's models are deployment
+// configuration, not code. It names the model and effort per depth, as
+// production resolves them (reviewtriage.ModelAndEffort): the light path
+// runs the default model and effort, the deep path the deep model at high
+// effort, with the counter-reviewer model for its counter-review. A pull
+// request that changes it is named as needing a live run.
 type Target struct {
-	// Model and Effort are null until a live run names them; while either
-	// is, nothing is measured (CurrentValues.Unnamed).
-	Model   *string       `json:"model"`
-	Effort  *string       `json:"effort"`
+	Light   TargetLight   `json:"light"`
+	Deep    TargetDeep    `json:"deep"`
 	Runtime TargetRuntime `json:"runtime"`
 	// ExtensionLockfile is the repository-relative path of the runtime
 	// extension's lockfile, or null when the runtime loads no extension.
@@ -83,6 +84,21 @@ type Target struct {
 	// PolicyVersion is the routing policy's version for a routed target,
 	// "" for none.
 	PolicyVersion string `json:"policyVersion"`
+}
+
+// TargetLight names the light path's model and effort, each null until a
+// live run names it.
+type TargetLight struct {
+	Model  *string `json:"model"`
+	Effort *string `json:"effort"`
+}
+
+// TargetDeep names the deep path's model, effort and counter-reviewer
+// model, each null until a live run names it.
+type TargetDeep struct {
+	Model                *string `json:"model"`
+	Effort               *string `json:"effort"`
+	CounterReviewerModel *string `json:"counterReviewerModel"`
 }
 
 // TargetRuntime names the agent runtime.
@@ -107,24 +123,41 @@ func LoadTarget(path string) (Target, error) {
 	if err := decodeStrict(raw, &t); err != nil {
 		return Target{}, fmt.Errorf("evalbench: decode %s: %w", path, err)
 	}
-	switch {
-	case t.Runtime.Name == "" || t.Runtime.Version == "":
+	if t.Runtime.Name == "" || t.Runtime.Version == "" {
 		return Target{}, fmt.Errorf("evalbench: %s must name the runtime's name and version", path)
-	case t.Model != nil && *t.Model == "":
-		return Target{}, errors.New("evalbench: target's model is empty; use null until a live run names it")
-	case t.Effort != nil && *t.Effort == "":
-		return Target{}, errors.New("evalbench: target's effort is empty; use null until a live run names it")
-	case t.ExtensionLockfile != nil && *t.ExtensionLockfile == "":
+	}
+	for _, f := range t.named() {
+		if f.value != nil && *f.value == "" {
+			return Target{}, fmt.Errorf("evalbench: target's %s is empty; use null until a live run names it", f.name)
+		}
+	}
+	if t.ExtensionLockfile != nil && *t.ExtensionLockfile == "" {
 		return Target{}, errors.New("evalbench: target's extensionLockfile is empty; use null when there is no extension")
 	}
 	return t, nil
 }
 
+type targetField struct {
+	name  string
+	value *string
+}
+
+// named lists the target's per-depth fields, in a fixed order.
+func (t Target) named() []targetField {
+	return []targetField{
+		{"light.model", t.Light.Model},
+		{"light.effort", t.Light.Effort},
+		{"deep.model", t.Deep.Model},
+		{"deep.effort", t.Deep.Effort},
+		{"deep.counterReviewerModel", t.Deep.CounterReviewerModel},
+	}
+}
+
 // CurrentValues is what a recorded set must match to measure the code.
 type CurrentValues struct {
 	Stamp evalscore.Stamp
-	// Unnamed lists the stamp fields the target leaves null ("model",
-	// "effort"); while any is, every case reads "not measured".
+	// Unnamed lists the target fields left null ("light.model", ...);
+	// while any is, every case reads "not measured".
 	Unnamed []string
 	// ExtensionLockfile is the lockfile path the target names, "" for
 	// none.
@@ -158,15 +191,19 @@ func CurrentStamp(l Layout) (CurrentValues, error) {
 		ExtensionLockfile: noExtension,
 		PolicyVersion:     t.PolicyVersion,
 	}}
-	if t.Model != nil {
-		cur.Stamp.Model = *t.Model
-	} else {
-		cur.Unnamed = append(cur.Unnamed, "model")
+	deref := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
 	}
-	if t.Effort != nil {
-		cur.Stamp.Effort = *t.Effort
-	} else {
-		cur.Unnamed = append(cur.Unnamed, "effort")
+	cur.Stamp.LightModel, cur.Stamp.LightEffort = deref(t.Light.Model), deref(t.Light.Effort)
+	cur.Stamp.DeepModel, cur.Stamp.DeepEffort = deref(t.Deep.Model), deref(t.Deep.Effort)
+	cur.Stamp.CounterReviewerModel = deref(t.Deep.CounterReviewerModel)
+	for _, f := range t.named() {
+		if f.value == nil {
+			cur.Unnamed = append(cur.Unnamed, f.name)
+		}
 	}
 	if t.ExtensionLockfile != nil {
 		raw, err := os.ReadFile(filepath.Join(l.Root, filepath.FromSlash(*t.ExtensionLockfile)))

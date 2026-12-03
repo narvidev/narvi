@@ -6,26 +6,62 @@
   "fetchRef": "refs/pull/330/head",
   "base": "3a8a28d6819dc689963246f70c562d5dbdaf9463",
   "head": "27bf3dc4c544b6fa7772669760d11925dc92672f",
+  "triage": {
+    "additions": 612,
+    "changedPaths": [
+      "internal/domain/mcpclient/mcpclient.go",
+      "internal/domain/mcpclient/mcpclient_test.go",
+      "internal/domain/mcpclient/registration.go",
+      "internal/domain/mcpclient/registration_test.go"
+    ],
+    "deletions": 12,
+    "fileLines": [
+      {
+        "added": 20,
+        "deleted": 12,
+        "oldPath": "",
+        "path": "internal/domain/mcpclient/mcpclient.go"
+      },
+      {
+        "added": 7,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/domain/mcpclient/mcpclient_test.go"
+      },
+      {
+        "added": 333,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/domain/mcpclient/registration.go"
+      },
+      {
+        "added": 252,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/domain/mcpclient/registration_test.go"
+      }
+    ]
+  },
   "defects": [
     {
-      "id": "percent-encoded-idn-host",
-      "severity": "high",
-      "severityRecorded": true,
-      "statement": "The client_id URL check tests raw bytes for ASCII, but url.Parse decodes a percent-encoded host, so the identity shown is a Unicode look-alike of the punycode host fetched.",
       "confirmedBy": "#330 review round 1, C1/C2",
       "fixedBy": "4d6eef8992414811103b300767669c5274cdcb5b",
+      "id": "percent-encoded-idn-host",
       "locations": [
         {
+          "endLine": 104,
           "path": "internal/domain/mcpclient/registration.go",
-          "startLine": 80,
-          "endLine": 104
+          "startLine": 80
         },
         {
+          "endLine": 136,
           "path": "internal/domain/mcpclient/registration.go",
-          "startLine": 122,
-          "endLine": 136
+          "startLine": 122
         }
-      ]
+      ],
+      "severity": "high",
+      "severityRecorded": true,
+      "statement": "The client_id URL check tests raw bytes for ASCII, but url.Parse decodes a percent-encoded host, so the identity shown is a Unicode look-alike of the punycode host fetched."
     }
   ],
   "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head."

@@ -47,6 +47,12 @@ type RecordedRun struct {
 	// (verdictwire.ServerFacts). Whether the prompt asked for finding
 	// sources is not recorded: replay reads it off the current prompt.
 	ReviewDepth reviewtriage.ReviewDepth
+	// Model, Effort and CounterReviewerModel are what the run ran at its
+	// depth; they must equal the set's stamp for that depth
+	// (evalscore.Stamp.ForDepth), CounterReviewerModel "" on a light run.
+	Model                string
+	Effort               string
+	CounterReviewerModel string
 	// Verdict is the payload the reviewer posted, byte for byte; nil when
 	// it posted none.
 	Verdict []byte
@@ -86,11 +92,14 @@ type setJSON struct {
 }
 
 type runJSON struct {
-	CaseID        string `json:"caseId"`
-	CaseHash      string `json:"caseHash"`
-	Head          string `json:"head"`
-	ReviewDepth   string `json:"reviewDepth"`
-	VerdictPosted bool   `json:"verdictPosted"`
+	CaseID               string `json:"caseId"`
+	CaseHash             string `json:"caseHash"`
+	Head                 string `json:"head"`
+	ReviewDepth          string `json:"reviewDepth"`
+	Model                string `json:"model"`
+	Effort               string `json:"effort"`
+	CounterReviewerModel string `json:"counterReviewerModel"`
+	VerdictPosted        bool   `json:"verdictPosted"`
 }
 
 type passesJSON struct {
@@ -101,6 +110,17 @@ var (
 	caseHashPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	headPattern     = regexp.MustCompile(`^[0-9a-f]{40}$`)
 )
+
+// checkRunAgainstStamp refuses a run whose model, effort or
+// counter-reviewer model is not the stamp's for its depth.
+func checkRunAgainstStamp(r runJSON, stamp evalscore.Stamp) error {
+	model, effort, counterReviewer, ok := stamp.ForDepth(r.ReviewDepth)
+	if !ok || r.Model != model || r.Effort != effort || r.CounterReviewerModel != counterReviewer {
+		return fmt.Errorf("evalbench: recorded run of case %q ran %s at %q, effort %q, counter-reviewer %q; the set's stamp for that depth says %q, %q, %q",
+			r.CaseID, r.ReviewDepth, r.Model, r.Effort, r.CounterReviewerModel, model, effort, counterReviewer)
+	}
+	return nil
+}
 
 func checkRun(r runJSON) error {
 	switch {
@@ -150,11 +170,15 @@ func LoadRecordedSet(dir string) (RecordedSet, error) {
 		if err := checkRun(r); err != nil {
 			return RecordedSet{}, err
 		}
+		if err := checkRunAgainstStamp(r, sj.Stamp); err != nil {
+			return RecordedSet{}, err
+		}
 		if named[r.CaseID] {
 			return RecordedSet{}, fmt.Errorf("evalbench: two recorded runs of case %q", r.CaseID)
 		}
 		named[r.CaseID] = true
-		run := RecordedRun{CaseID: r.CaseID, CaseHash: r.CaseHash, Head: r.Head, ReviewDepth: reviewtriage.ReviewDepth(r.ReviewDepth)}
+		run := RecordedRun{CaseID: r.CaseID, CaseHash: r.CaseHash, Head: r.Head, ReviewDepth: reviewtriage.ReviewDepth(r.ReviewDepth),
+			Model: r.Model, Effort: r.Effort, CounterReviewerModel: r.CounterReviewerModel}
 		caseDir := filepath.Join(dir, r.CaseID)
 		passesRaw, err := os.ReadFile(filepath.Join(caseDir, passesFile))
 		if err != nil {
@@ -209,8 +233,12 @@ func WriteRecordedSet(dir string, set RecordedSet) error {
 	sort.Slice(runs, func(i, j int) bool { return runs[i].CaseID < runs[j].CaseID })
 	sj := setJSON{Source: set.Source, Stamp: set.Stamp, Runs: []runJSON{}}
 	for _, r := range runs {
-		rj := runJSON{CaseID: r.CaseID, CaseHash: r.CaseHash, Head: r.Head, ReviewDepth: string(r.ReviewDepth), VerdictPosted: r.Verdict != nil}
+		rj := runJSON{CaseID: r.CaseID, CaseHash: r.CaseHash, Head: r.Head, ReviewDepth: string(r.ReviewDepth),
+			Model: r.Model, Effort: r.Effort, CounterReviewerModel: r.CounterReviewerModel, VerdictPosted: r.Verdict != nil}
 		if err := checkRun(rj); err != nil {
+			return err
+		}
+		if err := checkRunAgainstStamp(rj, set.Stamp); err != nil {
 			return err
 		}
 		sj.Runs = append(sj.Runs, rj)

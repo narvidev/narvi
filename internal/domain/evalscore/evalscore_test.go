@@ -211,6 +211,17 @@ func TestScore(t *testing.T) {
 			},
 		},
 		{
+			name:  "a run at a depth the current triage no longer gives the case is not measured",
+			cases: []evalscore.Case{caseB},
+			runs: []evalscore.Run{{CaseID: "b", Outcome: evalscore.OutcomeDepthChanged, Findings: []evalscore.Finding{
+				{Path: "z.go", Line: line(35)},
+			}}},
+			want: evalscore.Summary{
+				Cases: 1, ReviewCases: 1, Defects: 1, DepthChanged: 1,
+				PerCase: []evalscore.CaseScore{{CaseID: "b", Outcome: evalscore.OutcomeDepthChanged, Defects: 1}},
+			},
+		},
+		{
 			name:  "duplicates of a true finding count once: five copies and three false findings give 1/8",
 			cases: []evalscore.Case{caseB},
 			runs: []evalscore.Run{{CaseID: "b", Outcome: evalscore.OutcomeAccepted, Findings: []evalscore.Finding{
@@ -328,19 +339,20 @@ func TestScore_RefusesInvalidInput(t *testing.T) {
 
 func TestStamp(t *testing.T) {
 	current := evalscore.Stamp{
-		Prompts: "sha256:p", Model: "m", Effort: "high", RuntimeName: "opencode",
-		RuntimeVersion: "1.0.0", ExtensionLockfile: "none",
+		Prompts: "sha256:p", LightModel: "small", LightEffort: "default", DeepModel: "large", DeepEffort: "high",
+		CounterReviewerModel: "other", RuntimeName: "opencode", RuntimeVersion: "1.0.0", ExtensionLockfile: "none",
 	}
 	seed := evalscore.Stamp{
-		Prompts: "seed", Model: "seed", Effort: "seed", RuntimeName: "seed",
-		RuntimeVersion: "seed", ExtensionLockfile: "seed", PolicyVersion: "seed",
+		Prompts: "seed", LightModel: "seed", LightEffort: "seed", DeepModel: "seed", DeepEffort: "seed",
+		CounterReviewerModel: "seed", RuntimeName: "seed", RuntimeVersion: "seed", ExtensionLockfile: "seed", PolicyVersion: "seed",
 	}
-	routed := current
-	routed.PolicyVersion = "3"
-	newPrompt := current
-	newPrompt.Prompts = "sha256:q"
-	unnamed := current
-	unnamed.Model, unnamed.Effort = "", ""
+	all := []string{"prompts", "lightModel", "lightEffort", "deepModel", "deepEffort", "counterReviewerModel", "runtimeName", "runtimeVersion", "extensionLockfile"}
+	with := func(edit func(*evalscore.Stamp)) evalscore.Stamp {
+		s := current
+		edit(&s)
+		return s
+	}
+	unnamed := with(func(s *evalscore.Stamp) { s.LightModel, s.DeepModel = "", "" })
 
 	tests := []struct {
 		name    string
@@ -350,12 +362,16 @@ func TestStamp(t *testing.T) {
 		missing []string
 	}{
 		{"equal", current, nil, nil, nil},
-		{"a prompt changed", newPrompt, nil, []string{"prompts"}, nil},
-		{"routed against unrouted", routed, nil, []string{"policyVersion"}, nil},
-		{"seed differs everywhere", seed, nil, []string{"prompts", "model", "effort", "runtimeName", "runtimeVersion", "extensionLockfile", "policyVersion"}, nil},
-		{"empty stamp", evalscore.Stamp{}, nil, []string{"prompts", "model", "effort", "runtimeName", "runtimeVersion", "extensionLockfile"},
-			[]string{"prompts", "model", "effort", "runtimeName", "runtimeVersion", "extensionLockfile"}},
-		{"an unnamed current model and effort differ even from an empty set", unnamed, &unnamed, []string{"model", "effort"}, []string{"model", "effort"}},
+		{"a prompt changed", with(func(s *evalscore.Stamp) { s.Prompts = "sha256:q" }), nil, []string{"prompts"}, nil},
+		{"the light model changed", with(func(s *evalscore.Stamp) { s.LightModel = "x" }), nil, []string{"lightModel"}, nil},
+		{"the light effort changed", with(func(s *evalscore.Stamp) { s.LightEffort = "x" }), nil, []string{"lightEffort"}, nil},
+		{"the deep model changed", with(func(s *evalscore.Stamp) { s.DeepModel = "x" }), nil, []string{"deepModel"}, nil},
+		{"the deep effort changed", with(func(s *evalscore.Stamp) { s.DeepEffort = "x" }), nil, []string{"deepEffort"}, nil},
+		{"the counter-reviewer changed", with(func(s *evalscore.Stamp) { s.CounterReviewerModel = "x" }), nil, []string{"counterReviewerModel"}, nil},
+		{"routed against unrouted", with(func(s *evalscore.Stamp) { s.PolicyVersion = "3" }), nil, []string{"policyVersion"}, nil},
+		{"seed differs everywhere", seed, nil, append(append([]string{}, all...), "policyVersion"), nil},
+		{"empty stamp", evalscore.Stamp{}, nil, all, all},
+		{"unnamed current models differ even from an empty set", unnamed, &unnamed, []string{"lightModel", "deepModel"}, []string{"lightModel", "deepModel"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -373,18 +389,43 @@ func TestStamp(t *testing.T) {
 	}
 }
 
+func TestStamp_ForDepth(t *testing.T) {
+	s := evalscore.Stamp{LightModel: "small", LightEffort: "default", DeepModel: "large", DeepEffort: "high", CounterReviewerModel: "other"}
+	tests := []struct {
+		depth                          string
+		model, effort, counterReviewer string
+		ok                             bool
+	}{
+		{evalscore.DepthLight, "small", "default", "", true},
+		{evalscore.DepthDeep, "large", "high", "other", true},
+		{"medium", "", "", "", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.depth, func(t *testing.T) {
+			m, e, c, ok := s.ForDepth(tc.depth)
+			if m != tc.model || e != tc.effort || c != tc.counterReviewer || ok != tc.ok {
+				t.Errorf("ForDepth(%q) = %q %q %q %v, want %q %q %q %v", tc.depth, m, e, c, ok, tc.model, tc.effort, tc.counterReviewer, tc.ok)
+			}
+		})
+	}
+}
+
 func TestCompare(t *testing.T) {
-	measured := func(id string, found []string, findings, matching int) evalscore.CaseScore {
-		return evalscore.CaseScore{CaseID: id, Outcome: evalscore.OutcomeAccepted, Found: found, Findings: findings, MatchingFindings: matching}
+	scored := func(id, hash string, clean bool, outcome evalscore.Outcome, found []string, findings, matching int) evalscore.CaseScore {
+		return evalscore.CaseScore{CaseID: id, CaseHash: hash, Clean: clean, Outcome: outcome, Found: found, Findings: findings, MatchingFindings: matching}
+	}
+	accepted := func(id string, found []string, findings, matching int) evalscore.CaseScore {
+		return scored(id, "h", false, evalscore.OutcomeAccepted, found, findings, matching)
 	}
 	notMeasured := func(id string) evalscore.CaseScore {
-		return evalscore.CaseScore{CaseID: id, Outcome: evalscore.OutcomeStampDiffers}
+		return scored(id, "h", false, evalscore.OutcomeStampDiffers, nil, 0, 0)
 	}
 	tests := []struct {
 		name     string
 		baseline []evalscore.CaseScore
 		current  []evalscore.CaseScore
 		want     []evalscore.Comparison
+		changed  []bool
 	}{
 		{name: "nothing on either side", want: []evalscore.Comparison{}},
 		{
@@ -395,45 +436,81 @@ func TestCompare(t *testing.T) {
 		},
 		{
 			name:     "baseline measured, new result not",
-			baseline: []evalscore.CaseScore{measured("a", []string{"a1"}, 1, 1)},
+			baseline: []evalscore.CaseScore{accepted("a", []string{"a1"}, 1, 1)},
 			current:  []evalscore.CaseScore{notMeasured("a")},
 			want:     []evalscore.Comparison{{CaseID: "a", Reason: "not measured by the new result"}},
 		},
 		{
 			name:     "new result measured, baseline not",
 			baseline: []evalscore.CaseScore{notMeasured("a")},
-			current:  []evalscore.CaseScore{measured("a", nil, 0, 0)},
+			current:  []evalscore.CaseScore{accepted("a", nil, 0, 0)},
 			want:     []evalscore.Comparison{{CaseID: "a", Reason: "not measured by the baseline"}},
 		},
 		{
 			name:     "case only on one side",
-			baseline: []evalscore.CaseScore{measured("old", nil, 0, 0)},
-			current:  []evalscore.CaseScore{measured("new", nil, 0, 0)},
+			baseline: []evalscore.CaseScore{accepted("old", nil, 0, 0)},
+			current:  []evalscore.CaseScore{accepted("new", nil, 0, 0)},
 			want: []evalscore.Comparison{
 				{CaseID: "new", Reason: "not in the baseline"},
 				{CaseID: "old", Reason: "not in the new result"},
 			},
 		},
 		{
-			name:     "a defect lost and another gained",
-			baseline: []evalscore.CaseScore{measured("a", []string{"a1", "a3"}, 3, 2)},
-			current:  []evalscore.CaseScore{measured("a", []string{"a2", "a3"}, 5, 2)},
-			want: []evalscore.Comparison{{
-				CaseID: "a", Measured: true, Lost: []string{"a1"}, Gained: []string{"a2"},
-				BaselineFindings: 3, BaselineMatching: 2, CurrentFindings: 5, CurrentMatching: 2,
-			}},
+			name:     "the case changed since the baseline: a widened range must not read as gained",
+			baseline: []evalscore.CaseScore{scored("a", "v1", false, evalscore.OutcomeAccepted, nil, 1, 0)},
+			current:  []evalscore.CaseScore{scored("a", "v2", false, evalscore.OutcomeAccepted, []string{"a1"}, 1, 1)},
+			want:     []evalscore.Comparison{{CaseID: "a", Reason: "case changed since the baseline"}},
 		},
 		{
-			name:     "measured on both sides, nothing found either time",
-			baseline: []evalscore.CaseScore{measured("a", nil, 0, 0)},
-			current:  []evalscore.CaseScore{measured("a", nil, 0, 0)},
-			want:     []evalscore.Comparison{{CaseID: "a", Measured: true}},
+			name:     "a defect lost and another gained",
+			baseline: []evalscore.CaseScore{accepted("a", []string{"a1", "a3"}, 3, 2)},
+			current:  []evalscore.CaseScore{accepted("a", []string{"a2", "a3"}, 5, 2)},
+			want: []evalscore.Comparison{{
+				CaseID: "a", Measured: true, BaselineOutcome: evalscore.OutcomeAccepted, CurrentOutcome: evalscore.OutcomeAccepted,
+				Lost: []string{"a1"}, Gained: []string{"a2"},
+				BaselineFindings: 3, BaselineMatching: 2, CurrentFindings: 5, CurrentMatching: 2,
+			}},
+			changed: []bool{true},
+		},
+		{
+			name:     "a review case went from accepted to refused",
+			baseline: []evalscore.CaseScore{accepted("a", nil, 0, 0)},
+			current:  []evalscore.CaseScore{scored("a", "h", false, evalscore.OutcomeRefused, nil, 0, 0)},
+			want: []evalscore.Comparison{{
+				CaseID: "a", Measured: true, BaselineOutcome: evalscore.OutcomeAccepted, CurrentOutcome: evalscore.OutcomeRefused,
+			}},
+			changed: []bool{true},
+		},
+		{
+			name:     "a clean case went from passed to no verdict",
+			baseline: []evalscore.CaseScore{scored("c", "h", true, evalscore.OutcomeAccepted, nil, 0, 0)},
+			current:  []evalscore.CaseScore{scored("c", "h", true, evalscore.OutcomeNoVerdict, nil, 0, 0)},
+			want: []evalscore.Comparison{{
+				CaseID: "c", Clean: true, Measured: true, BaselineOutcome: evalscore.OutcomeAccepted, CurrentOutcome: evalscore.OutcomeNoVerdict,
+				BaselineCleanPass: true,
+			}},
+			changed: []bool{true},
+		},
+		{
+			name:     "measured on both sides, nothing changed",
+			baseline: []evalscore.CaseScore{accepted("a", nil, 0, 0)},
+			current:  []evalscore.CaseScore{accepted("a", nil, 0, 0)},
+			want: []evalscore.Comparison{{
+				CaseID: "a", Measured: true, BaselineOutcome: evalscore.OutcomeAccepted, CurrentOutcome: evalscore.OutcomeAccepted,
+			}},
+			changed: []bool{false},
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := evalscore.Compare(tc.baseline, tc.current); !reflect.DeepEqual(got, tc.want) {
+			got := evalscore.Compare(tc.baseline, tc.current)
+			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("Compare mismatch\n got: %+v\nwant: %+v", got, tc.want)
+			}
+			for i, want := range tc.changed {
+				if got[i].Changed() != want {
+					t.Errorf("Changed() = %v, want %v", got[i].Changed(), want)
+				}
 			}
 		})
 	}

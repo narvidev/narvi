@@ -1,8 +1,11 @@
 {
   "stamp": {
     "prompts": "seed",
-    "model": "seed",
-    "effort": "seed",
+    "lightModel": "seed",
+    "lightEffort": "seed",
+    "deepModel": "seed",
+    "deepEffort": "seed",
+    "counterReviewerModel": "seed",
     "runtimeName": "seed",
     "runtimeVersion": "seed",
     "extensionLockfile": "seed",
@@ -11,6 +14,7 @@
   "cases": [
     {
       "caseId": "automation-target-without-branch-matches-any",
+      "caseHash": "sha256:e43e41165b1526a4091e95fc396a751fb5b7fe7a979e0db5f28b010d0f145e65",
       "clean": false,
       "outcome": "stamp_differs",
       "defects": 11,
@@ -21,6 +25,7 @@
     },
     {
       "caseId": "cimdfetch-cross-origin-redirect",
+      "caseHash": "sha256:ee58fb548688588afc822efa483f3997a6d79195d5c3a8709f42ce0cbf3f0975",
       "clean": false,
       "outcome": "stamp_differs",
       "defects": 2,
@@ -31,6 +36,7 @@
     },
     {
       "caseId": "clean-auth-user-created-audit",
+      "caseHash": "sha256:50c55d2728fb11287be0679e9987eb06725704d5df127777159515ba12210ede",
       "clean": true,
       "outcome": "stamp_differs",
       "defects": 0,
@@ -40,7 +46,8 @@
       "matchingFindings": 0
     },
     {
-      "caseId": "clean-intent-classify-and-record",
+      "caseId": "clean-gitstate-boot-sequence",
+      "caseHash": "sha256:b062878d2e87862b3c94e1a1656c6cc53cc3ebad5b9753785105a774df40445b",
       "clean": true,
       "outcome": "stamp_differs",
       "defects": 0,
@@ -51,6 +58,7 @@
     },
     {
       "caseId": "clean-prompt-template-endpoints",
+      "caseHash": "sha256:7b8f628395e8e6696bf3de120737064b8d99cd9758dbad51fafe28c1ca7eae0a",
       "clean": true,
       "outcome": "stamp_differs",
       "defects": 0,
@@ -61,6 +69,7 @@
     },
     {
       "caseId": "events-first-frame-wins",
+      "caseHash": "sha256:e5e0e3a0e26c483fd29ccf379c234673383858a9a0a075feaa8beac5b7899194",
       "clean": false,
       "outcome": "stamp_differs",
       "defects": 1,
@@ -71,6 +80,7 @@
     },
     {
       "caseId": "mcp-batch-refusal-peeks-64-bytes",
+      "caseHash": "sha256:a11743688ab49730a2b3cae4914fea80550327f312156e5991c854732ada3fbe",
       "clean": false,
       "outcome": "stamp_differs",
       "defects": 3,
@@ -81,6 +91,7 @@
     },
     {
       "caseId": "mcp-bridge-unescaped-argument-panics",
+      "caseHash": "sha256:ca8132a23e1d7649e0108fdf5ab979cdf3b04244c5db5d262c867a587a975be9",
       "clean": false,
       "outcome": "stamp_differs",
       "defects": 9,
@@ -91,6 +102,7 @@
     },
     {
       "caseId": "mcp-oauth-reconsent-rescopes-tokens",
+      "caseHash": "sha256:0263806ccf539e62b49642d8ad821a8a99260d980c090d6a28fd5f4066761c9e",
       "clean": false,
       "outcome": "stamp_differs",
       "defects": 1,
@@ -101,6 +113,7 @@
     },
     {
       "caseId": "mcp-oauth-refresh-chain-outlives-consent",
+      "caseHash": "sha256:d46911df17c005a69e44d5c63fb81d66ee96739e4144fbf0cb054f30a2fa49ec",
       "clean": false,
       "outcome": "stamp_differs",
       "defects": 3,
@@ -111,6 +124,7 @@
     },
     {
       "caseId": "mcp-oauth-sweep-deletes-disabled-client",
+      "caseHash": "sha256:87f761e91864dd774eb0dcdb3a813efcae40592a1e11e22c3024105bdc0baf54",
       "clean": false,
       "outcome": "stamp_differs",
       "defects": 3,
@@ -121,6 +135,7 @@
     },
     {
       "caseId": "mcpclient-percent-encoded-host",
+      "caseHash": "sha256:d19f06beae3f42faaf11671156bc5656e1d6a16a796cfbecdb268bf287d7245c",
       "clean": false,
       "outcome": "stamp_differs",
       "defects": 1,
@@ -131,6 +146,7 @@
     },
     {
       "caseId": "sandbox-reown-walk-follows-symlink-swap",
+      "caseHash": "sha256:c73761fc1e88f2084a68145809b80856545aeedfc22f624a37433fcc6c009d32",
       "clean": false,
       "outcome": "stamp_differs",
       "defects": 2,
@@ -141,6 +157,7 @@
     },
     {
       "caseId": "session-status-escalation-gates-forever",
+      "caseHash": "sha256:896fe062d16d6741d5697c5f992fa91721bed878ed5a8f9a2a6856c9c5aab76d",
       "clean": false,
       "outcome": "stamp_differs",
       "defects": 1,
@@ -151,6 +168,7 @@
     },
     {
       "caseId": "upload-confirm-event-id-order",
+      "caseHash": "sha256:1cccca2b3e7e75cbeff30beead6efd53639ccd648247d4c355b9bd5bb352e313",
       "clean": false,
       "outcome": "stamp_differs",
       "defects": 3,

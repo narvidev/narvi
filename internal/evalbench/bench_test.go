@@ -59,6 +59,7 @@ const validCase = `{
   "fetchRef": "refs/pull/7/head",
   "base": "1111111111111111111111111111111111111111",
   "head": "2222222222222222222222222222222222222222",
+  "triage": {"additions": 12, "deletions": 2, "changedPaths": ["a/b.go"], "fileLines": [{"path": "a/b.go", "oldPath": "", "added": 12, "deleted": 2}]},
   "defects": [{
     "id": "d1", "severity": "high", "severityRecorded": true, "statement": "It breaks.",
     "confirmedBy": "review round 1", "fixedBy": "3333333333333333333333333333333333333333",
@@ -89,7 +90,9 @@ func TestLoadCases_Refuses(t *testing.T) {
 		{name: "unknown severity", file: "a-case.json", content: strings.Replace(validCase, `"high"`, `"critical"`, 1), wantErr: "case.schema.json"},
 		{name: "line zero", file: "a-case.json", content: strings.Replace(validCase, `"startLine": 3`, `"startLine": 0`, 1), wantErr: "case.schema.json"},
 		{name: "inverted range", file: "a-case.json", content: strings.Replace(validCase, `"endLine": 9`, `"endLine": 2`, 1), wantErr: "line range"},
-		{name: "absolute path", file: "a-case.json", content: strings.Replace(validCase, `"a/b.go"`, `"/a/b.go"`, 1), wantErr: "case.schema.json"},
+		{name: "absolute path", file: "a-case.json", content: strings.Replace(validCase, `{"path": "a/b.go", "startLine"`, `{"path": "/a/b.go", "startLine"`, 1), wantErr: "case.schema.json"},
+		{name: "missing triage", file: "a-case.json", content: strings.Replace(validCase, `"triage":`, `"x":`, 1), wantErr: "case.schema.json"},
+		{name: "negative additions", file: "a-case.json", content: strings.Replace(validCase, `"additions": 12`, `"additions": -1`, 1), wantErr: "case.schema.json"},
 		{name: "fetch ref of another branch", file: "a-case.json", content: strings.Replace(validCase, `"refs/pull/7/head"`, `"refs/heads/dev"`, 1), wantErr: "case.schema.json"},
 		{name: "two defects with one id", file: "a-case.json", content: strings.Replace(validCase, `"locations": [{"path": "a/b.go", "startLine": 3, "endLine": 9}]
   }]`, `"locations": [{"path": "a/b.go", "startLine": 3, "endLine": 9}]
@@ -147,21 +150,30 @@ func mustCase(t *testing.T, raw string) evalbench.Case {
 // currentValues is a complete set of current values for tests that build
 // a set in memory.
 var currentValues = evalbench.CurrentValues{Stamp: evalscore.Stamp{
-	Prompts: "p", Model: "m", Effort: "e", RuntimeName: "r", RuntimeVersion: "1", ExtensionLockfile: "none",
+	Prompts: "p", LightModel: "small", LightEffort: "default", DeepModel: "large", DeepEffort: "high",
+	CounterReviewerModel: "other", RuntimeName: "r", RuntimeVersion: "1", ExtensionLockfile: "none",
 }}
+
+// runAt records a run of c at depth under stamp: the model, effort and
+// counter-reviewer model are the stamp's for that depth.
+func runAt(c evalbench.Case, stamp evalscore.Stamp, depth reviewtriage.ReviewDepth, verdict []byte) evalbench.RecordedRun {
+	model, effort, counter, _ := stamp.ForDepth(string(depth))
+	return evalbench.RecordedRun{CaseID: c.ID, CaseHash: evalbench.CaseHash(c), Head: c.Head, ReviewDepth: depth,
+		Model: model, Effort: effort, CounterReviewerModel: counter, Verdict: verdict}
+}
 
 // TestRecordedSet_WhatARunnerProducesReplays is the seam live mode plugs
 // into: a Runner's set, written and read back, replays as it was produced.
 func TestRecordedSet_WhatARunnerProducesReplays(t *testing.T) {
 	c := mustCase(t, validCase)
+	other := c
+	other.ID = "z-case"
+	lightRun := runAt(c, currentValues.Stamp, reviewtriage.DepthLight, validPayload(trueFinding))
+	lightRun.Passes = []evalbench.PassOutput{{Name: "fact-check", Output: "killed none"}}
 	produced, err := fakeRunner{set: evalbench.RecordedSet{
 		Source: evalbench.SourceLive,
 		Stamp:  currentValues.Stamp,
-		Runs: []evalbench.RecordedRun{
-			{CaseID: "z-case", CaseHash: evalbench.CaseHash(c), Head: c.Head, ReviewDepth: reviewtriage.DepthDeep},
-			{CaseID: c.ID, CaseHash: evalbench.CaseHash(c), Head: c.Head, ReviewDepth: reviewtriage.DepthLight,
-				Verdict: validPayload(trueFinding), Passes: []evalbench.PassOutput{{Name: "fact-check", Output: "killed none"}}},
-		},
+		Runs:   []evalbench.RecordedRun{runAt(other, currentValues.Stamp, reviewtriage.DepthDeep, nil), lightRun},
 	}}.Run(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -191,14 +203,19 @@ func TestRecordedSet_WhatARunnerProducesReplays(t *testing.T) {
 
 func TestWriteRecordedSet_Refuses(t *testing.T) {
 	c := mustCase(t, validCase)
-	good := evalbench.RecordedRun{CaseID: c.ID, CaseHash: evalbench.CaseHash(c), Head: c.Head, ReviewDepth: reviewtriage.DepthLight}
+	good := runAt(c, currentValues.Stamp, reviewtriage.DepthLight, nil)
+	noHash := good
+	noHash.CaseHash = ""
+	wrongModel := good
+	wrongModel.Model = "large"
 	tests := []struct {
 		name string
 		set  evalbench.RecordedSet
 	}{
 		{"no source", evalbench.RecordedSet{Stamp: currentValues.Stamp, Runs: []evalbench.RecordedRun{good}}},
 		{"stamp missing a field", evalbench.RecordedSet{Source: evalbench.SourceLive, Runs: []evalbench.RecordedRun{good}}},
-		{"run without case hash", evalbench.RecordedSet{Source: evalbench.SourceLive, Stamp: currentValues.Stamp, Runs: []evalbench.RecordedRun{{CaseID: c.ID, Head: c.Head, ReviewDepth: reviewtriage.DepthLight}}}},
+		{"run without case hash", evalbench.RecordedSet{Source: evalbench.SourceLive, Stamp: currentValues.Stamp, Runs: []evalbench.RecordedRun{noHash}}},
+		{"run whose model is not the stamp's for its depth", evalbench.RecordedSet{Source: evalbench.SourceLive, Stamp: currentValues.Stamp, Runs: []evalbench.RecordedRun{wrongModel}}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -210,11 +227,13 @@ func TestWriteRecordedSet_Refuses(t *testing.T) {
 }
 
 func TestLoadRecordedSet_Refuses(t *testing.T) {
-	const stamp = `{"prompts":"p","model":"m","effort":"e","runtimeName":"r","runtimeVersion":"1","extensionLockfile":"none","policyVersion":""}`
+	const stamp = `{"prompts":"p","lightModel":"small","lightEffort":"default","deepModel":"large","deepEffort":"high","counterReviewerModel":"other","runtimeName":"r","runtimeVersion":"1","extensionLockfile":"none","policyVersion":""}`
 	hash := "sha256:" + strings.Repeat("a", 64)
 	head := strings.Repeat("2", 40)
+	const light = `"reviewDepth":"light","model":"small","effort":"default","counterReviewerModel":""`
+	const deep = `"reviewDepth":"deep","model":"large","effort":"high","counterReviewerModel":"other"`
 	run := func(fields string) string {
-		return `{"caseId":"a","caseHash":"` + hash + `","head":"` + head + `","reviewDepth":"light"` + fields + `}`
+		return `{"caseId":"a","caseHash":"` + hash + `","head":"` + head + `",` + light + fields + `}`
 	}
 	set := func(source, runs string) string {
 		return `{"source":"` + source + `","stamp":` + stamp + `,"runs":[` + runs + `]}`
@@ -229,16 +248,20 @@ func TestLoadRecordedSet_Refuses(t *testing.T) {
 	}{
 		{name: "valid, verdict posted", set: set("live", run(`,"verdictPosted":true`)), files: withVerdict},
 		{name: "valid, no verdict posted", set: set("seed", run(`,"verdictPosted":false`)), files: passes},
+		{name: "valid, a deep run", set: set("live", `{"caseId":"a","caseHash":"`+hash+`","head":"`+head+`",`+deep+`}`), files: passes},
 		{name: "unknown source", set: set("guess", run(`,"verdictPosted":false`)), files: passes, wantErr: "source"},
 		{name: "stamp missing a field", set: `{"source":"live","stamp":{"prompts":"p"},"runs":[]}`, wantErr: "stamp lacks"},
 		{name: "unknown field", set: `{"source":"live","stamp":` + stamp + `,"runs":[],"extra":1}`, wantErr: "unknown field"},
 		{name: "a field the format no longer has", set: set("live", run(`,"verdictPosted":false,"sourceInstructed":true`)), files: passes, wantErr: "unknown field"},
 		{name: "trailing data", set: set("live", "") + ` {}`, wantErr: "trailing data"},
-		{name: "run without case id", set: set("live", `{"caseHash":"`+hash+`","head":"`+head+`","reviewDepth":"light"}`), wantErr: "without a case id"},
-		{name: "malformed case hash", set: set("live", `{"caseId":"a","caseHash":"x","head":"`+head+`","reviewDepth":"light"}`), wantErr: "case hash"},
-		{name: "malformed head", set: set("live", `{"caseId":"a","caseHash":"`+hash+`","head":"main","reviewDepth":"light"}`), wantErr: "head"},
+		{name: "run without case id", set: set("live", `{"caseHash":"`+hash+`","head":"`+head+`",`+light+`}`), wantErr: "without a case id"},
+		{name: "malformed case hash", set: set("live", `{"caseId":"a","caseHash":"x","head":"`+head+`",`+light+`}`), wantErr: "case hash"},
+		{name: "malformed head", set: set("live", `{"caseId":"a","caseHash":"`+hash+`","head":"main",`+light+`}`), wantErr: "head"},
 		{name: "two runs of one case", set: set("live", run(``)+","+run(``)), files: passes, wantErr: "two recorded runs"},
 		{name: "unknown depth", set: set("live", `{"caseId":"a","caseHash":"`+hash+`","head":"`+head+`","reviewDepth":"medium"}`), wantErr: "review depth"},
+		{name: "a light run at the deep model", set: set("live", `{"caseId":"a","caseHash":"`+hash+`","head":"`+head+`","reviewDepth":"light","model":"large","effort":"default","counterReviewerModel":""}`), files: passes, wantErr: "stamp for that depth"},
+		{name: "a deep run at another effort", set: set("live", `{"caseId":"a","caseHash":"`+hash+`","head":"`+head+`","reviewDepth":"deep","model":"large","effort":"low","counterReviewerModel":"other"}`), files: passes, wantErr: "stamp for that depth"},
+		{name: "a light run naming a counter-reviewer", set: set("live", `{"caseId":"a","caseHash":"`+hash+`","head":"`+head+`","reviewDepth":"light","model":"small","effort":"default","counterReviewerModel":"other"}`), files: passes, wantErr: "stamp for that depth"},
 		{name: "a directory no run names", set: set("live", ""), files: map[string]string{"stray/passes.json": `{"passes":[]}`}, wantErr: "no run"},
 		{name: "missing run directory", set: set("live", run(`,"verdictPosted":false`)), wantErr: "passes.json"},
 		{name: "verdict present but said not posted", set: set("live", run(`,"verdictPosted":false`)), files: withVerdict, wantErr: "says no verdict"},
@@ -279,9 +302,13 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 
 // TestReplay pins how each recorded payload reads. A malformed payload is
 // refused by the shared parsing path and counted, never dropped; a run of
-// a case that changed since reads "not measured".
+// a case that changed since, or at a depth the current triage no longer
+// gives the case, reads "not measured".
 func TestReplay(t *testing.T) {
 	c := mustCase(t, validCase)
+	if c.ExpectedDepth() != reviewtriage.DepthLight {
+		t.Fatalf("validCase's triage gives %s, want light", c.ExpectedDepth())
+	}
 	edited := c
 	edited.Base = strings.Repeat("9", 40)
 	line := 5
@@ -309,13 +336,13 @@ func TestReplay(t *testing.T) {
 			wantPayload: evalbench.PayloadRefused, wantOutcome: evalscore.OutcomeRefused, wantRefusal: "request body too large"},
 		{name: "a finding without source refused: the current prompt asks for one", verdict: validPayload(`{"severity":"high","filePath":"a/b.go","line":4,"description":"x"}`),
 			wantPayload: evalbench.PayloadRefused, wantOutcome: evalscore.OutcomeRefused, wantRefusal: "source"},
-		{name: "light payload refused on the deep path", verdict: validPayload(``), depth: reviewtriage.DepthDeep,
-			wantPayload: evalbench.PayloadRefused, wantOutcome: evalscore.OutcomeRefused, wantRefusal: "deep-path"},
 		{name: "no verdict", wantPayload: evalbench.PayloadNone, wantOutcome: evalscore.OutcomeNoVerdict},
 		{name: "the case's base changed since the run", verdict: validPayload(trueFinding), caseNow: edited,
 			wantPayload: evalbench.PayloadAccepted, wantOutcome: evalscore.OutcomeCaseChanged},
 		{name: "the run names another head", verdict: validPayload(trueFinding), head: strings.Repeat("8", 40),
 			wantPayload: evalbench.PayloadAccepted, wantOutcome: evalscore.OutcomeCaseChanged},
+		{name: "a deep run of a case triage now routes light: not measured", verdict: validPayload(``), depth: reviewtriage.DepthDeep,
+			wantPayload: evalbench.PayloadRefused, wantOutcome: evalscore.OutcomeDepthChanged, wantRefusal: "deep-path"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -323,17 +350,15 @@ func TestReplay(t *testing.T) {
 			if depth == "" {
 				depth = reviewtriage.DepthLight
 			}
-			head := tc.head
-			if head == "" {
-				head = c.Head
-			}
 			caseNow := tc.caseNow
 			if caseNow.ID == "" {
 				caseNow = c
 			}
-			set := evalbench.RecordedSet{Source: evalbench.SourceLive, Stamp: currentValues.Stamp, Runs: []evalbench.RecordedRun{
-				{CaseID: c.ID, CaseHash: evalbench.CaseHash(c), Head: head, ReviewDepth: depth, Verdict: tc.verdict},
-			}}
+			run := runAt(c, currentValues.Stamp, depth, tc.verdict)
+			if tc.head != "" {
+				run.Head = tc.head
+			}
+			set := evalbench.RecordedSet{Source: evalbench.SourceLive, Stamp: currentValues.Stamp, Runs: []evalbench.RecordedRun{run}}
 			got := evalbench.Replay(set, currentValues, []evalbench.Case{caseNow})[0]
 			if got.Payload != tc.wantPayload || got.Run.Outcome != tc.wantOutcome {
 				t.Fatalf("payload %q outcome %q, want %q %q (refusal %q)", got.Payload, got.Run.Outcome, tc.wantPayload, tc.wantOutcome, got.Refusal)
@@ -346,6 +371,33 @@ func TestReplay(t *testing.T) {
 			}
 			if tc.wantOutcome != evalscore.OutcomeAccepted && got.Run.Findings != nil {
 				t.Errorf("a %s run carries findings %+v", tc.wantOutcome, got.Run.Findings)
+			}
+		})
+	}
+}
+
+// TestExpectedDepth pins that a case's depth is the current triage's
+// decision over its recorded signals: a sensitive path, or a diff over the
+// light path's size, goes deep.
+func TestExpectedDepth(t *testing.T) {
+	small := mustCase(t, validCase)
+	sensitive := small
+	sensitive.Triage.ChangedPaths = []string{"migrations/000001_init.up.sql"}
+	big := small
+	big.Triage.FileLines = []evalbench.FileLines{{Path: "a/b.go", Added: 5000}}
+	big.Triage.Additions = 5000
+	for _, tc := range []struct {
+		name string
+		c    evalbench.Case
+		want reviewtriage.ReviewDepth
+	}{
+		{"small diff", small, reviewtriage.DepthLight},
+		{"a sensitive path", sensitive, reviewtriage.DepthDeep},
+		{"a large diff", big, reviewtriage.DepthDeep},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.c.ExpectedDepth(); got != tc.want {
+				t.Errorf("ExpectedDepth = %s, want %s", got, tc.want)
 			}
 		})
 	}
@@ -367,9 +419,10 @@ func TestReplayFacts(t *testing.T) {
 // TestRunRecorded_CommittedSeed runs the committed bench as CI does. It
 // depends on no count of cases: a contract change (a new wire field, a new
 // case, a new rule in the parsing path) must update the seed set under
-// evals/recorded/ in the same pull request, and this test only requires
-// that every seed payload still parses, that nothing reads as measured,
-// and that the report reproduces byte for byte.
+// evals/recorded/ in the same pull request. It requires that every case
+// has a seed run bound to its current version and its current depth, that
+// every seed payload still parses, that nothing reads as measured, and
+// that the report reproduces byte for byte.
 func TestRunRecorded_CommittedSeed(t *testing.T) {
 	res, err := evalbench.RunRecorded(evalbench.Options{Layout: repoLayout})
 	if err != nil {
@@ -378,6 +431,25 @@ func TestRunRecorded_CommittedSeed(t *testing.T) {
 	s := res.Summary
 	if s.Cases == 0 || s.Measured != 0 || s.Recall.Defined() || s.Precision.Defined() || s.CleanPass.Defined() || len(res.NotMeasured) == 0 {
 		t.Errorf("seed summary = %+v, not measured because %v; want nothing measured and no rate", s, res.NotMeasured)
+	}
+	set, err := evalbench.LoadRecordedSet(repoLayout.Recorded())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := make(map[string]evalbench.RecordedRun, len(set.Runs))
+	for _, r := range set.Runs {
+		runs[r.CaseID] = r
+	}
+	for _, c := range res.Cases {
+		r, ok := runs[c.ID]
+		switch {
+		case !ok:
+			t.Errorf("case %s has no seed run (update evals/recorded/ with it)", c.ID)
+		case r.CaseHash != evalbench.CaseHash(c) || r.Head != c.Head:
+			t.Errorf("the seed run of %s is bound to another version of the case (update evals/recorded/)", c.ID)
+		case r.ReviewDepth != c.ExpectedDepth():
+			t.Errorf("the seed run of %s ran %s, the current triage gives %s (update evals/recorded/)", c.ID, r.ReviewDepth, c.ExpectedDepth())
+		}
 	}
 	for _, rp := range res.Replays {
 		if rp.Payload == evalbench.PayloadRefused {
@@ -402,19 +474,38 @@ func TestRunRecorded_CommittedSeed(t *testing.T) {
 	}
 }
 
-const defaultTarget = `{"model":"m","effort":"high","runtime":{"name":"opencode","version":"1"},"extensionLockfile":null,"policyVersion":""}`
+// target renders a target.json, edit changing the default one: every
+// field named, no extension, no routing.
+func target(t *testing.T, edit func(map[string]any)) string {
+	t.Helper()
+	doc := map[string]any{
+		"light":             map[string]any{"model": "small", "effort": "default"},
+		"deep":              map[string]any{"model": "large", "effort": "high", "counterReviewerModel": "other"},
+		"runtime":           map[string]any{"name": "opencode", "version": "1"},
+		"extensionLockfile": nil,
+		"policyVersion":     "",
+	}
+	if edit != nil {
+		edit(doc)
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
 
 // benchRoot builds a bench under a temporary root: the committed schema,
 // the given cases, prompt hashes, a target, extra files, and a recorded
 // set built by makeSet from the cases as decoded.
-func benchRoot(t *testing.T, cases map[string]string, prompts map[string]string, target string, extra map[string]string, makeSet func(map[string]evalbench.Case) evalbench.RecordedSet) evalbench.Layout {
+func benchRoot(t *testing.T, cases map[string]string, prompts map[string]string, targetJSON string, extra map[string]string, makeSet func(map[string]evalbench.Case) evalbench.RecordedSet) evalbench.Layout {
 	t.Helper()
 	l := evalbench.Layout{Root: t.TempDir()}
 	schema, err := os.ReadFile(repoLayout.CaseSchema())
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := map[string]string{"evals/case.schema.json": string(schema), "evals/target.json": target}
+	files := map[string]string{"evals/case.schema.json": string(schema), "evals/target.json": targetJSON}
 	decoded := map[string]evalbench.Case{}
 	for id, c := range cases {
 		files["evals/cases/"+id+".json"] = c
@@ -437,9 +528,12 @@ func benchRoot(t *testing.T, cases map[string]string, prompts map[string]string,
 
 var benchPrompts = map[string]string{"instruction-light": evalbench.HashPrompt("v1")}
 
-// matchingStamp is what CurrentStamp computes for benchPrompts and
-// defaultTarget.
-var matchingStamp = evalscore.Stamp{Prompts: evalbench.CombinePromptHashes(benchPrompts), Model: "m", Effort: "high", RuntimeName: "opencode", RuntimeVersion: "1", ExtensionLockfile: "none"}
+// matchingStamp is what CurrentStamp computes for benchPrompts and the
+// default target.
+var matchingStamp = evalscore.Stamp{
+	Prompts: evalbench.CombinePromptHashes(benchPrompts), LightModel: "small", LightEffort: "default", DeepModel: "large", DeepEffort: "high",
+	CounterReviewerModel: "other", RuntimeName: "opencode", RuntimeVersion: "1", ExtensionLockfile: "none",
+}
 
 func cleanCaseJSON() string {
 	c := strings.NewReplacer(`"id": "a-case"`, `"id": "b-clean"`, `"kind": "review"`, `"kind": "clean"`).Replace(validCase)
@@ -447,22 +541,28 @@ func cleanCaseJSON() string {
 	return c[:cut] + `"defects": [], "provenance": "x"}`
 }
 
-// liveSet records one run per case, each with the given payload, under
-// stamp, from the cases as they are.
-func liveSet(stamp evalscore.Stamp, payloads map[string][]byte) func(map[string]evalbench.Case) evalbench.RecordedSet {
+// liveSet records one run per case, at the depth given (light when not
+// listed), each with the given payload, under stamp, from the cases as
+// they are.
+func liveSet(stamp evalscore.Stamp, payloads map[string][]byte, depths map[string]reviewtriage.ReviewDepth) func(map[string]evalbench.Case) evalbench.RecordedSet {
 	return func(cases map[string]evalbench.Case) evalbench.RecordedSet {
 		set := evalbench.RecordedSet{Source: evalbench.SourceLive, Stamp: stamp}
 		for id, c := range cases {
-			set.Runs = append(set.Runs, evalbench.RecordedRun{CaseID: id, CaseHash: evalbench.CaseHash(c), Head: c.Head, ReviewDepth: reviewtriage.DepthLight, Verdict: payloads[id]})
+			depth, ok := depths[id]
+			if !ok {
+				depth = reviewtriage.DepthLight
+			}
+			set.Runs = append(set.Runs, runAt(c, stamp, depth, payloads[id]))
 		}
 		return set
 	}
 }
 
 // TestRunRecorded_MeasuresOnlyUnderTheCurrentValues: a live set stamped
-// with the current values, on the cases as they are, measures; a
-// difference on any stamp field, a target that names no model or effort,
-// a seed set, or a case edited since the run, reads "not measured".
+// with the current values, on the cases as they are, at the depth the
+// current triage gives them, measures; a difference on any stamp field, a
+// target that leaves any model or effort unnamed, a seed set, a case
+// edited since the run, or a run at another depth, reads "not measured".
 func TestRunRecorded_MeasuresOnlyUnderTheCurrentValues(t *testing.T) {
 	payloads := map[string][]byte{
 		"a-case":  validPayload(trueFinding + `,{"severity":"low","filePath":"c.go","line":1,"description":"y","source":"primary"}`),
@@ -474,6 +574,9 @@ func TestRunRecorded_MeasuresOnlyUnderTheCurrentValues(t *testing.T) {
 		edit(&s)
 		return s
 	}
+	unname := func(depth, field string) string {
+		return target(t, func(d map[string]any) { d[depth].(map[string]any)[field] = nil })
+	}
 	editedCase := strings.Replace(validCase, `"base": "1111111111111111111111111111111111111111"`, `"base": "4444444444444444444444444444444444444444"`, 1)
 	droppedDefect := strings.Replace(validCase, `"severity": "high"`, `"severity": "low"`, 1)
 	tests := []struct {
@@ -483,36 +586,43 @@ func TestRunRecorded_MeasuresOnlyUnderTheCurrentValues(t *testing.T) {
 		target       string
 		extra        map[string]string
 		casesNow     map[string]string
+		depths       map[string]reviewtriage.ReviewDepth
 		wantMeasured int
 		wantDiffers  []string
 		wantChanged  int
+		wantDepth    int
 		wantReason   string
 	}{
 		{name: "everything matches: measured", stamp: matchingStamp, wantMeasured: 2},
 		{name: "prompts differ", stamp: with(func(s *evalscore.Stamp) { s.Prompts = "sha256:old" }), wantDiffers: []string{"prompts"}},
-		{name: "model differs", stamp: with(func(s *evalscore.Stamp) { s.Model = "other" }), wantDiffers: []string{"model"}},
-		{name: "effort differs", stamp: with(func(s *evalscore.Stamp) { s.Effort = "low" }), wantDiffers: []string{"effort"}},
+		{name: "light model differs", stamp: with(func(s *evalscore.Stamp) { s.LightModel = "x" }), wantDiffers: []string{"lightModel"}},
+		{name: "light effort differs", stamp: with(func(s *evalscore.Stamp) { s.LightEffort = "x" }), wantDiffers: []string{"lightEffort"}},
+		{name: "deep model differs", stamp: with(func(s *evalscore.Stamp) { s.DeepModel = "x" }), wantDiffers: []string{"deepModel"}},
+		{name: "deep effort differs", stamp: with(func(s *evalscore.Stamp) { s.DeepEffort = "x" }), wantDiffers: []string{"deepEffort"}},
+		{name: "counter-reviewer model differs", stamp: with(func(s *evalscore.Stamp) { s.CounterReviewerModel = "x" }), wantDiffers: []string{"counterReviewerModel"}},
 		{name: "runtime name differs", stamp: with(func(s *evalscore.Stamp) { s.RuntimeName = "pi" }), wantDiffers: []string{"runtimeName"}},
 		{name: "runtime version differs", stamp: with(func(s *evalscore.Stamp) { s.RuntimeVersion = "2" }), wantDiffers: []string{"runtimeVersion"}},
 		{name: "extension lockfile differs", stamp: matchingStamp, wantDiffers: []string{"extensionLockfile"},
-			target: `{"model":"m","effort":"high","runtime":{"name":"opencode","version":"1"},"extensionLockfile":"ext/lock.json","policyVersion":""}`,
+			target: target(t, func(d map[string]any) { d["extensionLockfile"] = "ext/lock.json" }),
 			extra:  map[string]string{"ext/lock.json": "v2"}},
 		{name: "policy version differs", stamp: with(func(s *evalscore.Stamp) { s.PolicyVersion = "3" }), wantDiffers: []string{"policyVersion"}},
-		{name: "the target names no model", stamp: matchingStamp, wantDiffers: []string{"model"},
-			target: `{"model":null,"effort":"high","runtime":{"name":"opencode","version":"1"},"extensionLockfile":null,"policyVersion":""}`, wantReason: "does not name its model"},
-		{name: "the target names no effort", stamp: matchingStamp, wantDiffers: []string{"effort"},
-			target: `{"model":"m","effort":null,"runtime":{"name":"opencode","version":"1"},"extensionLockfile":null,"policyVersion":""}`, wantReason: "does not name its effort"},
+		{name: "the target names no light model", stamp: matchingStamp, target: unname("light", "model"), wantDiffers: []string{"lightModel"}, wantReason: "does not name its light.model"},
+		{name: "the target names no light effort", stamp: matchingStamp, target: unname("light", "effort"), wantDiffers: []string{"lightEffort"}, wantReason: "does not name its light.effort"},
+		{name: "the target names no deep model", stamp: matchingStamp, target: unname("deep", "model"), wantDiffers: []string{"deepModel"}, wantReason: "does not name its deep.model"},
+		{name: "the target names no deep effort", stamp: matchingStamp, target: unname("deep", "effort"), wantDiffers: []string{"deepEffort"}, wantReason: "does not name its deep.effort"},
+		{name: "the target names no counter-reviewer", stamp: matchingStamp, target: unname("deep", "counterReviewerModel"), wantDiffers: []string{"counterReviewerModel"}, wantReason: "does not name its deep.counterReviewerModel"},
 		{name: "a seed set, even stamped with the current values", stamp: matchingStamp, source: evalbench.SourceSeed, wantReason: "seed"},
 		{name: "a case's base edited since the run", stamp: matchingStamp, casesNow: map[string]string{"a-case": editedCase}, wantMeasured: 1, wantChanged: 1},
 		{name: "a case's defect edited since the run", stamp: matchingStamp, casesNow: map[string]string{"a-case": droppedDefect}, wantMeasured: 1, wantChanged: 1},
+		{name: "a run at a depth the current triage does not give its case", stamp: matchingStamp, depths: map[string]reviewtriage.ReviewDepth{"b-clean": reviewtriage.DepthDeep}, wantMeasured: 1, wantDepth: 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			target := tc.target
-			if target == "" {
-				target = defaultTarget
+			targetJSON := tc.target
+			if targetJSON == "" {
+				targetJSON = target(t, nil)
 			}
-			makeSet := liveSet(tc.stamp, payloads)
+			makeSet := liveSet(tc.stamp, payloads, tc.depths)
 			if tc.source != "" {
 				inner := makeSet
 				makeSet = func(c map[string]evalbench.Case) evalbench.RecordedSet {
@@ -521,15 +631,16 @@ func TestRunRecorded_MeasuresOnlyUnderTheCurrentValues(t *testing.T) {
 					return s
 				}
 			}
-			l := benchRoot(t, cases, benchPrompts, target, tc.extra, makeSet)
+			l := benchRoot(t, cases, benchPrompts, targetJSON, tc.extra, makeSet)
 			writeFiles(t, l.Root, prefixKeys("evals/cases/", ".json", tc.casesNow))
 			res, err := evalbench.RunRecorded(evalbench.Options{Layout: l})
 			if err != nil {
 				t.Fatal(err)
 			}
 			s := res.Summary
-			if s.Measured != tc.wantMeasured || s.CaseChanged != tc.wantChanged {
-				t.Errorf("measured %d, case changed %d; want %d and %d (not measured because %v)", s.Measured, s.CaseChanged, tc.wantMeasured, tc.wantChanged, res.NotMeasured)
+			if s.Measured != tc.wantMeasured || s.CaseChanged != tc.wantChanged || s.DepthChanged != tc.wantDepth {
+				t.Errorf("measured %d, case changed %d, depth changed %d; want %d, %d, %d (not measured because %v)",
+					s.Measured, s.CaseChanged, s.DepthChanged, tc.wantMeasured, tc.wantChanged, tc.wantDepth, res.NotMeasured)
 			}
 			if !reflect.DeepEqual(res.StampDiffers, tc.wantDiffers) {
 				t.Errorf("stamp differs on %v, want %v", res.StampDiffers, tc.wantDiffers)
@@ -538,7 +649,7 @@ func TestRunRecorded_MeasuresOnlyUnderTheCurrentValues(t *testing.T) {
 				t.Errorf("not measured because %v, want a reason containing %q", res.NotMeasured, tc.wantReason)
 			}
 			report := res.Markdown()
-			measuresWhole := tc.wantMeasured+tc.wantChanged == 2
+			measuresWhole := tc.wantMeasured+tc.wantChanged+tc.wantDepth == 2
 			if measuresWhole == strings.Contains(report, "**Quality not measured.**") {
 				t.Errorf("report headline wrong for a set that measures=%v:\n%s", measuresWhole, report)
 			}
@@ -558,12 +669,13 @@ func prefixKeys(prefix, suffix string, m map[string]string) map[string]string {
 	return out
 }
 
-// TestRunRecorded_APromptChangeReadsNotMeasuredAgainstABaseline: a
-// baseline written from a measured run compares "not measured" once a
-// prompt changed.
-func TestRunRecorded_APromptChangeReadsNotMeasuredAgainstABaseline(t *testing.T) {
+// TestRunRecorded_Baseline: a baseline written from a measured run
+// compares "not measured" once a prompt changed, "case changed since the
+// baseline" once a case's version moved, and shows a clean case going
+// from passed to refused and a review case from accepted to no verdict.
+func TestRunRecorded_Baseline(t *testing.T) {
 	cases := map[string]string{"a-case": validCase, "b-clean": cleanCaseJSON()}
-	l := benchRoot(t, cases, benchPrompts, defaultTarget, nil, liveSet(matchingStamp, map[string][]byte{"a-case": validPayload(trueFinding), "b-clean": validPayload(``)}))
+	l := benchRoot(t, cases, benchPrompts, target(t, nil), nil, liveSet(matchingStamp, map[string][]byte{"a-case": validPayload(trueFinding), "b-clean": validPayload(``)}, nil))
 	res, err := evalbench.RunRecorded(evalbench.Options{Layout: l})
 	if err != nil {
 		t.Fatal(err)
@@ -573,28 +685,79 @@ func TestRunRecorded_APromptChangeReadsNotMeasuredAgainstABaseline(t *testing.T)
 	if err := evalbench.WriteBaseline(baseline, res.SetStamp, res.Summary.PerCase); err != nil {
 		t.Fatal(err)
 	}
-	changed := map[string]string{"instruction-light": evalbench.HashPrompt("v2")}
-	ph, err := json.Marshal(evalbench.PromptHashes{Prompts: changed, Combined: evalbench.CombinePromptHashes(changed)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFiles(t, l.Root, map[string]string{"evals/prompt-hashes.json": string(ph)})
-	res, err = evalbench.RunRecorded(evalbench.Options{Layout: l, Baseline: baseline})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Summary.Measured != 0 || len(res.Comparisons) != 2 {
-		t.Fatalf("after a prompt change: %+v, comparisons %+v", res.Summary, res.Comparisons)
-	}
-	for _, c := range res.Comparisons {
-		if c.Measured || c.Reason != "not measured by the new result" {
-			t.Errorf("comparison %+v, want not measured by the new result", c)
+
+	t.Run("outcomes move", func(t *testing.T) {
+		// The same cases, a new set: the clean case's payload refused, the
+		// review case posting no verdict.
+		if err := os.RemoveAll(l.Recorded()); err != nil {
+			t.Fatal(err)
 		}
-	}
+		decoded := map[string]evalbench.Case{"a-case": mustCase(t, validCase), "b-clean": mustCase(t, cleanCaseJSON())}
+		set := liveSet(matchingStamp, map[string][]byte{"b-clean": []byte(`{`)}, nil)(decoded)
+		if err := evalbench.WriteRecordedSet(l.Recorded(), set); err != nil {
+			t.Fatal(err)
+		}
+		res, err := evalbench.RunRecorded(evalbench.Options{Layout: l, Baseline: baseline})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]evalscore.Comparison{}
+		for _, c := range res.Comparisons {
+			got[c.CaseID] = c
+		}
+		if a := got["a-case"]; !a.Measured || a.BaselineOutcome != evalscore.OutcomeAccepted || a.CurrentOutcome != evalscore.OutcomeNoVerdict || !reflect.DeepEqual(a.Lost, []string{"d1"}) {
+			t.Errorf("review case comparison = %+v", a)
+		}
+		if b := got["b-clean"]; !b.Measured || !b.BaselineCleanPass || b.CurrentCleanPass || b.CurrentOutcome != evalscore.OutcomeRefused {
+			t.Errorf("clean case comparison = %+v", b)
+		}
+		report := res.Markdown()
+		for _, want := range []string{"payload accepted, then no_verdict", "clean case passed, then failed", "payload accepted, then refused"} {
+			if !strings.Contains(report, want) {
+				t.Errorf("report lacks %q:\n%s", want, report)
+			}
+		}
+	})
+
+	t.Run("a case's version moved", func(t *testing.T) {
+		widened := strings.Replace(validCase, `"endLine": 9`, `"endLine": 40`, 1)
+		writeFiles(t, l.Root, map[string]string{"evals/cases/a-case.json": widened})
+		res, err := evalbench.RunRecorded(evalbench.Options{Layout: l, Baseline: baseline})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range res.Comparisons {
+			if c.CaseID == "a-case" && (c.Measured || c.Reason != "case changed since the baseline") {
+				t.Errorf("comparison after widening a range = %+v, want case changed since the baseline", c)
+			}
+		}
+		writeFiles(t, l.Root, map[string]string{"evals/cases/a-case.json": validCase})
+	})
+
+	t.Run("a prompt changed", func(t *testing.T) {
+		changed := map[string]string{"instruction-light": evalbench.HashPrompt("v2")}
+		ph, err := json.Marshal(evalbench.PromptHashes{Prompts: changed, Combined: evalbench.CombinePromptHashes(changed)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFiles(t, l.Root, map[string]string{"evals/prompt-hashes.json": string(ph)})
+		res, err := evalbench.RunRecorded(evalbench.Options{Layout: l, Baseline: baseline})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Summary.Measured != 0 || len(res.Comparisons) != 2 {
+			t.Fatalf("after a prompt change: %+v, comparisons %+v", res.Summary, res.Comparisons)
+		}
+		for _, c := range res.Comparisons {
+			if c.Measured || c.Reason != "not measured by the new result" {
+				t.Errorf("comparison %+v, want not measured by the new result", c)
+			}
+		}
+	})
 }
 
 func TestRunRecorded_RefusesAnEmptyBench(t *testing.T) {
-	l := benchRoot(t, map[string]string{}, benchPrompts, defaultTarget, nil, liveSet(matchingStamp, nil))
+	l := benchRoot(t, map[string]string{}, benchPrompts, target(t, nil), nil, liveSet(matchingStamp, nil, nil))
 	if _, err := evalbench.RunRecorded(evalbench.Options{Layout: l}); err == nil || !strings.Contains(err.Error(), "holds no case") {
 		t.Errorf("RunRecorded on an empty bench: %v, want a refusal", err)
 	}
@@ -602,9 +765,10 @@ func TestRunRecorded_RefusesAnEmptyBench(t *testing.T) {
 
 func TestBaseline_RoundTripAndRefusals(t *testing.T) {
 	dir := t.TempDir()
+	hash := "sha256:" + strings.Repeat("c", 64)
 	scores := []evalscore.CaseScore{
-		{CaseID: "a", Outcome: evalscore.OutcomeAccepted, Defects: 2, Found: []string{"a1"}, Missed: []string{"a2"}, Findings: 3, MatchingFindings: 1},
-		{CaseID: "b", Clean: true, Outcome: evalscore.OutcomeRefused},
+		{CaseID: "a", CaseHash: hash, Outcome: evalscore.OutcomeAccepted, Defects: 2, Found: []string{"a1"}, Missed: []string{"a2"}, Findings: 3, MatchingFindings: 1},
+		{CaseID: "b", CaseHash: hash, Clean: true, Outcome: evalscore.OutcomeRefused},
 	}
 	p := filepath.Join(dir, "b.json")
 	if err := evalbench.WriteBaseline(p, currentValues.Stamp, scores); err != nil {
@@ -614,7 +778,7 @@ func TestBaseline_RoundTripAndRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []evalscore.CaseScore{scores[0], {CaseID: "b", Clean: true, Outcome: evalscore.OutcomeRefused, Found: []string{}, Missed: []string{}}}
+	want := []evalscore.CaseScore{scores[0], {CaseID: "b", CaseHash: hash, Clean: true, Outcome: evalscore.OutcomeRefused, Found: []string{}, Missed: []string{}}}
 	if b.Stamp != currentValues.Stamp || !reflect.DeepEqual(b.Cases, want) {
 		t.Errorf("round trip: %+v, want %+v", b, want)
 	}
@@ -626,6 +790,7 @@ func TestBaseline_RoundTripAndRefusals(t *testing.T) {
 		{"unknown outcome", strings.Replace(string(raw), `"accepted"`, `"great"`, 1), "unknown outcome"},
 		{"trailing data", string(raw) + "{}", "trailing data"},
 		{"repeated case", strings.Replace(string(raw), `"caseId": "b"`, `"caseId": "a"`, 1), "repeated case id"},
+		{"no case hash", strings.Replace(string(raw), `"caseHash": "`+hash+`"`, `"caseHash": ""`, 1), "case hash"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -662,19 +827,29 @@ func TestLoadPromptHashes_RefusesAnInconsistentFile(t *testing.T) {
 }
 
 func TestLoadTarget(t *testing.T) {
+	set := func(depth, field string, v any) string {
+		return target(t, func(d map[string]any) { d[depth].(map[string]any)[field] = v })
+	}
 	tests := []struct {
 		name, content, wantErr string
 		wantUnnamed            []string
 	}{
-		{name: "named", content: defaultTarget},
-		{name: "model and effort unnamed", content: `{"model":null,"effort":null,"runtime":{"name":"opencode","version":"1"},"extensionLockfile":null,"policyVersion":""}`, wantUnnamed: []string{"model", "effort"}},
-		{name: "empty model", content: `{"model":"","effort":"e","runtime":{"name":"opencode","version":"1"},"extensionLockfile":null,"policyVersion":""}`, wantErr: "model is empty"},
-		{name: "empty effort", content: `{"model":"m","effort":"","runtime":{"name":"opencode","version":"1"},"extensionLockfile":null,"policyVersion":""}`, wantErr: "effort is empty"},
-		{name: "empty lockfile path", content: `{"model":"m","effort":"e","runtime":{"name":"opencode","version":"1"},"extensionLockfile":"","policyVersion":""}`, wantErr: "extensionLockfile is empty"},
-		{name: "no runtime name", content: `{"model":"m","effort":"e","runtime":{"name":"","version":"1"},"extensionLockfile":null,"policyVersion":""}`, wantErr: "runtime's name"},
-		{name: "no runtime version", content: `{"model":"m","effort":"e","runtime":{"name":"opencode"},"extensionLockfile":null,"policyVersion":""}`, wantErr: "runtime's name"},
-		{name: "unknown field", content: `{"model":"m","effort":"e","runtime":{"name":"opencode","version":"1"},"extensionLockfile":null,"policyVersion":"","extra":1}`, wantErr: "unknown field"},
-		{name: "trailing data", content: defaultTarget + ` 1`, wantErr: "trailing data"},
+		{name: "named", content: target(t, nil)},
+		{name: "everything unnamed", content: target(t, func(d map[string]any) {
+			d["light"] = map[string]any{"model": nil, "effort": nil}
+			d["deep"] = map[string]any{"model": nil, "effort": nil, "counterReviewerModel": nil}
+		}), wantUnnamed: []string{"light.model", "light.effort", "deep.model", "deep.effort", "deep.counterReviewerModel"}},
+		{name: "empty light model", content: set("light", "model", ""), wantErr: "light.model is empty"},
+		{name: "empty light effort", content: set("light", "effort", ""), wantErr: "light.effort is empty"},
+		{name: "empty deep model", content: set("deep", "model", ""), wantErr: "deep.model is empty"},
+		{name: "empty deep effort", content: set("deep", "effort", ""), wantErr: "deep.effort is empty"},
+		{name: "empty counter-reviewer", content: set("deep", "counterReviewerModel", ""), wantErr: "deep.counterReviewerModel is empty"},
+		{name: "empty lockfile path", content: target(t, func(d map[string]any) { d["extensionLockfile"] = "" }), wantErr: "extensionLockfile is empty"},
+		{name: "no runtime name", content: target(t, func(d map[string]any) { d["runtime"] = map[string]any{"name": "", "version": "1"} }), wantErr: "runtime's name"},
+		{name: "no runtime version", content: target(t, func(d map[string]any) { d["runtime"] = map[string]any{"name": "opencode"} }), wantErr: "runtime's name"},
+		{name: "a depth's unknown field", content: set("light", "counterReviewerModel", "x"), wantErr: "unknown field"},
+		{name: "an old single model", content: target(t, func(d map[string]any) { d["model"] = "m" }), wantErr: "unknown field"},
+		{name: "trailing data", content: target(t, nil) + ` 1`, wantErr: "trailing data"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -706,14 +881,19 @@ func TestCurrentStamp_HashesTheTargetsExtensionLockfile(t *testing.T) {
 	writeFiles(t, l.Root, map[string]string{
 		"evals/prompt-hashes.json": string(ph),
 		"lock.json":                "v1",
-		"evals/target.json":        `{"model":"m","effort":"e","runtime":{"name":"pi","version":"1"},"extensionLockfile":"lock.json","policyVersion":"4"}`,
+		"evals/target.json": target(t, func(d map[string]any) {
+			d["runtime"] = map[string]any{"name": "pi", "version": "1"}
+			d["extensionLockfile"] = "lock.json"
+			d["policyVersion"] = "4"
+		}),
 	})
 	got, err := evalbench.CurrentStamp(l)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := evalbench.CurrentValues{Stamp: evalscore.Stamp{Prompts: evalbench.CombinePromptHashes(prompts), Model: "m", Effort: "e", RuntimeName: "pi", RuntimeVersion: "1",
-		ExtensionLockfile: evalbench.HashPrompt("v1"), PolicyVersion: "4"}, ExtensionLockfile: "lock.json"}
+	want := evalbench.CurrentValues{Stamp: evalscore.Stamp{Prompts: evalbench.CombinePromptHashes(prompts),
+		LightModel: "small", LightEffort: "default", DeepModel: "large", DeepEffort: "high", CounterReviewerModel: "other",
+		RuntimeName: "pi", RuntimeVersion: "1", ExtensionLockfile: evalbench.HashPrompt("v1"), PolicyVersion: "4"}, ExtensionLockfile: "lock.json"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("CurrentStamp = %+v, want %+v", got, want)
 	}

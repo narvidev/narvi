@@ -30,8 +30,10 @@ type CaseReplay struct {
 	// Passes is the number of pass outputs the run recorded.
 	Passes int
 	// Run is what scoring reads: OutcomeStampDiffers when the set as a
-	// whole cannot measure the code (NotMeasuredReasons), and
-	// OutcomeCaseChanged when this run's case changed since.
+	// whole cannot measure the code (NotMeasuredReasons),
+	// OutcomeCaseChanged when this run's case changed since, and
+	// OutcomeDepthChanged when the current triage gives the case another
+	// depth than the run's.
 	Run evalscore.Run
 }
 
@@ -40,7 +42,7 @@ type CaseReplay struct {
 func NotMeasuredReasons(set RecordedSet, current CurrentValues) []string {
 	var reasons []string
 	if len(current.Unnamed) > 0 {
-		reasons = append(reasons, "the target (evals/target.json) does not name its "+strings.Join(current.Unnamed, " or ")+" yet")
+		reasons = append(reasons, "the target (evals/target.json) does not name its "+strings.Join(current.Unnamed, ", ")+" yet")
 	}
 	if set.Source != SourceLive {
 		reasons = append(reasons, "the set is a seed of hand-written payloads, which no reviewer produced")
@@ -87,6 +89,8 @@ func Replay(set RecordedSet, current CurrentValues, cases []Case) []CaseReplay {
 			outcome, findings = evalscore.OutcomeStampDiffers, nil
 		case known && (r.CaseHash != CaseHash(c) || r.Head != c.Head):
 			outcome, findings = evalscore.OutcomeCaseChanged, nil
+		case known && r.ReviewDepth != c.ExpectedDepth():
+			outcome, findings = evalscore.OutcomeDepthChanged, nil
 		}
 		cr.Run = evalscore.Run{CaseID: r.CaseID, Outcome: outcome, Findings: findings}
 		out = append(out, cr)

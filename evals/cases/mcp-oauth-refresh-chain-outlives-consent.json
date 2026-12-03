@@ -6,61 +6,181 @@
   "fetchRef": "refs/pull/327/head",
   "base": "c66377d6a820fca568f1fa88c001ffbb6c475fce",
   "head": "e6ed829f891a9e7bd9c5563f8241ad2ba3345b3e",
+  "triage": {
+    "additions": 1476,
+    "changedPaths": [
+      "internal/adapters/inbound/mcpauth/authorize_integration_test.go",
+      "internal/adapters/inbound/mcpauth/doc.go",
+      "internal/adapters/inbound/mcpauth/lockorder_integration_test.go",
+      "internal/adapters/inbound/mcpauth/metadata.go",
+      "internal/adapters/inbound/mcpauth/metadata_test.go",
+      "internal/adapters/inbound/mcpauth/refresh.go",
+      "internal/adapters/inbound/mcpauth/refresh_integration_test.go",
+      "internal/adapters/inbound/mcpauth/resource.go",
+      "internal/adapters/inbound/mcpauth/resource_test.go",
+      "internal/adapters/inbound/mcpauth/revoke.go",
+      "internal/adapters/inbound/mcpauth/revoke_integration_test.go",
+      "internal/adapters/inbound/mcpauth/rig_integration_test.go",
+      "internal/adapters/inbound/mcpauth/token.go",
+      "internal/adapters/inbound/mcpauth/token_integration_test.go",
+      "internal/domain/mcpscope/scope.go",
+      "internal/domain/mcpscope/scope_test.go"
+    ],
+    "deletions": 113,
+    "fileLines": [
+      {
+        "added": 24,
+        "deleted": 1,
+        "oldPath": "",
+        "path": "internal/adapters/inbound/mcpauth/authorize_integration_test.go"
+      },
+      {
+        "added": 16,
+        "deleted": 6,
+        "oldPath": "",
+        "path": "internal/adapters/inbound/mcpauth/doc.go"
+      },
+      {
+        "added": 92,
+        "deleted": 27,
+        "oldPath": "",
+        "path": "internal/adapters/inbound/mcpauth/lockorder_integration_test.go"
+      },
+      {
+        "added": 8,
+        "deleted": 3,
+        "oldPath": "",
+        "path": "internal/adapters/inbound/mcpauth/metadata.go"
+      },
+      {
+        "added": 6,
+        "deleted": 6,
+        "oldPath": "",
+        "path": "internal/adapters/inbound/mcpauth/metadata_test.go"
+      },
+      {
+        "added": 282,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/adapters/inbound/mcpauth/refresh.go"
+      },
+      {
+        "added": 389,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/adapters/inbound/mcpauth/refresh_integration_test.go"
+      },
+      {
+        "added": 5,
+        "deleted": 2,
+        "oldPath": "",
+        "path": "internal/adapters/inbound/mcpauth/resource.go"
+      },
+      {
+        "added": 4,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/adapters/inbound/mcpauth/resource_test.go"
+      },
+      {
+        "added": 175,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/adapters/inbound/mcpauth/revoke.go"
+      },
+      {
+        "added": 201,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/adapters/inbound/mcpauth/revoke_integration_test.go"
+      },
+      {
+        "added": 50,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/adapters/inbound/mcpauth/rig_integration_test.go"
+      },
+      {
+        "added": 162,
+        "deleted": 65,
+        "oldPath": "",
+        "path": "internal/adapters/inbound/mcpauth/token.go"
+      },
+      {
+        "added": 12,
+        "deleted": 3,
+        "oldPath": "",
+        "path": "internal/adapters/inbound/mcpauth/token_integration_test.go"
+      },
+      {
+        "added": 16,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/domain/mcpscope/scope.go"
+      },
+      {
+        "added": 34,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/domain/mcpscope/scope_test.go"
+      }
+    ]
+  },
   "defects": [
     {
-      "id": "refresh-chain-extended-by-later-consent",
-      "severity": "medium",
-      "severityRecorded": true,
-      "statement": "Each refresh re-reads the grant's current expiry and resource, which a later consent renews in place, so older refresh chains outlive their absolute lifetime and move to the new resource.",
       "confirmedBy": "#327 review, Z1",
       "fixedBy": "9c4d4fcf4331ed4712ad0bd3106d731a2882734e",
+      "id": "refresh-chain-extended-by-later-consent",
       "locations": [
         {
+          "endLine": 146,
           "path": "internal/adapters/inbound/mcpauth/refresh.go",
-          "startLine": 124,
-          "endLine": 146
+          "startLine": 124
         },
         {
+          "endLine": 365,
           "path": "internal/adapters/inbound/mcpauth/token.go",
-          "startLine": 353,
-          "endLine": 365
+          "startLine": 353
         },
         {
+          "endLine": 394,
           "path": "internal/adapters/inbound/mcpauth/token.go",
-          "startLine": 389,
-          "endLine": 394
+          "startLine": 389
         }
-      ]
+      ],
+      "severity": "medium",
+      "severityRecorded": true,
+      "statement": "Each refresh re-reads the grant's current expiry and resource, which a later consent renews in place, so older refresh chains outlive their absolute lifetime and move to the new resource."
     },
     {
-      "id": "other-client-token-not-replay",
-      "severity": "low",
-      "severityRecorded": true,
-      "statement": "A refresh token presented by a different client is refused without being treated as a replay, so the chain stays usable by the client it was stolen from.",
       "confirmedBy": "#327 review, Z8",
       "fixedBy": "5c5f3043cc10678d5a25e837bcd235251881d497",
+      "id": "other-client-token-not-replay",
       "locations": [
         {
+          "endLine": 123,
           "path": "internal/adapters/inbound/mcpauth/refresh.go",
-          "startLine": 121,
-          "endLine": 123
+          "startLine": 121
         }
-      ]
-    },
-    {
-      "id": "expired-rotated-token-revokes-grant",
+      ],
       "severity": "low",
       "severityRecorded": true,
-      "statement": "A rotated token's replay is checked before its lifetime, so presenting an expired, already rotated refresh token still revokes the whole grant.",
+      "statement": "A refresh token presented by a different client is refused without being treated as a replay, so the chain stays usable by the client it was stolen from."
+    },
+    {
       "confirmedBy": "#327 review round 2, W1/W3",
       "fixedBy": "976e210c81419fa2e9d5cb4c3e2ebd3bd70e8036",
+      "id": "expired-rotated-token-revokes-grant",
       "locations": [
         {
+          "endLine": 81,
           "path": "internal/adapters/inbound/mcpauth/refresh.go",
-          "startLine": 78,
-          "endLine": 81
+          "startLine": 78
         }
-      ]
+      ],
+      "severity": "low",
+      "severityRecorded": true,
+      "statement": "A rotated token's replay is checked before its lifetime, so presenting an expired, already rotated refresh token still revokes the whole grant."
     }
   ],
   "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head."

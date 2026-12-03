@@ -6,36 +6,226 @@
   "fetchRef": "refs/heads/main",
   "base": "8cbe8bd0966a9eab8ffc8a2ec43f51f8176a6d58",
   "head": "53e23a426733a52511dabba63c5bd47eb34f0df0",
+  "triage": {
+    "additions": 1461,
+    "changedPaths": [
+      "cmd/sandbox-agent/main.go",
+      "cmd/sandbox-agent/push_integration_test.go",
+      "internal/adapters/outbound/opencode/helpers_test.go",
+      "internal/adapters/outbound/opencode/reviewsubagents_realbinary_test.go",
+      "internal/adapters/outbound/opencode/sentinelfixagent_realbinary_test.go",
+      "internal/domain/sandboxsecret/doc.go",
+      "internal/sandboxagent/boot/config.go",
+      "internal/sandboxagent/boot/config_test.go",
+      "internal/sandboxagent/boot/depsladder_test.go",
+      "internal/sandboxagent/boot/resilience_repoimage_test.go",
+      "internal/sandboxagent/boot/runboot.go",
+      "internal/sandboxagent/boot/runboot_test.go",
+      "internal/sandboxagent/boot/workspaceowner.go",
+      "internal/sandboxagent/boot/workspaceowner_test.go",
+      "internal/sandboxagent/gitclone/clone.go",
+      "internal/sandboxagent/gitclone/sync.go",
+      "internal/sandboxagent/githarden/githarden.go",
+      "internal/sandboxagent/githarden/githarden_test.go",
+      "internal/sandboxagent/opencodeproc/doc.go",
+      "internal/sandboxagent/opencodeproc/spawn.go",
+      "internal/sandboxagent/opencodeproc/spawn_test.go",
+      "internal/sandboxagent/services/run.go",
+      "internal/sandboxagent/services/run_test.go",
+      "internal/sandboxagent/supervisor/credential_test.go",
+      "internal/sandboxagent/supervisor/supervisor.go",
+      "internal/sandboxagent/supervisor/sysprocattr_test.go"
+    ],
+    "deletions": 84,
+    "fileLines": [
+      {
+        "added": 122,
+        "deleted": 7,
+        "oldPath": "",
+        "path": "cmd/sandbox-agent/main.go"
+      },
+      {
+        "added": 24,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "cmd/sandbox-agent/push_integration_test.go"
+      },
+      {
+        "added": 1,
+        "deleted": 1,
+        "oldPath": "",
+        "path": "internal/adapters/outbound/opencode/helpers_test.go"
+      },
+      {
+        "added": 1,
+        "deleted": 1,
+        "oldPath": "",
+        "path": "internal/adapters/outbound/opencode/reviewsubagents_realbinary_test.go"
+      },
+      {
+        "added": 1,
+        "deleted": 1,
+        "oldPath": "",
+        "path": "internal/adapters/outbound/opencode/sentinelfixagent_realbinary_test.go"
+      },
+      {
+        "added": 15,
+        "deleted": 10,
+        "oldPath": "",
+        "path": "internal/domain/sandboxsecret/doc.go"
+      },
+      {
+        "added": 134,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/sandboxagent/boot/config.go"
+      },
+      {
+        "added": 102,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/sandboxagent/boot/config_test.go"
+      },
+      {
+        "added": 16,
+        "deleted": 16,
+        "oldPath": "",
+        "path": "internal/sandboxagent/boot/depsladder_test.go"
+      },
+      {
+        "added": 12,
+        "deleted": 12,
+        "oldPath": "",
+        "path": "internal/sandboxagent/boot/resilience_repoimage_test.go"
+      },
+      {
+        "added": 7,
+        "deleted": 1,
+        "oldPath": "",
+        "path": "internal/sandboxagent/boot/runboot.go"
+      },
+      {
+        "added": 8,
+        "deleted": 8,
+        "oldPath": "",
+        "path": "internal/sandboxagent/boot/runboot_test.go"
+      },
+      {
+        "added": 131,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/sandboxagent/boot/workspaceowner.go"
+      },
+      {
+        "added": 167,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/sandboxagent/boot/workspaceowner_test.go"
+      },
+      {
+        "added": 5,
+        "deleted": 4,
+        "oldPath": "",
+        "path": "internal/sandboxagent/gitclone/clone.go"
+      },
+      {
+        "added": 9,
+        "deleted": 2,
+        "oldPath": "",
+        "path": "internal/sandboxagent/gitclone/sync.go"
+      },
+      {
+        "added": 99,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/sandboxagent/githarden/githarden.go"
+      },
+      {
+        "added": 75,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/sandboxagent/githarden/githarden_test.go"
+      },
+      {
+        "added": 18,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/sandboxagent/opencodeproc/doc.go"
+      },
+      {
+        "added": 24,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/sandboxagent/opencodeproc/spawn.go"
+      },
+      {
+        "added": 125,
+        "deleted": 7,
+        "oldPath": "",
+        "path": "internal/sandboxagent/opencodeproc/spawn_test.go"
+      },
+      {
+        "added": 20,
+        "deleted": 4,
+        "oldPath": "",
+        "path": "internal/sandboxagent/services/run.go"
+      },
+      {
+        "added": 9,
+        "deleted": 9,
+        "oldPath": "",
+        "path": "internal/sandboxagent/services/run_test.go"
+      },
+      {
+        "added": 220,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/sandboxagent/supervisor/credential_test.go"
+      },
+      {
+        "added": 64,
+        "deleted": 1,
+        "oldPath": "",
+        "path": "internal/sandboxagent/supervisor/supervisor.go"
+      },
+      {
+        "added": 52,
+        "deleted": 0,
+        "oldPath": "",
+        "path": "internal/sandboxagent/supervisor/sysprocattr_test.go"
+      }
+    ]
+  },
   "defects": [
     {
-      "id": "reown-walk-follows-swap",
-      "severity": "high",
-      "severityRecorded": false,
-      "statement": "The root-run re-own walk pairs filepath.WalkDir with path-based os.Lchown, so a runtime-uid writer swapping a directory for a symlink makes root re-own a directory outside the workspace.",
       "confirmedBy": "#332 review round 1, M2 (a defect already on main, introduced by #243)",
       "fixedBy": "9d9347020d82df3b870aaedf7d8b8df0530b1e11",
+      "id": "reown-walk-follows-swap",
       "locations": [
         {
+          "endLine": 88,
           "path": "internal/sandboxagent/boot/workspaceowner.go",
-          "startLine": 77,
-          "endLine": 88
+          "startLine": 77
         }
-      ]
+      ],
+      "severity": "high",
+      "severityRecorded": false,
+      "statement": "The root-run re-own walk pairs filepath.WalkDir with path-based os.Lchown, so a runtime-uid writer swapping a directory for a symlink makes root re-own a directory outside the workspace."
     },
     {
-      "id": "reown-walk-aborts-on-vanished-file",
-      "severity": "medium",
-      "severityRecorded": false,
-      "statement": "A file vanishing during the re-own walk aborts it with an error the caller treats as a fatal boot failure.",
       "confirmedBy": "#332, the production boot failure it fixes",
       "fixedBy": "0665d6b60746bc059302073d5786d9c592ac4d28",
+      "id": "reown-walk-aborts-on-vanished-file",
       "locations": [
         {
+          "endLine": 82,
           "path": "internal/sandboxagent/boot/workspaceowner.go",
-          "startLine": 79,
-          "endLine": 82
+          "startLine": 79
         }
-      ]
+      ],
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "A file vanishing during the re-own walk aborts it with an error the caller treats as a fatal boot failure."
     }
   ],
   "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head. The defect predates #332: #243 introduced it (its squash commit on main is head), and #332's review round 1 (M2) confirmed it and recorded no severity. The second defect is the production boot failure #332 opens with."
