@@ -1,0 +1,52 @@
+-- Technical plan §35.5: a retirement that discards a gen's context -- the
+-- review checkout's (§21.1), the repository-hooks gate's (§6.4) -- writes
+-- its own warning and marks the gen it retires (fresh_lineage_gen, 000179),
+-- so the fresh claim that replaces it writes no second notice. That gen
+-- was never a fresh lineage, so the claim must not count or log its mark
+-- as one carried from a lineage whose recap never arrived.
+--
+-- sandboxes.fresh_lineage_cause: the cause a retirement recorded with its
+-- mark, checkout_retired or hooks_retired (MarkSandboxFreshLineage); NULL
+-- for a mark a claim set. It is read only while the mark counts --
+-- fresh_lineage_gen = gen -- and every claim's upsert clears it with the
+-- mark (UpsertSandboxForSpawn). The claim that replaces a gen so marked is
+-- marked with the retirement's cause, neither announced nor carried
+-- (sandbox.DecideFreshLineage), and counted under it on
+-- sandbox_fresh_lineage_total.
+--
+-- Nullable, with no default and no backfill: no existing mark was set by a
+-- retirement.
+--
+-- # Locks
+--
+-- golang-migrate sends this file as one batch, one implicit transaction.
+-- The ADD COLUMN, nullable with no default, is a catalog change that
+-- rewrites nothing, but takes ACCESS EXCLUSIVE on sandboxes until the file
+-- ends -- an instant once granted. It waits behind any open transaction
+-- that has read or written sandboxes, and every new read and write of
+-- sandboxes queues behind it; controlplane/migrate.go sets no
+-- lock_timeout. The file touches sandboxes alone, so it holds no lock
+-- another table's waiters could need.
+--
+-- # Rolling deploy
+--
+-- The previous binary works with the column present: every statement it
+-- sends names its columns, so it neither reads nor writes it.
+--   - Its retirements mark nothing, as before: the claim that replaces such
+--     a gen announces the loss itself.
+--   - Its upsert does not clear the column, and its claims' marks do not
+--     write it. A cause a retirement of this release recorded, left behind
+--     when the previous binary's claim then marks the gen it creates, reads
+--     as that mark's: this release's next claim, should that gen be lost
+--     before its recap arrives, counts and logs it under the retirement's
+--     cause instead of as carried, and announces nothing either way.
+--     Bounded to the deploy window, and to the counter and the log line.
+--
+-- # Rolling back
+--
+-- The previous binary cannot boot on this version ("no migration found for
+-- version N"). With the control plane scaled to zero, either keep the
+-- column (`migrate force` to the version before; this file, run again,
+-- keeps its values) or run the down. A value kept is read again only by a
+-- release that knows it, and only while its row's mark equals its gen.
+ALTER TABLE sandboxes ADD COLUMN IF NOT EXISTS fresh_lineage_cause TEXT;

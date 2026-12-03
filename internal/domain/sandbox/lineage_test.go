@@ -95,6 +95,28 @@ func TestDecideFreshLineage(t *testing.T) {
 			f.ReplacedMarkPending, f.Rotating = true, true
 		}, want: carried(sandbox.LineageCauseRotationNoSnapshot)},
 
+		// Row 5: a retirement set the replaced gen's mark, and its own
+		// warning announced the loss: marked with its cause, neither
+		// announced nor carried, whatever the claim's own facts.
+		{name: "row 5: after the review checkout's retirement", facts: func(f *sandbox.LineageFacts) {
+			f.ReplacedMarkPending, f.ReplacedMarkRetirement = true, sandbox.LineageCauseCheckoutRetired
+		}, want: sandbox.LineageDecision{Mark: true, Cause: sandbox.LineageCauseCheckoutRetired}},
+		{name: "row 5: after the repository-hooks gate's retirement, a refusal beside", facts: func(f *sandbox.LineageFacts) {
+			f.ReplacedMarkPending, f.ReplacedMarkRetirement, f.Refusal = true, sandbox.LineageCauseHooksRetired, sandbox.LineageRefusalCleared
+		}, want: sandbox.LineageDecision{Mark: true, Cause: sandbox.LineageCauseHooksRetired}},
+		{name: "row 4 before row 5: a retirement's mark with no turn dispatched", facts: func(f *sandbox.LineageFacts) {
+			f.PriorTurnDispatched, f.ReplacedMarkPending, f.ReplacedMarkRetirement = false, true, sandbox.LineageCauseCheckoutRetired
+		}},
+		{name: "a retirement's cause with no mark pending changes nothing", facts: func(f *sandbox.LineageFacts) {
+			f.ReplacedMarkRetirement = sandbox.LineageCauseCheckoutRetired
+		}, want: marked(sandbox.LineageCauseNoSnapshot)},
+		{name: "a cause that is no retirement's is carried as a claim's mark", facts: func(f *sandbox.LineageFacts) {
+			f.ReplacedMarkPending, f.ReplacedMarkRetirement = true, sandbox.LineageCauseStuckRespawn
+		}, want: carried(sandbox.LineageCauseNoSnapshot)},
+		{name: "row 1: a restore replacing a gen a retirement marked", facts: func(f *sandbox.LineageFacts) {
+			f.Claim, f.ReplacedMarkPending, f.ReplacedMarkRetirement = sandbox.LineageClaimRestore, true, sandbox.LineageCauseHooksRetired
+		}},
+
 		// Rows 6 to 10: announced.
 		{name: "row 6: a restore refused, its snapshot cleared", facts: func(f *sandbox.LineageFacts) { f.Refusal = sandbox.LineageRefusalCleared },
 			want: marked(sandbox.LineageCauseRestoreRefused)},
@@ -137,14 +159,17 @@ func TestDecideFreshLineage(t *testing.T) {
 // any other mark is a spawn of an existing session that had a turn
 // dispatched before, every such spawn is marked, announced exactly when it
 // is not carried, and carried exactly when the replaced gen's mark is
-// pending; and a spawn's cause is the claim's own, the same whether the
-// mark is carried or not.
+// pending and was set by no retirement; a spawn that replaces a gen a
+// retirement marked takes the retirement's cause and neither announces nor
+// carries; and any other spawn's cause is the claim's own, the same whether
+// the mark is carried or not.
 func TestDecideFreshLineage_Properties(t *testing.T) {
 	t.Parallel()
 
 	claims := []sandbox.LineageClaim{0, sandbox.LineageClaimSpawn, sandbox.LineageClaimRestore, sandbox.LineageClaimResume}
 	refusals := []sandbox.LineageRefusal{sandbox.LineageRefusalNone, sandbox.LineageRefusalCleared, sandbox.LineageRefusalKept}
 	bools := []bool{false, true}
+	retirements := []sandbox.LineageCause{sandbox.LineageCauseNone, sandbox.LineageCauseCheckoutRetired, sandbox.LineageCauseHooksRetired}
 	visited := 0
 	for _, claim := range claims {
 		for _, firstGen := range bools {
@@ -154,51 +179,61 @@ func TestDecideFreshLineage_Properties(t *testing.T) {
 						for _, rotating := range bools {
 							for _, live := range bools {
 								for _, unrecapped := range bools {
-									visited++
-									f := sandbox.LineageFacts{
-										Claim: claim, FirstGen: firstGen, PriorTurnDispatched: prior, ReplacedMarkPending: pending,
-										Refusal: refusal, Rotating: rotating, ReplacedLive: live, RestoredSnapshotUnrecapped: unrecapped,
-									}
-									d := sandbox.DecideFreshLineage(f)
-									fail := func(why string) {
-										t.Helper()
-										t.Errorf("DecideFreshLineage(%+v) = %+v: %s", f, d, why)
-									}
-									freshLineage := claim == sandbox.LineageClaimSpawn && !firstGen && prior
-									unrecappedRestore := claim == sandbox.LineageClaimRestore && unrecapped
-									if claim == sandbox.LineageClaimResume && (d.Mark || d.Announce || d.Carried) {
-										fail("a resume is marked")
-									}
-									if claim == sandbox.LineageClaimRestore && d.Mark != unrecappedRestore {
-										fail("a restore is marked exactly when it restores an unrecapped snapshot")
-									}
-									if claim == sandbox.LineageClaimRestore && d.Announce {
-										fail("a restore announces a loss")
-									}
-									if d.Mark != (freshLineage || unrecappedRestore) {
-										fail("marked exactly when a spawn of an existing session follows a dispatched turn, or a restore restores an unrecapped snapshot")
-									}
-									if d.Announce && (!d.Mark || d.Carried) {
-										fail("announced without a mark, or carried and announced again")
-									}
-									if d.Mark && claim == sandbox.LineageClaimSpawn && d.Announce == d.Carried {
-										fail("a spawn's mark is either announced or carried")
-									}
-									if d.Carried != (d.Mark && pending) {
-										fail("carried exactly when a mark replaces a gen whose own is pending")
-									}
-									if (d.Cause != sandbox.LineageCauseNone) != d.Mark {
-										fail("a cause exactly when marked")
-									}
-									if d.Mark && claim == sandbox.LineageClaimSpawn {
-										other := f
-										other.ReplacedMarkPending = !pending
-										if sandbox.DecideFreshLineage(other).Cause != d.Cause {
-											fail("a carried mark takes another cause than an announced one")
+									for _, retirement := range retirements {
+										visited++
+										f := sandbox.LineageFacts{
+											Claim: claim, FirstGen: firstGen, PriorTurnDispatched: prior, ReplacedMarkPending: pending,
+											Refusal: refusal, Rotating: rotating, ReplacedLive: live, RestoredSnapshotUnrecapped: unrecapped,
+											ReplacedMarkRetirement: retirement,
 										}
-									}
-									if (d.Cause == sandbox.LineageCauseUnrecappedSnapshot) != unrecappedRestore {
-										fail("unrecapped_snapshot is the cause of exactly a restore of an unrecapped snapshot")
+										d := sandbox.DecideFreshLineage(f)
+										fail := func(why string) {
+											t.Helper()
+											t.Errorf("DecideFreshLineage(%+v) = %+v: %s", f, d, why)
+										}
+										freshLineage := claim == sandbox.LineageClaimSpawn && !firstGen && prior
+										unrecappedRestore := claim == sandbox.LineageClaimRestore && unrecapped
+										afterRetirement := freshLineage && pending && retirement != sandbox.LineageCauseNone
+										if claim == sandbox.LineageClaimResume && (d.Mark || d.Announce || d.Carried) {
+											fail("a resume is marked")
+										}
+										if claim == sandbox.LineageClaimRestore && d.Mark != unrecappedRestore {
+											fail("a restore is marked exactly when it restores an unrecapped snapshot")
+										}
+										if claim == sandbox.LineageClaimRestore && d.Announce {
+											fail("a restore announces a loss")
+										}
+										if d.Mark != (freshLineage || unrecappedRestore) {
+											fail("marked exactly when a spawn of an existing session follows a dispatched turn, or a restore restores an unrecapped snapshot")
+										}
+										if d.Announce && (!d.Mark || d.Carried) {
+											fail("announced without a mark, or carried and announced again")
+										}
+										if afterRetirement && (d.Announce || d.Carried || d.Cause != retirement) {
+											fail("a spawn after a retirement neither announces nor carries, and takes the retirement's cause")
+										}
+										if d.Mark && claim == sandbox.LineageClaimSpawn && !afterRetirement && d.Announce == d.Carried {
+											fail("a spawn's mark is either announced or carried")
+										}
+										if d.Carried != (d.Mark && pending && !afterRetirement) {
+											fail("carried exactly when a mark replaces a gen whose own is pending and was set by no retirement")
+										}
+										if d.Cause.IsRetirement() != afterRetirement {
+											fail("a retirement's cause exactly when a spawn replaces a gen a retirement marked")
+										}
+										if (d.Cause != sandbox.LineageCauseNone) != d.Mark {
+											fail("a cause exactly when marked")
+										}
+										if d.Mark && claim == sandbox.LineageClaimSpawn && retirement == sandbox.LineageCauseNone {
+											other := f
+											other.ReplacedMarkPending = !pending
+											if sandbox.DecideFreshLineage(other).Cause != d.Cause {
+												fail("a carried mark takes another cause than an announced one")
+											}
+										}
+										if (d.Cause == sandbox.LineageCauseUnrecappedSnapshot) != unrecappedRestore {
+											fail("unrecapped_snapshot is the cause of exactly a restore of an unrecapped snapshot")
+										}
 									}
 								}
 							}
@@ -208,7 +243,7 @@ func TestDecideFreshLineage_Properties(t *testing.T) {
 			}
 		}
 	}
-	if want := 4 * 2 * 2 * 2 * 3 * 2 * 2 * 2; visited != want {
+	if want := 4 * 2 * 2 * 2 * 3 * 2 * 2 * 2 * 3; visited != want {
 		t.Fatalf("swept %d combinations, want %d: the sweep is broken", visited, want)
 	}
 }

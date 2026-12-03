@@ -11,7 +11,6 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/narvidev/narvi/contracts"
-	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/domain/sandbox"
 )
@@ -158,6 +157,24 @@ const (
 	snapshotRefusalHint = " If this repeats, rebuild the sandbox image so new snapshots carry a current agent."
 )
 
+// continuityRecapNotice closes every notice of a lost context whose new
+// sandbox owes the fresh-lineage recap (technical plan §35.5): the
+// lineage notice, and a refusal, downgrade or retirement notice that
+// stands for it.
+const continuityRecapNotice = " The next turn sent to the new sandbox carries a recap of this session's earlier turns, rebuilt from the session's record " +
+	"and framed as an earlier instance's report for the agent to check against the repository, not as its own memory."
+
+// The lineage notice's texts (lineageNoticeText): an opening, by cause,
+// then lineageLost and continuityRecapNotice.
+const (
+	lineageLost                 = "The agent's own conversation, and any work that was not pushed, are not in the new sandbox."
+	lineageNoSnapshotOpening    = "This session's sandbox was started fresh: there was no snapshot of the previous one to restore. "
+	lineageDaemonOpening        = "This session's sandbox was started fresh: a session whose environment runs a container daemon is never snapshotted, so there was nothing to restore. "
+	lineageRotationOpening      = "This session's sandbox reached the end of its lifetime and was replaced by a fresh one: there was no snapshot to restore. "
+	lineageStuckOpening         = "This session's sandbox did not come up in time, so a fresh one was started instead. "
+	lineageStuckSnapshotOpening = "This session's sandbox did not come up in time, so a fresh one was started instead, not from its last snapshot, %s. "
+)
+
 // freshInsteadOfSnapshot opens a warning of a fresh spawn in place of the
 // restore of snapshotID, naming when it was taken when that is recorded.
 func freshInsteadOfSnapshot(snapshotID string, mintedAt pgtype.Timestamptz) string {
@@ -214,44 +231,35 @@ const snapshotRefusalMessageIDPrefix = "snapshot_restore_refused:"
 // recordSnapshotRefusal writes, in tx, the persisted session warning that
 // a snapshot's context was not brought back -- its restore refused or
 // downgraded to a fresh spawn, or the snapshot discarded with its gen --
-// at gen. Like recordSessionWarning, but under the deterministic messageId
-// snapshot_restore_refused:{snapshotID}, which the event store dedupes on:
-// one warning per snapshot, whichever path discards it and however often.
-// It is stored, so fetch_history and a reload show it, and broadcast after
-// the commit; it is not posted to any channel.
-func (a *Actor) recordSnapshotRefusal(ctx context.Context, tx pgx.Tx, gen int, snapshotID, message string) error {
-	msg := sandboxws.Warning{
-		Type:      "warning",
-		MessageId: snapshotRefusalMessageIDPrefix + snapshotID,
-		SessionId: a.sessionID.String(),
-		Gen:       gen,
-		Message:   message,
-	}
-	raw, err := json.Marshal(msg)
-	if err != nil {
-		return fmt.Errorf("sessionactor: marshal the snapshot refusal warning: %w", err)
-	}
-	if _, err := a.appendRawEvent(ctx, tx, "warning", msg.MessageId, raw); err != nil {
-		return fmt.Errorf("sessionactor: append the snapshot refusal warning: %w", err)
-	}
-	return nil
+// at gen, and reports whether it was stored for the first time. A
+// continuity warning (recordContinuityWarning, technical plan §35.5) under
+// the deterministic messageId snapshot_restore_refused:{snapshotID}, which
+// the event store dedupes on: one warning per snapshot, whichever path
+// discards it and however often.
+func (a *Actor) recordSnapshotRefusal(ctx context.Context, tx pgx.Tx, gen int, snapshotID, message string) (bool, error) {
+	return a.recordContinuityWarning(ctx, tx, gen, snapshotRefusalMessageIDPrefix+snapshotID, message)
 }
 
 // applySnapshotRefusal settles, in the claim's transaction, a restore
 // tryPlanSpawn turned into plan, a fresh spawn: the warning, written at the
-// new gen, and, for a refusal on the snapshot's provenance, the snapshot
-// cleared -- guarded on its id, so a snapshot recorded since is kept.
-func (a *Actor) applySnapshotRefusal(ctx context.Context, tx pgx.Tx, plan *spawnPlan, refusal *snapshotRefusal) error {
-	if err := a.recordSnapshotRefusal(ctx, tx, plan.gen, refusal.snapshotID, refusal.warning); err != nil {
-		return err
+// new gen with suffix appended -- continuityRecapNotice when the claim
+// marks a fresh lineage, "" otherwise -- and, for a refusal on the
+// snapshot's provenance, the snapshot cleared, guarded on its id, so a
+// snapshot recorded since is kept. Reports whether the warning was stored
+// for the first time: a deduped one, a kept snapshot downgraded again,
+// leaves the claim's lineage notice to say the loss (noticeFreshSpawn).
+func (a *Actor) applySnapshotRefusal(ctx context.Context, tx pgx.Tx, plan *spawnPlan, refusal *snapshotRefusal, suffix string) (bool, error) {
+	inserted, err := a.recordSnapshotRefusal(ctx, tx, plan.gen, refusal.snapshotID, refusal.warning+suffix)
+	if err != nil {
+		return false, err
 	}
 	if !refusal.clear {
-		return nil
+		return inserted, nil
 	}
 	if _, err := a.stores.sandbox.WithTx(tx).ClearSnapshot(ctx, a.sessionID, refusal.snapshotID); err != nil {
-		return fmt.Errorf("sessionactor: clear the refused snapshot: %w", err)
+		return false, fmt.Errorf("sessionactor: clear the refused snapshot: %w", err)
 	}
-	return nil
+	return inserted, nil
 }
 
 // The provenance and outcome attributes of sandbox_snapshot_restore_total

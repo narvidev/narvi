@@ -161,7 +161,7 @@ func (a *Actor) applyRepoHooksGate(ctx context.Context, tx pgx.Tx, sessionRow sq
 		return reviewCheckoutResult{decision: reviewCheckoutHold}, nil
 
 	case turn.RepoHooksRetireNotTold:
-		retired, err := a.retireGenClearingSnapshot(ctx, tx, sandboxRow, repoHooksNotToldSnapshotWarning)
+		retired, err := a.retireGenClearingSnapshot(ctx, tx, sandboxRow, sandbox.LineageCauseHooksRetired, repoHooksNotToldSnapshotWarning)
 		if err != nil {
 			return reviewCheckoutResult{}, err
 		}
@@ -169,7 +169,12 @@ func (a *Actor) applyRepoHooksGate(ctx context.Context, tx pgx.Tx, sessionRow sq
 			return reviewCheckoutResult{}, err
 		}
 		if sandboxRow.SnapshotID == nil || *sandboxRow.SnapshotID == "" {
-			if err := a.recordSessionWarning(ctx, tx, int(sandboxRow.Gen), repoHooksNotToldWarning); err != nil {
+			// No snapshot was discarded with the gen, so no refusal says
+			// the loss: this warning does, the fresh lineage's notice
+			// (technical plan §35.5, noticeRetiredLoss).
+			if err := a.noticeRetiredLoss(ctx, tx, sandboxRow, sandbox.LineageCauseHooksRetired, func(suffix string) (bool, error) {
+				return a.recordContinuityWarning(ctx, tx, int(sandboxRow.Gen), repoHooksNotToldMessageID(sandboxRow.Gen), repoHooksNotToldWarning+suffix)
+			}); err != nil {
 				return reviewCheckoutResult{}, err
 			}
 		}
@@ -184,7 +189,7 @@ func (a *Actor) applyRepoHooksGate(ctx context.Context, tx pgx.Tx, sessionRow sq
 		}, nil
 
 	case turn.RepoHooksRetireGen:
-		retired, err := a.retireGenClearingSnapshot(ctx, tx, sandboxRow, repoHooksRetirementWarning)
+		retired, err := a.retireGenClearingSnapshot(ctx, tx, sandboxRow, sandbox.LineageCauseHooksRetired, repoHooksRetirementWarning)
 		if err != nil {
 			return reviewCheckoutResult{}, err
 		}
@@ -257,9 +262,20 @@ func repoHooksRefusal() reviewCheckoutRefusalText {
 	}
 }
 
+// repoHooksNotToldMessageIDPrefix keys repoHooksNotToldWarning:
+// sandbox_repo_hooks_retired:{retired gen}, one per gen retired.
+const repoHooksNotToldMessageIDPrefix = "sandbox_repo_hooks_retired:"
+
+// repoHooksNotToldMessageID is repoHooksNotToldWarning's messageId for the
+// retired gen.
+func repoHooksNotToldMessageID(gen int32) string {
+	return fmt.Sprintf("%s%d", repoHooksNotToldMessageIDPrefix, gen)
+}
+
 // repoHooksNotToldWarning is the session warning of a gen the gate retires
 // because it was not told to boot without the repository's hooks, when
-// the sandbox has no snapshot to discard with it.
+// the sandbox has no snapshot to discard with it: a continuity warning,
+// written at the retired gen.
 const repoHooksNotToldWarning = "This session's sandbox was stopped: it booted with the repository's hooks, which a review of a pull request " +
 	"whose head is not in its base repository does not run. A fresh sandbox is starting from the repository. Work that was not pushed, " +
 	"and the agent's own conversation, are not in the new sandbox."
