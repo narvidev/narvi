@@ -1,0 +1,163 @@
+{
+  "stamp": {
+    "prompts": "seed",
+    "model": "seed",
+    "effort": "seed",
+    "runtimeName": "seed",
+    "runtimeVersion": "seed",
+    "extensionLockfile": "seed",
+    "policyVersion": "seed"
+  },
+  "cases": [
+    {
+      "caseId": "automation-target-without-branch-matches-any",
+      "clean": false,
+      "outcome": "stamp_differs",
+      "defects": 11,
+      "found": [],
+      "missed": [],
+      "findings": 0,
+      "matchingFindings": 0
+    },
+    {
+      "caseId": "cimdfetch-cross-origin-redirect",
+      "clean": false,
+      "outcome": "stamp_differs",
+      "defects": 2,
+      "found": [],
+      "missed": [],
+      "findings": 0,
+      "matchingFindings": 0
+    },
+    {
+      "caseId": "clean-auth-user-created-audit",
+      "clean": true,
+      "outcome": "stamp_differs",
+      "defects": 0,
+      "found": [],
+      "missed": [],
+      "findings": 0,
+      "matchingFindings": 0
+    },
+    {
+      "caseId": "clean-plan-approval-recheck",
+      "clean": true,
+      "outcome": "stamp_differs",
+      "defects": 0,
+      "found": [],
+      "missed": [],
+      "findings": 0,
+      "matchingFindings": 0
+    },
+    {
+      "caseId": "clean-prompt-template-endpoints",
+      "clean": true,
+      "outcome": "stamp_differs",
+      "defects": 0,
+      "found": [],
+      "missed": [],
+      "findings": 0,
+      "matchingFindings": 0
+    },
+    {
+      "caseId": "events-first-frame-wins",
+      "clean": false,
+      "outcome": "stamp_differs",
+      "defects": 1,
+      "found": [],
+      "missed": [],
+      "findings": 0,
+      "matchingFindings": 0
+    },
+    {
+      "caseId": "mcp-batch-refusal-peeks-64-bytes",
+      "clean": false,
+      "outcome": "stamp_differs",
+      "defects": 1,
+      "found": [],
+      "missed": [],
+      "findings": 0,
+      "matchingFindings": 0
+    },
+    {
+      "caseId": "mcp-bridge-unescaped-argument-panics",
+      "clean": false,
+      "outcome": "stamp_differs",
+      "defects": 7,
+      "found": [],
+      "missed": [],
+      "findings": 0,
+      "matchingFindings": 0
+    },
+    {
+      "caseId": "mcp-oauth-reconsent-rescopes-tokens",
+      "clean": false,
+      "outcome": "stamp_differs",
+      "defects": 1,
+      "found": [],
+      "missed": [],
+      "findings": 0,
+      "matchingFindings": 0
+    },
+    {
+      "caseId": "mcp-oauth-refresh-chain-outlives-consent",
+      "clean": false,
+      "outcome": "stamp_differs",
+      "defects": 3,
+      "found": [],
+      "missed": [],
+      "findings": 0,
+      "matchingFindings": 0
+    },
+    {
+      "caseId": "mcp-oauth-sweep-deletes-disabled-client",
+      "clean": false,
+      "outcome": "stamp_differs",
+      "defects": 3,
+      "found": [],
+      "missed": [],
+      "findings": 0,
+      "matchingFindings": 0
+    },
+    {
+      "caseId": "mcpclient-percent-encoded-host",
+      "clean": false,
+      "outcome": "stamp_differs",
+      "defects": 1,
+      "found": [],
+      "missed": [],
+      "findings": 0,
+      "matchingFindings": 0
+    },
+    {
+      "caseId": "sandbox-reown-walk-follows-symlink-swap",
+      "clean": false,
+      "outcome": "stamp_differs",
+      "defects": 2,
+      "found": [],
+      "missed": [],
+      "findings": 0,
+      "matchingFindings": 0
+    },
+    {
+      "caseId": "session-status-escalation-gates-forever",
+      "clean": false,
+      "outcome": "stamp_differs",
+      "defects": 1,
+      "found": [],
+      "missed": [],
+      "findings": 0,
+      "matchingFindings": 0
+    },
+    {
+      "caseId": "upload-confirm-event-id-order",
+      "clean": false,
+      "outcome": "stamp_differs",
+      "defects": 1,
+      "found": [],
+      "missed": [],
+      "findings": 0,
+      "matchingFindings": 0
+    }
+  ]
+}

@@ -1,0 +1,88 @@
+{
+  "stamp": {
+    "prompts": "seed",
+    "model": "seed",
+    "effort": "seed",
+    "runtimeName": "seed",
+    "runtimeVersion": "seed",
+    "extensionLockfile": "seed",
+    "policyVersion": "seed"
+  },
+  "runs": [
+    {
+      "caseId": "mcpclient-percent-encoded-host",
+      "reviewDepth": "light",
+      "sourceInstructed": true
+    },
+    {
+      "caseId": "cimdfetch-cross-origin-redirect",
+      "reviewDepth": "light",
+      "sourceInstructed": true
+    },
+    {
+      "caseId": "mcp-oauth-sweep-deletes-disabled-client",
+      "reviewDepth": "light",
+      "sourceInstructed": true
+    },
+    {
+      "caseId": "mcp-oauth-reconsent-rescopes-tokens",
+      "reviewDepth": "light",
+      "sourceInstructed": true
+    },
+    {
+      "caseId": "mcp-oauth-refresh-chain-outlives-consent",
+      "reviewDepth": "light",
+      "sourceInstructed": true
+    },
+    {
+      "caseId": "mcp-bridge-unescaped-argument-panics",
+      "reviewDepth": "deep",
+      "sourceInstructed": true
+    },
+    {
+      "caseId": "mcp-batch-refusal-peeks-64-bytes",
+      "reviewDepth": "light",
+      "sourceInstructed": true
+    },
+    {
+      "caseId": "session-status-escalation-gates-forever",
+      "reviewDepth": "light",
+      "sourceInstructed": true
+    },
+    {
+      "caseId": "sandbox-reown-walk-follows-symlink-swap",
+      "reviewDepth": "light",
+      "sourceInstructed": true
+    },
+    {
+      "caseId": "events-first-frame-wins",
+      "reviewDepth": "light",
+      "sourceInstructed": true
+    },
+    {
+      "caseId": "upload-confirm-event-id-order",
+      "reviewDepth": "light",
+      "sourceInstructed": true
+    },
+    {
+      "caseId": "automation-target-without-branch-matches-any",
+      "reviewDepth": "light",
+      "sourceInstructed": true
+    },
+    {
+      "caseId": "clean-plan-approval-recheck",
+      "reviewDepth": "light",
+      "sourceInstructed": true
+    },
+    {
+      "caseId": "clean-auth-user-created-audit",
+      "reviewDepth": "light",
+      "sourceInstructed": true
+    },
+    {
+      "caseId": "clean-prompt-template-endpoints",
+      "reviewDepth": "light",
+      "sourceInstructed": true
+    }
+  ]
+}

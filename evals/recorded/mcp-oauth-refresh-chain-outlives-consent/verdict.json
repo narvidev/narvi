@@ -1,0 +1,33 @@
+{
+  "riskLevel": "medium",
+  "premise": "ok",
+  "blastRadius": [],
+  "filesChanged": 3,
+  "testsCoverage": "adequate",
+  "docsDrift": "none",
+  "proposedShippable": "needs_human",
+  "summary": "Seed verdict for mcp-oauth-refresh-chain-outlives-consent.",
+  "digest": {
+    "summary": "Seed payload, hand-written: no reviewer produced it.",
+    "descriptionAdequacy": "ok",
+    "adequacyExplanation": "Seed payload; the description was not read."
+  },
+  "factCheck": "done",
+  "factCheckKilled": 0,
+  "findings": [
+    {
+      "severity": "medium",
+      "filePath": "internal/adapters/inbound/mcpauth/refresh.go",
+      "line": 124,
+      "description": "Seed finding on the case's first defect, hand-written.",
+      "source": "primary"
+    },
+    {
+      "severity": "low",
+      "filePath": "README.md",
+      "line": 1,
+      "description": "Seed finding that matches no defect, hand-written.",
+      "source": "primary"
+    }
+  ]
+}

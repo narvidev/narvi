@@ -1,0 +1,10 @@
+{
+  "model": "not named yet",
+  "effort": "not named yet",
+  "runtime": {
+    "name": "opencode",
+    "version": "1.17.15"
+  },
+  "extensionLockfile": null,
+  "policyVersion": ""
+}

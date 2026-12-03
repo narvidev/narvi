@@ -1,0 +1,26 @@
+{
+  "riskLevel": "medium",
+  "premise": "ok",
+  "blastRadius": [],
+  "filesChanged": 3,
+  "testsCoverage": "adequate",
+  "docsDrift": "none",
+  "proposedShippable": "needs_human",
+  "summary": "Seed verdict for events-first-frame-wins.",
+  "digest": {
+    "summary": "Seed payload, hand-written: no reviewer produced it.",
+    "descriptionAdequacy": "ok",
+    "adequacyExplanation": "Seed payload; the description was not read."
+  },
+  "factCheck": "done",
+  "factCheckKilled": 0,
+  "findings": [
+    {
+      "severity": "high",
+      "filePath": "internal/adapters/outbound/postgres/queries/events.sql",
+      "line": 21,
+      "description": "Seed finding on the case's first defect, hand-written.",
+      "source": "primary"
+    }
+  ]
+}
