@@ -47,22 +47,25 @@ func (s Stamp) Missing() []string {
 }
 
 // Differences lists the fields of s that differ from current, in a fixed
-// order; empty when the two are equal.
+// order; empty when the two are equal. A field a stamp must carry
+// (Missing) differs whenever either side leaves it empty, so an unnamed
+// current value never matches anything.
 func (s Stamp) Differences(current Stamp) []string {
 	var out []string
 	for _, f := range []struct {
 		name     string
 		set, cur string
+		required bool
 	}{
-		{"prompts", s.Prompts, current.Prompts},
-		{"model", s.Model, current.Model},
-		{"effort", s.Effort, current.Effort},
-		{"runtimeName", s.RuntimeName, current.RuntimeName},
-		{"runtimeVersion", s.RuntimeVersion, current.RuntimeVersion},
-		{"extensionLockfile", s.ExtensionLockfile, current.ExtensionLockfile},
-		{"policyVersion", s.PolicyVersion, current.PolicyVersion},
+		{"prompts", s.Prompts, current.Prompts, true},
+		{"model", s.Model, current.Model, true},
+		{"effort", s.Effort, current.Effort, true},
+		{"runtimeName", s.RuntimeName, current.RuntimeName, true},
+		{"runtimeVersion", s.RuntimeVersion, current.RuntimeVersion, true},
+		{"extensionLockfile", s.ExtensionLockfile, current.ExtensionLockfile, true},
+		{"policyVersion", s.PolicyVersion, current.PolicyVersion, false},
 	} {
-		if f.set != f.cur {
+		if f.set != f.cur || f.required && f.cur == "" {
 			out = append(out, f.name)
 		}
 	}

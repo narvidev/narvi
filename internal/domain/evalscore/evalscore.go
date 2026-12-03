@@ -8,13 +8,19 @@
 //
 // The rules this package keeps:
 //
-//   - A case not run, or run under a stamp that differs from the current
-//     values, is "not measured", never zero and never "no regression".
+//   - A case not run, run under a stamp that differs from the current
+//     values, or run on a case that changed since, is "not measured",
+//     never zero and never "no regression".
 //   - A case run whose reviewer posted no verdict, or posted one the shared
 //     parsing path refused, IS measured: its defects count as missed and it
 //     reports no finding. Leaving it out would raise recall exactly when the
 //     reviewer fails on the hard cases. It is counted apart, so a refused
 //     payload is never read as "found nothing".
+//   - A finding counts as matching only when the matching between
+//     findings and defects kept it: a duplicate of a finding already
+//     credited counts against precision.
+//   - A clean case passes only when its payload was accepted with no
+//     finding; a refusal or no verdict fails it.
 //   - A rate whose denominator is zero has no value (Ratio.Defined).
 package evalscore
 
@@ -68,8 +74,12 @@ const (
 	// OutcomeNotRun means the set holds no run of this case.
 	OutcomeNotRun Outcome = "not_run"
 	// OutcomeStampDiffers means the set ran the case under a stamp that
-	// differs from the current values.
+	// differs from the current values, or that the current values cannot
+	// match yet.
 	OutcomeStampDiffers Outcome = "stamp_differs"
+	// OutcomeCaseChanged means the set ran an earlier version of the case:
+	// its commits or its defects have changed since.
+	OutcomeCaseChanged Outcome = "case_changed"
 	// OutcomeNoVerdict means the case ran and its reviewer posted no verdict.
 	OutcomeNoVerdict Outcome = "no_verdict"
 	// OutcomeRefused means the shared parsing path (decode or validation)
@@ -79,6 +89,16 @@ const (
 	// payload.
 	OutcomeAccepted Outcome = "accepted"
 )
+
+// Known reports whether o is one of the outcomes above.
+func (o Outcome) Known() bool {
+	switch o {
+	case OutcomeNotRun, OutcomeStampDiffers, OutcomeCaseChanged, OutcomeNoVerdict, OutcomeRefused, OutcomeAccepted:
+		return true
+	default:
+		return false
+	}
+}
 
 // Measured reports whether a case with this outcome counts in recall and
 // precision.
@@ -148,8 +168,16 @@ type CaseScore struct {
 	Found  []string
 	Missed []string
 	// Findings and MatchingFindings are zero when the case is not measured.
+	// MatchingFindings counts the findings the matching kept, one per
+	// defect found, so it equals len(Found).
 	Findings         int
 	MatchingFindings int
+}
+
+// CleanPass reports whether a measured clean case passed: its payload
+// accepted with no finding.
+func (s CaseScore) CleanPass() bool {
+	return s.Clean && s.Outcome == OutcomeAccepted && s.Findings == 0
 }
 
 // Measured reports whether this case counts in recall and precision.
@@ -166,6 +194,7 @@ type Summary struct {
 	Measured     int
 	NotRun       int
 	StampDiffers int
+	CaseChanged  int
 	NoVerdict    int
 	Refused      int
 	Accepted     int
@@ -173,9 +202,12 @@ type Summary struct {
 	// Recall is defects found over defects, in measured review cases; a
 	// finding establishes at most one defect as found.
 	Recall Ratio
-	// Precision is findings matching a defect of their own case over
-	// findings reported, in measured review and clean cases.
+	// Precision is findings the matching kept over findings reported, in
+	// measured review and clean cases.
 	Precision Ratio
+	// CleanPass is clean cases passed (CaseScore.CleanPass) over measured
+	// clean cases.
+	CleanPass Ratio
 
 	PerCase []CaseScore
 }
@@ -207,9 +239,7 @@ func Score(cases []Case, runs []Run) (Summary, error) {
 		if _, dup := runByID[r.CaseID]; dup {
 			return Summary{}, fmt.Errorf("%w: two runs of case %q", ErrInvalidInput, r.CaseID)
 		}
-		switch r.Outcome {
-		case OutcomeNotRun, OutcomeStampDiffers, OutcomeNoVerdict, OutcomeRefused, OutcomeAccepted:
-		default:
+		if !r.Outcome.Known() {
 			return Summary{}, fmt.Errorf("%w: case %q has unknown outcome %q", ErrInvalidInput, r.CaseID, r.Outcome)
 		}
 		runByID[r.CaseID] = r
@@ -243,6 +273,8 @@ func Score(cases []Case, runs []Run) (Summary, error) {
 			s.NotRun++
 		case OutcomeStampDiffers:
 			s.StampDiffers++
+		case OutcomeCaseChanged:
+			s.CaseChanged++
 		case OutcomeNoVerdict:
 			s.NoVerdict++
 		case OutcomeRefused:
@@ -258,6 +290,12 @@ func Score(cases []Case, runs []Run) (Summary, error) {
 		s.Recall.Den += cs.Defects
 		s.Precision.Num += cs.MatchingFindings
 		s.Precision.Den += cs.Findings
+		if cs.Clean {
+			s.CleanPass.Den++
+			if cs.CleanPass() {
+				s.CleanPass.Num++
+			}
+		}
 	}
 	return s, nil
 }
@@ -314,11 +352,7 @@ func scoreCase(c Case, run Run) CaseScore {
 			cs.Missed = append(cs.Missed, d.ID)
 		}
 	}
-	for _, f := range findings {
-		if slices.ContainsFunc(c.Defects, func(d Defect) bool { return Matches(f, d) }) {
-			cs.MatchingFindings++
-		}
-	}
+	cs.MatchingFindings = len(cs.Found)
 	sort.Strings(cs.Found)
 	sort.Strings(cs.Missed)
 	return cs

@@ -137,18 +137,20 @@ func TestScore(t *testing.T) {
 			want: evalscore.Summary{
 				Cases: 1, CleanCases: 1, Measured: 1, Accepted: 1,
 				Precision: evalscore.Ratio{Num: 0, Den: 2},
+				CleanPass: evalscore.Ratio{Num: 0, Den: 1},
 				PerCase: []evalscore.CaseScore{
 					{CaseID: "clean", Clean: true, Outcome: evalscore.OutcomeAccepted, Findings: 2},
 				},
 			},
 		},
 		{
-			name:  "a clean case with no finding: measured, and still no rate",
+			name:  "a clean case with no finding: it passes, and precision has no rate",
 			cases: []evalscore.Case{caseClean},
 			runs:  []evalscore.Run{{CaseID: "clean", Outcome: evalscore.OutcomeAccepted}},
 			want: evalscore.Summary{
 				Cases: 1, CleanCases: 1, Measured: 1, Accepted: 1,
-				PerCase: []evalscore.CaseScore{{CaseID: "clean", Clean: true, Outcome: evalscore.OutcomeAccepted}},
+				CleanPass: evalscore.Ratio{Num: 1, Den: 1},
+				PerCase:   []evalscore.CaseScore{{CaseID: "clean", Clean: true, Outcome: evalscore.OutcomeAccepted}},
 			},
 		},
 		{
@@ -174,6 +176,54 @@ func TestScore(t *testing.T) {
 				Recall: evalscore.Ratio{Num: 0, Den: 1},
 				PerCase: []evalscore.CaseScore{
 					{CaseID: "b", Outcome: evalscore.OutcomeNoVerdict, Defects: 1, Missed: []string{"b1"}},
+				},
+			},
+		},
+		{
+			name:  "a clean case whose payload was refused fails, it is not a clean review",
+			cases: []evalscore.Case{caseClean},
+			runs:  []evalscore.Run{{CaseID: "clean", Outcome: evalscore.OutcomeRefused}},
+			want: evalscore.Summary{
+				Cases: 1, CleanCases: 1, Measured: 1, Refused: 1,
+				CleanPass: evalscore.Ratio{Num: 0, Den: 1},
+				PerCase:   []evalscore.CaseScore{{CaseID: "clean", Clean: true, Outcome: evalscore.OutcomeRefused}},
+			},
+		},
+		{
+			name:  "a clean case with no verdict fails too",
+			cases: []evalscore.Case{caseClean},
+			runs:  []evalscore.Run{{CaseID: "clean", Outcome: evalscore.OutcomeNoVerdict}},
+			want: evalscore.Summary{
+				Cases: 1, CleanCases: 1, Measured: 1, NoVerdict: 1,
+				CleanPass: evalscore.Ratio{Num: 0, Den: 1},
+				PerCase:   []evalscore.CaseScore{{CaseID: "clean", Clean: true, Outcome: evalscore.OutcomeNoVerdict}},
+			},
+		},
+		{
+			name:  "a case that changed since the run is not measured",
+			cases: []evalscore.Case{caseB},
+			runs: []evalscore.Run{{CaseID: "b", Outcome: evalscore.OutcomeCaseChanged, Findings: []evalscore.Finding{
+				{Path: "z.go", Line: line(35)},
+			}}},
+			want: evalscore.Summary{
+				Cases: 1, ReviewCases: 1, Defects: 1, CaseChanged: 1,
+				PerCase: []evalscore.CaseScore{{CaseID: "b", Outcome: evalscore.OutcomeCaseChanged, Defects: 1}},
+			},
+		},
+		{
+			name:  "duplicates of a true finding count once: five copies and three false findings give 1/8",
+			cases: []evalscore.Case{caseB},
+			runs: []evalscore.Run{{CaseID: "b", Outcome: evalscore.OutcomeAccepted, Findings: []evalscore.Finding{
+				{Path: "z.go", Line: line(30)}, {Path: "z.go", Line: line(31)}, {Path: "z.go", Line: line(32)},
+				{Path: "z.go", Line: line(33)}, {Path: "z.go", Line: line(34)},
+				{Path: "q.go", Line: line(1)}, {Path: "q.go", Line: line(2)}, {Path: "z.go"},
+			}}},
+			want: evalscore.Summary{
+				Cases: 1, ReviewCases: 1, Defects: 1, Measured: 1, Accepted: 1,
+				Recall:    evalscore.Ratio{Num: 1, Den: 1},
+				Precision: evalscore.Ratio{Num: 1, Den: 8},
+				PerCase: []evalscore.CaseScore{
+					{CaseID: "b", Outcome: evalscore.OutcomeAccepted, Defects: 1, Found: []string{"b1"}, Findings: 8, MatchingFindings: 1},
 				},
 			},
 		},
@@ -210,7 +260,7 @@ func TestScore(t *testing.T) {
 			runs: []evalscore.Run{
 				{CaseID: "a", Outcome: evalscore.OutcomeAccepted, Findings: []evalscore.Finding{
 					{Path: "x.go", Line: line(10)}, // a1
-					{Path: "x.go", Line: line(12)}, // a1 again: two matching findings, one defect
+					{Path: "x.go", Line: line(12)}, // a1 again: a duplicate, not kept by the matching
 					{Path: "y.go", Line: line(9)},  // near a2, outside it
 					{Path: "z.go", Line: line(35)}, // b1's place, but b1 belongs to another case
 				}},
@@ -221,9 +271,10 @@ func TestScore(t *testing.T) {
 				Cases: 3, ReviewCases: 2, CleanCases: 1, Defects: 3,
 				Measured: 2, StampDiffers: 1, Accepted: 2,
 				Recall:    evalscore.Ratio{Num: 1, Den: 2},
-				Precision: evalscore.Ratio{Num: 2, Den: 5},
+				Precision: evalscore.Ratio{Num: 1, Den: 5},
+				CleanPass: evalscore.Ratio{Num: 0, Den: 1},
 				PerCase: []evalscore.CaseScore{
-					{CaseID: "a", Outcome: evalscore.OutcomeAccepted, Defects: 2, Found: []string{"a1"}, Missed: []string{"a2"}, Findings: 4, MatchingFindings: 2},
+					{CaseID: "a", Outcome: evalscore.OutcomeAccepted, Defects: 2, Found: []string{"a1"}, Missed: []string{"a2"}, Findings: 4, MatchingFindings: 1},
 					{CaseID: "b", Outcome: evalscore.OutcomeStampDiffers, Defects: 1},
 					{CaseID: "clean", Clean: true, Outcome: evalscore.OutcomeAccepted, Findings: 1},
 				},
@@ -288,23 +339,31 @@ func TestStamp(t *testing.T) {
 	routed.PolicyVersion = "3"
 	newPrompt := current
 	newPrompt.Prompts = "sha256:q"
+	unnamed := current
+	unnamed.Model, unnamed.Effort = "", ""
 
 	tests := []struct {
 		name    string
 		set     evalscore.Stamp
+		current *evalscore.Stamp
 		want    []string
 		missing []string
 	}{
-		{"equal", current, nil, nil},
-		{"a prompt changed", newPrompt, []string{"prompts"}, nil},
-		{"routed against unrouted", routed, []string{"policyVersion"}, nil},
-		{"seed differs everywhere", seed, []string{"prompts", "model", "effort", "runtimeName", "runtimeVersion", "extensionLockfile", "policyVersion"}, nil},
-		{"empty stamp", evalscore.Stamp{}, []string{"prompts", "model", "effort", "runtimeName", "runtimeVersion", "extensionLockfile"},
+		{"equal", current, nil, nil, nil},
+		{"a prompt changed", newPrompt, nil, []string{"prompts"}, nil},
+		{"routed against unrouted", routed, nil, []string{"policyVersion"}, nil},
+		{"seed differs everywhere", seed, nil, []string{"prompts", "model", "effort", "runtimeName", "runtimeVersion", "extensionLockfile", "policyVersion"}, nil},
+		{"empty stamp", evalscore.Stamp{}, nil, []string{"prompts", "model", "effort", "runtimeName", "runtimeVersion", "extensionLockfile"},
 			[]string{"prompts", "model", "effort", "runtimeName", "runtimeVersion", "extensionLockfile"}},
+		{"an unnamed current model and effort differ even from an empty set", unnamed, &unnamed, []string{"model", "effort"}, []string{"model", "effort"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.set.Differences(current); !reflect.DeepEqual(got, tc.want) {
+			cur := current
+			if tc.current != nil {
+				cur = *tc.current
+			}
+			if got := tc.set.Differences(cur); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("Differences = %v, want %v", got, tc.want)
 			}
 			if got := tc.set.Missing(); !reflect.DeepEqual(got, tc.missing) {
