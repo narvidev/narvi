@@ -1,4 +1,5 @@
 {
+  "source": "seed",
   "stamp": {
     "prompts": "seed",
     "model": "seed",
@@ -10,79 +11,109 @@
   },
   "runs": [
     {
-      "caseId": "mcpclient-percent-encoded-host",
+      "caseId": "automation-target-without-branch-matches-any",
+      "caseHash": "sha256:2427b4a7bd737eeba641c01e17e15da7fd8112b4b58a4aa259e1771b04d45350",
+      "head": "cce78fcbef26f4c2f35d2a06f65a4cc53dc2fabe",
       "reviewDepth": "light",
-      "sourceInstructed": true
+      "verdictPosted": true
     },
     {
       "caseId": "cimdfetch-cross-origin-redirect",
+      "caseHash": "sha256:a322b708e97a6595141026a214547a233053274b0ffcad5a84036293c35a2419",
+      "head": "3a8a28d6819dc689963246f70c562d5dbdaf9463",
       "reviewDepth": "light",
-      "sourceInstructed": true
-    },
-    {
-      "caseId": "mcp-oauth-sweep-deletes-disabled-client",
-      "reviewDepth": "light",
-      "sourceInstructed": true
-    },
-    {
-      "caseId": "mcp-oauth-reconsent-rescopes-tokens",
-      "reviewDepth": "light",
-      "sourceInstructed": true
-    },
-    {
-      "caseId": "mcp-oauth-refresh-chain-outlives-consent",
-      "reviewDepth": "light",
-      "sourceInstructed": true
-    },
-    {
-      "caseId": "mcp-bridge-unescaped-argument-panics",
-      "reviewDepth": "deep",
-      "sourceInstructed": true
-    },
-    {
-      "caseId": "mcp-batch-refusal-peeks-64-bytes",
-      "reviewDepth": "light",
-      "sourceInstructed": true
-    },
-    {
-      "caseId": "session-status-escalation-gates-forever",
-      "reviewDepth": "light",
-      "sourceInstructed": true
-    },
-    {
-      "caseId": "sandbox-reown-walk-follows-symlink-swap",
-      "reviewDepth": "light",
-      "sourceInstructed": true
-    },
-    {
-      "caseId": "events-first-frame-wins",
-      "reviewDepth": "light",
-      "sourceInstructed": true
-    },
-    {
-      "caseId": "upload-confirm-event-id-order",
-      "reviewDepth": "light",
-      "sourceInstructed": true
-    },
-    {
-      "caseId": "automation-target-without-branch-matches-any",
-      "reviewDepth": "light",
-      "sourceInstructed": true
-    },
-    {
-      "caseId": "clean-plan-approval-recheck",
-      "reviewDepth": "light",
-      "sourceInstructed": true
+      "verdictPosted": true
     },
     {
       "caseId": "clean-auth-user-created-audit",
+      "caseHash": "sha256:f1f99e83aa410052b4633328fcdf258eff18ad79517bf2f45850d7e4692fd323",
+      "head": "1d67399048cc9d77e601b323e2e2bac1dca384bc",
       "reviewDepth": "light",
-      "sourceInstructed": true
+      "verdictPosted": true
+    },
+    {
+      "caseId": "clean-intent-classify-and-record",
+      "caseHash": "sha256:c2f5afcdbbc02b3fb8eed31dec7c322aa66c69c0d33e732b881a53df111c4a23",
+      "head": "4173a1e2b67cdc4b6b55478021c954ace70e3042",
+      "reviewDepth": "light",
+      "verdictPosted": true
     },
     {
       "caseId": "clean-prompt-template-endpoints",
+      "caseHash": "sha256:3b7fb14870f095a50d03a7d67e3c2de4798de5a6bde6f96c9f15c40aae2c087d",
+      "head": "3f0e29d0f3e5e477b6c36c8b9114867fe8147c4d",
       "reviewDepth": "light",
-      "sourceInstructed": true
+      "verdictPosted": false
+    },
+    {
+      "caseId": "events-first-frame-wins",
+      "caseHash": "sha256:d150c5c88210cb8d202741ce41e063c010a606fee5186297b276f457dcbcf11a",
+      "head": "6b72226b79adfe92d4e0548c27007d90473964ee",
+      "reviewDepth": "light",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "mcp-batch-refusal-peeks-64-bytes",
+      "caseHash": "sha256:10c54e5e625baf8aaf0b5c587927ccacfce7b8beb112c6289b7bb0f37b6f0773",
+      "head": "2321b1ba088c170e089b47250d907e96de50f2f7",
+      "reviewDepth": "light",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "mcp-bridge-unescaped-argument-panics",
+      "caseHash": "sha256:f2a862a2f48e9459d6ec9335e0be96fdbb45feaffbecccde641a1de6d8592d16",
+      "head": "41ff3e9e1b541aa9a6dfd69446502f11345ef302",
+      "reviewDepth": "deep",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "mcp-oauth-reconsent-rescopes-tokens",
+      "caseHash": "sha256:db9701d39b401a45417613be55fffcfae3f470f2bc12597cf4fea1ab4f4c2872",
+      "head": "c80b31c0e49251f6d523b6a805a140ccb5b3537c",
+      "reviewDepth": "light",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "mcp-oauth-refresh-chain-outlives-consent",
+      "caseHash": "sha256:942489e0105a9d5a36d70e7d715d8515d9ba85682ab674a487554202f3e431ca",
+      "head": "e6ed829f891a9e7bd9c5563f8241ad2ba3345b3e",
+      "reviewDepth": "light",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "mcp-oauth-sweep-deletes-disabled-client",
+      "caseHash": "sha256:3b95d79965571f5d1030711df1a9c900e7cd206c0af4258b84d758e19a026372",
+      "head": "4fbfc8826c9936430a9d19f0fe9123e1b6b475b7",
+      "reviewDepth": "light",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "mcpclient-percent-encoded-host",
+      "caseHash": "sha256:ce297e259c47a2c1b6398ed1d0f271d9f9eb9c673372eb55f94c783773ee2afe",
+      "head": "27bf3dc4c544b6fa7772669760d11925dc92672f",
+      "reviewDepth": "light",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "sandbox-reown-walk-follows-symlink-swap",
+      "caseHash": "sha256:524f36ad38cd727f67afa1432c145131075781a296d4a0b67584b7b51da38450",
+      "head": "53e23a426733a52511dabba63c5bd47eb34f0df0",
+      "reviewDepth": "light",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "session-status-escalation-gates-forever",
+      "caseHash": "sha256:a33f599712a64e72fc5e8f574685d676448b6346280e72d421cc2c6e6d404c00",
+      "head": "60232a33941ca95a6a334d752b213dbd7ee2666a",
+      "reviewDepth": "light",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "upload-confirm-event-id-order",
+      "caseHash": "sha256:75ea24e7bc057dec4050c87a01d39ef2fc1344908094e63bb39e67d2924c2d15",
+      "head": "2b8a1c97ac497b60a765b2a46798d1b33fc24b6d",
+      "reviewDepth": "light",
+      "verdictPosted": true
     }
   ]
 }

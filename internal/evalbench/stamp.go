@@ -72,8 +72,10 @@ func LoadPromptHashes(path string) (PromptHashes, error) {
 // configuration, not code. A pull request that changes it is named as
 // needing a live run, like one that changes a prompt.
 type Target struct {
-	Model   string        `json:"model"`
-	Effort  string        `json:"effort"`
+	// Model and Effort are null until a live run names them; while either
+	// is, nothing is measured (CurrentValues.Unnamed).
+	Model   *string       `json:"model"`
+	Effort  *string       `json:"effort"`
 	Runtime TargetRuntime `json:"runtime"`
 	// ExtensionLockfile is the repository-relative path of the runtime
 	// extension's lockfile, or null when the runtime loads no extension.
@@ -93,8 +95,9 @@ type TargetRuntime struct {
 // extension.
 const noExtension = "none"
 
-// LoadTarget reads path and refuses a target missing a model, an effort,
-// or the runtime's name or version.
+// LoadTarget reads path. It refuses a target without the runtime's name
+// or version, and a model, effort or extension lockfile that is present
+// but empty: an unnamed one is null.
 func LoadTarget(path string) (Target, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -104,43 +107,74 @@ func LoadTarget(path string) (Target, error) {
 	if err := decodeStrict(raw, &t); err != nil {
 		return Target{}, fmt.Errorf("evalbench: decode %s: %w", path, err)
 	}
-	if t.Model == "" || t.Effort == "" || t.Runtime.Name == "" || t.Runtime.Version == "" {
-		return Target{}, fmt.Errorf("evalbench: %s must name a model, an effort, and the runtime's name and version", path)
-	}
-	if t.ExtensionLockfile != nil && *t.ExtensionLockfile == "" {
+	switch {
+	case t.Runtime.Name == "" || t.Runtime.Version == "":
+		return Target{}, fmt.Errorf("evalbench: %s must name the runtime's name and version", path)
+	case t.Model != nil && *t.Model == "":
+		return Target{}, errors.New("evalbench: target's model is empty; use null until a live run names it")
+	case t.Effort != nil && *t.Effort == "":
+		return Target{}, errors.New("evalbench: target's effort is empty; use null until a live run names it")
+	case t.ExtensionLockfile != nil && *t.ExtensionLockfile == "":
 		return Target{}, errors.New("evalbench: target's extensionLockfile is empty; use null when there is no extension")
 	}
 	return t, nil
 }
 
-// CurrentStamp computes the stamp a recorded set must carry to be read as
-// a measurement of the code at root: the prompts' combined hash from
-// evals/prompt-hashes.json, the rest from evals/target.json, the
-// extension lockfile hashed when the target names one.
-func CurrentStamp(l Layout) (evalscore.Stamp, error) {
+// CurrentValues is what a recorded set must match to measure the code.
+type CurrentValues struct {
+	Stamp evalscore.Stamp
+	// Unnamed lists the stamp fields the target leaves null ("model",
+	// "effort"); while any is, every case reads "not measured".
+	Unnamed []string
+	// ExtensionLockfile is the lockfile path the target names, "" for
+	// none.
+	ExtensionLockfile string
+}
+
+// CurrentStamp computes the values a recorded set must carry to be read
+// as a measurement of the code at root: the prompts' combined hash, the
+// target's model, effort, runtime and policy version, and the extension
+// lockfile's hash when the target names one.
+//
+// The prompts' hash is read from the committed evals/prompt-hashes.json,
+// not recomputed here: rendering the prompts takes the session actor and
+// the agent runtime's adapter, which this command does not import.
+// TestPromptHashes, in the required checks job, fails whenever that file
+// does not match the rendered prompts, so a stale one cannot reach main;
+// this command trusts it on that ground.
+func CurrentStamp(l Layout) (CurrentValues, error) {
 	ph, err := LoadPromptHashes(l.PromptHashes())
 	if err != nil {
-		return evalscore.Stamp{}, err
+		return CurrentValues{}, err
 	}
 	t, err := LoadTarget(l.Target())
 	if err != nil {
-		return evalscore.Stamp{}, err
+		return CurrentValues{}, err
 	}
-	lock := noExtension
+	cur := CurrentValues{Stamp: evalscore.Stamp{
+		Prompts:           ph.Combined,
+		RuntimeName:       t.Runtime.Name,
+		RuntimeVersion:    t.Runtime.Version,
+		ExtensionLockfile: noExtension,
+		PolicyVersion:     t.PolicyVersion,
+	}}
+	if t.Model != nil {
+		cur.Stamp.Model = *t.Model
+	} else {
+		cur.Unnamed = append(cur.Unnamed, "model")
+	}
+	if t.Effort != nil {
+		cur.Stamp.Effort = *t.Effort
+	} else {
+		cur.Unnamed = append(cur.Unnamed, "effort")
+	}
 	if t.ExtensionLockfile != nil {
 		raw, err := os.ReadFile(filepath.Join(l.Root, filepath.FromSlash(*t.ExtensionLockfile)))
 		if err != nil {
-			return evalscore.Stamp{}, fmt.Errorf("evalbench: read the target's extension lockfile: %w", err)
+			return CurrentValues{}, fmt.Errorf("evalbench: read the target's extension lockfile: %w", err)
 		}
-		lock = hashBytes(raw)
+		cur.Stamp.ExtensionLockfile = hashBytes(raw)
+		cur.ExtensionLockfile = *t.ExtensionLockfile
 	}
-	return evalscore.Stamp{
-		Prompts:           ph.Combined,
-		Model:             t.Model,
-		Effort:            t.Effort,
-		RuntimeName:       t.Runtime.Name,
-		RuntimeVersion:    t.Runtime.Version,
-		ExtensionLockfile: lock,
-		PolicyVersion:     t.PolicyVersion,
-	}, nil
+	return cur, nil
 }

@@ -81,6 +81,19 @@ func (c Case) Score() evalscore.Case {
 	return out
 }
 
+// CaseHash fingerprints a case: its commits, title, defects and the rest
+// of the file, as decoded. A recorded run carries the hash of the case it
+// ran, and a run whose case changed since measures nothing.
+func CaseHash(c Case) string {
+	raw, err := json.Marshal(c)
+	if err != nil {
+		// A Case holds only strings, ints, bools and slices of them:
+		// Marshal cannot fail on it.
+		panic(fmt.Sprintf("evalbench: marshal case %q: %v", c.ID, err))
+	}
+	return hashBytes(raw)
+}
+
 // LoadCaseSchema compiles the case schema at path.
 func LoadCaseSchema(path string) (*jsonschema.Schema, error) {
 	raw, err := os.ReadFile(path)

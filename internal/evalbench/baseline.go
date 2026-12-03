@@ -49,6 +49,9 @@ func LoadBaseline(path string) (Baseline, error) {
 		if c.CaseID == "" || seen[c.CaseID] {
 			return Baseline{}, fmt.Errorf("evalbench: baseline %s: empty or repeated case id %q", path, c.CaseID)
 		}
+		if !c.Outcome.Known() {
+			return Baseline{}, fmt.Errorf("evalbench: baseline %s: case %q has unknown outcome %q", path, c.CaseID, c.Outcome)
+		}
 		seen[c.CaseID] = true
 		b.Cases = append(b.Cases, evalscore.CaseScore(c))
 	}

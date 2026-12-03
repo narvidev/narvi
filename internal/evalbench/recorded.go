@@ -6,30 +6,47 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 
 	"github.com/narvidev/narvi/internal/domain/evalscore"
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
 )
 
+// Where a recorded set comes from.
+const (
+	// SourceLive marks a set a live run produced.
+	SourceLive = "live"
+	// SourceSeed marks hand-written payloads no reviewer produced: such a
+	// set proves the harness and is never measured, whatever its stamp.
+	SourceSeed = "seed"
+)
+
 // RecordedSet is what one run of the bench produced: per case, the
 // verdict payload the reviewer posted and its passes' outputs, under one
 // stamp. Recorded mode replays it; it never calls a model.
 type RecordedSet struct {
-	Stamp evalscore.Stamp
-	Runs  []RecordedRun
+	// Source is SourceLive or SourceSeed.
+	Source string
+	Stamp  evalscore.Stamp
+	Runs   []RecordedRun
 }
 
 // RecordedRun is one case's recorded run.
 type RecordedRun struct {
 	CaseID string
-	// ReviewDepth and SourceInstructed are the facts the server would
-	// have read from the dispatched turn (verdictwire.ServerFacts).
-	ReviewDepth      reviewtriage.ReviewDepth
-	SourceInstructed bool
+	// CaseHash and Head are the case as it ran (CaseHash, Case.Head): a run
+	// of a case that changed since measures nothing.
+	CaseHash string
+	Head     string
+	// ReviewDepth is the depth the server resolved for the run's turn
+	// (verdictwire.ServerFacts). Whether the prompt asked for finding
+	// sources is not recorded: replay reads it off the current prompt.
+	ReviewDepth reviewtriage.ReviewDepth
 	// Verdict is the payload the reviewer posted, byte for byte; nil when
 	// it posted none.
 	Verdict []byte
@@ -51,9 +68,11 @@ type Runner interface {
 	Run(ctx context.Context, cases []Case) (RecordedSet, error)
 }
 
-// On disk, a recorded set is a directory holding set.json and, per case
-// run, a directory named after the case holding verdict.json (the exact
-// bytes posted; absent when no verdict was posted) and passes.json.
+// On disk, a recorded set is a directory holding set.json and, per run, a
+// directory named after the case holding passes.json and, when the run's
+// verdictPosted is true, verdict.json: the exact bytes posted. A run
+// directory that is missing, or whose verdict.json disagrees with
+// verdictPosted, is refused rather than read as "no verdict".
 const (
 	setFile     = "set.json"
 	verdictFile = "verdict.json"
@@ -61,23 +80,55 @@ const (
 )
 
 type setJSON struct {
-	Stamp evalscore.Stamp `json:"stamp"`
-	Runs  []runJSON       `json:"runs"`
+	Source string          `json:"source"`
+	Stamp  evalscore.Stamp `json:"stamp"`
+	Runs   []runJSON       `json:"runs"`
 }
 
 type runJSON struct {
-	CaseID           string `json:"caseId"`
-	ReviewDepth      string `json:"reviewDepth"`
-	SourceInstructed bool   `json:"sourceInstructed"`
+	CaseID        string `json:"caseId"`
+	CaseHash      string `json:"caseHash"`
+	Head          string `json:"head"`
+	ReviewDepth   string `json:"reviewDepth"`
+	VerdictPosted bool   `json:"verdictPosted"`
 }
 
 type passesJSON struct {
 	Passes []PassOutput `json:"passes"`
 }
 
-// LoadRecordedSet reads the recorded set in dir. It refuses a stamp
-// missing a field, a run without a case id or with an unknown depth, two
-// runs of one case, and a directory under dir no run names.
+var (
+	caseHashPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	headPattern     = regexp.MustCompile(`^[0-9a-f]{40}$`)
+)
+
+func checkRun(r runJSON) error {
+	switch {
+	case r.CaseID == "":
+		return errors.New("evalbench: recorded run without a case id")
+	case !caseHashPattern.MatchString(r.CaseHash):
+		return fmt.Errorf("evalbench: recorded run of case %q has case hash %q, want sha256:<64 hex>", r.CaseID, r.CaseHash)
+	case !headPattern.MatchString(r.Head):
+		return fmt.Errorf("evalbench: recorded run of case %q has head %q, want a full commit id", r.CaseID, r.Head)
+	}
+	depth := reviewtriage.ReviewDepth(r.ReviewDepth)
+	if depth != reviewtriage.DepthLight && depth != reviewtriage.DepthDeep {
+		return fmt.Errorf("evalbench: recorded run of case %q has review depth %q, want light or deep", r.CaseID, r.ReviewDepth)
+	}
+	return nil
+}
+
+func checkSource(source string) error {
+	if source != SourceLive && source != SourceSeed {
+		return fmt.Errorf("evalbench: recorded set's source is %q, want %q or %q", source, SourceLive, SourceSeed)
+	}
+	return nil
+}
+
+// LoadRecordedSet reads the recorded set in dir. It refuses an unknown
+// source, a stamp missing a field, a malformed run, two runs of one case,
+// a missing run directory or passes.json, a verdict.json that disagrees
+// with verdictPosted, and a directory under dir no run names.
 func LoadRecordedSet(dir string) (RecordedSet, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, setFile))
 	if err != nil {
@@ -87,39 +138,43 @@ func LoadRecordedSet(dir string) (RecordedSet, error) {
 	if err := decodeStrict(raw, &sj); err != nil {
 		return RecordedSet{}, fmt.Errorf("evalbench: decode %s: %w", filepath.Join(dir, setFile), err)
 	}
+	if err := checkSource(sj.Source); err != nil {
+		return RecordedSet{}, err
+	}
 	if missing := sj.Stamp.Missing(); len(missing) > 0 {
 		return RecordedSet{}, fmt.Errorf("evalbench: recorded set's stamp lacks %v", missing)
 	}
-	set := RecordedSet{Stamp: sj.Stamp}
+	set := RecordedSet{Source: sj.Source, Stamp: sj.Stamp}
 	named := make(map[string]bool, len(sj.Runs))
 	for _, r := range sj.Runs {
-		switch {
-		case r.CaseID == "":
-			return RecordedSet{}, errors.New("evalbench: recorded run without a case id")
-		case named[r.CaseID]:
+		if err := checkRun(r); err != nil {
+			return RecordedSet{}, err
+		}
+		if named[r.CaseID] {
 			return RecordedSet{}, fmt.Errorf("evalbench: two recorded runs of case %q", r.CaseID)
 		}
-		depth := reviewtriage.ReviewDepth(r.ReviewDepth)
-		if depth != reviewtriage.DepthLight && depth != reviewtriage.DepthDeep {
-			return RecordedSet{}, fmt.Errorf("evalbench: recorded run of case %q has review depth %q, want light or deep", r.CaseID, r.ReviewDepth)
-		}
 		named[r.CaseID] = true
-		run := RecordedRun{CaseID: r.CaseID, ReviewDepth: depth, SourceInstructed: r.SourceInstructed}
+		run := RecordedRun{CaseID: r.CaseID, CaseHash: r.CaseHash, Head: r.Head, ReviewDepth: reviewtriage.ReviewDepth(r.ReviewDepth)}
 		caseDir := filepath.Join(dir, r.CaseID)
-		run.Verdict, err = readOptional(filepath.Join(caseDir, verdictFile))
+		passesRaw, err := os.ReadFile(filepath.Join(caseDir, passesFile))
 		if err != nil {
-			return RecordedSet{}, err
+			return RecordedSet{}, fmt.Errorf("evalbench: recorded run of case %q: %w", r.CaseID, err)
 		}
-		passesRaw, err := readOptional(filepath.Join(caseDir, passesFile))
-		if err != nil {
-			return RecordedSet{}, err
+		var pj passesJSON
+		if err := decodeStrict(passesRaw, &pj); err != nil {
+			return RecordedSet{}, fmt.Errorf("evalbench: decode %s: %w", filepath.Join(caseDir, passesFile), err)
 		}
-		if passesRaw != nil {
-			var pj passesJSON
-			if err := decodeStrict(passesRaw, &pj); err != nil {
-				return RecordedSet{}, fmt.Errorf("evalbench: decode %s: %w", filepath.Join(caseDir, passesFile), err)
-			}
-			run.Passes = pj.Passes
+		run.Passes = pj.Passes
+		verdict, err := os.ReadFile(filepath.Join(caseDir, verdictFile))
+		switch {
+		case err == nil && !r.VerdictPosted:
+			return RecordedSet{}, fmt.Errorf("evalbench: recorded run of case %q holds %s but says no verdict was posted", r.CaseID, verdictFile)
+		case errors.Is(err, fs.ErrNotExist) && r.VerdictPosted:
+			return RecordedSet{}, fmt.Errorf("evalbench: recorded run of case %q says a verdict was posted but holds no %s", r.CaseID, verdictFile)
+		case err != nil && !errors.Is(err, fs.ErrNotExist):
+			return RecordedSet{}, fmt.Errorf("evalbench: read the verdict of case %q: %w", r.CaseID, err)
+		case err == nil:
+			run.Verdict = verdict
 		}
 		set.Runs = append(set.Runs, run)
 	}
@@ -144,14 +199,21 @@ func WriteRecordedSet(dir string, set RecordedSet) error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("evalbench: stat %s: %w", dir, err)
 	}
+	if err := checkSource(set.Source); err != nil {
+		return err
+	}
 	if missing := set.Stamp.Missing(); len(missing) > 0 {
 		return fmt.Errorf("evalbench: stamp lacks %v", missing)
 	}
 	runs := append([]RecordedRun(nil), set.Runs...)
 	sort.Slice(runs, func(i, j int) bool { return runs[i].CaseID < runs[j].CaseID })
-	sj := setJSON{Stamp: set.Stamp, Runs: []runJSON{}}
+	sj := setJSON{Source: set.Source, Stamp: set.Stamp, Runs: []runJSON{}}
 	for _, r := range runs {
-		sj.Runs = append(sj.Runs, runJSON{CaseID: r.CaseID, ReviewDepth: string(r.ReviewDepth), SourceInstructed: r.SourceInstructed})
+		rj := runJSON{CaseID: r.CaseID, CaseHash: r.CaseHash, Head: r.Head, ReviewDepth: string(r.ReviewDepth), VerdictPosted: r.Verdict != nil}
+		if err := checkRun(rj); err != nil {
+			return err
+		}
+		sj.Runs = append(sj.Runs, rj)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("evalbench: create %s: %w", dir, err)
@@ -169,30 +231,30 @@ func WriteRecordedSet(dir string, set RecordedSet) error {
 				return fmt.Errorf("evalbench: write verdict of %s: %w", r.CaseID, err)
 			}
 		}
-		if len(r.Passes) > 0 {
-			if err := writeJSON(filepath.Join(caseDir, passesFile), passesJSON{Passes: r.Passes}); err != nil {
-				return err
-			}
+		passes := r.Passes
+		if passes == nil {
+			passes = []PassOutput{}
+		}
+		if err := writeJSON(filepath.Join(caseDir, passesFile), passesJSON{Passes: passes}); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func readOptional(path string) ([]byte, error) {
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("evalbench: read %s: %w", path, err)
-	}
-	return raw, nil
-}
-
+// decodeStrict decodes exactly one JSON value into v, refusing unknown
+// fields and anything but white space after the value.
 func decodeStrict(raw []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	return dec.Decode(v)
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return errors.New("trailing data after the JSON value")
+	}
+	return nil
 }
 
 func writeJSON(path string, v any) error {

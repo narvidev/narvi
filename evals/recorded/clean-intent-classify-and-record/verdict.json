@@ -1,12 +1,12 @@
 {
-  "riskLevel": "medium",
+  "riskLevel": "low",
   "premise": "ok",
   "blastRadius": [],
   "filesChanged": 3,
   "testsCoverage": "adequate",
   "docsDrift": "none",
-  "proposedShippable": "needs_human",
-  "summary": "Seed verdict for clean-plan-approval-recheck.",
+  "proposedShippable": "auto",
+  "summary": "Seed verdict for clean-intent-classify-and-record.",
   "digest": {
     "summary": "Seed payload, hand-written: no reviewer produced it.",
     "descriptionAdequacy": "ok",
@@ -14,13 +14,5 @@
   },
   "factCheck": "done",
   "factCheckKilled": 0,
-  "findings": [
-    {
-      "severity": "low",
-      "filePath": "README.md",
-      "line": 1,
-      "description": "Seed finding that matches no defect, hand-written.",
-      "source": "primary"
-    }
-  ]
+  "findings": []
 }

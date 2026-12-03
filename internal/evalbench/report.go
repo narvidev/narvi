@@ -14,7 +14,7 @@ func (r Result) Markdown() string {
 	s := r.Summary
 
 	b.WriteString("# Review bench: recorded run\n\n")
-	fmt.Fprintf(&b, "Recorded set `%s`, replayed through the verdict endpoint's own parsing path. No model was called.\n\n", r.SetDir)
+	fmt.Fprintf(&b, "Recorded set `%s` (source: %s), replayed through the verdict endpoint's own parsing path. No model was called.\n\n", r.SetDir, r.SetSource)
 
 	b.WriteString("## Stamp\n\n")
 	b.WriteString("| Field | Recorded set | Current |\n|---|---|---|\n")
@@ -22,10 +22,10 @@ func (r Result) Markdown() string {
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", f.name, cell(f.set), cell(f.cur))
 	}
 	b.WriteString("\n")
-	if len(r.StampDiffers) > 0 {
-		fmt.Fprintf(&b, "**Quality not measured.** The recorded set's stamp differs from the current values (%s), so every case it ran reads \"not measured\": this run proves the harness, not the review. Only a live run under the current stamp measures it.\n\n", strings.Join(r.StampDiffers, ", "))
+	if len(r.NotMeasured) > 0 {
+		fmt.Fprintf(&b, "**Quality not measured.** %s, so every case it ran reads \"not measured\": this run proves the harness, not the review. Only a live run under the current stamp measures it.\n\n", sentence(r.NotMeasured))
 	} else {
-		b.WriteString("The recorded set's stamp matches the current values: the numbers below measure this code.\n\n")
+		b.WriteString("The recorded set comes from a live run and its stamp matches the current values: the numbers below measure this code, except for any case that changed since the run.\n\n")
 	}
 
 	b.WriteString("## Population\n\n")
@@ -36,6 +36,7 @@ func (r Result) Markdown() string {
 	fmt.Fprintf(&b, "| Measured, payload refused | %d |\n", s.Refused)
 	fmt.Fprintf(&b, "| Measured, no verdict posted | %d |\n", s.NoVerdict)
 	fmt.Fprintf(&b, "| Not measured, stamp differs | %d |\n", s.StampDiffers)
+	fmt.Fprintf(&b, "| Not measured, case changed since the run | %d |\n", s.CaseChanged)
 	fmt.Fprintf(&b, "| Not measured, not run | %d |\n", s.NotRun)
 	b.WriteString("\n")
 	accepted, refused, none := 0, 0, 0
@@ -53,7 +54,8 @@ func (r Result) Markdown() string {
 
 	b.WriteString("## Quality\n\n")
 	fmt.Fprintf(&b, "- Recall, defects found over defects in the measured review cases: %s.\n", s.Recall.String("defects"))
-	fmt.Fprintf(&b, "- Precision, findings matching a defect over findings in the measured review and clean cases: %s.\n\n", s.Precision.String("findings"))
+	fmt.Fprintf(&b, "- Precision, findings the matching kept (one per defect found, duplicates left out) over findings in the measured review and clean cases: %s.\n", s.Precision.String("findings"))
+	fmt.Fprintf(&b, "- Clean cases passed, a payload accepted with no finding (a refusal or no verdict fails), over the measured clean cases: %s.\n\n", s.CleanPass.String("clean cases"))
 
 	b.WriteString("## Cases\n\n")
 	b.WriteString("| Case | Kind | Defects | Payload | Outcome | Defects found | Findings matching |\n|---|---|---|---|---|---|---|\n")
@@ -136,6 +138,8 @@ func outcomeText(o evalscore.Outcome) string {
 		return "not measured: not run"
 	case evalscore.OutcomeStampDiffers:
 		return "not measured: stamp differs"
+	case evalscore.OutcomeCaseChanged:
+		return "not measured: case changed"
 	case evalscore.OutcomeNoVerdict:
 		return "measured: no verdict posted"
 	case evalscore.OutcomeRefused:
@@ -159,6 +163,15 @@ func comparisonText(c evalscore.Comparison) string {
 	}
 	return fmt.Sprintf("defects lost: %s; gained: %s; findings matching %d/%d, then %d/%d",
 		list(c.Lost), list(c.Gained), c.BaselineMatching, c.BaselineFindings, c.CurrentMatching, c.CurrentFindings)
+}
+
+// sentence joins reasons into one sentence, its first letter capitalised.
+func sentence(reasons []string) string {
+	joined := strings.Join(reasons, "; ")
+	if joined == "" {
+		return joined
+	}
+	return strings.ToUpper(joined[:1]) + joined[1:]
 }
 
 // oneLine keeps a refusal reason on one table-safe line.

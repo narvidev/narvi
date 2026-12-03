@@ -1,6 +1,6 @@
 {
-  "model": "not named yet",
-  "effort": "not named yet",
+  "model": null,
+  "effort": null,
   "runtime": {
     "name": "opencode",
     "version": "1.17.15"

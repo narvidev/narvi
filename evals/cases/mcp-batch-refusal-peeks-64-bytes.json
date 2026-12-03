@@ -31,6 +31,41 @@
           "endLine": 121
         }
       ]
+    },
+    {
+      "id": "exponent-number-escapes-body-cap",
+      "severity": "low",
+      "severityRecorded": true,
+      "statement": "The 64 KiB body cap is said to bound the cost of number validation, but an exponent-form literal's cost follows its magnitude, not its length, so a 9-byte number still costs tens of milliseconds.",
+      "confirmedBy": "#324 review round 3, R5",
+      "fixedBy": "9c78ef2ef282f36118d73c427b9dd5bcd3d6f733",
+      "locations": [
+        {
+          "path": "internal/adapters/inbound/mcp/versions.go",
+          "startLine": 21,
+          "endLine": 27
+        }
+      ]
+    },
+    {
+      "id": "body-cap-tests-derive-from-constant",
+      "severity": "low",
+      "severityRecorded": true,
+      "statement": "Both tests of the body cap size their payload from MaxRequestBodyBytes itself, so raising the cap, even back to 1 MiB, leaves them green.",
+      "confirmedBy": "#324 review round 3, R6",
+      "fixedBy": "7a5a6235ca46a123fbd1ae5f3268d8c0ea54dead",
+      "locations": [
+        {
+          "path": "internal/adapters/inbound/mcp/batch_test.go",
+          "startLine": 111,
+          "endLine": 111
+        },
+        {
+          "path": "internal/adapters/inbound/mcp/handler_test.go",
+          "startLine": 226,
+          "endLine": 226
+        }
+      ]
     }
   ],
   "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head. Base does not build on its own (its handler already calls rejectBatches, which head adds); a review reads the diff and builds nothing, so the pair stands."

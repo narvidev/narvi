@@ -1,0 +1,11 @@
+{
+  "id": "clean-intent-classify-and-record",
+  "kind": "clean",
+  "title": "fix(intentclassifier): consolidate classify+record, add structured logging",
+  "pullRequest": 89,
+  "fetchRef": "refs/heads/main",
+  "base": "90ad8fbd0da5ba1ef039eb7e146a3cf3b2225c53",
+  "head": "4173a1e2b67cdc4b6b55478021c954ace70e3042",
+  "defects": [],
+  "provenance": "Merged into main with a merge commit whose first parent is base, the merge base of head (the pull request's last commit). The pull request's body records its review: \"Both review lenses came back with zero findings\". The only later fix commit touching its production files (ebbefd88, per-call CostUSD) fills a field nothing populated before this pull request either."
+}

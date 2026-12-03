@@ -136,6 +136,51 @@
           "endLine": 56
         }
       ]
+    },
+    {
+      "id": "model-catalog-breaks-output-schema",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "narvi_list_models announces the ModelCatalog output schema, whose variants is a required array, while its REST twin emits variants null, and the body is returned as structured content unchecked.",
+      "confirmedBy": "#324 review round 1, M5",
+      "fixedBy": "f307de9da664576a0623288434038fb9d36439fe",
+      "locations": [
+        {
+          "path": "internal/adapters/inbound/mcp/tools.go",
+          "startLine": 111,
+          "endLine": 116
+        },
+        {
+          "path": "internal/adapters/inbound/mcp/outcome.go",
+          "startLine": 42,
+          "endLine": 45
+        },
+        {
+          "path": "internal/adapters/inbound/httpapi/modelcatalog.go",
+          "startLine": 49,
+          "endLine": 49
+        }
+      ]
+    },
+    {
+      "id": "never-leak-assertion-cannot-fail",
+      "severity": "low",
+      "severityRecorded": false,
+      "statement": "The test's never-leak-the-body check compares the error message with the raw JSON body, which the fixed message can never equal, so the assertion can never fail.",
+      "confirmedBy": "#324 review round 1, M17",
+      "fixedBy": "f307de9da664576a0623288434038fb9d36439fe",
+      "locations": [
+        {
+          "path": "internal/adapters/inbound/mcp/outcome_test.go",
+          "startLine": 94,
+          "endLine": 100
+        },
+        {
+          "path": "internal/adapters/inbound/mcp/outcome_test.go",
+          "startLine": 61,
+          "endLine": 73
+        }
+      ]
     }
   ],
   "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head. Head is #324's first commit, which adds the whole MCP adapter; its later review rounds confirmed the other defects listed here, each present at head."

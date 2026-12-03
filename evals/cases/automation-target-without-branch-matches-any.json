@@ -31,7 +31,7 @@
       "id": "d1-redelivery-refires",
       "severity": "medium",
       "severityRecorded": false,
-      "statement": "Dispatch creates an invocation with no per-delivery idempotency key, so a redelivered webhook fires the automation again.",
+      "statement": "Dispatch creates an invocation with no per-delivery idempotency key; the shared delivery claim (handler.go:381) stops a plain redelivery, but once a later lane releases that claim a redelivered webhook fires the automation again.",
       "confirmedBy": "#310 review round 1, D1",
       "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
       "locations": [

@@ -6,9 +6,11 @@
 // no key and no network: it reads files and calls no model.
 //
 // A recorded result measures the review only under the stamp it was
-// recorded with (evalscore.Stamp). When the set's stamp differs from the
-// current values (CurrentStamp), every case reads "not measured", never
-// "no regression".
+// recorded with (evalscore.Stamp), from a live run, on the cases as they
+// were when it ran. When the set's stamp differs from the current values
+// (CurrentStamp), when the target names no model or effort yet, or when
+// the set is a seed, every case reads "not measured", never "no
+// regression"; a run whose case changed since reads "not measured" too.
 package evalbench
 
 import (
@@ -60,14 +62,17 @@ type Options struct {
 type Result struct {
 	// SetDir and BaselinePath are reported relative to the root.
 	SetDir       string
+	SetSource    string
 	SetStamp     evalscore.Stamp
 	CurrentStamp evalscore.Stamp
-	// StampDiffers lists the stamp fields that differ; empty means the set
-	// measures the current code.
+	// StampDiffers lists the stamp fields that differ.
 	StampDiffers []string
-	Cases        []Case
-	Replays      []CaseReplay
-	Summary      evalscore.Summary
+	// NotMeasured says why the set as a whole measures nothing; empty
+	// means it measures the current code, case by case.
+	NotMeasured []string
+	Cases       []Case
+	Replays     []CaseReplay
+	Summary     evalscore.Summary
 	// BaselinePath is "" when no baseline was compared.
 	BaselinePath  string
 	BaselineStamp evalscore.Stamp
@@ -85,6 +90,9 @@ func RunRecorded(opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if len(cases) == 0 {
+		return Result{}, fmt.Errorf("evalbench: %s holds no case", l.Cases())
+	}
 	set, err := LoadRecordedSet(l.Recorded())
 	if err != nil {
 		return Result{}, err
@@ -93,7 +101,7 @@ func RunRecorded(opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	replays := Replay(set, current)
+	replays := Replay(set, current, cases)
 
 	scoreCases := make([]evalscore.Case, 0, len(cases))
 	for _, c := range cases {
@@ -110,9 +118,11 @@ func RunRecorded(opts Options) (Result, error) {
 
 	res := Result{
 		SetDir:       rel(l.Root, l.Recorded()),
+		SetSource:    set.Source,
 		SetStamp:     set.Stamp,
-		CurrentStamp: current,
-		StampDiffers: set.Stamp.Differences(current),
+		CurrentStamp: current.Stamp,
+		StampDiffers: set.Stamp.Differences(current.Stamp),
+		NotMeasured:  NotMeasuredReasons(set, current),
 		Cases:        cases,
 		Replays:      replays,
 		Summary:      summary,
