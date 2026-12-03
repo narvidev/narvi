@@ -165,14 +165,16 @@ import (
 // that can still create a turn only below it.
 const ReviewAutoRetriggerBudget = 10
 
-// autoRetriggerPromptText is this feature's own fixed, deterministically-
+// AutoRetriggerPromptText is this feature's own fixed, deterministically-
 // synthesized turn prompt -- a webhook-driven re-review carries no human
 // text at all, so any wording here is rendered server-side, never
 // model-generated, mirroring httpapi's own manualRetriggerPromptText
 // constant exactly in kind (a plain, fixed string) -- worded distinctly
 // only so a maintainer reading turns.prompt later can tell which of this
-// session's re-trigger paths actually produced a given turn.
-const autoRetriggerPromptText = "Automatic re-review triggered: new commits were pushed to this pull request."
+// session's re-trigger paths actually produced a given turn. Exported so
+// the review bench's prompt hash (internal/evalbench, §21.5) renders the
+// re-review prompt from this one definition.
+const AutoRetriggerPromptText = "Automatic re-review triggered: new commits were pushed to this pull request."
 
 // autoRetriggerBudgetExhaustedBodyFormat renders §24.6's own one-time
 // budget-exhausted notice -- a fixed, deterministic template (never
@@ -291,7 +293,7 @@ func (a *Actor) handleReviewRetriggerDebounceTimer(ctx context.Context) error {
 			// own, the prompt composed for it -- composeReviewTurn, the one
 			// composition this package's review turns share (the owed
 			// request's re-run is the other, owedreviewrequest.go).
-			composed := a.composeReviewTurn(ctx, decision.repoFullName, decision.prNumber, reviewCtx, autoRetriggerPromptText)
+			composed := a.composeReviewTurn(ctx, decision.repoFullName, decision.prNumber, reviewCtx, AutoRetriggerPromptText)
 			prompt, reviewCtx = composed.prompt, composed.reviewCtx
 			decision.finalReviewDepth = composed.reviewDepth
 			decision.reviewDepthDecisionJSON = composed.reviewDepthDecisionJSON
@@ -330,7 +332,7 @@ type composedReviewTurn struct {
 // inserts for repoFullName's pull request prNumber, from reviewCtx -- the
 // live read the turn is anchored to -- and composes its prompt from
 // baseText, the lane's own sentence: the automatic re-review's
-// (autoRetriggerPromptText), or a person's request's own text when its
+// (AutoRetriggerPromptText), or a person's request's own text when its
 // re-run is composed for the head the pull request has now
 // (owedreviewrequest.go). Called with no transaction open, after the
 // live read: composeAutoRetriggerPrompt's false-positive fetch writes a hit
@@ -963,7 +965,7 @@ func (a *Actor) reviewSessionHasAwaitingApprovalPlan(ctx context.Context, tx pgx
 // composeReviewTurn, which the owed request's re-run calls too
 // (owedreviewrequest.go). Prepends
 // §22.3's own learned false-positive advisory block, then §22.1's own
-// already-answered-facts block, to baseText -- autoRetriggerPromptText for
+// already-answered-facts block, to baseText -- AutoRetriggerPromptText for
 // this lane, a person's own request text for a re-run -- exactly like
 // httpapi.RetriggerReview's own manual-button lane and internal/adapters/
 // inbound/github/handler.go's own mention/label lane already do -- before

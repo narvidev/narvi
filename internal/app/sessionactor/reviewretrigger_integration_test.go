@@ -542,7 +542,7 @@ func TestReviewRetriggerDebounceTimer_FlooredDeep_PromptReflectsDeepPath(t *test
 // TestReviewRetriggerDebounceTimer_Enqueue_PromptIncludesFalsePositiveAdvisoryAndAlreadyAnsweredFacts
 // is rereview fix (finding 1)'s own regression test: before this fix,
 // insertAutoRetriggerTurn built its own turn prompt by calling
-// review.RenderTurnPrompt directly on autoRetriggerPromptText, with NO
+// review.RenderTurnPrompt directly on AutoRetriggerPromptText, with NO
 // §22.3 false-positive advisory block and NO §22.1 already-answered-facts
 // block ever prepended -- the automatic re-review lane was the ONLY
 // review-turn producer in this codebase that skipped both (every other
@@ -603,8 +603,8 @@ func TestReviewRetriggerDebounceTimer_Enqueue_PromptIncludesFalsePositiveAdvisor
 	if !strings.Contains(*prompt, wantFindingDescription) {
 		t.Errorf("prompt = %q, want it to contain the already-answered finding's own description %q (§22.1)", *prompt, wantFindingDescription)
 	}
-	if !strings.Contains(*prompt, autoRetriggerPromptText) {
-		t.Errorf("prompt = %q, want it to STILL contain the automatic re-trigger's own prose fallback %q (prepended TO, never REPLACING it)", *prompt, autoRetriggerPromptText)
+	if !strings.Contains(*prompt, AutoRetriggerPromptText) {
+		t.Errorf("prompt = %q, want it to STILL contain the automatic re-trigger's own prose fallback %q (prepended TO, never REPLACING it)", *prompt, AutoRetriggerPromptText)
 	}
 
 	// composeAutoRetriggerPrompt prepends the advisory block to the base
@@ -615,7 +615,7 @@ func TestReviewRetriggerDebounceTimer_Enqueue_PromptIncludesFalsePositiveAdvisor
 	// prose fallback.
 	advisoryIdx := strings.Index(*prompt, wantAdvisoryReason)
 	factsIdx := strings.Index(*prompt, wantFindingDescription)
-	proseIdx := strings.Index(*prompt, autoRetriggerPromptText)
+	proseIdx := strings.Index(*prompt, AutoRetriggerPromptText)
 	if advisoryIdx == -1 || factsIdx == -1 || proseIdx == -1 {
 		t.Fatal("one or more expected substrings missing -- see the individual assertions above")
 	}
