@@ -31,7 +31,9 @@ import (
 // architecture decision on another pull request -- and pins the persisted
 // prompt to EXACTLY reviewcontext.ComposeReviewTurnPrompt over the three
 // blocks, the lane's base text, and the context the lane fetched with
-// ApplyReviewDepth at the turn's depth. Dropping any block, or composing
+// ApplyReviewDepth at the turn's depth, under the repository's own
+// light-path budget (1.25, written out). Dropping any block, rendering the
+// default configuration instead of the repository's, or composing
 // anything else, fails it; the review bench hashes this same composition
 // (internal/evalbench).
 func TestRetriggerReview_PromptIsTheSharedComposition(t *testing.T) {
@@ -87,6 +89,13 @@ func TestRetriggerReview_PromptIsTheSharedComposition(t *testing.T) {
 		t.Fatalf("seed prior verdict with an architecture decision: %v", err)
 	}
 
+	// The repository's own light-path budget, not the default 0.50: the
+	// lane must render the configuration it resolved for this repository.
+	lightBudget := 1.25
+	if _, err := rig.repoSettings.UpsertReviewCostBudget(ctx, repoFullName, &lightBudget, nil); err != nil {
+		t.Fatalf("set the repository's review cost budget: %v", err)
+	}
+
 	status := rig.doJSON(t, http.MethodPost, "/api/sessions/"+session.ID.String()+"/review/retrigger", nil, nil, token)
 	if status != http.StatusCreated {
 		t.Fatalf("status = %d, want %d", status, http.StatusCreated)
@@ -96,12 +105,13 @@ func TestRetriggerReview_PromptIsTheSharedComposition(t *testing.T) {
 	if err := rig.pool.QueryRow(ctx, `SELECT prompt, review_depth FROM turns WHERE session_id = $1`, session.ID).Scan(&prompt, &depth); err != nil {
 		t.Fatalf("query turn: %v", err)
 	}
-	if depth == nil {
-		t.Fatal("turn has no review depth")
+	if depth == nil || *depth != string(domainreviewtriage.DepthLight) {
+		t.Fatalf("turn's review depth = %v, want light (a one-file diff with no deep signal)", depth)
 	}
 
 	fetched := reviewcontext.Fetch(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), fetcher, platform.DefaultTimeouts(), repoOwner, repoName, prNumber, "test-bot-token", nil)
-	prCtx := reviewcontext.ApplyReviewDepth(fetched, domainreviewtriage.DefaultConfig(), domainreviewtriage.ReviewDepth(*depth))
+	prCtx := reviewcontext.ApplyReviewDepth(fetched, domainreviewtriage.DefaultConfig(), domainreviewtriage.DepthLight)
+	prCtx.ReviewCostBudgetUSD = 1.25
 	want := reviewcontext.ReviewPromptBlocks{
 		AlreadyAnswered: reviewpost.RenderAlreadyAnsweredFacts([]reviewpost.ReconciledFinding{{
 			IdentityHash: finding.IdentityHash, FilePath: finding.FilePath, Description: finding.Description, Status: reviewpost.FindingStatusOpen,
