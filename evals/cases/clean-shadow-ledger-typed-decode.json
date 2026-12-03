@@ -1,0 +1,26 @@
+{
+  "id": "clean-shadow-ledger-typed-decode",
+  "kind": "clean",
+  "title": "test(httpapi): decode shadow-ledger activate response into the typed DTO",
+  "pullRequest": 256,
+  "fetchRef": "refs/heads/main",
+  "base": "3b9e89c14c096d7a46483114f7dd6984ec0b3ac4",
+  "head": "6d4b23eb4ae0f0ca09a80ea7e97b49ac7faab98c",
+  "triage": {
+    "additions": 13,
+    "deletions": 22,
+    "changedPaths": [
+      "internal/adapters/inbound/httpapi/shadowledger_integration_test.go"
+    ],
+    "fileLines": [
+      {
+        "path": "internal/adapters/inbound/httpapi/shadowledger_integration_test.go",
+        "oldPath": "",
+        "added": 13,
+        "deleted": 22
+      }
+    ]
+  },
+  "defects": [],
+  "provenance": "A small mechanical change, chosen where a defect is implausible: one test file decodes a response into the generated DTO instead of a raw map, now that #251 aliased the nullable date-time types; squash-merged on main, base its parent. Read for a promise its code does not keep: the comment's references hold at head (contractstest's TestShadowLedgerSummaryRoundTrip exists, tools/contractspatch's package comment describes the aliasing, ShadowLedgerSummaryLiveEgressPromotedAt is an alias of *time.Time), and the typed decode checks what the map did, more strictly. No later commit touches the file."
+}

@@ -438,7 +438,7 @@ func findingToReadoutWire(f reviewpost.Finding, row sqlcgen.ReviewFinding) restd
 
 // reviewReadoutVerdictToWire converts one reviewverdict.Record into
 // restdtos.ReviewReadoutLatestVerdict -- the read-side mirror of
-// digestInputFromWire (reviewverdict.go), forwarding every field
+// verdictwire.ToVerdictInput's digest conversion, forwarding every field
 // verbatim.
 func reviewReadoutVerdictToWire(rec reviewverdict.Record) restdtos.ReviewReadoutLatestVerdict {
 	blastRadius := make([]restdtos.ReviewReadoutVerdictBlastRadiusElem, len(rec.Verdict.BlastRadius))
@@ -488,7 +488,7 @@ func reviewReadoutVerdictToWire(rec reviewverdict.Record) restdtos.ReviewReadout
 
 // digestToWire converts one reviewpost.Digest into restdtos.Digest,
 // forwarding every field verbatim -- the read-side mirror of
-// digestInputFromWire (reviewverdict.go).
+// verdictwire.ToVerdictInput's digest conversion.
 func digestToWire(d reviewpost.Digest) restdtos.Digest {
 	out := restdtos.Digest{
 		Summary:             d.Summary,

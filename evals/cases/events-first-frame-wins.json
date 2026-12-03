@@ -1,0 +1,159 @@
+{
+  "id": "events-first-frame-wins",
+  "kind": "review",
+  "title": "fix(sessionactor): ack before slow side effects, dedupe events by messageId, redeliver stuck spawns",
+  "pullRequest": 31,
+  "fetchRef": "refs/heads/main",
+  "base": "a645692d1b037ef02f5dce65ed45b7ed12ee2b74",
+  "head": "6b72226b79adfe92d4e0548c27007d90473964ee",
+  "triage": {
+    "additions": 506,
+    "deletions": 45,
+    "changedPaths": [
+      "internal/adapters/inbound/httpapi/httpapi_integration_test.go",
+      "internal/adapters/inbound/wshub/client_test.go",
+      "internal/adapters/inbound/wshub/dispatch.go",
+      "internal/adapters/outbound/postgres/event_artifact_wstoken_integration_test.go",
+      "internal/adapters/outbound/postgres/event_store.go",
+      "internal/adapters/outbound/postgres/queries/events.sql",
+      "internal/adapters/outbound/postgres/sqlcgen/events.sql.go",
+      "internal/adapters/outbound/postgres/sqlcgen/models.go",
+      "internal/app/sessionactor/actor.go",
+      "internal/app/sessionactor/broadcast_integration_test.go",
+      "internal/app/sessionactor/command.go",
+      "internal/app/sessionactor/sandboxevent.go",
+      "internal/app/sessionactor/sandboxevent_integration_test.go",
+      "internal/app/sessionactor/timerfired.go",
+      "internal/app/sessionactor/timerfired_integration_test.go",
+      "migrations/000019_events_message_id.down.sql",
+      "migrations/000019_events_message_id.up.sql"
+    ],
+    "fileLines": [
+      {
+        "path": "internal/adapters/inbound/httpapi/httpapi_integration_test.go",
+        "oldPath": "",
+        "added": 1,
+        "deleted": 0
+      },
+      {
+        "path": "internal/adapters/inbound/wshub/client_test.go",
+        "oldPath": "",
+        "added": 2,
+        "deleted": 0
+      },
+      {
+        "path": "internal/adapters/inbound/wshub/dispatch.go",
+        "oldPath": "",
+        "added": 1,
+        "deleted": 0
+      },
+      {
+        "path": "internal/adapters/outbound/postgres/event_artifact_wstoken_integration_test.go",
+        "oldPath": "",
+        "added": 87,
+        "deleted": 1
+      },
+      {
+        "path": "internal/adapters/outbound/postgres/event_store.go",
+        "oldPath": "",
+        "added": 5,
+        "deleted": 2
+      },
+      {
+        "path": "internal/adapters/outbound/postgres/queries/events.sql",
+        "oldPath": "",
+        "added": 14,
+        "deleted": 2
+      },
+      {
+        "path": "internal/adapters/outbound/postgres/sqlcgen/events.sql.go",
+        "oldPath": "",
+        "added": 37,
+        "deleted": 6
+      },
+      {
+        "path": "internal/adapters/outbound/postgres/sqlcgen/models.go",
+        "oldPath": "",
+        "added": 1,
+        "deleted": 0
+      },
+      {
+        "path": "internal/app/sessionactor/actor.go",
+        "oldPath": "",
+        "added": 18,
+        "deleted": 6
+      },
+      {
+        "path": "internal/app/sessionactor/broadcast_integration_test.go",
+        "oldPath": "",
+        "added": 5,
+        "deleted": 5
+      },
+      {
+        "path": "internal/app/sessionactor/command.go",
+        "oldPath": "",
+        "added": 7,
+        "deleted": 0
+      },
+      {
+        "path": "internal/app/sessionactor/sandboxevent.go",
+        "oldPath": "",
+        "added": 28,
+        "deleted": 8
+      },
+      {
+        "path": "internal/app/sessionactor/sandboxevent_integration_test.go",
+        "oldPath": "",
+        "added": 122,
+        "deleted": 8
+      },
+      {
+        "path": "internal/app/sessionactor/timerfired.go",
+        "oldPath": "",
+        "added": 55,
+        "deleted": 7
+      },
+      {
+        "path": "internal/app/sessionactor/timerfired_integration_test.go",
+        "oldPath": "",
+        "added": 100,
+        "deleted": 0
+      },
+      {
+        "path": "migrations/000019_events_message_id.down.sql",
+        "oldPath": "",
+        "added": 2,
+        "deleted": 0
+      },
+      {
+        "path": "migrations/000019_events_message_id.up.sql",
+        "oldPath": "",
+        "added": 21,
+        "deleted": 0
+      }
+    ]
+  },
+  "defects": [
+    {
+      "id": "token-frames-after-the-first-dropped",
+      "severity": "high",
+      "severityRecorded": false,
+      "statement": "The event insert keeps the first row per session and message id, but token frames resend cumulative text under one part id, so every later frame is dropped and never broadcast.",
+      "confirmedBy": "#334's analysis, reproduced on the pinned runtime",
+      "fixedBy": "a1ce1047aee3c8dfdcd72fa9b501e6b1058be6d1",
+      "locations": [
+        {
+          "path": "internal/adapters/outbound/postgres/queries/events.sql",
+          "startLine": 21,
+          "endLine": 23
+        },
+        {
+          "path": "internal/app/sessionactor/actor.go",
+          "startLine": 291,
+          "endLine": 309
+        }
+      ]
+    }
+  ],
+  "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head. Head is #31's single commit, merged into main. Seeing the defect takes one fact from outside the diff: the runtime adapter re-emits each text part's cumulative text under the part's id (internal/adapters/outbound/opencode/translate.go at head). Found two months later by a design pass, analysed and fixed by #334, which recorded no severity."
+}

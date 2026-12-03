@@ -1,0 +1,82 @@
+{
+  "id": "mcp-oauth-reconsent-rescopes-tokens",
+  "kind": "review",
+  "title": "feat(postgres): keep one MCP grant per user and client",
+  "pullRequest": 326,
+  "fetchRef": "refs/pull/326/head",
+  "base": "185a6a5fdaef22798f52d42b8df2e6f4a68b2b7f",
+  "head": "c80b31c0e49251f6d523b6a805a140ccb5b3537c",
+  "triage": {
+    "additions": 130,
+    "deletions": 62,
+    "changedPaths": [
+      "internal/adapters/outbound/postgres/expiredcleanup_integration_test.go",
+      "internal/adapters/outbound/postgres/mcpoauth_store_integration_test.go",
+      "internal/adapters/outbound/postgres/mcpoauthgrant_store.go",
+      "internal/adapters/outbound/postgres/queries/mcp_oauth_grants.sql",
+      "internal/adapters/outbound/postgres/sqlcgen/mcp_oauth_grants.sql.go",
+      "migrations/000141_mcp_oauth.up.sql"
+    ],
+    "fileLines": [
+      {
+        "path": "internal/adapters/outbound/postgres/expiredcleanup_integration_test.go",
+        "oldPath": "",
+        "added": 16,
+        "deleted": 4
+      },
+      {
+        "path": "internal/adapters/outbound/postgres/mcpoauth_store_integration_test.go",
+        "oldPath": "",
+        "added": 38,
+        "deleted": 1
+      },
+      {
+        "path": "internal/adapters/outbound/postgres/mcpoauthgrant_store.go",
+        "oldPath": "",
+        "added": 5,
+        "deleted": 3
+      },
+      {
+        "path": "internal/adapters/outbound/postgres/queries/mcp_oauth_grants.sql",
+        "oldPath": "",
+        "added": 8,
+        "deleted": 1
+      },
+      {
+        "path": "internal/adapters/outbound/postgres/sqlcgen/mcp_oauth_grants.sql.go",
+        "oldPath": "",
+        "added": 53,
+        "deleted": 46
+      },
+      {
+        "path": "migrations/000141_mcp_oauth.up.sql",
+        "oldPath": "",
+        "added": 10,
+        "deleted": 7
+      }
+    ]
+  },
+  "defects": [
+    {
+      "id": "reconsent-rescopes-issued-tokens",
+      "severity": "medium",
+      "severityRecorded": true,
+      "statement": "A later consent overwrites the one grant row's scopes in place, and tokens read their scopes from the grant, so tokens issued earlier silently gain or lose scopes.",
+      "confirmedBy": "#326 review, X1",
+      "fixedBy": "f9961b1e3da3967715bbe3e816fd93e9fa8a18ef",
+      "locations": [
+        {
+          "path": "internal/adapters/outbound/postgres/queries/mcp_oauth_grants.sql",
+          "startLine": 11,
+          "endLine": 21
+        },
+        {
+          "path": "internal/adapters/outbound/postgres/mcpoauthgrant_store.go",
+          "startLine": 80,
+          "endLine": 86
+        }
+      ]
+    }
+  ],
+  "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head."
+}

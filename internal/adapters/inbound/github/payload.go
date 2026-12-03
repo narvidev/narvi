@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 
+	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	"github.com/narvidev/narvi/internal/domain/review"
 )
 
@@ -363,7 +364,9 @@ func parsePullRequestReviewComment(body []byte, mentionRE *regexp.Regexp) (menti
 // intentdomain.TargetReview already applies to every trigger this package
 // creates a session for, comment-mention or label alike), so there is no
 // model path for it to depend on in the first place.
-const labelRetriggerPromptText = "Manual re-review requested via the configured GitHub label."
+// The text lives in reviewcontext, beside the composition every review
+// lane shares, so the review bench (§21.5) hashes what is sent.
+const labelRetriggerPromptText = reviewcontext.LabelRetriggerPromptText
 
 // pullRequestPayload is the subset of GitHub's real "pull_request" webhook
 // payload this adapter needs (verified against GitHub's own live

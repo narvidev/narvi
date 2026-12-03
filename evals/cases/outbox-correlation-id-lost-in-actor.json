@@ -1,0 +1,131 @@
+{
+  "id": "outbox-correlation-id-lost-in-actor",
+  "kind": "review",
+  "title": "fix(outbox): close the per-row claim/lease race, add a real backlog gauge, propagate correlation_id",
+  "pullRequest": 83,
+  "fetchRef": "refs/heads/main",
+  "base": "ec1ae2168b7c64dbd812b95393717fd87c7fc431",
+  "head": "ad89d65ca631f13b13c5e288c937e91857414889",
+  "triage": {
+    "additions": 1071,
+    "deletions": 90,
+    "changedPaths": [
+      "internal/adapters/inbound/httpapi/decideplan.go",
+      "internal/adapters/outbound/postgres/outbox_store.go",
+      "internal/adapters/outbound/postgres/queries/outbox.sql",
+      "internal/adapters/outbound/postgres/sqlcgen/models.go",
+      "internal/adapters/outbound/postgres/sqlcgen/outbox.sql.go",
+      "internal/app/outboxworker/builder.go",
+      "internal/app/outboxworker/builder_integration_test.go",
+      "internal/app/outboxworker/doc.go",
+      "internal/app/sessionactor/outboxenqueue.go",
+      "internal/platform/timeouts.go",
+      "internal/platform/timeouts_test.go",
+      "migrations/000037_outbox_correlation_id.down.sql",
+      "migrations/000037_outbox_correlation_id.up.sql"
+    ],
+    "fileLines": [
+      {
+        "path": "internal/adapters/inbound/httpapi/decideplan.go",
+        "oldPath": "",
+        "added": 23,
+        "deleted": 6
+      },
+      {
+        "path": "internal/adapters/outbound/postgres/outbox_store.go",
+        "oldPath": "",
+        "added": 36,
+        "deleted": 0
+      },
+      {
+        "path": "internal/adapters/outbound/postgres/queries/outbox.sql",
+        "oldPath": "",
+        "added": 87,
+        "deleted": 5
+      },
+      {
+        "path": "internal/adapters/outbound/postgres/sqlcgen/models.go",
+        "oldPath": "",
+        "added": 1,
+        "deleted": 0
+      },
+      {
+        "path": "internal/adapters/outbound/postgres/sqlcgen/outbox.sql.go",
+        "oldPath": "",
+        "added": 145,
+        "deleted": 16
+      },
+      {
+        "path": "internal/app/outboxworker/builder.go",
+        "oldPath": "",
+        "added": 128,
+        "deleted": 22
+      },
+      {
+        "path": "internal/app/outboxworker/builder_integration_test.go",
+        "oldPath": "",
+        "added": 389,
+        "deleted": 3
+      },
+      {
+        "path": "internal/app/outboxworker/doc.go",
+        "oldPath": "",
+        "added": 30,
+        "deleted": 11
+      },
+      {
+        "path": "internal/app/sessionactor/outboxenqueue.go",
+        "oldPath": "",
+        "added": 21,
+        "deleted": 3
+      },
+      {
+        "path": "internal/platform/timeouts.go",
+        "oldPath": "",
+        "added": 101,
+        "deleted": 19
+      },
+      {
+        "path": "internal/platform/timeouts_test.go",
+        "oldPath": "",
+        "added": 92,
+        "deleted": 5
+      },
+      {
+        "path": "migrations/000037_outbox_correlation_id.down.sql",
+        "oldPath": "",
+        "added": 1,
+        "deleted": 0
+      },
+      {
+        "path": "migrations/000037_outbox_correlation_id.up.sql",
+        "oldPath": "",
+        "added": 17,
+        "deleted": 0
+      }
+    ]
+  },
+  "defects": [
+    {
+      "id": "turn-notification-correlation-id-always-null",
+      "severity": "low",
+      "severityRecorded": false,
+      "statement": "A turn's outbox row reads the correlation id off the session actor's lifecycle context, which no request ever sets, so every turn notification stores NULL, as its comments say it should not.",
+      "confirmedBy": "Review of this bench's case set (round 4): the actor runs on the registry's lifecycle context (registry.go:324), and only the HTTP middleware calls WithCorrelationID",
+      "fixedBy": null,
+      "locations": [
+        {
+          "path": "internal/app/sessionactor/outboxenqueue.go",
+          "startLine": 211,
+          "endLine": 225
+        },
+        {
+          "path": "migrations/000037_outbox_correlation_id.up.sql",
+          "startLine": 1,
+          "endLine": 17
+        }
+      ]
+    }
+  ],
+  "provenance": "Merged into main with a merge commit whose first parent is base, the merge base of head (the pull request's last commit). Its body records a re-review with zero findings, but the turn-completion path it adds reads the correlation id off the session actor's lifecycle context (registry.go:324 runs a.run(r.lifecycleCtx); actor.go hands that context to every handler), and only the HTTP middleware (platform/correlation.go) calls WithCorrelationID: the column is NULL on every turn notification, while outboxenqueue.go, migration 000037 and outboxworker/doc.go say it carries the request's id. Still on main, so the defect has no fixing commit. It was this bench's third clean case until round 4 found the gap."
+}

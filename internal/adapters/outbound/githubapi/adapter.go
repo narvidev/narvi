@@ -988,6 +988,11 @@ const diffAcceptHeader = "application/vnd.github.diff"
 // consumer).
 const maxPRDiffResponseBytes = 4 << 20 // 4 MiB
 
+// MaxPRDiffResponseBytes is maxPRDiffResponseBytes for the review bench
+// (internal/evalbench, §21.5), which refuses a case whose diff production
+// would cut: a cut diff reads as truncated, and routes the review deep.
+const MaxPRDiffResponseBytes = maxPRDiffResponseBytes
+
 // truncatedDiffPrefix is what GetPullRequestDiff and GetCompareDiff return
 // for a diff longer than maxPRDiffResponseBytes: the capped bytes, cut back
 // to the last line boundary -- everything up to and including the last

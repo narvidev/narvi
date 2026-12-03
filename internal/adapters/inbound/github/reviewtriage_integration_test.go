@@ -34,6 +34,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -48,6 +50,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/githubapi"
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	appreviewtriage "github.com/narvidev/narvi/internal/app/reviewtriage"
 	"github.com/narvidev/narvi/internal/app/sessionactor"
 	"github.com/narvidev/narvi/internal/app/turnguard"
@@ -182,10 +185,11 @@ func insertPriorReviewVerdict(ctx context.Context, t *testing.T, rig testRig, re
 // fetched now routes deep on its own (§26.3), which would hide the floor.
 func TestGitHubIntegration_ReuseMention_DeepToLight_StaysFloorAtDeep(t *testing.T) {
 	ctx := context.Background()
-	rig := newTestRigWithReviewTriage(t, &fakeReviewContextFetcher{
+	fetcher := &fakeReviewContextFetcher{
 		pr:   githubapi.PullRequest{HeadSHA: "sha-reuse-light-head", BaseRef: "main", ChangedFiles: 1, Additions: 1, Deletions: 1},
 		diff: "diff --git a/internal/app/foo/a.go b/internal/app/foo/a.go\n--- a/internal/app/foo/a.go\n+++ b/internal/app/foo/a.go\n@@ -1 +1 @@\n-x\n+y\n",
-	})
+	}
+	rig := newTestRigWithReviewTriage(t, fetcher)
 
 	const repoFullName = "acme/reuse-deep-to-light-repo"
 	const cloneURL = "https://github.com/acme/reuse-deep-to-light-repo.git"
@@ -253,6 +257,20 @@ func TestGitHubIntegration_ReuseMention_DeepToLight_StaysFloorAtDeep(t *testing.
 	}
 	if !record.Floored {
 		t.Error("review_depth_decision.floored = false, want true (the fresh decision was light; the floor is what actually decided)")
+	}
+
+	// The prompt follows the floored depth too: exactly the shared
+	// composition at DepthDeep, so a lane that persisted the floor but
+	// rendered the fresh, light decision fails here.
+	var prompt string
+	if err := rig.pool.QueryRow(ctx, `SELECT prompt FROM turns WHERE session_id = $1 ORDER BY created_at DESC LIMIT 1`, sessionID).Scan(&prompt); err != nil {
+		t.Fatalf("query second turn prompt: %v", err)
+	}
+	fetched := reviewcontext.Fetch(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), fetcher, platform.DefaultTimeouts(), "acme", "reuse-deep-to-light-repo", prNumber, "test-bot-token", nil)
+	wantPrompt := reviewcontext.ComposeReviewTurnPrompt(reviewcontext.ReviewPromptBlocks{}, fmt.Sprintf("@%s please review (%s)", testBotHandleIntegration, "second-mention"),
+		reviewcontext.ApplyReviewDepth(fetched, domainreviewtriage.DefaultConfig(), domainreviewtriage.DepthDeep))
+	if prompt != wantPrompt {
+		t.Errorf("second turn's prompt is not the shared composition at the floored deep depth: %s", firstDifference(prompt, wantPrompt))
 	}
 }
 

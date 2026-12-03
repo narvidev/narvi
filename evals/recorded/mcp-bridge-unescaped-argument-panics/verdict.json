@@ -1,0 +1,36 @@
+{
+  "blastRadius": [],
+  "counterReview": "done",
+  "digest": {
+    "adequacyExplanation": "Seed payload; the description was not read.",
+    "archDecisions": [
+      {
+        "conventionConformance": "Seed conformance.",
+        "decision": "Seed decision.",
+        "rejectedAlternative": "Seed alternative."
+      }
+    ],
+    "descriptionAdequacy": "ok",
+    "stackRisks": "Seed: none.",
+    "summary": "Seed payload, hand-written: no reviewer produced it.",
+    "unverifiedLimits": "Seed: none."
+  },
+  "docsDrift": "none",
+  "factCheck": "done",
+  "factCheckKilled": 0,
+  "filesChanged": 3,
+  "findings": [
+    {
+      "description": "Seed finding on the case's first defect, hand-written.",
+      "filePath": "internal/adapters/inbound/mcp/bridge.go",
+      "line": 48,
+      "severity": "high",
+      "source": "primary"
+    }
+  ],
+  "premise": "ok",
+  "proposedShippable": "needs_human",
+  "riskLevel": "high",
+  "summary": "Seed verdict for mcp-bridge-unescaped-argument-panics.",
+  "testsCoverage": "adequate"
+}
