@@ -540,6 +540,12 @@ class; a count of what every guard refuses; pi pinned, offline and catalogued, r
 (D-14); a catalogue managed from Settings and a model router in shadow; and one formal model of a turn.
 *Exit: as the implementation plan's Phase 23 milestone states.*
 
+**Phase 24: Adopted on 2026-12-02 (Steps 276-285; additive)**
+The review engine leaves the session harness: one artefact addressed by its digest, run by the
+review session's sandbox and by a target repository's CI, the control plane keeping the authority
+(D-15).
+*Exit: as the implementation plan's Phase 24 milestone states.*
+
 ## 11. Working conventions for the implementing agent
 
 - Never put I/O, `time.Now()`, or randomness in `/internal/domain` — inject `Clock`/`IDGen`.
@@ -2815,6 +2821,11 @@ N× boot cost with no real independence gain — each sub-agent already has a cl
     named: until the sandbox's gen moves on, every later deep turn on that session reads its claims
     as unconfirmed (the counter-review floored to `needs_human`).
 
+**Amendment (D-15, Phase 24):** the passes this section describes are run by the review engine, not
+orchestrated by the primary reviewer, each with a fixed instruction and its inputs passed as data
+(Step 278); whether a pass ran is stated by the engine's run record and checked at ingest against the
+relay's calls (Step 276), no longer corroborated from the persisted trace.
+
 ### 26.5 Measuring the readout (Step 69, on Step 62's instrument)
 
 - **Per-section digest feedback** extends the finding-outcome read model (§21.1): **contest only,
@@ -3173,6 +3184,10 @@ fact-check leaves the additions published marked unverified.
 `architecture-scribe` is excluded from this check entirely (§26.9's own resolution: a
 budget-triggered scribe skip would floor nothing and appear nowhere, the silent downgrade the v1
 rigor invariant forbids) — it always runs regardless of cost.
+
+**Amendment (D-15, Phase 24):** the cost accumulator and its loopback leave the sandbox: the relay
+records each call's cost against the attempt (Step 283) and the engine's budget gate reads it before
+each optional pass (Step 278), never before the primary pass a verdict depends on.
 
 ### 26.8 Interplay with the workflow engine (§25)
 
@@ -10870,6 +10885,10 @@ recorded in `docs/DECISIONS.md`; the registry makes either answer implementable 
 Whatever the answer, the sandbox never holds a `work` installation token: GitHub cannot limit one to
 a branch, so the decision also says how the push is bounded (for example, made by the control plane
 for the session's own branch only).
+
+**Amendment (D-15, Phase 24):** a role named for the CI host's dispatch holds `actions: write` for
+one repository at a time and nothing else (Step 284); the installation of Step 285 is offered as text only,
+since no role ever requests the `workflows` permission GitHub requires to write a workflow file.
 
 ### 44.5 One publish App, and tokens minted per purpose
 
