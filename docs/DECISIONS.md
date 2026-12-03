@@ -54,6 +54,8 @@ to adopt, and an entry that leaves with `reject` and a reason has done its job.
 | What a session created over MCP records as its source | **`spawn_source = mcp`** (2026-09-28), set by the server from the MCP grant the /mcp authentication attaches, never from the request or the principal's credential type; opened among the contracts' open enums by a prior PR, then the migration. Rejected: recording it as `web`, which makes an MCP client's sessions indistinguishable from the browser's | Step 183, §43.1 |
 | Whether the MCP surface is braked per grant (row 182's owner decision D5, which deferred it to row 183) | **Adopt** (2026-09-29), with the first tool that writes: `POST /mcp` is braked per grant after the bearer gate, a burst of 30 calls then one a second, answered `429` before anything runs; and `narvi_create_session` is braked per grant on its own, a burst of 5 calls then one a minute, a same-key retry counting as a call, since each session spends on models. Both are in memory, per replica, logged and never audited. Rejected: keying by client network, which brakes everyone behind one proxy as one; and no brake, which leaves nothing to bound a runaway client that can start sessions | Step 183, §43.6, §43.8 |
 | Whether a narrowed review request may stand for the whole pull request (D-13) | **Never** (2026-09-28). One rule, recorded once, gives each verdict its kind from the turn it is attributed to; a follow-up mention is whole only when its text is exactly the re-run command, never by a model's reading; the mention that opens a review session is always a whole review, its text carried as a question; every reader reads whole verdicts only | Step 212, §21.1b |
+| Whether OpenCode is upgraded or replaced by pi (D-14) | **Replace** (2026-12-02). Step 175's upgrade is closed; pi reaches §45.2's parity through its own per-process tool allowlist, a Narvi extension and one process per sub-agent, runs offline from a read-only agent directory, and OpenCode is removed once the stated criteria hold | Steps 210, 211, 271, 272 |
+| Whether the review engine leaves the session harness and runs in target repositories' CI (D-15) | **Adopt** (2026-12-02), on five conditions: one engine, two hosts; the control plane stays the authority; the policy read from the default branch; no secret on a fork's run, model calls through an attempt-scoped relay; engine releases immutable, addressed by digest | Phase 24, Steps 276-285 |
 | Whether a verdict's findings go inline on the diff (D-09) | **Adopt** (2026-09-28), in the same write as the formal review | Step 213 |
 | Whether a stack layer may be re-reviewed as a delta when only its ancestors moved (D-12) | **Adopt, experimental** (2026-09-28): off by default, capped per period, run in a shadow session of its own beside the full review, which stays the review of record, with no effect but its record, and paired with it in the readout per instruction version; letting a delta replace the full review is a later decision taken on that readout | Step 214, §24.8 |
 | What happens to a pending blocking review once a newer verdict exists | **It is posted as a comment**, its text kept visible as §21.1 keeps a stale result in history, and only once a newer WHOLE verdict has been recorded: a newer attempt that recorded no whole verdict, or a narrowed verdict, never removes a block (2026-09-28, following the review of this plan's own amendment, which had let it fail open) | Step 190, §21.1b |
@@ -122,6 +124,7 @@ it gates. They are listed here so the set is visible in one place, not so it is 
 | Whether a native client is built at all | Steps 158 and 159, which are not started on speculation. Steps 180-183 and 217 were opened by D-01's MCP adoption, and they and Step 157 have shipped | Phase 16 preamble |
 | Whether a provider's subscription credentials may drive automated sessions | Step 209's first exit criterion, before any code: a reading of the provider's terms, recorded with its date; API-key accounts only if they forbid it | §45.1, Step 209 |
 | Which sessions may use the pool's `work` role, in particular whether a creator with no linked GitHub identity may push through a bounded App credential | Step 195's first consumer: until decided, the binding is built and exercised by tests only. Left open when OIDC sign-in shipped: such a creator cannot push until they link GitHub. The answer must also say how the push is bounded, since the sandbox never holds a `work` installation token | §44.4, Step 195 |
+| Whether a review in the sandbox host may run code, tests or builds (D-15); the CI host never does | Step 279's tool allowlist and Step 281's flip: until decided, a review reads and never runs code, and Step 267's live run measures what that costs before the flip | D-15, Step 279 |
 
 **What the build decision on mode B turns on.** Step 156 stops being conditional: a hosted
 embeddings provider receiving customer-derived prose is a real egress channel, and the wire-compatible
@@ -396,6 +399,8 @@ list and refused at dispatch when missing; an account a user connects, subscript
 used only where its owner selected it, never by automatic resolution (§45.1); one real end-to-end turn in CI; and a reading of the
 provider's terms before any account code.
 
+**Amended by D-14 (2026-12-02):** the second runtime is pi, and it replaces OpenCode rather than sitting beside it; "a provider's own agent SDK" above reads "a runtime other than OpenCode".
+
 ### D-12 - Re-review a stack layer as a delta when only its ancestors moved - **ADOPTED 2026-09-28, experimental** - see Step 214
 
 Raised on 2026-09-28.
@@ -442,6 +447,51 @@ a review attempt only when its whole text after the handle is the re-run command
 recommends, never by a model's reading. The mention that opens a review session is always a whole
 review, its text carried as a question answered beside it, which is the one case that could otherwise
 let a first "review only X" stand for the whole. Every reader reads whole verdicts only.
+
+### D-14 - Replace OpenCode with pi as the agent runtime - **ADOPTED 2026-12-02** - see Steps 210, 211, 271, 272
+
+Raised on 2026-12-02.
+
+**The question.** Whether OpenCode, pinned at 1.17.15 and behind the models in use, is upgraded, or
+replaced by pi (`@earendil-works/pi-coding-agent`), a smaller harness driven over RPC on stdio.
+
+**Why it cannot be defaulted.** OpenCode carries what this design relies on natively (plan mode,
+sub-agents, per-tool permissions), and its behaviour is pinned by real-binary tests across the
+adapter; pi has none of the three and would carry them through its per-process tool allowlist, a Narvi-owned
+extension and one process per sub-agent. An upgrade keeps
+that coverage; a replacement trades it for a lighter runtime Narvi controls more of.
+
+**As adopted.** Replace. Step 175's upgrade is closed by this decision and its preservation criteria
+move to Steps 210 and 272. Step 210 builds pi to §45.2's parity, its missing capabilities from its own
+per-process tool allowlist, a Narvi extension and one pi process per sub-agent; Step 271 pins it, starts it closed and offline from a read-only
+agent directory and generates the catalogue from it; Step 272 flips the default once the stated
+criteria hold and removes OpenCode within one release. Rejected: upgrading OpenCode; and pi as a
+second runtime beside OpenCode, which would keep two adapters, two catalogues and two sets of
+real-binary tests for good.
+
+### D-15 - Extract the review engine from the session harness, and run it in target repositories' CI - **ADOPTED 2026-12-02** - see Steps 276-285
+
+Raised on 2026-12-02.
+
+**The question.** Whether the review engine (its prompts, its passes and the run they produce) stays
+inside the review session's sandbox, or becomes one artefact that the sandbox and a target
+repository's CI both run, with an installation in that repository.
+
+**Why it cannot be defaulted.** A second host changes who holds credentials, who decides which code
+runs, and where the authority over a verdict sits; each easy shape is a known failure: a workflow the
+pull request can edit reviewing that pull request, long-lived model keys in every repository, a class
+computed by whichever engine version a repository pinned, and two engines that agree by convention.
+
+**As adopted.** Extract, on five conditions: one engine, two hosts; the control plane remains the
+authority, a CI run publishing a run record it ingests, bound to the exact head; the review policy is
+read from the default branch; no secret on a fork's run, model calls through a Narvi relay scoped to
+the attempt; engine releases immutable, addressed by digest. Phase 24 is authoritative. Also adopted:
+the class is computed at ingest only; the engine drives the passes, not the reviewer; a CI attempt is a
+turn of the review session with no sandbox; no policy file in the repository in the first version;
+self-hosted runners refused; each run stateless, continuity carried by the bundle; Narvi dispatches
+the CI run, by `workflow_dispatch` on the default branch, so the workflow that runs is never one the
+pull request edited. The CI host never runs code from the pull request. Open, with its default: whether a review in the
+sandbox host may run code (default: no, measured by Step 267 before Step 281's flip). Rejected: keeping the engine inside the harness; a CI-only engine.
 
 ## Recording an outcome
 
