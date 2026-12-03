@@ -67,6 +67,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
+	"github.com/narvidev/narvi/internal/adapters/inbound/verdictwire"
 	"github.com/narvidev/narvi/internal/adapters/outbound/githubapi"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
@@ -283,9 +284,12 @@ func PostReviewVerdict(
 		}
 
 		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
-		var req restdtos.PostReviewVerdictRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, "malformed request body: "+err.Error())
+		// verdictwire is the one parsing path for a posted verdict: the
+		// review bench (internal/evalbench, §21.5) replays its recorded
+		// payloads through the same Decode and ToVerdictInput.
+		req, decodeErr := verdictwire.Decode(r.Body)
+		if decodeErr != nil {
+			writeError(w, http.StatusBadRequest, "malformed request body: "+decodeErr.Error())
 			return
 		}
 
@@ -558,41 +562,16 @@ func PostReviewVerdict(
 			}
 		}
 
-		input := reviewpost.VerdictInput{
-			RiskLevel:         review.RiskLevel(req.RiskLevel),
-			Premise:           review.PremiseState(req.Premise),
-			ReviewDepth:       reviewDepth,
-			FilesChanged:      req.FilesChanged,
-			TestsCoverage:     review.TestsCoverageState(req.TestsCoverage),
-			DocsDrift:         review.DocsDriftState(req.DocsDrift),
-			ProposedShippable: review.ProposedShippable(req.ProposedShippable),
-			Summary:           req.Summary,
-			Digest:            digestInputFromWire(req.Digest),
-			CounterReview:     counterReviewFromWire(req.CounterReview),
-			FactCheck:         reviewpost.FactCheckStatus(req.FactCheck),
-			FactCheckKilled:   req.FactCheckKilled,
-		}
-		// §26.6's amendment: the second fact-check run, over what the
-		// counter-review added, as the reviewer reported it -- recorded
-		// apart from the first run (FactCheck/FactCheckKilled above).
-		if req.AdditionsFactCheck != nil {
-			input.AdditionsFactCheck = reviewpost.FactCheckStatus(*req.AdditionsFactCheck)
-		}
-		if req.AdditionsFactCheckKilled != nil {
-			input.AdditionsFactCheckKilled = *req.AdditionsFactCheckKilled
-		}
 		// §26.6's amendment: whether this turn's own stored prompt asked
 		// every finding for a source. A turn rendered before sources
 		// existed did not, and only its findings may arrive without one
 		// (reviewpost.ErrInvalidFindingSource) -- read from the turn the
-		// request was attributed to, never from the payload.
-		input.SourceInstructed = dispatchedTurn.Prompt != nil && review.PromptInstructsFindingSource(*dispatchedTurn.Prompt)
-		for _, tag := range req.BlastRadius {
-			input.BlastRadius = append(input.BlastRadius, review.Tag(tag))
-		}
-		for _, f := range req.Findings {
-			input.Findings = append(input.Findings, findingInputFromWire(f))
-		}
+		// request was attributed to, never from the payload, like
+		// reviewDepth.
+		input := verdictwire.ToVerdictInput(req, verdictwire.ServerFacts{
+			ReviewDepth:      reviewDepth,
+			SourceInstructed: dispatchedTurn.Prompt != nil && review.PromptInstructsFindingSource(*dispatchedTurn.Prompt),
+		})
 
 		// (§26.4/§7.1, extended by §26.6's amendment): post-hoc sub-task
 		// corroboration -- see reviewpost.VerdictInput.CounterReviewCorroborated/
@@ -1030,111 +1009,6 @@ func PostReviewVerdict(
 	}
 }
 
-// findingInputFromWire converts one restdtos.PostedFinding (the wire
-// shape) into reviewpost.FindingInput -- the one place this conversion
-// happens, so a future field addition to either shape only ever needs
-// updating here.
-func findingInputFromWire(f restdtos.PostedFinding) reviewpost.FindingInput {
-	in := reviewpost.FindingInput{
-		Severity:    review.RiskLevel(f.Severity),
-		FilePath:    f.FilePath,
-		Description: f.Description,
-	}
-	if f.SentinelKind != nil {
-		k := reviewpost.SentinelKind(*f.SentinelKind)
-		in.SentinelKind = &k
-	}
-	if f.Line != nil {
-		line := int(*f.Line)
-		in.Line = &line
-	}
-	if f.SuggestedFix != nil {
-		in.SuggestedFix = f.SuggestedFix
-	}
-	// §26.6's amendment: absent decodes to "", reviewpost.
-	// FindingSourceNotRecorded. reviewpost.ValidateVerdictInput admits it
-	// only from a turn whose stored prompt predates sources, storing the
-	// finding with no source recorded (findingsource.go), and refuses it,
-	// like a garbled value, from any other (ErrInvalidFindingSource).
-	if f.Source != nil {
-		in.Source = reviewpost.FindingSource(*f.Source)
-	}
-	return in
-}
-
-// digestInputFromWire converts one restdtos.Digest (the wire shape,
-// §26.1, extended by §26.2) into reviewpost.Digest --
-// the one place this conversion happens, mirroring findingInputFromWire's
-// own identical "one conversion site" convention immediately above.
-// d.Summary/d.DescriptionAdequacy/d.AdequacyExplanation are decode-time-
-// guaranteed non-empty/in-enum (restdtos.Digest's own generated
-// UnmarshalJSON, minLength 1 / enum) -- ValidateVerdictInput's own
-// ErrEmptyDigestSummary/ErrInvalidDescriptionAdequacy/
-// ErrEmptyAdequacyExplanation checks are still real defense in depth for
-// a whitespace-only or (in principle) otherwise-malformed value, exactly
-// mirroring how ValidateVerdictInput already treats the top-level Summary
-// field.
-//
-// Every ArchDecision sub-field, and StackRisks/UnverifiedLimits/
-// ProposedBody, are nullable *string on the wire (contracts/rest/v1/
-// dtos.schema.json's own ArchDecision/Digest defs carry no "required"/
-// minLength on any of them, deliberately -- this Step validation-enforces
-// ONLY Digest.summary/descriptionAdequacy/adequacyExplanation, see
-// reviewpost.Digest's own doc comment) -- archDecisionStringField below
-// nil-safely converts each to reviewpost.ArchDecision's own plain string
-// fields, a nil pointer (the field was omitted or explicitly null)
-// converting to "" exactly like StackRisks/UnverifiedLimits/ProposedBody
-// already do, never a nil-pointer panic.
-func digestInputFromWire(d restdtos.Digest) reviewpost.Digest {
-	out := reviewpost.Digest{
-		Summary:             d.Summary,
-		DescriptionAdequacy: review.DescriptionAdequacy(d.DescriptionAdequacy),
-		AdequacyExplanation: d.AdequacyExplanation,
-	}
-	if d.StackRisks != nil {
-		out.StackRisks = *d.StackRisks
-	}
-	if d.UnverifiedLimits != nil {
-		out.UnverifiedLimits = *d.UnverifiedLimits
-	}
-	if d.ProposedBody != nil {
-		out.ProposedBody = *d.ProposedBody
-	}
-	if d.ContestedPoints != nil {
-		out.ContestedPoints = *d.ContestedPoints
-	}
-	for _, ad := range d.ArchDecisions {
-		out.ArchDecisions = append(out.ArchDecisions, reviewpost.ArchDecision{
-			Decision:              archDecisionStringField(ad.Decision),
-			RejectedAlternative:   archDecisionStringField(ad.RejectedAlternative),
-			ConventionConformance: archDecisionStringField(ad.ConventionConformance),
-		})
-	}
-	return out
-}
-
-// counterReviewFromWire nil-safely converts restdtos.
-// PostReviewVerdictRequestCounterReview (a named *string type, go-
-// jsonschema's own codegen convention for an unconstrained-nullable-string
-// schema property, mirroring PostedFinding.SentinelKind's own identical
-// shape) into review.CounterReviewStatus -- a nil pointer (the field was
-// omitted, the ordinary case on every light-path verdict, §26.9) converts
-// to the zero value "", exactly the value reviewpost.BuildVerdict's own
-// light-path substitution expects to see and ValidateVerdictInput leaves
-// completely unvalidated outside the deep path (validate.go's own doc
-// comment). A present value is forwarded verbatim -- ValidateVerdictInput
-// is what actually rejects anything other than review.CounterReviewDone/
-// CounterReviewSkipped when this session's own resolved ReviewDepth is
-// deep, and rejects the server-only review.CounterReviewUncorroborated
-// whatever the depth (§26.1), so that value never reaches
-// appreviewverdict.Insert as the reviewer's report.
-func counterReviewFromWire(v restdtos.PostReviewVerdictRequestCounterReview) review.CounterReviewStatus {
-	if v == nil {
-		return ""
-	}
-	return review.CounterReviewStatus(*v)
-}
-
 // subTaskStartPayload/subTaskFinishPayload are the ONLY two fields this
 // call site needs out of each persisted sub_task_start/sub_task_finish
 // event's own `payload` JSONB column (contracts/sandbox-ws/v1/
@@ -1368,19 +1242,6 @@ func nonEmptyColumn(s string) *string {
 		return nil
 	}
 	return &s
-}
-
-// archDecisionStringField nil-safely dereferences one of restdtos.
-// ArchDecision's own three named *string field types (ArchDecisionDecision,
-// ArchDecisionRejectedAlternative, ArchDecisionConventionConformance --
-// each a distinct Go type sharing the identical *string underlying shape,
-// go-jsonschema's own codegen convention for a nullable, non-enum string
-// property) into a plain string, "" for a nil pointer.
-func archDecisionStringField[T ~*string](p T) string {
-	if p == nil {
-		return ""
-	}
-	return *p
 }
 
 // hasSentinelFinding reports whether any of findings names a sentinel
