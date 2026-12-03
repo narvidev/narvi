@@ -283,10 +283,11 @@ func PostReviewVerdict(
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
-		// verdictwire is the one parsing path for a posted verdict: the
-		// review bench (internal/evalbench, §21.5) replays its recorded
-		// payloads through the same Decode and ToVerdictInput.
+		r.Body = http.MaxBytesReader(w, r.Body, verdictwire.MaxBodyBytes)
+		// verdictwire is the one parsing path for a posted verdict, body
+		// cap included: the review bench (internal/evalbench, §21.5)
+		// replays its recorded payloads through the same Decode and
+		// ToVerdictInput.
 		req, decodeErr := verdictwire.Decode(r.Body)
 		if decodeErr != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body: "+decodeErr.Error())

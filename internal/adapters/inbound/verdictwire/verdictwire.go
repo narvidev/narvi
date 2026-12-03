@@ -18,6 +18,7 @@ package verdictwire
 import (
 	"encoding/json"
 	"io"
+	"net/http"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/domain/review"
@@ -25,13 +26,21 @@ import (
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
 )
 
+// MaxBodyBytes caps a verdict request body: 1 MiB, the cap every REST
+// body of this control plane shares. The endpoint also wraps its body in
+// http.MaxBytesReader with this value, so an oversized request closes its
+// connection; Decode enforces it again so a replayed payload meets the
+// same cap.
+const MaxBodyBytes = 1 << 20
+
 // Decode reads one verdict request body the way the verdict endpoint
-// does: a single JSON value through json.Decoder, so the generated
-// restdtos.PostReviewVerdictRequest.UnmarshalJSON enforces the schema's
-// required fields and enums. A decode error is a malformed payload.
+// does: at most MaxBodyBytes, a single JSON value through json.Decoder,
+// so the generated restdtos.PostReviewVerdictRequest.UnmarshalJSON
+// enforces the schema's required fields and enums. A decode error, or a
+// body over the cap (*http.MaxBytesError), is a malformed payload.
 func Decode(r io.Reader) (restdtos.PostReviewVerdictRequest, error) {
 	var req restdtos.PostReviewVerdictRequest
-	err := json.NewDecoder(r).Decode(&req)
+	err := json.NewDecoder(http.MaxBytesReader(nil, io.NopCloser(r), MaxBodyBytes)).Decode(&req)
 	return req, err
 }
 

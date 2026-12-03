@@ -2,6 +2,7 @@ package verdictwire_test
 
 import (
 	"errors"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -199,6 +200,36 @@ func TestDecode_RefusesWhatTheEndpointRefusesAtDecode(t *testing.T) {
 			got := reviewpost.ValidateVerdictInput(verdictwire.ToVerdictInput(req, verdictwire.ServerFacts{ReviewDepth: reviewtriage.DepthLight}))
 			if !errors.Is(got, tc.validateErr) {
 				t.Errorf("ValidateVerdictInput = %v, want %v", got, tc.validateErr)
+			}
+		})
+	}
+}
+
+// TestDecode_CapsTheBody pins the endpoint's body cap inside the shared
+// path: a valid payload exactly at MaxBodyBytes decodes, one byte more is
+// refused with *http.MaxBytesError, whoever calls Decode.
+func TestDecode_CapsTheBody(t *testing.T) {
+	if verdictwire.MaxBodyBytes != 1<<20 {
+		t.Fatalf("MaxBodyBytes = %d, want 1 MiB, the cap every REST body shares", verdictwire.MaxBodyBytes)
+	}
+	tests := []struct {
+		name    string
+		size    int
+		refused bool
+	}{
+		{name: "exactly at the cap", size: verdictwire.MaxBodyBytes},
+		{name: "one byte over", size: verdictwire.MaxBodyBytes + 1, refused: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body := strings.Repeat(" ", tc.size-len(happyBody)) + happyBody
+			_, err := verdictwire.Decode(strings.NewReader(body))
+			var tooLarge *http.MaxBytesError
+			if got := errors.As(err, &tooLarge); got != tc.refused {
+				t.Errorf("Decode error = %v, want refused=%v", err, tc.refused)
+			}
+			if !tc.refused && err != nil {
+				t.Errorf("Decode: %v", err)
 			}
 		})
 	}
