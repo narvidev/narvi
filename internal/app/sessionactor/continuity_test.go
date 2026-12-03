@@ -2,6 +2,7 @@ package sessionactor
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
@@ -171,6 +172,55 @@ func TestRecapRequest(t *testing.T) {
 			t.Parallel()
 			if got := recapRequest(tc.row); got != tc.want {
 				t.Errorf("recapRequest = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestLineageNoticeText: the lineage notice says why the sandbox was
+// started fresh, by cause, that the agent's conversation and unpushed work
+// are not in the new one, and that its next turn carries the recap as an
+// earlier instance's report, not the agent's own memory (technical plan
+// §35.5). For a refused or downgraded restore whose own warning was
+// deduped, it is that warning's text with the sentence.
+func TestLineageNoticeText(t *testing.T) {
+	t.Parallel()
+	refusal := &snapshotRefusal{snapshotID: "snap-9", warning: "This session's sandbox was started fresh instead of from its last snapshot, snap-9: this session runs in shadow mode. " + snapshotRefusalLost}
+	tests := []struct {
+		name       string
+		cause      sandbox.LineageCause
+		refusal    *snapshotRefusal
+		snapshotID string
+		docker     bool
+		want       string
+	}{
+		{name: "no snapshot", cause: sandbox.LineageCauseNoSnapshot,
+			want: lineageNoSnapshotOpening + lineageLost + continuityRecapNotice},
+		{name: "a session that runs a container daemon", cause: sandbox.LineageCauseNoSnapshot, docker: true,
+			want: lineageDaemonOpening + lineageLost + continuityRecapNotice},
+		{name: "a rotation with no snapshot", cause: sandbox.LineageCauseRotationNoSnapshot, docker: true,
+			want: lineageRotationOpening + lineageLost + continuityRecapNotice},
+		{name: "a stuck gen, no snapshot recorded", cause: sandbox.LineageCauseStuckRespawn,
+			want: lineageStuckOpening + lineageLost + continuityRecapNotice},
+		{name: "a stuck gen, a snapshot recorded", cause: sandbox.LineageCauseStuckRespawn, snapshotID: "snap-slow",
+			want: "This session's sandbox did not come up in time, so a fresh one was started instead, not from its last snapshot, snap-slow. " +
+				lineageLost + continuityRecapNotice},
+		{name: "a downgrade whose own warning was deduped", cause: sandbox.LineageCauseRestoreDowngraded, refusal: refusal, snapshotID: "snap-9",
+			want: refusal.warning + continuityRecapNotice},
+		{name: "a refusal whose own warning was deduped", cause: sandbox.LineageCauseRestoreRefused, refusal: refusal,
+			want: refusal.warning + continuityRecapNotice},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := lineageNoticeText(tc.cause, tc.refusal, tc.snapshotID, tc.docker)
+			if got != tc.want {
+				t.Fatalf("lineageNoticeText =\n%q\nwant\n%q", got, tc.want)
+			}
+			for _, must := range []string{"not in the new sandbox.", "carries a recap of this session's earlier turns", "an earlier instance's report", "not as its own memory."} {
+				if !strings.Contains(got, must) {
+					t.Errorf("notice %q does not say %q", got, must)
+				}
 			}
 		})
 	}

@@ -9,7 +9,11 @@ package sandbox
 // keeps the provider's own object, so neither starts one. A restore of a
 // snapshot a fresh lineage minted before its recap reached it brings back
 // that fresh lineage's runtime, which never holds the recap whatever later
-// gens received: it is always marked, never announcing the loss again.
+// gens received: it is always marked, never announcing the loss again. A
+// retirement that discards a gen's context and announces it -- the review
+// checkout's, the repository-hooks gate's -- marks the gen it retires with
+// its own cause, and the spawn that replaces it is marked with that cause,
+// announcing nothing more.
 //
 // DecideFreshLineage is the one place that tells them apart. Its caller is
 // the claim that creates the gen, in the claim's own transaction: every
@@ -76,7 +80,19 @@ const (
 	// LineageCauseNoSnapshot: a dead gen with no snapshot to restore and
 	// nothing to resume.
 	LineageCauseNoSnapshot LineageCause = "no_snapshot"
+	// LineageCauseCheckoutRetired: the review checkout retired the replaced
+	// gen (§21.1), and its own warning announced the loss.
+	LineageCauseCheckoutRetired LineageCause = "checkout_retired"
+	// LineageCauseHooksRetired: the repository-hooks gate retired the
+	// replaced gen (§6.4), and its own warning announced the loss.
+	LineageCauseHooksRetired LineageCause = "hooks_retired"
 )
+
+// IsRetirement reports whether c is the cause a retirement records with
+// the mark it sets on the gen it retires.
+func (c LineageCause) IsRetirement() bool {
+	return c == LineageCauseCheckoutRetired || c == LineageCauseHooksRetired
+}
 
 // LineageFacts is what DecideFreshLineage decides on, read in the claim's
 // transaction, from the replaced row as it was before the claim's upsert.
@@ -93,6 +109,12 @@ type LineageFacts struct {
 	// pending: its fresh_lineage_gen equals its gen, so the loss of its
 	// context was announced and no recap has reached it yet.
 	ReplacedMarkPending bool
+	// ReplacedMarkRetirement is the cause a retirement recorded with the
+	// replaced row's pending mark (sandboxes.fresh_lineage_cause): the
+	// retirement's own warning announced the loss of that gen's context,
+	// and the gen was never a fresh lineage. LineageCauseNone when a claim
+	// set the mark, or none is pending. Read only for a spawn.
+	ReplacedMarkRetirement LineageCause
 	// Refusal is the restore this claim refused, if any.
 	Refusal LineageRefusal
 	// Rotating is true when the replaced gen was rotating (§35.3).
@@ -109,9 +131,10 @@ type LineageFacts struct {
 }
 
 // LineageDecision is DecideFreshLineage's answer. A mark is announced,
-// carried, or -- for a restore of an unrecapped snapshot over a gen that
-// owes nothing -- neither: the lineage's loss was announced when it began,
-// and the restored gen owes its recap again.
+// carried, or neither: for a restore of an unrecapped snapshot over a gen
+// that owes nothing, the lineage's loss was announced when it began, and
+// the restored gen owes its recap again; for a spawn that replaces a gen a
+// retirement marked, the retirement's own warning announced the loss.
 type LineageDecision struct {
 	// Mark is true when the new gen starts a fresh lineage, or restores
 	// one's unrecapped runtime: it is marked, and the first turn
@@ -121,8 +144,9 @@ type LineageDecision struct {
 	// fresh spawn whose replaced gen's loss was not already announced.
 	Announce bool
 	// Carried is true when the mark is carried over from a replaced gen
-	// whose own mark is still pending: its loss was announced once, and no
-	// recap reached it.
+	// that was itself a fresh lineage whose mark is still pending: its loss
+	// was announced once, and no recap reached it. A mark a retirement set
+	// is not carried: that loss is a new one, announced by the retirement.
 	Carried bool
 	// Cause is why the claim is marked; empty when it is not.
 	Cause LineageCause
@@ -138,8 +162,10 @@ type LineageDecision struct {
 //  2. a resume: not marked;
 //  3. the session's first gen: not marked, there is nothing to lose;
 //  4. no turn was dispatched to an earlier gen: not marked, likewise;
-//  5. the replaced gen's mark is pending: marked and carried, not
-//     announced again, with the cause rows 6 to 10 give;
+//  5. the replaced gen's mark is pending: marked, not announced again --
+//     when a retirement set it, whose own warning announced the loss, with
+//     the retirement's cause and not carried; otherwise carried, with the
+//     cause rows 6 to 10 give;
 //  6. a restore refused, its snapshot cleared: restore_refused;
 //  7. a restore downgraded, its snapshot kept: restore_downgraded;
 //  8. the replaced gen was rotating: rotation_no_snapshot;
@@ -157,6 +183,9 @@ func DecideFreshLineage(f LineageFacts) LineageDecision {
 	}
 	if f.Claim != LineageClaimSpawn || f.FirstGen || !f.PriorTurnDispatched {
 		return LineageDecision{}
+	}
+	if f.ReplacedMarkPending && f.ReplacedMarkRetirement.IsRetirement() {
+		return LineageDecision{Mark: true, Cause: f.ReplacedMarkRetirement}
 	}
 	cause := freshLineageCause(f)
 	if f.ReplacedMarkPending {

@@ -820,9 +820,11 @@ func TestRunwayRotation_AFailedAttemptNeverBecomesARestorePoint(t *testing.T) {
 // TestRunwayRotation_FallbackWarningNamesTheSnapshot: the fallback is a
 // persisted session warning, once, at the new gen, under
 // sandbox_rotation_fallback:{retired gen}, naming the snapshot restored and
-// when it was taken -- stored for the timeline, posted to no channel. The
-// restore is a restore (RestoreFromSnapshot, never CreateSandbox), so it
-// is no fresh lineage. An evaluation after it writes no second warning.
+// when it was taken -- stored for the timeline, posted to no channel. It
+// rewinds the agent's context, so its scope is continuity (technical plan
+// §35.5). The restore is a restore (RestoreFromSnapshot, never
+// CreateSandbox), so it is no fresh lineage and no lineage notice is
+// written beside it. An evaluation after it writes no second warning.
 func TestRunwayRotation_FallbackWarningNamesTheSnapshot(t *testing.T) {
 	ctx := context.Background()
 	rig := newRunwayRig(ctx, t, runwayRigOptions{runway: 10 * time.Minute,
@@ -832,6 +834,13 @@ func TestRunwayRotation_FallbackWarningNamesTheSnapshot(t *testing.T) {
 
 	if n := countRows(ctx, t, rig.pool, `SELECT count(*) FROM outbox WHERE session_id = $1`, rig.sessionID); n != 0 {
 		t.Fatalf("%d outbox rows, want none: the warning is the session's timeline alone", n)
+	}
+	if n := countRows(ctx, t, rig.pool, `SELECT count(*) FROM events WHERE session_id = $1 AND type = 'warning'
+		AND message_id = $2 AND payload->>'scope' = 'continuity'`, rig.sessionID, rotationFallbackMessageIDPrefix+"1"); n != 1 {
+		t.Fatalf("%d fallback warnings with scope continuity, want 1", n)
+	}
+	if n := countRows(ctx, t, rig.pool, `SELECT count(*) FROM events WHERE session_id = $1 AND type = 'warning'`, rig.sessionID); n != 1 {
+		t.Fatalf("%d warnings, want the fallback alone: a restore writes no lineage notice", n)
 	}
 	rig.bootGen(ctx, t, 2)
 	settle(ctx, t, rig.actor)

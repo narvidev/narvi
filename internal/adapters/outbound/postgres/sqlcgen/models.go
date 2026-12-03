@@ -2401,6 +2401,7 @@ type Sandbox struct {
 	SnapshotConversationRecordedID *string              `json:"snapshot_conversation_recorded_id"`
 	FreshLineageGen                *int32               `json:"fresh_lineage_gen"`
 	SnapshotRecapOwedID            *string              `json:"snapshot_recap_owed_id"`
+	FreshLineageCause              *string              `json:"fresh_lineage_cause"`
 }
 
 type SandboxHistory struct {

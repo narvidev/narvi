@@ -76,10 +76,20 @@ func (s *SandboxStore) MarkBootEvidence(ctx context.Context, sessionID pgtype.UU
 }
 
 // MarkFreshLineage marks gen, when it is still the sandbox's live gen, as a
-// fresh lineage whose recap is still owed (technical plan §35.5) -- see
-// MarkSandboxFreshLineage's own generated doc comment.
+// fresh lineage whose recap is still owed (technical plan §35.5), as the
+// claim that creates it does, with no cause -- see MarkSandboxFreshLineage's
+// own generated doc comment.
 func (s *SandboxStore) MarkFreshLineage(ctx context.Context, sessionID pgtype.UUID, gen int32) error {
 	return s.q.MarkSandboxFreshLineage(ctx, sqlcgen.MarkSandboxFreshLineageParams{SessionID: sessionID, Gen: gen})
+}
+
+// MarkFreshLineageRetired marks gen, when it is still the sandbox's live
+// gen, as a retirement that announced the loss of its context does,
+// recording the retirement's cause with the mark
+// (sandboxes.fresh_lineage_cause), so the claim that replaces it is marked
+// under that cause (technical plan §35.5).
+func (s *SandboxStore) MarkFreshLineageRetired(ctx context.Context, sessionID pgtype.UUID, gen int32, cause string) error {
+	return s.q.MarkSandboxFreshLineage(ctx, sqlcgen.MarkSandboxFreshLineageParams{SessionID: sessionID, Gen: gen, Cause: &cause})
 }
 
 // ClearFreshLineageOnReach clears gen's fresh-lineage mark once the prompt

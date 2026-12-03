@@ -162,6 +162,8 @@ type lineageRigOptions struct {
 	noSandbox bool
 	// seed runs once the sandbox is created, before the actor is hydrated.
 	seed func(ctx context.Context, t *testing.T, rig *lineageRig)
+	// broadcaster receives what the actor sends open pages; none when nil.
+	broadcaster ports.EventBroadcaster
 }
 
 func newLineageRig(ctx context.Context, t *testing.T, opts lineageRigOptions) *lineageRig {
@@ -193,7 +195,7 @@ func newLineageRig(ctx context.Context, t *testing.T, opts lineageRigOptions) *l
 	if opts.seed != nil {
 		opts.seed(ctx, t, rig)
 	}
-	r, err := NewRegistry(ctx, pool, platform.DefaultTimeouts(), nil, rig.commander, rig.provider, "http://localhost:8080", nil, nil, "", nil, false)
+	r, err := NewRegistry(ctx, pool, platform.DefaultTimeouts(), opts.broadcaster, rig.commander, rig.provider, "http://localhost:8080", nil, nil, "", nil, false)
 	if err != nil {
 		t.Fatalf("NewRegistry: %v", err)
 	}
@@ -438,7 +440,7 @@ func freshLineageCounts(ctx context.Context, t *testing.T) map[string]int64 {
 	out := map[string]int64{}
 	for _, cause := range []sandbox.LineageCause{sandbox.LineageCauseNoSnapshot, sandbox.LineageCauseRotationNoSnapshot,
 		sandbox.LineageCauseRestoreRefused, sandbox.LineageCauseRestoreDowngraded, sandbox.LineageCauseStuckRespawn,
-		sandbox.LineageCauseUnrecappedSnapshot} {
+		sandbox.LineageCauseUnrecappedSnapshot, sandbox.LineageCauseCheckoutRetired, sandbox.LineageCauseHooksRetired} {
 		for _, carried := range []bool{false, true} {
 			key := string(cause)
 			if carried {
