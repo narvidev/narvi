@@ -63,7 +63,9 @@ import (
 // distinctly only so a maintainer reading turns.prompt later can tell
 // which of §8.2's three manual surfaces actually triggered a given
 // turn.
-const manualRetriggerPromptText = "Manual re-review requested via the web review button."
+// The text lives in reviewcontext, beside the composition every review
+// lane shares, so the review bench (§21.5) hashes what is sent.
+const manualRetriggerPromptText = reviewcontext.ManualRetriggerPromptText
 
 // RetriggerReview backs POST /api/sessions/{sessionID}/review/retrigger.
 // 404 if sessionID doesn't exist; 400 if it exists but was never created
@@ -170,7 +172,9 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 			return
 		}
 
-		prompt := manualRetriggerPromptText
+		// blocks collects the context blocks prepended to the base text,
+		// composed once, below, by reviewcontext.PrependReviewBlocks.
+		var blocks reviewcontext.ReviewPromptBlocks
 		// (§22.3): prepend this repo's own currently-active
 		// learned false-positive patterns BEFORE the already-answered
 		// facts below -- "injected into every review pass, first pass and
@@ -183,9 +187,7 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 		var advisory string
 		if falsePositivePatterns != nil {
 			advisory = reviewcontext.FetchFalsePositivePatterns(ctx, logger, falsePositivePatterns, prSession.RepoFullName)
-			if advisory != "" {
-				prompt = advisory + prompt
-			}
+			blocks.Advisory = advisory
 		}
 		// (§22.1)/(§22.1.2 retirement, this Step): prepend
 		// this PR's own already-answered facts (open+rebutted
@@ -295,9 +297,7 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 				Title:        prCtx.Title,
 				PRNumber:     prSession.PrNumber,
 			})
-			if archBlock != "" {
-				prompt = archBlock + prompt
-			}
+			blocks.PriorDecisions = archBlock
 			if recJSON, marshalErr := json.Marshal(injected); marshalErr != nil {
 				logger.Warn("httpapi: marshal knowledge injected-ids record failed, turn will carry review_knowledge_mode but no review_knowledge_decision", "error", marshalErr, "repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
 			} else {
@@ -377,12 +377,11 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 		// so the final prompt text order is unchanged from before this
 		// Step.
 		if reviewFindings != nil {
-			if alreadyAnswered := reviewcontext.FetchAlreadyAnswered(ctx, logger, reviewFindings, prSession.RepoFullName, prSession.PrNumber, prCtx.ChangedPaths, prCtx.DiffTruncated); alreadyAnswered != "" {
-				prompt = alreadyAnswered + prompt
-			}
+			blocks.AlreadyAnswered = reviewcontext.FetchAlreadyAnswered(ctx, logger, reviewFindings, prSession.RepoFullName, prSession.PrNumber, prCtx.ChangedPaths, prCtx.DiffTruncated)
 		}
+		prompt := reviewcontext.PrependReviewBlocks(blocks, manualRetriggerPromptText)
 		if havePrCtx {
-			prompt = review.RenderTurnPrompt(prompt, prCtx)
+			prompt = reviewcontext.ComposeReviewTurnPrompt(blocks, manualRetriggerPromptText, prCtx)
 		}
 		reviewDepthStr := string(flooredDepth)
 		triageModelID, triageEffort := domainreviewtriage.ModelAndEffort(flooredDepth, reviewModelDeep)

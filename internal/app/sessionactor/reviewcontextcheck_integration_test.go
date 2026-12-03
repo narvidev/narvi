@@ -238,7 +238,7 @@ func seedAttempt(ctx context.Context, t *testing.T, f *holdFixture, trigger *str
 func seedAttemptOf(ctx context.Context, t *testing.T, f *holdFixture, trigger *string, recorded []byte, head string, secsAgo int) sqlcgen.Turn {
 	t.Helper()
 	// The prompt names the head it was built for, so a send of it shows.
-	prompt := AutoRetriggerPromptText + " Head: " + head
+	prompt := autoRetriggerPromptText + " Head: " + head
 	created, err := f.turns.Create(ctx, sqlcgen.CreateTurnParams{
 		SessionID: f.sessionID, Status: sqlcgen.TurnStatusPending, Prompt: &prompt,
 		ReviewHeadSha: &head, ReviewVerdictContext: recorded,

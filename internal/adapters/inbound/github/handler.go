@@ -817,12 +817,13 @@ func NewHandler(coalescer *SessionCoalescer, deliveries *postgres.WebhookDeliver
 		// alongside the arch-decisions fetch, once prCtx resolves -- can
 		// see both this block and archBlock together, per that metric's
 		// own "split into three numbers" requirement.
+		// blocks collects the context blocks prepended to the comment,
+		// composed once, below, by reviewcontext.PrependReviewBlocks.
+		var blocks reviewcontext.ReviewPromptBlocks
 		var advisory string
 		if cfg.FalsePositivePatterns != nil {
 			advisory = reviewcontext.FetchFalsePositivePatterns(ctx, logger, cfg.FalsePositivePatterns, m.RepoFullName)
-			if advisory != "" {
-				m.CommentBody = advisory + m.CommentBody
-			}
+			blocks.Advisory = advisory
 		}
 		// fetchedHeadSHA is
 		// captured OUTSIDE the block below so it survives to the
@@ -905,9 +906,7 @@ func NewHandler(coalescer *SessionCoalescer, deliveries *postgres.WebhookDeliver
 				Title:        prCtx.Title,
 				PRNumber:     m.PRNumber,
 			})
-			if archBlock != "" {
-				m.CommentBody = archBlock + m.CommentBody
-			}
+			blocks.PriorDecisions = archBlock
 			if recJSON, marshalErr := json.Marshal(injected); marshalErr != nil {
 				logger.Warn("github: marshal knowledge injected-ids record failed, turn will carry review_knowledge_mode but no review_knowledge_decision", "error", marshalErr, "repo", m.RepoFullName, "pr_number", m.PRNumber)
 			} else {
@@ -991,12 +990,12 @@ func NewHandler(coalescer *SessionCoalescer, deliveries *postgres.WebhookDeliver
 		// the LAST block prepended before RenderTurnPrompt below, so the
 		// final prompt text order is unchanged from before this Step.
 		if cfg.ReviewFindings != nil {
-			if alreadyAnswered := reviewcontext.FetchAlreadyAnswered(ctx, logger, cfg.ReviewFindings, m.RepoFullName, m.PRNumber, prCtx.ChangedPaths, prCtx.DiffTruncated); alreadyAnswered != "" {
-				m.CommentBody = alreadyAnswered + m.CommentBody
-			}
+			blocks.AlreadyAnswered = reviewcontext.FetchAlreadyAnswered(ctx, logger, cfg.ReviewFindings, m.RepoFullName, m.PRNumber, prCtx.ChangedPaths, prCtx.DiffTruncated)
 		}
 		if havePrCtx {
-			m.CommentBody = review.RenderTurnPrompt(m.CommentBody, prCtx)
+			m.CommentBody = reviewcontext.ComposeReviewTurnPrompt(blocks, m.CommentBody, prCtx)
+		} else {
+			m.CommentBody = reviewcontext.PrependReviewBlocks(blocks, m.CommentBody)
 		}
 		reviewDepthStr := string(flooredDepth)
 		triageModelID, triageEffort := domainreviewtriage.ModelAndEffort(flooredDepth, coalescer.ReviewModelDeep)

@@ -1,10 +1,17 @@
 {
   "prompts": {
     "already-answered": "sha256:19dcd79e358a8c2fdd6b5a58239513d3ff17cd1d835916c1c95c27126f30477a",
+    "false-positive-advisory": "sha256:b2b79592a68fda2ac1005701ee7fcca5ef7fddb4313b18b12ecddf0b0e28616f",
     "instruction-deep": "sha256:4dd8d5fc88daebd4bf4bada8187ee1a1353f9ce159edbdbab860af6b41481f6f",
     "instruction-light": "sha256:3667685e78454bc3f44754a325a4bbeb4839679ba2673d5b580126f9a4452a0b",
-    "rereview": "sha256:d905432e09d4e3ea2eb624301299f4b6ce35fb0705c610e62660d4130d8090b2",
-    "subagents": "sha256:e1abc112cabc860f393ca52af23bc7ba02d7588e58d0493063b1d0b6de4a5278"
+    "instruction-minimal": "sha256:5bf3b0990f565d228e1c02f501f78e1949b058e7dba37f7404c84923f6f855c2",
+    "instruction-no-description": "sha256:a3a01ddbed06e0466a84b408ed19d10056e515c2ac6e23965598a058922bef67",
+    "prior-decisions": "sha256:ea57c3141de490a6d29fd4c3236ec3f25b0314fb98b6d0ea9aeb0ad467d350c7",
+    "rereview-automatic": "sha256:cf4a0dd6be7ab22097691640d7bdba44bd0d6bb0389a97148ec369b2e129e840",
+    "rereview-label": "sha256:8d98e32e17d670f2764e58e16ce1770f8a090f9cb948e338e11bc4a31a15fd09",
+    "rereview-manual": "sha256:d757c03ed3a13b3579155d18f73341f5418bb12249b355ce9eed69c786fbae20",
+    "subagents": "sha256:e1abc112cabc860f393ca52af23bc7ba02d7588e58d0493063b1d0b6de4a5278",
+    "subagents-default-counter-reviewer": "sha256:9aa4c3124807eabb33628e27aa69852c2d05acd531be74c214a191000031e034"
   },
-  "combined": "sha256:bfd17c473da5c5b20e43305dbe5064004ed8ce317f0fb85645771387ca5dd9e8"
+  "combined": "sha256:8a514e347d45195b757e726d23c8284a7eae07b02543b2ce3cb2eeef77223730"
 }

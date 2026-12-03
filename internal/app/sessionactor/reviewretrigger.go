@@ -165,16 +165,16 @@ import (
 // that can still create a turn only below it.
 const ReviewAutoRetriggerBudget = 10
 
-// AutoRetriggerPromptText is this feature's own fixed, deterministically-
+// autoRetriggerPromptText is this feature's own fixed, deterministically-
 // synthesized turn prompt -- a webhook-driven re-review carries no human
 // text at all, so any wording here is rendered server-side, never
 // model-generated, mirroring httpapi's own manualRetriggerPromptText
 // constant exactly in kind (a plain, fixed string) -- worded distinctly
 // only so a maintainer reading turns.prompt later can tell which of this
-// session's re-trigger paths actually produced a given turn. Exported so
-// the review bench's prompt hash (internal/evalbench, §21.5) renders the
-// re-review prompt from this one definition.
-const AutoRetriggerPromptText = "Automatic re-review triggered: new commits were pushed to this pull request."
+// session's re-trigger paths actually produced a given turn. The text
+// lives in reviewcontext, beside the composition every review lane shares,
+// so the review bench (internal/evalbench, §21.5) hashes what is sent.
+const autoRetriggerPromptText = reviewcontext.AutoRetriggerPromptText
 
 // autoRetriggerBudgetExhaustedBodyFormat renders §24.6's own one-time
 // budget-exhausted notice -- a fixed, deterministic template (never
@@ -293,7 +293,7 @@ func (a *Actor) handleReviewRetriggerDebounceTimer(ctx context.Context) error {
 			// own, the prompt composed for it -- composeReviewTurn, the one
 			// composition this package's review turns share (the owed
 			// request's re-run is the other, owedreviewrequest.go).
-			composed := a.composeReviewTurn(ctx, decision.repoFullName, decision.prNumber, reviewCtx, AutoRetriggerPromptText)
+			composed := a.composeReviewTurn(ctx, decision.repoFullName, decision.prNumber, reviewCtx, autoRetriggerPromptText)
 			prompt, reviewCtx = composed.prompt, composed.reviewCtx
 			decision.finalReviewDepth = composed.reviewDepth
 			decision.reviewDepthDecisionJSON = composed.reviewDepthDecisionJSON
@@ -332,7 +332,7 @@ type composedReviewTurn struct {
 // inserts for repoFullName's pull request prNumber, from reviewCtx -- the
 // live read the turn is anchored to -- and composes its prompt from
 // baseText, the lane's own sentence: the automatic re-review's
-// (AutoRetriggerPromptText), or a person's request's own text when its
+// (autoRetriggerPromptText), or a person's request's own text when its
 // re-run is composed for the head the pull request has now
 // (owedreviewrequest.go). Called with no transaction open, after the
 // live read: composeAutoRetriggerPrompt's false-positive fetch writes a hit
@@ -965,7 +965,7 @@ func (a *Actor) reviewSessionHasAwaitingApprovalPlan(ctx context.Context, tx pgx
 // composeReviewTurn, which the owed request's re-run calls too
 // (owedreviewrequest.go). Prepends
 // §22.3's own learned false-positive advisory block, then §22.1's own
-// already-answered-facts block, to baseText -- AutoRetriggerPromptText for
+// already-answered-facts block, to baseText -- autoRetriggerPromptText for
 // this lane, a person's own request text for a re-run -- exactly like
 // httpapi.RetriggerReview's own manual-button lane and internal/adapters/
 // inbound/github/handler.go's own mention/label lane already do -- before
@@ -976,7 +976,8 @@ func (a *Actor) reviewSessionHasAwaitingApprovalPlan(ctx context.Context, tx pgx
 // positive is the strongest suppressant of that exact loop). Only THEN
 // calls review.RenderTurnPrompt with reviewCtx, mirroring both of those
 // callers' own identical ordering (prepend context blocks, then render
-// diff/stack/verdict-tool-instructions last).
+// diff/stack/verdict-tool-instructions last) -- all three through the one
+// composition, reviewcontext.ComposeReviewTurnPrompt.
 //
 // Deliberately called here, not inside insertAutoRetriggerTurn: this
 // function calls reviewcontext.FetchFalsePositivePatterns, whose own
@@ -996,11 +997,9 @@ func (a *Actor) reviewSessionHasAwaitingApprovalPlan(ctx context.Context, tx pgx
 // reviewDepthDecisionJSON's own identical "computed here, stored on
 // decision" shape.
 func (a *Actor) composeAutoRetriggerPrompt(ctx context.Context, repoFullName string, prNumber int32, reviewCtx review.PreFetchedContext, baseText string, archTags, archRoots []string) (string, []byte) {
-	prompt := baseText
+	var blocks reviewcontext.ReviewPromptBlocks
 	advisory := reviewcontext.FetchFalsePositivePatterns(ctx, a.logger, a.stores.falsePositivePattern, repoFullName)
-	if advisory != "" {
-		prompt = advisory + prompt
-	}
+	blocks.Advisory = advisory
 	// (§31.6 item 1): placed between the advisory and already-answered
 	// blocks above/below, mirroring the OTHER two review-turn producers'
 	// own identical relative ordering (handler.go, httpapi/
@@ -1020,9 +1019,7 @@ func (a *Actor) composeAutoRetriggerPrompt(ctx context.Context, repoFullName str
 			Title:        reviewCtx.Title,
 			PRNumber:     prNumber,
 		})
-		if archBlock != "" {
-			prompt = archBlock + prompt
-		}
+		blocks.PriorDecisions = archBlock
 		if recJSON, marshalErr := json.Marshal(injected); marshalErr != nil {
 			a.logger.Warn("sessionactor: marshal knowledge injected-ids record failed, turn will carry review_knowledge_mode but no review_knowledge_decision", "error", marshalErr, "repo_full_name", repoFullName, "pr_number", prNumber)
 		} else {
@@ -1032,10 +1029,8 @@ func (a *Actor) composeAutoRetriggerPrompt(ctx context.Context, repoFullName str
 	// (§31.2's own "instrumented trigger"): the token gauge, mirrors
 	// handler.go's own identical call site.
 	reviewcontext.RecordKnowledgeBlockTokens(ctx, advisory, archBlock)
-	if alreadyAnswered := reviewcontext.FetchAlreadyAnswered(ctx, a.logger, a.stores.reviewFinding, repoFullName, prNumber, reviewCtx.ChangedPaths, reviewCtx.DiffTruncated); alreadyAnswered != "" {
-		prompt = alreadyAnswered + prompt
-	}
-	return review.RenderTurnPrompt(prompt, reviewCtx), knowledgeDecisionJSON
+	blocks.AlreadyAnswered = reviewcontext.FetchAlreadyAnswered(ctx, a.logger, a.stores.reviewFinding, repoFullName, prNumber, reviewCtx.ChangedPaths, reviewCtx.DiffTruncated)
+	return reviewcontext.ComposeReviewTurnPrompt(blocks, baseText, reviewCtx), knowledgeDecisionJSON
 }
 
 // insertAutoRetriggerTurn is §24.3 step 4's own turn creation -- CANNOT
