@@ -336,10 +336,11 @@ jobs:
   # recorded run, reading the recorded set's source: evals/prompt-hashes.json
   # (a review prompt), evals/target.json (a model, effort or the runtime;
   # TestTarget_PinsTheRuntimeVersion ties the runtime to its pin), the
-  # extension lockfile target.json names, and reviewtriage's costbudget.go
-  # and modeleffort.go (the optional passes' budget check and the model and
-  # effort per depth, which move no depth and no prompt hash) need a live
-  # run; the rest of internal/domain/reviewtriage/ outside its tests makes
+  # extension lockfile target.json names, reviewtriage's costbudget.go,
+  # modeleffort.go and config.go, and the sandbox agent's cost-budget server
+  # (the optional passes' budget, its default and its check, and the model
+  # and effort per depth, which move no depth and no prompt hash) need a
+  # live run; the rest of internal/domain/reviewtriage/ outside its tests makes
   # "not measured" only the cases whose recomputed depth moves;
   # evals/cases/ makes each changed case "not measured" and leaves an added
   # one "not run", the others still measured under a live set (under the
@@ -381,12 +382,12 @@ jobs:
           source="$(jq -r '.source' evals/recorded/set.json)"
           # The cost-budget check and the model and effort resolution change
           # the review without moving a depth or a prompt hash.
-          stamp=(evals/prompt-hashes.json evals/target.json internal/domain/reviewtriage/costbudget.go internal/domain/reviewtriage/modeleffort.go)
+          stamp=(evals/prompt-hashes.json evals/target.json internal/domain/reviewtriage/costbudget.go internal/domain/reviewtriage/modeleffort.go internal/domain/reviewtriage/config.go cmd/sandbox-agent/reviewcostbudgetserver.go)
           if [ -n "$lock" ]; then
             stamp+=("$lock")
           fi
           stampChanged="$(git diff --name-only HEAD^1 HEAD -- "${stamp[@]}")"
-          triageChanged="$(git diff --name-only HEAD^1 HEAD -- internal/domain/reviewtriage ':(exclude)*_test.go' ':(exclude)internal/domain/reviewtriage/costbudget.go' ':(exclude)internal/domain/reviewtriage/modeleffort.go')"
+          triageChanged="$(git diff --name-only HEAD^1 HEAD -- internal/domain/reviewtriage ':(exclude)*_test.go' ':(exclude)internal/domain/reviewtriage/costbudget.go' ':(exclude)internal/domain/reviewtriage/modeleffort.go' ':(exclude)internal/domain/reviewtriage/config.go')"
           casesChanged="$(git diff --name-only HEAD^1 HEAD -- evals/cases)"
           recordedChanged="$(git diff --name-only HEAD^1 HEAD -- evals/recorded)"
           if [ -z "$stampChanged$triageChanged$casesChanged$recordedChanged" ]; then

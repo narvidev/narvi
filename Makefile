@@ -417,7 +417,8 @@ contracts-compat:
 # eval-triage (§21.5, evals/README.md): writes each review-bench case's
 # full diff, git diff <base>...<head> (the compare GitHub serves: Myers,
 # a/ and b/ prefixes, renames found, three lines of context), into a temp
-# dir with every diff option a git config could change pinned, and has
+# dir with every diff option a git config could change pinned (attributes
+# included: no global or system attributes file is read), and has
 # narvi-eval recompute every case's triage signals from it with
 # production's parsers. The required checks job runs it. Fails on a commit it cannot read (fetch the
 # case's fetchRef first) or on a mismatch; EVAL_TRIAGE_UPDATE=1 rewrites
@@ -428,7 +429,7 @@ eval-triage:
 	for f in evals/cases/*.json; do \
 		id="$$(basename "$$f" .json)"; \
 		base="$$(jq -r .base "$$f")"; head="$$(jq -r .head "$$f")"; \
-		git -c diff.algorithm=myers -c diff.indentHeuristic=true -c diff.srcPrefix=a/ -c diff.dstPrefix=b/ \
+		GIT_ATTR_NOSYSTEM=1 git -c core.attributesFile=/dev/null -c diff.algorithm=myers -c diff.indentHeuristic=true -c diff.srcPrefix=a/ -c diff.dstPrefix=b/ \
 			-c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.relative=false \
 			-c diff.renames=true -c diff.renameLimit=0 -c diff.context=3 -c diff.interHunkContext=0 \
 			-c diff.suppressBlankEmpty=false -c diff.ignoreSubmodules=none -c core.quotePath=true \
