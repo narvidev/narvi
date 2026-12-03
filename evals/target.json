@@ -1,0 +1,17 @@
+{
+  "light": {
+    "model": null,
+    "effort": null
+  },
+  "deep": {
+    "model": null,
+    "effort": "high",
+    "counterReviewerModel": null
+  },
+  "runtime": {
+    "name": "opencode",
+    "version": "1.17.15"
+  },
+  "extensionLockfile": null,
+  "policyVersion": ""
+}

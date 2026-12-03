@@ -1,0 +1,160 @@
+{
+  "id": "upload-confirm-event-id-order",
+  "kind": "review",
+  "title": "feat(httpapi): mint/confirm/content upload endpoints, both auth variants",
+  "pullRequest": 161,
+  "fetchRef": "refs/heads/main",
+  "base": "90a77bf993e74d2d9f5b15c9156e1a5cd90c11b8",
+  "head": "2b8a1c97ac497b60a765b2a46798d1b33fc24b6d",
+  "triage": {
+    "additions": 1069,
+    "deletions": 10,
+    "changedPaths": [
+      "internal/adapters/inbound/httpapi/turn.go",
+      "internal/adapters/inbound/httpapi/uploadconfirm.go",
+      "internal/adapters/inbound/httpapi/uploadcontent.go",
+      "internal/adapters/inbound/httpapi/uploadcore.go",
+      "internal/adapters/inbound/httpapi/uploadmint.go",
+      "internal/adapters/outbound/postgres/queries/artifacts.sql",
+      "internal/adapters/outbound/postgres/sqlcgen/artifacts.sql.go",
+      "internal/app/ports/notifier.go",
+      "internal/domain/authz/action.go",
+      "internal/domain/authz/authorize.go"
+    ],
+    "fileLines": [
+      {
+        "path": "internal/adapters/inbound/httpapi/turn.go",
+        "oldPath": "",
+        "added": 84,
+        "deleted": 4
+      },
+      {
+        "path": "internal/adapters/inbound/httpapi/uploadconfirm.go",
+        "oldPath": "",
+        "added": 365,
+        "deleted": 0
+      },
+      {
+        "path": "internal/adapters/inbound/httpapi/uploadcontent.go",
+        "oldPath": "",
+        "added": 139,
+        "deleted": 0
+      },
+      {
+        "path": "internal/adapters/inbound/httpapi/uploadcore.go",
+        "oldPath": "",
+        "added": 117,
+        "deleted": 0
+      },
+      {
+        "path": "internal/adapters/inbound/httpapi/uploadmint.go",
+        "oldPath": "",
+        "added": 310,
+        "deleted": 0
+      },
+      {
+        "path": "internal/adapters/outbound/postgres/queries/artifacts.sql",
+        "oldPath": "",
+        "added": 10,
+        "deleted": 3
+      },
+      {
+        "path": "internal/adapters/outbound/postgres/sqlcgen/artifacts.sql.go",
+        "oldPath": "",
+        "added": 12,
+        "deleted": 3
+      },
+      {
+        "path": "internal/app/ports/notifier.go",
+        "oldPath": "",
+        "added": 14,
+        "deleted": 0
+      },
+      {
+        "path": "internal/domain/authz/action.go",
+        "oldPath": "",
+        "added": 14,
+        "deleted": 0
+      },
+      {
+        "path": "internal/domain/authz/authorize.go",
+        "oldPath": "",
+        "added": 4,
+        "deleted": 0
+      }
+    ]
+  },
+  "defects": [
+    {
+      "id": "event-id-drawn-before-session-lock",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "Upload confirmation appends its event in its own transaction, outside the session row lock, so its id, drawn before the foreign-key lock wait, can commit after a higher id and id-cursor readers skip it.",
+      "confirmedBy": "#325's reproduction (T4 failing on the unchanged query)",
+      "fixedBy": "dc98d4c3b668b568083ec25e0d69609c02757f90",
+      "locations": [
+        {
+          "path": "internal/adapters/inbound/httpapi/uploadconfirm.go",
+          "startLine": 179,
+          "endLine": 184
+        },
+        {
+          "path": "internal/adapters/inbound/httpapi/uploadconfirm.go",
+          "startLine": 121,
+          "endLine": 126
+        }
+      ]
+    },
+    {
+      "id": "permanent-stat-error-destroys-upload",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "A permanent storage error other than not-found during confirmation marks the upload verification_failed and enqueues a blob_delete, destroying an upload that may be intact.",
+      "confirmedBy": "#161, fixed before merge (fail-safe confirm errors)",
+      "fixedBy": "8977f61dcbdd7bdd4af5e9f9cba07db98023d9b3",
+      "locations": [
+        {
+          "path": "internal/adapters/inbound/httpapi/uploadconfirm.go",
+          "startLine": 241,
+          "endLine": 245
+        },
+        {
+          "path": "internal/adapters/inbound/httpapi/uploadconfirm.go",
+          "startLine": 190,
+          "endLine": 203
+        }
+      ]
+    },
+    {
+      "id": "upload-name-injected-into-prompt",
+      "severity": "high",
+      "severityRecorded": false,
+      "statement": "Mint accepts filename and contentType unvalidated and the turn injects them raw into the prompt, so a name can break the attachment fence, or carry the bearer placeholder the sandbox replaces with its token.",
+      "confirmedBy": "#161, fixed before merge (prompt-injection and bearer-leak)",
+      "fixedBy": "8977f61dcbdd7bdd4af5e9f9cba07db98023d9b3",
+      "locations": [
+        {
+          "path": "internal/adapters/inbound/httpapi/uploadmint.go",
+          "startLine": 89,
+          "endLine": 94
+        },
+        {
+          "path": "internal/adapters/inbound/httpapi/turn.go",
+          "startLine": 542,
+          "endLine": 544
+        },
+        {
+          "path": "internal/adapters/inbound/httpapi/turn.go",
+          "startLine": 570,
+          "endLine": 570
+        },
+        {
+          "path": "cmd/sandbox-agent/reviewverdicttoolprompt.go",
+          "startLine": 83,
+          "endLine": 83
+        }
+      ]
+    }
+  ],
+  "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head. Head is a commit of #161, merged into main; this handler is the first event writer outside the session actor's row lock. It is routed later in #161 (a18ecc00). #325 reproduced the defect and fixed the query; it recorded no severity. The two defects fixed by 8977f61d were found inside #161 before it merged and recorded with no severity."
+}

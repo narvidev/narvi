@@ -940,6 +940,12 @@ const openCodeRuntimeVersionEnvVarName = "NARVI_OPENCODE_RUNTIME_VERSION"
 // this equality is not mechanically guaranteed to survive.
 const defaultOpenCodeRuntimeVersion = "1.17.15"
 
+// DefaultOpenCodeRuntimeVersion returns defaultOpenCodeRuntimeVersion.
+// The review bench's target (evals/target.json, §21.5) is pinned to it by
+// a test, so a pull request that bumps the pinned runtime also changes the
+// target, and is named as needing a live run.
+func DefaultOpenCodeRuntimeVersion() string { return defaultOpenCodeRuntimeVersion }
+
 // linearWebhookSecretEnvVarName, linearOAuthClientIDEnvVarName, and
 // linearOAuthClientSecretEnvVarName are the env vars Load reads for
 // §8.10's ("Linear ingress") Linear wiring. All three are required --

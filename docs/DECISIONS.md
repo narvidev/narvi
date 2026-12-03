@@ -54,6 +54,25 @@ to adopt, and an entry that leaves with `reject` and a reason has done its job.
 | What a session created over MCP records as its source | **`spawn_source = mcp`** (2026-09-28), set by the server from the MCP grant the /mcp authentication attaches, never from the request or the principal's credential type; opened among the contracts' open enums by a prior PR, then the migration. Rejected: recording it as `web`, which makes an MCP client's sessions indistinguishable from the browser's | Step 183, §43.1 |
 | Whether the MCP surface is braked per grant (row 182's owner decision D5, which deferred it to row 183) | **Adopt** (2026-09-29), with the first tool that writes: `POST /mcp` is braked per grant after the bearer gate, a burst of 30 calls then one a second, answered `429` before anything runs; and `narvi_create_session` is braked per grant on its own, a burst of 5 calls then one a minute, a same-key retry counting as a call, since each session spends on models. Both are in memory, per replica, logged and never audited. Rejected: keying by client network, which brakes everyone behind one proxy as one; and no brake, which leaves nothing to bound a runaway client that can start sessions | Step 183, §43.6, §43.8 |
 | Whether a narrowed review request may stand for the whole pull request (D-13) | **Never** (2026-09-28). One rule, recorded once, gives each verdict its kind from the turn it is attributed to; a follow-up mention is whole only when its text is exactly the re-run command, never by a model's reading; the mention that opens a review session is always a whole review, its text carried as a question; every reader reads whole verdicts only | Step 212, §21.1b |
+| Whether OpenCode is upgraded or replaced by pi (D-14) | **Replace** (2026-12-02). Step 175's upgrade is closed; pi reaches §45.2's parity through its own per-process tool allowlist, a Narvi extension and one process per sub-agent, runs offline from a read-only agent directory, and OpenCode is removed once the stated criteria hold | Steps 210, 211, 271, 272 |
+| Whether the review engine leaves the session harness and runs in target repositories' CI (D-15) | **Adopt** (2026-12-02), on five conditions: one engine, two hosts; the control plane stays the authority; the policy read from the default branch; no secret on a fork's run, model calls through an attempt-scoped relay; engine releases immutable, addressed by digest | Phase 24, Steps 276-285 |
+| Whether a review may run code, tests or builds (D-15) | **Never** (2026-12-03), in either host: a review reads the tree under review and never executes it | Steps 279, 284 |
+| Where Step 267's bench keeps its results and baselines | **Repository files** (2026-12-03): JSON under `evals/baselines/`, reviewed in pull requests and versioned with the prompts; never Postgres, since the bench runs in CI with no database | Step 267 |
+| Step 267's first case set | **Twelve review cases and three clean pull requests** (2026-12-03): each case a defect this project's own adversarial reviews confirmed, rebuilt on Narvi's own code; plan and build cases join before Step 272's flip | Step 267 |
+| Step 267's live-run spend ceiling | **10 USD by default, 25 USD at most** (2026-12-03) | Step 267 |
+| Where the verdict's wire-to-domain conversion lives, shared by the endpoint and Step 267's bench | **An inbound-adapter package, `internal/adapters/inbound/verdictwire`** (2026-12-03): domain code never imports `restdtos`, and the bench need not import all of `httpapi` | Step 267 |
+| How Step 267 matches a finding to a known defect | **Path equal and line inside one of the defect's locations, at most one defect per finding** (2026-12-03): a finding with no line matches nothing, severity is not compared, and a maximum matching keeps one finding on shared lines from counting several defects; precision counts only the findings that matching kept, so a duplicate counts against it | Step 267 |
+| What Step 267 counts when a reviewer posts nothing usable | **The case stays measured** (2026-12-03): a refused payload or no verdict counts its defects as missed and is reported apart, since excluding it would raise recall exactly when the reviewer fails; on a clean case it fails the clean-pass ratio, which only a payload accepted with no finding passes | Step 267 |
+| What a Step 267 case lists, and which commits it reads | **Every confirmed defect in its diff, at the narrowest commit pair** (2026-12-03): the commit that introduced the defect and its parent, with the ref that fetches it; listing one defect only would penalise a reviewer for finding a real one | Step 267 |
+| How Step 267 chooses a clean case | **A small mechanical change where a defect is implausible** (2026-12-03): a rename, a moved constant, a dependency bump with its `go.sum`, a test-only fix, read for a promise its code does not keep; a docs-only pull request only if no code change qualifies. A review that recorded zero findings is not enough: four such pull requests in a row (#84, #89, #9, #83) held a promise-versus-code gap, and #83, still in the set when its gap was found, became a thirteenth review case with that defect (still on main, so its fixing commit is `null`). #256 replaced it | Step 267 |
+| Where Step 267's stamp takes the model and effort from | **A committed `evals/target.json`, per depth** (2026-12-03), since the review model is deployment configuration, not code: the light path's model and effort, the deep path's model, effort (pinned to the `high` production forces) and counter-reviewer model, each `null` until the first live run names it, and while any is, nothing is measured; each recorded run carries the model, effort and counter-reviewer model it ran, which must be the stamp's for its depth | Step 267 |
+| How Step 267 binds a recorded run to the depth triage gives its case | **The case carries its diff's triage signals, and replay recomputes the depth with the current `reviewtriage.Decide`** (2026-12-03), under the default configuration and size exclusions: a run at another depth reads "not measured". `make eval-triage`, run in the required checks job with the full history and every case's pull-request ref fetched, recomputes the signals from `git diff base...head` (every diff option pinned) with production's parsers and fails on a difference, a missing commit, a diff past production's 4 MiB read cap or no case, so a parser change or a hand edit cannot merge with a stale signal; the signals are left out of the case hash, so such a change moves only the cases whose depth moves. Chosen over a fingerprint of `reviewtriage.DefaultConfig()` in the stamp, which a change to a threshold, a glob or a parser in the code would not move | Step 267 |
+| How Step 267's target says no counter-reviewer model is pinned | **The name `none`** (2026-12-03), as `extensionLockfile` does: `null` means not named yet and blocks every measurement, while production pins no counter-reviewer for a human-authored pull request or a single-provider deployment, the counter-review then running on the session's model | Step 267 |
+| What binds a Step 267 recorded result besides its stamp | **The case each run ran, and the set's source** (2026-12-03): each run carries its case's hash and head, so a run of a case edited since reads "not measured" while the other cases stay measured, and a baseline is compared only with the same version of each case; a set marked `seed` is never measured, whatever its stamp, and `live` stays declarative until the live workflow records its run id. CI names a pull request touching `evals/cases/` or `evals/recorded/` | Step 267 |
+| Which pi version Step 271 pins, and the Node it runs on | **pi 1.7.0** (2026-12-03), the latest stable release, on a **Node 24 LTS** of its own, apart from the image's Node 20; a later version only through a pull request that regenerates the catalogue and runs the bench live | Step 271 |
+| Step 272's no-regression threshold, and the window between the flip and the removal | **At most 5 points below the OpenCode baseline** in review recall and in review precision, build cases at least as good, no case left "not measured" (2026-12-03); **two weeks** from the flip to the removal | Step 272 |
+| Step 269's defect classes | **Eight** (2026-12-03): input validation, error path, concurrency and ordering, authorization and identity, resource bounds, data integrity, contract and compatibility, test only | Step 269 |
+| How Step 275's owner approves a predicate | **A commit signed with the owner's SSH key** (2026-12-03), a key no agent holds, its signature verified in CI | Step 275 |
 | Whether a verdict's findings go inline on the diff (D-09) | **Adopt** (2026-09-28), in the same write as the formal review | Step 213 |
 | Whether a stack layer may be re-reviewed as a delta when only its ancestors moved (D-12) | **Adopt, experimental** (2026-09-28): off by default, capped per period, run in a shadow session of its own beside the full review, which stays the review of record, with no effect but its record, and paired with it in the readout per instruction version; letting a delta replace the full review is a later decision taken on that readout | Step 214, §24.8 |
 | What happens to a pending blocking review once a newer verdict exists | **It is posted as a comment**, its text kept visible as §21.1 keeps a stale result in history, and only once a newer WHOLE verdict has been recorded: a newer attempt that recorded no whole verdict, or a narrowed verdict, never removes a block (2026-09-28, following the review of this plan's own amendment, which had let it fail open) | Step 190, §21.1b |
@@ -396,6 +415,8 @@ list and refused at dispatch when missing; an account a user connects, subscript
 used only where its owner selected it, never by automatic resolution (§45.1); one real end-to-end turn in CI; and a reading of the
 provider's terms before any account code.
 
+**Amended by D-14 (2026-12-02):** the second runtime is pi, and it replaces OpenCode rather than sitting beside it; "a provider's own agent SDK" above reads "a runtime other than OpenCode".
+
 ### D-12 - Re-review a stack layer as a delta when only its ancestors moved - **ADOPTED 2026-09-28, experimental** - see Step 214
 
 Raised on 2026-09-28.
@@ -442,6 +463,51 @@ a review attempt only when its whole text after the handle is the re-run command
 recommends, never by a model's reading. The mention that opens a review session is always a whole
 review, its text carried as a question answered beside it, which is the one case that could otherwise
 let a first "review only X" stand for the whole. Every reader reads whole verdicts only.
+
+### D-14 - Replace OpenCode with pi as the agent runtime - **ADOPTED 2026-12-02** - see Steps 210, 211, 271, 272
+
+Raised on 2026-12-02.
+
+**The question.** Whether OpenCode, pinned at 1.17.15 and behind the models in use, is upgraded, or
+replaced by pi (`@earendil-works/pi-coding-agent`), a smaller harness driven over RPC on stdio.
+
+**Why it cannot be defaulted.** OpenCode carries what this design relies on natively (plan mode,
+sub-agents, per-tool permissions), and its behaviour is pinned by real-binary tests across the
+adapter; pi has none of the three and would carry them through its per-process tool allowlist, a Narvi-owned
+extension and one process per sub-agent. An upgrade keeps
+that coverage; a replacement trades it for a lighter runtime Narvi controls more of.
+
+**As adopted.** Replace. Step 175's upgrade is closed by this decision and its preservation criteria
+move to Steps 210 and 272. Step 210 builds pi to §45.2's parity, its missing capabilities from its own
+per-process tool allowlist, a Narvi extension and one pi process per sub-agent; Step 271 pins it, starts it closed and offline from a read-only
+agent directory and generates the catalogue from it; Step 272 flips the default once the stated
+criteria hold and removes OpenCode within one release. Rejected: upgrading OpenCode; and pi as a
+second runtime beside OpenCode, which would keep two adapters, two catalogues and two sets of
+real-binary tests for good.
+
+### D-15 - Extract the review engine from the session harness, and run it in target repositories' CI - **ADOPTED 2026-12-02** - see Steps 276-285
+
+Raised on 2026-12-02.
+
+**The question.** Whether the review engine (its prompts, its passes and the run they produce) stays
+inside the review session's sandbox, or becomes one artefact that the sandbox and a target
+repository's CI both run, with an installation in that repository.
+
+**Why it cannot be defaulted.** A second host changes who holds credentials, who decides which code
+runs, and where the authority over a verdict sits; each easy shape is a known failure: a workflow the
+pull request can edit reviewing that pull request, long-lived model keys in every repository, a class
+computed by whichever engine version a repository pinned, and two engines that agree by convention.
+
+**As adopted.** Extract, on five conditions: one engine, two hosts; the control plane remains the
+authority, a CI run publishing a run record it ingests, bound to the exact head; the review policy is
+read from the default branch; no secret on a fork's run, model calls through a Narvi relay scoped to
+the attempt; engine releases immutable, addressed by digest. Phase 24 is authoritative. Also adopted:
+the class is computed at ingest only; the engine drives the passes, not the reviewer; a CI attempt is a
+turn of the review session with no sandbox; no policy file in the repository in the first version;
+self-hosted runners refused; each run stateless, continuity carried by the bundle; Narvi dispatches
+the CI run, by `workflow_dispatch` on the default branch, so the workflow that runs is never one the
+pull request edited. Decided on 2026-12-03: a review never runs code, tests or builds, in either host; it reads the tree
+under review and never executes it. Rejected: keeping the engine inside the harness; a CI-only engine.
 
 ## Recording an outcome
 

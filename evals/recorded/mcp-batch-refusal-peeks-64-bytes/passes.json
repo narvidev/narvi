@@ -1,0 +1,8 @@
+{
+  "passes": [
+    {
+      "name": "fact-check",
+      "output": "Seed: the fact-check pass killed no finding."
+    }
+  ]
+}

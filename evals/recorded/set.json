@@ -1,0 +1,177 @@
+{
+  "source": "seed",
+  "stamp": {
+    "prompts": "seed",
+    "lightModel": "seed",
+    "lightEffort": "seed",
+    "deepModel": "seed",
+    "deepEffort": "seed",
+    "counterReviewerModel": "seed",
+    "runtimeName": "seed",
+    "runtimeVersion": "seed",
+    "extensionLockfile": "seed",
+    "policyVersion": "seed"
+  },
+  "runs": [
+    {
+      "caseId": "automation-target-without-branch-matches-any",
+      "caseHash": "sha256:1bf629cd6c457f734e07b7b833ae88c77680c5915092d00eb7878d06b5a3eecd",
+      "head": "cce78fcbef26f4c2f35d2a06f65a4cc53dc2fabe",
+      "reviewDepth": "deep",
+      "model": "seed",
+      "effort": "seed",
+      "counterReviewerModel": "seed",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "cimdfetch-cross-origin-redirect",
+      "caseHash": "sha256:0b77a2718c754e6c887f70f55301db7465107bffe5c4452919488d7dbb7f34b7",
+      "head": "3a8a28d6819dc689963246f70c562d5dbdaf9463",
+      "reviewDepth": "light",
+      "model": "seed",
+      "effort": "seed",
+      "counterReviewerModel": "",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "clean-auth-user-created-audit",
+      "caseHash": "sha256:4ee7f129f99ae6e14dd4bd59bb7626132dc4717b7c3373e413808fce15a78d3f",
+      "head": "1d67399048cc9d77e601b323e2e2bac1dca384bc",
+      "reviewDepth": "deep",
+      "model": "seed",
+      "effort": "seed",
+      "counterReviewerModel": "seed",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "clean-prompt-template-endpoints",
+      "caseHash": "sha256:d8851057a55e8ac4c42d1fa243096ac136a013910d6d463d6a71e6483e4a3ce4",
+      "head": "3f0e29d0f3e5e477b6c36c8b9114867fe8147c4d",
+      "reviewDepth": "light",
+      "model": "seed",
+      "effort": "seed",
+      "counterReviewerModel": "",
+      "verdictPosted": false
+    },
+    {
+      "caseId": "clean-shadow-ledger-typed-decode",
+      "caseHash": "sha256:aa5fdfc9bae43cd00acf1d2b2125f9dda7c72a63849d1be8240f895bce35f8e1",
+      "head": "6d4b23eb4ae0f0ca09a80ea7e97b49ac7faab98c",
+      "reviewDepth": "light",
+      "model": "seed",
+      "effort": "seed",
+      "counterReviewerModel": "",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "events-first-frame-wins",
+      "caseHash": "sha256:78d84b47c4760a3152695d7ced8d45207a0e1e9f71e8926c0e4a51fda00f9226",
+      "head": "6b72226b79adfe92d4e0548c27007d90473964ee",
+      "reviewDepth": "deep",
+      "model": "seed",
+      "effort": "seed",
+      "counterReviewerModel": "seed",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "mcp-batch-refusal-peeks-64-bytes",
+      "caseHash": "sha256:51e25c444070fd21d8420db1489368824162f3dbf41611d397415305d8c58dd4",
+      "head": "2321b1ba088c170e089b47250d907e96de50f2f7",
+      "reviewDepth": "light",
+      "model": "seed",
+      "effort": "seed",
+      "counterReviewerModel": "",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "mcp-bridge-unescaped-argument-panics",
+      "caseHash": "sha256:2a6be595f4301564569e4771bd50c7ac5983b07156f256fa1673074a11e1b09b",
+      "head": "41ff3e9e1b541aa9a6dfd69446502f11345ef302",
+      "reviewDepth": "deep",
+      "model": "seed",
+      "effort": "seed",
+      "counterReviewerModel": "seed",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "mcp-oauth-reconsent-rescopes-tokens",
+      "caseHash": "sha256:8a17157c8b11e7be595b629f542b5556ff65fab26741e3c8b3da193b869c5039",
+      "head": "c80b31c0e49251f6d523b6a805a140ccb5b3537c",
+      "reviewDepth": "deep",
+      "model": "seed",
+      "effort": "seed",
+      "counterReviewerModel": "seed",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "mcp-oauth-refresh-chain-outlives-consent",
+      "caseHash": "sha256:79709466a3a9c3b89ab6c7717868c6bb64319110eff17c55cf98a84968c2cd2c",
+      "head": "e6ed829f891a9e7bd9c5563f8241ad2ba3345b3e",
+      "reviewDepth": "deep",
+      "model": "seed",
+      "effort": "seed",
+      "counterReviewerModel": "seed",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "mcp-oauth-sweep-deletes-disabled-client",
+      "caseHash": "sha256:0b26cf291c0c34ef99a1befbcd8cb2226817345eec970ab45498af6fbfaef395",
+      "head": "4fbfc8826c9936430a9d19f0fe9123e1b6b475b7",
+      "reviewDepth": "deep",
+      "model": "seed",
+      "effort": "seed",
+      "counterReviewerModel": "seed",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "mcpclient-percent-encoded-host",
+      "caseHash": "sha256:49f4bb704fb5ecb89e151d1cf9c0c7eb2b8ff94d3e1added5b85be862d2a79e8",
+      "head": "27bf3dc4c544b6fa7772669760d11925dc92672f",
+      "reviewDepth": "light",
+      "model": "seed",
+      "effort": "seed",
+      "counterReviewerModel": "",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "outbox-correlation-id-lost-in-actor",
+      "caseHash": "sha256:3c780c45459e16605b9c1a189ad502f79441d6e9dffd0f3d30545195bb3f305f",
+      "head": "ad89d65ca631f13b13c5e288c937e91857414889",
+      "reviewDepth": "deep",
+      "model": "seed",
+      "effort": "seed",
+      "counterReviewerModel": "seed",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "sandbox-reown-walk-follows-symlink-swap",
+      "caseHash": "sha256:e8796972ae8d339cf0573af984712b7bc3fd09090ca7abaee7891f7fa8092443",
+      "head": "53e23a426733a52511dabba63c5bd47eb34f0df0",
+      "reviewDepth": "deep",
+      "model": "seed",
+      "effort": "seed",
+      "counterReviewerModel": "seed",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "session-status-escalation-gates-forever",
+      "caseHash": "sha256:3c0aa4f7bfbe09c8f7fecc83686e2788715aebfeb6e41060f02bb20608d1b999",
+      "head": "60232a33941ca95a6a334d752b213dbd7ee2666a",
+      "reviewDepth": "light",
+      "model": "seed",
+      "effort": "seed",
+      "counterReviewerModel": "",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "upload-confirm-event-id-order",
+      "caseHash": "sha256:50aeefb3bca715396ab2c1465d3f5a708d867c942bbbb71faa1b02b1f0d0b40d",
+      "head": "2b8a1c97ac497b60a765b2a46798d1b33fc24b6d",
+      "reviewDepth": "deep",
+      "model": "seed",
+      "effort": "seed",
+      "counterReviewerModel": "seed",
+      "verdictPosted": true
+    }
+  ]
+}
