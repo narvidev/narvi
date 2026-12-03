@@ -54,6 +54,7 @@ to adopt, and an entry that leaves with `reject` and a reason has done its job.
 | What a session created over MCP records as its source | **`spawn_source = mcp`** (2026-09-28), set by the server from the MCP grant the /mcp authentication attaches, never from the request or the principal's credential type; opened among the contracts' open enums by a prior PR, then the migration. Rejected: recording it as `web`, which makes an MCP client's sessions indistinguishable from the browser's | Step 183, §43.1 |
 | Whether the MCP surface is braked per grant (row 182's owner decision D5, which deferred it to row 183) | **Adopt** (2026-09-29), with the first tool that writes: `POST /mcp` is braked per grant after the bearer gate, a burst of 30 calls then one a second, answered `429` before anything runs; and `narvi_create_session` is braked per grant on its own, a burst of 5 calls then one a minute, a same-key retry counting as a call, since each session spends on models. Both are in memory, per replica, logged and never audited. Rejected: keying by client network, which brakes everyone behind one proxy as one; and no brake, which leaves nothing to bound a runaway client that can start sessions | Step 183, §43.6, §43.8 |
 | Whether a narrowed review request may stand for the whole pull request (D-13) | **Never** (2026-09-28). One rule, recorded once, gives each verdict its kind from the turn it is attributed to; a follow-up mention is whole only when its text is exactly the re-run command, never by a model's reading; the mention that opens a review session is always a whole review, its text carried as a question; every reader reads whole verdicts only | Step 212, §21.1b |
+| Whether OpenCode is upgraded or replaced by pi (D-14) | **Replace** (2026-12-02). Step 175's upgrade is closed; pi reaches §45.2's parity through its own per-process tool allowlist, a Narvi extension and one process per sub-agent, runs offline from a read-only agent directory, and OpenCode is removed once the stated criteria hold | Steps 210, 211, 271, 272 |
 | Whether a verdict's findings go inline on the diff (D-09) | **Adopt** (2026-09-28), in the same write as the formal review | Step 213 |
 | Whether a stack layer may be re-reviewed as a delta when only its ancestors moved (D-12) | **Adopt, experimental** (2026-09-28): off by default, capped per period, run in a shadow session of its own beside the full review, which stays the review of record, with no effect but its record, and paired with it in the readout per instruction version; letting a delta replace the full review is a later decision taken on that readout | Step 214, §24.8 |
 | What happens to a pending blocking review once a newer verdict exists | **It is posted as a comment**, its text kept visible as §21.1 keeps a stale result in history, and only once a newer WHOLE verdict has been recorded: a newer attempt that recorded no whole verdict, or a narrowed verdict, never removes a block (2026-09-28, following the review of this plan's own amendment, which had let it fail open) | Step 190, §21.1b |
@@ -396,6 +397,8 @@ list and refused at dispatch when missing; an account a user connects, subscript
 used only where its owner selected it, never by automatic resolution (§45.1); one real end-to-end turn in CI; and a reading of the
 provider's terms before any account code.
 
+**Amended by D-14 (2026-12-02):** the second runtime is pi, and it replaces OpenCode rather than sitting beside it; "a provider's own agent SDK" above reads "a runtime other than OpenCode".
+
 ### D-12 - Re-review a stack layer as a delta when only its ancestors moved - **ADOPTED 2026-09-28, experimental** - see Step 214
 
 Raised on 2026-09-28.
@@ -442,6 +445,27 @@ a review attempt only when its whole text after the handle is the re-run command
 recommends, never by a model's reading. The mention that opens a review session is always a whole
 review, its text carried as a question answered beside it, which is the one case that could otherwise
 let a first "review only X" stand for the whole. Every reader reads whole verdicts only.
+
+### D-14 - Replace OpenCode with pi as the agent runtime - **ADOPTED 2026-12-02** - see Steps 210, 211, 271, 272
+
+Raised on 2026-12-02.
+
+**The question.** Whether OpenCode, pinned at 1.17.15 and behind the models in use, is upgraded, or
+replaced by pi (`@earendil-works/pi-coding-agent`), a smaller harness driven over RPC on stdio.
+
+**Why it cannot be defaulted.** OpenCode carries what this design relies on natively (plan mode,
+sub-agents, per-tool permissions), and its behaviour is pinned by real-binary tests across the
+adapter; pi has none of the three and would carry them through its per-process tool allowlist, a Narvi-owned
+extension and one process per sub-agent. An upgrade keeps
+that coverage; a replacement trades it for a lighter runtime Narvi controls more of.
+
+**As adopted.** Replace. Step 175's upgrade is closed by this decision and its preservation criteria
+move to Steps 210 and 272. Step 210 builds pi to §45.2's parity, its missing capabilities from its own
+per-process tool allowlist, a Narvi extension and one pi process per sub-agent; Step 271 pins it, starts it closed and offline from a read-only
+agent directory and generates the catalogue from it; Step 272 flips the default once the stated
+criteria hold and removes OpenCode within one release. Rejected: upgrading OpenCode; and pi as a
+second runtime beside OpenCode, which would keep two adapters, two catalogues and two sets of
+real-binary tests for good.
 
 ## Recording an outcome
 
