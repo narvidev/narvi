@@ -10,6 +10,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -22,7 +24,9 @@ import (
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	"github.com/narvidev/narvi/internal/domain/autoapproval"
+	domainreviewtriage "github.com/narvidev/narvi/internal/domain/reviewtriage"
 	"github.com/narvidev/narvi/internal/domain/reviewverdict"
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -776,11 +780,13 @@ func TestRetriggerReview_AwaitingPlanAlwaysDeclines_NeverClassifies(t *testing.T
 // verdict" signal) feeds domainreviewtriage.Floor, and the floored --
 // never the fresh -- depth is what actually gets persisted.
 func TestRetriggerReview_DeepToLight_StaysFloorAtDeep(t *testing.T) {
+	fetcher := &fakeReviewContextFetcher{
+		pr:   githubapi.PullRequest{HeadSHA: "sha-light-head", BaseRef: "main", ChangedFiles: 1, Additions: 1, Deletions: 1},
+		diff: "diff --git a/internal/app/foo/a.go b/internal/app/foo/a.go\n--- a/internal/app/foo/a.go\n+++ b/internal/app/foo/a.go\n@@ -1 +1 @@\n-x\n+y\n",
+	}
 	rig := newTestRig(t, func(r *testRig) {
-		r.diffFetcher = &fakeReviewContextFetcher{
-			pr:   githubapi.PullRequest{HeadSHA: "sha-light-head", BaseRef: "main", ChangedFiles: 1, Additions: 1, Deletions: 1},
-			diff: "diff --git a/internal/app/foo/a.go b/internal/app/foo/a.go\n--- a/internal/app/foo/a.go\n+++ b/internal/app/foo/a.go\n@@ -1 +1 @@\n-x\n+y\n",
-		}
+		r.diffFetcher = fetcher
+		r.outbound = platform.MustNewGitHubOutboundConfig("test-bot-token")
 	})
 	ctx := context.Background()
 	owner, _ := rig.createAuthenticatedUser(ctx, t)
@@ -851,6 +857,20 @@ func TestRetriggerReview_DeepToLight_StaysFloorAtDeep(t *testing.T) {
 	}
 	if !record.Floored {
 		t.Error("review_depth_decision.floored = false, want true (the fresh decision was light; the floor is what actually decided)")
+	}
+
+	// The prompt follows the floored depth too: exactly the shared
+	// composition at DepthDeep, so a lane that persisted the floor but
+	// rendered the fresh, light decision fails here.
+	var prompt string
+	if err := rig.pool.QueryRow(ctx, `SELECT prompt FROM turns WHERE id = $1`, resp.Id).Scan(&prompt); err != nil {
+		t.Fatalf("query turn prompt: %v", err)
+	}
+	fetched := reviewcontext.Fetch(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), fetcher, platform.DefaultTimeouts(), "acme", "deep-to-light-retrigger-repo", prNumber, "test-bot-token", nil)
+	wantPrompt := reviewcontext.ComposeReviewTurnPrompt(reviewcontext.ReviewPromptBlocks{}, reviewcontext.ManualRetriggerPromptText,
+		reviewcontext.ApplyReviewDepth(fetched, domainreviewtriage.DefaultConfig(), domainreviewtriage.DepthDeep))
+	if prompt != wantPrompt {
+		t.Errorf("prompt is not the shared composition at the floored deep depth: %s", firstDifference(prompt, wantPrompt))
 	}
 }
 

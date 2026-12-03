@@ -63,7 +63,9 @@ import (
 // distinctly only so a maintainer reading turns.prompt later can tell
 // which of §8.2's three manual surfaces actually triggered a given
 // turn.
-const manualRetriggerPromptText = "Manual re-review requested via the web review button."
+// The text lives in reviewcontext, beside the composition every review
+// lane shares, so the review bench (§21.5) hashes what is sent.
+const manualRetriggerPromptText = reviewcontext.ManualRetriggerPromptText
 
 // RetriggerReview backs POST /api/sessions/{sessionID}/review/retrigger.
 // 404 if sessionID doesn't exist; 400 if it exists but was never created
@@ -170,7 +172,10 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 			return
 		}
 
-		prompt := manualRetriggerPromptText
+		// blocks collects the context blocks prepended to the base text,
+		// composed once, below, by reviewcontext.ComposeReviewTurnPrompt
+		// (or PrependReviewBlocks when no review context was fetched).
+		var blocks reviewcontext.ReviewPromptBlocks
 		// (§22.3): prepend this repo's own currently-active
 		// learned false-positive patterns BEFORE the already-answered
 		// facts below -- "injected into every review pass, first pass and
@@ -183,9 +188,7 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 		var advisory string
 		if falsePositivePatterns != nil {
 			advisory = reviewcontext.FetchFalsePositivePatterns(ctx, logger, falsePositivePatterns, prSession.RepoFullName)
-			if advisory != "" {
-				prompt = advisory + prompt
-			}
+			blocks.Advisory = advisory
 		}
 		// (§22.1)/(§22.1.2 retirement, this Step): prepend
 		// this PR's own already-answered facts (open+rebutted
@@ -295,9 +298,7 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 				Title:        prCtx.Title,
 				PRNumber:     prSession.PrNumber,
 			})
-			if archBlock != "" {
-				prompt = archBlock + prompt
-			}
+			blocks.PriorDecisions = archBlock
 			if recJSON, marshalErr := json.Marshal(injected); marshalErr != nil {
 				logger.Warn("httpapi: marshal knowledge injected-ids record failed, turn will carry review_knowledge_mode but no review_knowledge_decision", "error", marshalErr, "repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
 			} else {
@@ -353,36 +354,25 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 		if triageDecision.Reason != domainreviewtriage.ReasonAlwaysLightConfig {
 			flooredDepth = domainreviewtriage.Floor(triageDecision.Depth, priorReviewDepth)
 		}
-		prCtx.DeepPath = flooredDepth == domainreviewtriage.DepthDeep
-		// ReviewCostBudgetUSD (§26.7): the SAME triageConfig
-		// ComputeDecision already resolved, above -- no second repo_settings
-		// read. Read AFTER flooredDepth is known so a re-review that got
-		// floored deep by §24's own "once deep, stays deep" rule correctly
-		// gets the deep-path ceiling, never the fresh (possibly light)
-		// triageDecision.Depth's own ceiling.
-		prCtx.ReviewCostBudgetUSD = triageConfig.CostBudget.ForDepth(flooredDepth)
-		// B5 fix: threads reviewtriage.CostBudgetSafetyMargin through as a
-		// whole percentage -- review.PreFetchedContext.
-		// CostBudgetSafetyMarginPercent's own doc comment for why this
-		// package (which already imports reviewtriage) is the one that
-		// must set it, never review itself (doc.go's own "zero external
-		// imports" convention).
-		prCtx.CostBudgetSafetyMarginPercent = int(domainreviewtriage.CostBudgetSafetyMargin * 100)
+		// DeepPath, the cost budget (§26.7) and the safety margin, set by
+		// the one helper every lane shares: the SAME triageConfig
+		// ComputeDecision already resolved, above -- no second
+		// repo_settings read -- and flooredDepth, so a re-review floored
+		// deep by §24's "once deep, stays deep" rule gets the deep-path
+		// ceiling, never the fresh (possibly light) decision's.
+		prCtx = reviewcontext.ApplyReviewDepth(prCtx, triageConfig, flooredDepth)
 		// (§22.1)/(§22.1.2 retirement): see this
 		// function's own earlier comment (where this block used to sit,
 		// right after the false-positive-patterns block) for why it moved
 		// here -- prCtx.ChangedPaths is only known now, after the diff
-		// fetch above, and §22.1.2's retirement check needs it. This is
-		// still the LAST block prepended before RenderTurnPrompt below,
-		// so the final prompt text order is unchanged from before this
-		// Step.
+		// fetch above, and §22.1.2's retirement check needs it. Its place
+		// in the text is the composition's, not this fetch's.
 		if reviewFindings != nil {
-			if alreadyAnswered := reviewcontext.FetchAlreadyAnswered(ctx, logger, reviewFindings, prSession.RepoFullName, prSession.PrNumber, prCtx.ChangedPaths, prCtx.DiffTruncated); alreadyAnswered != "" {
-				prompt = alreadyAnswered + prompt
-			}
+			blocks.AlreadyAnswered = reviewcontext.FetchAlreadyAnswered(ctx, logger, reviewFindings, prSession.RepoFullName, prSession.PrNumber, prCtx.ChangedPaths, prCtx.DiffTruncated)
 		}
+		prompt := reviewcontext.PrependReviewBlocks(blocks, manualRetriggerPromptText)
 		if havePrCtx {
-			prompt = review.RenderTurnPrompt(prompt, prCtx)
+			prompt = reviewcontext.ComposeReviewTurnPrompt(blocks, manualRetriggerPromptText, prCtx)
 		}
 		reviewDepthStr := string(flooredDepth)
 		triageModelID, triageEffort := domainreviewtriage.ModelAndEffort(flooredDepth, reviewModelDeep)
