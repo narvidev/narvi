@@ -8,60 +8,60 @@
   "head": "60232a33941ca95a6a334d752b213dbd7ee2666a",
   "triage": {
     "additions": 445,
+    "deletions": 0,
     "changedPaths": [
       "internal/adapters/outbound/postgres/queries/sessions.sql",
       "internal/adapters/outbound/postgres/session_activity_integration_test.go",
       "internal/adapters/outbound/postgres/session_store.go",
       "internal/adapters/outbound/postgres/sqlcgen/sessions.sql.go"
     ],
-    "deletions": 0,
     "fileLines": [
       {
+        "path": "internal/adapters/outbound/postgres/queries/sessions.sql",
+        "oldPath": "",
         "added": 105,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/queries/sessions.sql"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/outbound/postgres/session_activity_integration_test.go",
+        "oldPath": "",
         "added": 172,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/session_activity_integration_test.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/outbound/postgres/session_store.go",
+        "oldPath": "",
         "added": 11,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/session_store.go"
+        "deleted": 0
       },
       {
-        "added": 157,
-        "deleted": 0,
+        "path": "internal/adapters/outbound/postgres/sqlcgen/sessions.sql.go",
         "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/sqlcgen/sessions.sql.go"
+        "added": 157,
+        "deleted": 0
       }
     ]
   },
   "defects": [
     {
-      "confirmedBy": "#333 review, L1/L2",
-      "fixedBy": "68ac97cac668749b5bc56bf618398033b550905c",
       "id": "needs-review-run-gates-forever",
-      "locations": [
-        {
-          "endLine": 312,
-          "path": "internal/adapters/outbound/postgres/queries/sessions.sql",
-          "startLine": 306
-        },
-        {
-          "endLine": 245,
-          "path": "internal/adapters/outbound/postgres/sqlcgen/sessions.sql.go",
-          "startLine": 239
-        }
-      ],
       "severity": "high",
       "severityRecorded": true,
-      "statement": "The escalation lookup takes any needs_review workflow run of the session, a state nothing leaves, so once one run escalates the session reads awaiting approval forever."
+      "statement": "The escalation lookup takes any needs_review workflow run of the session, a state nothing leaves, so once one run escalates the session reads awaiting approval forever.",
+      "confirmedBy": "#333 review, L1/L2",
+      "fixedBy": "68ac97cac668749b5bc56bf618398033b550905c",
+      "locations": [
+        {
+          "path": "internal/adapters/outbound/postgres/queries/sessions.sql",
+          "startLine": 306,
+          "endLine": 312
+        },
+        {
+          "path": "internal/adapters/outbound/postgres/sqlcgen/sessions.sql.go",
+          "startLine": 239,
+          "endLine": 245
+        }
+      ]
     }
   ],
   "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head."

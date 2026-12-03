@@ -1,7 +1,7 @@
 .PHONY: build vet fmt tidy lint lint-web-assets test test-integration \
 	test-integration-group-1 test-integration-group-2 test-integration-group-3 test-integration-group-4 \
 	test-integration-postgres test-integration-postgres-floor \
-	contracts-generate contracts-check contracts-compat dev \
+	contracts-generate contracts-check contracts-compat eval-triage dev \
 	web-typecheck web-lint web-check-dto-types web-test web-build web-check dist \
 	verify-control-plane-image
 
@@ -411,6 +411,28 @@ contracts-compat:
 		--base "$$tmp/contracts" --head contracts \
 		--routes-base "$$tmp/controlplane/testdata/routes.golden" --routes-head controlplane/testdata/routes.golden; \
 	status=$$?; \
+	rm -rf "$$tmp"; \
+	exit $$status
+
+# eval-triage (§21.5, evals/README.md): writes each review-bench case's
+# full diff, git diff <base>...<head> (the compare GitHub serves), into a
+# temp dir and has narvi-eval recompute every case's triage signals from it
+# with production's parsers. Fails on a commit it cannot read (fetch the
+# case's fetchRef first) or on a mismatch; EVAL_TRIAGE_UPDATE=1 rewrites
+# the signals instead. git runs here, never in the Go command
+# (tools/lint/narvichecks/execimportban).
+eval-triage:
+	@tmp="$$(mktemp -d)"; status=0; \
+	for f in evals/cases/*.json; do \
+		id="$$(basename "$$f" .json)"; \
+		base="$$(jq -r .base "$$f")"; head="$$(jq -r .head "$$f")"; \
+		git -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.renames=true -c diff.relative=false \
+			diff --no-color --no-ext-diff --no-textconv "$$base...$$head" > "$$tmp/$$id.diff" \
+			|| { echo "eval-triage: cannot diff $$id ($$base...$$head): fetch its fetchRef" >&2; status=1; }; \
+	done; \
+	if [ $$status -eq 0 ]; then \
+		go run ./cmd/narvi-eval triage -diffs "$$tmp" $${EVAL_TRIAGE_UPDATE:+-update}; status=$$?; \
+	fi; \
 	rm -rf "$$tmp"; \
 	exit $$status
 

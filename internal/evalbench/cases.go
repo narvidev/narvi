@@ -132,9 +132,15 @@ func (c Case) Score() evalscore.Case {
 }
 
 // CaseHash fingerprints a case: its commits, title, defects and the rest
-// of the file, as decoded. A recorded run carries the hash of the case it
-// ran, and a run whose case changed since measures nothing.
+// of the file, as decoded, except its triage signals. A recorded run
+// carries the hash of the case it ran, and a run whose case changed since
+// measures nothing. The signals are left out because they are a function
+// of the commits, which the hash covers: `make eval-triage` checks them
+// against the diff, and replay recomputes the depth from them, so a
+// change to production's parsers or triage moves only the cases whose
+// depth moves (OutcomeDepthChanged), never every case at once.
 func CaseHash(c Case) string {
+	c.Triage = Triage{}
 	raw, err := json.Marshal(c)
 	if err != nil {
 		// A Case holds only strings, ints, bools and slices of them:
@@ -142,6 +148,30 @@ func CaseHash(c Case) string {
 		panic(fmt.Sprintf("evalbench: marshal case %q: %v", c.ID, err))
 	}
 	return hashBytes(raw)
+}
+
+// checkTriageConsistent refuses signals that contradict themselves: a
+// file whose path is not among the changed paths, or additions and
+// deletions that are not the files' sums. The schema already requires at
+// least one changed path, so empty signals, which would read as a small
+// light diff where production would route an unread one deep, never load.
+func checkTriageConsistent(t Triage) error {
+	changed := make(map[string]bool, len(t.ChangedPaths))
+	for _, p := range t.ChangedPaths {
+		changed[p] = true
+	}
+	added, deleted := 0, 0
+	for _, f := range t.FileLines {
+		if !changed[f.Path] {
+			return fmt.Errorf("triage lists lines for %s, which is not among its changed paths", f.Path)
+		}
+		added += f.Added
+		deleted += f.Deleted
+	}
+	if added != t.Additions || deleted != t.Deletions {
+		return fmt.Errorf("triage says +%d/-%d, its files sum to +%d/-%d", t.Additions, t.Deletions, added, deleted)
+	}
+	return nil
 }
 
 // LoadCaseSchema compiles the case schema at path.
@@ -211,6 +241,9 @@ func loadCase(path string, schema *jsonschema.Schema) (Case, error) {
 	}
 	if c.Base == c.Head {
 		return Case{}, fmt.Errorf("evalbench: case %s has the same base and head", c.ID)
+	}
+	if err := checkTriageConsistent(c.Triage); err != nil {
+		return Case{}, fmt.Errorf("evalbench: case %s: %w", c.ID, err)
 	}
 	seen := make(map[string]bool, len(c.Defects))
 	for _, d := range c.Defects {

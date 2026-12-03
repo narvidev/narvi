@@ -94,7 +94,8 @@ type TargetLight struct {
 }
 
 // TargetDeep names the deep path's model, effort and counter-reviewer
-// model, each null until a live run names it.
+// model, each null until a live run names it; a counter-reviewer model of
+// NoCounterReviewer says none is pinned.
 type TargetDeep struct {
 	Model                *string `json:"model"`
 	Effort               *string `json:"effort"`
@@ -110,6 +111,14 @@ type TargetRuntime struct {
 // noExtension is the stamp's extensionLockfile when the runtime loads no
 // extension.
 const noExtension = "none"
+
+// NoCounterReviewer is the target's, the stamp's and a deep run's
+// counterReviewerModel when no counter-reviewer model is pinned, so the
+// counter-review runs on the session's own model: production's case for a
+// human-authored pull request and for a single-provider deployment
+// (internal/app/sessionactor's session configuration). It is a name, not
+// null: a target naming it measures.
+const NoCounterReviewer = "none"
 
 // LoadTarget reads path. It refuses a target without the runtime's name
 // or version, and a model, effort or extension lockfile that is present

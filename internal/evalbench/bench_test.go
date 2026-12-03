@@ -93,6 +93,10 @@ func TestLoadCases_Refuses(t *testing.T) {
 		{name: "absolute path", file: "a-case.json", content: strings.Replace(validCase, `{"path": "a/b.go", "startLine"`, `{"path": "/a/b.go", "startLine"`, 1), wantErr: "case.schema.json"},
 		{name: "missing triage", file: "a-case.json", content: strings.Replace(validCase, `"triage":`, `"x":`, 1), wantErr: "case.schema.json"},
 		{name: "negative additions", file: "a-case.json", content: strings.Replace(validCase, `"additions": 12`, `"additions": -1`, 1), wantErr: "case.schema.json"},
+		{name: "no changed path", file: "a-case.json", content: strings.Replace(validCase, `"additions": 12, "deletions": 2, "changedPaths": ["a/b.go"], "fileLines": [{"path": "a/b.go", "oldPath": "", "added": 12, "deleted": 2}]`, `"additions": 0, "deletions": 0, "changedPaths": [], "fileLines": []`, 1), wantErr: "case.schema.json"},
+		{name: "lines for a file not among the changed paths", file: "a-case.json", content: strings.Replace(validCase, `{"path": "a/b.go", "oldPath": ""`, `{"path": "a/c.go", "oldPath": ""`, 1), wantErr: "not among its changed paths"},
+		{name: "additions that are not the files' sum", file: "a-case.json", content: strings.Replace(validCase, `"additions": 12`, `"additions": 13`, 1), wantErr: "sum to"},
+		{name: "deletions that are not the files' sum", file: "a-case.json", content: strings.Replace(validCase, `"deletions": 2`, `"deletions": 0`, 1), wantErr: "sum to"},
 		{name: "fetch ref of another branch", file: "a-case.json", content: strings.Replace(validCase, `"refs/pull/7/head"`, `"refs/heads/dev"`, 1), wantErr: "case.schema.json"},
 		{name: "two defects with one id", file: "a-case.json", content: strings.Replace(validCase, `"locations": [{"path": "a/b.go", "startLine": 3, "endLine": 9}]
   }]`, `"locations": [{"path": "a/b.go", "startLine": 3, "endLine": 9}]
@@ -612,6 +616,10 @@ func TestRunRecorded_MeasuresOnlyUnderTheCurrentValues(t *testing.T) {
 		{name: "the target names no deep effort", stamp: matchingStamp, target: unname("deep", "effort"), wantDiffers: []string{"deepEffort"}, wantReason: "does not name its deep.effort"},
 		{name: "the target names no counter-reviewer", stamp: matchingStamp, target: unname("deep", "counterReviewerModel"), wantDiffers: []string{"counterReviewerModel"}, wantReason: "does not name its deep.counterReviewerModel"},
 		{name: "a seed set, even stamped with the current values", stamp: matchingStamp, source: evalbench.SourceSeed, wantReason: "seed"},
+		{name: "no counter-reviewer pinned is a name, and measures", stamp: with(func(s *evalscore.Stamp) { s.CounterReviewerModel = evalbench.NoCounterReviewer }),
+			target: target(t, func(d map[string]any) {
+				d["deep"].(map[string]any)["counterReviewerModel"] = evalbench.NoCounterReviewer
+			}), wantMeasured: 2},
 		{name: "a case's base edited since the run", stamp: matchingStamp, casesNow: map[string]string{"a-case": editedCase}, wantMeasured: 1, wantChanged: 1},
 		{name: "a case's defect edited since the run", stamp: matchingStamp, casesNow: map[string]string{"a-case": droppedDefect}, wantMeasured: 1, wantChanged: 1},
 		{name: "a run at a depth the current triage does not give its case", stamp: matchingStamp, depths: map[string]reviewtriage.ReviewDepth{"b-clean": reviewtriage.DepthDeep}, wantMeasured: 1, wantDepth: 1},
@@ -719,6 +727,35 @@ func TestRunRecorded_Baseline(t *testing.T) {
 		}
 	})
 
+	t.Run("triage moved a case from light to deep", func(t *testing.T) {
+		// The same commits and defects (so the same hash), new signals
+		// that route the case deep, and a new set run at deep.
+		deep := strings.Replace(validCase, `"changedPaths": ["a/b.go"]`, `"changedPaths": ["a/b.go", "migrations/000001_init.up.sql"]`, 1)
+		writeFiles(t, l.Root, map[string]string{"evals/cases/a-case.json": deep})
+		if err := os.RemoveAll(l.Recorded()); err != nil {
+			t.Fatal(err)
+		}
+		deepPayload := []byte(`{"riskLevel":"high","premise":"ok","blastRadius":[],"filesChanged":1,"testsCoverage":"adequate","docsDrift":"none","proposedShippable":"auto","summary":"s","digest":{"summary":"d","descriptionAdequacy":"ok","adequacyExplanation":"e","archDecisions":[{"decision":"a","rejectedAlternative":"b","conventionConformance":"c"}],"stackRisks":"r","unverifiedLimits":"u"},"counterReview":"done","factCheck":"done","factCheckKilled":0,"findings":[` + trueFinding + `]}`)
+		decoded := map[string]evalbench.Case{"a-case": mustCase(t, deep), "b-clean": mustCase(t, cleanCaseJSON())}
+		set := liveSet(matchingStamp, map[string][]byte{"a-case": deepPayload, "b-clean": validPayload(``)}, map[string]reviewtriage.ReviewDepth{"a-case": reviewtriage.DepthDeep})(decoded)
+		if err := evalbench.WriteRecordedSet(l.Recorded(), set); err != nil {
+			t.Fatal(err)
+		}
+		res, err := evalbench.RunRecorded(evalbench.Options{Layout: l, Baseline: baseline})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range res.Comparisons {
+			if c.CaseID == "a-case" && (!c.Measured || c.BaselineDepth != evalscore.DepthLight || c.CurrentDepth != evalscore.DepthDeep || !c.Changed()) {
+				t.Errorf("comparison after a depth move = %+v, want measured, light then deep", c)
+			}
+		}
+		if report := res.Markdown(); !strings.Contains(report, "depth light, then deep") {
+			t.Errorf("report does not show the depth move:\n%s", report)
+		}
+		writeFiles(t, l.Root, map[string]string{"evals/cases/a-case.json": validCase})
+	})
+
 	t.Run("a case's version moved", func(t *testing.T) {
 		widened := strings.Replace(validCase, `"endLine": 9`, `"endLine": 40`, 1)
 		writeFiles(t, l.Root, map[string]string{"evals/cases/a-case.json": widened})
@@ -767,7 +804,7 @@ func TestBaseline_RoundTripAndRefusals(t *testing.T) {
 	dir := t.TempDir()
 	hash := "sha256:" + strings.Repeat("c", 64)
 	scores := []evalscore.CaseScore{
-		{CaseID: "a", CaseHash: hash, Outcome: evalscore.OutcomeAccepted, Defects: 2, Found: []string{"a1"}, Missed: []string{"a2"}, Findings: 3, MatchingFindings: 1},
+		{CaseID: "a", CaseHash: hash, Depth: evalscore.DepthLight, Outcome: evalscore.OutcomeAccepted, Defects: 2, Found: []string{"a1"}, Missed: []string{"a2"}, Findings: 3, MatchingFindings: 1},
 		{CaseID: "b", CaseHash: hash, Clean: true, Outcome: evalscore.OutcomeRefused},
 	}
 	p := filepath.Join(dir, "b.json")
@@ -791,6 +828,7 @@ func TestBaseline_RoundTripAndRefusals(t *testing.T) {
 		{"trailing data", string(raw) + "{}", "trailing data"},
 		{"repeated case", strings.Replace(string(raw), `"caseId": "b"`, `"caseId": "a"`, 1), "repeated case id"},
 		{"no case hash", strings.Replace(string(raw), `"caseHash": "`+hash+`"`, `"caseHash": ""`, 1), "case hash"},
+		{"unknown depth", strings.Replace(string(raw), `"depth": "light"`, `"depth": "medium"`, 1), "depth"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -844,6 +882,7 @@ func TestLoadTarget(t *testing.T) {
 		{name: "empty deep model", content: set("deep", "model", ""), wantErr: "deep.model is empty"},
 		{name: "empty deep effort", content: set("deep", "effort", ""), wantErr: "deep.effort is empty"},
 		{name: "empty counter-reviewer", content: set("deep", "counterReviewerModel", ""), wantErr: "deep.counterReviewerModel is empty"},
+		{name: "no counter-reviewer pinned", content: set("deep", "counterReviewerModel", evalbench.NoCounterReviewer)},
 		{name: "empty lockfile path", content: target(t, func(d map[string]any) { d["extensionLockfile"] = "" }), wantErr: "extensionLockfile is empty"},
 		{name: "no runtime name", content: target(t, func(d map[string]any) { d["runtime"] = map[string]any{"name": "", "version": "1"} }), wantErr: "runtime's name"},
 		{name: "no runtime version", content: target(t, func(d map[string]any) { d["runtime"] = map[string]any{"name": "opencode"} }), wantErr: "runtime's name"},
@@ -896,5 +935,94 @@ func TestCurrentStamp_HashesTheTargetsExtensionLockfile(t *testing.T) {
 		RuntimeName: "pi", RuntimeVersion: "1", ExtensionLockfile: evalbench.HashPrompt("v1"), PolicyVersion: "4"}, ExtensionLockfile: "lock.json"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("CurrentStamp = %+v, want %+v", got, want)
+	}
+}
+
+// triageDiff is a small diff with a modified, an added and a renamed
+// file, as git diff writes it.
+const triageDiff = `diff --git a/internal/app/a.go b/internal/app/a.go
+index 1111111..2222222 100644
+--- a/internal/app/a.go
++++ b/internal/app/a.go
+@@ -1,3 +1,4 @@
+ package app
+-var x = 1
++var x = 2
++var y = 3
+ // end
+diff --git a/internal/app/new.go b/internal/app/new.go
+new file mode 100644
+index 0000000..3333333
+--- /dev/null
++++ b/internal/app/new.go
+@@ -0,0 +1,2 @@
++package app
++// new
+diff --git a/old/name.go b/new/name.go
+similarity index 90%
+rename from old/name.go
+rename to new/name.go
+index 4444444..5555555 100644
+--- a/old/name.go
++++ b/new/name.go
+@@ -1,2 +1,2 @@
+-package old
++package new
+ // same
+`
+
+// TestTriageFromDiff pins the signals production's parsers read off a
+// diff, with the counts written out: a parser change that moves them
+// fails here as well as in make eval-triage.
+func TestTriageFromDiff(t *testing.T) {
+	got := evalbench.TriageFromDiff(triageDiff)
+	want := evalbench.Triage{
+		Additions: 5, Deletions: 2,
+		ChangedPaths: []string{"internal/app/a.go", "internal/app/new.go", "old/name.go", "new/name.go"},
+		FileLines: []evalbench.FileLines{
+			{Path: "internal/app/a.go", Added: 2, Deleted: 1},
+			{Path: "internal/app/new.go", Added: 2},
+			{Path: "new/name.go", OldPath: "old/name.go", Added: 1, Deleted: 1},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("TriageFromDiff =\n %+v\nwant\n %+v", got, want)
+	}
+	if empty := evalbench.TriageFromDiff(""); empty.Additions != 0 || len(empty.ChangedPaths) != 0 || empty.ChangedPaths == nil {
+		t.Errorf("TriageFromDiff(\"\") = %+v, want zero counts and empty, non-nil lists", empty)
+	}
+}
+
+// TestCheckTriage: stored signals equal to the diff's pass; signals that
+// differ, or a diff that is missing, fail -- a missing diff is a commit
+// that could not be read, never a case to skip.
+func TestCheckTriage(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"good.diff": triageDiff, "stale.diff": triageDiff})
+	good := evalbench.Case{ID: "good", Triage: evalbench.TriageFromDiff(triageDiff)}
+	stale := evalbench.Case{ID: "stale", Triage: evalbench.TriageFromDiff(triageDiff)}
+	stale.Triage.FileLines[0].Added--
+	stale.Triage.Additions--
+	missing := evalbench.Case{ID: "missing", Triage: good.Triage}
+	errs := evalbench.CheckTriage([]evalbench.Case{good, stale, missing}, dir)
+	if len(errs) != 2 || !strings.Contains(errs[0].Error(), "stale") || !strings.Contains(errs[0].Error(), "differ") || !strings.Contains(errs[1].Error(), "missing") {
+		t.Errorf("CheckTriage errors = %v, want the stale case and the missing diff", errs)
+	}
+}
+
+// TestCaseHash_LeavesTheTriageSignalsOut: the signals are a function of
+// the commits the hash covers, so regenerating them after a parser change
+// moves no case's version; the commits and defects do.
+func TestCaseHash_LeavesTheTriageSignalsOut(t *testing.T) {
+	c := mustCase(t, validCase)
+	moreLines := c
+	moreLines.Triage = evalbench.Triage{Additions: 900, ChangedPaths: []string{"a/b.go"}, FileLines: []evalbench.FileLines{{Path: "a/b.go", Added: 900}}}
+	otherBase := c
+	otherBase.Base = strings.Repeat("9", 40)
+	if evalbench.CaseHash(moreLines) != evalbench.CaseHash(c) {
+		t.Error("the triage signals moved the case's hash")
+	}
+	if evalbench.CaseHash(otherBase) == evalbench.CaseHash(c) {
+		t.Error("another base left the case's hash unchanged")
 	}
 }

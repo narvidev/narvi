@@ -171,6 +171,9 @@ func comparisonText(c evalscore.Comparison) string {
 	if !c.Changed() {
 		parts = append(parts, "unchanged")
 	}
+	if c.BaselineDepth != c.CurrentDepth {
+		parts = append(parts, fmt.Sprintf("depth %s, then %s", c.BaselineDepth, c.CurrentDepth))
+	}
 	if c.BaselineOutcome != c.CurrentOutcome {
 		parts = append(parts, fmt.Sprintf("payload %s, then %s", c.BaselineOutcome, c.CurrentOutcome))
 	}

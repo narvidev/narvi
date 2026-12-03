@@ -111,6 +111,9 @@ type Comparison struct {
 	// BaselineOutcome and CurrentOutcome are both sides' outcomes, so a
 	// case that went from accepted to refused, or to no verdict, shows.
 	BaselineOutcome, CurrentOutcome Outcome
+	// BaselineDepth and CurrentDepth are the depths both sides reviewed
+	// the case at: a case triage moved from light to deep shows.
+	BaselineDepth, CurrentDepth string
 	// BaselineCleanPass and CurrentCleanPass are CaseScore.CleanPass on a
 	// clean case: passed, or failed.
 	BaselineCleanPass, CurrentCleanPass bool
@@ -124,10 +127,10 @@ type Comparison struct {
 }
 
 // Changed reports whether anything differs between the two sides of a
-// measured comparison: an outcome, a clean pass, a defect found, or a
-// finding count.
+// measured comparison: an outcome, a depth, a clean pass, a defect found,
+// or a finding count.
 func (c Comparison) Changed() bool {
-	return c.BaselineOutcome != c.CurrentOutcome || c.BaselineCleanPass != c.CurrentCleanPass ||
+	return c.BaselineOutcome != c.CurrentOutcome || c.BaselineDepth != c.CurrentDepth || c.BaselineCleanPass != c.CurrentCleanPass ||
 		len(c.Lost) > 0 || len(c.Gained) > 0 ||
 		c.BaselineFindings != c.CurrentFindings || c.BaselineMatching != c.CurrentMatching
 }
@@ -177,6 +180,7 @@ func Compare(baseline, current []CaseScore) []Comparison {
 		default:
 			cmp.Measured = true
 			cmp.BaselineOutcome, cmp.CurrentOutcome = b.Outcome, c.Outcome
+			cmp.BaselineDepth, cmp.CurrentDepth = b.Depth, c.Depth
 			cmp.BaselineCleanPass, cmp.CurrentCleanPass = b.CleanPass(), c.CleanPass()
 			cmp.Lost = difference(b.Found, c.Found)
 			cmp.Gained = difference(c.Found, b.Found)

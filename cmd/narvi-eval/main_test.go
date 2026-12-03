@@ -22,6 +22,8 @@ func TestRun(t *testing.T) {
 		{name: "missing baseline", args: []string{"recorded", "-root", root, "-baseline", "nope.json"}, wantErr: "read baseline"},
 		{name: "root without a bench", args: []string{"recorded", "-root", t.TempDir()}, wantErr: "case schema"},
 		{name: "recorded", args: []string{"recorded", "-root", root}},
+		{name: "triage without a diff directory", args: []string{"triage", "-root", root}, wantErr: "usage"},
+		{name: "triage with a case's diff missing", args: []string{"triage", "-root", root, "-diffs", t.TempDir()}, wantErr: "read its diff"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -36,7 +38,7 @@ func TestRun(t *testing.T) {
 			if err != nil {
 				t.Fatalf("run: %v", err)
 			}
-			if !strings.HasPrefix(stdout.String(), "# Review bench: recorded run") {
+			if tc.args[0] == "recorded" && !strings.HasPrefix(stdout.String(), "# Review bench: recorded run") {
 				t.Errorf("stdout does not start with the report:\n%s", stdout.String())
 			}
 		})

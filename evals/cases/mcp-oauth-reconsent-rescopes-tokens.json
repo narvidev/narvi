@@ -8,6 +8,7 @@
   "head": "c80b31c0e49251f6d523b6a805a140ccb5b3537c",
   "triage": {
     "additions": 130,
+    "deletions": 62,
     "changedPaths": [
       "internal/adapters/outbound/postgres/expiredcleanup_integration_test.go",
       "internal/adapters/outbound/postgres/mcpoauth_store_integration_test.go",
@@ -16,66 +17,65 @@
       "internal/adapters/outbound/postgres/sqlcgen/mcp_oauth_grants.sql.go",
       "migrations/000141_mcp_oauth.up.sql"
     ],
-    "deletions": 62,
     "fileLines": [
       {
+        "path": "internal/adapters/outbound/postgres/expiredcleanup_integration_test.go",
+        "oldPath": "",
         "added": 16,
-        "deleted": 4,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/expiredcleanup_integration_test.go"
+        "deleted": 4
       },
       {
+        "path": "internal/adapters/outbound/postgres/mcpoauth_store_integration_test.go",
+        "oldPath": "",
         "added": 38,
-        "deleted": 1,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/mcpoauth_store_integration_test.go"
+        "deleted": 1
       },
       {
+        "path": "internal/adapters/outbound/postgres/mcpoauthgrant_store.go",
+        "oldPath": "",
         "added": 5,
-        "deleted": 3,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/mcpoauthgrant_store.go"
+        "deleted": 3
       },
       {
+        "path": "internal/adapters/outbound/postgres/queries/mcp_oauth_grants.sql",
+        "oldPath": "",
         "added": 8,
-        "deleted": 1,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/queries/mcp_oauth_grants.sql"
+        "deleted": 1
       },
       {
+        "path": "internal/adapters/outbound/postgres/sqlcgen/mcp_oauth_grants.sql.go",
+        "oldPath": "",
         "added": 53,
-        "deleted": 46,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/sqlcgen/mcp_oauth_grants.sql.go"
+        "deleted": 46
       },
       {
-        "added": 10,
-        "deleted": 7,
+        "path": "migrations/000141_mcp_oauth.up.sql",
         "oldPath": "",
-        "path": "migrations/000141_mcp_oauth.up.sql"
+        "added": 10,
+        "deleted": 7
       }
     ]
   },
   "defects": [
     {
-      "confirmedBy": "#326 review, X1",
-      "fixedBy": "f9961b1e3da3967715bbe3e816fd93e9fa8a18ef",
       "id": "reconsent-rescopes-issued-tokens",
-      "locations": [
-        {
-          "endLine": 21,
-          "path": "internal/adapters/outbound/postgres/queries/mcp_oauth_grants.sql",
-          "startLine": 11
-        },
-        {
-          "endLine": 86,
-          "path": "internal/adapters/outbound/postgres/mcpoauthgrant_store.go",
-          "startLine": 80
-        }
-      ],
       "severity": "medium",
       "severityRecorded": true,
-      "statement": "A later consent overwrites the one grant row's scopes in place, and tokens read their scopes from the grant, so tokens issued earlier silently gain or lose scopes."
+      "statement": "A later consent overwrites the one grant row's scopes in place, and tokens read their scopes from the grant, so tokens issued earlier silently gain or lose scopes.",
+      "confirmedBy": "#326 review, X1",
+      "fixedBy": "f9961b1e3da3967715bbe3e816fd93e9fa8a18ef",
+      "locations": [
+        {
+          "path": "internal/adapters/outbound/postgres/queries/mcp_oauth_grants.sql",
+          "startLine": 11,
+          "endLine": 21
+        },
+        {
+          "path": "internal/adapters/outbound/postgres/mcpoauthgrant_store.go",
+          "startLine": 80,
+          "endLine": 86
+        }
+      ]
     }
   ],
   "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head."

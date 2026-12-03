@@ -8,6 +8,7 @@
   "head": "3a8a28d6819dc689963246f70c562d5dbdaf9463",
   "triage": {
     "additions": 1060,
+    "deletions": 0,
     "changedPaths": [
       "internal/adapters/outbound/cimdfetch/doc.go",
       "internal/adapters/outbound/cimdfetch/fetch.go",
@@ -15,70 +16,69 @@
       "internal/adapters/outbound/cimdfetch/guard.go",
       "internal/adapters/outbound/cimdfetch/policy_test.go"
     ],
-    "deletions": 0,
     "fileLines": [
       {
+        "path": "internal/adapters/outbound/cimdfetch/doc.go",
+        "oldPath": "",
         "added": 41,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/cimdfetch/doc.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/outbound/cimdfetch/fetch.go",
+        "oldPath": "",
         "added": 161,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/cimdfetch/fetch.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/outbound/cimdfetch/fetch_test.go",
+        "oldPath": "",
         "added": 414,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/cimdfetch/fetch_test.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/outbound/cimdfetch/guard.go",
+        "oldPath": "",
         "added": 285,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/cimdfetch/guard.go"
+        "deleted": 0
       },
       {
-        "added": 159,
-        "deleted": 0,
+        "path": "internal/adapters/outbound/cimdfetch/policy_test.go",
         "oldPath": "",
-        "path": "internal/adapters/outbound/cimdfetch/policy_test.go"
+        "added": 159,
+        "deleted": 0
       }
     ]
   },
   "defects": [
     {
-      "confirmedBy": "#330 review round 1, C3/C4",
-      "fixedBy": "fd5de58fada3ae6ce58ac198204bcb93ee489398",
       "id": "cross-origin-redirect-followed",
-      "locations": [
-        {
-          "endLine": 268,
-          "path": "internal/adapters/outbound/cimdfetch/guard.go",
-          "startLine": 260
-        }
-      ],
       "severity": "medium",
       "severityRecorded": true,
-      "statement": "The redirect policy only caps hops and requires https, so a redirect to another host or port is followed and its document is taken as the client_id host's own."
-    },
-    {
-      "confirmedBy": "#330 review round 2, the CI failure analysed as a defect in Fetch",
-      "fixedBy": "3f3f5bc39d285643cc816ca1df6f7f0cb6c6096d",
-      "id": "truncated-body-returned",
+      "statement": "The redirect policy only caps hops and requires https, so a redirect to another host or port is followed and its document is taken as the client_id host's own.",
+      "confirmedBy": "#330 review round 1, C3/C4",
+      "fixedBy": "fd5de58fada3ae6ce58ac198204bcb93ee489398",
       "locations": [
         {
-          "endLine": 107,
-          "path": "internal/adapters/outbound/cimdfetch/fetch.go",
-          "startLine": 99
+          "path": "internal/adapters/outbound/cimdfetch/guard.go",
+          "startLine": 260,
+          "endLine": 268
         }
-      ],
+      ]
+    },
+    {
+      "id": "truncated-body-returned",
       "severity": "low",
       "severityRecorded": false,
-      "statement": "Fetch returns whatever io.ReadAll read without checking that its own timeout did not cut the body short, so a truncated document can be returned as whole."
+      "statement": "Fetch returns whatever io.ReadAll read without checking that its own timeout did not cut the body short, so a truncated document can be returned as whole.",
+      "confirmedBy": "#330 review round 2, the CI failure analysed as a defect in Fetch",
+      "fixedBy": "3f3f5bc39d285643cc816ca1df6f7f0cb6c6096d",
+      "locations": [
+        {
+          "path": "internal/adapters/outbound/cimdfetch/fetch.go",
+          "startLine": 99,
+          "endLine": 107
+        }
+      ]
     }
   ],
   "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head."

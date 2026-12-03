@@ -188,7 +188,7 @@
         "changedPaths",
         "fileLines"
       ],
-      "description": "What production's review triage reads of the full diff base..head (reviewcontext.Fetch, reviewtriage.ExtractFileLines): the replay recomputes the depth from it with the current reviewtriage.Decide.",
+      "description": "What production's review triage reads of the full diff base...head (reviewtriage.ExtractChangedPaths and ExtractFileLines, additions and deletions their sums): make eval-triage recomputes it from the diff and requires equality, and replay recomputes the depth from it with the current reviewtriage.Decide. At least one changed path: an empty diff would read as a light one.",
       "properties": {
         "additions": {
           "type": "integer",
@@ -203,7 +203,8 @@
           "items": {
             "type": "string",
             "minLength": 1
-          }
+          },
+          "minItems": 1
         },
         "fileLines": {
           "type": "array",

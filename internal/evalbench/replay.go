@@ -92,7 +92,7 @@ func Replay(set RecordedSet, current CurrentValues, cases []Case) []CaseReplay {
 		case known && r.ReviewDepth != c.ExpectedDepth():
 			outcome, findings = evalscore.OutcomeDepthChanged, nil
 		}
-		cr.Run = evalscore.Run{CaseID: r.CaseID, Outcome: outcome, Findings: findings}
+		cr.Run = evalscore.Run{CaseID: r.CaseID, Outcome: outcome, Depth: string(r.ReviewDepth), Findings: findings}
 		out = append(out, cr)
 	}
 	return out

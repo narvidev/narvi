@@ -8,6 +8,7 @@
   "head": "cce78fcbef26f4c2f35d2a06f65a4cc53dc2fabe",
   "triage": {
     "additions": 2228,
+    "deletions": 65,
     "changedPaths": [
       "controlplane/serve.go",
       "internal/adapters/inbound/automationwebhook/handler.go",
@@ -33,363 +34,362 @@
       "internal/domain/automation/doc.go",
       "internal/domain/automation/trigger.go"
     ],
-    "deletions": 65,
     "fileLines": [
       {
+        "path": "controlplane/serve.go",
+        "oldPath": "",
         "added": 16,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "controlplane/serve.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/automationwebhook/handler.go",
+        "oldPath": "",
         "added": 5,
-        "deleted": 4,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/automationwebhook/handler.go"
+        "deleted": 4
       },
       {
+        "path": "internal/adapters/inbound/github/automationdispatch.go",
+        "oldPath": "",
         "added": 229,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/github/automationdispatch.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/github/automationdispatch_integration_test.go",
+        "oldPath": "",
         "added": 196,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/github/automationdispatch_integration_test.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/github/automationdispatch_test.go",
+        "oldPath": "",
         "added": 199,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/github/automationdispatch_test.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/github/handler.go",
+        "oldPath": "",
         "added": 37,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/github/handler.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/httpapi/automations.go",
+        "oldPath": "",
         "added": 13,
-        "deleted": 5,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/httpapi/automations.go"
+        "deleted": 5
       },
       {
+        "path": "internal/adapters/inbound/linear/automationdispatch.go",
+        "oldPath": "",
         "added": 69,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/linear/automationdispatch.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/linear/automationdispatch_integration_test.go",
+        "oldPath": "",
         "added": 183,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/linear/automationdispatch_integration_test.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/linear/webhook.go",
+        "oldPath": "",
         "added": 26,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/linear/webhook.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/outbound/postgres/automation_store.go",
+        "oldPath": "",
         "added": 14,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/automation_store.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/outbound/postgres/queries/automations.sql",
+        "oldPath": "",
         "added": 20,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/queries/automations.sql"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/outbound/postgres/sqlcgen/automations.sql.go",
+        "oldPath": "",
         "added": 104,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/sqlcgen/automations.sql.go"
+        "deleted": 0
       },
       {
+        "path": "internal/app/automation/doc.go",
+        "oldPath": "",
         "added": 24,
-        "deleted": 15,
-        "oldPath": "",
-        "path": "internal/app/automation/doc.go"
+        "deleted": 15
       },
       {
+        "path": "internal/app/automation/githubdispatch.go",
+        "oldPath": "",
         "added": 132,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/app/automation/githubdispatch.go"
+        "deleted": 0
       },
       {
+        "path": "internal/app/automation/githubdispatch_integration_test.go",
+        "oldPath": "",
         "added": 172,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/app/automation/githubdispatch_integration_test.go"
+        "deleted": 0
       },
       {
+        "path": "internal/app/automation/lineardispatch.go",
+        "oldPath": "",
         "added": 90,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/app/automation/lineardispatch.go"
+        "deleted": 0
       },
       {
+        "path": "internal/app/automation/lineardispatch_integration_test.go",
+        "oldPath": "",
         "added": 98,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/app/automation/lineardispatch_integration_test.go"
+        "deleted": 0
       },
       {
+        "path": "internal/app/automation/triggerpump.go",
+        "oldPath": "",
         "added": 8,
-        "deleted": 6,
-        "oldPath": "",
-        "path": "internal/app/automation/triggerpump.go"
+        "deleted": 6
       },
       {
+        "path": "internal/domain/automation/dispatch.go",
+        "oldPath": "",
         "added": 190,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/domain/automation/dispatch.go"
+        "deleted": 0
       },
       {
+        "path": "internal/domain/automation/dispatch_test.go",
+        "oldPath": "",
         "added": 224,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/domain/automation/dispatch_test.go"
+        "deleted": 0
       },
       {
+        "path": "internal/domain/automation/doc.go",
+        "oldPath": "",
         "added": 53,
-        "deleted": 18,
-        "oldPath": "",
-        "path": "internal/domain/automation/doc.go"
+        "deleted": 18
       },
       {
-        "added": 126,
-        "deleted": 17,
+        "path": "internal/domain/automation/trigger.go",
         "oldPath": "",
-        "path": "internal/domain/automation/trigger.go"
+        "added": 126,
+        "deleted": 17
       }
     ]
   },
   "defects": [
     {
+      "id": "d4-no-branch-matches-any-branch",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "A target with no configured branch returns a match before any branch check, so a default-branch automation fires on events about any branch of the repository.",
       "confirmedBy": "#310 review round 1, D4",
       "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
-      "id": "d4-no-branch-matches-any-branch",
       "locations": [
         {
-          "endLine": 180,
           "path": "internal/domain/automation/dispatch.go",
-          "startLine": 173
+          "startLine": 173,
+          "endLine": 180
         },
         {
-          "endLine": 136,
           "path": "internal/adapters/inbound/github/automationdispatch.go",
-          "startLine": 132
+          "startLine": 132,
+          "endLine": 136
         }
-      ],
-      "severity": "medium",
-      "severityRecorded": false,
-      "statement": "A target with no configured branch returns a match before any branch check, so a default-branch automation fires on events about any branch of the repository."
+      ]
     },
     {
+      "id": "d1-redelivery-refires",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "Dispatch creates an invocation with no per-delivery idempotency key; the shared delivery claim (handler.go:381) stops a plain redelivery, but once a later lane releases that claim a redelivered webhook fires the automation again.",
       "confirmedBy": "#310 review round 1, D1",
       "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
-      "id": "d1-redelivery-refires",
       "locations": [
         {
-          "endLine": 131,
           "path": "internal/app/automation/githubdispatch.go",
-          "startLine": 129
+          "startLine": 129,
+          "endLine": 131
         },
         {
-          "endLine": 89,
           "path": "internal/app/automation/lineardispatch.go",
-          "startLine": 87
+          "startLine": 87,
+          "endLine": 89
         },
         {
-          "endLine": 415,
           "path": "internal/adapters/inbound/github/handler.go",
-          "startLine": 415
+          "startLine": 415,
+          "endLine": 415
         }
-      ],
-      "severity": "medium",
-      "severityRecorded": false,
-      "statement": "Dispatch creates an invocation with no per-delivery idempotency key; the shared delivery claim (handler.go:381) stops a plain redelivery, but once a later lane releases that claim a redelivered webhook fires the automation again."
+      ]
     },
     {
-      "confirmedBy": "#310 review round 1, D2 (HIGH in docs/DECISIONS.md)",
-      "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
       "id": "d2-any-sender-triggers",
-      "locations": [
-        {
-          "endLine": 228,
-          "path": "internal/adapters/inbound/github/automationdispatch.go",
-          "startLine": 218
-        },
-        {
-          "endLine": 415,
-          "path": "internal/adapters/inbound/github/handler.go",
-          "startLine": 415
-        }
-      ],
       "severity": "high",
       "severityRecorded": true,
-      "statement": "Any GitHub sender, linked or not, triggers automation runs holding repository credentials: the sender is never resolved or authorized before dispatch."
+      "statement": "Any GitHub sender, linked or not, triggers automation runs holding repository credentials: the sender is never resolved or authorized before dispatch.",
+      "confirmedBy": "#310 review round 1, D2 (HIGH in docs/DECISIONS.md)",
+      "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
+      "locations": [
+        {
+          "path": "internal/adapters/inbound/github/automationdispatch.go",
+          "startLine": 218,
+          "endLine": 228
+        },
+        {
+          "path": "internal/adapters/inbound/github/handler.go",
+          "startLine": 415,
+          "endLine": 415
+        }
+      ]
     },
     {
+      "id": "d3-fork-head-ref-scopes-pr",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "A pull_request event is scoped to its head branch, so a fork whose head is named main matches a main-scoped target, and pull requests into main never do.",
       "confirmedBy": "#310 review round 1, D3",
       "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
-      "id": "d3-fork-head-ref-scopes-pr",
       "locations": [
         {
-          "endLine": 151,
           "path": "internal/adapters/inbound/github/automationdispatch.go",
-          "startLine": 148
+          "startLine": 148,
+          "endLine": 151
         }
-      ],
-      "severity": "medium",
-      "severityRecorded": false,
-      "statement": "A pull_request event is scoped to its head branch, so a fork whose head is named main matches a main-scoped target, and pull requests into main never do."
+      ]
     },
     {
+      "id": "d5-deleted-branch-as-tip",
+      "severity": "low",
+      "severityRecorded": false,
+      "statement": "A push deleting a branch (an all-zero after SHA) is read as that branch's new tip, so branch-scoped automations fire for a branch that no longer exists.",
       "confirmedBy": "#310 review round 1, D5",
       "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
-      "id": "d5-deleted-branch-as-tip",
       "locations": [
         {
-          "endLine": 166,
           "path": "internal/adapters/inbound/github/automationdispatch.go",
-          "startLine": 161
+          "startLine": 161,
+          "endLine": 166
         }
-      ],
-      "severity": "low",
-      "severityRecorded": false,
-      "statement": "A push deleting a branch (an all-zero after SHA) is read as that branch's new tip, so branch-scoped automations fire for a branch that no longer exists."
+      ]
     },
     {
+      "id": "d6-transient-error-loses-event",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "A transient database error listing automations or creating the invocation is only logged while the delivery is acknowledged, so the automation never fires, even on redelivery.",
       "confirmedBy": "#310 review round 1, D6",
       "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
-      "id": "d6-transient-error-loses-event",
       "locations": [
         {
-          "endLine": 87,
           "path": "internal/app/automation/githubdispatch.go",
-          "startLine": 83
+          "startLine": 83,
+          "endLine": 87
         },
         {
-          "endLine": 62,
           "path": "internal/app/automation/lineardispatch.go",
-          "startLine": 58
+          "startLine": 58,
+          "endLine": 62
         }
-      ],
-      "severity": "medium",
-      "severityRecorded": false,
-      "statement": "A transient database error listing automations or creating the invocation is only logged while the delivery is acknowledged, so the automation never fires, even on redelivery."
+      ]
     },
     {
+      "id": "d7-clone-url-host-ignored",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "RepoFullNameFromCloneURL discards the URL's host and mishandles a trailing slash, so a target on another host matches a GitHub event and one ending in a slash never matches.",
       "confirmedBy": "#310 review round 1, D7",
       "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
-      "id": "d7-clone-url-host-ignored",
       "locations": [
         {
-          "endLine": 143,
           "path": "internal/domain/automation/dispatch.go",
-          "startLine": 134
+          "startLine": 134,
+          "endLine": 143
         }
-      ],
-      "severity": "medium",
-      "severityRecorded": false,
-      "statement": "RepoFullNameFromCloneURL discards the URL's host and mishandles a trailing slash, so a target on another host matches a GitHub event and one ending in a slash never matches."
+      ]
     },
     {
+      "id": "d8-unbounded-invocations",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "Every matching delivery creates a new invocation with no per-automation throttle, so a noisy or hostile event stream creates unbounded runs.",
       "confirmedBy": "#310 review round 1, D8 (a security finding)",
       "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
-      "id": "d8-unbounded-invocations",
       "locations": [
         {
-          "endLine": 131,
           "path": "internal/app/automation/githubdispatch.go",
-          "startLine": 128
+          "startLine": 128,
+          "endLine": 131
         },
         {
-          "endLine": 89,
           "path": "internal/app/automation/lineardispatch.go",
-          "startLine": 86
+          "startLine": 86,
+          "endLine": 89
         }
-      ],
-      "severity": "medium",
-      "severityRecorded": false,
-      "statement": "Every matching delivery creates a new invocation with no per-automation throttle, so a noisy or hostile event stream creates unbounded runs."
+      ]
     },
     {
+      "id": "d9-linear-workspace-not-checked",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "Linear dispatch never checks that the sending organization has an installation, so any workspace whose deliveries carry the shared secret fires Linear automations.",
       "confirmedBy": "#310 review round 1, D9 (a security finding)",
       "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
-      "id": "d9-linear-workspace-not-checked",
       "locations": [
         {
-          "endLine": 68,
           "path": "internal/adapters/inbound/linear/automationdispatch.go",
-          "startLine": 58
+          "startLine": 58,
+          "endLine": 68
         },
         {
-          "endLine": 28,
           "path": "internal/adapters/inbound/linear/automationdispatch.go",
-          "startLine": 21
+          "startLine": 21,
+          "endLine": 28
         }
-      ],
-      "severity": "medium",
-      "severityRecorded": false,
-      "statement": "Linear dispatch never checks that the sending organization has an installation, so any workspace whose deliveries carry the shared secret fires Linear automations."
+      ]
     },
     {
+      "id": "d10-undispatchable-event-accepted",
+      "severity": "low",
+      "severityRecorded": false,
+      "statement": "Creating an automation accepts any non-empty event name, so one naming an event dispatch never evaluates is saved and silently never fires.",
       "confirmedBy": "#310 review round 1, D10",
       "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
-      "id": "d10-undispatchable-event-accepted",
       "locations": [
         {
-          "endLine": 145,
           "path": "internal/domain/automation/trigger.go",
-          "startLine": 140
+          "startLine": 140,
+          "endLine": 145
         },
         {
-          "endLine": 301,
           "path": "internal/domain/automation/trigger.go",
-          "startLine": 296
+          "startLine": 296,
+          "endLine": 301
         },
         {
-          "endLine": 63,
           "path": "internal/domain/automation/dispatch.go",
-          "startLine": 56
+          "startLine": 56,
+          "endLine": 63
         }
-      ],
-      "severity": "low",
-      "severityRecorded": false,
-      "statement": "Creating an automation accepts any non-empty event name, so one naming an event dispatch never evaluates is saved and silently never fires."
+      ]
     },
     {
-      "confirmedBy": "#310 review round 1, D11",
-      "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
       "id": "d11-skipped-event-logged-at-debug",
-      "locations": [
-        {
-          "endLine": 79,
-          "path": "internal/app/automation/githubdispatch.go",
-          "startLine": 79
-        },
-        {
-          "endLine": 54,
-          "path": "internal/app/automation/lineardispatch.go",
-          "startLine": 54
-        }
-      ],
       "severity": "low",
       "severityRecorded": false,
-      "statement": "An event outside the dispatch allowlist is logged at debug, which the default level hides, so such events are dropped silently."
+      "statement": "An event outside the dispatch allowlist is logged at debug, which the default level hides, so such events are dropped silently.",
+      "confirmedBy": "#310 review round 1, D11",
+      "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
+      "locations": [
+        {
+          "path": "internal/app/automation/githubdispatch.go",
+          "startLine": 79,
+          "endLine": 79
+        },
+        {
+          "path": "internal/app/automation/lineardispatch.go",
+          "startLine": 54,
+          "endLine": 54
+        }
+      ]
     }
   ],
   "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head. The guard that fails open on its zero value is D4. Round 1's findings D1-D11 are labelled in the fixing commit's code comments; the review recorded a severity only for D2 (docs/DECISIONS.md calls it HIGH). D10's validation lines predate the diff, which made them wrong by adding the dispatch allowlist, its third location."

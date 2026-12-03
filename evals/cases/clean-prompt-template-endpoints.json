@@ -8,37 +8,37 @@
   "head": "3f0e29d0f3e5e477b6c36c8b9114867fe8147c4d",
   "triage": {
     "additions": 670,
+    "deletions": 0,
     "changedPaths": [
       "cmd/control-plane/main.go",
       "internal/adapters/inbound/httpapi/classifiertemplates.go",
       "internal/adapters/inbound/httpapi/classifiertemplates_integration_test.go",
       "internal/adapters/inbound/httpapi/httpapi_integration_test.go"
     ],
-    "deletions": 0,
     "fileLines": [
       {
+        "path": "cmd/control-plane/main.go",
+        "oldPath": "",
         "added": 17,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "cmd/control-plane/main.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/httpapi/classifiertemplates.go",
+        "oldPath": "",
         "added": 328,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/httpapi/classifiertemplates.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/httpapi/classifiertemplates_integration_test.go",
+        "oldPath": "",
         "added": 311,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/httpapi/classifiertemplates_integration_test.go"
+        "deleted": 0
       },
       {
-        "added": 14,
-        "deleted": 0,
+        "path": "internal/adapters/inbound/httpapi/httpapi_integration_test.go",
         "oldPath": "",
-        "path": "internal/adapters/inbound/httpapi/httpapi_integration_test.go"
+        "added": 14,
+        "deleted": 0
       }
     ]
   },

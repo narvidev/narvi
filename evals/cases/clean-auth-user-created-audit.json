@@ -8,30 +8,30 @@
   "head": "1d67399048cc9d77e601b323e2e2bac1dca384bc",
   "triage": {
     "additions": 189,
+    "deletions": 5,
     "changedPaths": [
       "cmd/control-plane/main.go",
       "internal/adapters/inbound/auth/auth_integration_test.go",
       "internal/adapters/inbound/auth/callback.go"
     ],
-    "deletions": 5,
     "fileLines": [
       {
+        "path": "cmd/control-plane/main.go",
+        "oldPath": "",
         "added": 1,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "cmd/control-plane/main.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/auth/auth_integration_test.go",
+        "oldPath": "",
         "added": 152,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/auth/auth_integration_test.go"
+        "deleted": 0
       },
       {
-        "added": 36,
-        "deleted": 5,
+        "path": "internal/adapters/inbound/auth/callback.go",
         "oldPath": "",
-        "path": "internal/adapters/inbound/auth/callback.go"
+        "added": 36,
+        "deleted": 5
       }
     ]
   },

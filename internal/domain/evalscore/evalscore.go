@@ -121,8 +121,11 @@ func (o Outcome) Measured() bool {
 
 // Run is the outcome of one case and, when accepted, its findings.
 type Run struct {
-	CaseID   string
-	Outcome  Outcome
+	CaseID  string
+	Outcome Outcome
+	// Depth is the depth the run reviewed the case at, "" when the case
+	// was not run.
+	Depth    string
 	Findings []Finding
 }
 
@@ -169,8 +172,10 @@ type CaseScore struct {
 	CaseID string
 	// CaseHash is Case.Hash: the version of the case this score is for.
 	CaseHash string
-	Clean    bool
-	Outcome  Outcome
+	// Depth is Run.Depth.
+	Depth   string
+	Clean   bool
+	Outcome Outcome
 	// Defects is the number of defects the case holds, measured or not.
 	Defects int
 	// Found and Missed are defect ids, sorted; both empty when the case is
@@ -344,6 +349,7 @@ func scoreCase(c Case, run Run) CaseScore {
 	cs := CaseScore{
 		CaseID:   c.ID,
 		CaseHash: c.Hash,
+		Depth:    run.Depth,
 		Clean:    c.Clean(),
 		Outcome:  run.Outcome,
 		Defects:  len(c.Defects),

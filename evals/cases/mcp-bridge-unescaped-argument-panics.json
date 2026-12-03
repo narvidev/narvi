@@ -8,6 +8,7 @@
   "head": "41ff3e9e1b541aa9a6dfd69446502f11345ef302",
   "triage": {
     "additions": 4763,
+    "deletions": 17,
     "changedPaths": [
       "contracts/CHANGELOG.md",
       "contracts/VERSION",
@@ -61,491 +62,490 @@
       "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/domain/authz/authz.go",
       "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/platform/platform.go"
     ],
-    "deletions": 17,
     "fileLines": [
       {
+        "path": "contracts/CHANGELOG.md",
+        "oldPath": "",
         "added": 27,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "contracts/CHANGELOG.md"
+        "deleted": 0
       },
       {
+        "path": "contracts/VERSION",
+        "oldPath": "",
         "added": 1,
-        "deleted": 1,
-        "oldPath": "",
-        "path": "contracts/VERSION"
+        "deleted": 1
       },
       {
+        "path": "contracts/gen/go/restdtos/restdtos.go",
+        "oldPath": "",
         "added": 79,
-        "deleted": 8,
-        "oldPath": "",
-        "path": "contracts/gen/go/restdtos/restdtos.go"
+        "deleted": 8
       },
       {
+        "path": "contracts/gen/ts/rest-dtos.ts",
+        "oldPath": "",
         "added": 35,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "contracts/gen/ts/rest-dtos.ts"
+        "deleted": 0
       },
       {
+        "path": "contracts/manifest.json",
+        "oldPath": "",
         "added": 1,
-        "deleted": 1,
-        "oldPath": "",
-        "path": "contracts/manifest.json"
+        "deleted": 1
       },
       {
+        "path": "contracts/package.json",
+        "oldPath": "",
         "added": 1,
-        "deleted": 1,
-        "oldPath": "",
-        "path": "contracts/package.json"
+        "deleted": 1
       },
       {
+        "path": "contracts/rest/v1/dtos.schema.json",
+        "oldPath": "",
         "added": 33,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "contracts/rest/v1/dtos.schema.json"
+        "deleted": 0
       },
       {
+        "path": "controlplane/serve.go",
+        "oldPath": "",
         "added": 33,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "controlplane/serve.go"
+        "deleted": 0
       },
       {
+        "path": "controlplane/testdata/routes.golden",
+        "oldPath": "",
         "added": 1,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "controlplane/testdata/routes.golden"
+        "deleted": 0
       },
       {
+        "path": "docs/IMPLEMENTATION_PLAN.md",
+        "oldPath": "",
         "added": 4,
-        "deleted": 4,
-        "oldPath": "",
-        "path": "docs/IMPLEMENTATION_PLAN.md"
+        "deleted": 4
       },
       {
+        "path": "docs/TECHNICAL_PLAN.md",
+        "oldPath": "",
         "added": 182,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "docs/TECHNICAL_PLAN.md"
+        "deleted": 0
       },
       {
+        "path": "go.mod",
+        "oldPath": "",
         "added": 6,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "go.mod"
+        "deleted": 0
       },
       {
+        "path": "go.sum",
+        "oldPath": "",
         "added": 14,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "go.sum"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/httpapi/helpers.go",
+        "oldPath": "",
         "added": 12,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/httpapi/helpers.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/bridge.go",
+        "oldPath": "",
         "added": 82,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/bridge.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/bridge_test.go",
+        "oldPath": "",
         "added": 86,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/bridge_test.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/doc.go",
+        "oldPath": "",
         "added": 98,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/doc.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/enabled.go",
+        "oldPath": "",
         "added": 36,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/enabled.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/enabled_test.go",
+        "oldPath": "",
         "added": 45,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/enabled_test.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/handler.go",
+        "oldPath": "",
         "added": 183,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/handler.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/handler_test.go",
+        "oldPath": "",
         "added": 304,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/handler_test.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/integration_test.go",
+        "oldPath": "",
         "added": 639,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/integration_test.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/outcome.go",
+        "oldPath": "",
         "added": 79,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/outcome.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/outcome_test.go",
+        "oldPath": "",
         "added": 133,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/outcome_test.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/schemas.go",
+        "oldPath": "",
         "added": 172,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/schemas.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/schemas_test.go",
+        "oldPath": "",
         "added": 174,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/schemas_test.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/sharedpool_integration_test.go",
+        "oldPath": "",
         "added": 393,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/sharedpool_integration_test.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/testdata/tools.golden.json",
+        "oldPath": "",
         "added": 518,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/testdata/tools.golden.json"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/testserver_test.go",
+        "oldPath": "",
         "added": 82,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/testserver_test.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/toolcall_test.go",
+        "oldPath": "",
         "added": 212,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/toolcall_test.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/tools.go",
+        "oldPath": "",
         "added": 214,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/tools.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/tools_test.go",
+        "oldPath": "",
         "added": 150,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/tools_test.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/versions.go",
+        "oldPath": "",
         "added": 184,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/versions.go"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/inbound/mcp/versions_test.go",
+        "oldPath": "",
         "added": 160,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/inbound/mcp/versions_test.go"
+        "deleted": 0
       },
       {
+        "path": "internal/ops/deploysecret.go",
+        "oldPath": "",
         "added": 1,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/ops/deploysecret.go"
+        "deleted": 0
       },
       {
+        "path": "internal/ops/guideomission.go",
+        "oldPath": "",
         "added": 4,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/ops/guideomission.go"
+        "deleted": 0
       },
       {
+        "path": "internal/platform/config.go",
+        "oldPath": "",
         "added": 49,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/platform/config.go"
+        "deleted": 0
       },
       {
+        "path": "internal/platform/config_test.go",
+        "oldPath": "",
         "added": 61,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/platform/config_test.go"
+        "deleted": 0
       },
       {
+        "path": "tools/lint/narvichecks/main.go",
+        "oldPath": "",
         "added": 4,
-        "deleted": 2,
-        "oldPath": "",
-        "path": "tools/lint/narvichecks/main.go"
+        "deleted": 2
       },
       {
+        "path": "tools/lint/narvichecks/mcpimportban/mcpimportban.go",
+        "oldPath": "",
         "added": 121,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "tools/lint/narvichecks/mcpimportban/mcpimportban.go"
+        "deleted": 0
       },
       {
+        "path": "tools/lint/narvichecks/mcpimportban/mcpimportban_test.go",
+        "oldPath": "",
         "added": 26,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "tools/lint/narvichecks/mcpimportban/mcpimportban_test.go"
+        "deleted": 0
       },
       {
+        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/d/d.go",
+        "oldPath": "",
         "added": 12,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/d/d.go"
+        "deleted": 0
       },
       {
+        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/adapters/inbound/httpapi/httpapi.go",
+        "oldPath": "",
         "added": 10,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/adapters/inbound/httpapi/httpapi.go"
+        "deleted": 0
       },
       {
+        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/adapters/inbound/mcp/bad.go",
+        "oldPath": "",
         "added": 22,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/adapters/inbound/mcp/bad.go"
+        "deleted": 0
       },
       {
+        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/adapters/inbound/mcp/good.go",
+        "oldPath": "",
         "added": 16,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/adapters/inbound/mcp/good.go"
+        "deleted": 0
       },
       {
+        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/adapters/inbound/mcp/rig_test.go",
+        "oldPath": "",
         "added": 17,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/adapters/inbound/mcp/rig_test.go"
+        "deleted": 0
       },
       {
+        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/adapters/outbound/postgres/postgres.go",
+        "oldPath": "",
         "added": 6,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/adapters/outbound/postgres/postgres.go"
+        "deleted": 0
       },
       {
+        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen/sqlcgen.go",
+        "oldPath": "",
         "added": 4,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen/sqlcgen.go"
+        "deleted": 0
       },
       {
+        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/app/actorauthz/actorauthz.go",
+        "oldPath": "",
         "added": 7,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/app/actorauthz/actorauthz.go"
+        "deleted": 0
       },
       {
+        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/domain/authz/authz.go",
+        "oldPath": "",
         "added": 17,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/domain/authz/authz.go"
+        "deleted": 0
       },
       {
-        "added": 13,
-        "deleted": 0,
+        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/platform/platform.go",
         "oldPath": "",
-        "path": "tools/lint/narvichecks/mcpimportban/testdata/src/github.com/narvidev/narvi/internal/platform/platform.go"
+        "added": 13,
+        "deleted": 0
       }
     ]
   },
   "defects": [
     {
+      "id": "unescaped-argument-panics-process",
+      "severity": "high",
+      "severityRecorded": true,
+      "statement": "callTwin splices raw tool arguments into a target passed to httptest.NewRequest, which panics on input like a space; the SDK's goroutine has no recover, so the control plane dies.",
       "confirmedBy": "#324 review round 1, M1/M2/M3",
       "fixedBy": "f307de9da664576a0623288434038fb9d36439fe",
-      "id": "unescaped-argument-panics-process",
       "locations": [
         {
-          "endLine": 58,
           "path": "internal/adapters/inbound/mcp/bridge.go",
-          "startLine": 48
+          "startLine": 48,
+          "endLine": 58
         },
         {
-          "endLine": 82,
           "path": "internal/adapters/inbound/mcp/bridge.go",
-          "startLine": 80
+          "startLine": 80,
+          "endLine": 82
         },
         {
-          "endLine": 178,
           "path": "internal/adapters/inbound/mcp/tools.go",
-          "startLine": 169
+          "startLine": 169,
+          "endLine": 178
         }
-      ],
-      "severity": "high",
-      "severityRecorded": true,
-      "statement": "callTwin splices raw tool arguments into a target passed to httptest.NewRequest, which panics on input like a space; the SDK's goroutine has no recover, so the control plane dies."
+      ]
     },
     {
+      "id": "no-batch-refusal",
+      "severity": "high",
+      "severityRecorded": true,
+      "statement": "Nothing refuses a JSON-RPC batch while protocol 2025-03-26 is still advertised, so one request fans out into thousands of concurrent tool calls.",
       "confirmedBy": "#324 review round 2, N2",
       "fixedBy": "2321b1ba088c170e089b47250d907e96de50f2f7",
-      "id": "no-batch-refusal",
       "locations": [
         {
-          "endLine": 81,
           "path": "internal/adapters/inbound/mcp/handler.go",
-          "startLine": 58
+          "startLine": 58,
+          "endLine": 81
         },
         {
-          "endLine": 37,
           "path": "internal/adapters/inbound/mcp/versions.go",
-          "startLine": 37
+          "startLine": 37,
+          "endLine": 37
         }
-      ],
-      "severity": "high",
-      "severityRecorded": true,
-      "statement": "Nothing refuses a JSON-RPC batch while protocol 2025-03-26 is still advertised, so one request fans out into thousands of concurrent tool calls."
+      ]
     },
     {
+      "id": "arguments-not-validated",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "Tool arguments reach BuildRequest without validation against the tool's input schema, and a decode error's raw text, naming internal Go types, is returned to the client.",
       "confirmedBy": "#324 review round 1, M7/M10/M11/M12/M15",
       "fixedBy": "f307de9da664576a0623288434038fb9d36439fe",
-      "id": "arguments-not-validated",
       "locations": [
         {
-          "endLine": 178,
           "path": "internal/adapters/inbound/mcp/tools.go",
-          "startLine": 169
+          "startLine": 169,
+          "endLine": 178
         }
-      ],
-      "severity": "medium",
-      "severityRecorded": false,
-      "statement": "Tool arguments reach BuildRequest without validation against the tool's input schema, and a decode error's raw text, naming internal Go types, is returned to the client."
+      ]
     },
     {
+      "id": "output-schema-without-root-type",
+      "severity": "low",
+      "severityRecorded": false,
+      "statement": "The bundled output schema carries only a $ref at its root, with no type object, which the MCP revisions up to 2025-11-25 require.",
       "confirmedBy": "#324 review round 1, M6",
       "fixedBy": "f307de9da664576a0623288434038fb9d36439fe",
-      "id": "output-schema-without-root-type",
       "locations": [
         {
-          "endLine": 130,
           "path": "internal/adapters/inbound/mcp/schemas.go",
-          "startLine": 126
+          "startLine": 126,
+          "endLine": 130
         }
-      ],
-      "severity": "low",
-      "severityRecorded": false,
-      "statement": "The bundled output schema carries only a $ref at its root, with no type object, which the MCP revisions up to 2025-11-25 require."
+      ]
     },
     {
+      "id": "import-ban-exact-package-only",
+      "severity": "low",
+      "severityRecorded": false,
+      "statement": "The MCP import ban checks only the adapter's exact package path, so a subpackage of it can import Postgres or authz unreported.",
       "confirmedBy": "#324 review round 1, M4",
       "fixedBy": "f307de9da664576a0623288434038fb9d36439fe",
-      "id": "import-ban-exact-package-only",
       "locations": [
         {
-          "endLine": 95,
           "path": "tools/lint/narvichecks/mcpimportban/mcpimportban.go",
-          "startLine": 92
+          "startLine": 92,
+          "endLine": 95
         }
-      ],
-      "severity": "low",
-      "severityRecorded": false,
-      "statement": "The MCP import ban checks only the adapter's exact package path, so a subpackage of it can import Postgres or authz unreported."
+      ]
     },
     {
+      "id": "import-ban-misses-database-drivers",
+      "severity": "low",
+      "severityRecorded": false,
+      "statement": "The import ban's deny-list leaves database/sql and the pgx driver allowed, so the adapter can open its own database connection with no authorization check.",
       "confirmedBy": "#324 review round 2, N9/N18",
       "fixedBy": "a404a730757a1c6c58ec1270255a038534cf5eaf",
-      "id": "import-ban-misses-database-drivers",
       "locations": [
         {
-          "endLine": 83,
           "path": "tools/lint/narvichecks/mcpimportban/mcpimportban.go",
-          "startLine": 79
+          "startLine": 79,
+          "endLine": 83
         },
         {
-          "endLine": 121,
           "path": "tools/lint/narvichecks/mcpimportban/mcpimportban.go",
-          "startLine": 112
+          "startLine": 112,
+          "endLine": 121
         }
-      ],
-      "severity": "low",
-      "severityRecorded": false,
-      "statement": "The import ban's deny-list leaves database/sql and the pgx driver allowed, so the adapter can open its own database connection with no authorization check."
+      ]
     },
     {
+      "id": "origin-check-runs-last",
+      "severity": "low",
+      "severityRecorded": false,
+      "statement": "The Origin check runs inside the MCP handler, after the enabled and authentication gates, so a cross-origin request is answered 503 or 401 before its origin is refused.",
       "confirmedBy": "#324 review round 1, M13",
       "fixedBy": "f307de9da664576a0623288434038fb9d36439fe",
-      "id": "origin-check-runs-last",
       "locations": [
         {
-          "endLine": 2624,
           "path": "controlplane/serve.go",
-          "startLine": 2620
+          "startLine": 2620,
+          "endLine": 2624
         },
         {
-          "endLine": 56,
           "path": "internal/adapters/inbound/mcp/handler.go",
-          "startLine": 53
+          "startLine": 53,
+          "endLine": 56
         }
-      ],
-      "severity": "low",
-      "severityRecorded": false,
-      "statement": "The Origin check runs inside the MCP handler, after the enabled and authentication gates, so a cross-origin request is answered 503 or 401 before its origin is refused."
+      ]
     },
     {
-      "confirmedBy": "#324 review round 1, M5",
-      "fixedBy": "f307de9da664576a0623288434038fb9d36439fe",
       "id": "model-catalog-breaks-output-schema",
-      "locations": [
-        {
-          "endLine": 116,
-          "path": "internal/adapters/inbound/mcp/tools.go",
-          "startLine": 111
-        },
-        {
-          "endLine": 45,
-          "path": "internal/adapters/inbound/mcp/outcome.go",
-          "startLine": 42
-        },
-        {
-          "endLine": 49,
-          "path": "internal/adapters/inbound/httpapi/modelcatalog.go",
-          "startLine": 49
-        }
-      ],
       "severity": "medium",
       "severityRecorded": false,
-      "statement": "narvi_list_models announces the ModelCatalog output schema, whose variants is a required array, while its REST twin emits variants null, and the body is returned as structured content unchecked."
-    },
-    {
-      "confirmedBy": "#324 review round 1, M17",
+      "statement": "narvi_list_models announces the ModelCatalog output schema, whose variants is a required array, while its REST twin emits variants null, and the body is returned as structured content unchecked.",
+      "confirmedBy": "#324 review round 1, M5",
       "fixedBy": "f307de9da664576a0623288434038fb9d36439fe",
-      "id": "never-leak-assertion-cannot-fail",
       "locations": [
         {
-          "endLine": 100,
-          "path": "internal/adapters/inbound/mcp/outcome_test.go",
-          "startLine": 94
+          "path": "internal/adapters/inbound/mcp/tools.go",
+          "startLine": 111,
+          "endLine": 116
         },
         {
-          "endLine": 73,
-          "path": "internal/adapters/inbound/mcp/outcome_test.go",
-          "startLine": 61
+          "path": "internal/adapters/inbound/mcp/outcome.go",
+          "startLine": 42,
+          "endLine": 45
+        },
+        {
+          "path": "internal/adapters/inbound/httpapi/modelcatalog.go",
+          "startLine": 49,
+          "endLine": 49
         }
-      ],
+      ]
+    },
+    {
+      "id": "never-leak-assertion-cannot-fail",
       "severity": "low",
       "severityRecorded": false,
-      "statement": "The test's never-leak-the-body check compares the error message with the raw JSON body, which the fixed message can never equal, so the assertion can never fail."
+      "statement": "The test's never-leak-the-body check compares the error message with the raw JSON body, which the fixed message can never equal, so the assertion can never fail.",
+      "confirmedBy": "#324 review round 1, M17",
+      "fixedBy": "f307de9da664576a0623288434038fb9d36439fe",
+      "locations": [
+        {
+          "path": "internal/adapters/inbound/mcp/outcome_test.go",
+          "startLine": 94,
+          "endLine": 100
+        },
+        {
+          "path": "internal/adapters/inbound/mcp/outcome_test.go",
+          "startLine": 61,
+          "endLine": 73
+        }
+      ]
     }
   ],
   "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head. Head is #324's first commit, which adds the whole MCP adapter; its later review rounds confirmed the other defects listed here, each present at head."

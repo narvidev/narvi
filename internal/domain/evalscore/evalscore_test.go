@@ -211,6 +211,16 @@ func TestScore(t *testing.T) {
 			},
 		},
 		{
+			name:  "a run's depth is carried into its score",
+			cases: []evalscore.Case{caseClean},
+			runs:  []evalscore.Run{{CaseID: "clean", Outcome: evalscore.OutcomeAccepted, Depth: evalscore.DepthDeep}},
+			want: evalscore.Summary{
+				Cases: 1, CleanCases: 1, Measured: 1, Accepted: 1,
+				CleanPass: evalscore.Ratio{Num: 1, Den: 1},
+				PerCase:   []evalscore.CaseScore{{CaseID: "clean", Depth: evalscore.DepthDeep, Clean: true, Outcome: evalscore.OutcomeAccepted}},
+			},
+		},
+		{
 			name:  "a run at a depth the current triage no longer gives the case is not measured",
 			cases: []evalscore.Case{caseB},
 			runs: []evalscore.Run{{CaseID: "b", Outcome: evalscore.OutcomeDepthChanged, Findings: []evalscore.Finding{
@@ -488,6 +498,16 @@ func TestCompare(t *testing.T) {
 			want: []evalscore.Comparison{{
 				CaseID: "c", Clean: true, Measured: true, BaselineOutcome: evalscore.OutcomeAccepted, CurrentOutcome: evalscore.OutcomeNoVerdict,
 				BaselineCleanPass: true,
+			}},
+			changed: []bool{true},
+		},
+		{
+			name:     "a case triage moved from light to deep shows its depths",
+			baseline: []evalscore.CaseScore{{CaseID: "a", CaseHash: "h", Depth: evalscore.DepthLight, Outcome: evalscore.OutcomeAccepted}},
+			current:  []evalscore.CaseScore{{CaseID: "a", CaseHash: "h", Depth: evalscore.DepthDeep, Outcome: evalscore.OutcomeAccepted}},
+			want: []evalscore.Comparison{{
+				CaseID: "a", Measured: true, BaselineOutcome: evalscore.OutcomeAccepted, CurrentOutcome: evalscore.OutcomeAccepted,
+				BaselineDepth: evalscore.DepthLight, CurrentDepth: evalscore.DepthDeep,
 			}},
 			changed: []bool{true},
 		},

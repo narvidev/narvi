@@ -8,6 +8,7 @@
   "head": "4fbfc8826c9936430a9d19f0fe9123e1b6b475b7",
   "triage": {
     "additions": 495,
+    "deletions": 42,
     "changedPaths": [
       "controlplane/serve.go",
       "internal/adapters/outbound/postgres/expiredcleanup.go",
@@ -22,132 +23,131 @@
       "migrations/000143_mcp_oauth_client_metadata.down.sql",
       "migrations/000143_mcp_oauth_client_metadata.up.sql"
     ],
-    "deletions": 42,
     "fileLines": [
       {
+        "path": "controlplane/serve.go",
+        "oldPath": "",
         "added": 1,
-        "deleted": 1,
-        "oldPath": "",
-        "path": "controlplane/serve.go"
+        "deleted": 1
       },
       {
+        "path": "internal/adapters/outbound/postgres/expiredcleanup.go",
+        "oldPath": "",
         "added": 22,
-        "deleted": 7,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/expiredcleanup.go"
+        "deleted": 7
       },
       {
+        "path": "internal/adapters/outbound/postgres/expiredcleanup_integration_test.go",
+        "oldPath": "",
         "added": 124,
-        "deleted": 2,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/expiredcleanup_integration_test.go"
+        "deleted": 2
       },
       {
+        "path": "internal/adapters/outbound/postgres/mcpoauthclient_store.go",
+        "oldPath": "",
         "added": 47,
-        "deleted": 5,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/mcpoauthclient_store.go"
+        "deleted": 5
       },
       {
+        "path": "internal/adapters/outbound/postgres/mcpoauthgrant_store.go",
+        "oldPath": "",
         "added": 25,
-        "deleted": 5,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/mcpoauthgrant_store.go"
+        "deleted": 5
       },
       {
+        "path": "internal/adapters/outbound/postgres/queries/mcp_oauth_access_tokens.sql",
+        "oldPath": "",
         "added": 4,
-        "deleted": 3,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/queries/mcp_oauth_access_tokens.sql"
+        "deleted": 3
       },
       {
+        "path": "internal/adapters/outbound/postgres/queries/mcp_oauth_clients.sql",
+        "oldPath": "",
         "added": 66,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/queries/mcp_oauth_clients.sql"
+        "deleted": 0
       },
       {
+        "path": "internal/adapters/outbound/postgres/sqlcgen/mcp_oauth_access_tokens.sql.go",
+        "oldPath": "",
         "added": 6,
-        "deleted": 3,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/sqlcgen/mcp_oauth_access_tokens.sql.go"
+        "deleted": 3
       },
       {
+        "path": "internal/adapters/outbound/postgres/sqlcgen/mcp_oauth_clients.sql.go",
+        "oldPath": "",
         "added": 156,
-        "deleted": 7,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/sqlcgen/mcp_oauth_clients.sql.go"
+        "deleted": 7
       },
       {
+        "path": "internal/adapters/outbound/postgres/sqlcgen/models.go",
+        "oldPath": "",
         "added": 11,
-        "deleted": 9,
-        "oldPath": "",
-        "path": "internal/adapters/outbound/postgres/sqlcgen/models.go"
+        "deleted": 9
       },
       {
+        "path": "migrations/000143_mcp_oauth_client_metadata.down.sql",
+        "oldPath": "",
         "added": 5,
-        "deleted": 0,
-        "oldPath": "",
-        "path": "migrations/000143_mcp_oauth_client_metadata.down.sql"
+        "deleted": 0
       },
       {
-        "added": 28,
-        "deleted": 0,
+        "path": "migrations/000143_mcp_oauth_client_metadata.up.sql",
         "oldPath": "",
-        "path": "migrations/000143_mcp_oauth_client_metadata.up.sql"
+        "added": 28,
+        "deleted": 0
       }
     ]
   },
   "defects": [
     {
+      "id": "sweep-deletes-disabled-client",
+      "severity": "medium",
+      "severityRecorded": true,
+      "statement": "The unused-client sweep has no disabled_at condition, so it deletes an admin-disabled self-registered client, which the next authorization upserts back enabled.",
       "confirmedBy": "#330 review round 1, C5",
       "fixedBy": "47f621534cffbac5271710a7655b9f90327806b3",
-      "id": "sweep-deletes-disabled-client",
       "locations": [
         {
-          "endLine": 123,
           "path": "internal/adapters/outbound/postgres/queries/mcp_oauth_clients.sql",
-          "startLine": 118
+          "startLine": 118,
+          "endLine": 123
         },
         {
-          "endLine": 87,
           "path": "internal/adapters/outbound/postgres/queries/mcp_oauth_clients.sql",
-          "startLine": 78
+          "startLine": 78,
+          "endLine": 87
         }
-      ],
-      "severity": "medium",
-      "severityRecorded": true,
-      "statement": "The unused-client sweep has no disabled_at condition, so it deletes an admin-disabled self-registered client, which the next authorization upserts back enabled."
+      ]
     },
     {
-      "confirmedBy": "#330 review round 1, C14",
-      "fixedBy": "47f621534cffbac5271710a7655b9f90327806b3",
       "id": "sweep-races-new-use",
-      "locations": [
-        {
-          "endLine": 116,
-          "path": "internal/adapters/outbound/postgres/mcpoauthclient_store.go",
-          "startLine": 108
-        }
-      ],
       "severity": "low",
       "severityRecorded": true,
-      "statement": "The sweep deletes in a single statement with no lock on the client, so a request or grant committed while it waited is deleted with the client."
-    },
-    {
-      "confirmedBy": "#330 review round 1, C10",
-      "fixedBy": "e440d795379b243a162fec71bdc361e7be536785",
-      "id": "migration-000143-not-reappliable",
+      "statement": "The sweep deletes in a single statement with no lock on the client, so a request or grant committed while it waited is deleted with the client.",
+      "confirmedBy": "#330 review round 1, C14",
+      "fixedBy": "47f621534cffbac5271710a7655b9f90327806b3",
       "locations": [
         {
-          "endLine": 28,
-          "path": "migrations/000143_mcp_oauth_client_metadata.up.sql",
-          "startLine": 24
+          "path": "internal/adapters/outbound/postgres/mcpoauthclient_store.go",
+          "startLine": 108,
+          "endLine": 116
         }
-      ],
+      ]
+    },
+    {
+      "id": "migration-000143-not-reappliable",
       "severity": "medium",
       "severityRecorded": true,
-      "statement": "Migration 000143's up adds its CHECK without backfilling metadata-document rows its down keeps, so applying it again after a down fails."
+      "statement": "Migration 000143's up adds its CHECK without backfilling metadata-document rows its down keeps, so applying it again after a down fails.",
+      "confirmedBy": "#330 review round 1, C10",
+      "fixedBy": "e440d795379b243a162fec71bdc361e7be536785",
+      "locations": [
+        {
+          "path": "migrations/000143_mcp_oauth_client_metadata.up.sql",
+          "startLine": 24,
+          "endLine": 28
+        }
+      ]
     }
   ],
   "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head."
