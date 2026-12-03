@@ -1,0 +1,236 @@
+package verdictwire_test
+
+import (
+	"errors"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/narvidev/narvi/internal/adapters/inbound/verdictwire"
+	"github.com/narvidev/narvi/internal/domain/review"
+	"github.com/narvidev/narvi/internal/domain/reviewpost"
+	"github.com/narvidev/narvi/internal/domain/reviewtriage"
+)
+
+func ptr[T any](v T) *T { return &v }
+
+// happyBody is httpapi's validVerdictRequestJSON fixture, verbatim.
+const happyBody = `{
+		"riskLevel": "low",
+		"premise": "ok",
+		"blastRadius": [],
+		"filesChanged": 3,
+		"testsCoverage": "adequate",
+		"docsDrift": "none",
+		"proposedShippable": "auto",
+		"summary": "Looks good overall, one minor nit below.",
+		"digest": {
+			"summary": "Adds a retry helper around the flaky upstream call and swaps every existing call site onto it.",
+			"descriptionAdequacy": "ok",
+			"adequacyExplanation": "The PR body accurately describes the retry helper this diff adds."
+		},
+		"factCheck": "done",
+		"factCheckKilled": 0
+	}`
+
+// fullBody sets every field the wire carries, so a field the conversion
+// dropped or misrouted shows up as a difference.
+const fullBody = `{
+	"riskLevel": "high", "premise": "questionable",
+	"blastRadius": ["auth", "secrets", "data_layer"],
+	"filesChanged": 9, "testsCoverage": "insufficient", "docsDrift": "found",
+	"proposedShippable": "block", "summary": "s",
+	"digest": {
+		"summary": "d", "descriptionAdequacy": "misleading", "adequacyExplanation": "e",
+		"stackRisks": "sr", "unverifiedLimits": "ul", "proposedBody": "pb", "contestedPoints": "cp",
+		"archDecisions": [
+			{"decision": "a", "rejectedAlternative": "b", "conventionConformance": "c"},
+			{"decision": null},
+			{}
+		]
+	},
+	"counterReview": "done", "factCheck": "done", "factCheckKilled": 2,
+	"additionsFactCheck": "done", "additionsFactCheckKilled": 1,
+	"findings": [
+		{"severity": "high", "filePath": "a/b.go", "line": 12, "description": "x", "suggestedFix": "diff", "source": "primary"},
+		{"severity": "low", "filePath": "c.go", "description": "y", "sentinelKind": "coverage", "source": "counter_review"},
+		{"severity": "medium", "filePath": "d.go", "line": 0, "description": "z"}
+	]
+}`
+
+func happyInput(facts verdictwire.ServerFacts) reviewpost.VerdictInput {
+	return reviewpost.VerdictInput{
+		RiskLevel:         review.RiskLevelLow,
+		Premise:           review.PremiseStateOK,
+		ReviewDepth:       facts.ReviewDepth,
+		FilesChanged:      3,
+		TestsCoverage:     review.TestsCoverageStateAdequate,
+		DocsDrift:         review.DocsDriftStateNone,
+		ProposedShippable: review.ProposedShippableAuto,
+		Summary:           "Looks good overall, one minor nit below.",
+		Digest: reviewpost.Digest{
+			Summary:             "Adds a retry helper around the flaky upstream call and swaps every existing call site onto it.",
+			DescriptionAdequacy: review.DescriptionAdequacyOK,
+			AdequacyExplanation: "The PR body accurately describes the retry helper this diff adds.",
+		},
+		FactCheck:        reviewpost.FactCheckDone,
+		SourceInstructed: facts.SourceInstructed,
+	}
+}
+
+// TestToVerdictInput pins the conversion the verdict endpoint performed
+// inline before it was extracted here, field by field, on the endpoint's
+// own happy-path fixture and on a payload that sets every wire field.
+func TestToVerdictInput(t *testing.T) {
+	coverage := reviewpost.SentinelKind("coverage")
+	tests := []struct {
+		name  string
+		body  string
+		facts verdictwire.ServerFacts
+		want  reviewpost.VerdictInput
+	}{
+		{
+			name:  "happy path, light, prompt asked for sources",
+			body:  happyBody,
+			facts: verdictwire.ServerFacts{ReviewDepth: reviewtriage.DepthLight, SourceInstructed: true},
+			want:  happyInput(verdictwire.ServerFacts{ReviewDepth: reviewtriage.DepthLight, SourceInstructed: true}),
+		},
+		{
+			name:  "happy path, no depth resolved, prompt predates sources",
+			body:  happyBody,
+			facts: verdictwire.ServerFacts{},
+			want:  happyInput(verdictwire.ServerFacts{}),
+		},
+		{
+			name:  "every wire field set, deep",
+			body:  fullBody,
+			facts: verdictwire.ServerFacts{ReviewDepth: reviewtriage.DepthDeep, SourceInstructed: true},
+			want: reviewpost.VerdictInput{
+				RiskLevel:         review.RiskLevelHigh,
+				Premise:           review.PremiseStateQuestionable,
+				BlastRadius:       []review.Tag{"auth", "secrets", "data_layer"},
+				ReviewDepth:       reviewtriage.DepthDeep,
+				FilesChanged:      9,
+				TestsCoverage:     review.TestsCoverageStateInsufficient,
+				DocsDrift:         review.DocsDriftStateFound,
+				ProposedShippable: review.ProposedShippableBlock,
+				Summary:           "s",
+				Digest: reviewpost.Digest{
+					Summary:             "d",
+					DescriptionAdequacy: review.DescriptionAdequacyMisleading,
+					AdequacyExplanation: "e",
+					StackRisks:          "sr",
+					UnverifiedLimits:    "ul",
+					ProposedBody:        "pb",
+					ContestedPoints:     "cp",
+					ArchDecisions: []reviewpost.ArchDecision{
+						{Decision: "a", RejectedAlternative: "b", ConventionConformance: "c"},
+						{},
+						{},
+					},
+				},
+				CounterReview:            review.CounterReviewDone,
+				FactCheck:                reviewpost.FactCheckDone,
+				FactCheckKilled:          2,
+				AdditionsFactCheck:       reviewpost.FactCheckDone,
+				AdditionsFactCheckKilled: 1,
+				SourceInstructed:         true,
+				Findings: []reviewpost.FindingInput{
+					{Severity: review.RiskLevelHigh, FilePath: "a/b.go", Line: ptr(12), Description: "x", SuggestedFix: ptr("diff"), Source: reviewpost.FindingSourcePrimary},
+					{Severity: review.RiskLevelLow, FilePath: "c.go", Description: "y", SentinelKind: &coverage, Source: reviewpost.FindingSourceCounterReview},
+					{Severity: review.RiskLevelMedium, FilePath: "d.go", Line: ptr(0), Description: "z"},
+				},
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := verdictwire.Decode(strings.NewReader(tc.body))
+			if err != nil {
+				t.Fatalf("Decode: %v", err)
+			}
+			got := verdictwire.ToVerdictInput(req, tc.facts)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("ToVerdictInput mismatch\n got: %+v\nwant: %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestDecode_RefusesWhatTheEndpointRefusesAtDecode pins the decode half
+// of the endpoint's malformed-payload table (httpapi's
+// TestPostReviewVerdict_MalformedPartialPayload): a payload refused at
+// decode stays refused here, and one the endpoint refuses only at
+// validation decodes here and is then refused by
+// reviewpost.ValidateVerdictInput on the same input.
+func TestDecode_RefusesWhatTheEndpointRefusesAtDecode(t *testing.T) {
+	const base = `"premise":"ok","blastRadius":[],"filesChanged":1,"testsCoverage":"adequate","docsDrift":"none","proposedShippable":"auto"`
+	const digest = `"digest":{"summary":"x","descriptionAdequacy":"ok","adequacyExplanation":"x"}`
+	tests := []struct {
+		name          string
+		body          string
+		decodeRefuses bool
+		validateErr   error
+	}{
+		{name: "empty object", body: `{}`, decodeRefuses: true},
+		{name: "malformed JSON", body: `{not json`, decodeRefuses: true},
+		{name: "empty body", body: ``, decodeRefuses: true},
+		{name: "missing riskLevel", body: `{` + base + `,"summary":"x",` + digest + `,"factCheck":"done","factCheckKilled":0}`, decodeRefuses: true},
+		{name: "garbled riskLevel", body: `{"riskLevel":"extreme",` + base + `,"summary":"x",` + digest + `,"factCheck":"done","factCheckKilled":0}`, decodeRefuses: true},
+		{name: "missing digest", body: `{"riskLevel":"low",` + base + `,"summary":"x","factCheck":"done","factCheckKilled":0}`, decodeRefuses: true},
+		{name: "garbled descriptionAdequacy", body: `{"riskLevel":"low",` + base + `,"summary":"x","digest":{"summary":"x","descriptionAdequacy":"somewhat","adequacyExplanation":"x"},"factCheck":"done","factCheckKilled":0}`, decodeRefuses: true},
+		{name: "whitespace-only summary decodes, validation refuses", body: `{"riskLevel":"low",` + base + `,"summary":"   ",` + digest + `,"factCheck":"done","factCheckKilled":0}`, validateErr: reviewpost.ErrEmptySummary},
+		{name: "negative filesChanged", body: `{"riskLevel":"low","premise":"ok","blastRadius":[],"filesChanged":-1,"testsCoverage":"adequate","docsDrift":"none","proposedShippable":"auto","summary":"x",` + digest + `,"factCheck":"done","factCheckKilled":0}`, decodeRefuses: true},
+		{name: "whitespace-only digest summary decodes, validation refuses", body: `{"riskLevel":"low",` + base + `,"summary":"x","digest":{"summary":"   ","descriptionAdequacy":"ok","adequacyExplanation":"x"},"factCheck":"done","factCheckKilled":0}`, validateErr: reviewpost.ErrEmptyDigestSummary},
+		{name: "valid", body: `{"riskLevel":"low",` + base + `,"summary":"x",` + digest + `,"factCheck":"done","factCheckKilled":0}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := verdictwire.Decode(strings.NewReader(tc.body))
+			if tc.decodeRefuses {
+				if err == nil {
+					t.Fatalf("Decode accepted a payload the endpoint refuses at decode")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Decode: %v", err)
+			}
+			got := reviewpost.ValidateVerdictInput(verdictwire.ToVerdictInput(req, verdictwire.ServerFacts{ReviewDepth: reviewtriage.DepthLight}))
+			if !errors.Is(got, tc.validateErr) {
+				t.Errorf("ValidateVerdictInput = %v, want %v", got, tc.validateErr)
+			}
+		})
+	}
+}
+
+// TestDecode_CapsTheBody pins the endpoint's body cap inside the shared
+// path: a valid payload exactly at MaxBodyBytes decodes, one byte more is
+// refused with *http.MaxBytesError, whoever calls Decode.
+func TestDecode_CapsTheBody(t *testing.T) {
+	if verdictwire.MaxBodyBytes != 1<<20 {
+		t.Fatalf("MaxBodyBytes = %d, want 1 MiB, the cap every REST body shares", verdictwire.MaxBodyBytes)
+	}
+	tests := []struct {
+		name    string
+		size    int
+		refused bool
+	}{
+		{name: "exactly at the cap", size: verdictwire.MaxBodyBytes},
+		{name: "one byte over", size: verdictwire.MaxBodyBytes + 1, refused: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body := strings.Repeat(" ", tc.size-len(happyBody)) + happyBody
+			_, err := verdictwire.Decode(strings.NewReader(body))
+			var tooLarge *http.MaxBytesError
+			if got := errors.As(err, &tooLarge); got != tc.refused {
+				t.Errorf("Decode error = %v, want refused=%v", err, tc.refused)
+			}
+			if !tc.refused && err != nil {
+				t.Errorf("Decode: %v", err)
+			}
+		})
+	}
+}

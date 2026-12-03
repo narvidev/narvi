@@ -171,8 +171,10 @@ const ReviewAutoRetriggerBudget = 10
 // model-generated, mirroring httpapi's own manualRetriggerPromptText
 // constant exactly in kind (a plain, fixed string) -- worded distinctly
 // only so a maintainer reading turns.prompt later can tell which of this
-// session's re-trigger paths actually produced a given turn.
-const autoRetriggerPromptText = "Automatic re-review triggered: new commits were pushed to this pull request."
+// session's re-trigger paths actually produced a given turn. The text
+// lives in reviewcontext, beside the composition every review lane shares,
+// so the review bench (internal/evalbench, §21.5) hashes what is sent.
+const autoRetriggerPromptText = reviewcontext.AutoRetriggerPromptText
 
 // autoRetriggerBudgetExhaustedBodyFormat renders §24.6's own one-time
 // budget-exhausted notice -- a fixed, deterministic template (never
@@ -416,15 +418,10 @@ func (a *Actor) composeReviewTurn(ctx context.Context, repoFullName string, prNu
 	// reviewCtx is a plain value here (never a pointer) -- both of
 	// these MUST be set before composeAutoRetriggerPrompt below,
 	// the one and only place this lane calls review.RenderTurnPrompt.
-	reviewCtx.DeepPath = flooredDepth == domainreviewtriage.DepthDeep
-	reviewCtx.ReviewCostBudgetUSD = triageConfig.CostBudget.ForDepth(flooredDepth)
-	// B5 fix: threads reviewtriage.CostBudgetSafetyMargin through as
-	// a whole percentage -- review.PreFetchedContext.
-	// CostBudgetSafetyMarginPercent's own doc comment for why this
-	// package (which already imports reviewtriage) is the one that
-	// must set it, never review itself (doc.go's own "zero external
-	// imports" convention).
-	reviewCtx.CostBudgetSafetyMarginPercent = int(domainreviewtriage.CostBudgetSafetyMargin * 100)
+	// reviewcontext.ApplyReviewDepth sets DeepPath, the depth's cost
+	// budget and the safety margin, the one helper every lane and the
+	// review bench's prompt hash share.
+	reviewCtx = reviewcontext.ApplyReviewDepth(reviewCtx, triageConfig, flooredDepth)
 
 	// Rereview fix (finding 1): compose §22.3's own false-positive
 	// advisory block and §22.1's own already-answered-facts block
@@ -974,7 +971,8 @@ func (a *Actor) reviewSessionHasAwaitingApprovalPlan(ctx context.Context, tx pgx
 // positive is the strongest suppressant of that exact loop). Only THEN
 // calls review.RenderTurnPrompt with reviewCtx, mirroring both of those
 // callers' own identical ordering (prepend context blocks, then render
-// diff/stack/verdict-tool-instructions last).
+// diff/stack/verdict-tool-instructions last) -- all three through the one
+// composition, reviewcontext.ComposeReviewTurnPrompt.
 //
 // Deliberately called here, not inside insertAutoRetriggerTurn: this
 // function calls reviewcontext.FetchFalsePositivePatterns, whose own
@@ -994,11 +992,9 @@ func (a *Actor) reviewSessionHasAwaitingApprovalPlan(ctx context.Context, tx pgx
 // reviewDepthDecisionJSON's own identical "computed here, stored on
 // decision" shape.
 func (a *Actor) composeAutoRetriggerPrompt(ctx context.Context, repoFullName string, prNumber int32, reviewCtx review.PreFetchedContext, baseText string, archTags, archRoots []string) (string, []byte) {
-	prompt := baseText
+	var blocks reviewcontext.ReviewPromptBlocks
 	advisory := reviewcontext.FetchFalsePositivePatterns(ctx, a.logger, a.stores.falsePositivePattern, repoFullName)
-	if advisory != "" {
-		prompt = advisory + prompt
-	}
+	blocks.Advisory = advisory
 	// (§31.6 item 1): placed between the advisory and already-answered
 	// blocks above/below, mirroring the OTHER two review-turn producers'
 	// own identical relative ordering (handler.go, httpapi/
@@ -1018,9 +1014,7 @@ func (a *Actor) composeAutoRetriggerPrompt(ctx context.Context, repoFullName str
 			Title:        reviewCtx.Title,
 			PRNumber:     prNumber,
 		})
-		if archBlock != "" {
-			prompt = archBlock + prompt
-		}
+		blocks.PriorDecisions = archBlock
 		if recJSON, marshalErr := json.Marshal(injected); marshalErr != nil {
 			a.logger.Warn("sessionactor: marshal knowledge injected-ids record failed, turn will carry review_knowledge_mode but no review_knowledge_decision", "error", marshalErr, "repo_full_name", repoFullName, "pr_number", prNumber)
 		} else {
@@ -1030,10 +1024,8 @@ func (a *Actor) composeAutoRetriggerPrompt(ctx context.Context, repoFullName str
 	// (§31.2's own "instrumented trigger"): the token gauge, mirrors
 	// handler.go's own identical call site.
 	reviewcontext.RecordKnowledgeBlockTokens(ctx, advisory, archBlock)
-	if alreadyAnswered := reviewcontext.FetchAlreadyAnswered(ctx, a.logger, a.stores.reviewFinding, repoFullName, prNumber, reviewCtx.ChangedPaths, reviewCtx.DiffTruncated); alreadyAnswered != "" {
-		prompt = alreadyAnswered + prompt
-	}
-	return review.RenderTurnPrompt(prompt, reviewCtx), knowledgeDecisionJSON
+	blocks.AlreadyAnswered = reviewcontext.FetchAlreadyAnswered(ctx, a.logger, a.stores.reviewFinding, repoFullName, prNumber, reviewCtx.ChangedPaths, reviewCtx.DiffTruncated)
+	return reviewcontext.ComposeReviewTurnPrompt(blocks, baseText, reviewCtx), knowledgeDecisionJSON
 }
 
 // insertAutoRetriggerTurn is §24.3 step 4's own turn creation -- CANNOT
