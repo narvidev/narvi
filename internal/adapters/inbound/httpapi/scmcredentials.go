@@ -352,8 +352,9 @@ type ReadOnlyMinter interface {
 //     finding: re-checked FRESH, before step 7.5 reads the windows and so
 //     before step 10's identity/token lookup -- not the role/disabled
 //     state as of session creation). It holds inside the windows and
-//     outside them: an offboarded creator's build sandbox is served no
-//     credential at all, not even the read-only one (creatorStillEligible). Calls internal/app/sessionactor's own CheckCreatorGuard
+//     outside them: an offboarded creator's live build sandbox is served no
+//     credential at all, not even the read-only one (creatorStillEligible);
+//     a shadow build session skips it and is only ever served the read-only token. Calls internal/app/sessionactor's own CheckCreatorGuard
 //     (githubtoken.go) -- the SAME §13.3 viewer-guard threshold
 //     creatorMayGetPRAttribution itself uses, via the SAME shared function
 //     (not a separately-maintained copy) -- see this file's own top
@@ -863,9 +864,11 @@ func ScmCredentials(
 // the moment its creator was disabled or demoted -- that function's own
 // doc comment's full rationale applies here identically, since this
 // endpoint mints the very credential that later push uses. It runs for
-// every build session with a creator before the credential windows are
-// read, so the refusal holds inside the windows and outside them: an
-// offboarded creator's sandbox is served nothing at all.
+// every live build session with a creator before the credential windows
+// are read, so the refusal holds inside the windows and outside them: an
+// offboarded creator's live sandbox is served nothing at all. A shadow
+// build session never reaches it and is only ever served the read-only
+// installation token.
 //
 // It writes the refusal itself and reports false; true means the caller
 // goes on. A genuine, unexpected GetByID failure (Err set, ErrNotFound

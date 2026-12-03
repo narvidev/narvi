@@ -4864,8 +4864,9 @@ a gen that has moved since is refused 403, as the gen check is):
   (`session.PRDeliveryOpen` with `MCPStatusDeliveryWindow`, 10 minutes, on the database's clock: the
   session's status, the runway gate and the stop hold). The stamp is cleared by the pull request's
   creation after `push_complete`, a `push_error`, a failed send and every new gen; the bound ends a
-  delivery that never reports back, so an orphaned stamp does not keep the credential on offer for the
-  turns that follow. The agent asks for a credential at each repository's push and caches it for 10
+  delivery that never reports back, so an orphaned stamp stops offering the credential once that
+  bound has passed; until then a turn dispatched to the same gen can still be served it, a residual
+  bounded by the 10 minutes. The agent asks for a credential at each repository's push and caches it for 10
   minutes, and `Validate` holds the second repository's push start inside the window, so a delivery
   of two repositories at their slowest is covered. A third or later repository at its slowest can
   start past the window with no fresh credential cached: it is served the read-only token, its push
@@ -4875,8 +4876,9 @@ a gen that has moved since is refused 403, as the gen check is):
 
 Before the windows are read, a build session's creator is re-checked (§13.3's viewer guard, M8's
 recheck): a session whose creator has been disabled or demoted to viewer is refused 403 at any time,
-inside the windows and outside them, so an offboarded creator's sandbox is served no credential at
-all. Outside both windows any other build sandbox is served the read-only installation token review
+inside the windows and outside them, so an offboarded creator's live build sandbox is served no
+credential at all. A build session whose repository is in shadow mode (§30.8) skips this re-check, as
+on main: it is only ever served the read-only installation token. Outside both windows any other build sandbox is served the read-only installation token review
 sessions use, through the same scope-checked mint. That mint is no shadow-mode substitution, so it
 writes nothing to the shadow ledger (only a shadow sandbox or a build boot is recorded), and a
 repository the App is not installed on is refused 403 with a log line rather than the session warning,
