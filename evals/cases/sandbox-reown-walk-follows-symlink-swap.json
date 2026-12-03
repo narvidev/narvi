@@ -1,0 +1,42 @@
+{
+  "id": "sandbox-reown-walk-follows-symlink-swap",
+  "kind": "review",
+  "title": "feat(sandbox): kernel-enforced UID isolation for the agent runtime",
+  "pullRequest": 243,
+  "fetchRef": "refs/heads/main",
+  "base": "8cbe8bd0966a9eab8ffc8a2ec43f51f8176a6d58",
+  "head": "53e23a426733a52511dabba63c5bd47eb34f0df0",
+  "defects": [
+    {
+      "id": "reown-walk-follows-swap",
+      "severity": "high",
+      "severityRecorded": false,
+      "statement": "The root-run re-own walk pairs filepath.WalkDir with path-based os.Lchown, so a runtime-uid writer swapping a directory for a symlink makes root re-own a directory outside the workspace.",
+      "confirmedBy": "#332 review round 1, M2 (a defect already on main, introduced by #243)",
+      "fixedBy": "9d9347020d82df3b870aaedf7d8b8df0530b1e11",
+      "locations": [
+        {
+          "path": "internal/sandboxagent/boot/workspaceowner.go",
+          "startLine": 77,
+          "endLine": 88
+        }
+      ]
+    },
+    {
+      "id": "reown-walk-aborts-on-vanished-file",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "A file vanishing during the re-own walk aborts it with an error the caller treats as a fatal boot failure.",
+      "confirmedBy": "#332, the production boot failure it fixes",
+      "fixedBy": "0665d6b60746bc059302073d5786d9c592ac4d28",
+      "locations": [
+        {
+          "path": "internal/sandboxagent/boot/workspaceowner.go",
+          "startLine": 79,
+          "endLine": 82
+        }
+      ]
+    }
+  ],
+  "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head. The defect predates #332: #243 introduced it (its squash commit on main is head), and #332's review round 1 (M2) confirmed it and recorded no severity. The second defect is the production boot failure #332 opens with."
+}

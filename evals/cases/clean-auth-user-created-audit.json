@@ -1,0 +1,11 @@
+{
+  "id": "clean-auth-user-created-audit",
+  "kind": "clean",
+  "title": "fix(auth): record user.created audit log on first-time sign-in",
+  "pullRequest": 88,
+  "fetchRef": "refs/heads/main",
+  "base": "8ca8180c8522a7cf7560dcc7853c8e6087233a74",
+  "head": "1d67399048cc9d77e601b323e2e2bac1dca384bc",
+  "defects": [],
+  "provenance": "Merged into main with a merge commit whose first parent is base, the merge base of head (the pull request's last commit). The pull request's body records its review: \"Review came back with zero findings\". No later fix commit names this code."
+}

@@ -1,0 +1,27 @@
+{
+  "id": "upload-confirm-event-id-order",
+  "kind": "review",
+  "title": "feat(httpapi): mint/confirm/content upload endpoints, both auth variants",
+  "pullRequest": 161,
+  "fetchRef": "refs/heads/main",
+  "base": "90a77bf993e74d2d9f5b15c9156e1a5cd90c11b8",
+  "head": "2b8a1c97ac497b60a765b2a46798d1b33fc24b6d",
+  "defects": [
+    {
+      "id": "event-id-drawn-before-session-lock",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "Upload confirmation appends its event in its own transaction, outside the session row lock, so its id, drawn before the foreign-key lock wait, can commit after a higher id and id-cursor readers skip it.",
+      "confirmedBy": "#325's reproduction (T4 failing on the unchanged query)",
+      "fixedBy": "dc98d4c3b668b568083ec25e0d69609c02757f90",
+      "locations": [
+        {
+          "path": "internal/adapters/inbound/httpapi/uploadconfirm.go",
+          "startLine": 179,
+          "endLine": 184
+        }
+      ]
+    }
+  ],
+  "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head. Head is a commit of #161, merged into main; this handler is the first event writer outside the session actor's row lock. It is routed later in #161 (a18ecc00). #325 reproduced the defect and fixed the query; it recorded no severity."
+}

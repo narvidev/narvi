@@ -1,0 +1,142 @@
+{
+  "id": "mcp-bridge-unescaped-argument-panics",
+  "kind": "review",
+  "title": "feat(mcp): expose read-only discovery and session reads over Streamable HTTP",
+  "pullRequest": 324,
+  "fetchRef": "refs/pull/324/head",
+  "base": "7b3ad81d1564ab7efde07f1e3cf3877fc3cf8d23",
+  "head": "41ff3e9e1b541aa9a6dfd69446502f11345ef302",
+  "defects": [
+    {
+      "id": "unescaped-argument-panics-process",
+      "severity": "high",
+      "severityRecorded": true,
+      "statement": "callTwin splices raw tool arguments into a target passed to httptest.NewRequest, which panics on input like a space; the SDK's goroutine has no recover, so the control plane dies.",
+      "confirmedBy": "#324 review round 1, M1/M2/M3",
+      "fixedBy": "f307de9da664576a0623288434038fb9d36439fe",
+      "locations": [
+        {
+          "path": "internal/adapters/inbound/mcp/bridge.go",
+          "startLine": 48,
+          "endLine": 58
+        },
+        {
+          "path": "internal/adapters/inbound/mcp/bridge.go",
+          "startLine": 80,
+          "endLine": 82
+        },
+        {
+          "path": "internal/adapters/inbound/mcp/tools.go",
+          "startLine": 169,
+          "endLine": 178
+        }
+      ]
+    },
+    {
+      "id": "no-batch-refusal",
+      "severity": "high",
+      "severityRecorded": true,
+      "statement": "Nothing refuses a JSON-RPC batch while protocol 2025-03-26 is still advertised, so one request fans out into thousands of concurrent tool calls.",
+      "confirmedBy": "#324 review round 2, N2",
+      "fixedBy": "2321b1ba088c170e089b47250d907e96de50f2f7",
+      "locations": [
+        {
+          "path": "internal/adapters/inbound/mcp/handler.go",
+          "startLine": 58,
+          "endLine": 81
+        },
+        {
+          "path": "internal/adapters/inbound/mcp/versions.go",
+          "startLine": 37,
+          "endLine": 37
+        }
+      ]
+    },
+    {
+      "id": "arguments-not-validated",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "Tool arguments reach BuildRequest without validation against the tool's input schema, and a decode error's raw text, naming internal Go types, is returned to the client.",
+      "confirmedBy": "#324 review round 1, M7/M10/M11/M12/M15",
+      "fixedBy": "f307de9da664576a0623288434038fb9d36439fe",
+      "locations": [
+        {
+          "path": "internal/adapters/inbound/mcp/tools.go",
+          "startLine": 169,
+          "endLine": 178
+        }
+      ]
+    },
+    {
+      "id": "output-schema-without-root-type",
+      "severity": "low",
+      "severityRecorded": false,
+      "statement": "The bundled output schema carries only a $ref at its root, with no type object, which the MCP revisions up to 2025-11-25 require.",
+      "confirmedBy": "#324 review round 1, M6",
+      "fixedBy": "f307de9da664576a0623288434038fb9d36439fe",
+      "locations": [
+        {
+          "path": "internal/adapters/inbound/mcp/schemas.go",
+          "startLine": 126,
+          "endLine": 130
+        }
+      ]
+    },
+    {
+      "id": "import-ban-exact-package-only",
+      "severity": "low",
+      "severityRecorded": false,
+      "statement": "The MCP import ban checks only the adapter's exact package path, so a subpackage of it can import Postgres or authz unreported.",
+      "confirmedBy": "#324 review round 1, M4",
+      "fixedBy": "f307de9da664576a0623288434038fb9d36439fe",
+      "locations": [
+        {
+          "path": "tools/lint/narvichecks/mcpimportban/mcpimportban.go",
+          "startLine": 92,
+          "endLine": 95
+        }
+      ]
+    },
+    {
+      "id": "import-ban-misses-database-drivers",
+      "severity": "low",
+      "severityRecorded": false,
+      "statement": "The import ban's deny-list leaves database/sql and the pgx driver allowed, so the adapter can open its own database connection with no authorization check.",
+      "confirmedBy": "#324 review round 2, N9/N18",
+      "fixedBy": "a404a730757a1c6c58ec1270255a038534cf5eaf",
+      "locations": [
+        {
+          "path": "tools/lint/narvichecks/mcpimportban/mcpimportban.go",
+          "startLine": 79,
+          "endLine": 83
+        },
+        {
+          "path": "tools/lint/narvichecks/mcpimportban/mcpimportban.go",
+          "startLine": 112,
+          "endLine": 121
+        }
+      ]
+    },
+    {
+      "id": "origin-check-runs-last",
+      "severity": "low",
+      "severityRecorded": false,
+      "statement": "The Origin check runs inside the MCP handler, after the enabled and authentication gates, so a cross-origin request is answered 503 or 401 before its origin is refused.",
+      "confirmedBy": "#324 review round 1, M13",
+      "fixedBy": "f307de9da664576a0623288434038fb9d36439fe",
+      "locations": [
+        {
+          "path": "controlplane/serve.go",
+          "startLine": 2620,
+          "endLine": 2624
+        },
+        {
+          "path": "internal/adapters/inbound/mcp/handler.go",
+          "startLine": 53,
+          "endLine": 56
+        }
+      ]
+    }
+  ],
+  "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head. Head is #324's first commit, which adds the whole MCP adapter; its later review rounds confirmed the other defects listed here, each present at head."
+}

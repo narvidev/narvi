@@ -1,0 +1,227 @@
+{
+  "id": "automation-target-without-branch-matches-any",
+  "kind": "review",
+  "title": "feat(automation): live-dispatch GitHub/Linear webhooks into the trigger engine",
+  "pullRequest": 310,
+  "fetchRef": "refs/pull/310/head",
+  "base": "16f29c3ee560dbdc47e118aa749fde2e9f0f9db8",
+  "head": "cce78fcbef26f4c2f35d2a06f65a4cc53dc2fabe",
+  "defects": [
+    {
+      "id": "d4-no-branch-matches-any-branch",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "A target with no configured branch returns a match before any branch check, so a default-branch automation fires on events about any branch of the repository.",
+      "confirmedBy": "#310 review round 1, D4",
+      "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
+      "locations": [
+        {
+          "path": "internal/domain/automation/dispatch.go",
+          "startLine": 173,
+          "endLine": 180
+        },
+        {
+          "path": "internal/adapters/inbound/github/automationdispatch.go",
+          "startLine": 132,
+          "endLine": 136
+        }
+      ]
+    },
+    {
+      "id": "d1-redelivery-refires",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "Dispatch creates an invocation with no per-delivery idempotency key, so a redelivered webhook fires the automation again.",
+      "confirmedBy": "#310 review round 1, D1",
+      "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
+      "locations": [
+        {
+          "path": "internal/app/automation/githubdispatch.go",
+          "startLine": 129,
+          "endLine": 131
+        },
+        {
+          "path": "internal/app/automation/lineardispatch.go",
+          "startLine": 87,
+          "endLine": 89
+        },
+        {
+          "path": "internal/adapters/inbound/github/handler.go",
+          "startLine": 415,
+          "endLine": 415
+        }
+      ]
+    },
+    {
+      "id": "d2-any-sender-triggers",
+      "severity": "high",
+      "severityRecorded": true,
+      "statement": "Any GitHub sender, linked or not, triggers automation runs holding repository credentials: the sender is never resolved or authorized before dispatch.",
+      "confirmedBy": "#310 review round 1, D2 (HIGH in docs/DECISIONS.md)",
+      "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
+      "locations": [
+        {
+          "path": "internal/adapters/inbound/github/automationdispatch.go",
+          "startLine": 218,
+          "endLine": 228
+        },
+        {
+          "path": "internal/adapters/inbound/github/handler.go",
+          "startLine": 415,
+          "endLine": 415
+        }
+      ]
+    },
+    {
+      "id": "d3-fork-head-ref-scopes-pr",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "A pull_request event is scoped to its head branch, so a fork whose head is named main matches a main-scoped target, and pull requests into main never do.",
+      "confirmedBy": "#310 review round 1, D3",
+      "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
+      "locations": [
+        {
+          "path": "internal/adapters/inbound/github/automationdispatch.go",
+          "startLine": 148,
+          "endLine": 151
+        }
+      ]
+    },
+    {
+      "id": "d5-deleted-branch-as-tip",
+      "severity": "low",
+      "severityRecorded": false,
+      "statement": "A push deleting a branch (an all-zero after SHA) is read as that branch's new tip, so branch-scoped automations fire for a branch that no longer exists.",
+      "confirmedBy": "#310 review round 1, D5",
+      "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
+      "locations": [
+        {
+          "path": "internal/adapters/inbound/github/automationdispatch.go",
+          "startLine": 161,
+          "endLine": 166
+        }
+      ]
+    },
+    {
+      "id": "d6-transient-error-loses-event",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "A transient database error listing automations or creating the invocation is only logged while the delivery is acknowledged, so the automation never fires, even on redelivery.",
+      "confirmedBy": "#310 review round 1, D6",
+      "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
+      "locations": [
+        {
+          "path": "internal/app/automation/githubdispatch.go",
+          "startLine": 83,
+          "endLine": 87
+        },
+        {
+          "path": "internal/app/automation/lineardispatch.go",
+          "startLine": 58,
+          "endLine": 62
+        }
+      ]
+    },
+    {
+      "id": "d7-clone-url-host-ignored",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "RepoFullNameFromCloneURL discards the URL's host and mishandles a trailing slash, so a target on another host matches a GitHub event and one ending in a slash never matches.",
+      "confirmedBy": "#310 review round 1, D7",
+      "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
+      "locations": [
+        {
+          "path": "internal/domain/automation/dispatch.go",
+          "startLine": 134,
+          "endLine": 143
+        }
+      ]
+    },
+    {
+      "id": "d8-unbounded-invocations",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "Every matching delivery creates a new invocation with no per-automation throttle, so a noisy or hostile event stream creates unbounded runs.",
+      "confirmedBy": "#310 review round 1, D8 (a security finding)",
+      "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
+      "locations": [
+        {
+          "path": "internal/app/automation/githubdispatch.go",
+          "startLine": 128,
+          "endLine": 131
+        },
+        {
+          "path": "internal/app/automation/lineardispatch.go",
+          "startLine": 86,
+          "endLine": 89
+        }
+      ]
+    },
+    {
+      "id": "d9-linear-workspace-not-checked",
+      "severity": "medium",
+      "severityRecorded": false,
+      "statement": "Linear dispatch never checks that the sending organization has an installation, so any workspace whose deliveries carry the shared secret fires Linear automations.",
+      "confirmedBy": "#310 review round 1, D9 (a security finding)",
+      "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
+      "locations": [
+        {
+          "path": "internal/adapters/inbound/linear/automationdispatch.go",
+          "startLine": 58,
+          "endLine": 68
+        },
+        {
+          "path": "internal/adapters/inbound/linear/automationdispatch.go",
+          "startLine": 21,
+          "endLine": 28
+        }
+      ]
+    },
+    {
+      "id": "d10-undispatchable-event-accepted",
+      "severity": "low",
+      "severityRecorded": false,
+      "statement": "Creating an automation accepts any non-empty event name, so one naming an event dispatch never evaluates is saved and silently never fires.",
+      "confirmedBy": "#310 review round 1, D10",
+      "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
+      "locations": [
+        {
+          "path": "internal/domain/automation/trigger.go",
+          "startLine": 140,
+          "endLine": 145
+        },
+        {
+          "path": "internal/domain/automation/trigger.go",
+          "startLine": 296,
+          "endLine": 301
+        },
+        {
+          "path": "internal/domain/automation/dispatch.go",
+          "startLine": 56,
+          "endLine": 63
+        }
+      ]
+    },
+    {
+      "id": "d11-skipped-event-logged-at-debug",
+      "severity": "low",
+      "severityRecorded": false,
+      "statement": "An event outside the dispatch allowlist is logged at debug, which the default level hides, so such events are dropped silently.",
+      "confirmedBy": "#310 review round 1, D11",
+      "fixedBy": "f02d090f960d0d0cb917078910c161cf6da43123",
+      "locations": [
+        {
+          "path": "internal/app/automation/githubdispatch.go",
+          "startLine": 79,
+          "endLine": 79
+        },
+        {
+          "path": "internal/app/automation/lineardispatch.go",
+          "startLine": 54,
+          "endLine": 54
+        }
+      ]
+    }
+  ],
+  "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head. The guard that fails open on its zero value is D4. Round 1's findings D1-D11 are labelled in the fixing commit's code comments; the review recorded a severity only for D2 (docs/DECISIONS.md calls it HIGH). D10's validation lines predate the diff, which made them wrong by adding the dispatch allowlist, its third location."
+}

@@ -1,0 +1,32 @@
+{
+  "id": "events-first-frame-wins",
+  "kind": "review",
+  "title": "fix(sessionactor): ack before slow side effects, dedupe events by messageId, redeliver stuck spawns",
+  "pullRequest": 31,
+  "fetchRef": "refs/heads/main",
+  "base": "a645692d1b037ef02f5dce65ed45b7ed12ee2b74",
+  "head": "6b72226b79adfe92d4e0548c27007d90473964ee",
+  "defects": [
+    {
+      "id": "token-frames-after-the-first-dropped",
+      "severity": "high",
+      "severityRecorded": false,
+      "statement": "The event insert keeps the first row per session and message id, but token frames resend cumulative text under one part id, so every later frame is dropped and never broadcast.",
+      "confirmedBy": "#334's analysis, reproduced on the pinned runtime",
+      "fixedBy": "a1ce1047aee3c8dfdcd72fa9b501e6b1058be6d1",
+      "locations": [
+        {
+          "path": "internal/adapters/outbound/postgres/queries/events.sql",
+          "startLine": 21,
+          "endLine": 23
+        },
+        {
+          "path": "internal/app/sessionactor/actor.go",
+          "startLine": 291,
+          "endLine": 309
+        }
+      ]
+    }
+  ],
+  "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head. Head is #31's single commit, merged into main. Seeing the defect takes one fact from outside the diff: the runtime adapter re-emits each text part's cumulative text under the part's id (internal/adapters/outbound/opencode/translate.go at head). Found two months later by a design pass, analysed and fixed by #334, which recorded no severity."
+}

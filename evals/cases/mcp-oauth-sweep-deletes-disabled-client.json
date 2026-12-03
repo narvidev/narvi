@@ -1,0 +1,62 @@
+{
+  "id": "mcp-oauth-sweep-deletes-disabled-client",
+  "kind": "review",
+  "title": "feat(postgres): cache metadata-document clients and sweep unused self-registered ones",
+  "pullRequest": 330,
+  "fetchRef": "refs/pull/330/head",
+  "base": "27bf3dc4c544b6fa7772669760d11925dc92672f",
+  "head": "4fbfc8826c9936430a9d19f0fe9123e1b6b475b7",
+  "defects": [
+    {
+      "id": "sweep-deletes-disabled-client",
+      "severity": "medium",
+      "severityRecorded": true,
+      "statement": "The unused-client sweep has no disabled_at condition, so it deletes an admin-disabled self-registered client, which the next authorization upserts back enabled.",
+      "confirmedBy": "#330 review round 1, C5",
+      "fixedBy": "47f621534cffbac5271710a7655b9f90327806b3",
+      "locations": [
+        {
+          "path": "internal/adapters/outbound/postgres/queries/mcp_oauth_clients.sql",
+          "startLine": 118,
+          "endLine": 123
+        },
+        {
+          "path": "internal/adapters/outbound/postgres/queries/mcp_oauth_clients.sql",
+          "startLine": 78,
+          "endLine": 87
+        }
+      ]
+    },
+    {
+      "id": "sweep-races-new-use",
+      "severity": "low",
+      "severityRecorded": true,
+      "statement": "The sweep deletes in a single statement with no lock on the client, so a request or grant committed while it waited is deleted with the client.",
+      "confirmedBy": "#330 review round 1, C14",
+      "fixedBy": "47f621534cffbac5271710a7655b9f90327806b3",
+      "locations": [
+        {
+          "path": "internal/adapters/outbound/postgres/mcpoauthclient_store.go",
+          "startLine": 108,
+          "endLine": 116
+        }
+      ]
+    },
+    {
+      "id": "migration-000143-not-reappliable",
+      "severity": "medium",
+      "severityRecorded": true,
+      "statement": "Migration 000143's up adds its CHECK without backfilling metadata-document rows its down keeps, so applying it again after a down fails.",
+      "confirmedBy": "#330 review round 1, C10",
+      "fixedBy": "e440d795379b243a162fec71bdc361e7be536785",
+      "locations": [
+        {
+          "path": "migrations/000143_mcp_oauth_client_metadata.up.sql",
+          "startLine": 24,
+          "endLine": 28
+        }
+      ]
+    }
+  ],
+  "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head."
+}

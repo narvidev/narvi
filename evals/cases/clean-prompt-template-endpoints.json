@@ -1,0 +1,11 @@
+{
+  "id": "clean-prompt-template-endpoints",
+  "kind": "clean",
+  "title": "feat(httpapi): add prompt-template preview/upsert endpoints",
+  "pullRequest": 90,
+  "fetchRef": "refs/heads/main",
+  "base": "9be28f1ff48530fbf0ed7a4409ccc13820ada075",
+  "head": "3f0e29d0f3e5e477b6c36c8b9114867fe8147c4d",
+  "defects": [],
+  "provenance": "Merged into main with a merge commit whose first parent is base, the merge base of head (the pull request's last commit). The pull request's body records its review: \"Review came back with zero findings\". No later fix commit names this code."
+}

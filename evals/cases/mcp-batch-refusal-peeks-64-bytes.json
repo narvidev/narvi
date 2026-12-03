@@ -1,0 +1,37 @@
+{
+  "id": "mcp-batch-refusal-peeks-64-bytes",
+  "kind": "review",
+  "title": "fix(mcp): refuse JSON-RPC batches structurally and shrink the body cap",
+  "pullRequest": 324,
+  "fetchRef": "refs/pull/324/head",
+  "base": "06a6e52025aecf9c31e1dee53cb3b364328c3547",
+  "head": "2321b1ba088c170e089b47250d907e96de50f2f7",
+  "defects": [
+    {
+      "id": "batch-peek-bypassed-by-whitespace",
+      "severity": "high",
+      "severityRecorded": true,
+      "statement": "rejectBatches decides from a 64-byte peek, so 64 bytes of whitespace before '[' pass as not a batch while the SDK's decoder skips them and runs the batch.",
+      "confirmedBy": "#324 review round 3, R1/R2",
+      "fixedBy": "f5e2a50197405365eeebf085295589ce57e75df0",
+      "locations": [
+        {
+          "path": "internal/adapters/inbound/mcp/batch.go",
+          "startLine": 94,
+          "endLine": 108
+        },
+        {
+          "path": "internal/adapters/inbound/mcp/batch.go",
+          "startLine": 21,
+          "endLine": 21
+        },
+        {
+          "path": "internal/adapters/inbound/mcp/batch.go",
+          "startLine": 112,
+          "endLine": 121
+        }
+      ]
+    }
+  ],
+  "provenance": "Head is the commit that introduced the defective code; every location was read at head with git show, the primary one is absent from or different at base, and each fixing commit descends from head. Base does not build on its own (its handler already calls rejectBatches, which head adds); a review reads the diff and builds nothing, so the pair stands."
+}

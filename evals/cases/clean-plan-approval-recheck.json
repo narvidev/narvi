@@ -1,0 +1,11 @@
+{
+  "id": "clean-plan-approval-recheck",
+  "kind": "clean",
+  "title": "fix(outbox): recheck plan status before posting a stale Slack approval, add linearNotifier tests",
+  "pullRequest": 84,
+  "fetchRef": "refs/heads/main",
+  "base": "8b5953f6b604eb31e92a349ad4cd3a558376366a",
+  "head": "7e0880596bbe1aa5a30607ef053bf6718b525e61",
+  "defects": [],
+  "provenance": "Merged into main with a merge commit whose first parent is base, the merge base of head (the pull request's last commit). The pull request's body records its review: \"Adversarial review (security-correctness and spec-completeness lenses) came back with zero findings\". No later fix commit names this code."
+}
