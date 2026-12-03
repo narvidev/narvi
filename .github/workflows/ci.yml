@@ -297,23 +297,37 @@ jobs:
   # plan §21.5): the recorded set under evals/recorded/, replayed through
   # the verdict endpoint's own parsing path, with no key and no network --
   # the binary runs in an empty environment inside a network namespace of
-  # its own, so a key or a network call it should never make cannot happen.
+  # its own, as the runner's own user (setpriv drops the root unshare
+  # needs), so a key or a network call it should never make cannot happen.
   # It proves the harness; a quality result comes only from a live run.
   #
+  # The bench's own tests run in the checks job above, which is required:
+  # TestPromptHashes fails when a review prompt changes without
+  # evals/prompt-hashes.json, and TestRunRecorded_CommittedSeed when a seed
+  # payload no longer parses. A contract change -- a wire field, a rule of
+  # the parsing path, a case -- must therefore update the seed set under
+  # evals/recorded/ in the same pull request.
+  #
   # On a pull request it also names the PR as needing a live run when it
-  # changes evals/prompt-hashes.json (a review prompt changed:
-  # TestPromptHashes, in the checks job, fails when a prompt changes
-  # without that file) or evals/target.json (the model, effort or runtime
-  # the bench measures; TestTarget_PinsTheRuntimeVersion ties the runtime to
-  # its pin). fetch-depth 0 reaches the base sha; BASE/PR travel through env
-  # vars, never interpolated into the shell body, like commit-scope above.
+  # changes what a recorded result is bound to: evals/prompt-hashes.json
+  # (a review prompt), evals/target.json (the model, effort or runtime;
+  # TestTarget_PinsTheRuntimeVersion ties the runtime to its pin), the
+  # extension lockfile target.json names, evals/cases/ (a case's commits or
+  # defects), or evals/recorded/ (the set itself, which only a live run
+  # should write). HEAD is the pull request merged into its base, so
+  # HEAD^1..HEAD is exactly what the pull request changes; fetch-depth 2
+  # reaches HEAD^1. PR travels through an env var, never interpolated into
+  # the shell body, like commit-scope above.
   eval-recorded:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
+          fetch-depth: 2
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -327,36 +341,40 @@ jobs:
       - name: Name a pull request that needs a live run
         if: github.event_name == 'pull_request'
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
           PR: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          files="evals/prompt-hashes.json evals/target.json"
-          # shellcheck disable=SC2086 # $files is a fixed list of paths
-          changed="$(git diff --name-only "$BASE" HEAD -- $files)"
+          watched=(evals/prompt-hashes.json evals/target.json evals/cases evals/recorded)
+          lock="$(jq -r '.extensionLockfile // empty' evals/target.json)"
+          if [ -n "$lock" ]; then
+            watched+=("$lock")
+          fi
+          changed="$(git diff --name-only HEAD^1 HEAD -- "${watched[@]}")"
           if [ -z "$changed" ]; then
-            echo "Pull request #$PR changes no review prompt and not the bench's target: no live run is needed for them." >> "$GITHUB_STEP_SUMMARY"
+            echo "Pull request #$PR changes no review prompt, target, case or recorded set: no live run is needed for them." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           {
             echo "## Pull request #$PR needs a live run"
             echo
-            echo "It changes what the review bench's stamp is computed from, so its recorded run reads \"not measured\" and only a live run measures the review it would ship:"
+            echo "It changes what a recorded result of the review bench is bound to, so its recorded run reads \"not measured\" and only a live run measures the review it would ship:"
             echo
             printf '%s\n' "$changed" | sed 's/^/- `/; s/$/`/'
             echo
             echo '```diff'
-            # shellcheck disable=SC2086
-            git diff "$BASE" HEAD -- $files
+            git diff HEAD^1 HEAD -- evals/prompt-hashes.json evals/target.json
+            git diff --stat HEAD^1 HEAD -- "${watched[@]}"
             echo '```'
             echo
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "::warning title=Needs a live run::Pull request #$PR changes $(printf '%s ' $changed)- its review quality is not measured until a live run (evals/README.md)."
+          count="$(printf '%s\n' "$changed" | wc -l | tr -d ' ')"
+          echo "::warning title=Needs a live run::Pull request #$PR changes $count file(s) a recorded result is bound to; its review quality is not measured until a live run (evals/README.md)."
 
       - name: Recorded run (no key, no network)
         run: |
           set -euo pipefail
-          sudo unshare --net -- env -i "$RUNNER_TEMP/narvi-eval" recorded -root "$GITHUB_WORKSPACE" > "$RUNNER_TEMP/eval-report.md"
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups \
+            env -i "$RUNNER_TEMP/narvi-eval" recorded -root "$GITHUB_WORKSPACE" > "$RUNNER_TEMP/eval-report.md"
           cat "$RUNNER_TEMP/eval-report.md" >> "$GITHUB_STEP_SUMMARY"
 
   test-integration:
