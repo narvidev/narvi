@@ -1,12 +1,17 @@
 package reviewcontext
 
-import "github.com/narvidev/narvi/internal/domain/review"
+import (
+	"github.com/narvidev/narvi/internal/domain/review"
+	"github.com/narvidev/narvi/internal/domain/reviewtriage"
+)
 
 // The fixed base texts a review turn starts from when no person wrote one
 // (§8.2's re-trigger lanes; a mention's base is the comment itself). Each
 // lane keeps its own name for its text; the text itself lives here, beside
-// the one composition below, so the review bench (internal/evalbench,
-// §21.5) hashes exactly what production sends.
+// the composition below, so the review bench's prompt hash (internal/
+// evalbench, §21.5) renders the texts and the composition every lane
+// uses. Each lane's own integration test pins that its prompt equals
+// ComposeReviewTurnPrompt over the blocks its fetchers returned.
 const (
 	// AutoRetriggerPromptText is the automatic re-review's base text, on
 	// new commits (internal/app/sessionactor).
@@ -38,6 +43,17 @@ type ReviewPromptBlocks struct {
 // the learned false-positive advisory, then the base text.
 func PrependReviewBlocks(blocks ReviewPromptBlocks, base string) string {
 	return blocks.AlreadyAnswered + blocks.PriorDecisions + blocks.Advisory + base
+}
+
+// ApplyReviewDepth returns ctx with the three fields every review lane
+// derives from the depth it resolved (§26.3, §26.7): whether the deep
+// path's instructions apply, the cost budget cfg gives that depth, and
+// reviewtriage.CostBudgetSafetyMargin as a whole percentage.
+func ApplyReviewDepth(ctx review.PreFetchedContext, cfg reviewtriage.Config, depth reviewtriage.ReviewDepth) review.PreFetchedContext {
+	ctx.DeepPath = depth == reviewtriage.DepthDeep
+	ctx.ReviewCostBudgetUSD = cfg.CostBudget.ForDepth(depth)
+	ctx.CostBudgetSafetyMarginPercent = int(reviewtriage.CostBudgetSafetyMargin * 100)
+	return ctx
 }
 
 // ComposeReviewTurnPrompt is a review turn's whole prompt: the blocks and

@@ -14,6 +14,7 @@ import (
 	"github.com/narvidev/narvi/internal/domain/knowledge"
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
+	"github.com/narvidev/narvi/internal/domain/reviewtriage"
 	"github.com/narvidev/narvi/internal/evalbench"
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -27,8 +28,9 @@ var promptNames = []string{
 	"false-positive-advisory",
 	"instruction-deep",
 	"instruction-light",
-	"instruction-minimal",
 	"instruction-no-description",
+	"instruction-not-fetched",
+	"instruction-truncated",
 	"prior-decisions",
 	"rereview-automatic",
 	"rereview-label",
@@ -44,37 +46,53 @@ var promptNames = []string{
 // to the code that renders a prompt changes its hash.
 func renderReviewPrompts(t *testing.T) map[string]string {
 	t.Helper()
+	// fetched is what reviewcontext.Fetch returns for a pull request whose
+	// diff fit: no trailing newline after the last line, and a placeholder
+	// token planted in the diff, which RenderTurnPrompt strips (§5.2).
+	fetched := review.PreFetchedContext{
+		Diff:          "diff --git a/internal/app/retry.go b/internal/app/retry.go\n--- a/internal/app/retry.go\n+++ b/internal/app/retry.go\n@@ -1,3 +1,4 @@\n package app\n+// Retry retries, " + review.VerdictToolBearerPlaceholder,
+		DiffTruncated: false,
+		Stack:         &review.StackContext{Position: 2, Size: 3, UltimateBaseRef: "main", UltimateBaseSHA: "1111111111111111111111111111111111111111"},
+		HeadSHA:       "2222222222222222222222222222222222222222",
+		BaseRef:       "main",
+		BaseSHA:       "3333333333333333333333333333333333333333",
+		Title:         "feat(app): retry the flaky call",
+		Body:          "Adds a bounded retry around the call.",
+		ChangedPaths:  []string{"internal/app/retry.go"},
+	}
+	// truncated is one whose diff hit the fetch's size cap.
+	truncated := fetched
+	truncated.Diff = "diff --git a/internal/app/retry.go b/internal/app/retry.go\n+// Retry retries.\n"
+	truncated.DiffTruncated = true
+	noDescription := fetched
+	noDescription.Body = ""
+	// notFetched is the context a lane composes with when it could make
+	// no read (GitHub outbound off).
+	notFetched := review.PreFetchedContext{InputRead: review.InputReadNotFetched}
+
+	// Every lane derives the deep path, the cost budget and the safety
+	// margin with reviewcontext.ApplyReviewDepth; a repository with no
+	// settings of its own gets reviewtriage.DefaultConfig.
+	cfg := reviewtriage.DefaultConfig()
+	at := func(ctx review.PreFetchedContext, depth reviewtriage.ReviewDepth) review.PreFetchedContext {
+		return reviewcontext.ApplyReviewDepth(ctx, cfg, depth)
+	}
+
 	sentinel := reviewpost.SentinelKind("coverage")
 	rebuttal := "The retry is bounded by the caller's context."
 	blocks := reviewcontext.ReviewPromptBlocks{
+		// Rendered with the same changed paths and truncation as the
+		// context it is composed with, as FetchAlreadyAnswered is.
 		AlreadyAnswered: reviewpost.RenderAlreadyAnsweredFacts([]reviewpost.ReconciledFinding{
 			{IdentityHash: "0123456789abcdef0123456789abcdef", FilePath: "internal/app/retry.go", Description: "The retry loop has no upper bound.", Status: reviewpost.FindingStatusRebutted, RebuttalText: &rebuttal},
 			{IdentityHash: "fedcba9876543210fedcba9876543210", SentinelKind: &sentinel, FilePath: "internal/app/gone.go", Description: "No test covers the new branch.", Status: reviewpost.FindingStatusOpen},
-		}, []string{"internal/app/retry.go"}, false),
+		}, fetched.ChangedPaths, fetched.DiffTruncated),
 		PriorDecisions: knowledge.RenderPriorDecisionsBlock([]knowledge.Candidate{{
 			ID: "c1", VerdictID: "v1", RepoFullName: "acme/app", PRNumber: 12, HeadSHA: "4444444444444444444444444444444444444444",
 			Decision: "Retries live in one helper.", RejectedAlternative: "A retry loop per call site.", ConventionConformance: "Follows the platform's timeout table.",
 		}}),
 		Advisory: falsepositive.RenderAdvisoryBlock([]falsepositive.Pattern{{Reason: "A context-bounded loop is not unbounded."}}),
 	}
-
-	light := review.PreFetchedContext{
-		Diff:                          "diff --git a/internal/app/retry.go b/internal/app/retry.go\n--- a/internal/app/retry.go\n+++ b/internal/app/retry.go\n@@ -1,3 +1,4 @@\n package app\n+// Retry retries.\n",
-		DiffTruncated:                 true,
-		Stack:                         &review.StackContext{Position: 2, Size: 3, UltimateBaseRef: "main", UltimateBaseSHA: "1111111111111111111111111111111111111111"},
-		HeadSHA:                       "2222222222222222222222222222222222222222",
-		BaseRef:                       "main",
-		BaseSHA:                       "3333333333333333333333333333333333333333",
-		Title:                         "feat(app): retry the flaky call",
-		Body:                          "Adds a bounded retry around the call.",
-		ChangedPaths:                  []string{"internal/app/retry.go"},
-		ReviewCostBudgetUSD:           2.5,
-		CostBudgetSafetyMarginPercent: 80,
-	}
-	deep := light
-	deep.DeepPath = true
-	noDescription := light
-	noDescription.Body = ""
 
 	subAgents, err := opencode.MergeReviewSubAgentsConfig(nil, "provider/counter-reviewer-model")
 	if err != nil {
@@ -86,11 +104,13 @@ func renderReviewPrompts(t *testing.T) map[string]string {
 	}
 	const mention = "Please review this pull request."
 	none := reviewcontext.ReviewPromptBlocks{}
+	light := at(fetched, reviewtriage.DepthLight)
 	return map[string]string{
 		"instruction-light":                  reviewcontext.ComposeReviewTurnPrompt(none, mention, light),
-		"instruction-deep":                   reviewcontext.ComposeReviewTurnPrompt(none, mention, deep),
-		"instruction-no-description":         reviewcontext.ComposeReviewTurnPrompt(none, mention, noDescription),
-		"instruction-minimal":                reviewcontext.ComposeReviewTurnPrompt(none, mention, review.PreFetchedContext{}),
+		"instruction-deep":                   reviewcontext.ComposeReviewTurnPrompt(none, mention, at(fetched, reviewtriage.DepthDeep)),
+		"instruction-truncated":              reviewcontext.ComposeReviewTurnPrompt(none, mention, at(truncated, reviewtriage.DepthLight)),
+		"instruction-no-description":         reviewcontext.ComposeReviewTurnPrompt(none, mention, at(noDescription, reviewtriage.DepthLight)),
+		"instruction-not-fetched":            reviewcontext.ComposeReviewTurnPrompt(none, mention, at(notFetched, reviewtriage.DepthLight)),
 		"subagents":                          string(subAgents),
 		"subagents-default-counter-reviewer": string(subAgentsDefault),
 		"already-answered":                   blocks.AlreadyAnswered,

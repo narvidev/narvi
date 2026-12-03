@@ -787,24 +787,12 @@ func NewHandler(coalescer *SessionCoalescer, deliveries *postgres.WebhookDeliver
 		// or any other minimal wiring that doesn't care about this Step)
 		// simply skips the fetch entirely, leaving m.CommentBody as the
 		// turn's own prompt verbatim -- today's pre-existing behavior.
-		// (§22.1)/(§22.1.2 retirement, this Step): prepend
-		// this PR's own already-answered facts BEFORE the diff/stack/
-		// tool-instructions blocks below -- prepended to, never replacing,
-		// the mention's own prose text captured as mentionText above. This
-		// call is DELIBERATELY placed AFTER prCtx is resolved below (moved
-		// by this Step; it used to sit here, immediately after the
-		// false-positive-patterns block) so it can pass prCtx.ChangedPaths
-		// through to FetchAlreadyAnswered for §22.1.2's own out-of-diff
-		// retirement check -- see that function's own doc comment for why
-		// reordering it after the diff fetch changes nothing about
-		// correctness (neither read depends on the other) while still
-		// producing byte-for-byte the SAME final prompt text order as
-		// before this Step: the "m.CommentBody = X + m.CommentBody"
-		// prepend idiom used throughout this handler means the LAST block
-		// prepended ends up FIRST in the rendered prompt, so moving this
-		// call later in EXECUTION order, while keeping it the LAST prepend
-		// before RenderTurnPrompt, preserves its own existing FIRST
-		// position in the text exactly.
+		// (§22.1)/(§22.1.2 retirement): this PR's already-answered facts
+		// are fetched AFTER prCtx is resolved below, so FetchAlreadyAnswered
+		// gets prCtx.ChangedPaths for its out-of-diff retirement check.
+		// Fetch order does not decide text order: every block lands in
+		// blocks, and reviewcontext's composition puts them in its one
+		// order before the mention's own text.
 		// (§22.3): prepend this repo's own currently-active
 		// learned false-positive patterns FIRST (broadest, repo-wide
 		// context), before the PR-specific already-answered facts below --
@@ -818,7 +806,8 @@ func NewHandler(coalescer *SessionCoalescer, deliveries *postgres.WebhookDeliver
 		// see both this block and archBlock together, per that metric's
 		// own "split into three numbers" requirement.
 		// blocks collects the context blocks prepended to the comment,
-		// composed once, below, by reviewcontext.PrependReviewBlocks.
+		// composed once, below, by reviewcontext.ComposeReviewTurnPrompt
+		// (or PrependReviewBlocks when no review context was fetched).
 		var blocks reviewcontext.ReviewPromptBlocks
 		var advisory string
 		if cfg.FalsePositivePatterns != nil {
@@ -969,26 +958,16 @@ func NewHandler(coalescer *SessionCoalescer, deliveries *postgres.WebhookDeliver
 		if triageDecision.Reason != domainreviewtriage.ReasonAlwaysLightConfig {
 			flooredDepth = domainreviewtriage.Floor(triageDecision.Depth, priorReviewDepth)
 		}
-		prCtx.DeepPath = flooredDepth == domainreviewtriage.DepthDeep
-		// ReviewCostBudgetUSD (§26.7): the SAME triageConfig
-		// ComputeDecision already resolved, above -- no second
-		// repo_settings read, mirroring internal/adapters/inbound/httpapi/
-		// reviewretrigger.go's own identical addition.
-		prCtx.ReviewCostBudgetUSD = triageConfig.CostBudget.ForDepth(flooredDepth)
-		// B5 fix: threads reviewtriage.CostBudgetSafetyMargin through as a
-		// whole percentage -- review.PreFetchedContext.
-		// CostBudgetSafetyMarginPercent's own doc comment for why this
-		// package (which already imports reviewtriage) is the one that
-		// must set it, never review itself (doc.go's own "zero external
-		// imports" convention).
-		prCtx.CostBudgetSafetyMarginPercent = int(domainreviewtriage.CostBudgetSafetyMargin * 100)
+		// DeepPath, the cost budget (§26.7, from the SAME triageConfig
+		// ComputeDecision already resolved, above) and the safety margin,
+		// set by the one helper every lane shares.
+		prCtx = reviewcontext.ApplyReviewDepth(prCtx, triageConfig, flooredDepth)
 		// (§22.1)/(§22.1.2 retirement): see this block's
 		// own earlier comment (where it used to sit, right after the
 		// false-positive-patterns block) for why it moved here --
 		// prCtx.ChangedPaths is only known now, after the diff fetch
-		// above, and §22.1.2's retirement check needs it. This is still
-		// the LAST block prepended before RenderTurnPrompt below, so the
-		// final prompt text order is unchanged from before this Step.
+		// above, and §22.1.2's retirement check needs it. Its place in the
+		// text is the composition's, not this fetch's.
 		if cfg.ReviewFindings != nil {
 			blocks.AlreadyAnswered = reviewcontext.FetchAlreadyAnswered(ctx, logger, cfg.ReviewFindings, m.RepoFullName, m.PRNumber, prCtx.ChangedPaths, prCtx.DiffTruncated)
 		}

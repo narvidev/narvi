@@ -173,7 +173,8 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 		}
 
 		// blocks collects the context blocks prepended to the base text,
-		// composed once, below, by reviewcontext.PrependReviewBlocks.
+		// composed once, below, by reviewcontext.ComposeReviewTurnPrompt
+		// (or PrependReviewBlocks when no review context was fetched).
 		var blocks reviewcontext.ReviewPromptBlocks
 		// (§22.3): prepend this repo's own currently-active
 		// learned false-positive patterns BEFORE the already-answered
@@ -353,29 +354,19 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 		if triageDecision.Reason != domainreviewtriage.ReasonAlwaysLightConfig {
 			flooredDepth = domainreviewtriage.Floor(triageDecision.Depth, priorReviewDepth)
 		}
-		prCtx.DeepPath = flooredDepth == domainreviewtriage.DepthDeep
-		// ReviewCostBudgetUSD (§26.7): the SAME triageConfig
-		// ComputeDecision already resolved, above -- no second repo_settings
-		// read. Read AFTER flooredDepth is known so a re-review that got
-		// floored deep by §24's own "once deep, stays deep" rule correctly
-		// gets the deep-path ceiling, never the fresh (possibly light)
-		// triageDecision.Depth's own ceiling.
-		prCtx.ReviewCostBudgetUSD = triageConfig.CostBudget.ForDepth(flooredDepth)
-		// B5 fix: threads reviewtriage.CostBudgetSafetyMargin through as a
-		// whole percentage -- review.PreFetchedContext.
-		// CostBudgetSafetyMarginPercent's own doc comment for why this
-		// package (which already imports reviewtriage) is the one that
-		// must set it, never review itself (doc.go's own "zero external
-		// imports" convention).
-		prCtx.CostBudgetSafetyMarginPercent = int(domainreviewtriage.CostBudgetSafetyMargin * 100)
+		// DeepPath, the cost budget (§26.7) and the safety margin, set by
+		// the one helper every lane shares: the SAME triageConfig
+		// ComputeDecision already resolved, above -- no second
+		// repo_settings read -- and flooredDepth, so a re-review floored
+		// deep by §24's "once deep, stays deep" rule gets the deep-path
+		// ceiling, never the fresh (possibly light) decision's.
+		prCtx = reviewcontext.ApplyReviewDepth(prCtx, triageConfig, flooredDepth)
 		// (§22.1)/(§22.1.2 retirement): see this
 		// function's own earlier comment (where this block used to sit,
 		// right after the false-positive-patterns block) for why it moved
 		// here -- prCtx.ChangedPaths is only known now, after the diff
-		// fetch above, and §22.1.2's retirement check needs it. This is
-		// still the LAST block prepended before RenderTurnPrompt below,
-		// so the final prompt text order is unchanged from before this
-		// Step.
+		// fetch above, and §22.1.2's retirement check needs it. Its place
+		// in the text is the composition's, not this fetch's.
 		if reviewFindings != nil {
 			blocks.AlreadyAnswered = reviewcontext.FetchAlreadyAnswered(ctx, logger, reviewFindings, prSession.RepoFullName, prSession.PrNumber, prCtx.ChangedPaths, prCtx.DiffTruncated)
 		}
