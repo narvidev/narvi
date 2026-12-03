@@ -56,6 +56,7 @@ to adopt, and an entry that leaves with `reject` and a reason has done its job.
 | Whether a narrowed review request may stand for the whole pull request (D-13) | **Never** (2026-09-28). One rule, recorded once, gives each verdict its kind from the turn it is attributed to; a follow-up mention is whole only when its text is exactly the re-run command, never by a model's reading; the mention that opens a review session is always a whole review, its text carried as a question; every reader reads whole verdicts only | Step 212, §21.1b |
 | Whether OpenCode is upgraded or replaced by pi (D-14) | **Replace** (2026-12-02). Step 175's upgrade is closed; pi reaches §45.2's parity through its own per-process tool allowlist, a Narvi extension and one process per sub-agent, runs offline from a read-only agent directory, and OpenCode is removed once the stated criteria hold | Steps 210, 211, 271, 272 |
 | Whether the review engine leaves the session harness and runs in target repositories' CI (D-15) | **Adopt** (2026-12-02), on five conditions: one engine, two hosts; the control plane stays the authority; the policy read from the default branch; no secret on a fork's run, model calls through an attempt-scoped relay; engine releases immutable, addressed by digest | Phase 24, Steps 276-285 |
+| Whether a review may run code, tests or builds (D-15) | **Never** (2026-12-03), in either host: a review reads the tree under review and never executes it | Steps 279, 284 |
 | Whether a verdict's findings go inline on the diff (D-09) | **Adopt** (2026-09-28), in the same write as the formal review | Step 213 |
 | Whether a stack layer may be re-reviewed as a delta when only its ancestors moved (D-12) | **Adopt, experimental** (2026-09-28): off by default, capped per period, run in a shadow session of its own beside the full review, which stays the review of record, with no effect but its record, and paired with it in the readout per instruction version; letting a delta replace the full review is a later decision taken on that readout | Step 214, §24.8 |
 | What happens to a pending blocking review once a newer verdict exists | **It is posted as a comment**, its text kept visible as §21.1 keeps a stale result in history, and only once a newer WHOLE verdict has been recorded: a newer attempt that recorded no whole verdict, or a narrowed verdict, never removes a block (2026-09-28, following the review of this plan's own amendment, which had let it fail open) | Step 190, §21.1b |
@@ -124,7 +125,6 @@ it gates. They are listed here so the set is visible in one place, not so it is 
 | Whether a native client is built at all | Steps 158 and 159, which are not started on speculation. Steps 180-183 and 217 were opened by D-01's MCP adoption, and they and Step 157 have shipped | Phase 16 preamble |
 | Whether a provider's subscription credentials may drive automated sessions | Step 209's first exit criterion, before any code: a reading of the provider's terms, recorded with its date; API-key accounts only if they forbid it | §45.1, Step 209 |
 | Which sessions may use the pool's `work` role, in particular whether a creator with no linked GitHub identity may push through a bounded App credential | Step 195's first consumer: until decided, the binding is built and exercised by tests only. Left open when OIDC sign-in shipped: such a creator cannot push until they link GitHub. The answer must also say how the push is bounded, since the sandbox never holds a `work` installation token | §44.4, Step 195 |
-| Whether a review in the sandbox host may run code, tests or builds (D-15); the CI host never does | Step 279's tool allowlist and Step 281's flip: until decided, a review reads and never runs code, and Step 267's live run measures what that costs before the flip | D-15, Step 279 |
 
 **What the build decision on mode B turns on.** Step 156 stops being conditional: a hosted
 embeddings provider receiving customer-derived prose is a real egress channel, and the wire-compatible
@@ -490,8 +490,8 @@ the class is computed at ingest only; the engine drives the passes, not the revi
 turn of the review session with no sandbox; no policy file in the repository in the first version;
 self-hosted runners refused; each run stateless, continuity carried by the bundle; Narvi dispatches
 the CI run, by `workflow_dispatch` on the default branch, so the workflow that runs is never one the
-pull request edited. The CI host never runs code from the pull request. Open, with its default: whether a review in the
-sandbox host may run code (default: no, measured by Step 267 before Step 281's flip). Rejected: keeping the engine inside the harness; a CI-only engine.
+pull request edited. Decided on 2026-12-03: a review never runs code, tests or builds, in either host; it reads the tree
+under review and never executes it. Rejected: keeping the engine inside the harness; a CI-only engine.
 
 ## Recording an outcome
 
