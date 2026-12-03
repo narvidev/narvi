@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/narvidev/narvi/internal/adapters/inbound/verdictwire"
+	"github.com/narvidev/narvi/internal/adapters/outbound/githubapi"
 	"github.com/narvidev/narvi/internal/domain/evalscore"
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
@@ -91,6 +92,8 @@ func TestLoadCases_Refuses(t *testing.T) {
 		{name: "line zero", file: "a-case.json", content: strings.Replace(validCase, `"startLine": 3`, `"startLine": 0`, 1), wantErr: "case.schema.json"},
 		{name: "inverted range", file: "a-case.json", content: strings.Replace(validCase, `"endLine": 9`, `"endLine": 2`, 1), wantErr: "line range"},
 		{name: "absolute path", file: "a-case.json", content: strings.Replace(validCase, `{"path": "a/b.go", "startLine"`, `{"path": "/a/b.go", "startLine"`, 1), wantErr: "case.schema.json"},
+		{name: "an unfixed defect", file: "a-case.json", content: strings.Replace(validCase, `"fixedBy": "3333333333333333333333333333333333333333"`, `"fixedBy": null`, 1)},
+		{name: "a fixing commit that is not a commit id", file: "a-case.json", content: strings.Replace(validCase, `"fixedBy": "3333333333333333333333333333333333333333"`, `"fixedBy": "main"`, 1), wantErr: "case.schema.json"},
 		{name: "missing triage", file: "a-case.json", content: strings.Replace(validCase, `"triage":`, `"x":`, 1), wantErr: "case.schema.json"},
 		{name: "negative additions", file: "a-case.json", content: strings.Replace(validCase, `"additions": 12`, `"additions": -1`, 1), wantErr: "case.schema.json"},
 		{name: "no changed path", file: "a-case.json", content: strings.Replace(validCase, `"additions": 12, "deletions": 2, "changedPaths": ["a/b.go"], "fileLines": [{"path": "a/b.go", "oldPath": "", "added": 12, "deleted": 2}]`, `"additions": 0, "deletions": 0, "changedPaths": [], "fileLines": []`, 1), wantErr: "case.schema.json"},
@@ -1007,6 +1010,20 @@ func TestCheckTriage(t *testing.T) {
 	errs := evalbench.CheckTriage([]evalbench.Case{good, stale, missing}, dir)
 	if len(errs) != 2 || !strings.Contains(errs[0].Error(), "stale") || !strings.Contains(errs[0].Error(), "differ") || !strings.Contains(errs[1].Error(), "missing") {
 		t.Errorf("CheckTriage errors = %v, want the stale case and the missing diff", errs)
+	}
+
+	// A diff production would cut at its read cap, even one whose signals
+	// match, is refused: production would route it deep as truncated.
+	huge := triageDiff + "+" + strings.Repeat("x", githubapi.MaxPRDiffResponseBytes) + "\n"
+	writeFiles(t, dir, map[string]string{"huge.diff": huge})
+	tooLong := evalbench.Case{ID: "huge", Triage: evalbench.TriageFromDiff(huge)}
+	if errs := evalbench.CheckTriage([]evalbench.Case{tooLong}, dir); len(errs) != 1 || !strings.Contains(errs[0].Error(), "past the") {
+		t.Errorf("CheckTriage on a diff past production's cap = %v, want a refusal", errs)
+	}
+
+	// No case at all is refused, never "0 cases match".
+	if errs := evalbench.CheckTriage(nil, dir); len(errs) != 1 || !strings.Contains(errs[0].Error(), "no case") {
+		t.Errorf("CheckTriage with no case = %v, want a refusal", errs)
 	}
 }
 

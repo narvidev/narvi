@@ -415,9 +415,11 @@ contracts-compat:
 	exit $$status
 
 # eval-triage (§21.5, evals/README.md): writes each review-bench case's
-# full diff, git diff <base>...<head> (the compare GitHub serves), into a
-# temp dir and has narvi-eval recompute every case's triage signals from it
-# with production's parsers. Fails on a commit it cannot read (fetch the
+# full diff, git diff <base>...<head> (the compare GitHub serves: Myers,
+# a/ and b/ prefixes, renames found, three lines of context), into a temp
+# dir with every diff option a git config could change pinned, and has
+# narvi-eval recompute every case's triage signals from it with
+# production's parsers. The required checks job runs it. Fails on a commit it cannot read (fetch the
 # case's fetchRef first) or on a mismatch; EVAL_TRIAGE_UPDATE=1 rewrites
 # the signals instead. git runs here, never in the Go command
 # (tools/lint/narvichecks/execimportban).
@@ -426,9 +428,12 @@ eval-triage:
 	for f in evals/cases/*.json; do \
 		id="$$(basename "$$f" .json)"; \
 		base="$$(jq -r .base "$$f")"; head="$$(jq -r .head "$$f")"; \
-		git -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.renames=true -c diff.relative=false \
-			diff --no-color --no-ext-diff --no-textconv "$$base...$$head" > "$$tmp/$$id.diff" \
-			|| { echo "eval-triage: cannot diff $$id ($$base...$$head): fetch its fetchRef" >&2; status=1; }; \
+		git -c diff.algorithm=myers -c diff.indentHeuristic=true -c diff.srcPrefix=a/ -c diff.dstPrefix=b/ \
+			-c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.relative=false \
+			-c diff.renames=true -c diff.renameLimit=0 -c diff.context=3 -c diff.interHunkContext=0 \
+			-c diff.suppressBlankEmpty=false -c diff.ignoreSubmodules=none -c core.quotePath=true \
+			diff --no-color --no-ext-diff --no-textconv -O/dev/null "$$base...$$head" > "$$tmp/$$id.diff" \
+			|| { echo "eval-triage: cannot diff $$id ($$base...$$head); a missing commit is fetched with its fetchRef" >&2; status=1; }; \
 	done; \
 	if [ $$status -eq 0 ]; then \
 		go run ./cmd/narvi-eval triage -diffs "$$tmp" $${EVAL_TRIAGE_UPDATE:+-update}; status=$$?; \

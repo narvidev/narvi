@@ -44,16 +44,6 @@
       "verdictPosted": true
     },
     {
-      "caseId": "clean-outbox-claim-lease",
-      "caseHash": "sha256:99084364959c768ddfc5aa7e4912a0d0993de6c3649abb209f957c90442422e6",
-      "head": "ad89d65ca631f13b13c5e288c937e91857414889",
-      "reviewDepth": "deep",
-      "model": "seed",
-      "effort": "seed",
-      "counterReviewerModel": "seed",
-      "verdictPosted": true
-    },
-    {
       "caseId": "clean-prompt-template-endpoints",
       "caseHash": "sha256:d8851057a55e8ac4c42d1fa243096ac136a013910d6d463d6a71e6483e4a3ce4",
       "head": "3f0e29d0f3e5e477b6c36c8b9114867fe8147c4d",
@@ -62,6 +52,16 @@
       "effort": "seed",
       "counterReviewerModel": "",
       "verdictPosted": false
+    },
+    {
+      "caseId": "clean-shadow-ledger-typed-decode",
+      "caseHash": "sha256:aa5fdfc9bae43cd00acf1d2b2125f9dda7c72a63849d1be8240f895bce35f8e1",
+      "head": "6d4b23eb4ae0f0ca09a80ea7e97b49ac7faab98c",
+      "reviewDepth": "light",
+      "model": "seed",
+      "effort": "seed",
+      "counterReviewerModel": "",
+      "verdictPosted": true
     },
     {
       "caseId": "events-first-frame-wins",
@@ -131,6 +131,16 @@
       "model": "seed",
       "effort": "seed",
       "counterReviewerModel": "",
+      "verdictPosted": true
+    },
+    {
+      "caseId": "outbox-correlation-id-lost-in-actor",
+      "caseHash": "sha256:3c780c45459e16605b9c1a189ad502f79441d6e9dffd0f3d30545195bb3f305f",
+      "head": "ad89d65ca631f13b13c5e288c937e91857414889",
+      "reviewDepth": "deep",
+      "model": "seed",
+      "effort": "seed",
+      "counterReviewerModel": "seed",
       "verdictPosted": true
     },
     {

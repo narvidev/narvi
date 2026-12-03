@@ -19,10 +19,25 @@
   "factCheck": "done",
   "factCheckKilled": 0,
   "filesChanged": 3,
-  "findings": [],
+  "findings": [
+    {
+      "description": "Seed finding on the case's first defect, hand-written.",
+      "filePath": "internal/app/sessionactor/outboxenqueue.go",
+      "line": 211,
+      "severity": "low",
+      "source": "primary"
+    },
+    {
+      "description": "Seed finding that matches no defect, hand-written.",
+      "filePath": "README.md",
+      "line": 1,
+      "severity": "low",
+      "source": "primary"
+    }
+  ],
   "premise": "ok",
   "proposedShippable": "needs_human",
   "riskLevel": "high",
-  "summary": "Seed verdict for clean-outbox-claim-lease.",
+  "summary": "Seed verdict for outbox-correlation-id-lost-in-actor.",
   "testsCoverage": "adequate"
 }

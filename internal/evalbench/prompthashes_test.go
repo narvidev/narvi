@@ -223,9 +223,12 @@ func TestPromptHashes_EachPromptCounts(t *testing.T) {
 
 // TestTarget_PinsTheRuntimeVersion fails when the pinned runtime moved and
 // evals/target.json did not, so a runtime bump changes the target and is
-// named as needing a live run. It also pins the deep path's effort to the
-// one production forces (reviewtriage.ModelAndEffort): the bench must not
-// measure an effort no review runs at.
+// named as needing a live run. It also pins both branches of production's
+// model and effort resolution (reviewtriage.ModelAndEffort) the target's
+// per-depth names stand for: the light path pins no model and no effort
+// (the deployment's defaults, which light.model and light.effort name),
+// and the deep path forces the effort deep.effort says and runs
+// NARVI_REVIEW_MODEL_DEEP, or the default when it is unset.
 func TestTarget_PinsTheRuntimeVersion(t *testing.T) {
 	target, err := evalbench.LoadTarget(repoLayout.Target())
 	if err != nil {
@@ -238,5 +241,11 @@ func TestTarget_PinsTheRuntimeVersion(t *testing.T) {
 	_, deepEffort := reviewtriage.ModelAndEffort(reviewtriage.DepthDeep, "")
 	if deepEffort == nil || target.Deep.Effort == nil || *target.Deep.Effort != *deepEffort {
 		t.Errorf("evals/target.json deep.effort = %v, want %v, the effort production forces on the deep path", target.Deep.Effort, deepEffort)
+	}
+	if model, effort := reviewtriage.ModelAndEffort(reviewtriage.DepthLight, "deep-model"); model != nil || effort != nil {
+		t.Errorf("the light path now resolves model %v, effort %v; evals/target.json's light names assume the deployment's defaults: name what production runs", model, effort)
+	}
+	if model, _ := reviewtriage.ModelAndEffort(reviewtriage.DepthDeep, "deep-model"); model == nil || *model != "deep-model" {
+		t.Errorf("the deep path resolves model %v from NARVI_REVIEW_MODEL_DEEP %q; evals/target.json's deep.model assumes it runs that model", model, "deep-model")
 	}
 }

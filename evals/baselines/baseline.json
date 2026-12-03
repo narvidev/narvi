@@ -49,9 +49,9 @@
       "matchingFindings": 0
     },
     {
-      "caseId": "clean-outbox-claim-lease",
-      "caseHash": "sha256:99084364959c768ddfc5aa7e4912a0d0993de6c3649abb209f957c90442422e6",
-      "depth": "deep",
+      "caseId": "clean-prompt-template-endpoints",
+      "caseHash": "sha256:d8851057a55e8ac4c42d1fa243096ac136a013910d6d463d6a71e6483e4a3ce4",
+      "depth": "light",
       "clean": true,
       "outcome": "stamp_differs",
       "defects": 0,
@@ -61,8 +61,8 @@
       "matchingFindings": 0
     },
     {
-      "caseId": "clean-prompt-template-endpoints",
-      "caseHash": "sha256:d8851057a55e8ac4c42d1fa243096ac136a013910d6d463d6a71e6483e4a3ce4",
+      "caseId": "clean-shadow-ledger-typed-decode",
+      "caseHash": "sha256:aa5fdfc9bae43cd00acf1d2b2125f9dda7c72a63849d1be8240f895bce35f8e1",
       "depth": "light",
       "clean": true,
       "outcome": "stamp_differs",
@@ -148,6 +148,18 @@
       "caseId": "mcpclient-percent-encoded-host",
       "caseHash": "sha256:49f4bb704fb5ecb89e151d1cf9c0c7eb2b8ff94d3e1added5b85be862d2a79e8",
       "depth": "light",
+      "clean": false,
+      "outcome": "stamp_differs",
+      "defects": 1,
+      "found": [],
+      "missed": [],
+      "findings": 0,
+      "matchingFindings": 0
+    },
+    {
+      "caseId": "outbox-correlation-id-lost-in-actor",
+      "caseHash": "sha256:3c780c45459e16605b9c1a189ad502f79441d6e9dffd0f3d30545195bb3f305f",
+      "depth": "deep",
       "clean": false,
       "outcome": "stamp_differs",
       "defects": 1,

@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"sort"
 
+	"github.com/narvidev/narvi/internal/adapters/outbound/githubapi"
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
 )
 
@@ -37,17 +38,27 @@ func TriageFromDiff(diff string) Triage {
 func diffFile(dir, caseID string) string { return filepath.Join(dir, caseID+".diff") }
 
 // CheckTriage recomputes every case's triage signals from its diff in
-// diffDir and returns one error per case whose stored signals differ, or
-// whose diff is missing: a missing diff is a commit that could not be
-// read, never a case to skip. A change to production's parsers that moves
-// a case's signals fails here, so a stored signal can never keep a case at
-// a depth production no longer gives it.
+// diffDir and returns one error per case whose stored signals differ,
+// whose diff is missing (a commit that could not be read, never a case to
+// skip), or whose diff is longer than production reads
+// (githubapi.MaxPRDiffResponseBytes: production cuts it and routes the
+// review deep, which signals from the whole diff would not say). It
+// refuses an empty case list. Run in the required checks job (make
+// eval-triage), it keeps a stored signal from outliving a change to
+// production's parsers.
 func CheckTriage(cases []Case, diffDir string) []error {
+	if len(cases) == 0 {
+		return []error{errors.New("evalbench: no case to check")}
+	}
 	var errs []error
 	for _, c := range cases {
 		raw, err := os.ReadFile(diffFile(diffDir, c.ID))
 		if err != nil {
 			errs = append(errs, fmt.Errorf("evalbench: case %s: read its diff: %w", c.ID, err))
+			continue
+		}
+		if len(raw) > githubapi.MaxPRDiffResponseBytes {
+			errs = append(errs, fmt.Errorf("evalbench: case %s: its diff is %d bytes, past the %d production reads before cutting it", c.ID, len(raw), githubapi.MaxPRDiffResponseBytes))
 			continue
 		}
 		if got := TriageFromDiff(string(raw)); !reflect.DeepEqual(normalizeTriage(c.Triage), normalizeTriage(got)) {

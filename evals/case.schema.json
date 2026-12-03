@@ -143,7 +143,15 @@
           "description": "The review that confirmed the defect."
         },
         "fixedBy": {
-          "$ref": "#/$defs/sha"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/sha"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit that fixed the defect, or null while it is still on main."
         },
         "locations": {
           "type": "array",

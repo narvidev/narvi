@@ -26,13 +26,6 @@
       "line": 77,
       "severity": "high",
       "source": "primary"
-    },
-    {
-      "description": "Seed finding that matches no defect, hand-written.",
-      "filePath": "README.md",
-      "line": 1,
-      "severity": "low",
-      "source": "primary"
     }
   ],
   "premise": "ok",

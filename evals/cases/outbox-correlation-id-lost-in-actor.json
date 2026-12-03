@@ -1,6 +1,6 @@
 {
-  "id": "clean-outbox-claim-lease",
-  "kind": "clean",
+  "id": "outbox-correlation-id-lost-in-actor",
+  "kind": "review",
   "title": "fix(outbox): close the per-row claim/lease race, add a real backlog gauge, propagate correlation_id",
   "pullRequest": 83,
   "fetchRef": "refs/heads/main",
@@ -105,6 +105,27 @@
       }
     ]
   },
-  "defects": [],
-  "provenance": "Merged into main with a merge commit whose first parent is base, the merge base of head (the pull request's last commit). The gap its first review found (a renewal guarded by status alone) was closed inside the pull request (7f4fc6ef) before the head was reviewed again, and the pull request's body records that re-review: \"Adversarial re-review (a second pass specifically trying to find a remaining gap in the CAS) came back with zero findings\". Read for a promise its code does not keep: the renewal is a compare-and-swap on next_attempt_at that does not count an attempt, the claim outlasts the delivery timeout (checked at boot), the backlog gauge counts every pending row, and correlation_id is null when the request carried none, as its doc comments say. No later commit fixes this code: #354 changed how a shutdown counts an attempt, accounting that predates this pull request. It replaces #9, whose doc promises a crashed caller can tell from persisted state whether a stash must be recovered while RequiresStashRecovery says no in two states holding one."
+  "defects": [
+    {
+      "id": "turn-notification-correlation-id-always-null",
+      "severity": "low",
+      "severityRecorded": false,
+      "statement": "A turn's outbox row reads the correlation id off the session actor's lifecycle context, which no request ever sets, so every turn notification stores NULL, as its comments say it should not.",
+      "confirmedBy": "Review of this bench's case set (round 4): the actor runs on the registry's lifecycle context (registry.go:324), and only the HTTP middleware calls WithCorrelationID",
+      "fixedBy": null,
+      "locations": [
+        {
+          "path": "internal/app/sessionactor/outboxenqueue.go",
+          "startLine": 211,
+          "endLine": 225
+        },
+        {
+          "path": "migrations/000037_outbox_correlation_id.up.sql",
+          "startLine": 1,
+          "endLine": 17
+        }
+      ]
+    }
+  ],
+  "provenance": "Merged into main with a merge commit whose first parent is base, the merge base of head (the pull request's last commit). Its body records a re-review with zero findings, but the turn-completion path it adds reads the correlation id off the session actor's lifecycle context (registry.go:324 runs a.run(r.lifecycleCtx); actor.go hands that context to every handler), and only the HTTP middleware (platform/correlation.go) calls WithCorrelationID: the column is NULL on every turn notification, while outboxenqueue.go, migration 000037 and outboxworker/doc.go say it carries the request's id. Still on main, so the defect has no fixing commit. It was this bench's third clean case until round 4 found the gap."
 }

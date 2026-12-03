@@ -61,8 +61,9 @@ type Defect struct {
 	Statement string `json:"statement"`
 	// ConfirmedBy names the review that confirmed it.
 	ConfirmedBy string `json:"confirmedBy"`
-	// FixedBy is the commit that fixed it.
-	FixedBy   string     `json:"fixedBy"`
+	// FixedBy is the commit that fixed it, nil when the defect is still on
+	// main.
+	FixedBy   *string    `json:"fixedBy"`
 	Locations []Location `json:"locations"`
 }
 

@@ -21,7 +21,7 @@ recorded results and its baselines; `cmd/narvi-eval` runs it, `internal/evalbenc
 | Path | What it is |
 |---|---|
 | `case.schema.json` | JSON Schema of a case file. |
-| `cases/<id>.json` | One case: a commit pair of this repository (`base`, `head`, the `fetchRef` that reaches `head`), the triage signals of its full diff (`triage`), and the defects this project's reviews confirmed in `base..head`, present at `head`. A `review` case holds at least one defect, a `clean` case none. |
+| `cases/<id>.json` | One case: a commit pair of this repository (`base`, `head`, the `fetchRef` that reaches `head`), the triage signals of its full diff (`triage`), and the defects this project's reviews confirmed in `base..head`, present at `head`, each with the commit that fixed it (or `null` while it is still on main). A `review` case holds at least one defect, a `clean` case none. |
 | `prompt-hashes.json` | The hash of every rendered review prompt, from fixed inputs, and their combination. |
 | `target.json` | What the bench measures besides the prompts, per depth as production resolves it (`reviewtriage.ModelAndEffort`): the light path's model and effort, the deep path's model, effort (`high`, pinned by a test) and counter-reviewer model (`none` when no model is pinned, production's case for a human-authored pull request or a single-provider deployment), each `null` until a live run names it; the runtime's name and version; the runtime extension's lockfile (or `null`); the routing policy version (or `""`). |
 | `recorded/set.json` | The recorded set's source (`live`, or `seed` for hand-written payloads), its stamp, and its runs: case id, the case's hash and head as it ran, the review depth with the model, effort and counter-reviewer model that ran at it (which must be the stamp's for that depth), and whether a verdict was posted. |
@@ -30,7 +30,10 @@ recorded results and its baselines; `cmd/narvi-eval` runs it, `internal/evalbenc
 | `baselines/*.json` | Stored results; `baselines/baseline.json` is compared with by default. |
 
 The cases come from this repository's own history, never from a customer's code; the case files hold
-commit ids, and a run reads the code with git.
+commit ids, and a run reads the code with git. A clean case is a small mechanical change where a defect
+is implausible (a rename, a moved constant, a dependency bump with its `go.sum`, a test-only fix), read
+for a promise its code does not keep: four pull requests whose review recorded zero findings held such
+a gap in turn, and the one still in the set when it was found (#83) became a review case.
 
 ## Rules
 
@@ -44,9 +47,12 @@ commit ids, and a run reads the code with git.
   "not run".
 - **Depth.** A case's `triage` signals are what production's parsers read off its full diff
   (`git diff base...head`): at least one changed path, every file's lines under a changed path, the
-  additions and deletions their sums. `make eval-triage` recomputes them from the diff and fails on
-  a difference or a commit it cannot read (`EVAL_TRIAGE_UPDATE=1 make eval-triage` rewrites them);
-  CI runs it with every commit fetched. Replay recomputes each case's depth with the current
+  additions and deletions their sums, and the diff no longer than production reads (4 MiB) before
+  cutting it. `make eval-triage` recomputes them from the diff, every diff option a git
+  configuration could change pinned, and fails on a difference, a diff past the cap, no case, or a
+  commit it cannot read (`EVAL_TRIAGE_UPDATE=1 make eval-triage` rewrites them). The required checks
+  job runs it with the full history and every case's pull-request ref fetched, so a parser change or
+  a hand edit cannot merge with a stale signal. Replay recomputes each case's depth with the current
   `reviewtriage.Decide` over those signals, under the default configuration and size exclusions a
   repository with no settings gets. A run at another depth ran another model, effort and set of
   passes than the current code would, and reads "not measured". The signals are left out of the case
@@ -99,11 +105,13 @@ the prompts itself (that takes the session actor and the runtime's adapter). It 
 because `TestPromptHashes` runs in the required checks job: a stale file cannot reach main.
 
 `TestTarget_PinsTheRuntimeVersion` fails when the pinned runtime moves and `target.json` does not,
-and when `target.json`'s deep effort is not the one production forces.
+when `target.json`'s deep effort is not the one production forces, and when either branch of
+`reviewtriage.ModelAndEffort` changes what the target's per-depth names stand for.
 CI's `eval-recorded` job names on its summary what a pull request changes that a recorded result is
-bound to, reading the recorded set's source: `prompt-hashes.json`, `target.json` or the extension
-lockfile it names (every case needs a live run); `internal/domain/reviewtriage/` outside its tests
-(only the cases whose recomputed depth moves); `cases/` (the changed cases, under a live set);
+bound to, reading the recorded set's source: `prompt-hashes.json`, `target.json`, the extension
+lockfile it names, or reviewtriage's `costbudget.go` and `modeleffort.go`, which change the review
+without moving a depth or a prompt hash (a live run is needed); the rest of
+`internal/domain/reviewtriage/` outside its tests (only the cases whose recomputed depth moves); `cases/` (the changed cases, under a live set);
 `recorded/` (a new recorded set). The job is advisory.
 
 A recorded set's `source: live` is declarative until the live mode's workflow records its run id
