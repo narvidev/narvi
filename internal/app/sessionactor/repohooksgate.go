@@ -172,7 +172,7 @@ func (a *Actor) applyRepoHooksGate(ctx context.Context, tx pgx.Tx, sessionRow sq
 			// No snapshot was discarded with the gen, so no refusal says
 			// the loss: this warning does, the fresh lineage's notice
 			// (technical plan §35.5, noticeRetiredLoss).
-			if err := a.noticeRetiredLoss(ctx, tx, sandboxRow.Gen, sandbox.LineageCauseHooksRetired, func(suffix string) (bool, error) {
+			if err := a.noticeRetiredLoss(ctx, tx, sandboxRow, sandbox.LineageCauseHooksRetired, func(suffix string) (bool, error) {
 				return a.recordContinuityWarning(ctx, tx, int(sandboxRow.Gen), repoHooksNotToldMessageID(sandboxRow.Gen), repoHooksNotToldWarning+suffix)
 			}); err != nil {
 				return reviewCheckoutResult{}, err

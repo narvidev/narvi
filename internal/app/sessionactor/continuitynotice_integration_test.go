@@ -632,3 +632,138 @@ func TestContinuityNotice_ReachesAnOpenPageAfterItsCommit(t *testing.T) {
 		})
 	}
 }
+
+// TestContinuityNotice_RetiringAGenStillOwedItsRecap_NoSecondNotice: a gen
+// that is itself a fresh lineage whose recap never reached it -- here gen
+// 2, claimed after gen 1 was lost with no snapshot, retired before any
+// prompt reached it -- is retired with no notice of its own and its mark
+// left as it is: the review checkout's retirement of checkouts that kept
+// failing, and the repository-hooks gate's of a gen not told to skip the
+// hooks or whose agent cannot, with or without a snapshot. The context it
+// discards is gen 1's, which gen 2's lineage notice announced, so the
+// history holds that one notice alone, claim 3 carries the mark, and the
+// loss is counted once as announced and once as carried.
+func TestContinuityNotice_RetiringAGenStillOwedItsRecap_NoSecondNotice(t *testing.T) {
+	timeouts := platform.DefaultTimeouts()
+	type retirement struct {
+		rig       *holdRig
+		sessionID pgtype.UUID
+		// retire drives gen 2, its claim's notice written, into the
+		// retirement.
+		retire func(ctx context.Context, t *testing.T)
+	}
+	tests := []struct {
+		name  string
+		setup func(ctx context.Context, t *testing.T, pool *pgxpool.Pool) retirement
+	}{
+		{name: "ReviewCheckoutsFailingWithoutSnapshot", setup: func(ctx context.Context, t *testing.T, pool *pgxpool.Pool) retirement {
+			f := checkoutFixture(ctx, t, pool, "acme/co-owed-recap", 7491)
+			seedDispatchedTurn(ctx, t, pool, f.sessionID, 1)
+			reviewTurn := seedReviewTurn(ctx, t, f, coHead, nil, true)
+			if _, err := pool.Exec(ctx, `UPDATE sandboxes SET status = 'failed', snapshot_id = NULL WHERE session_id = $1`, f.sessionID); err != nil {
+				t.Fatal(err)
+			}
+			r := retirement{rig: newContextRig(ctx, t, pool, f.sessionID, nil), sessionID: f.sessionID}
+			r.retire = func(ctx context.Context, t *testing.T) {
+				t.Helper()
+				if _, err := pool.Exec(ctx, `UPDATE sandboxes SET status = 'ready' WHERE session_id = $1`, f.sessionID); err != nil {
+					t.Fatal(err)
+				}
+				deliver(ctx, t, r.rig.actor, checkoutReady(2, true))
+				n := timeouts.ReviewCheckoutFailuresBeforeRetire
+				for k := 1; k <= n; k++ {
+					cmd := lastCheckout(t, r.rig.commander, k)
+					if cmd.Gen != 2 {
+						t.Fatalf("checkout %d to gen %d, want gen 2", k, cmd.Gen)
+					}
+					deliver(ctx, t, r.rig.actor, checkoutReply(t, cmd, 2, "failed", nil, strp(coHead), strp("fatal: Unable to create '.git/index.lock': File exists.")))
+					if k < n {
+						backdateCheckout(ctx, t, pool, reviewTurn.ID, time.Minute, timeouts.ReviewCheckoutRefetchInterval<<(k-1))
+						settle(ctx, t, r.rig.actor)
+					}
+				}
+			}
+			return r
+		}},
+		{name: "HooksGateNotToldWithoutSnapshot", setup: func(ctx context.Context, t *testing.T, pool *pgxpool.Pool) retirement {
+			sessionID, _, rig := seedRepoHooksReadySession(ctx, t, pool, repoHooksSessionCases()[2], "hooks-owed-recap-0", 7591, false)
+			seedDispatchedTurn(ctx, t, pool, sessionID, 1)
+			if _, err := pool.Exec(ctx, `UPDATE sandboxes SET status = 'failed', snapshot_id = NULL WHERE session_id = $1`, sessionID); err != nil {
+				t.Fatal(err)
+			}
+			r := retirement{rig: rig, sessionID: sessionID}
+			r.retire = func(ctx context.Context, t *testing.T) {
+				t.Helper()
+				// Gen 2 booted with the hooks: not told to skip them.
+				if _, err := pool.Exec(ctx, `UPDATE sandboxes SET status = 'ready', skip_repo_hooks_told_gen = NULL WHERE session_id = $1`, sessionID); err != nil {
+					t.Fatal(err)
+				}
+				deliver(ctx, t, rig.actor, hooksReady(2, true))
+			}
+			return r
+		}},
+		{name: "HooksGateOldAgentWithSnapshot", setup: func(ctx context.Context, t *testing.T, pool *pgxpool.Pool) retirement {
+			sessionID, _, rig := seedRepoHooksReadySession(ctx, t, pool, repoHooksSessionCases()[2], "hooks-owed-recap-1", 7592, false)
+			seedDispatchedTurn(ctx, t, pool, sessionID, 1)
+			if _, err := pool.Exec(ctx, `UPDATE sandboxes SET status = 'failed', snapshot_id = NULL WHERE session_id = $1`, sessionID); err != nil {
+				t.Fatal(err)
+			}
+			r := retirement{rig: rig, sessionID: sessionID}
+			r.retire = func(ctx context.Context, t *testing.T) {
+				t.Helper()
+				// Gen 2, told, records a snapshot; its agent cannot boot
+				// without the hooks.
+				if _, err := pool.Exec(ctx, `UPDATE sandboxes SET status = 'ready', snapshot_id = 'snap-of-gen-2', snapshot_provenance_id = 'snap-of-gen-2',
+					snapshot_agent_protocol = '1.28.0', snapshot_skipped_repo_hooks_id = 'snap-of-gen-2' WHERE session_id = $1`, sessionID); err != nil {
+					t.Fatal(err)
+				}
+				deliver(ctx, t, rig.actor, hooksReady(2, false))
+			}
+			return r
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			pool := newTestPool(t)
+			logs := captureDefaultLoggerLocked(t)
+			counts := freshLineageCounts(ctx, t)
+			r := tc.setup(ctx, t, pool)
+
+			// Gen 1 is lost with no snapshot: gen 2 is a fresh lineage.
+			settle(ctx, t, r.rig.actor)
+			waitUntil(t, 5*time.Second, func() bool { return r.rig.provider.callCount() == 1 })
+			waitForConnecting(ctx, t, pool, r.sessionID)
+			assertOneContinuityNotice(ctx, t, pool, r.sessionID, "sandbox_fresh_lineage:2", 2)
+
+			r.retire(ctx, t)
+
+			if r.rig.provider.restoreCallCount() != 0 || r.rig.provider.callCount() != 2 {
+				t.Fatalf("restores %d, fresh spawns %d; want gen 2 retired and gen 3 spawned fresh", r.rig.provider.restoreCallCount(), r.rig.provider.callCount())
+			}
+			assertOneContinuityNotice(ctx, t, pool, r.sessionID, "sandbox_fresh_lineage:2", 2)
+			row, err := narvipg.NewSandboxStore(pool).Get(ctx, r.sessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row.Gen != 3 || row.FreshLineageGen == nil || *row.FreshLineageGen != 3 || row.FreshLineageCause != nil || row.SnapshotID != nil {
+				t.Fatalf("sandbox at gen %d marked %v (cause %v), snapshot %v; want gen 3 carrying the mark, no snapshot",
+					row.Gen, row.FreshLineageGen, row.FreshLineageCause, row.SnapshotID)
+			}
+			if line := logs.entry(t, retiredLossAlreadyAnnouncedLogMessage); line["gen"] != float64(2) {
+				t.Fatalf("retirement line = %v, want gen 2", line)
+			}
+			if line := logs.entry(t, freshLineageCarriedLogMessage); line["gen"] != float64(3) || line["carried"] != true {
+				t.Fatalf("carried line = %v, want gen 3, carried", line)
+			}
+			if n := lockedLogCount(logs, freshLineageRetiredLogMessage); n != 0 {
+				t.Fatalf("%d fresh-lineage-after-a-retirement lines, want none: the retirement announced nothing", n)
+			}
+			want := map[string]int64{string(sandbox.LineageCauseNoSnapshot): 1, string(sandbox.LineageCauseNoSnapshot) + "/carried": 1}
+			if got := countDelta(counts, freshLineageCounts(ctx, t)); len(got) != len(want) || got[string(sandbox.LineageCauseNoSnapshot)] != 1 ||
+				got[string(sandbox.LineageCauseNoSnapshot)+"/carried"] != 1 {
+				t.Fatalf("sandbox_fresh_lineage_total moved by %v, want %v: one loss announced, then carried", got, want)
+			}
+		})
+	}
+}

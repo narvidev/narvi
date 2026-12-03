@@ -7212,7 +7212,10 @@ nothing was ever in progress. Without what follows, nothing tells the user that 
   the sentence when a turn was dispatched at or before that gen, and the retirement then marks the
   retired gen with its cause (`sandboxes.fresh_lineage_cause`, migration 000181), so the fresh
   claim that replaces it is marked under that cause and writes nothing; a retirement warning that
-  is deduped marks nothing, and that claim announces the loss itself. A carried mark,
+  is deduped marks nothing, and that claim announces the loss itself. A gen that is itself a fresh
+  lineage still owed its recap is retired with no warning of this kind and its mark left as it is:
+  the context it discards is the one its lineage notice announced, so the next claim carries the
+  mark. A carried mark,
   and a restore marked for an unrecapped snapshot, announce nothing: the loss was announced when the
   lineage began. A rotation's fallback to an older snapshot (§35.3) is a restore and keeps its own
   warning, which rewinds the context and carries the scope too; a rotation with no snapshot to

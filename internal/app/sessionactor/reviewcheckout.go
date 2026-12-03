@@ -678,7 +678,7 @@ func (a *Actor) retireGenForCheckout(ctx context.Context, tx pgx.Tx, sandboxRow 
 		return nil, err
 	}
 	if sandboxRow.SnapshotID == nil || *sandboxRow.SnapshotID == "" {
-		if err := a.noticeRetiredLoss(ctx, tx, sandboxRow.Gen, sandbox.LineageCauseCheckoutRetired, func(suffix string) (bool, error) {
+		if err := a.noticeRetiredLoss(ctx, tx, sandboxRow, sandbox.LineageCauseCheckoutRetired, func(suffix string) (bool, error) {
 			return a.recordContinuityWarning(ctx, tx, int(sandboxRow.Gen), reviewCheckoutRetiredMessageID(sandboxRow.Gen),
 				checkoutRetirementNoSnapshotWarning(verdict)+suffix)
 		}); err != nil {
@@ -712,11 +712,13 @@ func (a *Actor) retireGenForCheckout(ctx context.Context, tx pgx.Tx, sandboxRow 
 // §35.5): when a turn was dispatched at or before the retired gen, it says
 // the recap the new sandbox carries, and the retired gen is marked with
 // cause, so the next claim is marked under it without a notice of its own
-// (noticeRetiredLoss). A gen with no snapshot gets its caller's warning.
+// (noticeRetiredLoss). A gen with no snapshot gets its caller's warning. A
+// gen that still owes its own fresh lineage's recap gets neither notice
+// nor mark: that loss was announced, and the next claim carries it.
 func (a *Actor) retireGenClearingSnapshot(ctx context.Context, tx pgx.Tx, sandboxRow sqlcgen.Sandbox, cause sandbox.LineageCause, warning func(snapshotID string) string) (*retiredGen, error) {
 	if sandboxRow.SnapshotID != nil && *sandboxRow.SnapshotID != "" {
 		snapshotID := *sandboxRow.SnapshotID
-		if err := a.noticeRetiredLoss(ctx, tx, sandboxRow.Gen, cause, func(suffix string) (bool, error) {
+		if err := a.noticeRetiredLoss(ctx, tx, sandboxRow, cause, func(suffix string) (bool, error) {
 			return a.recordSnapshotRefusal(ctx, tx, int(sandboxRow.Gen), snapshotID, warning(snapshotID)+suffix)
 		}); err != nil {
 			return nil, err
