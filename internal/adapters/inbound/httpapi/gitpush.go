@@ -40,9 +40,11 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -124,7 +126,7 @@ func GitPushInfoRefs(d GitPushDeps) http.HandlerFunc {
 			countGitPush(r.Context(), "refused")
 			return
 		}
-		target, logger, ok := authorizeGitPush(w, r, d)
+		target, _, logger, ok := authorizeGitPush(w, r, d)
 		if !ok {
 			return
 		}
@@ -172,8 +174,18 @@ func GitPushInfoRefs(d GitPushDeps) http.HandlerFunc {
 // GitPushReceivePack forwards one push.
 func GitPushReceivePack(d GitPushDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		target, logger, ok := authorizeGitPush(w, r, d)
+		target, presented, logger, ok := authorizeGitPush(w, r, d)
 		if !ok {
+			return
+		}
+		// The command section must arrive within GitPushCommandSectionTimeout
+		// of the checks above: a request held open is not decided on facts
+		// it read long ago. The server sets no read timeout of its own.
+		rc := http.NewResponseController(w)
+		if err := rc.SetReadDeadline(time.Now().Add(d.Timeouts.GitPushCommandSectionTimeout)); err != nil {
+			logger.Error("httpapi: git push: refusing: the request's read cannot be bounded", "error", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			countGitPush(r.Context(), "refused")
 			return
 		}
 		if r.Header.Get("Content-Type") != "application/x-git-receive-pack-request" {
@@ -208,10 +220,14 @@ func GitPushReceivePack(d GitPushDeps) http.HandlerFunc {
 		prefix, err := readGitPushCommands(body)
 		if err != nil {
 			var tooLarge *http.MaxBytesError
-			if errors.As(err, &tooLarge) {
+			switch {
+			case errors.As(err, &tooLarge):
 				logger.Warn("httpapi: git push: refusing: the request exceeds the push size limit", "limit_bytes", limit)
 				http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
-			} else {
+			case errors.Is(err, os.ErrDeadlineExceeded):
+				logger.Warn("httpapi: git push: refusing: the command section did not arrive in time", "bound", d.Timeouts.GitPushCommandSectionTimeout)
+				http.Error(w, "request timeout", http.StatusRequestTimeout)
+			default:
 				logger.Warn("httpapi: git push: refusing: the command section could not be read", "error", err)
 				http.Error(w, "malformed request body", http.StatusBadRequest)
 			}
@@ -243,6 +259,27 @@ func GitPushReceivePack(d GitPushDeps) http.HandlerFunc {
 				return
 			}
 			rest = bytes.NewReader(nil)
+		}
+
+		// Every check again, on facts read now, right before anything is
+		// forwarded: the delivery may have ended, the gen moved, the
+		// sandbox stopped or the creator been disabled while the command
+		// section arrived. Only the pack stream, bounded by
+		// GitPushProxyTimeout, follows this check.
+		fresh, why := checkGitPush(r.Context(), d, presented)
+		if why == nil && fresh.branch != target.branch {
+			why = refuseGitPush(http.StatusForbidden, "the session's branch changed while the command section was read")
+		}
+		if why != nil {
+			writeGitPushRefusal(r.Context(), w, logger, why)
+			return
+		}
+		target = fresh
+		if err := rc.SetReadDeadline(time.Now().Add(d.Timeouts.GitPushProxyTimeout)); err != nil {
+			logger.Error("httpapi: git push: refusing: the request's read cannot be bounded", "error", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			countGitPush(r.Context(), "refused")
+			return
 		}
 
 		ctx, cancel := context.WithTimeout(r.Context(), d.Timeouts.GitPushProxyTimeout)
@@ -278,120 +315,158 @@ func GitPushReceivePack(d GitPushDeps) http.HandlerFunc {
 	}
 }
 
-// authorizeGitPush runs every check the two handlers share, in order, and
-// writes the refusal itself when one fails (ok false). Each refusal has a
-// generic body and a log line naming the specific check.
-func authorizeGitPush(w http.ResponseWriter, r *http.Request, d GitPushDeps) (gitPushTarget, *slog.Logger, bool) {
+// gitPushPresented is what a request presented: the session and repo of
+// its path, and its credential, the gen and the bearer.
+type gitPushPresented struct {
+	sessionID pgtype.UUID
+	repoName  string
+	gen       string
+	bearer    string
+}
+
+// gitPushRefusalReason is one failed check: the status answered, and the log
+// line naming the check.
+type gitPushRefusalReason struct {
+	status int
+	msg    string
+	args   []any
+}
+
+func refuseGitPush(status int, msg string, args ...any) *gitPushRefusalReason {
+	return &gitPushRefusalReason{status: status, msg: msg, args: args}
+}
+
+// writeGitPushRefusal answers a failed check with a generic body and logs
+// the specific one.
+func writeGitPushRefusal(ctx context.Context, w http.ResponseWriter, logger *slog.Logger, why *gitPushRefusalReason) {
+	logger.Warn("httpapi: git push: refusing: "+why.msg, why.args...)
+	body := gitPushRefusal
+	switch why.status {
+	case http.StatusInternalServerError:
+		body = "internal error"
+	case http.StatusNotFound:
+		body = "session not found"
+	case http.StatusGone:
+		body = "session stopped"
+	case http.StatusUnauthorized:
+		body = "invalid sandbox credential"
+	}
+	http.Error(w, body, why.status)
+	countGitPush(ctx, "refused")
+}
+
+// authorizeGitPush reads what the request presents and runs every check
+// the two handlers share (checkGitPush), writing the refusal itself when
+// one fails (ok false).
+func authorizeGitPush(w http.ResponseWriter, r *http.Request, d GitPushDeps) (gitPushTarget, gitPushPresented, *slog.Logger, bool) {
 	ctx := r.Context()
-	refuse := func(logger *slog.Logger, status int, msg string, args ...any) (gitPushTarget, *slog.Logger, bool) {
-		logger.Warn("httpapi: git push: refusing: "+msg, args...)
-		body := gitPushRefusal
-		switch status {
-		case http.StatusInternalServerError:
-			body = "internal error"
-		case http.StatusNotFound:
-			body = "session not found"
-		case http.StatusGone:
-			body = "session stopped"
-		case http.StatusUnauthorized:
-			body = "invalid sandbox credential"
-		}
-		http.Error(w, body, status)
-		countGitPush(ctx, "refused")
-		return gitPushTarget{}, logger, false
+	var p gitPushPresented
+	if err := p.sessionID.Scan(chi.URLParam(r, "sessionID")); err != nil {
+		writeGitPushRefusal(ctx, w, platform.Logger(ctx), refuseGitPush(http.StatusNotFound, "malformed session id"))
+		return gitPushTarget{}, p, nil, false
 	}
+	p.repoName = chi.URLParam(r, "repoName")
+	logger := platform.Logger(platform.WithSessionID(ctx, p.sessionID.String())).With("repo_name", p.repoName)
 
-	var sessionID pgtype.UUID
-	if err := sessionID.Scan(chi.URLParam(r, "sessionID")); err != nil {
-		return refuse(platform.Logger(ctx), http.StatusNotFound, "malformed session id")
-	}
-	logger := platform.Logger(platform.WithSessionID(ctx, sessionID.String()))
-	repoName := chi.URLParam(r, "repoName")
-	logger = logger.With("repo_name", repoName)
-
-	// The sandbox's fences, those of scm-credentials, in its order.
-	genHeader, bearer, hasAuth := r.BasicAuth()
-	if !hasAuth || bearer == "" {
+	var hasAuth bool
+	p.gen, p.bearer, hasAuth = r.BasicAuth()
+	if !hasAuth || p.bearer == "" {
 		w.Header().Set("WWW-Authenticate", `Basic realm="narvi"`)
 		http.Error(w, "authentication required", http.StatusUnauthorized)
-		return gitPushTarget{}, logger, false
+		return gitPushTarget{}, p, logger, false
 	}
-	sandboxRow, err := d.Sandboxes.Get(ctx, sessionID)
+	target, why := checkGitPush(ctx, d, p)
+	if why != nil {
+		writeGitPushRefusal(ctx, w, logger, why)
+		return gitPushTarget{}, p, logger, false
+	}
+	return target, p, logger, true
+}
+
+// checkGitPush runs, in order, every check a push must pass, reading each
+// fact fresh: the sandbox's fences (those of scm-credentials), the review
+// session, the repo, the push window, the egress mode and the creator,
+// whose token it decrypts last. The push handler runs it twice: once on
+// the request's headers, and again once its command section is decided,
+// right before anything is forwarded, so a request held open past any of
+// these facts changing is refused.
+func checkGitPush(ctx context.Context, d GitPushDeps, p gitPushPresented) (gitPushTarget, *gitPushRefusalReason) {
+	sandboxRow, err := d.Sandboxes.Get(ctx, p.sessionID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return refuse(logger, http.StatusNotFound, "no sandbox for the session")
+			return gitPushTarget{}, refuseGitPush(http.StatusNotFound, "no sandbox for the session")
 		}
-		return refuse(logger, http.StatusInternalServerError, "get sandbox failed", "error", err)
+		return gitPushTarget{}, refuseGitPush(http.StatusInternalServerError, "get sandbox failed", "error", err)
 	}
 	if sandbox.IsDeadSandboxStatus(sandbox.State(sandboxRow.Status)) {
-		return refuse(logger, http.StatusGone, "the sandbox is stopped")
+		return gitPushTarget{}, refuseGitPush(http.StatusGone, "the sandbox is stopped")
 	}
-	if gen, err := strconv.Atoi(genHeader); err != nil || gen != int(sandboxRow.Gen) {
-		return refuse(logger, http.StatusForbidden, "gen mismatch", "presented_gen", genHeader, "sandbox_gen", sandboxRow.Gen)
+	if gen, err := strconv.Atoi(p.gen); err != nil || gen != int(sandboxRow.Gen) {
+		return gitPushTarget{}, refuseGitPush(http.StatusForbidden, "gen mismatch", "presented_gen", p.gen, "sandbox_gen", sandboxRow.Gen)
 	}
-	if !verifySandboxBearerToken(bearer, sandboxRow.TokenHash) {
-		return refuse(logger, http.StatusUnauthorized, "invalid sandbox bearer")
+	if !verifySandboxBearerToken(p.bearer, sandboxRow.TokenHash) {
+		return gitPushTarget{}, refuseGitPush(http.StatusUnauthorized, "invalid sandbox bearer")
 	}
 
-	sessionRow, err := d.Sessions.Get(ctx, sessionID)
+	sessionRow, err := d.Sessions.Get(ctx, p.sessionID)
 	if err != nil {
-		return refuse(logger, http.StatusInternalServerError, "get session failed", "error", err)
+		return gitPushTarget{}, refuseGitPush(http.StatusInternalServerError, "get session failed", "error", err)
 	}
 
 	// A pull request's review session never pushes. A failed lookup is
 	// never read as "not a review session".
-	if _, err := d.PRSessions.GetBySessionID(ctx, sessionID); err == nil {
-		return refuse(logger, http.StatusForbidden, "a review session never pushes")
+	if _, err := d.PRSessions.GetBySessionID(ctx, p.sessionID); err == nil {
+		return gitPushTarget{}, refuseGitPush(http.StatusForbidden, "a review session never pushes")
 	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return refuse(logger, http.StatusInternalServerError, "get github pr session failed", "error", err)
+		return gitPushTarget{}, refuseGitPush(http.StatusInternalServerError, "get github pr session failed", "error", err)
 	}
 
-	target, reason := gitPushRepo(sessionRow.Repos, repoName)
+	target, reason := gitPushRepo(sessionRow.Repos, p.repoName)
 	if reason != "" {
-		return refuse(logger, http.StatusForbidden, reason)
+		return gitPushTarget{}, refuseGitPush(http.StatusForbidden, reason)
 	}
 
 	// The push window: the delivery the control plane started for this
 	// gen, live, not cancelled, and not past its bound.
-	window, err := sessionactor.ReadCreatorCredentialWindow(ctx, d.Sandboxes, sessionID, sandboxRow.Gen, d.Timeouts.MCPStatusDeliveryWindow)
+	window, err := sessionactor.ReadCreatorCredentialWindow(ctx, d.Sandboxes, p.sessionID, sandboxRow.Gen, d.Timeouts.MCPStatusDeliveryWindow)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return refuse(logger, http.StatusForbidden, "gen mismatch while reading the push window", "presented_gen", sandboxRow.Gen)
+			return gitPushTarget{}, refuseGitPush(http.StatusForbidden, "gen mismatch while reading the push window", "presented_gen", sandboxRow.Gen)
 		}
-		return refuse(logger, http.StatusInternalServerError, "read the push window failed", "error", err)
+		return gitPushTarget{}, refuseGitPush(http.StatusInternalServerError, "read the push window failed", "error", err)
 	}
 	if !window.Push {
-		return refuse(logger, http.StatusForbidden, "no push delivery is under way for this gen")
+		return gitPushTarget{}, refuseGitPush(http.StatusForbidden, "no push delivery is under way for this gen")
 	}
 
 	// The session's egress mode now, monotone toward suppression: a
 	// repository demoted since the delivery started is refused here (the
 	// demotion sweep also cancels the delivery).
-	if d.Outbox.ResolveEffectiveMode(ctx, sessionID) {
-		return refuse(logger, http.StatusForbidden, "the session resolves shadow")
+	if d.Outbox.ResolveEffectiveMode(ctx, p.sessionID) {
+		return gitPushTarget{}, refuseGitPush(http.StatusForbidden, "the session resolves shadow")
 	}
 
 	if !sessionRow.CreatedBy.Valid {
-		return refuse(logger, http.StatusForbidden, "the session has no creator")
+		return gitPushTarget{}, refuseGitPush(http.StatusForbidden, "the session has no creator")
 	}
 	guard := sessionactor.CheckCreatorGuard(ctx, d.Users, sessionRow.CreatedBy)
 	switch {
 	case guard.Err != nil && !guard.ErrNotFound:
-		return refuse(logger, http.StatusInternalServerError, "get the session's creator failed", "error", guard.Err)
+		return gitPushTarget{}, refuseGitPush(http.StatusInternalServerError, "get the session's creator failed", "error", guard.Err)
 	case guard.Err != nil:
-		return refuse(logger, http.StatusForbidden, "the session's creator does not exist")
+		return gitPushTarget{}, refuseGitPush(http.StatusForbidden, "the session's creator does not exist")
 	case guard.Disabled:
-		return refuse(logger, http.StatusForbidden, "the session's creator is disabled")
+		return gitPushTarget{}, refuseGitPush(http.StatusForbidden, "the session's creator is disabled")
 	case guard.Viewer:
-		return refuse(logger, http.StatusForbidden, "the session's creator is a viewer")
+		return gitPushTarget{}, refuseGitPush(http.StatusForbidden, "the session's creator is a viewer")
 	}
 	token, err := sessionactor.CreatorGitHubToken(ctx, d.Identities, d.TokenEncryptionKey, sessionRow.CreatedBy)
 	if err != nil {
 		// The error never carries the token (CreatorGitHubToken).
-		return refuse(logger, http.StatusForbidden, "the session's creator has no usable GitHub credential", "error", err)
+		return gitPushTarget{}, refuseGitPush(http.StatusForbidden, "the session's creator has no usable GitHub credential", "error", err)
 	}
 	target.token = token
-	return target, logger, true
+	return target, nil
 }
 
 // gitPushRepo finds repoName among the session's repos and returns what a

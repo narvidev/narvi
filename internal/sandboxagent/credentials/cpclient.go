@@ -66,6 +66,26 @@ type CredentialFetcher interface {
 type CPClient struct {
 	baseURL    string
 	httpClient *http.Client
+	// toRemote: WithoutReadOnly.
+	toRemote bool
+}
+
+// PushToRemoteEnv is the variable sandbox-agent sets, to "1", in the
+// environment of a `git push` to the repository's own remote -- a push
+// command without viaControlPlane, from a control plane that predates the
+// push endpoint or that has not recorded the gen's capability (technical
+// plan §30.4). The credential helper git runs for that push then asks
+// scm-credentials without readOnly (WithoutReadOnly), so the control plane
+// decides as it did before: during a mixed-version rollout, such a push
+// still gets the credential its control plane would have served.
+const PushToRemoteEnv = "NARVI_CREDENTIAL_PUSH_TO_REMOTE"
+
+// WithoutReadOnly returns c asking scm-credentials without readOnly: for
+// the credential helper of a push to the repository's own remote
+// (PushToRemoteEnv). Every other request asks for the read-only token.
+func (c CPClient) WithoutReadOnly() CPClient {
+	c.toRemote = true
+	return c
 }
 
 // InvalidControlPlaneWsURLError is returned by NewCPClient when
@@ -172,10 +192,10 @@ func isLoopbackHost(hostport string) bool {
 // other boolean wire field in this codebase's own established convention.
 //
 // ReadOnly and Path (technical plan §30.4): this agent pushes through the
-// control plane's push endpoint, so it never needs a write-capable
-// repository credential and always asks for the read-only installation
-// token, scoped by Path to the one repository git is talking to. A
-// control plane that predates them ignores both.
+// control plane's push endpoint, so it asks for the read-only installation
+// token, scoped by Path to the one repository git is talking to -- except
+// for a push to the repository's own remote (WithoutReadOnly). A control
+// plane that predates them ignores both.
 type scmCredentialsRequest struct {
 	Host          string `json:"host"`
 	ForceReadOnly bool   `json:"forceReadOnly,omitempty"`
@@ -208,7 +228,7 @@ type scmCredentialsResponse struct {
 // request/secret data back verbatim, and this error can end up logged.
 // Only the HTTP status and a generic, fixed description ever surface.
 func (c CPClient) Fetch(ctx context.Context, sessionID, sandboxToken string, gen int, host, path string, forceReadOnly bool) (Credential, error) {
-	reqBody, err := json.Marshal(scmCredentialsRequest{Host: host, ForceReadOnly: forceReadOnly, ReadOnly: true, Path: path})
+	reqBody, err := json.Marshal(scmCredentialsRequest{Host: host, ForceReadOnly: forceReadOnly, ReadOnly: !c.toRemote, Path: path})
 	if err != nil {
 		return Credential{}, fmt.Errorf("credentials: encode scm-credentials request: %w", err)
 	}

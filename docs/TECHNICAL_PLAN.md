@@ -4942,8 +4942,14 @@ forwarded, and the code host's `WWW-Authenticate` and cookies never come back (i
 a 403, any other failure a 502). The request to the code host goes through
 `githubapi.NewGitPushClient`, whose transport is this path's layer-0 gate (§30.2): a GET passes, any
 other request must name a live repository in a `/{owner}/{repo}[.git]/git-receive-pack` path or fail,
-its body unread, and no redirect is followed. Each request is bounded by `GitPushProxyTimeout`, held
-`MinTimeoutMargin` above the agent's own `RepoCloneTimeout`, and counted by `git_push_proxy_total`.
+its body unread, and no redirect is followed. Each request is bounded: a push's command section must
+arrive within `GitPushCommandSectionTimeout` (30 seconds) of its checks, which then all run again on
+facts read afresh -- the gen and bearer, the sandbox's status, the push window, the egress mode and
+the creator, whose token is decrypted again -- right before anything is forwarded, so a request held
+open past the delivery's end, a new gen, a stopped sandbox or a disabled creator is refused; only the
+pack stream, and every request to the code host, follow the last check, bounded by
+`GitPushProxyTimeout`, held `MinTimeoutMargin` above the agent's own `RepoCloneTimeout`. Outcomes are
+counted by `git_push_proxy_total`.
 
 The endpoint does not decide whether an update is a fast-forward: a command carries only the old and
 new ids, and ancestry would need the pack parsed. The pushing agent never forces (§35.3's guard holds
@@ -4967,13 +4973,25 @@ and any request from a capable gen whatever it carries, only the read-only insta
 unrecorded, after the creator's recheck; a `path` scopes the mint to that one session repo (owner and
 repo compared case-insensitively), a path naming none is refused 403, and with a path the "more than
 one owner" refusal no longer applies, so a session whose repositories belong to several owners is
-served one installation at a time. A gen without the capability keeps the PR 1 amendment's behaviour,
-and an agent that predates the key ignores `viaControlPlane`. During a rolling deploy, a push that
-reaches a replica without the endpoint fails (`push_error`) and the next turn's push carries those
-commits. The rollback: with the control plane scaled to zero, `migrate force 181` (keeping the column)
+served one installation at a time. While the gen boots, a repository the read-only App is not
+installed on is the one exception: the not-installed warning is recorded and the request is served the
+creator's credential, as the PR 1 amendment serves a booting build sandbox, so a live repository
+without the App still clones; outside the boot window the request is refused. So the PR 1 amendment's
+"inside it, a build sandbox is served the creator's credential and no installation is asked for" holds
+for an agent that predates the capability; this agent asks for the installation first. **PR 3 will
+require the read-only App on every live repository a session clones, for every owner**, since it stops
+serving the creator's credential at boot too; the warning names each repository missing it. A gen
+without the capability keeps the PR 1 amendment's behaviour, and an agent that predates the key ignores
+`viaControlPlane`. This agent's push to a repository's own remote (a push command without
+`viaControlPlane`) asks `scm-credentials` without `readOnly`, as an older agent asks, so it is served as
+before. During a rolling deploy, a push that reaches a replica without the endpoint fails
+(`push_error`), and so does a push an older replica sends without `viaControlPlane` to a gen this
+release recorded capable, since this release serves that gen only the read-only token; in both cases
+the next turn's push carries those commits. The rollback: with the control plane scaled to zero, `migrate force 181` (keeping the column)
 or the down, then the previous image; a capable agent then gets no `viaControlPlane` and pushes to its
 remote as before. **Deploy:** the sandbox base image and every prebuilt image (§19) must be rebuilt
-with this agent before PR 3 merges, since PR 3 stops serving a write-capable credential to any gen.
+with this agent before PR 3 merges, since PR 3 stops serving a write-capable credential to any gen,
+and the read-only App must be installed on every live repository, for every owner, before then.
 `TestDecideReceivePack`, `TestFilterAdvertisement`, `FuzzParseReceivePackRequest`,
 `TestGitPush_RealGit_UpdatesTheSessionBranch`, `TestGitPush_RealGit_OtherBranchRefused`,
 `TestGitPush_RealGit_BehindItsRemote_RefusedNotForced`, `TestGitPush_CodeHostSeesOnlyTheCreatorCredential`,
@@ -4981,7 +4999,10 @@ with this agent before PR 3 merges, since PR 3 stops serving a write-capable cre
 `TestGitPush_CreatorGuard`, `TestGitPushClient_ShadowPostRefusedWithoutReadingBody`,
 `TestScmCredentials_ControlPlanePushGen_NeverServesCreatorToken`,
 `TestScmCredentials_PathScopesMintToOneRepo`, `TestRecordSandboxReady_ControlPlanePushStickyWithinGen`,
-`TestGet_ControlPlaneHost_OnlyExactHostGetsTheBearer`, `TestHandlePush_ViaControlPlane_RealGit` and
+`TestGet_ControlPlaneHost_OnlyExactHostGetsTheBearer`, `TestHandlePush_ViaControlPlane_RealGit`,
+`TestGitPush_HeldRequest_RefusedOnFactsReadAgain`, `TestGitPush_SlowCommandSection_Refused`,
+`TestScmCredentials_BootingReadOnlyRequest_AppNotInstalled_FallsBackToCreatorWithWarning`,
+`TestHelperCPClient_PushToRemoteAsksWithoutReadOnly` and
 `TestSendPushBestEffort_ViaControlPlaneOnlyForCapableGen` pin it.
 
 ### 30.5 OS-level isolation between sandbox-agent and the agent runtime

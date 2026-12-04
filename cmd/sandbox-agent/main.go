@@ -270,7 +270,7 @@ func runCredentialHelper(args []string) error {
 	}
 
 	timeouts := platform.DefaultTimeouts()
-	client, err := credentials.NewCPClient(cfg.SessionConfig.ControlPlaneWsUrl, timeouts.CredentialFetchTimeout)
+	client, err := helperCPClient(cfg.SessionConfig.ControlPlaneWsUrl, timeouts.CredentialFetchTimeout, os.Getenv)
 	if err != nil {
 		return fmt.Errorf("sandbox-agent: credential-helper: build CP client: %w", err)
 	}
@@ -296,6 +296,29 @@ func runCredentialHelper(args []string) error {
 		cfg.SessionConfig.SessionId, cfg.SessionConfig.SandboxToken, cfg.SessionConfig.Gen, timeouts.CredentialExpiryBuffer,
 		forceReadOnly, controlPlane,
 	)
+}
+
+// helperCPClient is the credential helper's client to scm-credentials: it
+// asks for the read-only, per-repository token, unless git runs it for a
+// push to the repository's own remote (credentials.PushToRemoteEnv, which
+// pushOneRepo sets for that push alone), where it asks as an agent that
+// predates the push endpoint did (technical plan §30.4).
+func helperCPClient(controlPlaneWsURL string, timeout time.Duration, getenv func(string) string) (credentials.CPClient, error) {
+	client, err := credentials.NewCPClient(controlPlaneWsURL, timeout)
+	if err != nil {
+		return credentials.CPClient{}, err
+	}
+	if getenv(credentials.PushToRemoteEnv) == "1" {
+		client = client.WithoutReadOnly()
+	}
+	return client, nil
+}
+
+// remotePushEnv is the environment of a `git push` to the repository's own
+// remote: githarden's, plus credentials.PushToRemoteEnv, so the credential
+// helper git runs for it asks scm-credentials without readOnly.
+func remotePushEnv() []string {
+	return githarden.Env(append(os.Environ(), credentials.PushToRemoteEnv+"=1"))
 }
 
 // commandHandler is sandbox-agent's own wsbridge.CommandHandler
@@ -694,8 +717,10 @@ func (h *commandHandler) pushOneRepo(repoSpec sandboxws.PushReposElem, viaContro
 		// transport (http/ssh) legitimately needs (PATH, HOME, an
 		// ssh-agent socket, ...) that isn't yet enumerated anywhere in
 		// this codebase. See gitclone.cloneOne's own identical comment
-		// for the clone-side counterpart of this exact reasoning.
-		Env: githarden.Env(nil),
+		// for the clone-side counterpart of this exact reasoning. It also
+		// carries credentials.PushToRemoteEnv (remotePushEnv): a push to
+		// the remote asks for its credential as before the push endpoint.
+		Env: remotePushEnv(),
 	}
 	result, err := gitdir.Run(h.runCtx, h.sup, repo, h.cred, spec, h.timeouts.RepoCloneTimeout, h.timeouts.ProcessStopGracePeriod)
 	if err != nil {

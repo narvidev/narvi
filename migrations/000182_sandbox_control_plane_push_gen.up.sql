@@ -40,9 +40,13 @@
 --     writes it.
 --   - Its RecordSandboxReady counts a ready and leaves
 --     control_plane_push_gen as it is. A gen whose every ready it recorded
---     reads as unable here, and is pushed and served as before; a gen this
---     release recorded capable keeps that through a ready the previous
---     binary records.
+--     reads as unable here, and is pushed and served as before: this
+--     release's agent asks for the credential of a push to the remote
+--     without readOnly, as an older agent asks. A gen this release
+--     recorded capable keeps that through a ready the previous binary
+--     records, so a push the previous binary sends it without
+--     viaControlPlane is served only the read-only token by this release,
+--     and fails once (push_error); the next turn's push carries it.
 -- migration000182_integration_test.go runs the previous binary's own
 -- statement against the column.
 --

@@ -1044,6 +1044,20 @@ type Timeouts struct {
 	// the plan; chosen as 5m30s.
 	GitPushProxyTimeout time.Duration
 
+	// GitPushCommandSectionTimeout bounds how long the push endpoint
+	// (gitpush.go, technical plan §30.4) waits, once a push's request has
+	// passed its checks, for the request's command section -- the few
+	// pkt-lines naming the ref update, which git writes at once, before the
+	// pack. The endpoint decides on the section and runs every check again
+	// before it forwards anything, so a request held open is refused on
+	// facts read late rather than forwarded on facts read early; this
+	// bound keeps the section itself from being trickled in over minutes.
+	// After the second check the read is bounded by GitPushProxyTimeout.
+	// Validate keeps it positive and at least MinTimeoutMargin below
+	// GitPushProxyTimeout. Read only by gitpush.go. Not specified in the
+	// plan; chosen as 30s, a generous wait for a few hundred bytes.
+	GitPushCommandSectionTimeout time.Duration
+
 	// PRCreateTimeout bounds a single internal/app/ports.SourceControl.
 	// CreatePR call (internal/adapters/outbound/githubapi's own real POST
 	// to api.github.com, called by app/sessionactor's own
@@ -4752,7 +4766,8 @@ func DefaultTimeouts() Timeouts {
 		ScmCredentialTTL:          15 * time.Minute, // not specified; chosen (comfortably exceeds a single push + the 5-min sandbox-side cache buffer)
 		PRCreateTimeout:           30 * time.Second, // not specified; chosen (generous for a single GitHub REST API POST)
 
-		GitPushProxyTimeout: 5*time.Minute + 30*time.Second, // §30.4; not specified, chosen -- RepoCloneTimeout plus MinTimeoutMargin, see field doc comment
+		GitPushProxyTimeout:          5*time.Minute + 30*time.Second, // §30.4; not specified, chosen -- RepoCloneTimeout plus MinTimeoutMargin, see field doc comment
+		GitPushCommandSectionTimeout: 30 * time.Second,               // §30.4; not specified, chosen -- a push's command section, see field doc comment
 
 		OpenCodeSSEReconnectInterval: 2 * time.Second,  // not specified; chosen, deliberately short relative to SSEInactivityTimeout
 		OpenCodeRequestTimeout:       30 * time.Second, // not specified; chosen, bounds every doJSON call except the persistent SSE connection
@@ -5531,6 +5546,10 @@ func (t Timeouts) Validate() error {
 	// when a push is too slow. See GitPushProxyTimeout's own doc comment.
 	check("GitPushProxyTimeout > RepoCloneTimeout",
 		"GitPushProxyTimeout", t.GitPushProxyTimeout, "RepoCloneTimeout", t.RepoCloneTimeout)
+	// See GitPushCommandSectionTimeout's own doc comment.
+	mustBePositive("GitPushCommandSectionTimeout", t.GitPushCommandSectionTimeout)
+	check("GitPushProxyTimeout > GitPushCommandSectionTimeout",
+		"GitPushProxyTimeout", t.GitPushProxyTimeout, "GitPushCommandSectionTimeout", t.GitPushCommandSectionTimeout)
 
 	// §43.20: a completed turn's push and pull request read as delivering
 	// only within MCPStatusDeliveryWindow of the turn's completion (the

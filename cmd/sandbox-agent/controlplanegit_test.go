@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/cgi"
@@ -10,11 +12,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
+	"github.com/narvidev/narvi/internal/sandboxagent/credentials"
 )
 
 func TestControlPlaneGitURL(t *testing.T) {
@@ -168,5 +173,55 @@ func TestPushOneRepo_ViaControlPlane_PushesToTheEndpoint(t *testing.T) {
 				t.Fatalf("the endpoint was reached %d times, want the advertisement and the push", n)
 			}
 		})
+	}
+}
+
+// TestHelperCPClient_PushToRemoteAsksWithoutReadOnly: the credential
+// helper git runs for a push to the repository's own remote (no
+// viaControlPlane) asks scm-credentials without readOnly, as an agent that
+// predates the push endpoint did, so a control plane that serves that push
+// its creator's credential still does during a mixed-version rollout;
+// every other request asks for the read-only token. pushOneRepo's push to
+// the remote carries the variable that says so.
+func TestHelperCPClient_PushToRemoteAsksWithoutReadOnly(t *testing.T) {
+	var bodies []map[string]any
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		mu.Lock()
+		bodies = append(bodies, got)
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"username": "x-access-token", "password": "p", "expiresAt": time.Now().Add(time.Hour)})
+	}))
+	t.Cleanup(srv.Close)
+	ws := "ws" + strings.TrimPrefix(srv.URL, "http") + "/sessions/s1/ws?type=sandbox"
+	for _, pushToRemote := range []bool{false, true} {
+		client, err := helperCPClient(ws, 5*time.Second, func(k string) string {
+			if pushToRemote && k == credentials.PushToRemoteEnv {
+				return "1"
+			}
+			return ""
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.Fetch(context.Background(), "s1", "tok", 1, "github.com", "acme/widgets.git", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 2 || bodies[0]["readOnly"] != true || bodies[1]["readOnly"] != nil {
+		t.Fatalf("requests %v: want readOnly on the first, and none for the push to the remote", bodies)
+	}
+	found := false
+	for _, kv := range remotePushEnv() {
+		if kv == credentials.PushToRemoteEnv+"=1" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("remotePushEnv() lacks %s=1", credentials.PushToRemoteEnv)
 	}
 }

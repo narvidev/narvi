@@ -25,6 +25,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/narvidev/narvi/internal/adapters/inbound/httpapi"
 	"github.com/narvidev/narvi/internal/adapters/outbound/githubapi"
@@ -140,6 +141,21 @@ type gitPushOptions struct {
 	// reposJSON, when set, replaces the session's repos; "%s" is the
 	// repo's owner/name.
 	reposJSON string
+	// bodyRead, when set, is closed the first time the push handler
+	// reads a request's body: once it has authorized the request.
+	bodyRead chan struct{}
+}
+
+// signalingBody closes signal on its first Read.
+type signalingBody struct {
+	io.ReadCloser
+	once   sync.Once
+	signal chan struct{}
+}
+
+func (b *signalingBody) Read(p []byte) (int, error) {
+	b.once.Do(func() { close(b.signal) })
+	return b.ReadCloser.Read(p)
 }
 
 func newGitPushRig(t *testing.T, opts gitPushOptions) *gitPushRig {
@@ -200,7 +216,13 @@ func newGitPushRig(t *testing.T, opts gitPushOptions) *gitPushRig {
 	}
 	router := chi.NewRouter()
 	router.Get("/sessions/{sessionID}/git/{repoName}/info/refs", httpapi.GitPushInfoRefs(deps))
-	router.Post("/sessions/{sessionID}/git/{repoName}/git-receive-pack", httpapi.GitPushReceivePack(deps))
+	receivePack := httpapi.GitPushReceivePack(deps)
+	router.Post("/sessions/{sessionID}/git/{repoName}/git-receive-pack", func(w http.ResponseWriter, r *http.Request) {
+		if opts.bodyRead != nil {
+			r.Body = &signalingBody{ReadCloser: r.Body, signal: opts.bodyRead}
+		}
+		receivePack(w, r)
+	})
 	g.front = httptest.NewTLSServer(router)
 	t.Cleanup(g.front.Close)
 	g.caFile = filepath.Join(g.scratch, "ca.pem")
@@ -876,5 +898,151 @@ func TestGitPush_AdvertisementNarrowed(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("the advertisement lacks %q: %q", want, body)
 		}
+	}
+}
+
+// pushBody is a whole receive-pack request updating the session's branch
+// from the code host's value to a new commit made in a fresh clone: the
+// command section and a real pack, as git would send them.
+func (g *gitPushRig) pushBody(t *testing.T) (body []byte, newSHA string) {
+	t.Helper()
+	work := g.workClone(t)
+	old := g.ref(t, "refs/heads/"+gitPushBranch)
+	newSHA = g.commit(t, work, "held.txt", "held\n")
+	objects := g.git(t, work, "rev-list", "--objects", old+".."+newSHA)
+	pack := exec.Command("git", "pack-objects", "--stdout", "-q")
+	pack.Dir, pack.Env, pack.Stdin = work, g.gitEnv, strings.NewReader(objects+"\n")
+	packBytes, err := pack.Output()
+	if err != nil {
+		t.Fatalf("pack-objects: %v", err)
+	}
+	body = pktBody(t, old+" "+newSHA+" refs/heads/"+gitPushBranch+"\x00 report-status", "")
+	return append(body, packBytes...), newSHA
+}
+
+// heldPush sends body through a pipe: its first two bytes, then, once the
+// handler has authorized the request and started reading it, change(),
+// then -- unless stall -- the rest. It returns the status, or 0 when no
+// answer came within wait.
+func (g *gitPushRig) heldPush(t *testing.T, bodyRead chan struct{}, body []byte, change func(), stall bool, wait time.Duration) int {
+	t.Helper()
+	pr, pw := io.Pipe()
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, g.pushURL+"/git-receive-pack", pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.SetBasicAuth("1", gitPushBearer)
+	req.Header.Set("Content-Type", "application/x-git-receive-pack-request")
+	answered := make(chan int, 1)
+	var group errgroup.Group
+	group.Go(func() error {
+		resp, err := g.front.Client().Do(req)
+		if err != nil {
+			answered <- -1
+			return nil
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		answered <- resp.StatusCode
+		return nil
+	})
+	defer func() {
+		_ = pw.Close()
+		_ = group.Wait()
+	}()
+	if _, err := pw.Write(body[:2]); err != nil {
+		t.Fatalf("write the first bytes: %v", err)
+	}
+	select {
+	case <-bodyRead:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the handler never started reading the body")
+	}
+	change()
+	if !stall {
+		if _, err := pw.Write(body[2:]); err != nil {
+			t.Fatalf("write the rest: %v", err)
+		}
+		_ = pw.Close()
+	}
+	select {
+	case status := <-answered:
+		return status
+	case <-time.After(wait):
+		return 0
+	}
+}
+
+// TestGitPush_HeldRequest_RefusedOnFactsReadAgain: a push authorized while
+// its delivery is open, whose command section arrives only after the facts
+// changed, is refused, and the branch does not move.
+func TestGitPush_HeldRequest_RefusedOnFactsReadAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(ctx context.Context, t *testing.T, g *gitPushRig)
+		want   int
+	}{
+		{name: "the delivery ended", want: http.StatusForbidden, change: func(ctx context.Context, t *testing.T, g *gitPushRig) {
+			pushConsumed.apply(ctx, t, g.rig, g.session.ID)
+			deliveryEnded.apply(ctx, t, g.rig, g.session.ID)
+		}},
+		{name: "the sandbox stopped", want: http.StatusGone, change: func(ctx context.Context, t *testing.T, g *gitPushRig) {
+			moveSandboxStatus(ctx, t, g.rig, g.session.ID, sqlcgen.SandboxStatusStopped)
+		}},
+		{name: "a new gen", want: http.StatusForbidden, change: func(ctx context.Context, t *testing.T, g *gitPushRig) {
+			bumpSandboxGen(ctx, t, g.rig, g.session.ID, "the-next-gens-bearer")
+		}},
+		{name: "the creator disabled", want: http.StatusForbidden, change: func(ctx context.Context, t *testing.T, g *gitPushRig) {
+			if _, err := g.rig.pool.Exec(ctx, `UPDATE users SET disabled = true WHERE id = $1`, g.session.CreatedBy); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bodyRead := make(chan struct{})
+			g := newGitPushRig(t, gitPushOptions{bodyRead: bodyRead})
+			before := g.ref(t, "refs/heads/"+gitPushBranch)
+			body, _ := g.pushBody(t)
+			status := g.heldPush(t, bodyRead, body, func() { tc.change(context.Background(), t, g) }, false, 30*time.Second)
+			if status != tc.want {
+				t.Fatalf("status %d, want %d", status, tc.want)
+			}
+			if got := g.ref(t, "refs/heads/"+gitPushBranch); got != before {
+				t.Fatalf("code host's %s moved to %q", gitPushBranch, got)
+			}
+			if n := g.codeHost.posts(); n != 0 {
+				t.Fatalf("%d pushes reached the code host, want none", n)
+			}
+		})
+	}
+
+	// The same held request with nothing changed goes through: the
+	// re-check refuses on the facts, not on the wait.
+	bodyRead := make(chan struct{})
+	g := newGitPushRig(t, gitPushOptions{bodyRead: bodyRead})
+	body, newSHA := g.pushBody(t)
+	if status := g.heldPush(t, bodyRead, body, func() {}, false, 30*time.Second); status != http.StatusOK {
+		t.Fatalf("an unchanged held push: status %d, want 200", status)
+	}
+	if got := g.ref(t, "refs/heads/"+gitPushBranch); got != newSHA {
+		t.Fatalf("code host's %s = %q, want %s", gitPushBranch, got, newSHA)
+	}
+}
+
+// TestGitPush_SlowCommandSection_Refused: a command section that does not
+// arrive within GitPushCommandSectionTimeout of the checks is refused
+// (408), and nothing reaches the code host.
+func TestGitPush_SlowCommandSection_Refused(t *testing.T) {
+	bodyRead := make(chan struct{})
+	g := newGitPushRig(t, gitPushOptions{bodyRead: bodyRead, deps: func(d *httpapi.GitPushDeps) {
+		d.Timeouts.GitPushCommandSectionTimeout = 300 * time.Millisecond
+	}})
+	body, _ := g.pushBody(t)
+	status := g.heldPush(t, bodyRead, body, func() {}, true, 10*time.Second)
+	if status != http.StatusRequestTimeout {
+		t.Fatalf("status %d, want 408 (0: no answer while the section stalled)", status)
+	}
+	if n := len(g.codeHost.snapshot()); n != 0 {
+		t.Fatalf("%d requests reached the code host, want none", n)
 	}
 }

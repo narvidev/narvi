@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/narvidev/narvi/internal/adapters/outbound/githubapp"
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 )
@@ -161,5 +162,75 @@ func TestScmCredentials_PathNotASessionRepo_Refused(t *testing.T) {
 	}
 	if minter.CallCount != 0 {
 		t.Fatalf("minter called %d times, want never", minter.CallCount)
+	}
+}
+
+// bootReadOnlyCase is a live build session whose sandbox is at status,
+// asked for a read-only, per-repository credential as an agent that
+// pushes through the control plane asks, with the read-only App
+// installed or not on the repository.
+func bootReadOnlyCase(t *testing.T, status sqlcgen.SandboxStatus, installed bool) (int, scmCredResponse, *fakeReadOnlyMinter, []string) {
+	t.Helper()
+	ctx := context.Background()
+	minter := newFakeReadOnlyMinter()
+	repo, repos := cpPushRepos(4)
+	if !installed {
+		minter.Err = &githubapp.InstallationNotFoundError{Owner: "cp-owner", Repo: repo}
+	}
+	rig := newTestRig(t, func(r *testRig) { r.readOnlyMinter = minter })
+	session := createSessionWithGitHubIdentityAndRepos(ctx, t, rig, windowCreatorToken, repos)
+	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	moveSandboxStatus(ctx, t, rig, session.ID, status)
+	code, got := postScmCredentialsBody(t, rig, session.ID, fmt.Sprintf(`{"host":"github.com","readOnly":true,"path":"cp-owner/%s.git"}`, repo))
+	events, err := rig.events.ListForSession(ctx, session.ID, 0, 100)
+	if err != nil {
+		t.Fatalf("list events: %v", err)
+	}
+	var warnings []string
+	for _, e := range events {
+		if e.Type == "warning" {
+			warnings = append(warnings, string(e.Payload))
+		}
+	}
+	return code, got, minter, warnings
+}
+
+// TestScmCredentials_BootingReadOnlyRequest_AppInstalled_ServesInstallationToken:
+// while the gen boots, a read-only request for a repository the App is
+// installed on gets the per-repository installation token.
+func TestScmCredentials_BootingReadOnlyRequest_AppInstalled_ServesInstallationToken(t *testing.T) {
+	code, got, minter, warnings := bootReadOnlyCase(t, sqlcgen.SandboxStatusBooting, true)
+	if code != http.StatusOK || got.Password != minter.Token.Value || minter.CallCount != 1 {
+		t.Fatalf("status %d, password %q, %d mints; want 200 and the installation token", code, got.Password, minter.CallCount)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("warnings %q, want none", warnings)
+	}
+}
+
+// TestScmCredentials_BootingReadOnlyRequest_AppNotInstalled_FallsBackToCreatorWithWarning:
+// while the gen boots, a repository the App is not installed on is still
+// cloned with the creator's credential, as before, and the session is
+// told the repository needs the App.
+func TestScmCredentials_BootingReadOnlyRequest_AppNotInstalled_FallsBackToCreatorWithWarning(t *testing.T) {
+	code, got, minter, warnings := bootReadOnlyCase(t, sqlcgen.SandboxStatusBooting, false)
+	if code != http.StatusOK || got.Password != windowCreatorToken || minter.CallCount != 1 {
+		t.Fatalf("status %d, password %q, %d mints; want 200 and the creator's credential after one mint", code, got.Password, minter.CallCount)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "is not installed on cp-owner/") {
+		t.Fatalf("warnings %q, want one naming the repository", warnings)
+	}
+}
+
+// TestScmCredentials_ReadyReadOnlyRequest_AppNotInstalled_RefusedWithoutWarning:
+// past its boot, the same request is refused, with no warning: nothing
+// clones then.
+func TestScmCredentials_ReadyReadOnlyRequest_AppNotInstalled_RefusedWithoutWarning(t *testing.T) {
+	code, got, minter, warnings := bootReadOnlyCase(t, sqlcgen.SandboxStatusReady, false)
+	if code != http.StatusForbidden || got.Password != "" || minter.CallCount != 1 {
+		t.Fatalf("status %d, password %q, %d mints; want 403 and nothing", code, got.Password, minter.CallCount)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("warnings %q, want none", warnings)
 	}
 }

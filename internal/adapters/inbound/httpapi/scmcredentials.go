@@ -372,6 +372,14 @@ type ReadOnlyMinter interface {
 //     creator's credential on the server, so the sandbox has no use for
 //     it. A not-installed repository is warned about only while the gen
 //     boots, when it clones.
+//     7.7. The exception to 7.6, while the gen boots: when the mint
+//     reports the GitHub App is not installed on the repository, the
+//     not-installed warning is recorded and the request is served the
+//     creator's credential (steps 8-10), as a booting build sandbox was
+//     before its agent pushed through the control plane, so a live
+//     repository without the App still clones. The change that stops
+//     serving any sandbox a write-capable credential will require the App
+//     on every live repository; the warning names it.
 //  8. The session's own created_by is NULL -> 403, the SAME generic body
 //     as steps 6/9/10 -- no bot/service-account fallback exists (§8.11),
 //     nothing further to even check once a session has no creator at all.
@@ -670,7 +678,7 @@ func ScmCredentials(
 		// them, never served even the read-only token. A session with no
 		// creator has no one to re-check; inside the windows step 8
 		// refuses it, outside them it takes the read-only branch.
-		outsideWindow, requestedReadOnly := false, false
+		outsideWindow, requestedReadOnly, bootFallback := false, false, false
 		if !readOnly {
 			if sessionRow.CreatedBy.Valid && !creatorStillEligible(ctx, w, logger, users, sessionRow.CreatedBy) {
 				return
@@ -696,7 +704,11 @@ func ScmCredentials(
 				// (step 7.6): the read-only token, unrecorded, and a
 				// not-installed warning only while the gen boots, the
 				// one time it clones.
+				// While the gen boots, a repository the read-only App is
+				// not installed on is still cloned with the creator's
+				// credential, as before this agent (step 7.7).
 				readOnly, requestedReadOnly, outsideWindow = true, true, !window.Boot
+				bootFallback = window.Boot
 			case !window.Open():
 				readOnly, outsideWindow = true, true
 			}
@@ -795,11 +807,22 @@ func ScmCredentials(
 				// that it cannot would tell its session something untrue.
 				// Logged only.
 				notInstalledRepo := notInstalled.Owner + "/" + notInstalled.Repo
-				logger.Warn("httpapi: scm-credentials: refusing: the GitHub App is not installed on the repository this sandbox clones; serving no credential",
-					"repo", notInstalledRepo, "requested_host", req.Host, "read_only_reason", readOnlyReason)
 				if !outsideWindow {
 					recordGitHubAppNotInstalledWarning(ctx, events, broadcaster, sessionID, int(sandboxRow.Gen), notInstalledRepo)
 				}
+				if bootFallback {
+					// This func's outcome step 7.7: a booting gen of
+					// an agent that pushes through the control plane
+					// clones this repository with the creator's
+					// credential, as a booting build sandbox did before
+					// that agent; the warning above names the App the
+					// repository will need.
+					logger.Warn("httpapi: scm-credentials: the GitHub App is not installed on the repository this booting sandbox clones; serving the creator's credential for its boot, as before",
+						"repo", notInstalledRepo, "requested_host", req.Host)
+					break
+				}
+				logger.Warn("httpapi: scm-credentials: refusing: the GitHub App is not installed on the repository this sandbox clones; serving no credential",
+					"repo", notInstalledRepo, "requested_host", req.Host, "read_only_reason", readOnlyReason)
 				writeError(w, http.StatusForbidden, "no usable git credential for this session")
 				return
 			case errors.As(mintErr, &refused):
@@ -821,18 +844,22 @@ func ScmCredentials(
 				writeError(w, http.StatusInternalServerError, "internal error")
 				return
 			}
-			if !recorded {
-				logger.Info("httpapi: scm-credentials: served a read-only installation token",
-					"requested_host", req.Host, "owner", owner, "repo_names", repoNames, "granted_permissions", token.Permissions,
-					"read_only_reason", readOnlyReason)
-			}
+			if mintErr == nil {
+				if !recorded {
+					logger.Info("httpapi: scm-credentials: served a read-only installation token",
+						"requested_host", req.Host, "owner", owner, "repo_names", repoNames, "granted_permissions", token.Permissions,
+						"read_only_reason", readOnlyReason)
+				}
 
-			writeJSON(w, http.StatusOK, scmCredentialsResponse{
-				Username:  "x-access-token",
-				Password:  token.Value,
-				ExpiresAt: time.Now().Add(timeouts.ScmCredentialTTL),
-			})
-			return
+				writeJSON(w, http.StatusOK, scmCredentialsResponse{
+					Username:  "x-access-token",
+					Password:  token.Value,
+					ExpiresAt: time.Now().Add(timeouts.ScmCredentialTTL),
+				})
+				return
+			}
+			// Only step 7.7's boot fallback reaches here: the creator's
+			// credential, below, exactly as inside the boot window.
 		}
 
 		if !sessionRow.CreatedBy.Valid {

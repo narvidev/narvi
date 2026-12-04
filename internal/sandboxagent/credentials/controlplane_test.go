@@ -177,6 +177,14 @@ func TestRunCredentialHelper_SendsReadOnlyAndPath(t *testing.T) {
 	if got["readOnly"] != true || got["path"] != "acme/widgets.git" || got["host"] != "github.com" {
 		t.Fatalf("scm-credentials request = %v, want host github.com, readOnly true and path acme/widgets.git", got)
 	}
+	// For a push to the repository's own remote, no readOnly.
+	got = nil
+	if _, err := client.WithoutReadOnly().Fetch(context.Background(), "s", "tok", 1, "github.com", "acme/widgets.git", false); err != nil {
+		t.Fatalf("Fetch without readOnly: %v", err)
+	}
+	if _, present := got["readOnly"]; present || got["path"] != "acme/widgets.git" {
+		t.Fatalf("scm-credentials request for a push to the remote = %v, want no readOnly", got)
+	}
 	if !strings.Contains(stdout.String(), "password=read-only\n") {
 		t.Fatalf("stdout = %q", stdout.String())
 	}
