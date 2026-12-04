@@ -86,12 +86,16 @@ const (
 	// LineageCauseHooksRetired: the repository-hooks gate retired the
 	// replaced gen (§6.4), and its own warning announced the loss.
 	LineageCauseHooksRetired LineageCause = "hooks_retired"
+	// LineageCausePushRetired: the control-plane push gate retired the
+	// replaced gen (§30.4): its agent cannot push through the control
+	// plane, and its own warning announced the loss.
+	LineageCausePushRetired LineageCause = "push_retired"
 )
 
 // IsRetirement reports whether c is the cause a retirement records with
 // the mark it sets on the gen it retires.
 func (c LineageCause) IsRetirement() bool {
-	return c == LineageCauseCheckoutRetired || c == LineageCauseHooksRetired
+	return c == LineageCauseCheckoutRetired || c == LineageCauseHooksRetired || c == LineageCausePushRetired
 }
 
 // LineageFacts is what DecideFreshLineage decides on, read in the claim's

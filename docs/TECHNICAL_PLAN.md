@@ -4679,7 +4679,9 @@ prompt-injected agent driving the GitHub API directly. But until this chantier, 
 write" and "refuse to mint at all" were the same thing: both mintable credentials are
 write-capable (the creator's OAuth token, full `repo` scope — `scmcredentials.go:497` — and the
 bot token that posts reviews), and the same mint serves the **clone**. Starving the mint breaks
-"Narvi must actually run".
+"Narvi must actually run". (That premise no longer holds: since Step 266's PR 3, below, the mint
+serves only the read-only installation token, and no sandbox holds a write-capable repository
+credential.)
 
 **The lever is substitution, and the substituted credential is a GitHub App fine-grained
 read-only installation token** — the decision taken, over the smaller operator-provisioned
@@ -4844,6 +4846,9 @@ the helper's cache buffer elapse, and the underlying OAuth token itself never ex
 clock. Demotion therefore **must terminate (or respawn) every sandbox of the repo** and cancel
 in-flight push signals. Under shadow-by-default-at-onboarding (§30.8), this window exists only
 for demotion of a formerly-live repo — a fresh evaluation's sandboxes have never held write.
+Since Step 266's PR 3 (below) no sandbox is served a write credential at all, so this window no
+longer exists for a sandbox: a push goes through the push endpoint, which refuses a session that
+resolves shadow on every request, and the demotion sweep cancels the delivery it would ride.
 
 **Amendment — a build sandbox is served its creator's credential only while it boots or its branch
 is being pushed (Step 266, PR 1 of 4).** A build session's sandbox makes credentialed git calls at
@@ -4910,7 +4915,9 @@ the control plane, so that no sandbox holds a write-capable repository credentia
 `TestScmCredentials_UnsupportedHost_RefusedBeforeAnyMint`,
 `TestCreatorCredentialWindow_UnansweredPushThenNextTurn_ClosesOnceTheBoundPasses`,
 `TestCreatorCredentialWindow_SuspectGenDispatchedTo_EndsItsBootWindow` and
-`TestTimeouts_Validate_MCPStatusDeliveryWindow_SecondPushStartsInside` pin it.
+`TestTimeouts_Validate_MCPStatusDeliveryWindow_SecondPushStartsInside` pin it. (PR 3, below, removed
+the creator's credential from both windows; the tests above that pinned it inside them were replaced
+by PR 3's.)
 
 **Amendment — a session's branch is pushed through the control plane, and a sandbox that can push
 there fetches with read-only, per-repository credentials (Step 266, PR 2 of 4).** The control plane
@@ -5001,9 +5008,55 @@ and the read-only App must be installed on every live repository, for every owne
 `TestScmCredentials_PathScopesMintToOneRepo`, `TestRecordSandboxReady_ControlPlanePushStickyWithinGen`,
 `TestGet_ControlPlaneHost_OnlyExactHostGetsTheBearer`, `TestHandlePush_ViaControlPlane_RealGit`,
 `TestGitPush_HeldRequest_RefusedOnFactsReadAgain`, `TestGitPush_SlowCommandSection_Refused`,
-`TestScmCredentials_BootingReadOnlyRequest_AppNotInstalled_FallsBackToCreatorWithWarning`,
-`TestHelperCPClient_PushToRemoteAsksWithoutReadOnly` and
+`TestScmCredentials_BootingReadOnlyRequest_AppNotInstalled_RefusedWithWarning` (since PR 3, which
+refuses where PR 2 fell back), `TestHelperCPClient_PushToRemoteAsksWithoutReadOnly` and
 `TestSendPushBestEffort_ViaControlPlaneOnlyForCapableGen` pin it.
+
+**Amendment: no sandbox holds a write-capable repository credential (Step 266, PR 3 of 4).** Every
+sandbox clones and fetches with the read-only installation token, minted for one repository at a
+time. A session's branch is pushed through the control plane's push endpoint
+(`/sessions/{id}/git/{repo}/git-receive-pack`), which accepts an update to exactly
+`refs/heads/<branch>` of a live repository, only while the delivery the control plane started is
+open, and authenticates to the code host with the creator's credential, which never leaves the
+control plane. A pushing sandbox's agent never forces, and the endpoint forwards the code host's ref
+advertisement unchanged, so a push behind its remote is refused as non-fast-forward.
+`scm-credentials` no longer serves the creator's credential in any window: every session kind, in
+every mode, at every point of a sandbox's life, takes the read-only mint, recorded in the shadow
+ledger only as a shadow-mode substitution (a shadow session, or a build boot's `forceReadOnly`); the
+PR 1 windows and the PR 2 boot fallback are gone, and `readOnly` is accepted and changes nothing.
+`ScmCredentials` is no longer given the identity store or the token encryption key, which a
+compile-time assertion in its tests pins. A build session whose creator is disabled or a viewer is
+still refused 403; a session with no creator, or whose creator has no usable GitHub credential, is
+served the read-only token and its push is refused by the push endpoint. A repository the read-only
+App is not installed on is refused 403 for every sandbox; while the gen boots (the PR 1 boot window,
+which now decides only this) the warning naming the repository and the remedy, installing the App
+with read access, is recorded once; past the boot the refusal is logged only. A gen whose agent
+cannot push through the control plane is replaced or refused before it is asked to push: the session
+actor's control-plane push gate (`turn.DecideControlPlanePushGate`, applied beside the
+repository-hooks gate on every dispatch of a pending turn and every re-send to a new gen) retires a
+gen without `capabilities.controlPlanePush` that has a snapshot, clearing the snapshot so the next gen
+boots fresh (lineage cause `push_retired`, §35.5), refuses the turn on a fresh one, never retired,
+naming the remedy (rebuild the sandbox image), waits for a gen that has sent no ready
+(`ControlPlanePushReadyRecheckInterval`, 10 seconds), and passes a capable gen, a review session, a
+session that resolves shadow and one with no repo naming a branch. `completeProcessingTurn` keeps a
+last guard: a live push to a gen without the capability -- a session promoted to live after the gate
+passed it -- sends nothing, stamps no delivery and records a warning naming the remedy. A restore
+refuses a snapshot of an agent older than protocol 1.31.0 (`sandbox.MinRestorableAgentProtocol`,
+§35.5b); one of unknown provenance restores and then meets the gate. No contract change, no
+migration; the rollback is the previous image, which serves a gen without the capability its
+creator's credential again. **Deploy:** the sandbox base image and every prebuilt image (§19) must
+carry an agent that advertises `controlPlanePush`, and the read-only App must be installed on every
+live repository, for every owner, before this deploys: otherwise every turn that pushes is refused
+until the image is rebuilt, and a repository without the App cannot be cloned. Residual, stated: a
+snapshot taken before this release can hold a root-only credential cache file with a creator token
+written before it; the floor refuses every snapshot whose agent reported a protocol below 1.31.0.
+`TestScmCredentials_NoSandboxEverReceivesTheCreatorToken`,
+`TestScmCredentials_NeverReadsTheIdentityStore`,
+`TestScmCredentials_AppNotInstalled_RefusedAndWarnedOnlyWhileTheGenBoots`,
+`TestScmCredentials_BootingReadOnlyRequest_AppNotInstalled_RefusedWithWarning`,
+`TestDecideControlPlanePushGate`, `TestApplyControlPlanePushGate`,
+`TestCompleteProcessingTurn_GenWithoutControlPlanePush_NoPushWarningNamed`,
+`TestValidate_ControlPlanePushReadyRecheckInterval` and `TestEvaluateSnapshotRestore` pin it.
 
 ### 30.5 OS-level isolation between sandbox-agent and the agent runtime
 
@@ -7347,7 +7400,7 @@ nothing was ever in progress. Without what follows, nothing tells the user that 
   first gen, a fresh spawn before any turn was dispatched, and a resume never do; a restore does
   only as the last paragraph says. A fresh spawn in place of a gen a retirement took out, whose
   own warning announced the loss (below), is marked under the retirement's cause,
-  `checkout_retired` or `hooks_retired`.
+  `checkout_retired`, `hooks_retired` or `push_retired` (§30.4's control-plane push gate).
 - **The mark** is `sandboxes.fresh_lineage_gen` (migration 000179), set to the new gen in the
   claim's transaction. It counts only while it equals `gen`, and every claim's upsert clears it, so
   no restore or resume inherits it. A fresh claim that replaces a gen whose mark is still pending —
@@ -7391,8 +7444,9 @@ nothing was ever in progress. Without what follows, nothing tells the user that 
   When the same claim refused or downgraded a restore, that warning (§35.5b) carries the same
   closing sentence and stands for the notice the first time it is stored; when it is deduped — a
   kept snapshot downgraded again — the lineage notice repeats its text with the sentence. A
-  retirement that discards a gen's context — the review checkout's (§21.1), and the
-  repository-hooks gate's (§6.4), with or without a snapshot — writes its own warning at the retired
+  retirement that discards a gen's context — the review checkout's (§21.1) and the
+  repository-hooks gate's (§6.4), with or without a snapshot, and §30.4's control-plane push gate's,
+  which retires only a gen with a snapshot — writes its own warning at the retired
   gen: the discarded snapshot's (`snapshot_restore_refused:{snapshot id}`, §35.5b) or, with none,
   one naming why the gen was stopped (`sandbox_review_checkout_retired:{gen}` for checkouts that
   kept failing, `sandbox_repo_hooks_retired:{gen}` for a gen not told to skip the hooks). It carries
@@ -7478,9 +7532,10 @@ snapshot: a member that is not a string is recorded as not reported.
 
 Three states, treated differently and never collapsed, decided before every restore by one pure
 function (`sandbox.EvaluateSnapshotRestore`, `internal/domain/sandbox/provenance.go`) against the
-control plane's own protocol and two floors, `MinRestorableAgentProtocol` (1.25.0, the first
-protocol that reports at all, so it refuses nothing yet; raising it is the one-line "refuse
-snapshots older than X") and `MinRestorableRuntimeVersion` (none):
+control plane's own protocol and two floors, `MinRestorableAgentProtocol` (1.31.0, the first
+protocol whose agents push through the control plane, §30.4's Step 266 PR 3; it was 1.25.0, the first
+protocol that reports at all; raising it is the one-line "refuse snapshots older than X") and
+`MinRestorableRuntimeVersion` (none):
 
 - **compatible** — an agent protocol of the control plane's MAJOR at or above the floor, and, when
   a runtime floor is set, a runtime version at or above it — is restored normally. An agent newer

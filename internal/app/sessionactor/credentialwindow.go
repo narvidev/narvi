@@ -16,9 +16,13 @@ import (
 // windows a gen is inside (technical plan §30.4): its boot, which clones
 // and syncs the session's repositories, and the push of a completed
 // turn's branch, which this package starts (completeProcessingTurn) and
-// ends (push_complete, push_error, a failed send, a new gen). The
-// scm-credentials endpoint serves the session creator's own credential
-// only while one is open.
+// ends (push_complete, push_error, a failed send, a new gen). The push
+// endpoint (internal/adapters/inbound/httpapi's gitpush.go) accepts a push,
+// made with the session creator's credential on the control plane, only
+// while Push is open; the scm-credentials endpoint, which serves every
+// sandbox the read-only installation token, reads Boot only to decide
+// whether a repository the GitHub App is not installed on is named in a
+// session warning. No sandbox is served the creator's credential in either.
 type CreatorCredentialWindow struct {
 	// Boot: sandbox.BootWindow holds for the gen.
 	Boot bool

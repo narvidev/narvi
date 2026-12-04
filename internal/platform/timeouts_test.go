@@ -2207,12 +2207,12 @@ func TestTimeouts_Validate_MCPStatusDeliveryWindow(t *testing.T) {
 }
 
 // TestTimeouts_Validate_MCPStatusDeliveryWindow_SecondPushStartsInside
-// proves the link the scm-credentials push window rests on (technical plan
+// proves the link the push endpoint's window rests on (technical plan
 // §30.4): the second repository's push of a delivery -- after the snapshot
 // mint, the first repository's remote URL read, push and head sha read,
 // and its own remote URL read -- starts inside MCPStatusDeliveryWindow by
 // MinTimeoutMargin, so a delivery of two repositories at their slowest is
-// served the creator's credential for both. A sha discovery limit raised
+// accepted for both. A sha discovery limit raised
 // past it is refused even where the one-repository chain still holds.
 func TestTimeouts_Validate_MCPStatusDeliveryWindow_SecondPushStartsInside(t *testing.T) {
 	t.Parallel()
@@ -4526,6 +4526,48 @@ func TestValidate_GitPushCommandSectionTimeout(t *testing.T) {
 			}
 			if gotChain != tc.wantChain || gotPositive != tc.wantPositive {
 				t.Fatalf("Validate() = %v; chain reported %v (want %v), positive rule reported %v (want %v)", err, gotChain, tc.wantChain, gotPositive, tc.wantPositive)
+			}
+		})
+	}
+}
+
+// TestValidate_ControlPlanePushReadyRecheckInterval pins the look-again of
+// a turn the control-plane push gate holds for its gen's first ready
+// (technical plan §30.4): 10 seconds by default, and Validate refuses zero
+// or a negative value, which would arm the dispatch timer due at once,
+// over and over.
+func TestValidate_ControlPlanePushReadyRecheckInterval(t *testing.T) {
+	t.Parallel()
+
+	if got := platform.DefaultTimeouts().ControlPlanePushReadyRecheckInterval; got != 10*time.Second {
+		t.Fatalf("default ControlPlanePushReadyRecheckInterval = %v, want 10s", got)
+	}
+	for _, tc := range []struct {
+		name         string
+		value        time.Duration
+		wantPositive bool
+	}{
+		{name: "the default", value: 10 * time.Second},
+		{name: "one second", value: time.Second},
+		{name: "zero", value: 0, wantPositive: true},
+		{name: "negative", value: -time.Second, wantPositive: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			to := platform.DefaultTimeouts()
+			to.ControlPlanePushReadyRecheckInterval = tc.value
+			err := to.Validate()
+			gotPositive := false
+			if joined, ok := err.(interface{ Unwrap() []error }); ok {
+				for _, e := range joined.Unwrap() {
+					var pos *platform.TimeoutMustBePositiveError
+					if errors.As(e, &pos) && pos.Field == "ControlPlanePushReadyRecheckInterval" {
+						gotPositive = true
+					}
+				}
+			}
+			if gotPositive != tc.wantPositive {
+				t.Fatalf("Validate() = %v; positive rule reported %v, want %v", err, gotPositive, tc.wantPositive)
 			}
 		})
 	}

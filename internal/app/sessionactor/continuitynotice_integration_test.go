@@ -224,7 +224,7 @@ func TestContinuityNotice_RefusedRestore_OneNotice(t *testing.T) {
 		{name: "Provenance", snapshot: "snap-other-major", seed: []string{withSnapshot("snap-other-major"),
 			`UPDATE sandboxes SET snapshot_provenance_id = snapshot_id, snapshot_agent_protocol = '0.9.0', snapshot_minted_at = now() WHERE session_id = $1`}},
 		{name: "HooksBoundary", snapshot: "snap-without-hooks", seed: []string{withSnapshot("snap-without-hooks"),
-			`UPDATE sandboxes SET snapshot_provenance_id = snapshot_id, snapshot_agent_protocol = '1.28.0', snapshot_minted_at = now(),
+			`UPDATE sandboxes SET snapshot_provenance_id = snapshot_id, snapshot_agent_protocol = '1.31.0', snapshot_minted_at = now(),
 				snapshot_skipped_repo_hooks_id = snapshot_id WHERE session_id = $1`}},
 		{name: "BeforeAnyTurn", snapshot: "snap-other-major", noTurnBefore: true, seed: []string{withSnapshot("snap-other-major"),
 			`UPDATE sandboxes SET snapshot_provenance_id = snapshot_id, snapshot_agent_protocol = '0.9.0', snapshot_minted_at = now() WHERE session_id = $1`}},
@@ -446,7 +446,7 @@ func TestContinuityNotice_HooksGateRetirement_OneNoticeThenCarried(t *testing.T)
 				seedDispatchedTurn(ctx, t, pool, sessionID, 1)
 			}
 			if tc.snapshot != "" {
-				if _, err := pool.Exec(ctx, `UPDATE sandboxes SET snapshot_id = $2, snapshot_provenance_id = $2, snapshot_agent_protocol = '1.28.0', snapshot_skipped_repo_hooks_id = NULL WHERE session_id = $1`,
+				if _, err := pool.Exec(ctx, `UPDATE sandboxes SET snapshot_id = $2, snapshot_provenance_id = $2, snapshot_agent_protocol = '1.31.0', snapshot_skipped_repo_hooks_id = NULL WHERE session_id = $1`,
 					sessionID, tc.snapshot); err != nil {
 					t.Fatal(err)
 				}
@@ -714,7 +714,7 @@ func TestContinuityNotice_RetiringAGenStillOwedItsRecap_NoSecondNotice(t *testin
 				// Gen 2, told, records a snapshot; its agent cannot boot
 				// without the hooks.
 				if _, err := pool.Exec(ctx, `UPDATE sandboxes SET status = 'ready', snapshot_id = 'snap-of-gen-2', snapshot_provenance_id = 'snap-of-gen-2',
-					snapshot_agent_protocol = '1.28.0', snapshot_skipped_repo_hooks_id = 'snap-of-gen-2' WHERE session_id = $1`, sessionID); err != nil {
+					snapshot_agent_protocol = '1.31.0', snapshot_skipped_repo_hooks_id = 'snap-of-gen-2' WHERE session_id = $1`, sessionID); err != nil {
 					t.Fatal(err)
 				}
 				deliver(ctx, t, rig.actor, hooksReady(2, false))

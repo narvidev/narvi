@@ -793,6 +793,24 @@ func (a *Actor) planDispatch(ctx context.Context, check *reviewContextCheck) (*s
 				repick = true
 				return nil
 			}
+			// Technical plan §30.4: no sandbox holds a write-capable
+			// repository credential, so a turn that will push is sent only
+			// to a gen whose agent pushes through the control plane
+			// (controlplanepushgate.go). Beside the hooks gate, before the
+			// runway gate, for the same reason: a gen it retires is
+			// retired, never rotated into a snapshot of the same agent.
+			push, err := a.applyControlPlanePushGate(ctx, tx, sessionRow, sandboxRow, turns, target, now)
+			if err != nil {
+				return err
+			}
+			switch push.decision {
+			case reviewCheckoutHold, reviewCheckoutFailForward:
+				dispatch = push.plan
+				return nil
+			case reviewCheckoutEnded:
+				repick = true
+				return nil
+			}
 			// Technical plan §35.3: no turn is sent to a sandbox with less
 			// than its rotation threshold of runway left, past its
 			// deadline, or mid-snapshot (runway.go). After the spend cap's
@@ -1058,6 +1076,16 @@ func (a *Actor) planReenqueueOrRespawn(
 		switch hooks.decision {
 		case reviewCheckoutHold, reviewCheckoutFailForward, reviewCheckoutEnded:
 			return nil, hooks.plan, "", nil, nil
+		}
+		// Technical plan §30.4: as planDispatch's own gate
+		// (controlplanepushgate.go), beside the hooks gate.
+		push, err := a.applyControlPlanePushGate(ctx, tx, sessionRow, sandboxRow, turns, target, now)
+		if err != nil {
+			return nil, nil, "", nil, err
+		}
+		switch push.decision {
+		case reviewCheckoutHold, reviewCheckoutFailForward, reviewCheckoutEnded:
+			return nil, push.plan, "", nil, nil
 		}
 		// Technical plan §35.3: the gate, with a turn in flight
 		// (runway.go). Nothing is rotated under it (row 10), so it consumes

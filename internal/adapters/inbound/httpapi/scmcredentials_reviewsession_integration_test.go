@@ -242,12 +242,11 @@ func TestScmCredentials_ReadOnlyMint_OnlyShadowAndBuildBootAreRecorded(t *testin
 // sentinel auto-fix child is spawned by a review session but is not one --
 // it has no github_pr_sessions row of its own, and no creator
 // (internal/app/outboxworker's sentinelautofix.go). So the read-only rule
-// for review sessions does not reach it: on a live repository, while its
-// sandbox boots, its request takes the same path it took before that rule
-// existed, which, with no creator, is step 8's refusal. Outside its boot
-// and push windows it is served what any build sandbox is then: the
-// read-only installation token, unrecorded. Pinned so that any change to
-// what this child is served is a deliberate one.
+// for review sessions does not reach it: on a live repository it is served
+// what any build sandbox is, booting or not: the read-only installation
+// token, unrecorded. Its push is refused by the push endpoint, which
+// needs a creator. Pinned so that any change to what this child is served
+// is a deliberate one.
 func TestScmCredentials_SentinelFixChild_IsNotServedAsAReviewSession(t *testing.T) {
 	for i, tc := range []struct {
 		name       string
@@ -255,7 +254,7 @@ func TestScmCredentials_SentinelFixChild_IsNotServedAsAReviewSession(t *testing.
 		wantStatus int
 		wantMints  int
 	}{
-		{name: "booting: refused, no creator", status: sqlcgen.SandboxStatusBooting, wantStatus: http.StatusForbidden},
+		{name: "booting: the read-only token", status: sqlcgen.SandboxStatusBooting, wantStatus: http.StatusOK, wantMints: 1},
 		{name: "ready, no push: the read-only token", status: sqlcgen.SandboxStatusReady, wantStatus: http.StatusOK, wantMints: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -418,13 +417,12 @@ func TestScmCredentials_ReviewSession_OtherMintFailureIsStill500(t *testing.T) {
 // TestScmCredentials_ReviewSessionLookupFails_ServesNothing: whether a
 // session is a review session is asked of github_pr_sessions, and when that
 // lookup itself fails the answer is a 500 that serves nothing -- never "not
-// a review session", which would go on to the creator-token path. The
+// a review session": a lookup that fails is never read as an answer. The
 // session here is not a review session, on a live repository, with a
-// creator whose own GitHub token that path serves: exactly what a wrong
-// answer would hand out; its sandbox is booting, inside the window in
-// which that path is taken. The control request, once the table is
-// readable again, is served that token, proving the refusal is the
-// lookup's doing.
+// creator whose own GitHub token is stored; its sandbox is booting. The
+// control request, once the table is readable again, is served the
+// read-only installation token, never that creator's, proving the
+// refusal is the lookup's doing.
 // No integration test in this package runs in parallel, so no other test
 // can observe the table renamed away.
 func TestScmCredentials_ReviewSessionLookupFails_ServesNothing(t *testing.T) {
@@ -460,7 +458,7 @@ func TestScmCredentials_ReviewSessionLookupFails_ServesNothing(t *testing.T) {
 	}
 
 	status, got = postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
-	if status != http.StatusOK || got.Password != personalToken {
-		t.Fatalf("control, the table readable again: status = %d, password = %q; want 200 and the creator's own token", status, got.Password)
+	if status != http.StatusOK || got.Password != minter.Token.Value || got.Password == personalToken {
+		t.Fatalf("control, the table readable again: status = %d, password = %q; want 200 and the read-only installation token", status, got.Password)
 	}
 }

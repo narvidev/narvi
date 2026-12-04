@@ -15,9 +15,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/narvidev/narvi/internal/adapters/inbound/httpapi"
 	"github.com/narvidev/narvi/internal/adapters/outbound/githubapp"
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/app/egressmode"
+	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/app/shadowledger"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -79,6 +83,11 @@ type fakeReadOnlyMinter struct {
 	CallCount    int
 }
 
+// readOnlyTestToken is the read-only installation token every fake minter
+// newFakeReadOnlyMinter returns hands out -- the rig's default minter
+// included.
+const readOnlyTestToken = "ghs_fakeReadOnlyInstallationToken"
+
 // newFakeReadOnlyMinter returns a fake preconfigured to succeed with a
 // fixed, obviously-fake, genuinely read-only token -- the safe default
 // for every test in this rig that does not care about the shadow branch's
@@ -86,7 +95,7 @@ type fakeReadOnlyMinter struct {
 func newFakeReadOnlyMinter() *fakeReadOnlyMinter {
 	return &fakeReadOnlyMinter{
 		Token: githubapp.Token{
-			Value:       "ghs_fakeReadOnlyInstallationToken",
+			Value:       readOnlyTestToken,
 			ExpiresAt:   time.Now().Add(time.Hour),
 			Permissions: map[string]string{"contents": "read", "metadata": "read"},
 		},
@@ -139,12 +148,10 @@ func createSandboxWithToken(ctx context.Context, t *testing.T, r testRig, sessio
 
 // createBootingSandboxWithToken is createSandboxWithToken with the
 // sandbox moved to booting: inside its boot window (sandbox.BootWindow),
-// the one state besides a live push in which a build session's sandbox is
-// served its creator's own credential. Every test in this file that
-// proves something about the creator path (steps 8-10) starts here, so it
-// keeps proving that rather than the read-only branch a sandbox outside
-// both windows takes; createSandboxWithToken alone leaves the row at its
-// default, pending, which is outside both.
+// one of the two states in which a build session's sandbox was once
+// served its creator's own credential, and the one in which a missing App
+// installation is named in a session warning. createSandboxWithToken
+// alone leaves the row at its default, pending, outside it.
 func createBootingSandboxWithToken(ctx context.Context, t *testing.T, r testRig, sessionID pgtype.UUID, plaintextToken string) {
 	t.Helper()
 	createSandboxWithToken(ctx, t, r, sessionID, plaintextToken)
@@ -177,12 +184,12 @@ func createSessionWithGitHubIdentity(ctx context.Context, t *testing.T, r testRi
 // upserted LIVE (repo_settings.live_egress_enabled = true) before this
 // function returns -- every PRE-EXISTING test in this file that uses this
 // helper (or createSessionWithGitHubIdentity) is proving the LIVE
-// creator-OAuth path (§9.3's own "e2e happy path", the audit-remediation
+// build-session path (§9.3's own "e2e happy path", the audit-remediation
 // checks, gen/host-scoping), not §30.4's shadow branch, and repo_settings.
 // live_egress_enabled defaults to false for EVERY repo (§30.8) -- without
-// this seed, every one of those tests would silently start receiving a
-// substituted read-only credential instead of the real one they assert
-// against. A test that specifically wants the shadow branch (this Step's
+// this seed, every one of those tests would silently take the shadow
+// branch, recorded in the shadow ledger, instead of the live one they
+// assert against. A test that specifically wants the shadow branch (this Step's
 // own dedicated tests) creates its OWN session against a repo it
 // deliberately leaves un-promoted, or explicitly demotes one back via
 // r.repoSettings.UpsertLiveEgressEnabled(ctx, fullName, false).
@@ -343,11 +350,12 @@ func postScmCredentialsForceReadOnly(t *testing.T, r testRig, sessionID, bearer,
 }
 
 // TestScmCredentials_Success proves the full real flow: a valid sandbox
-// bearer token + a session whose user has a real, encrypted GitHub access
-// token -> 200 with a credential whose password decrypts to the SAME
-// plaintext a real §13.1 OAuth flow would have encrypted.
+// bearer token + a booting live build session whose creator has a real,
+// encrypted GitHub access token -> 200 with the read-only installation
+// token, never that creator's own (technical plan §30.4).
 func TestScmCredentials_Success(t *testing.T) {
-	rig := newTestRig(t)
+	minter := newFakeReadOnlyMinter()
+	rig := newTestRig(t, func(r *testRig) { r.readOnlyMinter = minter })
 	ctx := context.Background()
 
 	const plaintextAccessToken = "gho_realGitHubAccessToken"
@@ -362,8 +370,8 @@ func TestScmCredentials_Success(t *testing.T) {
 	if got.Username != "x-access-token" {
 		t.Errorf("Username = %q, want %q", got.Username, "x-access-token")
 	}
-	if got.Password != plaintextAccessToken {
-		t.Errorf("Password = %q, want %q (must decrypt to the SAME plaintext originally encrypted)", got.Password, plaintextAccessToken)
+	if got.Password == plaintextAccessToken || got.Password != minter.Token.Value || minter.CallCount != 1 {
+		t.Errorf("Password = %q after %d mints, want the read-only installation token %q from one mint, never the creator's", got.Password, minter.CallCount, minter.Token.Value)
 	}
 	wantExpiry := before.Add(platform.DefaultTimeouts().ScmCredentialTTL)
 	if got.ExpiresAt.Sub(wantExpiry).Abs() > time.Minute {
@@ -423,111 +431,6 @@ func TestScmCredentials_MalformedSessionID(t *testing.T) {
 	}
 }
 
-// TestScmCredentials_NoCreatedBy proves a session with no created_by user
-// (created_by NULL) -> 403, the honest "no bot fallback" gap.
-func TestScmCredentials_NoCreatedBy(t *testing.T) {
-	rig := newTestRig(t)
-	ctx := context.Background()
-
-	// Repos matches postScmCredentials' own default request host
-	// ("github.com") so this test exercises the created_by check it
-	// actually names, rather than incidentally tripping the audit
-	// remediation's own (unrelated) host-scoping check instead.
-	// §30.4's own shadow substitution: promoted live so this test still
-	// reaches the created_by check (step 8) rather than this Step's own
-	// shadow branch (step 6.5) -- see promoteRepoLive's own doc comment.
-	promoteRepoLive(ctx, t, rig, reviewSessionRepos)
-	session, err := rig.sessions.Create(ctx, sqlcgen.CreateSessionParams{
-		SpawnSource: sqlcgen.SessionSpawnSourceWeb,
-		Repos:       []byte(`[{"name":"narvi","url":"https://github.com/narvidev/narvi","branch":null}]`),
-	})
-	if err != nil {
-		t.Fatalf("create session: %v", err)
-	}
-	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
-
-	status, _ := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
-	if status != http.StatusForbidden {
-		t.Errorf("status = %d, want %d", status, http.StatusForbidden)
-	}
-}
-
-// TestScmCredentials_NoGitHubIdentity proves a session whose user has no
-// linked GitHub identity at all -> 403.
-func TestScmCredentials_NoGitHubIdentity(t *testing.T) {
-	rig := newTestRig(t)
-	ctx := context.Background()
-
-	user, err := rig.users.Create(ctx, sqlcgen.CreateUserParams{
-		PrimaryEmail: "no-github@example.com", DisplayName: "No GitHub", Role: sqlcgen.UserRoleMember,
-	})
-	if err != nil {
-		t.Fatalf("create user: %v", err)
-	}
-	// Repos matches postScmCredentials' own default request host -- see
-	// the identical comment in TestScmCredentials_NoCreatedBy above.
-	// §30.4's own shadow substitution: promoted live -- see
-	// promoteRepoLive's own doc comment.
-	promoteRepoLive(ctx, t, rig, reviewSessionRepos)
-	session, err := rig.sessions.Create(ctx, sqlcgen.CreateSessionParams{
-		SpawnSource: sqlcgen.SessionSpawnSourceWeb, CreatedBy: user.ID,
-		Repos: []byte(`[{"name":"narvi","url":"https://github.com/narvidev/narvi","branch":null}]`),
-	})
-	if err != nil {
-		t.Fatalf("create session: %v", err)
-	}
-	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
-
-	status, _ := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
-	if status != http.StatusForbidden {
-		t.Errorf("status = %d, want %d", status, http.StatusForbidden)
-	}
-}
-
-// TestScmCredentials_NoGitHubIdentity_NeverFallsBackToBotToken_EvenWhenConfigured
-// proves review round 2's own finding P1 (HIGH): review round 1 (finding
-// O5) had added a bot-token fallback here for a creator with NO github
-// identity at all -- the ordinary case for a user who signed in ONLY
-// through OIDC (§41.3) and has never linked GitHub -- but that handed
-// exactly this least-privileged principal the deployment's single static
-// write credential for a LIVE session whose branch the creator itself
-// chooses (including "main"), unaudited. This endpoint must now deny with
-// 403 -- otherwise identical to TestScmCredentials_NoGitHubIdentity above.
-// ScmCredentials is no longer given the deployment's bot token at all (a
-// review session, step 7, is served the read-only installation token), so
-// no bot fallback can exist here any more; what this pins is the refusal
-// itself: a 403 that serves no credential.
-func TestScmCredentials_NoGitHubIdentity_NeverFallsBackToBotToken_EvenWhenConfigured(t *testing.T) {
-	rig := newTestRig(t)
-	ctx := context.Background()
-
-	user, err := rig.users.Create(ctx, sqlcgen.CreateUserParams{
-		PrimaryEmail: "oidc-only@example.com", DisplayName: "OIDC Only", Role: sqlcgen.UserRoleMember,
-	})
-	if err != nil {
-		t.Fatalf("create user: %v", err)
-	}
-	// Deliberately NO identities row of any provider -- this user has
-	// never linked a GitHub account.
-	promoteRepoLive(ctx, t, rig, reviewSessionRepos)
-	session, err := rig.sessions.Create(ctx, sqlcgen.CreateSessionParams{
-		SpawnSource: sqlcgen.SessionSpawnSourceWeb, CreatedBy: user.ID,
-		Repos: []byte(`[{"name":"narvi","url":"https://github.com/narvidev/narvi","branch":"main"}]`),
-	})
-	if err != nil {
-		t.Fatalf("create session: %v", err)
-	}
-	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
-
-	status, got := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
-	if status != http.StatusForbidden {
-		t.Fatalf("status = %d, want %d (no bot/service-account fallback exists for a live, non-review session's github-less creator, bot token configured or not)", status, http.StatusForbidden)
-	}
-	if got.Username != "" || got.Password != "" {
-		t.Fatalf("credential %q/%q served on a refusal, want none", got.Username, got.Password)
-	}
-}
-
 // TestScmCredentials_NilTokenHash_Rejected proves this endpoint's own
 // bearer check (verifySandboxBearerToken) does NOT inherit wshub's own
 // WS-handshake nil-token_hash bypass ("accept any non-empty presented
@@ -554,180 +457,18 @@ func TestScmCredentials_NilTokenHash_Rejected(t *testing.T) {
 	}
 }
 
-// TestScmCredentials_TamperedCiphertext proves a real, tampered/corrupted
-// access_token_encrypted value (AES-GCM's own authentication tag catching
-// the tamper at platform.DecryptToken time, not a mocked failure) hits the
-// SAME 403 "no usable credential" branch as the other sub-cases in this
-// outcome class -- this sub-case was previously confirmed only by code
-// inspection, never independently exercised by a real corrupted ciphertext
-// flowing through the real DecryptToken call.
-func TestScmCredentials_TamperedCiphertext(t *testing.T) {
-	rig := newTestRig(t)
-	ctx := context.Background()
-
-	session := createSessionWithGitHubIdentity(ctx, t, rig, "gho_realGitHubAccessToken")
-	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
-
-	// Corrupt the stored ciphertext directly, in place -- a real tampered
-	// value, not a mock -- so DecryptToken's own AES-GCM authentication
-	// check must be what catches this, exactly like this file's own
-	// tokenencrypt.go doc comment promises ("Returns an error... if
-	// ciphertext was tampered with in any way").
-	if _, err := rig.pool.Exec(ctx,
-		`UPDATE identities SET access_token_encrypted = access_token_encrypted || '\xff'::bytea WHERE user_id = $1`,
-		session.CreatedBy,
-	); err != nil {
-		t.Fatalf("corrupt access_token_encrypted: %v", err)
-	}
-
-	status, _ := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
-	if status != http.StatusForbidden {
-		t.Errorf("status = %d, want %d (tampered ciphertext must hit the same no-usable-credential branch as every other sub-case)", status, http.StatusForbidden)
-	}
-}
-
-// TestScmCredentials_NoStoredToken proves an identity with no
-// access_token_encrypted at all -> 403.
-func TestScmCredentials_NoStoredToken(t *testing.T) {
-	rig := newTestRig(t)
-	ctx := context.Background()
-
-	user, err := rig.users.Create(ctx, sqlcgen.CreateUserParams{
-		PrimaryEmail: "no-token@example.com", DisplayName: "No Token", Role: sqlcgen.UserRoleMember,
-	})
-	if err != nil {
-		t.Fatalf("create user: %v", err)
-	}
-	email := "no-token@example.com"
-	if _, err := rig.identities.Create(ctx, sqlcgen.CreateIdentityParams{
-		UserID: user.ID, Provider: sqlcgen.IdentityProviderGithub, ExternalID: "ext-no-token",
-		Email: &email, EmailVerified: true, LinkedVia: sqlcgen.IdentityLinkedViaAdmin,
-	}); err != nil {
-		t.Fatalf("create identity: %v", err)
-	}
-	// Repos matches postScmCredentials' own default request host -- see the
-	// identical comment in TestScmCredentials_NoCreatedBy above.
-	// §30.4's own shadow substitution: promoted live -- see
-	// promoteRepoLive's own doc comment.
-	promoteRepoLive(ctx, t, rig, reviewSessionRepos)
-	session, err := rig.sessions.Create(ctx, sqlcgen.CreateSessionParams{
-		SpawnSource: sqlcgen.SessionSpawnSourceWeb, CreatedBy: user.ID,
-		Repos: []byte(`[{"name":"narvi","url":"https://github.com/narvidev/narvi","branch":null}]`),
-	})
-	if err != nil {
-		t.Fatalf("create session: %v", err)
-	}
-	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
-
-	status, _ := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
-	if status != http.StatusForbidden {
-		t.Errorf("status = %d, want %d", status, http.StatusForbidden)
-	}
-}
-
-// TestScmCredentials_GitHubIdentityNoStoredToken_NeverFallsBackToBot
-// proves review round 1's own O5 distinction the OTHER direction: a
-// creator who DOES have a github identity, but whose stored token is
-// unusable (nil, here -- TestScmCredentials_TamperedCiphertext above
-// covers the decrypt-failure sub-case identically), must NEVER receive
-// the bot-token fallback TestScmCredentials_NoGitHubIdentity_
-// FallsBackToBotToken proves for the "no identity at all" case --
-// otherwise identical to TestScmCredentials_NoStoredToken above. Falling
-// back would misrepresent an existing account's broken credential as "no
-// linked account" to whoever reviews the resulting push/PR. ScmCredentials
-// is no longer given the bot token at all, so this pins the refusal
-// itself: a 403 that serves no credential.
-func TestScmCredentials_GitHubIdentityNoStoredToken_NeverFallsBackToBot(t *testing.T) {
-	rig := newTestRig(t)
-	ctx := context.Background()
-
-	user, err := rig.users.Create(ctx, sqlcgen.CreateUserParams{
-		PrimaryEmail: "no-token-with-bot@example.com", DisplayName: "No Token, Bot Configured", Role: sqlcgen.UserRoleMember,
-	})
-	if err != nil {
-		t.Fatalf("create user: %v", err)
-	}
-	email := "no-token-with-bot@example.com"
-	if _, err := rig.identities.Create(ctx, sqlcgen.CreateIdentityParams{
-		UserID: user.ID, Provider: sqlcgen.IdentityProviderGithub, ExternalID: "ext-no-token-with-bot",
-		Email: &email, EmailVerified: true, LinkedVia: sqlcgen.IdentityLinkedViaAdmin,
-	}); err != nil {
-		t.Fatalf("create identity: %v", err)
-	}
-	promoteRepoLive(ctx, t, rig, reviewSessionRepos)
-	session, err := rig.sessions.Create(ctx, sqlcgen.CreateSessionParams{
-		SpawnSource: sqlcgen.SessionSpawnSourceWeb, CreatedBy: user.ID,
-		Repos: []byte(`[{"name":"narvi","url":"https://github.com/narvidev/narvi","branch":null}]`),
-	})
-	if err != nil {
-		t.Fatalf("create session: %v", err)
-	}
-	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
-
-	status, got := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
-	if status != http.StatusForbidden {
-		t.Errorf("status = %d, want %d (an existing-but-unusable identity must never fall back to the bot token)", status, http.StatusForbidden)
-	}
-	if got.Username != "" || got.Password != "" {
-		t.Errorf("credential %q/%q served on a refusal, want none -- an existing GitHub identity with no stored token gets no credential at all", got.Username, got.Password)
-	}
-}
-
-// TestScmCredentials_TamperedCiphertext_WithBotToken_NeverFallsBackToBot
-// proves review round 2's own finding P5 (mutant M5b): the decrypt-failure
-// sub-case must never fall back to the bot token either, even when one is
-// configured for this deployment -- otherwise identical to
-// TestScmCredentials_TamperedCiphertext above (a real, tampered
-// access_token_encrypted value, AES-GCM's own authentication tag catching
-// it, never a mocked failure). It was written when the handler still held
-// the bot token, to observe a bot fallback the plain tamper test could
-// not (M5b survived against that one, per review round 2's own
-// reproduction). ScmCredentials is no longer given the bot token at all,
-// so this now pins the refusal itself: a 403 that serves no credential.
-func TestScmCredentials_TamperedCiphertext_WithBotToken_NeverFallsBackToBot(t *testing.T) {
-	rig := newTestRig(t)
-	ctx := context.Background()
-
-	session := createSessionWithGitHubIdentity(ctx, t, rig, "gho_realGitHubAccessToken")
-	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
-
-	if _, err := rig.pool.Exec(ctx,
-		`UPDATE identities SET access_token_encrypted = access_token_encrypted || '\xff'::bytea WHERE user_id = $1`,
-		session.CreatedBy,
-	); err != nil {
-		t.Fatalf("corrupt access_token_encrypted: %v", err)
-	}
-
-	status, got := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
-	if status != http.StatusForbidden {
-		t.Errorf("status = %d, want %d (a decrypt failure is refused, never served another credential)", status, http.StatusForbidden)
-	}
-	if got.Username != "" || got.Password != "" {
-		t.Errorf("credential %q/%q served on a refusal, want none -- a tampered/undecryptable existing identity gets no credential at all", got.Username, got.Password)
-	}
-}
-
-// TestScmCredentials_IdentityLookupError_WithBotToken_NeverFallsBackToBot
-// proves review round 2's own finding P5 (mutant M5c): a GENUINE
-// identities.GetByUserAndProvider failure other than pgx.ErrNoRows must
-// never fall back to another credential either: it is a 403 that serves
-// none (the handler is no longer given the bot token at all). No
-// fake/mock of postgres.IdentityStore exists in this package (its
-// signature takes the concrete store, not an interface), so this proves
-// it against a REAL query failure: the identities table itself is
-// renamed away for the single request this test makes (restored via
-// defer before this function returns, whether it passes or fails), which
-// is what a genuine "row scan"/"connection"/"relation" failure from this
-// exact query looks like from ScmCredentials' own point of view --
-// completely distinct from -- and reached only by a DIFFERENT branch
-// than -- the ordinary "no such row" (pgx.ErrNoRows) case every other
-// test in this file drives. This test does not call t.Parallel, and
-// nothing else in this package's own test binary does either during its
-// own sequential test phase (Go only starts parallel subtests once every
-// non-parallel one has returned), so no other test can observe the table
-// renamed away.
-func TestScmCredentials_IdentityLookupError_WithBotToken_NeverFallsBackToBot(t *testing.T) {
-	rig := newTestRig(t)
+// TestScmCredentials_NeverReadsTheIdentityStore: no sandbox is served a
+// creator's credential, so the handler never reads the identities table
+// at all -- it is not even given the identity store or the token key
+// (pinned at compile time by the assignment below). With the
+// table renamed away for the one request this test makes, a booting live
+// build session whose creator has no usable identity is still served the
+// read-only installation token, not refused and not failed. This test
+// does not call t.Parallel, and no integration test in this package
+// runs in parallel, so no other test can observe the table renamed away.
+func TestScmCredentials_NeverReadsTheIdentityStore(t *testing.T) {
+	minter := newFakeReadOnlyMinter()
+	rig := newTestRig(t, func(r *testRig) { r.readOnlyMinter = minter })
 	ctx := context.Background()
 
 	// Deliberately NO identities row of any provider -- irrelevant here,
@@ -758,13 +499,29 @@ func TestScmCredentials_IdentityLookupError_WithBotToken_NeverFallsBackToBot(t *
 	}()
 
 	status, got := postScmCredentials(t, rig, session.ID.String(), "sandbox-bearer-token")
-	if status != http.StatusForbidden {
-		t.Errorf("status = %d, want %d (a genuine identity-lookup failure must never fall back to the bot token, and must never be a 500 either -- §5.2's own outcome-class discipline)", status, http.StatusForbidden)
-	}
-	if got.Username != "" || got.Password != "" {
-		t.Errorf("credential %q/%q served on a refusal, want none -- a genuine identity-lookup failure gets no credential at all", got.Username, got.Password)
+	if status != http.StatusOK || got.Username != "x-access-token" || got.Password != minter.Token.Value || minter.CallCount != 1 {
+		t.Errorf("status = %d, credential %q/%q after %d mints; want 200 and the read-only installation token from one mint, the identities table never read",
+			status, got.Username, got.Password, minter.CallCount)
 	}
 }
+
+// This assignment pins, at compile time, what ScmCredentials is
+// given: no identity store and no token encryption key, so it cannot
+// serve any sandbox a creator's credential (technical plan §30.4). A
+// change that hands it either again fails to compile here.
+var _ func(
+	*narvipg.SessionStore,
+	*narvipg.SandboxStore,
+	*narvipg.UserStore,
+	*narvipg.GitHubPRSessionStore,
+	egressmode.RepoSettingsReader,
+	shadowledger.Store,
+	httpapi.ReadOnlyMinter,
+	*narvipg.EventStore,
+	ports.EventBroadcaster,
+	platform.Timeouts,
+	bool,
+) http.HandlerFunc = httpapi.ScmCredentials
 
 // --- Host scoping (audit remediation: security-crosscutting &
 // docs-completeness-vs-plan lenses, design decision 1) ---
@@ -807,8 +564,8 @@ func TestScmCredentials_HostMatch_Succeeds(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want %d (case-insensitive host match)", status, http.StatusOK)
 	}
-	if got.Password != "gho_realGitHubAccessToken" {
-		t.Errorf("Password = %q, want the real decrypted token", got.Password)
+	if got.Password != readOnlyTestToken {
+		t.Errorf("Password = %q, want the read-only installation token", got.Password)
 	}
 }
 
@@ -904,12 +661,8 @@ func TestScmCredentials_DeadSandboxStatus(t *testing.T) {
 // deliberately NOT in the dead-status deny-list -- still succeeds, exactly
 // like wshub's own "Suspect is deliberately not dead" precedent: a
 // sandbox merely suspected of having missed a heartbeat must still be
-// able to mint git credentials. What it is served here is the read-only
-// installation token, never its creator's own: a suspect sandbox with no
-// boot state recorded as the one it was suspected from is outside the
-// boot window (sandbox.BootWindow fails toward read-only). One suspected
-// mid-boot, with no turn dispatched to it, is inside it
-// (TestScmCredentials_SuspectedMidBoot_ServedAsWhileBooting).
+// able to mint git credentials. What it is served is the read-only
+// installation token, never its creator's own, as every sandbox is.
 func TestScmCredentials_SuspectSandbox_NotDead(t *testing.T) {
 	const plaintextAccessToken = "gho_realGitHubAccessToken"
 	minter := newFakeReadOnlyMinter()
@@ -989,8 +742,8 @@ func TestScmCredentials_CorrectCurrentGen_Succeeds(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want %d (correct current gen)", status, http.StatusOK)
 	}
-	if got.Password != "gho_realGitHubAccessToken" {
-		t.Errorf("Password = %q, want the real decrypted token", got.Password)
+	if got.Password != readOnlyTestToken {
+		t.Errorf("Password = %q, want the read-only installation token", got.Password)
 	}
 }
 
@@ -1076,8 +829,8 @@ func TestScmCredentials_StillMemberCreator_Succeeds(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want %d (creator is still an active member)", status, http.StatusOK)
 	}
-	if got.Password != "gho_realGitHubAccessToken" {
-		t.Errorf("Password = %q, want the real decrypted token", got.Password)
+	if got.Password != readOnlyTestToken {
+		t.Errorf("Password = %q, want the read-only installation token", got.Password)
 	}
 }
 

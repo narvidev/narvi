@@ -165,6 +165,11 @@ func newDeliveryFixtureWith(ctx context.Context, t *testing.T, rig testRig, live
 	if _, err := rig.sandboxes.Create(ctx, sess.ID); err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
+	// A current agent's gen, which pushes through the control plane
+	// (technical plan §30.4): no other gen is sent a live push.
+	if _, err := rig.pool.Exec(ctx, `UPDATE sandboxes SET control_plane_push_gen = gen WHERE session_id = $1`, sess.ID); err != nil {
+		t.Fatalf("record the gen's controlPlanePush capability: %v", err)
+	}
 	processing, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sess.ID, Status: sqlcgen.TurnStatusProcessing})
 	if err != nil {
 		t.Fatalf("create processing turn: %v", err)

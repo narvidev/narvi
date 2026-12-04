@@ -240,12 +240,11 @@ type pushSignal struct {
 	// reason: this session's creator passes the §13.3 viewer-guard
 	// staleness recheck but has no linked github identity at all (see
 	// pushBlockedByMissingGitHubIdentity's own doc comment; a review
-	// session never reaches that question, it never pushes) -- so
-	// scmcredentials.go's own step 10 is now certain to 403 the sandbox's
-	// credential fetch, unconditionally, no bot/service-account fallback
-	// existing for this case any more. Sending the push command anyway
-	// would only produce an opaque credential-helper failure the creator
-	// has no way to act on. Mutually exclusive with suppressedInShadow in
+	// session never reaches that question, it never pushes) -- so the
+	// push endpoint (gitpush.go) is certain to refuse the push,
+	// unconditionally, no bot/service-account fallback existing for this
+	// case. Sending the push command anyway would only produce an opaque
+	// push failure the creator has no way to act on. Mutually exclusive with suppressedInShadow in
 	// practice (completeProcessingTurn only ever evaluates this when
 	// suppressedInShadow is false), but kept as its own field rather than
 	// collapsing both into one enum: they are recorded via two entirely
@@ -258,6 +257,16 @@ type pushSignal struct {
 	// refusedPushBranches), so no push command is sent for this cycle and
 	// a session-visible warning naming it was already recorded.
 	blockedRefusedBranch bool
+	// blockedOlderAgent is the same shape of decision again: the push is
+	// live, but the gen's agent cannot push through the control plane's
+	// push endpoint (ControlPlanePushCapable false), and no sandbox is
+	// served a write-capable credential to push to the repo's own remote
+	// with (technical plan §30.4). No push command is sent and no delivery
+	// is stamped; a session-visible warning naming the remedy was already
+	// recorded. The control-plane push gate normally replaces such a gen
+	// before its turn runs (controlplanepushgate.go); this is the guard
+	// for a session promoted to live after the gate passed it.
+	blockedOlderAgent bool
 	// viaControlPlane is whether the gen pushes through the control
 	// plane's push endpoint (technical plan §30.4,
 	// ControlPlanePushCapable), read from the sandbox row in the
@@ -646,9 +655,9 @@ func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRo
 
 	// Review round 2, finding P1: a live session whose
 	// creator has no linked github identity is now certain to have its
-	// push denied by scmcredentials.go's own step 10 (no bot/
-	// service-account fallback exists for that case any more -- see that
-	// file's own doc comment). Detected and recorded HERE,
+	// push denied by the push endpoint (gitpush.go), which authenticates
+	// to the code host with the creator's own credential and has no bot/
+	// service-account fallback for that case. Detected and recorded HERE,
 	// deterministically, before ever asking the sandbox to try -- exactly
 	// mirroring the shadow-suppression gate immediately above (§30.9's
 	// own "gate the send itself" reasoning: a real push attempt against a
@@ -668,6 +677,19 @@ func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRo
 				return nil, err
 			}
 			return &pushSignal{gen: int(sandboxRow.Gen), repos: repos, blockedNoGitHubIdentity: true}, nil
+		}
+
+		// Technical plan §30.4: no sandbox is served a write-capable
+		// repository credential, so a live push reaches the code host only
+		// through the control plane's push endpoint, which a gen whose
+		// agent predates it never pushes to. Its push command would only
+		// fail against the read-only credential. Nothing is sent and
+		// nothing stamped; one warning names the remedy.
+		if !ControlPlanePushCapable(sandboxRow) {
+			if err := a.recordSessionWarning(ctx, tx, int(sandboxRow.Gen), controlPlanePushBlockedWarning); err != nil {
+				return nil, err
+			}
+			return &pushSignal{gen: int(sandboxRow.Gen), repos: repos, blockedOlderAgent: true}, nil
 		}
 
 		// Technical plan §43.20: a push is about to be sent, and a pull
@@ -712,12 +734,13 @@ func (a *Actor) isReviewSession(ctx context.Context, prSessions *postgres.GitHub
 }
 
 // pushBlockedByMissingGitHubIdentity reports whether this turn's push is
-// certain to be denied by internal/adapters/inbound/httpapi's own
-// scmcredentials.go ScmCredentials handler, step 10 (review round 2,
-// finding P1): true only for a session whose creator passes the SAME
-// §13.3 viewer-guard staleness recheck creatorMayGetPRAttribution already
-// performs (a disabled/viewer/missing creator is denied for THAT
-// unrelated reason, never reaching step 10 at all) but has no linked
+// certain to be denied by internal/adapters/inbound/httpapi's push
+// endpoint (gitpush.go), which authenticates to the code host with the
+// creator's own credential (review round 2, finding P1): true only for a
+// session whose creator passes the SAME §13.3 viewer-guard staleness
+// recheck creatorMayGetPRAttribution already performs (a
+// disabled/viewer/missing creator is denied for THAT unrelated reason,
+// never reaching the identity check at all) but has no linked
 // github identity, at all, for provider=github
 // (creatorHasNoGitHubIdentity). Deliberately reuses both of those
 // already-established helpers rather than re-deriving their logic a
@@ -730,10 +753,10 @@ func (a *Actor) isReviewSession(ctx context.Context, prSessions *postgres.GitHub
 func (a *Actor) pushBlockedByMissingGitHubIdentity(ctx context.Context, createdBy pgtype.UUID) bool {
 	if !a.creatorMayGetPRAttribution(ctx, createdBy) {
 		// Denied for an unrelated reason (no creator at all, disabled, or
-		// viewer) -- ScmCredentials' own step 8/9 would deny this before
-		// ever reaching step 10's identity check, so telling this creator
-		// to link a github identity would not even be the true reason
-		// their push fails.
+		// viewer) -- the push endpoint's creator guard would deny this
+		// before ever reaching its identity check, so telling this
+		// creator to link a github identity would not even be the true
+		// reason their push fails.
 		return false
 	}
 
@@ -1002,6 +1025,13 @@ func (a *Actor) sendPushBestEffort(ctx context.Context, sessionID string, sig *p
 		return
 	}
 
+	if sig.blockedOlderAgent {
+		// The gen's agent cannot push through the control plane; the
+		// warning naming the remedy was written in completeProcessingTurn's
+		// transaction, and no delivery was stamped (technical plan §30.4).
+		return
+	}
+
 	sent := false
 	defer func() {
 		if !sent {
@@ -1037,7 +1067,8 @@ func (a *Actor) sendPushBestEffort(ctx context.Context, sessionID string, sig *p
 		// The gen's agent pushes through the control plane's push
 		// endpoint (technical plan §30.4): set only for a gen that
 		// advertised it, since an agent that predates the key ignores
-		// it and would push to the repo's own remote.
+		// it and would push to the repo's own remote. A live push to any
+		// other gen never reaches here (blockedOlderAgent).
 		viaControlPlane := true
 		push.ViaControlPlane = &viaControlPlane
 	}
@@ -1306,7 +1337,8 @@ func (a *Actor) createPRBestEffort(ctx context.Context, raw json.RawMessage) {
 	// completeProcessingTurn started blocking that creator's PUSH itself
 	// (0a49b49, pushBlockedByMissingGitHubIdentity) after the bot-token
 	// credential fallback it depended on was reverted
-	// (a716fd8, scmcredentials.go's own step 10 now 403s unconditionally),
+	// (a716fd8: scmcredentials.go then refused it unconditionally; the
+	// push endpoint, gitpush.go, refuses it now),
 	// no push command is ever sent for a live, non-review session whose
 	// creator has no github identity -- so no push_complete for it ever
 	// reaches this function to begin with. Review round 3 (finding Q2)

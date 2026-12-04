@@ -384,13 +384,13 @@ func TestSnapshotProvenance_KeptAcrossEveryRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetOrSpawn: %v", err)
 	}
-	const reported = `{"agentProtocol":"1.25.0","runtimeVersion":"1.14.19"}`
+	const reported = `{"agentProtocol":"1.31.0","runtimeVersion":"1.14.19"}`
 	assertKept := func(gen int32, snapshotID string) {
 		t.Helper()
 		row := readProvenanceRow(ctx, t, pool, sessionID)
 		if row.gen != gen || row.snapshotID == nil || *row.snapshotID != snapshotID || row.provenanceID == nil || *row.provenanceID != snapshotID ||
-			stringOrEmpty(row.agentProtocol) != "1.25.0" || stringOrEmpty(row.runtimeVersion) != "1.14.19" || !row.mintedAt.Valid {
-			t.Fatalf("row: %v; want gen %d still describing %s as 1.25.0 / 1.14.19", row, gen, snapshotID)
+			stringOrEmpty(row.agentProtocol) != "1.31.0" || stringOrEmpty(row.runtimeVersion) != "1.14.19" || !row.mintedAt.Valid {
+			t.Fatalf("row: %v; want gen %d still describing %s as 1.31.0 / 1.14.19", row, gen, snapshotID)
 		}
 	}
 	stopAndRestore := func(restores int, snapshotID string) {

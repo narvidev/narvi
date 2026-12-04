@@ -190,6 +190,11 @@ func TestSentinelAutoFixChild_IsNotAReviewSessionSoItsPushIsSent(t *testing.T) {
 	if _, err := narvipg.NewSandboxStore(pool).Create(ctx, child.ID); err != nil {
 		t.Fatalf("create child sandbox: %v", err)
 	}
+	// A current agent's gen, which pushes through the control plane
+	// (technical plan §30.4): no other gen is sent a live push.
+	if _, err := pool.Exec(ctx, `UPDATE sandboxes SET control_plane_push_gen = gen WHERE session_id = $1`, child.ID); err != nil {
+		t.Fatalf("record the child gen's controlPlanePush capability: %v", err)
+	}
 	childTurns, err := turns.ListForSession(ctx, child.ID)
 	if err != nil || len(childTurns) != 1 {
 		t.Fatalf("child turns = %d (err %v), want the one its creation inserted", len(childTurns), err)

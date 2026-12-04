@@ -1385,18 +1385,19 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// endpoint, not a browser-facing one (see that handler's own doc
 	// comment in internal/adapters/inbound/httpapi/scmcredentials.go).
 	// githubPRSessionStore is the SAME instance review/verdict below
-	// already uses: a session with a github_pr_sessions row is a review
-	// session, and a review session is read-only -- its sandbox is only
-	// ever served githubAppClient's read-only installation token, never
-	// the bot token (which this handler is not given at all) and never
-	// the creator's own personal OAuth token. repoSettingsForEgress/
+	// already uses. Every sandbox, of every session kind, is only ever
+	// served githubAppClient's read-only installation token: the handler
+	// is given neither the bot token nor the identity store and token key
+	// a creator's personal OAuth token would need (technical plan §30.4;
+	// a session's branch is pushed through the git push endpoint below,
+	// which holds the creator's credential). repoSettingsForEgress/
 	// shadowLedger/cfg.ShadowMode (§30.4) are the SAME instances
 	// isLiveEgress/gatedHTTPClient already use above, so this handler's
 	// own shadow-substitution branch resolves egress mode identically to
 	// every other §30 seam in this binary; githubAppClient is the
 	// read-only mint both branches use.
 	router.Post("/sessions/{sessionID}/scm-credentials",
-		httpapi.ScmCredentials(sessionStore, sandboxStore, identityStore, userStore, githubPRSessionStore, repoSettingsForEgress, shadowLedger, githubAppClient, eventStore, hub, cfg.TokenEncryptionKey, cfg.Timeouts, cfg.ShadowMode))
+		httpapi.ScmCredentials(sessionStore, sandboxStore, userStore, githubPRSessionStore, repoSettingsForEgress, shadowLedger, githubAppClient, eventStore, hub, cfg.Timeouts, cfg.ShadowMode))
 
 	// The push endpoint (technical plan §30.4, httpapi/gitpush.go): git's
 	// receive-pack service for one session repo, mounted beside

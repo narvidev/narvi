@@ -131,7 +131,7 @@ func TestAssembleSessionConfig_SkipRepoHooksExactlyWhenTheHeadIsNotKnownInTheBas
 				provider := &fakeSpawnProvider{nextRef: ports.SandboxRef{ProviderID: "spawned-" + name}, nextRestoreRef: ports.SandboxRef{ProviderID: "restored-" + name}}
 				if restore {
 					seedStoppedSandboxWithSnapshot(ctx, t, pool, sessionID, "snap-"+name)
-					setSnapshotProvenance(ctx, t, pool, sessionID, true, "1.28.0", tc.skip)
+					setSnapshotProvenance(ctx, t, pool, sessionID, true, "1.31.0", tc.skip)
 				}
 				r := newDispatchTestRegistry(t, ctx, pool, provider, nil)
 				t.Cleanup(func() { _ = r.Shutdown() })
@@ -306,7 +306,7 @@ func TestRepoHooksGate_AGenNotToldIsRetiredWithItsSnapshot(t *testing.T) {
 	pool := newTestPool(t)
 	fork := repoHooksSessionCases()[2]
 	sessionID, pending, rig := seedRepoHooksReadySession(ctx, t, pool, fork, "hooks-not-told-snapshot", 91, false)
-	if _, err := pool.Exec(ctx, `UPDATE sandboxes SET snapshot_id = 'snap-hooks-ran', snapshot_provenance_id = 'snap-hooks-ran', snapshot_agent_protocol = '1.28.0', snapshot_skipped_repo_hooks_id = NULL WHERE session_id = $1`, sessionID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE sandboxes SET snapshot_id = 'snap-hooks-ran', snapshot_provenance_id = 'snap-hooks-ran', snapshot_agent_protocol = '1.31.0', snapshot_skipped_repo_hooks_id = NULL WHERE session_id = $1`, sessionID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -482,7 +482,10 @@ func TestRepoHooksGate_ASnapshotWhoseAgentDoesNotHonourItIsRespawnedFresh(t *tes
 // older than protocol 1.28.0 or unknown would run them at the restored
 // boot, and one whose gen ran them left what they wrote: each is refused
 // before the restore -- the sandbox spawns fresh, told to skip them, the
-// snapshot is cleared, and one warning says so.
+// snapshot is cleared, and one warning says so. An agent older than
+// protocol 1.31.0 is refused first by the restore floor
+// (sandbox.MinRestorableAgentProtocol), whose warning names its protocol
+// and the floor instead.
 func TestRepoHooksRestore_ASessionThatSkipsTheHooksNeverRestoresASnapshotThatMayRunThem(t *testing.T) {
 	snapshots := []struct {
 		name               string
@@ -490,13 +493,15 @@ func TestRepoHooksRestore_ASessionThatSkipsTheHooksNeverRestoresASnapshotThatMay
 		protocol           string
 		mintedWithoutHooks bool
 		restore            bool
+		// belowFloor: the restore floor refuses it before the hooks do.
+		belowFloor bool
 	}{
-		{name: "an agent of protocol 1.27.0", recorded: true, protocol: "1.27.0", mintedWithoutHooks: true},
-		{name: "an agent of protocol 1.25.0", recorded: true, protocol: "1.25.0"},
+		{name: "an agent of protocol 1.27.0", recorded: true, protocol: "1.27.0", mintedWithoutHooks: true, belowFloor: true},
+		{name: "an agent of protocol 1.25.0", recorded: true, protocol: "1.25.0", belowFloor: true},
 		{name: "nothing recorded", recorded: false},
 		{name: "no protocol reported", recorded: true},
-		{name: "a current agent's gen that ran the hooks", recorded: true, protocol: "1.28.0"},
-		{name: "a current agent's gen that skipped them", recorded: true, protocol: "1.28.0", mintedWithoutHooks: true, restore: true},
+		{name: "a current agent's gen that ran the hooks", recorded: true, protocol: "1.31.0"},
+		{name: "a current agent's gen that skipped them", recorded: true, protocol: "1.31.0", mintedWithoutHooks: true, restore: true},
 	}
 	for i, tc := range repoHooksSessionCases() {
 		if !tc.skip || tc.name == "a legacy deleted-fork review session" || tc.name == "a review session opened while its head could not be read" {
@@ -546,7 +551,11 @@ func TestRepoHooksRestore_ASessionThatSkipsTheHooksNeverRestoresASnapshotThatMay
 				if sb.SnapshotID != nil {
 					t.Fatalf("snapshot %v kept, want it cleared", *sb.SnapshotID)
 				}
-				if n := countRows(ctx, t, pool, `SELECT count(*) FROM events WHERE session_id = $1 AND type = 'warning' AND payload::text LIKE '%started fresh instead of from its last snapshot%' AND payload::text LIKE '%without the repository''s hooks%'`, sessionID); n != 1 {
+				why := `%without the repository's hooks%`
+				if snap.belowFloor {
+					why = `%built for protocol ` + snap.protocol + `, and this control plane restores snapshots from protocol 1.31.0 on%`
+				}
+				if n := countRows(ctx, t, pool, `SELECT count(*) FROM events WHERE session_id = $1 AND type = 'warning' AND payload::text LIKE '%started fresh instead of from its last snapshot%' AND payload::text LIKE $2`, sessionID, why); n != 1 {
 					t.Fatalf("%d warnings saying why the snapshot was not restored, want 1", n)
 				}
 			})
@@ -578,7 +587,7 @@ func TestRepoHooksRestore_ASessionThatNowRunsTheHooksNeverRestoresAHooklessSnaps
 			turns := narvipg.NewTurnStore(pool)
 			first := createPendingTurn(ctx, t, turns, sessionID, "review the pull request")
 			seedStoppedSandboxWithSnapshot(ctx, t, pool, sessionID, "snap-"+name)
-			setSnapshotProvenance(ctx, t, pool, sessionID, true, "1.28.0", mintedWithoutHooks)
+			setSnapshotProvenance(ctx, t, pool, sessionID, true, "1.31.0", mintedWithoutHooks)
 			provider := &fakeSpawnProvider{nextRef: ports.SandboxRef{ProviderID: "spawned-" + name}, nextRestoreRef: ports.SandboxRef{ProviderID: "restored-" + name}}
 			r := newDispatchTestRegistry(t, ctx, pool, provider, nil)
 			t.Cleanup(func() { _ = r.Shutdown() })
@@ -640,7 +649,7 @@ func TestRepoHooksRestore_ASessionThatNowRunsTheHooksNeverRestoresAHooklessSnaps
 // snapshot is cleared. With the protocol reported, the rotation restores
 // its own snapshot.
 func TestRepoHooksRestore_ARotationOfASkippingSessionNeverRestoresASnapshotTheRuleRefuses(t *testing.T) {
-	for i, provenance := range []string{"", `{"agentProtocol":"1.28.0"}`} {
+	for i, provenance := range []string{"", `{"agentProtocol":"1.31.0"}`} {
 		restore := provenance != ""
 		t.Run(map[bool]string{false: "no protocol reported", true: "a current agent's protocol"}[restore], func(t *testing.T) {
 			ctx := context.Background()
@@ -743,7 +752,7 @@ func TestRepoHooksGate_AResumeCarriesWhatTheGenWasTold(t *testing.T) {
 // names that snapshot. This release's gen 1, told and capable, mints S1,
 // recorded as minted without them. The previous binary then spawns gen 2
 // and mints S2, each with its own statement sent as it sends it: S2's
-// provenance is recorded under its id, a 1.28.0 agent, but the hooks
+// provenance is recorded under its id, a 1.31.0 agent, but the hooks
 // record still names S1. The stopped sandbox of the fork's pull request's
 // review session is not restored from S2: one fresh spawn, told to skip
 // the hooks, one warning, the snapshot cleared. With S1 itself the live
@@ -768,7 +777,7 @@ func TestRepoHooksRestore_ASnapshotThePreviousBinaryMintsNeverInheritsTheRecord(
 			if err := sandboxes.RecordReady(ctx, sessionID, 1, false, false, true, false, nil); err != nil {
 				t.Fatal(err)
 			}
-			first, protocol := "snap-this-release", "1.28.0"
+			first, protocol := "snap-this-release", "1.31.0"
 			row, err := sandboxes.UpdateSnapshotID(ctx, sqlcgen.UpdateSandboxSnapshotIDParams{SessionID: sessionID, SnapshotID: &first, AgentProtocol: &protocol})
 			if err != nil {
 				t.Fatal(err)
@@ -858,7 +867,7 @@ func TestRepoHooksRestore_ASessionThatNowRunsTheHooksRestoresNoSnapshotOfAHookle
 			if err := sandboxes.RecordReady(ctx, sessionID, 1, false, false, true, false, nil); err != nil {
 				t.Fatal(err)
 			}
-			first, protocol := "snap-S1", "1.28.0"
+			first, protocol := "snap-S1", "1.31.0"
 			if _, err := sandboxes.UpdateSnapshotID(ctx, sqlcgen.UpdateSandboxSnapshotIDParams{SessionID: sessionID, SnapshotID: &first, AgentProtocol: &protocol}); err != nil {
 				t.Fatal(err)
 			}
@@ -971,7 +980,7 @@ func TestRepoHooksGate_AGenMidSnapshotIsRetiredAtOnce(t *testing.T) {
 			}
 
 			// The forgotten snapshot's late report matches nothing.
-			deliver(ctx, t, rig.actor, snapshotReady(1, cmd.MessageId, "snap-late", `{"agentProtocol":"1.28.0"}`))
+			deliver(ctx, t, rig.actor, snapshotReady(1, cmd.MessageId, "snap-late", `{"agentProtocol":"1.31.0"}`))
 			if row := rig.sandbox(ctx, t); row.SnapshotID != nil {
 				t.Fatalf("snapshot %s recorded from the retired gen's late report, want none", *row.SnapshotID)
 			}

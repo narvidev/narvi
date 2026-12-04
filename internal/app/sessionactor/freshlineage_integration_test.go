@@ -440,7 +440,8 @@ func freshLineageCounts(ctx context.Context, t *testing.T) map[string]int64 {
 	out := map[string]int64{}
 	for _, cause := range []sandbox.LineageCause{sandbox.LineageCauseNoSnapshot, sandbox.LineageCauseRotationNoSnapshot,
 		sandbox.LineageCauseRestoreRefused, sandbox.LineageCauseRestoreDowngraded, sandbox.LineageCauseStuckRespawn,
-		sandbox.LineageCauseUnrecappedSnapshot, sandbox.LineageCauseCheckoutRetired, sandbox.LineageCauseHooksRetired} {
+		sandbox.LineageCauseUnrecappedSnapshot, sandbox.LineageCauseCheckoutRetired, sandbox.LineageCauseHooksRetired,
+		sandbox.LineageCausePushRetired} {
 		for _, carried := range []bool{false, true} {
 			key := string(cause)
 			if carried {
@@ -531,7 +532,7 @@ func TestFreshLineage_EveryFreshPathIsMarked(t *testing.T) {
 			`UPDATE sandboxes SET snapshot_provenance_id = snapshot_id, snapshot_agent_protocol = '0.9.0', snapshot_minted_at = now() WHERE session_id = $1`},
 			cause: sandbox.LineageCauseRestoreRefused},
 		{name: "HooksBoundaryRefused", seed: []string{withSnapshot("snap-without-hooks"),
-			`UPDATE sandboxes SET snapshot_provenance_id = snapshot_id, snapshot_agent_protocol = '1.28.0', snapshot_minted_at = now(),
+			`UPDATE sandboxes SET snapshot_provenance_id = snapshot_id, snapshot_agent_protocol = '1.31.0', snapshot_minted_at = now(),
 				snapshot_skipped_repo_hooks_id = snapshot_id WHERE session_id = $1`},
 			cause: sandbox.LineageCauseRestoreRefused},
 		{name: "ContainerDaemonDowngrade", session: dockerSession, docker: true, seed: []string{withSnapshot("snap-before-docker")},
@@ -647,14 +648,14 @@ func TestFreshLineage_RestoresAndResumesAreNeverMarked(t *testing.T) {
 		seed   []string
 	}{
 		{name: "Compatible", seed: []string{withSnapshot,
-			`UPDATE sandboxes SET snapshot_provenance_id = snapshot_id, snapshot_agent_protocol = '1.28.0', snapshot_minted_at = now() WHERE session_id = $1`}},
+			`UPDATE sandboxes SET snapshot_provenance_id = snapshot_id, snapshot_agent_protocol = '1.31.0', snapshot_minted_at = now() WHERE session_id = $1`}},
 		{name: "Unknown", seed: []string{withSnapshot}},
 		{name: "RotationsOwnSnapshot", seed: []string{withSnapshot,
 			`UPDATE sandboxes SET rotation_gen = gen, rotation_started_at = now() - interval '1 minute',
-				snapshot_provenance_id = snapshot_id, snapshot_agent_protocol = '1.28.0', snapshot_minted_at = now() WHERE session_id = $1`}},
+				snapshot_provenance_id = snapshot_id, snapshot_agent_protocol = '1.31.0', snapshot_minted_at = now() WHERE session_id = $1`}},
 		{name: "RotationFallback", seed: []string{withSnapshot,
 			`UPDATE sandboxes SET rotation_gen = gen, rotation_started_at = now(),
-				snapshot_provenance_id = snapshot_id, snapshot_agent_protocol = '1.28.0', snapshot_minted_at = now() - interval '30 minutes' WHERE session_id = $1`}},
+				snapshot_provenance_id = snapshot_id, snapshot_agent_protocol = '1.31.0', snapshot_minted_at = now() - interval '30 minutes' WHERE session_id = $1`}},
 		{name: "Resume", resume: true, seed: []string{`UPDATE sandboxes SET status = 'stopped', provider_id = 'object-of-gen-1' WHERE session_id = $1`}},
 	}
 	for _, tc := range tests {

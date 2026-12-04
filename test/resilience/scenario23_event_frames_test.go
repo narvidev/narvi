@@ -128,6 +128,14 @@ func newEventFrameRig(ctx context.Context, t *testing.T, opts eventRigOptions) *
 	if _, err := h.Sandboxes.UpdateStatus(ctx, sqlcgen.UpdateSandboxStatusParams{SessionID: session.ID, Status: sqlcgen.SandboxStatusReady}); err != nil {
 		t.Fatalf("move sandbox to ready: %v", err)
 	}
+	// The scripted agent's bridge advertises controlPlanePush in its
+	// ready, as every current agent does; recorded up front, since the
+	// row is ready before that frame arrives, so the control-plane push
+	// gate (technical plan §30.4) does not refuse the first turn of a
+	// live session for a ready it has not read yet.
+	if _, err := h.Pool.Exec(ctx, `UPDATE sandboxes SET control_plane_push_gen = gen WHERE session_id = $1`, session.ID); err != nil {
+		t.Fatalf("record the gen's controlPlanePush capability: %v", err)
+	}
 	prompt := opts.prompt
 	if prompt == "" {
 		prompt = "scenario23 turn"
