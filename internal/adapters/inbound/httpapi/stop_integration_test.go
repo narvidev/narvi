@@ -341,13 +341,14 @@ func (r *stopRig) session(ctx context.Context, t *testing.T, createdBy, parent p
 }
 
 // readySandbox gives sessionID a live sandbox at gen, backed by the provider
-// object providerIDForGen(gen).
+// object providerIDForGen(gen), booted by a current agent, which pushes
+// through the control plane (technical plan §30.4).
 func (r *stopRig) readySandbox(ctx context.Context, t *testing.T, sessionID pgtype.UUID, gen int32) {
 	t.Helper()
 	if _, err := r.sandboxes.Create(ctx, sessionID); err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
-	if _, err := r.pool.Exec(ctx, `UPDATE sandboxes SET status = 'ready', gen = $2, provider_id = $3 WHERE session_id = $1`, sessionID, gen, providerIDForGen(int(gen))); err != nil {
+	if _, err := r.pool.Exec(ctx, `UPDATE sandboxes SET status = 'ready', gen = $2, provider_id = $3, control_plane_push_gen = $2 WHERE session_id = $1`, sessionID, gen, providerIDForGen(int(gen))); err != nil {
 		t.Fatalf("make sandbox ready: %v", err)
 	}
 }
