@@ -125,8 +125,9 @@ func newRunwayRig(ctx context.Context, t *testing.T, opts runwayRigOptions) *run
 // seen now on a steady connection (two heartbeats counted since its ready,
 // so nothing replayed is still on its way), provider-gen-1 its object, a
 // deadline runway from the database's now stamped for gen 1 from a 2h
-// lifetime (none when !withDeadline), and snap-previous recorded 30
-// minutes ago with its provenance.
+// lifetime (none when !withDeadline), snap-previous recorded 30 minutes
+// ago with its provenance, and a current agent's controlPlanePush
+// capability.
 func seedRunwaySandbox(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID, status sqlcgen.SandboxStatus, runway time.Duration, withDeadline bool) {
 	t.Helper()
 	if _, err := narvipg.NewSandboxStore(pool).Create(ctx, sessionID); err != nil {
@@ -137,7 +138,7 @@ func seedRunwaySandbox(ctx context.Context, t *testing.T, pool *pgxpool.Pool, se
 		lifetime_seconds = CASE WHEN $4::boolean THEN $6::integer END,
 		lifetime_deadline_gen = CASE WHEN $4::boolean THEN 1 END,
 		snapshot_id = $7, snapshot_provenance_id = $7, snapshot_minted_at = now() - interval '30 minutes',
-		heartbeat_ready_seq = ready_seq, heartbeats_since_ready = 2
+		heartbeat_ready_seq = ready_seq, heartbeats_since_ready = 2, control_plane_push_gen = 1
 		WHERE session_id = $1`,
 		sessionID, string(status), runwayProviderGen1, withDeadline, runway.Seconds(), runwayLifetimeSeconds, runwayPreviousSnap); err != nil {
 		t.Fatalf("seed the sandbox: %v", err)
@@ -922,7 +923,7 @@ func TestRunwayRotation_ReviewTurn_NoCheckoutToAGenAboutToRotate_ChecksOutOnTheN
 	cmd := onlySnapshotCommand(t, rig.commander)
 	// A current agent reports its protocol with the snapshot, which a
 	// session that skips the repository's hooks needs to restore it.
-	deliver(ctx, t, rig.actor, snapshotReady(1, cmd.MessageId, runwayRotationSnap, `{"agentProtocol":"1.28.0"}`))
+	deliver(ctx, t, rig.actor, snapshotReady(1, cmd.MessageId, runwayRotationSnap, `{"agentProtocol":"1.31.0"}`))
 	waitUntil(t, 5*time.Second, func() bool { return rig.provider.restoreCallCount() == 1 })
 	if n := len(sentCheckouts(t, rig.commander)); n != 0 {
 		t.Fatalf("%d checkouts sent before the new gen was up, want none", n)

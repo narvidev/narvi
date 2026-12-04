@@ -47,8 +47,8 @@ func postScmCredentialsBody(t *testing.T, r testRig, sessionID pgtype.UUID, body
 
 // cpPushSession is a live build session with a creator, one repo, and a
 // sandbox inside its push window (and, booting, inside its boot window
-// too), so the creator's credential would be served but for what is
-// under test.
+// too): the two windows in which the creator's credential was once served
+// to a sandbox.
 func cpPushSession(ctx context.Context, t *testing.T, minter *fakeReadOnlyMinter, reposJSON string) (testRig, sqlcgen.Session) {
 	t.Helper()
 	rig := newTestRig(t, func(r *testRig) { r.readOnlyMinter = minter })
@@ -64,21 +64,23 @@ func cpPushRepos(i int) (string, string) {
 	return repo, `[{"name":"` + repo + `","url":"https://github.com/cp-owner/` + repo + `.git","branch":"feature-x"}]`
 }
 
+// TestScmCredentials_ReadOnlyRequest_ServesInstallationToken: inside both
+// windows, a request with readOnly and one without are served the same
+// read-only installation token, unrecorded: readOnly changes nothing,
+// since no sandbox is served anything else.
 func TestScmCredentials_ReadOnlyRequest_ServesInstallationToken(t *testing.T) {
 	ctx := context.Background()
 	minter := newFakeReadOnlyMinter()
 	repo, repos := cpPushRepos(1)
 	rig, session := cpPushSession(ctx, t, minter, repos)
 
-	// Without readOnly, inside both windows: the creator's credential.
-	if status, got := postScmCredentialsBody(t, rig, session.ID, `{"host":"github.com"}`); status != http.StatusOK || got.Password != windowCreatorToken {
-		t.Fatalf("without readOnly: status %d, password %q; want the creator's credential", status, got.Password)
+	for _, body := range []string{`{"host":"github.com"}`, `{"host":"github.com","readOnly":true}`} {
+		status, got := postScmCredentialsBody(t, rig, session.ID, body)
+		if status != http.StatusOK || got.Password != minter.Token.Value || got.Password == windowCreatorToken {
+			t.Fatalf("%s: status %d, password %q; want the read-only installation token", body, status, got.Password)
+		}
 	}
-	status, got := postScmCredentialsBody(t, rig, session.ID, `{"host":"github.com","readOnly":true}`)
-	if status != http.StatusOK || got.Password != minter.Token.Value {
-		t.Fatalf("with readOnly: status %d, password %q; want the read-only installation token", status, got.Password)
-	}
-	if minter.CallCount != 1 || minter.SawOwner != "cp-owner" || strings.Join(minter.SawRepoNames, ",") != repo {
+	if minter.CallCount != 2 || minter.SawOwner != "cp-owner" || strings.Join(minter.SawRepoNames, ",") != repo {
 		t.Fatalf("minter called %d times for %s %v", minter.CallCount, minter.SawOwner, minter.SawRepoNames)
 	}
 	rows, err := narvipg.NewShadowSCMWriteStore(rig.pool).ListForRepo(ctx, "cp-owner/"+repo, 10)
@@ -208,17 +210,21 @@ func TestScmCredentials_BootingReadOnlyRequest_AppInstalled_ServesInstallationTo
 	}
 }
 
-// TestScmCredentials_BootingReadOnlyRequest_AppNotInstalled_FallsBackToCreatorWithWarning:
-// while the gen boots, a repository the App is not installed on is still
-// cloned with the creator's credential, as before, and the session is
-// told the repository needs the App.
-func TestScmCredentials_BootingReadOnlyRequest_AppNotInstalled_FallsBackToCreatorWithWarning(t *testing.T) {
+// TestScmCredentials_BootingReadOnlyRequest_AppNotInstalled_RefusedWithWarning:
+// while the gen boots, a repository the App is not installed on is
+// refused, never served the creator's credential in its place, and the
+// session is told the repository needs the App, with read access: the
+// remedy.
+func TestScmCredentials_BootingReadOnlyRequest_AppNotInstalled_RefusedWithWarning(t *testing.T) {
 	code, got, minter, warnings := bootReadOnlyCase(t, sqlcgen.SandboxStatusBooting, false)
-	if code != http.StatusOK || got.Password != windowCreatorToken || minter.CallCount != 1 {
-		t.Fatalf("status %d, password %q, %d mints; want 200 and the creator's credential after one mint", code, got.Password, minter.CallCount)
+	if got.Password == windowCreatorToken {
+		t.Fatal("a booting sandbox was served its creator's credential for a repository without the App")
 	}
-	if len(warnings) != 1 || !strings.Contains(warnings[0], "is not installed on cp-owner/") {
-		t.Fatalf("warnings %q, want one naming the repository", warnings)
+	if code != http.StatusForbidden || got.Username != "" || got.Password != "" || minter.CallCount != 1 {
+		t.Fatalf("status %d, credential %q/%q, %d mints; want 403 and nothing after one mint", code, got.Username, got.Password, minter.CallCount)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "is not installed on cp-owner/") || !strings.Contains(warnings[0], "with read access") {
+		t.Fatalf("warnings %q, want one naming the repository and the remedy", warnings)
 	}
 }
 

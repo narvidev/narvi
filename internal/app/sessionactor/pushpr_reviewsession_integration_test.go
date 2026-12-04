@@ -189,6 +189,7 @@ func TestCompleteProcessingTurn_ReviewSessionNeverPushes(t *testing.T) {
 			if _, err := narvipg.NewSandboxStore(pool).Create(ctx, session.ID); err != nil {
 				t.Fatalf("create sandbox: %v", err)
 			}
+			markControlPlanePushCapable(ctx, t, pool, session.ID)
 			turnStore := narvipg.NewTurnStore(pool)
 			processing, err := turnStore.Create(ctx, sqlcgen.CreateTurnParams{
 				SessionID:       session.ID,
@@ -477,6 +478,7 @@ func TestCompleteProcessingTurn_ReviewSessionLookupFails_NothingIsPushed(t *test
 	if _, err := narvipg.NewSandboxStore(pool).Create(ctx, sessionID); err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
+	markControlPlanePushCapable(ctx, t, pool, sessionID)
 	turnStore := narvipg.NewTurnStore(pool)
 	processing := createProcessingTurn(ctx, t, turnStore, sessionID)
 

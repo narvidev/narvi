@@ -104,6 +104,9 @@ func TestDecideFreshLineage(t *testing.T) {
 		{name: "row 5: after the repository-hooks gate's retirement, a refusal beside", facts: func(f *sandbox.LineageFacts) {
 			f.ReplacedMarkPending, f.ReplacedMarkRetirement, f.Refusal = true, sandbox.LineageCauseHooksRetired, sandbox.LineageRefusalCleared
 		}, want: sandbox.LineageDecision{Mark: true, Cause: sandbox.LineageCauseHooksRetired}},
+		{name: "row 5: after the control-plane push gate's retirement", facts: func(f *sandbox.LineageFacts) {
+			f.ReplacedMarkPending, f.ReplacedMarkRetirement = true, sandbox.LineageCausePushRetired
+		}, want: sandbox.LineageDecision{Mark: true, Cause: sandbox.LineageCausePushRetired}},
 		{name: "row 4 before row 5: a retirement's mark with no turn dispatched", facts: func(f *sandbox.LineageFacts) {
 			f.PriorTurnDispatched, f.ReplacedMarkPending, f.ReplacedMarkRetirement = false, true, sandbox.LineageCauseCheckoutRetired
 		}},
@@ -169,7 +172,7 @@ func TestDecideFreshLineage_Properties(t *testing.T) {
 	claims := []sandbox.LineageClaim{0, sandbox.LineageClaimSpawn, sandbox.LineageClaimRestore, sandbox.LineageClaimResume}
 	refusals := []sandbox.LineageRefusal{sandbox.LineageRefusalNone, sandbox.LineageRefusalCleared, sandbox.LineageRefusalKept}
 	bools := []bool{false, true}
-	retirements := []sandbox.LineageCause{sandbox.LineageCauseNone, sandbox.LineageCauseCheckoutRetired, sandbox.LineageCauseHooksRetired}
+	retirements := []sandbox.LineageCause{sandbox.LineageCauseNone, sandbox.LineageCauseCheckoutRetired, sandbox.LineageCauseHooksRetired, sandbox.LineageCausePushRetired}
 	visited := 0
 	for _, claim := range claims {
 		for _, firstGen := range bools {
@@ -243,7 +246,7 @@ func TestDecideFreshLineage_Properties(t *testing.T) {
 			}
 		}
 	}
-	if want := 4 * 2 * 2 * 2 * 3 * 2 * 2 * 2 * 3; visited != want {
+	if want := 4 * 2 * 2 * 2 * 3 * 2 * 2 * 2 * 4; visited != want {
 		t.Fatalf("swept %d combinations, want %d: the sweep is broken", visited, want)
 	}
 }
