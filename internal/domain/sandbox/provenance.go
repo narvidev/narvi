@@ -24,9 +24,16 @@ const (
 	// session's branch through the control plane's push endpoint
 	// (technical plan §30.4): no sandbox is served a write-capable
 	// repository credential any more, so an older agent could not push,
-	// and a restore of one would only be replaced at its next turn
-	// (internal/app/sessionactor's controlplanepushgate.go). 1.25.0, the
-	// first protocol whose agents report it at all, was the floor before.
+	// and a restore of one would only be replaced at its next turn by the
+	// control-plane push gate (internal/app/sessionactor's
+	// controlplanepushgate.go). The floor refuses more than the gate would
+	// replace: a review session's, a shadow session's and a no-branch
+	// session's pre-1.31.0 snapshot is refused too, and its restorable
+	// context lost, though the gate never holds those sessions. That is
+	// deliberate: such a snapshot's credential cache may hold a creator
+	// token written before this floor. Narvi is not deployed anywhere yet,
+	// so no live lineage is affected today. 1.25.0, the first protocol
+	// whose agents report it at all, was the floor before.
 	MinRestorableAgentProtocol = "1.31.0"
 	// MinRestorableRuntimeVersion is the oldest agent runtime version whose
 	// snapshots a restore accepts; empty for no floor, as now.

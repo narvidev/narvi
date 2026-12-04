@@ -440,7 +440,8 @@ func freshLineageCounts(ctx context.Context, t *testing.T) map[string]int64 {
 	out := map[string]int64{}
 	for _, cause := range []sandbox.LineageCause{sandbox.LineageCauseNoSnapshot, sandbox.LineageCauseRotationNoSnapshot,
 		sandbox.LineageCauseRestoreRefused, sandbox.LineageCauseRestoreDowngraded, sandbox.LineageCauseStuckRespawn,
-		sandbox.LineageCauseUnrecappedSnapshot, sandbox.LineageCauseCheckoutRetired, sandbox.LineageCauseHooksRetired} {
+		sandbox.LineageCauseUnrecappedSnapshot, sandbox.LineageCauseCheckoutRetired, sandbox.LineageCauseHooksRetired,
+		sandbox.LineageCausePushRetired} {
 		for _, carried := range []bool{false, true} {
 			key := string(cause)
 			if carried {

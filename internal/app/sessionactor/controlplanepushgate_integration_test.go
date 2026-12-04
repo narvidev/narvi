@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
@@ -156,5 +157,138 @@ func TestApplyControlPlanePushGate(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestControlPlanePushGate_AReSentTurnIsGatedOnItsNewGen: a processing
+// turn whose gen changed is re-sent to the new gen only through the same
+// gate. A new gen without controlPlanePush and with no snapshot fails the
+// turn forward, naming the remedy, and nothing is sent to it; one with a
+// snapshot is retired once, the snapshot cleared, and a fresh gen spawned
+// for the still-processing turn, the fresh lineage counted once under
+// push_retired, never carried.
+func TestControlPlanePushGate_AReSentTurnIsGatedOnItsNewGen(t *testing.T) {
+	for i, tc := range []struct {
+		name     string
+		snapshot bool
+	}{
+		{name: "a fresh gen without the capability"},
+		{name: "a gen without the capability, with a snapshot", snapshot: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			pool := newTestPool(t)
+			repoFullName := fmt.Sprintf("acme/push-gate-resend-%d-%d", i, time.Now().UnixNano())
+			sessionID := createTestSessionWithRepos(ctx, t, pool, pgtype.UUID{}, "repo", "https://github.com/"+repoFullName+".git", "feature-x")
+			if _, err := narvipg.NewRepoSettingsStore(pool).UpsertLiveEgressEnabled(ctx, repoFullName, true); err != nil {
+				t.Fatal(err)
+			}
+			seedReadySandbox(ctx, t, pool, sessionID)
+			turns := narvipg.NewTurnStore(pool)
+			processing := createPendingTurn(ctx, t, turns, sessionID, "change the code")
+			gen1, firstMessage := int32(1), "msg-gen-1"
+			if _, err := turns.UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{
+				ID: processing.ID, Status: sqlcgen.TurnStatusProcessing,
+				DispatchedAt:         pgtype.Timestamptz{Time: time.Now(), Valid: true},
+				DispatchedSandboxGen: &gen1, DispatchedMessageID: &firstMessage,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `UPDATE sandboxes SET gen = 2, control_plane_push_gen = NULL,
+				snapshot_id = CASE WHEN $2::boolean THEN 'snap-old-agent' END WHERE session_id = $1`, sessionID, tc.snapshot); err != nil {
+				t.Fatal(err)
+			}
+			counts := freshLineageCounts(ctx, t)
+			rig := newContextRig(ctx, t, pool, sessionID, nil)
+
+			deliver(ctx, t, rig.actor, pushReady(2, false))
+
+			if n := len(sentPayloads(rig.commander)); n != 0 {
+				t.Fatalf("commands %v re-sent to a gen that cannot push through the control plane, want none", sentCommandTypes(t, rig.commander))
+			}
+			if !tc.snapshot {
+				waitForTurnStatus(ctx, t, turns, processing.ID, sqlcgen.TurnStatusFailed)
+				if n := countRows(ctx, t, pool, `SELECT count(*) FROM events WHERE session_id = $1 AND type = 'warning' AND payload::text LIKE '%through the control plane%' AND payload::text LIKE '%Rebuild the sandbox image%'`, sessionID); n != 1 {
+					t.Fatalf("%d warnings naming the agent and the remedy, want 1", n)
+				}
+				if rig.provider.callCount() != 0 {
+					t.Fatalf("fresh spawns %d, want none: a respawn boots the same image", rig.provider.callCount())
+				}
+				return
+			}
+			if got, err := turns.Get(ctx, processing.ID); err != nil || got.Status != sqlcgen.TurnStatusProcessing {
+				t.Fatalf("turn %v (%v), want still processing, for the fresh gen", got.Status, err)
+			}
+			if rig.provider.callCount() != 1 || rig.provider.restoreCallCount() != 0 {
+				t.Fatalf("fresh spawns %d, restores %d; want the gen retired once and one fresh spawn", rig.provider.callCount(), rig.provider.restoreCallCount())
+			}
+			sb, err := narvipg.NewSandboxStore(pool).Get(ctx, sessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sb.SnapshotID != nil || sb.Gen != 3 {
+				t.Fatalf("sandbox: snapshot %v, gen %d; want the snapshot cleared and gen 3", sb.SnapshotID, sb.Gen)
+			}
+			waitUntil(t, 5*time.Second, func() bool {
+				return countDelta(counts, freshLineageCounts(ctx, t))[string(sandbox.LineageCausePushRetired)] == 1
+			})
+			if got := countDelta(counts, freshLineageCounts(ctx, t)); len(got) != 1 {
+				t.Fatalf("fresh lineages counted %v, want push_retired once, never carried", got)
+			}
+		})
+	}
+}
+
+// TestControlPlanePushGate_AGenMidSnapshotIsRetiredAtOnce: a gen the gate
+// retires is retired even while its snapshot after a turn is in progress,
+// and that snapshot is forgotten (forgetRetiredGensSnapshot): the next gen
+// boots fresh within the same dispatch, nothing is sent to the retired
+// gen, and the snapshot's late report matches nothing. Turn 1 completes
+// on gen 1 of a live session, whose agent cannot push through the control
+// plane and which holds a snapshot, with turn 2 queued.
+func TestControlPlanePushGate_AGenMidSnapshotIsRetiredAtOnce(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	repoFullName := fmt.Sprintf("acme/push-gate-mid-snapshot-%d", time.Now().UnixNano())
+	sessionID := createTestSessionWithRepos(ctx, t, pool, pgtype.UUID{}, "repo", "https://github.com/"+repoFullName+".git", "feature-x")
+	if _, err := narvipg.NewRepoSettingsStore(pool).UpsertLiveEgressEnabled(ctx, repoFullName, true); err != nil {
+		t.Fatal(err)
+	}
+	rig := newRunwayRig(ctx, t, runwayRigOptions{pool: pool, sessionID: sessionID, beforeActor: func(pool *pgxpool.Pool, sessionID pgtype.UUID) {
+		if _, err := pool.Exec(ctx, `UPDATE turns SET status = 'processing', dispatched_at = now(), dispatched_sandbox_gen = 1 WHERE session_id = $1`, sessionID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE sandboxes SET control_plane_push_gen = NULL WHERE session_id = $1`, sessionID); err != nil {
+			t.Fatal(err)
+		}
+	}})
+	queued := createTurnArmingDispatch(ctx, t, pool, sessionID, "a request queued behind the first")
+	counts := freshLineageCounts(ctx, t)
+
+	deliver(ctx, t, rig.actor, completedEvent(1))
+	cmd := onlySnapshotCommand(t, rig.commander)
+	waitUntil(t, 5*time.Second, func() bool { return rig.provider.callCount() == 1 })
+
+	if n := promptCount(rig.commander); n != 0 {
+		t.Fatalf("%d prompts sent, want none to the retired gen", n)
+	}
+	if rig.provider.restoreCallCount() != 0 {
+		t.Fatalf("restores %d, want none: the gen's snapshots are discarded with it", rig.provider.restoreCallCount())
+	}
+	row := rig.sandbox(ctx, t)
+	if row.Gen != 2 || row.PendingSnapshotMessageID != nil || row.SnapshotID != nil {
+		t.Fatalf("sandbox gen %d, pending snapshot %v, snapshot %v; want gen 2, nothing pending, nothing to restore", row.Gen, row.PendingSnapshotMessageID, row.SnapshotID)
+	}
+	if got, err := narvipg.NewTurnStore(pool).Get(ctx, queued.ID); err != nil || got.Status != sqlcgen.TurnStatusPending {
+		t.Fatalf("the queued turn: %v, %v; want pending for the fresh gen", got.Status, err)
+	}
+	waitUntil(t, 5*time.Second, func() bool {
+		return countDelta(counts, freshLineageCounts(ctx, t))[string(sandbox.LineageCausePushRetired)] == 1
+	})
+
+	// The forgotten snapshot's late report matches nothing.
+	deliver(ctx, t, rig.actor, snapshotReady(1, cmd.MessageId, "snap-late", `{"agentProtocol":"1.31.0"}`))
+	if row := rig.sandbox(ctx, t); row.SnapshotID != nil {
+		t.Fatalf("snapshot %s recorded from the retired gen's late report, want none", *row.SnapshotID)
 	}
 }
