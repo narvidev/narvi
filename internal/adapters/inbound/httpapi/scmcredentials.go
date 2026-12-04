@@ -61,7 +61,9 @@
 // check, before ever looking up their identity/token -- the SAME §13.3
 // viewer-guard threshold creatorMayGetPRAttribution itself uses, not a
 // different one invented for this endpoint (403, the same generic body as
-// every other outcome in this class -- see step 8 below).
+// every other outcome in this class -- see step 8 below). The creator's
+// token itself is no longer served to any sandbox (see below), but the
+// recheck still refuses an offboarded creator's sandbox any credential.
 //
 // A still later audit sweep (cross-step, cross-package) found TWO MORE
 // call sites inside internal/app/sessionactor itself -- contractdrift.go's
@@ -73,7 +75,7 @@
 // directly: this package already imports internal/app/sessionactor for
 // Registry/EnsureDispatched, so sharing this one further check across that
 // existing dependency is a smaller, safer surface than a third bespoke
-// copy would have been. This handler's own step 8 (below) now reads
+// copy would have been. This handler's own step 8 (below) reads
 // sessionactor.CheckCreatorGuard's verdict rather than re-deriving it from
 // a locally fetched sqlcgen.User row -- see that function's own doc
 // comment for the complete rationale, and this handler's own body for how
@@ -99,31 +101,33 @@
 //
 // How it got here, since each step closed a real gap. This endpoint first
 // served a review sandbox the session CREATOR's own broadly `repo`-scoped
-// personal GitHub OAuth token (steps 8-10 below): an arbitrary human whose
-// ONLY interaction with Narvi was commenting on a PR had their own full,
-// cross-repo, cross-org personal credential cached to the reviewing
-// sandbox's local disk (internal/sandboxagent/credentials.Cache) merely
-// because a review session needed SOME credential to clone with. An audit
-// remediation replaced it with the bot token -- the static credential
-// already trusted to read (internal/app/reviewcontext.Fetch) and post
-// (githubapi.VerdictNotifier) on the same repo. That was still a
-// write-capable credential, for a session with no use for write at all;
-// the read-only installation token now replaces it, and this handler is
-// no longer given the bot token.
+// personal GitHub OAuth token (the creator path, since removed): an
+// arbitrary human whose ONLY interaction with Narvi was commenting on a PR
+// had their own full, cross-repo, cross-org personal credential cached to
+// the reviewing sandbox's local disk (internal/sandboxagent/
+// credentials.Cache) merely because a review session needed SOME
+// credential to clone with. An audit remediation replaced it with the bot
+// token -- the static credential already trusted to read
+// (internal/app/reviewcontext.Fetch) and post (githubapi.VerdictNotifier)
+// on the same repo. That was still a write-capable credential, for a
+// session with no use for write at all; the read-only installation token
+// now replaces it, and this handler is no longer given the bot token.
 //
-// A build session's sandbox holds its creator's credential only while it
-// needs one. It makes credentialed git calls at two moments: its boot,
-// which clones and syncs the session's repositories, and the push of a
-// completed turn's branch, which the control plane starts. Outside both
-// (sessionactor.ReadCreatorCredentialWindow: sandbox.BootWindow, which a
-// turn dispatched to the gen ends, and sandbox.PushDeliveryOpen, bounded
-// in time like every other reader of the delivery stamp) it is served the
-// same read-only installation token a review session is (step 7.5
-// below), unless its creator has been disabled or demoted, which is
-// refused at any time (step 9). And a credential is served only for a
-// supported source-control host (step 6.2): matching one of the session's
-// own repo hosts is not enough, since a session's repo may name any https
-// host.
+// No sandbox holds a write-capable repository credential (technical plan
+// §30.4). A build session's sandbox was served its creator's credential,
+// first at any time, then only while it booted or while the control plane
+// pushed its branch; it is now served the same read-only installation
+// token a review session is (step 7.5 below), minted for one repository
+// at a time when the request names it. A session's branch is pushed
+// through the control plane's push endpoint (gitpush.go), which holds the
+// creator's credential on the server, and a gen whose agent cannot push
+// there is replaced, or has its turn refused, before it is asked to push
+// (internal/app/sessionactor's controlplanepushgate.go). So this handler
+// is given neither the identity store nor the token encryption key. A
+// creator who has been disabled or demoted is still refused at any time
+// (step 8). And a credential is served only for a supported source-control
+// host (step 6.2): matching one of the session's own repo hosts is not
+// enough, since a session's repo may name any https host.
 
 package httpapi
 
@@ -166,20 +170,20 @@ import (
 //
 // ForceReadOnly is §30.4(2)'s own addition: the sandbox's own credential
 // helper sets this true when cfg.BootMode == sandboxboot.BootModeBuild --
-// "a build only needs read". It can only NARROW what this handler
-// returns, never widen it: a true value forces the shadow-substitution
-// branch below regardless of what the egress-mode resolution would have
-// said on its own, but a false value never bypasses that resolution --
-// the sandbox cannot request a WRITE-capable credential by omitting this
-// field, only ask (honestly or not) for the strictly safer one.
+// "a build only needs read". Every credential this handler serves is the
+// read-only installation token now, so what it still decides is the
+// ledger: a true value forces the shadow-substitution branch below, a
+// mint recorded in the shadow ledger (§30.6), regardless of what the
+// egress-mode resolution would have said on its own, and a false value
+// never bypasses that resolution.
 //
 // ReadOnly and Path (technical plan §30.4) come from an agent that pushes
-// through the control plane's push endpoint and so never needs a
-// write-capable credential: ReadOnly asks for the read-only installation
-// token whatever the windows say -- like ForceReadOnly, it can only
-// narrow -- and Path, git's own credential path ("owner/repo.git",
-// credential.useHttpPath), names the one session repo the token is minted
-// for. A Path that names no session repo on Host is refused.
+// through the control plane's push endpoint. ReadOnly asks for the
+// read-only installation token; it is accepted and changes nothing, since
+// no sandbox is served anything else any more. Path, git's own credential
+// path ("owner/repo.git", credential.useHttpPath), names the one session
+// repo the token is minted for. A Path that names no session repo on Host
+// is refused.
 type scmCredentialsRequest struct {
 	Host          string `json:"host"`
 	ForceReadOnly bool   `json:"forceReadOnly,omitempty"`
@@ -206,8 +210,9 @@ type scmCredentialsResponse struct {
 // non-empty presented token" -- see internal/adapters/inbound/wshub/
 // doc.go's own doc comment on verifySandboxToken). That bypass's blast
 // radius on the WS handshake is bounded to gating a connection; a
-// successful check HERE hands back a real, decrypted GitHub OAuth access
-// token -- a genuine live credential, not just a connection -- so this
+// successful check HERE hands back a real repository credential (and,
+// for the push endpoint, a push made with the creator's) -- a genuine
+// live credential, not just a connection -- so this
 // endpoint is deliberately stricter: a nil/absent token_hash is an
 // immediate reject, never an implicit accept. Confirmed currently
 // unreachable in production (every sandbox-row-creation path this Step's
@@ -238,7 +243,7 @@ type ReadOnlyMinter interface {
 // this audit remediation's own additions, deliberately placed at the SAME
 // points internal/adapters/inbound/wshub/sandbox.go's own sandbox-WS
 // handshake places its equivalent checks -- see that file's own doc
-// comment steps 7/8; step 9 below is the M8 audit finding's own addition,
+// comment steps 7/8; step 8 below is the M8 audit finding's own addition,
 // calling internal/app/sessionactor's own CheckCreatorGuard; step 7 below
 // is this audit remediation's own addition):
 //
@@ -273,8 +278,8 @@ type ReadOnlyMinter interface {
 //  5. Malformed request body -> 400.
 //  6. req.Host does not case-insensitively match ANY host among the
 //     session's own repos (sessions.repos, via sessionRepoHosts) -> 403,
-//     the SAME generic body as steps 8-10 below (§5.2: "scoped https+host
-//     only" -- the decrypted token must never be handed back for a host
+//     the SAME generic body as step 8 below (§5.2: "scoped https+host
+//     only" -- a credential must never be handed back for a host
 //     the session's own repos don't actually use, e.g. a compromised
 //     in-sandbox dependency probing an arbitrary host via the
 //     credential-helper protocol).
@@ -308,7 +313,7 @@ type ReadOnlyMinter interface {
 //     ValidateReadOnly) before ever returning it, records a refusal into
 //     the ledger and 500s if that scope check fails AND the record itself
 //     fails (never silently), otherwise 403s the SAME generic body as
-//     every other outcome in this class -> steps 8-10 never run at
+//     every other outcome in this class -> step 8 never runs at
 //     all. A session whose repos on req.Host span more than one distinct
 //     owner cannot be served by one substituted credential (a GitHub App
 //     installation is per-account) -> the SAME 403, logged separately.
@@ -327,134 +332,70 @@ type ReadOnlyMinter interface {
 //     refused like any failed mint, but as a 403, with a session-visible
 //     warning naming the repository and the remedy, once per session and
 //     repository (a shadow or build-boot mint gets the same; step 7.5's
-//     does not). The
-//     creator-guard/identity/decrypt path (steps 8-10 below) never runs
-//     for a review session: it exists to find and gate a PER-USER OAuth
-//     credential, which a review session has no legitimate use for at
-//     all. A genuine, unexpected error from GetBySessionID OTHER than
-//     "no such row" (pgx.ErrNoRows) is a 500, matching this handler's own
-//     established "row absent vs genuine failure" discipline (step 9's
-//     identical distinction, and sessions.Get/sandboxes.Get above) -- and
-//     never a fall-through to steps 8-10.
-//     7.5. Otherwise -- not shadow, not a review session -- step 9's
-//     creator recheck runs first, for a session with a creator, so a
-//     disabled or demoted creator's session is refused whatever the
-//     windows say. Then the creator's own credential (steps 8-10) is
-//     served only inside one of the two windows in which a build sandbox
-//     makes a credentialed git call, read in one statement for the gen
-//     this request authenticated as (sessionactor.
-//     ReadCreatorCredentialWindow; a gen that moved since step 3 is
-//     refused 403, as step 3 would): while it boots (sandbox.BootWindow:
-//     spawning, connecting or booting, or suspect after one of those --
-//     a watchdog can suspect a gen mid-clone -- and only while no turn
-//     has been dispatched to the gen, so no prompt ever runs inside it),
-//     and while the control plane is pushing the session's branch
-//     (sandbox.PushDeliveryOpen: the turn's push decision is live and not
-//     cancelled, and its delivery stamp is less than
-//     MCPStatusDeliveryWindow old on the database's clock, the bound
-//     session.PRDeliveryOpen puts on every reader of that stamp). Outside
-//     both, the request takes step 7's outcome: the read-only
-//     installation token through the SAME scope-checked mint, unrecorded,
-//     since it is no shadow-mode substitution. A repository the GitHub
-//     App is not installed on is still refused 403, but logged only: no
-//     session warning is recorded, since nothing in the sandbox clones
-//     outside its boot window (inside it no mint is asked at all). A
-//     session with no creator (step 8), or whose creator has no usable
-//     GitHub identity or token (step 10), takes this outcome too outside
-//     the windows; inside them it is refused as before.
-//     7.6. Inside step 7.5, after the creator recheck: a request with
-//     req.ReadOnly set, or from a gen whose ready advertised it pushes
-//     through the control plane (sessionactor.ControlPlanePushCapable,
-//     recorded for the gen and never cleared by a later ready of it),
-//     takes step 7's outcome whatever the windows say: the read-only
-//     installation token, unrecorded. Such an agent pushes through the
-//     control plane's push endpoint (gitpush.go), which holds the
-//     creator's credential on the server, so the sandbox has no use for
-//     it. A not-installed repository is warned about only while the gen
-//     boots, when it clones.
-//     7.7. The exception to 7.6, while the gen boots: when the mint
-//     reports the GitHub App is not installed on the repository, the
-//     not-installed warning is recorded and the request is served the
-//     creator's credential (steps 8-10), as a booting build sandbox was
-//     before its agent pushed through the control plane, so a live
-//     repository without the App still clones. The change that stops
-//     serving any sandbox a write-capable credential will require the App
-//     on every live repository; the warning names it.
-//  8. The session's own created_by is NULL -> 403, the SAME generic body
-//     as steps 6/9/10 -- no bot/service-account fallback exists (§8.11),
-//     nothing further to even check once a session has no creator at all.
-//  9. OR the session's own created_by user is now Disabled, OR their Role
-//     is now viewer -> 403, the SAME generic body as steps 6/8/10 (M8 audit
-//     finding: re-checked FRESH, before step 7.5 reads the windows and so
-//     before step 10's identity/token lookup -- not the role/disabled
-//     state as of session creation). It holds inside the windows and
-//     outside them: an offboarded creator's live build sandbox is served no
-//     credential at all, not even the read-only one (creatorStillEligible);
-//     a shadow build session skips it and is only ever served the read-only token. Calls internal/app/sessionactor's own CheckCreatorGuard
+//     only while its gen boots). The creator recheck (step 8) never runs
+//     for a review session. A genuine, unexpected error from
+//     GetBySessionID OTHER than "no such row" (pgx.ErrNoRows) is a 500,
+//     matching this handler's own established "row absent vs genuine
+//     failure" discipline (step 8's identical distinction, and
+//     sessions.Get/sandboxes.Get above) -- and never a fall-through to
+//     step 7.5.
+//     7.5. Otherwise -- not shadow, not a review session: a build
+//     session -- step 8's creator recheck runs first, for a session with
+//     a creator, so a disabled or demoted creator's session is refused.
+//     Then the request takes step 7's outcome: the read-only installation
+//     token through the SAME scope-checked mint, unrecorded, since it is
+//     no shadow-mode substitution. No sandbox is ever served a
+//     write-capable repository credential, at any point of its life:
+//     the session's branch is pushed through the control plane's push
+//     endpoint (gitpush.go), which holds the creator's credential on the
+//     server, and a gen whose agent cannot push there is replaced, or
+//     has its turn refused, before it is asked to push (internal/app/
+//     sessionactor's controlplanepushgate.go and completeProcessingTurn).
+//     req.ReadOnly, which an agent that pushes there sends, changes
+//     nothing: every request is served read-only. A session with no
+//     creator has no one to re-check and is served the same; its push is
+//     refused by the push endpoint. A repository the GitHub App is not
+//     installed on is refused 403, never served another credential; the
+//     session warning naming the remedy is recorded only while the gen
+//     boots, when it clones (sandbox.BootWindow: spawning, connecting or
+//     booting, or suspect after one of those, and only while no turn has
+//     been dispatched to the gen; read in one statement for the gen this
+//     request authenticated as, sessionactor.ReadCreatorCredentialWindow,
+//     and a gen that moved since step 3 is refused 403, as step 3 would).
+//     At any other time the refusal is logged only: nothing in the
+//     sandbox clones then, so a warning that it cannot would tell its
+//     session something untrue.
+//  8. The session's own created_by user is now Disabled, OR their Role
+//     is now viewer -> 403, the SAME generic body as step 6 (M8 audit
+//     finding: re-checked FRESH, before step 7.5 mints -- not the
+//     role/disabled state as of session creation). An offboarded
+//     creator's live build sandbox is served no credential at all, not
+//     even the read-only one (creatorStillEligible); a shadow build
+//     session skips it and is only ever served the read-only token.
+//     Calls internal/app/sessionactor's own CheckCreatorGuard
 //     (githubtoken.go) -- the SAME §13.3 viewer-guard threshold
-//     creatorMayGetPRAttribution itself uses, via the SAME shared function
-//     (not a separately-maintained copy) -- see this file's own top
-//     comment for the full "why this endpoint needs the identical
-//     staleness recheck the later PR-creation step of the same
-//     push_complete chain already performs" rationale. A missing user row
-//     (should be unreachable -- created_by is a real FK) is treated the
-//     SAME as this outcome class's other sub-cases: no usable credential,
-//     nothing to fail loudly over -- 403, same as Disabled/Viewer. A
-//     GENUINE, unexpected failure fetching that row is instead a 500,
-//     matching how sessions.Get/sandboxes.Get above already treat a real
-//     DB failure (only the row's clean absence is folded into this 403
-//     class, not any other lookup failure).
-//  10. OR (regardless of step 9 passing): that user has NO linked
-//     identities row for provider=github at all -> 403, the SAME generic
-//     body as every other sub-case in this class -- the ordinary case
-//     for a creator who signed in ONLY through OIDC (§41.3) and has
-//     never linked GitHub. Review round 1 (finding O5) added a bot-token
-//     fallback here (mirroring what was then step 7's review-session
-//     branch); review round 2 (finding P1, HIGH) reverted it: a live
-//     session's creator picks
-//     the branch a push targets (reposource.ValidateBranch accepts
-//     "main"), so that fallback handed exactly the principal with the
-//     LEAST GitHub authority -- an OIDC-only creator -- the bot's full,
-//     unaudited write authority on a branch of their own choosing. There
-//     is no bot/service-account fallback for this case (§8.11's own
-//     honest gap, restored): such a creator cannot push until they link
-//     a GitHub identity via the ordinary GitHub sign-in.
-//     completeProcessingTurn (internal/app/sessionactor/pushpr.go)
-//     detects this SAME condition before ever asking the sandbox to
-//     push, and records a session-visible warning naming it honestly --
-//     see that package's pushBlockedByMissingGitHubIdentity. OR that
-//     identity's access_token_encrypted is NULL, OR platform.DecryptToken
-//     fails on it -> 403, exactly the same as the no-identity-at-all
-//     case above (never a bot fallback either) -- a creator who DOES
-//     have a github identity, but whose stored token is merely unusable,
-//     must not be silently re-attributed to the bot (that would
-//     misrepresent a token problem as "no linked account" to whoever
-//     reviews the resulting push/PR); see createPRBestEffort's own
-//     identical, deliberate distinction (creatorHasNoGitHubIdentity).
-//     These two decrypt-failure sub-cases, plus step 6's host-scoping
-//     failure, step 8's no-creator failure, and step 9's
-//     disabled/demoted failure above, are deliberately
-//     grouped as ONE outcome class ("no usable OAuth credential is
-//     available for this session/host"). 403 (not 500): this is an
+//     creatorMayGetPRAttribution and the push endpoint use, via the SAME
+//     shared function (not a separately-maintained copy) -- see this
+//     file's own top comment for the full staleness rationale. A missing
+//     user row (should be unreachable -- created_by is a real FK) is
+//     treated the SAME as Disabled/Viewer: 403. A GENUINE, unexpected
+//     failure fetching that row is instead a 500, matching how
+//     sessions.Get/sandboxes.Get above already treat a real DB failure.
+//     403 (not 500) for the refusals of this class: an
 //     authorization-shaped absence from the caller's perspective, not a
-//     server malfunction, and mirrors auth.Middleware's own
+//     server malfunction, mirroring auth.Middleware's own
 //     generic-rejection-body discipline (never distinguishing WHICH
 //     sub-case applied, in the response body -- an enumeration-hardening
 //     precedent this package already established at §13.1). §5.3's
 //     gen-mismatch reuses the SAME 403 status code but is logged
 //     separately server-side (see the handler body) so it stays
 //     observable without adding a caller-visible distinction.
-//  11. Otherwise -> 200 with scmCredentialsResponse{Username:
-//     "x-access-token", Password: <decrypted token>, ExpiresAt: now +
-//     timeouts.ScmCredentialTTL}.
 //
-// The decrypted token is NEVER logged, at any point, under any
-// circumstance -- grepped for in this Step's own diff before reporting
-// done, exactly like every prior security-sensitive Step's own discipline.
+// The served token is NEVER logged, at any point, under any
+// circumstance.
 func ScmCredentials(
 	sessions *postgres.SessionStore,
 	sandboxes *postgres.SandboxStore,
-	identities *postgres.IdentityStore,
 	users *postgres.UserStore,
 	prSessions *postgres.GitHubPRSessionStore,
 	repoSettings egressmode.RepoSettingsReader,
@@ -462,7 +403,6 @@ func ScmCredentials(
 	readOnlyMinter ReadOnlyMinter,
 	events *postgres.EventStore,
 	broadcaster ports.EventBroadcaster,
-	tokenEncryptionKey []byte,
 	timeouts platform.Timeouts,
 	platformShadow bool,
 ) http.HandlerFunc {
@@ -477,7 +417,7 @@ func ScmCredentials(
 		ctx = platform.WithSessionID(ctx, sessionID.String())
 		logger := platform.Logger(ctx)
 
-		token, ok := bearerTokenFromHeader(r)
+		bearer, ok := bearerTokenFromHeader(r)
 		if !ok {
 			writeError(w, http.StatusUnauthorized, "missing or malformed authorization header")
 			return
@@ -520,7 +460,7 @@ func ScmCredentials(
 			return
 		}
 
-		if !verifySandboxBearerToken(token, sandboxRow.TokenHash) {
+		if !verifySandboxBearerToken(bearer, sandboxRow.TokenHash) {
 			writeError(w, http.StatusUnauthorized, "invalid sandbox token")
 			return
 		}
@@ -586,7 +526,7 @@ func ScmCredentials(
 		// §30.4's own shadow substitution (this func's own doc comment
 		// step 6.5): a SINGLE interception, server-side only, ahead of
 		// every other branch below -- the review-session rule (step 7)
-		// and the creator-OAuth path (steps 8-10). hostRepoFullNames is every session
+		// and the build-session path (step 7.5). hostRepoFullNames is every session
 		// repo on req.Host regardless of owner (used for the egress-mode
 		// resolution, which must see all of them -- §30.8's own "any
 		// suppressed repo suppresses the whole" rule); hostReposByOwner
@@ -647,16 +587,12 @@ func ScmCredentials(
 		// verdict path. So its sandbox is served exactly what a shadow
 		// sandbox is -- the read-only installation token, through the SAME
 		// scope-checked mint below -- whatever the repository's egress
-		// mode. Never a write-capable credential, and never the creator's
-		// own: steps 8-10 exist to find a per-user credential, which a
-		// review session has no use for. A genuine lookup failure is a 500,
-		// never "not a review session": that would fall through to a
-		// write-capable branch.
-		readOnly := shadow
+		// mode. A genuine lookup failure is a 500, never "not a review
+		// session": a lookup that fails is never read as an answer.
 		review := false
-		if !readOnly {
+		if !shadow {
 			if _, err := prSessions.GetBySessionID(ctx, sessionID); err == nil {
-				readOnly, review = true, true
+				review = true
 			} else if !errors.Is(err, pgx.ErrNoRows) {
 				logger.Error("httpapi: scm-credentials: get github pr session failed", "error", err)
 				writeError(w, http.StatusInternalServerError, "internal error")
@@ -664,22 +600,25 @@ func ScmCredentials(
 			}
 		}
 
-		// A build session's sandbox is served its creator's credential
-		// only while it can need one (this func's own doc comment step
-		// 7.5): while its gen boots, to clone and sync, and while the
-		// control plane is pushing the session's branch. Its turns run
-		// past boot, and its push is the control plane's own, so at any
-		// other time it is served what a review session is: the read-only
-		// installation token, through the same scope-checked mint below.
+		// A build session's sandbox is served what a review session is
+		// (this func's own doc comment step 7.5): the read-only
+		// installation token, through the same scope-checked mint below,
+		// unrecorded. No sandbox is served a write-capable credential: the
+		// session's branch is pushed through the control plane's push
+		// endpoint, which holds the creator's credential on the server.
 		//
-		// Before the windows are read, a session with a creator has that
-		// creator re-checked (step 9): a disabled or demoted creator's
-		// session is refused at any time, inside the windows or outside
-		// them, never served even the read-only token. A session with no
-		// creator has no one to re-check; inside the windows step 8
-		// refuses it, outside them it takes the read-only branch.
-		outsideWindow, requestedReadOnly, bootFallback := false, false, false
-		if !readOnly {
+		// Before the mint, a session with a creator has that creator
+		// re-checked (step 8): a disabled or demoted creator's session is
+		// refused, never served even the read-only token. A session with
+		// no creator has no one to re-check.
+		//
+		// The gen's boot window is read only to decide whether a
+		// repository the GitHub App is not installed on is named in a
+		// session warning: while the gen boots it clones, so the warning
+		// is true; at any other time nothing clones and the refusal is
+		// logged only.
+		build, outsideBoot := !shadow && !review, false
+		if build {
 			if sessionRow.CreatedBy.Valid && !creatorStillEligible(ctx, w, logger, users, sessionRow.CreatedBy) {
 				return
 			}
@@ -689,29 +628,16 @@ func ScmCredentials(
 					// The sandbox moved to another gen since step 3
 					// compared it: this request's gen is no longer
 					// the live one, refused exactly as step 3 would.
-					logger.Warn("httpapi: scm-credentials: rejecting: gen mismatch while reading the credential windows",
+					logger.Warn("httpapi: scm-credentials: rejecting: gen mismatch while reading the boot window",
 						"presented_gen", sandboxRow.Gen)
 					writeError(w, http.StatusForbidden, "no usable git credential for this session")
 					return
 				}
-				logger.Error("httpapi: scm-credentials: read credential windows failed", "error", err)
+				logger.Error("httpapi: scm-credentials: read the boot window failed", "error", err)
 				writeError(w, http.StatusInternalServerError, "internal error")
 				return
 			}
-			switch {
-			case req.ReadOnly || sessionactor.ControlPlanePushCapable(sandboxRow):
-				// An agent that pushes through the control plane
-				// (step 7.6): the read-only token, unrecorded, and a
-				// not-installed warning only while the gen boots, the
-				// one time it clones.
-				// While the gen boots, a repository the read-only App is
-				// not installed on is still cloned with the creator's
-				// credential, as before this agent (step 7.7).
-				readOnly, requestedReadOnly, outsideWindow = true, true, !window.Boot
-				bootFallback = window.Boot
-			case !window.Open():
-				readOnly, outsideWindow = true, true
-			}
+			outsideBoot = !window.Boot
 		}
 		// readOnlyReason names, in every log line below, why the
 		// read-only mint was chosen.
@@ -719,227 +645,129 @@ func ScmCredentials(
 		switch {
 		case review:
 			readOnlyReason = "review session"
-		case requestedReadOnly:
-			readOnlyReason = "the gen pushes through the control plane"
-		case outsideWindow:
-			readOnlyReason = "outside the boot and push windows"
+		case build:
+			readOnlyReason = "build session: no sandbox holds a write-capable credential"
 		}
 
-		if readOnly {
-			// Both arms below refuse, and both are correct: no
-			// credential at all is strictly safer than a write-capable
-			// one. They are separated only so each log line states the
-			// reason that actually applies -- "spans more than one
-			// owner" is false when the count is zero.
-			switch {
-			case pathRepo != nil:
-				// Scoped to the one repository the request names, so a
-				// session whose repos span several owners is served one
-				// installation at a time.
-				hostReposByOwner = map[string][]string{pathRepo.owner: {pathRepo.repo}}
-				hostRepoFullNames = []string{pathRepo.owner + "/" + pathRepo.repo}
-			case len(hostReposByOwner) == 0:
-				logger.Warn("httpapi: scm-credentials: rejecting: no repo on this host could be read as owner/repo, so no read-only credential can be scoped; serving none",
-					"requested_host", req.Host)
-				writeError(w, http.StatusForbidden, "no usable git credential for this session")
-				return
-			case len(hostReposByOwner) > 1:
-				logger.Warn("httpapi: scm-credentials: rejecting: session's repos on this host span more than one owner; a single substituted read-only credential cannot cover them",
-					"requested_host", req.Host, "distinct_owners", len(hostReposByOwner))
-				writeError(w, http.StatusForbidden, "no usable git credential for this session")
-				return
-			}
-			var owner string
-			var repoNames []string
-			for o, names := range hostReposByOwner {
-				owner, repoNames = o, names
-			}
+		// Both arms below refuse, and both are correct: no credential at
+		// all is strictly safer than a wrongly scoped one. They are
+		// separated only so each log line states the reason that actually
+		// applies -- "spans more than one owner" is false when the count
+		// is zero.
+		switch {
+		case pathRepo != nil:
+			// Scoped to the one repository the request names, so a
+			// session whose repos span several owners is served one
+			// installation at a time.
+			hostReposByOwner = map[string][]string{pathRepo.owner: {pathRepo.repo}}
+			hostRepoFullNames = []string{pathRepo.owner + "/" + pathRepo.repo}
+		case len(hostReposByOwner) == 0:
+			logger.Warn("httpapi: scm-credentials: rejecting: no repo on this host could be read as owner/repo, so no read-only credential can be scoped; serving none",
+				"requested_host", req.Host)
+			writeError(w, http.StatusForbidden, "no usable git credential for this session")
+			return
+		case len(hostReposByOwner) > 1:
+			logger.Warn("httpapi: scm-credentials: rejecting: session's repos on this host span more than one owner; a single substituted read-only credential cannot cover them",
+				"requested_host", req.Host, "distinct_owners", len(hostReposByOwner))
+			writeError(w, http.StatusForbidden, "no usable git credential for this session")
+			return
+		}
+		var owner string
+		var repoNames []string
+		for o, names := range hostReposByOwner {
+			owner, repoNames = o, names
+		}
 
-			// One implementation of "mint, then refuse to serve what
-			// came back over-scoped" -- internal/app/readonlymint, which
-			// also owns §30.4(4)'s record-or-fail on a refusal. This
-			// handler previously inlined a second copy of that sequence;
-			// two copies of a security rule is one that can silently
-			// drift out from under the other's tests.
+		// One implementation of "mint, then refuse to serve what came back
+		// over-scoped" -- internal/app/readonlymint, which also owns
+		// §30.4(4)'s record-or-fail on a refusal. This handler previously
+		// inlined a second copy of that sequence; two copies of a security
+		// rule is one that can silently drift out from under the other's
+		// tests.
+		//
+		// Only a shadow-mode substitution is recorded: a shadow sandbox or
+		// a build boot (req.ForceReadOnly), recorded in the shadow ledger
+		// exactly as §30.6 requires (readonlymint.Mint). A review session
+		// on a live repository is not one -- it is read-only in every mode
+		// -- and neither is a build session's sandbox on one: the ledger,
+		// the record of what shadow mode suppressed or substituted, which
+		// the shadow operator's summary reads back, is not the place for
+		// either's ordinary read-only credential. Both run the same mint
+		// and the same scope check with nothing recorded (readonlymint.
+		// MintUnrecorded), and each outcome is logged here instead; a
+		// ledger failure cannot fail them. A review session on a shadow
+		// repository, or in a build boot, is a shadow mint like any other
+		// and is recorded.
+		recorded := shadow
+		mintCtx, cancel := context.WithTimeout(ctx, timeouts.GitHubAppMintTimeout)
+		var (
+			token   githubapp.Token
+			mintErr error
+		)
+		if recorded {
+			token, mintErr = readonlymint.Mint(mintCtx, readOnlyMinter, ledger, owner, repoNames, hostRepoFullNames[0], req.Host, sessionID)
+		} else {
+			token, mintErr = readonlymint.MintUnrecorded(mintCtx, readOnlyMinter, owner, repoNames)
+		}
+		cancel()
+		var refused *readonlymint.ErrRefusedByScopeCheck
+		var notInstalled *githubapp.InstallationNotFoundError
+		switch {
+		case errors.As(mintErr, &notInstalled):
+			// The GitHub App is not installed on the repository this
+			// sandbox clones -- for a review session, the pull request's
+			// base repository, a fork's pull request's too (§30.4); a fork
+			// owner's installation is never asked for. Still a refusal,
+			// never a fallback to any other credential, for any session
+			// kind, the creator's included; but a configuration state
+			// someone can fix, not an outage, so it is named where the
+			// session is read (a warning, once per session and
+			// repository, naming the remedy) and answered 403, not a bare
+			// 500.
 			//
-			// Only a shadow-mode substitution is recorded: a shadow
-			// sandbox or a build boot, recorded in the shadow ledger
-			// exactly as §30.6 requires (readonlymint.Mint). A review
-			// session on a live repository is not one -- it is read-only
-			// in every mode -- and neither is a build sandbox outside its
-			// boot and push windows: the ledger, the record of what shadow
-			// mode suppressed or substituted, which the shadow operator's
-			// summary reads back, is not the place for either's ordinary
-			// read-only credential. Both run the same mint and the same
-			// scope check with nothing recorded (readonlymint.
-			// MintUnrecorded), and each outcome is logged here instead; a
-			// ledger failure cannot fail them. A review session on a
-			// shadow repository, or in a build boot, is a shadow mint like
-			// any other and is recorded.
-			recorded := shadow
-			mintCtx, cancel := context.WithTimeout(ctx, timeouts.GitHubAppMintTimeout)
-			var (
-				token   githubapp.Token
-				mintErr error
-			)
-			if recorded {
-				token, mintErr = readonlymint.Mint(mintCtx, readOnlyMinter, ledger, owner, repoNames, hostRepoFullNames[0], req.Host, sessionID)
-			} else {
-				token, mintErr = readonlymint.MintUnrecorded(mintCtx, readOnlyMinter, owner, repoNames)
+			// Not for a build sandbox past its boot: it has nothing to
+			// clone then, so a warning that it cannot would tell its
+			// session something untrue. Logged only.
+			notInstalledRepo := notInstalled.Owner + "/" + notInstalled.Repo
+			if !outsideBoot {
+				recordGitHubAppNotInstalledWarning(ctx, events, broadcaster, sessionID, int(sandboxRow.Gen), notInstalledRepo)
 			}
-			cancel()
-			var refused *readonlymint.ErrRefusedByScopeCheck
-			var notInstalled *githubapp.InstallationNotFoundError
-			switch {
-			case errors.As(mintErr, &notInstalled):
-				// The GitHub App is not installed on the repository this
-				// sandbox clones -- for a review session, the pull
-				// request's base repository, a fork's pull request's too
-				// (§30.4); a fork owner's installation is never asked
-				// for. Still a refusal, never a
-				// fallback to any other credential; but a configuration
-				// state someone can fix, not an outage, so it is named
-				// where the session is read (a warning, once per session
-				// and repository) and answered 403, not a bare 500.
-				//
-				// Not for a build sandbox outside its boot and push
-				// windows: it has nothing to clone then, so a warning
-				// that it cannot would tell its session something untrue.
-				// Logged only.
-				notInstalledRepo := notInstalled.Owner + "/" + notInstalled.Repo
-				if !outsideWindow {
-					recordGitHubAppNotInstalledWarning(ctx, events, broadcaster, sessionID, int(sandboxRow.Gen), notInstalledRepo)
-				}
-				if bootFallback {
-					// This func's outcome step 7.7: a booting gen of
-					// an agent that pushes through the control plane
-					// clones this repository with the creator's
-					// credential, as a booting build sandbox did before
-					// that agent; the warning above names the App the
-					// repository will need.
-					logger.Warn("httpapi: scm-credentials: the GitHub App is not installed on the repository this booting sandbox clones; serving the creator's credential for its boot, as before",
-						"repo", notInstalledRepo, "requested_host", req.Host)
-					break
-				}
-				logger.Warn("httpapi: scm-credentials: refusing: the GitHub App is not installed on the repository this sandbox clones; serving no credential",
-					"repo", notInstalledRepo, "requested_host", req.Host, "read_only_reason", readOnlyReason)
-				writeError(w, http.StatusForbidden, "no usable git credential for this session")
-				return
-			case errors.As(mintErr, &refused):
-				// Refused -- and, for a shadow mint, recorded. 403: no
-				// credential exists to serve.
-				logger.Warn("httpapi: scm-credentials: refusing: minted installation token failed the read-only scope check",
-					"error", mintErr, "requested_host", req.Host, "owner", owner, "repo_names", repoNames,
-					"granted_permissions", refused.GrantedPermissions, "read_only_reason", readOnlyReason, "recorded_in_shadow_ledger", recorded)
-				writeError(w, http.StatusForbidden, "no usable git credential for this session")
-				return
-			case mintErr != nil:
-				// The mint itself failed, or a shadow refusal or
-				// substitution could not be recorded. Both are 500:
-				// "suppressed but unrecorded" is exactly the contract
-				// violation the ledger exists to prevent, so it must
-				// never present as a quiet 403.
-				logger.Error("httpapi: scm-credentials: read-only installation token unavailable", "error", mintErr,
-					"requested_host", req.Host, "owner", owner, "repo_names", repoNames, "read_only_reason", readOnlyReason)
-				writeError(w, http.StatusInternalServerError, "internal error")
-				return
-			}
-			if mintErr == nil {
-				if !recorded {
-					logger.Info("httpapi: scm-credentials: served a read-only installation token",
-						"requested_host", req.Host, "owner", owner, "repo_names", repoNames, "granted_permissions", token.Permissions,
-						"read_only_reason", readOnlyReason)
-				}
-
-				writeJSON(w, http.StatusOK, scmCredentialsResponse{
-					Username:  "x-access-token",
-					Password:  token.Value,
-					ExpiresAt: time.Now().Add(timeouts.ScmCredentialTTL),
-				})
-				return
-			}
-			// Only step 7.7's boot fallback reaches here: the creator's
-			// credential, below, exactly as inside the boot window.
-		}
-
-		if !sessionRow.CreatedBy.Valid {
-			logger.Warn("httpapi: scm-credentials: session has no created_by user; no bot fallback exists (§8.11)")
+			logger.Warn("httpapi: scm-credentials: refusing: the GitHub App is not installed on the repository this sandbox clones; serving no credential",
+				"repo", notInstalledRepo, "requested_host", req.Host, "read_only_reason", readOnlyReason)
 			writeError(w, http.StatusForbidden, "no usable git credential for this session")
 			return
-		}
-
-		// The creator's disabled/role recheck (step 9) already ran, before
-		// the windows were read (creatorStillEligible): a creator who
-		// reaches this point passed it.
-
-		identity, err := identities.GetByUserAndProvider(ctx, sessionRow.CreatedBy, sqlcgen.IdentityProviderGithub)
-		if err != nil {
-			if !errors.Is(err, pgx.ErrNoRows) {
-				logger.Error("httpapi: scm-credentials: get identity failed", "error", err)
-				writeError(w, http.StatusForbidden, "no usable git credential for this session")
-				return
-			}
-			// No github identity AT ALL -- the ordinary case for a
-			// creator who signed in ONLY through OIDC (§41.3) and has
-			// never linked a GitHub identity. review round 1 (finding
-			// O5) added a bot-token fallback here; review round 2
-			// (finding P1, HIGH) reverted it: this endpoint mints a
-			// SANDBOX credential for a LIVE session whose creator picks
-			// the target branch (reposource.ValidateBranch accepts
-			// "main"), so falling back to the deployment's single
-			// static write credential handed this exact creator the
-			// bot's full write authority on a branch of their own
-			// choosing, unaudited -- a privilege escalation, not a
-			// convenience. A review session never reaches this point:
-			// step 7 above serves it the read-only installation token.
-			// There is no bot/service-account fallback
-			// for a live, non-review session's creator (§8.11's own
-			// honest gap, restored): such a creator cannot push until
-			// they link a GitHub identity via the ordinary GitHub
-			// sign-in. completeProcessingTurn (pushpr.go) detects this
-			// SAME condition before ever asking the sandbox to push, and
-			// records a session-visible warning naming it honestly --
-			// see pushBlockedByMissingGitHubIdentity's own doc comment.
-			//
-			// A creator who DOES have a github identity, but whose
-			// stored token is merely unusable (nil, or fails to
-			// decrypt, below), is a DIFFERENT case and was NEVER given
-			// any fallback -- see createPRBestEffort's own identical,
-			// deliberate distinction (creatorHasNoGitHubIdentity) for
-			// why: re-attributing a push to the bot here would
-			// misrepresent an existing account's broken credential as
-			// "no linked account" to whoever reviews the resulting PR.
-			logger.Warn("httpapi: scm-credentials: user has no github identity; no bot/service-account fallback exists for a live, non-review session (§8.11, review round 2 finding P1)")
+		case errors.As(mintErr, &refused):
+			// Refused -- and, for a shadow mint, recorded. 403: no
+			// credential exists to serve.
+			logger.Warn("httpapi: scm-credentials: refusing: minted installation token failed the read-only scope check",
+				"error", mintErr, "requested_host", req.Host, "owner", owner, "repo_names", repoNames,
+				"granted_permissions", refused.GrantedPermissions, "read_only_reason", readOnlyReason, "recorded_in_shadow_ledger", recorded)
 			writeError(w, http.StatusForbidden, "no usable git credential for this session")
 			return
-		}
-
-		if identity.AccessTokenEncrypted == nil {
-			logger.Warn("httpapi: scm-credentials: github identity has no stored access token")
-			writeError(w, http.StatusForbidden, "no usable git credential for this session")
+		case mintErr != nil:
+			// The mint itself failed, or a shadow refusal or substitution
+			// could not be recorded. Both are 500: "suppressed but
+			// unrecorded" is exactly the contract violation the ledger
+			// exists to prevent, so it must never present as a quiet 403.
+			logger.Error("httpapi: scm-credentials: read-only installation token unavailable", "error", mintErr,
+				"requested_host", req.Host, "owner", owner, "repo_names", repoNames, "read_only_reason", readOnlyReason)
+			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
-
-		plaintext, err := platform.DecryptToken(tokenEncryptionKey, identity.AccessTokenEncrypted)
-		if err != nil {
-			// The decrypt error itself is safe to log (it never contains
-			// the ciphertext or plaintext -- see platform.DecryptToken's
-			// own doc comment), but the plaintext token it would have
-			// produced is NEVER logged, here or anywhere else.
-			logger.Error("httpapi: scm-credentials: decrypt access token failed", "error", err)
-			writeError(w, http.StatusForbidden, "no usable git credential for this session")
-			return
+		if !recorded {
+			logger.Info("httpapi: scm-credentials: served a read-only installation token",
+				"requested_host", req.Host, "owner", owner, "repo_names", repoNames, "granted_permissions", token.Permissions,
+				"read_only_reason", readOnlyReason)
 		}
-
 		writeJSON(w, http.StatusOK, scmCredentialsResponse{
 			Username:  "x-access-token",
-			Password:  string(plaintext),
+			Password:  token.Value,
 			ExpiresAt: time.Now().Add(timeouts.ScmCredentialTTL),
 		})
 	}
 }
 
-// creatorStillEligible is step 9 of ScmCredentials' outcome table: the
+// creatorStillEligible is step 8 of ScmCredentials' outcome table: the
 // creator's disabled/role recheck (M8 audit finding). It re-reads the
 // creator's CURRENT row fresh, through internal/app/sessionactor's own
 // CheckCreatorGuard (githubtoken.go), the SAME shared function
@@ -947,13 +775,11 @@ func ScmCredentials(
 // same §13.3 viewer-guard threshold), which already gates the LATER
 // PR-creation step of the same push_complete chain. A session can outlive
 // the moment its creator was disabled or demoted -- that function's own
-// doc comment's full rationale applies here identically, since this
-// endpoint mints the very credential that later push uses. It runs for
-// every live build session with a creator before the credential windows
-// are read, so the refusal holds inside the windows and outside them: an
-// offboarded creator's live sandbox is served nothing at all. A shadow
-// build session never reaches it and is only ever served the read-only
-// installation token.
+// doc comment's full rationale applies here identically. It runs for
+// every live build session with a creator before anything is minted, so
+// an offboarded creator's live sandbox is served nothing at all, at any
+// point of its life. A shadow build session never reaches it and is only
+// ever served the read-only installation token.
 //
 // It writes the refusal itself and reports false; true means the caller
 // goes on. A genuine, unexpected GetByID failure (Err set, ErrNotFound
