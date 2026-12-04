@@ -842,7 +842,7 @@ func gitFetchStep(ctx context.Context, sup *supervisor.Supervisor, credHelperArg
 // TestTransportClass_RemoteOriginProxyClosesRewrittenURL (githarden_test.go)
 // for the verified reasoning and its executable proof.
 func resolveDefaultBranch(ctx context.Context, sup *supervisor.Supervisor, credHelperArg string, repo githarden.Repo, cred *syscall.Credential, stepTimeout, stopGrace time.Duration) (string, error) {
-	args := []string{"-c", "credential.helper=" + credHelperArg, "ls-remote", "--symref", "origin", "HEAD"}
+	args := append(CredHelperArgs(credHelperArg), "ls-remote", "--symref", "origin", "HEAD")
 	out, err := runGit(ctx, sup, repo, cred, args, stepTimeout, stopGrace)
 	if err != nil {
 		return "", fmt.Errorf("resolve default branch: %w", err)
@@ -885,7 +885,7 @@ func resolveDefaultBranch(ctx context.Context, sup *supervisor.Supervisor, credH
 // runGit via githarden.Harden -- not a session-url-keyed override that
 // could silently miss the runtime-owned url git actually contacts.
 func gitFetchRef(ctx context.Context, sup *supervisor.Supervisor, credHelperArg string, repo githarden.Repo, cred *syscall.Credential, ref string, stepTimeout, stopGrace time.Duration) error {
-	args := []string{"-c", "credential.helper=" + credHelperArg, "fetch", "origin", "--", ref}
+	args := append(CredHelperArgs(credHelperArg), "fetch", "origin", "--", ref)
 	_, err := runGit(ctx, sup, repo, cred, args, stepTimeout, stopGrace)
 	return err
 }

@@ -1376,6 +1376,15 @@ type Push struct {
 
 	// Type corresponds to the JSON schema field "type".
 	Type string `json:"type" yaml:"type" mapstructure:"type"`
+
+	// True when the agent pushes each repo to the control plane's push endpoint for
+	// that repo, /sessions/{sessionId}/git/{name}, authenticating with its sandbox
+	// credential, rather than to the repo's own remote (technical plan §30.4). The
+	// endpoint accepts an update of exactly that repo's branch, during the delivery
+	// the control plane started. Set only for a gen whose ready advertised
+	// capabilities.controlPlanePush; a repo naming a remote other than null is then
+	// refused. Absent or false: the agent pushes to the repo's own remote.
+	ViaControlPlane *bool `json:"viaControlPlane,omitempty,omitzero" yaml:"viaControlPlane,omitempty" mapstructure:"viaControlPlane,omitempty"`
 }
 
 // CRITICAL (requires ackId).
@@ -1656,6 +1665,14 @@ type Ready struct {
 // capability. Never inferred from agentVersion (technical plan §3.3, prompt
 // receipts).
 type ReadyCapabilities struct {
+	// True when the agent pushes a repo through the control plane's push endpoint
+	// when a push command sets viaControlPlane, authenticating with its sandbox
+	// credential, and asks scm-credentials only for a read-only credential scoped to
+	// one repository (technical plan §30.4). The control plane records it against the
+	// gen and keeps it for the gen once recorded, whatever a later ready of the gen
+	// says. Absent: the agent predates it, and pushes to the repository's own remote.
+	ControlPlanePush *bool `json:"controlPlanePush,omitempty,omitzero" yaml:"controlPlanePush,omitempty" mapstructure:"controlPlanePush,omitempty"`
+
 	// The largest message, in bytes, this agent reads. The control plane records it
 	// against the gen, the latest ready deciding, and never writes that gen a prompt
 	// frame longer than it, nor longer than its own MaxPromptFrameBytes. Absent: the

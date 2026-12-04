@@ -83,6 +83,7 @@ GET /auth/oidc/login
 GET /health
 GET /oauth/authorize
 GET /oauth/consent
+GET /sessions/{sessionID}/git/{repoName}/info/refs
 GET /sessions/{sessionID}/uploads/{uploadID}/content
 GET /sessions/{sessionID}/ws
 PATCH /api/members/{userID}/role
@@ -140,6 +141,7 @@ POST /oauth/token
 POST /sessions/{sessionID}/automation-env-vars
 POST /sessions/{sessionID}/cloud-identity-config
 POST /sessions/{sessionID}/cloud-identity-token
+POST /sessions/{sessionID}/git/{repoName}/git-receive-pack
 POST /sessions/{sessionID}/opencode-config
 POST /sessions/{sessionID}/provider-credentials
 POST /sessions/{sessionID}/release-manifest/composition-findings

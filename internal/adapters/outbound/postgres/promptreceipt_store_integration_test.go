@@ -67,7 +67,7 @@ func TestSandboxStore_RecordReady_GuardedOnGen(t *testing.T) {
 		{name: "honouring skipRepoHooks again", gen: 1, promptReceipt: true, reviewCheckout: true, skipRepoHooks: true, maxFrameBytes: ptrInt32(32 << 20), wantSeq: 12, wantGen: ptrInt32(1), wantFrame: ptrInt32(32 << 20), wantFrameGen: ptrInt32(1), wantCheckoutGen: ptrInt32(1), wantSkipGen: ptrInt32(1)},
 	}
 	for _, step := range steps {
-		if err := store.RecordReady(ctx, sessionID, step.gen, step.promptReceipt, step.reviewCheckout, step.skipRepoHooks, step.maxFrameBytes); err != nil {
+		if err := store.RecordReady(ctx, sessionID, step.gen, step.promptReceipt, step.reviewCheckout, step.skipRepoHooks, false, step.maxFrameBytes); err != nil {
 			t.Fatalf("%s: RecordReady: %v", step.name, err)
 		}
 		row, err := store.Get(ctx, sessionID)
@@ -89,7 +89,7 @@ func TestSandboxStore_RecordReady_GuardedOnGen(t *testing.T) {
 	if _, err := store.UpsertForSpawn(ctx, sqlcgen.UpsertSandboxForSpawnParams{SessionID: sessionID, TokenHash: &token}); err != nil {
 		t.Fatalf("respawn: %v", err)
 	}
-	if err := store.RecordReady(ctx, sessionID, 1, true, false, false, ptrInt32(4096)); err != nil {
+	if err := store.RecordReady(ctx, sessionID, 1, true, false, false, false, ptrInt32(4096)); err != nil {
 		t.Fatalf("RecordReady: %v", err)
 	}
 	row, err := store.Get(ctx, sessionID)

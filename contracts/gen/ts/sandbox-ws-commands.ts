@@ -70,6 +70,10 @@ export interface Push {
   sessionId: string;
   gen: number;
   /**
+   * True when the agent pushes each repo to the control plane's push endpoint for that repo, /sessions/{sessionId}/git/{name}, authenticating with its sandbox credential, rather than to the repo's own remote (technical plan §30.4). The endpoint accepts an update of exactly that repo's branch, during the delivery the control plane started. Set only for a gen whose ready advertised capabilities.controlPlanePush; a repo naming a remote other than null is then refused. Absent or false: the agent pushes to the repo's own remote.
+   */
+  viaControlPlane?: boolean;
+  /**
    * Per-repo push spec (§6.1). Repos are always a list (§3.4) — no scalar single-repo mirror.
    *
    * @minItems 1

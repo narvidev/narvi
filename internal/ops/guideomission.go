@@ -93,6 +93,14 @@ var RouteGuideExemptions = []RouteGuideExemption{
 		Reason: "Sandbox-agent bearer route: the in-sandbox git credential helper fetches its SCM token here at boot (internal/sandboxagent/credentials.CPClient is the caller; httpapi/scmcredentials.go is the handler), never a browser.",
 	},
 	{
+		Route:  "GET /sessions/{sessionID}/git/{repoName}/info/refs",
+		Reason: "Sandbox-agent bearer route: the control plane's push endpoint (httpapi/gitpush.go, technical plan §30.4), whose ref advertisement the in-sandbox git push reads, authenticated by the sandbox's gen and bearer; never a browser.",
+	},
+	{
+		Route:  "POST /sessions/{sessionID}/git/{repoName}/git-receive-pack",
+		Reason: "Sandbox-agent bearer route: the control plane's push endpoint (httpapi/gitpush.go, technical plan §30.4), to which the in-sandbox git push sends the session's branch, authenticated by the sandbox's gen and bearer; never a browser.",
+	},
+	{
 		Route:  "POST /sessions/{sessionID}/provider-credentials",
 		Reason: "Sandbox-agent bearer route: the in-sandbox OpenCode runtime fetches its model-provider credentials here at boot (httpapi/providercredentialsdelivery.go), never a browser -- the human-facing CRUD over the same credentials is documented in web.md's own \"Administration & configuration\" section.",
 	},

@@ -4419,3 +4419,114 @@ func TestValidate_SessionGuardNoticeHold(t *testing.T) {
 		})
 	}
 }
+
+// TestValidate_GitPushProxyTimeout pins §30.4's one link for the push
+// endpoint's request to the code host: it outlasts the sandbox's own git push by
+// at least MinTimeoutMargin, and the default holds it exactly.
+func TestValidate_GitPushProxyTimeout(t *testing.T) {
+	t.Parallel()
+
+	defaults := platform.DefaultTimeouts()
+	if defaults.GitPushProxyTimeout != 5*time.Minute+30*time.Second {
+		t.Fatalf("default GitPushProxyTimeout = %v, want 5m30s", defaults.GitPushProxyTimeout)
+	}
+	for _, tc := range []struct {
+		name      string
+		mutate    func(*platform.Timeouts)
+		wantChain string
+	}{
+		{name: "the default", mutate: func(*platform.Timeouts) {}},
+		{name: "exactly the margin above the push", mutate: func(to *platform.Timeouts) {
+			to.GitPushProxyTimeout = to.RepoCloneTimeout + platform.MinTimeoutMargin
+		}},
+		{name: "equal to the push", mutate: func(to *platform.Timeouts) {
+			to.GitPushProxyTimeout = to.RepoCloneTimeout
+		}, wantChain: "GitPushProxyTimeout > RepoCloneTimeout"},
+		{name: "the push raised past it", mutate: func(to *platform.Timeouts) {
+			to.RepoCloneTimeout = to.GitPushProxyTimeout
+		}, wantChain: "GitPushProxyTimeout > RepoCloneTimeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			to := platform.DefaultTimeouts()
+			tc.mutate(&to)
+			err := to.Validate()
+			found := false
+			if joined, ok := err.(interface{ Unwrap() []error }); ok {
+				for _, e := range joined.Unwrap() {
+					var inv *platform.TimeoutInvariantError
+					if errors.As(e, &inv) && inv.Chain == "GitPushProxyTimeout > RepoCloneTimeout" {
+						found = true
+					}
+				}
+			}
+			if found != (tc.wantChain != "") {
+				t.Fatalf("Validate() = %v; want the broken link %q reported: %v", err, "GitPushProxyTimeout > RepoCloneTimeout", tc.wantChain != "")
+			}
+		})
+	}
+}
+
+// TestGitPushProxyTimeoutIsReadOnlyByThePushEndpoint: GitPushProxyTimeout
+// is read in two places only, Timeouts.Validate, which checks it, and the
+// push endpoint (internal/adapters/inbound/httpapi/gitpush.go), which
+// bounds its requests to the code host with it (technical plan §30.4).
+func TestGitPushProxyTimeoutIsReadOnlyByThePushEndpoint(t *testing.T) {
+	t.Parallel()
+
+	scanned, readWhereAllowed := scanTimeoutFieldReads(t, map[string]bool{"GitPushProxyTimeout": true, "GitPushCommandSectionTimeout": true},
+		func(rel string, inPlatform bool, fn string) bool {
+			return (inPlatform && fn == "Timeouts.Validate") || filepath.ToSlash(rel) == "internal/adapters/inbound/httpapi/gitpush.go"
+		},
+		"read GitPushProxyTimeout and GitPushCommandSectionTimeout only in platform.Timeouts.Validate and the push endpoint, internal/adapters/inbound/httpapi/gitpush.go (technical plan §30.4)")
+	if scanned < 500 || !readWhereAllowed["GitPushProxyTimeout"] || !readWhereAllowed["GitPushCommandSectionTimeout"] {
+		t.Fatalf("scanned %d files, and the allowed readers read %v: the scan is broken", scanned, readWhereAllowed)
+	}
+}
+
+// TestValidate_GitPushCommandSectionTimeout pins the push endpoint's bound
+// on a push's command section (technical plan §30.4): positive, seconds by
+// default, and at least MinTimeoutMargin below GitPushProxyTimeout.
+func TestValidate_GitPushCommandSectionTimeout(t *testing.T) {
+	t.Parallel()
+
+	if got := platform.DefaultTimeouts().GitPushCommandSectionTimeout; got != 30*time.Second {
+		t.Fatalf("default GitPushCommandSectionTimeout = %v, want 30s", got)
+	}
+	const chain = "GitPushProxyTimeout > GitPushCommandSectionTimeout"
+	for _, tc := range []struct {
+		name         string
+		mutate       func(*platform.Timeouts)
+		wantChain    bool
+		wantPositive bool
+	}{
+		{name: "the default", mutate: func(*platform.Timeouts) {}},
+		{name: "zero", mutate: func(to *platform.Timeouts) { to.GitPushCommandSectionTimeout = 0 }, wantPositive: true},
+		{name: "within the margin of the push's bound", mutate: func(to *platform.Timeouts) {
+			to.GitPushCommandSectionTimeout = to.GitPushProxyTimeout - platform.MinTimeoutMargin + time.Second
+		}, wantChain: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			to := platform.DefaultTimeouts()
+			tc.mutate(&to)
+			err := to.Validate()
+			gotChain, gotPositive := false, false
+			if joined, ok := err.(interface{ Unwrap() []error }); ok {
+				for _, e := range joined.Unwrap() {
+					var inv *platform.TimeoutInvariantError
+					var pos *platform.TimeoutMustBePositiveError
+					if errors.As(e, &inv) && inv.Chain == chain {
+						gotChain = true
+					}
+					if errors.As(e, &pos) && pos.Field == "GitPushCommandSectionTimeout" {
+						gotPositive = true
+					}
+				}
+			}
+			if gotChain != tc.wantChain || gotPositive != tc.wantPositive {
+				t.Fatalf("Validate() = %v; chain reported %v (want %v), positive rule reported %v (want %v)", err, gotChain, tc.wantChain, gotPositive, tc.wantPositive)
+			}
+		})
+	}
+}
