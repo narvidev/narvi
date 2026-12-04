@@ -209,3 +209,34 @@ func TestControlPlaneOrigin(t *testing.T) {
 		}
 	}
 }
+
+// TestGet_PushToRemoteNeverServedTheReadOnlyCachedToken: after a boot
+// clone cached a read-only token for a repository, the credential helper
+// of a push to that repository's own remote (its own cache scope, asking
+// without readOnly) fetches its own credential rather than being served
+// the cached read-only one, and the read-only entry stays the clone's.
+func TestGet_PushToRemoteNeverServedTheReadOnlyCachedToken(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "cache")
+	readOnly := credentials.Credential{Username: "x-access-token", Password: "read-only-token", ExpiresAt: time.Now().Add(time.Hour)}
+	creator := credentials.Credential{Username: "x-access-token", Password: "push-credential", ExpiresAt: time.Now().Add(time.Hour)}
+
+	clone := &fakeFetcher{t: t, fetchResult: readOnly}
+	if got, _, err := credentials.Get(context.Background(), descriptorWithPath("https", "github.com", "acme/widgets.git"), &credentials.Cache{Dir: dir}, clone,
+		"s", "tok", testGen, testExpiryBuffer, false, cpOrigin); err != nil || got.Password != "read-only-token" {
+		t.Fatalf("the clone's Get = %+v, %v", got, err)
+	}
+
+	push := &fakeFetcher{t: t, fetchResult: creator}
+	got, _, err := credentials.Get(context.Background(), descriptorWithPath("https", "github.com", "acme/widgets.git"), &credentials.Cache{Dir: dir, Scope: credentials.ScopePushToRemote}, push,
+		"s", "tok", testGen, testExpiryBuffer, false, cpOrigin)
+	if err != nil || got.Password != "push-credential" || push.calls != 1 {
+		t.Fatalf("the push's Get = %+v, %v after %d fetches; want its own fetched credential, never the cached read-only token", got, err, push.calls)
+	}
+
+	again := &fakeFetcher{t: t, failOnFetch: true}
+	if got, _, err := credentials.Get(context.Background(), descriptorWithPath("https", "github.com", "acme/widgets.git"), &credentials.Cache{Dir: dir}, again,
+		"s", "tok", testGen, testExpiryBuffer, false, cpOrigin); err != nil || got.Password != "read-only-token" {
+		t.Fatalf("a later fetch's Get = %+v, %v; want the read-only entry, untouched by the push", got, err)
+	}
+}

@@ -215,6 +215,17 @@ func TestHelperCPClient_PushToRemoteAsksWithoutReadOnly(t *testing.T) {
 	if len(bodies) != 2 || bodies[0]["readOnly"] != true || bodies[1]["readOnly"] != nil {
 		t.Fatalf("requests %v: want readOnly on the first, and none for the push to the remote", bodies)
 	}
+	if c := helperCache("/tmp/cache", func(k string) string {
+		if k == credentials.PushToRemoteEnv {
+			return "1"
+		}
+		return ""
+	}); c.Scope != credentials.ScopePushToRemote {
+		t.Fatalf("helperCache for a push to the remote has scope %q, want %q", c.Scope, credentials.ScopePushToRemote)
+	}
+	if c := helperCache("/tmp/cache", func(string) string { return "" }); c.Scope != "" {
+		t.Fatalf("helperCache for any other request has scope %q, want none", c.Scope)
+	}
 	found := false
 	for _, kv := range remotePushEnv() {
 		if kv == credentials.PushToRemoteEnv+"=1" {

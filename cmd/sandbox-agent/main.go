@@ -251,7 +251,7 @@ func runCredentialHelper(args []string) error {
 		return credentials.RunStore(os.Stdin)
 	}
 
-	cache := &credentials.Cache{Dir: cfg.CredentialCacheDir}
+	cache := helperCache(cfg.CredentialCacheDir, os.Getenv)
 
 	if op == "erase" {
 		return credentials.RunErase(os.Stdin, cache)
@@ -312,6 +312,18 @@ func helperCPClient(controlPlaneWsURL string, timeout time.Duration, getenv func
 		client = client.WithoutReadOnly()
 	}
 	return client, nil
+}
+
+// helperCache is the credential helper's cache: for a push to the
+// repository's own remote (credentials.PushToRemoteEnv) its own scope, so
+// that push, which asks without readOnly, is never served the read-only
+// token a boot clone cached for the same repository, and the reverse.
+func helperCache(dir string, getenv func(string) string) *credentials.Cache {
+	cache := &credentials.Cache{Dir: dir}
+	if getenv(credentials.PushToRemoteEnv) == "1" {
+		cache.Scope = credentials.ScopePushToRemote
+	}
+	return cache
 }
 
 // remotePushEnv is the environment of a `git push` to the repository's own
