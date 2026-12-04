@@ -162,7 +162,7 @@ func TestCPClient_Fetch_RequestShape(t *testing.T) {
 
 	// forceReadOnly=true (§30.4(2)) -- mirrors a BootModeBuild credential-
 	// helper invocation.
-	cred, err := client.Fetch(context.Background(), "sess-1", "sandbox-tok", 42, "example.com", true)
+	cred, err := client.Fetch(context.Background(), "sess-1", "sandbox-tok", 42, "example.com", "", true)
 	if err != nil {
 		t.Fatalf("Fetch() error = %v, want nil", err)
 	}
@@ -216,7 +216,7 @@ func TestCPClient_Fetch_ForceReadOnlyOmittedWhenFalse(t *testing.T) {
 		t.Fatalf("NewCPClient() error = %v", err)
 	}
 
-	if _, err := client.Fetch(context.Background(), "sess-1", "sandbox-tok", 1, "example.com", false); err != nil {
+	if _, err := client.Fetch(context.Background(), "sess-1", "sandbox-tok", 1, "example.com", "", false); err != nil {
 		t.Fatalf("Fetch() error = %v, want nil", err)
 	}
 
@@ -239,7 +239,7 @@ func TestCPClient_Fetch_NonTwoXXIsAnError(t *testing.T) {
 		t.Fatalf("NewCPClient() error = %v", err)
 	}
 
-	_, err = client.Fetch(context.Background(), "sess-1", "tok", 1, "example.com", false)
+	_, err = client.Fetch(context.Background(), "sess-1", "tok", 1, "example.com", "", false)
 	if err == nil {
 		t.Fatal("Fetch() error = nil, want an error for a 500 response")
 	}
@@ -266,7 +266,7 @@ func TestCPClient_Fetch_ErrorResponseBodyNeverLeaks(t *testing.T) {
 		t.Fatalf("NewCPClient() error = %v", err)
 	}
 
-	_, err = client.Fetch(context.Background(), "sess-1", "tok", 1, "example.com", false)
+	_, err = client.Fetch(context.Background(), "sess-1", "tok", 1, "example.com", "", false)
 	if err == nil {
 		t.Fatal("Fetch() error = nil, want an error for a 401 response")
 	}
@@ -314,7 +314,7 @@ func TestCPClient_Fetch_RejectsNewlineInUsernameOrPassword(t *testing.T) {
 				t.Fatalf("NewCPClient() error = %v", err)
 			}
 
-			_, err = client.Fetch(context.Background(), "sess-1", "tok", 1, "example.com", false)
+			_, err = client.Fetch(context.Background(), "sess-1", "tok", 1, "example.com", "", false)
 			if err == nil {
 				t.Fatal("Fetch() error = nil, want an error for a username/password containing a newline")
 			}
@@ -336,7 +336,7 @@ func TestCPClient_Fetch_MalformedResponseBody(t *testing.T) {
 		t.Fatalf("NewCPClient() error = %v", err)
 	}
 
-	_, err = client.Fetch(context.Background(), "sess-1", "tok", 1, "example.com", false)
+	_, err = client.Fetch(context.Background(), "sess-1", "tok", 1, "example.com", "", false)
 	if err == nil {
 		t.Fatal("Fetch() error = nil, want an error for a malformed 2xx response body")
 	}

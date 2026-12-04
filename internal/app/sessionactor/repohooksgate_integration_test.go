@@ -765,7 +765,7 @@ func TestRepoHooksRestore_ASnapshotThePreviousBinaryMintsNeverInheritsTheRecord(
 			if err := sandboxes.RecordRepoHooksTold(ctx, sessionID, 1, true); err != nil {
 				t.Fatal(err)
 			}
-			if err := sandboxes.RecordReady(ctx, sessionID, 1, false, false, true, nil); err != nil {
+			if err := sandboxes.RecordReady(ctx, sessionID, 1, false, false, true, false, nil); err != nil {
 				t.Fatal(err)
 			}
 			first, protocol := "snap-this-release", "1.28.0"
@@ -855,7 +855,7 @@ func TestRepoHooksRestore_ASessionThatNowRunsTheHooksRestoresNoSnapshotOfAHookle
 			if err := sandboxes.RecordRepoHooksTold(ctx, sessionID, 1, hookless); err != nil {
 				t.Fatal(err)
 			}
-			if err := sandboxes.RecordReady(ctx, sessionID, 1, false, false, true, nil); err != nil {
+			if err := sandboxes.RecordReady(ctx, sessionID, 1, false, false, true, false, nil); err != nil {
 				t.Fatal(err)
 			}
 			first, protocol := "snap-S1", "1.28.0"

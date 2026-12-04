@@ -272,6 +272,9 @@ func TestCloneAll_HardensTheActualCloneInvocation(t *testing.T) {
 		// still kept, as defense in depth.
 		"<-c> <core.hooksPath=/dev/null>",
 		"<-c> <credential.helper=>",
+		// The helper is handed the URL's path, so scm-credentials mints
+		// for this one repository (technical plan §30.4).
+		"<-c> <credential.useHttpPath=true>",
 		"<-c> <protocol.allow=never>",
 		"<-c> <protocol.https.allow=always>",
 		"<-c> <protocol.ext.allow=never>",

@@ -52,6 +52,10 @@
         "messageId": { "type": "string" },
         "sessionId": { "type": "string", "format": "uuid" },
         "gen": { "type": "integer" },
+        "viaControlPlane": {
+          "type": "boolean",
+          "description": "True when the agent pushes each repo to the control plane's push endpoint for that repo, /sessions/{sessionId}/git/{name}, authenticating with its sandbox credential, rather than to the repo's own remote (technical plan §30.4). The endpoint accepts an update of exactly that repo's branch, during the delivery the control plane started. Set only for a gen whose ready advertised capabilities.controlPlanePush; a repo naming a remote other than null is then refused. Absent or false: the agent pushes to the repo's own remote."
+        },
         "repos": {
           "type": "array",
           "minItems": 1,

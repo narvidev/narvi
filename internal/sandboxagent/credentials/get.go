@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -31,6 +33,17 @@ import (
 // a miss/stale hit -- true for a BootModeBuild boot (cmd/sandbox-agent/
 // main.go's own runCredentialHelper), forcing the read-only substitution
 // regardless of the repo's own egress mode: "a build only needs read".
+//
+// controlPlane (technical plan §30.4) is the control plane's own HTTP
+// origin. A request for exactly that origin -- the protocol equal to its
+// scheme, the host equal to its host, port included, compared
+// case-insensitively -- is git pushing to the control plane's push
+// endpoint: it is answered here, with the gen as the username and the
+// sandbox bearer as the password, never fetched and never cached. Every
+// other host takes the steps above, and its cache entry and its request
+// to the control plane carry git's credential path (desc.Path, sent with
+// credential.useHttpPath), so each repository gets a read-only token of
+// its own.
 func Get(
 	ctx context.Context,
 	r io.Reader,
@@ -40,17 +53,23 @@ func Get(
 	gen int,
 	expiryBuffer time.Duration,
 	forceReadOnly bool,
+	controlPlane Origin,
 ) (Credential, bool, error) {
 	desc, err := ParseDescriptor(r)
 	if err != nil {
 		return Credential{}, false, err
 	}
 
+	if isControlPlane(desc, controlPlane) {
+		return Credential{Username: strconv.Itoa(gen), Password: sandboxToken}, true, nil
+	}
+
 	if desc.Protocol != "https" {
 		return Credential{}, false, nil
 	}
 
-	if cred, hit := freshCacheHit(cache, desc.Host, expiryBuffer); hit {
+	key := cacheKey(desc.Host, desc.Path)
+	if cred, hit := freshCacheHit(cache, key, expiryBuffer); hit {
 		return cred, true, nil
 	}
 
@@ -59,16 +78,34 @@ func Get(
 	// disk) is now out of scope forever. The ONLY Credential this
 	// function can return from this point on is `fetched`, produced
 	// fresh below.
-	fetched, err := client.Fetch(ctx, sessionID, sandboxToken, gen, desc.Host, forceReadOnly)
+	fetched, err := client.Fetch(ctx, sessionID, sandboxToken, gen, desc.Host, desc.Path, forceReadOnly)
 	if err != nil {
 		return Credential{}, false, fmt.Errorf("credentials: fetch credential for %s: %w", desc.Host, err)
 	}
 
-	if err := cache.Store(desc.Host, fetched); err != nil {
+	if err := cache.Store(key, fetched); err != nil {
 		return Credential{}, false, fmt.Errorf("credentials: store credential for %s: %w", desc.Host, err)
 	}
 
 	return fetched, true, nil
+}
+
+// isControlPlane reports whether desc names exactly the control plane's
+// own origin: the same scheme, and the same host, port included, compared
+// case-insensitively. A zero origin matches nothing.
+func isControlPlane(desc Descriptor, controlPlane Origin) bool {
+	return controlPlane.Host != "" && controlPlane.Scheme != "" &&
+		desc.Protocol == controlPlane.Scheme && strings.EqualFold(desc.Host, controlPlane.Host)
+}
+
+// cacheKey is the cache entry a request is stored under: its host, and
+// its path when git sent one, so each repository's read-only token is its
+// own entry.
+func cacheKey(host, path string) string {
+	if path == "" {
+		return host
+	}
+	return host + "/" + strings.Trim(path, "/")
 }
 
 // freshCacheHit reports whether host has a cached credential that is not
@@ -111,8 +148,9 @@ func RunGet(
 	gen int,
 	expiryBuffer time.Duration,
 	forceReadOnly bool,
+	controlPlane Origin,
 ) error {
-	cred, ok, err := Get(ctx, stdin, cache, client, sessionID, sandboxToken, gen, expiryBuffer, forceReadOnly)
+	cred, ok, err := Get(ctx, stdin, cache, client, sessionID, sandboxToken, gen, expiryBuffer, forceReadOnly, controlPlane)
 	if err != nil {
 		return err
 	}
@@ -152,5 +190,5 @@ func RunErase(stdin io.Reader, cache *Cache) error {
 	if desc.Host == "" {
 		return nil
 	}
-	return cache.Erase(desc.Host)
+	return cache.Erase(cacheKey(desc.Host, desc.Path))
 }

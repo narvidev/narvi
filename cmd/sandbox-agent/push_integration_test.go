@@ -201,6 +201,12 @@ type fakeControlPlane struct {
 	// password is the token scm-credentials serves: pushTestWriteToken,
 	// or, from newFakeControlPlaneServing, any other one.
 	password string
+
+	// viaControlPlane, set before the agent starts, makes the push
+	// command set viaControlPlane (technical plan §30.4).
+	viaControlPlane bool
+	// mux is the server's mux, for a test that adds the push endpoint.
+	mux *http.ServeMux
 }
 
 func newFakeControlPlane(t *testing.T, sessionID string, credentialShouldFail bool) *fakeControlPlane {
@@ -266,6 +272,10 @@ func newFakeControlPlaneServing(t *testing.T, sessionID string, credentialShould
 			Gen:       1,
 			Repos:     []sandboxws.PushReposElem{{Name: "widgets", Branch: "main"}},
 		}
+		if fcp.viaControlPlane {
+			via := true
+			pushCmd.ViaControlPlane = &via
+		}
 		payload, err := json.Marshal(pushCmd)
 		if err != nil {
 			return
@@ -298,6 +308,7 @@ func newFakeControlPlaneServing(t *testing.T, sessionID string, credentialShould
 		}
 	})
 
+	fcp.mux = mux
 	fcp.server = httptest.NewServer(mux)
 	t.Cleanup(fcp.server.Close)
 	return fcp

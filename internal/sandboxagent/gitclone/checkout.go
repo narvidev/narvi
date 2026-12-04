@@ -198,7 +198,7 @@ func CheckoutPullRef(
 		}
 	}()
 
-	fetchArgs := []string{"-c", "credential.helper=" + credHelperArg, "fetch", "origin", "--no-tags", "--", "+" + ref + ":" + PullHeadLocalRef}
+	fetchArgs := append(CredHelperArgs(credHelperArg), "fetch", "origin", "--no-tags", "--", "+"+ref+":"+PullHeadLocalRef)
 	if _, err := runGitStep(ctx, sup, handle, cred, fetchArgs, fetchTimeout, stopGrace); err != nil {
 		return PullCheckoutResult{Outcome: PullCheckoutFetchFailed, Err: fmt.Errorf("gitclone: fetch %s for %s: %w", ref, repo.Name, err)}
 	}

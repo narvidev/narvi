@@ -468,6 +468,25 @@ func Env(base []string) []string {
 	return append(base, gitAllowProtocolEnv)
 }
 
+// LoopbackHTTPArgs and EnvAllowingLoopbackHTTP together allow plain http
+// for one invocation, beside https: the push to a loopback control
+// plane's own push endpoint (cmd/sandbox-agent's pushOneRepo, technical
+// plan §30.4), which a local development control plane serves over
+// ws:// and so over http. The args come after hardeningFlags' own
+// "protocol.http.allow=never" (Args appends them later, and the later -c
+// wins), and the environment's GIT_ALLOW_PROTOCOL is appended after Env's.
+// The caller has established that the URL is loopback; nothing else uses
+// them, and every other invocation stays https only.
+func LoopbackHTTPArgs() []string {
+	return []string{"-c", "protocol.http.allow=always"}
+}
+
+// EnvAllowingLoopbackHTTP is Env with http allowed beside AllowedProtocol;
+// see LoopbackHTTPArgs.
+func EnvAllowingLoopbackHTTP(base []string) []string {
+	return append(Env(base), "GIT_ALLOW_PROTOCOL="+AllowedProtocol+":http")
+}
+
 // RemoteProxyArg returns the -c override that closes remote.<remoteName>.
 // proxy for one already-validated (reposource.ValidateRemoteName) git
 // remote name.

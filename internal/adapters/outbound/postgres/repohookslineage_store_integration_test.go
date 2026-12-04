@@ -50,7 +50,7 @@ func TestSandboxStore_RepoHooksLineage(t *testing.T) {
 			if err := store.RecordRepoHooksTold(ctx, sessionID, 1, tc.told); err != nil {
 				t.Fatalf("RecordRepoHooksTold: %v", err)
 			}
-			if err := store.RecordReady(ctx, sessionID, 1, false, false, tc.capable, nil); err != nil {
+			if err := store.RecordReady(ctx, sessionID, 1, false, false, tc.capable, false, nil); err != nil {
 				t.Fatalf("RecordReady: %v", err)
 			}
 			if tc.laterGen {
@@ -91,7 +91,7 @@ func TestSandboxStore_RepoHooksLineage(t *testing.T) {
 		if err := store.RecordRepoHooksTold(ctx, sessionID, 1, true); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.RecordReady(ctx, sessionID, 1, false, false, true, nil); err != nil {
+		if err := store.RecordReady(ctx, sessionID, 1, false, false, true, false, nil); err != nil {
 			t.Fatal(err)
 		}
 		first := "snap-this-release"

@@ -2402,6 +2402,7 @@ type Sandbox struct {
 	FreshLineageGen                *int32               `json:"fresh_lineage_gen"`
 	SnapshotRecapOwedID            *string              `json:"snapshot_recap_owed_id"`
 	FreshLineageCause              *string              `json:"fresh_lineage_cause"`
+	ControlPlanePushGen            *int32               `json:"control_plane_push_gen"`
 }
 
 type SandboxHistory struct {

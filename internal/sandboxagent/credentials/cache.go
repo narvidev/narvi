@@ -34,7 +34,20 @@ type Credential struct {
 // password), never world/group readable.
 type Cache struct {
 	Dir string
+	// Scope separates the entries of requests that ask scm-credentials
+	// for different credentials for the same host and path: empty for
+	// every request this agent makes but one, and ScopePushToRemote for
+	// the credential helper of a push to the repository's own remote,
+	// which asks without readOnly (PushToRemoteEnv). A read-only token a
+	// boot clone cached is then never what such a push is served, and the
+	// push's credential is never what a later fetch is served (technical
+	// plan §30.4).
+	Scope string
 }
+
+// ScopePushToRemote is Cache.Scope for the credential helper of a push to
+// the repository's own remote.
+const ScopePushToRemote = "push-to-remote"
 
 // cacheFileName derives a filesystem-safe filename from host: a
 // hex-encoded SHA-256 of the lowercased host, NEVER the raw host string --
@@ -42,8 +55,15 @@ type Cache struct {
 // other path-unsafe characters) must never be interpretable as a
 // path-traversal or otherwise unsafe filename. Hashing collapses any such
 // input to a fixed-shape, safe filename unconditionally.
-func cacheFileName(host string) string {
-	sum := sha256.Sum256([]byte(strings.ToLower(host)))
+//
+// A non-empty scope is hashed in ahead of the host, so each scope has its
+// own entries; the empty scope keeps the name it always had.
+func cacheFileName(scope, host string) string {
+	key := strings.ToLower(host)
+	if scope != "" {
+		key = scope + "\x00" + key
+	}
+	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:]) + ".json"
 }
 
@@ -71,7 +91,7 @@ func (c *Cache) path(host string) (string, error) {
 	if err := c.assertDirIsOurs(); err != nil {
 		return "", err
 	}
-	return filepath.Join(c.Dir, cacheFileName(host)), nil
+	return filepath.Join(c.Dir, cacheFileName(c.Scope, host)), nil
 }
 
 // assertDirIsOurs fails unless Dir is a real directory, owned by this

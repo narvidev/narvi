@@ -38,6 +38,10 @@
             "skipRepoHooks": {
               "type": "boolean",
               "description": "True when the agent honours SESSION_CONFIG's skipRepoHooks in every boot mode, booting without the repository's hooks when it is true (technical plan §6.4, §27.1, §30.4). Absent: the agent predates the key and runs the hooks whatever it says, so the control plane sends this gen no turn of a session whose SESSION_CONFIG sets it."
+            },
+            "controlPlanePush": {
+              "type": "boolean",
+              "description": "True when the agent pushes a repo through the control plane's push endpoint when a push command sets viaControlPlane, authenticating with its sandbox credential, and asks scm-credentials only for a read-only credential scoped to one repository (technical plan §30.4). The control plane records it against the gen and keeps it for the gen once recorded, whatever a later ready of the gen says. Absent: the agent predates it, and pushes to the repository's own remote."
             }
           }
         },

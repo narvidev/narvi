@@ -1398,6 +1398,30 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	router.Post("/sessions/{sessionID}/scm-credentials",
 		httpapi.ScmCredentials(sessionStore, sandboxStore, identityStore, userStore, githubPRSessionStore, repoSettingsForEgress, shadowLedger, githubAppClient, eventStore, hub, cfg.TokenEncryptionKey, cfg.Timeouts, cfg.ShadowMode))
 
+	// The push endpoint (technical plan §30.4, httpapi/gitpush.go): git's
+	// receive-pack service for one session repo, mounted beside
+	// scm-credentials and authenticated the same way, through which a
+	// sandbox whose agent can pushes its session's branch. It holds the
+	// creator's credential on this side; the sandbox never sees it. Its
+	// two egress layers are the handler's own check of the session's
+	// mode (outboxStore, the same resolution completeProcessingTurn
+	// stamps a push with) and the transport gate of
+	// githubapi.NewGitPushCodeHost, on the same isLiveEgress every other
+	// §30 seam in this binary resolves through.
+	gitPushDeps := httpapi.GitPushDeps{
+		Sessions:           sessionStore,
+		Sandboxes:          sandboxStore,
+		Users:              userStore,
+		Identities:         identityStore,
+		PRSessions:         githubPRSessionStore,
+		Outbox:             outboxStore,
+		TokenEncryptionKey: cfg.TokenEncryptionKey,
+		CodeHost:           githubapi.NewGitPushCodeHost(isLiveEgress, githubapi.GitHubGitPushBaseURL),
+		Timeouts:           cfg.Timeouts,
+	}
+	router.Get("/sessions/{sessionID}/git/{repoName}/info/refs", httpapi.GitPushInfoRefs(gitPushDeps))
+	router.Post("/sessions/{sessionID}/git/{repoName}/git-receive-pack", httpapi.GitPushReceivePack(gitPushDeps))
+
 	// provider-credentials ("provider credential injection",
 	// §25.1/§25.3): deliberately mounted OUTSIDE /api/sessions and outside
 	// auth.Middleware entirely, mirroring scm-credentials immediately above

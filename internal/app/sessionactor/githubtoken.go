@@ -44,6 +44,7 @@ package sessionactor
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -74,27 +75,59 @@ func (a *Actor) decryptCreatorGitHubToken(ctx context.Context, createdBy pgtype.
 		a.logger.Warn("sessionactor: session has no created_by user; no bot fallback exists (§8.11); skipping")
 		return "", false
 	}
-
-	identity, err := a.stores.identity.GetByUserAndProvider(ctx, createdBy, sqlcgen.IdentityProviderGithub)
+	token, err := CreatorGitHubToken(ctx, a.stores.identity, a.tokenEncryptionKey, createdBy)
 	if err != nil {
-		a.logger.Warn("sessionactor: no usable github identity; skipping", "error", err)
+		// The error never carries the token: see CreatorGitHubToken.
+		if errors.Is(err, ErrCreatorTokenDecrypt) {
+			a.logger.Error("sessionactor: decrypt access token failed", "error", err)
+		} else {
+			a.logger.Warn("sessionactor: no usable github identity; skipping", "error", err)
+		}
 		return "", false
+	}
+	return token, true
+}
+
+// The ways CreatorGitHubToken finds no usable token, each wrapped in the
+// error it returns.
+var (
+	// ErrCreatorNoGitHubIdentity: the creator has no github identity row.
+	ErrCreatorNoGitHubIdentity = errors.New("sessionactor: creator has no github identity")
+	// ErrCreatorNoStoredToken: the identity stores no access token.
+	ErrCreatorNoStoredToken = errors.New("sessionactor: creator's github identity has no stored access token")
+	// ErrCreatorTokenDecrypt: the stored token does not decrypt.
+	ErrCreatorTokenDecrypt = errors.New("sessionactor: decrypt creator's access token failed")
+)
+
+// CreatorGitHubToken returns createdBy's own decrypted GitHub OAuth access
+// token: the identity lookup and decrypt every server-side use of the
+// creator's credential shares -- decryptCreatorGitHubToken here, and the
+// control plane's push endpoint (internal/adapters/inbound/httpapi's
+// gitpush.go, technical plan §30.4), which authenticates a session's push
+// to the code host with it and never hands it to the sandbox. It does not
+// re-check the creator's role or disabled flag: a caller that serves the
+// token on a person's behalf runs CheckCreatorGuard first.
+//
+// An error wraps ErrCreatorNoGitHubIdentity, ErrCreatorNoStoredToken or
+// ErrCreatorTokenDecrypt, or is the identity lookup's own failure. No
+// error ever carries the token, its ciphertext or its plaintext
+// (platform.DecryptToken's own errors carry neither).
+func CreatorGitHubToken(ctx context.Context, identities *postgres.IdentityStore, tokenEncryptionKey []byte, createdBy pgtype.UUID) (string, error) {
+	identity, err := identities.GetByUserAndProvider(ctx, createdBy, sqlcgen.IdentityProviderGithub)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", fmt.Errorf("%w: %w", ErrCreatorNoGitHubIdentity, err)
+		}
+		return "", fmt.Errorf("sessionactor: get creator's github identity: %w", err)
 	}
 	if identity.AccessTokenEncrypted == nil {
-		a.logger.Warn("sessionactor: github identity has no stored access token; skipping")
-		return "", false
+		return "", ErrCreatorNoStoredToken
 	}
-
-	plaintext, err := platform.DecryptToken(a.tokenEncryptionKey, identity.AccessTokenEncrypted)
+	plaintext, err := platform.DecryptToken(tokenEncryptionKey, identity.AccessTokenEncrypted)
 	if err != nil {
-		// The decrypt error itself is safe to log (it never contains the
-		// ciphertext/plaintext, see platform.DecryptToken's own doc
-		// comment) -- the plaintext token it would have produced is NEVER
-		// logged, here or anywhere else.
-		a.logger.Error("sessionactor: decrypt access token failed", "error", err)
-		return "", false
+		return "", fmt.Errorf("%w: %w", ErrCreatorTokenDecrypt, err)
 	}
-	return string(plaintext), true
+	return string(plaintext), nil
 }
 
 // creatorHasNoGitHubIdentity reports whether createdBy has NO github

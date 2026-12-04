@@ -1,0 +1,61 @@
+-- Technical plan §30.4: a completed turn's branch is pushed through the
+-- control plane's push endpoint when the gen's agent can, so the sandbox
+-- never needs a write-capable repository credential for it.
+--
+-- sandboxes.control_plane_push_gen: the gen whose ready advertised
+-- capabilities.controlPlanePush, written only for the live gen, by
+-- RecordSandboxReady. The session actor sends that gen's push with
+-- Push.viaControlPlane set (internal/app/sessionactor/controlplanepush.go),
+-- and scm-credentials serves that gen only the read-only installation
+-- token. Never reset: a spawn, restore or resume bumps the gen, and the
+-- value stops matching.
+--
+-- Unlike prompt_receipt_gen, review_checkout_gen and skip_repo_hooks_gen,
+-- the latest ready does not decide: a ready of the same gen that does not
+-- advertise it leaves it set. A newer sandbox connection replaces an older
+-- one, so anything holding the gen's bearer could connect and send a ready
+-- without the capability; if that cleared it, the gen would be served its
+-- creator's write-capable credential again. The same gen is the same
+-- agent, so a capability it advertised once it keeps.
+--
+-- No backfill, no index, no default. Every sandbox reads as unable until
+-- its next ready.
+--
+-- # Locks
+--
+-- golang-migrate sends this file as one batch, one implicit transaction,
+-- of its own: the ADD COLUMN, nullable with no default, is a catalog
+-- change that rewrites nothing, but takes ACCESS EXCLUSIVE on sandboxes
+-- until the file ends -- an instant once granted. The migration waits
+-- behind any open transaction that has read or written sandboxes, and
+-- while it waits, every new read and write of sandboxes queues behind it.
+-- controlplane/migrate.go sets no lock_timeout, so a long transaction on
+-- sandboxes holds the boot's migration, and every sandbox read with it,
+-- until it ends. The file touches sandboxes alone.
+--
+-- # Rolling deploy
+--
+-- The previous binary works with this column present:
+--   - Every statement it sends names its columns, so it neither reads nor
+--     writes it.
+--   - Its RecordSandboxReady counts a ready and leaves
+--     control_plane_push_gen as it is. A gen whose every ready it recorded
+--     reads as unable here, and is pushed and served as before: this
+--     release's agent asks for the credential of a push to the remote
+--     without readOnly, as an older agent asks. A gen this release
+--     recorded capable keeps that through a ready the previous binary
+--     records, so a push the previous binary sends it without
+--     viaControlPlane is served only the read-only token by this release,
+--     and fails once (push_error); the next turn's push carries it.
+-- migration000182_integration_test.go runs the previous binary's own
+-- statement against the column.
+--
+-- # Rolling back
+--
+-- The previous binary cannot boot on 182 ("no migration found for version
+-- 182"). With the control plane scaled to zero, either keep the column
+-- (`migrate force 181`, then this file runs again, keeping its values,
+-- when this release is deployed again) or run the down (goto 181). A
+-- capable agent then gets no viaControlPlane and pushes to the code host,
+-- as it did before this release.
+ALTER TABLE sandboxes ADD COLUMN IF NOT EXISTS control_plane_push_gen INTEGER;

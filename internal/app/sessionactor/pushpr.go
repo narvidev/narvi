@@ -258,6 +258,13 @@ type pushSignal struct {
 	// refusedPushBranches), so no push command is sent for this cycle and
 	// a session-visible warning naming it was already recorded.
 	blockedRefusedBranch bool
+	// viaControlPlane is whether the gen pushes through the control
+	// plane's push endpoint (technical plan §30.4,
+	// ControlPlanePushCapable), read from the sandbox row in the
+	// transaction that completed the turn: sendPushBestEffort then sets
+	// Push.viaControlPlane, and the agent pushes to the endpoint rather
+	// than to the repo's own remote.
+	viaControlPlane bool
 }
 
 // repoHasExplicitBranch reports whether r names an explicit, non-empty
@@ -678,7 +685,7 @@ func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRo
 		}
 	}
 
-	return &pushSignal{gen: int(sandboxRow.Gen), repos: repos}, nil
+	return &pushSignal{gen: int(sandboxRow.Gen), repos: repos, viaControlPlane: ControlPlanePushCapable(sandboxRow)}, nil
 }
 
 // isReviewSession reports whether this actor's session is a pull
@@ -1025,6 +1032,14 @@ func (a *Actor) sendPushBestEffort(ctx context.Context, sessionID string, sig *p
 		SessionId: sessionID,
 		Gen:       sig.gen,
 		Repos:     repos,
+	}
+	if sig.viaControlPlane {
+		// The gen's agent pushes through the control plane's push
+		// endpoint (technical plan §30.4): set only for a gen that
+		// advertised it, since an agent that predates the key ignores
+		// it and would push to the repo's own remote.
+		viaControlPlane := true
+		push.ViaControlPlane = &viaControlPlane
 	}
 	payload, err := json.Marshal(push)
 	if err != nil {

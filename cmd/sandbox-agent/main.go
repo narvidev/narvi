@@ -251,7 +251,7 @@ func runCredentialHelper(args []string) error {
 		return credentials.RunStore(os.Stdin)
 	}
 
-	cache := &credentials.Cache{Dir: cfg.CredentialCacheDir}
+	cache := helperCache(cfg.CredentialCacheDir, os.Getenv)
 
 	if op == "erase" {
 		return credentials.RunErase(os.Stdin, cache)
@@ -270,7 +270,7 @@ func runCredentialHelper(args []string) error {
 	}
 
 	timeouts := platform.DefaultTimeouts()
-	client, err := credentials.NewCPClient(cfg.SessionConfig.ControlPlaneWsUrl, timeouts.CredentialFetchTimeout)
+	client, err := helperCPClient(cfg.SessionConfig.ControlPlaneWsUrl, timeouts.CredentialFetchTimeout, os.Getenv)
 	if err != nil {
 		return fmt.Errorf("sandbox-agent: credential-helper: build CP client: %w", err)
 	}
@@ -283,11 +283,54 @@ func runCredentialHelper(args []string) error {
 	// not a substitute for it.
 	forceReadOnly := cfg.BootMode == sandboxboot.BootModeBuild
 
+	// The control plane's own origin (technical plan §30.4): git asks for
+	// it when it pushes to the push endpoint (pushOneRepo), and is
+	// answered locally with the gen and the sandbox bearer.
+	controlPlane, err := credentials.ControlPlaneOrigin(cfg.SessionConfig.ControlPlaneWsUrl)
+	if err != nil {
+		return fmt.Errorf("sandbox-agent: credential-helper: control plane origin: %w", err)
+	}
+
 	return credentials.RunGet(
 		context.Background(), os.Stdin, os.Stdout, cache, client,
 		cfg.SessionConfig.SessionId, cfg.SessionConfig.SandboxToken, cfg.SessionConfig.Gen, timeouts.CredentialExpiryBuffer,
-		forceReadOnly,
+		forceReadOnly, controlPlane,
 	)
+}
+
+// helperCPClient is the credential helper's client to scm-credentials: it
+// asks for the read-only, per-repository token, unless git runs it for a
+// push to the repository's own remote (credentials.PushToRemoteEnv, which
+// pushOneRepo sets for that push alone), where it asks as an agent that
+// predates the push endpoint did (technical plan §30.4).
+func helperCPClient(controlPlaneWsURL string, timeout time.Duration, getenv func(string) string) (credentials.CPClient, error) {
+	client, err := credentials.NewCPClient(controlPlaneWsURL, timeout)
+	if err != nil {
+		return credentials.CPClient{}, err
+	}
+	if getenv(credentials.PushToRemoteEnv) == "1" {
+		client = client.WithoutReadOnly()
+	}
+	return client, nil
+}
+
+// helperCache is the credential helper's cache: for a push to the
+// repository's own remote (credentials.PushToRemoteEnv) its own scope, so
+// that push, which asks without readOnly, is never served the read-only
+// token a boot clone cached for the same repository, and the reverse.
+func helperCache(dir string, getenv func(string) string) *credentials.Cache {
+	cache := &credentials.Cache{Dir: dir}
+	if getenv(credentials.PushToRemoteEnv) == "1" {
+		cache.Scope = credentials.ScopePushToRemote
+	}
+	return cache
+}
+
+// remotePushEnv is the environment of a `git push` to the repository's own
+// remote: githarden's, plus credentials.PushToRemoteEnv, so the credential
+// helper git runs for it asks scm-credentials without readOnly.
+func remotePushEnv() []string {
+	return githarden.Env(append(os.Environ(), credentials.PushToRemoteEnv+"=1"))
 }
 
 // commandHandler is sandbox-agent's own wsbridge.CommandHandler
@@ -509,9 +552,10 @@ func (h *commandHandler) HandlePush(_ context.Context, cmd sandboxws.Push) {
 		return
 	}
 
+	viaControlPlane := cmd.ViaControlPlane != nil && *cmd.ViaControlPlane
 	completed := make([]sandboxws.PushCompleteReposElem, 0, len(cmd.Repos))
 	for _, repoSpec := range cmd.Repos {
-		sha, err := h.pushOneRepo(repoSpec)
+		sha, err := h.pushOneRepo(repoSpec, viaControlPlane)
 		if err != nil {
 			slog.Warn("sandbox-agent: push failed", "messageId", cmd.MessageId, "repo", repoSpec.Name, "error", err)
 			h.sendPushError(cmd, err)
@@ -561,12 +605,33 @@ func (h *commandHandler) HandlePush(_ context.Context, cmd sandboxws.Push) {
 // NAME, so RemoteProxyArg's own unconditional guarantee (githarden.go's
 // hardeningFlags carries the "origin" case already) covers them without
 // needing a URL at all -- see githarden's own RepoURLProxyArg doc comment.
-func (h *commandHandler) pushOneRepo(repoSpec sandboxws.PushReposElem) (string, error) {
+//
+// # Through the control plane (technical plan §30.4)
+//
+// When the push command sets viaControlPlane, the destination is not the
+// repo's remote but the control plane's push endpoint for this repo
+// (controlPlaneGitURL), pushed to by URL with the same credential helper:
+// the helper answers the control plane's own origin with the gen and the
+// sandbox bearer, so no repository credential is fetched for the push at
+// all. The endpoint accepts an update of exactly this repo's branch,
+// during the delivery the control plane started, and pushes it to the
+// code host with the creator's credential, which never reaches the
+// sandbox. A push command that also names a remote is refused: the
+// endpoint is the only destination such a command can mean. The push is
+// still never forced, and the endpoint forwards the code host's
+// advertisement, so git refuses a push behind its remote exactly as
+// before. Since the URL is this command line's own argument,
+// githarden.RepoURLProxyArg closes http.<url>.proxy for it, which a push
+// to a remote name cannot have.
+func (h *commandHandler) pushOneRepo(repoSpec sandboxws.PushReposElem, viaControlPlane bool) (string, error) {
 	if err := reposource.ValidateRepoName(repoSpec.Name); err != nil {
 		return "", fmt.Errorf("invalid repo name: %w", err)
 	}
 	if err := reposource.ValidateBranch(repoSpec.Branch); err != nil {
 		return "", fmt.Errorf("invalid repo branch: %w", err)
+	}
+	if viaControlPlane {
+		return h.pushOneRepoViaControlPlane(repoSpec)
 	}
 
 	remote := "origin"
@@ -584,7 +649,7 @@ func (h *commandHandler) pushOneRepo(repoSpec sandboxws.PushReposElem) (string, 
 		return "", fmt.Errorf("determine credential helper: %w", err)
 	}
 
-	pushArgs := []string{"-c", "credential.helper=" + credHelperArg}
+	pushArgs := gitclone.CredHelperArgs(credHelperArg)
 	// pushDestination is what `git push` actually names on its own command
 	// line -- a remote NAME by default, or a raw URL for the one case
 	// below where no remote of that name exists in the agent's own config
@@ -664,8 +729,10 @@ func (h *commandHandler) pushOneRepo(repoSpec sandboxws.PushReposElem) (string, 
 		// transport (http/ssh) legitimately needs (PATH, HOME, an
 		// ssh-agent socket, ...) that isn't yet enumerated anywhere in
 		// this codebase. See gitclone.cloneOne's own identical comment
-		// for the clone-side counterpart of this exact reasoning.
-		Env: githarden.Env(nil),
+		// for the clone-side counterpart of this exact reasoning. It also
+		// carries credentials.PushToRemoteEnv (remotePushEnv): a push to
+		// the remote asks for its credential as before the push endpoint.
+		Env: remotePushEnv(),
 	}
 	result, err := gitdir.Run(h.runCtx, h.sup, repo, h.cred, spec, h.timeouts.RepoCloneTimeout, h.timeouts.ProcessStopGracePeriod)
 	if err != nil {
@@ -678,6 +745,55 @@ func (h *commandHandler) pushOneRepo(repoSpec sandboxws.PushReposElem) (string, 
 		return "", fmt.Errorf("git push %s: exited %d: %s", repoSpec.Name, result.ExitCode, strings.TrimSpace(stderr.String()))
 	}
 
+	sha, err := h.headSHA(repo)
+	if err != nil {
+		return "", fmt.Errorf("determine head sha for %s: %w", repoSpec.Name, err)
+	}
+	return sha, nil
+}
+
+// pushOneRepoViaControlPlane is pushOneRepo's push through the control
+// plane's push endpoint: see pushOneRepo's own doc comment.
+func (h *commandHandler) pushOneRepoViaControlPlane(repoSpec sandboxws.PushReposElem) (string, error) {
+	if repoSpec.Remote != nil {
+		return "", fmt.Errorf("a push through the control plane names no remote, got %q", *repoSpec.Remote)
+	}
+	gitURL, err := controlPlaneGitURL(h.cfg.SessionConfig.ControlPlaneWsUrl, h.cfg.SessionConfig.SessionId, repoSpec.Name)
+	if err != nil {
+		return "", fmt.Errorf("control plane push url: %w", err)
+	}
+	extraArgs, env, err := controlPlanePushHardening(gitURL)
+	if err != nil {
+		return "", err
+	}
+	credHelperArg, err := gitclone.CredHelperGitArg()
+	if err != nil {
+		return "", fmt.Errorf("determine credential helper: %w", err)
+	}
+	pushArgs := append(gitclone.CredHelperArgs(credHelperArg), extraArgs...)
+	pushArgs = append(pushArgs, githarden.RepoURLProxyArg(gitURL)...)
+	pushArgs = append(pushArgs, "push", "--", gitURL, repoSpec.Branch)
+
+	repo := h.layout.Repo(repoSpec.Name)
+	var stderr bytes.Buffer
+	spec := supervisor.Spec{
+		Path:   "git",
+		Args:   githarden.Args(repo, pushArgs...),
+		Stderr: &stderr,
+		// As pushOneRepo's: the credential helper git re-execs reads
+		// NARVI_SESSION_CONFIG from this environment.
+		Env: env,
+	}
+	result, err := gitdir.Run(h.runCtx, h.sup, repo, h.cred, spec, h.timeouts.RepoCloneTimeout, h.timeouts.ProcessStopGracePeriod)
+	if err != nil {
+		return "", fmt.Errorf("git push %s through the control plane: %w", repoSpec.Name, err)
+	}
+	if result.Err != nil {
+		return "", fmt.Errorf("git push %s through the control plane: %w", repoSpec.Name, result.Err)
+	}
+	if result.ExitCode != 0 {
+		return "", fmt.Errorf("git push %s through the control plane: exited %d: %s", repoSpec.Name, result.ExitCode, strings.TrimSpace(stderr.String()))
+	}
 	sha, err := h.headSHA(repo)
 	if err != nil {
 		return "", fmt.Errorf("determine head sha for %s: %w", repoSpec.Name, err)
@@ -1254,6 +1370,11 @@ func newSessionCommands(ctx context.Context, logger *slog.Logger, cfg boot.Confi
 	// runBootSequence honours SESSION_CONFIG's skipRepoHooks in every boot
 	// mode (technical plan §6.4, §27.1, §30.4), which every ready says.
 	bridge.AdvertiseSkipRepoHooks()
+	// HandlePush pushes through the control plane's push endpoint when a
+	// push command sets viaControlPlane, and the credential helper asks
+	// only for read-only, per-repository credentials (technical plan
+	// §30.4), which every ready says.
+	bridge.AdvertiseControlPlanePush()
 	stateSandboxDeadline(logger, bridge, cfg)
 	return handler, bridge
 }

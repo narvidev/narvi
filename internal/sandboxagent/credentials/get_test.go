@@ -38,11 +38,16 @@ type fakeFetcher struct {
 	// straight through, and this is how TestGet_ForceReadOnlyThreadedToFetch
 	// proves it.
 	lastForceReadOnly bool
+
+	// lastHost and lastPath record the host and credential path Fetch
+	// was last called with.
+	lastHost, lastPath string
 }
 
-func (f *fakeFetcher) Fetch(_ context.Context, sessionID, sandboxToken string, gen int, host string, forceReadOnly bool) (credentials.Credential, error) {
+func (f *fakeFetcher) Fetch(_ context.Context, sessionID, sandboxToken string, gen int, host, path string, forceReadOnly bool) (credentials.Credential, error) {
 	f.calls++
 	f.lastForceReadOnly = forceReadOnly
+	f.lastHost, f.lastPath = host, path
 	if f.failOnFetch {
 		f.t.Fatalf("Fetch(sessionID=%q, sandboxToken=%q, gen=%d, host=%q) called, want it never called", sessionID, sandboxToken, gen, host)
 	}
@@ -65,7 +70,7 @@ func TestGet_NonHTTPSProtocolRefusesSilently(t *testing.T) {
 
 	cred, ok, err := credentials.Get(
 		context.Background(), descriptorReader("ssh", "example.com"), cache, fetcher,
-		"sess-1", "tok", testGen, testExpiryBuffer, false,
+		"sess-1", "tok", testGen, testExpiryBuffer, false, credentials.Origin{},
 	)
 	if err != nil {
 		t.Fatalf("Get() error = %v, want nil", err)
@@ -94,7 +99,7 @@ func TestGet_CacheHitNeverCallsFetch(t *testing.T) {
 
 	got, ok, err := credentials.Get(
 		context.Background(), descriptorReader("https", "example.com"), cache, fetcher,
-		"sess-1", "tok", testGen, testExpiryBuffer, false,
+		"sess-1", "tok", testGen, testExpiryBuffer, false, credentials.Origin{},
 	)
 	if err != nil {
 		t.Fatalf("Get() error = %v, want nil", err)
@@ -125,7 +130,7 @@ func TestGet_CacheMissCallsFetchAndStores(t *testing.T) {
 
 	got, ok, err := credentials.Get(
 		context.Background(), descriptorReader("https", "example.com"), cache, fetcher,
-		"sess-1", "tok", testGen, testExpiryBuffer, false,
+		"sess-1", "tok", testGen, testExpiryBuffer, false, credentials.Origin{},
 	)
 	if err != nil {
 		t.Fatalf("Get() error = %v, want nil", err)
@@ -174,7 +179,7 @@ func TestGet_StaleWithinExpiryBufferCallsFetch(t *testing.T) {
 
 	got, ok, err := credentials.Get(
 		context.Background(), descriptorReader("https", "example.com"), cache, fetcher,
-		"sess-1", "tok", testGen, testExpiryBuffer, false,
+		"sess-1", "tok", testGen, testExpiryBuffer, false, credentials.Origin{},
 	)
 	if err != nil {
 		t.Fatalf("Get() error = %v, want nil", err)
@@ -213,7 +218,7 @@ func TestGet_FetchFailureNeverReturnsStaleCredential(t *testing.T) {
 
 	got, ok, err := credentials.Get(
 		context.Background(), descriptorReader("https", "example.com"), cache, fetcher,
-		"sess-1", "tok", testGen, testExpiryBuffer, false,
+		"sess-1", "tok", testGen, testExpiryBuffer, false, credentials.Origin{},
 	)
 	if err == nil {
 		t.Fatal("Get() error = nil, want an error when Fetch fails against a stale cache")
@@ -242,7 +247,7 @@ func TestRunGet_WritesUsernamePasswordOnHit(t *testing.T) {
 	var stdout bytes.Buffer
 	err := credentials.RunGet(
 		context.Background(), descriptorReader("https", "example.com"), &stdout, cache, fetcher,
-		"sess-1", "tok", testGen, testExpiryBuffer, false,
+		"sess-1", "tok", testGen, testExpiryBuffer, false, credentials.Origin{},
 	)
 	if err != nil {
 		t.Fatalf("RunGet() error = %v, want nil", err)
@@ -263,7 +268,7 @@ func TestRunGet_WritesNothingWhenNotOK(t *testing.T) {
 	var stdout bytes.Buffer
 	err := credentials.RunGet(
 		context.Background(), descriptorReader("ssh", "example.com"), &stdout, cache, fetcher,
-		"sess-1", "tok", testGen, testExpiryBuffer, false,
+		"sess-1", "tok", testGen, testExpiryBuffer, false, credentials.Origin{},
 	)
 	if err != nil {
 		t.Fatalf("RunGet() error = %v, want nil", err)
@@ -299,7 +304,7 @@ func TestRunErase_PurgesEntryAndForcesNextGetToFetch(t *testing.T) {
 
 	got, ok, err := credentials.Get(
 		context.Background(), descriptorReader("https", "example.com"), cache, fetcher,
-		"sess-1", "tok", testGen, testExpiryBuffer, false,
+		"sess-1", "tok", testGen, testExpiryBuffer, false, credentials.Origin{},
 	)
 	if err != nil {
 		t.Fatalf("Get() after erase error = %v, want nil", err)
@@ -372,7 +377,7 @@ func TestGet_ForceReadOnlyThreadedToFetch(t *testing.T) {
 
 	if _, _, err := credentials.Get(
 		context.Background(), descriptorReader("https", "example.com"), cache, fetcher,
-		"sess-1", "tok", testGen, testExpiryBuffer, true,
+		"sess-1", "tok", testGen, testExpiryBuffer, true, credentials.Origin{},
 	); err != nil {
 		t.Fatalf("Get() error = %v, want nil", err)
 	}
