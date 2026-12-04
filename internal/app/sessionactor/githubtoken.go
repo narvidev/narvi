@@ -54,9 +54,10 @@ import (
 	"github.com/narvidev/narvi/internal/platform"
 )
 
-// decryptCreatorGitHubToken mirrors internal/adapters/inbound/httpapi's own
-// scmcredentials.go ScmCredentials handler outcome table exactly (design
-// decision 8) -- the SAME "no created_by user, or no github identity, or
+// decryptCreatorGitHubToken mirrors the outcome table the scm-credentials
+// handler had while it served a creator's token (design decision 8), now
+// held by internal/adapters/inbound/httpapi's push endpoint (gitpush.go,
+// through CreatorGitHubToken) -- the SAME "no created_by user, or no github identity, or
 // no stored token, or a decrypt failure -> no usable credential" class of
 // absence, just logged rather than turned into an HTTP response, since
 // every caller of this helper is an internal, best-effort side effect, not
@@ -135,7 +136,7 @@ func CreatorGitHubToken(ctx context.Context, identities *postgres.IdentityStore,
 // is merely unusable (missing, undecryptable). Used by pushpr.go's own
 // pushBlockedByMissingGitHubIdentity (review round 2, finding P1) to
 // decide, before a push is even attempted, whether this creator's push is
-// certain to be denied by scmcredentials.go's own step 10: an OIDC-only
+// certain to be denied by the push endpoint (gitpush.go): an OIDC-only
 // creator who has never linked GitHub (this reports true) is exactly that
 // case, and gets a session-visible warning instead of a doomed push
 // attempt (recordPushBlockedNoGitHubIdentity).

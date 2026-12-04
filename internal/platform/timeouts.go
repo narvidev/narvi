@@ -3525,6 +3525,19 @@ type Timeouts struct {
 	// ReviewCheckoutRefetchInterval's value for the same wait.
 	RepoHooksReadyRecheckInterval time.Duration
 
+	// ControlPlanePushReadyRecheckInterval is how far ahead the session
+	// actor arms its dispatch timer while a turn of a session whose
+	// completed turns push waits for its gen's first ready, which says
+	// whether the gen's agent pushes through the control plane's push
+	// endpoint (technical plan §30.4, internal/app/sessionactor's
+	// controlplanepushgate.go): no sandbox is served a write-capable
+	// repository credential, so a gen that cannot push there is replaced
+	// or has its turn refused. The ready itself evaluates the turn again
+	// at once; the timer only keeps a waiting turn looked at when no event
+	// comes. Validate keeps it positive. Not specified in the plan; 10
+	// seconds, RepoHooksReadyRecheckInterval's value for the same wait.
+	ControlPlanePushReadyRecheckInterval time.Duration
+
 	// ReviewCheckoutFailuresBeforeRetire is how many checkouts of one
 	// review turn on one gen may answer failed before the session actor
 	// retires the gen and clears its snapshot, so the next gen boots fresh
@@ -4320,29 +4333,25 @@ type Timeouts struct {
 	// are pushed one after another, so several slow ones can outlast it.
 	// 10 minutes.
 	//
-	// The scm-credentials endpoint reads the same bound for a build
-	// sandbox's push window (technical plan §30.4, sessionactor.
-	// ReadCreatorCredentialWindow): past its boot, the sandbox is served
-	// its session creator's credential only while the stamp is younger
-	// than this, on the database's clock, so a push that never reports
-	// back does not keep that credential on offer for the rest of the gen.
-	// What a slow delivery can still lose to it: the agent asks for a
-	// credential at each repository's git push (each push bounded by
+	// The push endpoint reads the same bound for a push's window
+	// (technical plan §30.4, internal/adapters/inbound/httpapi's
+	// gitpush.go, through sessionactor.ReadCreatorCredentialWindow): it
+	// accepts a push of the session's branch only while the stamp is
+	// younger than this, on the database's clock, so a delivery that never
+	// reports back does not keep the endpoint open for the rest of the gen.
+	// No sandbox holds a write-capable credential to push with otherwise.
+	// What a slow delivery can still lose to it: the agent pushes its
+	// session's repositories one after another (each push bounded by
 	// RepoSHADiscoveryTimeout, RepoCloneTimeout and RepoSHADiscoveryTimeout
-	// again, 5m10s) and caches what it gets for ScmCredentialTTL less
-	// CredentialExpiryBuffer (10 minutes), so a push that starts after this
-	// window still uses a credential fetched inside it while that fetch is
-	// under 10 minutes old. Two repositories pushing at their slowest both
-	// start inside the window (the snapshot mint, one push chain and the
-	// next repository's remote lookup, 6m15s; Validate holds that below
-	// the window by MinTimeoutMargin); a third or later one at its
-	// slowest can start after it with no fresh credential cached. It is
-	// then served the read-only token, its push fails (push_error), and the
-	// next turn's push carries those commits -- unless that push comes
-	// while the agent still caches the read-only token (its 10 minutes),
-	// which fails the same way, once; the first push after that succeeds.
-	// No fixed bound would cover every count, since a session's
-	// repositories are not bounded in number.
+	// again, 5m10s), and the endpoint checks the window when each push
+	// starts. Two repositories pushing at their slowest both start inside
+	// the window (the snapshot mint, one push chain and the next
+	// repository's remote lookup, 6m15s; Validate holds that below the
+	// window by MinTimeoutMargin); a third or later one at its slowest can
+	// start after it. It is then refused, its push fails (push_error), and
+	// the next turn's push carries those commits. No fixed bound would
+	// cover every count, since a session's repositories are not bounded in
+	// number.
 	MCPStatusDeliveryWindow time.Duration
 
 	// -- technical plan §43.20 (the bounded wait, row 182's piece (b)) --
@@ -4937,6 +4946,8 @@ func DefaultTimeouts() Timeouts {
 		ReviewCheckoutFailuresBeforeRetire: 3,                // §21.1; not specified, chosen -- a count of failed checkouts of one turn on one gen, see field doc comment
 		RepoHooksReadyRecheckInterval:      10 * time.Second, // §6.4, §27.1; not specified, chosen -- the look-again of a turn waiting for its gen's first ready, see field doc comment
 
+		ControlPlanePushReadyRecheckInterval: 10 * time.Second, // §30.4; not specified, chosen -- the look-again of a turn waiting for its gen's first ready, see field doc comment
+
 		ReviewCostBudgetServerReadHeaderTimeout: 5 * time.Second, // §26.7/§26.9; not specified, chosen -- matches RepoSHADiscoveryTimeout/CredentialFetchTimeout's own "lightweight, purely local" precedent, see field doc comment
 
 		SandboxSecretFetchTimeout:         10 * time.Second,       // §27.1; not specified, chosen, matches ProviderCredentialFetchTimeout's own reasoning
@@ -5424,6 +5435,8 @@ func (t Timeouts) Validate() error {
 	countMustBePositive("ReviewCheckoutFailuresBeforeRetire", t.ReviewCheckoutFailuresBeforeRetire)
 	// See RepoHooksReadyRecheckInterval's own doc comment.
 	mustBePositive("RepoHooksReadyRecheckInterval", t.RepoHooksReadyRecheckInterval)
+	// See ControlPlanePushReadyRecheckInterval's own doc comment.
+	mustBePositive("ControlPlanePushReadyRecheckInterval", t.ControlPlanePushReadyRecheckInterval)
 	check("ReviewCheckoutTimeout > ReviewCheckoutAttemptCeiling + ReviewCheckoutRefetchInterval",
 		"ReviewCheckoutTimeout", t.ReviewCheckoutTimeout,
 		"ReviewCheckoutAttemptCeiling + ReviewCheckoutRefetchInterval", t.ReviewCheckoutAttemptCeiling()+t.ReviewCheckoutRefetchInterval)
@@ -5563,13 +5576,13 @@ func (t Timeouts) Validate() error {
 		"MCPStatusDeliveryWindow", t.MCPStatusDeliveryWindow,
 		"SnapshotMintTimeout+2*RepoSHADiscoveryTimeout+RepoCloneTimeout+RepoSHAResolutionTimeout+PRCreateTimeout",
 		t.SnapshotMintTimeout+2*t.RepoSHADiscoveryTimeout+t.RepoCloneTimeout+t.RepoSHAResolutionTimeout+t.PRCreateTimeout)
-	// §30.4: the scm-credentials endpoint's push window reads the same
-	// bound (the field's own doc comment), and the agent asks for a
-	// credential at each repository's push. The second repository's push
-	// starts after the snapshot mint, the first repository's remote URL
-	// read, push and head sha read, and its own remote URL read; it must
-	// start inside the window, so a delivery of two repositories at their
-	// slowest is served the creator's credential for both.
+	// §30.4: the push endpoint's window reads the same bound (the
+	// field's own doc comment), and checks it when each repository's push
+	// starts. The second repository's push starts after the snapshot
+	// mint, the first repository's remote URL read, push and head sha
+	// read, and its own remote URL read; it must start inside the window,
+	// so a delivery of two repositories at their slowest is accepted for
+	// both.
 	check("MCPStatusDeliveryWindow > SnapshotMintTimeout + RepoSHADiscoveryTimeout + RepoCloneTimeout + RepoSHADiscoveryTimeout + RepoSHADiscoveryTimeout",
 		"MCPStatusDeliveryWindow", t.MCPStatusDeliveryWindow,
 		"SnapshotMintTimeout+3*RepoSHADiscoveryTimeout+RepoCloneTimeout",

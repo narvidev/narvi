@@ -80,10 +80,12 @@ func seedReadySandbox(ctx context.Context, t *testing.T, pool *pgxpool.Pool, ses
 // this release and booted by a current agent (technical plan §6.4, §27.1):
 // its SESSION_CONFIG told it what this release tells the session now
 // (sessionSkipsRepoHooks over its claim and spec), and its ready advertised
-// capabilities.skipRepoHooks, as every current agent's does. A test that
-// moves a sandbox to ready without a spawn or a ready event models that
-// gen, so a review session's turn is not held by the repository-hooks gate
-// (repohooksgate.go) for facts this test never had the chance to record.
+// capabilities.skipRepoHooks and capabilities.controlPlanePush, as every
+// current agent's does. A test that moves a sandbox to ready without a
+// spawn or a ready event models that gen, so a review session's turn is
+// not held by the repository-hooks gate (repohooksgate.go), nor a live
+// session's by the control-plane push gate (controlplanepushgate.go), for
+// facts this test never had the chance to record.
 func markRepoHooksCapable(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID) {
 	t.Helper()
 	session, err := narvipg.NewSessionStore(pool).Get(ctx, sessionID)
@@ -94,7 +96,7 @@ func markRepoHooksCapable(ctx context.Context, t *testing.T, pool *pgxpool.Pool,
 	if c, err := narvipg.NewGitHubPRSessionStore(pool).GetBySessionID(ctx, sessionID); err == nil {
 		claim = &c
 	}
-	if _, err := pool.Exec(ctx, `UPDATE sandboxes SET skip_repo_hooks_gen = gen,
+	if _, err := pool.Exec(ctx, `UPDATE sandboxes SET skip_repo_hooks_gen = gen, control_plane_push_gen = gen,
 		skip_repo_hooks_told_gen = CASE WHEN $2::boolean THEN gen ELSE NULL END WHERE session_id = $1`,
 		sessionID, sessionSkipsRepoHooks(claim, session.Repos)); err != nil {
 		t.Fatalf("record the gen's skipRepoHooks capability and what it was told: %v", err)

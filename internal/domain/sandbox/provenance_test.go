@@ -14,6 +14,9 @@ func TestEvaluateSnapshotRestore(t *testing.T) {
 
 	floor := sandbox.RestoreFloor{AgentProtocol: "1.25.0", ControlPlaneProtocol: "1.27.3"}
 	runtimeFloor := sandbox.RestoreFloor{AgentProtocol: "1.25.0", RuntimeVersion: "1.14.0", ControlPlaneProtocol: "1.27.3"}
+	// releaseFloor is the floor a restore reads today: an agent older than
+	// the push through the control plane is refused.
+	releaseFloor := sandbox.RestoreFloor{AgentProtocol: sandbox.MinRestorableAgentProtocol, ControlPlaneProtocol: "1.31.0"}
 	recorded := func(protocol, runtime string) sandbox.SnapshotProvenance {
 		return sandbox.SnapshotProvenance{Recorded: true, AgentProtocol: protocol, RuntimeVersion: runtime}
 	}
@@ -51,6 +54,10 @@ func TestEvaluateSnapshotRestore(t *testing.T) {
 		{"runtime floor set, at it", recorded("1.25.0", "1.14.0"), runtimeFloor, compatible},
 		{"runtime floor set, above it", recorded("1.25.0", "1.14.19"), runtimeFloor, compatible},
 		{"runtime floor set, the protocol below its floor first", recorded("1.24.0", "1.14.19"), runtimeFloor, refused(sandbox.ReasonBelowFloor)},
+		{"this release's floor, an agent of 1.30.x", recorded("1.30.2", ""), releaseFloor, refused(sandbox.ReasonBelowFloor)},
+		{"this release's floor, an agent of 1.25.0", recorded("1.25.0", "1.14.19"), releaseFloor, refused(sandbox.ReasonBelowFloor)},
+		{"this release's floor, an agent of 1.31.0", recorded("1.31.0", ""), releaseFloor, compatible},
+		{"this release's floor, nothing recorded", sandbox.SnapshotProvenance{}, releaseFloor, unknown(sandbox.ReasonNotRecorded)},
 		{"runtime floor set, an unreadable protocol stays unknown", recorded("one", "1.13.0"), runtimeFloor, unknown(sandbox.ReasonUnreadable)},
 		{"no floor and no control-plane protocol check nothing", recorded("0.1.0", ""), sandbox.RestoreFloor{}, compatible},
 	}
@@ -70,12 +77,12 @@ func TestEvaluateSnapshotRestore(t *testing.T) {
 // fine".
 func TestEvaluateSnapshotRestore_UnknownIsNeverCompatible(t *testing.T) {
 	t.Parallel()
-	floor := sandbox.RestoreFloor{AgentProtocol: sandbox.MinRestorableAgentProtocol, RuntimeVersion: "1.0.0", ControlPlaneProtocol: "1.25.0"}
+	floor := sandbox.RestoreFloor{AgentProtocol: sandbox.MinRestorableAgentProtocol, RuntimeVersion: "1.0.0", ControlPlaneProtocol: "1.31.0"}
 	for _, p := range []sandbox.SnapshotProvenance{
 		{},
 		{Recorded: true},
 		{Recorded: true, AgentProtocol: "garbage"},
-		{Recorded: true, AgentProtocol: "1.25.0"},
+		{Recorded: true, AgentProtocol: sandbox.MinRestorableAgentProtocol},
 	} {
 		got := sandbox.EvaluateSnapshotRestore(p, floor)
 		if got.State != sandbox.ProvenanceUnknown || got.Reason == "" || got.Restore != sandbox.RestoreWhenProvenanceUnknown {
@@ -85,12 +92,12 @@ func TestEvaluateSnapshotRestore_UnknownIsNeverCompatible(t *testing.T) {
 }
 
 // TestRestoreFloors pins the floors technical plan §35.5b sets: the agent
-// protocol floor is the first protocol that reports at all, and parses,
-// and there is no runtime floor.
+// protocol floor is the first protocol whose agents push through the
+// control plane (§30.4), and parses, and there is no runtime floor.
 func TestRestoreFloors(t *testing.T) {
 	t.Parallel()
-	if _, ok := sandbox.ParseVersion(sandbox.MinRestorableAgentProtocol); !ok || sandbox.MinRestorableAgentProtocol != "1.25.0" {
-		t.Errorf("MinRestorableAgentProtocol = %q, want 1.25.0, parsed", sandbox.MinRestorableAgentProtocol)
+	if _, ok := sandbox.ParseVersion(sandbox.MinRestorableAgentProtocol); !ok || sandbox.MinRestorableAgentProtocol != "1.31.0" {
+		t.Errorf("MinRestorableAgentProtocol = %q, want 1.31.0, parsed", sandbox.MinRestorableAgentProtocol)
 	}
 	if sandbox.MinRestorableRuntimeVersion != "" {
 		t.Errorf("MinRestorableRuntimeVersion = %q, want none", sandbox.MinRestorableRuntimeVersion)

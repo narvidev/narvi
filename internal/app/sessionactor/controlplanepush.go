@@ -13,10 +13,11 @@ import (
 // (Push.viaControlPlane, set by sendPushBestEffort), and the agent pushes
 // to the endpoint with its sandbox bearer, which accepts only the
 // session's own branch during the delivery the control plane started; the
-// creator's credential stays on the control plane. Such a gen is served
-// only the read-only installation token by scm-credentials, whatever it
-// asks for. A gen whose agent predates the capability pushes to the code
-// host as before.
+// creator's credential stays on the control plane. Every gen is served
+// only the read-only installation token by scm-credentials, so a gen
+// whose agent predates the capability cannot push: the control-plane push
+// gate replaces it or refuses its turn (controlplanepushgate.go), and
+// completeProcessingTurn sends it no live push.
 
 // readyAdvertisesControlPlanePush reports whether a ready event advertises
 // capabilities.controlPlanePush. A ready that fails its schema decode
@@ -37,8 +38,10 @@ func readyAdvertisesControlPlanePush(raw json.RawMessage) bool {
 // later ready of the same gen that does not advertise it does not clear
 // it: a newer sandbox connection replaces an older one, so anything
 // holding the gen's bearer could connect and send a ready without it, and
-// a gen that lost the capability that way would be served its creator's
-// credential again. A new gen starts without it.
+// a gen that lost the capability that way was served its creator's
+// credential while that was still served to any sandbox; it is kept
+// sticky so a stray ready cannot get a working gen retired either. A new
+// gen starts without it.
 func ControlPlanePushCapable(row sqlcgen.Sandbox) bool {
 	return row.ControlPlanePushGen != nil && *row.ControlPlanePushGen == row.Gen
 }

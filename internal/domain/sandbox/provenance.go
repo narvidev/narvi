@@ -20,9 +20,14 @@ import (
 const (
 	// MinRestorableAgentProtocol is the oldest sandbox-agent protocol, the
 	// contracts VERSION an agent was compiled with, whose snapshots a
-	// restore accepts. 1.25.0 is the first protocol whose agents report it
-	// at all, so the floor refuses nothing yet.
-	MinRestorableAgentProtocol = "1.25.0"
+	// restore accepts. 1.31.0 is the first protocol whose agents push a
+	// session's branch through the control plane's push endpoint
+	// (technical plan §30.4): no sandbox is served a write-capable
+	// repository credential any more, so an older agent could not push,
+	// and a restore of one would only be replaced at its next turn
+	// (internal/app/sessionactor's controlplanepushgate.go). 1.25.0, the
+	// first protocol whose agents report it at all, was the floor before.
+	MinRestorableAgentProtocol = "1.31.0"
 	// MinRestorableRuntimeVersion is the oldest agent runtime version whose
 	// snapshots a restore accepts; empty for no floor, as now.
 	MinRestorableRuntimeVersion = ""

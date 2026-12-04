@@ -537,6 +537,7 @@ func TestHandleSandboxEvent_ExecutionCompleteCompleted_CompletesTurnAndSendsPush
 	if _, err := sandboxStore.Create(ctx, sessionID); err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
+	markControlPlanePushCapable(ctx, t, pool, sessionID)
 
 	turnStore := narvipg.NewTurnStore(pool)
 	created := createProcessingTurn(ctx, t, turnStore, sessionID)
