@@ -572,7 +572,7 @@ func cloneOne(
 	// githarden's own http.proxy/RepoURLProxyArg doc comments for why a
 	// command-line override for the EXACT clone url always closes this,
 	// even against a repository-authored entry for that same url.
-	topLevel := append(githarden.RepoURLProxyArg(repo.Url), "-c", "credential.helper="+credHelperArg)
+	topLevel := append(githarden.RepoURLProxyArg(repo.Url), CredHelperArgs(credHelperArg)...)
 
 	proc, err := sup.Spawn(supervisor.Spec{
 		Path: "git",
@@ -639,4 +639,16 @@ func CredHelperGitArg() (string, error) {
 		return "", fmt.Errorf("os.Executable: %w", err)
 	}
 	return fmt.Sprintf("!'%s' credential-helper", exePath), nil
+}
+
+// CredHelperArgs is the pair of -c overrides every credentialed git
+// invocation here carries: the helper (credHelperArg, from
+// CredHelperGitArg), and credential.useHttpPath=true, so git hands the
+// helper the URL's path ("owner/repo.git") as well as its host. The helper
+// sends that path to scm-credentials, which mints the read-only
+// installation token for that one repository (technical plan §30.4), and
+// keys its cache on it; for the control plane's own push endpoint the path
+// is that endpoint's, and the helper answers it locally.
+func CredHelperArgs(credHelperArg string) []string {
+	return []string{"-c", "credential.helper=" + credHelperArg, "-c", "credential.useHttpPath=true"}
 }

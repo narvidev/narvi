@@ -137,7 +137,7 @@ func TestPushOneRepo_NonOriginRemote_ValidHTTPSURL_Pushes(t *testing.T) {
 		Branch: "main",
 		Remote: pushTestStrPtr("upstream"),
 	}
-	if _, err := h.pushOneRepo(spec); err != nil {
+	if _, err := h.pushOneRepo(spec, false); err != nil {
 		t.Fatalf("pushOneRepo(%+v) error = %v, want nil (a valid https upstream remote must push)", spec, err)
 	}
 
@@ -186,7 +186,7 @@ func TestPushOneRepo_NonOriginRemote_InvalidRuntimeURLRefusedBeforeSpawn(t *test
 			}
 
 			spec := sandboxws.PushReposElem{Name: "widgets", Branch: "main", Remote: pushTestStrPtr(remoteName)}
-			_, err := h.pushOneRepo(spec)
+			_, err := h.pushOneRepo(spec, false)
 
 			if err == nil {
 				t.Fatalf("pushOneRepo(%+v) error = nil, want a validation error rejecting the runtime-config URL %q", spec, tc.url)
@@ -277,7 +277,7 @@ func TestReadRuntimeRemoteURL_PassesHandlerCredential(t *testing.T) {
 	// doc comment (round-3 review, Q4) for why that distinction is the
 	// entire point here. Its error (if any, from the doomed real push
 	// against example.invalid) is deliberately ignored.
-	_, _ = h.pushOneRepo(spec)
+	_, _ = h.pushOneRepo(spec, false)
 
 	if gotCredCalls != 1 {
 		t.Fatalf("runtimeGitFunc called %d times, want exactly 1", gotCredCalls)

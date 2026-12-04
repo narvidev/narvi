@@ -221,7 +221,7 @@ func TestPushOneRepo_MaliciousInputsRejectedBeforeSpawn(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			before := h.sup.SpawnCount()
-			_, err := h.pushOneRepo(tc.spec)
+			_, err := h.pushOneRepo(tc.spec, false)
 			spawned := h.sup.SpawnCount() - before
 
 			if spawned != 0 {
@@ -291,7 +291,7 @@ func TestPushOneRepo_PathLikeRemoteRejectedBeforeSpawn_RealTwoRepoProof(t *testi
 		Remote: pushTestStrPtr(rogueDir),
 	}
 
-	if _, err := h.pushOneRepo(spec); err == nil {
+	if _, err := h.pushOneRepo(spec, false); err == nil {
 		t.Fatalf("pushOneRepo(%+v) error = nil, want a validation error rejecting the path-like remote", spec)
 	}
 
@@ -461,7 +461,7 @@ func TestPushOneRepo_RefspecShapedBranchRejectedBeforeSpawn(t *testing.T) {
 		t.Run(tc.branch, func(t *testing.T) {
 			spec := sandboxws.PushReposElem{Name: "widgets", Branch: tc.branch}
 			before := h.sup.SpawnCount()
-			_, err := h.pushOneRepo(spec)
+			_, err := h.pushOneRepo(spec, false)
 			if spawned := h.sup.SpawnCount() - before; spawned != 0 {
 				t.Errorf("pushOneRepo(%+v) spawned %d process(es), want 0 -- git ran before the branch was refused", spec, spawned)
 			}

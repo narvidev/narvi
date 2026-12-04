@@ -1,0 +1,172 @@
+package main
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"net/http/cgi"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
+	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
+)
+
+func TestControlPlaneGitURL(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		ws      string
+		want    string
+		wantErr bool
+	}{
+		{ws: "wss://cp.example.test/sessions/s1/ws?type=sandbox", want: "https://cp.example.test/sessions/s1/git/widgets"},
+		{ws: "wss://cp.example.test:8443/sessions/s1/ws", want: "https://cp.example.test:8443/sessions/s1/git/widgets"},
+		{ws: "ws://127.0.0.1:8080/sessions/s1/ws", want: "http://127.0.0.1:8080/sessions/s1/git/widgets"},
+		{ws: "ws://cp.example.test/sessions/s1/ws", wantErr: true},
+		{ws: "https://cp.example.test/sessions/s1/ws", wantErr: true},
+	} {
+		got, err := controlPlaneGitURL(tc.ws, "s1", "widgets")
+		if (err != nil) != tc.wantErr || got != tc.want {
+			t.Errorf("controlPlaneGitURL(%q) = %q, %v; want %q, error %v", tc.ws, got, err, tc.want, tc.wantErr)
+		}
+	}
+}
+
+// TestControlPlanePushHardening_LoopbackHTTPOnly pins the one exception
+// to "git speaks https only" (technical plan §30.4): a push to a loopback
+// http control plane's own push endpoint, a local development control
+// plane reached over ws://, allows http for that invocation; every other
+// endpoint is https only, and a non-loopback http one is refused.
+func TestControlPlanePushHardening_LoopbackHTTPOnly(t *testing.T) {
+	t.Parallel()
+	lastAllow := func(env []string) string {
+		got := ""
+		for _, kv := range env {
+			if v, ok := strings.CutPrefix(kv, "GIT_ALLOW_PROTOCOL="); ok {
+				got = v
+			}
+		}
+		return got
+	}
+	for _, tc := range []struct {
+		url       string
+		wantArgs  string
+		wantAllow string
+		wantErr   bool
+	}{
+		{url: "https://cp.example.test/sessions/s1/git/widgets", wantAllow: "https"},
+		{url: "http://127.0.0.1:8080/sessions/s1/git/widgets", wantArgs: "-c protocol.http.allow=always", wantAllow: "https:http"},
+		{url: "http://localhost:8080/sessions/s1/git/widgets", wantArgs: "-c protocol.http.allow=always", wantAllow: "https:http"},
+		{url: "http://[::1]:8080/sessions/s1/git/widgets", wantArgs: "-c protocol.http.allow=always", wantAllow: "https:http"},
+		{url: "http://cp.example.test/sessions/s1/git/widgets", wantErr: true},
+		{url: "http://127.0.0.1.cp.example.test/sessions/s1/git/widgets", wantErr: true},
+		{url: "ftp://127.0.0.1/sessions/s1/git/widgets", wantErr: true},
+	} {
+		args, env, err := controlPlanePushHardening(tc.url)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("controlPlanePushHardening(%q) = %q, want an error", tc.url, args)
+			}
+			continue
+		}
+		if err != nil || strings.Join(args, " ") != tc.wantArgs || lastAllow(env) != tc.wantAllow {
+			t.Errorf("controlPlanePushHardening(%q) = %q, GIT_ALLOW_PROTOCOL %q, %v; want %q, %q", tc.url, args, lastAllow(env), err, tc.wantArgs, tc.wantAllow)
+		}
+	}
+}
+
+// TestPushOneRepo_ViaControlPlane_RemoteRefusedBeforeSpawn: a push
+// command that sets viaControlPlane and names a remote is refused before
+// any git runs -- the endpoint is the only destination it can mean.
+func TestPushOneRepo_ViaControlPlane_RemoteRefusedBeforeSpawn(t *testing.T) {
+	h := newSeededPushTestHandler(t, t.TempDir(), "widgets")
+	h.cfg.SessionConfig = &sessionconfig.SessionConfig{ControlPlaneWsUrl: "wss://cp.example.test/sessions/s1/ws", SessionId: "s1"}
+	before := h.sup.SpawnCount()
+	_, err := h.pushOneRepo(sandboxws.PushReposElem{Name: "widgets", Branch: "main", Remote: pushTestStrPtr("origin")}, true)
+	if err == nil || !strings.Contains(err.Error(), "names no remote") {
+		t.Fatalf("pushOneRepo = %v, want a refusal naming the remote", err)
+	}
+	if n := h.sup.SpawnCount() - before; n != 0 {
+		t.Fatalf("pushOneRepo spawned %d process(es), want 0", n)
+	}
+}
+
+// TestPushOneRepo_ViaControlPlane_PushesToTheEndpoint: told to push
+// through the control plane, pushOneRepo pushes to the control plane's
+// push endpoint for the repo, not to the repo's own remote (which, here,
+// names a host that does not exist) -- over https, and over http for a
+// loopback ws:// control plane, the one case git is allowed http. The
+// stand-in endpoint asks for no credential, so this exercises the
+// destination and the transport, not the credential helper (the real
+// binary's tests do).
+func TestPushOneRepo_ViaControlPlane_PushesToTheEndpoint(t *testing.T) {
+	out, err := exec.Command("git", "--exec-path").Output()
+	if err != nil {
+		t.Fatalf("git --exec-path: %v", err)
+	}
+	backend := filepath.Join(strings.TrimSpace(string(out)), "git-http-backend")
+	if _, err := os.Stat(backend); err != nil {
+		t.Skipf("git-http-backend not available at %s: %v", backend, err)
+	}
+	for _, tls := range []bool{false, true} {
+		t.Run(map[bool]string{false: "loopback http", true: "https"}[tls], func(t *testing.T) {
+			if tls {
+				t.Setenv("GIT_SSL_NO_VERIFY", "true")
+			}
+			reposParent := t.TempDir()
+			bare := filepath.Join(reposParent, "widgets.git")
+			initBareRepoForPushTest(t, bare)
+			handler := &cgi.Handler{Path: backend, Root: "/", Env: []string{"GIT_HTTP_EXPORT_ALL=1", "GIT_PROJECT_ROOT=" + reposParent}}
+			const prefix = "/sessions/s1/git/widgets"
+			var reached atomic.Int32
+			front := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !strings.HasPrefix(r.URL.Path, prefix+"/") {
+					http.NotFound(w, r)
+					return
+				}
+				reached.Add(1)
+				body, _ := io.ReadAll(r.Body)
+				up := r.Clone(r.Context())
+				up.URL.Path = "/widgets.git" + strings.TrimPrefix(r.URL.Path, prefix)
+				up.Body, up.ContentLength, up.TransferEncoding = io.NopCloser(bytes.NewReader(body)), int64(len(body)), nil
+				handler.ServeHTTP(w, up)
+			})
+			var srv *httptest.Server
+			wsScheme := "ws"
+			if tls {
+				srv, wsScheme = httptest.NewTLSServer(front), "wss"
+			} else {
+				srv = httptest.NewServer(front)
+			}
+			t.Cleanup(srv.Close)
+
+			workspace := t.TempDir()
+			h := newSeededPushTestHandler(t, workspace, "widgets")
+			h.cfg.SessionConfig = &sessionconfig.SessionConfig{
+				ControlPlaneWsUrl: wsScheme + "://" + strings.TrimPrefix(strings.TrimPrefix(srv.URL, "https://"), "http://") + "/sessions/s1/ws?type=sandbox",
+				SessionId:         "s1",
+			}
+			wantOut, err := exec.Command("git", "-C", filepath.Join(workspace, "widgets"), "rev-parse", "HEAD").CombinedOutput()
+			if err != nil {
+				t.Fatalf("rev-parse: %v\n%s", err, wantOut)
+			}
+			sha, err := h.pushOneRepo(sandboxws.PushReposElem{Name: "widgets", Branch: "main"}, true)
+			if err != nil {
+				t.Fatalf("pushOneRepo through the control plane: %v", err)
+			}
+			want := strings.TrimSpace(string(wantOut))
+			gotOut, err := exec.Command("git", "--git-dir="+bare, "rev-parse", "main").CombinedOutput()
+			if err != nil || strings.TrimSpace(string(gotOut)) != want || sha != want {
+				t.Fatalf("endpoint's main = %q (%v), reported %s; want %s", gotOut, err, sha, want)
+			}
+			if n := reached.Load(); n < 2 {
+				t.Fatalf("the endpoint was reached %d times, want the advertisement and the push", n)
+			}
+		})
+	}
+}

@@ -10,6 +10,52 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.31.0]
+
+### sandbox-ws/v1/events.schema.json
+
+- Added: optional boolean `Ready.capabilities.controlPlanePush`: the agent
+  pushes a repo through the control plane's push endpoint when a `push`
+  command sets `viaControlPlane`, authenticating with its sandbox
+  credential, and asks scm-credentials only for a read-only credential
+  scoped to one repository (technical plan §30.4). The control plane
+  records it against the gen, and keeps it for the gen once recorded: a
+  later `ready` of the same gen that does not advertise it does not clear
+  it. Absent means the agent predates it and pushes to the repository's
+  own remote. A property added, not required, grades MINOR (row 2) under
+  both of the events file's directions; the `ready` union member changes
+  only by that property (row 30, recursing into row 2).
+
+### sandbox-ws/v1/commands.schema.json
+
+- Added: optional boolean `Push.viaControlPlane`: the agent pushes each
+  repo to the control plane's push endpoint for that repo,
+  `/sessions/{sessionId}/git/{name}`, rather than to the repo's own
+  remote. The control plane sets it only for a gen whose `ready`
+  advertised `capabilities.controlPlanePush`; the agent then refuses a
+  repo naming a remote other than null. An agent that predates it ignores
+  the key (the generated decoder ignores unknown keys) and pushes to the
+  remote as before; it is never sent one. A property added, not required,
+  grades MINOR (row 2); the `push` union member changes only by that
+  property (row 30, recursing into row 2).
+
+### controlplane/testdata/routes.golden
+
+- Added: `GET /sessions/{sessionID}/git/{repoName}/info/refs` and
+  `POST /sessions/{sessionID}/git/{repoName}/git-receive-pack`, git's
+  smart-HTTP receive-pack service for the session's repo `repoName`,
+  outside `/api` and authenticated by the sandbox credential (HTTP Basic:
+  the gen as the username, the sandbox bearer as the password; `401` with
+  a `WWW-Authenticate: Basic` challenge when it is missing). The endpoint
+  accepts an update of exactly `refs/heads/<branch>` of a live repository,
+  never a deletion, only while the delivery the control plane started is
+  open, and authenticates to the code host with the session creator's
+  credential, which never leaves the control plane. `403` for upload-pack,
+  a review session, a shadow session, a request outside the delivery, or a
+  command the endpoint refuses; `404`, `410`, `403` and `401` for the same
+  sandbox fences as `scm-credentials`. Two routes added grade MINOR
+  (row 41).
+
 ## [1.30.2]
 
 ### rest/v1/dtos.schema.json

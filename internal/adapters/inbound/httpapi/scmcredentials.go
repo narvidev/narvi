@@ -172,9 +172,19 @@ import (
 // said on its own, but a false value never bypasses that resolution --
 // the sandbox cannot request a WRITE-capable credential by omitting this
 // field, only ask (honestly or not) for the strictly safer one.
+//
+// ReadOnly and Path (technical plan §30.4) come from an agent that pushes
+// through the control plane's push endpoint and so never needs a
+// write-capable credential: ReadOnly asks for the read-only installation
+// token whatever the windows say -- like ForceReadOnly, it can only
+// narrow -- and Path, git's own credential path ("owner/repo.git",
+// credential.useHttpPath), names the one session repo the token is minted
+// for. A Path that names no session repo on Host is refused.
 type scmCredentialsRequest struct {
 	Host          string `json:"host"`
 	ForceReadOnly bool   `json:"forceReadOnly,omitempty"`
+	ReadOnly      bool   `json:"readOnly,omitempty"`
+	Path          string `json:"path,omitempty"`
 }
 
 // scmCredentialsResponse mirrors internal/sandboxagent/credentials.
@@ -276,6 +286,14 @@ type ReadOnlyMinter interface {
 //     repo URL on any https host; every credential this endpoint serves
 //     is the supported code host's own, so a request for any other host
 //     is answered with none.
+//     6.3. req.Path is set (an agent that pushes through the control
+//     plane sends git's credential path, "owner/repo.git") and names no
+//     session repo on req.Host, owner and repo compared
+//     case-insensitively -> 403, the SAME generic body. When it names
+//     one, every read-only mint below is scoped to that one repository,
+//     so the "more than one owner" refusal of step 6.5 does not apply to
+//     it: a session whose repos belong to several owners is served one
+//     installation at a time.
 //     6.5. §30.4's own shadow substitution -- a SINGLE, server-side-only
 //     interception covering every session, review session or not
 //     (§30.4(1): "a dedicated test asserts a review session in shadow
@@ -344,6 +362,16 @@ type ReadOnlyMinter interface {
 //     session with no creator (step 8), or whose creator has no usable
 //     GitHub identity or token (step 10), takes this outcome too outside
 //     the windows; inside them it is refused as before.
+//     7.6. Inside step 7.5, after the creator recheck: a request with
+//     req.ReadOnly set, or from a gen whose ready advertised it pushes
+//     through the control plane (sessionactor.ControlPlanePushCapable,
+//     recorded for the gen and never cleared by a later ready of it),
+//     takes step 7's outcome whatever the windows say: the read-only
+//     installation token, unrecorded. Such an agent pushes through the
+//     control plane's push endpoint (gitpush.go), which holds the
+//     creator's credential on the server, so the sandbox has no use for
+//     it. A not-installed repository is warned about only while the gen
+//     boots, when it clones.
 //  8. The session's own created_by is NULL -> 403, the SAME generic body
 //     as steps 6/9/10 -- no bot/service-account fallback exists (§8.11),
 //     nothing further to even check once a session has no creator at all.
@@ -532,6 +560,21 @@ func ScmCredentials(
 			return
 		}
 
+		// Path scoping (this func's own doc comment step 6.3): a request
+		// that names a repository is served, if at all, for that one
+		// session repo only.
+		var pathRepo *ownerRepo
+		if req.Path != "" {
+			repo, ok := sessionRepoForPath(sessionRow.Repos, req.Host, req.Path)
+			if !ok {
+				logger.Warn("httpapi: scm-credentials: rejecting: requested path names no session repo on this host",
+					"requested_host", req.Host, "requested_path", req.Path)
+				writeError(w, http.StatusForbidden, "no usable git credential for this session")
+				return
+			}
+			pathRepo = &repo
+		}
+
 		// §30.4's own shadow substitution (this func's own doc comment
 		// step 6.5): a SINGLE interception, server-side only, ahead of
 		// every other branch below -- the review-session rule (step 7)
@@ -627,7 +670,7 @@ func ScmCredentials(
 		// them, never served even the read-only token. A session with no
 		// creator has no one to re-check; inside the windows step 8
 		// refuses it, outside them it takes the read-only branch.
-		outsideWindow := false
+		outsideWindow, requestedReadOnly := false, false
 		if !readOnly {
 			if sessionRow.CreatedBy.Valid && !creatorStillEligible(ctx, w, logger, users, sessionRow.CreatedBy) {
 				return
@@ -647,7 +690,14 @@ func ScmCredentials(
 				writeError(w, http.StatusInternalServerError, "internal error")
 				return
 			}
-			if !window.Open() {
+			switch {
+			case req.ReadOnly || sessionactor.ControlPlanePushCapable(sandboxRow):
+				// An agent that pushes through the control plane
+				// (step 7.6): the read-only token, unrecorded, and a
+				// not-installed warning only while the gen boots, the
+				// one time it clones.
+				readOnly, requestedReadOnly, outsideWindow = true, true, !window.Boot
+			case !window.Open():
 				readOnly, outsideWindow = true, true
 			}
 		}
@@ -657,6 +707,8 @@ func ScmCredentials(
 		switch {
 		case review:
 			readOnlyReason = "review session"
+		case requestedReadOnly:
+			readOnlyReason = "the gen pushes through the control plane"
 		case outsideWindow:
 			readOnlyReason = "outside the boot and push windows"
 		}
@@ -668,6 +720,12 @@ func ScmCredentials(
 			// reason that actually applies -- "spans more than one
 			// owner" is false when the count is zero.
 			switch {
+			case pathRepo != nil:
+				// Scoped to the one repository the request names, so a
+				// session whose repos span several owners is served one
+				// installation at a time.
+				hostReposByOwner = map[string][]string{pathRepo.owner: {pathRepo.repo}}
+				hostRepoFullNames = []string{pathRepo.owner + "/" + pathRepo.repo}
 			case len(hostReposByOwner) == 0:
 				logger.Warn("httpapi: scm-credentials: rejecting: no repo on this host could be read as owner/repo, so no read-only credential can be scoped; serving none",
 					"requested_host", req.Host)
@@ -1026,6 +1084,42 @@ func sessionHasRepoHost(rawRepos []byte, host string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// ownerRepo is one session repo's owner and name, as its URL spells them.
+type ownerRepo struct {
+	owner string
+	repo  string
+}
+
+// sessionRepoForPath finds the session repo on host that path names: git's
+// credential path for it, "owner/repo.git" or "owner/repo", leading and
+// trailing slashes aside, compared case-insensitively, as the code host
+// compares them. It returns the repo as the session's URL spells it.
+func sessionRepoForPath(rawRepos []byte, host, path string) (ownerRepo, bool) {
+	trimmed := strings.TrimSuffix(strings.Trim(path, "/"), ".git")
+	wantOwner, wantRepo, ok := strings.Cut(trimmed, "/")
+	if !ok || wantOwner == "" || wantRepo == "" || strings.Contains(wantRepo, "/") {
+		return ownerRepo{}, false
+	}
+	var repos []sessionconfig.SessionConfigReposElem
+	if err := json.Unmarshal(rawRepos, &repos); err != nil {
+		return ownerRepo{}, false
+	}
+	for _, repo := range repos {
+		parsed, err := url.Parse(repo.Url)
+		if err != nil || !strings.EqualFold(parsed.Host, host) {
+			continue
+		}
+		owner, name, err := reposource.ParseOwnerRepo(repo.Url)
+		if err != nil {
+			continue
+		}
+		if strings.EqualFold(owner, wantOwner) && strings.EqualFold(name, wantRepo) {
+			return ownerRepo{owner: owner, repo: name}, true
+		}
+	}
+	return ownerRepo{}, false
 }
 
 // supportedSourceControlHost reports whether host case-insensitively

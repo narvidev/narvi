@@ -72,6 +72,9 @@ type Bridge struct {
 	// skipRepoHooks: every ready advertises capabilities.skipRepoHooks
 	// (AdvertiseSkipRepoHooks).
 	skipRepoHooks bool
+	// controlPlanePush: every ready advertises
+	// capabilities.controlPlanePush (AdvertiseControlPlanePush).
+	controlPlanePush bool
 
 	dialURL      string
 	sandboxToken string
@@ -201,6 +204,15 @@ type Bridge struct {
 // whose ready does not. Call it once, before Run.
 func (b *Bridge) AdvertiseSkipRepoHooks() {
 	b.skipRepoHooks = true
+}
+
+// AdvertiseControlPlanePush makes every ready this Bridge sends advertise
+// capabilities.controlPlanePush: the agent it serves pushes through the
+// control plane's push endpoint when a push command sets viaControlPlane,
+// and asks scm-credentials only for a read-only credential scoped to one
+// repository (technical plan §30.4). Call it once, before Run.
+func (b *Bridge) AdvertiseControlPlanePush() {
+	b.controlPlanePush = true
 }
 
 // SetLifetimeDeadline records the instant the sandbox's provider stated it

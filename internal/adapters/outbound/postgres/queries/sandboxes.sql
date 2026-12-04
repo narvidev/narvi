@@ -430,6 +430,13 @@ WHERE sandboxes.session_id = sqlc.arg('session_id')
 -- migrations/000174_sandbox_skip_repo_hooks_gen.up.sql): the session actor
 -- sends a turn of a session that boots without the repository's hooks
 -- only to a gen whose latest ready advertised it (repohooksgate.go).
+-- It records capabilities.controlPlanePush against the gen too
+-- (control_plane_push_gen, migrations/000182_sandbox_control_plane_push_gen.up.sql),
+-- but sticky within the gen: a ready that does not advertise it keeps a
+-- value already recorded for this gen, since a newer connection replaces
+-- an older one and anything holding the gen's bearer could send such a
+-- ready (internal/app/sessionactor/controlplanepush.go). A value recorded
+-- for an earlier gen is cleared.
 -- Guarded on gen like MarkSandboxBootEvidence: a ready of any other gen
 -- counts nothing and records nothing, so the capability can only ever be
 -- recorded for the gen that is live.
@@ -438,6 +445,11 @@ SET ready_seq = ready_seq + 1,
     prompt_receipt_gen = CASE WHEN sqlc.arg('prompt_receipt')::boolean THEN gen ELSE NULL END,
     review_checkout_gen = CASE WHEN sqlc.arg('review_checkout')::boolean THEN gen ELSE NULL END,
     skip_repo_hooks_gen = CASE WHEN sqlc.arg('skip_repo_hooks')::boolean THEN gen ELSE NULL END,
+    control_plane_push_gen = CASE
+        WHEN sqlc.arg('control_plane_push')::boolean THEN gen
+        WHEN control_plane_push_gen = gen THEN gen
+        ELSE NULL
+    END,
     agent_max_frame_bytes = sqlc.narg('max_frame_bytes')::integer,
     agent_max_frame_bytes_gen = CASE WHEN sqlc.narg('max_frame_bytes')::integer IS NULL THEN NULL ELSE gen END,
     updated_at = now()

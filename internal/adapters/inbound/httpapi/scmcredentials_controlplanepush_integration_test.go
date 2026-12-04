@@ -1,0 +1,165 @@
+//go:build integration
+
+package httpapi_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
+	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+)
+
+// This file pins scm-credentials for an agent that pushes through the
+// control plane's push endpoint (technical plan §30.4): such an agent
+// asks for the read-only token (readOnly) for one repository (path), and
+// a gen that advertised it is served nothing else, even inside the boot
+// and push windows in which a build sandbox used to be served its
+// creator's credential.
+
+// postScmCredentialsBody posts body as sessionID's sandbox at gen 1.
+func postScmCredentialsBody(t *testing.T, r testRig, sessionID pgtype.UUID, body string) (int, scmCredResponse) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, r.server.URL+"/sessions/"+sessionID.String()+"/scm-credentials", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer sandbox-bearer-token")
+	req.Header.Set("X-Sandbox-Gen", "1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var got scmCredResponse
+	_ = json.NewDecoder(resp.Body).Decode(&got)
+	return resp.StatusCode, got
+}
+
+// cpPushSession is a live build session with a creator, one repo, and a
+// sandbox inside its push window (and, booting, inside its boot window
+// too), so the creator's credential would be served but for what is
+// under test.
+func cpPushSession(ctx context.Context, t *testing.T, minter *fakeReadOnlyMinter, reposJSON string) (testRig, sqlcgen.Session) {
+	t.Helper()
+	rig := newTestRig(t, func(r *testRig) { r.readOnlyMinter = minter })
+	session := createSessionWithGitHubIdentityAndRepos(ctx, t, rig, windowCreatorToken, reposJSON)
+	createBootingSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	pushDecided(false).apply(ctx, t, rig, session.ID)
+	deliveryStarted.apply(ctx, t, rig, session.ID)
+	return rig, session
+}
+
+func cpPushRepos(i int) (string, string) {
+	repo := fmt.Sprintf("cp-push-%d-%d", i, time.Now().UnixNano())
+	return repo, `[{"name":"` + repo + `","url":"https://github.com/cp-owner/` + repo + `.git","branch":"feature-x"}]`
+}
+
+func TestScmCredentials_ReadOnlyRequest_ServesInstallationToken(t *testing.T) {
+	ctx := context.Background()
+	minter := newFakeReadOnlyMinter()
+	repo, repos := cpPushRepos(1)
+	rig, session := cpPushSession(ctx, t, minter, repos)
+
+	// Without readOnly, inside both windows: the creator's credential.
+	if status, got := postScmCredentialsBody(t, rig, session.ID, `{"host":"github.com"}`); status != http.StatusOK || got.Password != windowCreatorToken {
+		t.Fatalf("without readOnly: status %d, password %q; want the creator's credential", status, got.Password)
+	}
+	status, got := postScmCredentialsBody(t, rig, session.ID, `{"host":"github.com","readOnly":true}`)
+	if status != http.StatusOK || got.Password != minter.Token.Value {
+		t.Fatalf("with readOnly: status %d, password %q; want the read-only installation token", status, got.Password)
+	}
+	if minter.CallCount != 1 || minter.SawOwner != "cp-owner" || strings.Join(minter.SawRepoNames, ",") != repo {
+		t.Fatalf("minter called %d times for %s %v", minter.CallCount, minter.SawOwner, minter.SawRepoNames)
+	}
+	rows, err := narvipg.NewShadowSCMWriteStore(rig.pool).ListForRepo(ctx, "cp-owner/"+repo, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("%d shadow ledger rows, want none: an agent's read-only request is no shadow substitution", len(rows))
+	}
+}
+
+func TestScmCredentials_ControlPlanePushGen_NeverServesCreatorToken(t *testing.T) {
+	ctx := context.Background()
+	minter := newFakeReadOnlyMinter()
+	_, repos := cpPushRepos(2)
+	rig, session := cpPushSession(ctx, t, minter, repos)
+	if err := rig.sandboxes.RecordReady(ctx, session.ID, 1, false, false, false, true, nil); err != nil {
+		t.Fatalf("record the capable ready: %v", err)
+	}
+	// A later ready of the gen that does not advertise it, as anything
+	// holding the bearer could send, changes nothing.
+	if err := rig.sandboxes.RecordReady(ctx, session.ID, 1, false, false, false, false, nil); err != nil {
+		t.Fatalf("record the later ready: %v", err)
+	}
+	for _, body := range []string{`{"host":"github.com"}`, `{"host":"github.com","forceReadOnly":false,"readOnly":false}`} {
+		status, got := postScmCredentialsBody(t, rig, session.ID, body)
+		if got.Password == windowCreatorToken {
+			t.Fatalf("%s: the capable gen was served its creator's credential", body)
+		}
+		if status != http.StatusOK || got.Password != minter.Token.Value {
+			t.Fatalf("%s: status %d, password %q; want the read-only installation token", body, status, got.Password)
+		}
+	}
+}
+
+func TestScmCredentials_PathScopesMintToOneRepo(t *testing.T) {
+	ctx := context.Background()
+	minter := newFakeReadOnlyMinter()
+	suffix := time.Now().UnixNano()
+	repos := fmt.Sprintf(`[{"name":"a","url":"https://github.com/owner-one/alpha-%d.git","branch":"feature-x"},`+
+		`{"name":"b","url":"https://github.com/owner-two/Beta-%d.git","branch":"feature-x"}]`, suffix, suffix)
+	rig, session := cpPushSession(ctx, t, minter, repos)
+
+	// Without a path, two owners cannot be served one read-only token.
+	if status, _ := postScmCredentialsBody(t, rig, session.ID, `{"host":"github.com","readOnly":true}`); status != http.StatusForbidden {
+		t.Fatalf("no path, two owners: status %d, want 403", status)
+	}
+	for _, tc := range []struct {
+		path      string
+		wantOwner string
+		wantRepo  string
+	}{
+		{path: fmt.Sprintf("owner-one/alpha-%d.git", suffix), wantOwner: "owner-one", wantRepo: fmt.Sprintf("alpha-%d", suffix)},
+		{path: fmt.Sprintf("OWNER-TWO/beta-%d", suffix), wantOwner: "owner-two", wantRepo: fmt.Sprintf("Beta-%d", suffix)},
+	} {
+		status, got := postScmCredentialsBody(t, rig, session.ID, fmt.Sprintf(`{"host":"github.com","readOnly":true,"path":%q}`, tc.path))
+		if status != http.StatusOK || got.Password != minter.Token.Value {
+			t.Fatalf("path %s: status %d, password %q; want the read-only token", tc.path, status, got.Password)
+		}
+		if minter.SawOwner != tc.wantOwner || strings.Join(minter.SawRepoNames, ",") != tc.wantRepo {
+			t.Fatalf("path %s: minted for %s %v, want %s [%s]", tc.path, minter.SawOwner, minter.SawRepoNames, tc.wantOwner, tc.wantRepo)
+		}
+	}
+}
+
+func TestScmCredentials_PathNotASessionRepo_Refused(t *testing.T) {
+	ctx := context.Background()
+	minter := newFakeReadOnlyMinter()
+	repo, repos := cpPushRepos(3)
+	rig, session := cpPushSession(ctx, t, minter, repos)
+	for _, path := range []string{"cp-owner/other.git", "other-owner/" + repo + ".git", "cp-owner", "cp-owner/" + repo + "/extra", "/"} {
+		for _, body := range []string{
+			fmt.Sprintf(`{"host":"github.com","readOnly":true,"path":%q}`, path),
+			fmt.Sprintf(`{"host":"github.com","path":%q}`, path),
+		} {
+			status, got := postScmCredentialsBody(t, rig, session.ID, body)
+			if status != http.StatusForbidden || got.Password != "" {
+				t.Fatalf("%s: status %d, password %q; want 403 and nothing", body, status, got.Password)
+			}
+		}
+	}
+	if minter.CallCount != 0 {
+		t.Fatalf("minter called %d times, want never", minter.CallCount)
+	}
+}

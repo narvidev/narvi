@@ -44,8 +44,12 @@ const maxScmCredentialsResponseSize = 1 << 20 // 1 MiB
 // hands back, never widen it: CP's own egress-mode resolution runs
 // independently either way, so a sandbox that lies about its own boot
 // mode gains nothing by omitting this.
+//
+// path (technical plan §30.4) is git's credential path for the request,
+// "owner/repo.git" (credential.useHttpPath), sent so the control plane
+// mints the read-only installation token for that one repository.
 type CredentialFetcher interface {
-	Fetch(ctx context.Context, sessionID, sandboxToken string, gen int, host string, forceReadOnly bool) (Credential, error)
+	Fetch(ctx context.Context, sessionID, sandboxToken string, gen int, host, path string, forceReadOnly bool) (Credential, error)
 }
 
 // CPClient is the credential helper's CP client: it POSTs to control
@@ -86,9 +90,30 @@ func (e *InvalidControlPlaneWsURLError) Unwrap() error { return e.Err }
 // by this Step), so this is a documented, reasoned derivation, not
 // something the contract itself pins.
 func NewCPClient(controlPlaneWsURL string, timeout time.Duration) (CPClient, error) {
+	origin, err := ControlPlaneOrigin(controlPlaneWsURL)
+	if err != nil {
+		return CPClient{}, err
+	}
+	return CPClient{
+		baseURL:    origin.Scheme + "://" + origin.Host,
+		httpClient: &http.Client{Timeout: timeout},
+	}, nil
+}
+
+// Origin is the scheme and host (port included, as the URL spells it) of
+// the control plane's HTTP side.
+type Origin struct {
+	Scheme string
+	Host   string
+}
+
+// ControlPlaneOrigin derives the control plane's HTTP origin from
+// controlPlaneWsUrl the way NewCPClient does: wss becomes https, and ws
+// becomes http only for a loopback host.
+func ControlPlaneOrigin(controlPlaneWsURL string) (Origin, error) {
 	parsed, err := url.Parse(controlPlaneWsURL)
 	if err != nil {
-		return CPClient{}, &InvalidControlPlaneWsURLError{Value: controlPlaneWsURL, Err: err}
+		return Origin{}, &InvalidControlPlaneWsURLError{Value: controlPlaneWsURL, Err: err}
 	}
 
 	var httpScheme string
@@ -104,23 +129,20 @@ func NewCPClient(controlPlaneWsURL string, timeout time.Duration) (CPClient, err
 		// amplifies the CRLF-injection defense above from "requires a
 		// compromised CP" to "requires only network position."
 		if !isLoopbackHost(parsed.Host) {
-			return CPClient{}, &InvalidControlPlaneWsURLError{
+			return Origin{}, &InvalidControlPlaneWsURLError{
 				Value: controlPlaneWsURL,
 				Err:   errors.New("plaintext ws:// is only allowed for a loopback host (127.0.0.1/::1/localhost); a real control plane must use wss://"),
 			}
 		}
 		httpScheme = "http"
 	default:
-		return CPClient{}, &InvalidControlPlaneWsURLError{
+		return Origin{}, &InvalidControlPlaneWsURLError{
 			Value: controlPlaneWsURL,
 			Err:   fmt.Errorf("unrecognized scheme %q, want ws or wss", parsed.Scheme),
 		}
 	}
 
-	return CPClient{
-		baseURL:    httpScheme + "://" + parsed.Host,
-		httpClient: &http.Client{Timeout: timeout},
-	}, nil
+	return Origin{Scheme: httpScheme, Host: parsed.Host}, nil
 }
 
 // isLoopbackHost reports whether hostport's host component (a bare
@@ -148,9 +170,17 @@ func isLoopbackHost(hostport string) bool {
 // ForceReadOnly (§30.4(2)) mirrors CredentialFetcher's own doc comment
 // above -- omitted (rather than sent false) when not set, matching every
 // other boolean wire field in this codebase's own established convention.
+//
+// ReadOnly and Path (technical plan §30.4): this agent pushes through the
+// control plane's push endpoint, so it never needs a write-capable
+// repository credential and always asks for the read-only installation
+// token, scoped by Path to the one repository git is talking to. A
+// control plane that predates them ignores both.
 type scmCredentialsRequest struct {
 	Host          string `json:"host"`
 	ForceReadOnly bool   `json:"forceReadOnly,omitempty"`
+	ReadOnly      bool   `json:"readOnly,omitempty"`
+	Path          string `json:"path,omitempty"`
 }
 
 // scmCredentialsResponse is this Step's own invented, documented response
@@ -177,14 +207,14 @@ type scmCredentialsResponse struct {
 // a validation-failure response is exactly the kind of body that can echo
 // request/secret data back verbatim, and this error can end up logged.
 // Only the HTTP status and a generic, fixed description ever surface.
-func (c CPClient) Fetch(ctx context.Context, sessionID, sandboxToken string, gen int, host string, forceReadOnly bool) (Credential, error) {
-	reqBody, err := json.Marshal(scmCredentialsRequest{Host: host, ForceReadOnly: forceReadOnly})
+func (c CPClient) Fetch(ctx context.Context, sessionID, sandboxToken string, gen int, host, path string, forceReadOnly bool) (Credential, error) {
+	reqBody, err := json.Marshal(scmCredentialsRequest{Host: host, ForceReadOnly: forceReadOnly, ReadOnly: true, Path: path})
 	if err != nil {
 		return Credential{}, fmt.Errorf("credentials: encode scm-credentials request: %w", err)
 	}
 
-	path := fmt.Sprintf("%s/sessions/%s/scm-credentials", c.baseURL, url.PathEscape(sessionID))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(reqBody))
+	endpoint := fmt.Sprintf("%s/sessions/%s/scm-credentials", c.baseURL, url.PathEscape(sessionID))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(reqBody))
 	if err != nil {
 		return Credential{}, fmt.Errorf("credentials: build scm-credentials request: %w", err)
 	}

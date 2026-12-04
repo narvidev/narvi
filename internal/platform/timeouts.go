@@ -1030,6 +1030,20 @@ type Timeouts struct {
 	// plan; chosen as 15min.
 	ScmCredentialTTL time.Duration
 
+	// GitPushProxyTimeout bounds one request the control plane's push
+	// endpoint (internal/adapters/inbound/httpapi's gitpush.go, technical
+	// plan §30.4) makes to the code host's git smart-HTTP service on a
+	// sandbox's behalf: the ref advertisement, or the push itself, its
+	// pack streamed through. The sandbox's own `git push` is bounded by
+	// RepoCloneTimeout, so the agent decides when a push is too slow, and a
+	// client that gives up cancels the code host request through the
+	// request's context; this is the backstop for a code host that stops
+	// answering while the client still waits. Validate keeps it at least
+	// MinTimeoutMargin above RepoCloneTimeout, so it never cuts a push the
+	// agent would still wait for. Read only by gitpush.go. Not specified in
+	// the plan; chosen as 5m30s.
+	GitPushProxyTimeout time.Duration
+
 	// PRCreateTimeout bounds a single internal/app/ports.SourceControl.
 	// CreatePR call (internal/adapters/outbound/githubapi's own real POST
 	// to api.github.com, called by app/sessionactor's own
@@ -4738,6 +4752,8 @@ func DefaultTimeouts() Timeouts {
 		ScmCredentialTTL:          15 * time.Minute, // not specified; chosen (comfortably exceeds a single push + the 5-min sandbox-side cache buffer)
 		PRCreateTimeout:           30 * time.Second, // not specified; chosen (generous for a single GitHub REST API POST)
 
+		GitPushProxyTimeout: 5*time.Minute + 30*time.Second, // §30.4; not specified, chosen -- RepoCloneTimeout plus MinTimeoutMargin, see field doc comment
+
 		OpenCodeSSEReconnectInterval: 2 * time.Second,  // not specified; chosen, deliberately short relative to SSEInactivityTimeout
 		OpenCodeRequestTimeout:       30 * time.Second, // not specified; chosen, bounds every doJSON call except the persistent SSE connection
 
@@ -5509,6 +5525,12 @@ func (t Timeouts) Validate() error {
 	mustBePositive("MCPStatusScheduledMargin", t.MCPStatusScheduledMargin)
 	withinStatusDelayBounds("MCPStatusDelayAwaitingHuman", t.MCPStatusDelayAwaitingHuman)
 	withinStatusDelayBounds("MCPStatusDelaySettled", t.MCPStatusDelaySettled)
+
+	// §30.4: the push endpoint's request to the code host outlasts the
+	// sandbox's own `git push`, so the agent, not the endpoint, decides
+	// when a push is too slow. See GitPushProxyTimeout's own doc comment.
+	check("GitPushProxyTimeout > RepoCloneTimeout",
+		"GitPushProxyTimeout", t.GitPushProxyTimeout, "RepoCloneTimeout", t.RepoCloneTimeout)
 
 	// §43.20: a completed turn's push and pull request read as delivering
 	// only within MCPStatusDeliveryWindow of the turn's completion (the

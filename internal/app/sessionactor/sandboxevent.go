@@ -517,10 +517,12 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 		// gen whose latest ready did; and whether it advertised it honours
 		// SESSION_CONFIG's skipRepoHooks (§6.4, §27.1, repohooksgate.go): a
 		// turn of a session that boots without the repository's hooks is
-		// sent only to a gen whose latest ready did.
+		// sent only to a gen whose latest ready did. And it records whether
+		// the gen pushes through the control plane (technical plan §30.4,
+		// controlplanepush.go), which a later ready of the gen never clears.
 		if cmd.Type == "ready" {
 			if err := a.stores.sandbox.WithTx(tx).RecordReady(ctx, a.sessionID, row.Gen,
-				readyAdvertisesPromptReceipt(cmd.Raw), readyAdvertisesReviewCheckout(cmd.Raw), readyAdvertisesSkipRepoHooks(cmd.Raw), readyStatedMaxFrameBytes(cmd.Raw)); err != nil {
+				readyAdvertisesPromptReceipt(cmd.Raw), readyAdvertisesReviewCheckout(cmd.Raw), readyAdvertisesSkipRepoHooks(cmd.Raw), readyAdvertisesControlPlanePush(cmd.Raw), readyStatedMaxFrameBytes(cmd.Raw)); err != nil {
 				return fmt.Errorf("sessionactor: record the ready: %w", err)
 			}
 		}
