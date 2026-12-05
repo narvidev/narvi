@@ -64,7 +64,7 @@ var stepRefPins = []stepRefPin{
 	{"docs/DECISIONS.md", "109", "kb_search — **routed out**"},
 	{"docs/DECISIONS.md", "180", "the MCP surface: entry point, transport, and the tools it exposes"},
 	{"docs/DECISIONS.md", "108", "mode B: index & retrieval — **routed out**"},
-	{"docs/DECISIONS.md", "141", "the broken-contract backstop"},
+	{"docs/DECISIONS.md", "141", "the broken-contract backstop (PR 1 of 3 shipped: the backstop and the one reminder for the verdict contract, the narrowed request's answer)"},
 	{"docs/DECISIONS.md", "142", "base-branch gate, retarget lane, write-time refusals"},
 	{"docs/DECISIONS.md", "143", "outcome reporting and the structural cycle guard"},
 	{"docs/DECISIONS.md", "152", "no un-entitlement, ever"},
