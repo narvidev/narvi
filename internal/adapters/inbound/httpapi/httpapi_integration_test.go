@@ -51,6 +51,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/chatgptlink"
 	"github.com/narvidev/narvi/internal/app/findingposition"
 	apppa "github.com/narvidev/narvi/internal/app/platformanalytics"
+	appplatformswitch "github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	appreviewtriage "github.com/narvidev/narvi/internal/app/reviewtriage"
@@ -191,6 +192,12 @@ type testRig struct {
 	// separate from outbound above so the result tests' own token stays
 	// distinguishable; nil in a test proving the outbound-off degradation.
 	resultOutbound *platform.GitHubOutboundConfig
+	// githubSwitches reads GitHub outbound's runtime off (§40.2's
+	// amendment) for the review and result routes, as the composition root
+	// hands them its Reader; nil reads outbound and resultOutbound as
+	// configured. A test proving the runtime-off path sets a Reader and
+	// turns the switch off.
+	githubSwitches appplatformswitch.GitHubOutboundSwitch
 
 	// resultSourceControl is the code host GET /api/sessions/{sessionID}/
 	// result reads a verdict's freshness from (technical plan §43.20) -- nil
@@ -624,6 +631,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 			ReviewVerdicts: rig.reviewVerdicts,
 			SourceControl:  rig.resultSourceControl,
 			Outbound:       rig.resultOutbound,
+			Switches:       rig.githubSwitches,
 			Timeouts:       rig.resultTimeouts,
 		}))
 		r.Get("/{sessionID}/events", httpapi.ListEvents(rig.sessions, rig.events))
@@ -664,7 +672,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 		// SizeExclusions is the deployment's default size patterns, the
 		// value serve.go wires from platform.Config when
 		// NARVI_REVIEW_SIZE_EXCLUDED_PATHS is unset.
-		r.Post("/{sessionID}/review/retrigger", httpapi.RetriggerReview(rig.pool, rig.sessions, rig.turns, rig.plans, rig.auditLog, rig.registry, turnguard.New(rig.pool, nil, false), rig.prSessions, rig.diffFetcher, rig.reviewFindings, rig.falsePositivePatterns, rig.reviewVerdicts, nil, rig.outbound, platform.DefaultTimeouts(), appreviewtriage.Deps{RepoSettings: rig.repoSettings, ReviewVerdicts: rig.reviewVerdicts, SizeExclusions: domainreviewtriage.DefaultSizeExclusions()}, ""))
+		r.Post("/{sessionID}/review/retrigger", httpapi.RetriggerReview(rig.pool, rig.sessions, rig.turns, rig.plans, rig.auditLog, rig.registry, turnguard.New(rig.pool, nil, false), rig.prSessions, rig.diffFetcher, rig.reviewFindings, rig.falsePositivePatterns, rig.reviewVerdicts, nil, rig.outbound, rig.githubSwitches, platform.DefaultTimeouts(), appreviewtriage.Deps{RepoSettings: rig.repoSettings, ReviewVerdicts: rig.reviewVerdicts, SizeExclusions: domainreviewtriage.DefaultSizeExclusions()}, ""))
 		// review readout (§26.1's merge readout, §12.2 item 2) -- see
 		// reviewreadout.go's own doc comment. rig.diffFetcher/rig.
 		// positionResolver default nil, mirroring review/retrigger's own
@@ -672,7 +680,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 		// construction); a test exercising the live-fetch title/visualQa
 		// path or the relocation fallback overrides them via newTestRig's
 		// own mutate func.
-		r.Get("/{sessionID}/review", httpapi.GetReviewReadout(rig.sessions, rig.prSessions, reviewVerdictDeps, rig.reviewFindings, rig.turns, rig.diffFetcher, rig.positionResolver, rig.sentinelFixes, rig.handoffSentinelRuns, rig.outbound, platform.DefaultTimeouts()))
+		r.Get("/{sessionID}/review", httpapi.GetReviewReadout(rig.sessions, rig.prSessions, reviewVerdictDeps, rig.reviewFindings, rig.turns, rig.diffFetcher, rig.positionResolver, rig.sentinelFixes, rig.handoffSentinelRuns, rig.outbound, rig.githubSwitches, platform.DefaultTimeouts()))
 		// review/findings/{identityHash}/rebut + apply-suggestion (§8.2)
 		// -- see reviewfindings.go's own doc comment.
 		r.Post("/{sessionID}/review/findings/{identityHash}/rebut", httpapi.RebutReviewFinding(rig.sessions, rig.prSessions, rig.reviewFindings, rig.auditLog))
@@ -795,7 +803,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	// review/verdict ("server-side verdict", §8.2/§5.2) is mounted
 	// the SAME way -- see reviewverdict.go's own doc comment.
 	router.Post("/sessions/{sessionID}/review/verdict",
-		httpapi.PostReviewVerdict(rig.pool, rig.sandboxes, rig.sessions, rig.prSessions, rig.repoSettings, rig.reviewFindings, rig.sentinelFixes, rig.outbox, rig.reviewVerdicts, rig.turns, rig.events, rig.botHandle, rig.outbound, rig.diffFetcher, rig.positionResolver, platform.DefaultTimeouts(), false))
+		httpapi.PostReviewVerdict(rig.pool, rig.sandboxes, rig.sessions, rig.prSessions, rig.repoSettings, rig.reviewFindings, rig.sentinelFixes, rig.outbox, rig.reviewVerdicts, rig.turns, rig.events, rig.botHandle, rig.outbound, rig.githubSwitches, rig.diffFetcher, rig.positionResolver, platform.DefaultTimeouts(), false))
 	// workflow/step-outcome ("workflow execution engine", §25.6)
 	// is mounted the SAME way -- see workflowstepoutcome.go's own doc
 	// comment.

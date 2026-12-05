@@ -128,17 +128,19 @@ func Effective(s Switch, configured bool, offs Offs, read bool) bool {
 }
 
 // writable is every switch an administrator may turn off or clear at
-// runtime. GitHub outbound is left out until every bot-call site reads it:
-// until then a runtime off of it would hold the outbox's GitHub rows while
-// the auto-merge and release workers and the request-time bot reads went
-// on.
+// runtime: a switch joins it once every site it gates reads it at
+// runtime, so that its runtime off stops all the environment's off stops.
+// GitHub outbound joined last, once the auto-merge and release-manifest
+// workers' ticks and every request-time bot call read it
+// (internal/ops.GitHubOutboundSites).
 var writable = map[Switch]bool{
-	IngressSlack:  true,
-	IngressLinear: true,
-	IngressGitHub: true,
-	MCP:           true,
-	MCPCIMD:       true,
-	MCPDCR:        true,
+	IngressSlack:   true,
+	IngressLinear:  true,
+	IngressGitHub:  true,
+	OutboundGitHub: true,
+	MCP:            true,
+	MCPCIMD:        true,
+	MCPDCR:         true,
 }
 
 // Writable reports whether an administrator may turn s off or clear it at
@@ -161,4 +163,36 @@ const (
 	SiteMCPBearer Site = "mcp_bearer"
 	// SiteOutbox is the outbox's delivery attempt (outboxworker).
 	SiteOutbox Site = "outbox"
+
+	// The sites that read GitHub outbound beyond the outbox: the two
+	// workers' ticks, then each request-time bot call.
+
+	// SiteAutoMergeTick is the auto-merge worker's tick (automerge).
+	SiteAutoMergeTick Site = "automerge_tick"
+	// SiteReleaseManifestTick is the release-manifest check worker's tick
+	// (releasereview).
+	SiteReleaseManifestTick Site = "release_manifest_tick"
+	// SiteSentinelFixPR is a sentinel fix session opening its pull request
+	// after its push (sessionactor).
+	SiteSentinelFixPR Site = "sentinel_fix_pr"
+	// SiteReviewContextCheck is a queued review attempt's live context
+	// check (sessionactor).
+	SiteReviewContextCheck Site = "review_context_check"
+	// SiteAutoReReview is the automatic re-review's live pull request read
+	// (sessionactor).
+	SiteAutoReReview Site = "auto_rereview"
+	// SiteSessionResult is a session result's verdict freshness read
+	// (httpapi).
+	SiteSessionResult Site = "session_result"
+	// SiteReviewReadout is the review readout's pull request and diff reads
+	// (httpapi).
+	SiteReviewReadout Site = "review_readout"
+	// SiteReviewRetrigger is the re-review button's prefetch (httpapi).
+	SiteReviewRetrigger Site = "review_retrigger"
+	// SiteReviewVerdict is the verdict tool's diff read for anchoring
+	// findings (httpapi).
+	SiteReviewVerdict Site = "review_verdict"
+	// SiteDecisionInbox is the decision inbox's required-checks reads
+	// (decisioninbox).
+	SiteDecisionInbox Site = "decision_inbox"
 )

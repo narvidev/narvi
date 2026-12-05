@@ -28,10 +28,12 @@ import (
 	"github.com/narvidev/narvi/internal/app/auditlog"
 	"github.com/narvidev/narvi/internal/app/autonomy"
 	"github.com/narvidev/narvi/internal/app/decisioninbox"
+	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	domainautomerge "github.com/narvidev/narvi/internal/domain/automerge"
 	domainautonomy "github.com/narvidev/narvi/internal/domain/autonomy"
+	domainplatformswitch "github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -69,6 +71,13 @@ type Deps struct {
 	// before its merge. Required: New refuses a nil one, so no worker can
 	// merge without consulting the freeze.
 	Autonomy *autonomy.Gate
+
+	// Switches reads GitHub outbound's runtime off (§40.2's amendment):
+	// each tick reads it first, and while it is off the tick does nothing
+	// -- the environment's off, which builds no worker at all -- so every
+	// candidate is still one on the first tick after the clear.
+	// Required, like Autonomy.
+	Switches platformswitch.SwitchOn
 }
 
 // Worker runs the auto-merge pump.
@@ -106,6 +115,9 @@ func New(deps Deps) (*Worker, error) {
 	}
 	if deps.Autonomy == nil {
 		return nil, errors.New("automerge: new worker: no autonomy gate -- every merge consults the freeze (§40.2)")
+	}
+	if deps.Switches == nil {
+		return nil, errors.New("automerge: new worker: no platform switch reader -- every tick reads GitHub outbound's runtime off (§40.2)")
 	}
 	meter := otel.Meter(meterName)
 	authDeadLetterCount, err := meter.Int64Counter(
@@ -154,7 +166,15 @@ func (w *Worker) Run(ctx context.Context) error {
 // single candidate's own failure never aborts the others) -- mirrors
 // buildAttentionItems' own "each sub-scan independently best-effort"
 // precedent (internal/app/decisioninbox/aggregate.go).
+//
+// GitHub outbound off at runtime (§40.2's amendment) is read first: the
+// tick then lists, reads and merges nothing, and every candidate is still
+// listed on the first tick after the clear, within
+// AutoMergeCandidateLookback.
 func (w *Worker) PumpOnce(ctx context.Context, now time.Time) error {
+	if !w.deps.Switches.On(ctx, domainplatformswitch.OutboundGitHub, true, domainplatformswitch.SiteAutoMergeTick) {
+		return nil
+	}
 	repos, err := w.deps.DecisionInbox.ReviewVerdict.RepoSettings.ListAutoMergeEnabled(ctx)
 	if err != nil {
 		return fmt.Errorf("automerge: list auto-merge-enabled repos: %w", err)

@@ -132,6 +132,7 @@ func (r *Registry) hydrateAndAcquire(ctx context.Context, sessionID pgtype.UUID)
 		spawnSource:             sessionRow.SpawnSource,
 		knowledgeRanker:         r.knowledgeRanker,
 		githubOutbound:          r.githubOutbound,
+		githubOutboundSwitch:    r.githubOutboundSwitch,
 		githubBotHandle:         r.githubBotHandle,
 		reviewModelDeep:         r.reviewModelDeep,
 		reviewSizeExclusions:    r.reviewSizeExclusions,

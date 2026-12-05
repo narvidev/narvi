@@ -75,6 +75,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reviewfreshness"
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
@@ -85,6 +86,7 @@ import (
 	"github.com/narvidev/narvi/internal/domain/decisioninbox"
 	"github.com/narvidev/narvi/internal/domain/framecut"
 	"github.com/narvidev/narvi/internal/domain/handoff"
+	domainplatformswitch "github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
 	"github.com/narvidev/narvi/internal/domain/reviewverdict"
 	"github.com/narvidev/narvi/internal/platform"
@@ -162,6 +164,12 @@ type Deps struct {
 	// use it: a Merge click reads the requirements with the person's own
 	// token and the auto-merge worker with the bot token it merges with.
 	GitHubOutbound *platform.GitHubOutboundConfig
+	// Switches reads GitHub outbound's runtime off (technical plan §40.2's
+	// amendment) once per Build, before any row is read: off at runtime,
+	// the load reads as GitHubOutbound nil throughout.
+	// *platformswitch.Reader in production; nil reads GitHubOutbound as
+	// configured (tests only).
+	Switches platformswitch.GitHubOutboundSwitch
 
 	TokenEncryptionKey []byte
 	Timeouts           platform.Timeouts
@@ -258,7 +266,8 @@ type Result struct {
 	SCMFetchFailed bool
 
 	// RequiredChecksNotRead is true when this deployment's GitHub outbound
-	// is off (Deps.GitHubOutbound nil): the inbox then reads no base
+	// is off (Deps.GitHubOutbound nil, or off at runtime for this load):
+	// the inbox then reads no base
 	// branch's required checks (§21.2), so no pull request is shown ready
 	// to merge. A configuration, stable across loads, never a failure --
 	// SCMFetchFailed says nothing about it. A person's Merge click reads
@@ -304,6 +313,9 @@ func Build(ctx context.Context, deps Deps, actorUserID pgtype.UUID, actorRole au
 	// The freeze is read once, first, for the whole load (§40.2): the
 	// banner and every row's held mark come from this one read.
 	freeze, freezeUnread := readAutonomyFreeze(ctx, deps)
+	// So is GitHub outbound's runtime off (§40.2's amendment): off, every
+	// row of this load reads as GitHub outbound off, with no bot read.
+	deps.GitHubOutbound = platformswitch.GitHubOutbound(ctx, deps.Switches, deps.GitHubOutbound, domainplatformswitch.SiteDecisionInbox)
 
 	var items []Item
 	var scmAsOf *time.Time

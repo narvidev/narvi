@@ -28,6 +28,89 @@ func TestGitHubOutboundGuard(t *testing.T) {
 	}
 }
 
+// TestGitHubOutboundSites is rule d against this repository's real tree:
+// every file that unwraps the bot token is classified, and each worker
+// tick and request-time bot call reads GitHub outbound's runtime off
+// (technical plan §40.2's amendment) where its entry says.
+func TestGitHubOutboundSites(t *testing.T) {
+	violations, err := ScanGitHubOutboundSites(repoRoot(t))
+	if err != nil {
+		t.Fatalf("ScanGitHubOutboundSites: %v", err)
+	}
+	for _, v := range violations {
+		t.Error(v.String())
+	}
+}
+
+// TestScanGitHubOutboundSites_RuleD proves rule d fires on each shape it
+// exists for, and stays quiet on the classified ones, over a synthetic
+// tree and registry per case.
+func TestScanGitHubOutboundSites_RuleD(t *testing.T) {
+	const (
+		tick = "package w\nfunc (w *W) PumpOnce() { if !w.s.On(ctx, platformswitch.OutboundGitHub, true, site) { return }; w.process() }\nfunc (w *W) process() { _ = w.o.BotToken() }\n"
+		read = "package h\nfunc H() { o := platformswitch.GitHubOutbound(ctx, s, boot, site); _ = o.BotToken() }\n"
+	)
+	tests := []struct {
+		name    string
+		path    string
+		src     string
+		sites   []GitHubOutboundSite
+		details []string // a fragment of each violation expected, in order
+	}{
+		{"unclassified file", "internal/foo/foo.go", "package foo\nfunc f() { _ = c.BotToken() }\n", nil,
+			[]string{"does not classify"}},
+		{"a test file is out of scope", "internal/foo/foo_test.go", "package foo\nfunc f() { _ = c.BotToken() }\n", nil, nil},
+		{"the composition root is rule c's", "controlplane/x.go", "package controlplane\nfunc f() { _ = c.BotToken() }\n", nil, nil},
+		{"held lane", "internal/n/n.go", "package n\nfunc (n *N) Notify() { _ = n.o.BotToken() }\n",
+			[]GitHubOutboundSite{{File: "internal/n/n.go", Class: SiteHeldLane}}, nil},
+		{"stale entry", "internal/n/n.go", "package n\nfunc f() {}\n",
+			[]GitHubOutboundSite{{File: "internal/n/n.go", Class: SiteHeldLane}}, []string{"calls no .BotToken()"}},
+		{"unknown class", "internal/n/n.go", "package n\nfunc f() { _ = c.BotToken() }\n",
+			[]GitHubOutboundSite{{File: "internal/n/n.go", Class: "outbox"}}, []string{"unknown class"}},
+		{"worker tick reads the switch", "internal/w/w.go", tick,
+			[]GitHubOutboundSite{{File: "internal/w/w.go", Class: SiteWorkerTick, ReadIn: "PumpOnce", Reached: []string{"process"}}}, nil},
+		{"worker tick without the read", "internal/w/w.go", "package w\nfunc (w *W) PumpOnce() { w.process() }\nfunc (w *W) process() { _ = w.o.BotToken() }\n",
+			[]GitHubOutboundSite{{File: "internal/w/w.go", Class: SiteWorkerTick, ReadIn: "PumpOnce", Reached: []string{"process"}}}, []string{"does not read GitHub outbound"}},
+		{"worker tick reading another switch", "internal/w/w.go", strings.Replace(tick, "OutboundGitHub", "IngressGitHub", 1),
+			[]GitHubOutboundSite{{File: "internal/w/w.go", Class: SiteWorkerTick, ReadIn: "PumpOnce", Reached: []string{"process"}}}, []string{"does not read GitHub outbound"}},
+		{"bot call outside ReadIn and Reached", "internal/w/w.go", tick,
+			[]GitHubOutboundSite{{File: "internal/w/w.go", Class: SiteWorkerTick, ReadIn: "PumpOnce"}}, []string{"neither ReadIn"}},
+		{"request-time site reads the switch", "internal/h/h.go", read,
+			[]GitHubOutboundSite{{File: "internal/h/h.go", Class: SiteReadsSwitch, ReadIn: "H"}}, nil},
+		{"request-time site without the read", "internal/h/h.go", "package h\nfunc H() { _ = boot.BotToken() }\n",
+			[]GitHubOutboundSite{{File: "internal/h/h.go", Class: SiteReadsSwitch, ReadIn: "H"}}, []string{"does not call GitHubOutbound("}},
+		{"ReadIn missing", "internal/h/h.go", read,
+			[]GitHubOutboundSite{{File: "internal/h/h.go", Class: SiteReadsSwitch, ReadIn: "Gone"}}, []string{"not a function of the file", "neither ReadIn"}},
+		{"classified twice", "internal/n/n.go", "package n\nfunc f() { _ = c.BotToken() }\n",
+			[]GitHubOutboundSite{{File: "internal/n/n.go", Class: SiteHeldLane}, {File: "internal/n/n.go", Class: SiteIngress}}, []string{"classified twice"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, filepath.FromSlash(tc.path))
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tc.src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			violations, err := scanGitHubOutboundSites(root, tc.sites)
+			if err != nil {
+				t.Fatalf("scanGitHubOutboundSites: %v", err)
+			}
+			if len(violations) != len(tc.details) {
+				t.Fatalf("violations = %v, want %d", violations, len(tc.details))
+			}
+			for i, v := range violations {
+				if v.Rule != "d" || !strings.Contains(v.Detail, tc.details[i]) {
+					t.Errorf("violation %d = %v, want rule d containing %q", i, v, tc.details[i])
+				}
+			}
+		})
+	}
+}
+
 // TestScanGitHubOutbound_Rules proves each rule fires on the shape it
 // exists for, and stays quiet on the shapes it allows, over a synthetic
 // tree per case.

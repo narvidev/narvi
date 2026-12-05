@@ -439,6 +439,7 @@ func TestGitHubIntegration_SensitiveGlobDiff_RoutesDeep_PersistsThroughVerdict(t
 		platform.MustNewGitHubOutboundConfig("test-bot-token"),
 		nil,
 		nil,
+		nil,
 		platform.DefaultTimeouts(),
 		false,
 	))

@@ -15202,9 +15202,8 @@ func (j *StopSessionToolRequest) UnmarshalJSON(value []byte) error {
 // 400 "reason is required", longer is refused 400 "reason must be at most 500
 // characters", and one holding a NUL character is refused 400 "reason must not
 // contain a NUL byte". An unknown switch is refused 404; a switch already off, or
-// one this server does not yet let an administrator change at runtime
-// (outbound_github), is refused 409, and a second off keeps the first one's who,
-// when and why.
+// one this server does not let an administrator change at runtime, is refused 409,
+// and a second off keeps the first one's who, when and why.
 type TurnPlatformSwitchOffRequest struct {
 	// Why the switch is turned off: 1 to 500 characters after trimming, kept with the
 	// off, shown on Settings while it holds, and written to the audit log.

@@ -11,6 +11,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/releasereview"
+	domainplatformswitch "github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -95,7 +96,7 @@ func TestWorker_PumpOnce_ClaimsAndRunsEachClaimedRow(t *testing.T) {
 		SourceControl: lister,
 		Outbox:        outbox,
 		Timeouts:      platform.DefaultTimeouts(),
-	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), platform.DefaultTimeouts())
+	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), switchOn(true), platform.DefaultTimeouts())
 	if workerErr != nil {
 		t.Fatalf("releasereview.NewWorker: %v", workerErr)
 	}
@@ -135,7 +136,7 @@ func TestWorker_PumpOnce_NoRowsDue_NoOp(t *testing.T) {
 		SourceControl: lister,
 		Outbox:        outbox,
 		Timeouts:      platform.DefaultTimeouts(),
-	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), platform.DefaultTimeouts())
+	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), switchOn(true), platform.DefaultTimeouts())
 	if workerErr != nil {
 		t.Fatalf("releasereview.NewWorker: %v", workerErr)
 	}
@@ -163,7 +164,7 @@ func TestWorker_PumpOnce_ClaimBatchFails_PropagatesErrorNeverRunsAnything(t *tes
 		SourceControl: lister,
 		Outbox:        outbox,
 		Timeouts:      platform.DefaultTimeouts(),
-	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), platform.DefaultTimeouts())
+	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), switchOn(true), platform.DefaultTimeouts())
 	if workerErr != nil {
 		t.Fatalf("releasereview.NewWorker: %v", workerErr)
 	}
@@ -201,7 +202,7 @@ func TestWorker_PumpOnce_ClaimsOneRowAtATimeAndFinishesItAfterItsCheck(t *testin
 		SourceControl: lister,
 		Outbox:        &fakeOutboxEnqueuer{},
 		Timeouts:      timeouts,
-	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), timeouts)
+	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), switchOn(true), timeouts)
 	if workerErr != nil {
 		t.Fatalf("releasereview.NewWorker: %v", workerErr)
 	}
@@ -243,7 +244,7 @@ func TestWorker_PumpOnce_FinishFailureNeverAbortsTheTick(t *testing.T) {
 		SourceControl: lister,
 		Outbox:        &fakeOutboxEnqueuer{},
 		Timeouts:      platform.DefaultTimeouts(),
-	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), platform.DefaultTimeouts())
+	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), switchOn(true), platform.DefaultTimeouts())
 	if workerErr != nil {
 		t.Fatalf("releasereview.NewWorker: %v", workerErr)
 	}
@@ -268,7 +269,7 @@ func TestWorker_PumpOnce_RequestsPendingBatchSizeNotOutboxBatchSize(t *testing.T
 		SourceControl: &fakeMergedPRLister{},
 		Outbox:        &fakeOutboxEnqueuer{},
 		Timeouts:      platform.DefaultTimeouts(),
-	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), platform.DefaultTimeouts())
+	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), switchOn(true), platform.DefaultTimeouts())
 	if workerErr != nil {
 		t.Fatalf("releasereview.NewWorker: %v", workerErr)
 	}
@@ -323,7 +324,7 @@ func TestWorker_Process_BoundsRunByReleaseManifestCheckTimeout(t *testing.T) {
 		SourceControl: &fakeMergedPRLister{},
 		Outbox:        outbox,
 		Timeouts:      timeouts,
-	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), timeouts)
+	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), switchOn(true), timeouts)
 	if workerErr != nil {
 		t.Fatalf("releasereview.NewWorker: %v", workerErr)
 	}
@@ -357,11 +358,86 @@ func TestNewWorker_RefusesNilOutbound(t *testing.T) {
 		SourceControl: &fakeMergedPRLister{},
 		Outbox:        &fakeOutboxEnqueuer{},
 		Timeouts:      platform.DefaultTimeouts(),
-	}, nil, platform.DefaultTimeouts())
+	}, nil, switchOn(true), platform.DefaultTimeouts())
 	if !errors.Is(err, platform.ErrGitHubOutboundRequired) {
 		t.Errorf("NewWorker(nil outbound) error = %v, want one wrapping platform.ErrGitHubOutboundRequired", err)
 	}
 	if worker != nil {
 		t.Errorf("NewWorker(nil outbound) worker = %v, want nil", worker)
+	}
+}
+
+// switchOn is a platformswitch.SwitchOn that answers its own value to
+// every read.
+type switchOn bool
+
+func (s switchOn) On(context.Context, domainplatformswitch.Switch, bool, domainplatformswitch.Site, ...any) bool {
+	return bool(s)
+}
+
+// recordingSwitch answers on as set, and records each read.
+type recordingSwitch struct {
+	on    bool
+	reads []string
+}
+
+func (s *recordingSwitch) On(_ context.Context, sw domainplatformswitch.Switch, configured bool, site domainplatformswitch.Site, _ ...any) bool {
+	s.reads = append(s.reads, fmt.Sprintf("%s@%s configured=%v", sw, site, configured))
+	return s.on
+}
+
+// TestWorker_PumpOnce_GitHubOutboundOffAtRuntime_SkipsTheTick: with GitHub
+// outbound off at runtime (technical plan §40.2's amendment) a tick reads
+// the switch once and then purges, claims and reads nothing, so every
+// pending row is kept; once the switch reads on again, the next tick
+// claims and checks them.
+func TestWorker_PumpOnce_GitHubOutboundOffAtRuntime_SkipsTheTick(t *testing.T) {
+	t.Parallel()
+
+	store := &fakePendingLister{rows: []sqlcgen.ReleaseManifestPending{
+		{ID: testWorkerSessionID(t, "00000000-0000-0000-0000-000000000031"), SessionID: testWorkerSessionID(t, "31313131-3131-3131-3131-313131313131"), Owner: "acme", Repo: "widgets", PrNumber: 31, BaseRef: "main", HeadRef: "release/3.1"},
+	}}
+	lister := &fakeMergedPRLister{}
+	switches := &recordingSwitch{on: false}
+	worker, err := releasereview.NewWorker(store, releasereview.Deps{
+		SourceControl: lister,
+		Outbox:        &fakeOutboxEnqueuer{},
+		Timeouts:      platform.DefaultTimeouts(),
+	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), switches, platform.DefaultTimeouts())
+	if err != nil {
+		t.Fatalf("releasereview.NewWorker: %v", err)
+	}
+
+	for tick := 0; tick < 2; tick++ {
+		if err := worker.PumpOnce(context.Background()); err != nil {
+			t.Fatalf("PumpOnce() while off error = %v", err)
+		}
+	}
+	if store.calls != 0 || store.purgeCalls != 0 || lister.calls != 0 || len(store.rows) != 1 {
+		t.Fatalf("while off: claims=%d purges=%d GitHub reads=%d pending=%d, want 0, 0, 0 and the one row kept", store.calls, store.purgeCalls, lister.calls, len(store.rows))
+	}
+	if want := []string{"outbound_github@release_manifest_tick configured=true", "outbound_github@release_manifest_tick configured=true"}; fmt.Sprint(switches.reads) != fmt.Sprint(want) {
+		t.Fatalf("switch reads = %v, want %v (one per tick, GitHub outbound at the tick's site)", switches.reads, want)
+	}
+
+	switches.on = true
+	if err := worker.PumpOnce(context.Background()); err != nil {
+		t.Fatalf("PumpOnce() after the clear error = %v", err)
+	}
+	if lister.calls != 1 || len(store.rows) != 0 || len(store.finished) != 1 {
+		t.Errorf("after the clear: GitHub reads=%d pending=%d finished=%d, want the kept row checked once", lister.calls, len(store.rows), len(store.finished))
+	}
+}
+
+// TestNewWorker_RefusesNilSwitches: the worker cannot be built without the
+// platform switch reader, so no tick can skip reading GitHub outbound's
+// runtime off.
+func TestNewWorker_RefusesNilSwitches(t *testing.T) {
+	t.Parallel()
+
+	worker, err := releasereview.NewWorker(&fakePendingLister{}, releasereview.Deps{Timeouts: platform.DefaultTimeouts()},
+		platform.MustNewGitHubOutboundConfig("gho_bottoken"), nil, platform.DefaultTimeouts())
+	if err == nil || worker != nil {
+		t.Errorf("NewWorker(nil switches) = (%v, %v), want an error and no worker", worker, err)
 	}
 }
