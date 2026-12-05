@@ -11,6 +11,7 @@ package platformswitch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -118,28 +119,56 @@ func (r *Reader) refuse(ctx context.Context, s domain.Switch, site domain.Site, 
 
 // MCPMechanisms returns env, the client-registration mechanisms the
 // environment accepts, with each one turned off at runtime cleared, and
-// both cleared when the runtime switches cannot be read. Pre-registration
-// is not a switch: mcpclient.Mechanisms.Accepts always accepts it. With
-// both mechanisms off in the environment there is nothing to narrow, and
-// nothing is read.
-func (r *Reader) MCPMechanisms(ctx context.Context, env mcpclient.Mechanisms, site domain.Site) mcpclient.Mechanisms {
+// both cleared when the runtime switches cannot be read; read reports
+// whether they could be. Pre-registration is not a switch:
+// mcpclient.Mechanisms.Accepts always accepts it. With both mechanisms off
+// in the environment there is nothing to narrow, and nothing is read.
+//
+// It counts nothing: narrowing the mechanisms refuses no request by
+// itself, since the request's client may be pre-registered. The caller
+// counts the request it does refuse, once, through RefuseClient.
+func (r *Reader) MCPMechanisms(ctx context.Context, env mcpclient.Mechanisms) (on mcpclient.Mechanisms, read bool) {
 	if !env.MetadataDocuments && !env.DynamicRegistration {
-		return env
+		return env, true
 	}
 	offs, err := r.Offs(ctx)
-	read := err == nil
-	out := mcpclient.Mechanisms{
+	if err != nil {
+		platform.Logger(ctx).Warn("platformswitch: the runtime switches could not be read; every client-registration mechanism reads as off", "error", err)
+	}
+	read = err == nil
+	return mcpclient.Mechanisms{
 		MetadataDocuments:   domain.Effective(domain.MCPCIMD, env.MetadataDocuments, offs, read),
 		DynamicRegistration: domain.Effective(domain.MCPDCR, env.DynamicRegistration, offs, read),
-	}
-	if env.MetadataDocuments && !out.MetadataDocuments {
-		r.refuse(ctx, domain.MCPCIMD, site, err)
-	}
-	if env.DynamicRegistration && !out.DynamicRegistration {
-		r.refuse(ctx, domain.MCPDCR, site, err)
-	}
-	return out
+	}, read
 }
+
+// RefuseClient counts one request refused at site because the
+// registration mechanism of a client of kind is off at runtime -- turned
+// off, or unreadable when read is false (MCPMechanisms' read). The caller
+// calls it once per request it refuses for that reason, and only when the
+// environment accepts kind: a mechanism the environment has off is
+// configuration, not a runtime refusal. A kind no switch gates counts
+// nothing.
+func (r *Reader) RefuseClient(ctx context.Context, kind mcpclient.Kind, read bool, site domain.Site) {
+	var s domain.Switch
+	switch kind {
+	case mcpclient.KindMetadataDocument:
+		s = domain.MCPCIMD
+	case mcpclient.KindDynamic:
+		s = domain.MCPDCR
+	default:
+		return
+	}
+	var err error
+	if !read {
+		err = errMechanismsUnread
+	}
+	r.refuse(ctx, s, site, err, "client_kind", string(kind))
+}
+
+// errMechanismsUnread marks a RefuseClient whose mechanisms read failed:
+// the failure itself was logged where it happened.
+var errMechanismsUnread = errors.New("platformswitch: the runtime switches could not be read")
 
 // GitHubOutbound returns boot, the environment's GitHub outbound
 // configuration, while GitHub outbound is on, and nil -- the environment's

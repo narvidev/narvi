@@ -62,7 +62,10 @@ type MCPBearerConfig struct {
 // mechanism turned off at runtime, and of both when the runtime switches
 // cannot be read. *platformswitch.Reader (internal/app) in production.
 type MCPMechanismSwitches interface {
-	MCPMechanisms(ctx context.Context, env mcpclient.Mechanisms, site platformswitch.Site) mcpclient.Mechanisms
+	MCPMechanisms(ctx context.Context, env mcpclient.Mechanisms) (on mcpclient.Mechanisms, read bool)
+	// RefuseClient counts one call refused because a client's mechanism
+	// is off at runtime; called once per refused call.
+	RefuseClient(ctx context.Context, kind mcpclient.Kind, read bool, site platformswitch.Site)
 }
 
 // RequireMCPBearer is the /mcp route group's authentication gate (technical
@@ -127,11 +130,16 @@ func RequireMCPBearer(tokens MCPAccessTokenLookup, cfg MCPBearerConfig) func(htt
 			}
 
 			now := time.Now()
-			mechanisms := cfg.ClientMechanisms
+			mechanisms, read := cfg.ClientMechanisms, true
 			if cfg.Switches != nil {
-				mechanisms = cfg.Switches.MCPMechanisms(ctx, mechanisms, platformswitch.SiteMCPBearer)
+				mechanisms, read = cfg.Switches.MCPMechanisms(ctx, mechanisms)
 			}
 			if reason := refusalReason(p, cfg, mechanisms, now); reason != "" {
+				// Counted once, and only when the runtime refused what the
+				// environment accepts.
+				if kind := mcpclient.Kind(p.ClientKind); reason == reasonMechanismOff && cfg.Switches != nil && cfg.ClientMechanisms.Accepts(kind) {
+					cfg.Switches.RefuseClient(ctx, kind, read, platformswitch.SiteMCPBearer)
+				}
 				logger.Warn("auth: mcp bearer rejected", "reason", reason, "grant_id", p.GrantID.String())
 				writeBearerUnauthorized(w, cfg, true)
 				return
@@ -163,6 +171,10 @@ func RequireMCPBearer(tokens MCPAccessTokenLookup, cfg MCPBearerConfig) func(htt
 	}
 }
 
+// reasonMechanismOff is refusalReason's answer for a client whose
+// registration mechanism is off.
+const reasonMechanismOff = "client registration mechanism switched off"
+
 // refusalReason returns why p may not authenticate a call now, or "" when
 // it may. mechanisms is the client-registration mechanisms on for this
 // call: cfg.ClientMechanisms narrowed by the runtime offs.
@@ -175,7 +187,7 @@ func refusalReason(p postgres.MCPAccessTokenPrincipal, cfg MCPBearerConfig, mech
 	case p.ClientDisabled:
 		return "client disabled"
 	case !mechanisms.Accepts(mcpclient.Kind(p.ClientKind)):
-		return "client registration mechanism switched off"
+		return reasonMechanismOff
 	case p.UserDisabled:
 		return "user disabled"
 	case p.GrantResource != cfg.Resource:

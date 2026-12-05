@@ -21,7 +21,10 @@ import (
 // answered with a redirect. Whether the client found may be used is the
 // caller's question (clientUsable).
 func (s *Server) resolveClient(w http.ResponseWriter, r *http.Request, clientID string) (sqlcgen.McpOauthClient, bool) {
-	if s.mechanisms(r.Context()).MetadataDocuments && mcpclient.IsClientIDURL(clientID) {
+	// The mechanisms on for this request: a metadata document is never
+	// fetched while that mechanism is off, in the environment or at
+	// runtime (the client is then looked up as stored, and refused).
+	if on, _ := s.mechanisms(r.Context()); on.MetadataDocuments && mcpclient.IsClientIDURL(clientID) {
 		return s.metadataDocumentClient(w, r, clientID)
 	}
 	ctx := r.Context()

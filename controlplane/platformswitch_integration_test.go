@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
@@ -130,6 +131,46 @@ func TestPlatformSwitches_ProductionRouter(t *testing.T) {
 		clearOff(platformswitch.IngressLinear)
 	})
 
+	// The bearer gate Build wires reads the mechanisms at runtime: a
+	// metadata-document client's and a dynamic client's live token are
+	// refused on /mcp while their mechanism is off at runtime, and accepted
+	// again once it is cleared; a pre-registered client's never is.
+	t.Run("mcp bearer", func(t *testing.T) {
+		member, _ := createRouterUser(ctx, t, pool, sqlcgen.UserRoleMember)
+		call := func(token string) int {
+			req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{}`))
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			app.Router.ServeHTTP(rec, req)
+			return rec.Code
+		}
+		preregistered := mintBuildBearer(ctx, t, pool, cfg, member.ID)
+		for _, tc := range []struct {
+			kind string
+			s    platformswitch.Switch
+		}{
+			{"metadata_document", platformswitch.MCPCIMD},
+			{"dynamic", platformswitch.MCPDCR},
+		} {
+			token := mintBuildBearerOfKind(ctx, t, pool, cfg, member.ID, tc.kind)
+			if code := call(token); code == http.StatusUnauthorized {
+				t.Fatalf("%s client's token before the off: 401, want it accepted", tc.kind)
+			}
+			off(tc.s)
+			if code := call(token); code != http.StatusUnauthorized {
+				t.Errorf("%s client's token with %s off at runtime: status %d, want 401", tc.kind, tc.s, code)
+			}
+			if code := call(preregistered); code == http.StatusUnauthorized {
+				t.Errorf("pre-registered client's token with %s off: 401, want it accepted", tc.s)
+			}
+			clearOff(tc.s)
+			if code := call(token); code == http.StatusUnauthorized {
+				t.Errorf("%s client's token after the clear: 401, want it accepted again", tc.kind)
+			}
+		}
+	})
+
 	t.Run("mcp", func(t *testing.T) {
 		disabled := func(rec *httptest.ResponseRecorder) bool {
 			return rec.Code == http.StatusServiceUnavailable && rec.Body.String() == mcpDisabledBody && rec.Header().Get("Content-Type") == "application/json"
@@ -171,4 +212,26 @@ func TestPlatformSwitches_ProductionRouter(t *testing.T) {
 			t.Errorf("/mcp with no bearer after the clear: status %d, want the bearer gate's 401", rec.Code)
 		}
 	})
+}
+
+// mintBuildBearerOfKind is mintBuildBearer for a client of kind
+// (metadata_document or dynamic): the same token, its client's kind
+// changed in place, a metadata-document client with the stamps its kind
+// requires.
+func mintBuildBearerOfKind(ctx context.Context, t *testing.T, pool *pgxpool.Pool, cfg *platform.Config, userID pgtype.UUID, kind string) string {
+	t.Helper()
+	token := mintBuildBearer(ctx, t, pool, cfg, userID)
+	fetched, stale := "NULL::timestamptz", "NULL::timestamptz"
+	if kind == "metadata_document" {
+		fetched, stale = "now()", "now() + interval '1 hour'"
+	}
+	tag, err := pool.Exec(ctx, `UPDATE mcp_oauth_clients c SET kind = $1::mcp_oauth_client_kind,
+			client_id = CASE WHEN $1 = 'metadata_document' THEN 'https://client.example/'||c.client_id||'.json' ELSE c.client_id END,
+			metadata_fetched_at = `+fetched+`, metadata_stale_at = `+stale+`
+		FROM mcp_oauth_grants g JOIN mcp_oauth_access_tokens a ON a.grant_id = g.id
+		WHERE g.client_id = c.id AND a.token_hash = $2`, kind, platform.HashToken(token))
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("make the client %s: rows %d, err %v", kind, tag.RowsAffected(), err)
+	}
+	return token
 }

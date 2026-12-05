@@ -62,7 +62,10 @@ type Config struct {
 // mechanism turned off at runtime, and of both when the runtime switches
 // cannot be read.
 type MechanismSwitches interface {
-	MCPMechanisms(ctx context.Context, env mcpclient.Mechanisms, site platformswitch.Site) mcpclient.Mechanisms
+	MCPMechanisms(ctx context.Context, env mcpclient.Mechanisms) (on mcpclient.Mechanisms, read bool)
+	// RefuseClient counts one request refused because a client's
+	// mechanism is off at runtime; called once per refused request.
+	RefuseClient(ctx context.Context, kind mcpclient.Kind, read bool, site platformswitch.Site)
 }
 
 // MetadataFetcher fetches one client ID metadata document --
@@ -166,16 +169,29 @@ func (s *Server) Identifiers() Identifiers { return s.ids }
 // auth.RequireMCPBearer asks the same of every /mcp call; only RFC 7009
 // revocation does not, since giving access back is always allowed.
 func (s *Server) clientUsable(ctx context.Context, client sqlcgen.McpOauthClient) bool {
-	return !client.DisabledAt.Valid && s.mechanisms(ctx).Accepts(mcpclient.Kind(client.Kind))
+	if client.DisabledAt.Valid {
+		return false
+	}
+	kind := mcpclient.Kind(client.Kind)
+	on, read := s.mechanisms(ctx)
+	if on.Accepts(kind) {
+		return true
+	}
+	// Refused because the runtime turned the mechanism off, not the
+	// environment: counted once, here, where the request is refused.
+	if s.cfg.Switches != nil && s.cfg.Mechanisms.Accepts(kind) {
+		s.cfg.Switches.RefuseClient(ctx, kind, read, platformswitch.SiteMCPAuthorization)
+	}
+	return false
 }
 
 // mechanisms returns the client-registration mechanisms on for this
 // request: Config.Mechanisms narrowed by the runtime offs, read now.
-func (s *Server) mechanisms(ctx context.Context) mcpclient.Mechanisms {
+func (s *Server) mechanisms(ctx context.Context) (on mcpclient.Mechanisms, read bool) {
 	if s.cfg.Switches == nil {
-		return s.cfg.Mechanisms
+		return s.cfg.Mechanisms, true
 	}
-	return s.cfg.Switches.MCPMechanisms(ctx, s.cfg.Mechanisms, platformswitch.SiteMCPAuthorization)
+	return s.cfg.Switches.MCPMechanisms(ctx, s.cfg.Mechanisms)
 }
 
 // scopeDescriptions is what the consent page says each scope allows. Every

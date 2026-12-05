@@ -5,6 +5,11 @@ import (
 	"errors"
 	"testing"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
 	"github.com/narvidev/narvi/internal/domain/integrations"
 	"github.com/narvidev/narvi/internal/domain/mcpclient"
 	domain "github.com/narvidev/narvi/internal/domain/platformswitch"
@@ -97,8 +102,9 @@ func TestReader_MCPMechanisms(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			src := tc.src
 			r := newTestReader(t, &src)
-			if got := r.MCPMechanisms(context.Background(), tc.env, domain.SiteMCPBearer); got != tc.want {
-				t.Fatalf("MCPMechanisms = %+v, want %+v", got, tc.want)
+			got, read := r.MCPMechanisms(context.Background(), tc.env)
+			if got != tc.want || read != (tc.src.err == nil) {
+				t.Fatalf("MCPMechanisms = (%+v, read %v), want (%+v, read %v)", got, read, tc.want, tc.src.err == nil)
 			}
 			if src.reads != tc.wantReads {
 				t.Fatalf("reads = %d, want %d", src.reads, tc.wantReads)
@@ -149,6 +155,73 @@ func TestConfigured(t *testing.T) {
 	for s, w := range want {
 		if got[s] != w {
 			t.Errorf("Configured[%s] = %v, want %v", s, got[s], w)
+		}
+	}
+}
+
+// refusedCounts reads platform_switch_refused_total, keyed
+// "switch site reason".
+func refusedCounts(t *testing.T, reader *sdkmetric.ManualReader) map[string]int64 {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	out := map[string]int64{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != "platform_switch_refused_total" {
+				continue
+			}
+			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				get := func(k string) string { v, _ := dp.Attributes.Value(attribute.Key(k)); return v.AsString() }
+				out[get("switch")+" "+get("site")+" "+get("reason")] += dp.Value
+			}
+		}
+	}
+	return out
+}
+
+// TestReader_RefusalCounting pins what platform_switch_refused_total
+// counts: a refusal of a request, once. Narrowing the mechanisms counts
+// nothing -- the request's client may be pre-registered and accepted --
+// and RefuseClient counts one refusal per call, under the switch of the
+// client's kind, nothing for a kind no switch gates; On counts its own
+// refusals, and nothing for a switch the environment has off.
+func TestReader_RefusalCounting(t *testing.T) {
+	metrics := sdkmetric.NewManualReader()
+	prev := otel.GetMeterProvider()
+	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(metrics)))
+	t.Cleanup(func() { otel.SetMeterProvider(prev) })
+
+	ctx := context.Background()
+	src := &fakeSource{names: []string{"mcp_cimd", "ingress_slack"}}
+	r := newTestReader(t, src)
+	env := mcpclient.Mechanisms{MetadataDocuments: true, DynamicRegistration: true}
+	for i := 0; i < 3; i++ {
+		r.MCPMechanisms(ctx, env)
+	}
+	if got := refusedCounts(t, metrics); len(got) != 0 {
+		t.Fatalf("counts after narrowing alone = %v, want none", got)
+	}
+	r.RefuseClient(ctx, mcpclient.KindMetadataDocument, true, domain.SiteMCPAuthorization)
+	r.RefuseClient(ctx, mcpclient.KindDynamic, false, domain.SiteMCPBearer)
+	r.RefuseClient(ctx, mcpclient.KindPreregistered, true, domain.SiteMCPBearer)
+	r.On(ctx, domain.IngressSlack, true, domain.SiteWebhook)
+	r.On(ctx, domain.IngressSlack, false, domain.SiteWebhook)
+	r.On(ctx, domain.IngressLinear, true, domain.SiteWebhook)
+	want := map[string]int64{
+		"mcp_cimd mcp_authorization off": 1,
+		"mcp_dcr mcp_bearer unreadable":  1,
+		"ingress_slack webhook off":      1,
+	}
+	got := refusedCounts(t, metrics)
+	if len(got) != len(want) {
+		t.Fatalf("counts = %v, want %v", got, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("count[%s] = %d, want %d (all: %v)", k, got[k], v, got)
 		}
 	}
 }

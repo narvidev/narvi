@@ -101,5 +101,6 @@ func (s *Server) ProtectedResourceMetadata(w http.ResponseWriter, _ *http.Reques
 // for this request: a mechanism turned off at runtime is no longer
 // advertised (technical plan §40.2's amendment).
 func (s *Server) AuthorizationServerMetadata(w http.ResponseWriter, r *http.Request) {
-	s.writeMetadata(w, s.asmJSON[s.mechanisms(r.Context())])
+	on, _ := s.mechanisms(r.Context())
+	s.writeMetadata(w, s.asmJSON[on])
 }
