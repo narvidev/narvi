@@ -712,7 +712,11 @@ review readout and a session's result show no live pull request data,
 verdict findings stay unanchored, the decision inbox shows no pull request
 ready to merge, the re-review button runs without a pre-fetched context,
 and an automatic re-review due meanwhile is dropped: press the re-review
-button, or push again, once the switch is cleared.
+button, or push again, once the switch is cleared. Settings → General shows
+every switch to every role, below the autonomy freeze, and offers an
+administrator Turn off, with a reason, on a switch that is on, and Clear on
+one turned off at runtime, whose confirmation says whether the switch comes
+back on or stays off because the configuration has it off.
 
 ```json narvi-command
 {"name": "Get the platform switches", "route": "GET /api/platform-switches"}
