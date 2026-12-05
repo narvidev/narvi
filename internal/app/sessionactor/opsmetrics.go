@@ -290,6 +290,18 @@ type opsMetrics struct {
 	// reached its sandbox, outcome=delivered (technical plan §35.5,
 	// continuity.go).
 	continuityRecap metric.Int64Counter
+
+	// turnInterruption is turn_interruption_total: one per interruption
+	// recorded on a turn in flight (technical plan §35.4, interruption.go),
+	// once it has committed, tagged source=typed|legacy_text|silent and
+	// reason=sandbox_lifetime|sandbox_stopped.
+	turnInterruption metric.Int64Counter
+
+	// turnSandboxLost is turn_sandbox_lost_total: one per gen declared dead
+	// at its terminal grace while a processing turn ran on it, once that
+	// has committed, tagged deadline=passed|ahead|unknown (technical plan
+	// §35.4, interruption.go).
+	turnSandboxLost metric.Int64Counter
 }
 
 // newOpsMetrics constructs all five instruments against meter -- the SAME
@@ -523,6 +535,24 @@ func newOpsMetrics(meter metric.Meter) (opsMetrics, error) {
 		return opsMetrics{}, fmt.Errorf("sessionactor: construct turn_continuity_recap_total counter: %w", err)
 	}
 
+	turnInterruption, err := meter.Int64Counter(
+		"turn_interruption_total",
+		metric.WithDescription("Turns in flight whose sandbox stopped under them (technical plan §35.4): the turn stays processing, nothing downstream is told, and it is sent again, as the same turn, to the sandbox that replaces the stopped one, with a context asking the agent to check what the earlier attempt left. By source: typed (the agent's execution_complete reported the stop), legacy_text (an older agent's cancellation text, compared whole), silent (the sandbox was declared dead at its terminal grace past its recorded lifetime deadline); and by reason, from the stopped gen's persisted deadline: sandbox_lifetime (known and passed) or sandbox_stopped (otherwise). At most one per turn and gen; counted once the interruption has committed."),
+		metric.WithUnit("{interruption}"),
+	)
+	if err != nil {
+		return opsMetrics{}, fmt.Errorf("sessionactor: construct turn_interruption_total counter: %w", err)
+	}
+
+	turnSandboxLost, err := meter.Int64Counter(
+		"turn_sandbox_lost_total",
+		metric.WithDescription("Sandbox gens declared dead at their terminal grace while a processing turn ran on them (technical plan §35.4), by the gen's recorded lifetime deadline at that moment: passed (recorded as an interruption, source silent, unless a person's stop flagged the turn or the gen's interruption was already recorded), ahead or unknown (ordinary turn recovery: the turn is sent again to the replacement with no warning and no interrupted-turn context). Counted once the grace's transaction has committed."),
+		metric.WithUnit("{gen}"),
+	)
+	if err != nil {
+		return opsMetrics{}, fmt.Errorf("sessionactor: construct turn_sandbox_lost_total counter: %w", err)
+	}
+
 	return opsMetrics{
 		actorsLive:            actorsLive,
 		hydrations:            hydrations,
@@ -548,6 +578,8 @@ func newOpsMetrics(meter metric.Meter) (opsMetrics, error) {
 		rotationRestore:       rotationRestore,
 		freshLineage:          freshLineage,
 		continuityRecap:       continuityRecap,
+		turnInterruption:      turnInterruption,
+		turnSandboxLost:       turnSandboxLost,
 	}, nil
 }
 

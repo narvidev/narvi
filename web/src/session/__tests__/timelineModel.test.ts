@@ -830,6 +830,51 @@ describe('buildTimelineModel over the log a reconnect replay can leave', () => {
   })
 })
 
+// A turn its sandbox's stop interrupted (technical plan §35.4) stays
+// Processing on the server: the interrupted attempt's end is acknowledged
+// but never stored, so its log holds the attempt's events, the neutral
+// turn_interrupted warning the session actor writes at the stopped gen,
+// then the replacement gen's events for the same turn, and only the real
+// end closes it. The page keeps the turn open -- the composer disabled, as
+// the server refuses a second open turn -- until then.
+describe('buildTimelineModel over an interrupted turn', () => {
+  function hasOpenTurn(events: EventEnvelope[]): boolean {
+    const { turns } = buildTimelineModel(events)
+    return turns.length > 0 && (turns[turns.length - 1]?.live ?? false)
+  }
+
+  it('an interrupted turn stays live across its warning and its replacement\'s events', () => {
+    const interrupted = [
+      env('step_start', { messageId: 'msg_gen1', stepId: 's1', gen: 1 }),
+      env('token', { messageId: 'prt_gen1', text: 'Working on it in the first sandbox.', gen: 1 }),
+      env('warning', {
+        messageId: 'turn_interrupted:7f0c1a52-0000-4000-8000-000000000140:1',
+        gen: 1,
+        scope: 'continuity',
+        message:
+          'This turn was interrupted: the sandbox running it reached the end of its lifetime before the turn finished. The turn is still running: it is sent again, as the same turn, to the sandbox that replaces this one, and told to check what the earlier attempt left before going on. Changes that attempt made inside its sandbox may not be carried over.',
+      }),
+    ]
+    expect(hasOpenTurn(interrupted)).toBe(true)
+    const resumed = [
+      ...interrupted,
+      env('step_start', { messageId: 'msg_gen2', stepId: 's2', gen: 2 }),
+      env('token', { messageId: 'prt_gen2', text: 'Picking up where the earlier attempt left off.', gen: 2 }),
+    ]
+    let model = buildTimelineModel(resumed)
+    expect(model.turns).toHaveLength(1)
+    expect(model.turns[0]!.live).toBe(true)
+    expect(model.turns[0]!.outcome).toBeFalsy()
+    expect(model.warnings).toHaveLength(1)
+    expect(hasOpenTurn(resumed)).toBe(true)
+
+    const ended = [...resumed, env('execution_complete', { messageId: 'done_gen2', outcome: 'completed', reason: null, gen: 2 })]
+    model = buildTimelineModel(ended)
+    expect(model.turns.map((t) => [t.live, t.outcome?.outcome])).toEqual([[false, 'completed']])
+    expect(hasOpenTurn(ended)).toBe(false)
+  })
+})
+
 // A frame the sandbox-agent cut on its way to the control plane (technical
 // plan §6.1) carries `cut`, and a part can hold it and the whole text it was
 // taken from, in either order. The timeline reads a part as plan.FinalText

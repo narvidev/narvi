@@ -1169,6 +1169,12 @@ func (a *Actor) planReenqueueOrRespawn(
 // fresh spawn cleared that id in its claim (technical plan §35.5), so a
 // re-send to a fresh gen names none.
 //
+// A turn its sandbox's stop interrupted (technical plan §35.4,
+// interruption.go) carries the interrupted-turn context ahead of its
+// prompt, built from the turn row (BuildPromptPayload,
+// resendPromptPayload), so a receipt re-send to the same gen rebuilds the
+// same text.
+//
 // A re-send to a fresh lineage whose recap is still owed carries it
 // (attachContinuityRecap, continuity.go), as tryPlanDispatch's first send
 // does: whichever prompt first reaches such a gen opens with it, and this
@@ -1256,8 +1262,11 @@ func (a *Actor) tryPlanReenqueue(
 		return nil, err
 	}
 
+	// Technical plan §35.4: a turn its sandbox's stop interrupted carries
+	// the interrupted-turn context, dropped only when the frame would not
+	// fit the gen's bound with it and would without (resendPromptPayload).
 	build := func(t sqlcgen.Turn) (json.RawMessage, error) {
-		payload, err := BuildPromptPayload(a.sessionID.String(), sessionRow, sandboxRow, t, messageID, receiptRequested)
+		payload, err := a.resendPromptPayload(sessionRow, sandboxRow, t, messageID, receiptRequested)
 		if err != nil {
 			return nil, fmt.Errorf("sessionactor: build prompt payload (reenqueue): %w", err)
 		}
@@ -3333,10 +3342,13 @@ const syntheticUndeliveredKey = "delivered"
 // same transaction (promptreceipt.go's recordPromptReceiptRequest), or true
 // for a receipt re-send.
 //
-// The text is the turn's request, opened by the continuity recap stored on
-// the turn when it was built for sandboxRow's gen (technical plan §35.5,
-// promptText): a prompt carries a recap only to the gen it was built for,
-// and a receipt re-send, rebuilt from the same row, carries the same one.
+// The text is the turn's request, opened by the interrupted-turn context
+// when the turn was interrupted (technical plan §35.4), and that by the
+// continuity recap stored on the turn when it was built for sandboxRow's
+// gen (technical plan §35.5, promptText): a prompt carries a recap only to
+// the gen it was built for, and a receipt re-send, rebuilt from the same
+// row, carries the same text. A turn never interrupted and owed no recap
+// sends its request byte for byte.
 func BuildPromptPayload(sessionID string, sessionRow sqlcgen.Session, sandboxRow sqlcgen.Sandbox, target sqlcgen.Turn, messageID string, receiptRequested bool) (json.RawMessage, error) {
 	prompt := sandboxws.Prompt{
 		Type:      "prompt",
@@ -3366,11 +3378,19 @@ func BuildPromptPayload(sessionID string, sessionRow sqlcgen.Session, sandboxRow
 	return json.Marshal(prompt)
 }
 
-// promptText is the text of target's prompt to gen: its request, opened by
-// the continuity recap stored on it (technical plan §35.5) when that recap
-// was built for gen, and joined to it by continuity.Separator.
+// promptText is the text of target's prompt to gen: its request; opened,
+// when target was interrupted (technical plan §35.4, turns.interrupted_gen),
+// by the interrupted-turn context for its recorded reason
+// (turn.PromptWithInterruptionContext); and that opened in turn by the
+// continuity recap stored on it (technical plan §35.5) when that recap was
+// built for gen, joined by continuity.Separator. So the order is recap,
+// context, request, and a turn never interrupted and owed no recap is its
+// request byte for byte.
 func promptText(target sqlcgen.Turn, gen int32) string {
 	text := stringOrEmpty(target.Prompt)
+	if target.InterruptedGen != nil {
+		text = turn.PromptWithInterruptionContext(text, turn.InterruptionReason(stringOrEmpty(target.InterruptionReason)))
+	}
 	if target.ContinuityRecap == nil || target.ContinuityRecapGen == nil || *target.ContinuityRecapGen != gen {
 		return text
 	}
