@@ -100,6 +100,10 @@ var AutonomyFreezeChecks = []AutonomyFreezeCheck{
 		Reason: "the workflow engine reads the freeze in the transaction ending an attempt whose next step would advance, before the session guard is asked, and holds the advance in a row while frozen",
 	},
 	{
+		Site: "SiteArtifactReminder", File: "internal/app/sessionactor/artifactend.go", Function: "readArtifactEvidence", Reads: 1,
+		Reason: "the broken-contract backstop reads the freeze in the terminal transaction of a turn its evidence would remind, before the session guard is asked and the follow-up inserted; frozen, the reminder is dropped and the backstop applies",
+	},
+	{
 		Site: "SiteWorkflowAdvance", File: "internal/app/workflowengine/release.go", Function: "releaseHold", Reads: 1,
 		Reason: "the releaser reads the freeze again inside each held advance's own transaction, under the session's lock, before it deletes the hold and applies the advance",
 	},

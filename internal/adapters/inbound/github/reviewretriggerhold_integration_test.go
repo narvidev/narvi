@@ -148,8 +148,14 @@ func (f holdStatusFixture) pumpUntilHandled(ctx context.Context, t *testing.T) {
 
 // endReview ends the running review with a real execution_complete,
 // delivered to the session's actor the way the sandbox socket delivers it.
+// The review posted its verdict first -- its evidence stamped, as the
+// verdict endpoint stamps it -- so it ends as its agent reported, never
+// reminded or failed for a missing verdict (technical plan §36.2).
 func (f holdStatusFixture) endReview(ctx context.Context, t *testing.T) {
 	t.Helper()
+	if _, err := f.rig.pool.Exec(ctx, `UPDATE turns SET verdict_posted_at = now() WHERE session_id = $1 AND status = 'processing'`, f.sessionID); err != nil {
+		t.Fatalf("stamp the review's verdict: %v", err)
+	}
 	messageID := uuid.NewString()
 	raw, err := json.Marshal(sandboxws.ExecutionComplete{
 		Type: "execution_complete", MessageId: messageID, SessionId: f.sessionID.String(), Gen: 1,

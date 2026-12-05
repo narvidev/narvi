@@ -95,6 +95,35 @@ sandboxes keep stopping under it times out there, once, as any timed-out
 turn does. If the agent's real end arrives in the seconds before its
 sandbox dies, its push can be lost with it (a stated limit).
 
+## A turn failed for a missing artifact is a true failure
+
+A turn whose agent completed but never posted the artifact it was
+mandated to emit -- a whole review's verdict -- is failed on purpose
+(technical plan §36.2): `turns.missing_artifact` names the contract
+(`verdict`), and the session records one `warning` saying so. A review
+that completes without its verdict is first reminded once: one follow-up
+turn in the same session (`turns.reminder_of`) asks for the verdict alone,
+and the review stays `completed`; only a follow-up that misses too, or a
+reminder that another open turn, a person's stop, the autonomy freeze or
+the session guard dropped, fails the turn. A narrowed request (a mention
+on an existing review session) that ended without an answer records
+`answer`, stays `completed`, and its requester is told on the pull
+request. None of these is a false failure, and none is ever rewritten by
+a verdict that arrives later.
+
+```json narvi-metrics
+{"metrics": ["turn_artifact_end_total"]}
+```
+
+- `turn_artifact_end_total{contract, outcome}`: `contract` is `verdict`,
+  `answer` or `unknown` (the evidence could not be read); `outcome` is
+  `reminded`, `backstopped` (a follow-up missed), `reminder_dropped`,
+  `answered`, `no_answer` or `unreadable`. A rising `unreadable` means the
+  backstop is failing open: those turns ended as their agents reported.
+  The log line `broken-contract backstop: a turn's end was decided`
+  carries `turn_id`, `contract`, `decision`, `dropped` (why a reminder was
+  dropped) and `follow_up_turn_id`.
+
 ## Remediation
 
 1. **Per-occurrence**: tell the affected user their turn actually finished

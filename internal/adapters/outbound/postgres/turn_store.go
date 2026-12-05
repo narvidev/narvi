@@ -175,6 +175,36 @@ func (s *TurnStore) Get(ctx context.Context, id pgtype.UUID) (sqlcgen.Turn, erro
 	return s.q.GetTurn(ctx, id)
 }
 
+// GetForNoKeyUpdate fetches a turn by id under a FOR NO KEY UPDATE row
+// lock, for the caller's transaction: the broken-contract backstop's read
+// of the turn a verdict is attributed to (technical plan §36.3), which
+// StampVerdictPosted's write then waits on. See GetTurnForNoKeyUpdate's
+// generated doc comment for why not FOR UPDATE.
+func (s *TurnStore) GetForNoKeyUpdate(ctx context.Context, id pgtype.UUID) (sqlcgen.Turn, error) {
+	return s.q.GetTurnForNoKeyUpdate(ctx, id)
+}
+
+// StampVerdictPosted records that a verdict attributed to the turn id was
+// recorded (technical plan §36.3); the first stamp stands. It reports the
+// rows it wrote: 0 when no such turn exists.
+func (s *TurnStore) StampVerdictPosted(ctx context.Context, id pgtype.UUID) (int64, error) {
+	return s.q.StampTurnVerdictPosted(ctx, id)
+}
+
+// SetMissingArtifact records the mandated artifact the turn id ended
+// without (technical plan §36.2), while it is still processing -- in the
+// transaction that ends it -- and only once. It reports the rows it wrote:
+// 0 for a turn already ended or already recorded.
+func (s *TurnStore) SetMissingArtifact(ctx context.Context, id pgtype.UUID, artifact string) (int64, error) {
+	return s.q.SetTurnMissingArtifact(ctx, sqlcgen.SetTurnMissingArtifactParams{ID: id, MissingArtifact: &artifact})
+}
+
+// HasOpenReminder reports whether a follow-up reminding the turn id is
+// still pending, dispatched or processing (technical plan §36.2).
+func (s *TurnStore) HasOpenReminder(ctx context.Context, id pgtype.UUID) (bool, error) {
+	return s.q.HasOpenReminderForTurn(ctx, id)
+}
+
 // ListForSession fetches the full turn history for a session, oldest
 // first — the input shape domain/session.DeriveStatus requires.
 func (s *TurnStore) ListForSession(ctx context.Context, sessionID pgtype.UUID) ([]sqlcgen.Turn, error) {

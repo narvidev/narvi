@@ -586,8 +586,12 @@ func TestDispatchTimer_ABackoffNeverPostponesAReArm(t *testing.T) {
 	// The evaluation: timer deleted (its armed_at read), held at the turns.
 	sendEnsureDispatched(ctx, t, a)
 	waitUntil(t, 5*time.Second, func() bool { return lockWaiters() >= 1 })
+	// pg_stat_activity keeps a query's first track_activity_query_size bytes
+	// (1024 by default), and a whole turn row's column list now runs past
+	// its FROM turns: the sqlc name comment opening the text names the
+	// turns it reads.
 	var evaluationPID int
-	if err := pool.QueryRow(ctx, `SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%FROM turns%'`).Scan(&evaluationPID); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%turns%'`).Scan(&evaluationPID); err != nil {
 		t.Fatalf("find the held evaluation: %v", err)
 	}
 

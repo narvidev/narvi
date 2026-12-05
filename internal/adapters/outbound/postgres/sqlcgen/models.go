@@ -2555,6 +2555,9 @@ type Turn struct {
 	InterruptedGen            *int32                `json:"interrupted_gen"`
 	InterruptedAt             pgtype.Timestamptz    `json:"interrupted_at"`
 	InterruptionReason        *string               `json:"interruption_reason"`
+	ReminderOf                pgtype.UUID           `json:"reminder_of"`
+	MissingArtifact           *string               `json:"missing_artifact"`
+	VerdictPostedAt           pgtype.Timestamptz    `json:"verdict_posted_at"`
 }
 
 type TurnStepCost struct {

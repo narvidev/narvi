@@ -129,6 +129,9 @@ func newWorkflowFreezeFixture(ctx context.Context, t *testing.T, pool *pgxpool.P
 // execution_complete through the actor, and waits for it to be completed.
 func (f *workflowFreezeFixture) completeFirstAttempt(ctx context.Context, t *testing.T, rig *holdRig) {
 	t.Helper()
+	// The review posted its verdict (technical plan §36.2): it ends as its
+	// agent reported, neither reminded nor failed for a missing verdict.
+	stampProcessingVerdict(ctx, t, f.pool, f.sessionID)
 	raw := executionCompleteRaw(t, f.sessionID.String(), 1, sandboxws.ExecutionCompleteOutcomeCompleted)
 	var evt struct {
 		MessageID string `json:"messageId"`
