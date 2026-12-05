@@ -4166,14 +4166,7 @@ export interface PlatformSwitch {
   /**
    * Which switch: an ingress surface (with the outbound that rides on it for Slack and Linear), GitHub outbound, the MCP surface, or one of its two client-registration mechanisms (client ID metadata documents, dynamic client registration). An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise.
    */
-  name:
-    | 'ingress_slack'
-    | 'ingress_linear'
-    | 'ingress_github'
-    | 'outbound_github'
-    | 'mcp'
-    | 'mcp_cimd'
-    | 'mcp_dcr';
+  name: 'ingress_slack' | 'ingress_linear' | 'ingress_github' | 'outbound_github' | 'mcp' | 'mcp_cimd' | 'mcp_dcr';
   /**
    * The environment's value on the replica that answered (NARVI_INGRESS_ENABLED, NARVI_OUTBOUND_ENABLED, NARVI_MCP_ENABLED, NARVI_MCP_CIMD_ENABLED, NARVI_MCP_DCR_ENABLED). Turning a switch on beyond it is a deployment change.
    */
@@ -4190,14 +4183,7 @@ export interface PlatformSwitch {
    * The switch whose runtime off turns this one off with it: outbound_github for ingress_github, since GitHub ingress needs GitHub outbound. Null when none is off. An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise.
    */
   impliedOffBy:
-    | 'ingress_slack'
-    | 'ingress_linear'
-    | 'ingress_github'
-    | 'outbound_github'
-    | 'mcp'
-    | 'mcp_cimd'
-    | 'mcp_dcr'
-    | null;
+    'ingress_slack' | 'ingress_linear' | 'ingress_github' | 'outbound_github' | 'mcp' | 'mcp_cimd' | 'mcp_dcr' | null;
   /**
    * When the runtime off in force was set. Null when not turned off.
    */
