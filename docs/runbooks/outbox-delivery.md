@@ -33,7 +33,8 @@ correct — this is specifically an *outbound-channel* symptom.
   resolves into the ledger as usual). `outbox_lag_seconds` leaves them out
   while frozen; `outbox_due_backlog_count` still counts them.
 - While a platform switch is off at runtime (technical plan §40.2's
-  amendment; read them with `GET /api/platform-switches`, or
+  amendment; read them on Settings → General, with
+  `GET /api/platform-switches`, or
   `SELECT switch, turned_off_at, reason FROM platform_switch_off`), the
   rows of its surface are held the same way, not stuck: Slack's six kinds
   while Slack ingress is off, Linear's five while Linear ingress is off,

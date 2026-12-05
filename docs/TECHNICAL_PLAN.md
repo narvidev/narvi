@@ -8218,7 +8218,7 @@ the environment's value and never beyond, a delivery whose surface's outbound is
 `NARVI_ROLLOUT_MODE` and `NARVI_SHADOW_MODE` stay boot-time, and per-repository switches stay in
 `repo_settings`.
 
-*As shipped (ingress, the MCP surface, the outbox and GitHub outbound's bot-call sites; the Settings card follows).* A
+*As shipped (ingress, the MCP surface, the outbox, GitHub outbound's bot-call sites and the Settings card).* A
 runtime off is a row of `platform_switch_off` (migration 000183), one per switch turned off, with its
 when, who and why; there is no "on" column, so nothing stored can widen the configuration, and a
 clear deletes the row. Every gate reads the table with no cache — a scan of at most seven rows,
@@ -8259,7 +8259,11 @@ administrator's routes are `GET /api/platform-switches` (every role), `POST
 /api/platform-switches/{switch}/off` with a reason and `POST /api/platform-switches/{switch}/clear`
 (`manage_platform_switches`, admin only, cookie sessions only, refused with an MCP grant), each audited
 as `platform_switch.turned_off` or `platform_switch.cleared`, resource `platform`/`<switch>`, in the
-change's own transaction; a second off and a clear of a switch not off answer 409. A previous binary never reads the table: a rolling
+change's own transaction; a second off and a clear of a switch not off answer 409. Settings → General's
+Platform switches card, below the freeze's, shows every role one line per switch — on, off in
+configuration, off since when, by whom and why, or off because GitHub outbound is off — and a list it
+cannot read as every surface off, never on; an administrator turns off a switch that is on, with a
+required reason, and clears a runtime off after a confirmation naming what clearing returns to. A previous binary never reads the table: a rolling
 deploy's old replicas ignore a runtime off, and a rollback lifts every one.
 
 ### 40.3 Session bounds: turns and wall-clock

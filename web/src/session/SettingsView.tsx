@@ -25,9 +25,10 @@
 // Image builds). Two of those have no backing surface: Models/Image
 // builds name no §-cited data model anywhere in this screen's own scope
 // (§14.1, §14.2, §21, §24, §27), and building one would be inventing
-// scope, not implementing it. General hosts the platform-wide settings,
-// platform_settings' one row (technical plan §40.2): today the autonomy
-// freeze card (AutonomyFreezePanel.tsx). Integrations (Slack/Linear/GitHub
+// scope, not implementing it. General hosts the platform-wide settings
+// (technical plan §40.2): the autonomy freeze card (platform_settings' one
+// row, AutonomyFreezePanel.tsx) and, below it, the platform switches card
+// (platform_switch_off, PlatformSwitchesPanel.tsx). Integrations (Slack/Linear/GitHub
 // ingress, ChatGPT-account linking, cloud-identity signing-key rotation --
 // §12.5, §29.3/§29.9, §27.3/§27.8) DOES have a real surface, on its own
 // screen (IntegrationsPanel.tsx), because those surfaces share one shape
@@ -45,6 +46,7 @@ import { AutonomyFreezePanel } from './AutonomyFreezePanel'
 import { EnvironmentsPanel } from './EnvironmentsPanel'
 import { IntegrationsPanel } from './IntegrationsPanel'
 import { MembersPanel } from './MembersPanel'
+import { PlatformSwitchesPanel } from './PlatformSwitchesPanel'
 import { PromptTemplatesPanel } from './PromptTemplatesPanel'
 import { SecretsPanel } from './SecretsPanel'
 
@@ -81,10 +83,15 @@ function NotBuiltYet({ note }: { note: string }) {
   )
 }
 
-/** GeneralTab is Settings → General: the platform-wide settings, the autonomy freeze among them (§40.2), every role reading it and an administrator changing it. */
+/** GeneralTab is Settings → General: the platform-wide settings -- the autonomy freeze, then the platform switches (§40.2) -- every role reading them and an administrator changing them. */
 function GeneralTab() {
   const meQuery = useQuery(meQueryOptions)
-  return <AutonomyFreezePanel role={meQuery.data?.role} />
+  return (
+    <>
+      <AutonomyFreezePanel role={meQuery.data?.role} />
+      <PlatformSwitchesPanel role={meQuery.data?.role} />
+    </>
+  )
 }
 
 export function SettingsView() {

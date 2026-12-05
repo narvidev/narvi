@@ -44,7 +44,7 @@ var stepRefPins = []stepRefPin{
 	{"docs/DECISIONS.md", "285", "installing, updating and removing the CI host in a repository"},
 	{"docs/DECISIONS.md", "284", "the CI host runs review attempts"},
 	{"docs/DECISIONS.md", "267", "an evaluation bench: a changed review prompt, model or runtime is measured before it ships"},
-	{"docs/DECISIONS.md", "268", "a platform switch can be turned off at runtime, never on beyond its configuration (PRs 1 and 2 of 3 shipped: ingress, the MCP surface, the outbox for every kind, and GitHub outbound's two worker ticks and every request-time bot call; the Settings card follows)"},
+	{"docs/DECISIONS.md", "268", "a platform switch can be turned off at runtime, never on beyond its configuration (PRs 1-3 of 3 shipped: ingress, the MCP surface, the outbox for every kind, and GitHub outbound's two worker ticks and every request-time bot call; the Settings card) (shipped)"},
 	{"docs/DECISIONS.md", "269", "a finding says how wide its fix must be, and a defect class that comes back asks for a rethink"},
 	{"docs/DECISIONS.md", "275", "one formal model of a turn and its timers, checked in CI"},
 	{"docs/DECISIONS.md", "107", "mode A: arch-decisions block, mode buffer, write hygiene"},
