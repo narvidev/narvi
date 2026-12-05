@@ -7302,6 +7302,223 @@ func (j *PlatformAnalytics) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// One platform switch (PlatformSwitches.switches). effective is configured and not
+// turnedOff and impliedOffBy null: a switch off in the environment stays off
+// whatever its runtime off says. Every field is present; the four describing a
+// runtime off are null when turnedOff is false.
+type PlatformSwitch struct {
+	// The environment's value on the replica that answered (NARVI_INGRESS_ENABLED,
+	// NARVI_OUTBOUND_ENABLED, NARVI_MCP_ENABLED, NARVI_MCP_CIMD_ENABLED,
+	// NARVI_MCP_DCR_ENABLED). Turning a switch on beyond it is a deployment change.
+	Configured bool `json:"configured" yaml:"configured" mapstructure:"configured"`
+
+	// Whether the switch is on: configured, not turned off, and not implied off.
+	Effective bool `json:"effective" yaml:"effective" mapstructure:"effective"`
+
+	// The switch whose runtime off turns this one off with it: outbound_github for
+	// ingress_github, since GitHub ingress needs GitHub outbound. Null when none is
+	// off. An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value
+	// it does not recognise.
+	ImpliedOffBy *PlatformSwitchImpliedOffBy `json:"impliedOffBy" yaml:"impliedOffBy" mapstructure:"impliedOffBy"`
+
+	// Which switch: an ingress surface (with the outbound that rides on it for Slack
+	// and Linear), GitHub outbound, the MCP surface, or one of its two
+	// client-registration mechanisms (client ID metadata documents, dynamic client
+	// registration). An OPEN enum (manifest.json's openEnums): a consumer MUST
+	// tolerate a value it does not recognise.
+	Name PlatformSwitchName `json:"name" yaml:"name" mapstructure:"name"`
+
+	// Why the switch was turned off, as the administrator wrote it (1 to 500
+	// characters). Null when not turned off.
+	Reason PlatformSwitchReason `json:"reason" yaml:"reason" mapstructure:"reason"`
+
+	// True while an administrator's runtime off is in force for this switch, whatever
+	// the environment says.
+	TurnedOff bool `json:"turnedOff" yaml:"turnedOff" mapstructure:"turnedOff"`
+
+	// When the runtime off in force was set. Null when not turned off.
+	TurnedOffAt PlatformSwitchTurnedOffAt `json:"turnedOffAt" yaml:"turnedOffAt" mapstructure:"turnedOffAt"`
+
+	// That administrator's display name. Null whenever turnedOffByUserId is.
+	TurnedOffByDisplayName PlatformSwitchTurnedOffByDisplayName `json:"turnedOffByDisplayName" yaml:"turnedOffByDisplayName" mapstructure:"turnedOffByDisplayName"`
+
+	// The administrator who set it. Null when not turned off, or when who set it is
+	// not on record: that user no longer exists, or the off was written by hand, with
+	// no user.
+	TurnedOffByUserId PlatformSwitchTurnedOffByUserId `json:"turnedOffByUserId" yaml:"turnedOffByUserId" mapstructure:"turnedOffByUserId"`
+}
+
+type PlatformSwitchImpliedOffBy struct {
+	Value interface{}
+}
+
+// MarshalJSON implements json.Marshaler.
+func (j *PlatformSwitchImpliedOffBy) MarshalJSON() ([]byte, error) {
+	return json.Marshal(j.Value)
+}
+
+var enumValues_PlatformSwitchImpliedOffBy = []interface{}{
+	"ingress_slack",
+	"ingress_linear",
+	"ingress_github",
+	"outbound_github",
+	"mcp",
+	"mcp_cimd",
+	"mcp_dcr",
+	nil,
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *PlatformSwitchImpliedOffBy) UnmarshalJSON(value []byte) error {
+	var v struct {
+		Value interface{}
+	}
+	if err := json.Unmarshal(value, &v.Value); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_PlatformSwitchImpliedOffBy {
+		if reflect.DeepEqual(v.Value, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_PlatformSwitchImpliedOffBy, v.Value)
+	}
+	*j = PlatformSwitchImpliedOffBy(v)
+	return nil
+}
+
+type PlatformSwitchName string
+
+const PlatformSwitchNameIngressGithub PlatformSwitchName = "ingress_github"
+const PlatformSwitchNameIngressLinear PlatformSwitchName = "ingress_linear"
+const PlatformSwitchNameIngressSlack PlatformSwitchName = "ingress_slack"
+const PlatformSwitchNameMcp PlatformSwitchName = "mcp"
+const PlatformSwitchNameMcpCimd PlatformSwitchName = "mcp_cimd"
+const PlatformSwitchNameMcpDcr PlatformSwitchName = "mcp_dcr"
+const PlatformSwitchNameOutboundGithub PlatformSwitchName = "outbound_github"
+
+var enumValues_PlatformSwitchName = []interface{}{
+	"ingress_slack",
+	"ingress_linear",
+	"ingress_github",
+	"outbound_github",
+	"mcp",
+	"mcp_cimd",
+	"mcp_dcr",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *PlatformSwitchName) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_PlatformSwitchName {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_PlatformSwitchName, v)
+	}
+	*j = PlatformSwitchName(v)
+	return nil
+}
+
+// Why the switch was turned off, as the administrator wrote it (1 to 500
+// characters). Null when not turned off.
+type PlatformSwitchReason *string
+
+// When the runtime off in force was set. Null when not turned off.
+type PlatformSwitchTurnedOffAt = *time.Time
+
+// That administrator's display name. Null whenever turnedOffByUserId is.
+type PlatformSwitchTurnedOffByDisplayName *string
+
+// The administrator who set it. Null when not turned off, or when who set it is
+// not on record: that user no longer exists, or the off was written by hand, with
+// no user.
+type PlatformSwitchTurnedOffByUserId *string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *PlatformSwitch) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["configured"]; raw != nil && !ok {
+		return fmt.Errorf("field configured in PlatformSwitch: required")
+	}
+	if _, ok := raw["effective"]; raw != nil && !ok {
+		return fmt.Errorf("field effective in PlatformSwitch: required")
+	}
+	if _, ok := raw["impliedOffBy"]; raw != nil && !ok {
+		return fmt.Errorf("field impliedOffBy in PlatformSwitch: required")
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in PlatformSwitch: required")
+	}
+	if _, ok := raw["reason"]; raw != nil && !ok {
+		return fmt.Errorf("field reason in PlatformSwitch: required")
+	}
+	if _, ok := raw["turnedOff"]; raw != nil && !ok {
+		return fmt.Errorf("field turnedOff in PlatformSwitch: required")
+	}
+	if _, ok := raw["turnedOffAt"]; raw != nil && !ok {
+		return fmt.Errorf("field turnedOffAt in PlatformSwitch: required")
+	}
+	if _, ok := raw["turnedOffByDisplayName"]; raw != nil && !ok {
+		return fmt.Errorf("field turnedOffByDisplayName in PlatformSwitch: required")
+	}
+	if _, ok := raw["turnedOffByUserId"]; raw != nil && !ok {
+		return fmt.Errorf("field turnedOffByUserId in PlatformSwitch: required")
+	}
+	type Plain PlatformSwitch
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = PlatformSwitch(plain)
+	return nil
+}
+
+// GET /api/platform-switches response body, and the body POST
+// /api/platform-switches/{switch}/off and POST
+// /api/platform-switches/{switch}/clear return on success (technical plan §40.2's
+// amendment): every platform switch, its environment value and its runtime off. A
+// switch can be turned off at runtime, never on beyond its configuration: clearing
+// an off returns it to the environment's value. Readable by every signed-in role
+// (authz.ActionViewSessions); turning a switch off and clearing it are admin only
+// (authz.ActionManagePlatformSwitches, §13.3), from an interactive session, never
+// through an agent-held credential.
+type PlatformSwitches struct {
+	// Every switch this server knows, in display order.
+	Switches []PlatformSwitch `json:"switches" yaml:"switches" mapstructure:"switches"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *PlatformSwitches) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["switches"]; raw != nil && !ok {
+		return fmt.Errorf("field switches in PlatformSwitches: required")
+	}
+	type Plain PlatformSwitches
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = PlatformSwitches(plain)
+	return nil
+}
+
 // Request body for POST /sessions/:id/turn/epistemic-outcome ('builder epistemic
 // pre-action check', §20.2) -- the devil's-advocate preamble's own reporting tool,
 // mirroring PostWorkflowStepOutcomeRequest/PostReviewVerdictRequest's own
@@ -14980,6 +15197,41 @@ func (j *StopSessionToolRequest) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// POST /api/platform-switches/{switch}/off's request body (technical plan §40.2's
+// amendment). reason is trimmed and must be 1 to 500 characters: blank is refused
+// 400 "reason is required", longer is refused 400 "reason must be at most 500
+// characters", and one holding a NUL character is refused 400 "reason must not
+// contain a NUL byte". An unknown switch is refused 404; a switch already off, or
+// one this server does not yet let an administrator change at runtime
+// (outbound_github), is refused 409, and a second off keeps the first one's who,
+// when and why.
+type TurnPlatformSwitchOffRequest struct {
+	// Why the switch is turned off: 1 to 500 characters after trimming, kept with the
+	// off, shown on Settings while it holds, and written to the audit log.
+	Reason string `json:"reason" yaml:"reason" mapstructure:"reason"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnPlatformSwitchOffRequest) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["reason"]; raw != nil && !ok {
+		return fmt.Errorf("field reason in TurnPlatformSwitchOffRequest: required")
+	}
+	type Plain TurnPlatformSwitchOffRequest
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Reason)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "reason", 1)
+	}
+	*j = TurnPlatformSwitchOffRequest(plain)
+	return nil
+}
+
 // Request body for PUT /api/repos/{owner}/{repo}/auto-approval-settings (§21.2
 // stage 1) -- the auto-approval eligibility engine's own two per-repo-tunable
 // criteria. A SEPARATE endpoint from UpdateRepoSettingsRequest's own PUT
@@ -16894,10 +17146,6 @@ type WorkflowStepRunOutcomeSummary *string
 
 type WorkflowStepRunStatus string
 
-type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
-
-type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
-
 const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
 const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
 const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
@@ -16995,3 +17243,7 @@ func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 }
 
 type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
+
+type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
+
+type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict

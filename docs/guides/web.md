@@ -689,6 +689,47 @@ Freezing while frozen answers `409` and keeps the first freeze's who, when
 and why; unfreezing when nothing is frozen answers `409`. Each change is
 audited (`autonomy.frozen`, `autonomy.unfrozen`) in its own transaction.
 
+**Platform switches** — an administrator can turn a platform switch off
+at runtime, with a reason, and clear it later, with no restart (technical
+plan §40.2's amendment). The switches are the environment's own: Slack,
+Linear and GitHub ingress (`NARVI_INGRESS_ENABLED`; Slack's and Linear's
+outbound ride on their ingress), GitHub outbound (`NARVI_OUTBOUND_ENABLED`),
+the MCP surface (`NARVI_MCP_ENABLED`) and its two client-registration
+mechanisms (`NARVI_MCP_CIMD_ENABLED`, `NARVI_MCP_DCR_ENABLED`). Off behaves
+exactly as the environment's off: a webhook answers `404`, as an unmounted
+route does; the MCP surface, `/oauth/register` and a client registered
+through a mechanism that is off are refused as they are when the
+environment has them off. A Slack, Linear or GitHub delivery due while its
+surface is off is held in the outbox, never dead-lettered, and delivered
+once the switch is cleared. Turning GitHub outbound off turns GitHub ingress
+off with it. A switch can be turned off at runtime, never on: clearing it
+returns it to the environment's value, so a switch the environment has off
+stays off, and turning a surface on is a deployment change. GitHub outbound
+cannot be turned off at runtime yet (`409`).
+
+```json narvi-command
+{"name": "Get the platform switches", "route": "GET /api/platform-switches"}
+```
+
+```json narvi-command
+{"name": "Turn a platform switch off", "route": "POST /api/platform-switches/{switch}/off"}
+```
+
+```json narvi-command
+{"name": "Clear a platform switch's runtime off", "route": "POST /api/platform-switches/{switch}/clear"}
+```
+
+**Negative.** Turning a switch off and clearing it are **admin-only**
+(`manage_platform_switches`, §13.3), from an interactive session: a
+maintainer, member or viewer gets `403`, and so does a request made with an
+agent-held credential. Reading the switches is open to every signed-in
+role. An unknown switch answers `404`. The reason is required, 1 to 500
+characters; a blank or longer one answers `400`. Turning off a switch
+already off answers `409` and keeps the first off's who, when and why;
+clearing a switch that is not off answers `409`. Each change is audited
+(`platform_switch.turned_off`, `platform_switch.cleared`) in its own
+transaction.
+
 **Capabilities**
 
 ```json narvi-command

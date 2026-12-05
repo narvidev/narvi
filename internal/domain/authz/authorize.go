@@ -283,6 +283,11 @@ var matrix = map[Action]actionRule{
 	// lifting the freeze -- admin only, no own/joined carve-out (the
 	// platform is not a session anyone owns).
 	ActionManageAutonomyFreeze: {allow: roles(RoleAdmin)},
+
+	// Row 8 (§13.3's admin row, §40.2's amendment): turning a platform
+	// switch off at runtime and clearing it -- admin only, no own/joined
+	// carve-out.
+	ActionManagePlatformSwitches: {allow: roles(RoleAdmin)},
 }
 
 // Authorize renders the §13.3 verdict for actor attempting action against

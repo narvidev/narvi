@@ -404,7 +404,7 @@ func TestNewHandler_InnerCrossOriginProtection_RefusesCrossSite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewHandler: %v", err)
 	}
-	handler := RequireEnabled(true)(fakeAuth(true, testUser)(mcpHandler))
+	handler := RequireEnabled(true, switchOn)(fakeAuth(true, testUser)(mcpHandler))
 
 	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")

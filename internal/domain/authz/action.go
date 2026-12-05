@@ -682,6 +682,18 @@ const (
 	// shows every role the same banner, so GET /api/autonomy is gated by
 	// ActionViewSessions.
 	ActionManageAutonomyFreeze Action = "manage_autonomy_freeze"
+
+	// ActionManagePlatformSwitches gates turning a platform switch off at
+	// runtime and clearing it (POST /api/platform-switches/{switch}/off,
+	// POST /api/platform-switches/{switch}/clear; §40.2's amendment): one
+	// action for the pair, on ActionManageAutonomyFreeze's precedent. An
+	// off silences a whole surface -- an ingress, the MCP surface -- for
+	// every repository at once, so it is gated at least as strictly as the
+	// freeze, and a clear returns the surface to the environment's value,
+	// never beyond it, which is never a weaker decision. Reading the
+	// switches is NOT this action: GET /api/platform-switches is gated by
+	// ActionViewSessions, so any role can see why a surface is quiet.
+	ActionManagePlatformSwitches Action = "manage_platform_switches"
 )
 
 // AllActions is every recognized Action, in this file's own declaration
@@ -739,4 +751,5 @@ var AllActions = []Action{
 	ActionActivateShadowLedger,
 	ActionManageRepoEntitlement,
 	ActionManageAutonomyFreeze,
+	ActionManagePlatformSwitches,
 }

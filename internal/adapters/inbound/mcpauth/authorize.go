@@ -77,7 +77,7 @@ func (s *Server) Authorize(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.clientUsable(client) {
+	if !s.clientUsable(ctx, client) {
 		logger.Warn("mcpauth: authorize refused", "outcome", "client_not_usable", "client_id", client.ClientID)
 		s.renderError(w, r, http.StatusBadRequest, "This app is not available", "This deployment has disabled this app, or no longer accepts the way it was registered.")
 		return

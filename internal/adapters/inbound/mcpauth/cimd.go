@@ -21,7 +21,7 @@ import (
 // answered with a redirect. Whether the client found may be used is the
 // caller's question (clientUsable).
 func (s *Server) resolveClient(w http.ResponseWriter, r *http.Request, clientID string) (sqlcgen.McpOauthClient, bool) {
-	if s.cfg.Mechanisms.MetadataDocuments && mcpclient.IsClientIDURL(clientID) {
+	if s.mechanisms(r.Context()).MetadataDocuments && mcpclient.IsClientIDURL(clientID) {
 		return s.metadataDocumentClient(w, r, clientID)
 	}
 	ctx := r.Context()

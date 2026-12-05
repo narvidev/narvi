@@ -79,6 +79,11 @@ type rigOptions struct {
 	// scopes, when set, replaces buildScopes as the scopes the
 	// authorization server offers and the /mcp stand-in challenges with.
 	scopes []mcpscope.Scope
+	// switches, when set, has the authorization server and the /mcp
+	// stand-in read the mechanisms through the runtime platform switches
+	// (technical plan §40.2's amendment), as controlplane/serve.go wires
+	// them; nil reads mechanisms as configured.
+	switches mcpauth.MechanismSwitches
 }
 
 // buildScopes is what this build's tool table advertises
@@ -139,6 +144,7 @@ func (r *asRig) build(t *testing.T, opts rigOptions) {
 		Scopes:        scopes,
 		Timeouts:      timeouts,
 		Mechanisms:    opts.mechanisms,
+		Switches:      opts.switches,
 	}, mcpauth.Deps{
 		Pool:         pool,
 		Clients:      r.clients,
@@ -179,6 +185,7 @@ func (r *asRig) build(t *testing.T, opts rigOptions) {
 			Scopes:                mcpscope.Strings(scopes),
 			LastUsedWriteInterval: platform.DefaultTimeouts().MCPGrantLastUsedWriteInterval,
 			ClientMechanisms:      opts.mechanisms,
+			Switches:              opts.switches,
 		}))
 		// The stand-in answers 200 with the scopes the bearer gate
 		// attached to the request: exactly what tool visibility is

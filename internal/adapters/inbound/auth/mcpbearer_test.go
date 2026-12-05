@@ -15,6 +15,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/domain/mcpclient"
+	"github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -104,6 +105,20 @@ func testBearerConfig() MCPBearerConfig {
 	}
 }
 
+// fakeMechanismSwitches narrows the environment's mechanisms by a fixed
+// set of runtime offs, as platformswitch.Reader.MCPMechanisms folds them.
+type fakeMechanismSwitches struct {
+	offs platformswitch.Offs
+	read bool
+}
+
+func (f fakeMechanismSwitches) MCPMechanisms(_ context.Context, env mcpclient.Mechanisms, _ platformswitch.Site) mcpclient.Mechanisms {
+	return mcpclient.Mechanisms{
+		MetadataDocuments:   platformswitch.Effective(platformswitch.MCPCIMD, env.MetadataDocuments, f.offs, f.read),
+		DynamicRegistration: platformswitch.Effective(platformswitch.MCPDCR, env.DynamicRegistration, f.offs, f.read),
+	}
+}
+
 // seen records what reached the protected handler.
 type seen struct {
 	user    platform.AuthenticatedUser
@@ -172,6 +187,27 @@ func TestRequireMCPBearer_Table(t *testing.T) {
 		{name: "dynamic client, mechanism off by default", mutate: func(p *postgres.MCPAccessTokenPrincipal) { p.ClientKind = "dynamic" }, headers: bearer, wantStatus: http.StatusUnauthorized, wantInvalid: true},
 		{name: "dynamic client, mechanism on", mutate: func(p *postgres.MCPAccessTokenPrincipal) { p.ClientKind = "dynamic" }, configure: func(c *MCPBearerConfig) { c.ClientMechanisms.DynamicRegistration = true }, headers: bearer, wantStatus: http.StatusOK, wantPassThru: true},
 		{name: "pre-registered client with every other mechanism off", configure: func(c *MCPBearerConfig) { c.ClientMechanisms = mcpclient.Mechanisms{} }, headers: bearer, wantStatus: http.StatusOK, wantPassThru: true},
+		// Runtime offs (technical plan §40.2's amendment): the mechanisms
+		// are read through Switches on every call, narrowed, never widened.
+		{name: "metadata-document client, mechanism off at runtime", mutate: func(p *postgres.MCPAccessTokenPrincipal) { p.ClientKind = "metadata_document" }, configure: func(c *MCPBearerConfig) {
+			c.Switches = fakeMechanismSwitches{read: true, offs: platformswitch.Offs{platformswitch.MCPCIMD: true}}
+		}, headers: bearer, wantStatus: http.StatusUnauthorized, wantInvalid: true},
+		{name: "metadata-document client, runtime switches on", mutate: func(p *postgres.MCPAccessTokenPrincipal) { p.ClientKind = "metadata_document" }, configure: func(c *MCPBearerConfig) {
+			c.Switches = fakeMechanismSwitches{read: true}
+		}, headers: bearer, wantStatus: http.StatusOK, wantPassThru: true},
+		{name: "metadata-document client, runtime switches unreadable", mutate: func(p *postgres.MCPAccessTokenPrincipal) { p.ClientKind = "metadata_document" }, configure: func(c *MCPBearerConfig) {
+			c.Switches = fakeMechanismSwitches{read: false}
+		}, headers: bearer, wantStatus: http.StatusUnauthorized, wantInvalid: true},
+		{name: "pre-registered client, runtime switches unreadable", configure: func(c *MCPBearerConfig) {
+			c.Switches = fakeMechanismSwitches{read: false}
+		}, headers: bearer, wantStatus: http.StatusOK, wantPassThru: true},
+		{name: "dynamic client, mechanism off at runtime", mutate: func(p *postgres.MCPAccessTokenPrincipal) { p.ClientKind = "dynamic" }, configure: func(c *MCPBearerConfig) {
+			c.ClientMechanisms.DynamicRegistration = true
+			c.Switches = fakeMechanismSwitches{read: true, offs: platformswitch.Offs{platformswitch.MCPDCR: true}}
+		}, headers: bearer, wantStatus: http.StatusUnauthorized, wantInvalid: true},
+		{name: "dynamic client, off in the environment, nothing off at runtime", mutate: func(p *postgres.MCPAccessTokenPrincipal) { p.ClientKind = "dynamic" }, configure: func(c *MCPBearerConfig) {
+			c.Switches = fakeMechanismSwitches{read: true}
+		}, headers: bearer, wantStatus: http.StatusUnauthorized, wantInvalid: true},
 		{name: "grant for another resource", mutate: func(p *postgres.MCPAccessTokenPrincipal) { p.GrantResource = "https://other.example/mcp" }, headers: bearer, wantStatus: http.StatusUnauthorized, wantInvalid: true},
 		{name: "grant resource differs only by a trailing slash", mutate: func(p *postgres.MCPAccessTokenPrincipal) { p.GrantResource = testResource + "/" }, headers: bearer, wantStatus: http.StatusUnauthorized, wantInvalid: true},
 	}

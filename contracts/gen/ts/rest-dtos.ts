@@ -4144,3 +4144,86 @@ export interface FreezeAutonomyRequest {
    */
   reason: string;
 }
+/**
+ * GET /api/platform-switches response body, and the body POST /api/platform-switches/{switch}/off and POST /api/platform-switches/{switch}/clear return on success (technical plan §40.2's amendment): every platform switch, its environment value and its runtime off. A switch can be turned off at runtime, never on beyond its configuration: clearing an off returns it to the environment's value. Readable by every signed-in role (authz.ActionViewSessions); turning a switch off and clearing it are admin only (authz.ActionManagePlatformSwitches, §13.3), from an interactive session, never through an agent-held credential.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "PlatformSwitches".
+ */
+export interface PlatformSwitches {
+  /**
+   * Every switch this server knows, in display order.
+   */
+  switches: PlatformSwitch[];
+}
+/**
+ * One platform switch (PlatformSwitches.switches). effective is configured and not turnedOff and impliedOffBy null: a switch off in the environment stays off whatever its runtime off says. Every field is present; the four describing a runtime off are null when turnedOff is false.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "PlatformSwitch".
+ */
+export interface PlatformSwitch {
+  /**
+   * Which switch: an ingress surface (with the outbound that rides on it for Slack and Linear), GitHub outbound, the MCP surface, or one of its two client-registration mechanisms (client ID metadata documents, dynamic client registration). An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise.
+   */
+  name:
+    | 'ingress_slack'
+    | 'ingress_linear'
+    | 'ingress_github'
+    | 'outbound_github'
+    | 'mcp'
+    | 'mcp_cimd'
+    | 'mcp_dcr';
+  /**
+   * The environment's value on the replica that answered (NARVI_INGRESS_ENABLED, NARVI_OUTBOUND_ENABLED, NARVI_MCP_ENABLED, NARVI_MCP_CIMD_ENABLED, NARVI_MCP_DCR_ENABLED). Turning a switch on beyond it is a deployment change.
+   */
+  configured: boolean;
+  /**
+   * True while an administrator's runtime off is in force for this switch, whatever the environment says.
+   */
+  turnedOff: boolean;
+  /**
+   * Whether the switch is on: configured, not turned off, and not implied off.
+   */
+  effective: boolean;
+  /**
+   * The switch whose runtime off turns this one off with it: outbound_github for ingress_github, since GitHub ingress needs GitHub outbound. Null when none is off. An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise.
+   */
+  impliedOffBy:
+    | 'ingress_slack'
+    | 'ingress_linear'
+    | 'ingress_github'
+    | 'outbound_github'
+    | 'mcp'
+    | 'mcp_cimd'
+    | 'mcp_dcr'
+    | null;
+  /**
+   * When the runtime off in force was set. Null when not turned off.
+   */
+  turnedOffAt: string | null;
+  /**
+   * The administrator who set it. Null when not turned off, or when who set it is not on record: that user no longer exists, or the off was written by hand, with no user.
+   */
+  turnedOffByUserId: string | null;
+  /**
+   * That administrator's display name. Null whenever turnedOffByUserId is.
+   */
+  turnedOffByDisplayName: string | null;
+  /**
+   * Why the switch was turned off, as the administrator wrote it (1 to 500 characters). Null when not turned off.
+   */
+  reason: string | null;
+}
+/**
+ * POST /api/platform-switches/{switch}/off's request body (technical plan §40.2's amendment). reason is trimmed and must be 1 to 500 characters: blank is refused 400 "reason is required", longer is refused 400 "reason must be at most 500 characters", and one holding a NUL character is refused 400 "reason must not contain a NUL byte". An unknown switch is refused 404; a switch already off, or one this server does not yet let an administrator change at runtime (outbound_github), is refused 409, and a second off keeps the first one's who, when and why.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "TurnPlatformSwitchOffRequest".
+ */
+export interface TurnPlatformSwitchOffRequest {
+  /**
+   * Why the switch is turned off: 1 to 500 characters after trimming, kept with the off, shown on Settings while it holds, and written to the audit log.
+   */
+  reason: string;
+}

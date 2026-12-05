@@ -57,7 +57,7 @@
 //
 //	router.Route("/mcp", func(r chi.Router) {
 //	    r.Use(mcp.RequireTrustedOrigin(...)) // 403 on a bad Origin, FIRST
-//	    r.Use(mcp.RequireEnabled(cfg.MCPEnabled)) // 503 when off, SECOND
+//	    r.Use(mcp.RequireEnabled(cfg.MCPEnabled, mcpOn)) // 503 when off, SECOND
 //	    r.Use(auth.RequireMCPBearer(grantStore, bearerCfg)) // bearer only, THIRD
 //	    r.Use(callBrake.LimitBy(mcpauth.GrantKey, mcpauth.MCPCallRateLimited)) // 429 per grant, FOURTH
 //	    r.Post("/", mcpHandler.ServeHTTP)

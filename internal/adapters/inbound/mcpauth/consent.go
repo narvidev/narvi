@@ -179,7 +179,7 @@ func (s *Server) ConsentPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	client, err := s.deps.Clients.GetByID(ctx, row.ClientID)
-	if err != nil || !s.clientUsable(client) {
+	if err != nil || !s.clientUsable(ctx, client) {
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			logger.Error("mcpauth: consent: load client failed", "error", err)
 		}
@@ -413,7 +413,7 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, requestID, clien
 		state = *consumed.State
 	}
 
-	if !s.clientUsable(client) {
+	if !s.clientUsable(r.Context(), client) {
 		// Disabled -- or its registration mechanism switched off -- after
 		// the page was rendered: refused whichever button was pressed, with
 		// an error page and never a redirect, like the page's own render.

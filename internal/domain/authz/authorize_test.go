@@ -412,6 +412,17 @@ func TestAuthorize_ExhaustiveMatrix(t *testing.T) {
 		{"member cannot manage the autonomy freeze even if ownedOrJoined", authz.RoleMember, authz.ActionManageAutonomyFreeze, true, false},
 		{"viewer cannot manage the autonomy freeze", authz.RoleViewer, authz.ActionManageAutonomyFreeze, false, false},
 		{"viewer cannot manage the autonomy freeze even if ownedOrJoined", authz.RoleViewer, authz.ActionManageAutonomyFreeze, true, false},
+
+		// Row 8 (§40.2's amendment): turning a platform switch off at
+		// runtime and clearing it -- admin only, never widened by
+		// ownership.
+		{"admin manages the platform switches", authz.RoleAdmin, authz.ActionManagePlatformSwitches, false, true},
+		{"maintainer cannot manage the platform switches", authz.RoleMaintainer, authz.ActionManagePlatformSwitches, false, false},
+		{"maintainer cannot manage the platform switches even if ownedOrJoined", authz.RoleMaintainer, authz.ActionManagePlatformSwitches, true, false},
+		{"member cannot manage the platform switches", authz.RoleMember, authz.ActionManagePlatformSwitches, false, false},
+		{"member cannot manage the platform switches even if ownedOrJoined", authz.RoleMember, authz.ActionManagePlatformSwitches, true, false},
+		{"viewer cannot manage the platform switches", authz.RoleViewer, authz.ActionManagePlatformSwitches, false, false},
+		{"viewer cannot manage the platform switches even if ownedOrJoined", authz.RoleViewer, authz.ActionManagePlatformSwitches, true, false},
 	}
 
 	for _, tc := range tests {

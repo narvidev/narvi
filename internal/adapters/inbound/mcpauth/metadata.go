@@ -3,6 +3,7 @@ package mcpauth
 import (
 	"net/http"
 
+	"github.com/narvidev/narvi/internal/domain/mcpclient"
 	"github.com/narvidev/narvi/internal/domain/mcpscope"
 )
 
@@ -51,9 +52,9 @@ func (s *Server) protectedResourceMetadata() protectedResourceMetadataDoc {
 	}
 }
 
-func (s *Server) authorizationServerMetadata() authorizationServerMetadataDoc {
+func (s *Server) authorizationServerMetadata(m mcpclient.Mechanisms) authorizationServerMetadataDoc {
 	registration := ""
-	if s.cfg.Mechanisms.DynamicRegistration {
+	if m.DynamicRegistration {
 		registration = s.ids.RegistrationEndpoint
 	}
 	return authorizationServerMetadataDoc{
@@ -70,7 +71,7 @@ func (s *Server) authorizationServerMetadata() authorizationServerMetadataDoc {
 		RevocationEndpointAuthMethodsSupported:     []string{"none"},
 		CodeChallengeMethodsSupported:              []string{"S256"},
 		AuthorizationResponseIssParameterSupported: true,
-		ClientIDMetadataDocumentSupported:          s.cfg.Mechanisms.MetadataDocuments,
+		ClientIDMetadataDocumentSupported:          m.MetadataDocuments,
 	}
 }
 
@@ -95,7 +96,10 @@ func (s *Server) ProtectedResourceMetadata(w http.ResponseWriter, _ *http.Reques
 }
 
 // AuthorizationServerMetadata backs GET
-// /.well-known/oauth-authorization-server/oauth.
-func (s *Server) AuthorizationServerMetadata(w http.ResponseWriter, _ *http.Request) {
-	s.writeMetadata(w, s.asmJSON)
+// /.well-known/oauth-authorization-server/oauth. It names the registration
+// endpoint and metadata-document support only while that mechanism is on
+// for this request: a mechanism turned off at runtime is no longer
+// advertised (technical plan §40.2's amendment).
+func (s *Server) AuthorizationServerMetadata(w http.ResponseWriter, r *http.Request) {
+	s.writeMetadata(w, s.asmJSON[s.mechanisms(r.Context())])
 }

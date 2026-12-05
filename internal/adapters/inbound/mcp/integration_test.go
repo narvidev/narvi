@@ -234,7 +234,7 @@ func newMCPTestRig(t *testing.T) *mcpTestRig {
 	})
 	router.Route("/mcp", func(r chi.Router) {
 		r.Use(mcpOriginGate)
-		r.Use(mcpadapter.RequireEnabled(true))
+		r.Use(mcpadapter.RequireEnabled(true, func(context.Context) bool { return true }))
 		r.Use(auth.RequireMCPBearer(rig.grants, auth.MCPBearerConfig{
 			Resource:              rig.ids.Resource,
 			ResourceMetadataURL:   rig.ids.ProtectedResourceMetadataURL,

@@ -16,6 +16,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/domain/mcpclient"
 	"github.com/narvidev/narvi/internal/domain/mcpscope"
+	"github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -46,6 +47,22 @@ type Config struct {
 	// MCPDCREnabled; technical plan §43.15). A client registered through a
 	// mechanism that is off is refused everywhere, like a disabled one.
 	Mechanisms mcpclient.Mechanisms
+	// Switches narrows Mechanisms by the runtime offs (technical plan
+	// §40.2's amendment): every place that reads a mechanism reads it
+	// through Switches on that request, so a mechanism an administrator
+	// turns off refuses its clients on the next request and comes back
+	// when the off is cleared, never beyond Mechanisms.
+	// *platformswitch.Reader (internal/app) in production; nil reads
+	// Mechanisms as configured, with no runtime switch (tests only).
+	Switches MechanismSwitches
+}
+
+// MechanismSwitches is how the authorization server and the bearer gate
+// read the client-registration mechanisms at runtime: env, cleared of each
+// mechanism turned off at runtime, and of both when the runtime switches
+// cannot be read.
+type MechanismSwitches interface {
+	MCPMechanisms(ctx context.Context, env mcpclient.Mechanisms, site platformswitch.Site) mcpclient.Mechanisms
 }
 
 // MetadataFetcher fetches one client ID metadata document --
@@ -77,7 +94,10 @@ type Server struct {
 	ids     Identifiers
 	scopes  []mcpscope.Scope
 	prmJSON []byte
-	asmJSON []byte
+	// asmJSON is the authorization server metadata for each set of
+	// mechanisms a runtime off can narrow Mechanisms to, so the document a
+	// request is served names exactly the mechanisms on for it.
+	asmJSON map[mcpclient.Mechanisms][]byte
 	// metadataCacheControl is both discovery documents' Cache-Control,
 	// from platform.Timeouts.MCPDiscoveryCacheMaxAge.
 	metadataCacheControl string
@@ -122,8 +142,14 @@ func New(cfg Config, deps Deps) (*Server, error) {
 	if s.prmJSON, err = json.Marshal(s.protectedResourceMetadata()); err != nil {
 		return nil, fmt.Errorf("mcpauth: encode protected resource metadata: %w", err)
 	}
-	if s.asmJSON, err = json.Marshal(s.authorizationServerMetadata()); err != nil {
-		return nil, fmt.Errorf("mcpauth: encode authorization server metadata: %w", err)
+	s.asmJSON = make(map[mcpclient.Mechanisms][]byte, 4)
+	for _, md := range []bool{false, cfg.Mechanisms.MetadataDocuments} {
+		for _, dr := range []bool{false, cfg.Mechanisms.DynamicRegistration} {
+			m := mcpclient.Mechanisms{MetadataDocuments: md, DynamicRegistration: dr}
+			if s.asmJSON[m], err = json.Marshal(s.authorizationServerMetadata(m)); err != nil {
+				return nil, fmt.Errorf("mcpauth: encode authorization server metadata: %w", err)
+			}
+		}
 	}
 	return s, nil
 }
@@ -133,13 +159,23 @@ func (s *Server) Identifiers() Identifiers { return s.ids }
 
 // clientUsable reports whether client may take part in an authorization
 // right now: not disabled by an operator, and registered through a
-// mechanism this deployment accepts (mcpclient.Mechanisms.Accepts). Every
+// mechanism this deployment accepts on this request (mcpclient.Mechanisms.
+// Accepts, through mechanisms). Every
 // place that lets a client act -- the authorization endpoint, both consent
 // routes, the token endpoint -- asks this one question, and
 // auth.RequireMCPBearer asks the same of every /mcp call; only RFC 7009
 // revocation does not, since giving access back is always allowed.
-func (s *Server) clientUsable(client sqlcgen.McpOauthClient) bool {
-	return !client.DisabledAt.Valid && s.cfg.Mechanisms.Accepts(mcpclient.Kind(client.Kind))
+func (s *Server) clientUsable(ctx context.Context, client sqlcgen.McpOauthClient) bool {
+	return !client.DisabledAt.Valid && s.mechanisms(ctx).Accepts(mcpclient.Kind(client.Kind))
+}
+
+// mechanisms returns the client-registration mechanisms on for this
+// request: Config.Mechanisms narrowed by the runtime offs, read now.
+func (s *Server) mechanisms(ctx context.Context) mcpclient.Mechanisms {
+	if s.cfg.Switches == nil {
+		return s.cfg.Mechanisms
+	}
+	return s.cfg.Switches.MCPMechanisms(ctx, s.cfg.Mechanisms, platformswitch.SiteMCPAuthorization)
 }
 
 // scopeDescriptions is what the consent page says each scope allows. Every

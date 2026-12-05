@@ -84,6 +84,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/intentclassifier"
 	"github.com/narvidev/narvi/internal/app/outboxworker"
 	apppa "github.com/narvidev/narvi/internal/app/platformanalytics"
+	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reconciler"
 	"github.com/narvidev/narvi/internal/app/releasereview"
@@ -100,6 +101,7 @@ import (
 	"github.com/narvidev/narvi/internal/domain/integrations"
 	"github.com/narvidev/narvi/internal/domain/mcpclient"
 	"github.com/narvidev/narvi/internal/domain/mcpscope"
+	domainplatformswitch "github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -1320,6 +1322,33 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// serving real traffic, strictly after this function returns.
 	registry.SetKnowledgeRanker(knowledgeRanker)
 
+	// platformSwitches reads the platform switches turned off at runtime
+	// (technical plan §40.2's amendment) for every route gate below: the
+	// ingress webhooks (ingressSwitchGate), the MCP surface and its two
+	// client-registration mechanisms. It keeps no state: each gate reads
+	// platform_switch_off on every request, with no cache, and a read that
+	// fails reads the switch as off. The outbox builds its own from the
+	// pool, as it builds its autonomy gate.
+	platformSwitches, err := platformswitch.NewReader(pool)
+	if err != nil {
+		return nil, fmt.Errorf("build platform switch reader: %w", err)
+	}
+	// ingressSwitchGate wraps an ingress route mounted because the
+	// environment has its surface on: while the surface is off at runtime
+	// the route answers http.NotFound before any signature check, byte for
+	// byte what an unmounted route answers -- the environment's own off.
+	ingressSwitchGate := func(s domainplatformswitch.Switch) func(http.Handler) http.Handler {
+		return httpapi.RequireSwitchOn(platformSwitches, s, http.NotFound)
+	}
+	// mcpSwitchOn is platformSwitches.On bound to one MCP switch, the
+	// per-request read mcpadapter.RequireEnabled makes once the
+	// environment has that switch on.
+	mcpSwitchOn := func(s domainplatformswitch.Switch) func(context.Context) bool {
+		return func(ctx context.Context) bool {
+			return platformSwitches.On(ctx, s, true, domainplatformswitch.SiteMCPGate)
+		}
+	}
+
 	router := chi.NewRouter()
 	router.Use(middleware.Recoverer)
 	router.Use(platform.CorrelationIDMiddleware)
@@ -1574,7 +1603,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// all, so a request to either path 404s rather than reaching a handler
 	// built against an empty SigningSecret/BotToken.
 	if slackIngressEnabled {
-		router.Post("/webhooks/slack", slack.NewHandler(slack.Deps{
+		router.With(ingressSwitchGate(domainplatformswitch.IngressSlack)).Post("/webhooks/slack", slack.NewHandler(slack.Deps{
 			Pool:         pool,
 			Sessions:     sessionStore,
 			Turns:        turnStore,
@@ -1651,7 +1680,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		// OUTSIDE auth.Middleware entirely, mirroring the Events API route
 		// exactly -- authenticated via Slack's own request signature, not a
 		// cookie.
-		router.Post("/webhooks/slack/interactive", slack.NewInteractivityHandler(slack.InteractiveDeps{
+		router.With(ingressSwitchGate(domainplatformswitch.IngressSlack)).Post("/webhooks/slack/interactive", slack.NewInteractivityHandler(slack.InteractiveDeps{
 			Pool:                pool,
 			Sessions:            sessionStore,
 			Turns:               turnStore,
@@ -1880,7 +1909,9 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		if err != nil {
 			return nil, fmt.Errorf("construct github webhook handler: %w", err)
 		}
-		router.Post("/webhooks/github", githubWebhookHandler)
+		// GitHub ingress's switch folds in GitHub outbound's: outbound off
+		// at runtime refuses this route too (domainplatformswitch.Effective).
+		router.With(ingressSwitchGate(domainplatformswitch.IngressGitHub)).Post("/webhooks/github", githubWebhookHandler)
 	}
 
 	// Auth routes (§13.1/§13.4): how a session is obtained/
@@ -2046,6 +2077,28 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		r.Get("/", httpapi.GetAutonomyFreeze(platformSettingsStore))
 		r.Post("/freeze", httpapi.PostFreezeAutonomy(pool, platformSettingsStore, auditLogStore))
 		r.Post("/unfreeze", httpapi.PostUnfreezeAutonomy(pool, platformSettingsStore, auditLogStore))
+	})
+
+	// /api/platform-switches[/{switch}/off|/clear] (technical plan §40.2's
+	// amendment): turning a platform switch off at runtime and clearing it
+	// -- see httpapi/platformswitches.go's own doc comment. Gated like
+	// /api/autonomy above, behind the cookie-only auth.Middleware, each
+	// handler rendering its own verdict: every role reads the switches
+	// (authz.ActionViewSessions); turning one off and clearing it are
+	// admin only (authz.ActionManagePlatformSwitches, §13.3), refused with
+	// an MCP grant on the request, each audited in its own transaction.
+	// Configured is this replica's environment value per switch.
+	platformSwitchesDeps := httpapi.PlatformSwitchesDeps{
+		Pool:       pool,
+		Settings:   platformSettingsStore,
+		AuditLog:   auditLogStore,
+		Configured: platformswitch.Configured(cfg),
+	}
+	router.Route("/api/platform-switches", func(r chi.Router) {
+		r.Use(auth.Middleware(userSessionStore, userStore))
+		r.Get("/", httpapi.GetPlatformSwitches(platformSwitchesDeps))
+		r.Post("/{switch}/off", httpapi.PostTurnPlatformSwitchOff(platformSwitchesDeps))
+		r.Post("/{switch}/clear", httpapi.PostClearPlatformSwitch(platformSwitchesDeps))
 	})
 
 	// /api/capabilities (technical plan §34, docs/design/
@@ -2895,6 +2948,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// the surface is disabled.
 	if linearIngressEnabled {
 		router.Route("/auth/linear", func(r chi.Router) {
+			r.Use(ingressSwitchGate(domainplatformswitch.IngressLinear))
 			r.Use(auth.Middleware(userSessionStore, userStore))
 			r.Get("/install", linear.NewInstallHandler(linearOAuthConfig, cfg.Timeouts, secureCookies))
 			r.Get("/callback", linear.NewInstallCallbackHandler(linearOAuthConfig, linearClient, pool, linearInstallationStore, auditLogStore, cfg.TokenEncryptionKey, secureCookies))
@@ -2905,7 +2959,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		// scm-credentials/snapshot-mint's own precedent above exactly: this
 		// is authenticated by Linear's own webhook signature (verified inside
 		// the handler itself), never a browser cookie.
-		router.Post("/webhooks/linear", linear.NewWebhookHandler(linear.Deps{
+		router.With(ingressSwitchGate(domainplatformswitch.IngressLinear)).Post("/webhooks/linear", linear.NewWebhookHandler(linear.Deps{
 			Pool:               pool,
 			Sessions:           sessionStore,
 			Turns:              turnStore,
@@ -2982,7 +3036,11 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// mechanisms are accepted beside pre-registration is
 	// cfg.MCPCIMDEnabled/MCPDCREnabled, handed as ONE mcpclient.Mechanisms
 	// to both the authorization server and the bearer gate below, so a
-	// mechanism switched off refuses its clients everywhere at once. Client
+	// mechanism switched off refuses its clients everywhere at once. Both
+	// narrow it per request by the runtime platform switches
+	// (platformSwitches, §40.2's amendment): a mechanism turned off at
+	// runtime is refused everywhere on the next request, never one turned
+	// on beyond its environment value. Client
 	// ID metadata documents are fetched ONLY through cimdfetch's guarded
 	// client -- the dial-time SSRF guard is the one way that adapter can be
 	// built (cimdfetch.NewGuardedClient, the same capability-token shape as
@@ -3000,6 +3058,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		Scopes:        mcpAdvertisedScopes,
 		Timeouts:      cfg.Timeouts,
 		Mechanisms:    mcpClientMechanisms,
+		Switches:      platformSwitches,
 	}, mcpauth.Deps{
 		Pool:         pool,
 		Clients:      mcpOAuthClientStore,
@@ -3014,15 +3073,15 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	}
 	mcpIdentifiers := mcpAuthServer.Identifiers()
 	router.Route("/.well-known/oauth-protected-resource", func(r chi.Router) {
-		r.Use(mcpadapter.RequireEnabled(cfg.MCPEnabled))
+		r.Use(mcpadapter.RequireEnabled(cfg.MCPEnabled, mcpSwitchOn(domainplatformswitch.MCP)))
 		r.Get("/mcp", mcpAuthServer.ProtectedResourceMetadata)
 	})
 	router.Route("/.well-known/oauth-authorization-server", func(r chi.Router) {
-		r.Use(mcpadapter.RequireEnabled(cfg.MCPEnabled))
+		r.Use(mcpadapter.RequireEnabled(cfg.MCPEnabled, mcpSwitchOn(domainplatformswitch.MCP)))
 		r.Get("/oauth", mcpAuthServer.AuthorizationServerMetadata)
 	})
 	router.Route("/oauth", func(r chi.Router) {
-		r.Use(mcpadapter.RequireEnabled(cfg.MCPEnabled))
+		r.Use(mcpadapter.RequireEnabled(cfg.MCPEnabled, mcpSwitchOn(domainplatformswitch.MCP)))
 		// The authorization and token endpoints are braked per client
 		// network (§43.14) -- RemoteAddr only, never a forwarded header,
 		// each route with its own bucket table -- after the enabled-gate (a
@@ -3049,7 +3108,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		// braked per client address (RemoteAddr only, never a forwarded
 		// header) before a single row is written.
 		r.With(
-			mcpadapter.RequireEnabled(cfg.MCPDCREnabled),
+			mcpadapter.RequireEnabled(cfg.MCPDCREnabled, mcpSwitchOn(domainplatformswitch.MCPDCR)),
 			mcpauth.NewRateLimiter(cfg.Timeouts.MCPRegisterRateInterval, cfg.Timeouts.MCPRegisterRateBurst).LimitBy(mcpauth.ByClientAddress, mcpauth.RegisterRateLimited),
 		).Post("/register", mcpAuthServer.Register)
 	})
@@ -3154,6 +3213,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		Scopes:                mcpscope.Strings(mcpAdvertisedScopes),
 		LastUsedWriteInterval: cfg.Timeouts.MCPGrantLastUsedWriteInterval,
 		ClientMechanisms:      mcpClientMechanisms,
+		Switches:              platformSwitches,
 	})
 	// The fourth gate (§43.6) brakes each grant: a burst of MCPCallRateBurst
 	// calls, then one per MCPCallRateInterval, keyed by the grant the bearer
@@ -3165,7 +3225,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	mcpCallBrake := mcpauth.NewRateLimiter(cfg.Timeouts.MCPCallRateInterval, cfg.Timeouts.MCPCallRateBurst)
 	router.Route("/mcp", func(r chi.Router) {
 		r.Use(mcpOriginGate)
-		r.Use(mcpadapter.RequireEnabled(cfg.MCPEnabled))
+		r.Use(mcpadapter.RequireEnabled(cfg.MCPEnabled, mcpSwitchOn(domainplatformswitch.MCP)))
 		r.Use(mcpBearerGate)
 		r.Use(mcpCallBrake.LimitBy(mcpauth.GrantKey, mcpauth.MCPCallRateLimited))
 		r.Post("/", mcpHandler.ServeHTTP)
