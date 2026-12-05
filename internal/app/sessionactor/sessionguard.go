@@ -36,6 +36,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/turnguard"
 	"github.com/narvidev/narvi/internal/app/workflowengine"
+	"github.com/narvidev/narvi/internal/domain/reviewcheck"
 	"github.com/narvidev/narvi/internal/domain/sessionguard"
 	"github.com/narvidev/narvi/internal/domain/turn"
 )
@@ -129,7 +130,11 @@ func endReasonForRefusal(r *sessionguard.Refusal) (string, error) {
 //     it reads its last real turn's outcome, never failed;
 //   - then the crossing's warning, and its one notice when the warning is
 //     new and no workflow escalation already told it. Like context_moved,
-//     no review check and no turn-completion notice is posted.
+//     no review check and no turn-completion notice is posted for an ended
+//     turn -- but a follow-up that reminded a review attempt of its verdict
+//     (technical plan §36.2) releases that attempt's not-assessed emission,
+//     which waited for the follow-up to settle, with the guard's reason
+//     (releaseRemindedNotAssessed): ended here, the follow-up never posts.
 //
 // The turn in flight, if any, is never reached: a pending turn is
 // dispatched only once none is in flight (turn.NextToDispatch). A read
@@ -178,6 +183,11 @@ func (a *Actor) endPendingTurnsIfGuardClosed(ctx context.Context, tx pgx.Tx, ses
 			payload := syntheticExecutionComplete(target.ID, from, text)
 			payload[syntheticUndeliveredKey] = false
 			if err := a.appendEvent(ctx, tx, "execution_complete", payload); err != nil {
+				return false, err
+			}
+		}
+		if target.ReminderOf.Valid && sessionRow.SpawnSource == sqlcgen.SessionSpawnSourceGithub {
+			if err := a.releaseRemindedNotAssessed(ctx, tx, target, reviewcheck.NotAssessedReason(refusal.Reason)); err != nil {
 				return false, err
 			}
 		}

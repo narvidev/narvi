@@ -36,6 +36,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
@@ -169,6 +170,11 @@ type checkoutAgent struct {
 	// afterPrompt runs on the worktree once a prompt is recorded, as a
 	// turn's runtime leaves its edits behind.
 	afterPrompt func()
+	// pool, when set, is where the agent's review posts its verdict before
+	// it ends: the evidence the verdict endpoint stamps on the turn it
+	// dispatched (technical plan §36.2), so a completed review ends as its
+	// agent reported, never reminded for a verdict it did post.
+	pool *pgxpool.Pool
 }
 
 var _ wsbridge.CheckoutHandler = (*checkoutAgent)(nil)
@@ -222,6 +228,10 @@ func (a *checkoutAgent) HandlePrompt(_ context.Context, cmd sandboxws.Prompt) {
 		after()
 	}
 	a.checkoutMu.Unlock()
+	if a.pool != nil {
+		// A failed stamp shows as the follow-up's extra prompt.
+		_, _ = a.pool.Exec(a.ctx, `UPDATE turns SET verdict_posted_at = now() WHERE session_id = $1::uuid AND dispatched_message_id = $2`, cmd.SessionId, cmd.MessageId)
+	}
 	id := "ec-" + cmd.MessageId
 	_ = a.bridge.SendCritical(a.ctx, sandboxws.ExecutionComplete{
 		Type: "execution_complete", MessageId: id, SessionId: cmd.SessionId, Gen: cmd.Gen,
@@ -374,7 +384,7 @@ func (r *scenario24Rig) startAgent(ctx context.Context, t *testing.T) *checkoutA
 	group := &errgroup.Group{}
 	agent := &checkoutAgent{
 		ctx: runCtx, group: group, layout: r.layout, repo: r.repo,
-		worktree: filepath.Join(r.layout.WorkspaceDir, "widgets"), timeouts: r.h.Timeouts,
+		worktree: filepath.Join(r.layout.WorkspaceDir, "widgets"), timeouts: r.h.Timeouts, pool: r.h.Pool,
 	}
 	sc := sessionconfig.SessionConfig{
 		BootMode:          sessionconfig.SessionConfigBootModeFresh,

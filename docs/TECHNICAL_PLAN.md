@@ -7733,6 +7733,36 @@ turn's kind (§21.1b), it opens no check of its own and emits nothing when it en
 that moved meanwhile makes its verdict stale by the ordinary freshness rule). It is a turn of the
 review session, so §24.9's hold covers it.
 
+**As built, for the verdict contract (the step-outcome mandate follows).** One pure decision,
+`turn.DecideArtifactEnd`, over evidence the session actor reads in the transaction that ends the turn,
+before its status is written (`artifactend.go`): whether the turn is a whole review attempt (today
+`is_review_attempt`) or a narrowed request (`turn.IsNarrowedRequest`: a mention on an existing review
+session -- a head, no attempt, no request trigger, no reminder, and not the release composition pass,
+which also records a head there); whether a verdict was recorded for it (`turns.verdict_posted_at`,
+stamped by the verdict endpoint in the transaction of its outbox row, on the turn the verdict is
+attributed to, read under a row lock that stamp also takes); and what would drop a reminder. The
+evidence is read inside a savepoint: a read that fails, or a correlator that is missing, rolls back to it
+and the turn ends exactly as its agent reported. A broken contract is the existing `TriggerFail` edge
+with the contract in `turns.missing_artifact` (an open column), `failure_reason` staying `failed`; the
+turn's status, the session's, the workflow engine, the notification and the automation reconciler all
+read that one recorded trigger, while the plan record and the push follow the agent's own end. A
+reminder is a turn inserted in the same transaction, under the session-row lock every turn insert takes,
+with `reminder_of` naming the reminded turn (unique, so once per attempt; never a review attempt), the
+reminded turn's model and effort, and a prompt that carries the verdict tool's block at the reminded
+turn's depth and nothing of the review's orchestration (`review.RenderVerdictReminderPrompt`). It is
+dropped -- and the backstop applied -- by another open turn, a person's standing stop or the turn's own
+stop flag, the freeze (40.2, site `artifact_reminder`), or the session guard (40.1). The verdict
+endpoint resolves a follow-up's verdict to the reminded turn before any other read
+(`resolveAttributedTurn`). The reminded attempt's not-assessed emission waits while a follow-up is open,
+and the follow-up's end -- completed, failed, cancelled, timed out, refused, or ended before dispatch by
+the session guard (40.1), which otherwise posts nothing for a turn it ends -- releases it, unless a
+verdict for that attempt was recorded; a backstopped attempt's check carries the internal reason
+`no_verdict`, and a follow-up the guard ended carries `spend_cap`. A narrowed request that ended without an answer records `answer`, stays completed, and
+tells its requester through the verdict outbox: one comment, no risk level, the re-run guidance. Every
+decision is logged once and counted on `turn_artifact_end_total{contract, outcome}` once it has
+committed. Nothing writes a turn's status or `missing_artifact` after its terminal commit: a verdict
+that arrives later is stamped and recorded as data.
+
 ### 36.3 Where it is read, and why not in the sandbox
 The detection is control-plane-side, at turn completion, over events this design already persists
 — `tool_call`/`tool_result` carry status, and the artifact-posting tools are control-plane
@@ -8058,11 +8088,11 @@ counter column, the same discipline §25.5's loop guard and §21.1's `DISTINCT O
 under the session's row lock, compared in whole micro-dollars, and the turn is refused at or past
 the cap.
 
-**Where it is checked: the insert, and the dispatch.** No one function creates every turn. Seven
+**Where it is checked: the insert, and the dispatch.** No one function creates every turn. Eight
 sites hand a turn to `TurnStore.CreateAndArmDispatch`: a person's or a bot's prompt through
 `createTurnLocked`, a new session's first turn, plan approval, the workflow engine's advance and
-revision, the automatic re-review, an owed review request's re-run, and the composition review
-(through `CreateLockedTurn`). The chokepoint is therefore the store: it refuses an insert that does not
+revision, the automatic re-review, an owed review request's re-run, the composition review
+(through `CreateLockedTurn`), and the broken-contract reminder (§36.2). The chokepoint is therefore the store: it refuses an insert that does not
 carry a `sessionguard.Admission` for that session, an admission is minted only by the guard's
 decision (`internal/app/turnguard`), read in the inserting transaction under the session's row lock,
 and a source scan holds every site to it. A new session's first turn is admitted without a read: a
@@ -8088,7 +8118,9 @@ re-review drops that firing, spending none of the pull request's re-review budge
 pushed head for the next push; the freeze (40.2) is read before the guard there, so a frozen firing is
 skipped, consuming nothing, before the cap is asked. An owed review request is dropped before anything is read for it (the
 requester's authorization, the pull request, the composed prompt), and its requester is told once. The
-composition review is declined for the cycle. The session keeps whatever sandbox it has under §2's
+composition review is declined for the cycle. The broken-contract reminder (§36.2) is dropped and its
+review attempt failed for the missing verdict at once, as when the reminder misses. The session keeps
+whatever sandbox it has under §2's
 ordinary idle rules. §3.1's taxonomy is preserved: a capped session is a session waiting on a human, not
 a failed one.
 
@@ -8186,6 +8218,8 @@ kinds whose delivery is itself the action; the automatic re-review enqueue (§24
 GitHub read and again at the insert; the automation cron trigger before it claims a fire, and the
 automation fan-out where an invocation starts (§3.5); the workflow engine's auto-advance (§25.9),
 once a step's turn ends and its next step would advance, before the session guard (40.1) is asked;
+the broken-contract reminder (§36.2), in the terminal transaction of the turn it would remind,
+dropped while frozen so the backstop applies at once, never held;
 and,
 when Phase 14 ships, the chain enqueue (§38.3) and the train's verdict-gated advance (§39.3). **Never**
 consulted by a human command: a prompt, a plan approval, a manual merge click, a manual re-trigger, a

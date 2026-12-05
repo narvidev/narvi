@@ -323,10 +323,17 @@ func holdOpenTurn(ctx context.Context, t *testing.T, f *holdFixture, status sqlc
 }
 
 // executionCompleteEnding ends the processing review with a real
-// execution_complete of outcome, through the actor.
+// execution_complete of outcome, through the actor. A completed review
+// posted its verdict first (its evidence stamped, as the verdict endpoint
+// stamps it), so it ends as its agent reported: one that did not would be
+// reminded or failed for it (technical plan §36.2, artifactend_integration_
+// test.go).
 func executionCompleteEnding(outcome sandboxws.ExecutionCompleteOutcome) func(context.Context, *testing.T, *holdFixture, *holdRig) {
 	return func(ctx context.Context, t *testing.T, f *holdFixture, rig *holdRig) {
 		t.Helper()
+		if outcome == sandboxws.ExecutionCompleteOutcomeCompleted {
+			stampProcessingVerdict(ctx, t, f.pool, f.sessionID)
+		}
 		raw := executionCompleteRaw(t, f.sessionID.String(), 1, outcome)
 		var evt struct {
 			MessageID string `json:"messageId"`
@@ -337,6 +344,16 @@ func executionCompleteEnding(outcome sandboxws.ExecutionCompleteOutcome) func(co
 		if outcome := sendSandboxEventForTest(ctx, t, rig.actor, SandboxEvent{Type: "execution_complete", Gen: 1, MessageID: evt.MessageID, Raw: raw}); !outcome.Persisted {
 			t.Fatal("execution_complete not persisted")
 		}
+	}
+}
+
+// stampProcessingVerdict records, on sessionID's processing turn, the
+// evidence the verdict endpoint stamps when it records a verdict
+// (turns.verdict_posted_at).
+func stampProcessingVerdict(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID) {
+	t.Helper()
+	if _, err := pool.Exec(ctx, `UPDATE turns SET verdict_posted_at = now() WHERE session_id = $1 AND status = 'processing'`, sessionID); err != nil {
+		t.Fatalf("stamp the review's verdict: %v", err)
 	}
 }
 

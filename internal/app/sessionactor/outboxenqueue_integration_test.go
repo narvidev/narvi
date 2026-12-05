@@ -261,8 +261,11 @@ func TestCompleteProcessingTurn_GitHubOrigin_OrdinaryFollowUp_NeverTouchesReview
 		Raw:  executionCompleteRaw(t, sessionID.String(), 1, sandboxws.ExecutionCompleteOutcomeCompleted),
 	})
 
-	if n := countOutboxRowsForSession(ctx, t, pool, sessionID); n != 0 {
-		t.Errorf("outbox row count = %d, want 0 -- an ordinary follow-up (is_review_attempt=false) must never enqueue a review-check emission", n)
+	// The mention ended without an answer, so its requester is told on the
+	// pull request (technical plan §36.2): one verdict-outbox comment, and
+	// never a review-check emission.
+	if n := countRows(ctx, t, pool, `SELECT count(*) FROM outbox WHERE session_id = $1 AND kind = $2`, sessionID, string(ports.NotificationKindGitHubReviewCheck)); n != 0 {
+		t.Errorf("review-check row count = %d, want 0 -- an ordinary follow-up (is_review_attempt=false) must never enqueue a review-check emission", n)
 	}
 }
 
@@ -311,10 +314,12 @@ func TestCompleteProcessingTurn_GitHubOrigin_ReviewAttempt_EnqueuesNotAssessed(t
 		t.Fatalf("GetOrSpawn: %v", err)
 	}
 
+	// A failed end: a completed one with no verdict is reminded first
+	// (technical plan §36.2), its emission waiting for the follow-up.
 	sendSandboxEventForTest(ctx, t, a, SandboxEvent{
 		Type: "execution_complete",
 		Gen:  1,
-		Raw:  executionCompleteRaw(t, sessionID.String(), 1, sandboxws.ExecutionCompleteOutcomeCompleted),
+		Raw:  executionCompleteRaw(t, sessionID.String(), 1, sandboxws.ExecutionCompleteOutcomeFailed),
 	})
 
 	row := getSoleOutboxRowForSession(ctx, t, pool, sessionID)

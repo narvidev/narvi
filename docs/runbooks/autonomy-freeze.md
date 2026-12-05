@@ -23,6 +23,7 @@ every replica, with no restart.
 | `auto_re_review` | no automatic review turn, no budget spent, no GitHub read | the debounce timer, re-armed every minute, with the pushed head kept as its target |
 | `automation_cron` | a matched schedule is not fired or claimed | nothing: see "After the freeze lifts" |
 | `automation_fan_out` | an invocation starts no run and no session; no failed run, no strike, no auto-pause | the invocation, pending and unclaimed |
+| `artifact_reminder` | a review that completed without posting its verdict gets no follow-up turn asking for it (technical plan §36.2): it is failed at once for the missing verdict, its check not assessed, as when the follow-up misses | nothing: the decision is made in the turn's own terminal transaction, never held |
 | `workflow_advance` | a workflow run does not advance to its next step on its own: no next attempt, no turn, no session-guard check, no notice. The attempt that just ended is finished as always, its outcome stored. Completing or escalating a run is not held -- a circuit-breaker escalation included, which escalates at once and sends its one notice | a `workflow_advance_holds` row, the run still `running` with no live attempt; the session's status reads `scheduled`, never settled |
 
 An event-triggered automation (GitHub, the issue tracker, the generic
