@@ -46,6 +46,13 @@ export const autonomyFreezeQueryKeys = {
   detail: () => ['autonomy-freeze'] as const,
 }
 
+// platformSwitchQueryKeys (technical plan §40.2's amendment) -- every
+// platform switch, GET /api/platform-switches: one key, no params. Turning
+// one off and clearing it each answer the whole list, written straight in.
+export const platformSwitchQueryKeys = {
+  list: () => ['platform-switches'] as const,
+}
+
 // authQueryKeys (§13.1) -- the sign-in view's own "am I signed
 // in, and as whom" query (GET /api/me). One key, no params: there is only
 // ever one meaningful "current caller" per browser session, unlike
