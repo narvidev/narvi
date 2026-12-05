@@ -75,6 +75,8 @@ import type {
   PlanActionResponse,
   PreviewIntentTemplateRequest,
   PlatformAnalytics,
+  PlatformSwitch,
+  PlatformSwitches,
   PostReleaseCompositionDecisionResponse,
   PreviewIntentTemplateResponse,
   ProviderCredential,
@@ -95,6 +97,7 @@ import type {
   Session,
   SessionActivity,
   ShadowLedgerSummary,
+  TurnPlatformSwitchOffRequest,
   UpdateAutoApprovalSettingsRequest,
   UpdateAutoMergeToggleRequest,
   UpdateAutoRetriggerReviewToggleRequest,
@@ -156,6 +159,23 @@ export function postFreezeAutonomy(body: FreezeAutonomyRequest, signal?: AbortSi
 /** postUnfreezeAutonomy calls POST /api/autonomy/unfreeze -- lifts the freeze; held actions start within about a minute, except a scheduled automation run held past its ten-minute catch-up window, which waits for its next occurrence; a sentinel fix held from merging, which stays open for a person; and a pull request auto-approved more than seven days ago, which waits for a person's Merge click (technical plan §40.2's three bounds). Admin-only server-side; a 409 ApiError means autonomy is not frozen. Returns autonomy no longer frozen. */
 export function postUnfreezeAutonomy(signal?: AbortSignal): Promise<AutonomyFreeze> {
   return request<AutonomyFreeze>('/api/autonomy/unfreeze', { method: 'POST', signal })
+}
+
+// -- the platform switches (technical plan §40.2's amendment). --
+
+/** getPlatformSwitches calls GET /api/platform-switches -- every platform switch, in display order: its environment value on the replica that answered, its runtime off (when, by whom, why) and whether it is on. Readable by every signed-in role. */
+export function getPlatformSwitches(signal?: AbortSignal): Promise<PlatformSwitches> {
+  return request<PlatformSwitches>('/api/platform-switches', { signal })
+}
+
+/** postTurnPlatformSwitchOff calls POST /api/platform-switches/{switch}/off -- the surface stops at once, as when the environment has it off, until an administrator clears it. Admin-only server-side (authz.ActionManagePlatformSwitches), from an interactive session. The reason is required, 1 to 500 characters after trimming (a 400 ApiError says which bound failed); a 409 ApiError means the switch is already off, and the first off is kept. Returns every switch. */
+export function postTurnPlatformSwitchOff(name: PlatformSwitch['name'], body: TurnPlatformSwitchOffRequest, signal?: AbortSignal): Promise<PlatformSwitches> {
+  return request<PlatformSwitches>(`/api/platform-switches/${encodeURIComponent(name)}/off`, { method: 'POST', body, signal })
+}
+
+/** postClearPlatformSwitch calls POST /api/platform-switches/{switch}/clear -- lifts the runtime off, returning the switch to its environment value and never beyond: a switch the environment has off stays off. Admin-only server-side; a 409 ApiError means the switch is not off. Returns every switch. */
+export function postClearPlatformSwitch(name: PlatformSwitch['name'], signal?: AbortSignal): Promise<PlatformSwitches> {
+  return request<PlatformSwitches>(`/api/platform-switches/${encodeURIComponent(name)}/clear`, { method: 'POST', signal })
 }
 
 export function createSession(body: CreateSessionRequest, signal?: AbortSignal): Promise<Session> {
