@@ -72,10 +72,12 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/findingposition"
+	appplatformswitch "github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/knowledge"
+	"github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/domain/provenance"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/review"
@@ -192,6 +194,11 @@ func PostReviewVerdict(
 	// outbound is off: the route stays mounted and every finding stays
 	// unanchored, with no diff fetch attempted.
 	outbound *platform.GitHubOutboundConfig,
+	// switches reads GitHub outbound's runtime off (technical plan
+	// §40.2's amendment) right before the diff fetch, and an off reads as
+	// outbound nil. *platformswitch.Reader in production; nil reads
+	// outbound as configured (tests only).
+	switches appplatformswitch.GitHubOutboundSwitch,
 	// diffFetcher/positionResolver/timeouts (§22.1.1) back this
 	// handler's OWN content-anchored positioning: diffFetcher re-fetches
 	// (internal/app/reviewcontext.FetchDiffAt) the SAME diff a review
@@ -663,10 +670,10 @@ func PostReviewVerdict(
 		// non-fatal degradation" posture exactly, applied here to position
 		// resolution instead of the review_verdicts insert.
 		if len(findings) > 0 && verdictHeadSHA != "" && diffFetcher != nil {
-			if outbound == nil {
-				logger.Warn("httpapi: review-verdict: GitHub outbound is off (NARVI_OUTBOUND_ENABLED), no diff to anchor against -- every finding stays unanchored",
+			if outboundNow := appplatformswitch.GitHubOutbound(ctx, switches, outbound, platformswitch.SiteReviewVerdict); outboundNow == nil {
+				logger.Warn("httpapi: review-verdict: GitHub outbound is off (NARVI_OUTBOUND_ENABLED, or at runtime), no diff to anchor against -- every finding stays unanchored",
 					"repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
-			} else if diff, ok := reviewcontext.FetchDiffAt(ctx, logger, diffFetcher, timeouts, owner, repo, prSession.PrNumber, outbound.BotToken(), verdictHeadSHA); ok {
+			} else if diff, ok := reviewcontext.FetchDiffAt(ctx, logger, diffFetcher, timeouts, owner, repo, prSession.PrNumber, outboundNow.BotToken(), verdictHeadSHA); ok {
 				findings = findingposition.ResolveAll(ctx, positionResolver, findings, diff, timeouts)
 			} else {
 				logger.Warn("httpapi: review-verdict: fetch diff for position anchoring failed, every finding stays unanchored",

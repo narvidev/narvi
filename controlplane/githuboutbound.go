@@ -14,6 +14,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/autonomy"
 	"github.com/narvidev/narvi/internal/app/decisioninbox"
 	"github.com/narvidev/narvi/internal/app/outboxworker"
+	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/releasereview"
 	"github.com/narvidev/narvi/internal/app/sessionactor"
@@ -101,6 +102,10 @@ type githubOutboundDeps struct {
 	shadowLedger *postgres.ShadowSCMWriteStore
 
 	decisionInbox decisioninbox.Deps
+
+	// switches reads GitHub outbound's runtime off (technical plan §40.2's
+	// amendment): both workers read it at the top of every tick.
+	switches platformswitch.SwitchOn
 }
 
 // buildGitHubOutbound builds the GitHub outbound axis, or returns nil when
@@ -204,6 +209,7 @@ func buildGitHubOutbound(cfg *platform.Config, deps githubOutboundDeps) (*github
 		Outbound:      outbound,
 		Timeouts:      cfg.Timeouts,
 		Autonomy:      automergeAutonomy,
+		Switches:      deps.switches,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("construct automerge worker: %w", err)
@@ -230,7 +236,7 @@ func buildGitHubOutbound(cfg *platform.Config, deps githubOutboundDeps) (*github
 		CompositionAnchor:      deps.releaseChecks,
 		CompositionGuard:       deps.sessionGuard,
 		Timeouts:               cfg.Timeouts,
-	}, outbound, cfg.Timeouts)
+	}, outbound, deps.switches, cfg.Timeouts)
 	if err != nil {
 		return nil, fmt.Errorf("construct release manifest check worker: %w", err)
 	}

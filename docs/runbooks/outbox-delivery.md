@@ -51,7 +51,19 @@ correct — this is specifically an *outbound-channel* symptom.
   notifier and dead-letter, as below. An ingress off also answers that
   surface's webhooks `404`, as the environment's off does: Slack may pause
   event subscriptions after sustained failures and GitHub redelivers only
-  by hand, so keep an ingress off short.
+  by hand, so keep an ingress off short. GitHub outbound off also skips
+  every tick of the auto-merge and release-manifest workers (candidates
+  and pending checks are kept, and run once it is cleared) and every
+  request-time bot read: review readouts and session results show no live
+  pull request data, verdict findings stay unanchored, the manual re-review
+  button runs without a pre-fetched context, and the decision inbox shows
+  no pull request ready to merge. Two tails are bounded but not replayed:
+  an automatic re-review whose debounce fires meanwhile is dropped (its
+  pending head cleared as a failed read, and GitHub ingress, off with
+  outbound, delivers no webhook to re-arm it), so after the clear press the
+  re-review button or push again; and a sentinel-fix session that pushes
+  meanwhile is left without its pull request: open it by hand from the
+  pushed branch.
 - `outbox_dead_letter_total` (counter) incrementing at all — each
   increment is one entry that exhausted `domain/outbox.MaxAttempts` (10)
   delivery attempts (`internal/domain/outbox/backoff.go`) and will never

@@ -21,12 +21,15 @@ package releasereview
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/app/platformswitch"
+	domainplatformswitch "github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -64,6 +67,7 @@ type Worker struct {
 	store    PendingLister
 	deps     Deps
 	outbound *platform.GitHubOutboundConfig
+	switches platformswitch.SwitchOn
 	timeouts platform.Timeouts
 }
 
@@ -76,12 +80,17 @@ type Worker struct {
 // comment), and timeouts (for
 // ReleaseManifestCheckPumpInterval/ReleaseManifestCheckTimeout). outbound
 // must be non-nil: every check reads GitHub as the bot, so the worker
-// refuses to exist with GitHub outbound off.
-func NewWorker(store PendingLister, deps Deps, outbound *platform.GitHubOutboundConfig, timeouts platform.Timeouts) (*Worker, error) {
+// refuses to exist with GitHub outbound off. switches reads GitHub
+// outbound's runtime off (technical plan §40.2's amendment) once per
+// tick, and is required too.
+func NewWorker(store PendingLister, deps Deps, outbound *platform.GitHubOutboundConfig, switches platformswitch.SwitchOn, timeouts platform.Timeouts) (*Worker, error) {
 	if err := platform.RequireGitHubOutbound(outbound, "releasereview: new worker"); err != nil {
 		return nil, err
 	}
-	return &Worker{store: store, deps: deps, outbound: outbound, timeouts: timeouts}, nil
+	if switches == nil {
+		return nil, errors.New("releasereview: new worker: no platform switch reader -- every tick reads GitHub outbound's runtime off (§40.2)")
+	}
+	return &Worker{store: store, deps: deps, outbound: outbound, switches: switches, timeouts: timeouts}, nil
 }
 
 // Run runs the process-wide release-manifest-check loop until ctx is
@@ -139,7 +148,16 @@ func (w *Worker) Run(ctx context.Context) error {
 // attempt. A purge or finish failure is logged and never aborts the tick:
 // a running row left behind is bounded by the status and purged on a
 // later tick.
+//
+// GitHub outbound off at runtime (§40.2's amendment) is read first: the
+// tick then purges, claims and reads nothing -- the environment's off,
+// which builds no worker at all -- and every pending row waits, never
+// expired, for the first ticks after the clear. It is read again before
+// each claim, for an off committed mid-tick.
 func (w *Worker) PumpOnce(ctx context.Context) error {
+	if !w.switches.On(ctx, domainplatformswitch.OutboundGitHub, true, domainplatformswitch.SiteReleaseManifestTick) {
+		return nil
+	}
 	logger := platform.Logger(ctx)
 	if purged, err := w.store.PurgeStaleClaimed(ctx, w.timeouts.ReleaseManifestCheckTimeout+w.timeouts.MCPStatusScheduledMargin); err != nil {
 		logger.Warn("releasereview: purge stale claimed release manifest checks failed", "error", err)
@@ -148,6 +166,12 @@ func (w *Worker) PumpOnce(ctx context.Context) error {
 	}
 
 	for i := 0; i < pendingBatchSize; i++ {
+		// Read again before every claim: a claim spends the row's one and
+		// only attempt, so an off committed mid-tick leaves every row not
+		// yet claimed pending.
+		if !w.switches.On(ctx, domainplatformswitch.OutboundGitHub, true, domainplatformswitch.SiteReleaseManifestTick) {
+			return nil
+		}
 		claimed, err := w.store.ClaimDue(ctx, 1)
 		if err != nil {
 			return fmt.Errorf("releasereview: claim due release manifest pending check: %w", err)

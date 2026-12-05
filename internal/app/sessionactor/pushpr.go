@@ -71,10 +71,12 @@ import (
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/shadowledger"
 	"github.com/narvidev/narvi/internal/app/shadowscm"
 	"github.com/narvidev/narvi/internal/app/workflowengine"
+	domainplatformswitch "github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/domain/provenance"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/turn"
@@ -1524,14 +1526,18 @@ func (a *Actor) createPRBestEffort(ctx context.Context, raw json.RawMessage) {
 // promoted between push send and this event must not turn a shadow-era
 // branch into a real pull request.
 func (a *Actor) createSentinelFixPRBestEffort(ctx context.Context, evt sandboxws.PushComplete, stampSaysShadow bool) {
-	// Checked first, before any read: with GitHub outbound off (§12.5)
-	// there is no credential to open the fix PR with, so nothing below can
-	// matter. Unreachable in production -- the sentinel auto-fix notifier
-	// that spawns this session is itself registered only with outbound on
-	// -- but a fix session restored across a configuration change must
-	// still skip rather than call GitHub with no credential.
-	if a.githubOutbound == nil {
-		a.logger.Warn("sessionactor: push_complete arrived for a sentinel-auto-fix session but GitHub outbound is off (NARVI_OUTBOUND_ENABLED); skipping PR creation")
+	// Checked first, before any read: with GitHub outbound off (§12.5),
+	// in the environment or at runtime (§40.2's amendment), there is no
+	// credential to open the fix PR with, so nothing below can matter. The
+	// sentinel auto-fix notifier that spawns this session is registered
+	// only with outbound on, and its rows are held while it is off at
+	// runtime, but a fix session spawned before a runtime off, or restored
+	// across a configuration change, must still skip rather than call
+	// GitHub: its branch stays pushed without a pull request, a bounded
+	// tail (docs/DECISIONS.md).
+	outbound := platformswitch.GitHubOutbound(ctx, a.githubOutboundSwitch, a.githubOutbound, domainplatformswitch.SiteSentinelFixPR)
+	if outbound == nil {
+		a.logger.Warn("sessionactor: push_complete arrived for a sentinel-auto-fix session but GitHub outbound is off (NARVI_OUTBOUND_ENABLED, or at runtime); skipping PR creation")
 		return
 	}
 
@@ -1586,7 +1592,7 @@ func (a *Actor) createSentinelFixPRBestEffort(ctx context.Context, evt sandboxws
 			Base:  fix.OriginHeadBranch,
 			Title: "Sentinel auto-fix: " + prTitle(sessionRow),
 			Body:  fmt.Sprintf("Automated sentinel-auto-fix remediation (Narvi, §17) for pull request #%d, branch %s.", fix.OriginPrNumber, pushed.Branch),
-			Token: a.githubOutbound.BotToken(),
+			Token: outbound.BotToken(),
 		}
 		prCtx, cancel := context.WithTimeout(ctx, a.timeouts.PRCreateTimeout)
 		var (
@@ -1632,7 +1638,7 @@ func (a *Actor) createSentinelFixPRBestEffort(ctx context.Context, evt sandboxws
 			Owner:     owner,
 			Repo:      repoName,
 			PRNumbers: []int{int(fix.OriginPrNumber), ref.Number},
-			Token:     a.githubOutbound.BotToken(),
+			Token:     outbound.BotToken(),
 		})
 		stackCancel()
 		if registerErr != nil {

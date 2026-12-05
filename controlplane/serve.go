@@ -724,6 +724,21 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// transport is the gate, so every mutating request it makes -- including
 	// the ones no typed layer can see -- is intercepted and recorded.
 
+	// platformSwitches reads the platform switches turned off at runtime
+	// (technical plan §40.2's amendment) for every route gate below -- the
+	// ingress webhooks (ingressSwitchGate), the MCP surface and its two
+	// client-registration mechanisms -- and for every bot-call site that
+	// reads GitHub outbound: the session actors' (RegistryOptions.Switches),
+	// the review and result routes', the decision inbox's and the two
+	// GitHub workers' (githuboutbound.go). It keeps no state: each read
+	// scans platform_switch_off, with no cache, and a read that fails reads
+	// the switch as off. The outbox builds its own from the pool, as it
+	// builds its autonomy gate.
+	platformSwitches, err := platformswitch.NewReader(pool)
+	if err != nil {
+		return nil, fmt.Errorf("build platform switch reader: %w", err)
+	}
+
 	// Registry/wshub are wired into the real binary here -- an intended,
 	// natural consequence: the timer pump becomes genuinely live here for
 	// the first time too, run via the errgroup below, alongside the
@@ -752,6 +767,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		sourceControl, cfg.TokenEncryptionKey, cfg.OpenCodeRuntimeVersion, sourceControl, cfg.EpistemicCheckDefault,
 		sessionactor.RegistryOptions{
 			GitHubOutbound:    cfg.GitHubOutbound,
+			Switches:          platformSwitches,
 			GitHubBotHandle:   cfg.GitHubBotHandle,
 			ReviewDiffFetcher: sourceControl,
 			// ReviewLiveReader (§24.9): a queued automatic review
@@ -1322,17 +1338,6 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// serving real traffic, strictly after this function returns.
 	registry.SetKnowledgeRanker(knowledgeRanker)
 
-	// platformSwitches reads the platform switches turned off at runtime
-	// (technical plan §40.2's amendment) for every route gate below: the
-	// ingress webhooks (ingressSwitchGate), the MCP surface and its two
-	// client-registration mechanisms. It keeps no state: each gate reads
-	// platform_switch_off on every request, with no cache, and a read that
-	// fails reads the switch as off. The outbox builds its own from the
-	// pool, as it builds its autonomy gate.
-	platformSwitches, err := platformswitch.NewReader(pool)
-	if err != nil {
-		return nil, fmt.Errorf("build platform switch reader: %w", err)
-	}
 	// ingressSwitchGate wraps an ingress route mounted because the
 	// environment has its surface on: while the surface is off at runtime
 	// the route answers http.NotFound before any signature check, byte for
@@ -1542,7 +1547,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// every finding unanchored with no GitHub call, and the route stays
 	// mounted.
 	router.Post("/sessions/{sessionID}/review/verdict",
-		httpapi.PostReviewVerdict(pool, sandboxStore, sessionStore, githubPRSessionStore, repoSettingsStore, reviewFindingStore, sentinelFixStore, outboxStore, reviewVerdictStore, turnStore, eventStore, cfg.GitHubBotHandle, cfg.GitHubOutbound, sourceControl, findingRelocationResolver, cfg.Timeouts, cfg.ShadowMode))
+		httpapi.PostReviewVerdict(pool, sandboxStore, sessionStore, githubPRSessionStore, repoSettingsStore, reviewFindingStore, sentinelFixStore, outboxStore, reviewVerdictStore, turnStore, eventStore, cfg.GitHubBotHandle, cfg.GitHubOutbound, platformSwitches, sourceControl, findingRelocationResolver, cfg.Timeouts, cfg.ShadowMode))
 
 	// workflow/step-outcome ("workflow execution engine", §25.6):
 	// the GENERIC step-outcome-posting tool -- deliberately mounted
@@ -2216,6 +2221,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		// everything else (mergeableIfRequiredChecksPass); a Merge click
 		// reads them with the person's own token either way.
 		GitHubOutbound:     cfg.GitHubOutbound,
+		Switches:           platformSwitches,
 		TokenEncryptionKey: cfg.TokenEncryptionKey,
 		Timeouts:           cfg.Timeouts,
 		ReviewVerdict:      reviewVerdictDeps,
@@ -2250,6 +2256,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		isLiveEgress:         isLiveEgress,
 		shadowLedger:         shadowLedger,
 		decisionInbox:        decisionInboxDeps,
+		switches:             platformSwitches,
 	})
 	if err != nil {
 		return nil, err
@@ -2352,6 +2359,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		ReviewVerdicts: reviewVerdictStore,
 		SourceControl:  sourceControl,
 		Outbound:       cfg.GitHubOutbound,
+		Switches:       platformSwitches,
 		Timeouts:       cfg.Timeouts,
 	}
 	router.Route("/api/sessions", func(r chi.Router) {
@@ -2431,7 +2439,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		// second, independently-constructed copy. With GitHub outbound off
 		// (cfg.GitHubOutbound nil) the route stays mounted and re-reviews
 		// without pre-fetched context, making no GitHub call.
-		r.Post("/{sessionID}/review/retrigger", httpapi.RetriggerReview(pool, sessionStore, turnStore, planStore, auditLogStore, registry, sessionGuard, githubPRSessionStore, sourceControl, reviewFindingStore, falsePositivePatternStore, reviewVerdictStore, knowledgeRanker, cfg.GitHubOutbound, cfg.Timeouts, appreviewtriage.Deps{RepoSettings: repoSettingsStore, ReviewVerdicts: reviewVerdictStore, Artifacts: artifactStore, Sessions: sessionStore, SizeExclusions: cfg.ReviewSizeExcludedPaths}, cfg.ReviewModelDeep))
+		r.Post("/{sessionID}/review/retrigger", httpapi.RetriggerReview(pool, sessionStore, turnStore, planStore, auditLogStore, registry, sessionGuard, githubPRSessionStore, sourceControl, reviewFindingStore, falsePositivePatternStore, reviewVerdictStore, knowledgeRanker, cfg.GitHubOutbound, platformSwitches, cfg.Timeouts, appreviewtriage.Deps{RepoSettings: repoSettingsStore, ReviewVerdicts: reviewVerdictStore, Artifacts: artifactStore, Sessions: sessionStore, SizeExclusions: cfg.ReviewSizeExcludedPaths}, cfg.ReviewModelDeep))
 		// review/findings/{identityHash}/rebut + apply-suggestion (
 		// "sentinels + suggestions", §12.2 item 2/§22.1) -- maintainer+
 		// only (authz.ActionEditReviewVerdict, checked inside each
@@ -2447,7 +2455,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		// are the SAME instances every other GitHub-facing route above
 		// already uses. With GitHub outbound off the live part reads "not
 		// available", with no GitHub call.
-		r.Get("/{sessionID}/review", httpapi.GetReviewReadout(sessionStore, githubPRSessionStore, reviewVerdictDeps, reviewFindingStore, turnStore, sourceControl, findingRelocationResolver, sentinelFixStore, handoffSentinelStore, cfg.GitHubOutbound, cfg.Timeouts))
+		r.Get("/{sessionID}/review", httpapi.GetReviewReadout(sessionStore, githubPRSessionStore, reviewVerdictDeps, reviewFindingStore, turnStore, sourceControl, findingRelocationResolver, sentinelFixStore, handoffSentinelStore, cfg.GitHubOutbound, platformSwitches, cfg.Timeouts))
 		// release-manifest (§15.2/§15.3, §12.2 item 9) -- the dedicated
 		// release-review screen's own read model, see httpapi/
 		// releasemanifestreadout.go's own doc comment.

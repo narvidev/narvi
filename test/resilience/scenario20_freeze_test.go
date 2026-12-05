@@ -52,6 +52,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/autonomy"
 	"github.com/narvidev/narvi/internal/app/decisioninbox"
 	"github.com/narvidev/narvi/internal/app/outboxworker"
+	appplatformswitch "github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/app/sessionactor"
@@ -634,10 +635,15 @@ func TestResilience_Scenario20_Freeze_NothingAutomaticStarts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("autonomy.NewGate: %v", err)
 	}
+	switches, err := appplatformswitch.NewReader(h.Pool)
+	if err != nil {
+		t.Fatalf("platformswitch.NewReader: %v", err)
+	}
 	mergeInbox := s.inboxDeps
 	worker, err := automerge.New(automerge.Deps{
 		DecisionInbox: mergeInbox, SourceControl: codeHost, AuditLog: s.auditLog,
 		Outbound: platform.MustNewGitHubOutboundConfig("s20-bot-token"), Timeouts: h.Timeouts, Autonomy: gate,
+		Switches: switches,
 	})
 	if err != nil {
 		t.Fatalf("automerge.New: %v", err)

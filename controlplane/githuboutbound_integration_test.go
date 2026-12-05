@@ -143,6 +143,13 @@ func assertGitHubAxesLine(t *testing.T, b *lockedBuffer, wantIngress, wantOutbou
 // decisioninbox.Deps.GitHubOutbound): its response says it does
 // (requiredChecksNotRead false), where a nil credential would say it does
 // not.
+//
+// It also proves every one of those readers reads GitHub outbound's
+// runtime off (technical plan §40.2's amendment) through the composition
+// root's switch reader: once GitHub outbound is turned off at runtime, the
+// same requests make no bot call, the decision inbox says it reads no
+// required checks, and the registry holds the reader its actors read the
+// switch through (Registry.HasGitHubOutboundSwitch).
 func TestBuild_GitHubOutboundReachesEveryOptionalReader(t *testing.T) {
 	setRequiredEnv(t)
 	pool, connStr := newTestPool(t)
@@ -168,11 +175,14 @@ func TestBuild_GitHubOutboundReachesEveryOptionalReader(t *testing.T) {
 	if !app.registry.HasGitHubOutbound() {
 		t.Error("the session actor registry was built without GitHub outbound (RegistryOptions.GitHubOutbound)")
 	}
+	if !app.registry.HasGitHubOutboundSwitch() {
+		t.Error("the session actor registry was built without the platform switch reader (RegistryOptions.Switches)")
+	}
 
 	ctx := context.Background()
 	cookie := createMaintainerSession(ctx, t, pool)
-	const repoFullName, prNumber = "acme/outbound-wiring", int32(5)
-	session := seedAssessedReviewSession(ctx, t, pool, repoFullName, prNumber)
+	cookieHeader := http.Header{"Cookie": []string{platform.AuthSessionCookieName + "=" + cookie}}
+	github.takeCalls()
 
 	expectBotCall := func(t *testing.T, step string) {
 		t.Helper()
@@ -184,9 +194,39 @@ func TestBuild_GitHubOutboundReachesEveryOptionalReader(t *testing.T) {
 		}
 		t.Errorf("%s made no GitHub call as the bot (calls: %v) -- the composition root did not hand it cfg.GitHubOutbound", step, calls)
 	}
+	if driveBotReaders(ctx, t, server.URL, pool, cookieHeader, "acme/outbound-wiring", 5, expectBotCall) {
+		t.Error("GET /api/decision-inbox says base branches' required checks are not read -- the composition root did not hand the inbox cfg.GitHubOutbound")
+	}
+
+	settings := narvipg.NewPlatformSettingsStore(pool)
+	if _, err := settings.TurnSwitchOff(ctx, "outbound_github", pgtype.UUID{}, "an incident: quiet GitHub"); err != nil {
+		t.Fatalf("turn GitHub outbound off: %v", err)
+	}
+	expectNoBotCall := func(t *testing.T, step string) {
+		t.Helper()
+		for _, c := range github.takeCalls() {
+			if strings.HasSuffix(c, " "+wantAuth) {
+				t.Errorf("%s called GitHub as the bot (%s) with GitHub outbound off at runtime -- it does not read the switch", step, c)
+			}
+		}
+	}
+	if !driveBotReaders(ctx, t, server.URL, pool, cookieHeader, "acme/outbound-wiring-off", 6, expectNoBotCall) {
+		t.Error("GET /api/decision-inbox says base branches' required checks are read with GitHub outbound off at runtime -- the inbox does not read the switch")
+	}
+}
+
+// driveBotReaders seeds an assessed review session of repoFullName#n and
+// drives, through the real router, each request that reads GitHub as the
+// bot -- the review readout, the session result's freshness, the verdict
+// tool's anchoring and the re-review button's prefetch -- calling after
+// once each has answered. It returns the decision inbox's
+// requiredChecksNotRead, loaded last.
+func driveBotReaders(ctx context.Context, t *testing.T, serverURL string, pool *pgxpool.Pool, cookieHeader http.Header, repoFullName string, n int32, after func(t *testing.T, step string)) bool {
+	t.Helper()
+	session := seedAssessedReviewSession(ctx, t, pool, repoFullName, n)
 	do := func(t *testing.T, method, path string, body io.Reader, header http.Header) int {
 		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, method, server.URL+path, body)
+		req, err := http.NewRequestWithContext(ctx, method, serverURL+path, body)
 		if err != nil {
 			t.Fatalf("build request: %v", err)
 		}
@@ -203,20 +243,18 @@ func TestBuild_GitHubOutboundReachesEveryOptionalReader(t *testing.T) {
 		_ = resp.Body.Close()
 		return resp.StatusCode
 	}
-	cookieHeader := http.Header{"Cookie": []string{platform.AuthSessionCookieName + "=" + cookie}}
-	github.takeCalls()
 
 	if status := do(t, http.MethodGet, "/api/sessions/"+session.String()+"/review", nil, cookieHeader); status != http.StatusOK {
 		t.Fatalf("GET review = %d, want 200", status)
 	}
-	expectBotCall(t, "the review readout (GET .../review)")
+	after(t, "the review readout (GET .../review)")
 
 	if status := do(t, http.MethodGet, "/api/sessions/"+session.String()+"/result", nil, cookieHeader); status != http.StatusOK {
 		t.Fatalf("GET result = %d, want 200", status)
 	}
-	expectBotCall(t, "the session result's freshness read (GET .../result)")
+	after(t, "the session result's freshness read (GET .../result)")
 
-	const bearer, dispatchID = "outbound-wiring-sandbox-bearer", "outbound-wiring-dispatch"
+	bearer, dispatchID := "sandbox-bearer-"+repoFullName, "dispatch-"+repoFullName
 	seedVerdictToolTurn(ctx, t, pool, session, bearer, dispatchID, "h1")
 	verdictHeader := http.Header{
 		"Content-Type":                  []string{"application/json"},
@@ -227,16 +265,14 @@ func TestBuild_GitHubOutboundReachesEveryOptionalReader(t *testing.T) {
 	if status := do(t, http.MethodPost, "/sessions/"+session.String()+"/review/verdict", strings.NewReader(verdictWithOneFinding(t)), verdictHeader); status != http.StatusCreated {
 		t.Fatalf("POST review/verdict = %d, want 201", status)
 	}
-	expectBotCall(t, "the verdict tool's finding anchoring (POST .../review/verdict)")
+	after(t, "the verdict tool's finding anchoring (POST .../review/verdict)")
 
 	if status := do(t, http.MethodPost, "/api/sessions/"+session.String()+"/review/retrigger", nil, cookieHeader); status != http.StatusCreated {
 		t.Fatalf("POST review/retrigger = %d, want 201", status)
 	}
-	expectBotCall(t, "the re-review button's prefetch (POST .../review/retrigger)")
+	after(t, "the re-review button's prefetch (POST .../review/retrigger)")
 
-	if decisionInboxRequiredChecksNotRead(ctx, t, server.URL, cookieHeader) {
-		t.Error("GET /api/decision-inbox says base branches' required checks are not read -- the composition root did not hand the inbox cfg.GitHubOutbound")
-	}
+	return decisionInboxRequiredChecksNotRead(ctx, t, serverURL, cookieHeader)
 }
 
 // decisionInboxRequiredChecksNotRead loads the decision inbox through the
