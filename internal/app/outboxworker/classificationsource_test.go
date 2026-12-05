@@ -16,6 +16,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
 	domainautonomy "github.com/narvidev/narvi/internal/domain/autonomy"
+	"github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -254,31 +255,171 @@ func allKindsForFreezeTest(t *testing.T) []ports.NotificationKind {
 	return out
 }
 
-// TestOutboxFreezeLanes_EveryDeclaredKindInOneLane pins the two lanes a
-// frozen tick claims (Builder.claimBatch): heldKinds and deliveringKinds
-// are equality lists, so together they must name every kind the port
-// declares, each in exactly one lane -- a declared kind in neither would
-// never be claimed while frozen, and one in both would be claimed twice.
-func TestOutboxFreezeLanes_EveryDeclaredKindInOneLane(t *testing.T) {
-	lane := map[string]string{}
-	for _, l := range []struct {
-		name  string
-		kinds []string
-	}{{"held", heldKinds()}, {"delivering", deliveringKinds()}} {
-		for _, kind := range l.kinds {
-			if prev, ok := lane[kind]; ok {
-				t.Errorf("%q is in the %s lane and the %s lane", kind, prev, l.name)
-			}
-			lane[kind] = l.name
-		}
+// TestOutboxLanes_PartitionEveryDeclaredKind is the lanes' property test
+// (surface.go, freeze.go): for every combination of runtime switch states,
+// the freeze held or not, the switches read or not, and every registered
+// set this test builds, the three lanes name every declared kind exactly
+// once -- a declared kind in none would never be claimed while anything is
+// held, and one in two would be claimed twice -- a switch-held kind is a
+// registered kind whose surface is off, and the freeze lane never names a
+// kind the switch lane holds.
+func TestOutboxLanes_PartitionEveryDeclaredKind(t *testing.T) {
+	declared := notificationKindsDeclaredInSource(t)
+	everyKind := make(map[ports.NotificationKind]ports.Notifier, len(declared))
+	for _, d := range declared {
+		everyKind[ports.NotificationKind(d.value)] = nil
 	}
-	for _, d := range notificationKindsDeclaredInSource(t) {
-		if _, ok := lane[d.value]; !ok {
-			t.Errorf("%s (%q) is in neither lane: a frozen tick would never claim it", d.constName, d.value)
+	registeredSets := map[string]map[ports.NotificationKind]ports.Notifier{
+		"every kind registered": everyKind,
+		"slack off in the environment": func() map[ports.NotificationKind]ports.Notifier {
+			m := map[ports.NotificationKind]ports.Notifier{}
+			for k := range everyKind {
+				if s, _ := SurfaceOf(k); s != platformswitch.IngressSlack {
+					m[k] = nil
+				}
+			}
+			return m
+		}(),
+		"nothing registered": {},
+	}
+	switches := platformswitch.All()
+	for name, registered := range registeredSets {
+		for mask := 0; mask < 1<<len(switches); mask++ {
+			offs := platformswitch.Offs{}
+			for i, s := range switches {
+				if mask&(1<<i) != 0 {
+					offs[s] = true
+				}
+			}
+			for _, holdFreeze := range []bool{false, true} {
+				for _, read := range []bool{false, true} {
+					l := lanes(registered, holdFreeze, offs, read)
+					seen := map[string]string{}
+					for _, lane := range []struct {
+						name  string
+						kinds []string
+					}{{"switch-held", l.switchHeld}, {"freeze-held", l.freezeHeld}, {"delivering", l.delivering}} {
+						if !slices.IsSorted(lane.kinds) {
+							t.Fatalf("%s, offs %v, freeze %v, read %v: the %s lane %v is not sorted", name, offs, holdFreeze, read, lane.name, lane.kinds)
+						}
+						for _, kind := range lane.kinds {
+							if prev, ok := seen[kind]; ok {
+								t.Fatalf("%s, offs %v, freeze %v, read %v: %q is in the %s and the %s lane", name, offs, holdFreeze, read, kind, prev, lane.name)
+							}
+							seen[kind] = lane.name
+						}
+					}
+					for _, d := range declared {
+						kind := ports.NotificationKind(d.value)
+						lane, ok := seen[d.value]
+						if !ok {
+							t.Fatalf("%s, offs %v, freeze %v, read %v: %q is in no lane", name, offs, holdFreeze, read, d.value)
+						}
+						s, gated := SurfaceOf(kind)
+						_, isRegistered := registered[kind]
+						wantSwitch := isRegistered && gated && !platformswitch.Effective(s, true, offs, read)
+						if (lane == "switch-held") != wantSwitch {
+							t.Fatalf("%s, offs %v, freeze %v, read %v: %q in the %s lane, want switch-held %v", name, offs, holdFreeze, read, d.value, lane, wantSwitch)
+						}
+						wantFreeze := !wantSwitch && holdFreeze && freezeOf(kind).class == FreezeHolds
+						if (lane == "freeze-held") != wantFreeze {
+							t.Fatalf("%s, offs %v, freeze %v, read %v: %q in the %s lane, want freeze-held %v", name, offs, holdFreeze, read, d.value, lane, wantFreeze)
+						}
+					}
+					if l.single() != (len(l.switchHeld) == 0 && len(l.freezeHeld) == 0) {
+						t.Fatalf("single() = %v with lanes %+v", l.single(), l)
+					}
+				}
+			}
 		}
 	}
 	if got := heldKinds(); !slices.Equal(got, []string{"github_description_autofix", "sentinel_auto_fix"}) {
 		t.Errorf("heldKinds() = %v, want the two kinds the freeze holds", got)
+	}
+	// Nothing held: one batch, the path a tick takes today.
+	if l := lanes(everyKind, false, platformswitch.Offs{}, true); !l.single() {
+		t.Errorf("lanes with nothing held = %+v, want a single batch", l)
+	}
+}
+
+// TestOutboxSurfaceTable_EveryKindNamed checks the surface table
+// (surface.go) against every kind the port declares: each names its
+// switch or none, explicitly, and the table names no kind the port does
+// not declare.
+func TestOutboxSurfaceTable_EveryKindNamed(t *testing.T) {
+	declared := notificationKindsDeclaredInSource(t)
+	if len(declared) < 19 {
+		t.Fatalf("found only %d NotificationKind constants in the source; the parse is broken, not the table", len(declared))
+	}
+	declaredValues := make(map[string]bool, len(declared))
+	for _, d := range declared {
+		declaredValues[d.value] = true
+		if _, ok := notificationKindSurface[ports.NotificationKind(d.value)]; !ok {
+			t.Errorf("%s (%q) is declared in internal/app/ports/notifier.go but names no platform switch surface.\n"+
+				"    Say which switch's runtime off holds its delivery, or surfaceNone, in notificationKindSurface.",
+				d.constName, d.value)
+		}
+	}
+	for kind := range notificationKindSurface {
+		if !declaredValues[string(kind)] {
+			t.Errorf("the surface table carries %q, which no NotificationKind constant declares any more", kind)
+		}
+	}
+}
+
+// TestOutboxSurfaceTable_EveryKindsValue pins every kind's surface: the
+// six Slack kinds Slack ingress, the five Linear kinds Linear ingress, the
+// ten GitHub kinds and RWX preview dispatch GitHub outbound, and blob
+// deletion none. Flipping any one value fails here.
+func TestOutboxSurfaceTable_EveryKindsValue(t *testing.T) {
+	want := map[platformswitch.Switch][]ports.NotificationKind{
+		platformswitch.IngressSlack: {
+			ports.NotificationKindSlack, ports.NotificationKindSlackPlanApproval, ports.NotificationKindSlackPlanDecided,
+			ports.NotificationKindSlackWorkflowDecision, ports.NotificationKindSlackSessionGuard, ports.NotificationKindSlackDigest,
+		},
+		platformswitch.IngressLinear: {
+			ports.NotificationKindLinear, ports.NotificationKindLinearProgress, ports.NotificationKindLinearWorkflowDecision,
+			ports.NotificationKindLinearSessionGuard, ports.NotificationKindLinearDigest,
+		},
+		platformswitch.OutboundGitHub: {
+			ports.NotificationKindGitHub, ports.NotificationKindGitHubWorkflowDecision, ports.NotificationKindGitHubSessionGuard,
+			ports.NotificationKindGitHubVerdict, ports.NotificationKindHandoffSentinel, ports.NotificationKindReleaseManifest,
+			ports.NotificationKindGitHubReviewCheck, ports.NotificationKindSentinelAutoFix, ports.NotificationKindGitHubDescriptionAutofix,
+			ports.NotificationKindGitHubPreviewLink, ports.NotificationKindRWXPreviewDispatch,
+		},
+		surfaceNone: {ports.NotificationKindBlobDelete},
+	}
+	count := 0
+	for s, kinds := range want {
+		for _, kind := range kinds {
+			count++
+			got, gated := SurfaceOf(kind)
+			if got != s || gated != (s != surfaceNone) {
+				t.Errorf("SurfaceOf(%q) = (%q, %v), want %q", kind, got, gated, s)
+			}
+		}
+	}
+	if count != len(notificationKindSurface) {
+		t.Errorf("pinned %d kinds, the table carries %d", count, len(notificationKindSurface))
+	}
+}
+
+// TestNewBuilder_RefusesAKindWithoutASurface pins that NewBuilder applies
+// classifySurface to its finished map: a registered kind with every other
+// classification but no surface is refused, never delivered unconsidered
+// while its surface is off.
+func TestNewBuilder_RefusesAKindWithoutASurface(t *testing.T) {
+	const kind = ports.NotificationKindSlack
+	saved, ok := notificationKindSurface[kind]
+	if !ok {
+		t.Fatalf("%q has no surface to remove", kind)
+	}
+	delete(notificationKindSurface, kind)
+	t.Cleanup(func() { notificationKindSurface[kind] = saved })
+
+	_, err := NewBuilder(nil, nil, map[ports.NotificationKind]ports.Notifier{kind: nil}, platform.DefaultTimeouts(), &platform.ShutdownState{})
+	if err == nil || !strings.Contains(err.Error(), string(kind)) || !strings.Contains(err.Error(), "platform switch") {
+		t.Fatalf("NewBuilder = %v, want a refusal naming %q and the platform switch", err, kind)
 	}
 }
 
@@ -303,9 +444,9 @@ func TestNewBuilder_RefusesAnUnclassifiedKind(t *testing.T) {
 
 // TestLagSeconds pins what outbox_lag_seconds reads from one tick's
 // claimed rows: the oldest row's age, zero for none -- and, while the
-// autonomy freeze holds (§40.2), the oldest row of a kind that still
-// delivers, so a held row aging with the freeze never reads as a stuck
-// outbox.
+// autonomy freeze (§40.2) or a platform switch (§40.2's amendment) holds
+// some kinds, the oldest row of a kind that still delivers, so a held row
+// aging with the hold never reads as a stuck outbox.
 func TestLagSeconds(t *testing.T) {
 	now := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
 	row := func(kind ports.NotificationKind, age time.Duration) sqlcgen.Outbox {
@@ -314,20 +455,30 @@ func TestLagSeconds(t *testing.T) {
 	held := row(ports.NotificationKindSentinelAutoFix, 3*time.Hour)
 	heldDescription := row(ports.NotificationKindGitHubDescriptionAutofix, 2*time.Hour)
 	delivering := row(ports.NotificationKindSlack, 90*time.Second)
+	linear := row(ports.NotificationKindLinear, 2*time.Hour+30*time.Minute)
+	registered := map[ports.NotificationKind]ports.Notifier{
+		ports.NotificationKindSlack: nil, ports.NotificationKindLinear: nil,
+		ports.NotificationKindSentinelAutoFix: nil, ports.NotificationKindGitHubDescriptionAutofix: nil,
+	}
+	frozen := lanes(registered, true, platformswitch.Offs{}, true)
+	linearOff := lanes(registered, false, platformswitch.Offs{platformswitch.IngressLinear: true}, true)
+	unreadable := lanes(registered, false, nil, false)
 	for _, tc := range []struct {
 		name    string
 		claimed []sqlcgen.Outbox
-		holding bool
+		lanes   tickLanes
 		want    int64
 	}{
 		{name: "nothing claimed", want: 0},
-		{name: "not frozen: the oldest row of any kind", claimed: []sqlcgen.Outbox{delivering, held, heldDescription}, want: 3 * 3600},
-		{name: "frozen: held rows left out", claimed: []sqlcgen.Outbox{delivering, held, heldDescription}, holding: true, want: 90},
-		{name: "frozen, only held rows: zero", claimed: []sqlcgen.Outbox{held, heldDescription}, holding: true, want: 0},
+		{name: "nothing held: the oldest row of any kind", claimed: []sqlcgen.Outbox{delivering, held, heldDescription, linear}, want: 3 * 3600},
+		{name: "frozen: freeze-held rows left out", claimed: []sqlcgen.Outbox{delivering, held, heldDescription, linear}, lanes: frozen, want: 2*3600 + 30*60},
+		{name: "frozen, only held rows: zero", claimed: []sqlcgen.Outbox{held, heldDescription}, lanes: frozen, want: 0},
+		{name: "linear ingress off: its rows left out", claimed: []sqlcgen.Outbox{delivering, linear}, lanes: linearOff, want: 90},
+		{name: "switches unreadable: every switched row left out", claimed: []sqlcgen.Outbox{delivering, held, linear}, lanes: unreadable, want: 0},
 		{name: "a row created after now reads zero", claimed: []sqlcgen.Outbox{row(ports.NotificationKindSlack, -time.Minute)}, want: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := lagSeconds(tc.claimed, tc.holding, now); got != tc.want {
+			if got := lagSeconds(tc.claimed, tc.lanes.held(), now); got != tc.want {
 				t.Fatalf("lagSeconds = %d, want %d", got, tc.want)
 			}
 		})

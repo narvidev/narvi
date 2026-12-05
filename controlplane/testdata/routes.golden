@@ -46,6 +46,7 @@ GET /api/members
 GET /api/members/{userID}/mcp-authorizations
 GET /api/models
 GET /api/opencode-config
+GET /api/platform-switches
 GET /api/provider-credentials
 GET /api/repos/{owner}/{repo}/digest-scope
 GET /api/repos/{owner}/{repo}/entitlement
@@ -108,6 +109,8 @@ POST /api/mcp-clients/{clientID}/disable
 POST /api/mcp-clients/{clientID}/enable
 POST /api/me/chatgpt-link
 POST /api/members/{userID}/identities
+POST /api/platform-switches/{switch}/clear
+POST /api/platform-switches/{switch}/off
 POST /api/provider-credentials
 POST /api/repos/{owner}/{repo}/entitlement/restore
 POST /api/repos/{owner}/{repo}/entitlement/revoke

@@ -62,7 +62,7 @@ func (s *Server) Token(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.clientUsable(client) {
+	if !s.clientUsable(r.Context(), client) {
 		logger.Warn("mcpauth: token refused", "outcome", "client_not_usable", "client_id", client.ClientID)
 		writeTokenError(w, errInvalidClient, "this client is not available", basicAttempted)
 		return

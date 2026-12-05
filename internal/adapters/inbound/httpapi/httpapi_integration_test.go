@@ -914,6 +914,16 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 		r.Post("/freeze", httpapi.PostFreezeAutonomy(rig.pool, settings, rig.auditLog))
 		r.Post("/unfreeze", httpapi.PostUnfreezeAutonomy(rig.pool, settings, rig.auditLog))
 	})
+	// /api/platform-switches[/{switch}/off|/clear] (§40.2's amendment) --
+	// mounted behind auth.Middleware, exactly like controlplane/serve.go's
+	// own wiring (see platformswitches.go's own doc comment).
+	router.Route("/api/platform-switches", func(r chi.Router) {
+		r.Use(auth.Middleware(rig.userSessions, rig.users))
+		deps := rig.platformSwitchesDeps()
+		r.Get("/", httpapi.GetPlatformSwitches(deps))
+		r.Post("/{switch}/off", httpapi.PostTurnPlatformSwitchOff(deps))
+		r.Post("/{switch}/clear", httpapi.PostClearPlatformSwitch(deps))
+	})
 	// /api/repos/{owner}/{repo}/false-positive-patterns (§22.4) --
 	// mounted behind auth.Middleware, exactly like cmd/control-plane/
 	// main.go's own wiring (see falsepositivepatterns.go's own doc

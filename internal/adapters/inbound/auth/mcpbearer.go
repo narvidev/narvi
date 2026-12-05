@@ -12,6 +12,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/domain/mcpclient"
+	"github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -47,6 +48,24 @@ type MCPBearerConfig struct {
 	// a disabled client's -- the same mcpclient.Mechanisms the
 	// authorization server itself was built with.
 	ClientMechanisms mcpclient.Mechanisms
+	// Switches narrows ClientMechanisms by the runtime offs on every call
+	// (technical plan §40.2's amendment), the same reader the
+	// authorization server reads them through: a token of a client
+	// registered through a mechanism an administrator turned off is
+	// refused on the next call, and accepted again once the off is
+	// cleared. nil reads ClientMechanisms as configured (tests only).
+	Switches MCPMechanismSwitches
+}
+
+// MCPMechanismSwitches is how RequireMCPBearer reads the
+// client-registration mechanisms at runtime: env, cleared of each
+// mechanism turned off at runtime, and of both when the runtime switches
+// cannot be read. *platformswitch.Reader (internal/app) in production.
+type MCPMechanismSwitches interface {
+	MCPMechanisms(ctx context.Context, env mcpclient.Mechanisms) (on mcpclient.Mechanisms, read bool)
+	// RefuseClient counts one call refused because a client's mechanism
+	// is off at runtime; called once per refused call.
+	RefuseClient(ctx context.Context, kind mcpclient.Kind, read bool, site platformswitch.Site)
 }
 
 // RequireMCPBearer is the /mcp route group's authentication gate (technical
@@ -111,7 +130,16 @@ func RequireMCPBearer(tokens MCPAccessTokenLookup, cfg MCPBearerConfig) func(htt
 			}
 
 			now := time.Now()
-			if reason := refusalReason(p, cfg, now); reason != "" {
+			mechanisms, read := cfg.ClientMechanisms, true
+			if cfg.Switches != nil {
+				mechanisms, read = cfg.Switches.MCPMechanisms(ctx, mechanisms)
+			}
+			if reason := refusalReason(p, cfg, mechanisms, now); reason != "" {
+				// Counted once, and only when the runtime refused what the
+				// environment accepts.
+				if kind := mcpclient.Kind(p.ClientKind); reason == reasonMechanismOff && cfg.Switches != nil && cfg.ClientMechanisms.Accepts(kind) {
+					cfg.Switches.RefuseClient(ctx, kind, read, platformswitch.SiteMCPBearer)
+				}
 				logger.Warn("auth: mcp bearer rejected", "reason", reason, "grant_id", p.GrantID.String())
 				writeBearerUnauthorized(w, cfg, true)
 				return
@@ -143,9 +171,14 @@ func RequireMCPBearer(tokens MCPAccessTokenLookup, cfg MCPBearerConfig) func(htt
 	}
 }
 
+// reasonMechanismOff is refusalReason's answer for a client whose
+// registration mechanism is off.
+const reasonMechanismOff = "client registration mechanism switched off"
+
 // refusalReason returns why p may not authenticate a call now, or "" when
-// it may.
-func refusalReason(p postgres.MCPAccessTokenPrincipal, cfg MCPBearerConfig, now time.Time) string {
+// it may. mechanisms is the client-registration mechanisms on for this
+// call: cfg.ClientMechanisms narrowed by the runtime offs.
+func refusalReason(p postgres.MCPAccessTokenPrincipal, cfg MCPBearerConfig, mechanisms mcpclient.Mechanisms, now time.Time) string {
 	switch {
 	case !p.TokenExpiresAt.After(now):
 		return "token expired"
@@ -153,8 +186,8 @@ func refusalReason(p postgres.MCPAccessTokenPrincipal, cfg MCPBearerConfig, now 
 		return "grant expired"
 	case p.ClientDisabled:
 		return "client disabled"
-	case !cfg.ClientMechanisms.Accepts(mcpclient.Kind(p.ClientKind)):
-		return "client registration mechanism switched off"
+	case !mechanisms.Accepts(mcpclient.Kind(p.ClientKind)):
+		return reasonMechanismOff
 	case p.UserDisabled:
 		return "user disabled"
 	case p.GrantResource != cfg.Resource:

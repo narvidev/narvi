@@ -10,6 +10,41 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.32.0]
+
+### rest/v1/dtos.schema.json
+
+- Added: `PlatformSwitches`, the body of `GET /api/platform-switches` and
+  of a successful `POST /api/platform-switches/{switch}/off` or
+  `POST /api/platform-switches/{switch}/clear` (technical plan §40.2's
+  amendment): every platform switch, with its environment value
+  (`configured`), whether an administrator turned it off at runtime
+  (`turnedOff`, with `turnedOffAt`, `turnedOffByUserId`,
+  `turnedOffByDisplayName` and `reason`, null when not turned off), the
+  switch whose off implies it (`impliedOffBy`: `outbound_github` for
+  `ingress_github`), and the answer every gate acts on (`effective`). A
+  switch can be turned off at runtime and never on beyond its
+  configuration.
+- Added: `PlatformSwitch`, one entry of `PlatformSwitches.switches`.
+  `name` and `impliedOffBy` are open enums of the seven switches
+  (`ingress_slack`, `ingress_linear`, `ingress_github`, `outbound_github`,
+  `mcp`, `mcp_cimd`, `mcp_dcr`), listed in `manifest.json`'s `openEnums`
+  so a later switch is a MINOR change.
+- Added: `TurnPlatformSwitchOffRequest`, the off's body: a `reason` of 1
+  to 500 characters after trimming.
+- Three `$defs` entries added, referenced by no existing schema, grade MINOR
+  (row 32); the two `openEnums` entries relax only later additions.
+
+### controlplane/testdata/routes.golden
+
+- Added: `GET /api/platform-switches` (every signed-in role),
+  `POST /api/platform-switches/{switch}/off` and
+  `POST /api/platform-switches/{switch}/clear` (admin only, cookie
+  sessions only, refused `403` with an agent-held credential; `404` for an
+  unknown switch; `409` for a second off, a clear of a switch not off, and
+  `outbound_github`, which cannot be changed at runtime yet). Three routes
+  added grade MINOR (row 41).
+
 ## [1.31.0]
 
 ### sandbox-ws/v1/events.schema.json

@@ -95,17 +95,9 @@ var notificationKindFreeze = map[ports.NotificationKind]freezeEntry{
 
 // heldKinds returns, sorted, every kind the table marks FreezeHolds: the
 // kinds a tick claims in a lane of their own while autonomy is frozen
-// (Builder.claimBatch).
+// (lanes, Builder.claimBatch), but for those a platform switch holds.
 func heldKinds() []string {
 	return kindsOf(FreezeHolds)
-}
-
-// deliveringKinds returns, sorted, every kind the table marks
-// FreezeDelivers: the other lane of that tick. It is the complement of
-// heldKinds over every kind the port declares, written out so the lane is
-// an equality list the outbox's index can seek on.
-func deliveringKinds() []string {
-	return kindsOf(FreezeDelivers)
 }
 
 func kindsOf(class FreezeClass) []string {

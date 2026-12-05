@@ -3400,6 +3400,13 @@ type Timeouts struct {
 	// only read the freeze again and re-arm it. Not specified in the plan;
 	// one minute: about a minute of unfreeze latency, for one actor firing
 	// per frozen pull request per minute.
+	//
+	// It is also how soon an outbox delivery a platform switch held
+	// (§40.2's amendment: a Slack, Linear or GitHub row whose surface's
+	// switch is off at runtime) is made due again, its attempt given back,
+	// so clearing a switch shows as fast as lifting the freeze. No snapshot
+	// of the switches exists: every gate reads them per request, so no
+	// timeout bounds a snapshot's age.
 	AutonomyFreezeRecheckInterval time.Duration
 
 	// SessionGuardReplyTimeout bounds the code host's reply to a mention

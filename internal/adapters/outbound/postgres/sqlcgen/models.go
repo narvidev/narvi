@@ -2122,6 +2122,13 @@ type PlatformSetting struct {
 	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
 }
 
+type PlatformSwitchOff struct {
+	Switch      string             `json:"switch"`
+	TurnedOffAt pgtype.Timestamptz `json:"turned_off_at"`
+	TurnedOffBy pgtype.UUID        `json:"turned_off_by"`
+	Reason      string             `json:"reason"`
+}
+
 type PromptTemplate struct {
 	Name      string             `json:"name"`
 	Template  string             `json:"template"`

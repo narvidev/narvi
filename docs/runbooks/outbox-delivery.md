@@ -32,6 +32,26 @@ correct — this is specifically an *outbound-channel* symptom.
   so no other kind waits behind them (one born in shadow is not held: it
   resolves into the ledger as usual). `outbox_lag_seconds` leaves them out
   while frozen; `outbox_due_backlog_count` still counts them.
+- While a platform switch is off at runtime (technical plan §40.2's
+  amendment; read them with `GET /api/platform-switches`, or
+  `SELECT switch, turned_off_at, reason FROM platform_switch_off`), the
+  rows of its surface are held the same way, not stuck: Slack's six kinds
+  while Slack ingress is off, Linear's five while Linear ingress is off,
+  GitHub's ten and `rwx_preview_dispatch` while GitHub outbound is off.
+  Each stays pending, `last_error` starting `skipped (platform switch
+  <switch> off)`, `attempts` not moving, due again every minute
+  (`AutonomyFreezeRecheckInterval`), never dead-lettered however long the
+  switch stays off, in a lane of its own ahead of the freeze's, and left
+  out of `outbox_lag_seconds`; `outbox_due_backlog_count` still counts
+  them. A row born in shadow is not held. If `platform_switch_off` cannot
+  be read, every Slack, Linear and GitHub row is held, and
+  `platform_switch_refused_total{reason="unreadable"}` rises. Clearing the
+  switch delivers the backlog at 20 rows per tick, stale notices included.
+  A surface the environment has off is not held: its rows have no
+  notifier and dead-letter, as below. An ingress off also answers that
+  surface's webhooks `404`, as the environment's off does: Slack may pause
+  event subscriptions after sustained failures and GitHub redelivers only
+  by hand, so keep an ingress off short.
 - `outbox_dead_letter_total` (counter) incrementing at all — each
   increment is one entry that exhausted `domain/outbox.MaxAttempts` (10)
   delivery attempts (`internal/domain/outbox/backoff.go`) and will never

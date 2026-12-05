@@ -186,10 +186,11 @@ type DeferOutboxEntryParams struct {
 // ClaimOutboxEntry counted and makes the row due again at the caller's
 // own next_attempt_at, without moving it toward dead-letter. Its causes
 // today: this process's own shutdown cutting a delivery short, or reaching
-// a claimed row before its delivery started; and the autonomy freeze
-// (§40.2) holding a delivery that is itself an automatic action
-// (outboxworker's holdFrozen). A rate limit whose deadline GitHub stated
-// (§44.2) is the next.
+// a claimed row before its delivery started; the autonomy freeze (§40.2)
+// holding a delivery that is itself an automatic action; and a platform
+// switch off at runtime (§40.2's amendment) holding a delivery to its
+// surface -- both through outboxworker's Builder.hold. A rate limit whose
+// deadline GitHub stated (§44.2) is the next.
 //
 // A genuine compare-and-swap on next_attempt_at, like RenewOutboxClaim's,
 // not only a status guard: this statement takes an attempt BACK, so it must

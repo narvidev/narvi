@@ -11,6 +11,43 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearPlatformSwitch = `-- name: ClearPlatformSwitch :one
+DELETE FROM platform_switch_off
+WHERE switch = $1
+RETURNING turned_off_at,
+          turned_off_by,
+          reason,
+          GREATEST(0, floor(EXTRACT(EPOCH FROM (now() - turned_off_at))))::bigint AS off_seconds
+`
+
+type ClearPlatformSwitchRow struct {
+	TurnedOffAt pgtype.Timestamptz `json:"turned_off_at"`
+	TurnedOffBy pgtype.UUID        `json:"turned_off_by"`
+	Reason      string             `json:"reason"`
+	OffSeconds  int64              `json:"off_seconds"`
+}
+
+// Clears one switch's runtime off and returns what was cleared -- its
+// when, who and why -- for the audit row, and how long it held, in whole
+// seconds. pgx.ErrNoRows when that switch is not off. Of two clears at
+// once, the second waits on the first's row lock, then matches no row.
+//
+// off_seconds is measured on the database's clock, both ends, as
+// UnfreezeAutonomy's frozen_seconds is: the off stamped turned_off_at with
+// now(), and this statement subtracts it from its own now(). GREATEST
+// guards only a database clock stepped back between the two.
+func (q *Queries) ClearPlatformSwitch(ctx context.Context, switch_ string) (ClearPlatformSwitchRow, error) {
+	row := q.db.QueryRow(ctx, clearPlatformSwitch, switch_)
+	var i ClearPlatformSwitchRow
+	err := row.Scan(
+		&i.TurnedOffAt,
+		&i.TurnedOffBy,
+		&i.Reason,
+		&i.OffSeconds,
+	)
+	return i, err
+}
+
 const freezeAutonomy = `-- name: FreezeAutonomy :one
 INSERT INTO platform_settings (id, autonomy_frozen, autonomy_frozen_at, autonomy_frozen_by, autonomy_freeze_reason, updated_at)
 VALUES (1, true, now(), $1, $2, now())
@@ -106,6 +143,114 @@ func (q *Queries) GetAutonomyFrozen(ctx context.Context) (bool, error) {
 	var autonomy_frozen bool
 	err := row.Scan(&autonomy_frozen)
 	return autonomy_frozen, err
+}
+
+const getPlatformSwitchOffs = `-- name: GetPlatformSwitchOffs :many
+SELECT
+    o.switch,
+    o.turned_off_at,
+    o.turned_off_by,
+    o.reason,
+    u.display_name AS turned_off_by_display_name
+FROM platform_switch_off o
+LEFT JOIN users u ON u.id = o.turned_off_by
+ORDER BY o.switch
+`
+
+type GetPlatformSwitchOffsRow struct {
+	Switch                 string             `json:"switch"`
+	TurnedOffAt            pgtype.Timestamptz `json:"turned_off_at"`
+	TurnedOffBy            pgtype.UUID        `json:"turned_off_by"`
+	Reason                 string             `json:"reason"`
+	TurnedOffByDisplayName *string            `json:"turned_off_by_display_name"`
+}
+
+// Every runtime off in force, with the administrator's display name (NULL
+// once that user is deleted: turned_off_by is ON DELETE SET NULL).
+func (q *Queries) GetPlatformSwitchOffs(ctx context.Context) ([]GetPlatformSwitchOffsRow, error) {
+	rows, err := q.db.Query(ctx, getPlatformSwitchOffs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetPlatformSwitchOffsRow
+	for rows.Next() {
+		var i GetPlatformSwitchOffsRow
+		if err := rows.Scan(
+			&i.Switch,
+			&i.TurnedOffAt,
+			&i.TurnedOffBy,
+			&i.Reason,
+			&i.TurnedOffByDisplayName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlatformSwitchOffs = `-- name: ListPlatformSwitchOffs :many
+
+SELECT switch FROM platform_switch_off ORDER BY switch
+`
+
+// platform_switch_off (technical plan §40.2's amendment, migrations/000183):
+// the platform switches an administrator has turned off at runtime, one
+// row per switch. Every gate reads ListPlatformSwitchOffs with no cache
+// (internal/app/platformswitch.Reader); the GET, the off and the clear are
+// the administrator's own.
+// The switches turned off at runtime: one scan of a table of at most seven
+// rows. No row for a switch reads as the environment's value.
+func (q *Queries) ListPlatformSwitchOffs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listPlatformSwitchOffs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var switch_ string
+		if err := rows.Scan(&switch_); err != nil {
+			return nil, err
+		}
+		items = append(items, switch_)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const turnPlatformSwitchOff = `-- name: TurnPlatformSwitchOff :one
+INSERT INTO platform_switch_off (switch, turned_off_by, reason)
+VALUES ($1, $2, $3)
+ON CONFLICT (switch) DO NOTHING
+RETURNING switch, turned_off_at, turned_off_by, reason
+`
+
+type TurnPlatformSwitchOffParams struct {
+	Switch      string      `json:"switch"`
+	TurnedOffBy pgtype.UUID `json:"turned_off_by"`
+	Reason      string      `json:"reason"`
+}
+
+// Turns one switch off, recording who (NULL for no user), when and why.
+// Only when that switch is not off already: a second off matches no row
+// (pgx.ErrNoRows), and the first off's who, when and why are kept.
+func (q *Queries) TurnPlatformSwitchOff(ctx context.Context, arg TurnPlatformSwitchOffParams) (PlatformSwitchOff, error) {
+	row := q.db.QueryRow(ctx, turnPlatformSwitchOff, arg.Switch, arg.TurnedOffBy, arg.Reason)
+	var i PlatformSwitchOff
+	err := row.Scan(
+		&i.Switch,
+		&i.TurnedOffAt,
+		&i.TurnedOffBy,
+		&i.Reason,
+	)
+	return i, err
 }
 
 const unfreezeAutonomy = `-- name: UnfreezeAutonomy :one
