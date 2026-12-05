@@ -62,6 +62,36 @@ building that is a real, separate design decision (a `Failed ->
 Completed` edge, or a distinct "recovered" state) this Step deliberately
 does not make.
 
+## An interrupted turn is not a false failure
+
+A turn whose sandbox stops under it -- the sandbox reached the end of its
+lifetime, or its provider stopped it -- is interrupted, never failed
+(technical plan §35.4). It stays `processing`, no `execution_complete` is
+stored for the stopped sandbox, and the same turn is sent again to the
+sandbox that replaces it, so it never reaches the path above. What it
+leaves instead:
+
+- one persisted `warning` on the session, messageId
+  `turn_interrupted:{turn id}:{gen}`, scope `continuity`, saying the turn
+  was interrupted and is sent again; it is posted to no channel;
+- `turn_interruption_total{source, reason}`: `source` is `typed` (the
+  agent reported the stop), `legacy_text` (an older agent's cancellation
+  text) or `silent` (the sandbox was declared dead at its terminal grace
+  past its recorded deadline); `reason` is `sandbox_lifetime` (its
+  recorded deadline had passed) or `sandbox_stopped`;
+- `turn_sandbox_lost_total{deadline}`: every sandbox declared dead at its
+  terminal grace while a turn ran on it, by its deadline at that moment --
+  `passed` (recorded as an interruption), `ahead` or `unknown` (ordinary
+  turn recovery: the turn is sent again with no warning). A steady rate of
+  `ahead` is a provider stopping sandboxes before their stated lifetime,
+  worth raising with it.
+
+Such a turn ends only by its own end on a replacement, or by its
+`turn_deadline`, which still counts from its first dispatch: a turn whose
+sandboxes keep stopping under it times out there, once, as any timed-out
+turn does. If the agent's real end arrives in the seconds before its
+sandbox dies, its push can be lost with it (a stated limit).
+
 ## Remediation
 
 1. **Per-occurrence**: tell the affected user their turn actually finished
