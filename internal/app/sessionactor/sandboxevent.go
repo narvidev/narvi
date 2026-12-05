@@ -353,12 +353,17 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 	// committed.
 	var interruptHandled bool
 	var interrupted *interruptionNote
+	// artifactEnded is the broken-contract decision this event's turn end
+	// made (technical plan §36.2, artifactend.go), logged and counted only
+	// once the transaction has committed; nil when none was made.
+	var artifactEnded *artifactEndNote
 
 	err := a.transact(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		staleGen = false
 		lifetimeTightened = nil
 		recapDelivered = false
 		interruptHandled, interrupted = false, nil
+		artifactEnded = nil
 		now := time.Now()
 
 		row, err := a.stores.sandbox.WithTx(tx).Get(ctx, a.sessionID)
@@ -732,11 +737,11 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 			// (inserted == false) must never re-count the same false
 			// failure a second time (confirmed audit finding, MEDIUM; see
 			// that branch's own doc comment).
-			sig, err := a.completeProcessingTurn(ctx, tx, row, cmd.Raw, inserted)
+			sig, note, err := a.completeProcessingTurn(ctx, tx, row, cmd.Raw, inserted)
 			if err != nil {
 				return err
 			}
-			pushAfterCommit = sig
+			pushAfterCommit, artifactEnded = sig, note
 		case "snapshot_ready":
 			// §3.2, design decision 3: a real snapshot_ready event
 			// finalizes the Snapshotting->Ready transition
@@ -884,6 +889,9 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 		}
 		if interrupted != nil {
 			a.finishInterruption(ctx, interrupted)
+		}
+		if artifactEnded != nil {
+			a.finishArtifactEnd(ctx, artifactEnded)
 		}
 
 		// §3.2 ("snapshots & restore"), design decision 1 -- CORRECTED

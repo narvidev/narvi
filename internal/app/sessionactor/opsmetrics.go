@@ -302,6 +302,13 @@ type opsMetrics struct {
 	// has committed, tagged deadline=passed|ahead|unknown (technical plan
 	// §35.4, interruption.go).
 	turnSandboxLost metric.Int64Counter
+
+	// artifactEnd is turn_artifact_end_total: one per turn end decided
+	// against its mandated artifact (technical plan §36.2, artifactend.go),
+	// once it has committed, tagged contract=verdict|step_outcome|answer
+	// (unknown when the evidence was unreadable) and
+	// outcome=reminded|backstopped|reminder_dropped|answered|no_answer|unreadable.
+	artifactEnd metric.Int64Counter
 }
 
 // newOpsMetrics constructs all five instruments against meter -- the SAME
@@ -553,7 +560,17 @@ func newOpsMetrics(meter metric.Meter) (opsMetrics, error) {
 		return opsMetrics{}, fmt.Errorf("sessionactor: construct turn_sandbox_lost_total counter: %w", err)
 	}
 
+	artifactEnd, err := meter.Int64Counter(
+		"turn_artifact_end_total",
+		metric.WithDescription("Turn ends decided against the artifact the turn was mandated to emit (technical plan §36.2), counted once the end has committed. By contract: verdict (a whole review attempt's verdict, or a follow-up's asking for it), answer (a narrowed review request's), step_outcome, or unknown (the evidence could not be read). By outcome: reminded (a review completed with no verdict, and one follow-up turn now asks for the verdict alone); backstopped (a follow-up ended without what it asked for, and was failed); reminder_dropped (a reminder was owed, but another open turn, a person's stop, the autonomy freeze, the session guard or a failed insert dropped it, and the turn was failed); answered (the artifact or the answer was posted); no_answer (a narrowed request ended without an answer: it stays completed and its requester is told); unreadable (the evidence could not be read, and the turn ended as its agent reported)."),
+		metric.WithUnit("{turn}"),
+	)
+	if err != nil {
+		return opsMetrics{}, fmt.Errorf("sessionactor: construct turn_artifact_end_total counter: %w", err)
+	}
+
 	return opsMetrics{
+		artifactEnd:           artifactEnd,
 		actorsLive:            actorsLive,
 		hydrations:            hydrations,
 		lockConnLost:          lockConnLost,

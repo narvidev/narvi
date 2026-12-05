@@ -670,6 +670,16 @@ func PromptInstructsFindingSource(prompt string) bool {
 // existed, refuses a garbled source on every turn, and refuses a
 // counter_review source, or a second-run report, off the deep path.
 func verdictToolInstructions(deep bool, costBudgetUSD float64, costBudgetSafetyMarginPercent int) string {
+	return subAgentOrchestrationInstructions(deep, costBudgetUSD, costBudgetSafetyMarginPercent) +
+		"\n\n" +
+		verdictToolBlock(deep)
+}
+
+// verdictToolBlock is verdictToolInstructions without its orchestration
+// guidance: how to post the verdict, and its JSON body, on the light or the
+// deep path. RenderVerdictReminderPrompt reuses it alone, since a reminder
+// asks for the verdict of a review already done, never for the review.
+func verdictToolBlock(deep bool) string {
 	digestRequiredFieldsClause := "\"archDecisions\"/\"stackRisks\"/\"unverifiedLimits\"/\"proposedBody\"/\"contestedPoints\" are requested but optional"
 	archDecisionsRequirement := "REQUESTED, not required"
 	stackRisksRequirement := "REQUESTED, not required"
@@ -713,9 +723,7 @@ func verdictToolInstructions(deep bool, costBudgetUSD float64, costBudgetSafetyM
 			"  \"additionsFactCheckKilled\": <integer, count of additions the second fact-check run removed as provably wrong from the diff alone -- MUST be 0 when \"additionsFactCheck\" is \"skipped\", omitted with it>,\n"
 	}
 
-	return subAgentOrchestrationInstructions(deep, costBudgetUSD, costBudgetSafetyMarginPercent) +
-		"\n\n" +
-		"When you have finished reviewing (including the sub-task orchestration above), post your verdict by calling this system's own verdict-posting tool below -- a single authenticated HTTP request. Do NOT post an ordinary PR/issue comment yourself, do NOT submit a GitHub pull request review yourself (via `gh`, a direct GitHub API call, or any other means), and do NOT call any GitHub API directly to report your findings: the request below is the ONLY sanctioned way for this review to reach the pull request, and its typed fields -- never free text parsed back out of anything you post -- are the actual verdict of record.\n\n" +
+	return "When you have finished reviewing (including the sub-task orchestration above), post your verdict by calling this system's own verdict-posting tool below -- a single authenticated HTTP request. Do NOT post an ordinary PR/issue comment yourself, do NOT submit a GitHub pull request review yourself (via `gh`, a direct GitHub API call, or any other means), and do NOT call any GitHub API directly to report your findings: the request below is the ONLY sanctioned way for this review to reach the pull request, and its typed fields -- never free text parsed back out of anything you post -- are the actual verdict of record.\n\n" +
 		"POST " + VerdictToolURLPlaceholder + "\n" +
 		"Authorization: Bearer " + VerdictToolBearerPlaceholder + "\n" +
 		"X-Sandbox-Gen: " + VerdictToolGenPlaceholder + "\n" +

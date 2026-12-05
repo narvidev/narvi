@@ -1,5 +1,7 @@
 package review
 
+import "strings"
+
 // This file (compositionreview.go) implements §15.3's own ("release PR
 // review: aggregate diff review", §15.3) actual composition-focused LLM
 // pass -- until this Step, only its own TRIGGER decision was computed
@@ -117,6 +119,18 @@ func RenderCompositionReviewPrompt(template string, ctx PreFetchedContext) strin
 	out += compositionFindingsToolInstructions()
 
 	return out
+}
+
+// PromptIsCompositionReview reports whether prompt -- a turn's stored
+// prompt (turns.prompt), rendered once at creation and re-sent as stored,
+// its placeholders substituted only inside the sandbox -- is the release
+// composition review's: its findings tool's URL placeholder, which
+// compositionFindingsToolInstructions renders unconditionally. Such a turn
+// runs on the release pull request's review session and records a head,
+// but it posts to its own findings tool, never a verdict, so it owes no
+// answer (turn.IsNarrowedRequest).
+func PromptIsCompositionReview(prompt string) bool {
+	return strings.Contains(prompt, CompositionFindingsToolURLPlaceholder)
 }
 
 // compositionFindingsToolInstructions is RenderCompositionReviewPrompt's

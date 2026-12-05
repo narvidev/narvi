@@ -121,10 +121,35 @@ func TestOutcomeText_TerminalTriggers(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.trig.String(), func(t *testing.T) {
 			t.Parallel()
-			if got := outcomeText(tc.trig, tc.reason); got != tc.want {
+			if got := outcomeText(tc.trig, tc.reason, ""); got != tc.want {
 				t.Errorf("outcomeText(%s, %q) = %q, want %q", tc.trig, tc.reason, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestOutcomeText_MissingArtifact pins what a thread is told for a turn
+// failed for the artifact it was mandated to emit (technical plan §36.2):
+// the contract it broke, not the bare failure reason. A missing answer
+// fails nothing, and an artifact on a turn that did not fail changes
+// nothing.
+func TestOutcomeText_MissingArtifact(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		trig    turn.Trigger
+		missing turn.Artifact
+		want    string
+	}{
+		{turn.TriggerFail, turn.ArtifactVerdict, "Turn failed: it ended without posting the review verdict it was asked for."},
+		{turn.TriggerFail, turn.ArtifactStepOutcome, "Turn failed: it ended without reporting the outcome its workflow step requires."},
+		{turn.TriggerFail, turn.Artifact("a_later_artifact"), "Turn failed (failed)."},
+		{turn.TriggerComplete, turn.ArtifactAnswer, "Turn completed successfully."},
+		{turn.TriggerTimeout, turn.ArtifactVerdict, "Turn failed (timeout)."},
+	} {
+		reason, _ := turn.DeriveFailureReason(turn.StateProcessing, tc.trig)
+		if got := outcomeText(tc.trig, reason, tc.missing); got != tc.want {
+			t.Errorf("outcomeText(%s, %q, %q) = %q, want %q", tc.trig, reason, tc.missing, got, tc.want)
+		}
 	}
 }
 

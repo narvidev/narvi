@@ -7,7 +7,7 @@ import (
 
 func TestComputeOutputWithReason(t *testing.T) {
 	phases := []Phase{PhaseQueued, PhaseRunning, PhaseStale, PhaseTerminalAssessed, PhaseTerminalNotAssessed, Phase("bogus")}
-	reasons := []NotAssessedReason{"", NotAssessedPersonalLinkOnly, NotAssessedRolloutNotEnrolled, NotAssessedSubstrateUnsupported, NotAssessedPromptNotDelivered, NotAssessedRepoEntitlementRevoked, NotAssessedReviewCheckoutUnsupported, NotAssessedReviewCheckoutFailed, NotAssessedReason("a_reason_this_binary_does_not_know")}
+	reasons := []NotAssessedReason{"", NotAssessedPersonalLinkOnly, NotAssessedRolloutNotEnrolled, NotAssessedSubstrateUnsupported, NotAssessedPromptNotDelivered, NotAssessedRepoEntitlementRevoked, NotAssessedReviewCheckoutUnsupported, NotAssessedReviewCheckoutFailed, NotAssessedNoVerdict, NotAssessedReason("a_reason_this_binary_does_not_know")}
 	for _, p := range phases {
 		for _, r := range reasons {
 			t.Run(string(p)+"/"+string(r), func(t *testing.T) {
@@ -21,7 +21,7 @@ func TestComputeOutputWithReason(t *testing.T) {
 				}
 				extended := got.Summary != base.Summary
 				named := r == NotAssessedPersonalLinkOnly || r == NotAssessedRolloutNotEnrolled || r == NotAssessedSubstrateUnsupported || r == NotAssessedPromptNotDelivered || r == NotAssessedRepoEntitlementRevoked ||
-					r == NotAssessedReviewCheckoutUnsupported || r == NotAssessedReviewCheckoutFailed
+					r == NotAssessedReviewCheckoutUnsupported || r == NotAssessedReviewCheckoutFailed || r == NotAssessedNoVerdict
 				wantExtended := p == PhaseTerminalNotAssessed && named
 				if extended != wantExtended {
 					t.Errorf("summary extended = %v, want %v (summary %q)", extended, wantExtended, got.Summary)

@@ -46,13 +46,16 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/narvidev/narvi/internal/adapters/outbound/githubapi"
 	"github.com/narvidev/narvi/internal/adapters/outbound/linearapi"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/adapters/outbound/slackapi"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/domain/framecut"
 	plandomain "github.com/narvidev/narvi/internal/domain/plan"
+	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/reviewcheck"
+	"github.com/narvidev/narvi/internal/domain/reviewpost"
 	"github.com/narvidev/narvi/internal/domain/turn"
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -110,7 +113,20 @@ func planApprovalLinearText(version int32, content string, cut *framecut.Cut) st
 // later outbox row, or updating this one's own payload post-commit) --
 // not built here, named honestly as a follow-up rather than blocking this
 // Step's own core "eventually delivered, no loss" guarantee on it.
-func outcomeText(trig turn.Trigger, failureReason turn.FailureReason) string {
+//
+// missing is the mandated artifact the turn ended without
+// (turns.missing_artifact, technical plan §36.2): a turn failed for it
+// says which contract it broke rather than the bare failure reason, so a
+// requester reads why a turn that did its work was still failed.
+func outcomeText(trig turn.Trigger, failureReason turn.FailureReason, missing turn.Artifact) string {
+	if trig == turn.TriggerFail {
+		switch missing {
+		case turn.ArtifactVerdict:
+			return "Turn failed: it ended without posting the review verdict it was asked for."
+		case turn.ArtifactStepOutcome:
+			return "Turn failed: it ended without reporting the outcome its workflow step requires."
+		}
+	}
 	switch trig {
 	case turn.TriggerComplete:
 		return "Turn completed successfully."
@@ -176,7 +192,7 @@ func (a *Actor) enqueueOutboxNotification(ctx context.Context, tx pgx.Tx, sessio
 		return nil
 	}
 
-	text := outcomeText(trig, failureReason)
+	text := outcomeText(trig, failureReason, missingArtifact(processing))
 	success := trig == turn.TriggerComplete
 
 	var kind ports.NotificationKind
@@ -271,8 +287,33 @@ func (a *Actor) enqueueOutboxNotification(ctx context.Context, tx pgx.Tx, sessio
 		// on the PR itself. See that migration's own doc comment for the
 		// full enumeration of which turn-creation paths set
 		// IsReviewAttempt true.
+		//
+		// Technical plan §36.2's reminder and backstop. A follow-up asking
+		// for a review's verdict is no review attempt and emits nothing of
+		// its own: when it settles -- however it ends -- it releases the
+		// reminded attempt's not-assessed emission, which waited for it
+		// (releaseRemindedNotAssessed). A narrowed request that ended
+		// without an answer tells its requester (enqueueNoAnswerReply). A
+		// review attempt with an open follow-up emits nothing yet; one
+		// failed for its missing verdict says so (no_verdict).
+		if processing.ReminderOf.Valid {
+			return a.releaseRemindedNotAssessed(ctx, tx, processing, notAssessed)
+		}
+		if missingArtifact(processing) == turn.ArtifactAnswer {
+			return a.enqueueNoAnswerReply(ctx, tx)
+		}
 		if !processing.IsReviewAttempt {
 			return nil
+		}
+		reminded, err := a.stores.turn.WithTx(tx).HasOpenReminder(ctx, processing.ID)
+		if err != nil {
+			return fmt.Errorf("sessionactor: enqueue outbox notification: read the attempt's open reminder: %w", err)
+		}
+		if reminded {
+			return nil
+		}
+		if missingArtifact(processing) == turn.ArtifactVerdict {
+			notAssessed = reviewcheck.NotAssessedNoVerdict
 		}
 		if err := a.enqueueReviewCheckNotAssessed(ctx, tx, processing, notAssessed); err != nil {
 			return err
@@ -340,6 +381,89 @@ func (a *Actor) enqueueOutboxNotification(ctx context.Context, tx pgx.Tx, sessio
 		CorrelationID: correlationID,
 	}); err != nil {
 		return fmt.Errorf("sessionactor: enqueue outbox notification: create outbox entry: %w", err)
+	}
+	return nil
+}
+
+// missingArtifact is t's turns.missing_artifact (technical plan §36.2), ""
+// when nothing is recorded.
+func missingArtifact(t sqlcgen.Turn) turn.Artifact {
+	if t.MissingArtifact == nil {
+		return ""
+	}
+	return turn.Artifact(*t.MissingArtifact)
+}
+
+// releaseRemindedNotAssessed is a follow-up's terminal emission (technical
+// plan §36.2): followUp reminded a review attempt to post its verdict, and
+// that attempt's not-assessed emission waited for followUp to settle. It
+// goes out now, for the reminded attempt, unless a verdict attributed to
+// that attempt was recorded (enqueueReviewCheckNotAssessed's own
+// ExistsForAttempt check), with no_verdict when followUp was itself failed
+// for the verdict, and the follow-up's own refusal reason (notAssessed)
+// otherwise. A reminded turn that is gone, or no review attempt, has no
+// check to release.
+func (a *Actor) releaseRemindedNotAssessed(ctx context.Context, tx pgx.Tx, followUp sqlcgen.Turn, notAssessed reviewcheck.NotAssessedReason) error {
+	reminded, err := a.stores.turn.WithTx(tx).Get(ctx, followUp.ReminderOf)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			a.logger.Warn("sessionactor: enqueue outbox notification: a follow-up's reminded turn is gone; nothing to release",
+				"turn_id", followUp.ID.String())
+			return nil
+		}
+		return fmt.Errorf("sessionactor: enqueue outbox notification: read the reminded turn: %w", err)
+	}
+	if !reminded.IsReviewAttempt {
+		return nil
+	}
+	if missingArtifact(followUp) == turn.ArtifactVerdict {
+		notAssessed = reviewcheck.NotAssessedNoVerdict
+	}
+	return a.enqueueReviewCheckNotAssessed(ctx, tx, reminded, notAssessed)
+}
+
+// noAnswerReplyText is what a narrowed review request's requester is told
+// when its turn ended without an answer (technical plan §36.2), followed
+// by the re-run guidance.
+const noAnswerReplyText = "No answer was produced for this request."
+
+// enqueueNoAnswerReply tells a narrowed request's requester, on the pull
+// request, that no answer was produced: one comment through the verdict
+// outbox -- the sanctioned way a review session posts anything to its pull
+// request (§5.2) -- with no risk level, so no label moves, as the dropped
+// owed request's notice does (dropOwedReviewRequest). GitHub outbound's
+// switch is honoured by the notifier, as for every verdict row.
+func (a *Actor) enqueueNoAnswerReply(ctx context.Context, tx pgx.Tx) error {
+	prSession, err := a.stores.githubPRSession.WithTx(tx).GetBySessionID(ctx, a.sessionID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			a.logger.Warn("sessionactor: enqueue outbox notification: a narrowed request's session has no github_pr_sessions row; no reply posted")
+			return nil
+		}
+		return fmt.Errorf("sessionactor: enqueue outbox notification: get github pr session: %w", err)
+	}
+	owner, repo, ok := reposource.SplitFullName(prSession.RepoFullName)
+	if !ok {
+		a.logger.Warn("sessionactor: enqueue outbox notification: repo_full_name not in owner/repo shape, no reply posted",
+			"repo_full_name", prSession.RepoFullName)
+		return nil
+	}
+	payload, err := json.Marshal(githubapi.VerdictPayload{
+		Owner:    owner,
+		Repo:     repo,
+		PRNumber: int(prSession.PrNumber),
+		Event:    string(reviewpost.FormalReviewEventComment),
+		Body:     noAnswerReplyText + "\n\n" + reviewpost.RerunGuidance(a.githubBotHandle),
+	})
+	if err != nil {
+		return fmt.Errorf("sessionactor: enqueue outbox notification: marshal the no-answer reply: %w", err)
+	}
+	if _, err := a.stores.outbox.WithTx(tx).Create(ctx, sqlcgen.CreateOutboxEntryParams{
+		SessionID: a.sessionID,
+		Kind:      string(ports.NotificationKindGitHubVerdict),
+		Payload:   payload,
+	}); err != nil {
+		return fmt.Errorf("sessionactor: enqueue outbox notification: enqueue the no-answer reply: %w", err)
 	}
 	return nil
 }

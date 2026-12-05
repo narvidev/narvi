@@ -348,7 +348,17 @@ func anyRepoHasExplicitBranch(repos []sessionconfig.SessionConfigReposElem) bool
 // sandboxevent.go's own cmd.Type == "tool_call" case for the identical
 // gating idiom this mirrors (maybeEnqueueLinearProgress's own inserted
 // parameter).
-func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRow sqlcgen.Sandbox, raw json.RawMessage, inserted bool) (*pushSignal, error) {
+//
+// The agent's own end (trig) is then decided against the turn's mandated
+// artifact (technical plan §36.2, decideArtifactEnd, artifactend.go) before
+// the status write: the returned *artifactEndNote is logged and counted
+// once the caller's transaction has committed, nil when nothing was
+// decided. The turn's status, the session status, the workflow engine and
+// the notification follow the recorded trigger -- TriggerFail for a turn
+// backstopped for a missing artifact -- while the plan record and the push
+// follow the agent's own end, so a backstop never holds back work the
+// agent did.
+func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRow sqlcgen.Sandbox, raw json.RawMessage, inserted bool) (*pushSignal, *artifactEndNote, error) {
 	// Decoded without its interruption key (decodeExecutionComplete,
 	// framekey.go), so no value an agent reports there can cost the turn
 	// its end (technical plan §35.4).
@@ -370,14 +380,14 @@ func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRo
 		// decode failure here must never retroactively break that promise.
 		a.logger.Warn("sessionactor: execution_complete failed schema decode; persisted verbatim, but no turn completion attempted",
 			"error", err)
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	trig, ok := executionOutcomeTrigger(evt.Outcome)
 	if !ok {
 		a.logger.Warn("sessionactor: execution_complete carries an unrecognized outcome; ignoring",
 			"outcome", string(evt.Outcome))
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	// turns/processing are resolved HERE, before the diagnostic log block
@@ -389,7 +399,7 @@ func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRo
 	// when -- ListForSession is unaffected either way.
 	turns, err := a.stores.turn.WithTx(tx).ListForSession(ctx, a.sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("sessionactor: list turns: %w", err)
+		return nil, nil, fmt.Errorf("sessionactor: list turns: %w", err)
 	}
 	processing, ok := findProcessingTurn(turns)
 
@@ -479,12 +489,27 @@ func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRo
 			}
 		}
 		a.logger.Warn("sessionactor: execution_complete arrived with no turn in processing; ignoring")
-		return nil, nil
+		return nil, nil, nil
 	}
 
-	to, err := turn.Transition(turn.StateProcessing, trig)
+	// Technical plan §36.2: the agent's end (trig), decided against the
+	// turn's mandated artifact before anything is written -- a turn that
+	// completed without it is failed (recordedTrig TriggerFail), or, for a
+	// whole review attempt's first miss, stays completed with one follow-up
+	// turn inserted to ask for the verdict. See artifactend.go.
+	end, err := a.decideArtifactEnd(ctx, tx, processing, turns, trig, int(sandboxRow.Gen))
 	if err != nil {
-		return nil, fmt.Errorf("sessionactor: turn transition via real execution_complete (trigger %s): %w", trig, err)
+		return nil, nil, err
+	}
+	recordedTrig, artifactNote := end.recordedTrig, end.note
+	if end.missing != "" {
+		missing := string(end.missing)
+		processing.MissingArtifact = &missing
+	}
+
+	to, err := turn.Transition(turn.StateProcessing, recordedTrig)
+	if err != nil {
+		return nil, nil, fmt.Errorf("sessionactor: turn transition via real execution_complete (trigger %s): %w", recordedTrig, err)
 	}
 
 	now := time.Now()
@@ -493,20 +518,25 @@ func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRo
 		Status:      sqlcgen.TurnStatus(to),
 		CompletedAt: pgtype.Timestamptz{Time: now, Valid: true},
 	}); err != nil {
-		return nil, fmt.Errorf("sessionactor: update turn status: %w", err)
+		return nil, nil, fmt.Errorf("sessionactor: update turn status: %w", err)
 	}
 
-	failureReason, _ := turn.DeriveFailureReason(turn.StateProcessing, trig)
-	if err := a.persistDerivedSessionStatus(ctx, tx, summariesWithOverride(turns, processing.ID, to, failureReason)); err != nil {
-		return nil, err
+	failureReason, _ := turn.DeriveFailureReason(turn.StateProcessing, recordedTrig)
+	summaries := summariesWithOverride(turns, processing.ID, to, failureReason)
+	if end.followUp != nil {
+		// The reminder inserted above is open: the session reads active.
+		summaries = append(summaries, storedTurnSummary(*end.followUp))
+	}
+	if err := a.persistDerivedSessionStatus(ctx, tx, summaries); err != nil {
+		return nil, nil, err
 	}
 	if err := a.deleteTimer(ctx, tx, TimerTurnDeadline); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	sessionRow, err := a.stores.session.WithTx(tx).Get(ctx, a.sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("sessionactor: get session: %w", err)
+		return nil, nil, fmt.Errorf("sessionactor: get session: %w", err)
 	}
 
 	// §8.1 ("plan mode, web", §8.1/§12.2 item 3): a plan_mode=true turn
@@ -519,9 +549,13 @@ func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRo
 	// needs to know whether a plan was just recorded (and its own id/
 	// version) to route this turn's completion to the plan-approval-
 	// request notification instead of the generic one.
+	//
+	// The agent's own end, not the recorded one (technical plan §36.2): a
+	// plan the agent produced is recorded even when the turn was failed for
+	// a missing artifact.
 	plan, err := a.recordPlanIfNeeded(ctx, tx, processing, trig)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// §25.6/§25.9 ("workflow execution engine" / "workflow HITL gate +
@@ -534,7 +568,9 @@ func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRo
 	// OnTurnCompleted's own doc comment). Never returns an error: this is
 	// bookkeeping, never allowed to roll back a turn's own already-persisted
 	// completion. sessionRow is the SAME row already fetched above.
-	workflowengine.OnTurnCompleted(ctx, a.workflowDeps(tx), sessionRow, processing.ID, trig)
+	// recordedTrig: a step whose turn was failed for a missing artifact is
+	// failed, its implicit outcome blocked.
+	workflowengine.OnTurnCompleted(ctx, a.workflowDeps(tx), sessionRow, processing.ID, recordedTrig)
 
 	// §5.1 ("outbox delivery", §5.1): enqueue exactly one outbox
 	// notification for THIS turn's completion, in the SAME transaction as
@@ -544,15 +580,17 @@ func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRo
 	// session, or a non-'web'-origin session whose own reverse-lookup row
 	// is missing -- see enqueueOutboxNotification's own doc comment
 	// (outboxenqueue.go).
-	if err := a.enqueueOutboxNotification(ctx, tx, sessionRow, trig, failureReason, processing, plan, ""); err != nil {
-		return nil, err
+	if err := a.enqueueOutboxNotification(ctx, tx, sessionRow, recordedTrig, failureReason, processing, plan, ""); err != nil {
+		return nil, nil, err
 	}
 
 	if trig != turn.TriggerComplete {
 		// A failed/cancelled turn has nothing to push -- §9.3's resilience
 		// scenarios for THOSE outcomes are later Steps' own job (see this
-		// file's own top comment), not this one's.
-		return nil, nil
+		// file's own top comment), not this one's. The agent's own end
+		// decides (technical plan §36.2): a turn failed only for a missing
+		// artifact still pushes the work its agent completed.
+		return nil, artifactNote, nil
 	}
 
 	// A pull request's review session is read-only: it never pushes. Its
@@ -573,27 +611,29 @@ func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRo
 	// records a session-visible warning saying the session is a pull
 	// request review, read-only, so changes made in it are not pushed. A
 	// review attempt records nothing -- reviewing is exactly what it was
-	// for. A lookup failure fails the whole completion (rolled back, the
-	// event left unacked for redelivery): no push is ever sent on a guess.
+	// for, and neither does a follow-up asking for a review's verdict
+	// (technical plan §36.2), which was asked to change nothing. A lookup
+	// failure fails the whole completion (rolled back, the event left
+	// unacked for redelivery): no push is ever sent on a guess.
 	review, err := a.isReviewSession(ctx, a.stores.githubPRSession.WithTx(tx))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if review {
-		if !processing.IsReviewAttempt {
+		if !processing.IsReviewAttempt && !processing.ReminderOf.Valid {
 			if err := a.recordSessionWarning(ctx, tx, int(sandboxRow.Gen), reviewSessionReadOnlyWarning); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
-		return nil, nil
+		return nil, artifactNote, nil
 	}
 
 	repos, err := reposFromJSON(sessionRow.Repos)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(repos) == 0 {
-		return nil, nil
+		return nil, artifactNote, nil
 	}
 
 	// A stored branch the push rule refuses never reaches a sandbox in a
@@ -609,9 +649,9 @@ func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRo
 	// refused branch and why, and no delivery is stamped.
 	if refused := refusedPushBranches(repos); len(refused) > 0 {
 		if err := a.recordSessionWarning(ctx, tx, int(sandboxRow.Gen), refusedPushBranchWarning(refused)); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return &pushSignal{gen: int(sandboxRow.Gen), repos: repos, blockedRefusedBranch: true}, nil
+		return &pushSignal{gen: int(sandboxRow.Gen), repos: repos, blockedRefusedBranch: true}, artifactNote, nil
 	}
 
 	// §30.8's own epoch discipline, applied to this turn's own push/PR
@@ -632,7 +672,7 @@ func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRo
 		SessionID:                     a.sessionID,
 		PendingPushSuppressedInShadow: &suppressedInShadow,
 	}); err != nil {
-		return nil, fmt.Errorf("sessionactor: persist push/PR egress-mode decision: %w", err)
+		return nil, nil, fmt.Errorf("sessionactor: persist push/PR egress-mode decision: %w", err)
 	}
 
 	// §30.6's record-or-fail, for the push this turn is about to NOT
@@ -650,9 +690,9 @@ func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRo
 	// failure leaves the event unacked for redelivery.
 	if suppressedInShadow {
 		if err := a.recordSuppressedPush(ctx, tx, repos); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return &pushSignal{gen: int(sandboxRow.Gen), repos: repos, suppressedInShadow: true}, nil
+		return &pushSignal{gen: int(sandboxRow.Gen), repos: repos, suppressedInShadow: true}, artifactNote, nil
 	}
 
 	// Review round 2, finding P1: a live session whose
@@ -676,9 +716,9 @@ func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRo
 	if anyRepoHasExplicitBranch(repos) {
 		if a.pushBlockedByMissingGitHubIdentity(ctx, sessionRow.CreatedBy) {
 			if err := a.recordPushBlockedNoGitHubIdentity(ctx, tx, int(sandboxRow.Gen)); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			return &pushSignal{gen: int(sandboxRow.Gen), repos: repos, blockedNoGitHubIdentity: true}, nil
+			return &pushSignal{gen: int(sandboxRow.Gen), repos: repos, blockedNoGitHubIdentity: true}, artifactNote, nil
 		}
 
 		// Technical plan §30.4: no sandbox is served a write-capable
@@ -689,9 +729,9 @@ func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRo
 		// nothing stamped; one warning names the remedy.
 		if !ControlPlanePushCapable(sandboxRow) {
 			if err := a.recordSessionWarning(ctx, tx, int(sandboxRow.Gen), controlPlanePushBlockedWarning); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			return &pushSignal{gen: int(sandboxRow.Gen), repos: repos, blockedOlderAgent: true}, nil
+			return &pushSignal{gen: int(sandboxRow.Gen), repos: repos, blockedOlderAgent: true}, artifactNote, nil
 		}
 
 		// Technical plan §43.20: a push is about to be sent, and a pull
@@ -705,11 +745,11 @@ func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRo
 		// be sent; a push that never reports back is bounded by
 		// MCPStatusDeliveryWindow on the read side.
 		if err := a.stores.sandbox.WithTx(tx).StartPRDelivery(ctx, a.sessionID); err != nil {
-			return nil, fmt.Errorf("sessionactor: stamp push/PR delivery start: %w", err)
+			return nil, nil, fmt.Errorf("sessionactor: stamp push/PR delivery start: %w", err)
 		}
 	}
 
-	return &pushSignal{gen: int(sandboxRow.Gen), repos: repos, viaControlPlane: ControlPlanePushCapable(sandboxRow)}, nil
+	return &pushSignal{gen: int(sandboxRow.Gen), repos: repos, viaControlPlane: ControlPlanePushCapable(sandboxRow)}, artifactNote, nil
 }
 
 // isReviewSession reports whether this actor's session is a pull

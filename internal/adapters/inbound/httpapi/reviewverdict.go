@@ -423,6 +423,24 @@ func PostReviewVerdict(
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
+		// Technical plan §36.2: a follow-up asking for a review's verdict
+		// posts that review's verdict. Every read below -- head, depth,
+		// context, attempt id and creation time, gen, dispatch watermark,
+		// the sub-task trace -- is the attributed turn's: the reminded one
+		// for a follow-up, the dispatched one otherwise. Only the prompt
+		// that instructed this payload stays the dispatched turn's.
+		attributed, attrErr := resolveAttributedTurn(ctx, turns, sessionID, dispatchedTurn)
+		if attrErr != nil {
+			if errors.Is(attrErr, errAttributedTurnUnknown) {
+				logger.Warn("httpapi: review-verdict: rejecting: the follow-up's reminded turn is not one of this session's",
+					"repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
+				writeError(w, http.StatusForbidden, "no usable verdict-posting credential for this turn")
+				return
+			}
+			logger.Error("httpapi: review-verdict: get the follow-up's reminded turn failed", "error", attrErr, "repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
 		//
 		// Moved here (§26.3 -- one step EARLIER than the
 		// previous "before §22.1.1's own position-resolution step"
@@ -496,17 +514,17 @@ func PostReviewVerdict(
 		var dispatchedEventID *int64
 		var verdictContext reviewverdict.Context
 		var attemptID pgtype.UUID
-		if dispatchedTurn.ReviewHeadSha != nil {
-			verdictHeadSHA = *dispatchedTurn.ReviewHeadSha
+		if attributed.ReviewHeadSha != nil {
+			verdictHeadSHA = *attributed.ReviewHeadSha
 		}
-		if dispatchedTurn.ReviewDepth != nil {
-			reviewDepth = reviewtriage.ReviewDepth(*dispatchedTurn.ReviewDepth)
+		if attributed.ReviewDepth != nil {
+			reviewDepth = reviewtriage.ReviewDepth(*attributed.ReviewDepth)
 		}
-		dispatchedSandboxGen = dispatchedTurn.DispatchedSandboxGen
-		dispatchedEventID = dispatchedTurn.DispatchedEventID
-		attemptID = dispatchedTurn.ID
-		if len(dispatchedTurn.ReviewVerdictContext) > 0 {
-			if unmarshalErr := json.Unmarshal(dispatchedTurn.ReviewVerdictContext, &verdictContext); unmarshalErr != nil {
+		dispatchedSandboxGen = attributed.DispatchedSandboxGen
+		dispatchedEventID = attributed.DispatchedEventID
+		attemptID = attributed.ID
+		if len(attributed.ReviewVerdictContext) > 0 {
+			if unmarshalErr := json.Unmarshal(attributed.ReviewVerdictContext, &verdictContext); unmarshalErr != nil {
 				// Findings F4/F6: this branch means a review_verdict_context
 				// value WAS recorded (len > 0) but could not be decoded --
 				// a genuine bug (a corrupted column, a schema drift between
@@ -535,21 +553,21 @@ func PostReviewVerdict(
 				verdictContext = reviewverdict.Context{}
 			}
 		}
-		if dispatchedTurn.ReviewKnowledgeMode != nil {
-			knowledgeMode = *dispatchedTurn.ReviewKnowledgeMode
+		if attributed.ReviewKnowledgeMode != nil {
+			knowledgeMode = *attributed.ReviewKnowledgeMode
 		}
-		if len(dispatchedTurn.ReviewKnowledgeDecision) > 0 {
+		if len(attributed.ReviewKnowledgeDecision) > 0 {
 			var injected knowledge.InjectedRecord
-			if unmarshalErr := json.Unmarshal(dispatchedTurn.ReviewKnowledgeDecision, &injected); unmarshalErr != nil {
+			if unmarshalErr := json.Unmarshal(attributed.ReviewKnowledgeDecision, &injected); unmarshalErr != nil {
 				logger.Warn("httpapi: review-verdict: unmarshal review_knowledge_decision failed, verdict will be stamped as not knowledge-influenced",
 					"error", unmarshalErr, "repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
 			} else {
 				knowledgeInfluenced = !injected.Empty()
 			}
 		}
-		if len(dispatchedTurn.ReviewDepthDecision) > 0 {
+		if len(attributed.ReviewDepthDecision) > 0 {
 			var decisionRecord reviewtriage.DecisionRecord
-			if unmarshalErr := json.Unmarshal(dispatchedTurn.ReviewDepthDecision, &decisionRecord); unmarshalErr != nil {
+			if unmarshalErr := json.Unmarshal(attributed.ReviewDepthDecision, &decisionRecord); unmarshalErr != nil {
 				logger.Warn("httpapi: review-verdict: unmarshal review_depth_decision failed, filesChanged drift canary has no server-computed count to compare against",
 					"error", unmarshalErr, "repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
 			} else {
@@ -602,7 +620,7 @@ func PostReviewVerdict(
 		checkCounterReview := reviewDepth == reviewtriage.DepthDeep && input.CounterReview == review.CounterReviewDone
 		checkAdditions := reviewDepth == reviewtriage.DepthDeep && input.AdditionsFactCheck == reviewpost.FactCheckDone
 		if checkCounterReview || checkAdditions {
-			trace := readSubTaskTrace(ctx, logger, events, turns, sessionID, dispatchedTurn.ID, dispatchedSandboxGen, dispatchedEventID)
+			trace := readSubTaskTrace(ctx, logger, events, turns, sessionID, attributed.ID, dispatchedSandboxGen, dispatchedEventID)
 			if checkCounterReview {
 				input.CounterReviewCorroborated = reviewverdict.CounterReviewCorroborated(trace.Starts, trace.Finishes)
 			}
@@ -862,7 +880,7 @@ func PostReviewVerdict(
 			reviewCheckPayload, marshalErr := json.Marshal(ports.ReviewCheckPayload{
 				Owner: owner, Repo: repo, PRNumber: int(prSession.PrNumber), HeadSHA: verdictHeadSHA,
 				AttemptID:        attemptID.String(),
-				AttemptCreatedAt: dispatchedTurn.CreatedAt.Time,
+				AttemptCreatedAt: attributed.CreatedAt.Time,
 				Phase:            string(reviewcheck.PhaseTerminalAssessed),
 				BaseRef:          verdictContext.BaseRef,
 				BaseSHA:          verdictContext.BaseSHA,
@@ -1002,6 +1020,19 @@ func PostReviewVerdict(
 			}
 		}
 
+		// Technical plan §36.3: the evidence the broken-contract backstop
+		// reads, on the attributed turn, in this transaction. Last, after
+		// every insert whose foreign key locks the session's row: the
+		// session actor holds that row's lock when it reads the turn under
+		// the lock this write takes, so taking them in this order never
+		// waits on each other in a cycle. A verdict posted after its turn
+		// ended is stamped too, as data; the turn's status stays as it is.
+		if _, err := turns.WithTx(tx).StampVerdictPosted(ctx, attributed.ID); err != nil {
+			logger.Error("httpapi: review-verdict: stamp the attributed turn's verdict evidence failed", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+
 		if err := tx.Commit(ctx); err != nil {
 			logger.Error("httpapi: review-verdict: commit tx failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal error")
@@ -1026,6 +1057,34 @@ func PostReviewVerdict(
 // only what a call site actually reads" precedent (e.g.
 // reviewtriage.DecisionRecord's own unmarshal above, which does not
 // round-trip the WHOLE stored review_depth_decision shape either).
+// errAttributedTurnUnknown is resolveAttributedTurn's answer for a
+// follow-up whose reminded turn is gone or belongs to another session.
+var errAttributedTurnUnknown = errors.New("httpapi: the follow-up's reminded turn is not one of this session's")
+
+// resolveAttributedTurn is the turn a verdict posted by dispatched is
+// attributed to (technical plan §36.2): the turn it reminds, for a
+// follow-up asking for a review's verdict (turns.reminder_of), which must
+// be one of sessionID's; dispatched itself otherwise. A verdict takes the
+// attributed turn's attempt, head, depth, context and kind, so a
+// follow-up's verdict is the reminded review's, never a narrowed one for
+// having been posted by a turn that is no attempt.
+func resolveAttributedTurn(ctx context.Context, turns *postgres.TurnStore, sessionID pgtype.UUID, dispatched sqlcgen.Turn) (sqlcgen.Turn, error) {
+	if !dispatched.ReminderOf.Valid {
+		return dispatched, nil
+	}
+	reminded, err := turns.Get(ctx, dispatched.ReminderOf)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return sqlcgen.Turn{}, errAttributedTurnUnknown
+		}
+		return sqlcgen.Turn{}, err
+	}
+	if reminded.SessionID != sessionID {
+		return sqlcgen.Turn{}, errAttributedTurnUnknown
+	}
+	return reminded, nil
+}
+
 type subTaskStartPayload struct {
 	SubTaskID    string `json:"subTaskId"`
 	SubAgentType string `json:"subAgentType"`

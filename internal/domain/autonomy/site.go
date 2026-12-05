@@ -61,6 +61,11 @@ const (
 	// run's next attempt once a step's turn ends (§25.9): held in a row
 	// while frozen, and released exactly once after.
 	SiteWorkflowAdvance Site = "workflow_advance"
+	// SiteArtifactReminder is the follow-up turn that reminds a turn which
+	// completed without its mandated artifact (§36.2), inserted in that
+	// turn's terminal transaction: dropped while frozen, the backstop
+	// applying instead.
+	SiteArtifactReminder Site = "artifact_reminder"
 )
 
 // The sites whose actions are specified but not built. Each consults the
@@ -85,6 +90,7 @@ var AllSites = []Site{
 	SiteAutomationCron,
 	SiteAutomationFanOut,
 	SiteWorkflowAdvance,
+	SiteArtifactReminder,
 }
 
 // Reserved is every site whose action is not built yet.
