@@ -531,6 +531,24 @@ UPDATE turns
 SET checkout_retired_gen = sqlc.arg('gen')::integer
 WHERE id = sqlc.arg('id') AND status IN ('pending', 'processing');
 
+-- name: MarkTurnInterrupted :execrows
+-- Technical plan §35.4 (the turn_interruption migration): records that the
+-- turn's sandbox gen stopped under it -- an interruption, never an end:
+-- the turn stays processing and is sent again to the gen that replaces
+-- it, with the interrupted-turn context. Only while the turn is
+-- processing and ran on gen (a NULL dispatched_sandbox_gen reads as on
+-- it), and at most once per gen: 0 rows once this gen's interruption is
+-- recorded, so a redelivered end or a later silent loss of the same gen
+-- records nothing more. interrupted_at is the database's now().
+UPDATE turns
+SET interrupted_gen = sqlc.arg('gen')::integer,
+    interrupted_at = now(),
+    interruption_reason = sqlc.arg('reason')::text
+WHERE id = sqlc.arg('id')
+  AND status = 'processing'
+  AND (dispatched_sandbox_gen IS NULL OR dispatched_sandbox_gen = sqlc.arg('gen')::integer)
+  AND interrupted_gen IS DISTINCT FROM sqlc.arg('gen')::integer;
+
 -- name: GetProcessingTurnForSession :one
 -- §20 ("builder epistemic pre-action check", §20.2) own epistemic-
 -- outcome-posting endpoint's first read -- mirrors WorkflowStore's own

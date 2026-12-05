@@ -345,11 +345,20 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 	// mark (technical plan §35.5, continuity.go), and logged and counted
 	// only once transact has committed.
 	var recapDelivered bool
+	// interruptHandled is set when this event is an execution_complete
+	// read as an interruption (technical plan §35.4, interruption.go): it
+	// is acknowledged but not stored, and the post-commit block triggers no
+	// snapshot for it. interrupted is the interruption it recorded, nil
+	// when there was nothing to record, finished only once transact has
+	// committed.
+	var interruptHandled bool
+	var interrupted *interruptionNote
 
 	err := a.transact(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		staleGen = false
 		lifetimeTightened = nil
 		recapDelivered = false
+		interruptHandled, interrupted = false, nil
 		now := time.Now()
 
 		row, err := a.stores.sandbox.WithTx(tx).Get(ctx, a.sessionID)
@@ -372,6 +381,27 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 				"event_type", cmd.Type, "event_gen", cmd.Gen, "sandbox_gen", row.Gen)
 			staleGen = true
 			return nil
+		}
+
+		// Technical plan §35.4 (interruption.go): an agent's end that says
+		// its sandbox's stop interrupted the turn -- the typed key, or an
+		// older agent's cancellation text -- is read before anything stores
+		// it. It is acknowledged and never stored: a stored
+		// execution_complete would end the turn on every page, and its
+		// handling (completeProcessingTurn) would end it here. The turn
+		// stays processing, its gen is retired when still live, and the
+		// next evaluation re-sends it on the replacement.
+		if cmd.Type == "execution_complete" {
+			handled, note, err := a.readInterruptedEnd(ctx, tx, row, cmd.Raw)
+			if err != nil {
+				return err
+			}
+			if handled {
+				interruptHandled, interrupted = true, note
+				outcome.Persisted = true
+				outcome.AckID = peekAckID(cmd.Raw)
+				return nil
+			}
 		}
 
 		// Persist ALWAYS, for every recognized event type -- this is the
@@ -852,6 +882,9 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 		if recapDelivered {
 			a.logContinuityRecapDelivered(ctx, int32(cmd.Gen), cmd.Type)
 		}
+		if interrupted != nil {
+			a.finishInterruption(ctx, interrupted)
+		}
 
 		// §3.2 ("snapshots & restore"), design decision 1 -- CORRECTED
 		// per independent review: §3.3's own governing rule is "On
@@ -904,7 +937,10 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 		// the next turn stays Pending until this snapshot cycle completes
 		// and returns the sandbox to Ready, at which point a later
 		// EnsureDispatched call picks it up.
-		if cmd.Type == "execution_complete" {
+		//
+		// An interrupted end (technical plan §35.4) triggers none: it ends no
+		// turn, and its sandbox is stopping.
+		if cmd.Type == "execution_complete" && !interruptHandled {
 			a.triggerSnapshotBestEffort(ctx)
 		}
 

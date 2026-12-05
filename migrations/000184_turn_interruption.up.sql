@@ -1,0 +1,54 @@
+-- Technical plan §35.4: a sandbox that stops under a turn -- it reached the
+-- end of its lifetime, or its provider stopped it -- interrupts the turn,
+-- never ends it. An interruption is data on the turn, not a state: the turn
+-- stays processing, with no new state, trigger or edge, and is sent again,
+-- as the same turn, to the sandbox that replaces the stopped one.
+--
+-- turns.interrupted_gen: the gen the turn was last interrupted on, NULL
+-- for a turn never interrupted. A re-send of a turn with it set carries
+-- the interrupted-turn context ahead of its prompt (sessionactor's
+-- BuildPromptPayload). At most one interruption is recorded per gen
+-- (MarkTurnInterrupted).
+--
+-- turns.interrupted_at: when it was recorded, the database's now().
+--
+-- turns.interruption_reason: why the control plane holds the turn was
+-- interrupted, attributed from the stopped gen's persisted deadline
+-- (turn.AttributeInterruption): sandbox_lifetime or sandbox_stopped. TEXT
+-- with no CHECK, as end_reason (000159): a later release may add a value.
+--
+-- No backfill, no index, no default: every turn that exists when this runs
+-- reads as never interrupted.
+--
+-- # Locks
+--
+-- golang-migrate sends this file as one batch, one implicit transaction.
+-- Each ADD COLUMN, nullable with no default, is a catalog change that
+-- rewrites nothing, but takes ACCESS EXCLUSIVE on turns until the file ends
+-- -- an instant once granted. The migration waits behind any open
+-- transaction that has read or written turns, and while it waits, every
+-- new read and write of turns queues behind it. The file touches turns
+-- alone, so it holds no lock another table's waiters could need.
+--
+-- # Rolling deploy
+--
+-- The previous binary works with these columns present:
+--   - Every statement it sends names its columns (sqlc writes each
+--     SELECT * and RETURNING * out as a column list), so it neither reads
+--     nor writes them.
+--   - Facing an agent's end that reports the interruption, it ignores the
+--     key and ends the turn as cancelled, as before; bounded to the deploy
+--     window.
+--   - It re-sends a turn this release recorded as interrupted without the
+--     context, as it re-sent every turn before.
+--
+-- # Rolling back
+--
+-- The previous binary cannot boot on this version ("no migration found for
+-- version N"). With the control plane scaled to zero, either keep the
+-- columns (`migrate force` to the version before; this file, run again,
+-- keeps their values) or run the down. A value kept is read again only by
+-- a release that knows it.
+ALTER TABLE turns ADD COLUMN IF NOT EXISTS interrupted_gen INTEGER;
+ALTER TABLE turns ADD COLUMN IF NOT EXISTS interrupted_at TIMESTAMPTZ;
+ALTER TABLE turns ADD COLUMN IF NOT EXISTS interruption_reason TEXT;

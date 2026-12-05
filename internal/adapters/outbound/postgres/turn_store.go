@@ -466,6 +466,16 @@ func (s *TurnStore) SetCheckoutRetiredGen(ctx context.Context, id pgtype.UUID, g
 	return s.q.SetTurnCheckoutRetiredGen(ctx, sqlcgen.SetTurnCheckoutRetiredGenParams{Gen: gen, ID: id})
 }
 
+// MarkInterrupted records that id's sandbox gen stopped under it, for
+// reason (technical plan §35.4), and reports whether it wrote: false once
+// the turn is no longer processing, ran on another gen, or this gen's
+// interruption is already recorded. See MarkTurnInterrupted's own
+// generated doc comment.
+func (s *TurnStore) MarkInterrupted(ctx context.Context, id pgtype.UUID, gen int32, reason string) (bool, error) {
+	n, err := s.q.MarkTurnInterrupted(ctx, sqlcgen.MarkTurnInterruptedParams{Gen: gen, Reason: reason, ID: id})
+	return n > 0, err
+}
+
 // PromptReceiptState reports whether the receipt of id's current dispatch
 // is stored, by its deterministic key, and how long ago that dispatch
 // asked for it, on the database's clock. ok is false when the dispatch

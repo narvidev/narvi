@@ -51,12 +51,15 @@ const (
 )
 
 // rotationAgent is one gen's sandbox-agent: it answers a snapshot command
-// at once, and runs a prompt by recording it and completing it.
+// at once, and runs a prompt by recording it and completing it -- or,
+// when hold is set, by recording it alone, its end left to the test.
 type rotationAgent struct {
 	noopCommandHandler
 	ctx    context.Context
+	stop   context.CancelFunc
 	bridge *wsbridge.Bridge
 	gen    int
+	hold   bool
 
 	mu      sync.Mutex
 	prompts []sandboxws.Prompt
@@ -68,11 +71,17 @@ func (a *rotationAgent) HandlePrompt(_ context.Context, cmd sandboxws.Prompt) {
 	a.mu.Lock()
 	a.prompts = append(a.prompts, cmd)
 	a.mu.Unlock()
+	if !a.hold {
+		a.end(cmd, sandboxws.ExecutionComplete{Outcome: sandboxws.ExecutionCompleteOutcomeCompleted})
+	}
+}
+
+// end sends cmd's execution_complete, as the agent's runtime ends the
+// turn: end's outcome, reason and interruption, on cmd's gen.
+func (a *rotationAgent) end(cmd sandboxws.Prompt, end sandboxws.ExecutionComplete) {
 	id := "ec-" + cmd.MessageId
-	_ = a.bridge.SendCritical(a.ctx, sandboxws.ExecutionComplete{
-		Type: "execution_complete", MessageId: id, SessionId: cmd.SessionId, Gen: cmd.Gen,
-		AckId: "execution_complete:" + id, Outcome: sandboxws.ExecutionCompleteOutcomeCompleted,
-	}, "execution_complete:"+id)
+	end.Type, end.MessageId, end.SessionId, end.Gen, end.AckId = "execution_complete", id, cmd.SessionId, cmd.Gen, "execution_complete:"+id
+	_ = a.bridge.SendCritical(a.ctx, end, "execution_complete:"+id)
 }
 
 func (a *rotationAgent) HandleSnapshot(_ context.Context, cmd sandboxws.Snapshot) {
@@ -113,6 +122,8 @@ type scenario18Rig struct {
 	provider  *rotationProvider
 	ctx       context.Context
 	group     *errgroup.Group
+	// hold makes every agent started from then on hold its prompts.
+	hold bool
 
 	mu     sync.Mutex
 	agents map[int]*rotationAgent
@@ -234,7 +245,11 @@ func (r *scenario18Rig) wsURL() string {
 
 // startAgent runs gen's agent with cfg, its boot completed.
 func (r *scenario18Rig) startAgent(cfg sessionconfig.SessionConfig) *rotationAgent {
-	agent := &rotationAgent{ctx: r.ctx, gen: cfg.Gen}
+	agentCtx, stop := context.WithCancel(r.ctx)
+	r.mu.Lock()
+	hold := r.hold
+	r.mu.Unlock()
+	agent := &rotationAgent{ctx: agentCtx, stop: stop, gen: cfg.Gen, hold: hold}
 	agent.bridge = wsbridge.New(cfg, fmt.Sprintf("sbx-scenario18-gen-%d", cfg.Gen), "test-agent-version", "test-image-digest", agent,
 		ackTestDialTimeout, ackTestHeartbeat, ackTestMinBackoff, ackTestMaxBackoff)
 	agent.bridge.ReportBootStarted()
@@ -243,7 +258,7 @@ func (r *scenario18Rig) startAgent(cfg sessionconfig.SessionConfig) *rotationAge
 	r.agents[cfg.Gen] = agent
 	r.mu.Unlock()
 	r.group.Go(func() error {
-		err := agent.bridge.Run(r.ctx)
+		err := agent.bridge.Run(agentCtx)
 		agent.ended.Store(&err)
 		return nil
 	})

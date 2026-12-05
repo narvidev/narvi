@@ -2552,6 +2552,9 @@ type Turn struct {
 	ReenqueuedSandboxGen      *int32                `json:"reenqueued_sandbox_gen"`
 	ContinuityRecap           *string               `json:"continuity_recap"`
 	ContinuityRecapGen        *int32                `json:"continuity_recap_gen"`
+	InterruptedGen            *int32                `json:"interrupted_gen"`
+	InterruptedAt             pgtype.Timestamptz    `json:"interrupted_at"`
+	InterruptionReason        *string               `json:"interruption_reason"`
 }
 
 type TurnStepCost struct {

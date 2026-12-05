@@ -545,7 +545,7 @@ generally — nothing to replay here.
   (the companion snapshot-creation-side guard and its own positive
   control) — same file
 
-## Scenario #18, the rotation half (Step 137, §35.3)
+## Scenario #18 (Steps 137 and 140, §35.3, §35.4)
 
 ### #18 — a turn dispatched onto a sandbox past its runway floor
 
@@ -553,8 +553,7 @@ generally — nothing to replay here.
 > turn runs on the replacement, never a failure; and a deadline reached
 > mid-turn → [the interruption half, Step 140's] (§35.3, §35.4).
 
-**Status: the rotation half is covered; the interruption half waits on
-Step 140.** One database and the control plane's components: a registry
+**Status: both halves are covered.** One database and the control plane's components: a registry
 with a real wshub commander, the real sandbox handler and the real
 snapshot-mint endpoint behind a test server. Each sandbox gen is a real
 `wsbridge.Bridge` dialling that server with its gen's SessionConfig; it
@@ -582,6 +581,38 @@ The gate's every row, the fallback to the previous snapshot, the bound on
 a snapshot that never reports and the composition with the spend cap, the
 freeze and the review checkout are pinned on the actor in
 `internal/app/sessionactor`'s `runway_integration_test.go`.
+
+### #18, second half — a deadline reached mid-turn
+
+The same stack, with gen 1 given an hour of runway and a snapshot recorded,
+so the turn is dispatched to it, and every agent holding its prompts
+rather than completing them. Once gen 1's agent holds the turn, its
+recorded deadline is moved into the past and its sandbox stops under the
+turn. Each test then asserts the second half's exit: the turn stays
+`processing` until gen 2 completes it, with no `execution_complete` stored
+for gen 1 and no outbox row before the completion; exactly one
+`turn_interrupted:{turn}:1` warning, scope `continuity`; gen 2, restored
+from gen 1's snapshot, receives the same turn under a new `messageId`, its
+text the interrupted-turn context then the prompt; `turn_deadline` fires at
+the first dispatch's `dispatched_at` plus `TurnDeadline`; and gen 2's
+completion ends the turn once.
+
+- `TestResilience_Scenario18_DeadlineMidTurn_TypedReason_StaysProcessingAndResumesOnTheReplacement`:
+  gen 1's agent reports the stop with `execution_complete.interruption`;
+  gen 1 is retired inline -- its agent ends with `ErrShutdownRequested`,
+  its provider object is stopped.
+- `TestResilience_Scenario18_DeadlineMidTurn_OlderAgentsText_StaysProcessingAndResumesOnTheReplacement`:
+  the same, from an agent that predates the key and sends the runtime
+  adapter's cancellation text.
+- `TestResilience_Scenario18_DeadlineMidTurn_SilentSandbox_StaysProcessingAndResumesOnTheReplacement`:
+  gen 1 is killed with no word: its liveness check finds it stale, it is
+  suspected, and its terminal grace runs out past its deadline.
+  — all three in `scenario18_interruption_test.go`
+
+The readers, the dedupe per gen, a person's stop, the silent loss before
+the deadline, the context's drop against the gen's bound and the
+composition with the fresh-lineage recap are pinned on the actor in
+`internal/app/sessionactor`'s `interruption_integration_test.go`.
 
 ## Scenario #19 (Step 139, §35.5)
 
@@ -916,7 +947,7 @@ message's `step_start` is stored in that turn.
 | 15 | Refresh-in-flight spawn | Covered — Step 42 |
 | 16 | Non-idempotent-setup boot | Covered — Step 42 |
 | 17 | Restore-with-docker | Covered — Step 74 |
-| 18 | Runway rotation; the interrupted turn | Rotation half covered, Step 137; interruption half waits on Step 140 |
+| 18 | Runway rotation; the interrupted turn | Covered — Steps 137 and 140 |
 | 19 | Fresh-lineage respawn | Covered — Step 139 |
 | 20 | Spend cap mid-run; the freeze | Freeze half covered, Step 149; cap half waits on Step 148 |
 | 22 | A prompt lost between dispatch and the sandbox | Covered — Step 226 |
@@ -925,6 +956,6 @@ message's `step_start` is stored in that turn.
 
 Numbers 18-21 are taken by the scenarios `docs/TECHNICAL_PLAN.md` §9.3 appends for Phases 13, 15
 and 18 (rotation and the interrupted turn, fresh-lineage continuity, the spend cap and freeze, the
-Kubernetes provider); of those, 18's rotation half (Step 137), 19 (Step 139) and 20's freeze half
+Kubernetes provider); of those, 18 (Steps 137 and 140), 19 (Step 139) and 20's freeze half
 (Step 149) are built. 22 is Step 226's, 23 is Step 228's, and 24 is Step 204's. A new scenario
 takes 25.
