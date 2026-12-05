@@ -1,6 +1,9 @@
 package reviewcheck
 
-import "github.com/narvidev/narvi/internal/domain/providercredential"
+import (
+	"github.com/narvidev/narvi/internal/domain/providercredential"
+	"github.com/narvidev/narvi/internal/domain/sessionguard"
+)
 
 // NotAssessedReason names why an attempt ended with no verdict, when the
 // control plane refused the attempt itself before it ran and so knows why.
@@ -69,6 +72,13 @@ const (
 	// created. Internal: carried in the outbox payload, never a contract
 	// value.
 	NotAssessedNoVerdict NotAssessedReason = "no_verdict"
+
+	// NotAssessedSpendCap means the review completed without posting its
+	// verdict, and the one follow-up that would have asked for it was ended
+	// before it ran, because the session had reached its spend cap
+	// (technical plan §36.2, §40.1). The same name as the session guard's
+	// refusal reason, sessionguard.ReasonSpendCap.
+	NotAssessedSpendCap = NotAssessedReason(sessionguard.ReasonSpendCap)
 )
 
 // notAssessedExplanations is the sentence each named reason adds to a
@@ -98,6 +108,8 @@ var notAssessedExplanations = map[NotAssessedReason]string{
 		"Rebuild the sandbox image so it carries a current agent, then request the review again.",
 	NotAssessedNoVerdict: "The review ran but ended without posting its verdict, so it counts as not completed. " +
 		"Requesting the review again runs it anew.",
+	NotAssessedSpendCap: "The review ran but ended without posting its verdict, and this session has reached its spend cap, " +
+		"so the verdict was not asked for again. An administrator can raise the cap, then request the review again.",
 }
 
 // ComputeOutputWithReason is ComputeOutput, with a not-assessed check's

@@ -7754,9 +7754,10 @@ dropped -- and the backstop applied -- by another open turn, a person's standing
 stop flag, the freeze (40.2, site `artifact_reminder`), or the session guard (40.1). The verdict
 endpoint resolves a follow-up's verdict to the reminded turn before any other read
 (`resolveAttributedTurn`). The reminded attempt's not-assessed emission waits while a follow-up is open,
-and the follow-up's end -- completed, failed, cancelled, timed out or refused -- releases it, unless a
+and the follow-up's end -- completed, failed, cancelled, timed out, refused, or ended before dispatch by
+the session guard (40.1), which otherwise posts nothing for a turn it ends -- releases it, unless a
 verdict for that attempt was recorded; a backstopped attempt's check carries the internal reason
-`no_verdict`. A narrowed request that ended without an answer records `answer`, stays completed, and
+`no_verdict`, and a follow-up the guard ended carries `spend_cap`. A narrowed request that ended without an answer records `answer`, stays completed, and
 tells its requester through the verdict outbox: one comment, no risk level, the re-run guidance. Every
 decision is logged once and counted on `turn_artifact_end_total{contract, outcome}` once it has
 committed. Nothing writes a turn's status or `missing_artifact` after its terminal commit: a verdict

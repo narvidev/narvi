@@ -402,7 +402,11 @@ func missingArtifact(t sqlcgen.Turn) turn.Artifact {
 // ExistsForAttempt check), with no_verdict when followUp was itself failed
 // for the verdict, and the follow-up's own refusal reason (notAssessed)
 // otherwise. A reminded turn that is gone, or no review attempt, has no
-// check to release.
+// check to release. Two callers, between them every way a turn ends: the
+// GitHub branch of enqueueOutboxNotification, which every terminal write
+// but one reaches, and endPendingTurnsIfGuardClosed (sessionguard.go), the
+// dispatch-time session guard, which ends queued turns without a
+// notification.
 func (a *Actor) releaseRemindedNotAssessed(ctx context.Context, tx pgx.Tx, followUp sqlcgen.Turn, notAssessed reviewcheck.NotAssessedReason) error {
 	reminded, err := a.stores.turn.WithTx(tx).Get(ctx, followUp.ReminderOf)
 	if err != nil {

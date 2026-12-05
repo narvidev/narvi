@@ -601,3 +601,72 @@ func TestArtifactEnd_BackstoppedWorkflowAttempt_FailsBlocked(t *testing.T) {
 		t.Errorf("step run %s outcome %v, want failed, blocked", status, outcome)
 	}
 }
+
+// TestArtifactEnd_FollowUpEndedBeforeDispatchReleasesTheAttempt: a
+// follow-up still queued when something ends it before it runs releases
+// the reminded attempt's not-assessed emission, which waited for it --
+// the session guard at dispatch, whose ended turns post nothing of their
+// own, with its refusal's reason, and a person's stop, with none. Raising
+// the cap afterwards releases nothing twice.
+func TestArtifactEnd_FollowUpEndedBeforeDispatchReleasesTheAttempt(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		end        func(ctx context.Context, t *testing.T, rig *artifactRig, followUp sqlcgen.Turn)
+		wantStatus sqlcgen.TurnStatus
+		wantEnd    string
+		wantReason reviewcheck.NotAssessedReason
+	}{
+		{"the session guard ends it at dispatch", func(ctx context.Context, t *testing.T, rig *artifactRig, _ sqlcgen.Turn) {
+			setRepoCap(ctx, t, rig.pool, artifactRigRepo, "0.30")
+		}, sqlcgen.TurnStatusFailed, "spend_cap", reviewcheck.NotAssessedSpendCap},
+		{"a person's stop cancels it", func(ctx context.Context, t *testing.T, rig *artifactRig, followUp sqlcgen.Turn) {
+			if _, err := rig.pool.Exec(ctx, `UPDATE turns SET stop_requested_at = now() WHERE id = $1`, followUp.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := rig.pool.Exec(ctx, `UPDATE sessions SET stop_requested_at = now() WHERE id = $1`, rig.sessionID); err != nil {
+				t.Fatal(err)
+			}
+		}, sqlcgen.TurnStatusCancelled, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			rig := newArtifactRig(ctx, t, artifactRigOptions{})
+			setRepoCap(ctx, t, rig.pool, artifactRigRepo, "1.00")
+			if _, err := rig.pool.Exec(ctx, `UPDATE turns SET cost_usd = 0.40, dispatched_at = now() WHERE id = $1`, rig.turnID); err != nil {
+				t.Fatal(err)
+			}
+			rig.end(ctx, t, sandboxws.ExecutionCompleteOutcomeCompleted)
+			f := rig.followUps(ctx, t)
+			if len(f) != 1 || f[0].Status != sqlcgen.TurnStatusPending {
+				t.Fatalf("follow-ups %+v, want one pending: the guard admitted it under the cap", f)
+			}
+			if checks := rig.reviewChecks(ctx, t); len(checks) != 0 {
+				t.Fatalf("review-check emissions = %+v, want none while the follow-up is queued", checks)
+			}
+
+			tc.end(ctx, t, rig, f[0])
+			sendEnsureDispatched(ctx, t, rig.actor)
+			barrier(ctx, t, rig.actor)
+
+			got := rig.turn(ctx, t, f[0].ID)
+			endReason := ""
+			if got.EndReason != nil {
+				endReason = *got.EndReason
+			}
+			if got.Status != tc.wantStatus || endReason != tc.wantEnd {
+				t.Fatalf("follow-up %s end reason %q, want %s %q", got.Status, endReason, tc.wantStatus, tc.wantEnd)
+			}
+			if open, err := rig.turns.HasOpenReminder(ctx, rig.turnID); err != nil || open {
+				t.Fatalf("open reminder = %v (%v), want none", open, err)
+			}
+			assertNotAssessed(t, rig.reviewChecks(ctx, t), rig.turnID, tc.wantReason)
+
+			setRepoCap(ctx, t, rig.pool, artifactRigRepo, "100.00")
+			sendEnsureDispatched(ctx, t, rig.actor)
+			barrier(ctx, t, rig.actor)
+			if checks := rig.reviewChecks(ctx, t); len(checks) != 1 {
+				t.Errorf("review-check emissions after the cap was raised = %d, want still 1", len(checks))
+			}
+		})
+	}
+}
