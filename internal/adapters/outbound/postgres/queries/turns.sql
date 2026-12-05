@@ -100,13 +100,59 @@
 -- moves in a row it met before this turn was inserted. nil for every turn
 -- no human lane records, and context_moves nil for every turn but a
 -- re-run.
-INSERT INTO turns (session_id, status, prompt, model_id, plan_mode, effort, review_head_sha, answer_only, review_depth, review_depth_decision, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, is_review_attempt, request_trigger, requested_by, request_text, context_moves)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, sqlc.narg('request_trigger'), sqlc.narg('requested_by'), sqlc.narg('request_text'), sqlc.narg('context_moves'))
+--
+-- reminder_of (migrations/000185, technical plan §36.2) is the turn a
+-- follow-up reminds: set only by the session actor's verdict reminder
+-- (sessionactor's artifactend.go), nil for every other call site.
+INSERT INTO turns (session_id, status, prompt, model_id, plan_mode, effort, review_head_sha, answer_only, review_depth, review_depth_decision, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, is_review_attempt, request_trigger, requested_by, request_text, context_moves, reminder_of)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, sqlc.narg('request_trigger'), sqlc.narg('requested_by'), sqlc.narg('request_text'), sqlc.narg('context_moves'), sqlc.narg('reminder_of'))
 RETURNING *;
 
 -- name: GetTurn :one
 SELECT * FROM turns
 WHERE id = $1;
+
+-- name: GetTurnForNoKeyUpdate :one
+-- Technical plan §36.3: the broken-contract backstop reads the turn a
+-- verdict is attributed to under this row lock, in the terminal
+-- transaction, so a verdict the endpoint is recording (StampVerdictPosted,
+-- an UPDATE that takes the same lock mode) either committed before the read
+-- or waits for the decision to commit. NO KEY UPDATE rather than UPDATE: a
+-- row lock FOR UPDATE would also conflict with the KEY SHARE lock a
+-- foreign key check takes on this row (review_verdicts.attempt_id), which
+-- the endpoint's own insert takes before its stamp.
+SELECT * FROM turns
+WHERE id = $1
+FOR NO KEY UPDATE;
+
+-- name: StampTurnVerdictPosted :execrows
+-- Technical plan §36.3: the verdict endpoint's evidence that a verdict was
+-- recorded for this turn -- the turn the verdict is attributed to -- in the
+-- transaction of its outbox row. The first stamp stands. A verdict posted
+-- after the turn ended still stamps it, as data: nothing here or anywhere
+-- rewrites the turn's status or missing_artifact.
+UPDATE turns
+SET verdict_posted_at = COALESCE(verdict_posted_at, now())
+WHERE id = $1;
+
+-- name: SetTurnMissingArtifact :execrows
+-- Technical plan §36.2: the mandated artifact a turn ended without,
+-- written by the backstop in the transaction that ends the turn -- while
+-- it is still processing, before its terminal status write -- and never
+-- after: 0 rows for a turn already ended or already recorded.
+UPDATE turns
+SET missing_artifact = $2
+WHERE id = $1 AND status = 'processing' AND missing_artifact IS NULL;
+
+-- name: HasOpenReminderForTurn :one
+-- Technical plan §36.2: whether a follow-up reminding this turn is still
+-- open, so its not-assessed emission waits for the follow-up to settle.
+-- One probe of turns_one_reminder_per_turn.
+SELECT EXISTS (
+    SELECT 1 FROM turns
+    WHERE reminder_of = $1
+      AND status IN ('pending', 'dispatched', 'processing')
+)::boolean AS open;
 
 -- name: ExistsNewerReviewAttempt :one
 -- finding F1 (adversarial review, §21.1b): reviewverdict.Acceptance.
