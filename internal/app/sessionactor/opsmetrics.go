@@ -290,6 +290,18 @@ type opsMetrics struct {
 	// reached its sandbox, outcome=delivered (technical plan §35.5,
 	// continuity.go).
 	continuityRecap metric.Int64Counter
+
+	// turnInterruption is turn_interruption_total: one per interruption
+	// recorded on a turn in flight (technical plan §35.4, interruption.go),
+	// once it has committed, tagged source=typed|legacy_text|silent and
+	// reason=sandbox_lifetime|sandbox_stopped.
+	turnInterruption metric.Int64Counter
+
+	// turnSandboxLost is turn_sandbox_lost_total: one per gen declared dead
+	// at its terminal grace while a processing turn ran on it, once that
+	// has committed, tagged deadline=passed|ahead|unknown (technical plan
+	// §35.4, interruption.go).
+	turnSandboxLost metric.Int64Counter
 }
 
 // newOpsMetrics constructs all five instruments against meter -- the SAME
@@ -507,7 +519,7 @@ func newOpsMetrics(meter metric.Meter) (opsMetrics, error) {
 
 	freshLineage, err := meter.Int64Counter(
 		"sandbox_fresh_lineage_total",
-		metric.WithDescription("Claims that spawned a sandbox fresh in place of an earlier gen of a session that had a turn dispatched to one, and marked it a fresh lineage (technical plan §35.5): the agent there has neither its conversation nor any work that was not pushed, and the first turn sent to it carries a recap of the session's earlier turns. By cause: no_snapshot (nothing to restore or resume), rotation_no_snapshot (a rotation with no snapshot to restore), restore_refused (a restore refused on its snapshot's provenance or across the repository-hooks boundary, the snapshot cleared), restore_downgraded (a restore downgraded for a session that runs a container daemon, or a shadow session, the snapshot kept), stuck_respawn (a gen still starting, a slow restore among them, given up on), unrecapped_snapshot (a restore of a snapshot a fresh lineage minted before its recap reached it, carried when the gen it replaces still owes the recap, marked again otherwise, never announced), checkout_retired, hooks_retired and push_retired (a fresh spawn in place of a gen the review checkout, the repository-hooks gate or the control-plane push gate retired, whose own warning announced the loss, so the claim announces nothing and is never carried); and carried=true when the gen it replaced was itself a fresh lineage its recap never reached, whose mark it carries. So every announced loss is counted once with carried=false, under the cause that says where it was announced (unrecapped_snapshot, carried=false, is no new loss). Any other restore, a resume, a session's first spawn and a spawn before any turn was dispatched are never counted. Counted once the claim has committed; the line logged with each names both gens."),
+		metric.WithDescription("Claims that spawned a sandbox fresh in place of an earlier gen of a session that had a turn dispatched to one, and marked it a fresh lineage (technical plan §35.5): the agent there has neither its conversation nor any work that was not pushed, and the first turn sent to it carries a recap of the session's earlier turns. By cause: no_snapshot (nothing to restore or resume), rotation_no_snapshot (a rotation with no snapshot to restore), restore_refused (a restore refused on its snapshot's provenance or across the repository-hooks boundary, the snapshot cleared), restore_downgraded (a restore downgraded for a session that runs a container daemon, or a shadow session, the snapshot kept), stuck_respawn (a gen still starting, a slow restore among them, given up on), unrecapped_snapshot (a restore of a snapshot a fresh lineage minted before its recap reached it, carried when the gen it replaces still owes the recap, marked again otherwise, never announced), checkout_retired, hooks_retired and push_retired (a fresh spawn in place of a gen the review checkout, the repository-hooks gate or the control-plane push gate retired, whose own warning announced the loss, so the claim announces nothing and is never carried), turn_interrupted (a fresh spawn in place of a gen that stopped under a turn in flight, technical plan §35.4, whose interruption warning announced the loss, likewise); and carried=true when the gen it replaced was itself a fresh lineage its recap never reached, whose mark it carries. So every announced loss is counted once with carried=false, under the cause that says where it was announced (unrecapped_snapshot, carried=false, is no new loss). Any other restore, a resume, a session's first spawn and a spawn before any turn was dispatched are never counted. Counted once the claim has committed; the line logged with each names both gens."),
 		metric.WithUnit("{claim}"),
 	)
 	if err != nil {
@@ -521,6 +533,24 @@ func newOpsMetrics(meter metric.Meter) (opsMetrics, error) {
 	)
 	if err != nil {
 		return opsMetrics{}, fmt.Errorf("sessionactor: construct turn_continuity_recap_total counter: %w", err)
+	}
+
+	turnInterruption, err := meter.Int64Counter(
+		"turn_interruption_total",
+		metric.WithDescription("Turns in flight whose sandbox stopped under them (technical plan §35.4): the turn stays processing, nothing downstream is told, and it is sent again, as the same turn, to the sandbox that replaces the stopped one, with a context asking the agent to check what the earlier attempt left. By source: typed (the agent's execution_complete reported the stop), legacy_text (an older agent's cancellation text, compared whole), silent (the sandbox was declared dead at its terminal grace past its recorded lifetime deadline); and by reason, from the stopped gen's persisted deadline: sandbox_lifetime (known and passed) or sandbox_stopped (otherwise). At most one per turn and gen; counted once the interruption has committed."),
+		metric.WithUnit("{interruption}"),
+	)
+	if err != nil {
+		return opsMetrics{}, fmt.Errorf("sessionactor: construct turn_interruption_total counter: %w", err)
+	}
+
+	turnSandboxLost, err := meter.Int64Counter(
+		"turn_sandbox_lost_total",
+		metric.WithDescription("Sandbox gens declared dead at their terminal grace while a processing turn ran on them (technical plan §35.4), by the gen's recorded lifetime deadline at that moment: passed (recorded as an interruption, source silent, unless a person's stop flagged the turn or the gen's interruption was already recorded), ahead or unknown (ordinary turn recovery: the turn is sent again to the replacement with no warning and no interrupted-turn context). Counted once the grace's transaction has committed."),
+		metric.WithUnit("{gen}"),
+	)
+	if err != nil {
+		return opsMetrics{}, fmt.Errorf("sessionactor: construct turn_sandbox_lost_total counter: %w", err)
 	}
 
 	return opsMetrics{
@@ -548,6 +578,8 @@ func newOpsMetrics(meter metric.Meter) (opsMetrics, error) {
 		rotationRestore:       rotationRestore,
 		freshLineage:          freshLineage,
 		continuityRecap:       continuityRecap,
+		turnInterruption:      turnInterruption,
+		turnSandboxLost:       turnSandboxLost,
 	}, nil
 }
 

@@ -331,7 +331,9 @@ func (a *Actor) tryPlanReceiptResend(
 	// dispatched_sandbox_gen -- this file's top comment says why.
 	var payload json.RawMessage
 	if outcome == turn.PromptResendSend {
-		if payload, err = BuildPromptPayload(a.sessionID.String(), sessionRow, sandboxRow, target, messageID, true); err != nil {
+		// Built as tryPlanReenqueue built it, so an interrupted turn's
+		// context is kept or dropped exactly as there (technical plan §35.4).
+		if payload, err = a.resendPromptPayload(sessionRow, sandboxRow, target, messageID, true); err != nil {
 			return nil, fmt.Errorf("sessionactor: build prompt payload (receipt re-send): %w", err)
 		}
 	}

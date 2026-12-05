@@ -448,7 +448,9 @@ func (a *Actor) handleLivenessCheckTimer(ctx context.Context) error {
 // a harmless no-op, not a bug, and special-casing just the Suspect->Failed
 // branch would add complexity for no real benefit.
 func (a *Actor) handleTerminalGraceTimer(ctx context.Context) error {
+	var loss silentLoss
 	err := a.transact(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		loss = silentLoss{}
 		sandboxRow, err := a.stores.sandbox.WithTx(tx).Get(ctx, a.sessionID)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -500,6 +502,16 @@ func (a *Actor) handleTerminalGraceTimer(ctx context.Context) error {
 		}); err != nil {
 			return fmt.Errorf("sessionactor: update sandbox status to failed: %w", err)
 		}
+		sandboxRow.Status = sqlcgen.SandboxStatus(to)
+
+		// Technical plan §35.4 (interruption.go): a gen lost in silence
+		// past its recorded deadline while the turn ran on it interrupted
+		// that turn -- recorded, with its one warning, in this same
+		// transaction. A loss before the deadline stays ordinary turn
+		// recovery, counted after the commit either way.
+		if loss, err = a.recordSilentInterruption(ctx, tx, sandboxRow); err != nil {
+			return err
+		}
 
 		// The sandbox failing does not, on its own, fail whatever turn
 		// might currently be Processing (this handler never touches
@@ -515,6 +527,12 @@ func (a *Actor) handleTerminalGraceTimer(ctx context.Context) error {
 	})
 
 	if err == nil {
+		if loss.lost {
+			a.recordTurnSandboxLost(ctx, loss.deadline)
+		}
+		if loss.note != nil {
+			a.finishInterruption(ctx, loss.note)
+		}
 		if dispatchErr := a.handleEnsureDispatched(ctx); dispatchErr != nil {
 			a.logger.Warn("sessionactor: ensure-dispatched after terminal grace failed", "error", dispatchErr)
 		}
