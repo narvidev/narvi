@@ -705,7 +705,14 @@ once the switch is cleared. Turning GitHub outbound off turns GitHub ingress
 off with it. A switch can be turned off at runtime, never on: clearing it
 returns it to the environment's value, so a switch the environment has off
 stays off, and turning a surface on is a deployment change. GitHub outbound
-cannot be turned off at runtime yet (`409`).
+off stops every call this deployment makes on GitHub as its bot, as the
+environment's off does: auto-merge and the release-manifest checks pause
+(candidates and pending checks are kept, and run once it is cleared), the
+review readout and a session's result show no live pull request data,
+verdict findings stay unanchored, the decision inbox shows no pull request
+ready to merge, the re-review button runs without a pre-fetched context,
+and an automatic re-review due meanwhile is dropped: press the re-review
+button, or push again, once the switch is cleared.
 
 ```json narvi-command
 {"name": "Get the platform switches", "route": "GET /api/platform-switches"}

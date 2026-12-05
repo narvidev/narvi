@@ -8218,7 +8218,7 @@ the environment's value and never beyond, a delivery whose surface's outbound is
 `NARVI_ROLLOUT_MODE` and `NARVI_SHADOW_MODE` stay boot-time, and per-repository switches stay in
 `repo_settings`.
 
-*As shipped (ingress, the MCP surface and the outbox; GitHub outbound's bot-call sites follow).* A
+*As shipped (ingress, the MCP surface, the outbox and GitHub outbound's bot-call sites; the Settings card follows).* A
 runtime off is a row of `platform_switch_off` (migration 000183), one per switch turned off, with its
 when, who and why; there is no "on" column, so nothing stored can widen the configuration, and a
 clear deletes the row. Every gate reads the table with no cache — a scan of at most seven rows,
@@ -8240,13 +8240,26 @@ switch-held, then freeze-held but for those, then delivering — and leaves both
 lag gauge; the attempt reads the switch after the notifier lookup and the claim's renewal and before
 the freeze and the shadow check, holds the row with its attempt given back, due again
 `AutonomyFreezeRecheckInterval` later, never dead-lettered, and never holds a row born in shadow. A
-surface the environment has off still has no notifier, and its rows dead-letter as before. The
+surface the environment has off still has no notifier, and its rows dead-letter as before. GitHub
+outbound off at runtime stops what the environment's off stops, not only its outbox kinds: the
+auto-merge and release-manifest workers read it first on every tick and then do nothing, and again
+mid-tick, the auto-merge worker per candidate and right before each merge (beside the freeze's two
+reads), the release-manifest worker before each claim, so an off committed while a tick runs stops
+every merge and claim still to come; they keep every candidate and every pending check (a pending check has no age bound; a candidate keeps
+`AutoMergeCandidateLookback`); and every request-time bot call reads it per request and takes the
+environment's nil branch — the review readout, a session result's freshness, the verdict tool's
+anchoring, the re-review button's prefetch, the decision inbox's required checks (read once per
+load), and the session actor's automatic re-review read, review context check and sentinel-fix
+pull request. Two tails are bounded but not replayed: a sentinel-fix session that pushes while it is off is left
+without its pull request, and an automatic re-review whose debounce fires while it is off is
+dropped, its pending head cleared as a failed read (the freeze re-arms it instead). `internal/ops`' rule d classifies every file that unwraps the bot token (an outbox
+notifier held in the switch lane, a worker tick, the webhook behind the ingress gate, or a site
+that reads the switch), so a new one fails the build until it stops too. The
 administrator's routes are `GET /api/platform-switches` (every role), `POST
 /api/platform-switches/{switch}/off` with a reason and `POST /api/platform-switches/{switch}/clear`
 (`manage_platform_switches`, admin only, cookie sessions only, refused with an MCP grant), each audited
 as `platform_switch.turned_off` or `platform_switch.cleared`, resource `platform`/`<switch>`, in the
-change's own transaction; a second off and a clear of a switch not off answer 409, and so does GitHub
-outbound until its bot-call sites read the switch. A previous binary never reads the table: a rolling
+change's own transaction; a second off and a clear of a switch not off answer 409. A previous binary never reads the table: a rolling
 deploy's old replicas ignore a runtime off, and a rollback lifts every one.
 
 ### 40.3 Session bounds: turns and wall-clock

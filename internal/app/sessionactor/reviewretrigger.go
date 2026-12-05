@@ -129,6 +129,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/githubapi"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/auditlog"
+	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	appreviewtriage "github.com/narvidev/narvi/internal/app/reviewtriage"
@@ -136,6 +137,7 @@ import (
 	"github.com/narvidev/narvi/internal/domain/autoapproval"
 	domainautonomy "github.com/narvidev/narvi/internal/domain/autonomy"
 	"github.com/narvidev/narvi/internal/domain/knowledge"
+	domainplatformswitch "github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
@@ -707,8 +709,9 @@ func (a *Actor) freezeReviewRetrigger(ctx context.Context, tx pgx.Tx, repoFullNa
 // trigger path already uses), OUTSIDE any Postgres transaction (this
 // file's own top comment). A nil a.reviewDiffFetcher (not configured for
 // this deployment/test) degrades identically to a live fetch failure --
-// an empty review.PreFetchedContext, HeadSHA == "" -- and so does a nil
-// a.githubOutbound (GitHub outbound off, §12.5), without making the call.
+// an empty review.PreFetchedContext, HeadSHA == "" -- and so does GitHub
+// outbound off (§12.5), in the environment or at runtime (§40.2's
+// amendment, read here per fetch), without making the call.
 // Each carries review.InputReadNotFetched, so the context says truthfully
 // that no read was made (the lane then declines, having no head).
 func (a *Actor) fetchAutoRetriggerReviewContext(ctx context.Context, repoFullName string, prNumber int32) review.PreFetchedContext {
@@ -717,8 +720,9 @@ func (a *Actor) fetchAutoRetriggerReviewContext(ctx context.Context, repoFullNam
 			"repo_full_name", repoFullName, "pr_number", prNumber)
 		return review.PreFetchedContext{InputRead: review.InputReadNotFetched}
 	}
-	if a.githubOutbound == nil {
-		a.logger.Warn("sessionactor: review_retrigger_debounce: GitHub outbound is off (NARVI_OUTBOUND_ENABLED), cannot read the pull request as the bot",
+	outbound := platformswitch.GitHubOutbound(ctx, a.githubOutboundSwitch, a.githubOutbound, domainplatformswitch.SiteAutoReReview)
+	if outbound == nil {
+		a.logger.Warn("sessionactor: review_retrigger_debounce: GitHub outbound is off (NARVI_OUTBOUND_ENABLED, or at runtime), cannot read the pull request as the bot",
 			"repo_full_name", repoFullName, "pr_number", prNumber)
 		return review.PreFetchedContext{InputRead: review.InputReadNotFetched}
 	}
@@ -728,7 +732,7 @@ func (a *Actor) fetchAutoRetriggerReviewContext(ctx context.Context, repoFullNam
 			"repo_full_name", repoFullName)
 		return review.PreFetchedContext{InputRead: review.InputReadNotFetched}
 	}
-	return reviewcontext.Fetch(ctx, a.logger, a.reviewDiffFetcher, a.timeouts, owner, repo, prNumber, a.githubOutbound.BotToken(), nil)
+	return reviewcontext.Fetch(ctx, a.logger, a.reviewDiffFetcher, a.timeouts, owner, repo, prNumber, outbound.BotToken(), nil)
 }
 
 // finishReviewRetrigger is handleReviewRetriggerDebounceTimer's own act

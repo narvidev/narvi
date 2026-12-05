@@ -15,6 +15,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/autonomy"
+	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	"github.com/narvidev/narvi/internal/platform"
@@ -96,6 +97,11 @@ type Actor struct {
 	// are this Actor's own uses of it. Nil when GitHub outbound is off
 	// (§12.5): both then skip their GitHub call.
 	githubOutbound *platform.GitHubOutboundConfig
+	// githubOutboundSwitch reads GitHub outbound's runtime off (§40.2's
+	// amendment): every use of githubOutbound goes through
+	// platformswitch.GitHubOutbound first. Nil reads it as configured
+	// (tests only).
+	githubOutboundSwitch platformswitch.GitHubOutboundSwitch
 
 	// reviewModelDeep is §26.3's own addition (§26.3) -- see
 	// RegistryOptions.ReviewModelDeep's own doc comment.

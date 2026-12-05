@@ -41,9 +41,11 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/findingposition"
+	appplatformswitch "github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/authz"
+	"github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
 	"github.com/narvidev/narvi/internal/domain/reviewverdict"
@@ -61,9 +63,10 @@ import (
 var errNilReviewContextFetcher = errors.New("httpapi: review readout fetcher is nil")
 
 // errGitHubOutboundOff is the review readout's "live read not available"
-// reason when GitHub outbound is off (§12.5): there is no bot credential to
-// read the pull request with, so none is attempted.
-var errGitHubOutboundOff = errors.New("httpapi: GitHub outbound is off (NARVI_OUTBOUND_ENABLED), no live pull request read")
+// reason when GitHub outbound is off (§12.5), in the environment or at
+// runtime (§40.2's amendment): there is no bot credential to read the pull
+// request with, so none is attempted.
+var errGitHubOutboundOff = errors.New("httpapi: GitHub outbound is off (NARVI_OUTBOUND_ENABLED, or at runtime), no live pull request read")
 
 // GetReviewReadout backs GET /api/sessions/{sessionID}/review. 404 if
 // sessionID doesn't exist; 400 if it exists but was never created via a
@@ -73,6 +76,11 @@ var errGitHubOutboundOff = errors.New("httpapi: GitHub outbound is off (NARVI_OU
 // findings/history empty -- an honest "not reviewed yet" state, never a
 // 404, mirroring GetReviewAnalytics' own "a repo/PR with no data yet
 // renders, it just renders empty" posture).
+//
+// outbound is read through switches once per request (GitHub outbound's
+// runtime off, technical plan §40.2's amendment) before the live reads,
+// and an off reads as outbound nil. *platformswitch.Reader in production;
+// nil reads outbound as configured (tests only).
 func GetReviewReadout(
 	sessions *postgres.SessionStore,
 	prSessions *postgres.GitHubPRSessionStore,
@@ -84,6 +92,7 @@ func GetReviewReadout(
 	sentinelFixes *postgres.SentinelFixStore,
 	handoffSentinelRuns *postgres.HandoffSentinelStore,
 	outbound *platform.GitHubOutboundConfig,
+	switches appplatformswitch.GitHubOutboundSwitch,
 	timeouts platform.Timeouts,
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -161,17 +170,18 @@ func GetReviewReadout(
 		// legitimately unconfigured/test caller must degrade, never panic.
 		var pr githubapi.PullRequest
 		var prErr error
+		outboundNow := appplatformswitch.GitHubOutbound(ctx, switches, outbound, platformswitch.SiteReviewReadout)
 		switch {
 		case fetcher == nil:
 			prErr = errNilReviewContextFetcher
-		case outbound == nil:
+		case outboundNow == nil:
 			// GitHub outbound off (§12.5): no credential to read the pull
 			// request as the bot -- the live part reads "not available",
 			// the same degradation as a failed fetch, with no call made.
 			prErr = errGitHubOutboundOff
 		default:
 			prCtx, cancel := context.WithTimeout(ctx, timeouts.GitHubGetPRTimeout)
-			pr, prErr = fetcher.GetPullRequest(prCtx, owner, repo, prNumber, outbound.BotToken())
+			pr, prErr = fetcher.GetPullRequest(prCtx, owner, repo, prNumber, outboundNow.BotToken())
 			cancel()
 		}
 		if prErr != nil {
@@ -266,8 +276,8 @@ func GetReviewReadout(
 		// fetcher degrades the same way, as the live read above does:
 		// FetchDiffAt calls through it unguarded.
 		var diff string
-		if hasLatest && latest.HeadSHA != "" && outbound != nil && fetcher != nil {
-			if d, ok := reviewcontext.FetchDiffAt(ctx, logger, fetcher, timeouts, owner, repo, prNumber, outbound.BotToken(), latest.HeadSHA); ok {
+		if hasLatest && latest.HeadSHA != "" && outboundNow != nil && fetcher != nil {
+			if d, ok := reviewcontext.FetchDiffAt(ctx, logger, fetcher, timeouts, owner, repo, prNumber, outboundNow.BotToken(), latest.HeadSHA); ok {
 				diff = d
 			}
 		}

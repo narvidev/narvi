@@ -19,12 +19,14 @@ import (
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	appplatformswitch "github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reviewfreshness"
 	appreviewtriage "github.com/narvidev/narvi/internal/app/reviewtriage"
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/app/sessionactor"
 	"github.com/narvidev/narvi/internal/app/shadowscm"
+	"github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/session"
@@ -47,7 +49,10 @@ const resultSummaryMaxChars = 4000
 // credential the code-review view and the auto-merge worker read pull
 // requests with (nil when GitHub outbound is off: freshness then reads
 // unconfirmed exactly as with no SourceControl, and no read is attempted).
-// Timeouts bounds each live call and all of them together
+// Switches reads GitHub outbound's runtime off (technical plan §40.2's
+// amendment) per request, and an off reads as Outbound nil;
+// *platformswitch.Reader in production, nil reads Outbound as configured
+// (tests only). Timeouts bounds each live call and all of them together
 // (SessionResultLiveReadBudget), and holds the suggested-delay table (the
 // SessionResultDelay* fields).
 type SessionResultDeps struct {
@@ -60,19 +65,22 @@ type SessionResultDeps struct {
 	ReviewVerdicts *postgres.ReviewVerdictStore
 	SourceControl  ports.SourceControl
 	Outbound       *platform.GitHubOutboundConfig
+	Switches       appplatformswitch.GitHubOutboundSwitch
 	Timeouts       platform.Timeouts
 }
 
 // freshnessDeps is the one place GetSessionResult's live freshness read is
-// configured: with GitHub outbound off there is no bot credential to read
-// a pull request with, so it gets no code host at all -- the SAME
-// "unconfirmed, no live read" path a nil SourceControl already takes --
-// rather than a code host called with an empty token.
-func (deps SessionResultDeps) freshnessDeps() reviewfreshness.Deps {
-	if deps.Outbound == nil {
+// configured, per request: with GitHub outbound off, in the environment or
+// at runtime (read now), there is no bot credential to read a pull request
+// with, so it gets no code host at all -- the SAME "unconfirmed, no live
+// read" path a nil SourceControl already takes -- rather than a code host
+// called with an empty token.
+func (deps SessionResultDeps) freshnessDeps(ctx context.Context) reviewfreshness.Deps {
+	outbound := appplatformswitch.GitHubOutbound(ctx, deps.Switches, deps.Outbound, platformswitch.SiteSessionResult)
+	if outbound == nil {
 		return reviewfreshness.Deps{Timeouts: deps.Timeouts}
 	}
-	return reviewfreshness.Deps{SourceControl: deps.SourceControl, Token: deps.Outbound.BotToken(), Timeouts: deps.Timeouts}
+	return reviewfreshness.Deps{SourceControl: deps.SourceControl, Token: outbound.BotToken(), Timeouts: deps.Timeouts}
 }
 
 // GetSessionResult backs GET /api/sessions/{sessionID}/result (technical
@@ -119,7 +127,6 @@ func (deps SessionResultDeps) freshnessDeps() reviewfreshness.Deps {
 // (owner decision D7).
 func GetSessionResult(deps SessionResultDeps) http.HandlerFunc {
 	bounds := statusBoundsFrom(deps.Timeouts)
-	freshnessDeps := deps.freshnessDeps()
 	return func(w http.ResponseWriter, r *http.Request) {
 		sessionID, ok := parseSessionID(w, r)
 		if !ok {
@@ -155,7 +162,12 @@ func GetSessionResult(deps SessionResultDeps) http.HandlerFunc {
 		// The live reads, outside the transaction: one per assessed
 		// verdict, each writing only its own review's freshness, all of
 		// them within one budget -- a read it cuts short reports its
-		// verdict unconfirmed (reviewfreshness.ReasonOutOfTime).
+		// verdict unconfirmed (reviewfreshness.ReasonOutOfTime). GitHub
+		// outbound is read only when there is a verdict to read live for.
+		var freshnessDeps reviewfreshness.Deps
+		if len(snap.live) > 0 {
+			freshnessDeps = deps.freshnessDeps(ctx)
+		}
 		liveCtx, cancelLive := context.WithTimeout(ctx, deps.Timeouts.SessionResultLiveReadBudget)
 		g, gctx := errgroup.WithContext(liveCtx)
 		for _, pending := range snap.live {

@@ -4202,7 +4202,7 @@ export interface PlatformSwitch {
   reason: string | null;
 }
 /**
- * POST /api/platform-switches/{switch}/off's request body (technical plan §40.2's amendment). reason is trimmed and must be 1 to 500 characters: blank is refused 400 "reason is required", longer is refused 400 "reason must be at most 500 characters", and one holding a NUL character is refused 400 "reason must not contain a NUL byte". An unknown switch is refused 404; a switch already off, or one this server does not yet let an administrator change at runtime (outbound_github), is refused 409, and a second off keeps the first one's who, when and why.
+ * POST /api/platform-switches/{switch}/off's request body (technical plan §40.2's amendment). reason is trimmed and must be 1 to 500 characters: blank is refused 400 "reason is required", longer is refused 400 "reason must be at most 500 characters", and one holding a NUL character is refused 400 "reason must not contain a NUL byte". An unknown switch is refused 404; a switch already off, or one this server does not let an administrator change at runtime, is refused 409, and a second off keeps the first one's who, when and why.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "TurnPlatformSwitchOffRequest".

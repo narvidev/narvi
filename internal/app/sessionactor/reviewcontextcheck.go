@@ -72,9 +72,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reviewfreshness"
 	"github.com/narvidev/narvi/internal/domain/autoapproval"
+	domainplatformswitch "github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/turn"
@@ -242,7 +244,10 @@ func (a *Actor) compareReviewContext(ctx context.Context, row sqlcgen.GetReviewA
 	if a.reviewLiveReader == nil {
 		return reviewContextUnconfirmed, reviewContextReasonNoReader, ""
 	}
-	if a.githubOutbound == nil {
+	// GitHub outbound, read now (§40.2's amendment): off in the
+	// environment or at runtime, there is no bot to read with.
+	outbound := platformswitch.GitHubOutbound(ctx, a.githubOutboundSwitch, a.githubOutbound, domainplatformswitch.SiteReviewContextCheck)
+	if outbound == nil {
 		return reviewContextUnconfirmed, reviewContextReasonNoToken, ""
 	}
 	if row.ReviewHeadSha == nil || *row.ReviewHeadSha == "" {
@@ -273,7 +278,7 @@ func (a *Actor) compareReviewContext(ctx context.Context, row sqlcgen.GetReviewA
 	if !ok {
 		return reviewContextUnconfirmed, reviewContextReasonRepoMalformed, ""
 	}
-	token := a.githubOutbound.BotToken()
+	token := outbound.BotToken()
 
 	readCtx, cancel := context.WithTimeout(ctx, a.timeouts.GitHubGetOpenPRTimeout)
 	target, found, err := a.reviewLiveReader.GetOpenPR(readCtx, owner, repo, int(prSession.PrNumber), token)

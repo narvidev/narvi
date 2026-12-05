@@ -130,7 +130,7 @@ func TestSessionStatus_ReleaseManifestCheckIsScheduledUntilItsCompositionTurnExi
 				CompositionDispatch:    noopCompositionDispatch{},
 				CompositionGuard:       turnguard.New(pool, nil, false),
 				Timeouts:               platform.DefaultTimeouts(),
-			}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), platform.DefaultTimeouts())
+			}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), releaseSwitches(t, pool), platform.DefaultTimeouts())
 			if workerErr != nil {
 				t.Fatalf("releasereview.NewWorker: %v", workerErr)
 			}

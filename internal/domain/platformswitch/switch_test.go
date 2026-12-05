@@ -76,12 +76,12 @@ func TestParse(t *testing.T) {
 }
 
 // TestWritable pins which switches an administrator may change at
-// runtime: every switch but GitHub outbound, which waits for its bot-call
-// sites.
+// runtime: every one, GitHub outbound included now that its bot-call
+// sites read it.
 func TestWritable(t *testing.T) {
 	for _, s := range All() {
-		if want := s != OutboundGitHub; Writable(s) != want {
-			t.Errorf("Writable(%s) = %v, want %v", s, Writable(s), want)
+		if !Writable(s) {
+			t.Errorf("Writable(%s) = false, want true", s)
 		}
 	}
 	if Writable("ingress_unknown") {

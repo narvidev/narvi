@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -218,8 +219,6 @@ func TestPlatformSwitches_Refusals(t *testing.T) {
 		{name: "no cookie", noAuth: true, path: "/api/platform-switches/ingress_slack/off", body: `{"reason":"x"}`, want: http.StatusUnauthorized},
 		{name: "unknown switch", role: sqlcgen.UserRoleAdmin, path: "/api/platform-switches/ingress_teams/off", body: `{"reason":"x"}`, want: http.StatusNotFound},
 		{name: "mistyped case", role: sqlcgen.UserRoleAdmin, path: "/api/platform-switches/Ingress_Slack/off", body: `{"reason":"x"}`, want: http.StatusNotFound},
-		{name: "outbound github off", role: sqlcgen.UserRoleAdmin, path: "/api/platform-switches/outbound_github/off", body: `{"reason":"x"}`, want: http.StatusConflict},
-		{name: "outbound github clear", role: sqlcgen.UserRoleAdmin, path: "/api/platform-switches/outbound_github/clear", want: http.StatusConflict},
 		{name: "clear a switch not off", role: sqlcgen.UserRoleAdmin, path: "/api/platform-switches/mcp/clear", want: http.StatusConflict},
 		{name: "blank reason", role: sqlcgen.UserRoleAdmin, path: "/api/platform-switches/mcp/off", body: `{"reason":"   "}`, want: http.StatusBadRequest},
 		{name: "missing reason", role: sqlcgen.UserRoleAdmin, path: "/api/platform-switches/mcp/off", body: `{}`, want: http.StatusBadRequest},
@@ -356,16 +355,23 @@ func TestPlatformSwitches_AuditInTheSameTransaction(t *testing.T) {
 	})
 }
 
-// TestPlatformSwitches_ImpliedOffReported: GitHub outbound off at runtime
-// (written by hand here, since it cannot be turned off through the API
-// yet) reads GitHub ingress as implied off, not turned off itself.
+// TestPlatformSwitches_ImpliedOffReported: an administrator turns GitHub
+// outbound off at runtime through the API, audited with the GitHub ingress
+// it implies; every role then reads GitHub ingress as implied off, not
+// turned off itself; and the clear brings GitHub ingress back with it.
 func TestPlatformSwitches_ImpliedOffReported(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
+	admin, adminToken := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleAdmin)
 	_, token := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleViewer)
-	if _, err := narvipg.NewPlatformSettingsStore(rig.pool).TurnSwitchOff(ctx, string(platformswitch.OutboundGitHub), pgtype.UUID{}, "by hand"); err != nil {
-		t.Fatalf("turn GitHub outbound off: %v", err)
+	if status := rig.doJSON(t, http.MethodPost, "/api/platform-switches/outbound_github/off", []byte(`{"reason":"a bot token leak"}`), nil, adminToken); status != http.StatusOK {
+		t.Fatalf("off status = %d, want 200: GitHub outbound can be turned off at runtime", status)
 	}
+	details, actors := switchAuditRows(ctx, t, rig, "platform_switch.turned_off", platformswitch.OutboundGitHub)
+	if len(details) != 1 || actors[0] != admin.ID || fmt.Sprint(details[0]["implies"]) != "[ingress_github]" {
+		t.Fatalf("platform_switch.turned_off rows = %v by %v, want one by the admin naming the GitHub ingress it implies", details, actors)
+	}
+
 	var read restdtos.PlatformSwitches
 	if status := rig.doJSON(t, http.MethodGet, "/api/platform-switches", nil, &read, token); status != http.StatusOK {
 		t.Fatalf("viewer GET status = %d, want 200: every role reads the switches", status)
@@ -374,8 +380,16 @@ func TestPlatformSwitches_ImpliedOffReported(t *testing.T) {
 	if ingress.TurnedOff || ingress.Effective || ingress.ImpliedOffBy == nil || ingress.ImpliedOffBy.Value != "outbound_github" {
 		t.Fatalf("GitHub ingress = %+v, want implied off by outbound_github", ingress)
 	}
-	if outbound := switchDTO(t, read, platformswitch.OutboundGitHub); !outbound.TurnedOff || outbound.TurnedOffByUserId != nil || outbound.Reason == nil {
-		t.Fatalf("GitHub outbound = %+v, want turned off with no user on record", outbound)
+	if outbound := switchDTO(t, read, platformswitch.OutboundGitHub); !outbound.TurnedOff || outbound.Effective || outbound.TurnedOffByUserId == nil || *outbound.TurnedOffByUserId != admin.ID.String() {
+		t.Fatalf("GitHub outbound = %+v, want turned off by the admin", outbound)
+	}
+
+	var cleared restdtos.PlatformSwitches
+	if status := rig.doJSON(t, http.MethodPost, "/api/platform-switches/outbound_github/clear", nil, &cleared, adminToken); status != http.StatusOK {
+		t.Fatalf("clear status = %d, want 200", status)
+	}
+	if ingress := switchDTO(t, cleared, platformswitch.IngressGitHub); !ingress.Effective || ingress.ImpliedOffBy != nil {
+		t.Fatalf("GitHub ingress after the clear = %+v, want back on", ingress)
 	}
 }
 

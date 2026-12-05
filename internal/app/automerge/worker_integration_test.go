@@ -21,6 +21,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/automerge"
 	"github.com/narvidev/narvi/internal/app/autonomy"
 	"github.com/narvidev/narvi/internal/app/decisioninbox"
+	appplatformswitch "github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/autoapproval"
@@ -473,6 +474,7 @@ type automergeTestRig struct {
 	reviewVerdict appreviewverdict.Deps
 	auditLog      *narvipg.AuditLogStore
 	autonomy      *autonomy.Gate
+	switches      *appplatformswitch.Reader
 }
 
 func newAutomergeTestRig(t *testing.T) *automergeTestRig {
@@ -482,9 +484,14 @@ func newAutomergeTestRig(t *testing.T) *automergeTestRig {
 	if err != nil {
 		t.Fatalf("autonomy.NewGate: %v", err)
 	}
+	switches, err := appplatformswitch.NewReader(pool)
+	if err != nil {
+		t.Fatalf("platformswitch.NewReader: %v", err)
+	}
 	return &automergeTestRig{
 		pool:         pool,
 		autonomy:     gate,
+		switches:     switches,
 		repoSettings: narvipg.NewRepoSettingsStore(pool),
 		reviewVerdict: appreviewverdict.Deps{
 			ReviewVerdicts:       narvipg.NewReviewVerdictStore(pool),
@@ -529,6 +536,7 @@ func (rs *automergeTestRig) deps(sourceControl ports.SourceControl) automerge.De
 		Outbound:      outbound,
 		Timeouts:      platform.DefaultTimeouts(),
 		Autonomy:      rs.autonomy,
+		Switches:      rs.switches,
 	}
 }
 

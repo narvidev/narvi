@@ -34,6 +34,7 @@ import (
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
+	appplatformswitch "github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	appreviewtriage "github.com/narvidev/narvi/internal/app/reviewtriage"
@@ -42,6 +43,7 @@ import (
 	"github.com/narvidev/narvi/internal/domain/authz"
 	"github.com/narvidev/narvi/internal/domain/autoapproval"
 	"github.com/narvidev/narvi/internal/domain/knowledge"
+	"github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/review"
 	domainreviewtriage "github.com/narvidev/narvi/internal/domain/reviewtriage"
@@ -120,7 +122,7 @@ const manualRetriggerPromptText = reviewcontext.ManualRetriggerPromptText
 // internal/adapters/inbound/github's own identical Config.ArchDecisions/
 // KnowledgeRanker fields (handler.go) in shape -- see this function's own
 // FetchPriorArchDecisions call site for the full "why".
-func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns *postgres.TurnStore, plans *postgres.PlanStore, auditLog *postgres.AuditLogStore, registry *sessionactor.Registry, guard *turnguard.Guard, prSessions *postgres.GitHubPRSessionStore, diffFetcher reviewcontext.Fetcher, reviewFindings reviewcontext.FindingsFetcher, falsePositivePatterns reviewcontext.FalsePositivePatternsFetcher, archDecisions reviewcontext.ArchDecisionsFetcher, knowledgeRanker ports.KnowledgeRanker, outbound *platform.GitHubOutboundConfig, timeouts platform.Timeouts, reviewTriageDeps appreviewtriage.Deps, reviewModelDeep string) http.HandlerFunc {
+func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns *postgres.TurnStore, plans *postgres.PlanStore, auditLog *postgres.AuditLogStore, registry *sessionactor.Registry, guard *turnguard.Guard, prSessions *postgres.GitHubPRSessionStore, diffFetcher reviewcontext.Fetcher, reviewFindings reviewcontext.FindingsFetcher, falsePositivePatterns reviewcontext.FalsePositivePatternsFetcher, archDecisions reviewcontext.ArchDecisionsFetcher, knowledgeRanker ports.KnowledgeRanker, outbound *platform.GitHubOutboundConfig, switches appplatformswitch.GitHubOutboundSwitch, timeouts platform.Timeouts, reviewTriageDeps appreviewtriage.Deps, reviewModelDeep string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sessionID, ok := parseSessionID(w, r)
 		if !ok {
@@ -238,11 +240,15 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 		var reviewHeadSHA *string
 		prCtx := review.PreFetchedContext{InputRead: review.InputReadNotFetched}
 		havePrCtx := false
+		// GitHub outbound, read once for this request (§40.2's amendment):
+		// off at runtime reads as outbound nil.
+		outboundNow := appplatformswitch.GitHubOutbound(ctx, switches, outbound, platformswitch.SiteReviewRetrigger)
 		switch {
 		case diffFetcher == nil:
 			// No fetcher configured: the prompt stays the plain fixed text.
-		case outbound == nil:
-			// GitHub outbound off (§12.5): no credential to read the pull
+		case outboundNow == nil:
+			// GitHub outbound off (§12.5), in the environment or at
+			// runtime: no credential to read the pull
 			// request as the bot, so no call is made, and the turn takes the
 			// SAME degraded path a failed live read takes -- an empty
 			// context whose InputRead says no read was made, so the depth
@@ -256,12 +262,12 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 			// review readout shows. With no head sha the verdict itself is
 			// not stored and nothing reaches GitHub. It is also what the
 			// actor's automatic re-review does with outbound off.
-			logger.Warn("httpapi: GitHub outbound is off (NARVI_OUTBOUND_ENABLED), re-review runs without pre-fetched review context",
+			logger.Warn("httpapi: GitHub outbound is off (NARVI_OUTBOUND_ENABLED, or at runtime), re-review runs without pre-fetched review context",
 				"repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
 			havePrCtx = true
 		default:
 			if owner, repo, ok := reposource.SplitFullName(prSession.RepoFullName); ok {
-				prCtx = reviewcontext.Fetch(ctx, logger, diffFetcher, timeouts, owner, repo, prSession.PrNumber, outbound.BotToken(), nil)
+				prCtx = reviewcontext.Fetch(ctx, logger, diffFetcher, timeouts, owner, repo, prSession.PrNumber, outboundNow.BotToken(), nil)
 				havePrCtx = true
 				if prCtx.HeadSHA != "" {
 					reviewHeadSHA = &prCtx.HeadSHA

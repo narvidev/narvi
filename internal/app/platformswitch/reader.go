@@ -182,6 +182,32 @@ func (r *Reader) GitHubOutbound(ctx context.Context, boot *platform.GitHubOutbou
 	return boot
 }
 
+// SwitchOn is how a worker reads a switch once per tick: *Reader in
+// production.
+type SwitchOn interface {
+	On(ctx context.Context, s domain.Switch, configured bool, site domain.Site, attrs ...any) bool
+}
+
+// GitHubOutboundSwitch is how a request-time bot-call site reads GitHub
+// outbound: *Reader in production.
+type GitHubOutboundSwitch interface {
+	GitHubOutbound(ctx context.Context, boot *platform.GitHubOutboundConfig, site domain.Site) *platform.GitHubOutboundConfig
+}
+
+// GitHubOutbound returns boot as switches reads it now, for site: boot
+// while GitHub outbound is on, nil while it is off at runtime or the
+// switches cannot be read. A nil switches reads boot as configured, with
+// no runtime switch (tests only: the composition root hands every site
+// its Reader). A request-time bot-call site calls this once per request
+// and takes its existing nil branch on nil (internal/ops'
+// GitHubOutboundSites registers each one).
+func GitHubOutbound(ctx context.Context, switches GitHubOutboundSwitch, boot *platform.GitHubOutboundConfig, site domain.Site) *platform.GitHubOutboundConfig {
+	if switches == nil {
+		return boot
+	}
+	return switches.GitHubOutbound(ctx, boot, site)
+}
+
 // Configured returns each switch's environment value from cfg: the value
 // a runtime off narrows and a clear returns to.
 func Configured(cfg *platform.Config) map[domain.Switch]bool {

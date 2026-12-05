@@ -30,11 +30,13 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	githubingress "github.com/narvidev/narvi/internal/adapters/inbound/github"
 	"github.com/narvidev/narvi/internal/adapters/outbound/githubapi"
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	appplatformswitch "github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/releasereview"
 	"github.com/narvidev/narvi/internal/platform"
@@ -200,7 +202,7 @@ func TestGitHubIntegration_WorkerPumpOnce_ClaimsPendingCheckAndEnqueuesOutboxRow
 		SourceControl: sourceControl,
 		Outbox:        outboxStore,
 		Timeouts:      platform.DefaultTimeouts(),
-	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), platform.DefaultTimeouts())
+	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), releaseSwitches(t, pool), platform.DefaultTimeouts())
 	if workerErr != nil {
 		t.Fatalf("releasereview.NewWorker: %v", workerErr)
 	}
@@ -333,7 +335,7 @@ func TestGitHubIntegration_WorkerPumpOnce_ConcurrentPodsNeverDoubleProcess(t *te
 		SourceControl: sourceControl,
 		Outbox:        outboxStore,
 		Timeouts:      platform.DefaultTimeouts(),
-	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), platform.DefaultTimeouts())
+	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), releaseSwitches(t, pool), platform.DefaultTimeouts())
 	if workerErr != nil {
 		t.Fatalf("releasereview.NewWorker: %v", workerErr)
 	}
@@ -408,4 +410,16 @@ func TestGitHubIntegration_WorkerPumpOnce_ConcurrentPodsNeverDoubleProcess(t *te
 			t.Errorf("PR #%d was processed %d times, want exactly 1 (double-processing under concurrent PumpOnce calls)", pr, count)
 		}
 	}
+}
+
+// releaseSwitches is the platform switch reader the release-manifest
+// worker reads GitHub outbound's runtime off through, on pool, as the
+// composition root builds it.
+func releaseSwitches(t *testing.T, pool *pgxpool.Pool) *appplatformswitch.Reader {
+	t.Helper()
+	switches, err := appplatformswitch.NewReader(pool)
+	if err != nil {
+		t.Fatalf("platformswitch.NewReader: %v", err)
+	}
+	return switches
 }

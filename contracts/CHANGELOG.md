@@ -10,6 +10,17 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.32.1]
+
+### rest/v1/dtos.schema.json
+
+- Changed (description only, annotation-only PATCH):
+  `TurnPlatformSwitchOffRequest` no longer names `outbound_github` as a
+  switch an administrator cannot change at runtime: every bot call now
+  reads GitHub outbound's runtime off (technical plan §40.2's amendment),
+  so it is turned off and cleared like the others. No field, type, enum
+  value or requiredness changed. A description grades PATCH (row 35).
+
 ## [1.32.0]
 
 ### rest/v1/dtos.schema.json

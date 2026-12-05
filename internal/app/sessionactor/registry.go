@@ -16,6 +16,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/app/autonomy"
+	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	"github.com/narvidev/narvi/internal/app/turnguard"
@@ -338,6 +339,11 @@ type Registry struct {
 	// sentinel-fix PR path): every reader treats nil as its degraded path
 	// and makes no call.
 	githubOutbound *platform.GitHubOutboundConfig
+	// githubOutboundSwitch reads GitHub outbound's runtime off (technical
+	// plan §40.2's amendment) for every Actor this Registry hydrates: each
+	// use of githubOutbound reads it first, and takes its nil path while
+	// it is off. Nil reads githubOutbound as configured (tests only).
+	githubOutboundSwitch platformswitch.GitHubOutboundSwitch
 
 	// reviewModelDeep is §26.3's own addition (§26.3) -- see
 	// RegistryOptions.ReviewModelDeep's own doc comment.
@@ -628,6 +634,7 @@ func NewRegistry(
 		knowledgeRanker:         opt.KnowledgeRanker,
 		githubBotHandle:         opt.GitHubBotHandle,
 		githubOutbound:          opt.GitHubOutbound,
+		githubOutboundSwitch:    opt.Switches,
 		reviewModelDeep:         opt.ReviewModelDeep,
 		reviewSizeExclusions:    opt.ReviewSizeExclusions,
 		rolloutMode:             opt.RolloutMode,
@@ -657,6 +664,11 @@ type RegistryOptions struct {
 	// a test that never exercises either path -- and nil makes both skip
 	// their GitHub call entirely.
 	GitHubOutbound *platform.GitHubOutboundConfig
+	// Switches reads GitHub outbound's runtime off (technical plan §40.2's
+	// amendment): each of the actor's uses of GitHubOutbound reads it per
+	// use, and takes its nil path while it is off. *platformswitch.Reader
+	// in production; nil reads GitHubOutbound as configured (tests only).
+	Switches platformswitch.GitHubOutboundSwitch
 	// GitHubBotHandle is §24's own addition -- see Registry.
 	// githubBotHandle's own doc comment.
 	GitHubBotHandle string
@@ -985,6 +997,13 @@ func (r *Registry) evict(sessionID pgtype.UUID, a *Actor) {
 // reachable only through a timer or a spawned fix session.
 func (r *Registry) HasGitHubOutbound() bool {
 	return r.githubOutbound != nil
+}
+
+// HasGitHubOutboundSwitch reports whether this Registry's actors read
+// GitHub outbound's runtime off (RegistryOptions.Switches), for the same
+// composition-root tests as HasGitHubOutbound.
+func (r *Registry) HasGitHubOutboundSwitch() bool {
+	return r.githubOutboundSwitch != nil
 }
 
 // Shutdown cancels every live actor's run loop (each releases its
