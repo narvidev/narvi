@@ -170,7 +170,8 @@ func (w *Worker) Run(ctx context.Context) error {
 // GitHub outbound off at runtime (§40.2's amendment) is read first: the
 // tick then lists, reads and merges nothing, and every candidate is still
 // listed on the first tick after the clear, within
-// AutoMergeCandidateLookback.
+// AutoMergeCandidateLookback. mergeCandidate reads it again per candidate
+// and right before each merge, for an off committed mid-tick.
 func (w *Worker) PumpOnce(ctx context.Context, now time.Time) error {
 	if !w.deps.Switches.On(ctx, domainplatformswitch.OutboundGitHub, true, domainplatformswitch.SiteAutoMergeTick) {
 		return nil
@@ -245,11 +246,22 @@ func (w *Worker) pumpRepo(ctx context.Context, repoFullName string, now time.Tim
 // the merge, since re-validating is seconds of GitHub reads a freeze can
 // land during. A held candidate is a skip: none of this function's error
 // paths, no RecordConfirmed and no audit row.
+//
+// GitHub outbound's runtime off (§40.2's amendment) is read beside the
+// freeze, both times: before the auth guard, and right before the merge.
+// PumpOnce's read at the top of the tick only spares a tick that starts
+// off; an off committed while the tick runs stops every candidate still
+// to come and every merge not yet sent, as the freeze does. A candidate
+// it stops is skipped like a held one, but is not counted as held: the
+// freeze did not hold it.
 func (w *Worker) mergeCandidate(ctx context.Context, requiredChecks *decisioninbox.RequiredChecksMemo, repoFullName string, prNumber int, now time.Time) (held bool) {
 	logger := platform.Logger(ctx)
 
 	if skip, _ := w.deps.Autonomy.Check(ctx, domainautonomy.SiteAutoMerge, "repo_full_name", repoFullName, "pr_number", prNumber); skip {
 		return true
+	}
+	if !w.deps.Switches.On(ctx, domainplatformswitch.OutboundGitHub, true, domainplatformswitch.SiteAutoMergeTick, "repo_full_name", repoFullName, "pr_number", prNumber) {
+		return false
 	}
 
 	allowed, reservation := w.authGuard.allow(repoFullName, now)
@@ -301,6 +313,9 @@ func (w *Worker) mergeCandidate(ctx context.Context, requiredChecks *decisioninb
 	// §40.2: read again, last thing before the merge.
 	if skip, _ := w.deps.Autonomy.Check(ctx, domainautonomy.SiteAutoMerge, "repo_full_name", repoFullName, "pr_number", prNumber, "head_sha", headSHA); skip {
 		return true
+	}
+	if !w.deps.Switches.On(ctx, domainplatformswitch.OutboundGitHub, true, domainplatformswitch.SiteAutoMergeTick, "repo_full_name", repoFullName, "pr_number", prNumber, "head_sha", headSHA) {
+		return false
 	}
 
 	mergeCtx, cancel := context.WithTimeout(ctx, w.deps.Timeouts.GitHubMergePRTimeout)

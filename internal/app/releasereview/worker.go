@@ -152,7 +152,8 @@ func (w *Worker) Run(ctx context.Context) error {
 // GitHub outbound off at runtime (§40.2's amendment) is read first: the
 // tick then purges, claims and reads nothing -- the environment's off,
 // which builds no worker at all -- and every pending row waits, never
-// expired, for the first ticks after the clear.
+// expired, for the first ticks after the clear. It is read again before
+// each claim, for an off committed mid-tick.
 func (w *Worker) PumpOnce(ctx context.Context) error {
 	if !w.switches.On(ctx, domainplatformswitch.OutboundGitHub, true, domainplatformswitch.SiteReleaseManifestTick) {
 		return nil
@@ -165,6 +166,12 @@ func (w *Worker) PumpOnce(ctx context.Context) error {
 	}
 
 	for i := 0; i < pendingBatchSize; i++ {
+		// Read again before every claim: a claim spends the row's one and
+		// only attempt, so an off committed mid-tick leaves every row not
+		// yet claimed pending.
+		if !w.switches.On(ctx, domainplatformswitch.OutboundGitHub, true, domainplatformswitch.SiteReleaseManifestTick) {
+			return nil
+		}
 		claimed, err := w.store.ClaimDue(ctx, 1)
 		if err != nil {
 			return fmt.Errorf("releasereview: claim due release manifest pending check: %w", err)

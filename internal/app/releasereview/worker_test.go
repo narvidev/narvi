@@ -441,3 +441,45 @@ func TestNewWorker_RefusesNilSwitches(t *testing.T) {
 		t.Errorf("NewWorker(nil switches) = (%v, %v), want an error and no worker", worker, err)
 	}
 }
+
+// scriptedSwitch answers its reads in order, then off once the script
+// runs out.
+type scriptedSwitch struct{ answers []bool }
+
+func (s *scriptedSwitch) On(context.Context, domainplatformswitch.Switch, bool, domainplatformswitch.Site, ...any) bool {
+	if len(s.answers) == 0 {
+		return false
+	}
+	on := s.answers[0]
+	s.answers = s.answers[1:]
+	return on
+}
+
+// TestWorker_PumpOnce_GitHubOutboundOffMidTick_ClaimsNoFurtherRow: an off
+// committed while a tick runs -- read on at the top and before the first
+// claim, off before the second -- leaves every row not yet claimed
+// pending, since a claim spends the row's one and only attempt.
+func TestWorker_PumpOnce_GitHubOutboundOffMidTick_ClaimsNoFurtherRow(t *testing.T) {
+	t.Parallel()
+
+	store := &fakePendingLister{rows: []sqlcgen.ReleaseManifestPending{
+		{ID: testWorkerSessionID(t, "00000000-0000-0000-0000-000000000041"), SessionID: testWorkerSessionID(t, "41414141-4141-4141-4141-414141414141"), Owner: "acme", Repo: "widgets", PrNumber: 41, BaseRef: "main", HeadRef: "release/4.1"},
+		{ID: testWorkerSessionID(t, "00000000-0000-0000-0000-000000000042"), SessionID: testWorkerSessionID(t, "42424242-4242-4242-4242-424242424242"), Owner: "acme", Repo: "gadgets", PrNumber: 42, BaseRef: "main", HeadRef: "release/4.2"},
+	}}
+	lister := &fakeMergedPRLister{}
+	worker, err := releasereview.NewWorker(store, releasereview.Deps{
+		SourceControl: lister,
+		Outbox:        &fakeOutboxEnqueuer{},
+		Timeouts:      platform.DefaultTimeouts(),
+	}, platform.MustNewGitHubOutboundConfig("gho_bottoken"), &scriptedSwitch{answers: []bool{true, true, false}}, platform.DefaultTimeouts())
+	if err != nil {
+		t.Fatalf("releasereview.NewWorker: %v", err)
+	}
+
+	if err := worker.PumpOnce(context.Background()); err != nil {
+		t.Fatalf("PumpOnce() error = %v", err)
+	}
+	if store.calls != 1 || lister.calls != 1 || len(store.rows) != 1 {
+		t.Errorf("claims=%d GitHub reads=%d pending=%d, want the first row claimed and checked, the second kept", store.calls, lister.calls, len(store.rows))
+	}
+}

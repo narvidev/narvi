@@ -55,10 +55,15 @@ correct — this is specifically an *outbound-channel* symptom.
   every tick of the auto-merge and release-manifest workers (candidates
   and pending checks are kept, and run once it is cleared) and every
   request-time bot read: review readouts and session results show no live
-  pull request data, verdict findings stay unanchored, re-reviews run
-  without a pre-fetched context, and the decision inbox shows no pull
-  request ready to merge. A sentinel-fix session that pushes meanwhile is
-  left without its pull request: open it by hand from the pushed branch.
+  pull request data, verdict findings stay unanchored, the manual re-review
+  button runs without a pre-fetched context, and the decision inbox shows
+  no pull request ready to merge. Two tails are bounded but not replayed:
+  an automatic re-review whose debounce fires meanwhile is dropped (its
+  pending head cleared as a failed read, and GitHub ingress, off with
+  outbound, delivers no webhook to re-arm it), so after the clear press the
+  re-review button or push again; and a sentinel-fix session that pushes
+  meanwhile is left without its pull request: open it by hand from the
+  pushed branch.
 - `outbox_dead_letter_total` (counter) incrementing at all — each
   increment is one entry that exhausted `domain/outbox.MaxAttempts` (10)
   delivery attempts (`internal/domain/outbox/backoff.go`) and will never

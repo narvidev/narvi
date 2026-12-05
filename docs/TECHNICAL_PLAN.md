@@ -8242,14 +8242,17 @@ the freeze and the shadow check, holds the row with its attempt given back, due 
 `AutonomyFreezeRecheckInterval` later, never dead-lettered, and never holds a row born in shadow. A
 surface the environment has off still has no notifier, and its rows dead-letter as before. GitHub
 outbound off at runtime stops what the environment's off stops, not only its outbox kinds: the
-auto-merge and release-manifest workers read it first on every tick and then do nothing, keeping
-every candidate and every pending check (a pending check has no age bound; a candidate keeps
+auto-merge and release-manifest workers read it first on every tick and then do nothing, and again
+mid-tick, the auto-merge worker per candidate and right before each merge (beside the freeze's two
+reads), the release-manifest worker before each claim, so an off committed while a tick runs stops
+every merge and claim still to come; they keep every candidate and every pending check (a pending check has no age bound; a candidate keeps
 `AutoMergeCandidateLookback`); and every request-time bot call reads it per request and takes the
 environment's nil branch — the review readout, a session result's freshness, the verdict tool's
 anchoring, the re-review button's prefetch, the decision inbox's required checks (read once per
 load), and the session actor's automatic re-review read, review context check and sentinel-fix
-pull request. A sentinel-fix session that pushes while it is off is left without its pull request,
-a bounded tail. `internal/ops`' rule d classifies every file that unwraps the bot token (an outbox
+pull request. Two tails are bounded but not replayed: a sentinel-fix session that pushes while it is off is left
+without its pull request, and an automatic re-review whose debounce fires while it is off is
+dropped, its pending head cleared as a failed read (the freeze re-arms it instead). `internal/ops`' rule d classifies every file that unwraps the bot token (an outbox
 notifier held in the switch lane, a worker tick, the webhook behind the ingress gate, or a site
 that reads the switch), so a new one fails the build until it stops too. The
 administrator's routes are `GET /api/platform-switches` (every role), `POST
