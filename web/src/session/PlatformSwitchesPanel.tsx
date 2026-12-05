@@ -61,7 +61,7 @@ export function PlatformSwitchLine({ line, inactive }: { line: SwitchLine; inact
         <span style={{ fontSize: 'var(--text-sm)' }}>
           {' '}
           since {line.runtimeOff.since} by <T text={line.runtimeOff.by} />: <T text={line.runtimeOff.reason} />
-          {line.runtimeOff.alsoOffInConfiguration ? ' Also off in configuration.' : ''}
+          {line.runtimeOff.alsoOffInConfiguration ? ' (also off in configuration)' : ''}
         </span>
       )}
       {(line.covers !== '' || inactive) && (
@@ -140,9 +140,9 @@ export function PlatformSwitchesPanel({ role }: { role: string | undefined }) {
   return (
     <div className="panel">
       <h4>Platform switches</h4>
-      <p className="ph">platform-wide · audited · turned off here, turned on only by a deployment</p>
+      <p className="ph">platform-wide · audited · turned off and cleared here, never on beyond the deployment's configuration</p>
       <p className="ph">
-        Turning a surface off stops it at once, on every replica, as if the deployment had it off, with no restart. Its webhooks are refused, and what Narvi has to send through it waits and is sent once the switch is cleared. Clearing returns
+        Turning a surface off stops it at once, on every replica, as if the deployment had it off, with no restart. Its webhooks are refused, and the messages Narvi queues for it wait and are sent once the switch is cleared; an automatic re-review that falls due meanwhile is dropped, so re-run it after clearing. Clearing returns
         a surface to its configured value, never beyond it.
       </p>
       {query.isPending && <p className="rail-empty">Loading…</p>}
@@ -175,7 +175,7 @@ export function PlatformSwitchesPanel({ role }: { role: string | undefined }) {
                     <label className="ph" htmlFor={reasonId}>
                       Reason (required, at most {MAX_SWITCH_REASON_CHARS} characters)
                     </label>
-                    <textarea id={reasonId} value={reason} maxLength={MAX_SWITCH_REASON_CHARS} rows={2} onChange={(e) => setReason(e.target.value)} />
+                    <textarea id={reasonId} value={reason} rows={2} onChange={(e) => setReason(e.target.value)} />
                     {reason !== '' && problem !== null && (
                       <p className="ph" role="alert">
                         {problem}
