@@ -1,0 +1,30 @@
+-- Reverses this migration's up file. Its rows go with the table: EVERY
+-- RUNTIME OFF IS LIFTED, and a binary that carries this migration reads
+-- every switch at the environment's value once it runs again (no row reads
+-- as not turned off). Record them first:
+--   SELECT switch, turned_off_at, turned_off_by, reason
+--   FROM platform_switch_off ORDER BY switch;
+-- Their history stays in audit_log (platform_switch.turned_off,
+-- platform_switch.cleared).
+--
+-- RUN IT WITH THE CONTROL PLANE SCALED TO ZERO, then deploy a binary
+-- without this migration. Do not run it against live pods of a binary that
+-- carries it, for two reasons:
+--   - Every gate of that binary reads this table. After this down each
+--     read fails (SQLSTATE 42P01, relation does not exist), and a read
+--     that fails reads every switch as off: webhooks answer 404, the MCP
+--     surface answers 503 and the outbox holds every Slack, Linear and
+--     GitHub delivery until the older binary replaces the pod.
+--   - A pod that carries this migration and restarts before the older
+--     binary replaces it applies it again at boot, which locks the older
+--     binary out again ("no migration found for version N", N being this
+--     file's own number).
+-- Guarded: IF EXISTS, so it also runs on a database a rollback already
+-- brought back to the version before this one with the table kept
+-- (`migrate force`, the up file's "Rolling back") and then forced up again.
+-- Locks: dropping the table drops its foreign key's triggers on users, so
+-- the drop takes ACCESS EXCLUSIVE on users -- reads included -- for the
+-- file's one implicit transaction, an instant once granted, waiting behind
+-- any open transaction that touched users. With the control plane scaled
+-- to zero, as above, nothing is waiting.
+DROP TABLE IF EXISTS platform_switch_off;

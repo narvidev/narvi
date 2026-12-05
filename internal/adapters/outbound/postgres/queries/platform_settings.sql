@@ -73,3 +73,53 @@ RETURNING lifted.autonomy_frozen_at AS frozen_at,
           lifted.autonomy_frozen_by AS frozen_by,
           lifted.autonomy_freeze_reason AS reason,
           GREATEST(0, floor(EXTRACT(EPOCH FROM (now() - lifted.autonomy_frozen_at))))::bigint AS frozen_seconds;
+
+-- platform_switch_off (technical plan §40.2's amendment, migrations/000183):
+-- the platform switches an administrator has turned off at runtime, one
+-- row per switch. Every gate reads ListPlatformSwitchOffs with no cache
+-- (internal/app/platformswitch.Reader); the GET, the off and the clear are
+-- the administrator's own.
+
+-- name: ListPlatformSwitchOffs :many
+-- The switches turned off at runtime: one scan of a table of at most seven
+-- rows. No row for a switch reads as the environment's value.
+SELECT switch FROM platform_switch_off ORDER BY switch;
+
+-- name: GetPlatformSwitchOffs :many
+-- Every runtime off in force, with the administrator's display name (NULL
+-- once that user is deleted: turned_off_by is ON DELETE SET NULL).
+SELECT
+    o.switch,
+    o.turned_off_at,
+    o.turned_off_by,
+    o.reason,
+    u.display_name AS turned_off_by_display_name
+FROM platform_switch_off o
+LEFT JOIN users u ON u.id = o.turned_off_by
+ORDER BY o.switch;
+
+-- name: TurnPlatformSwitchOff :one
+-- Turns one switch off, recording who (NULL for no user), when and why.
+-- Only when that switch is not off already: a second off matches no row
+-- (pgx.ErrNoRows), and the first off's who, when and why are kept.
+INSERT INTO platform_switch_off (switch, turned_off_by, reason)
+VALUES (sqlc.arg('switch'), sqlc.narg('turned_off_by'), sqlc.arg('reason'))
+ON CONFLICT (switch) DO NOTHING
+RETURNING *;
+
+-- name: ClearPlatformSwitch :one
+-- Clears one switch's runtime off and returns what was cleared -- its
+-- when, who and why -- for the audit row, and how long it held, in whole
+-- seconds. pgx.ErrNoRows when that switch is not off. Of two clears at
+-- once, the second waits on the first's row lock, then matches no row.
+--
+-- off_seconds is measured on the database's clock, both ends, as
+-- UnfreezeAutonomy's frozen_seconds is: the off stamped turned_off_at with
+-- now(), and this statement subtracts it from its own now(). GREATEST
+-- guards only a database clock stepped back between the two.
+DELETE FROM platform_switch_off
+WHERE switch = sqlc.arg('switch')
+RETURNING turned_off_at,
+          turned_off_by,
+          reason,
+          GREATEST(0, floor(EXTRACT(EPOCH FROM (now() - turned_off_at))))::bigint AS off_seconds;
