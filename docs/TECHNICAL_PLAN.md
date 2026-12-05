@@ -7376,10 +7376,10 @@ next evaluation restores the last snapshot or spawns fresh through every gate a 
 resume is ruled out past the deadline (§35.3). One neutral persisted `warning` (§6.1) is written at
 the stopped gen, `turn_interrupted:{turn}:{gen}`, scope `continuity`, posted to no channel: the turn
 was interrupted, is sent again as the same turn, and the attempt's changes may not be carried over
--- no failure word, no duration. It is the one notice of that lost context: once stored, it marks
-the stopped gen with the cause `turn_interrupted`, as a retirement's own notice does (§35.5), so a
-fresh spawn that replaces it carries the recap and writes no lineage notice, and a restore clears
-the mark. On the replacement's `ready` the **same** turn is re-sent (§3.3's turn recovery), never to
+-- no failure word, no duration. It marks nothing: the replacement's claim decides under §35.5's own
+rule, so a fresh spawn writes the lineage notice -- the agent's conversation and unpushed work are
+not in the new sandbox, and its next turn carries the recap -- once, and a restore writes none. On
+the replacement's `ready` the **same** turn is re-sent (§3.3's turn recovery), never to
 the gen it was interrupted on, with a new `messageId`, the session's conversation id, and the
 interrupted-turn context ahead of its prompt, built from the turn row (`BuildPromptPayload`), so a
 receipt re-send rebuilds the same text; the order is the §35.5 recap, then the context, then the
@@ -7452,9 +7452,7 @@ nothing was ever in progress. Without what follows, nothing tells the user that 
   first gen, a fresh spawn before any turn was dispatched, and a resume never do; a restore does
   only as the last paragraph says. A fresh spawn in place of a gen a retirement took out, whose
   own warning announced the loss (below), is marked under the retirement's cause,
-  `checkout_retired`, `hooks_retired` or `push_retired` (§30.4's control-plane push gate), or
-  `turn_interrupted` (§35.4: the gen stopped under a turn in flight, whose interruption warning is
-  the notice).
+  `checkout_retired`, `hooks_retired` or `push_retired` (§30.4's control-plane push gate).
 - **The mark** is `sandboxes.fresh_lineage_gen` (migration 000179), set to the new gen in the
   claim's transaction. It counts only while it equals `gen`, and every claim's upsert clears it, so
   no restore or resume inherits it. A fresh claim that replaces a gen whose mark is still pending —

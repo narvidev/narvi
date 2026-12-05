@@ -32,17 +32,16 @@
 // interrupted-turn context ahead of its prompt (BuildPromptPayload),
 // within the turn_deadline of its first dispatch.
 //
-// # One notice for the lost context
+// # The interruption's warning, and the lineage notice
 //
-// The warning says the turn was interrupted and is sent again, and that
-// the attempt's changes may not be carried over. It is a continuity
-// warning (recordContinuityWarning): stored, sent to open pages after the
-// commit, never posted to a channel. Like a retirement's own notice
-// (noticeRetiredLoss), once it is stored it marks the stopped gen with the
-// cause turn_interrupted, so a fresh spawn that replaces it is marked --
-// its first prompt carries the recap -- and announces nothing more; a
-// restore clears the mark. A gen whose own fresh-lineage mark is still
-// pending keeps it, and the next claim carries it.
+// The warning says the turn's attempt was interrupted and is sent again,
+// and that the attempt's changes may not be carried over. It is a
+// continuity warning (recordContinuityWarning): stored, sent to open pages
+// after the commit, never posted to a channel. It marks nothing: the
+// replacement's claim decides under technical plan §35.5's own rule, so a
+// fresh spawn writes the lineage notice -- the agent's conversation and
+// unpushed work lost, the recap its next turn carries -- once, and a
+// restore writes none.
 
 package sessionactor
 
@@ -201,24 +200,13 @@ func (a *Actor) markInterrupted(ctx context.Context, tx pgx.Tx, row sqlcgen.Sand
 // noticeInterruption writes, in tx, the interruption's one warning at
 // row's gen, under turn_interrupted:{turn}:{gen}, which the event store
 // dedupes on: a continuity warning (recordContinuityWarning), since the
-// attempt's changes may not be carried over. Once it is stored, the gen is
-// marked with the cause turn_interrupted, as a retirement's own notice
-// marks the gen it retires (noticeRetiredLoss), so a fresh spawn that
-// replaces it carries the recap and writes no second notice. A gen whose
-// own fresh-lineage mark is still pending keeps it: that loss was
-// announced, and the next claim carries the mark.
+// attempt's changes may not be carried over. It marks no fresh lineage:
+// the loss of the gen's conversation and unpushed work is the
+// replacement's claim to announce (technical plan §35.5), and only a fresh
+// spawn does.
 func (a *Actor) noticeInterruption(ctx context.Context, tx pgx.Tx, row sqlcgen.Sandbox, turnID pgtype.UUID, reason turn.InterruptionReason) error {
-	inserted, err := a.recordContinuityWarning(ctx, tx, int(row.Gen), turnInterruptedMessageID(turnID, row.Gen), turn.InterruptionWarning(reason))
-	if err != nil {
-		return err
-	}
-	if !inserted || freshLineagePending(row) {
-		return nil
-	}
-	if err := a.stores.sandbox.WithTx(tx).MarkFreshLineageRetired(ctx, a.sessionID, row.Gen, string(sandbox.LineageCauseTurnInterrupted)); err != nil {
-		return fmt.Errorf("sessionactor: mark the interrupted gen's lost context: %w", err)
-	}
-	return nil
+	_, err := a.recordContinuityWarning(ctx, tx, int(row.Gen), turnInterruptedMessageID(turnID, row.Gen), turn.InterruptionWarning(reason))
+	return err
 }
 
 // silentLoss is what handleTerminalGraceTimer's transaction found of the

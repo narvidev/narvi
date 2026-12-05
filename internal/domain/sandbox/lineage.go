@@ -11,10 +11,9 @@ package sandbox
 // that fresh lineage's runtime, which never holds the recap whatever later
 // gens received: it is always marked, never announcing the loss again. A
 // retirement that discards a gen's context and announces it -- the review
-// checkout's, the repository-hooks gate's, the control-plane push gate's,
-// and a gen's stop under a turn it interrupts (§35.4) -- marks the gen it
-// retires with its own cause, and the spawn that replaces it is marked
-// with that cause, announcing nothing more.
+// checkout's, the repository-hooks gate's -- marks the gen it retires with
+// its own cause, and the spawn that replaces it is marked with that cause,
+// announcing nothing more.
 //
 // DecideFreshLineage is the one place that tells them apart. Its caller is
 // the claim that creates the gen, in the claim's own transaction: every
@@ -91,19 +90,12 @@ const (
 	// replaced gen (§30.4): its agent cannot push through the control
 	// plane, and its own warning announced the loss.
 	LineageCausePushRetired LineageCause = "push_retired"
-	// LineageCauseTurnInterrupted: the replaced gen stopped under a turn
-	// in flight, which it interrupted (§35.4), and the interruption's own
-	// warning announced the loss.
-	LineageCauseTurnInterrupted LineageCause = "turn_interrupted"
 )
 
 // IsRetirement reports whether c is the cause a retirement records with
-// the mark it sets on the gen it retires. A gen that stopped under a turn
-// it interrupted is marked the same way, retired inline or failed at its
-// grace.
+// the mark it sets on the gen it retires.
 func (c LineageCause) IsRetirement() bool {
-	return c == LineageCauseCheckoutRetired || c == LineageCauseHooksRetired || c == LineageCausePushRetired ||
-		c == LineageCauseTurnInterrupted
+	return c == LineageCauseCheckoutRetired || c == LineageCauseHooksRetired || c == LineageCausePushRetired
 }
 
 // LineageFacts is what DecideFreshLineage decides on, read in the claim's

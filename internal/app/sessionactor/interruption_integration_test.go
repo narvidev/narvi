@@ -304,14 +304,22 @@ func TestTurnInterruption_SilentPastItsDeadline_RecordedAtTheGrace(t *testing.T)
 		runway   time.Duration
 		deadline string
 		recorded bool
+		// stopped flags the turn with a person's stop before the grace.
+		stopped bool
 	}{
 		{name: "past its deadline: recorded", runway: -time.Minute, deadline: turn.SilentLossDeadlinePassed, recorded: true},
 		{name: "SilentBeforeItsDeadline_OrdinaryRecovery_Counted", runway: 30 * time.Minute, deadline: turn.SilentLossDeadlineAhead},
+		{name: "StopFlagged_NotRecorded", runway: -time.Minute, deadline: turn.SilentLossDeadlinePassed, stopped: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newInterruptionRig(ctx, t, runwayRigOptions{})
 			first := rig.turn(ctx, t)
 			rig.setRunway(ctx, t, tc.runway)
+			if tc.stopped {
+				if _, err := rig.pool.Exec(ctx, `UPDATE turns SET stop_requested_at = now() WHERE id = $1`, rig.turnID); err != nil {
+					t.Fatal(err)
+				}
+			}
 			lostBefore := sandboxLostCount(ctx, t, tc.deadline)
 			silentBefore := interruptionCount(ctx, t, turn.InterruptionSourceSilent, turn.InterruptionReasonSandboxLifetime)
 			if _, err := rig.pool.Exec(ctx, `UPDATE sandboxes SET status = 'suspect', pre_suspect_status = 'ready' WHERE session_id = $1`, rig.sessionID); err != nil {
@@ -347,6 +355,9 @@ func TestTurnInterruption_SilentPastItsDeadline_RecordedAtTheGrace(t *testing.T)
 				t.Fatalf("turn_interruption_total{silent} moved by %d, want %d", got, wantSilent)
 			}
 
+			if tc.stopped {
+				return
+			}
 			rig.waitRestored(t, 1)
 			rig.bootGen(ctx, t, 2)
 			if tc.recorded {
@@ -514,39 +525,69 @@ func TestTurnInterruption_TwiceInARow_EndsAtTheFirstDispatchsDeadline(t *testing
 	}
 }
 
-// TestTurnInterruption_FreshReplacement_RecapThenContextThenPrompt: with no
-// snapshot, the interrupted gen is replaced by a fresh spawn, a fresh
-// lineage (technical plan §35.5) marked under turn_interrupted: the
-// interruption's warning is the one notice of the lost context -- no
-// lineage notice -- and the re-send opens with the recap, then the
-// context, then the prompt.
+// TestTurnInterruption_FreshReplacement_RecapThenContextThenPrompt: the
+// interruption marks no fresh lineage; the replacement's claim decides
+// under technical plan §35.5's own rule. With no snapshot, the gen is
+// replaced by a fresh spawn that announces the loss once, under no_snapshot:
+// the interruption's warning at gen 1 and the lineage notice at gen 2, and
+// the re-send opens with the recap, then the context, then the prompt.
+// Restored from its snapshot, the replacement announces nothing: the
+// interruption's warning alone, and the context then the prompt.
 func TestTurnInterruption_FreshReplacement_RecapThenContextThenPrompt(t *testing.T) {
 	ctx := context.Background()
-	rig := newInterruptionRig(ctx, t, runwayRigOptions{})
-	if _, err := rig.pool.Exec(ctx, `UPDATE sandboxes SET snapshot_id = NULL, snapshot_provenance_id = NULL, snapshot_minted_at = NULL WHERE session_id = $1`, rig.sessionID); err != nil {
-		t.Fatal(err)
-	}
-	rig.setRunway(ctx, t, -time.Minute)
-	counts := freshLineageCounts(ctx, t)
-	deliver(ctx, t, rig.actor, typedEnd(1))
-	waitUntil(t, 5*time.Second, func() bool { return rig.provider.callCount() == 1 })
-	if got := countDelta(counts, freshLineageCounts(ctx, t)); len(got) != 1 || got[string(sandbox.LineageCauseTurnInterrupted)] != 1 {
-		t.Fatalf("fresh lineages counted %v, want turn_interrupted once, never carried", got)
-	}
-	all := runwaySessionWarnings(ctx, t, rig.pool, rig.sessionID)
-	if len(all) != 1 || !strings.HasPrefix(all[0].messageID, turnInterruptedMessageIDPrefix) {
-		t.Fatalf("warnings %+v, want the interruption's alone: one notice for the lost context", all)
-	}
-	rig.bootGen(ctx, t, 2)
-	prompts := sentPromptsOf(t, rig.commander)
-	if len(prompts) != 2 || prompts[1].Gen != 2 {
-		t.Fatalf("prompts %+v, want the turn re-sent to gen 2", prompts)
-	}
-	text := prompts[1].Text
-	rest := continuity.Separator + turn.PromptWithInterruptionContext(interruptionPrompt, turn.InterruptionReasonSandboxLifetime)
-	if !strings.HasPrefix(text, continuity.LineHeader) || !strings.HasSuffix(text, rest) || len(text) == len(rest) ||
-		strings.Count(text, turn.InterruptionContextHeader) != 1 {
-		t.Fatalf("re-sent text = %q, want the recap, then the context, then the prompt", text)
+	for _, tc := range []struct {
+		name  string
+		fresh bool
+	}{
+		{name: "fresh spawn: the lineage notice, once", fresh: true},
+		{name: "restored: no lineage notice"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newInterruptionRig(ctx, t, runwayRigOptions{})
+			if tc.fresh {
+				if _, err := rig.pool.Exec(ctx, `UPDATE sandboxes SET snapshot_id = NULL, snapshot_provenance_id = NULL, snapshot_minted_at = NULL WHERE session_id = $1`, rig.sessionID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rig.setRunway(ctx, t, -time.Minute)
+			counts := freshLineageCounts(ctx, t)
+			deliver(ctx, t, rig.actor, typedEnd(1))
+			waitUntil(t, 5*time.Second, func() bool { return rig.provider.callCount()+rig.provider.restoreCallCount() == 1 })
+			counted := countDelta(counts, freshLineageCounts(ctx, t))
+			all := runwaySessionWarnings(ctx, t, rig.pool, rig.sessionID)
+			withContext := turn.PromptWithInterruptionContext(interruptionPrompt, turn.InterruptionReasonSandboxLifetime)
+			if !tc.fresh {
+				if rig.provider.restoreCallCount() != 1 || len(counted) != 0 {
+					t.Fatalf("restores %d, fresh lineages counted %v; want a restore, no fresh lineage", rig.provider.restoreCallCount(), counted)
+				}
+				if len(all) != 1 || all[0].messageID != turnInterruptedMessageID(rig.turnID, 1) {
+					t.Fatalf("warnings %+v, want the interruption's alone: a restore announces no lost context", all)
+				}
+				rig.bootGen(ctx, t, 2)
+				if prompts := sentPromptsOf(t, rig.commander); len(prompts) != 2 || prompts[1].Gen != 2 || prompts[1].Text != withContext {
+					t.Fatalf("prompts %+v, want the turn re-sent to gen 2 with the context and no recap", prompts)
+				}
+				return
+			}
+			if len(counted) != 1 || counted[string(sandbox.LineageCauseNoSnapshot)] != 1 {
+				t.Fatalf("fresh lineages counted %v, want no_snapshot once, announced", counted)
+			}
+			if len(all) != 2 || all[0].messageID != turnInterruptedMessageID(rig.turnID, 1) || all[0].gen != 1 ||
+				all[1].messageID != lineageNoticeMessageID(2) || all[1].gen != 2 {
+				t.Fatalf("warnings %+v, want the interruption's at gen 1 and one lineage notice at gen 2", all)
+			}
+			rig.bootGen(ctx, t, 2)
+			prompts := sentPromptsOf(t, rig.commander)
+			if len(prompts) != 2 || prompts[1].Gen != 2 {
+				t.Fatalf("prompts %+v, want the turn re-sent to gen 2", prompts)
+			}
+			text := prompts[1].Text
+			rest := continuity.Separator + withContext
+			if !strings.HasPrefix(text, continuity.LineHeader) || !strings.HasSuffix(text, rest) || len(text) == len(rest) ||
+				strings.Count(text, turn.InterruptionContextHeader) != 1 {
+				t.Fatalf("re-sent text = %q, want the recap, then the context, then the prompt", text)
+			}
+		})
 	}
 }
 

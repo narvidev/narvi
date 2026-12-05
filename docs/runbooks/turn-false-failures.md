@@ -82,9 +82,12 @@ leaves instead:
 - `turn_sandbox_lost_total{deadline}`: every sandbox declared dead at its
   terminal grace while a turn ran on it, by its deadline at that moment --
   `passed` (recorded as an interruption), `ahead` or `unknown` (ordinary
-  turn recovery: the turn is sent again with no warning). A steady rate of
-  `ahead` is a provider stopping sandboxes before their stated lifetime,
-  worth raising with it.
+  turn recovery: the turn is sent again with no warning). `ahead` counts
+  every sandbox lost before its deadline while a turn ran on it, whatever
+  silenced it: an agent crash, an out-of-memory kill, a network partition,
+  or a provider stopping it early. A steady rate of it is worth tracing,
+  starting from the sandbox and agent logs, before taking it to the
+  provider.
 
 Such a turn ends only by its own end on a replacement, or by its
 `turn_deadline`, which still counts from its first dispatch: a turn whose
