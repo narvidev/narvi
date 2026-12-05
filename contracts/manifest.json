@@ -1,5 +1,5 @@
 {
-  "version": "1.31.0",
+  "version": "1.32.0",
   "surfaces": [
     {
       "path": "rest/v1/dtos.schema.json",
@@ -28,6 +28,8 @@
     }
   ],
   "openEnums": [
+    "rest/v1/dtos.schema.json#/$defs/PlatformSwitch/properties/name",
+    "rest/v1/dtos.schema.json#/$defs/PlatformSwitch/properties/impliedOffBy",
     "rest/v1/dtos.schema.json#/$defs/Session/properties/status",
     "rest/v1/dtos.schema.json#/$defs/Plan/properties/status",
     "rest/v1/dtos.schema.json#/$defs/PlanActionResponse/properties/status",

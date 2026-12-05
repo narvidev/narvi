@@ -206,7 +206,7 @@ func mountTestRouteWithAuth(t testing.TB, cfg Config, enabled bool, authGate fun
 	router := chi.NewRouter()
 	router.Route("/mcp", func(r chi.Router) {
 		r.Use(originGate)
-		r.Use(RequireEnabled(enabled))
+		r.Use(RequireEnabled(enabled, switchOn))
 		r.Use(authGate)
 		r.Post("/", mcpHandler.ServeHTTP)
 	})

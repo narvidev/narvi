@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/domain/mcpclient"
+	"github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -104,6 +106,28 @@ func testBearerConfig() MCPBearerConfig {
 	}
 }
 
+// fakeMechanismSwitches narrows the environment's mechanisms by a fixed
+// set of runtime offs, as platformswitch.Reader.MCPMechanisms folds them.
+type fakeMechanismSwitches struct {
+	offs platformswitch.Offs
+	read bool
+	// refusals, when set, records each RefuseClient call.
+	refusals *[]string
+}
+
+func (f fakeMechanismSwitches) MCPMechanisms(_ context.Context, env mcpclient.Mechanisms) (mcpclient.Mechanisms, bool) {
+	return mcpclient.Mechanisms{
+		MetadataDocuments:   platformswitch.Effective(platformswitch.MCPCIMD, env.MetadataDocuments, f.offs, f.read),
+		DynamicRegistration: platformswitch.Effective(platformswitch.MCPDCR, env.DynamicRegistration, f.offs, f.read),
+	}, f.read
+}
+
+func (f fakeMechanismSwitches) RefuseClient(_ context.Context, kind mcpclient.Kind, read bool, site platformswitch.Site) {
+	if f.refusals != nil {
+		*f.refusals = append(*f.refusals, fmt.Sprintf("%s %v %s", kind, read, site))
+	}
+}
+
 // seen records what reached the protected handler.
 type seen struct {
 	user    platform.AuthenticatedUser
@@ -172,6 +196,27 @@ func TestRequireMCPBearer_Table(t *testing.T) {
 		{name: "dynamic client, mechanism off by default", mutate: func(p *postgres.MCPAccessTokenPrincipal) { p.ClientKind = "dynamic" }, headers: bearer, wantStatus: http.StatusUnauthorized, wantInvalid: true},
 		{name: "dynamic client, mechanism on", mutate: func(p *postgres.MCPAccessTokenPrincipal) { p.ClientKind = "dynamic" }, configure: func(c *MCPBearerConfig) { c.ClientMechanisms.DynamicRegistration = true }, headers: bearer, wantStatus: http.StatusOK, wantPassThru: true},
 		{name: "pre-registered client with every other mechanism off", configure: func(c *MCPBearerConfig) { c.ClientMechanisms = mcpclient.Mechanisms{} }, headers: bearer, wantStatus: http.StatusOK, wantPassThru: true},
+		// Runtime offs (technical plan §40.2's amendment): the mechanisms
+		// are read through Switches on every call, narrowed, never widened.
+		{name: "metadata-document client, mechanism off at runtime", mutate: func(p *postgres.MCPAccessTokenPrincipal) { p.ClientKind = "metadata_document" }, configure: func(c *MCPBearerConfig) {
+			c.Switches = fakeMechanismSwitches{read: true, offs: platformswitch.Offs{platformswitch.MCPCIMD: true}}
+		}, headers: bearer, wantStatus: http.StatusUnauthorized, wantInvalid: true},
+		{name: "metadata-document client, runtime switches on", mutate: func(p *postgres.MCPAccessTokenPrincipal) { p.ClientKind = "metadata_document" }, configure: func(c *MCPBearerConfig) {
+			c.Switches = fakeMechanismSwitches{read: true}
+		}, headers: bearer, wantStatus: http.StatusOK, wantPassThru: true},
+		{name: "metadata-document client, runtime switches unreadable", mutate: func(p *postgres.MCPAccessTokenPrincipal) { p.ClientKind = "metadata_document" }, configure: func(c *MCPBearerConfig) {
+			c.Switches = fakeMechanismSwitches{read: false}
+		}, headers: bearer, wantStatus: http.StatusUnauthorized, wantInvalid: true},
+		{name: "pre-registered client, runtime switches unreadable", configure: func(c *MCPBearerConfig) {
+			c.Switches = fakeMechanismSwitches{read: false}
+		}, headers: bearer, wantStatus: http.StatusOK, wantPassThru: true},
+		{name: "dynamic client, mechanism off at runtime", mutate: func(p *postgres.MCPAccessTokenPrincipal) { p.ClientKind = "dynamic" }, configure: func(c *MCPBearerConfig) {
+			c.ClientMechanisms.DynamicRegistration = true
+			c.Switches = fakeMechanismSwitches{read: true, offs: platformswitch.Offs{platformswitch.MCPDCR: true}}
+		}, headers: bearer, wantStatus: http.StatusUnauthorized, wantInvalid: true},
+		{name: "dynamic client, off in the environment, nothing off at runtime", mutate: func(p *postgres.MCPAccessTokenPrincipal) { p.ClientKind = "dynamic" }, configure: func(c *MCPBearerConfig) {
+			c.Switches = fakeMechanismSwitches{read: true}
+		}, headers: bearer, wantStatus: http.StatusUnauthorized, wantInvalid: true},
 		{name: "grant for another resource", mutate: func(p *postgres.MCPAccessTokenPrincipal) { p.GrantResource = "https://other.example/mcp" }, headers: bearer, wantStatus: http.StatusUnauthorized, wantInvalid: true},
 		{name: "grant resource differs only by a trailing slash", mutate: func(p *postgres.MCPAccessTokenPrincipal) { p.GrantResource = testResource + "/" }, headers: bearer, wantStatus: http.StatusUnauthorized, wantInvalid: true},
 	}
@@ -328,6 +373,52 @@ func TestRequireMCPBearer_LastUsedCoalesced(t *testing.T) {
 			}
 			if touched := len(store.touches) == 1; touched != tc.wantTouch {
 				t.Fatalf("touches = %d, want touched=%v", len(store.touches), tc.wantTouch)
+			}
+		})
+	}
+}
+
+// TestRequireMCPBearer_CountsRuntimeRefusalOncePerCall pins when the gate
+// reports a runtime refusal (platform_switch_refused_total, technical plan
+// §40.2's amendment): once per call refused because the client's
+// mechanism is off at runtime, never for an accepted pre-registered
+// client, a call refused for another reason, or a mechanism the
+// environment has off.
+func TestRequireMCPBearer_CountsRuntimeRefusalOncePerCall(t *testing.T) {
+	t.Parallel()
+	bearer := map[string][]string{"Authorization": {"Bearer " + testBearerToken}}
+	for _, tc := range []struct {
+		name   string
+		kind   string
+		mutate func(*postgres.MCPAccessTokenPrincipal)
+		env    mcpclient.Mechanisms
+		offs   platformswitch.Offs
+		read   bool
+		want   []string
+	}{
+		{name: "metadata-document client off at runtime", kind: "metadata_document", env: mcpclient.Mechanisms{MetadataDocuments: true}, offs: platformswitch.Offs{platformswitch.MCPCIMD: true}, read: true, want: []string{"metadata_document true mcp_bearer"}},
+		{name: "unreadable", kind: "metadata_document", env: mcpclient.Mechanisms{MetadataDocuments: true}, read: false, want: []string{"metadata_document false mcp_bearer"}},
+		{name: "pre-registered client accepted", kind: "preregistered", env: mcpclient.Mechanisms{MetadataDocuments: true}, offs: platformswitch.Offs{platformswitch.MCPCIMD: true}, read: true},
+		{name: "refused for an expired token", kind: "metadata_document", mutate: func(p *postgres.MCPAccessTokenPrincipal) { p.TokenExpiresAt = time.Now().Add(-time.Second) }, env: mcpclient.Mechanisms{MetadataDocuments: true}, offs: platformswitch.Offs{platformswitch.MCPCIMD: true}, read: true},
+		{name: "off in the environment", kind: "dynamic", env: mcpclient.Mechanisms{MetadataDocuments: true}, read: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := &fakeTokenStore{rows: map[string]postgres.MCPAccessTokenPrincipal{}}
+			p := livePrincipal(t)
+			p.ClientKind = tc.kind
+			if tc.mutate != nil {
+				tc.mutate(&p)
+			}
+			store.set(testBearerToken, p)
+			var refusals []string
+			cfg := testBearerConfig()
+			cfg.ClientMechanisms = tc.env
+			cfg.Switches = fakeMechanismSwitches{offs: tc.offs, read: tc.read, refusals: &refusals}
+			var got seen
+			doBearer(RequireMCPBearer(store, cfg)(protectedHandler(&got)), bearer, "/mcp")
+			if len(refusals) != len(tc.want) || (len(tc.want) == 1 && refusals[0] != tc.want[0]) {
+				t.Fatalf("runtime refusals = %v, want %v", refusals, tc.want)
 			}
 		})
 	}

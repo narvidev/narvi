@@ -17,9 +17,11 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/autonomy"
+	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	domainautonomy "github.com/narvidev/narvi/internal/domain/autonomy"
 	domainoutbox "github.com/narvidev/narvi/internal/domain/outbox"
+	domainplatformswitch "github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -56,6 +58,13 @@ type Builder struct {
 	// pool: attempt holds the kinds freeze.go marks FreezeHolds while
 	// autonomy is frozen, and PumpOnce leaves them out of the lag gauge.
 	gate *autonomy.Gate
+
+	// switches reads the platform switches turned off at runtime (§40.2's
+	// amendment), built here from pool like gate: attempt holds a row
+	// whose surface's switch is off (surface.go), and PumpOnce claims
+	// those kinds in a lane of their own and leaves them out of the lag
+	// gauge.
+	switches *platformswitch.Reader
 
 	outboxLag        metric.Int64Gauge
 	outboxDueBacklog metric.Int64Gauge
@@ -104,7 +113,16 @@ func NewBuilder(store *postgres.OutboxStore, pool *pgxpool.Pool, notifiers map[p
 	if err := classifyFreeze(notifiers); err != nil {
 		return nil, err
 	}
+	// §40.2's amendment needs the same of every registered kind: which
+	// platform switch, if any, holds its delivery (surface.go).
+	if err := classifySurface(notifiers); err != nil {
+		return nil, err
+	}
 	gate, err := autonomy.NewGate(pool)
+	if err != nil {
+		return nil, fmt.Errorf("outboxworker: %w", err)
+	}
+	switches, err := platformswitch.NewReader(pool)
 	if err != nil {
 		return nil, fmt.Errorf("outboxworker: %w", err)
 	}
@@ -113,7 +131,7 @@ func NewBuilder(store *postgres.OutboxStore, pool *pgxpool.Pool, notifiers map[p
 
 	outboxLag, err := meter.Int64Gauge(
 		"outbox_lag_seconds",
-		metric.WithDescription("Age, in seconds, of the oldest still-due outbox row claimed at the start of the most recent pump tick (§5.3: outbox lag) -- zero when nothing was due. While autonomy is frozen (§40.2), the rows the freeze holds are left out."),
+		metric.WithDescription("Age, in seconds, of the oldest still-due outbox row claimed at the start of the most recent pump tick (§5.3: outbox lag) -- zero when nothing was due. While autonomy is frozen (§40.2), the rows the freeze holds are left out, and so are the rows a platform switch off at runtime holds."),
 		metric.WithUnit("s"),
 	)
 	if err != nil {
@@ -154,6 +172,7 @@ func NewBuilder(store *postgres.OutboxStore, pool *pgxpool.Pool, notifiers map[p
 		timeouts:         timeouts,
 		shutdown:         shutdown,
 		gate:             gate,
+		switches:         switches,
 		outboxLag:        outboxLag,
 		outboxDueBacklog: outboxDueBacklog,
 		deadLetterCount:  deadLetterCount,
@@ -250,30 +269,39 @@ func (b *Builder) Run(ctx context.Context) error {
 // every row of the batch not yet attempted is handed back without spending
 // its attempt (attempt's own first check).
 //
-// The tick reads the autonomy freeze (§40.2) once, before its claim, and
-// while it holds -- frozen, or a read that failed, since attempt then holds
-// those kinds as well -- two things change. The kinds the freeze holds
-// (freeze.go) are claimed in a lane of their own (claimBatch), so the rows
-// it holds, due again every AutonomyFreezeRecheckInterval, never take the
-// slots of the notifications behind them; and they are left out of
-// outbox_lag_seconds, since a held row's age grows with the freeze and
-// would read as a stuck outbox (OutboxLagHigh) though nothing is stuck. A
-// delivering row that is due is always claimed in its own lane, so the
-// gauge reads its age whenever there is one. Whether each held row is
-// held is still decided, and its skip recorded, at its own attempt.
+// The tick reads the autonomy freeze (§40.2) and the platform switches
+// turned off at runtime (§40.2's amendment) once each, before its claim.
+// While either holds a kind -- the freeze frozen or unreadable, since
+// attempt then holds its kinds as well; a switch off, implied off or
+// unreadable, holding the registered kinds of its surface (surface.go) --
+// two things change. The kinds held are claimed in lanes of their own
+// (lanes, claimBatch): the switch-held kinds, then the freeze-held kinds
+// but for those, each kind in one lane only, so the rows held, due again
+// every AutonomyFreezeRecheckInterval, never take the slots of the
+// notifications behind them; and they are left out of outbox_lag_seconds,
+// since a held row's age grows with the hold and would read as a stuck
+// outbox (OutboxLagHigh) though nothing is stuck. A delivering row that is
+// due is always claimed in its own lane, so the gauge reads its age
+// whenever there is one. Whether each held row is held is still decided,
+// and its skip recorded, at its own attempt: a tick whose read failed holds
+// nothing unless the attempt's own read fails too.
 func (b *Builder) PumpOnce(ctx context.Context) error {
 	frozen, freezeErr := b.gate.Frozen(ctx)
 	if freezeErr != nil {
 		platform.Logger(ctx).Warn("outboxworker: the autonomy freeze could not be read; the kinds it holds are claimed in their own lane this tick", "error", freezeErr)
 	}
-	holding := frozen || freezeErr != nil
+	offs, offsErr := b.switches.Offs(ctx)
+	if offsErr != nil {
+		platform.Logger(ctx).Warn("outboxworker: the platform switches could not be read; every switched kind is claimed in its own lane this tick", "error", offsErr)
+	}
+	tick := lanes(b.notifiers, frozen || freezeErr != nil, offs, offsErr == nil)
 
-	claimed, err := b.claimBatch(ctx, holding)
+	claimed, err := b.claimBatch(ctx, tick)
 	if err != nil {
 		return fmt.Errorf("outboxworker: claim batch: %w", err)
 	}
 
-	b.outboxLag.Record(ctx, lagSeconds(claimed, holding, time.Now()))
+	b.outboxLag.Record(ctx, lagSeconds(claimed, tick.held(), time.Now()))
 
 	if backlog, err := b.store.CountPending(ctx); err != nil {
 		platform.Logger(ctx).Error("outboxworker: count pending outbox backlog failed", "error", err)
@@ -290,19 +318,20 @@ func (b *Builder) PumpOnce(ctx context.Context) error {
 		}
 	}
 	if held > 0 {
-		platform.Logger(ctx).Info("outboxworker: deliveries held by the autonomy freeze this tick; each is due again after the recheck interval, its attempt not counted",
+		platform.Logger(ctx).Info("outboxworker: deliveries held by the autonomy freeze or a platform switch this tick; each is due again after the recheck interval, its attempt not counted",
 			"outcome", domainautonomy.OutcomeSkipped, "held", held, "recheck_interval", b.timeouts.AutonomyFreezeRecheckInterval)
 	}
 	return nil
 }
 
 // lagSeconds is outbox_lag_seconds for one tick: the age at now of the
-// oldest row claimed, zero when none was -- leaving out, when holding, the
-// rows of the kinds the autonomy freeze holds.
-func lagSeconds(claimed []sqlcgen.Outbox, holding bool, now time.Time) int64 {
+// oldest row claimed, zero when none was -- leaving out the rows of the
+// kinds held this tick (tickLanes.held), by the autonomy freeze or a
+// platform switch.
+func lagSeconds(claimed []sqlcgen.Outbox, held map[string]bool, now time.Time) int64 {
 	var oldest time.Time
 	for _, row := range claimed {
-		if holding && freezeOf(ports.NotificationKind(row.Kind)).class == FreezeHolds {
+		if held[row.Kind] {
 			continue
 		}
 		if row.CreatedAt.Valid && (oldest.IsZero() || row.CreatedAt.Time.Before(oldest)) {
@@ -363,17 +392,18 @@ func newOutcomeContext(worker context.Context, bound time.Duration) (context.Con
 // shape. PumpOnce records the outbox_lag_seconds gauge for this tick from
 // the claimed rows' CreatedAt.
 //
-// While holding (PumpOnce's read of the autonomy freeze, §40.2) the batch
-// is two lanes, each up to pumpBatchSize oldest-due-first: the kinds the
-// freeze does not hold, then the kinds it holds. Scheduling only: every due
-// row of a held kind is still claimed in its lane and decided at its own
-// attempt, so no row is passed over unrecorded, and a notification never
-// waits behind rows the freeze is holding. Each lane names its kinds
-// (deliveringKinds, heldKinds), so it reads only its own due rows through
-// the outbox's (kind, next_attempt_at) index. A row of a kind this binary
-// does not declare -- one a newer binary enqueued -- is in neither lane, so
-// it waits while the freeze holds; it is one this binary could not deliver
-// anyway, and the single batch claims it again once the freeze lifts.
+// While anything is held (PumpOnce's lanes: the autonomy freeze, §40.2, or
+// a platform switch, §40.2's amendment) the batch is up to three lanes,
+// each up to pumpBatchSize oldest-due-first: the delivering kinds, then the
+// kinds a switch holds, then the kinds the freeze holds. Scheduling only:
+// every due row of a held kind is still claimed in its lane and decided at
+// its own attempt, so no row is passed over unrecorded, and a notification
+// never waits behind rows being held. Each lane names its kinds, so it
+// reads only its own due rows through the outbox's (kind, next_attempt_at)
+// index. A row of a kind this binary does not declare -- one a newer binary
+// enqueued -- is in no lane, so it waits while anything is held; it is one
+// this binary could not deliver anyway, and the single batch claims it
+// again once nothing is.
 //
 // The single now := time.Now() below is shared across every row in this
 // batch (up to pumpBatchSize), so every claimed row's own next_attempt_at
@@ -386,7 +416,7 @@ func newOutcomeContext(worker context.Context, bound time.Duration) (context.Con
 // immediately before the real delivery call -- this batch-level claim
 // below only ever needs to survive up to the moment attempt() runs for
 // that row, not the whole batch's own worst-case sequential duration.
-func (b *Builder) claimBatch(ctx context.Context, holding bool) ([]sqlcgen.Outbox, error) {
+func (b *Builder) claimBatch(ctx context.Context, tick tickLanes) ([]sqlcgen.Outbox, error) {
 	conn, err := b.pool.Acquire(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("acquire connection: %w", err)
@@ -402,23 +432,29 @@ func (b *Builder) claimBatch(ctx context.Context, holding bool) ([]sqlcgen.Outbo
 	txStore := b.store.WithTx(tx)
 
 	var due []sqlcgen.Outbox
-	if !holding {
+	if tick.single() {
 		due, err = txStore.ListDuePending(ctx, pumpBatchSize)
 		if err != nil {
 			return nil, fmt.Errorf("list due outbox entries: %w", err)
 		}
 	} else {
-		delivering, err := txStore.ListDuePendingOfKinds(ctx, pumpBatchSize, deliveringKinds())
-		if err != nil {
-			return nil, fmt.Errorf("list due outbox entries of the delivering kinds: %w", err)
+		for _, lane := range []struct {
+			name  string
+			kinds []string
+		}{
+			{"delivering", tick.delivering},
+			{"switch-held", tick.switchHeld},
+			{"freeze-held", tick.freezeHeld},
+		} {
+			if len(lane.kinds) == 0 {
+				continue
+			}
+			rows, err := txStore.ListDuePendingOfKinds(ctx, pumpBatchSize, lane.kinds)
+			if err != nil {
+				return nil, fmt.Errorf("list due outbox entries of the %s kinds: %w", lane.name, err)
+			}
+			due = append(due, rows...)
 		}
-		held, err := txStore.ListDuePendingOfKinds(ctx, pumpBatchSize, heldKinds())
-		if err != nil {
-			return nil, fmt.Errorf("list due outbox entries of the held kinds: %w", err)
-		}
-		due = make([]sqlcgen.Outbox, 0, len(delivering)+len(held))
-		due = append(due, delivering...)
-		due = append(due, held...)
 	}
 
 	now := time.Now()
@@ -487,12 +523,15 @@ func (b *Builder) claimBatch(ctx context.Context, holding bool) ([]sqlcgen.Outbo
 // is written on outcomeCtx (newOutcomeContext), never on ctx, so a
 // shutdown that begins after either reading does not cancel the write.
 //
-// The autonomy freeze (§40.2) is read once the claim is renewed, for the
-// kinds freeze.go marks FreezeHolds, before the shadow check: a held row
-// reaches neither the world nor the suppression ledger until the freeze
-// lifts (holdFrozen). A row stamped suppressed_in_shadow at enqueue is
-// never held: by §30.8 it can only end in the ledger, so its delivery
-// starts nothing. attempt returns true for a row it held.
+// Once the claim is renewed, the platform switch of the row's surface
+// (surface.go, §40.2's amendment) is read, then the autonomy freeze (§40.2)
+// for the kinds freeze.go marks FreezeHolds, both before the shadow check:
+// a held row reaches neither the world nor the suppression ledger until
+// the switch is back on and the freeze lifts (hold). The notifier lookup
+// comes first, so a surface the environment has off still dead-letters. A
+// row stamped suppressed_in_shadow at enqueue is never held by either: by
+// §30.8 it can only end in the ledger, so its delivery reaches no surface
+// and starts nothing. attempt returns true for a row it held.
 func (b *Builder) attempt(ctx, outcomeCtx context.Context, row sqlcgen.Outbox) (held bool) {
 	var correlationID string
 	if row.CorrelationID != nil {
@@ -549,6 +588,20 @@ func (b *Builder) attempt(ctx, outcomeCtx context.Context, row sqlcgen.Outbox) (
 	}
 	row = renewed
 
+	// §40.2's amendment: a row whose surface's platform switch is off at
+	// runtime -- turned off, implied off, or unreadable -- is held, whatever
+	// the freeze, and before the freeze is read: a row both hold is held
+	// once, here. A registered kind's surface is configured by
+	// construction (its notifier exists). Except a row born in shadow, for
+	// the reason the freeze's block below gives: its delivery reaches no
+	// surface.
+	if s, gated := SurfaceOf(ports.NotificationKind(row.Kind)); gated && !row.SuppressedInShadow {
+		if !b.switches.On(ctx, s, true, domainplatformswitch.SiteOutbox, "outbox_id", row.ID.String(), "kind", row.Kind) {
+			b.hold(outcomeCtx, logger, row, fmt.Sprintf("skipped (platform switch %s off): the platform switch, or a read of it that failed, holds this delivery; attempt not counted", s))
+			return true
+		}
+	}
+
 	// §40.2: a kind whose delivery is itself an automatic action is held
 	// while autonomy is frozen, before the shadow check below -- a held row
 	// is not delivered to the ledger either. A freeze read that fails holds
@@ -566,7 +619,7 @@ func (b *Builder) attempt(ctx, outcomeCtx context.Context, row sqlcgen.Outbox) (
 	// been demoted since may still find it live again before it delivers.
 	if entry := freezeOf(ports.NotificationKind(row.Kind)); entry.class == FreezeHolds && !row.SuppressedInShadow {
 		if skip, reason := b.gate.Check(ctx, entry.site, "outbox_id", row.ID.String(), "kind", row.Kind); skip {
-			b.holdFrozen(outcomeCtx, logger, row, reason)
+			b.hold(outcomeCtx, logger, row, fmt.Sprintf("skipped (%s): the autonomy freeze holds this delivery; attempt not counted", reason))
 			return true
 		}
 	}
@@ -644,30 +697,30 @@ func (b *Builder) attempt(ctx, outcomeCtx context.Context, row sqlcgen.Outbox) (
 	return false
 }
 
-// holdFrozen records a delivery the autonomy freeze held (§40.2): the row
-// stays pending, its attempt -- which the claim counted -- is given back
-// (DeferOutboxEntry, a compare-and-swap on the renewed claim, so it never
-// takes back an attempt another builder's claim counted), its run of
-// shutdown interruptions is left as it was, and it is due again
-// AutonomyFreezeRecheckInterval from now. last_error says it was skipped,
-// and why; attempts not moving is what tells it from a failure. Nothing
-// else is written: no branch, no session, no rewrite, no dead letter.
-// Written on the tick's outcome context, like every outcome.
-func (b *Builder) holdFrozen(ctx context.Context, logger *slog.Logger, row sqlcgen.Outbox, reason domainautonomy.SkipReason) {
-	lastError := fmt.Sprintf("skipped (%s): the autonomy freeze holds this delivery; attempt not counted", reason)
+// hold records a delivery the autonomy freeze (§40.2) or a platform switch
+// (§40.2's amendment) held: the row stays pending, its attempt -- which the
+// claim counted -- is given back (DeferOutboxEntry, a compare-and-swap on
+// the renewed claim, so it never takes back an attempt another builder's
+// claim counted), its run of shutdown interruptions is left as it was, and
+// it is due again AutonomyFreezeRecheckInterval from now. lastError says
+// it was skipped, and why; attempts not moving is what tells it from a
+// failure. Nothing else is written: no branch, no session, no rewrite, no
+// message, no dead letter. Written on the tick's outcome context, like
+// every outcome.
+func (b *Builder) hold(ctx context.Context, logger *slog.Logger, row sqlcgen.Outbox, lastError string) {
 	if _, err := b.store.Defer(ctx, row.ID,
 		pgtype.Timestamptz{Time: time.Now().Add(b.timeouts.AutonomyFreezeRecheckInterval), Valid: true},
 		row.NextAttemptAt, // CAS: the claim this attempt renewed.
 		&lastError, row.ConsecutiveInterruptions,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			logger.Warn("outboxworker: hold for the autonomy freeze no-op: row no longer pending or claimed by another builder since")
+			logger.Warn("outboxworker: hold no-op: row no longer pending or claimed by another builder since")
 			return
 		}
-		logger.Error("outboxworker: hold for the autonomy freeze failed", "error", err)
+		logger.Error("outboxworker: hold failed", "error", err)
 		return
 	}
-	logger.Debug("outboxworker: delivery held by the autonomy freeze", "outcome", domainautonomy.OutcomeSkipped, "reason", string(reason))
+	logger.Debug("outboxworker: delivery held", "outcome", domainautonomy.OutcomeSkipped, "last_error", lastError)
 }
 
 // deliverToLedger records §30.6/§30.8's own terminal mark: row's own

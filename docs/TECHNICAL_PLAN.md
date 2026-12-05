@@ -807,6 +807,8 @@ Revoking a repository's eligibility and restoring it are one admin-only action (
 
 Freezing autonomy platform-wide and lifting the freeze (§40.2) are one admin-only action (`manage_autonomy_freeze`), audited as `autonomy.frozen` and `autonomy.unfrozen` in the change's own transaction. Reading the freeze is not: every role reads it (`view_sessions`), since the decision inbox shows every role the same banner (§16.1).
 
+Turning a platform switch off at runtime and clearing it (§40.2's amendment) are one admin-only action (`manage_platform_switches`), audited as `platform_switch.turned_off` and `platform_switch.cleared` in the change's own transaction. The routes take only a cookie session, and refuse a request carrying an MCP grant, so an agent-held administrator credential never changes a switch. Reading the switches is not this action: every role reads them (`view_sessions`), so anyone can see why a surface is quiet.
+
 Setting, raising, lowering and clearing a session spend cap (§40.1) are one admin-only action (`set_session_spend_cap`), for a repository's cap (`PUT /api/repos/{owner}/{repo}/session-spend-cap`) and an automation's (`PUT /api/automations/{automationID}/session-spend-cap`) alike, each write audited as `session_spend_cap.set`, naming the cap it replaced, in its own transaction. The automation's cap is stricter than the automation's other writes, which a maintainer may make: it takes precedence over its repositories' caps, so a maintainer who could set it could lift a cap an administrator set.
 
 Stopping on own/joined sessions is owner decision O1 (default taken 2026-09-29, open to revision): a member can already start and prompt that work, and a stop only ever reduces what runs. Stopping a session also stops every session it started (§3.3), authorized by the one check on the session named. Resuming stays admin/maintainer only; in practice a person resumes a stopped session by prompting it, approving its plan, or approving or revising a workflow step awaiting their decision, each under its own permission (§3.3).
@@ -8215,6 +8217,37 @@ required reason, in one audited write; off behaves as the environment's off, cle
 the environment's value and never beyond, a delivery whose surface's outbound is off at runtime (GitHub's under GitHub outbound, Slack's and Linear's under their ingress, on which their outbound rides) is held as the freeze holds its kinds, and a failed read, a snapshot past its bound, and a process that has not read it yet read as off.
 `NARVI_ROLLOUT_MODE` and `NARVI_SHADOW_MODE` stay boot-time, and per-repository switches stay in
 `repo_settings`.
+
+*As shipped (ingress, the MCP surface and the outbox; GitHub outbound's bot-call sites follow).* A
+runtime off is a row of `platform_switch_off` (migration 000183), one per switch turned off, with its
+when, who and why; there is no "on" column, so nothing stored can widen the configuration, and a
+clear deletes the row. Every gate reads the table with no cache — a scan of at most seven rows,
+affordable per request for all seven switches, so no snapshot ships and no timeout bounds one — and
+folds it in one pure function (`internal/domain/platformswitch.Effective`): on only when configured,
+read, not turned off, and not implied off; GitHub outbound off implies GitHub ingress off, derived and
+never written as a second row. Refusals are counted on `platform_switch_refused_total{switch, site,
+reason}` (reason `off` or `unreadable`). Ingress: each webhook route the environment mounts, and the
+Linear installation routes, sit behind a gate that answers `http.NotFound` before any signature check,
+byte for byte an unmounted route's answer. MCP: the 503 gate of `/mcp`, `/oauth/*` and both discovery
+documents, and of `/oauth/register` for dynamic registration, reads the switch per request; the two
+client-registration mechanisms are read through the same reader by the authorization server and the
+bearer gate, so a client registered through a mechanism turned off is refused on its next call and
+back once cleared, and the authorization server's metadata stops advertising it; the Settings routes
+that list and revoke authorizations stay ungated. Outbox: every kind names its switch in a table
+`NewBuilder` checks (Slack's six kinds Slack ingress, Linear's five Linear ingress, GitHub's ten and
+RWX preview dispatch GitHub outbound, blob deletion none); a tick claims three disjoint lanes —
+switch-held, then freeze-held but for those, then delivering — and leaves both held lanes out of the
+lag gauge; the attempt reads the switch after the notifier lookup and the claim's renewal and before
+the freeze and the shadow check, holds the row with its attempt given back, due again
+`AutonomyFreezeRecheckInterval` later, never dead-lettered, and never holds a row born in shadow. A
+surface the environment has off still has no notifier, and its rows dead-letter as before. The
+administrator's routes are `GET /api/platform-switches` (every role), `POST
+/api/platform-switches/{switch}/off` with a reason and `POST /api/platform-switches/{switch}/clear`
+(`manage_platform_switches`, admin only, cookie sessions only, refused with an MCP grant), each audited
+as `platform_switch.turned_off` or `platform_switch.cleared`, resource `platform`/`<switch>`, in the
+change's own transaction; a second off and a clear of a switch not off answer 409, and so does GitHub
+outbound until its bot-call sites read the switch. A previous binary never reads the table: a rolling
+deploy's old replicas ignore a runtime off, and a rollback lifts every one.
 
 ### 40.3 Session bounds: turns and wall-clock
 
