@@ -3,7 +3,7 @@
 // split (automationFormat.ts, settingsFormat.ts): render logic that does not
 // need React lives here, so it can be unit-tested without rendering
 // anything.
-import type { WorkflowBinding, WorkflowDefinition, WorkflowEdge } from '@narvi/contracts/rest-dtos'
+import type { WorkflowBinding, WorkflowDefinition, WorkflowEdge, WorkflowStepDefinition } from '@narvi/contracts/rest-dtos'
 
 /** WORKFLOW_LANES is the closed 3-value Lane enum on the wire (§25.4: internal/domain/workflow.Lane) -- the same fixed vocabulary every lane picker in this file iterates over. */
 export const WORKFLOW_LANES = ['review', 'request', 'plan'] as const
@@ -132,6 +132,28 @@ export function structuralRefusalFor(definition: Pick<WorkflowDefinition, 'editR
 export function nextStepOrder(orders: readonly number[]): number {
   return orders.length === 0 ? 1 : Math.max(...orders) + 1
 }
+
+/** WorkflowDraft is the one local document the editor mutates and Save sends whole (§25.10: a definition is one document, PUT takes its complete desired state). */
+export interface WorkflowDraft {
+  name: string
+  steps: WorkflowStepDefinition[]
+}
+
+/** draftFromDefinition loads a saved document into the editor's draft -- on a selection, on a version bump, and from a save's own answer. Every step field is copied as the server sent it, requiresOutcome included, so a step saved as requiring an outcome report opens with its toggle on. */
+export function draftFromDefinition(definition: Pick<WorkflowDefinition, 'name' | 'steps'>): WorkflowDraft {
+  return { name: definition.name, steps: structuredClone(definition.steps ?? []) }
+}
+
+/** patchStep returns draft with patch applied to the one step whose id is stepId -- every step-panel control edits the draft through it. */
+export function patchStep(draft: WorkflowDraft, stepId: string, patch: Partial<WorkflowStepDefinition>): WorkflowDraft {
+  return { ...draft, steps: draft.steps.map((s) => (s.id === stepId ? { ...s, ...patch } : s)) }
+}
+
+/** REQUIRES_OUTCOME_HELP is the step panel's one line on what "Requires an outcome report" does (technical plan §36.2), in the operator's terms: the step-outcome tool's block in the prompt, the one reminder, then the backstop finishing the step with outcome blocked. */
+export const REQUIRES_OUTCOME_HELP = "The step's agent is asked to report the step's outcome. If it ends without one, it is reminded once, then the step is marked blocked."
+
+/** BUILT_IN_REQUIRES_OUTCOME_REASON is why the toggle stays off and locked on a built-in definition: the server refuses a built-in step that requires an outcome report (ValidateDefinition, technical plan §36.2), whatever else makes the definition read-only. A duplicate is not built-in, so it can. */
+export const BUILT_IN_REQUIRES_OUTCOME_REASON = 'A built-in workflow never requires an outcome report. Duplicate it to require one on a step.'
 
 /** refusalChipLabel names each edit refusal in one or two words -- exhaustive over StructuralRefusalKind so a new reason is a compile error rather than a silent fallback to someone else's label. */
 export function refusalChipLabel(kind: StructuralRefusalKind): string {
