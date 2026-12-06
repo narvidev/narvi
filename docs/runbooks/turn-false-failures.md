@@ -111,12 +111,26 @@ on an existing review session) that ended without an answer records
 request. None of these is a false failure, and none is ever rewritten by
 a verdict that arrives later.
 
+A turn of a workflow step whose definition requires an outcome report
+(`workflow_step_definitions.requires_outcome`, `requiresOutcome` on the
+wire) is mandated the same way: one that completes without posting it
+through the step-outcome tool gets one follow-up asking for the report
+alone, its step attempt left running until the follow-up ends; a
+follow-up that misses too, or a reminder something dropped, records
+`step_outcome` and fails the turn, and the step finishes failed with
+outcome `blocked`, so the run takes its blocked edge or escalates. A
+step that does not require the report is never reminded and advances on
+an implicit `ok`. A review attempt of a mandated step that misses both
+gets one follow-up asking for both, and records `verdict` if it misses
+both again.
+
 ```json narvi-metrics
 {"metrics": ["turn_artifact_end_total"]}
 ```
 
 - `turn_artifact_end_total{contract, outcome}`: `contract` is `verdict`,
-  `answer` or `unknown` (the evidence could not be read); `outcome` is
+  `step_outcome`, `answer` or `unknown` (the evidence could not be read;
+  a decision about both contracts counts under `verdict`); `outcome` is
   `reminded`, `backstopped` (a follow-up missed), `reminder_dropped`,
   `answered`, `no_answer` or `unreadable`. A rising `unreadable` means the
   backstop is failing open: those turns ended as their agents reported.

@@ -2000,7 +2000,8 @@ Pure, no I/O, same discipline as every other `/internal/domain` package (CLAUDE.
   invented alongside it.
 - `WorkflowDefinition{ID, Lane, Name, IsBuiltIn, Version, Steps}`, `StepDefinition{ID, Order, Kind,
   ModelID *string, PromptTemplate, ExecutionScope (same_session|child_session),
-  ConversationContinuity (continue|fresh), HITLBefore/HITLAfter, Edges}`.
+  ConversationContinuity (continue|fresh), HITLBefore/HITLAfter, RequiresOutcome, Edges}` --
+  `RequiresOutcome` (§36.2's amendment) mandates the step-outcome report below.
 - `StepOutcomeStatus` — a closed 3-value enum (`ok`/`needs_fix`/`blocked`), the same discipline
   `review.Shippable` already establishes for its own 3-value enum. This is a **distinct axis from
   `Shippable`** — an edge never conditions on anything but this fixed vocabulary, and `Shippable`
@@ -2075,7 +2076,9 @@ Typed handoff between steps, never re-parsed free text — the same discipline
 generic step-outcome-posting tool, structurally identical to the existing verdict-posting tool
 (`internal/domain/reviewpost`): `{status: ok|needs_fix|blocked, summary (advisory, never
 re-parsed), structuredPayload: json.RawMessage}`. For the audit step specifically, this schema
-reuses `review.Verdict` + `reviewpost.Finding[]` in full rather than reinventing them.
+reuses `review.Verdict` + `reviewpost.Finding[]` in full rather than reinventing them. A step whose
+definition sets `RequiresOutcome` is mandated to call it: its dispatched prompt carries the tool's
+instructions, and a turn that completes without the report is failed after one reminder (§36.2).
 
 Concurrency: the common case (same session) hangs off the transaction the session actor already
 has open. A step running in a child session is observed by a DIFFERENT actor than the one owning
@@ -2178,8 +2181,9 @@ every run whose step ends while frozen.
 
 New schema-first entities in `contracts/rest/v1/dtos.schema.json`: `WorkflowDefinition`/
 `WorkflowStepDefinition`/`Edges`, `WorkflowBinding`, `WorkflowRun`/`WorkflowStepRun` (read-only),
-`WorkflowStepDecideRequest`/`Response`. An optional `canvasPosition {x, y}`, opaque server-side. No
-SESSION_CONFIG change, no `AgentRuntime` change.
+`WorkflowStepDecideRequest`/`Response`. An optional `canvasPosition {x, y}`, opaque server-side, and
+an optional `requiresOutcome` boolean (§36.2, contracts 1.33.0). No SESSION_CONFIG change, no
+`AgentRuntime` change.
 
 **Routes (amendment — these were never specified, and the omission was load-bearing).** The
 subsections above define the DTOs and the RBAC actions but never say through what endpoints either
@@ -7762,6 +7766,29 @@ tells its requester through the verdict outbox: one comment, no risk level, the 
 decision is logged once and counted on `turn_artifact_end_total{contract, outcome}` once it has
 committed. Nothing writes a turn's status or `missing_artifact` after its terminal commit: a verdict
 that arrives later is stamped and recorded as data.
+
+**As built, for the step-outcome contract.** A step's mandate is an explicit flag on its definition,
+`workflow_step_definitions.requires_outcome` (false by default and on every built-in, which
+`ValidateDefinition` refuses to mandate), exposed as the optional `requiresOutcome` (contracts 1.33.0).
+The workflow engine appends the step-outcome tool's block (`workflow.RenderStepOutcomeToolBlock`: the
+session's `/workflow/step-outcome` endpoint behind the upload tool's placeholders, which every deployed
+agent already substitutes, the closed status vocabulary and what a missing report costs) to the
+dispatched prompt of the step's tracked attempt only -- a turn resolved against the step but untracked
+carries nothing, so an owed review request's re-run that takes over a moved attempt is told nothing and
+its first miss is reminded with the block. The evidence is read in the same savepoint, for any session
+and not only a review session: the running attempt the turn is attributed to, under a `FOR NO KEY
+UPDATE` lock the step-outcome tool's write also takes, whether its step requires the report, and whether
+one was posted onto it. Attribution is one query change: `GetLiveWorkflowStepRunByTurnID` resolves a
+follow-up (`reminder_of`) to the reminded turn's attempt, which serves `OnTurnCompleted`, the refusal and
+the withdrawal hooks alike. `OnTurnCompleted` returns early for a turn with an open follow-up, so the
+attempt stays running and the follow-up's report lands on it through the unchanged endpoint; the
+follow-up's end then finishes it -- a posted outcome wins and routes on its own edge, its summary the
+next step's input, and a follow-up failed for the missing report finishes it failed with outcome
+`blocked`. The same early return holds a workflow-tracked review attempt reminded for its verdict until
+its follow-up settles. A turn owing both artifacts gets one follow-up asking for both
+(`review.RenderVerdictReminderPrompt` followed by `workflow.RenderStepOutcomeReminderAddendum`), and
+records `verdict` when it misses both. A step reminder alone uses `workflow.RenderStepOutcomeReminderPrompt`.
+The canvas toggle follows.
 
 ### 36.3 Where it is read, and why not in the sandbox
 The detection is control-plane-side, at turn completion, over events this design already persists
