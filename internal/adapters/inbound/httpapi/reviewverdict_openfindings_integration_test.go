@@ -232,7 +232,7 @@ func TestPostReviewVerdict_RebuttedReReportNotCounted(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed the earlier finding: %v", err)
 	}
-	if _, err := findingsStore.MarkRebutted(ctx, repoFullName, 235, hash, "The value is redacted upstream of this call.", owner.ID); err != nil {
+	if _, err := findingsStore.MarkRebutted(ctx, repoFullName, 235, hash, "The value is redacted before this call.", owner.ID); err != nil {
 		t.Fatalf("rebut the earlier finding: %v", err)
 	}
 	seedHeadTurn(ctx, t, rig, session.ID, "sha-rebutted", autoapproval.CurrentPolicyVersion)

@@ -185,6 +185,7 @@ func TestRenderVerdictComment_NotCountedFindingsMarked(t *testing.T) {
 // comment this renderer produced before open findings were counted.
 func TestRenderVerdictComment_AutoVerdictBytesUnchanged(t *testing.T) {
 	in := validInput()
+	in.Digest.Summary = "Adds a retry helper around the token refresh call."
 	in.Digest.StackRisks = "Touches the token refresh path."
 
 	verdict, _, got := renderBuilt(in, nil)
@@ -199,7 +200,7 @@ func TestRenderVerdictComment_AutoVerdictBytesUnchanged(t *testing.T) {
 		"- **Shippable**: auto (server-computed)\n\n" +
 		"Looks good, minor nit.\n\n" +
 		"### What this PR does\n\n" +
-		"Adds a retry helper around the flaky upstream call.\n\n" +
+		"Adds a retry helper around the token refresh call.\n\n" +
 		"### Architecture choices\n\n" +
 		"_No architecture decisions reported for this review._\n\n" +
 		"### Risks to the stack\n\n" +
