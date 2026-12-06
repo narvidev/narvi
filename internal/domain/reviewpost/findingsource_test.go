@@ -382,10 +382,13 @@ func TestValidateVerdictInput_FindingSourceCheckedAfterLengthCaps(t *testing.T) 
 	}
 }
 
-// TestBuildVerdict_UnverifiedAdditionsNeverMoveTheClass: §26.1 composes
-// no finding into the Shippable class, and the plan does not add one, so
-// whether additions are checked, unverified or absent, the class and its
-// blockers are those of the same verdict with no additions at all.
+// TestBuildVerdict_UnverifiedAdditionsNeverMoveTheClass: BuildVerdict
+// reads the payload's findings for nothing -- the class counts open
+// findings only through the server's VerdictInput.OpenFindings, read from
+// the store (§26.1), where an unverified addition counts like any other
+// -- so whether the payload's additions are checked, unverified or absent,
+// the class and its blockers are those of the same verdict with no
+// additions at all.
 func TestBuildVerdict_UnverifiedAdditionsNeverMoveTheClass(t *testing.T) {
 	base := deepInputWithFindings(primaryFinding("p"))
 	base.CounterReviewCorroborated = true
@@ -414,7 +417,7 @@ func renderFindingsAppendix(findings []reviewpost.Finding) string {
 		Shippable:         review.ShippableAuto,
 	}
 	digest := reviewpost.Digest{Summary: "s", DescriptionAdequacy: review.DescriptionAdequacyOK, AdequacyExplanation: "ok"}
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), findings, digest, "why", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: findings}, digest, "why", "narvi-bot", reviewpost.LabelLowRisk)
 	start := strings.Index(got, "<details>")
 	end := strings.Index(got, "</details>")
 	return got[start:end]

@@ -77,6 +77,13 @@
 -- as the reviewer reported them, the third as the server resolved it
 -- (internal/domain/reviewpost.BuildSecondFactCheck). All three NULL when
 -- there was nothing to record.
+--
+-- reported_risk_level (§26.2 as amended, migrations/
+-- 000187_review_verdicts_reported_risk_level.up.sql) is the risk the
+-- reviewer reported, kept beside risk_level, which stores the verdict's
+-- derived risk (the reported one raised by the open findings, never
+-- lowered). NULL only on a row a binary before 000187 wrote, where the two
+-- were the same value.
 INSERT INTO review_verdicts (
     repo_full_name, pr_number, head_sha,
     risk_level, premise, blast_radius, files_changed, tests_coverage, docs_drift,
@@ -89,10 +96,25 @@ INSERT INTO review_verdicts (
     arch_decision_tags, arch_decision_roots,
     knowledge_mode, knowledge_influenced,
     base_ref, base_sha, ancestor_chain, policy_version, attempt_id,
-    additions_fact_check, additions_fact_check_killed, additions_check
+    additions_fact_check, additions_fact_check_killed, additions_check,
+    reported_risk_level
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, sqlc.narg('reported_risk_level'))
 RETURNING *;
+
+-- name: LockReviewVerdictPullRequest :exec
+-- The verdict endpoint's first statement in its transaction (§26.1): a
+-- transaction-scoped advisory lock keyed on (repository, pull request), so
+-- two overlapping verdict posts for one pull request serialize and the
+-- later one counts the earlier one's findings. The two-int4 form, whose key
+-- space never overlaps the single-bigint keys the session actors' ownership
+-- locks take (Postgres keeps the two forms apart); two repositories whose
+-- names hash alike only serialize their posts for the same PR number. Held
+-- until the transaction commits or rolls back. Only this endpoint takes it,
+-- always before any other lock its transaction takes, so no transaction
+-- ever holds another lock while waiting for it, and no wait cycle can
+-- include it.
+SELECT pg_advisory_xact_lock(hashtext(sqlc.arg(repo_full_name)::text), sqlc.arg(pr_number)::int4);
 
 -- name: GetLatestReviewVerdict :one
 -- The DISTINCT ON (repo, pr_number) ... reduction §21.1 specifies --

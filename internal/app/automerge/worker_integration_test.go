@@ -583,7 +583,7 @@ func (rs *automergeTestRig) seedEligiblePR(ctx context.Context, t *testing.T, re
 		ProposedShippable: review.ProposedShippableAuto,
 		FilesChanged:      3,
 	}
-	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 
 	// §30.8: ListLatestAutoApprovedInRepo now excludes any verdict whose
 	// own repo has not been promoted past the live_egress_promoted_at
@@ -714,6 +714,67 @@ func TestPumpOnce_Armed_MergesEligibleCandidate(t *testing.T) {
 	}
 	if total != 1 || contested != 0 {
 		t.Errorf("outcome counts = (total=%d, contested=%d), want (1, 0) -- the merge must record a 'confirmed' outcome", total, contested)
+	}
+}
+
+// TestPumpOnce_PromotedRepo_CountsOnlyLiveEraFindings pins the worker's
+// half of the live era (§30.8, §26.1): it reads the open findings through
+// the same tally as the inbox, the merge click and the verdict's class, so
+// in a promoted repository a finding only shadow saw (last published
+// before the promotion) does not hold back an eligible candidate, while a
+// finding published after the promotion does.
+func TestPumpOnce_PromotedRepo_CountsOnlyLiveEraFindings(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		shadowEra bool
+		wantMerge int
+	}{
+		{"a finding only shadow saw does not hold the merge", true, 1},
+		{"a finding published after the promotion holds it", false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newAutomergeTestRig(t)
+			ctx := context.Background()
+			const repoFullName = "acme/automerge-live-era"
+			findings := narvipg.NewReviewFindingStore(rig.pool)
+			seedFinding := func() {
+				t.Helper()
+				if _, err := findings.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
+					RepoFullName: repoFullName, PrNumber: 9, IdentityHash: "finding-9",
+					Severity: "high", FilePath: "internal/foo.go", Description: "a high finding",
+				}); err != nil {
+					t.Fatalf("seed finding: %v", err)
+				}
+			}
+			if tc.shadowEra {
+				seedFinding()
+				if _, err := rig.pool.Exec(ctx, `UPDATE review_findings SET first_seen_at = now() - interval '1 hour', last_seen_at = now() - interval '1 hour' WHERE repo_full_name = $1`, repoFullName); err != nil {
+					t.Fatalf("date the shadow-era finding: %v", err)
+				}
+			}
+			htmlURL := rig.seedEligiblePR(ctx, t, repoFullName, 9, "sha-9") // promotes the repository
+			if !tc.shadowEra {
+				seedFinding()
+			}
+			if _, err := rig.repoSettings.UpsertAutoMergeToggle(ctx, repoFullName, true); err != nil {
+				t.Fatalf("arm auto-merge: %v", err)
+			}
+			sc := &fakeAutoMergeSourceControl{
+				prsByKey: map[string]ports.OpenPR{
+					"acme/automerge-live-era#9": {
+						Owner: "acme", Repo: "automerge-live-era", Number: 9, HTMLURL: htmlURL,
+						HeadSHA: "sha-9", BaseRef: testEligibleBaseRef, BaseSHA: testEligibleBaseSHA, CIConclusion: ports.CIConclusionSuccess,
+					},
+				},
+				mergeSHA: "merged-commit-sha",
+			}
+			if err := rig.newWorker(t, sc).PumpOnce(ctx, time.Now()); err != nil {
+				t.Fatalf("PumpOnce() error = %v, want nil", err)
+			}
+			if got := sc.mergeCallCount(); got != tc.wantMerge {
+				t.Errorf("MergePR call count = %d, want %d", got, tc.wantMerge)
+			}
+		})
 	}
 }
 

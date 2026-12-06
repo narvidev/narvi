@@ -407,7 +407,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 			ProposedShippable: review.ProposedShippableAuto,
 			FilesChanged:      3,
 		}
-		verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+		verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 		if _, err := appreviewverdict.Insert(ctx, rs.deps.ReviewVerdict.ReviewVerdicts, rs.deps.ReviewVerdict.RepoSettings, false, repoFullName, int32(pr.Number), pr.HeadSHA, pgtype.UUID{}, verdict, reviewpost.Digest{Summary: "second, newer verdict whose recorded ancestor chain matches the live resolution"}, "", review.CounterReviewDone, reviewpost.FactCheckDone, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, verdictContext, pgtype.UUID{}); err != nil {
 			t.Fatalf("insert second verdict with a matching ancestor chain: %v", err)
 		}
@@ -444,7 +444,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 			ProposedShippable: review.ProposedShippableAuto,
 			FilesChanged:      3,
 		}
-		verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+		verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 		if _, err := appreviewverdict.Insert(ctx, rs.deps.ReviewVerdict.ReviewVerdicts, rs.deps.ReviewVerdict.RepoSettings, false, repoFullName, int32(pr.Number), pr.HeadSHA, pgtype.UUID{}, verdict, reviewpost.Digest{Summary: "second, newer verdict with a real ancestor chain"}, "", review.CounterReviewDone, reviewpost.FactCheckDone, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, verdictContext, pgtype.UUID{}); err != nil {
 			t.Fatalf("insert second verdict with a real ancestor chain: %v", err)
 		}
@@ -567,7 +567,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 			ProposedShippable: review.ProposedShippableAuto,
 			FilesChanged:      3,
 		}
-		verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+		verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 		if _, err := appreviewverdict.Insert(ctx, rs.deps.ReviewVerdict.ReviewVerdicts, rs.deps.ReviewVerdict.RepoSettings, false, repoFullName, int32(pr.Number), pr.HeadSHA, pgtype.UUID{}, verdict, reviewpost.Digest{Summary: "second, newer verdict whose ancestor chain has since advanced"}, "", review.CounterReviewDone, reviewpost.FactCheckDone, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, verdictContext, pgtype.UUID{}); err != nil {
 			t.Fatalf("insert second verdict with an advanced ancestor chain: %v", err)
 		}
@@ -627,7 +627,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 			ProposedShippable: review.ProposedShippableAuto,
 			FilesChanged:      3,
 		}
-		verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+		verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 		if _, err := appreviewverdict.Insert(ctx, rs.deps.ReviewVerdict.ReviewVerdicts, rs.deps.ReviewVerdict.RepoSettings, false, repoFullName, int32(pr.Number), pr.HeadSHA, pgtype.UUID{}, verdict, reviewpost.Digest{Summary: "second, newer verdict whose ancestor chain advanced, unconfirmed"}, "", review.CounterReviewDone, reviewpost.FactCheckDone, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, verdictContext, pgtype.UUID{}); err != nil {
 			t.Fatalf("insert second verdict with an advanced-but-unconfirmed ancestor chain: %v", err)
 		}
@@ -813,6 +813,43 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		}
 		if reason == "" {
 			t.Error("reason is empty, want a human-readable explanation")
+		}
+	})
+
+	// §30.8: after a promotion, the merge gate counts only the live era's
+	// findings, through the same tally as the verdict's class. A finding
+	// only shadow saw (last published before the promotion) no longer
+	// refuses the merge; one published after it does.
+	t.Run("PromotedRepo_ShadowEraFindingIgnored_LiveEraFindingRefused", func(t *testing.T) {
+		const repoFullName = "acme/revalidate-promoted"
+		findings := narvipg.NewReviewFindingStore(pool)
+		seedFinding := func(pr int, hash string) {
+			t.Helper()
+			if _, err := findings.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
+				RepoFullName: repoFullName, PrNumber: int32(pr), IdentityHash: hash,
+				Severity: "high", FilePath: "internal/foo.go", Description: "finding " + hash,
+			}); err != nil {
+				t.Fatalf("seed finding %s: %v", hash, err)
+			}
+		}
+		shadowPR := rs.eligiblePR(ctx, t, pool, actorGitHubID, repoFullName, 120)
+		livePR := rs.eligiblePR(ctx, t, pool, actorGitHubID, repoFullName, 121)
+		seedFinding(shadowPR.Number, "shadow-era")
+		if _, err := pool.Exec(ctx, `UPDATE review_findings SET first_seen_at = now() - interval '1 hour', last_seen_at = now() - interval '1 hour' WHERE repo_full_name = $1 AND identity_hash = 'shadow-era'`, repoFullName); err != nil {
+			t.Fatalf("date the shadow-era finding: %v", err)
+		}
+		if _, err := narvipg.NewRepoSettingsStore(pool).UpsertLiveEgressEnabled(ctx, repoFullName, true); err != nil {
+			t.Fatalf("promote the repository: %v", err)
+		}
+		seedFinding(livePR.Number, "live-era")
+
+		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, shadowPR.Number, "tok")
+		if err != nil || !ok {
+			t.Errorf("RevalidateForMerge(shadow-era finding only) = ok %v, reason %q, err %v; want ok: a finding only shadow saw is not part of the live era", ok, reason, err)
+		}
+		ok, _, reason, _, _, err = decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, livePR.Number, "tok")
+		if err != nil || ok || reason == "" {
+			t.Errorf("RevalidateForMerge(live-era finding) = ok %v, reason %q, err %v; want refused with a reason", ok, reason, err)
 		}
 	})
 
@@ -1512,7 +1549,7 @@ func TestRevalidateForMerge_LyingVerdictAgainstReal300FileSensitivePR(t *testing
 		FilesChanged:      1,   // LIE: claims a trivial, one-file diff
 		BlastRadius:       nil, // LIE: claims nothing sensitive touched
 	}
-	lyingVerdict.Shippable = review.ComputeShippable(lyingVerdict.RiskLevel, lyingVerdict.TestsCoverage, lyingVerdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+	lyingVerdict.Shippable = review.ComputeShippable(lyingVerdict.RiskLevel, lyingVerdict.TestsCoverage, lyingVerdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 	if lyingVerdict.Shippable != review.ShippableAuto {
 		t.Fatalf("test setup: lyingVerdict.Shippable = %v, want auto", lyingVerdict.Shippable)
 	}

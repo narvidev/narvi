@@ -448,7 +448,7 @@ func seedAutoApprovedVerdict(ctx context.Context, t *testing.T, pool *pgxpool.Po
 		ProposedShippable: review.ProposedShippableAuto,
 		FilesChanged:      3,
 	}
-	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 	// §30.8: decisioninbox's own classification deliberately reads the
 	// SAME unfiltered GetLatest every other internal, operator-facing
 	// caller uses (migrations/000105's own doc comment) -- this fixture
@@ -1482,6 +1482,96 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 	}
 }
 
+// TestBuild_PromotedRepoCountsOnlyLiveEraFindings pins the inbox's half of
+// the live era (§30.8, §26.1): in a repository promoted out of shadow, a
+// finding only shadow saw -- last published before the promotion -- shows
+// in no count and keeps no PR out of ready_to_merge, while a finding
+// published after it does, exactly as the merge click and the worker read
+// it (TestRevalidateForMerge_NegativeCases, TestPumpOnce_PromotedRepo_*).
+func TestBuild_PromotedRepoCountsOnlyLiveEraFindings(t *testing.T) {
+	pool := newTestPool(t)
+	ctx := context.Background()
+	tokenKey := []byte("01234567890123456789012345678901")
+	const actorGitHubExternalID = "3101"
+	actor := decisionInboxActorFixture(ctx, t, pool, "live-era-actor@example.com", actorGitHubExternalID, tokenKey)
+
+	const repo = "acme/promoted-widgets"
+	artifacts := narvipg.NewArtifactStore(pool)
+	platformSession, err := narvipg.NewSessionStore(pool).Create(ctx, sqlcgen.CreateSessionParams{SpawnSource: sqlcgen.SessionSpawnSourceGithub, CreatedBy: actor.ID})
+	if err != nil {
+		t.Fatalf("create platform session: %v", err)
+	}
+	var openPRs []ports.OpenPR
+	for _, number := range []int{50, 51} {
+		htmlURL := fmt.Sprintf("https://github.com/acme/promoted-widgets/pull/%d", number)
+		headSHA := fmt.Sprintf("sha%d", number)
+		if _, err := artifacts.Create(ctx, sqlcgen.CreateArtifactParams{SessionID: platformSession.ID, Type: sqlcgen.ArtifactTypePr, Url: htmlURL, Metadata: []byte("{}")}); err != nil {
+			t.Fatalf("mark PR #%d platform-authored: %v", number, err)
+		}
+		seedAutoApprovedVerdict(ctx, t, pool, repo, int32(number), headSHA)
+		openPRs = append(openPRs, ports.OpenPR{
+			Owner: "acme", Repo: "promoted-widgets", Number: number, Title: fmt.Sprintf("PR %d", number),
+			HTMLURL: htmlURL, HeadSHA: headSHA,
+			BaseRef: testEligibleBaseRef, BaseSHA: testEligibleBaseSHA,
+			Assignees:    []ports.PRPerson{{ExternalID: actorGitHubExternalID, Login: "actor"}},
+			CIConclusion: ports.CIConclusionSuccess,
+			Labels:       []string{"review:low-risk"},
+			CreatedAt:    time.Now().Add(-time.Hour),
+		})
+	}
+
+	reviewFindings := narvipg.NewReviewFindingStore(pool)
+	seed := func(pr int32, hash string) {
+		t.Helper()
+		if _, err := reviewFindings.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
+			RepoFullName: repo, PrNumber: pr, IdentityHash: hash, Severity: "high", FilePath: "internal/foo.go", Description: "finding " + hash,
+		}); err != nil {
+			t.Fatalf("seed finding %s: %v", hash, err)
+		}
+	}
+	seed(50, "shadow-era")
+	if _, err := pool.Exec(ctx, `UPDATE review_findings SET first_seen_at = now() - interval '1 hour', last_seen_at = now() - interval '1 hour' WHERE repo_full_name = $1 AND identity_hash = 'shadow-era'`, repo); err != nil {
+		t.Fatalf("date the shadow-era finding: %v", err)
+	}
+	if _, err := narvipg.NewRepoSettingsStore(pool).UpsertLiveEgressEnabled(ctx, repo, true); err != nil {
+		t.Fatalf("promote the repository: %v", err)
+	}
+	seed(51, "live-era")
+
+	deps := decisioninbox.Deps{
+		GitHubOutbound: testBotOutbound,
+		Plans:          narvipg.NewPlanStore(pool), Sessions: narvipg.NewSessionStore(pool), Participants: narvipg.NewParticipantStore(pool),
+		Automations: narvipg.NewAutomationStore(pool), Outbox: narvipg.NewOutboxStore(pool, false),
+		ReviewFindings: reviewFindings, SentinelFixes: narvipg.NewSentinelFixStore(pool),
+		Artifacts: artifacts, Identities: narvipg.NewIdentityStore(pool),
+		SCMCache:           decisioninbox.NewSCMCache(&fakeDecisionInboxSourceControl{openPRsByExternalID: map[string][]ports.OpenPR{actorGitHubExternalID: openPRs}}, platform.DefaultTimeouts()),
+		TokenEncryptionKey: tokenKey,
+		Timeouts:           platform.DefaultTimeouts(),
+		ReviewVerdict:      appreviewverdict.Deps{ReviewVerdicts: narvipg.NewReviewVerdictStore(pool), RepoSettings: narvipg.NewRepoSettingsStore(pool), ReviewFindings: reviewFindings, AutoApprovalOutcomes: narvipg.NewAutoApprovalOutcomeStore(pool), Timeouts: platform.DefaultTimeouts()},
+	}
+	result, err := decisioninbox.Build(ctx, deps, actor.ID, authz.RoleMember, time.Now())
+	if err != nil {
+		t.Fatalf("Build() error = %v, want nil", err)
+	}
+	for _, tt := range []struct {
+		pr           int
+		wantFindings int
+		wantKind     decisioninboxdomain.Kind
+	}{
+		{50, 0, decisioninboxdomain.KindReadyToMerge},
+		{51, 1, decisioninboxdomain.KindNeedsReview},
+	} {
+		item := findItemByPR(result.Items, tt.pr)
+		if item == nil {
+			t.Errorf("PR #%d missing from the inbox entirely", tt.pr)
+			continue
+		}
+		if item.Findings != tt.wantFindings || item.Kind != tt.wantKind {
+			t.Errorf("PR #%d Findings = %d, Kind = %s; want %d, %s", tt.pr, item.Findings, item.Kind, tt.wantFindings, tt.wantKind)
+		}
+	}
+}
+
 // decisionInboxActorFixture creates a fresh member actor with a linked
 // GitHub identity -- the setup every test below this point repeats
 // verbatim, factored out once these three new tests made the duplication
@@ -1663,7 +1753,7 @@ func TestBuild_AncestorChainMatches_LiveResolved_StaysReadyToMerge(t *testing.T)
 		ProposedShippable: review.ProposedShippableAuto,
 		FilesChanged:      3,
 	}
-	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 	verdictContext := reviewverdict.Context{
 		BaseRef:       testEligibleBaseRef,
 		BaseSHA:       testEligibleBaseSHA,
@@ -1935,7 +2025,7 @@ func TestBuild_AncestorChainAdvanced_ConfirmedFastForward_StaysReadyToMerge(t *t
 		ProposedShippable: review.ProposedShippableAuto,
 		FilesChanged:      3,
 	}
-	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 	verdictContext := reviewverdict.Context{
 		BaseRef:       testEligibleBaseRef,
 		BaseSHA:       testEligibleBaseSHA,
@@ -2145,7 +2235,7 @@ func TestBuild_AcceptedVerdict_BaseMoved_HidesStaleAcceptance(t *testing.T) {
 		ProposedShippable: review.ProposedShippableNeedsHuman,
 		FilesChanged:      3,
 	}
-	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 	if verdict.Shippable == review.ShippableAuto {
 		t.Fatalf("fixture bug -- RiskLevelHigh computed Shippable=auto, want anything else")
 	}
@@ -2293,7 +2383,7 @@ func TestBuild_AcceptedVerdict_HeadMoved_HidesStaleAcceptance(t *testing.T) {
 		ProposedShippable: review.ProposedShippableNeedsHuman,
 		FilesChanged:      3,
 	}
-	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 	if verdict.Shippable == review.ShippableAuto {
 		t.Fatalf("fixture bug -- RiskLevelHigh computed Shippable=auto, want anything else")
 	}
@@ -2429,7 +2519,7 @@ func TestBuild_AcceptedVerdict_AncestorChainChanged_HidesStaleAcceptance(t *test
 		ProposedShippable: review.ProposedShippableNeedsHuman,
 		FilesChanged:      3,
 	}
-	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 	if verdict.Shippable == review.ShippableAuto {
 		t.Fatalf("fixture bug -- RiskLevelHigh computed Shippable=auto, want anything else")
 	}
@@ -2645,7 +2735,7 @@ func TestBuild_AcceptanceMergeable(t *testing.T) {
 				ProposedShippable: review.ProposedShippableNeedsHuman,
 				FilesChanged:      3,
 			}
-			verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+			verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 			if verdict.Shippable == review.ShippableAuto {
 				t.Fatalf("fixture bug -- RiskLevelHigh computed Shippable=auto, want anything else")
 			}
@@ -2807,7 +2897,7 @@ func TestBuild_AcceptanceMergeable_NeedsHumanLabel_DoesNotRecordOverridden(t *te
 		ProposedShippable: review.ProposedShippableNeedsHuman,
 		FilesChanged:      3,
 	}
-	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 	if verdict.Shippable == review.ShippableAuto {
 		t.Fatalf("fixture bug -- RiskLevelHigh computed Shippable=auto, want anything else")
 	}
@@ -2940,7 +3030,7 @@ func TestBuild_AcceptanceMergeable_DegradedLiveCheck_DistinctReason(t *testing.T
 		ProposedShippable: review.ProposedShippableNeedsHuman,
 		FilesChanged:      3,
 	}
-	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 	if verdict.Shippable == review.ShippableAuto {
 		t.Fatalf("fixture bug -- RiskLevelHigh computed Shippable=auto, want anything else")
 	}
@@ -3084,7 +3174,7 @@ func TestBuild_AcceptanceMergeable_ReadyToMergeRow(t *testing.T) {
 		ProposedShippable: review.ProposedShippableAuto,
 		FilesChanged:      3,
 	}
-	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 	if verdict.Shippable != review.ShippableAuto {
 		t.Fatalf("fixture bug -- RiskLevelLow computed Shippable=%v, want auto", verdict.Shippable)
 	}
@@ -3209,7 +3299,7 @@ func TestBuild_AcceptanceMergeable_HandoffRow(t *testing.T) {
 		ProposedShippable: review.ProposedShippableNeedsHuman,
 		FilesChanged:      3,
 	}
-	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 	if verdict.Shippable == review.ShippableAuto {
 		t.Fatalf("fixture bug -- RiskLevelHigh computed Shippable=auto, want anything else")
 	}
@@ -3358,7 +3448,7 @@ func TestBuild_AcceptanceMergeable_ReleaseCutRow(t *testing.T) {
 		ProposedShippable: review.ProposedShippableNeedsHuman,
 		FilesChanged:      3,
 	}
-	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 	if verdict.Shippable == review.ShippableAuto {
 		t.Fatalf("fixture bug -- RiskLevelHigh computed Shippable=auto, want anything else")
 	}

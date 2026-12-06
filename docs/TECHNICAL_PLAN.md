@@ -374,7 +374,7 @@ verifying nothing about the half that carries the risk.
 ## 8. Feature set (exit criteria, not options)
 
 1. **Plan mode**: persistent plans, HITL approve/reject on web/Slack/Linear/GitHub, server-side implementation dispatch on approval, plan/build model split, cross-channel verdict + archive notifications. **A revision never withdraws an approval** (normative, §43.21): while any turn of the session is pending, dispatched or processing -- an approved implementation included -- a revision, like any prompt, asked for over REST or MCP is refused `409` and nothing is queued, and no ingress queues one behind an approved implementation today (§43.21(b) names which ingresses queue, drop or refuse a turn); were one queued, it would wait, the plan staying `approved`, and be dispatched only once the implementation has reached its terminal state, to write version N+1 awaiting approval beside the approved N -- the implementation's push and pull request proceeding independently of it, even after it has run. Only a stop, authorized on its own, may end a running implementation early.
-2. **Code review**: review sessions per PR with session reuse; atomic claim coalescing of concurrent @mentions; risk-map verdict with `review:*` labels — **a structured verdict from day one** (premise state, risk drivers, shippable class — server-computed, never self-reported, never re-parsed from posted text; full design and the automation policy built on it in §21); test-coverage & doc-drift sentinels; **server-side** verdict floor + formal-review gate + verdict-posting tool (raw issue comments blocked, scoped to review sessions); re-trigger via label/button, or automatically on new commits (debounced, off by default per repo, §24); inline diff pre-fetched into context (agent must not need to run `gh pr diff` repeatedly); suggestion safety (apply via validated endpoint); **criteria-driven auto-approval** (`visual-qa: pass/skip` unchanged; `review: low risk` **inverts** into a `review: needs-human` escape hatch — approval itself is deterministic and criteria-driven rather than label-triggered, §21; CI green there means every check the base branch requires as well as every check that reported, §21.2); dedicated review model selection; optional sentinel auto-fix for coverage/doc-drift findings, merge-gated on the origin PR (§17, disabled by default); **review as a merge readout** (§26) — the verdict front-loads a diff-derived summary, the diff's architecture choices, and its risks to the stack, demoting findings to a collapsed appendix; a description-adequacy check with a third raise-only floor and graduated remediation; deterministic light/deep review triage, measurable per path; adversarial counter-review with contested-points surfacing on the deep path; a diff-only fact-check pass on both paths that kills only provably-wrong findings (§26.6); a per-path cost budget with dispatch-time look-ahead (§26.7); findings anchored to the diff by content, never a guessed line number (§22.1.1).
+2. **Code review**: review sessions per PR with session reuse; atomic claim coalescing of concurrent @mentions; risk-map verdict with `review:*` labels (the label mirrors the verdict's risk: the reported risk raised by its open findings, §26.2) — **a structured verdict from day one** (premise state, risk drivers, shippable class — server-computed, never self-reported, never re-parsed from posted text; full design and the automation policy built on it in §21); test-coverage & doc-drift sentinels; **server-side** verdict floor + formal-review gate + verdict-posting tool (raw issue comments blocked, scoped to review sessions); re-trigger via label/button, or automatically on new commits (debounced, off by default per repo, §24); inline diff pre-fetched into context (agent must not need to run `gh pr diff` repeatedly); suggestion safety (apply via validated endpoint); **criteria-driven auto-approval** (`visual-qa: pass/skip` unchanged; `review: low risk` **inverts** into a `review: needs-human` escape hatch — approval itself is deterministic and criteria-driven rather than label-triggered, §21; CI green there means every check the base branch requires as well as every check that reported, §21.2); dedicated review model selection; optional sentinel auto-fix for coverage/doc-drift findings, merge-gated on the origin PR (§17, disabled by default); **review as a merge readout** (§26) — the verdict front-loads a diff-derived summary, the diff's architecture choices, and its risks to the stack, demoting findings to a collapsed appendix; a description-adequacy check with a third raise-only floor and graduated remediation; deterministic light/deep review triage, measurable per path; adversarial counter-review with contested-points surfacing on the deep path; a diff-only fact-check pass on both paths that kills only provably-wrong findings (§26.6); a per-path cost budget with dispatch-time look-ahead (§26.7); findings anchored to the diff by content, never a guessed line number (§22.1.1).
 3. **Unified intent classifier** (detailed design — see §18): review-vs-request and plan-vs-build across all ingress surfaces; shadow mode (log-only) → active, permanently available, never a one-time launch gate; never-throw contract with an enumerated fallback-reason taxonomy; confidence rubric anchored on textual directness, not model self-reported certainty; DB-backed editable prompt templates with assembled-prompt preview; per-session routing decision records (§18.4).
 4. **Automations**: GitHub/Linear/webhook/cron triggers with condition builder; sandbox settings honored on automation sessions; creator/status filters; `last_run` + `artifact_summary` populated; per-automation env vars/secrets.
 5. **Enterprise sandbox glue** (full design in §27): cloud credentials via OIDC (provider-agnostic), kubeconfig injection for the target cluster, Docker-in-sandbox, egress proxy, repo/environment/global secrets, OpenCode config storage + injection, toolchain in images (Playwright+Chromium, ripgrep, typescript-language-server).
@@ -1214,6 +1214,16 @@ Every row also carries **`head_sha`**: the commit the verdict was actually produ
 
 What the verdict must therefore carry, beside `head_sha`, is the rest of what it reviewed: `base_ref`, `base_sha`, the ordered ancestor chain, and a policy version — the last because a verdict produced under one set of rules is not evidence under another, and nothing else records which rules applied. Two further properties fall out of that and are cheap only now. An **attempt identifier distinct from the context**: two attempts over identical code share a context, and exactly one of them may publish the current result, which a context alone cannot express. And **`not_assessed` as a first-class outcome** — a review that did not complete has no risk level, and inventing one (or letting its absence read as low) is the same defect as a truncated scan rendering as a clean one. The chain is per PR and never a whole-stack revision: changing the fifth PR invalidates it and its descendants, never the four beneath it, and a stack's own identity cannot stand in for this, since a restructure dissolves and recreates it. Step 173 carries this; §39.3's own reuse of head-only freshness is amended with it, not after it.
 
+**The policy version a verdict records is the older of two (amendment, Step 233).** The version is
+stamped onto the review's context when its turn is fetched and dispatched, and more than one replica
+runs: during a rollout, a turn a newer replica dispatched can post its verdict to an older one, which
+would record the newer version beside a class computed under the older rules, and freshness would read
+it as current. So the verdict records the older of the dispatch stamp and the posting binary's own
+`CurrentPolicyVersion` (`autoapproval.RecordedPolicyVersion`), in its `review_verdicts` row and its
+review-check payload alike. A bump of the policy version then merges only once this rule runs on
+every replica, and no verdict computed under the old rules carries the new version. A verdict already
+posted is never rewritten: a bump makes it ineligible, and its next whole verdict records the new one.
+
 **A confirmed fast-forward on the base is tolerated, and that tolerance carries its own residual (further amendment, found reviewing Step 173's own implementation — corrected a second time after the first correction itself asserted a proof that does not hold, found reviewing this Step's fourth adversarial round; corrected a THIRD time after the second correction's own counter-example put the cancelling commit on the wrong branch and could not actually be reproduced, found by a later adversarial sweep for cross-file contradictions and fixed only after reproducing the true shape in a scratch git repository).** Refusing on ANY base-SHA movement — even an ordinary, unrelated merge landing on an otherwise-untouched trunk — would disqualify every verdict on an active repository the moment anyone else merges, with no mechanism here to win eligibility back except a fresh review nobody asked the PR's own author to seek: §24's automatic re-review watches the PR's own head, never its base. The eligibility engine tolerates exactly one shape of base movement instead of refusing outright: base ref unchanged, and the base's recorded commit confirmed — via a live ancestor check against the base branch's current tip — to be an ancestor of (or identical to) it, i.e. the base only ever gained new commits, never rewound or rewritten. **This does not bound the diff to a subset of what the verdict already examined.** Verified against real git, reproduced in a scratch repo: head, not base, carries both halves of the cancelling pair — head branches from a shared ancestor, applies C1 (the change) then, later, its own C2 (reverting C1), so head's tip already contains both. At verdict time, base has forked BEFORE C1 and never received it, so the merge-base is the shared pre-C1 ancestor, and the three-dot diff (merge-base...head) shows nothing for that file: C1 and C2 cancel against that merge-base. Base then merges in the branch that carries C1 (never the reverse — base is catching up to a change head already had, not reacting to something base itself did) — a confirmed fast-forward under this section's own tolerance. That merge alone advances the merge-base from the shared pre-C1 ancestor to C1 itself, and the fresh three-dot diff now contains a real hunk for that file: C2's own revert, previously invisible only because it canceled against C1 in the OLD diff — not a subset of nothing, a hunk the merge-base's own forward movement unmasks. Advancing the merge-base along head's own history does not monotonically shrink the diff: it can just as easily surface whatever an earlier commit on head changed and a later commit on head undid. What actually limits the exposure is narrower, and structural rather than diff-shaped: the engine's diff-size and sensitive-path criteria are always recomputed live from GitHub's current changed-files listing, never from the verdict's own stored diff, so a base movement that unmasks a change to a sensitive path, or that pushes the file count over threshold, is still caught. The residual that survives is narrower still: a base movement that silently unmasks a non-sensitive file's revert of a teammate's just-landed change, while the file count stays under threshold, is invisible to every check this engine runs — `Shippable == auto` stands, from a verdict that never saw the revert. It is **not** sound for the *combination* either: the verdict's `Shippable` and blast-radius judgement were formed by reading the diff against the base's OLD content, and `CIGreen` is checked at the PR's own head alone, a build that never re-runs against the base's new tip. Nothing here re-examines head's already-reviewed diff merged into what the base has since become — an accepted residual, structurally the same trade the stacked-PR residual two paragraphs above makes, but with trunk's own unrelated forward movement standing in for a sibling PR's, and closable, if it is ever closed, by one of two mechanisms neither built today: requiring CI to run against the merge result rather than the head alone, or leaning on a repository's own "base must be up to date" merge protection.
 
 Every query against this history is **bounded from day one** — an explicit active/recent window (configurable, default 30 days, mirroring the decision inbox's own `DecisionInboxLatencyWindow`, §16.2 — "a month of decision history, long enough for a stable median, bounded" — deliberately NOT the inbox's much narrower 48h item-staleness flag, §16.1: a different concept entirely, how long a single queue row is allowed to sit before it is visually flagged, not how far back a rollup query reaches), never an unbounded scan; an unbounded "all PRs ever needing review" query is a design mistake to avoid at the schema stage, not a scaling problem to fix later.
@@ -1359,7 +1369,7 @@ This section **supersedes** the label-driven auto-approval mechanism §8.2 and �
 
 **Stage 1 — auto-approval (always on).** A PR becomes auto-approved when `Shippable == auto` (Step 45's server-computed field — never the model's self-report) **and** every one of a deterministic, server-checked eligibility list holds:
 - CI green at head.
-- No floor raised: none of the now-four raise-only floors that compose into `Shippable` (`max(rank)` composition, `review.ComputeShippable`) — coverage and premise (§8.2/Step 45), description adequacy (§26.2/Step 67), and counter-review (§26.4/Step 69) — is above its baseline. Note this one is **subsumed by `Shippable == auto` above and needs no separate check**: `Shippable` is the `max` of the baseline and all four floors' ranks, with `auto` at rank 0, so `auto` is only reachable when all five inputs (the baseline plus the four floors) are already at rank 0. It stays listed here because it is a criterion of the policy, not because it is a second code path.
+- No floor raised: none of the now-six raise-only floors that compose into `Shippable` (`max(rank)` composition, `review.ComputeShippable`) — coverage and premise (§8.2/Step 45), description adequacy (§26.2/Step 67), counter-review (§26.4/Step 69), and open findings and contested points (§26.1/Step 233) — is above its baseline. Note this one is **subsumed by `Shippable == auto` above and needs no separate check**: `Shippable` is the `max` of the baseline and all six floors' ranks, with `auto` at rank 0, so `auto` is only reachable when all seven inputs (the baseline plus the six floors) are already at rank 0. It stays listed here because it is a criterion of the policy, not because it is a second code path.
 - Diff size under a configurable-per-repo threshold. **Diff size means changed-file count**, matching the configurable field's own name — not added+deleted lines. (Stated because the earlier wording was ambiguous and the threshold is user-facing.)
 - No sensitive path touched — a configurable-per-repo list (migrations, auth code, `/contracts` by default, extensible per repo).
 
@@ -1432,7 +1442,21 @@ the CI read at the head; the row's kind is where eligibility shows.
 setting on by default, eligibility also requires that no review conversation is unresolved, read live
 from GitHub's thread state, every page of it; a failed or incomplete read makes the pull request
 ineligible. A thread this system started for one of its own findings, in which no person has replied,
-does not count, because the verdict's class already weighs that finding (Step 215).
+does not count, because the verdict's class already weighs that finding (Step 215): since Step 233
+every open finding keeps the class at `needs_human` (§26.1). (Before Step 233 the class read no
+finding, and only eligibility's own count of open findings, below, weighed it.)
+
+**The open-findings count stays the live half of the gate (amendment, Step 233).** The class counts
+the open findings as they stood when its verdict was posted, through the same tally
+(`reviewpost.TallyOpenFindings`) that eligibility reads live for its own "no open finding"
+criterion (`appreviewverdict.CountOpenFindings`, from the decision inbox, a person's Merge click and
+the auto-merge worker). Only a verdict post creates or reopens a finding, and overlapping posts for one
+pull request serialize on a per-pull-request advisory lock, so after the verdict the live count can
+only fall, and the class is never laxer than it; a finding resolved later leaves the live count at
+once and the class at the next whole verdict. Both read the open findings in the repository's live
+era (§30.8's amendment): a promotion can only lower the live count; a demotion lifts the fence, and
+while a repository is in shadow its verdicts' effects are suppressed. Both stay required: the class answers "was
+anything open when this was reviewed", the live count "is anything open now".
 
 ### 21.3 Deterministic digest
 A daily digest is **entirely deterministic, never LLM-narrated** — it renders from the same `review_verdicts`/analytics read model above via a template, not a model call; a digest is a compliance/status artifact, and a fixed rendering is easier to trust and to test than a fresh narration every day. Scope is **per-repo/per-channel from day one**, built entirely from EXISTING session-thread association tables (`slack_thread_sessions`/`linear_agent_sessions`, joined through `github_pr_sessions`) rather than inventing a second, separate repo↔channel mechanism: every Slack channel or Linear organization that has recently threaded a review session for a repo receives that repo's own digest — a **repo-level fan-out to every such channel**, not the decision inbox's own per-person, identity-graph-backed assignment scoping (§16.2's CODEOWNERS-through-the-identity-graph provenance) — that per-user scoping is **not built** for the digest; a channel's digest shows every repo it has recently discussed, not what any one person's own inbox would show. Sending is **claim-before-act per (date, channel)**: a `digest_send_state(date, channel)` row plus `SELECT ... FOR UPDATE SKIP LOCKED` (the same idiom §5.1 already uses for PR-mention coalescing) guarantees at-most-one send per channel per day even with concurrent ticks — no separate storage-layer serialization mechanism needed, Postgres already does this.
@@ -2505,6 +2529,37 @@ persisted: `review_verdicts` keeps the class, and the reviewer's own
 auto-merge, the decision inbox, the Code review view and its REST DTOs) reads what it read before,
 and the posted verdict is where the blockers are read.
 
+**Open findings and contested points raise the class (amendment, Step 233).** `ComputeShippable`
+reads no finding by design of the verdict (it carries none), and before this amendment a verdict the
+reviewer rated low with a high finding rendered `auto` with no blocker, took the low-risk label and
+posted a `COMMENT`, while eligibility counted the same finding on its own and kept the pull request
+out of the merge path: the comment, the label, the formal review and the inbox disagreed about one
+verdict. The function now takes two more raise-only inputs. The first is the pull request's open
+findings by severity, read by the server from `review_findings` inside the verdict's own
+transaction, after this verdict's findings are upserted, through the one tally the decision inbox and
+the merge path read live (`reviewpost.TallyOpenFindings`, the only caller of
+`FindingStatus.BlocksMerge`): every finding still open counts, those this verdict reported and those
+an earlier verdict reported that a re-review was told not to re-report, each at the severity of its
+latest publication. Any open finding, low included, forces `needs_human`, never `block`, and names
+itself as a blocker with its counts (`open findings 1 high, 2 low`); a count not read forces
+`needs_human` too, so a caller that forgets it never gets `auto`. `block` keeps meaning code that is
+not reviewable, and a `REQUEST_CHANGES` would stay on the pull request until a person dismissed it,
+which nothing here does. Whether a low finding blocks waits for Step 234's severity rubric; when it
+changes, it changes in the one tally, for the class and eligibility together. The second input is
+whether the digest carries contested points, non-blank after trimming, on either path: present
+forces `needs_human`, and the blocker reads `contested points present`, never the reviewer's text,
+which stays in its own section. The comment lists every finding its blocker counts: the findings
+still open from earlier reviews under their own heading in the appendix, and, on a finding this
+verdict reported that the tally does not count, a mark with its stored status (rebutted earlier, a
+fix in flight). The verdict's risk follows the same count (§26.2). A finding resolved after its
+verdict leaves the live count at once and the class at the next whole verdict, never retroactively;
+an acceptance (§21.1b) still waives the class. After a promotion out of shadow only the live era's
+findings count or show — a finding no verdict has published since the promotion reaches no
+customer-visible surface (§30.8's amendment). Overlapping verdict posts for one pull request
+serialize on a transaction-scoped advisory lock keyed on the repository and pull request, taken
+first in the verdict's transaction, so the later post counts the earlier one's findings. The
+decisions are recorded in `docs/DECISIONS.md`.
+
 ### 26.2 Description adequacy: does the PR tell the truth? (Step 67)
 
 Confirmed gap: a PR's title and body enter review context only as untrusted input blocks (§5.2) —
@@ -2516,9 +2571,16 @@ nothing checks them against the diff. Closing it:
   it.
 - **A third raise-only floor.** `misleading` floors `Shippable` at `needs_human`, composing with
   the coverage and premise floors via the existing `max(rank)` (Step 45's
-  exactly-one-pure-function-per-floor pattern — this adds the third). Deliberate divergence from
-  also inflating `RiskLevel`: the server computes `Shippable`; it never fabricates risk the model
-  did not report (Step 45's server-computed-only rule cuts both ways).
+  exactly-one-pure-function-per-floor pattern — this adds the third). It does not inflate
+  `RiskLevel`: no floor fabricates risk the model did not report. **Amended (Step 233):** the
+  server derives the verdict's `RiskLevel` from the reviewer's reported risk, raised to the highest
+  severity among the pull request's open findings the class counts (§26.1), and never lowered — the
+  raise comes only from findings the reviewer itself reported, now or in an earlier verdict; lowering
+  a reviewer's high would need a decision of its own. `review_verdicts.risk_level` stores the derived
+  value and `reported_risk_level` keeps the reviewer's own beside it (NULL on rows posted before,
+  when the two were equal), so the `review:*-risk` label, the formal review event, the budget notice's
+  label re-sync (§24.6), triage's prior-high signal and the web risk chip all read one value.
+  Adequacy, like every other floor, still raises the class alone.
 - **Graduated remediation.** On PRs authored by Narvi's own sessions (the session→PR linkage
   already records authorship), the agent may rewrite the PR **body** behind a per-repo
   `descriptionAutofix` flag — **default off** — preserving the original in a collapsed block. The
@@ -5341,6 +5403,22 @@ suppression, in both directions. Concretely:
   **in the query, never at call sites**; promotion additionally sets a fence — only verdicts
   after the promotion timestamp are candidates. The same stamp gates re-trigger and the §21.3
   digest (a daily rollup would otherwise reveal phantom reviews to the customer's channels).
+- **Shadow-era findings stay out of the live era (amendment, Step 233).** `review_findings`
+  carries no egress stamp (it is written in shadow exactly as live, §30.6), and since Step 233 a
+  verdict's class, risk, label, formal review and comment count every open finding of the pull
+  request (§26.1). The same promotion fence applies to them: the live era starts at
+  `live_egress_promoted_at`, and a finding counts — for the class, the comment's carried-over
+  list, and eligibility in the decision inbox, the merge click and the auto-merge worker — only
+  when a verdict last published it at or after that moment (`last_seen_at`); a rebuttal recorded
+  before it resolves nothing in the live era. One pure function applies the fence
+  (`reviewpost.InLiveEra`), over one read that returns the rows with the fence
+  (`ListReviewFindingsForPRWithLiveEra`), so the class and eligibility cannot disagree. The
+  re-review prompt's already-answered block reads through the same function, so a live review is
+  never told not to re-report a defect only shadow saw: it reports again what it still sees, the
+  upsert brings that finding into the live era, and it counts. A finding the live review no
+  longer reports drops out; that is the fence's purpose, not a loss. While a repository is in
+  shadow (never promoted, or demoted since) there is no fence and every finding counts; its
+  output is suppressed anyway. Decided in `docs/DECISIONS.md`.
 - **The push/PR pair resolves its mode once per turn.** Push and `CreatePR` are two separate
   async stages (`sessionactor/pushpr.go`); a flip between them yields either an orphan branch in
   a customer repo or a live `CreatePR` on a never-pushed branch. The mode is resolved at push
@@ -5541,7 +5619,7 @@ share a scaling regime, and the design reflects that rather than flattening it:
 |---|---|---|---|
 | False-positive patterns (`review_false_positive_patterns`, migration 000073) | Bounded by human teaching throughput (`false positive:` commands behind maintainer+ RBAC, §22.2) — tens per repo, invariant to PR volume | inject-all | **inject-all (unchanged)** |
 | Architecture decisions (`review_verdicts.digest_arch_decisions`, migration 000077) | Linear in deep-path PRs — the one source that grows at machine speed; never read back today | the §31.6 gate, ordered by recency | **the same gate, re-ranked by hybrid RAG (§31.5)** |
-| Already-answered facts (`ListOpenAndRebuttedReviewFindings`) | Bounded per (repo, pr_number) — does not grow with the fleet | inject-all per PR | inject-all per PR (§22.1.2 reaffirmed) |
+| Already-answered facts (`ListReviewFindingsForPRWithLiveEra`, open, rebutted and fix-recorded findings of the live era) | Bounded per (repo, pr_number) — does not grow with the fleet | inject-all per PR | inject-all per PR (§22.1.2 reaffirmed) |
 | Approved plans | Bounded by plan sessions; prose currently perishable (§31.3) | — | durable via Step 105; corpus ingestion out of Phase 9's scope (§31.3) |
 | `kb_search` (pull, builder/plan sessions) | — | absent | **present** |
 

@@ -6,14 +6,17 @@ package review
 // free-text comment re-parsed after the fact (doc.go). It carries exactly
 // the seven fields §8.2 names, plus
 // ProposedShippable (required by the server-computed-Shippable property
-// below) — see doc.go's design call #4 for why no Finding/rebuttal-content
-// shape is included here.
+// below) and ReportedRiskLevel (the reviewer's own risk, kept beside the
+// derived one, §26.2 as amended) — see doc.go's design call #4 for why no
+// Finding/rebuttal-content shape is included here.
 //
 // CONTRACT for the caller that constructs a Verdict (a later Step, never
 // this package): Shippable must be populated with EXACTLY the Class of
-// ComputeShippable(RiskLevel, TestsCoverage, Premise, DescriptionAdequacy,
-// CounterReviewStatus)'s result — never a hand-set value, and never
-// ProposedShippable converted to Shippable. This package cannot enforce
+// ComputeShippable(ReportedRiskLevel, TestsCoverage, Premise,
+// DescriptionAdequacy, CounterReviewStatus, OpenFindings,
+// ContestedPoints)'s result, and RiskLevel with that same result's Risk —
+// never a hand-set value, and never ProposedShippable converted to
+// Shippable. This package cannot enforce
 // that at the type-system level
 // (Go has no way to make a struct field "write-once, only via this
 // function") — the enforcement is ProposedShippable's own distinct type
@@ -26,8 +29,19 @@ package review
 // because policing it would require I/O or state this package does not
 // have.
 type Verdict struct {
-	// RiskLevel is the reviewer's own overall risk assessment.
+	// RiskLevel is the verdict's risk (§26.2 as amended): the
+	// reviewer's reported risk raised to the highest severity among the
+	// pull request's open findings, never lowered -- ComputeShippable's
+	// result's Risk. It is what review_verdicts.risk_level stores and what
+	// the risk label, the formal review event and every later reader of
+	// a verdict's risk read.
 	RiskLevel RiskLevel
+	// ReportedRiskLevel is the risk the reviewer itself reported, kept for
+	// audit beside RiskLevel the way ProposedShippable sits beside
+	// Shippable (review_verdicts.reported_risk_level). It equals RiskLevel
+	// unless an open finding raised it. A verdict stored before the two
+	// were told apart reads it as RiskLevel, which it then was.
+	ReportedRiskLevel RiskLevel
 	// Premise is the reviewer's own assessment of the PR's stated premise.
 	Premise PremiseState
 	// BlastRadius is the set of fixed-vocabulary Tag values (tag.go)

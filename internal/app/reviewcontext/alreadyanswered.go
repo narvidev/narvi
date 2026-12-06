@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
 )
 
@@ -20,9 +21,34 @@ import (
 // FindingsFetcher is the narrow slice of *postgres.ReviewFindingStore this
 // function needs -- a small, locally-defined interface (mirroring this
 // package's own Fetcher precedent, fetch.go) so a unit test can inject a
-// fake with no real Postgres connection.
+// fake with no real Postgres connection. It is the same read the open-
+// findings count makes (appreviewverdict.FindingsReader), rows with their
+// repository's live era (§30.8).
 type FindingsFetcher interface {
-	ListOpenAndRebutted(ctx context.Context, repoFullName string, prNumber int32) ([]sqlcgen.ReviewFinding, error)
+	ListWithLiveEra(ctx context.Context, repoFullName string, prNumber int32) ([]sqlcgen.ListReviewFindingsForPRWithLiveEraRow, error)
+}
+
+// alreadyAnsweredStatuses are the statuses the already-answered block
+// carries (§22.1), applied after the live era (oldest-first, the read's
+// own stable order, which RenderAlreadyAnsweredFacts needs for a
+// byte-for-byte-repeatable render). 'open' is included deliberately, not
+// just 'rebutted': an already-reported-but-not-yet-rebutted finding should
+// still read as "already told you about this" to a re-reviewing agent, not
+// as brand new -- see reviewpost.ReconciledFinding's own doc comment.
+// fix_pending/fix_open/fix_merged/fix_applied are deliberately left out:
+// those already have their own separate, stronger signal (a referenced fix
+// PR, or a merged one) that the verdict-update step (§17.3) posts directly
+// onto the PR, and re-surfacing them in the same "already answered, do not
+// re-report" block a plain rebuttal uses would blur two different kinds of
+// resolution together. 'fix_recorded' (§30.7/§30.9 -- the manual
+// apply-suggestion endpoint's own commit was shadow-suppressed) is included
+// for the opposite reason: it claims no such stronger signal at all --
+// nothing reached the real repository -- so a re-reviewing agent must keep
+// treating it as still open, never as already resolved.
+var alreadyAnsweredStatuses = map[reviewpost.FindingStatus]bool{
+	reviewpost.FindingStatusOpen:        true,
+	reviewpost.FindingStatusRebutted:    true,
+	reviewpost.FindingStatusFixRecorded: true,
 }
 
 // FetchAlreadyAnswered fetches owner/repo#number's own currently open+
@@ -33,6 +59,17 @@ type FindingsFetcher interface {
 // this function never returns an error of its own, mirroring Fetch's own
 // "never returns an error of its own" doc comment precedent to the
 // letter.
+//
+// # The live era (§30.8)
+//
+// The rows pass through reviewpost.InLiveEra, the same function the open-
+// findings count reads them through: after a promotion, a finding written
+// in shadow and not published since is left out of the block, and a
+// rebuttal recorded in shadow is not presented as an answer. The live
+// reviewer is therefore never told not to re-report a defect only shadow
+// saw: it reports again what it still sees, the upsert brings that finding
+// into the live era, and the count includes it -- no defect the live
+// reviewer still sees is dropped by the fence.
 //
 // The caller is responsible for PREPENDING this function's own return
 // value to basePrompt BEFORE calling review.RenderTurnPrompt (§22.1's own
@@ -82,28 +119,26 @@ func FetchAlreadyAnswered(ctx context.Context, logger *slog.Logger, fetcher Find
 		return ""
 	}
 
-	rows, err := fetcher.ListOpenAndRebutted(ctx, repoFullName, prNumber)
+	stored, era, err := appreviewverdict.ReadStoredFindings(ctx, fetcher, repoFullName, prNumber)
 	if err != nil {
 		logger.Warn("reviewcontext: fetch already-answered findings failed, review turn will carry no reconciliation facts",
 			"error", err, "repo_full_name", repoFullName, "pr_number", prNumber)
 		return ""
 	}
 
-	findings := make([]reviewpost.ReconciledFinding, len(rows))
-	for i, row := range rows {
-		var sentinelKind *reviewpost.SentinelKind
-		if row.SentinelKind != nil {
-			k := reviewpost.SentinelKind(*row.SentinelKind)
-			sentinelKind = &k
+	var findings []reviewpost.ReconciledFinding
+	for _, row := range reviewpost.InLiveEra(stored, era) {
+		if !alreadyAnsweredStatuses[row.Status] {
+			continue
 		}
-		findings[i] = reviewpost.ReconciledFinding{
+		findings = append(findings, reviewpost.ReconciledFinding{
 			IdentityHash: row.IdentityHash,
-			SentinelKind: sentinelKind,
+			SentinelKind: row.SentinelKind,
 			FilePath:     row.FilePath,
 			Description:  row.Description,
-			Status:       reviewpost.FindingStatus(row.Status),
+			Status:       row.Status,
 			RebuttalText: row.RebuttalText,
-		}
+		})
 	}
 
 	return reviewpost.RenderAlreadyAnsweredFacts(findings, changedPaths, diffTruncated)

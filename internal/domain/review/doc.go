@@ -1,7 +1,7 @@
 // Package review implements the code-review domain's structured verdict
 // (§8.2): a first-class, typed outcome of an automated code review,
-// and the two independent, raise-only "floors" (coverage, premise) that
-// compose into Shippable — the field the automated-approval engine (§21.2,
+// and the independent, raise-only "floors" (coverage and premise first,
+// four more since: see ComputeShippable) that compose into Shippable — the field the automated-approval engine (§21.2,
 // a later Step) will gate on. Every function here is pure per §11: no I/O,
 // no time.Now(), no randomness, zero external imports.
 //
@@ -212,7 +212,10 @@
 //     incapable of influencing anything but the one field this package
 //     exists to author" posture ComputeShippable's own doc comment
 //     already states for ProposedShippable, restated here because §26.2's
-//     own text calls it out by name for this specific floor.
+//     own text calls it out by name for this specific floor. §26.2 is
+//     since amended for one input only: the open findings, which the
+//     reviewer itself reported, raise the verdict's risk (design call
+//     #11); adequacy still never does.
 //
 //  7. (§26.4) CounterReviewFloor is the FOURTH raise-only floor,
 //     composing into ComputeShippable the SAME way as the original
@@ -233,7 +236,8 @@
 //     TestBuildVerdict_CounterReviewFloorInertOnLightPath
 //     (internal/domain/reviewpost/validate_test.go). Also unlike
 //     coverage/premise/adequacy, never touches RiskLevel, for the
-//     identical reason AdequacyFloor does not (design call #6 above).
+//     identical reason AdequacyFloor does not (design call #6 above);
+//     only the open findings do (design call #11).
 //
 //  8. (hardening, adversarial review) A NINTH exported function,
 //     StripPlaceholderTokens (sanitize.go), was added on top of the eight
@@ -308,4 +312,25 @@
 //     alone. reviewpost.BuildVerdict returns the assessment beside the
 //     Verdict, and the posted verdict comment is where the blockers are
 //     read.
+//
+//  11. (§26.1 and §26.2, amended) ComputeShippable gains two
+//     inputs, the pull request's open findings by severity (OpenFindings)
+//     and whether the digest carries contested points (ContestedPoints),
+//     each a raise-only floor composed by max(rank) like the others and
+//     named as a blocker when it raises the class. Both floors are
+//     unexported (openFindingsFloor, contestedPointsFloor, openfindings.go),
+//     so this reopens neither the count of exported functions above nor
+//     its "no second path" rule: their only caller is ComputeShippable,
+//     and a caller reaches them through it alone. Any open finding forces
+//     needs_human, never block, whatever its severity; a count not read
+//     (OpenFindings' zero value, Known false) forces needs_human too, so a
+//     caller that forgets the count can never get auto. Present or
+//     unrecognized contested points force needs_human; only "present"
+//     ever reaches the blocker, never the reviewer's text. The assessment
+//     also carries the verdict's risk (ShippableAssessment.Risk): the
+//     reported risk raised to the highest open severity, never lowered,
+//     ranked by the explicit riskRank table. Verdict gains
+//     ReportedRiskLevel to keep the reviewer's own value beside it. A verdict
+//     still carries no finding (design call #4): the count is a server
+//     fact its caller reads from the store and passes in.
 package review

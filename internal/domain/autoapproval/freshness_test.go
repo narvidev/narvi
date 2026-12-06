@@ -340,3 +340,32 @@ func TestClassifyFreshness_EveryReason(t *testing.T) {
 		}
 	}
 }
+
+// TestRecordedPolicyVersion pins the rule a verdict's recorded policy
+// version follows (§21.1): the older of the dispatch stamp
+// and this binary's CurrentPolicyVersion -- a stamp from a newer binary is
+// lowered to the rules this one computed under, an older stamp is kept.
+func TestRecordedPolicyVersion(t *testing.T) {
+	t.Parallel()
+
+	current := autoapproval.CurrentPolicyVersion
+	tests := []struct {
+		name    string
+		stamped int
+		want    int
+	}{
+		{"stamped by a newer binary", current + 1, current},
+		{"stamped far ahead", current + 5, current},
+		{"stamped by this binary's rules", current, current},
+		{"stamped before a bump", current - 1, current - 1},
+		{"no context recorded", 0, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := autoapproval.RecordedPolicyVersion(tc.stamped); got != tc.want {
+				t.Errorf("RecordedPolicyVersion(%d) = %d, want %d", tc.stamped, got, tc.want)
+			}
+		})
+	}
+}

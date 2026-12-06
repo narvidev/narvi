@@ -5,6 +5,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
@@ -14,11 +17,11 @@ import (
 // real Postgres connection, mirroring fakeFalsePositiveFetcher's own
 // established local-fake precedent in this same test package.
 type fakeFindingsFetcher struct {
-	rows    []sqlcgen.ReviewFinding
+	rows    []sqlcgen.ListReviewFindingsForPRWithLiveEraRow
 	listErr error
 }
 
-func (f *fakeFindingsFetcher) ListOpenAndRebutted(_ context.Context, _ string, _ int32) ([]sqlcgen.ReviewFinding, error) {
+func (f *fakeFindingsFetcher) ListWithLiveEra(_ context.Context, _ string, _ int32) ([]sqlcgen.ListReviewFindingsForPRWithLiveEraRow, error) {
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
@@ -55,7 +58,7 @@ func TestFetchAlreadyAnswered_ThreadsChangedPathsIntoRetirement(t *testing.T) {
 	t.Parallel()
 
 	fetcher := &fakeFindingsFetcher{
-		rows: []sqlcgen.ReviewFinding{
+		rows: []sqlcgen.ListReviewFindingsForPRWithLiveEraRow{
 			{IdentityHash: "abc123", FilePath: "internal/stale.go", Description: "Old finding on a file that left the diff.", Status: "open"},
 			{IdentityHash: "def456", FilePath: "internal/live.go", Description: "Finding on a file still in the diff.", Status: "open"},
 		},
@@ -96,7 +99,7 @@ func TestFetchAlreadyAnswered_NilChangedPathsNeverRetires(t *testing.T) {
 	t.Parallel()
 
 	fetcher := &fakeFindingsFetcher{
-		rows: []sqlcgen.ReviewFinding{
+		rows: []sqlcgen.ListReviewFindingsForPRWithLiveEraRow{
 			{IdentityHash: "abc123", FilePath: "internal/whatever.go", Description: "Some finding.", Status: "open"},
 		},
 	}
@@ -118,7 +121,7 @@ func TestFetchAlreadyAnswered_DiffTruncatedNeverRetires(t *testing.T) {
 	t.Parallel()
 
 	fetcher := &fakeFindingsFetcher{
-		rows: []sqlcgen.ReviewFinding{
+		rows: []sqlcgen.ListReviewFindingsForPRWithLiveEraRow{
 			{IdentityHash: "abc123", FilePath: "internal/auth/token.go", Description: "Live finding on a file past the truncation cut.", Status: "open"},
 		},
 	}
@@ -132,5 +135,42 @@ func TestFetchAlreadyAnswered_DiffTruncatedNeverRetires(t *testing.T) {
 	}
 	if !strings.Contains(got, "internal/auth/token.go") {
 		t.Errorf("FetchAlreadyAnswered() dropped the finding entirely instead of noting retirement was withheld: %q", got)
+	}
+}
+
+// TestFetchAlreadyAnswered_LiveEraFencesTheBlock proves the block reads the
+// rows through the live era (§30.8), like the open-findings count: after a
+// promotion, a finding only shadow saw is left out, so the live reviewer is
+// never told not to re-report it; a finding rebutted in shadow and
+// published again since is presented as open, its rebuttal text dropped;
+// a remediated finding stays out as before. In shadow (no era) every open
+// or rebutted row is listed.
+func TestFetchAlreadyAnswered_LiveEraFencesTheBlock(t *testing.T) {
+	t.Parallel()
+
+	promoted := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	ts := func(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
+	before, after := ts(promoted.Add(-time.Hour)), ts(promoted.Add(time.Hour))
+	shadowText := "Shadow-era rebuttal text."
+	rows := func(era pgtype.Timestamptz) []sqlcgen.ListReviewFindingsForPRWithLiveEraRow {
+		return []sqlcgen.ListReviewFindingsForPRWithLiveEraRow{
+			{IdentityHash: "aaa111", FilePath: "a.go", Description: "Only shadow saw this.", Status: "open", LastSeenAt: before, LiveEraSince: era},
+			{IdentityHash: "bbb222", FilePath: "b.go", Description: "Rebutted in shadow, seen again live.", Status: "rebutted", RebuttalText: &shadowText, RebuttedAt: before, LastSeenAt: after, LiveEraSince: era},
+			{IdentityHash: "ccc333", FilePath: "c.go", Description: "Reported live.", Status: "open", LastSeenAt: after, LiveEraSince: era},
+			{IdentityHash: "ddd444", FilePath: "d.go", Description: "Fixed by a merged automatic fix.", Status: "fix_merged", LastSeenAt: after, LiveEraSince: era},
+		}
+	}
+
+	got := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), &fakeFindingsFetcher{rows: rows(ts(promoted))}, "acme/widgets", 7, nil, false)
+	if strings.Contains(got, "Only shadow saw this.") || strings.Contains(got, shadowText) || strings.Contains(got, "Fixed by a merged") {
+		t.Errorf("the live block carries a shadow-only finding, a shadow rebuttal or a remediated finding:\n%s", got)
+	}
+	if !strings.Contains(got, "b.go: Rebutted in shadow, seen again live. (status: open") || !strings.Contains(got, "c.go: Reported live. (status: open") {
+		t.Errorf("the live block is missing the live era's findings as open:\n%s", got)
+	}
+
+	inShadow := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), &fakeFindingsFetcher{rows: rows(pgtype.Timestamptz{})}, "acme/widgets", 7, nil, false)
+	if !strings.Contains(inShadow, "Only shadow saw this.") || !strings.Contains(inShadow, shadowText) {
+		t.Errorf("in shadow the block lists every open or rebutted row:\n%s", inShadow)
 	}
 }

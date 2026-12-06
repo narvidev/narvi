@@ -2332,6 +2332,7 @@ type ReviewVerdict struct {
 	AdditionsFactCheck        *string            `json:"additions_fact_check"`
 	AdditionsFactCheckKilled  *int32             `json:"additions_fact_check_killed"`
 	AdditionsCheck            *string            `json:"additions_check"`
+	ReportedRiskLevel         *string            `json:"reported_risk_level"`
 }
 
 type ReviewVerdictAcceptance struct {

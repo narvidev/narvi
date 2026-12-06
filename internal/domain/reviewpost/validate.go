@@ -155,6 +155,18 @@ type VerdictInput struct {
 	// AdditionsFactCheck, which only the current prompt names, still
 	// refuses it.
 	SourceInstructed bool
+
+	// OpenFindings (§26.1) is the pull request's open findings by
+	// severity when this verdict is posted: every review_findings row of
+	// the pull request, this verdict's own upserted first, counted by
+	// TallyOpenFindings -- the same tally the decision inbox and the merge
+	// path read live. Server-computed only, never derived from the
+	// payload: a re-review is told not to re-report what an earlier one
+	// reported, so the payload's findings alone would miss every finding
+	// still open from before. Its zero value is "not read" (Known false),
+	// which BuildVerdict's class treats as an open high finding, so a
+	// caller that forgets it gets needs_human, never auto.
+	OpenFindings review.OpenFindings
 }
 
 // MaxDigestSummaryBytes/MaxDigestAdequacyExplanationBytes/
@@ -709,13 +721,22 @@ func hasNonBlankArchDecision(decisions []ArchDecision) bool {
 // in.Digest.DescriptionAdequacy (§26.2) is threaded through as
 // ComputeShippable's own fourth argument, the THIRD raise-only floor --
 // composed via the SAME max(rank) as coverage/premise, never a special
-// case. RiskLevel below is set from in.RiskLevel VERBATIM, completely
-// independent of this call: §26.2's own explicit "deliberately never
-// inflating RiskLevel" asymmetry is structurally guaranteed here by
-// construction, not by any runtime check -- RiskLevel is assigned once,
-// above, from the caller's own self-reported field, and nothing about
-// in.Digest.DescriptionAdequacy (or any other floor input) can reach that
-// assignment.
+// case.
+//
+// # The verdict's risk and the open findings (§26.1, §26.2)
+//
+// in.OpenFindings (the server's count, never the payload's) and whether
+// in.Digest carries contested points (HasContestedPoints) are
+// ComputeShippable's sixth and seventh arguments: any open finding, or
+// contested points on either path, keep the class at needs_human or above,
+// each naming itself as a blocker. A forgotten OpenFindings is "not read"
+// and forces needs_human, so the class is never laxer than the merge
+// gate's own count. The Verdict's RiskLevel is the assessment's Risk: the
+// reported in.RiskLevel raised to the highest open severity, never
+// lowered, and ReportedRiskLevel keeps in.RiskLevel verbatim. Only the
+// open findings reach the risk: §26.2's "deliberately never inflating
+// RiskLevel" still holds for adequacy and every other floor input, which
+// raise the class alone (TestBuildVerdict_AdequacyNeverAffectsRiskLevel).
 //
 // counterReviewForFloor (§26.4) is this function's own resolution
 // of ComputeShippable's fifth argument, the FOURTH raise-only floor --
@@ -846,9 +867,14 @@ func BuildVerdict(in VerdictInput) (review.Verdict, review.ShippableAssessment) 
 	if in.ReviewDepth == reviewtriage.DepthDeep && in.CounterReview == review.CounterReviewDone && !in.CounterReviewCorroborated {
 		counterReviewForFloor = review.CounterReviewUncorroborated
 	}
-	shippable := review.ComputeShippable(in.RiskLevel, in.TestsCoverage, in.Premise, in.Digest.DescriptionAdequacy, counterReviewForFloor)
+	contested := review.ContestedPointsNone
+	if HasContestedPoints(in.Digest) {
+		contested = review.ContestedPointsPresent
+	}
+	shippable := review.ComputeShippable(in.RiskLevel, in.TestsCoverage, in.Premise, in.Digest.DescriptionAdequacy, counterReviewForFloor, in.OpenFindings, contested)
 	return review.Verdict{
-		RiskLevel:         in.RiskLevel,
+		RiskLevel:         shippable.Risk(),
+		ReportedRiskLevel: in.RiskLevel,
 		Premise:           in.Premise,
 		BlastRadius:       in.BlastRadius,
 		FilesChanged:      in.FilesChanged,
