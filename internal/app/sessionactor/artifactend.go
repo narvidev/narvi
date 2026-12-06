@@ -160,6 +160,9 @@ func (a *Actor) decideArtifactEnd(ctx context.Context, tx pgx.Tx, processing sql
 		if err := a.recordMissingArtifact(ctx, tx, processing.ID, turn.ArtifactAnswer, gen); err != nil {
 			return end, err
 		}
+		if err := a.replyNoAnswer(ctx, tx, decision); err != nil {
+			return end, err
+		}
 		end.missing = turn.ArtifactAnswer
 		note.outcome = artifactOutcomeNoAnswer
 		end.note = note
@@ -171,6 +174,18 @@ func (a *Actor) decideArtifactEnd(ctx context.Context, tx pgx.Tx, processing sql
 			return end, err
 		}
 		if dropped == "" {
+			// A narrowed turn reminded for its step's outcome stays
+			// completed and records the answer it ended without; its
+			// follow-up asks for the report alone and records its own miss.
+			if recorded := decision.Recorded(); recorded != "" {
+				if err := a.recordMissingArtifact(ctx, tx, processing.ID, recorded, gen); err != nil {
+					return end, err
+				}
+				end.missing = recorded
+			}
+			if err := a.replyNoAnswer(ctx, tx, decision); err != nil {
+				return end, err
+			}
 			end.followUp = &followUp
 			note.outcome = artifactOutcomeReminded
 			note.followUpID = followUp.ID
@@ -181,9 +196,14 @@ func (a *Actor) decideArtifactEnd(ctx context.Context, tx pgx.Tx, processing sql
 		decision.Kind = turn.ArtifactBackstop
 	}
 
-	// turn.ArtifactBackstop, decided or fallen back to.
+	// turn.ArtifactBackstop, decided or fallen back to: the turn is failed
+	// for the first mandated artifact missing, and a narrowed turn's
+	// requester is still told no answer came.
 	missing := decision.Recorded()
 	if err := a.recordMissingArtifact(ctx, tx, processing.ID, missing, gen); err != nil {
+		return end, err
+	}
+	if err := a.replyNoAnswer(ctx, tx, decision); err != nil {
 		return end, err
 	}
 	end.recordedTrig = turn.TriggerFail
@@ -433,6 +453,20 @@ func (a *Actor) insertArtifactReminder(ctx context.Context, tx pgx.Tx, reminded 
 		return sqlcgen.Turn{}, "", fmt.Errorf("sessionactor: release the reminder savepoint: %w", err)
 	}
 	return followUp, "", nil
+}
+
+// replyNoAnswer tells a narrowed request's requester that no answer was
+// produced (enqueueNoAnswerReply) when decision says the turn ended without
+// one -- whatever else was decided: nothing else missing, or a step outcome
+// reminded or backstopped too (technical plan §36.2). Sent here, once, in
+// the transaction that ends the narrowed turn: a redelivered end finds no
+// processing turn, and the follow-up that reminds it is never narrowed, so
+// its end sends nothing.
+func (a *Actor) replyNoAnswer(ctx context.Context, tx pgx.Tx, decision turn.ArtifactDecision) error {
+	if !decision.Unanswered {
+		return nil
+	}
+	return a.enqueueNoAnswerReply(ctx, tx)
 }
 
 // recordMissingArtifact writes the artifact turnID ended without, while it

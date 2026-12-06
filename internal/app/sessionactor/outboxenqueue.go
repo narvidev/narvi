@@ -292,15 +292,14 @@ func (a *Actor) enqueueOutboxNotification(ctx context.Context, tx pgx.Tx, sessio
 		// for a review's verdict is no review attempt and emits nothing of
 		// its own: when it settles -- however it ends -- it releases the
 		// reminded attempt's not-assessed emission, which waited for it
-		// (releaseRemindedNotAssessed). A narrowed request that ended
-		// without an answer tells its requester (enqueueNoAnswerReply). A
-		// review attempt with an open follow-up emits nothing yet; one
-		// failed for its missing verdict says so (no_verdict).
+		// (releaseRemindedNotAssessed). A narrowed request is no review
+		// attempt and emits nothing here: its no-answer reply, when owed,
+		// was enqueued by the decision that ended it (artifactend.go's
+		// replyNoAnswer), whatever else that decision recorded. A review
+		// attempt with an open follow-up emits nothing yet; one failed for
+		// its missing verdict says so (no_verdict).
 		if processing.ReminderOf.Valid {
 			return a.releaseRemindedNotAssessed(ctx, tx, processing, notAssessed)
-		}
-		if missingArtifact(processing) == turn.ArtifactAnswer {
-			return a.enqueueNoAnswerReply(ctx, tx)
 		}
 		if !processing.IsReviewAttempt {
 			return nil

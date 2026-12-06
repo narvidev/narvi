@@ -7788,7 +7788,14 @@ next step's input, and a follow-up failed for the missing report finishes it fai
 its follow-up settles. A turn owing both artifacts gets one follow-up asking for both
 (`review.RenderVerdictReminderPrompt` followed by `workflow.RenderStepOutcomeReminderAddendum`), and
 records `verdict` when it misses both. A step reminder alone uses `workflow.RenderStepOutcomeReminderPrompt`.
-The canvas toggle follows.
+A narrowed request that is a mandated step's attempt and ends without an answer still tells its requester,
+once, in the transaction that ends it (`DecideArtifactEnd`'s `Unanswered`), whether the step's report is
+also missing or not; `missing_artifact` keeps one value, verdict before step outcome before answer, so it
+records `step_outcome` when the turn is failed for the report and `answer` when it stays completed --
+unmandated, or reminded, its follow-up recording its own miss. Rolling back past this release needs the open
+follow-ups drained first: the previous binary does not attribute a follow-up's end to the reminded turn's
+attempt, which would stay running (the procedure, and the repair, are in migration 000186's rollback note and
+`docs/runbooks/turn-false-failures.md`). The canvas toggle follows.
 
 ### 36.3 Where it is read, and why not in the sandbox
 The detection is control-plane-side, at turn completion, over events this design already persists

@@ -35,6 +35,9 @@ type stepRigOptions struct {
 	// review: a pull request's review session, the turn a whole review
 	// attempt.
 	review bool
+	// narrowed: a pull request's review session, the turn a narrowed
+	// request -- a mention carrying the head, no attempt, no trigger.
+	narrowed bool
 }
 
 // stepRig is an artifactRig whose processing turn is the tracked attempt
@@ -52,14 +55,15 @@ func newStepRig(ctx context.Context, t *testing.T, opts stepRigOptions) *stepRig
 	t.Helper()
 	pool := newTestPool(t)
 	spawn, lane := sqlcgen.SessionSpawnSourceWeb, "request"
-	if opts.review {
+	inReview := opts.review || opts.narrowed
+	if inReview {
 		spawn, lane = sqlcgen.SessionSpawnSourceGithub, "review"
 	}
 	sessionID := createTestSessionWithSpawnSource(ctx, t, pool, spawn)
 	if _, err := narvipg.NewSandboxStore(pool).Create(ctx, sessionID); err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
-	if opts.review {
+	if inReview {
 		if _, err := pool.Exec(ctx, `INSERT INTO github_pr_sessions (repo_full_name, pr_number, session_id) VALUES ($1, 7, $2)`, artifactRigRepo, sessionID); err != nil {
 			t.Fatalf("claim the pull request: %v", err)
 		}
@@ -88,8 +92,11 @@ func newStepRig(ctx context.Context, t *testing.T, opts stepRigOptions) *stepRig
 		ModelID:         strPtr("provider/step-model"),
 		Effort:          strPtr("medium"),
 	}
-	if opts.review {
+	if inReview {
 		params.ReviewHeadSha = strPtr("cafef00d")
+	}
+	if opts.narrowed {
+		params.Prompt = strPtr("what does finding 2 mean?")
 	}
 	created, err := turns.Create(ctx, params)
 	if err != nil {
@@ -394,4 +401,79 @@ func TestStepOutcome_BothMissing_OneFollowUpAsksForBoth(t *testing.T) {
 		t.Errorf("audit attempt %s outcome %q, want failed blocked", status, outcome)
 	}
 	assertNotAssessed(t, rig.reviewChecks(ctx, t), rig.turnID, reviewcheck.NotAssessedNoVerdict)
+}
+
+// TestStepOutcome_NarrowedRequest_RepliesOnce: a narrowed request that is
+// the tracked attempt of a step ends without an answer, and its requester
+// is told so exactly once, whatever the step owes -- unmandated (the turn
+// records answer), reminded for the step's report (the turn records answer,
+// and the follow-up's end, reported or missed, says nothing more), or
+// backstopped because a queued turn dropped the reminder (the turn is
+// failed for step_outcome). A narrowed request that answered is told
+// nothing, though its step's report is still owed.
+func TestStepOutcome_NarrowedRequest_RepliesOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts stepRigOptions
+		// answered: the request was answered (a verdict attributed to it).
+		answered bool
+		// queued: a person's turn is queued when the request ends.
+		queued bool
+		// followUpReports: the follow-up, when there is one, posts the
+		// report; otherwise it misses too.
+		followUpReports bool
+		wantStatus      sqlcgen.TurnStatus
+		wantMissing     string
+		wantFollowUp    bool
+		wantReplies     int
+	}{
+		{"unmandated", stepRigOptions{narrowed: true, unmandated: true}, false, false, false, sqlcgen.TurnStatusCompleted, "answer", false, 1},
+		{"reminded, the follow-up reports", stepRigOptions{narrowed: true}, false, false, true, sqlcgen.TurnStatusCompleted, "answer", true, 1},
+		{"reminded, the follow-up misses", stepRigOptions{narrowed: true}, false, false, false, sqlcgen.TurnStatusCompleted, "answer", true, 1},
+		{"backstopped, the reminder dropped", stepRigOptions{narrowed: true}, false, true, false, sqlcgen.TurnStatusFailed, "step_outcome", false, 1},
+		{"answered, reminded for the report", stepRigOptions{narrowed: true}, true, false, true, sqlcgen.TurnStatusCompleted, "", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			rig := newStepRig(ctx, t, tc.opts)
+			if tc.answered {
+				rig.postVerdictFor(ctx, t, rig.turnID)
+			}
+			if tc.queued {
+				if _, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: rig.sessionID, Status: sqlcgen.TurnStatusPending, Prompt: strPtr("and finding 3?")}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rig.end(ctx, t, sandboxws.ExecutionCompleteOutcomeCompleted)
+
+			got := rig.turn(ctx, t, rig.turnID)
+			if got.Status != tc.wantStatus || missingOf(got) != tc.wantMissing {
+				t.Errorf("request %s missing %q, want %s missing %q", got.Status, missingOf(got), tc.wantStatus, tc.wantMissing)
+			}
+			if n := len(rig.verdictComments(ctx, t)); n != tc.wantReplies {
+				t.Errorf("no-answer replies after the request's end = %d, want %d", n, tc.wantReplies)
+			}
+			f := rig.followUps(ctx, t)
+			if (len(f) == 1) != tc.wantFollowUp || len(f) > 1 {
+				t.Fatalf("follow-ups = %d, want one: %v", len(f), tc.wantFollowUp)
+			}
+			if !tc.wantFollowUp {
+				return
+			}
+			if f[0].Prompt == nil || *f[0].Prompt != workflow.RenderStepOutcomeReminderPrompt(rig.sessionID.String()) {
+				t.Errorf("follow-up prompt is not the step-outcome reminder:\n%v", f[0].Prompt)
+			}
+			rig.startFollowUp(ctx, t)
+			if tc.followUpReports {
+				rig.postOutcome(ctx, t, "ok", "answered the question")
+			}
+			rig.end(ctx, t, sandboxws.ExecutionCompleteOutcomeCompleted)
+			if n := len(rig.verdictComments(ctx, t)); n != tc.wantReplies {
+				t.Errorf("no-answer replies after the follow-up's end = %d, want still %d", n, tc.wantReplies)
+			}
+			if reminded := rig.turn(ctx, t, rig.turnID); reminded.Status != tc.wantStatus || missingOf(reminded) != tc.wantMissing {
+				t.Errorf("request %s missing %q after the follow-up, want %s missing %q, never rewritten", reminded.Status, missingOf(reminded), tc.wantStatus, tc.wantMissing)
+			}
+		})
+	}
 }
