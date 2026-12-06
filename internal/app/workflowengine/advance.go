@@ -308,7 +308,7 @@ func dispatchNextAttempt(ctx context.Context, deps Deps, runID pgtype.UUID, toSt
 	// driven dispatch renders identically to an ordinary new turn's own
 	// resolution (§25.7/§29.8: modelID/effort fall back to sessionRow.
 	// BuildModelID/BuildEffort, never a Narvi-side default of their own).
-	res := applyStep(ctx, toStep, promptText, sessionRow.BuildModelID, sessionRow.BuildEffort, true, stepRun.ID)
+	res := applyStep(ctx, toStep, promptText, sessionRow.BuildModelID, sessionRow.BuildEffort, true, stepRun.ID, sessionRow.ID)
 
 	// F6 (adversarial review): the SAME shared gate createTurnLocked/
 	// CreateSessionOnTx/DecidePlanOnTx also route through

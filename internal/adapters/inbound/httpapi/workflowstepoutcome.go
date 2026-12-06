@@ -11,11 +11,17 @@
 // tool-calling mechanism, so this reuses the SAME established
 // sandbox-bearer-token/gen-fencing scheme scmcredentials.go/snapshotmint.go/
 // reviewverdict.go already establish for "agent-initiated, server-
-// validated" actions. A step whose own prompt instructs the agent to call
-// this endpoint (no §25.8 built-in does, since none of their prompts
-// change) is the natural future place to document the URL/bearer
-// token/gen header/JSON shape, exactly like review.RenderTurnPrompt
-// already does for the review-verdict tool.
+// validated" actions. A step whose definition requires an outcome report
+// (technical plan §36.2; no §25.8 built-in does) carries the URL, bearer
+// token, gen header and JSON shape in its dispatched prompt
+// (workflow.RenderStepOutcomeToolBlock), as review.RenderTurnPrompt does
+// for the review-verdict tool; and a turn that completes without calling
+// this endpoint is reminded once, its follow-up's call landing on the same
+// attempt, which stays live until the follow-up ends. The broken-contract
+// backstop reads that attempt under a row lock this endpoint's guarded
+// write also takes, so a post racing a turn's end either lands before the
+// decision, or waits for it and then lands on the attempt if it is still
+// live (the turn was reminded) or finds it ended (409).
 //
 // Unlike PostReviewVerdict, this endpoint takes no run/step ids from the
 // caller at all: it resolves the calling session's own currently-running

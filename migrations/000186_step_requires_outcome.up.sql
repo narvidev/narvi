@@ -1,0 +1,81 @@
+-- Technical plan §36.2 and §25.6: a workflow step whose definition requires
+-- an outcome report is mandated to post one through the step-outcome tool
+-- before its turn ends. A turn that completes without it gets one follow-up
+-- turn asking for the outcome alone, and a follow-up that misses too is
+-- failed with missing_artifact 'step_outcome', its step finished failed,
+-- outcome blocked.
+--
+-- workflow_step_definitions.requires_outcome: whether the step mandates the
+-- report. False for every step that exists when this runs, the three
+-- built-ins included: §25.8's built-in prompts never call the tool, so no
+-- reminder ever fires for them, and internal/domain/workflow's
+-- ValidateDefinition refuses a built-in definition that mandates it. Set
+-- only by the definition write paths (POST and PUT
+-- /api/workflow-definitions, and the duplicate, which copies it).
+--
+-- # Locks
+--
+-- One ADD COLUMN with a constant default: a catalog change (Postgres 11+
+-- stores the default and rewrites nothing), under ACCESS EXCLUSIVE on
+-- workflow_step_definitions for the file's one implicit transaction. The
+-- table holds a few rows per authored workflow; every read of it waits for
+-- the statement, which reads none of them.
+--
+-- # Rolling deploy
+--
+-- The previous binary works with the column present: every statement it
+-- sends names its columns (sqlc writes each SELECT * and RETURNING * out as
+-- a column list), so it neither reads nor writes it, and its inserts take
+-- the default. During the window a step it dispatches carries no tool
+-- block and is never reminded, as before; a definition it duplicates
+-- copies the flag as false.
+--
+-- # Rolling back
+--
+-- The previous binary cannot boot on this version ("no migration found for
+-- version 186"). With the control plane scaled to zero, either keep the
+-- column (`migrate force 185`; this file, run again, keeps its values) or
+-- run the down.
+--
+-- Drain the open follow-ups first, while this binary still runs. This
+-- binary leaves a reminded turn's step attempt running until its follow-up
+-- ends, and finishes it from the follow-up's end through reminder_of
+-- (GetLiveWorkflowStepRunByTurnID). The previous binary's lookup matches
+-- turn_id alone, so a follow-up that ends on it finishes nothing: the
+-- attempt and its run stay running for good, and since a session holds at
+-- most one running run (workflow_runs_one_running_per_session), every
+-- later turn of the session resolves untracked against that stale step. No
+-- guard in this binary can help -- the previous binary never reads
+-- reminder_of when a turn ends. So, before scaling down, wait until this
+-- returns no row, or stop each session it lists (a person's stop cancels
+-- the follow-up, and this binary ends its run cancelled):
+--
+--   SELECT session_id, id FROM turns
+--   WHERE reminder_of IS NOT NULL AND status IN ('pending', 'dispatched', 'processing');
+--
+-- If a follow-up ended on the previous binary anyway, finish the attempt it
+-- left as this binary would have -- completed when an outcome was posted
+-- onto it, failed and blocked otherwise -- and hand its run to a person
+-- (needs_review, which frees the session for a new run), with turns
+-- still carrying reminder_of (before any down of 000185):
+--
+--   WITH stale AS (
+--     SELECT sr.id, sr.workflow_run_id FROM workflow_step_runs sr
+--     JOIN turns r ON r.id = sr.turn_id
+--     JOIN turns f ON f.reminder_of = r.id
+--     WHERE sr.status = 'running'
+--       AND f.status IN ('completed', 'failed', 'cancelled')
+--   ), finished AS (
+--     UPDATE workflow_step_runs sr
+--     SET status = CASE WHEN sr.outcome_status IS NULL THEN 'failed' ELSE 'completed' END::workflow_step_run_status,
+--         outcome_status = COALESCE(sr.outcome_status, 'blocked'), finished_at = now(), updated_at = now()
+--     FROM stale WHERE sr.id = stale.id
+--     RETURNING sr.workflow_run_id
+--   )
+--   UPDATE workflow_runs SET status = 'needs_review', updated_at = now()
+--   WHERE id IN (SELECT workflow_run_id FROM finished) AND status = 'running';
+--
+-- A run moved this way sends no escalation notice: tell its session's
+-- people.
+ALTER TABLE workflow_step_definitions
+    ADD COLUMN IF NOT EXISTS requires_outcome BOOLEAN NOT NULL DEFAULT false;

@@ -72,7 +72,7 @@ func TestApplyStep_EffortOverride(t *testing.T) {
 				PromptTemplate: "{{prompt}}",
 			}
 
-			res := applyStep(context.Background(), step, "do the thing", tc.callerModelID, tc.callerEffort, true, pgtype.UUID{})
+			res := applyStep(context.Background(), step, "do the thing", tc.callerModelID, tc.callerEffort, true, pgtype.UUID{}, pgtype.UUID{})
 
 			if !stringPtrEqual(res.ModelID, tc.wantModelID) {
 				t.Errorf("applyStep(...).ModelID = %s, want %s", derefOrNil(res.ModelID), derefOrNil(tc.wantModelID))
@@ -109,6 +109,44 @@ func TestPassthrough_CarriesEffort(t *testing.T) {
 	}
 	if res.Tracked {
 		t.Error("passthrough(...).Tracked = true, want false (passthrough never creates a bookkeeping row)")
+	}
+}
+
+// TestApplyStep_StepOutcomeToolBlock: the tracked attempt of a step that
+// requires an outcome report carries the step-outcome tool's block after
+// its rendered template, naming the session's own endpoint (technical plan
+// §36.2); an unmandated step, or an untracked resolution of a mandated one
+// (a turn queued behind the live attempt), carries nothing.
+func TestApplyStep_StepOutcomeToolBlock(t *testing.T) {
+	t.Parallel()
+	var sessionID pgtype.UUID
+	if err := sessionID.Scan("0b6f9a4e-3c1d-4e7a-9f20-5d8c1b2a3e4f"); err != nil {
+		t.Fatal(err)
+	}
+	block := workflow.RenderStepOutcomeToolBlock(sessionID.String())
+	for _, tc := range []struct {
+		name      string
+		mandated  bool
+		tracked   bool
+		wantBlock bool
+	}{
+		{"a mandated step's tracked attempt", true, true, true},
+		{"an unmandated step's tracked attempt", false, true, false},
+		{"a mandated step, untracked", true, false, false},
+		{"an unmandated step, untracked", false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			step := workflow.StepDefinition{ID: "step-1", Order: 1, Kind: workflow.StepKindAgent, PromptTemplate: "Audit: {{prompt}}", RequiresOutcome: tc.mandated}
+			res := applyStep(context.Background(), step, "the change", nil, nil, tc.tracked, pgtype.UUID{}, sessionID)
+			want := "Audit: the change"
+			if tc.wantBlock {
+				want += block
+			}
+			if res.Prompt != want {
+				t.Errorf("applyStep(...).Prompt = %q, want %q", res.Prompt, want)
+			}
+		})
 	}
 }
 

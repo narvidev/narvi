@@ -136,8 +136,23 @@ func (s *WorkflowStore) GetLiveStepRunForRun(ctx context.Context, runID pgtype.U
 // turn ResolveStepForNewTurn deliberately resolved-but-did-not-track (see
 // that function's own doc comment). Either way, the caller's own signal
 // that OnTurnCompleted has nothing to do for this turn.
+//
+// A follow-up turn the broken-contract backstop created (turns.reminder_of,
+// technical plan §36.2) resolves to the attempt of the turn it reminds: the
+// follow-up's end is that attempt's end.
 func (s *WorkflowStore) GetLiveStepRunByTurnID(ctx context.Context, turnID pgtype.UUID) (sqlcgen.WorkflowStepRun, error) {
 	return s.q.GetLiveWorkflowStepRunByTurnID(ctx, turnID)
+}
+
+// GetLiveStepRunEvidenceForTurn reads, under a FOR NO KEY UPDATE row lock
+// for the caller's transaction, the running attempt turnID is attributed to
+// (as GetLiveStepRunByTurnID resolves it), whether its step requires an
+// outcome report, and the outcome posted onto it, if any: the
+// broken-contract backstop's step evidence (technical plan §36.3), which the
+// step-outcome tool's write then waits on. pgx.ErrNoRows (unwrapped) when no
+// running attempt is attributed to turnID.
+func (s *WorkflowStore) GetLiveStepRunEvidenceForTurn(ctx context.Context, turnID pgtype.UUID) (sqlcgen.GetLiveWorkflowStepRunEvidenceForTurnRow, error) {
+	return s.q.GetLiveWorkflowStepRunEvidenceForTurn(ctx, turnID)
 }
 
 // CreateStepRun inserts a new workflow_step_runs row for stepDefinitionID

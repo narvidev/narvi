@@ -195,7 +195,7 @@ func startNewRun(ctx context.Context, workflows *postgres.WorkflowStore, session
 		return passthrough(callerPrompt, callerModelID, callerEffort)
 	}
 
-	return applyStep(ctx, first, callerPrompt, callerModelID, callerEffort, true, stepRun.ID)
+	return applyStep(ctx, first, callerPrompt, callerModelID, callerEffort, true, stepRun.ID, sessionRow.ID)
 }
 
 // resolveWithinRunningRun implements cases 2/3 of ResolveStepForNewTurn's
@@ -247,7 +247,7 @@ func resolveWithinRunningRun(ctx context.Context, workflows *postgres.WorkflowSt
 	// flight, only reachable via AlwaysQueue) -- either way this
 	// deliberately creates no new attempt: resolve the SAME step's
 	// template/model/effort, untracked.
-	return applyStep(ctx, step, callerPrompt, callerModelID, callerEffort, false, pgtype.UUID{})
+	return applyStep(ctx, step, callerPrompt, callerModelID, callerEffort, false, pgtype.UUID{}, runRow.SessionID)
 }
 
 // applyStep renders step's own PromptTemplate against callerPrompt and
@@ -255,7 +255,15 @@ func resolveWithinRunningRun(ctx context.Context, workflows *postgres.WorkflowSt
 // passthrough-template and §25.7's per-step-model-override logic (and its
 // §8.8 effort twin, §29.8) actually run, shared by every
 // ResolveStepForNewTurn branch above.
-func applyStep(ctx context.Context, step workflow.StepDefinition, callerPrompt string, callerModelID, callerEffort *string, tracked bool, stepRunID pgtype.UUID) Resolution {
+//
+// A tracked attempt of a step that requires an outcome report (technical
+// plan §36.2) also carries the step-outcome tool's block, after the
+// rendered template, naming sessionID's own endpoint: the turn that
+// attempt dispatches is the one mandated to report, and the one the
+// broken-contract backstop reminds or fails when it does not. An untracked
+// resolution (a turn queued behind the live attempt, or one beside a HITL
+// gate) is no attempt of the step, carries no mandate, and is told nothing.
+func applyStep(ctx context.Context, step workflow.StepDefinition, callerPrompt string, callerModelID, callerEffort *string, tracked bool, stepRunID, sessionID pgtype.UUID) Resolution {
 	rendered, err := intent.AssembleTemplate(step.PromptTemplate, map[string]string{"prompt": callerPrompt})
 	if err != nil {
 		// A custom (non-built-in) step's own malformed PromptTemplate --
@@ -265,6 +273,9 @@ func applyStep(ctx context.Context, step workflow.StepDefinition, callerPrompt s
 		platform.Logger(ctx).Error("workflowengine: render step prompt template failed; using the caller's own text unchanged",
 			"step_id", string(step.ID), "error", err)
 		rendered = callerPrompt
+	}
+	if tracked && step.RequiresOutcome {
+		rendered += workflow.RenderStepOutcomeToolBlock(sessionID.String())
 	}
 
 	modelID := callerModelID

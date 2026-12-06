@@ -14,23 +14,31 @@
 // turn a verdict is attributed to (the turn itself, or for a follow-up the
 // turn it reminds) is read under a row lock the verdict endpoint's stamp
 // also takes, so a verdict being recorded either committed before the read
-// or waits for this decision. Other turns of the session are read from the
-// list completeProcessingTurn took under the session's row lock, which
-// every turn insert on the session takes too: a person's turn queued while
-// this runs is seen, or waits.
+// or waits for this decision; so is the workflow step attempt the turn is
+// attributed to, under the lock the step-outcome tool's write takes. Other
+// turns of the session are read from the list completeProcessingTurn took
+// under the session's row lock, which every turn insert on the session
+// takes too: a person's turn queued while this runs is seen, or waits.
 //
 // # The one reminder
 //
-// A whole review attempt that completed with no verdict gets one follow-up
-// turn in the same session, inserted here, in the terminal transaction: it
-// asks for the verdict alone (review.RenderVerdictReminderPrompt), is no
-// review attempt, carries no head, context or trigger, and its verdict is
-// attributed to the reminded turn by the verdict endpoint. The reminded
-// turn stays completed, and its not-assessed emission waits until the
-// follow-up settles (outboxenqueue.go). The session guard is asked first
+// A whole review attempt that completed with no verdict, or a turn of a
+// workflow step that requires an outcome report and completed without one,
+// gets one follow-up turn in the same session, inserted here, in the
+// terminal transaction: it asks for what is missing alone -- the verdict
+// (review.RenderVerdictReminderPrompt), the step's report
+// (workflow.RenderStepOutcomeReminderPrompt), or both in one turn -- is no
+// review attempt, carries no head, context or trigger, and what it posts is
+// the reminded turn's: the verdict endpoint attributes its verdict to the
+// reminded turn, and its step report lands on the reminded turn's step
+// attempt, which the workflow engine leaves running while the follow-up is
+// open (workflowengine.OnTurnCompleted) and finishes when it ends. The
+// reminded turn stays completed, and its not-assessed emission waits until
+// the follow-up settles (outboxenqueue.go). The session guard is asked first
 // (technical plan §40.1); a refusal, or a follow-up that cannot be inserted
 // (the evidence itself was read and is known), applies the backstop
-// instead. A follow-up that also ends without the verdict is backstopped.
+// instead. A follow-up that also ends without what it was asked for is
+// backstopped.
 //
 // # Never reconciled
 //
@@ -56,6 +64,7 @@ import (
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
 	"github.com/narvidev/narvi/internal/domain/turn"
+	"github.com/narvidev/narvi/internal/domain/workflow"
 )
 
 // The outcome label values of turn_artifact_end_total.
@@ -125,27 +134,23 @@ func (a *Actor) decideArtifactEnd(ctx context.Context, tx pgx.Tx, processing sql
 		return end, nil
 	}
 
-	evidence, inReview, err := a.readArtifactEvidence(ctx, tx, processing, turns)
+	evidence, applies, err := a.readArtifactEvidence(ctx, tx, processing, turns)
 	if err != nil {
 		a.logger.Warn("sessionactor: broken-contract backstop: evidence unreadable; the turn ends as its agent reported",
 			"turn_id", processing.ID.String(), "error", err)
 		end.note = &artifactEndNote{turnID: processing.ID, correlationID: processing.CorrelationID, contract: artifactContractUnknown, outcome: artifactOutcomeUnreadable}
 		return end, nil
 	}
-	if !inReview {
+	if !applies {
 		return end, nil
 	}
 
 	decision := turn.DecideArtifactEnd(evidence)
-	contract := string(turn.ArtifactVerdict)
-	if evidence.Narrowed {
-		contract = string(turn.ArtifactAnswer)
-	}
-	note := &artifactEndNote{turnID: processing.ID, correlationID: processing.CorrelationID, contract: contract}
+	note := &artifactEndNote{turnID: processing.ID, correlationID: processing.CorrelationID, contract: artifactContract(evidence, decision)}
 
 	switch decision.Kind {
 	case turn.ArtifactNone:
-		if (evidence.WholeAttempt || evidence.Narrowed) && evidence.VerdictPosted {
+		if artifactAnswered(evidence) {
 			note.outcome = artifactOutcomeAnswered
 			end.note = note
 		}
@@ -155,17 +160,32 @@ func (a *Actor) decideArtifactEnd(ctx context.Context, tx pgx.Tx, processing sql
 		if err := a.recordMissingArtifact(ctx, tx, processing.ID, turn.ArtifactAnswer, gen); err != nil {
 			return end, err
 		}
+		if err := a.replyNoAnswer(ctx, tx, decision); err != nil {
+			return end, err
+		}
 		end.missing = turn.ArtifactAnswer
 		note.outcome = artifactOutcomeNoAnswer
 		end.note = note
 		return end, nil
 
 	case turn.ArtifactRemind:
-		followUp, dropped, err := a.insertArtifactReminder(ctx, tx, processing)
+		followUp, dropped, err := a.insertArtifactReminder(ctx, tx, processing, decision.Missing)
 		if err != nil {
 			return end, err
 		}
 		if dropped == "" {
+			// A narrowed turn reminded for its step's outcome stays
+			// completed and records the answer it ended without; its
+			// follow-up asks for the report alone and records its own miss.
+			if recorded := decision.Recorded(); recorded != "" {
+				if err := a.recordMissingArtifact(ctx, tx, processing.ID, recorded, gen); err != nil {
+					return end, err
+				}
+				end.missing = recorded
+			}
+			if err := a.replyNoAnswer(ctx, tx, decision); err != nil {
+				return end, err
+			}
 			end.followUp = &followUp
 			note.outcome = artifactOutcomeReminded
 			note.followUpID = followUp.ID
@@ -176,9 +196,14 @@ func (a *Actor) decideArtifactEnd(ctx context.Context, tx pgx.Tx, processing sql
 		decision.Kind = turn.ArtifactBackstop
 	}
 
-	// turn.ArtifactBackstop, decided or fallen back to.
+	// turn.ArtifactBackstop, decided or fallen back to: the turn is failed
+	// for the first mandated artifact missing, and a narrowed turn's
+	// requester is still told no answer came.
 	missing := decision.Recorded()
 	if err := a.recordMissingArtifact(ctx, tx, processing.ID, missing, gen); err != nil {
+		return end, err
+	}
+	if err := a.replyNoAnswer(ctx, tx, decision); err != nil {
 		return end, err
 	}
 	end.recordedTrig = turn.TriggerFail
@@ -206,17 +231,76 @@ func (a *Actor) decideArtifactEnd(ctx context.Context, tx pgx.Tx, processing sql
 	return end, nil
 }
 
+// artifactContract is the contract label a decision over evidence is
+// logged and counted under: the first artifact it found missing (the
+// verdict before a step outcome, as turns.missing_artifact records), or,
+// with nothing missing, the answer for a narrowed request, the verdict for
+// a whole review attempt, the step outcome for a mandated step.
+func artifactContract(evidence turn.ArtifactEvidence, decision turn.ArtifactDecision) string {
+	switch {
+	case len(decision.Missing) > 0:
+		return string(decision.Missing[0])
+	case evidence.Narrowed:
+		return string(turn.ArtifactAnswer)
+	case evidence.ReviewSession && evidence.WholeAttempt:
+		return string(turn.ArtifactVerdict)
+	case evidence.StepMandated:
+		return string(turn.ArtifactStepOutcome)
+	}
+	return string(turn.ArtifactVerdict)
+}
+
+// artifactAnswered reports whether evidence shows a mandated artifact, or a
+// narrowed request's answer, posted: a decision of nothing worth counting
+// as answered.
+func artifactAnswered(evidence turn.ArtifactEvidence) bool {
+	verdict := evidence.ReviewSession && (evidence.WholeAttempt || evidence.Narrowed) && evidence.VerdictPosted
+	step := evidence.StepMandated && evidence.StepOutcomePosted
+	return verdict || step
+}
+
+// artifactReminderPrompt is the prompt of the one follow-up that asks for
+// what missing lists (technical plan §36.2): the verdict alone, at the
+// reminded attempt's depth (review.RenderVerdictReminderPrompt); the step
+// outcome alone (workflow.RenderStepOutcomeReminderPrompt); or, when both
+// are missing, one follow-up asking for both -- the verdict first, then the
+// step's report.
+func artifactReminderPrompt(missing []turn.Artifact, deep bool, sessionID string) string {
+	verdict, step := false, false
+	for _, m := range missing {
+		switch m {
+		case turn.ArtifactVerdict:
+			verdict = true
+		case turn.ArtifactStepOutcome:
+			step = true
+		}
+	}
+	switch {
+	case verdict && step:
+		return review.RenderVerdictReminderPrompt(deep) + workflow.RenderStepOutcomeReminderAddendum(sessionID)
+	case step:
+		return workflow.RenderStepOutcomeReminderPrompt(sessionID)
+	default:
+		return review.RenderVerdictReminderPrompt(deep)
+	}
+}
+
 // readArtifactEvidence reads, inside a savepoint of tx, what
-// turn.DecideArtifactEnd needs of processing (technical plan §36.3). inReview
-// is false for a turn outside a pull request's review session, which no
-// mandate this release knows applies to: nothing else is read. Any read
-// that fails, or a reminded turn that is gone or in another session (a
-// missing correlator), rolls back to the savepoint and is returned as an
-// error, which the caller reads as unreadable evidence. The autonomy
-// freeze (§40.2) is read only for a turn the rest of the evidence would
-// remind, inside the same savepoint; a read of it that failed is a skip,
-// counted, and the evidence unreadable.
-func (a *Actor) readArtifactEvidence(ctx context.Context, tx pgx.Tx, processing sqlcgen.Turn, turns []sqlcgen.Turn) (evidence turn.ArtifactEvidence, inReview bool, err error) {
+// turn.DecideArtifactEnd needs of processing (technical plan §36.3).
+// applies is false for a turn no mandate this release knows applies to --
+// outside a pull request's review session, and attributed to no running
+// workflow step attempt whose step requires an outcome report: nothing else
+// is read. The step attempt is the one the turn is attributed to (its own,
+// or for a follow-up the reminded turn's), read under a row lock the
+// step-outcome tool's write also takes, so a report being posted either
+// committed before the read or waits for this decision. Any read that
+// fails, or a reminded turn that is gone or in another session (a missing
+// correlator), rolls back to the savepoint and is returned as an error,
+// which the caller reads as unreadable evidence. The autonomy freeze
+// (§40.2) is read only for a turn the rest of the evidence would remind,
+// inside the same savepoint; a read of it that failed is a skip, counted,
+// and the evidence unreadable.
+func (a *Actor) readArtifactEvidence(ctx context.Context, tx pgx.Tx, processing sqlcgen.Turn, turns []sqlcgen.Turn) (evidence turn.ArtifactEvidence, applies bool, err error) {
 	sp, err := tx.Begin(ctx)
 	if err != nil {
 		return turn.ArtifactEvidence{}, false, fmt.Errorf("begin the evidence savepoint: %w", err)
@@ -227,13 +311,27 @@ func (a *Actor) readArtifactEvidence(ctx context.Context, tx pgx.Tx, processing 
 		}
 	}()
 
+	inReview := false
 	if a.stores.githubPRSession != nil {
 		inReview, err = a.isReviewSession(ctx, a.stores.githubPRSession.WithTx(sp))
 		if err != nil {
 			return turn.ArtifactEvidence{}, false, err
 		}
 	}
-	if !inReview {
+	stepMandated, stepPosted := false, false
+	if a.stores.workflow != nil {
+		step, serr := a.stores.workflow.WithTx(sp).GetLiveStepRunEvidenceForTurn(ctx, processing.ID)
+		switch {
+		case serr == nil:
+			stepMandated, stepPosted = step.RequiresOutcome, step.OutcomeStatus != nil
+		case errors.Is(serr, pgx.ErrNoRows):
+			// No running attempt is attributed to the turn: no step mandate.
+		default:
+			err = fmt.Errorf("read the workflow step attempt the turn is attributed to: %w", serr)
+			return turn.ArtifactEvidence{}, false, err
+		}
+	}
+	if !inReview && !stepMandated {
 		return turn.ArtifactEvidence{}, false, sp.Commit(ctx)
 	}
 
@@ -267,20 +365,22 @@ func (a *Actor) readArtifactEvidence(ctx context.Context, tx pgx.Tx, processing 
 	evidence = turn.ArtifactEvidence{
 		AgentCompleted: true,
 		Readable:       true,
-		ReviewSession:  true,
+		ReviewSession:  inReview,
 		WholeAttempt:   attributed.IsReviewAttempt,
 		Narrowed: turn.IsNarrowedRequest(turn.NarrowedRequestFacts{
-			ReviewSession:     true,
+			ReviewSession:     inReview,
 			IsReviewAttempt:   processing.IsReviewAttempt,
 			HasReviewHead:     processing.ReviewHeadSha != nil && *processing.ReviewHeadSha != "",
 			HasRequestTrigger: processing.RequestTrigger != nil,
 			IsReminder:        processing.ReminderOf.Valid,
 			CompositionPass:   review.PromptIsCompositionReview(prompt),
 		}),
-		VerdictPosted: attributed.VerdictPostedAt.Valid,
-		IsReminder:    processing.ReminderOf.Valid,
-		OtherTurnOpen: otherOpen,
-		StopStanding:  sessionRow.StopRequestedAt.Valid || processing.StopRequestedAt.Valid,
+		VerdictPosted:     attributed.VerdictPostedAt.Valid,
+		StepMandated:      stepMandated,
+		StepOutcomePosted: stepPosted,
+		IsReminder:        processing.ReminderOf.Valid,
+		OtherTurnOpen:     otherOpen,
+		StopStanding:      sessionRow.StopRequestedAt.Valid || processing.StopRequestedAt.Valid,
 	}
 
 	if turn.DecideArtifactEnd(evidence).Kind == turn.ArtifactRemind && a.autonomy != nil {
@@ -297,15 +397,16 @@ func (a *Actor) readArtifactEvidence(ctx context.Context, tx pgx.Tx, processing 
 }
 
 // insertArtifactReminder creates the one follow-up turn that reminds
-// reminded, a whole review attempt that completed with no verdict, inside
-// a savepoint of tx (technical plan §36.2). The session guard (§40.1)
+// reminded, a turn that completed without the artifacts missing lists -- a
+// whole review attempt's verdict, its workflow step's outcome report, or
+// both -- inside a savepoint of tx (technical plan §36.2). The session guard (§40.1)
 // admits it first, origin automatic: a refusal is recorded as the guard
 // records one -- the crossing's warning, and its notice when new -- and the
 // reminder dropped. A guard read or an insert that failed rolls back to the
 // savepoint and drops it too. dropped names why, "" when the follow-up was
 // created. An error is only a savepoint that could not be begun or
 // released, which leaves tx unusable.
-func (a *Actor) insertArtifactReminder(ctx context.Context, tx pgx.Tx, reminded sqlcgen.Turn) (followUp sqlcgen.Turn, dropped string, err error) {
+func (a *Actor) insertArtifactReminder(ctx context.Context, tx pgx.Tx, reminded sqlcgen.Turn, missing []turn.Artifact) (followUp sqlcgen.Turn, dropped string, err error) {
 	sp, err := tx.Begin(ctx)
 	if err != nil {
 		return sqlcgen.Turn{}, "", fmt.Errorf("sessionactor: begin the reminder savepoint: %w", err)
@@ -335,7 +436,7 @@ func (a *Actor) insertArtifactReminder(ctx context.Context, tx pgx.Tx, reminded 
 	}
 
 	deep := reminded.ReviewDepth != nil && *reminded.ReviewDepth == string(reviewtriage.DepthDeep)
-	prompt := review.RenderVerdictReminderPrompt(deep)
+	prompt := artifactReminderPrompt(missing, deep, a.sessionID.String())
 	followUp, err = a.stores.turn.WithTx(sp).CreateAndArmDispatch(ctx, sqlcgen.CreateTurnParams{
 		SessionID:     a.sessionID,
 		Status:        sqlcgen.TurnStatusPending,
@@ -352,6 +453,20 @@ func (a *Actor) insertArtifactReminder(ctx context.Context, tx pgx.Tx, reminded 
 		return sqlcgen.Turn{}, "", fmt.Errorf("sessionactor: release the reminder savepoint: %w", err)
 	}
 	return followUp, "", nil
+}
+
+// replyNoAnswer tells a narrowed request's requester that no answer was
+// produced (enqueueNoAnswerReply) when decision says the turn ended without
+// one -- whatever else was decided: nothing else missing, or a step outcome
+// reminded or backstopped too (technical plan §36.2). Sent here, once, in
+// the transaction that ends the narrowed turn: a redelivered end finds no
+// processing turn, and the follow-up that reminds it is never narrowed, so
+// its end sends nothing.
+func (a *Actor) replyNoAnswer(ctx context.Context, tx pgx.Tx, decision turn.ArtifactDecision) error {
+	if !decision.Unanswered {
+		return nil
+	}
+	return a.enqueueNoAnswerReply(ctx, tx)
 }
 
 // recordMissingArtifact writes the artifact turnID ended without, while it

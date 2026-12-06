@@ -16773,6 +16773,17 @@ type WorkflowStepDefinition struct {
 
 	// PromptTemplate corresponds to the JSON schema field "promptTemplate".
 	PromptTemplate string `json:"promptTemplate" yaml:"promptTemplate" mapstructure:"promptTemplate"`
+
+	// §36.2: whether this step mandates an outcome report through the step-outcome
+	// tool (POST /sessions/:id/workflow/step-outcome) before its turn ends
+	// (workflow_step_definitions.requires_outcome). When true, the step's dispatched
+	// prompt carries the tool's instructions, and a turn that completes without the
+	// report is failed, after at most one follow-up turn asking for the report alone,
+	// the step finishing failed with outcome blocked. Genuinely OPTIONAL: absent
+	// means false, the default, which leaves a completed turn with no report
+	// advancing on an implicit ok. Always false on a built-in step (§25.8's built-in
+	// prompts never call the tool). Responses always carry it.
+	RequiresOutcome *bool `json:"requiresOutcome,omitempty,omitzero" yaml:"requiresOutcome,omitempty" mapstructure:"requiresOutcome,omitempty"`
 }
 
 // §25.10's optional canvas-layout attachment: this step's node position on the

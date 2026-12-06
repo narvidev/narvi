@@ -751,3 +751,75 @@ func TestGetWorkflowDefinitions_EdgesAreAlwaysAnArrayOnTheWire(t *testing.T) {
 		t.Errorf("no empty edges array found; the three seeded built-ins are single-step passthroughs and should each carry one.\nbody: %s", raw)
 	}
 }
+
+// TestWorkflowDefinition_RequiresOutcome_WriteReadAndDuplicate: a step's
+// requiresOutcome (technical plan §36.2) is stored by a whole-document
+// create, read back on every response -- false included, and false on a
+// built-in -- copied by a duplicate, and reset to false by a PUT that omits
+// it, the PUT being the full desired state.
+func TestWorkflowDefinition_RequiresOutcome_WriteReadAndDuplicate(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	_, token := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleMaintainer)
+
+	mandated, plain := uuid.NewString(), uuid.NewString()
+	req := restdtos.CreateWorkflowDefinitionRequest{
+		Name: "audit-with-a-report",
+		Lane: ptr(restdtos.CreateWorkflowDefinitionRequestLaneRequest),
+		Steps: []restdtos.WorkflowStepDefinition{
+			func() restdtos.WorkflowStepDefinition {
+				s := newTestStep(mandated, 1)
+				s.RequiresOutcome = ptr(true)
+				return s
+			}(),
+			newTestStep(plain, 2),
+		},
+	}
+	// requiresOutcome per step order: what each response must carry.
+	assertMandates := func(t *testing.T, name string, doc restdtos.WorkflowDefinition, want map[int]bool) {
+		t.Helper()
+		if len(doc.Steps) != len(want) {
+			t.Fatalf("%s: %d steps, want %d", name, len(doc.Steps), len(want))
+		}
+		for _, s := range doc.Steps {
+			if s.RequiresOutcome == nil {
+				t.Errorf("%s: step %d carries no requiresOutcome, want it always present", name, s.Order)
+				continue
+			}
+			if *s.RequiresOutcome != want[s.Order] {
+				t.Errorf("%s: step %d requiresOutcome = %v, want %v", name, s.Order, *s.RequiresOutcome, want[s.Order])
+			}
+		}
+	}
+
+	var created restdtos.WorkflowDefinition
+	if status := rig.doJSON(t, http.MethodPost, "/api/workflow-definitions", mustJSON(t, req), &created, token); status != http.StatusCreated {
+		t.Fatalf("create status = %d, want %d", status, http.StatusCreated)
+	}
+	assertMandates(t, "create response", created, map[int]bool{1: true, 2: false})
+	var fetched restdtos.WorkflowDefinition
+	if status := rig.doJSON(t, http.MethodGet, "/api/workflow-definitions/"+created.Id, nil, &fetched, token); status != http.StatusOK {
+		t.Fatalf("GET status = %d, want %d", status, http.StatusOK)
+	}
+	assertMandates(t, "GET", fetched, map[int]bool{1: true, 2: false})
+
+	var copied restdtos.WorkflowDefinition
+	dup := restdtos.CreateWorkflowDefinitionRequest{SourceDefinitionId: ptr(created.Id), Name: "audit-with-a-report-copy"}
+	if status := rig.doJSON(t, http.MethodPost, "/api/workflow-definitions", mustJSON(t, dup), &copied, token); status != http.StatusCreated {
+		t.Fatalf("duplicate status = %d, want %d", status, http.StatusCreated)
+	}
+	assertMandates(t, "duplicate", copied, map[int]bool{1: true, 2: false})
+
+	put := restdtos.UpdateWorkflowDefinitionRequest{Name: "audit-with-a-report", Steps: []restdtos.WorkflowStepDefinition{newTestStep(mandated, 1), newTestStep(plain, 2)}}
+	var updated restdtos.WorkflowDefinition
+	if status := rig.doJSON(t, http.MethodPut, "/api/workflow-definitions/"+created.Id, mustJSON(t, put), &updated, token); status != http.StatusOK {
+		t.Fatalf("PUT status = %d, want %d", status, http.StatusOK)
+	}
+	assertMandates(t, "PUT omitting it", updated, map[int]bool{1: false, 2: false})
+
+	var builtIn restdtos.WorkflowDefinition
+	if status := rig.doJSON(t, http.MethodGet, "/api/workflow-definitions/"+builtInReviewDefID, nil, &builtIn, token); status != http.StatusOK {
+		t.Fatalf("GET built-in status = %d, want %d", status, http.StatusOK)
+	}
+	assertMandates(t, "built-in review", builtIn, map[int]bool{1: false})
+}

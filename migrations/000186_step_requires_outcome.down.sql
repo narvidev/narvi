@@ -1,0 +1,15 @@
+-- Reverses the step_requires_outcome up. With the column goes every step's
+-- mandate to report its outcome: a step that required one is dispatched
+-- without the tool block and never reminded, and its definition reads as
+-- it did before. The steps themselves, and their runs, stay.
+--
+-- RUN IT WITH THE CONTROL PLANE SCALED TO ZERO, then deploy a binary
+-- without this version. Do not run it against live pods of a binary that
+-- carries it: every query of that binary that returns a whole step
+-- definition row names the column, so each fails with SQLSTATE 42703 and
+-- no workflow definition is read until the older binary replaces the pod;
+-- and a pod that restarts first applies this version again at boot.
+-- Guarded: IF EXISTS, so it also runs when the column is already gone. A
+-- catalog change that rewrites nothing, under ACCESS EXCLUSIVE on
+-- workflow_step_definitions for the file's one implicit transaction.
+ALTER TABLE workflow_step_definitions DROP COLUMN IF EXISTS requires_outcome;

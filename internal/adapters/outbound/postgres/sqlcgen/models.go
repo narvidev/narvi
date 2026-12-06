@@ -2655,6 +2655,7 @@ type WorkflowStepDefinition struct {
 	CreatedAt              pgtype.Timestamptz             `json:"created_at"`
 	UpdatedAt              pgtype.Timestamptz             `json:"updated_at"`
 	Effort                 *string                        `json:"effort"`
+	RequiresOutcome        bool                           `json:"requires_outcome"`
 }
 
 type WorkflowStepRun struct {

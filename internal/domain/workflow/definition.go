@@ -144,7 +144,16 @@ type StepDefinition struct {
 	ConversationContinuity ConversationContinuity
 	HITLBefore             bool
 	HITLAfter              bool
-	Edges                  []Edge
+	// RequiresOutcome mandates that the step's turn report its outcome
+	// through the step-outcome tool before it ends (technical plan §36.2,
+	// workflow_step_definitions.requires_outcome): the engine appends the
+	// tool's block to the turn's prompt (RenderStepOutcomeToolBlock), and a
+	// turn that completes without the report gets one follow-up asking for
+	// it, then fails, the step blocked. False -- the default, and every
+	// built-in -- leaves a completed turn with no report advancing on an
+	// implicit ok.
+	RequiresOutcome bool
+	Edges           []Edge
 }
 
 // Edge is one explicit (from step, outcome) -> to step routing rule
@@ -181,6 +190,7 @@ var (
 	ErrEmptyPromptTemplate           = errors.New("workflow: empty prompt template")
 	ErrInvalidExecutionScope         = errors.New("workflow: invalid execution scope")
 	ErrInvalidConversationContinuity = errors.New("workflow: invalid conversation continuity")
+	ErrBuiltInRequiresOutcome        = errors.New("workflow: a built-in step never requires an outcome report")
 	ErrEdgeFromMismatch              = errors.New("workflow: edge FromStepID differs from its owning step")
 	ErrInvalidEdgeStatus             = errors.New("workflow: invalid edge on-status")
 	ErrEdgeUnknownTarget             = errors.New("workflow: edge targets a step not in this definition")
@@ -249,6 +259,15 @@ func ValidateDefinition(def Definition) error {
 		}
 		if !IsValidConversationContinuity(step.ConversationContinuity) {
 			return fmt.Errorf("%w: step %q has continuity %q", ErrInvalidConversationContinuity, step.ID, step.ConversationContinuity)
+		}
+		// Technical plan §36.2: §25.8's built-in prompts are passthroughs
+		// that never call the step-outcome tool, so a built-in that
+		// mandated it would remind, then fail, every ordinary review and
+		// request turn. The seeded rows carry false
+		// (migrations/000186) and cannot be edited; this keeps a later
+		// seed from changing that unnoticed.
+		if def.IsBuiltIn && step.RequiresOutcome {
+			return fmt.Errorf("%w: step %q", ErrBuiltInRequiresOutcome, step.ID)
 		}
 	}
 

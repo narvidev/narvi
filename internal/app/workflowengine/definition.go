@@ -104,6 +104,7 @@ func LoadDefinition(ctx context.Context, workflows *postgres.WorkflowStore, defi
 			ConversationContinuity: workflow.ConversationContinuity(s.ConversationContinuity),
 			HITLBefore:             s.HitlBefore,
 			HITLAfter:              s.HitlAfter,
+			RequiresOutcome:        s.RequiresOutcome,
 			Edges:                  edgesByStep[id],
 		})
 	}
