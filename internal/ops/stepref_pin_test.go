@@ -65,6 +65,8 @@ var stepRefPins = []stepRefPin{
 	{"docs/DECISIONS.md", "180", "the MCP surface: entry point, transport, and the tools it exposes"},
 	{"docs/DECISIONS.md", "108", "mode B: index & retrieval — **routed out**"},
 	{"docs/DECISIONS.md", "141", "the broken-contract backstop (PRs 1-3 of 3 shipped: the backstop and the one reminder for the verdict contract, the narrowed request's answer; a workflow step that requires an outcome report, with the same one reminder; the canvas toggle that sets it) (shipped)"},
+	{"docs/DECISIONS.md", "233", "a verdict's class, its risk label and its formal review follow its own findings"},
+	{"docs/DECISIONS.md", "234", "what a finding's severity means"},
 	{"docs/DECISIONS.md", "142", "base-branch gate, retarget lane, write-time refusals"},
 	{"docs/DECISIONS.md", "143", "outcome reporting and the structural cycle guard"},
 	{"docs/DECISIONS.md", "152", "no un-entitlement, ever"},
