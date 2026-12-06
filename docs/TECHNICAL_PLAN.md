@@ -1450,9 +1450,12 @@ finding, and only eligibility's own count of open findings, below, weighed it.)
 the open findings as they stood when its verdict was posted, through the same tally
 (`reviewpost.TallyOpenFindings`) that eligibility reads live for its own "no open finding"
 criterion (`appreviewverdict.CountOpenFindings`, from the decision inbox, a person's Merge click and
-the auto-merge worker). Only a verdict post creates or reopens a finding, so after the verdict the live
-count can only fall, and the class is never laxer than it; a finding resolved later leaves the live
-count at once and the class at the next whole verdict. Both stay required: the class answers "was
+the auto-merge worker). Only a verdict post creates or reopens a finding, and overlapping posts for one
+pull request serialize on a per-pull-request advisory lock, so after the verdict the live count can
+only fall, and the class is never laxer than it; a finding resolved later leaves the live count at
+once and the class at the next whole verdict. Both read the open findings in the repository's live
+era (§30.8's amendment): a promotion can only lower the live count; a demotion lifts the fence, and
+while a repository is in shadow its verdicts' effects are suppressed. Both stay required: the class answers "was
 anything open when this was reviewed", the live count "is anything open now".
 
 ### 21.3 Deterministic digest
@@ -2550,7 +2553,12 @@ still open from earlier reviews under their own heading in the appendix, and, on
 verdict reported that the tally does not count, a mark with its stored status (rebutted earlier, a
 fix in flight). The verdict's risk follows the same count (§26.2). A finding resolved after its
 verdict leaves the live count at once and the class at the next whole verdict, never retroactively;
-an acceptance (§21.1b) still waives the class. The decisions are recorded in `docs/DECISIONS.md`.
+an acceptance (§21.1b) still waives the class. After a promotion out of shadow only the live era's
+findings count or show — a finding no verdict has published since the promotion reaches no
+customer-visible surface (§30.8's amendment). Overlapping verdict posts for one pull request
+serialize on a transaction-scoped advisory lock keyed on the repository and pull request, taken
+first in the verdict's transaction, so the later post counts the earlier one's findings. The
+decisions are recorded in `docs/DECISIONS.md`.
 
 ### 26.2 Description adequacy: does the PR tell the truth? (Step 67)
 
@@ -5395,6 +5403,22 @@ suppression, in both directions. Concretely:
   **in the query, never at call sites**; promotion additionally sets a fence — only verdicts
   after the promotion timestamp are candidates. The same stamp gates re-trigger and the §21.3
   digest (a daily rollup would otherwise reveal phantom reviews to the customer's channels).
+- **Shadow-era findings stay out of the live era (amendment, Step 233).** `review_findings`
+  carries no egress stamp (it is written in shadow exactly as live, §30.6), and since Step 233 a
+  verdict's class, risk, label, formal review and comment count every open finding of the pull
+  request (§26.1). The same promotion fence applies to them: the live era starts at
+  `live_egress_promoted_at`, and a finding counts — for the class, the comment's carried-over
+  list, and eligibility in the decision inbox, the merge click and the auto-merge worker — only
+  when a verdict last published it at or after that moment (`last_seen_at`); a rebuttal recorded
+  before it resolves nothing in the live era. One pure function applies the fence
+  (`reviewpost.InLiveEra`), over one read that returns the rows with the fence
+  (`ListReviewFindingsForPRWithLiveEra`), so the class and eligibility cannot disagree. The
+  re-review prompt's already-answered block reads through the same function, so a live review is
+  never told not to re-report a defect only shadow saw: it reports again what it still sees, the
+  upsert brings that finding into the live era, and it counts. A finding the live review no
+  longer reports drops out; that is the fence's purpose, not a loss. While a repository is in
+  shadow (never promoted, or demoted since) there is no fence and every finding counts; its
+  output is suppressed anyway. Decided in `docs/DECISIONS.md`.
 - **The push/PR pair resolves its mode once per turn.** Push and `CreatePR` are two separate
   async stages (`sessionactor/pushpr.go`); a flip between them yields either an orphan branch in
   a customer repo or a live `CreatePR` on a never-pushed branch. The mode is resolved at push
@@ -5595,7 +5619,7 @@ share a scaling regime, and the design reflects that rather than flattening it:
 |---|---|---|---|
 | False-positive patterns (`review_false_positive_patterns`, migration 000073) | Bounded by human teaching throughput (`false positive:` commands behind maintainer+ RBAC, §22.2) — tens per repo, invariant to PR volume | inject-all | **inject-all (unchanged)** |
 | Architecture decisions (`review_verdicts.digest_arch_decisions`, migration 000077) | Linear in deep-path PRs — the one source that grows at machine speed; never read back today | the §31.6 gate, ordered by recency | **the same gate, re-ranked by hybrid RAG (§31.5)** |
-| Already-answered facts (`ListOpenAndRebuttedReviewFindings`) | Bounded per (repo, pr_number) — does not grow with the fleet | inject-all per PR | inject-all per PR (§22.1.2 reaffirmed) |
+| Already-answered facts (`ListReviewFindingsForPRWithLiveEra`, open, rebutted and fix-recorded findings of the live era) | Bounded per (repo, pr_number) — does not grow with the fleet | inject-all per PR | inject-all per PR (§22.1.2 reaffirmed) |
 | Approved plans | Bounded by plan sessions; prose currently perishable (§31.3) | — | durable via Step 105; corpus ingestion out of Phase 9's scope (§31.3) |
 | `kb_search` (pull, builder/plan sessions) | — | absent | **present** |
 
