@@ -137,6 +137,31 @@ func seedCounterReview(ctx context.Context, t *testing.T, rig testRig, sessionID
 }
 
 // seedFactCheck persists a completed fact-check sub-task.
+// counterReviewBlocked reports whether the posted body names the
+// counter-review among the blockers that keep the class above auto. Every
+// verdict in this file reports open findings, which keep the class at
+// needs_human on their own (§26.1), so the counter-review's own effect --
+// corroborated or not -- is read from its blocker rather than the class.
+func counterReviewBlocked(body string) bool {
+	return strings.Contains(body, "\n    - counter-review `")
+}
+
+// assertOpenFindingsOnly checks a verdict whose counter-review was
+// corroborated: needs_human, held there by its open findings (want, the
+// blocker's counts) and not by the counter-review.
+func assertOpenFindingsOnly(t *testing.T, resp restdtos.PostReviewVerdictResponse, body, want string) {
+	t.Helper()
+	if resp.Shippable != restdtos.PostReviewVerdictResponseShippableNeedsHuman {
+		t.Errorf("Shippable = %q, want needs_human (its open findings)", resp.Shippable)
+	}
+	if want != "" && !strings.Contains(body, "    - open findings `"+want+"` (needs_human)\n") {
+		t.Errorf("posted body does not name the open findings %q as a blocker, Body:\n%s", want, body)
+	}
+	if counterReviewBlocked(body) {
+		t.Errorf("posted body names the counter-review as a blocker, want it corroborated, Body:\n%s", body)
+	}
+}
+
 func seedFactCheck(ctx context.Context, t *testing.T, rig testRig, sessionID pgtype.UUID, id string) {
 	t.Helper()
 	seedSubTaskStart(ctx, t, rig, sessionID, "msg-start-"+id, id, review.FactCheckAgentName, 1)
@@ -163,9 +188,7 @@ func TestPostReviewVerdict_CounterReviewAddition_CheckedWhenSecondRunFollowsCoun
 	if status != http.StatusCreated {
 		t.Fatalf("status = %d, want %d", status, http.StatusCreated)
 	}
-	if resp.Shippable != restdtos.PostReviewVerdictResponseShippableAuto {
-		t.Errorf("Shippable = %q, want auto", resp.Shippable)
-	}
+	assertOpenFindingsOnly(t, resp, verdictOutboxBody(ctx, t, rig, session.ID), "1 high, 1 medium")
 
 	if source, check := findingSourceColumns(ctx, t, rig, repo, additionsPrimaryDescription); strOrNil(source) != "primary" || check != nil {
 		t.Errorf("primary finding: reported_source = %s, addition_check = %s; want primary, <nil>", strOrNil(source), strOrNil(check))
@@ -211,9 +234,9 @@ func TestPostReviewVerdict_CounterReviewAddition_UnverifiedWhenSecondRunPrecedes
 	if status != http.StatusCreated {
 		t.Fatalf("status = %d, want %d", status, http.StatusCreated)
 	}
-	if resp.Shippable != restdtos.PostReviewVerdictResponseShippableAuto {
-		t.Errorf("Shippable = %q, want auto (an unverified addition raises the class no more than a checked one)", resp.Shippable)
-	}
+	// An unverified addition is counted among the open findings exactly
+	// like a checked one: the same blocker as the checked case.
+	assertOpenFindingsOnly(t, resp, verdictOutboxBody(ctx, t, rig, session.ID), "1 high, 1 medium")
 
 	if source, check := findingSourceColumns(ctx, t, rig, repo, additionsAddedDescription); strOrNil(source) != "counter_review" || strOrNil(check) != "not_found" {
 		t.Errorf("addition: reported_source = %s, addition_check = %s; want counter_review, not_found", strOrNil(source), strOrNil(check))
@@ -354,7 +377,7 @@ func TestPostReviewVerdict_CounterReviewAddition_CouldNotBeConfirmedWhenTraceUnr
 	tests := []struct {
 		name   string
 		spoil  func(ctx context.Context, t *testing.T, rig testRig, sessionID pgtype.UUID, turn sqlcgen.Turn)
-		wantCR restdtos.PostReviewVerdictResponseShippable
+		wantCR bool // the counter-review is a blocker
 	}{
 		{
 			name: "a sub_task_start row whose payload does not decode",
@@ -366,7 +389,7 @@ func TestPostReviewVerdict_CounterReviewAddition_CouldNotBeConfirmedWhenTraceUnr
 			},
 			// The counter-review itself is still corroborated by the rows
 			// that did decode: a positive claim survives a skipped row.
-			wantCR: restdtos.PostReviewVerdictResponseShippableAuto,
+			wantCR: false,
 		},
 		{
 			name: "a turn with no dispatched_event_id",
@@ -375,7 +398,7 @@ func TestPostReviewVerdict_CounterReviewAddition_CouldNotBeConfirmedWhenTraceUnr
 					t.Fatalf("clear dispatched_event_id: %v", err)
 				}
 			},
-			wantCR: restdtos.PostReviewVerdictResponseShippableNeedsHuman,
+			wantCR: true,
 		},
 	}
 	for i, tc := range tests {
@@ -394,8 +417,11 @@ func TestPostReviewVerdict_CounterReviewAddition_CouldNotBeConfirmedWhenTraceUnr
 			if status != http.StatusCreated {
 				t.Fatalf("status = %d, want %d", status, http.StatusCreated)
 			}
-			if resp.Shippable != tc.wantCR {
-				t.Errorf("Shippable = %q, want %q", resp.Shippable, tc.wantCR)
+			if resp.Shippable != restdtos.PostReviewVerdictResponseShippableNeedsHuman {
+				t.Errorf("Shippable = %q, want needs_human (its open findings)", resp.Shippable)
+			}
+			if got := counterReviewBlocked(verdictOutboxBody(ctx, t, rig, session.ID)); got != tc.wantCR {
+				t.Errorf("counter-review is a blocker: %v, want %v", got, tc.wantCR)
 			}
 			if _, check := findingSourceColumns(ctx, t, rig, repo, additionsAddedDescription); strOrNil(check) != "unconfirmed" {
 				t.Errorf("addition_check = %s, want unconfirmed", strOrNil(check))
@@ -622,9 +648,7 @@ func TestPostReviewVerdict_FindingWithNoSource_ReadAsNotRecorded(t *testing.T) {
 			if status != http.StatusCreated {
 				t.Fatalf("status = %d, want %d (a verdict its own stored prompt shaped must be accepted)", status, http.StatusCreated)
 			}
-			if resp.Shippable != restdtos.PostReviewVerdictResponseShippableAuto {
-				t.Errorf("Shippable = %q, want auto", resp.Shippable)
-			}
+			assertOpenFindingsOnly(t, resp, verdictOutboxBody(ctx, t, rig, session.ID), "2 medium")
 
 			for _, description := range []string{first, second} {
 				if source, check := findingSourceColumns(ctx, t, rig, repo, description); source != nil || check != nil {
@@ -778,9 +802,8 @@ func TestPostReviewVerdict_CounterReviewAddition_LaterTurnsRunsAreNotTheEarlierT
 			if status != http.StatusCreated {
 				t.Fatalf("status = %d, want %d", status, http.StatusCreated)
 			}
-			if resp.Shippable != restdtos.PostReviewVerdictResponseShippableAuto {
-				t.Errorf("Shippable = %q, want auto (A's own counter-review, before B's dispatch, still corroborates)", resp.Shippable)
-			}
+			// A's own counter-review, before B's dispatch, still corroborates.
+			assertOpenFindingsOnly(t, resp, verdictOutboxBody(ctx, t, rig, session.ID), "1 high, 1 medium")
 			if _, check := findingSourceColumns(ctx, t, rig, repo, additionsAddedDescription); strOrNil(check) != tc.wantCheck {
 				t.Errorf("addition_check = %s, want %s", strOrNil(check), tc.wantCheck)
 			}
@@ -883,14 +906,14 @@ func TestPostReviewVerdict_CounterReviewAddition_EarlierTurnLeftRunning(t *testi
 		laterSecond   bool    // B's own second run
 		earlierLate   bool    // A's late second run, after B's counter-review
 		wantCheck     string
-		wantShippable restdtos.PostReviewVerdictResponseShippable
+		wantCR        bool // the counter-review is a blocker: not corroborated
 	}{
-		{"an earlier turn timed out on this gen: its late run is not this turn's", turnTimedOut, 1, false, true, "unconfirmed", restdtos.PostReviewVerdictResponseShippableNeedsHuman},
-		{"an earlier turn timed out on this gen: even this turn's own run cannot be told apart", turnTimedOut, 1, true, false, "unconfirmed", restdtos.PostReviewVerdictResponseShippableNeedsHuman},
-		{"an earlier turn that completed normally changes nothing", turnCompleted, 1, true, false, "checked", restdtos.PostReviewVerdictResponseShippableAuto},
-		{"an earlier turn that completed normally, and no second run: not found", turnCompleted, 1, false, false, "not_found", restdtos.PostReviewVerdictResponseShippableAuto},
-		{"an earlier turn that timed out on a gen since replaced changes nothing", turnTimedOut, 2, true, false, "checked", restdtos.PostReviewVerdictResponseShippableAuto},
-		{"an earlier turn whose prompt never reached the sandbox changes nothing", turnUndelivered, 1, true, false, "checked", restdtos.PostReviewVerdictResponseShippableAuto},
+		{"an earlier turn timed out on this gen: its late run is not this turn's", turnTimedOut, 1, false, true, "unconfirmed", true},
+		{"an earlier turn timed out on this gen: even this turn's own run cannot be told apart", turnTimedOut, 1, true, false, "unconfirmed", true},
+		{"an earlier turn that completed normally changes nothing", turnCompleted, 1, true, false, "checked", false},
+		{"an earlier turn that completed normally, and no second run: not found", turnCompleted, 1, false, false, "not_found", false},
+		{"an earlier turn that timed out on a gen since replaced changes nothing", turnTimedOut, 2, true, false, "checked", false},
+		{"an earlier turn whose prompt never reached the sandbox changes nothing", turnUndelivered, 1, true, false, "checked", false},
 	}
 	for i, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -926,8 +949,11 @@ func TestPostReviewVerdict_CounterReviewAddition_EarlierTurnLeftRunning(t *testi
 			if status != http.StatusCreated {
 				t.Fatalf("status = %d, want %d", status, http.StatusCreated)
 			}
-			if resp.Shippable != tc.wantShippable {
-				t.Errorf("Shippable = %q, want %q", resp.Shippable, tc.wantShippable)
+			if resp.Shippable != restdtos.PostReviewVerdictResponseShippableNeedsHuman {
+				t.Errorf("Shippable = %q, want needs_human (its open findings)", resp.Shippable)
+			}
+			if got := counterReviewBlocked(verdictOutboxBody(ctx, t, rig, session.ID)); got != tc.wantCR {
+				t.Errorf("counter-review is a blocker: %v, want %v", got, tc.wantCR)
 			}
 			if _, check := findingSourceColumns(ctx, t, rig, repo, additionsAddedDescription); strOrNil(check) != tc.wantCheck {
 				t.Errorf("addition_check = %s, want %s", strOrNil(check), tc.wantCheck)
@@ -965,7 +991,10 @@ func TestPostReviewVerdict_CounterReviewAddition_TurnSharingTheWatermarkCannotBe
 		t.Fatalf("status = %d, want %d", status, http.StatusCreated)
 	}
 	if resp.Shippable != restdtos.PostReviewVerdictResponseShippableNeedsHuman {
-		t.Errorf("Shippable = %q, want needs_human (a counter-review the server cannot attribute to this turn is not corroborated)", resp.Shippable)
+		t.Errorf("Shippable = %q, want needs_human", resp.Shippable)
+	}
+	if !counterReviewBlocked(verdictOutboxBody(ctx, t, rig, session.ID)) {
+		t.Errorf("the counter-review is not a blocker, want it uncorroborated: a counter-review the server cannot attribute to this turn is not corroborated")
 	}
 	if _, check := findingSourceColumns(ctx, t, rig, repo, additionsAddedDescription); strOrNil(check) != "unconfirmed" {
 		t.Errorf("addition_check = %s, want unconfirmed", strOrNil(check))
