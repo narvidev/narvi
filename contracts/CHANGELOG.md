@@ -10,6 +10,23 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.33.0]
+
+### rest/v1/dtos.schema.json
+
+- Added: `WorkflowStepDefinition.requiresOutcome`, an optional boolean
+  (technical plan §36.2): whether the step mandates an outcome report
+  through the step-outcome tool before its turn ends. When true, the
+  step's dispatched prompt carries the tool's instructions, and a turn
+  that completes without the report is failed, after at most one
+  follow-up turn asking for the report alone, the step finishing failed
+  with outcome `blocked`. Absent means false; responses always carry it;
+  a built-in step never sets it. Not listed as required, so a client
+  that never sends it keeps working, and its PUT resets it to false as
+  the full desired state, like every other optional step field.
+- One optional property added to a def used in both directions grades
+  MINOR (row 2).
+
 ## [1.32.1]
 
 ### rest/v1/dtos.schema.json

@@ -96,6 +96,24 @@ func TestDecideArtifactEnd_Exhaustive(t *testing.T) {
 		if !reflect.DeepEqual(got.Missing, wantMissing) {
 			t.Errorf("DecideArtifactEnd(%+v).Missing = %v, want %v (%s)", e, got.Missing, wantMissing, rule.name)
 		}
+		// The no-answer reply is owed whenever a narrowed turn completed
+		// without an answer, whatever else is decided.
+		wantUnanswered := e.AgentCompleted && e.Readable && e.Narrowed && !e.VerdictPosted
+		if got.Unanswered != wantUnanswered {
+			t.Errorf("DecideArtifactEnd(%+v).Unanswered = %v, want %v (%s)", e, got.Unanswered, wantUnanswered, rule.name)
+		}
+		// One recorded value: a mandated artifact on a failed turn, the
+		// verdict first; the answer on a turn that stays completed.
+		var wantRecorded turn.Artifact
+		switch {
+		case rule.want == turn.ArtifactBackstop:
+			wantRecorded = wantMissing[0]
+		case rule.want == turn.ArtifactNoAnswer, rule.want == turn.ArtifactRemind && wantUnanswered:
+			wantRecorded = turn.ArtifactAnswer
+		}
+		if r := got.Recorded(); r != wantRecorded {
+			t.Errorf("DecideArtifactEnd(%+v).Recorded() = %q, want %q (%s)", e, r, wantRecorded, rule.name)
+		}
 	}
 }
 
@@ -105,6 +123,12 @@ func TestDecideArtifactEnd_Scenarios(t *testing.T) {
 	whole := turn.ArtifactEvidence{AgentCompleted: true, Readable: true, ReviewSession: true, WholeAttempt: true}
 	with := func(f func(*turn.ArtifactEvidence)) turn.ArtifactEvidence {
 		e := whole
+		f(&e)
+		return e
+	}
+	narrowedStep := turn.ArtifactEvidence{AgentCompleted: true, Readable: true, ReviewSession: true, Narrowed: true, StepMandated: true}
+	withNarrowed := func(f func(*turn.ArtifactEvidence)) turn.ArtifactEvidence {
+		e := narrowedStep
 		f(&e)
 		return e
 	}
@@ -130,6 +154,9 @@ func TestDecideArtifactEnd_Scenarios(t *testing.T) {
 		{"a mandated step with no outcome is reminded", turn.ArtifactEvidence{AgentCompleted: true, Readable: true, StepMandated: true}, turn.ArtifactRemind, ""},
 		{"both missing records the verdict", with(func(e *turn.ArtifactEvidence) { e.StepMandated, e.IsReminder = true, true }), turn.ArtifactBackstop, turn.ArtifactVerdict},
 		{"a step outcome alone is recorded as such", turn.ArtifactEvidence{AgentCompleted: true, Readable: true, StepMandated: true, IsReminder: true}, turn.ArtifactBackstop, turn.ArtifactStepOutcome},
+		{"a narrowed turn of a mandated step with neither is reminded, recording the answer", narrowedStep, turn.ArtifactRemind, turn.ArtifactAnswer},
+		{"a narrowed turn of a mandated step whose reminder is dropped records the step outcome", withNarrowed(func(e *turn.ArtifactEvidence) { e.OtherTurnOpen = true }), turn.ArtifactBackstop, turn.ArtifactStepOutcome},
+		{"a narrowed turn of a mandated step that answered is reminded, recording nothing", withNarrowed(func(e *turn.ArtifactEvidence) { e.VerdictPosted = true }), turn.ArtifactRemind, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

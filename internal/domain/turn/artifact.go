@@ -92,12 +92,24 @@ type ArtifactDecision struct {
 	// Missing lists the mandated artifacts the turn ended without, the
 	// verdict first; empty for ArtifactNone and ArtifactNoAnswer.
 	Missing []Artifact
+	// Unanswered is true when the turn is a narrowed request that completed
+	// without an answer: its requester is owed the no-answer reply, once,
+	// whatever else is decided -- ArtifactNoAnswer when nothing mandated is
+	// missing, but also a reminder or a backstop for a step outcome the turn
+	// owed as well. The answer carries no mandate of its own, so it never
+	// fails a turn and never delays its reply.
+	Unanswered bool
 }
 
-// Recorded is what turns.missing_artifact records for d: the verdict when
-// it is missing, before a step outcome; the answer for ArtifactNoAnswer;
-// nothing otherwise, a reminder included -- the reminded turn ends as the
-// agent reported.
+// Recorded is what turns.missing_artifact records for d, one value, in
+// this precedence: verdict, then step outcome, then answer. A backstopped
+// turn is failed for a mandated artifact, so it records the first one
+// missing -- the verdict before a step outcome -- and never the answer,
+// which carries no mandate (its reply is still owed, Unanswered). A turn
+// that stays completed records the answer it ended without: ArtifactNoAnswer,
+// and a reminder for a narrowed turn's step outcome, whose follow-up records
+// its own miss. Nothing otherwise: a reminded turn that owes no answer ends
+// as the agent reported.
 func (d ArtifactDecision) Recorded() Artifact {
 	switch d.Kind {
 	case ArtifactBackstop:
@@ -106,6 +118,10 @@ func (d ArtifactDecision) Recorded() Artifact {
 		}
 	case ArtifactNoAnswer:
 		return ArtifactAnswer
+	case ArtifactRemind:
+		if d.Unanswered {
+			return ArtifactAnswer
+		}
 	}
 	return ""
 }
@@ -126,6 +142,11 @@ func (d ArtifactDecision) Recorded() Artifact {
 //     turn is itself a reminder, another turn is open, a stop stands, or
 //     autonomy is frozen; ArtifactRemind otherwise.
 //
+// Independently of rules 3 and 4, a narrowed turn with no verdict posted is
+// Unanswered: its requester's no-answer reply is owed whether nothing else
+// is missing (ArtifactNoAnswer) or a mandated step outcome is too, reminded
+// or backstopped.
+//
 // A session-guard refusal is decided when the follow-up is created, and
 // falls back to ArtifactBackstop there, as does a follow-up that could not
 // be inserted.
@@ -133,6 +154,7 @@ func DecideArtifactEnd(e ArtifactEvidence) ArtifactDecision {
 	if !e.AgentCompleted || !e.Readable {
 		return ArtifactDecision{Kind: ArtifactNone}
 	}
+	unanswered := e.Narrowed && !e.VerdictPosted
 	var missing []Artifact
 	if e.ReviewSession && e.WholeAttempt && !e.VerdictPosted {
 		missing = append(missing, ArtifactVerdict)
@@ -141,15 +163,15 @@ func DecideArtifactEnd(e ArtifactEvidence) ArtifactDecision {
 		missing = append(missing, ArtifactStepOutcome)
 	}
 	if len(missing) == 0 {
-		if e.Narrowed && !e.VerdictPosted {
-			return ArtifactDecision{Kind: ArtifactNoAnswer}
+		if unanswered {
+			return ArtifactDecision{Kind: ArtifactNoAnswer, Unanswered: true}
 		}
 		return ArtifactDecision{Kind: ArtifactNone}
 	}
 	if e.IsReminder || e.OtherTurnOpen || e.StopStanding || e.Frozen {
-		return ArtifactDecision{Kind: ArtifactBackstop, Missing: missing}
+		return ArtifactDecision{Kind: ArtifactBackstop, Missing: missing, Unanswered: unanswered}
 	}
-	return ArtifactDecision{Kind: ArtifactRemind, Missing: missing}
+	return ArtifactDecision{Kind: ArtifactRemind, Missing: missing, Unanswered: unanswered}
 }
 
 // NarrowedRequestFacts are the turn columns IsNarrowedRequest reads.
