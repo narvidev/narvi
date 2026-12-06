@@ -36,5 +36,46 @@
 -- version 186"). With the control plane scaled to zero, either keep the
 -- column (`migrate force 185`; this file, run again, keeps its values) or
 -- run the down.
+--
+-- Drain the open follow-ups first, while this binary still runs. This
+-- binary leaves a reminded turn's step attempt running until its follow-up
+-- ends, and finishes it from the follow-up's end through reminder_of
+-- (GetLiveWorkflowStepRunByTurnID). The previous binary's lookup matches
+-- turn_id alone, so a follow-up that ends on it finishes nothing: the
+-- attempt and its run stay running for good, and since a session holds at
+-- most one running run (workflow_runs_one_running_per_session), every
+-- later turn of the session resolves untracked against that stale step. No
+-- guard in this binary can help -- the previous binary never reads
+-- reminder_of when a turn ends. So, before scaling down, wait until this
+-- returns no row, or stop each session it lists (a person's stop cancels
+-- the follow-up, and this binary ends its run cancelled):
+--
+--   SELECT session_id, id FROM turns
+--   WHERE reminder_of IS NOT NULL AND status IN ('pending', 'dispatched', 'processing');
+--
+-- If a follow-up ended on the previous binary anyway, finish the attempt it
+-- left as this binary would have -- completed when an outcome was posted
+-- onto it, failed and blocked otherwise -- and hand its run to a person
+-- (needs_review, which frees the session for a new run), with turns
+-- still carrying reminder_of (before any down of 000185):
+--
+--   WITH stale AS (
+--     SELECT sr.id, sr.workflow_run_id FROM workflow_step_runs sr
+--     JOIN turns r ON r.id = sr.turn_id
+--     JOIN turns f ON f.reminder_of = r.id
+--     WHERE sr.status = 'running'
+--       AND f.status IN ('completed', 'failed', 'cancelled')
+--   ), finished AS (
+--     UPDATE workflow_step_runs sr
+--     SET status = CASE WHEN sr.outcome_status IS NULL THEN 'failed' ELSE 'completed' END::workflow_step_run_status,
+--         outcome_status = COALESCE(sr.outcome_status, 'blocked'), finished_at = now(), updated_at = now()
+--     FROM stale WHERE sr.id = stale.id
+--     RETURNING sr.workflow_run_id
+--   )
+--   UPDATE workflow_runs SET status = 'needs_review', updated_at = now()
+--   WHERE id IN (SELECT workflow_run_id FROM finished) AND status = 'running';
+--
+-- A run moved this way sends no escalation notice: tell its session's
+-- people.
 ALTER TABLE workflow_step_definitions
     ADD COLUMN IF NOT EXISTS requires_outcome BOOLEAN NOT NULL DEFAULT false;

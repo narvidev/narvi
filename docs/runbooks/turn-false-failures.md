@@ -122,7 +122,50 @@ outcome `blocked`, so the run takes its blocked edge or escalates. A
 step that does not require the report is never reminded and advances on
 an implicit `ok`. A review attempt of a mandated step that misses both
 gets one follow-up asking for both, and records `verdict` if it misses
-both again.
+both again. A narrowed request that is the attempt of such a step and
+ends without an answer still tells its requester once: it records
+`answer` when it stays completed (unmandated, or reminded for the
+report), and `step_outcome` when it is failed for the report.
+
+**Before rolling back past this release (migration 000186), drain the
+open follow-ups.** This binary leaves a reminded turn's step attempt
+running until its follow-up ends, and finishes it from the follow-up's
+end through `reminder_of`; the previous binary's lookup matches the
+attempt's own turn only, so a follow-up that ends on it finishes nothing,
+and the attempt and its run stay `running` for good -- every later turn
+of the session then resolves untracked against that stale step, since a
+session holds one running run at most. While this binary still runs,
+wait until this returns no row, or stop each session it lists (the stop
+cancels the follow-up and ends its run cancelled):
+
+```sql
+SELECT session_id, id FROM turns
+WHERE reminder_of IS NOT NULL AND status IN ('pending', 'dispatched', 'processing');
+```
+
+If one ended on the previous binary anyway, finish the attempt it left --
+completed when an outcome was posted onto it, failed and `blocked`
+otherwise -- and hand its run to a person (`needs_review`, which frees the
+session for a new run; no escalation notice is sent, so tell its people).
+Run it while `turns.reminder_of` still exists (before any down of 000185):
+
+```sql
+WITH stale AS (
+  SELECT sr.id, sr.workflow_run_id FROM workflow_step_runs sr
+  JOIN turns r ON r.id = sr.turn_id
+  JOIN turns f ON f.reminder_of = r.id
+  WHERE sr.status = 'running'
+    AND f.status IN ('completed', 'failed', 'cancelled')
+), finished AS (
+  UPDATE workflow_step_runs sr
+  SET status = CASE WHEN sr.outcome_status IS NULL THEN 'failed' ELSE 'completed' END::workflow_step_run_status,
+      outcome_status = COALESCE(sr.outcome_status, 'blocked'), finished_at = now(), updated_at = now()
+  FROM stale WHERE sr.id = stale.id
+  RETURNING sr.workflow_run_id
+)
+UPDATE workflow_runs SET status = 'needs_review', updated_at = now()
+WHERE id IN (SELECT workflow_run_id FROM finished) AND status = 'running';
+```
 
 ```json narvi-metrics
 {"metrics": ["turn_artifact_end_total"]}
