@@ -83,7 +83,7 @@ func seedDeepVerdictWithArchDecisions(ctx context.Context, t *testing.T, reviewV
 		DocsDrift:         review.DocsDriftStateNone,
 		ProposedShippable: review.ProposedShippableAuto,
 	}
-	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 	digest := reviewpost.Digest{
 		Summary:             "Test-seeded deep-path verdict.",
 		DescriptionAdequacy: review.DescriptionAdequacyOK,

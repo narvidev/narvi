@@ -24,6 +24,13 @@ import (
 // RenderVerdictComment's result -- this package never renders anything
 // itself, only delivers already-rendered text).
 //
+// RiskLevel is the verdict's risk -- the DERIVED one (§26.2 as amended): the
+// reported risk raised by the pull request's open findings, which is also
+// what the posted comment's footer and the formal review event read -- so
+// the label follows the class's own reasons. An outbox row enqueued by a
+// binary that predates the derived risk carries the reported risk, which was then the
+// same value.
+//
 // RiskLevel is deliberately the ONE piece of raw verdict data carried
 // here rather than a precomputed add/remove label plan: label sync
 // (VerdictNotifier.Deliver below) fetches the PR's own CURRENT labels via

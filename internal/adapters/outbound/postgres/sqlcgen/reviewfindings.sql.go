@@ -551,6 +551,7 @@ VALUES ($1, $2, $3, $7, $4, $5, $8, $6, $9,
     $10, $11)
 ON CONFLICT (repo_full_name, pr_number, identity_hash)
 DO UPDATE SET last_seen_at = now(),
+    severity = EXCLUDED.severity,
     reported_source = EXCLUDED.reported_source,
     addition_check = EXCLUDED.addition_check
 RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check
@@ -578,7 +579,8 @@ type UpsertReviewFindingParams struct {
 // create-or-update keyed on (repo_full_name, pr_number, identity_hash),
 // mirroring repo_settings'/github_pr_sessions' own established "INSERT
 // ... ON CONFLICT" idiom. Critically, ONLY last_seen_head_sha/last_seen_at
-// are overwritten on a re-report of the SAME identity -- status,
+// (and the latest-publication columns below) are overwritten on a
+// re-report of the SAME identity -- status,
 // rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, and
 // fix_pr_number are all PRESERVED (never reset back to 'open'/NULL),
 // which is exactly what makes a finding re-reported on a LATER commit
@@ -592,6 +594,14 @@ type UpsertReviewFindingParams struct {
 // re-published checked, or re-reported by the primary reviewer, reads as
 // that later publication says. A row first published before 000154 gets
 // both on its next publication.
+//
+// severity follows the latest publication too (§26.1, docs/
+// DECISIONS.md): the verdict's class, risk and label count each
+// open finding at its stored severity (reviewpost.TallyOpenFindings, read
+// right after these upserts in the same transaction), so a finding
+// re-reported at another severity counts at the one the verdict's own
+// appendix shows. Status is still preserved, so this never reopens or
+// resolves anything.
 func (q *Queries) UpsertReviewFinding(ctx context.Context, arg UpsertReviewFindingParams) (ReviewFinding, error) {
 	row := q.db.QueryRow(ctx, upsertReviewFinding,
 		arg.RepoFullName,

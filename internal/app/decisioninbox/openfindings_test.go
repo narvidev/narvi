@@ -4,17 +4,22 @@ import (
 	"testing"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
+	"github.com/narvidev/narvi/internal/domain/reviewpost"
 )
 
-// TestTallyOpenFindings pins the inbox's open-findings split (§26.6's
-// amendment): the merge gate's count (Blocking) takes every finding whose
-// status still blocks merge, unverified additions included, and the count
-// the inbox shows leaves those additions out, counting them apart -- the
-// same rule as the posted comment, the readout and the Code review view.
-func TestTallyOpenFindings(t *testing.T) {
+// TestOpenFindingCounts pins the inbox's open-findings split (§26.6's
+// amendment) over the shared tally (reviewpost.TallyOpenFindings, whose own
+// table is TestTallyOpenFindings in internal/domain/reviewpost, §26.1):
+// the merge gate's count (Blocking) takes every finding whose status still
+// blocks merge, whatever its severity, unverified additions included, and
+// the count the inbox shows leaves those additions out, counting them
+// apart -- the same rule as the posted comment, the readout and the Code
+// review view.
+func TestOpenFindingCounts(t *testing.T) {
 	str := func(s string) *string { return &s }
 	finding := func(status string, source, check *string) sqlcgen.ReviewFinding {
-		return sqlcgen.ReviewFinding{Status: status, ReportedSource: source, AdditionCheck: check}
+		return sqlcgen.ReviewFinding{Status: status, Severity: "low", ReportedSource: source, AdditionCheck: check}
 	}
 	tests := []struct {
 		name           string
@@ -61,11 +66,24 @@ func TestTallyOpenFindings(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := tallyOpenFindings(tt.rows)
+			got := openFindingCountsFrom(reviewpost.TallyOpenFindings(appreviewverdict.StoredFindingsFromRows(tt.rows)))
 			if got.Blocking != tt.wantBlocking || got.UnverifiedAdditions != tt.wantUnverified || got.Displayed() != tt.wantDisplayed {
-				t.Errorf("tallyOpenFindings() = blocking %d, unverified %d, displayed %d; want %d, %d, %d",
+				t.Errorf("open finding counts = blocking %d, unverified %d, displayed %d; want %d, %d, %d",
 					got.Blocking, got.UnverifiedAdditions, got.Displayed(), tt.wantBlocking, tt.wantUnverified, tt.wantDisplayed)
 			}
 		})
+	}
+}
+
+// TestOpenFindingCounts_EverySeverityBlocks proves the inbox's merge gate
+// counts an open finding of every severity, an unrecognized one included:
+// severity decides the class's risk label, never whether a finding blocks
+// (§26.1, docs/DECISIONS.md).
+func TestOpenFindingCounts_EverySeverityBlocks(t *testing.T) {
+	for _, severity := range []string{"low", "medium", "high", "", "critical"} {
+		rows := []sqlcgen.ReviewFinding{{Status: "open", Severity: severity}, {Status: "fix_recorded", Severity: severity}}
+		if got := openFindingCountsFrom(reviewpost.TallyOpenFindings(appreviewverdict.StoredFindingsFromRows(rows))); got.Blocking != 2 {
+			t.Errorf("severity %q: Blocking = %d, want 2", severity, got.Blocking)
+		}
 	}
 }

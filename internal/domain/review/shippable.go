@@ -109,15 +109,16 @@ func maxShippable(a, b Shippable) Shippable {
 
 // baselineFromRisk maps the reviewer's own overall RiskLevel to the
 // Shippable value that would apply BEFORE any floor is considered —
-// i.e. what Shippable would be if coverage, premise, description
-// adequacy, and counter-review were all perfectly clean. RiskLevel is not
-// itself one of the four named raise-only floors (coverage and premise,
-// per §8.2; description adequacy, §26.2; counter-review,
-// §26.4 — see ComputeShippable's own doc comment below for the
-// full, current list) — see doc.go's design call #2 for why it is instead
-// treated as the baseline those four floors can only ever raise, never
-// lower, keeping "raise-only" uniform across all five inputs to
-// ComputeShippable.
+// i.e. what Shippable would be if every floor were perfectly clean.
+// RiskLevel is not itself one of the six named raise-only floors (coverage
+// and premise, per §8.2; description adequacy, §26.2; counter-review,
+// §26.4; open findings and contested points, §26.1 — see
+// ComputeShippable's own doc comment below for the full, current list) —
+// see doc.go's design call #2 for why it is instead treated as the
+// baseline those floors can only ever raise, never lower, keeping
+// "raise-only" uniform across all seven inputs to ComputeShippable. It
+// reads the REPORTED risk: an open finding that raises the verdict's risk
+// (ShippableAssessment.Risk) forces needs_human through its own floor.
 //
 //   - RiskLevelLow: ShippableAuto — the reviewer found nothing that
 //     itself warrants human gating; only a floor can raise this further.
@@ -141,12 +142,13 @@ func baselineFromRisk(r RiskLevel) Shippable {
 	}
 }
 
-// ShippableInput names one of the five inputs ComputeShippable composes:
-// the risk baseline or one of the four raise-only floors. It is how a
-// Blocker says which input it is.
+// ShippableInput names one of the seven inputs ComputeShippable composes:
+// the risk baseline or one of the six raise-only floors. It is how a
+// Blocker says which input it is. The strings are stable: a later
+// consumer may key on them.
 type ShippableInput string
 
-// The five ShippableInput values, one per ComputeShippable parameter, in
+// The seven ShippableInput values, one per ComputeShippable parameter, in
 // the order ComputeShippable composes them, which is also the order a
 // ShippableAssessment lists its blockers in.
 const (
@@ -155,6 +157,12 @@ const (
 	ShippableInputPremise             ShippableInput = "premise"
 	ShippableInputDescriptionAdequacy ShippableInput = "description_adequacy"
 	ShippableInputCounterReview       ShippableInput = "counter_review"
+	// ShippableInputOpenFindings is the count of the pull request's open
+	// findings by severity (OpenFindings, §26.1).
+	ShippableInputOpenFindings ShippableInput = "open_findings"
+	// ShippableInputContestedPoints is whether the digest carries
+	// contested points (ContestedPoints, §26.1).
+	ShippableInputContestedPoints ShippableInput = "contested_points"
 )
 
 // Blocker is one input that, on its own, keeps Shippable above auto
@@ -168,7 +176,9 @@ type Blocker struct {
 	// counter-review reported done that the server could not corroborate.
 	// An empty or unrecognized value keeps the class above auto under the
 	// fail-conservative policy (doc.go), so it is a blocker too, carried
-	// verbatim.
+	// verbatim. The open-findings input carries its counts instead ("1
+	// high, 2 low", or "unread" for a count not read), and the
+	// contested-points input "present", never the reviewer's text.
 	Value string
 	// Level is the class this input alone forces: needs_human or block,
 	// never auto.
@@ -176,15 +186,17 @@ type Blocker struct {
 }
 
 // ShippableAssessment is ComputeShippable's result: the blockers, and the
-// class computed from them. It holds the blockers and nothing else, so
-// the two cannot disagree: the class is auto when there are no blockers
-// and otherwise the least permissive Level among them. Only
-// ComputeShippable builds one; the zero value is not an assessment, and
-// its Class is the empty Shippable, never auto (the same property
-// Verdict's own zero value has, TestVerdict_ZeroValueIsNotAuto).
+// class computed from them, plus the verdict's derived risk. The class is
+// computed from the blockers and nothing else, so the two cannot
+// disagree: the class is auto when there are no blockers and otherwise
+// the least permissive Level among them. Only ComputeShippable builds
+// one; the zero value is not an assessment, and its Class and Risk are
+// empty, never auto or low (the same property Verdict's own zero value
+// has, TestVerdict_ZeroValueIsNotAuto).
 type ShippableAssessment struct {
 	assessed bool
 	blockers []Blocker
+	risk     RiskLevel
 }
 
 // Class is the authoritative Shippable. It is computed here, from the
@@ -208,6 +220,23 @@ func (a ShippableAssessment) Blockers() []Blocker {
 	return append([]Blocker(nil), a.blockers...)
 }
 
+// Risk is the verdict's risk (§26.2 as amended): the risk the
+// reviewer reported, raised to the highest severity among the open
+// findings ComputeShippable was given, and never lowered. An unrecognized
+// reported risk, or a count of open findings that was not read, reads as
+// high (the fail-conservative policy, doc.go). The order is riskRank's
+// explicit table. The zero value's Risk is empty.
+//
+// A reported medium with an open high finding is therefore high, and the
+// assessment names both: the risk-level blocker carries the reported
+// value, the open-findings blocker the findings that raised it.
+func (a ShippableAssessment) Risk() RiskLevel {
+	if !a.assessed {
+		return ""
+	}
+	return a.risk
+}
+
 // floor is one of ComputeShippable's inputs as a single value: which input
 // it is, its value, and the class it alone forces. assess turns every
 // floor above auto into a Blocker and keeps nothing else, and Class is
@@ -220,9 +249,10 @@ type floor struct {
 }
 
 // assess builds the ShippableAssessment for floors: one Blocker per floor
-// whose level ranks above auto, in the order given.
-func assess(floors ...floor) ShippableAssessment {
-	a := ShippableAssessment{assessed: true}
+// whose level ranks above auto, in the order given, and risk as the
+// assessment's derived risk.
+func assess(risk RiskLevel, floors ...floor) ShippableAssessment {
+	a := ShippableAssessment{assessed: true, risk: risk}
 	for _, f := range floors {
 		if rank(f.level) > rank(ShippableAuto) {
 			a.blockers = append(a.blockers, Blocker{Input: f.input, Value: f.value, Level: f.level})
@@ -232,17 +262,20 @@ func assess(floors ...floor) ShippableAssessment {
 }
 
 // ComputeShippable is domain/review's single exported pure function for
-// deriving Shippable (§8.2, extended by §26.2 and again by
-// §26.4) — the ONLY sanctioned way any caller computes an
+// deriving Shippable (§8.2, extended by §26.2, §26.4 and the open-findings
+// amendment of §26.1) -- the ONLY sanctioned way any caller computes an
 // authoritative Shippable value. It is a pure function of the reviewer's
-// own RiskLevel plus the FOUR independent raise-only floors (coverage,
-// premise, description adequacy, counter-review), composed via max(rank):
+// own RiskLevel plus SIX independent raise-only floors (coverage, premise,
+// description adequacy, counter-review, open findings, contested points),
+// composed via max(rank):
 //
 //	class = max(rank(baselineFromRisk(risk)),
 //	            rank(CoverageFloor(coverage)),
 //	            rank(PremiseFloor(premise)),
 //	            rank(AdequacyFloor(adequacy)),
-//	            rank(CounterReviewFloor(counterReview)))
+//	            rank(CounterReviewFloor(counterReview)),
+//	            rank(openFindingsFloor(findings)),
+//	            rank(contestedPointsFloor(contested)))
 //
 // The class comes back with its blockers (§26.1): every input that on
 // its own would keep the class above auto. Each input enters as one floor
@@ -255,53 +288,60 @@ func assess(floors ...floor) ShippableAssessment {
 //
 // adequacy (§26.2) is this function's own THIRD floor input,
 // added alongside the original two (coverage, premise) §8.2 already
-// established — see AdequacyFloor's own doc comment (adequacy.go) for its
-// full policy. counterReview (§26.4) is the FOURTH, most recent
-// addition — see CounterReviewFloor's own doc comment (counterreview.go)
-// for its full policy, and that type's own doc comment for why a caller on
-// the LIGHT path (where counter-review never runs at all) must pass
-// CounterReviewDone rather than the type's own zero value — see this
-// function's own closing paragraph below for why RiskLevel (untouched by
-// any floor) is unaffected by either addition.
+// established -- see AdequacyFloor's own doc comment (adequacy.go) for its
+// full policy. counterReview (§26.4) is the FOURTH -- see
+// CounterReviewFloor's own doc comment (counterreview.go) for its full
+// policy, and that type's own doc comment for why a caller on the LIGHT
+// path (where counter-review never runs at all) must pass
+// CounterReviewDone rather than the type's own zero value.
+//
+// findings and contested are the FIFTH and SIXTH (§26.1, design call
+// #11). findings is the count, by severity, of the pull request's findings
+// that still block merge, read by the server from the store when the
+// verdict is posted (OpenFindings): a verdict carries no finding, so the
+// count is an input, never derived from the payload, and its zero value
+// is "not read", which forces needs_human. Any open finding, whatever its
+// severity, forces needs_human and never block (openFindingsFloor).
+// contested is whether the digest carries contested points
+// (ContestedPoints), on either path; present forces needs_human.
 //
 // Deliberately NOT a parameter here: any model-proposed value
-// (ProposedShippable). This is not an oversight — it is the whole point of
+// (ProposedShippable). This is not an oversight -- it is the whole point of
 // §8.2's "Shippable is server-computed, never the model's
 // self-report" rule (doc.go's own top-level section): the model's own
 // guess is structurally incapable of influencing this function's result,
 // because it is not a parameter this signature even accepts. A caller
-// wiring up a Verdict (a later Step) is expected to populate
-// Verdict.Shippable with EXACTLY this function's result's Class and never
-// with Verdict's own ProposedShippable field, converted or otherwise — see
-// Verdict's own doc comment (verdict.go).
+// wiring up a Verdict is expected to populate Verdict.Shippable with
+// EXACTLY this function's result's Class and never with Verdict's own
+// ProposedShippable field, converted or otherwise -- see Verdict's own doc
+// comment (verdict.go).
 //
-// RAISE-ONLY property: for any (risk, coverage, premise, adequacy,
-// counterReview) input, this function never returns a class ranked
-// BELOW baselineFromRisk(risk) alone, nor below CoverageFloor(coverage)
-// alone, nor below PremiseFloor(premise) alone, nor below
-// AdequacyFloor(adequacy) alone, nor below CounterReviewFloor(counterReview)
-// alone — max() is monotonic in each argument by construction, and every
-// producer above returns one of exactly three legal Shippable values, so
-// this composition can never observe (let alone propagate) an out-of-band
-// rank. See TestComputeShippable_RaiseOnly (shippable_test.go) for this
-// property proved exhaustively across the full input matrix.
+// RAISE-ONLY property: for any input, this function never returns a class
+// ranked BELOW any one input's own level alone -- the risk baseline or any
+// of the six floors -- since max() is monotonic in each argument by
+// construction, and every producer above returns one of exactly three
+// legal Shippable values, so this composition can never observe (let
+// alone propagate) an out-of-band rank. See TestComputeShippable_RaiseOnly
+// and TestComputeShippable_EveryRaisingInputIsABlocker (shippable_test.go).
 //
-// RiskLevel is NEVER touched by this function, or by AdequacyFloor, or by
-// CounterReviewFloor, or by any other floor — §26.2 states this asymmetry
-// explicitly ("deliberately never inflating RiskLevel... the server
-// computes Shippable, but never fabricates risk the model did not
-// report"): RiskLevel is carried on Verdict verbatim from the reviewer's
-// own self-reported assessment, upstream of and structurally unrelated to
-// this function's own Shippable computation — see
-// TestBuildVerdict_AdequacyNeverAffectsRiskLevel
-// (internal/domain/reviewpost/validate_test.go) for the pin, at
-// BuildVerdict's own real construction site.
-func ComputeShippable(risk RiskLevel, coverage TestsCoverageState, premise PremiseState, adequacy DescriptionAdequacy, counterReview CounterReviewStatus) ShippableAssessment {
-	return assess(
+// The verdict's risk is the assessment's Risk (§26.2 as amended: the
+// server no longer leaves it as reported, but it still "never fabricates
+// risk the model did not report"): the reported risk
+// raised to the highest severity among the open findings, never lowered.
+// It is raised only by findings the reviewer itself reported, now or in an
+// earlier verdict, and no other floor touches it -- coverage, premise,
+// adequacy, counter-review and contested points raise the class alone
+// (TestBuildVerdict_AdequacyNeverAffectsRiskLevel, internal/domain/
+// reviewpost/validate_test.go). The risk-level blocker keeps the reported
+// value, so a raise is visible as the two side by side.
+func ComputeShippable(risk RiskLevel, coverage TestsCoverageState, premise PremiseState, adequacy DescriptionAdequacy, counterReview CounterReviewStatus, findings OpenFindings, contested ContestedPoints) ShippableAssessment {
+	return assess(derivedRisk(risk, findings),
 		floor{input: ShippableInputRiskLevel, value: string(risk), level: baselineFromRisk(risk)},
 		floor{input: ShippableInputTestsCoverage, value: string(coverage), level: CoverageFloor(coverage)},
 		floor{input: ShippableInputPremise, value: string(premise), level: PremiseFloor(premise)},
 		floor{input: ShippableInputDescriptionAdequacy, value: string(adequacy), level: AdequacyFloor(adequacy)},
 		floor{input: ShippableInputCounterReview, value: string(counterReview), level: CounterReviewFloor(counterReview)},
+		openFindingsFloor(findings),
+		contestedPointsFloor(contested),
 	)
 }

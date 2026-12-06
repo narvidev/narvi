@@ -76,6 +76,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
+	"github.com/narvidev/narvi/internal/domain/autoapproval"
 	"github.com/narvidev/narvi/internal/domain/knowledge"
 	"github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/domain/provenance"
@@ -634,7 +635,10 @@ func PostReviewVerdict(
 			return
 		}
 
-		verdict, shippable := reviewpost.BuildVerdict(input)
+		// The verdict itself is built inside the transaction below, after
+		// this verdict's findings are upserted and the pull request's open
+		// findings are read back (§26.1, §26.2): its class, risk, label and
+		// formal review count every open finding, not only the payload's.
 		findings := reviewpost.BuildFindings(input)
 		secondFactCheck := reviewpost.BuildSecondFactCheck(input)
 		if secondFactCheck.Resolved != "" && !secondFactCheck.Resolved.Checked() {
@@ -644,15 +648,14 @@ func PostReviewVerdict(
 		}
 
 		// §21.1's own filesChanged drift canary, now wired: compares
-		// verdict.FilesChanged (the reviewing agent's own self-report,
-		// just built above) against serverComputedChangedFiles (this
-		// SAME turn's own server-computed count, resolved above). Purely
-		// diagnostic, by construction, not merely by convention --
-		// reviewverdict.FilesChangedDrifted returns a plain bool, and
-		// this call site does nothing with a true result but log: verdict
-		// itself is never touched, no field on it is read again below
-		// this point, and nothing here can affect Shippable, the formal
-		// review event, the synced label, or this request's own response.
+		// input.FilesChanged (the reviewing agent's own self-report, which
+		// BuildVerdict copies onto the verdict verbatim) against
+		// serverComputedChangedFiles (this SAME turn's own server-computed
+		// count, resolved above). Purely diagnostic, by construction, not
+		// merely by convention -- reviewverdict.FilesChangedDrifted returns
+		// a plain bool, and this call site does nothing with a true result
+		// but log: nothing here can affect Shippable, the formal review
+		// event, the synced label, or this request's own response.
 		// §21.1's own second constraint ("must tolerate
 		// ChangedFilesCount == 0") is satisfied by FilesChangedDrifted
 		// itself, not by a guard here -- see that function's own doc
@@ -662,9 +665,9 @@ func PostReviewVerdict(
 		// make this canary blame the reviewer for a server-side delivery
 		// failure -- see that function's own doc comment for the full
 		// "why".
-		if reviewverdict.FilesChangedDrifted(verdict.FilesChanged, serverComputedChangedFiles, diffDelivered) {
+		if reviewverdict.FilesChangedDrifted(input.FilesChanged, serverComputedChangedFiles, diffDelivered) {
 			logger.Warn("httpapi: review-verdict: filesChanged drift canary fired -- self-reported and server-computed changed-file counts diverge beyond both thresholds; diagnostic only, verdict unaffected",
-				"self_reported_files_changed", verdict.FilesChanged,
+				"self_reported_files_changed", input.FilesChanged,
 				"server_computed_files_changed", serverComputedChangedFiles,
 				"repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
 		}
@@ -716,24 +719,6 @@ func PostReviewVerdict(
 		} else {
 			blockOnHighRisk = settings.BlockOnHighRisk
 			sentinelAutofixEnabled = settings.SentinelAutofixEnabled
-		}
-
-		event := reviewpost.ComputeFormalReviewEvent(verdict.Shippable, verdict.RiskLevel, blockOnHighRisk)
-		syncedLabel := reviewpost.RiskLabel(verdict.RiskLevel)
-		body := reviewpost.RenderVerdictComment(verdict, shippable, findings, input.Digest, req.Summary, botHandle, syncedLabel)
-
-		payload, err := json.Marshal(githubapi.VerdictPayload{
-			Owner:     owner,
-			Repo:      repo,
-			PRNumber:  int(prSession.PrNumber),
-			Event:     string(event),
-			Body:      body,
-			RiskLevel: string(verdict.RiskLevel),
-		})
-		if err != nil {
-			logger.Error("httpapi: review-verdict: marshal outbox payload failed", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal error")
-			return
 		}
 
 		// Correlation ID propagation -- mirrors internal/app/sessionactor/
@@ -834,6 +819,62 @@ func PostReviewVerdict(
 			}
 			findingIdentityHashes = append(findingIdentityHashes, f.IdentityHash)
 		}
+
+		// §26.1, §26.2 as amended: one computation, in this
+		// transaction. Every review_findings row of the pull request is read
+		// back AFTER this verdict's findings were upserted above -- so a
+		// first verdict's new findings count, a re-reported one counts at
+		// its latest severity (the upsert's own rule) and a rebutted one
+		// does not, and every finding an earlier verdict reported that is
+		// still open counts too, though a re-review was told not to
+		// re-report it. The tally is the one the decision inbox and the
+		// merge path read live (reviewpost.TallyOpenFindings), and it
+		// reaches BuildVerdict as a server fact, never from the payload. So
+		// the class, the derived risk, the label and the formal review all
+		// agree with eligibility's own count at post time; afterwards that
+		// live count can only fall. A failed read rolls back, like every
+		// other store error here.
+		storedFindings, readErr := appreviewverdict.ReadStoredFindings(ctx, findingsTx, prSession.RepoFullName, prSession.PrNumber)
+		if readErr != nil {
+			logger.Error("httpapi: review-verdict: read the pull request's review findings failed", "error", readErr)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		findingsView := reviewpost.BuildFindingsView(findings, storedFindings)
+		input.OpenFindings = findingsView.Tally.Open
+		verdict, shippable := reviewpost.BuildVerdict(input)
+
+		// The label, the formal review event and the outbox payload's
+		// risk_level all read the verdict's derived risk (a reported low
+		// with an open high finding is high): the label sync at delivery
+		// follows it, and a repository with blockOnHighRisk gets
+		// REQUEST_CHANGES for an open high finding, which it opted into.
+		event := reviewpost.ComputeFormalReviewEvent(verdict.Shippable, verdict.RiskLevel, blockOnHighRisk)
+		syncedLabel := reviewpost.RiskLabel(verdict.RiskLevel)
+		body := reviewpost.RenderVerdictComment(verdict, shippable, findingsView, input.Digest, req.Summary, botHandle, syncedLabel)
+
+		payload, err := json.Marshal(githubapi.VerdictPayload{
+			Owner:     owner,
+			Repo:      repo,
+			PRNumber:  int(prSession.PrNumber),
+			Event:     string(event),
+			Body:      body,
+			RiskLevel: string(verdict.RiskLevel),
+		})
+		if err != nil {
+			logger.Error("httpapi: review-verdict: marshal outbox payload failed", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+
+		// §21.1 (docs/DECISIONS.md): the policy version this verdict
+		// records is the older of the one stamped when its turn was
+		// dispatched and this binary's own CurrentPolicyVersion, the rules
+		// its class was just computed under -- in the review_verdicts row
+		// and the review-check payload alike. A turn a newer replica
+		// dispatched can post here during a rollout; it must not record the
+		// newer version beside this binary's class.
+		verdictContext.PolicyVersion = autoapproval.RecordedPolicyVersion(verdictContext.PolicyVersion)
 
 		// (§21.1): append one review_verdicts row, in the SAME
 		// transaction as the findings upserts/outbox write above -- pure
