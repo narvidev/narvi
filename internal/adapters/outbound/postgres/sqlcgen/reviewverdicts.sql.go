@@ -1171,3 +1171,28 @@ func (q *Queries) ListReviewVerdictsInWindow(ctx context.Context, arg ListReview
 	}
 	return items, nil
 }
+
+const lockReviewVerdictPullRequest = `-- name: LockReviewVerdictPullRequest :exec
+SELECT pg_advisory_xact_lock(hashtext($1::text), $2::int4)
+`
+
+type LockReviewVerdictPullRequestParams struct {
+	RepoFullName string `json:"repo_full_name"`
+	PrNumber     int32  `json:"pr_number"`
+}
+
+// The verdict endpoint's first statement in its transaction (§26.1): a
+// transaction-scoped advisory lock keyed on (repository, pull request), so
+// two overlapping verdict posts for one pull request serialize and the
+// later one counts the earlier one's findings. The two-int4 form, whose key
+// space never overlaps the single-bigint keys the session actors' ownership
+// locks take (Postgres keeps the two forms apart); two repositories whose
+// names hash alike only serialize their posts for the same PR number. Held
+// until the transaction commits or rolls back. Only this endpoint takes it,
+// always before any other lock its transaction takes, so no transaction
+// ever holds another lock while waiting for it, and no wait cycle can
+// include it.
+func (q *Queries) LockReviewVerdictPullRequest(ctx context.Context, arg LockReviewVerdictPullRequestParams) error {
+	_, err := q.db.Exec(ctx, lockReviewVerdictPullRequest, arg.RepoFullName, arg.PrNumber)
+	return err
+}

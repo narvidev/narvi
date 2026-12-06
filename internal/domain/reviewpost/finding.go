@@ -93,7 +93,7 @@ const (
 	// bumping only last_seen_at) -- an honest UPDATE to a still-open
 	// finding, never a contradiction the way re-detecting a
 	// FindingStatusFixApplied finding would be. Re-review reconciliation
-	// (ListOpenAndRebuttedReviewFindings) includes this status alongside
+	// (internal/app/reviewcontext's alreadyAnsweredStatuses) includes this status alongside
 	// Open/Rebutted for exactly that reason: a re-reviewing agent must
 	// see it as still live, never as already resolved.
 	FindingStatusFixRecorded FindingStatus = "fix_recorded"

@@ -794,6 +794,30 @@ func PostReviewVerdict(
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
 
+		// §26.1: overlapping verdict posts for one pull request serialize
+		// here, so the later one's count (read below, after its own
+		// upserts) includes every finding the earlier one upserted: the
+		// class is never laxer than the live count, concurrent posts
+		// included. Lock order in this transaction, which never varies:
+		//   1. this per-pull-request advisory lock (transaction-scoped,
+		//      the two-int4 key space, taken by this endpoint alone);
+		//   2. review_findings rows (the upserts below);
+		//   3. the session row, KEY SHARE, through the foreign keys of the
+		//      review_verdicts and outbox inserts;
+		//   4. sentinel_fixes (the auto-fix claim);
+		//   5. the attributed turn's row (StampVerdictPosted, last).
+		// No other transaction takes lock 1, and this one takes it before
+		// anything else, so no transaction ever holds a lock while waiting
+		// for it: no wait cycle can include it, with the session actor's
+		// session-row lock or anything else. Its ownership locks are
+		// session-level single-bigint advisory keys, a key space Postgres
+		// keeps apart from this one.
+		if err := reviewVerdicts.WithTx(tx).LockPullRequest(ctx, prSession.RepoFullName, prSession.PrNumber); err != nil {
+			logger.Error("httpapi: review-verdict: lock the pull request's verdict posts failed", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+
 		findingsTx := reviewFindings.WithTx(tx)
 		findingIdentityHashes := make([]string, 0, len(findings))
 		for _, f := range findings {
@@ -834,13 +858,18 @@ func PostReviewVerdict(
 		// agree with eligibility's own count at post time; afterwards that
 		// live count can only fall. A failed read rolls back, like every
 		// other store error here.
-		storedFindings, readErr := appreviewverdict.ReadStoredFindings(ctx, findingsTx, prSession.RepoFullName, prSession.PrNumber)
+		//
+		// §30.8: the rows come with the repository's live era, and only the
+		// era's findings count or show: a finding written in shadow and not
+		// published again since the promotion reaches no part of this
+		// verdict (reviewpost.InLiveEra).
+		storedFindings, liveEra, readErr := appreviewverdict.ReadStoredFindings(ctx, findingsTx, prSession.RepoFullName, prSession.PrNumber)
 		if readErr != nil {
 			logger.Error("httpapi: review-verdict: read the pull request's review findings failed", "error", readErr)
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
-		findingsView := reviewpost.BuildFindingsView(findings, storedFindings)
+		findingsView := reviewpost.BuildFindingsView(findings, storedFindings, liveEra)
 		input.OpenFindings = findingsView.Tally.Open
 		verdict, shippable := reviewpost.BuildVerdict(input)
 

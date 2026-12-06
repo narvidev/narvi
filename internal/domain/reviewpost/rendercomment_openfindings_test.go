@@ -13,7 +13,7 @@ import (
 // verdict and its assessment from BuildVerdict, the view's tally as the
 // server's count, and the label from the derived risk.
 func renderBuilt(in reviewpost.VerdictInput, stored []reviewpost.StoredFinding) (review.Verdict, review.ShippableAssessment, string) {
-	view := reviewpost.BuildFindingsView(reviewpost.BuildFindings(in), stored)
+	view := reviewpost.BuildFindingsView(reviewpost.BuildFindings(in), stored, reviewpost.LiveEra{})
 	in.OpenFindings = view.Tally.Open
 	verdict, assessment := reviewpost.BuildVerdict(in)
 	body := reviewpost.RenderVerdictComment(verdict, assessment, view, in.Digest, in.Summary, "narvi-bot", reviewpost.RiskLabel(verdict.RiskLevel))

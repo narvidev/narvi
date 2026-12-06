@@ -900,13 +900,13 @@ func dispatchDeepTurn(ctx context.Context, t *testing.T, rig testRig, sessionID 
 // per case.
 func TestPostReviewVerdict_CounterReviewAddition_EarlierTurnLeftRunning(t *testing.T) {
 	tests := []struct {
-		name          string
-		earlierEnd    turnEnd // how A ended
-		laterGen      int32   // the gen B is dispatched at
-		laterSecond   bool    // B's own second run
-		earlierLate   bool    // A's late second run, after B's counter-review
-		wantCheck     string
-		wantCR        bool // the counter-review is a blocker: not corroborated
+		name        string
+		earlierEnd  turnEnd // how A ended
+		laterGen    int32   // the gen B is dispatched at
+		laterSecond bool    // B's own second run
+		earlierLate bool    // A's late second run, after B's counter-review
+		wantCheck   string
+		wantCR      bool // the counter-review is a blocker: not corroborated
 	}{
 		{"an earlier turn timed out on this gen: its late run is not this turn's", turnTimedOut, 1, false, true, "unconfirmed", true},
 		{"an earlier turn timed out on this gen: even this turn's own run cannot be told apart", turnTimedOut, 1, true, false, "unconfirmed", true},

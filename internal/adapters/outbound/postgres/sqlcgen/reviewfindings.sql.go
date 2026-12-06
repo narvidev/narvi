@@ -65,84 +65,13 @@ type ListAllReviewFindingsForPRParams struct {
 
 // §26.1 item 5's own merge-readout appendix (§12.2 item 2): EVERY
 // finding ever posted for one PR, regardless of status -- unlike
-// ListOpenAndRebuttedReviewFindings above (which deliberately excludes
-// fix_pending/fix_open/fix_merged/fix_applied for re-review reconciliation
-// purposes), a human reading the merge readout needs to see a finding's
+// the re-review prompt's already-answered block (which deliberately
+// excludes fix_pending/fix_open/fix_merged/fix_applied, internal/app/
+// reviewcontext's alreadyAnsweredStatuses), a human reading the merge readout needs to see a finding's
 // full remediation history too, not just the subset still "live". Ordered
 // oldest-first, mirroring that query's own stable ordering.
 func (q *Queries) ListAllReviewFindingsForPR(ctx context.Context, arg ListAllReviewFindingsForPRParams) ([]ReviewFinding, error) {
 	rows, err := q.db.Query(ctx, listAllReviewFindingsForPR, arg.RepoFullName, arg.PrNumber)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ReviewFinding
-	for rows.Next() {
-		var i ReviewFinding
-		if err := rows.Scan(
-			&i.ID,
-			&i.RepoFullName,
-			&i.PrNumber,
-			&i.IdentityHash,
-			&i.SentinelKind,
-			&i.Severity,
-			&i.FilePath,
-			&i.Line,
-			&i.Description,
-			&i.SuggestedFix,
-			&i.Status,
-			&i.RebuttalText,
-			&i.RebuttedBy,
-			&i.RebuttedAt,
-			&i.FixChildSessionID,
-			&i.FixPrNumber,
-			&i.FirstSeenAt,
-			&i.LastSeenAt,
-			&i.ReportedSource,
-			&i.AdditionCheck,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listOpenAndRebuttedReviewFindings = `-- name: ListOpenAndRebuttedReviewFindings :many
-SELECT id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check FROM review_findings
-WHERE repo_full_name = $1 AND pr_number = $2 AND status IN ('open', 'rebutted', 'fix_recorded')
-ORDER BY first_seen_at ASC
-`
-
-type ListOpenAndRebuttedReviewFindingsParams struct {
-	RepoFullName string `json:"repo_full_name"`
-	PrNumber     int32  `json:"pr_number"`
-}
-
-// §22.1's own reconciliation read: every 'open', 'rebutted', or
-// 'fix_recorded' finding for one PR, oldest-first (a stable, deterministic
-// order — see internal/domain/reviewpost.RenderAlreadyAnsweredFacts' own
-// doc comment on why ordering matters for a byte-for-byte-repeatable
-// render). 'open' is included deliberately, not just 'rebutted': an
-// already-reported-but-not-yet-rebutted finding should still read as
-// "already told you about this" to a re-reviewing agent, not as brand new
-// -- see reviewpost.ReconciledFinding's own doc comment. fix_pending/
-// fix_open/fix_merged/fix_applied findings are DELIBERATELY excluded
-// here: those already have their own separate, stronger signal (a
-// referenced fix PR, or a merged one) that the verdict-update step
-// (§17.3) posts directly onto the PR, and re-surfacing them in the SAME
-// "already answered, do not re-report" block a plain rebuttal uses would
-// blur two different kinds of resolution together. 'fix_recorded'
-// (§30.7/§30.9 -- the manual apply-suggestion endpoint's own commit was
-// shadow-suppressed) is included for the OPPOSITE reason: it claims no
-// such stronger signal at all -- nothing reached the real repository -- so
-// a re-reviewing agent must keep treating it as still open, never as
-// already resolved.
-func (q *Queries) ListOpenAndRebuttedReviewFindings(ctx context.Context, arg ListOpenAndRebuttedReviewFindingsParams) ([]ReviewFinding, error) {
-	rows, err := q.db.Query(ctx, listOpenAndRebuttedReviewFindings, arg.RepoFullName, arg.PrNumber)
 	if err != nil {
 		return nil, err
 	}
@@ -221,6 +150,101 @@ func (q *Queries) ListReviewFindingStatusesInWindow(ctx context.Context, arg Lis
 	for rows.Next() {
 		var i ListReviewFindingStatusesInWindowRow
 		if err := rows.Scan(&i.Status, &i.ReportedSource, &i.AdditionCheck); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReviewFindingsForPRWithLiveEra = `-- name: ListReviewFindingsForPRWithLiveEra :many
+SELECT rf.id, rf.repo_full_name, rf.pr_number, rf.identity_hash, rf.sentinel_kind, rf.severity, rf.file_path, rf.line, rf.description, rf.suggested_fix, rf.status, rf.rebuttal_text, rf.rebutted_by, rf.rebutted_at, rf.fix_child_session_id, rf.fix_pr_number, rf.first_seen_at, rf.last_seen_at, rf.reported_source, rf.addition_check,
+    (SELECT rs.live_egress_promoted_at FROM repo_settings rs WHERE rs.repo_full_name = rf.repo_full_name)::timestamptz AS live_era_since
+FROM review_findings rf
+WHERE rf.repo_full_name = $1 AND rf.pr_number = $2
+ORDER BY rf.first_seen_at ASC
+`
+
+type ListReviewFindingsForPRWithLiveEraParams struct {
+	RepoFullName string `json:"repo_full_name"`
+	PrNumber     int32  `json:"pr_number"`
+}
+
+type ListReviewFindingsForPRWithLiveEraRow struct {
+	ID                pgtype.UUID        `json:"id"`
+	RepoFullName      string             `json:"repo_full_name"`
+	PrNumber          int32              `json:"pr_number"`
+	IdentityHash      string             `json:"identity_hash"`
+	SentinelKind      *string            `json:"sentinel_kind"`
+	Severity          string             `json:"severity"`
+	FilePath          string             `json:"file_path"`
+	Line              *int32             `json:"line"`
+	Description       string             `json:"description"`
+	SuggestedFix      *string            `json:"suggested_fix"`
+	Status            string             `json:"status"`
+	RebuttalText      *string            `json:"rebuttal_text"`
+	RebuttedBy        pgtype.UUID        `json:"rebutted_by"`
+	RebuttedAt        pgtype.Timestamptz `json:"rebutted_at"`
+	FixChildSessionID pgtype.UUID        `json:"fix_child_session_id"`
+	FixPrNumber       *int32             `json:"fix_pr_number"`
+	FirstSeenAt       pgtype.Timestamptz `json:"first_seen_at"`
+	LastSeenAt        pgtype.Timestamptz `json:"last_seen_at"`
+	ReportedSource    *string            `json:"reported_source"`
+	AdditionCheck     *string            `json:"addition_check"`
+	LiveEraSince      pgtype.Timestamptz `json:"live_era_since"`
+}
+
+// Every finding of one PR, oldest-first like ListAllReviewFindingsForPR,
+// each carrying its repository's live era: repo_settings.
+// live_egress_promoted_at, the moment of its last promotion out of shadow
+// (§30.8, migrations/000104), read in the same statement so the rows and
+// the era are one snapshot. NULL when the repository is in shadow now
+// (never promoted, or demoted since) or has no settings row.
+//
+// The one read behind a PR's open findings (§26.1 and §30.8, docs/
+// DECISIONS.md): the verdict endpoint's class count, inside its
+// transaction; eligibility's live count (the decision inbox, a person's
+// Merge click, the auto-merge worker); and the re-review prompt's
+// already-answered block. The era itself is applied in Go, by one pure
+// function (reviewpost.InLiveEra): a finding last seen before the era
+// began, written in shadow, is not part of it, so its text, severity and
+// existence never reach a customer-visible surface after promotion, and a
+// rebuttal recorded before it resolves nothing in it.
+func (q *Queries) ListReviewFindingsForPRWithLiveEra(ctx context.Context, arg ListReviewFindingsForPRWithLiveEraParams) ([]ListReviewFindingsForPRWithLiveEraRow, error) {
+	rows, err := q.db.Query(ctx, listReviewFindingsForPRWithLiveEra, arg.RepoFullName, arg.PrNumber)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReviewFindingsForPRWithLiveEraRow
+	for rows.Next() {
+		var i ListReviewFindingsForPRWithLiveEraRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RepoFullName,
+			&i.PrNumber,
+			&i.IdentityHash,
+			&i.SentinelKind,
+			&i.Severity,
+			&i.FilePath,
+			&i.Line,
+			&i.Description,
+			&i.SuggestedFix,
+			&i.Status,
+			&i.RebuttalText,
+			&i.RebuttedBy,
+			&i.RebuttedAt,
+			&i.FixChildSessionID,
+			&i.FixPrNumber,
+			&i.FirstSeenAt,
+			&i.LastSeenAt,
+			&i.ReportedSource,
+			&i.AdditionCheck,
+			&i.LiveEraSince,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -406,8 +430,8 @@ type MarkReviewFindingFixRecordedParams struct {
 // reviewpost.FindingStatusFixRecorded's own doc comment for why marking
 // this 'fix_applied' would let §24's automatic re-review re-detect the
 // SAME unfixed defect while this row still claims it was already
-// resolved, and ListOpenAndRebuttedReviewFindings' own doc comment (above)
-// for why this status is included in re-review reconciliation while
+// resolved, and internal/app/reviewcontext's alreadyAnsweredStatuses for
+// why this status is included in re-review reconciliation while
 // 'fix_applied' is not.
 func (q *Queries) MarkReviewFindingFixRecorded(ctx context.Context, arg MarkReviewFindingFixRecordedParams) (ReviewFinding, error) {
 	row := q.db.QueryRow(ctx, markReviewFindingFixRecorded, arg.RepoFullName, arg.PrNumber, arg.IdentityHash)

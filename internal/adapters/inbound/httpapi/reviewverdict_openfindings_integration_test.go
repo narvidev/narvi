@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -360,5 +361,197 @@ func TestPostReviewVerdict_PolicyVersionIsOlderOfTurnAndBinary(t *testing.T) {
 				t.Errorf("review-check payload PolicyVersion = %d, want %d", payload.PolicyVersion, tc.want)
 			}
 		})
+	}
+}
+
+// TestPostReviewVerdict_ShadowEraFindingsStayOutOfTheLiveEra is the
+// reproduction of the shadow leak, through the real endpoint on real
+// Postgres (§30.8, §26.1): the repository is in shadow, a first verdict
+// reports a high finding (its outbox row and review_verdicts row are
+// stamped suppressed), the repository is promoted, and a second verdict is
+// posted live. Reporting nothing, it must be auto at the low risk it
+// reported, with nothing of the shadow finding on any surface: the class,
+// the label, the formal review, the outbox payload's risk_level, the body
+// (no raised risk line, no blocker, no carried-over list, no text) and the
+// stored live risk_level. Re-reporting the finding live, the finding counts
+// as any other: the live reviewer still sees it, so it is not lost.
+func TestPostReviewVerdict_ShadowEraFindingsStayOutOfTheLiveEra(t *testing.T) {
+	const shadowDescription = "Leaks the session token into the access log."
+	for _, tc := range []struct {
+		name          string
+		secondPayload string
+		wantShippable restdtos.PostReviewVerdictResponseShippable
+		wantLabel     string
+		wantRisk      string
+	}{
+		{"the live verdict reports nothing", openFindingsVerdictJSON("low", "", ""), restdtos.PostReviewVerdictResponseShippableAuto, reviewpost.LabelLowRisk, "low"},
+		{"the live verdict reports the finding again", openFindingsVerdictJSON("low", "["+findingJSON("high", "internal/auth/log.go", shadowDescription)+"]", ""), restdtos.PostReviewVerdictResponseShippableNeedsHuman, reviewpost.LabelHighRisk, "high"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newTestRig(t)
+			ctx := context.Background()
+			const repoFullName = "acme/shadow-then-live"
+			// A review session whose spec names the repository, as a real
+			// one does, so its outbox rows resolve the repository's egress
+			// mode rather than the deployment's.
+			owner, _ := rig.createAuthenticatedUser(ctx, t)
+			session, err := rig.sessions.Create(ctx, sqlcgen.CreateSessionParams{
+				SpawnSource: sqlcgen.SessionSpawnSourceGithub, CreatedBy: owner.ID,
+				Repos: []byte(`[{"name":"shadow-then-live","url":"https://github.com/acme/shadow-then-live","branch":null}]`),
+			})
+			if err != nil {
+				t.Fatalf("create the review session: %v", err)
+			}
+			if err := rig.prSessions.EnsureRow(ctx, repoFullName, 239); err != nil {
+				t.Fatalf("ensure github_pr_sessions row: %v", err)
+			}
+			if err := rig.prSessions.SetSessionID(ctx, repoFullName, 239, session.ID); err != nil {
+				t.Fatalf("set github_pr_sessions session id: %v", err)
+			}
+			createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+			if _, err := rig.repoSettings.UpsertLiveEgressEnabled(ctx, repoFullName, false); err != nil {
+				t.Fatalf("put the repository in shadow: %v", err)
+			}
+			seedHeadTurn(ctx, t, rig, session.ID, "sha-shadow-then-live", autoapproval.CurrentPolicyVersion)
+
+			first := openFindingsVerdictJSON("low", "["+findingJSON("high", "internal/auth/log.go", shadowDescription)+"]", "")
+			if status, resp := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", testDispatchMessageID, first); status != http.StatusCreated || resp.Shippable != restdtos.PostReviewVerdictResponseShippableNeedsHuman {
+				t.Fatalf("shadow verdict: status %d, Shippable %q; want 201, needs_human", status, resp.Shippable)
+			}
+			var outboxSuppressed, verdictSuppressed bool
+			if err := rig.pool.QueryRow(ctx, `SELECT suppressed_in_shadow FROM outbox WHERE session_id = $1 AND kind = $2`, session.ID, string(ports.NotificationKindGitHubVerdict)).Scan(&outboxSuppressed); err != nil || !outboxSuppressed {
+				t.Fatalf("shadow verdict's outbox row suppressed_in_shadow = %v (%v), want true", outboxSuppressed, err)
+			}
+			if err := rig.pool.QueryRow(ctx, `SELECT suppressed_in_shadow FROM review_verdicts WHERE repo_full_name = $1 AND pr_number = 239`, repoFullName).Scan(&verdictSuppressed); err != nil || !verdictSuppressed {
+				t.Fatalf("shadow verdict's row suppressed_in_shadow = %v (%v), want true", verdictSuppressed, err)
+			}
+
+			if _, err := rig.repoSettings.UpsertLiveEgressEnabled(ctx, repoFullName, true); err != nil {
+				t.Fatalf("promote the repository: %v", err)
+			}
+
+			status, resp := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", testDispatchMessageID, tc.secondPayload)
+			if status != http.StatusCreated {
+				t.Fatalf("live verdict: status = %d, want %d", status, http.StatusCreated)
+			}
+			if resp.Shippable != tc.wantShippable || resp.SyncedLabel != tc.wantLabel || resp.FormalReviewEvent != restdtos.PostReviewVerdictResponseFormalReviewEventCOMMENT {
+				t.Errorf("live verdict: Shippable %q, SyncedLabel %q, event %q; want %q, %q, COMMENT", resp.Shippable, resp.SyncedLabel, resp.FormalReviewEvent, tc.wantShippable, tc.wantLabel)
+			}
+
+			var raw []byte
+			var suppressed bool
+			if err := rig.pool.QueryRow(ctx, `SELECT payload, suppressed_in_shadow FROM outbox WHERE session_id = $1 AND kind = $2 ORDER BY created_at DESC LIMIT 1`, session.ID, string(ports.NotificationKindGitHubVerdict)).Scan(&raw, &suppressed); err != nil {
+				t.Fatalf("query the live verdict's outbox row: %v", err)
+			}
+			if suppressed {
+				t.Fatal("the live verdict's outbox row is suppressed: the test did not reach a customer-visible delivery")
+			}
+			var payload githubapi.VerdictPayload
+			if err := json.Unmarshal(raw, &payload); err != nil {
+				t.Fatalf("unmarshal the live verdict's payload: %v", err)
+			}
+			if payload.RiskLevel != tc.wantRisk {
+				t.Errorf("live payload risk_level = %q, want %q", payload.RiskLevel, tc.wantRisk)
+			}
+			reReported := tc.wantRisk == "high"
+			if got := strings.Contains(payload.Body, shadowDescription); got != reReported {
+				t.Errorf("live body quotes the finding: %v, want %v (only when the live verdict reported it), Body:\n%s", got, reReported, payload.Body)
+			}
+			for _, leak := range []string{"Still open from earlier reviews", "rebutted earlier"} {
+				if strings.Contains(payload.Body, leak) {
+					t.Errorf("live body carries %q from the shadow era, Body:\n%s", leak, payload.Body)
+				}
+			}
+			// The raised risk line is the live verdict's own when it reports
+			// the high finding itself, and must not appear otherwise.
+			if got := strings.Contains(payload.Body, "- **Risk**: high (reported low by the reviewer; raised by its open findings)\n"); got != reReported {
+				t.Errorf("live body states a raised risk: %v, want %v, Body:\n%s", got, reReported, payload.Body)
+			}
+			if got := strings.Contains(payload.Body, "    - open findings `1 high` (needs_human)\n"); got != reReported {
+				t.Errorf("live body names the open finding as a blocker: %v, want %v, Body:\n%s", got, reReported, payload.Body)
+			}
+
+			var risk string
+			if err := rig.pool.QueryRow(ctx, `SELECT risk_level FROM review_verdicts WHERE repo_full_name = $1 AND pr_number = 239 AND NOT suppressed_in_shadow`, repoFullName).Scan(&risk); err != nil {
+				t.Fatalf("query the live review_verdicts row: %v", err)
+			}
+			if risk != tc.wantRisk {
+				t.Errorf("live review_verdicts.risk_level = %q, want %q", risk, tc.wantRisk)
+			}
+		})
+	}
+}
+
+// TestPostReviewVerdict_OverlappingPostsSerialize proves overlapping verdict
+// posts for one pull request serialize on the per-pull-request advisory
+// lock (§26.1): an earlier post, played here by a transaction that took the
+// same lock (through the endpoint's own store call) and upserted a high
+// finding without committing yet, holds back a later post, which waits on
+// the lock rather than reading past the uncommitted finding; once the
+// earlier one commits, the later one counts its finding. Without the lock
+// the later post would finish first, auto, with the finding open.
+func TestPostReviewVerdict_OverlappingPostsSerialize(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	const repoFullName = "acme/overlapping-posts"
+	session := setupReviewSessionWithSandbox(ctx, t, rig, repoFullName, 240)
+	seedHeadTurn(ctx, t, rig, session.ID, "sha-overlapping", autoapproval.CurrentPolicyVersion)
+
+	earlier, err := rig.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin the earlier post's transaction: %v", err)
+	}
+	defer func() { _ = earlier.Rollback(ctx) }()
+	if err := narvipg.NewReviewVerdictStore(rig.pool).WithTx(earlier).LockPullRequest(ctx, repoFullName, 240); err != nil {
+		t.Fatalf("the earlier post's lock: %v", err)
+	}
+	if _, err := narvipg.NewReviewFindingStore(rig.pool).WithTx(earlier).Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
+		RepoFullName: repoFullName, PrNumber: 240,
+		IdentityHash: reviewpost.ComputeFindingIdentity(nil, "internal/queue/queue.go", "Acknowledges a message before it is stored."),
+		Severity:     "high", FilePath: "internal/queue/queue.go", Description: "Acknowledges a message before it is stored.",
+	}); err != nil {
+		t.Fatalf("the earlier post's upsert: %v", err)
+	}
+
+	type result struct {
+		status int
+		resp   restdtos.PostReviewVerdictResponse
+	}
+	done := make(chan result, 1)
+	go func() {
+		status, resp := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", testDispatchMessageID, openFindingsVerdictJSON("low", "", ""))
+		done <- result{status, resp}
+	}()
+
+	deadline := time.After(30 * time.Second)
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+waiting:
+	for {
+		select {
+		case r := <-done:
+			t.Fatalf("the later post finished (status %d, Shippable %q) while the earlier one held the pull request's lock: overlapping posts do not serialize", r.status, r.resp.Shippable)
+		case <-deadline:
+			t.Fatal("the later post never waited on the pull request's lock")
+		case <-tick.C:
+			var waiters int
+			if err := rig.pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`).Scan(&waiters); err != nil {
+				t.Fatalf("query pg_locks: %v", err)
+			}
+			if waiters > 0 {
+				break waiting
+			}
+		}
+	}
+
+	if err := earlier.Commit(ctx); err != nil {
+		t.Fatalf("commit the earlier post: %v", err)
+	}
+	r := <-done
+	if r.status != http.StatusCreated {
+		t.Fatalf("later post: status = %d, want %d", r.status, http.StatusCreated)
+	}
+	if r.resp.Shippable != restdtos.PostReviewVerdictResponseShippableNeedsHuman || r.resp.SyncedLabel != reviewpost.LabelHighRisk {
+		t.Errorf("later post: Shippable %q, SyncedLabel %q; want needs_human, %q (it must count the earlier post's finding)", r.resp.Shippable, r.resp.SyncedLabel, reviewpost.LabelHighRisk)
 	}
 }

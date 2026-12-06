@@ -717,6 +717,67 @@ func TestPumpOnce_Armed_MergesEligibleCandidate(t *testing.T) {
 	}
 }
 
+// TestPumpOnce_PromotedRepo_CountsOnlyLiveEraFindings pins the worker's
+// half of the live era (§30.8, §26.1): it reads the open findings through
+// the same tally as the inbox, the merge click and the verdict's class, so
+// in a promoted repository a finding only shadow saw (last published
+// before the promotion) does not hold back an eligible candidate, while a
+// finding published after the promotion does.
+func TestPumpOnce_PromotedRepo_CountsOnlyLiveEraFindings(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		shadowEra bool
+		wantMerge int
+	}{
+		{"a finding only shadow saw does not hold the merge", true, 1},
+		{"a finding published after the promotion holds it", false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newAutomergeTestRig(t)
+			ctx := context.Background()
+			const repoFullName = "acme/automerge-live-era"
+			findings := narvipg.NewReviewFindingStore(rig.pool)
+			seedFinding := func() {
+				t.Helper()
+				if _, err := findings.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
+					RepoFullName: repoFullName, PrNumber: 9, IdentityHash: "finding-9",
+					Severity: "high", FilePath: "internal/foo.go", Description: "a high finding",
+				}); err != nil {
+					t.Fatalf("seed finding: %v", err)
+				}
+			}
+			if tc.shadowEra {
+				seedFinding()
+				if _, err := rig.pool.Exec(ctx, `UPDATE review_findings SET first_seen_at = now() - interval '1 hour', last_seen_at = now() - interval '1 hour' WHERE repo_full_name = $1`, repoFullName); err != nil {
+					t.Fatalf("date the shadow-era finding: %v", err)
+				}
+			}
+			htmlURL := rig.seedEligiblePR(ctx, t, repoFullName, 9, "sha-9") // promotes the repository
+			if !tc.shadowEra {
+				seedFinding()
+			}
+			if _, err := rig.repoSettings.UpsertAutoMergeToggle(ctx, repoFullName, true); err != nil {
+				t.Fatalf("arm auto-merge: %v", err)
+			}
+			sc := &fakeAutoMergeSourceControl{
+				prsByKey: map[string]ports.OpenPR{
+					"acme/automerge-live-era#9": {
+						Owner: "acme", Repo: "automerge-live-era", Number: 9, HTMLURL: htmlURL,
+						HeadSHA: "sha-9", BaseRef: testEligibleBaseRef, BaseSHA: testEligibleBaseSHA, CIConclusion: ports.CIConclusionSuccess,
+					},
+				},
+				mergeSHA: "merged-commit-sha",
+			}
+			if err := rig.newWorker(t, sc).PumpOnce(ctx, time.Now()); err != nil {
+				t.Fatalf("PumpOnce() error = %v, want nil", err)
+			}
+			if got := sc.mergeCallCount(); got != tc.wantMerge {
+				t.Errorf("MergePR call count = %d, want %d", got, tc.wantMerge)
+			}
+		})
+	}
+}
+
 // TestPumpOnce_Armed_AcceptanceNeverHonored_DiffTooLarge_NeverMerges pins
 // finding F4 (adversarial review) directly: the unattended auto-merge
 // worker must NEVER consult review_verdict_acceptances at all, even for

@@ -191,3 +191,47 @@ func TestReviewVerdict_ReportedRiskLevelRoundTrips(t *testing.T) {
 		}
 	}
 }
+
+// TestListWithLiveEra_CarriesThePromotionFence pins the one read behind a
+// PR's open findings (§26.1, §30.8): every finding of the PR, each with its
+// repository's live era -- none while the repository has no settings row or
+// is in shadow, the promotion's moment once promoted, none again after a
+// demotion.
+func TestListWithLiveEra_CarriesThePromotionFence(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	findings := narvipg.NewReviewFindingStore(pool)
+	repoSettings := narvipg.NewRepoSettingsStore(pool)
+	const repo = "acme/live-era-read"
+	if _, err := findings.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{RepoFullName: repo, PrNumber: 4, IdentityHash: "h", Severity: "low", FilePath: "a.go", Description: "A finding."}); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	era := func() (bool, int) {
+		t.Helper()
+		rows, err := findings.ListWithLiveEra(ctx, repo, 4)
+		if err != nil {
+			t.Fatalf("ListWithLiveEra: %v", err)
+		}
+		if len(rows) != 1 {
+			return false, len(rows)
+		}
+		return rows[0].LiveEraSince.Valid, 1
+	}
+	if valid, n := era(); valid || n != 1 {
+		t.Errorf("no settings row: era valid %v over %d rows, want none over 1", valid, n)
+	}
+	promoted, err := repoSettings.UpsertLiveEgressEnabled(ctx, repo, true)
+	if err != nil {
+		t.Fatalf("promote: %v", err)
+	}
+	rows, err := findings.ListWithLiveEra(ctx, repo, 4)
+	if err != nil || len(rows) != 1 || !rows[0].LiveEraSince.Valid || !rows[0].LiveEraSince.Time.Equal(promoted.LiveEgressPromotedAt.Time) {
+		t.Errorf("promoted: rows %+v (%v), want the promotion's moment %v", rows, err, promoted.LiveEgressPromotedAt.Time)
+	}
+	if _, err := repoSettings.UpsertLiveEgressEnabled(ctx, repo, false); err != nil {
+		t.Fatalf("demote: %v", err)
+	}
+	if valid, _ := era(); valid {
+		t.Error("demoted: era still set, want none")
+	}
+}

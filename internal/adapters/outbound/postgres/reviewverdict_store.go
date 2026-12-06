@@ -35,6 +35,15 @@ func (s *ReviewVerdictStore) WithTx(tx pgx.Tx) *ReviewVerdictStore {
 	return &ReviewVerdictStore{q: s.q.WithTx(tx)}
 }
 
+// LockPullRequest takes the transaction-scoped advisory lock on
+// (repoFullName, prNumber) that serializes overlapping verdict posts for one
+// pull request (§26.1) -- see LockReviewVerdictPullRequest's own doc
+// comment. Only meaningful on a store bound to a transaction (WithTx): on
+// the pool it would lock and release within one implicit statement.
+func (s *ReviewVerdictStore) LockPullRequest(ctx context.Context, repoFullName string, prNumber int32) error {
+	return s.q.LockReviewVerdictPullRequest(ctx, sqlcgen.LockReviewVerdictPullRequestParams{RepoFullName: repoFullName, PrNumber: prNumber})
+}
+
 // Insert appends one review_verdicts row -- see InsertReviewVerdict's own
 // generated doc comment. The ONE write this table ever accepts.
 func (s *ReviewVerdictStore) Insert(ctx context.Context, arg sqlcgen.InsertReviewVerdictParams) (sqlcgen.ReviewVerdict, error) {

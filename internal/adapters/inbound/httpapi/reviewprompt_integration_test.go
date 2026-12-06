@@ -66,13 +66,16 @@ func TestRetriggerReview_PromptIsTheSharedComposition(t *testing.T) {
 		FilePath:     "internal/live.go",
 		Description:  "The retry loop has no upper bound.",
 	}
-	if _, err := rig.reviewFindings.Upsert(ctx, finding); err != nil {
-		t.Fatalf("seed review finding: %v", err)
-	}
 	// A verdict stored while the repository is in shadow mode is never
 	// read back as prior knowledge (suppressed_in_shadow): seed it live.
+	// The finding is published after the promotion too: one only shadow
+	// saw is not part of the live era, and the already-answered block
+	// leaves it out (§30.8).
 	if _, err := rig.repoSettings.UpsertLiveEgressEnabled(ctx, repoFullName, true); err != nil {
 		t.Fatalf("enable live egress: %v", err)
+	}
+	if _, err := rig.reviewFindings.Upsert(ctx, finding); err != nil {
+		t.Fatalf("seed review finding: %v", err)
 	}
 	decision := reviewpost.ArchDecision{Decision: "Retries live in one helper.", RejectedAlternative: "A loop per call site.", ConventionConformance: "Follows the timeout table."}
 	otherPR := prNumber + 100

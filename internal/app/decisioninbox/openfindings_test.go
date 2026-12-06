@@ -18,12 +18,12 @@ import (
 // review view.
 func TestOpenFindingCounts(t *testing.T) {
 	str := func(s string) *string { return &s }
-	finding := func(status string, source, check *string) sqlcgen.ReviewFinding {
-		return sqlcgen.ReviewFinding{Status: status, Severity: "low", ReportedSource: source, AdditionCheck: check}
+	finding := func(status string, source, check *string) sqlcgen.ListReviewFindingsForPRWithLiveEraRow {
+		return sqlcgen.ListReviewFindingsForPRWithLiveEraRow{Status: status, Severity: "low", ReportedSource: source, AdditionCheck: check}
 	}
 	tests := []struct {
 		name           string
-		rows           []sqlcgen.ReviewFinding
+		rows           []sqlcgen.ListReviewFindingsForPRWithLiveEraRow
 		wantBlocking   int
 		wantUnverified int
 		wantDisplayed  int
@@ -31,7 +31,7 @@ func TestOpenFindingCounts(t *testing.T) {
 		{"no findings", nil, 0, 0, 0},
 		{
 			name: "primary, no source recorded and a checked addition are plain findings",
-			rows: []sqlcgen.ReviewFinding{
+			rows: []sqlcgen.ListReviewFindingsForPRWithLiveEraRow{
 				finding("open", str("primary"), nil),
 				finding("open", nil, nil),
 				finding("open", str("counter_review"), str("checked")),
@@ -40,7 +40,7 @@ func TestOpenFindingCounts(t *testing.T) {
 		},
 		{
 			name: "unverified additions block merge but are counted apart",
-			rows: []sqlcgen.ReviewFinding{
+			rows: []sqlcgen.ListReviewFindingsForPRWithLiveEraRow{
 				finding("open", str("primary"), nil),
 				finding("open", str("counter_review"), str("not_found")),
 				finding("fix_recorded", str("counter_review"), str("unconfirmed")),
@@ -50,14 +50,14 @@ func TestOpenFindingCounts(t *testing.T) {
 		},
 		{
 			name: "only unverified additions: nothing shown as a finding, still blocking",
-			rows: []sqlcgen.ReviewFinding{
+			rows: []sqlcgen.ListReviewFindingsForPRWithLiveEraRow{
 				finding("open", str("counter_review"), str("not_run")),
 			},
 			wantBlocking: 1, wantUnverified: 1, wantDisplayed: 0,
 		},
 		{
 			name: "a resolved finding counts nowhere, an unverified addition included",
-			rows: []sqlcgen.ReviewFinding{
+			rows: []sqlcgen.ListReviewFindingsForPRWithLiveEraRow{
 				finding("rebutted", str("counter_review"), str("not_found")),
 				finding("rebutted", str("primary"), nil),
 			},
@@ -66,7 +66,7 @@ func TestOpenFindingCounts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := openFindingCountsFrom(reviewpost.TallyOpenFindings(appreviewverdict.StoredFindingsFromRows(tt.rows)))
+			got := openFindingCountsFrom(tallyRows(tt.rows))
 			if got.Blocking != tt.wantBlocking || got.UnverifiedAdditions != tt.wantUnverified || got.Displayed() != tt.wantDisplayed {
 				t.Errorf("open finding counts = blocking %d, unverified %d, displayed %d; want %d, %d, %d",
 					got.Blocking, got.UnverifiedAdditions, got.Displayed(), tt.wantBlocking, tt.wantUnverified, tt.wantDisplayed)
@@ -81,9 +81,16 @@ func TestOpenFindingCounts(t *testing.T) {
 // (§26.1, docs/DECISIONS.md).
 func TestOpenFindingCounts_EverySeverityBlocks(t *testing.T) {
 	for _, severity := range []string{"low", "medium", "high", "", "critical"} {
-		rows := []sqlcgen.ReviewFinding{{Status: "open", Severity: severity}, {Status: "fix_recorded", Severity: severity}}
-		if got := openFindingCountsFrom(reviewpost.TallyOpenFindings(appreviewverdict.StoredFindingsFromRows(rows))); got.Blocking != 2 {
+		rows := []sqlcgen.ListReviewFindingsForPRWithLiveEraRow{{Status: "open", Severity: severity}, {Status: "fix_recorded", Severity: severity}}
+		if got := openFindingCountsFrom(tallyRows(rows)); got.Blocking != 2 {
 			t.Errorf("severity %q: Blocking = %d, want 2", severity, got.Blocking)
 		}
 	}
+}
+
+// tallyRows is the inbox's count over rows: the shared conversion, then the
+// shared tally in the rows' live era.
+func tallyRows(rows []sqlcgen.ListReviewFindingsForPRWithLiveEraRow) reviewpost.OpenFindingTally {
+	stored, era := appreviewverdict.StoredFindingsFromRows(rows)
+	return reviewpost.TallyOpenFindings(stored, era)
 }

@@ -51,41 +51,40 @@ RETURNING *;
 SELECT * FROM review_findings
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3;
 
--- name: ListOpenAndRebuttedReviewFindings :many
--- §22.1's own reconciliation read: every 'open', 'rebutted', or
--- 'fix_recorded' finding for one PR, oldest-first (a stable, deterministic
--- order — see internal/domain/reviewpost.RenderAlreadyAnsweredFacts' own
--- doc comment on why ordering matters for a byte-for-byte-repeatable
--- render). 'open' is included deliberately, not just 'rebutted': an
--- already-reported-but-not-yet-rebutted finding should still read as
--- "already told you about this" to a re-reviewing agent, not as brand new
--- -- see reviewpost.ReconciledFinding's own doc comment. fix_pending/
--- fix_open/fix_merged/fix_applied findings are DELIBERATELY excluded
--- here: those already have their own separate, stronger signal (a
--- referenced fix PR, or a merged one) that the verdict-update step
--- (§17.3) posts directly onto the PR, and re-surfacing them in the SAME
--- "already answered, do not re-report" block a plain rebuttal uses would
--- blur two different kinds of resolution together. 'fix_recorded'
--- (§30.7/§30.9 -- the manual apply-suggestion endpoint's own commit was
--- shadow-suppressed) is included for the OPPOSITE reason: it claims no
--- such stronger signal at all -- nothing reached the real repository -- so
--- a re-reviewing agent must keep treating it as still open, never as
--- already resolved.
-SELECT * FROM review_findings
-WHERE repo_full_name = $1 AND pr_number = $2 AND status IN ('open', 'rebutted', 'fix_recorded')
-ORDER BY first_seen_at ASC;
-
 -- name: ListAllReviewFindingsForPR :many
 -- §26.1 item 5's own merge-readout appendix (§12.2 item 2): EVERY
 -- finding ever posted for one PR, regardless of status -- unlike
--- ListOpenAndRebuttedReviewFindings above (which deliberately excludes
--- fix_pending/fix_open/fix_merged/fix_applied for re-review reconciliation
--- purposes), a human reading the merge readout needs to see a finding's
+-- the re-review prompt's already-answered block (which deliberately
+-- excludes fix_pending/fix_open/fix_merged/fix_applied, internal/app/
+-- reviewcontext's alreadyAnsweredStatuses), a human reading the merge readout needs to see a finding's
 -- full remediation history too, not just the subset still "live". Ordered
 -- oldest-first, mirroring that query's own stable ordering.
 SELECT * FROM review_findings
 WHERE repo_full_name = $1 AND pr_number = $2
 ORDER BY first_seen_at ASC;
+
+-- name: ListReviewFindingsForPRWithLiveEra :many
+-- Every finding of one PR, oldest-first like ListAllReviewFindingsForPR,
+-- each carrying its repository's live era: repo_settings.
+-- live_egress_promoted_at, the moment of its last promotion out of shadow
+-- (§30.8, migrations/000104), read in the same statement so the rows and
+-- the era are one snapshot. NULL when the repository is in shadow now
+-- (never promoted, or demoted since) or has no settings row.
+--
+-- The one read behind a PR's open findings (§26.1 and §30.8, docs/
+-- DECISIONS.md): the verdict endpoint's class count, inside its
+-- transaction; eligibility's live count (the decision inbox, a person's
+-- Merge click, the auto-merge worker); and the re-review prompt's
+-- already-answered block. The era itself is applied in Go, by one pure
+-- function (reviewpost.InLiveEra): a finding last seen before the era
+-- began, written in shadow, is not part of it, so its text, severity and
+-- existence never reach a customer-visible surface after promotion, and a
+-- rebuttal recorded before it resolves nothing in it.
+SELECT rf.*,
+    (SELECT rs.live_egress_promoted_at FROM repo_settings rs WHERE rs.repo_full_name = rf.repo_full_name)::timestamptz AS live_era_since
+FROM review_findings rf
+WHERE rf.repo_full_name = $1 AND rf.pr_number = $2
+ORDER BY rf.first_seen_at ASC;
 
 -- name: MarkReviewFindingRebutted :one
 -- The rebuttal endpoint's own write (POST .../findings/{identityHash}/rebut,
@@ -149,8 +148,8 @@ RETURNING *;
 -- reviewpost.FindingStatusFixRecorded's own doc comment for why marking
 -- this 'fix_applied' would let §24's automatic re-review re-detect the
 -- SAME unfixed defect while this row still claims it was already
--- resolved, and ListOpenAndRebuttedReviewFindings' own doc comment (above)
--- for why this status is included in re-review reconciliation while
+-- resolved, and internal/app/reviewcontext's alreadyAnsweredStatuses for
+-- why this status is included in re-review reconciliation while
 -- 'fix_applied' is not.
 UPDATE review_findings
 SET status = 'fix_recorded'
