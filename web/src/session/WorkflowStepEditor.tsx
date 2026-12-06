@@ -20,6 +20,15 @@
 // the canvas") for the rules this form cannot see locally (step order
 // uniqueness across a concurrent edit, etc).
 //
+// # Requires an outcome report
+//
+// The toggle binds the step's optional requiresOutcome (technical plan
+// §36.2): absent reads as off, the server's own default. It is saved like
+// every other step field, in the whole-document PUT. It is locked off on a
+// built-in definition, with the reason shown, because the server refuses a
+// built-in step that requires the report (ValidateDefinition) -- a rule of
+// its own, not the edit refusal that also makes a built-in read-only.
+//
 // # Rendering safety
 //
 // step.promptTemplate/step.modelId/step.effort are all operator-entered
@@ -32,7 +41,7 @@ import { useState } from 'react'
 
 import type { WorkflowEdge, WorkflowStepDefinition } from '@narvi/contracts/rest-dtos'
 
-import { EDGE_STATUSES } from './workflowFormat'
+import { BUILT_IN_REQUIRES_OUTCOME_REASON, EDGE_STATUSES, REQUIRES_OUTCOME_HELP } from './workflowFormat'
 import { edgeTargetsForStep, usedOnStatusesForStep } from './workflowGraphModel'
 import { truncateForDisplay } from './textSafety'
 
@@ -46,6 +55,8 @@ export interface WorkflowStepEditorProps {
   step: WorkflowStepDefinition
   allSteps: WorkflowStepDefinition[]
   readOnly: boolean
+  /** The step's definition is built-in: requiresOutcome stays off and locked (see this file's top comment). */
+  isBuiltIn: boolean
   canDelete: boolean
   onChange: (patch: Partial<WorkflowStepDefinition>) => void
   onDelete: () => void
@@ -55,11 +66,13 @@ export interface WorkflowStepEditorProps {
 }
 
 /** WorkflowStepEditor renders one step's own full field set plus its outgoing-edge routing. Exported for direct render-safety testing (mirrors TemplateEditor's own identical shape in PromptTemplatesPanel.tsx): the read-only preview path (step.promptTemplate/modelId/effort when readOnly) must render as plain text only. */
-export function WorkflowStepEditor({ step, allSteps, readOnly, canDelete, onChange, onDelete, onMove, onAddEdge, onRemoveEdge }: WorkflowStepEditorProps) {
+export function WorkflowStepEditor({ step, allSteps, readOnly, isBuiltIn, canDelete, onChange, onDelete, onMove, onAddEdge, onRemoveEdge }: WorkflowStepEditorProps) {
   const targets = edgeTargetsForStep(allSteps)
   const used = usedOnStatusesForStep(step)
   const available = EDGE_STATUSES.filter((s) => !used.has(s))
   const edges = step.edges ?? []
+  const outcomeHelpId = `${step.id}-requires-outcome-help`
+  const outcomeReasonId = `${step.id}-requires-outcome-reason`
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -132,6 +145,28 @@ export function WorkflowStepEditor({ step, allSteps, readOnly, canDelete, onChan
           <input type="checkbox" checked={step.hitlAfter} disabled={readOnly} onChange={(e) => onChange({ hitlAfter: e.target.checked })} style={{ marginRight: 4 }} />
           HITL after
         </label>
+      </div>
+
+      <div className="wffield">
+        <label className="toggle" style={{ alignSelf: 'flex-start' }}>
+          <input
+            type="checkbox"
+            checked={step.requiresOutcome === true}
+            disabled={readOnly || isBuiltIn}
+            aria-describedby={isBuiltIn ? `${outcomeHelpId} ${outcomeReasonId}` : outcomeHelpId}
+            onChange={(e) => onChange({ requiresOutcome: e.target.checked })}
+            style={{ marginRight: 4 }}
+          />
+          Requires an outcome report
+        </label>
+        <p id={outcomeHelpId} style={{ margin: 0, color: 'var(--faint)', fontSize: 'var(--text-sm)' }}>
+          {REQUIRES_OUTCOME_HELP}
+        </p>
+        {isBuiltIn && (
+          <p id={outcomeReasonId} style={{ margin: 0, color: 'var(--faint)', fontSize: 'var(--text-sm)' }}>
+            {BUILT_IN_REQUIRES_OUTCOME_REASON}
+          </p>
+        )}
       </div>
 
       <div className="wffield" style={{ flexDirection: 'column', alignItems: 'stretch' }}>

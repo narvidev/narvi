@@ -92,8 +92,8 @@ import { formatDateTime } from './settingsFormat'
 import { truncateForDisplay } from './textSafety'
 import { WorkflowCanvas } from './WorkflowCanvas'
 import { WorkflowStepEditor } from './WorkflowStepEditor'
-import type { WorkflowLaneValue } from './workflowFormat'
-import { WORKFLOW_LANES, laneLabel, nextStepOrder, refusalChipLabel, refusalChipTone, structuralRefusalFor, summarizeBindingsForDefinition } from './workflowFormat'
+import type { WorkflowDraft, WorkflowLaneValue } from './workflowFormat'
+import { WORKFLOW_LANES, draftFromDefinition, laneLabel, nextStepOrder, patchStep, refusalChipLabel, refusalChipTone, structuralRefusalFor, summarizeBindingsForDefinition } from './workflowFormat'
 import { stepOrders } from './workflowGraphModel'
 
 const MAX_FIELD_CHARS = 2000
@@ -317,11 +317,6 @@ function WorkflowBindingsSection({ lane, bindings, definitions, selectedDefiniti
   )
 }
 
-interface Draft {
-  name: string
-  steps: WorkflowStepDefinition[]
-}
-
 export function WorkflowEditorView() {
   const queryClient = useQueryClient()
   const meQuery = useQuery(meQueryOptions)
@@ -345,7 +340,7 @@ export function WorkflowEditorView() {
 
   const [selectedDefinitionId, setSelectedDefinitionId] = useState<string | null>(null)
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null)
-  const [draft, setDraft] = useState<Draft | null>(null)
+  const [draft, setDraft] = useState<WorkflowDraft | null>(null)
   const [learnedRefusalMessage, setLearnedRefusalMessage] = useState<string | null>(null)
   const [creatingForLane, setCreatingForLane] = useState<WorkflowLaneValue | null>(null)
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null)
@@ -377,7 +372,7 @@ export function WorkflowEditorView() {
       return
     }
     const isSwitch = lastSyncedId.current !== selectedDefinition.id
-    setDraft({ name: selectedDefinition.name, steps: structuredClone(selectedDefinition.steps ?? []) })
+    setDraft(draftFromDefinition(selectedDefinition))
     if (isSwitch) {
       setSelectedStepId(null)
       setLearnedRefusalMessage(null)
@@ -394,10 +389,10 @@ export function WorkflowEditorView() {
   const emptyPromptCount = draft?.steps.filter((s) => s.promptTemplate.trim().length === 0).length ?? 0
 
   const saveMutation = useMutation({
-    mutationFn: ({ id, body }: { id: string; body: Draft }) => putWorkflowDefinition(id, { name: body.name, steps: asNonEmptySteps(body.steps) }),
+    mutationFn: ({ id, body }: { id: string; body: WorkflowDraft }) => putWorkflowDefinition(id, { name: body.name, steps: asNonEmptySteps(body.steps) }),
     onSuccess: (doc) => {
       setLearnedRefusalMessage(null)
-      setDraft({ name: doc.name, steps: structuredClone(doc.steps ?? []) })
+      setDraft(draftFromDefinition(doc))
       void queryClient.invalidateQueries({ queryKey: workflowDefinitionQueryKeys.list() })
     },
     onError: (err) => {
@@ -415,12 +410,12 @@ export function WorkflowEditorView() {
     },
   })
 
-  function mutateDraft(fn: (prev: Draft) => Draft) {
+  function mutateDraft(fn: (prev: WorkflowDraft) => WorkflowDraft) {
     setDraft((prev) => (prev ? fn(prev) : prev))
   }
 
   function updateStep(stepId: string, patch: Partial<WorkflowStepDefinition>) {
-    mutateDraft((prev) => ({ ...prev, steps: prev.steps.map((s) => (s.id === stepId ? { ...s, ...patch } : s)) }))
+    mutateDraft((prev) => patchStep(prev, stepId, patch))
   }
 
   function removeStep(stepId: string) {
@@ -663,6 +658,7 @@ export function WorkflowEditorView() {
                       step={selectedStep}
                       allSteps={draft?.steps ?? []}
                       readOnly={effectiveReadOnly}
+                      isBuiltIn={selectedDefinition.isBuiltIn}
                       canDelete={(draft?.steps.length ?? 0) > 1}
                       onChange={(patch) => updateStep(selectedStep.id, patch)}
                       onDelete={() => removeStep(selectedStep.id)}

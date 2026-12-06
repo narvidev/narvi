@@ -7795,7 +7795,11 @@ records `step_outcome` when the turn is failed for the report and `answer` when 
 unmandated, or reminded, its follow-up recording its own miss. Rolling back past this release needs the open
 follow-ups drained first: the previous binary does not attribute a follow-up's end to the reminded turn's
 attempt, which would stay running (the procedure, and the repair, are in migration 000186's rollback note and
-`docs/runbooks/turn-false-failures.md`). The canvas toggle follows.
+`docs/runbooks/turn-false-failures.md`). The workflow canvas (§25.12) sets the flag from the selected
+step's panel, a "Requires an outcome report" toggle saved with the rest of the document, its help line
+saying what it does in the operator's terms (the agent is asked to report the step's outcome; one that
+ends without it is reminded once, then the step is marked blocked); on a built-in definition the toggle
+stays off and disabled, with the reason (a built-in never requires the report; a duplicate can).
 
 ### 36.3 Where it is read, and why not in the sandbox
 The detection is control-plane-side, at turn completion, over events this design already persists
