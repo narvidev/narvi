@@ -125,6 +125,30 @@ func OnTurnCompleted(ctx context.Context, deps Deps, sessionRow sqlcgen.Session,
 		return
 	}
 
+	// Technical plan §36.2: a turn the broken-contract backstop reminded --
+	// its follow-up inserted in this same transaction, asking for the step
+	// outcome or the verdict the turn completed without -- has not ended its
+	// attempt. The attempt stays running, attributed to the turn, so the
+	// follow-up's report lands on it (the step-outcome tool writes the
+	// session's live attempt; the verdict endpoint attributes a verdict to
+	// the reminded turn), and the follow-up's own end -- however it ends,
+	// GetLiveStepRunByTurnID resolving it to this attempt -- finishes it: a
+	// posted outcome wins, and a follow-up failed for the missing report
+	// finishes it failed, blocked.
+	reminded, err := turnHasOpenReminder(ctx, deps, turnID)
+	if err != nil {
+		// Inside the caller's transaction the failed read has aborted it:
+		// its commit fails and the whole terminal write is retried.
+		logger.Error("workflowengine: read the completed turn's open reminder failed; the attempt is left running",
+			"turn_id", turnID.String(), "step_run_id", stepRun.ID.String(), "error", err)
+		return
+	}
+	if reminded {
+		logger.Info("workflowengine: the completed turn was reminded; its attempt stays running until the follow-up ends",
+			"turn_id", turnID.String(), "step_run_id", stepRun.ID.String())
+		return
+	}
+
 	runRow, err := workflows.GetRun(ctx, stepRun.WorkflowRunID)
 	if err != nil {
 		logger.Error("workflowengine: get workflow run failed", "run_id", stepRun.WorkflowRunID.String(), "error", err)
@@ -187,7 +211,11 @@ func OnTurnCompleted(ctx context.Context, deps Deps, sessionRow sqlcgen.Session,
 		// No outcome was posted via the step-outcome tool during this
 		// turn (true for every §25.8 built-in -- none of their prompts
 		// change to instruct the agent to call it) -- derive one from how
-		// the turn itself ended.
+		// the turn itself ended. A turn of a step that requires the report
+		// and completed without one was failed for it by the backstop
+		// (technical plan §36.2), so trig is TriggerFail and the outcome
+		// blocked -- unless its evidence could not be read, which leaves
+		// the agent's own end standing (best effort).
 		outcome = implicitOutcome(trig)
 	}
 
@@ -347,6 +375,17 @@ func turnStopRequested(ctx context.Context, deps Deps, turnID pgtype.UUID) (bool
 		return false, err
 	}
 	return row.StopRequestedAt.Valid, nil
+}
+
+// turnHasOpenReminder reports whether a follow-up reminding turnID is still
+// open (turns.reminder_of, technical plan §36.2). A nil Turns store -- a
+// caller wired without one -- reads as none, the path every caller took
+// before the reminder existed.
+func turnHasOpenReminder(ctx context.Context, deps Deps, turnID pgtype.UUID) (bool, error) {
+	if deps.Turns == nil {
+		return false, nil
+	}
+	return deps.Turns.HasOpenReminder(ctx, turnID)
 }
 
 // cancelStoppedRun finishes stepRun with the status its turn really ended

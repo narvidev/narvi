@@ -2050,6 +2050,10 @@ export interface WorkflowStepDefinition {
   hitlBefore: boolean;
   hitlAfter: boolean;
   /**
+   * §36.2: whether this step mandates an outcome report through the step-outcome tool (POST /sessions/:id/workflow/step-outcome) before its turn ends (workflow_step_definitions.requires_outcome). When true, the step's dispatched prompt carries the tool's instructions, and a turn that completes without the report is failed, after at most one follow-up turn asking for the report alone, the step finishing failed with outcome blocked. Genuinely OPTIONAL: absent means false, the default, which leaves a completed turn with no report advancing on an implicit ok. Always false on a built-in step (§25.8's built-in prompts never call the tool). Responses always carry it.
+   */
+  requiresOutcome?: boolean;
+  /**
    * This step's own explicit outgoing edges -- empty means pure default routing (§25.4). At most one edge per onStatus value (workflow_edges_from_status_uniq).
    */
   edges: WorkflowEdge[];

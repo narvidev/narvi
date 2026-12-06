@@ -111,7 +111,37 @@ SELECT * FROM workflow_step_runs
 WHERE workflow_run_id = $1 AND status IN ('running', 'awaiting_decision');
 
 -- name: GetLiveWorkflowStepRunByTurnID :one
-SELECT * FROM workflow_step_runs WHERE turn_id = $1 AND status = 'running';
+-- The running attempt the turn $1 is attributed to: the attempt whose own
+-- turn it is, or -- for a follow-up the broken-contract backstop created
+-- (turns.reminder_of, technical plan §36.2) -- the attempt of the turn it
+-- reminds, which stays running while the follow-up is open
+-- (workflowengine.OnTurnCompleted). So the follow-up's end finishes the
+-- reminded turn's attempt, whichever path ends it: completion, refusal,
+-- withdrawal. A turn that is no follow-up resolves to itself.
+SELECT * FROM workflow_step_runs
+WHERE turn_id = COALESCE((SELECT t.reminder_of FROM turns t WHERE t.id = sqlc.arg('turn_id')::uuid), sqlc.arg('turn_id')::uuid)
+  AND status = 'running';
+
+-- name: GetLiveWorkflowStepRunEvidenceForTurn :one
+-- Technical plan §36.3: the broken-contract backstop's evidence for a
+-- workflow step, read in the transaction that ends the turn $1 -- the
+-- running attempt the turn is attributed to (as GetLiveWorkflowStepRunByTurnID
+-- resolves it), whether its step requires an outcome report, and whether
+-- one was posted onto it. Under a row lock on the attempt that the
+-- step-outcome tool's write (SetWorkflowStepRunOutcome, an UPDATE taking
+-- the same lock mode) also takes, so a post either committed before the
+-- read or waits for the decision to commit, and then finds the attempt no
+-- longer running once the engine finished it. NO KEY UPDATE rather than
+-- UPDATE, as GetTurnForNoKeyUpdate: FOR UPDATE would also conflict with
+-- the KEY SHARE lock a foreign key check takes on the row
+-- (workflow_advance_holds.step_run_id). pgx.ErrNoRows when no running
+-- attempt is attributed to the turn.
+SELECT sr.id, sr.outcome_status, sd.requires_outcome
+FROM workflow_step_runs sr
+JOIN workflow_step_definitions sd ON sd.id = sr.step_definition_id
+WHERE sr.turn_id = COALESCE((SELECT t.reminder_of FROM turns t WHERE t.id = sqlc.arg('turn_id')::uuid), sqlc.arg('turn_id')::uuid)
+  AND sr.status = 'running'
+FOR NO KEY UPDATE OF sr;
 
 -- name: CreateWorkflowStepRun :one
 INSERT INTO workflow_step_runs (workflow_run_id, step_definition_id)
@@ -357,17 +387,21 @@ SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE workflow_definition_id = $1);
 DELETE FROM workflow_step_definitions WHERE workflow_definition_id = $1;
 
 -- name: CreateWorkflowStepDefinition :one
+-- requires_outcome (migrations/000186, technical plan §36.2): whether the
+-- step mandates an outcome report through the step-outcome tool.
 INSERT INTO workflow_step_definitions
-    (id, workflow_definition_id, step_order, kind, model_id, effort, prompt_template, execution_scope, conversation_continuity, hitl_before, hitl_after, canvas_position)
+    (id, workflow_definition_id, step_order, kind, model_id, effort, prompt_template, execution_scope, conversation_continuity, hitl_before, hitl_after, canvas_position, requires_outcome)
 VALUES
-    ($1, $2, $3, 'agent', $4, $5, $6, $7, $8, $9, $10, $11)
+    ($1, $2, $3, 'agent', $4, $5, $6, $7, $8, $9, $10, $11, sqlc.arg('requires_outcome'))
 RETURNING *;
 
 -- name: DuplicateWorkflowStepDefinition :one
+-- Copies requires_outcome with the rest of the step: a duplicate mandates
+-- exactly what its source did.
 INSERT INTO workflow_step_definitions
-    (workflow_definition_id, step_order, kind, model_id, effort, prompt_template, execution_scope, conversation_continuity, hitl_before, hitl_after, canvas_position)
+    (workflow_definition_id, step_order, kind, model_id, effort, prompt_template, execution_scope, conversation_continuity, hitl_before, hitl_after, canvas_position, requires_outcome)
 VALUES
-    ($1, $2, 'agent', $3, $4, $5, $6, $7, $8, $9, $10)
+    ($1, $2, 'agent', $3, $4, $5, $6, $7, $8, $9, $10, sqlc.arg('requires_outcome'))
 RETURNING *;
 
 -- name: CreateWorkflowEdge :one

@@ -166,6 +166,9 @@ func workflowDefinitionToDTO(def sqlcgen.WorkflowDefinition, steps []sqlcgen.Wor
 	wireSteps := make([]restdtos.WorkflowStepDefinition, 0, len(steps))
 	for _, s := range steps {
 		id := s.ID.String()
+		// Always carried, false included (technical plan §36.2): a reader
+		// never has to tell an absent mandate from a false one.
+		requiresOutcome := s.RequiresOutcome
 		wireSteps = append(wireSteps, restdtos.WorkflowStepDefinition{
 			Id:                     id,
 			Order:                  int(s.StepOrder),
@@ -177,6 +180,7 @@ func workflowDefinitionToDTO(def sqlcgen.WorkflowDefinition, steps []sqlcgen.Wor
 			ConversationContinuity: restdtos.WorkflowStepDefinitionConversationContinuity(s.ConversationContinuity),
 			HitlBefore:             s.HitlBefore,
 			HitlAfter:              s.HitlAfter,
+			RequiresOutcome:        &requiresOutcome,
 			CanvasPosition:         canvasPositionFromJSON(s.CanvasPosition),
 			// stepEdges, never edgesByStep[id] directly: a step with no
 			// outgoing edges is absent from the map, the lookup yields a nil
@@ -378,10 +382,18 @@ func stepDefinitionsToDomain(steps []restdtos.WorkflowStepDefinition) []workflow
 			ConversationContinuity: workflow.ConversationContinuity(s.ConversationContinuity),
 			HITLBefore:             s.HitlBefore,
 			HITLAfter:              s.HitlAfter,
+			RequiresOutcome:        stepRequiresOutcome(s),
 			Edges:                  edges,
 		})
 	}
 	return out
+}
+
+// stepRequiresOutcome is a request step's requiresOutcome (technical plan
+// §36.2): absent is false, the column's default -- the request is the full
+// desired state, so a client that never learned the field resets it.
+func stepRequiresOutcome(s restdtos.WorkflowStepDefinition) bool {
+	return s.RequiresOutcome != nil && *s.RequiresOutcome
 }
 
 // validateStepsForWrite validates steps against internal/domain/workflow's
@@ -454,6 +466,7 @@ func writeStepsAndEdges(ctx context.Context, workflows *postgres.WorkflowStore, 
 			HitlBefore:             s.HitlBefore,
 			HitlAfter:              s.HitlAfter,
 			CanvasPosition:         canvasPositionToJSON(s.CanvasPosition),
+			RequiresOutcome:        stepRequiresOutcome(s),
 		}); err != nil {
 			return fmt.Errorf("httpapi: create workflow step definition: %w", err)
 		}
@@ -517,6 +530,7 @@ func duplicateDefinition(ctx context.Context, workflows *postgres.WorkflowStore,
 			HitlBefore:             s.HitlBefore,
 			HitlAfter:              s.HitlAfter,
 			CanvasPosition:         s.CanvasPosition,
+			RequiresOutcome:        s.RequiresOutcome,
 		})
 		if err != nil {
 			return sqlcgen.WorkflowDefinition{}, fmt.Errorf("httpapi: duplicate workflow step definition: %w", err)

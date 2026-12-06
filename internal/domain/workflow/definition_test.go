@@ -201,6 +201,17 @@ func TestValidateDefinition(t *testing.T) {
 			wantErr: workflow.ErrInvalidConversationContinuity,
 		},
 		{
+			name:   "valid: a custom step requires an outcome report",
+			def:    validAuditLoopShape,
+			mutate: func(d *workflow.Definition) { d.Steps[3].RequiresOutcome = true },
+		},
+		{
+			name:    "a built-in step requires an outcome report",
+			def:     validSingleStep,
+			mutate:  func(d *workflow.Definition) { d.Steps[0].RequiresOutcome = true },
+			wantErr: workflow.ErrBuiltInRequiresOutcome,
+		},
+		{
 			name: "edge FromStepID differs from owning step",
 			def:  validPlanShape,
 			mutate: func(d *workflow.Definition) {

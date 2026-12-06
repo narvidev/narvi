@@ -1,0 +1,40 @@
+-- Technical plan §36.2 and §25.6: a workflow step whose definition requires
+-- an outcome report is mandated to post one through the step-outcome tool
+-- before its turn ends. A turn that completes without it gets one follow-up
+-- turn asking for the outcome alone, and a follow-up that misses too is
+-- failed with missing_artifact 'step_outcome', its step finished failed,
+-- outcome blocked.
+--
+-- workflow_step_definitions.requires_outcome: whether the step mandates the
+-- report. False for every step that exists when this runs, the three
+-- built-ins included: §25.8's built-in prompts never call the tool, so no
+-- reminder ever fires for them, and internal/domain/workflow's
+-- ValidateDefinition refuses a built-in definition that mandates it. Set
+-- only by the definition write paths (POST and PUT
+-- /api/workflow-definitions, and the duplicate, which copies it).
+--
+-- # Locks
+--
+-- One ADD COLUMN with a constant default: a catalog change (Postgres 11+
+-- stores the default and rewrites nothing), under ACCESS EXCLUSIVE on
+-- workflow_step_definitions for the file's one implicit transaction. The
+-- table holds a few rows per authored workflow; every read of it waits for
+-- the statement, which reads none of them.
+--
+-- # Rolling deploy
+--
+-- The previous binary works with the column present: every statement it
+-- sends names its columns (sqlc writes each SELECT * and RETURNING * out as
+-- a column list), so it neither reads nor writes it, and its inserts take
+-- the default. During the window a step it dispatches carries no tool
+-- block and is never reminded, as before; a definition it duplicates
+-- copies the flag as false.
+--
+-- # Rolling back
+--
+-- The previous binary cannot boot on this version ("no migration found for
+-- version 186"). With the control plane scaled to zero, either keep the
+-- column (`migrate force 185`; this file, run again, keeps its values) or
+-- run the down.
+ALTER TABLE workflow_step_definitions
+    ADD COLUMN IF NOT EXISTS requires_outcome BOOLEAN NOT NULL DEFAULT false;
