@@ -10,6 +10,27 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.33.1]
+
+### rest/v1/dtos.schema.json
+
+- Changed (descriptions only, annotation-only PATCH): `riskLevel` on
+  `ReviewReadoutVerdict`, `ReviewVerdictHistoryEntry` and
+  `SessionOutcomeVerdict` is the verdict's risk, derived by the server:
+  the risk the reviewer reported, raised to the highest severity among
+  the pull request's open findings when the verdict was posted, never
+  lowered (technical plan §26.2 as amended, §26.1). A verdict posted
+  before open findings were counted carries the reported risk, which was
+  then the same value.
+- Changed (description only): `PostReviewVerdictRequest.riskLevel` is
+  the reviewer's own risk, which the server keeps as the reported risk
+  and derives the verdict's risk from.
+- Changed (description only): `PostReviewVerdictResponse.syncedLabel`
+  reflects the derived risk, so a verdict rated low with an open high
+  finding syncs `review:high-risk`.
+- No field, type, enum value or requiredness changed. A description
+  grades PATCH (row 35).
+
 ## [1.33.0]
 
 ### rest/v1/dtos.schema.json

@@ -546,7 +546,7 @@ export interface StopSessionResponse {
  */
 export interface PostReviewVerdictRequest {
   /**
-   * Matches internal/domain/review.RiskLevel's own three values exactly.
+   * The reviewer's own overall risk, one of internal/domain/review.RiskLevel's three values. The server keeps it as the reported risk and derives the verdict's risk from it, raised to the highest severity among the pull request's open findings, never lowered (technical plan §26.2 as amended); the response's syncedLabel and formalReviewEvent follow the derived risk.
    */
   riskLevel: 'low' | 'medium' | 'high';
   /**
@@ -761,7 +761,7 @@ export interface PostReviewVerdictResponse {
    */
   formalReviewEvent: 'COMMENT' | 'REQUEST_CHANGES';
   /**
-   * The review:*-risk label (internal/domain/reviewpost.RiskLabel) now reflecting this verdict's own RiskLevel on the pull request.
+   * The review:*-risk label (internal/domain/reviewpost.RiskLabel) now reflecting this verdict's risk on the pull request: the risk the reviewer reported (riskLevel), raised to the highest severity among the pull request's open findings, never lowered (technical plan §26.2 as amended). A verdict rated low with an open high finding syncs review:high-risk.
    */
   syncedLabel: string;
   /**
@@ -905,6 +905,9 @@ export interface ReviewReadout {
  * via the `definition` "ReviewReadoutVerdict".
  */
 export interface ReviewReadoutVerdict {
+  /**
+   * The verdict's risk: the risk the reviewer reported, raised to the highest severity among the pull request's open findings when the verdict was posted, never lowered (technical plan §26.2 as amended, §26.1). The review:*-risk label and the formal review follow it. A verdict posted before open findings were counted carries the reported risk, which was then the same value.
+   */
   riskLevel: 'low' | 'medium' | 'high';
   premise: 'ok' | 'questionable' | 'not_a_pr';
   /**
@@ -1001,6 +1004,9 @@ export interface ReviewReadoutFinding {
  */
 export interface ReviewVerdictHistoryEntry {
   postedAt: string;
+  /**
+   * The verdict's risk: the risk the reviewer reported, raised to the highest severity among the pull request's open findings when the verdict was posted, never lowered (technical plan §26.2 as amended, §26.1). The review:*-risk label and the formal review follow it. A verdict posted before open findings were counted carries the reported risk, which was then the same value.
+   */
   riskLevel: 'low' | 'medium' | 'high';
   shippable: 'auto' | 'needs_human' | 'block';
   headSha: string;
@@ -3925,6 +3931,9 @@ export interface SessionOutcomeVerdict {
    * The commit the verdict was produced against (§21.1).
    */
   headSha: string;
+  /**
+   * The verdict's risk: the risk the reviewer reported, raised to the highest severity among the pull request's open findings when the verdict was posted, never lowered (technical plan §26.2 as amended, §26.1). The review:*-risk label and the formal review follow it. A verdict posted before open findings were counted carries the reported risk, which was then the same value.
+   */
   riskLevel: 'low' | 'medium' | 'high';
   /**
    * The server-computed classification, as ReviewReadoutVerdict.shippable.
