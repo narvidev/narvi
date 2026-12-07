@@ -31,6 +31,12 @@ import (
 // comes back as a Finding with Severity SeverityFailClosed so the caller
 // can keep comparing the other surfaces and report everything at once.
 func DiffSurface(directive string, baseRaw, headRaw []byte, openEnums map[string]bool) ([]Finding, error) {
+	return diffSurfaceDirected(directive, nil, baseRaw, headRaw, openEnums)
+}
+
+// diffSurfaceDirected is DiffSurface for a by-suffix surface whose defs
+// are graded under direction overrides (effectiveOverrides; nil for none).
+func diffSurfaceDirected(directive string, overrides map[string]Direction, baseRaw, headRaw []byte, openEnums map[string]bool) ([]Finding, error) {
 	var baseRoot, headRoot map[string]any
 	if err := json.Unmarshal(baseRaw, &baseRoot); err != nil {
 		return nil, fmt.Errorf("parse base schema: %w", err)
@@ -97,7 +103,7 @@ func DiffSurface(directive string, baseRaw, headRaw []byte, openEnums map[string
 	}
 	sort.Strings(sorted)
 
-	dirs, err := DefDirections(directive, baseDefs, headDefs)
+	dirs, err := DefDirections(directive, overrides, baseDefs, headDefs)
 	if err != nil {
 		if fc, ok := err.(*FailClosedError); ok {
 			return append(findings, fc.Finding), nil

@@ -1,9 +1,12 @@
 {
-  "version": "1.35.0",
+  "version": "1.36.0",
   "surfaces": [
     {
       "path": "rest/v1/dtos.schema.json",
       "direction": "by-suffix",
+      "directionOverrides": {
+        "SkillContract": "client-to-platform"
+      },
       "status": "current"
     },
     {

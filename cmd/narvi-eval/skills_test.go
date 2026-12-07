@@ -94,6 +94,16 @@ func TestSkillsLint_EachRuleFixturesPassAndFail(t *testing.T) {
 		{dir: "fail/symlink-escape", want: []string{skilllint.RuleLinkSymlink}, wantFail: true},
 		{dir: "fail/link-through-symlink", want: []string{skilllint.RuleLinkSymlink, skilllint.RuleLinkSymlink}, wantFail: true},
 		{dir: "set-over-budget/skills", config: "set-over-budget/.narvi/skill-lint.json", want: []string{skilllint.RuleSetBudget}, wantFail: true},
+		{dir: "warn/procedure-check", want: []string{skilllint.RuleProcedureCheck}},
+		{dir: "warn/procedure-command", want: []string{skilllint.RuleProcedureCommand}},
+		{dir: "warn/procedure-recovery", want: []string{skilllint.RuleProcedureRecovery}},
+		{dir: "warn/procedure-vague-fix", want: []string{skilllint.RuleProcedureVagueFix}},
+		{dir: "fail/contract-invalid", want: []string{skilllint.RuleContractInvalid}, wantFail: true},
+		{dir: "strict", config: "config/strict.json", want: []string{
+			skilllint.RuleContractMissing, skilllint.RuleProcedureCheck, skilllint.RuleProcedureCommand,
+			skilllint.RuleProcedureRecovery, skilllint.RuleProcedureVagueFix,
+		}, wantFail: true},
+		{dir: "pass", config: "config/strict-unknown.json", want: []string{skilllint.RuleStrictSkills}},
 	}
 	exercised := map[string]bool{}
 	for _, tc := range tests {
@@ -199,12 +209,13 @@ func TestSkillsLint_SymlinkLeavingTheDirectoryFails(t *testing.T) {
 }
 
 // allFixtures is every fixture directory, linted together: under
-// config/all-fixtures.json, which lowers the set budget to 500 and
-// disables links/missing, findings of every rule, a suppressed one
-// included.
+// config/all-fixtures.json, which lowers the set budget to 500, disables
+// links/missing and lints the strict fixtures under the strict profile,
+// naming one skill no fixture holds, findings of every rule, a suppressed
+// one included.
 func allFixtures() []string {
 	var out []string
-	for _, d := range []string{"pass", "warn", "fail", "set-over-budget/skills"} {
+	for _, d := range []string{"pass", "warn", "fail", "set-over-budget/skills", "strict"} {
 		out = append(out, filepath.Join(fixtures, d))
 	}
 	return out
@@ -487,6 +498,7 @@ func TestSkillsLint_Refuses(t *testing.T) {
 		{name: "a rule disabled with no reason", args: []string{"skills", "lint", "-config", filepath.Join(fixtures, "config", "empty-reason.json"), fixtures}, wantErr: "no written reason"},
 		{name: "an unknown key", args: []string{"skills", "lint", "-config", filepath.Join(fixtures, "config", "unknown-key.json"), fixtures}, wantErr: "unknown field"},
 		{name: "the set budget disabled", args: []string{"skills", "lint", "-config", filepath.Join(fixtures, "config", "disable-set.json"), fixtures}, wantErr: "cannot be disabled"},
+		{name: "a strict skill that is no name", args: []string{"skills", "lint", "-config", filepath.Join(fixtures, "config", "strict-invalid-name.json"), fixtures}, wantErr: "no skill's name"},
 		{name: "a path outside the working directory", args: []string{"skills", "lint", "../.."}, wantErr: "outside the working directory"},
 		{name: "a path that does not exist", args: []string{"skills", "lint", "nope"}, wantErr: "no such file"},
 		{name: "a file, not a directory", args: []string{"skills", "lint", "main.go"}, wantErr: "not a directory"},
@@ -517,5 +529,171 @@ func TestSkillsLint_AbsolutePathInsideTheWorkingDirectory(t *testing.T) {
 	b, _ := lintSkills(t, filepath.Join(fixtures, "fail", "link-missing"))
 	if a != b || strings.Contains(a, abs) {
 		t.Errorf("absolute path printed\n%s\nrelative path printed\n%s", a, b)
+	}
+}
+
+// TestSkillsLint_StrictProfile lints the strict fixtures under the
+// configuration that names them strict, then under none: each finding's
+// rule and severity per profile (§46.3), a strict skill with no contract
+// and a "try again" among them.
+func TestSkillsLint_StrictProfile(t *testing.T) {
+	dir := filepath.Join(fixtures, "strict")
+	type want struct{ rule, severity string }
+	strict := map[string][]want{
+		"strict-pass":        nil,
+		"strict-no-contract": {{skilllint.RuleContractMissing, "error"}},
+		"strict-try-again":   {{skilllint.RuleProcedureVagueFix, "error"}},
+		"strict-no-check":    {{skilllint.RuleProcedureCheck, "error"}},
+		"strict-no-command":  {{skilllint.RuleProcedureCommand, "warning"}},
+		"strict-no-recovery": {{skilllint.RuleProcedureRecovery, "error"}},
+	}
+	byDefault := map[string][]want{
+		"strict-pass":        nil,
+		"strict-no-contract": nil,
+		"strict-try-again":   {{skilllint.RuleProcedureVagueFix, "warning"}},
+		"strict-no-check":    {{skilllint.RuleProcedureCheck, "warning"}},
+		"strict-no-command":  {{skilllint.RuleProcedureCommand, "warning"}},
+		"strict-no-recovery": {{skilllint.RuleProcedureRecovery, "warning"}},
+	}
+	for _, profile := range []struct {
+		name     string
+		args     []string
+		want     map[string][]want
+		wantFail bool
+	}{
+		{"strict", []string{"-config", filepath.Join(fixtures, "config", "strict.json"), dir}, strict, true},
+		{"default", []string{dir}, byDefault, false},
+	} {
+		t.Run(profile.name, func(t *testing.T) {
+			got, err := jsonFindings(t, profile.args...)
+			if (err != nil) != profile.wantFail {
+				t.Errorf("run error = %v, want failed=%v", err, profile.wantFail)
+			}
+			bySkill := map[string][]want{}
+			for _, f := range got {
+				rel := strings.TrimPrefix(f.Path, dir+"/")
+				skill, _, _ := strings.Cut(rel, "/")
+				bySkill[skill] = append(bySkill[skill], want{f.RuleID, f.Severity})
+			}
+			for skill, w := range profile.want {
+				if !slices.Equal(bySkill[skill], w) {
+					t.Errorf("%s: findings %v, want %v", skill, bySkill[skill], w)
+				}
+			}
+			if len(bySkill) > len(profile.want) {
+				t.Errorf("findings on skills the test does not name: %v", bySkill)
+			}
+		})
+	}
+}
+
+// skillContractSchema compiles /contracts' SkillContract from the copy the
+// binary embeds.
+func skillContractSchema(t *testing.T) (*jsonschema.Schema, map[string]any) {
+	t.Helper()
+	raw, err := contracts.FS.ReadFile("rest/v1/dtos.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		ID   string                    `json:"$id"`
+		Defs map[string]map[string]any `json:"$defs"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := jsonschema.NewCompiler()
+	if err := c.AddResource(doc.ID, inst); err != nil {
+		t.Fatal(err)
+	}
+	sch, err := c.Compile(doc.ID + "#/$defs/SkillContract")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sch, doc.Defs["SkillContract"]
+}
+
+// TestSkillsLint_ContractMatchesPublishedSchema: the linter reads a
+// skill's contract by the rules /contracts publishes as SkillContract
+// (§46.9). Its patterns are the schema's, every contract the schema
+// refuses the linter refuses, and the linter refuses beyond it only what
+// the schema's keywords cannot say.
+func TestSkillsLint_ContractMatchesPublishedSchema(t *testing.T) {
+	sch, def := skillContractSchema(t)
+	props := def["properties"].(map[string]any)
+	pattern := func(field string) string {
+		return props[field].(map[string]any)["items"].(map[string]any)["pattern"].(string)
+	}
+	if pattern("requires") != skilllint.ContractToolPattern || pattern("forbids") != skilllint.ContractToolPattern {
+		t.Errorf("tool patterns %q and %q, the linter's %q", pattern("requires"), pattern("forbids"), skilllint.ContractToolPattern)
+	}
+	if pattern("outputs") != skilllint.ContractOutputPattern {
+		t.Errorf("output pattern %q, the linter's %q", pattern("outputs"), skilllint.ContractOutputPattern)
+	}
+	if len(props) != 3 || def["additionalProperties"] != false {
+		t.Errorf("SkillContract has %d properties and additionalProperties %v; the linter reads exactly outputs, requires and forbids", len(props), def["additionalProperties"])
+	}
+
+	tests := []struct {
+		name, doc string
+		schema    bool // the schema accepts it
+		linter    bool // the linter accepts it
+	}{
+		{"every list", `{"outputs": ["release-notes"], "requires": ["bash"], "forbids": ["write"]}`, true, true},
+		{"one list", `{"forbids": ["mcp__linear__save_issue"]}`, true, true},
+		{"a namespaced tool", `{"requires": ["github:create-pr", "server/tool.v2"]}`, true, true},
+		{"an unknown field", `{"forbids": ["write"], "notes": "x"}`, false, false},
+		{"free text as a tool", `{"forbids": ["no ticket outside the parent"]}`, false, false},
+		{"an upper-case output", `{"outputs": ["Notes"]}`, false, false},
+		{"a list that is null", `{"forbids": null}`, false, false},
+		{"an item that is a number", `{"forbids": [1]}`, false, false},
+		{"not an object", `["write"]`, false, false},
+		// What the schema's keywords cannot say.
+		{"an item twice", `{"forbids": ["write", "write"]}`, true, false},
+		{"a tool required and forbidden", `{"requires": ["bash"], "forbids": ["bash"]}`, true, false},
+		{"a contract declaring nothing", `{}`, true, false},
+		{"a key twice", `{"forbids": ["write"], "forbids": []}`, true, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			inst, err := jsonschema.UnmarshalJSON(strings.NewReader(tc.doc))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := sch.Validate(inst) == nil; got != tc.schema {
+				t.Errorf("the schema accepts it: %v, want %v", got, tc.schema)
+			}
+			if _, err := skilllint.ParseContract([]byte(tc.doc)); (err == nil) != tc.linter {
+				t.Errorf("the linter: %v, want accepted=%v", err, tc.linter)
+			}
+		})
+	}
+
+	// Every contract fixture the linter accepts, the schema accepts.
+	err := filepath.WalkDir(fixtures, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.Name() != skilllint.ContractFile {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if _, lerr := skilllint.ParseContract(data); lerr == nil {
+			inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+			if err != nil {
+				return err
+			}
+			if err := sch.Validate(inst); err != nil {
+				t.Errorf("%s: the linter accepts it and the schema refuses it: %v", p, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
