@@ -7,6 +7,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
+	"github.com/narvidev/narvi/internal/domain/reviewverdict"
 )
 
 // This file implements §8.2's own ("sentinels + suggestions", §22.1)
@@ -63,13 +64,22 @@ var alreadyAnsweredStatuses = map[reviewpost.FindingStatus]bool{
 // # The live era (§30.8)
 //
 // The rows pass through reviewpost.InLiveEra, the same function the open-
-// findings count reads them through: after a promotion, a finding written
-// in shadow and not published since is left out of the block, and a
-// rebuttal recorded in shadow is not presented as an answer. The live
-// reviewer is therefore never told not to re-report a defect only shadow
-// saw: it reports again what it still sees, the upsert brings that finding
-// into the live era, and the count includes it -- no defect the live
-// reviewer still sees is dropped by the fence.
+// findings count reads them through: after a promotion, a finding no live
+// verdict has published since is left out of the block. A turn prepared
+// live is therefore never told not to re-report a defect only shadow saw:
+// it reports again what it still sees, its live verdict brings that
+// finding into the live era (clearing a shadow-era rebuttal in the store),
+// and the count includes it. While the repository is in shadow the block
+// lists every finding, as shadow evaluation needs -- and a turn prepared
+// then may tell its reviewer not to re-report a finding the live era does
+// not count. The second return value closes that path: it is the era the
+// block was read with, which the caller stamps on the turn
+// (reviewverdict.Context.PreparedEra), and a verdict whose turn was
+// prepared outside the repository's current live era is recorded and
+// delivered as shadow (appreviewverdict.AttemptEgress), so it never counts
+// as the first live verdict. It is nil when the block read no row (nothing
+// to tell the reviewer, so the turn's creation time stands in) or could
+// not be read.
 //
 // The caller is responsible for PREPENDING this function's own return
 // value to basePrompt BEFORE calling review.RenderTurnPrompt (§22.1's own
@@ -114,17 +124,18 @@ var alreadyAnsweredStatuses = map[reviewpost.FindingStatus]bool{
 // authoritative-or-absent, never partial). Every real caller already has
 // this value in hand at the SAME point it has changedPaths -- both come
 // from the SAME review.PreFetchedContext.
-func FetchAlreadyAnswered(ctx context.Context, logger *slog.Logger, fetcher FindingsFetcher, repoFullName string, prNumber int32, changedPaths []string, diffTruncated bool) string {
+func FetchAlreadyAnswered(ctx context.Context, logger *slog.Logger, fetcher FindingsFetcher, repoFullName string, prNumber int32, changedPaths []string, diffTruncated bool) (string, *reviewverdict.PreparedEra) {
 	if fetcher == nil {
-		return ""
+		return "", nil
 	}
 
 	stored, era, err := appreviewverdict.ReadStoredFindings(ctx, fetcher, repoFullName, prNumber)
 	if err != nil {
 		logger.Warn("reviewcontext: fetch already-answered findings failed, review turn will carry no reconciliation facts",
 			"error", err, "repo_full_name", repoFullName, "pr_number", prNumber)
-		return ""
+		return "", nil
 	}
+	prepared := appreviewverdict.PreparedEraOf(len(stored) > 0, era)
 
 	var findings []reviewpost.ReconciledFinding
 	for _, row := range reviewpost.InLiveEra(stored, era) {
@@ -141,5 +152,5 @@ func FetchAlreadyAnswered(ctx context.Context, logger *slog.Logger, fetcher Find
 		})
 	}
 
-	return reviewpost.RenderAlreadyAnsweredFacts(findings, changedPaths, diffTruncated)
+	return reviewpost.RenderAlreadyAnsweredFacts(findings, changedPaths, diffTruncated), prepared
 }

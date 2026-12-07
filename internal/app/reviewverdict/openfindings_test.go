@@ -35,19 +35,18 @@ func TestStoredFindingsFromRows(t *testing.T) {
 	str := func(s string) *string { return &s }
 	line := int32(7)
 	seen := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	rebutted := seen.Add(time.Minute)
 	promoted := seen.Add(time.Hour)
 	rows := []sqlcgen.ListReviewFindingsForPRWithLiveEraRow{
-		{IdentityHash: "h1", SentinelKind: str("coverage"), Severity: "medium", FilePath: "a.go", Line: &line, Description: "d1", SuggestedFix: str("fix"), Status: "fix_recorded", ReportedSource: str("counter_review"), AdditionCheck: str("not_found"), LastSeenAt: ts(seen), LiveEraSince: ts(promoted)},
-		{IdentityHash: "h2", Severity: "high", FilePath: "b.go", Description: "d2", Status: "rebutted", RebuttalText: str("no"), LastSeenAt: ts(seen), RebuttedAt: ts(rebutted), LiveEraSince: ts(promoted)},
+		{IdentityHash: "h1", SentinelKind: str("coverage"), Severity: "medium", FilePath: "a.go", Line: &line, Description: "d1", SuggestedFix: str("fix"), Status: "fix_recorded", ReportedSource: str("counter_review"), AdditionCheck: str("not_found"), LastSeenAt: ts(seen), LiveSeenAt: ts(seen), LiveEraSince: ts(promoted)},
+		{IdentityHash: "h2", Severity: "high", FilePath: "b.go", Description: "d2", Status: "rebutted", RebuttalText: str("no"), LastSeenAt: ts(seen), LiveEraSince: ts(promoted)},
 	}
 	got, era := StoredFindingsFromRows(rows)
 	kind := reviewpost.SentinelKindCoverage
 	wantLine := 7
 	fix := "fix"
 	want := []reviewpost.StoredFinding{
-		{Finding: reviewpost.Finding{IdentityHash: "h1", SentinelKind: &kind, Severity: review.RiskLevelMedium, FilePath: "a.go", Line: &wantLine, Description: "d1", SuggestedFix: &fix, Source: reviewpost.FindingSourceCounterReview, AdditionCheck: reviewpost.AdditionNotFound}, Status: reviewpost.FindingStatusFixRecorded, LastSeenAt: seen},
-		{Finding: reviewpost.Finding{IdentityHash: "h2", Severity: review.RiskLevelHigh, FilePath: "b.go", Description: "d2"}, Status: reviewpost.FindingStatusRebutted, RebuttalText: str("no"), LastSeenAt: seen, RebuttedAt: rebutted},
+		{Finding: reviewpost.Finding{IdentityHash: "h1", SentinelKind: &kind, Severity: review.RiskLevelMedium, FilePath: "a.go", Line: &wantLine, Description: "d1", SuggestedFix: &fix, Source: reviewpost.FindingSourceCounterReview, AdditionCheck: reviewpost.AdditionNotFound}, Status: reviewpost.FindingStatusFixRecorded, LiveSeenAt: seen},
+		{Finding: reviewpost.Finding{IdentityHash: "h2", Severity: review.RiskLevelHigh, FilePath: "b.go", Description: "d2"}, Status: reviewpost.FindingStatusRebutted, RebuttalText: str("no")},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("StoredFindingsFromRows() = %+v, want %+v", got, want)
@@ -67,19 +66,20 @@ func TestCountOpenFindings(t *testing.T) {
 	promoted := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	before, after := promoted.Add(-time.Hour), promoted.Add(time.Hour)
 	reader := &fakeFindingsReader{rows: []sqlcgen.ListReviewFindingsForPRWithLiveEraRow{
-		{IdentityHash: "a", Severity: "high", Status: "open", LastSeenAt: ts(after), LiveEraSince: ts(promoted)},
-		{IdentityHash: "b", Severity: "low", Status: "rebutted", LastSeenAt: ts(after), RebuttedAt: ts(after), LiveEraSince: ts(promoted)},
-		{IdentityHash: "c", Severity: "medium", Status: "fix_recorded", LastSeenAt: ts(after), LiveEraSince: ts(promoted)},
-		{IdentityHash: "d", Severity: "high", Status: "open", LastSeenAt: ts(before), LiveEraSince: ts(promoted)},
-		{IdentityHash: "e", Severity: "low", Status: "rebutted", LastSeenAt: ts(after), RebuttedAt: ts(before), LiveEraSince: ts(promoted)},
+		{IdentityHash: "a", Severity: "high", Status: "open", LiveSeenAt: ts(after), LiveEraSince: ts(promoted)},
+		{IdentityHash: "b", Severity: "low", Status: "rebutted", LiveSeenAt: ts(after), LiveEraSince: ts(promoted)},
+		{IdentityHash: "c", Severity: "medium", Status: "fix_recorded", LiveSeenAt: ts(after), LiveEraSince: ts(promoted)},
+		{IdentityHash: "d", Severity: "high", Status: "open", LiveSeenAt: ts(before), LastSeenAt: ts(after), LiveEraSince: ts(promoted)},
+		{IdentityHash: "e", Severity: "low", Status: "open", LastSeenAt: ts(after), LiveEraSince: ts(promoted)},
 	}}
 	got, err := CountOpenFindings(context.Background(), reader, "o/r", 9)
 	if err != nil {
 		t.Fatalf("CountOpenFindings() error = %v", err)
 	}
-	// a, c and e (rebutted before the era, published inside it) count; d
-	// was last seen before the era; b was rebutted inside it.
-	if want := (reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, High: 1, Medium: 1, Low: 1}}); got != want {
+	// a and c count; b was rebutted; d was last sighted live before the
+	// era, e only by a suppressed verdict (its last_seen_at moved, its
+	// live_seen_at never set).
+	if want := (reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, High: 1, Medium: 1}}); got != want {
 		t.Errorf("CountOpenFindings() = %+v, want %+v", got, want)
 	}
 	if want := []any{"o/r", int32(9)}; !reflect.DeepEqual(reader.got, want) {
@@ -89,5 +89,21 @@ func TestCountOpenFindings(t *testing.T) {
 	failing := &fakeFindingsReader{err: errors.New("boom")}
 	if got, err := CountOpenFindings(context.Background(), failing, "o/r", 9); err == nil || got.Open.Known {
 		t.Errorf("CountOpenFindings() on a failed read = %+v, %v; want an error and no count", got, err)
+	}
+}
+
+// TestPreparedEraOf pins the stamp a review turn records for its
+// already-answered block (§30.8): the block's era, a shadow stamp when the
+// repository was in shadow, and none when the block read no row.
+func TestPreparedEraOf(t *testing.T) {
+	promoted := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	if got := PreparedEraOf(false, reviewpost.LiveEra{Since: promoted}); got != nil {
+		t.Errorf("no row read: stamp %+v, want none", got)
+	}
+	if got := PreparedEraOf(true, reviewpost.LiveEra{}); got == nil || got.LiveSince != nil {
+		t.Errorf("rows read in shadow: stamp %+v, want a shadow stamp", got)
+	}
+	if got := PreparedEraOf(true, reviewpost.LiveEra{Since: promoted}); got == nil || got.LiveSince == nil || !got.LiveSince.Equal(promoted) {
+		t.Errorf("rows read live: stamp %+v, want the promotion", got)
 	}
 }

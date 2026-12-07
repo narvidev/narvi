@@ -31,7 +31,7 @@ func (f *fakeFindingsFetcher) ListWithLiveEra(_ context.Context, _ string, _ int
 func TestFetchAlreadyAnswered_NilFetcher_ReturnsEmpty(t *testing.T) {
 	t.Parallel()
 
-	got := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), nil, "acme/widgets", 7, []string{"a.go"}, false)
+	got, _ := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), nil, "acme/widgets", 7, []string{"a.go"}, false)
 	if got != "" {
 		t.Errorf("FetchAlreadyAnswered() = %q, want empty for a nil fetcher", got)
 	}
@@ -41,7 +41,7 @@ func TestFetchAlreadyAnswered_FetchErrorDegradesToEmpty(t *testing.T) {
 	t.Parallel()
 
 	fetcher := &fakeFindingsFetcher{listErr: errors.New("db exploded")}
-	got := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, []string{"a.go"}, false)
+	got, _ := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, []string{"a.go"}, false)
 	if got != "" {
 		t.Errorf("FetchAlreadyAnswered() = %q, want empty on a fetch error", got)
 	}
@@ -64,7 +64,7 @@ func TestFetchAlreadyAnswered_ThreadsChangedPathsIntoRetirement(t *testing.T) {
 		},
 	}
 
-	got := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, []string{"internal/live.go"}, false)
+	got, _ := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, []string{"internal/live.go"}, false)
 
 	if !strings.Contains(got, "internal/stale.go") || !strings.Contains(got, "internal/live.go") {
 		t.Fatalf("FetchAlreadyAnswered() dropped a finding instead of noting retirement; got:\n%s", got)
@@ -104,7 +104,7 @@ func TestFetchAlreadyAnswered_NilChangedPathsNeverRetires(t *testing.T) {
 		},
 	}
 
-	got := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, nil, false)
+	got, _ := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, nil, false)
 	if strings.Contains(got, "RETIRED:") {
 		t.Errorf("FetchAlreadyAnswered() = %q, want no RETIRED marker when changedPaths is nil (no reliable diff data)", got)
 	}
@@ -129,7 +129,7 @@ func TestFetchAlreadyAnswered_DiffTruncatedNeverRetires(t *testing.T) {
 	// changedPaths reflects only the truncated diff's own captured
 	// prefix -- internal/auth/token.go is genuinely still changed, it
 	// simply never made it into this partial list.
-	got := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, []string{"vendor/aaa_padding_asset.bin"}, true)
+	got, _ := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, []string{"vendor/aaa_padding_asset.bin"}, true)
 	if strings.Contains(got, "RETIRED:") {
 		t.Errorf("FetchAlreadyAnswered() = %q, want no RETIRED marker when diffTruncated is true", got)
 	}
@@ -139,38 +139,49 @@ func TestFetchAlreadyAnswered_DiffTruncatedNeverRetires(t *testing.T) {
 }
 
 // TestFetchAlreadyAnswered_LiveEraFencesTheBlock proves the block reads the
-// rows through the live era (§30.8), like the open-findings count: after a
-// promotion, a finding only shadow saw is left out, so the live reviewer is
-// never told not to re-report it; a finding rebutted in shadow and
-// published again since is presented as open, its rebuttal text dropped;
-// a remediated finding stays out as before. In shadow (no era) every open
-// or rebutted row is listed.
+// rows through the live era (§30.8), like the open-findings count, and
+// returns the era it read for the turn to stamp: after a promotion, a
+// finding no live verdict has published (only shadow saw it) is left out,
+// so a turn prepared live is never told not to re-report it, and the stamp
+// is that promotion; a remediated finding stays out as before. In shadow
+// every open or rebutted row is listed and the stamp says shadow; with no
+// row, there is no stamp.
 func TestFetchAlreadyAnswered_LiveEraFencesTheBlock(t *testing.T) {
 	t.Parallel()
 
 	promoted := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	ts := func(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
-	before, after := ts(promoted.Add(-time.Hour)), ts(promoted.Add(time.Hour))
-	shadowText := "Shadow-era rebuttal text."
+	after := ts(promoted.Add(time.Hour))
+	text := "Rebutted live."
 	rows := func(era pgtype.Timestamptz) []sqlcgen.ListReviewFindingsForPRWithLiveEraRow {
 		return []sqlcgen.ListReviewFindingsForPRWithLiveEraRow{
-			{IdentityHash: "aaa111", FilePath: "a.go", Description: "Only shadow saw this.", Status: "open", LastSeenAt: before, LiveEraSince: era},
-			{IdentityHash: "bbb222", FilePath: "b.go", Description: "Rebutted in shadow, seen again live.", Status: "rebutted", RebuttalText: &shadowText, RebuttedAt: before, LastSeenAt: after, LiveEraSince: era},
-			{IdentityHash: "ccc333", FilePath: "c.go", Description: "Reported live.", Status: "open", LastSeenAt: after, LiveEraSince: era},
-			{IdentityHash: "ddd444", FilePath: "d.go", Description: "Fixed by a merged automatic fix.", Status: "fix_merged", LastSeenAt: after, LiveEraSince: era},
+			{IdentityHash: "aaa111", FilePath: "a.go", Description: "Only shadow saw this.", Status: "open", LiveEraSince: era},
+			{IdentityHash: "bbb222", FilePath: "b.go", Description: "Rebutted after a live sighting.", Status: "rebutted", RebuttalText: &text, LiveSeenAt: after, LiveEraSince: era},
+			{IdentityHash: "ccc333", FilePath: "c.go", Description: "Reported live.", Status: "open", LiveSeenAt: after, LiveEraSince: era},
+			{IdentityHash: "ddd444", FilePath: "d.go", Description: "Fixed by a merged automatic fix.", Status: "fix_merged", LiveSeenAt: after, LiveEraSince: era},
 		}
 	}
 
-	got := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), &fakeFindingsFetcher{rows: rows(ts(promoted))}, "acme/widgets", 7, nil, false)
-	if strings.Contains(got, "Only shadow saw this.") || strings.Contains(got, shadowText) || strings.Contains(got, "Fixed by a merged") {
-		t.Errorf("the live block carries a shadow-only finding, a shadow rebuttal or a remediated finding:\n%s", got)
+	got, stamp := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), &fakeFindingsFetcher{rows: rows(ts(promoted))}, "acme/widgets", 7, nil, false)
+	if strings.Contains(got, "Only shadow saw this.") || strings.Contains(got, "Fixed by a merged") {
+		t.Errorf("the live block carries a finding only shadow saw, or a remediated one:\n%s", got)
 	}
-	if !strings.Contains(got, "b.go: Rebutted in shadow, seen again live. (status: open") || !strings.Contains(got, "c.go: Reported live. (status: open") {
-		t.Errorf("the live block is missing the live era's findings as open:\n%s", got)
+	if !strings.Contains(got, "b.go: Rebutted after a live sighting. (status: rebutted") || !strings.Contains(got, "c.go: Reported live. (status: open") {
+		t.Errorf("the live block is missing the live era's findings:\n%s", got)
+	}
+	if stamp == nil || stamp.LiveSince == nil || !stamp.LiveSince.Equal(promoted) {
+		t.Errorf("stamp for a block read live = %+v, want the promotion", stamp)
 	}
 
-	inShadow := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), &fakeFindingsFetcher{rows: rows(pgtype.Timestamptz{})}, "acme/widgets", 7, nil, false)
-	if !strings.Contains(inShadow, "Only shadow saw this.") || !strings.Contains(inShadow, shadowText) {
+	inShadow, shadowStamp := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), &fakeFindingsFetcher{rows: rows(pgtype.Timestamptz{})}, "acme/widgets", 7, nil, false)
+	if !strings.Contains(inShadow, "Only shadow saw this.") {
 		t.Errorf("in shadow the block lists every open or rebutted row:\n%s", inShadow)
+	}
+	if shadowStamp == nil || shadowStamp.LiveSince != nil {
+		t.Errorf("stamp for a block read in shadow = %+v, want a shadow stamp", shadowStamp)
+	}
+
+	if _, none := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), &fakeFindingsFetcher{}, "acme/widgets", 7, nil, false); none != nil {
+		t.Errorf("stamp for a block that read no row = %+v, want none", none)
 	}
 }

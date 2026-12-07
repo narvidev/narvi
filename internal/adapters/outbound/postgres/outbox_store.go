@@ -53,6 +53,24 @@ func (s *OutboxStore) WithTx(tx pgx.Tx) *OutboxStore {
 	return &OutboxStore{q: s.q.WithTx(tx), platformShadow: s.platformShadow}
 }
 
+// WithForcedShadow returns an OutboxStore whose every Create stamps the row
+// suppressed_in_shadow when shadow is true -- monotone toward suppression,
+// never the reverse: false leaves the store resolving exactly as before.
+// For a caller that has decided, from a fact the session's repositories
+// cannot carry, that its rows are a shadow decision: the review verdict
+// endpoint and the review-check enqueue, for an attempt prepared before
+// the repository's current promotion (§30.8's epoch discipline,
+// appreviewverdict.AttemptEgress).
+func (s *OutboxStore) WithForcedShadow(shadow bool) *OutboxStore {
+	return &OutboxStore{q: s.q, platformShadow: s.platformShadow || shadow}
+}
+
+// PlatformShadow reports the deployment-wide NARVI_SHADOW_MODE switch this
+// store was built with (or forced, WithForcedShadow).
+func (s *OutboxStore) PlatformShadow() bool {
+	return s.platformShadow
+}
+
 // Create inserts a new outbox entry and returns it. arg.SuppressedInShadow
 // is OVERWRITTEN here, unconditionally, with this call's own freshly-
 // resolved §30.8 stamp (ResolveEffectiveMode, outbox_shadow.go) -- never

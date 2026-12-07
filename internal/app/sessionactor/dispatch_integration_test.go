@@ -22,6 +22,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/domain/reviewcheck"
+	"github.com/narvidev/narvi/internal/domain/reviewverdict"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -2941,3 +2942,82 @@ func TestHandleEnsureDispatched_ProcessingOnDeadSandboxNoPendingTurn_TriggersRes
 // existing &prompt/&providerID inline-variable pattern used elsewhere in
 // this file (a Go string literal is not itself addressable).
 func stringPtrForTest(s string) *string { return &s }
+
+// TestHandleEnsureDispatched_ReviewAttemptPreparedBeforePromotion_RunningCheckIsShadow
+// pins §30.8's epoch discipline at the review check's running phase: on a
+// live repository, an attempt whose prompt was prepared in shadow (its
+// turn's stamp) is a shadow attempt from its first check run, so even when
+// it is dispatched after the repository was activated its running check
+// row is stamped suppressed and settles in the ledger; an attempt prepared
+// in the repository's current live era publishes as before.
+func TestHandleEnsureDispatched_ReviewAttemptPreparedBeforePromotion_RunningCheckIsShadow(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		preparedLive   bool
+		wantSuppressed bool
+	}{
+		{"prepared in shadow, dispatched after the promotion", false, true},
+		{"prepared in the live era", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			pool := newTestPool(t)
+			sessionID := createTestSessionWithSpawnSource(ctx, t, pool, sqlcgen.SessionSpawnSourceGithub)
+			const repoFullName = "acme/live-era-check"
+			promoted, err := narvipg.NewRepoSettingsStore(pool).UpsertLiveEgressEnabled(ctx, repoFullName, true)
+			if err != nil {
+				t.Fatalf("promote the repository: %v", err)
+			}
+			prepared := &reviewverdict.PreparedEra{}
+			if tc.preparedLive {
+				since := promoted.LiveEgressPromotedAt.Time
+				prepared.LiveSince = &since
+			}
+			verdictContext, err := json.Marshal(reviewverdict.Context{BaseRef: "main", BaseSHA: "base", PolicyVersion: 1, PreparedEra: prepared})
+			if err != nil {
+				t.Fatalf("marshal review context: %v", err)
+			}
+			turnStore := narvipg.NewTurnStore(pool)
+			headSHA := "cafef00d"
+			if _, err := turnStore.Create(ctx, sqlcgen.CreateTurnParams{
+				SessionID: sessionID, Status: sqlcgen.TurnStatusPending, Prompt: strPtr("please review"),
+				ReviewHeadSha: &headSHA, IsReviewAttempt: true, ReviewVerdictContext: verdictContext,
+			}); err != nil {
+				t.Fatalf("create pending turn: %v", err)
+			}
+			prSessions := narvipg.NewGitHubPRSessionStore(pool)
+			if err := prSessions.EnsureRow(ctx, repoFullName, 47); err != nil {
+				t.Fatalf("ensure github pr session row: %v", err)
+			}
+			if err := prSessions.SetSessionID(ctx, repoFullName, 47, sessionID); err != nil {
+				t.Fatalf("set github pr session id: %v", err)
+			}
+			sandboxStore := narvipg.NewSandboxStore(pool)
+			if _, err := sandboxStore.Create(ctx, sessionID); err != nil {
+				t.Fatalf("create sandbox: %v", err)
+			}
+			if _, err := sandboxStore.UpdateStatus(ctx, sqlcgen.UpdateSandboxStatusParams{SessionID: sessionID, Status: sqlcgen.SandboxStatusReady}); err != nil {
+				t.Fatalf("move sandbox to ready: %v", err)
+			}
+			markRepoHooksCapable(ctx, t, pool, sessionID)
+
+			commander := &fakeSendCommander{}
+			r := newDispatchTestRegistry(t, ctx, pool, nil, commander)
+			t.Cleanup(func() { _ = r.Shutdown() })
+			a, err := r.GetOrSpawn(ctx, sessionID)
+			if err != nil {
+				t.Fatalf("GetOrSpawn: %v", err)
+			}
+			sendEnsureDispatched(ctx, t, a)
+			waitUntil(t, 5*time.Second, func() bool { return commander.callCount() == 1 })
+
+			var suppressed bool
+			if err := pool.QueryRow(ctx, `SELECT suppressed_in_shadow FROM outbox WHERE session_id = $1 AND kind = $2`, sessionID, string(ports.NotificationKindGitHubReviewCheck)).Scan(&suppressed); err != nil {
+				t.Fatalf("query the running check row: %v", err)
+			}
+			if suppressed != tc.wantSuppressed {
+				t.Errorf("running check suppressed_in_shadow = %v, want %v", suppressed, tc.wantSuppressed)
+			}
+		})
+	}
+}

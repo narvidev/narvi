@@ -127,9 +127,48 @@ type Record struct {
 // turn and never a per-(repo,PR) column) and forwarded, at verdict-post
 // time, onto review_verdicts' own base_ref/base_sha/ancestor_chain/
 // policy_version columns.
+//
+// PreparedEra (§30.8 as amended) is the egress era the turn's prompt was
+// prepared in, recorded on the turn only (it is never a review_verdicts
+// column): see PreparedEra and PreparedInEra.
 type Context struct {
 	BaseRef       string                `json:"baseRef"`
 	BaseSHA       string                `json:"baseSha"`
 	AncestorChain []review.AncestorLink `json:"ancestorChain,omitempty"`
 	PolicyVersion int                   `json:"policyVersion"`
+	PreparedEra   *PreparedEra          `json:"preparedEra,omitempty"`
+}
+
+// PreparedEra is the egress era a review turn's prompt was prepared in
+// (§30.8's epoch discipline: stamp the decision when it is taken). The
+// already-answered block -- the part of the prompt that tells the reviewer
+// what not to report again -- reads the pull request's findings with the
+// repository's live era in one statement, and the era it read is stamped
+// here, on the turn's review_verdict_context.
+type PreparedEra struct {
+	// LiveSince is the repository's promotion (repo_settings.
+	// live_egress_promoted_at) the block was fenced with; nil when the
+	// repository was in shadow then, so the block listed shadow findings.
+	LiveSince *time.Time `json:"liveSince,omitempty"`
+}
+
+// PreparedInEra reports whether a review attempt was prepared in the live
+// era that began at liveSince (the zero time: the repository is not live
+// now, so no attempt is). With a stamp, the attempt's prompt must have
+// been fenced with that very promotion: a prompt prepared in shadow, or
+// before a demotion and the re-promotion since, may have told the reviewer
+// not to report again a finding the live era does not count, so its
+// verdict is recorded and delivered as shadow (§30.8), and the first live
+// verdict comes from an attempt prepared live. Without one -- a turn whose
+// prompt read no finding row, whose read failed, or that predates the
+// stamp -- the attempt counts as prepared live when its turn was created at
+// or after the promotion. Pure: every input is a recorded fact.
+func PreparedInEra(c Context, turnCreatedAt, liveSince time.Time) bool {
+	if liveSince.IsZero() {
+		return false
+	}
+	if c.PreparedEra != nil {
+		return c.PreparedEra.LiveSince != nil && c.PreparedEra.LiveSince.Equal(liveSince)
+	}
+	return !turnCreatedAt.Before(liveSince)
 }

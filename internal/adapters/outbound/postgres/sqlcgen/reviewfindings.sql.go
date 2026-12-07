@@ -12,7 +12,7 @@ import (
 )
 
 const getReviewFinding = `-- name: GetReviewFinding :one
-SELECT id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check FROM review_findings
+SELECT id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at FROM review_findings
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
 `
 
@@ -48,12 +48,13 @@ func (q *Queries) GetReviewFinding(ctx context.Context, arg GetReviewFindingPara
 		&i.LastSeenAt,
 		&i.ReportedSource,
 		&i.AdditionCheck,
+		&i.LiveSeenAt,
 	)
 	return i, err
 }
 
 const listAllReviewFindingsForPR = `-- name: ListAllReviewFindingsForPR :many
-SELECT id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check FROM review_findings
+SELECT id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at FROM review_findings
 WHERE repo_full_name = $1 AND pr_number = $2
 ORDER BY first_seen_at ASC
 `
@@ -100,6 +101,7 @@ func (q *Queries) ListAllReviewFindingsForPR(ctx context.Context, arg ListAllRev
 			&i.LastSeenAt,
 			&i.ReportedSource,
 			&i.AdditionCheck,
+			&i.LiveSeenAt,
 		); err != nil {
 			return nil, err
 		}
@@ -161,7 +163,7 @@ func (q *Queries) ListReviewFindingStatusesInWindow(ctx context.Context, arg Lis
 }
 
 const listReviewFindingsForPRWithLiveEra = `-- name: ListReviewFindingsForPRWithLiveEra :many
-SELECT rf.id, rf.repo_full_name, rf.pr_number, rf.identity_hash, rf.sentinel_kind, rf.severity, rf.file_path, rf.line, rf.description, rf.suggested_fix, rf.status, rf.rebuttal_text, rf.rebutted_by, rf.rebutted_at, rf.fix_child_session_id, rf.fix_pr_number, rf.first_seen_at, rf.last_seen_at, rf.reported_source, rf.addition_check,
+SELECT rf.id, rf.repo_full_name, rf.pr_number, rf.identity_hash, rf.sentinel_kind, rf.severity, rf.file_path, rf.line, rf.description, rf.suggested_fix, rf.status, rf.rebuttal_text, rf.rebutted_by, rf.rebutted_at, rf.fix_child_session_id, rf.fix_pr_number, rf.first_seen_at, rf.last_seen_at, rf.reported_source, rf.addition_check, rf.live_seen_at,
     (SELECT rs.live_egress_promoted_at FROM repo_settings rs WHERE rs.repo_full_name = rf.repo_full_name)::timestamptz AS live_era_since
 FROM review_findings rf
 WHERE rf.repo_full_name = $1 AND rf.pr_number = $2
@@ -194,6 +196,7 @@ type ListReviewFindingsForPRWithLiveEraRow struct {
 	LastSeenAt        pgtype.Timestamptz `json:"last_seen_at"`
 	ReportedSource    *string            `json:"reported_source"`
 	AdditionCheck     *string            `json:"addition_check"`
+	LiveSeenAt        pgtype.Timestamptz `json:"live_seen_at"`
 	LiveEraSince      pgtype.Timestamptz `json:"live_era_since"`
 }
 
@@ -243,6 +246,7 @@ func (q *Queries) ListReviewFindingsForPRWithLiveEra(ctx context.Context, arg Li
 			&i.LastSeenAt,
 			&i.ReportedSource,
 			&i.AdditionCheck,
+			&i.LiveSeenAt,
 			&i.LiveEraSince,
 		); err != nil {
 			return nil, err
@@ -259,7 +263,7 @@ const markReviewFindingFixApplied = `-- name: MarkReviewFindingFixApplied :one
 UPDATE review_findings
 SET status = 'fix_applied'
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
-RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check
+RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at
 `
 
 type MarkReviewFindingFixAppliedParams struct {
@@ -295,6 +299,7 @@ func (q *Queries) MarkReviewFindingFixApplied(ctx context.Context, arg MarkRevie
 		&i.LastSeenAt,
 		&i.ReportedSource,
 		&i.AdditionCheck,
+		&i.LiveSeenAt,
 	)
 	return i, err
 }
@@ -303,7 +308,7 @@ const markReviewFindingFixOpen = `-- name: MarkReviewFindingFixOpen :one
 UPDATE review_findings
 SET status = 'fix_open', fix_pr_number = $2
 WHERE fix_child_session_id = $1 AND status = 'fix_pending'
-RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check
+RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at
 `
 
 type MarkReviewFindingFixOpenParams struct {
@@ -337,6 +342,7 @@ func (q *Queries) MarkReviewFindingFixOpen(ctx context.Context, arg MarkReviewFi
 		&i.LastSeenAt,
 		&i.ReportedSource,
 		&i.AdditionCheck,
+		&i.LiveSeenAt,
 	)
 	return i, err
 }
@@ -346,7 +352,7 @@ UPDATE review_findings
 SET status = 'fix_pending', fix_child_session_id = $4
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
   AND status IN ('open', 'fix_pending')
-RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check
+RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at
 `
 
 type MarkReviewFindingFixPendingParams struct {
@@ -404,6 +410,7 @@ func (q *Queries) MarkReviewFindingFixPending(ctx context.Context, arg MarkRevie
 		&i.LastSeenAt,
 		&i.ReportedSource,
 		&i.AdditionCheck,
+		&i.LiveSeenAt,
 	)
 	return i, err
 }
@@ -412,7 +419,7 @@ const markReviewFindingFixRecorded = `-- name: MarkReviewFindingFixRecorded :one
 UPDATE review_findings
 SET status = 'fix_recorded'
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
-RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check
+RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at
 `
 
 type MarkReviewFindingFixRecordedParams struct {
@@ -457,6 +464,7 @@ func (q *Queries) MarkReviewFindingFixRecorded(ctx context.Context, arg MarkRevi
 		&i.LastSeenAt,
 		&i.ReportedSource,
 		&i.AdditionCheck,
+		&i.LiveSeenAt,
 	)
 	return i, err
 }
@@ -465,7 +473,7 @@ const markReviewFindingRebutted = `-- name: MarkReviewFindingRebutted :one
 UPDATE review_findings
 SET status = 'rebutted', rebuttal_text = $4, rebutted_by = $5, rebutted_at = now()
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
-RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check
+RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at
 `
 
 type MarkReviewFindingRebuttedParams struct {
@@ -509,6 +517,7 @@ func (q *Queries) MarkReviewFindingRebutted(ctx context.Context, arg MarkReviewF
 		&i.LastSeenAt,
 		&i.ReportedSource,
 		&i.AdditionCheck,
+		&i.LiveSeenAt,
 	)
 	return i, err
 }
@@ -517,7 +526,7 @@ const markReviewFindingsFixMergedByFixSession = `-- name: MarkReviewFindingsFixM
 UPDATE review_findings
 SET status = 'fix_merged'
 WHERE fix_child_session_id = $1 AND status IN ('fix_pending', 'fix_open')
-RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check
+RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at
 `
 
 // Merge-gating's own terminal write (§17.4, once all four checks pass and
@@ -553,6 +562,7 @@ func (q *Queries) MarkReviewFindingsFixMergedByFixSession(ctx context.Context, f
 			&i.LastSeenAt,
 			&i.ReportedSource,
 			&i.AdditionCheck,
+			&i.LiveSeenAt,
 		); err != nil {
 			return nil, err
 		}
@@ -566,19 +576,40 @@ func (q *Queries) MarkReviewFindingsFixMergedByFixSession(ctx context.Context, f
 
 const upsertReviewFinding = `-- name: UpsertReviewFinding :one
 
+WITH era AS (
+    SELECT (SELECT rs.live_egress_promoted_at FROM repo_settings rs WHERE rs.repo_full_name = $1) AS since
+)
 INSERT INTO review_findings (
     repo_full_name, pr_number, identity_hash, sentinel_kind, severity,
     file_path, line, description, suggested_fix,
-    reported_source, addition_check
+    reported_source, addition_check, last_seen_at, live_seen_at
 )
 VALUES ($1, $2, $3, $7, $4, $5, $8, $6, $9,
-    $10, $11)
+    $10, $11, clock_timestamp(),
+    CASE WHEN $12::bool THEN clock_timestamp() END)
 ON CONFLICT (repo_full_name, pr_number, identity_hash)
-DO UPDATE SET last_seen_at = now(),
+DO UPDATE SET last_seen_at = clock_timestamp(),
     severity = EXCLUDED.severity,
     reported_source = EXCLUDED.reported_source,
-    addition_check = EXCLUDED.addition_check
-RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check
+    addition_check = EXCLUDED.addition_check,
+    live_seen_at = COALESCE(EXCLUDED.live_seen_at, review_findings.live_seen_at),
+    status = CASE WHEN EXCLUDED.live_seen_at IS NOT NULL AND review_findings.status = 'rebutted'
+            AND (review_findings.live_seen_at IS NULL OR review_findings.live_seen_at < (SELECT since FROM era))
+            AND (review_findings.rebutted_at IS NULL OR review_findings.rebutted_at < (SELECT since FROM era))
+        THEN 'open' ELSE review_findings.status END,
+    rebuttal_text = CASE WHEN EXCLUDED.live_seen_at IS NOT NULL AND review_findings.status = 'rebutted'
+            AND (review_findings.live_seen_at IS NULL OR review_findings.live_seen_at < (SELECT since FROM era))
+            AND (review_findings.rebutted_at IS NULL OR review_findings.rebutted_at < (SELECT since FROM era))
+        THEN NULL ELSE review_findings.rebuttal_text END,
+    rebutted_by = CASE WHEN EXCLUDED.live_seen_at IS NOT NULL AND review_findings.status = 'rebutted'
+            AND (review_findings.live_seen_at IS NULL OR review_findings.live_seen_at < (SELECT since FROM era))
+            AND (review_findings.rebutted_at IS NULL OR review_findings.rebutted_at < (SELECT since FROM era))
+        THEN NULL ELSE review_findings.rebutted_by END,
+    rebutted_at = CASE WHEN EXCLUDED.live_seen_at IS NOT NULL AND review_findings.status = 'rebutted'
+            AND (review_findings.live_seen_at IS NULL OR review_findings.live_seen_at < (SELECT since FROM era))
+            AND (review_findings.rebutted_at IS NULL OR review_findings.rebutted_at < (SELECT since FROM era))
+        THEN NULL ELSE review_findings.rebutted_at END
+RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at
 `
 
 type UpsertReviewFindingParams struct {
@@ -593,6 +624,7 @@ type UpsertReviewFindingParams struct {
 	SuggestedFix   *string `json:"suggested_fix"`
 	ReportedSource *string `json:"reported_source"`
 	AdditionCheck  *string `json:"addition_check"`
+	LiveSighting   bool    `json:"live_sighting"`
 }
 
 // Queries backing ReviewFindingStore ("sentinels + suggestions",
@@ -603,8 +635,8 @@ type UpsertReviewFindingParams struct {
 // create-or-update keyed on (repo_full_name, pr_number, identity_hash),
 // mirroring repo_settings'/github_pr_sessions' own established "INSERT
 // ... ON CONFLICT" idiom. Critically, ONLY last_seen_head_sha/last_seen_at
-// (and the latest-publication columns below) are overwritten on a
-// re-report of the SAME identity -- status,
+// (and the latest-publication and live-era columns below) are overwritten
+// on a re-report of the SAME identity -- status,
 // rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, and
 // fix_pr_number are all PRESERVED (never reset back to 'open'/NULL),
 // which is exactly what makes a finding re-reported on a LATER commit
@@ -624,8 +656,26 @@ type UpsertReviewFindingParams struct {
 // open finding at its stored severity (reviewpost.TallyOpenFindings, read
 // right after these upserts in the same transaction), so a finding
 // re-reported at another severity counts at the one the verdict's own
-// appendix shows. Status is still preserved, so this never reopens or
-// resolves anything.
+// appendix shows.
+//
+// The live era (§30.8 as amended, migrations/000188): live_sighting is
+// true exactly when the posting verdict is not suppressed in shadow (the
+// repository is live now, the deployment is not in NARVI_SHADOW_MODE, and
+// the attempt was prepared in the current live era), and only such a
+// publication sets live_seen_at, the column the era fence reads; a
+// suppressed verdict leaves it as it was (NULL on a row it inserts).
+// last_seen_at and live_seen_at take clock_timestamp(), not now(): this
+// statement runs after the verdict transaction's per-pull-request lock, so
+// a post that waited on it records its sighting after the wait, never at
+// its transaction's start.
+//
+// A live sighting that brings a row into the live era -- its live_seen_at
+// NULL or before the promotion -- also clears a rebuttal recorded before
+// the promotion, setting the row back to 'open': a rebuttal made in shadow
+// (or before a demotion and the re-promotion since) answers nothing in the
+// live era, and the stored row, the readout, the web's dismiss action and
+// the tally must agree on that. A rebuttal recorded at or after the
+// promotion stands. Otherwise status and the rebuttal fields are preserved.
 func (q *Queries) UpsertReviewFinding(ctx context.Context, arg UpsertReviewFindingParams) (ReviewFinding, error) {
 	row := q.db.QueryRow(ctx, upsertReviewFinding,
 		arg.RepoFullName,
@@ -639,6 +689,7 @@ func (q *Queries) UpsertReviewFinding(ctx context.Context, arg UpsertReviewFindi
 		arg.SuggestedFix,
 		arg.ReportedSource,
 		arg.AdditionCheck,
+		arg.LiveSighting,
 	)
 	var i ReviewFinding
 	err := row.Scan(
@@ -662,6 +713,7 @@ func (q *Queries) UpsertReviewFinding(ctx context.Context, arg UpsertReviewFindi
 		&i.LastSeenAt,
 		&i.ReportedSource,
 		&i.AdditionCheck,
+		&i.LiveSeenAt,
 	)
 	return i, err
 }

@@ -818,6 +818,25 @@ func PostReviewVerdict(
 			return
 		}
 
+		// §30.8's epoch discipline, after the lock so no promotion or
+		// demotion can slip between this decision and the writes below: the
+		// verdict acts live only when the deployment is not in shadow mode,
+		// the pull request's repository is live now, and this attempt was
+		// prepared in the repository's current live era (its turn's stamp,
+		// appreviewverdict.AttemptEgress). Otherwise every write below is a
+		// shadow decision -- the review_verdicts row stamped suppressed, the
+		// verdict, review-check and auto-fix outbox rows forced suppressed
+		// whatever the session's repositories say, so they settle in the
+		// ledger and never reach GitHub -- and the findings are counted with
+		// no fence, as a shadow review counts them, and sighted only as
+		// shadow (no live_seen_at). An attempt prepared in shadow may have
+		// told its reviewer not to report again a finding only shadow saw;
+		// the first live verdict comes from an attempt prepared live, whose
+		// already-answered block is fenced, so it reports again what it
+		// still sees.
+		attemptLive, attemptEra := appreviewverdict.AttemptEgress(ctx, repoSettings.WithTx(tx), platformShadow, prSession.RepoFullName, verdictContext, attributed.CreatedAt.Time)
+		outboxTx := outbox.WithTx(tx).WithForcedShadow(!attemptLive)
+
 		findingsTx := reviewFindings.WithTx(tx)
 		findingIdentityHashes := make([]string, 0, len(findings))
 		for _, f := range findings {
@@ -836,6 +855,10 @@ func PostReviewVerdict(
 				// both describe this, the finding's latest publication.
 				ReportedSource: nonEmptyColumn(string(f.Source)),
 				AdditionCheck:  nonEmptyColumn(string(f.AdditionCheck)),
+				// §30.8: only a live verdict's publication brings a finding
+				// into the live era (live_seen_at), and it clears a
+				// rebuttal recorded before the promotion.
+				LiveSighting: attemptLive,
 			}); upsertErr != nil {
 				logger.Error("httpapi: review-verdict: upsert review finding failed", "error", upsertErr)
 				writeError(w, http.StatusInternalServerError, "internal error")
@@ -859,17 +882,18 @@ func PostReviewVerdict(
 		// live count can only fall. A failed read rolls back, like every
 		// other store error here.
 		//
-		// §30.8: the rows come with the repository's live era, and only the
-		// era's findings count or show: a finding written in shadow and not
-		// published again since the promotion reaches no part of this
-		// verdict (reviewpost.InLiveEra).
-		storedFindings, liveEra, readErr := appreviewverdict.ReadStoredFindings(ctx, findingsTx, prSession.RepoFullName, prSession.PrNumber)
+		// §30.8: a live verdict counts and shows only the live era's
+		// findings, those a live verdict published since the promotion
+		// (reviewpost.InLiveEra over attemptEra, decided above): a finding
+		// only shadow saw reaches no part of it. A shadow verdict counts
+		// every finding, with no fence.
+		storedFindings, _, readErr := appreviewverdict.ReadStoredFindings(ctx, findingsTx, prSession.RepoFullName, prSession.PrNumber)
 		if readErr != nil {
 			logger.Error("httpapi: review-verdict: read the pull request's review findings failed", "error", readErr)
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
-		findingsView := reviewpost.BuildFindingsView(findings, storedFindings, liveEra)
+		findingsView := reviewpost.BuildFindingsView(findings, storedFindings, attemptEra)
 		input.OpenFindings = findingsView.Tally.Open
 		verdict, shippable := reviewpost.BuildVerdict(input)
 
@@ -931,7 +955,7 @@ func PostReviewVerdict(
 		// an unpersisted verdict.
 		if verdictHeadSHA == "" {
 			logger.Warn("httpapi: review-verdict: no review head sha on record, skipping review_verdicts insert", "repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
-		} else if _, insertErr := appreviewverdict.Insert(ctx, reviewVerdicts.WithTx(tx), repoSettings.WithTx(tx), platformShadow, prSession.RepoFullName, prSession.PrNumber, verdictHeadSHA, sessionID, verdict, input.Digest, reviewDepth, input.CounterReview, input.FactCheck, input.FactCheckKilled, secondFactCheck, archDecisionTags, archDecisionRoots, knowledgeMode, knowledgeInfluenced, verdictContext, attemptID); insertErr != nil {
+		} else if _, insertErr := appreviewverdict.Insert(ctx, reviewVerdicts.WithTx(tx), repoSettings.WithTx(tx), platformShadow || !attemptLive, prSession.RepoFullName, prSession.PrNumber, verdictHeadSHA, sessionID, verdict, input.Digest, reviewDepth, input.CounterReview, input.FactCheck, input.FactCheckKilled, secondFactCheck, archDecisionTags, archDecisionRoots, knowledgeMode, knowledgeInfluenced, verdictContext, attemptID); insertErr != nil {
 			logger.Error("httpapi: review-verdict: insert review_verdicts row failed", "error", insertErr)
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
@@ -961,7 +985,7 @@ func PostReviewVerdict(
 				writeError(w, http.StatusInternalServerError, "internal error")
 				return
 			}
-			if _, err := outbox.WithTx(tx).Create(ctx, sqlcgen.CreateOutboxEntryParams{
+			if _, err := outboxTx.Create(ctx, sqlcgen.CreateOutboxEntryParams{
 				SessionID:     sessionID,
 				Kind:          string(ports.NotificationKindGitHubReviewCheck),
 				Payload:       reviewCheckPayload,
@@ -973,7 +997,7 @@ func PostReviewVerdict(
 			}
 		}
 
-		if _, err := outbox.WithTx(tx).Create(ctx, sqlcgen.CreateOutboxEntryParams{
+		if _, err := outboxTx.Create(ctx, sqlcgen.CreateOutboxEntryParams{
 			SessionID:     sessionID,
 			Kind:          string(ports.NotificationKindGitHubVerdict),
 			Payload:       payload,
@@ -1031,7 +1055,7 @@ func PostReviewVerdict(
 				writeError(w, http.StatusInternalServerError, "internal error")
 				return
 			}
-			if _, err := outbox.WithTx(tx).Create(ctx, sqlcgen.CreateOutboxEntryParams{
+			if _, err := outboxTx.Create(ctx, sqlcgen.CreateOutboxEntryParams{
 				SessionID:     sessionID,
 				Kind:          string(ports.NotificationKindGitHubDescriptionAutofix),
 				Payload:       autofixPayload,
@@ -1077,7 +1101,7 @@ func PostReviewVerdict(
 					writeError(w, http.StatusInternalServerError, "internal error")
 					return
 				}
-				if _, err := outbox.WithTx(tx).Create(ctx, sqlcgen.CreateOutboxEntryParams{
+				if _, err := outboxTx.Create(ctx, sqlcgen.CreateOutboxEntryParams{
 					SessionID:     sessionID,
 					Kind:          string(ports.NotificationKindSentinelAutoFix),
 					Payload:       autoFixPayload,

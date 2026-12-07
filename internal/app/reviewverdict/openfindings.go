@@ -2,10 +2,13 @@ package reviewverdict
 
 import (
 	"context"
+	"time"
 
+	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
+	"github.com/narvidev/narvi/internal/domain/reviewverdict"
 )
 
 // FindingsReader is the one read the open-findings count makes: every
@@ -55,8 +58,8 @@ func CountOpenFindings(ctx context.Context, store FindingsReader, repoFullName s
 // in order, and returns their repository's live era (the same on every row:
 // the statement reads it once per repository; no rows, no era needed). A
 // NULL column reads as its zero value: no sentinel kind, no line, no
-// suggested fix, no source recorded, no addition check, never rebutted --
-// and a NULL era, a repository in shadow now, is no fence.
+// suggested fix, no source recorded, no addition check, no rebuttal, never
+// sighted live -- and a NULL era, a repository in shadow now, is no fence.
 func StoredFindingsFromRows(rows []sqlcgen.ListReviewFindingsForPRWithLiveEraRow) ([]reviewpost.StoredFinding, reviewpost.LiveEra) {
 	out := make([]reviewpost.StoredFinding, 0, len(rows))
 	var era reviewpost.LiveEra
@@ -89,12 +92,56 @@ func StoredFindingsFromRows(rows []sqlcgen.ListReviewFindingsForPRWithLiveEraRow
 			Finding:      f,
 			Status:       reviewpost.FindingStatus(r.Status),
 			RebuttalText: r.RebuttalText,
-			LastSeenAt:   r.LastSeenAt.Time,
 		}
-		if r.RebuttedAt.Valid {
-			s.RebuttedAt = r.RebuttedAt.Time
+		if r.LiveSeenAt.Valid {
+			s.LiveSeenAt = r.LiveSeenAt.Time
 		}
 		out = append(out, s)
 	}
 	return out, era
+}
+
+// AttemptEgress is whether a review attempt's verdict may act live (§30.8's
+// epoch discipline: suppress if the stamp OR the current flag says shadow),
+// and the live era its findings are counted in. Live requires all of: the
+// deployment is not in NARVI_SHADOW_MODE (platformShadow); repoFullName,
+// the pull request's own repository, is live now with a promotion on
+// record; and the attempt was prepared in that live era
+// (reviewverdict.PreparedInEra over the turn's review_verdict_context and
+// creation time). A failed settings read is shadow. Anything not live is
+// recorded and delivered as shadow -- the review_verdicts row, every
+// outbox row, the review check -- and counts its findings with no fence,
+// as a shadow review does; a live attempt counts them in the era, and only
+// its publication sights a finding live. Decided from the pull request's
+// repository, never from the session's repository list, so a session
+// naming several repositories, or none, cannot deliver a shadow
+// repository's review.
+func AttemptEgress(ctx context.Context, repoSettings *postgres.RepoSettingsStore, platformShadow bool, repoFullName string, verdictContext reviewverdict.Context, turnCreatedAt time.Time) (bool, reviewpost.LiveEra) {
+	if platformShadow {
+		return false, reviewpost.LiveEra{}
+	}
+	settings, err := repoSettings.Get(ctx, repoFullName)
+	if err != nil || !settings.LiveEgressEnabled || !settings.LiveEgressPromotedAt.Valid {
+		return false, reviewpost.LiveEra{}
+	}
+	since := settings.LiveEgressPromotedAt.Time
+	if !reviewverdict.PreparedInEra(verdictContext, turnCreatedAt, since) {
+		return false, reviewpost.LiveEra{}
+	}
+	return true, reviewpost.LiveEra{Since: since}
+}
+
+// PreparedEraOf is the stamp a review turn records for the already-answered
+// block it was given (reviewverdict.PreparedEra): the era the block's rows
+// were read with, or nil when the block read no row or could not be read,
+// in which case the turn's creation time stands in (PreparedInEra).
+func PreparedEraOf(rowsRead bool, era reviewpost.LiveEra) *reviewverdict.PreparedEra {
+	if !rowsRead {
+		return nil
+	}
+	if era.Since.IsZero() {
+		return &reviewverdict.PreparedEra{}
+	}
+	since := era.Since
+	return &reviewverdict.PreparedEra{LiveSince: &since}
 }

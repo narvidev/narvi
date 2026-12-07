@@ -720,9 +720,9 @@ func TestPumpOnce_Armed_MergesEligibleCandidate(t *testing.T) {
 // TestPumpOnce_PromotedRepo_CountsOnlyLiveEraFindings pins the worker's
 // half of the live era (§30.8, §26.1): it reads the open findings through
 // the same tally as the inbox, the merge click and the verdict's class, so
-// in a promoted repository a finding only shadow saw (last published
-// before the promotion) does not hold back an eligible candidate, while a
-// finding published after the promotion does.
+// in a promoted repository a finding only shadow saw (no live verdict
+// published it) does not hold back an eligible candidate, while a finding
+// a live verdict published does.
 func TestPumpOnce_PromotedRepo_CountsOnlyLiveEraFindings(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -737,24 +737,22 @@ func TestPumpOnce_PromotedRepo_CountsOnlyLiveEraFindings(t *testing.T) {
 			ctx := context.Background()
 			const repoFullName = "acme/automerge-live-era"
 			findings := narvipg.NewReviewFindingStore(rig.pool)
-			seedFinding := func() {
+			seedFinding := func(live bool) {
 				t.Helper()
 				if _, err := findings.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
 					RepoFullName: repoFullName, PrNumber: 9, IdentityHash: "finding-9",
 					Severity: "high", FilePath: "internal/foo.go", Description: "a high finding",
+					LiveSighting: live,
 				}); err != nil {
 					t.Fatalf("seed finding: %v", err)
 				}
 			}
 			if tc.shadowEra {
-				seedFinding()
-				if _, err := rig.pool.Exec(ctx, `UPDATE review_findings SET first_seen_at = now() - interval '1 hour', last_seen_at = now() - interval '1 hour' WHERE repo_full_name = $1`, repoFullName); err != nil {
-					t.Fatalf("date the shadow-era finding: %v", err)
-				}
+				seedFinding(false) // a shadow verdict's sighting
 			}
 			htmlURL := rig.seedEligiblePR(ctx, t, repoFullName, 9, "sha-9") // promotes the repository
 			if !tc.shadowEra {
-				seedFinding()
+				seedFinding(true) // a live verdict's sighting
 			}
 			if _, err := rig.repoSettings.UpsertAutoMergeToggle(ctx, repoFullName, true); err != nil {
 				t.Fatalf("arm auto-merge: %v", err)

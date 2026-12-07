@@ -9,14 +9,18 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
+	"github.com/narvidev/narvi/internal/adapters/inbound/httpapi"
 	"github.com/narvidev/narvi/internal/adapters/outbound/githubapi"
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
@@ -25,6 +29,7 @@ import (
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
 	"github.com/narvidev/narvi/internal/domain/reviewverdict"
+	"github.com/narvidev/narvi/internal/platform"
 )
 
 // openFindingsVerdictJSON is validVerdictRequestJSON at riskLevel risk,
@@ -85,7 +90,7 @@ func seedHeadTurn(ctx context.Context, t *testing.T, rig testRig, sessionID pgty
 func verdictOutboxPayload(ctx context.Context, t *testing.T, rig testRig, sessionID pgtype.UUID) githubapi.VerdictPayload {
 	t.Helper()
 	var raw []byte
-	if err := rig.pool.QueryRow(ctx, `SELECT payload FROM outbox WHERE session_id = $1 AND kind = $2 ORDER BY id DESC LIMIT 1`, sessionID, string(ports.NotificationKindGitHubVerdict)).Scan(&raw); err != nil {
+	if err := rig.pool.QueryRow(ctx, `SELECT payload FROM outbox WHERE session_id = $1 AND kind = $2 ORDER BY created_at DESC LIMIT 1`, sessionID, string(ports.NotificationKindGitHubVerdict)).Scan(&raw); err != nil {
 		t.Fatalf("query verdict outbox row: %v", err)
 	}
 	var payload githubapi.VerdictPayload
@@ -364,121 +369,427 @@ func TestPostReviewVerdict_PolicyVersionIsOlderOfTurnAndBinary(t *testing.T) {
 	}
 }
 
-// TestPostReviewVerdict_ShadowEraFindingsStayOutOfTheLiveEra is the
-// reproduction of the shadow leak, through the real endpoint on real
-// Postgres (§30.8, §26.1): the repository is in shadow, a first verdict
-// reports a high finding (its outbox row and review_verdicts row are
-// stamped suppressed), the repository is promoted, and a second verdict is
-// posted live. Reporting nothing, it must be auto at the low risk it
-// reported, with nothing of the shadow finding on any surface: the class,
-// the label, the formal review, the outbox payload's risk_level, the body
-// (no raised risk line, no blocker, no carried-over list, no text) and the
-// stored live risk_level. Re-reporting the finding live, the finding counts
-// as any other: the live reviewer still sees it, so it is not lost.
-func TestPostReviewVerdict_ShadowEraFindingsStayOutOfTheLiveEra(t *testing.T) {
-	const shadowDescription = "Leaks the session token into the access log."
+// seedPreparedTurn seeds a processing review turn with a head sha, dispatched
+// under messageID, whose review context carries prepared -- the egress era
+// its prompt's already-answered block was read with (§30.8), as every
+// review-turn producer stamps it; nil leaves the stamp out, as on a turn
+// whose block read no row.
+func seedPreparedTurn(ctx context.Context, t *testing.T, rig testRig, sessionID pgtype.UUID, headSHA, messageID string, prepared *reviewverdict.PreparedEra) sqlcgen.Turn {
+	t.Helper()
+	verdictContext, err := json.Marshal(reviewverdict.Context{BaseRef: "main", BaseSHA: "base-" + headSHA, PolicyVersion: autoapproval.CurrentPolicyVersion, PreparedEra: prepared})
+	if err != nil {
+		t.Fatalf("marshal review context: %v", err)
+	}
+	// One processing turn per session: an earlier attempt has ended.
+	if _, err := rig.pool.Exec(ctx, `UPDATE turns SET status = 'completed', completed_at = now() WHERE session_id = $1 AND status = 'processing'`, sessionID); err != nil {
+		t.Fatalf("end the earlier attempt: %v", err)
+	}
+	created, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, ReviewVerdictContext: verdictContext})
+	if err != nil {
+		t.Fatalf("seed processing turn: %v", err)
+	}
+	updated, err := rig.turns.UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{ID: created.ID, Status: sqlcgen.TurnStatusProcessing, DispatchedMessageID: &messageID})
+	if err != nil {
+		t.Fatalf("stamp dispatched_message_id: %v", err)
+	}
+	return updated
+}
+
+// shadowStamp and liveStamp are the two stamps a review-turn producer writes.
+func shadowStamp() *reviewverdict.PreparedEra { return &reviewverdict.PreparedEra{} }
+
+func liveStamp(promoted sqlcgen.RepoSetting) *reviewverdict.PreparedEra {
+	since := promoted.LiveEgressPromotedAt.Time
+	return &reviewverdict.PreparedEra{LiveSince: &since}
+}
+
+// setupNamedRepoReviewSession is setupReviewSessionWithSandbox with a
+// session spec naming the repository, as a real review session's does, so
+// its outbox rows resolve the repository's egress mode on their own.
+func setupNamedRepoReviewSession(ctx context.Context, t *testing.T, rig testRig, owner, name string, prNumber int32) sqlcgen.Session {
+	t.Helper()
+	user, _ := rig.createAuthenticatedUser(ctx, t)
+	session, err := rig.sessions.Create(ctx, sqlcgen.CreateSessionParams{
+		SpawnSource: sqlcgen.SessionSpawnSourceGithub, CreatedBy: user.ID,
+		Repos: []byte(`[{"name":"` + name + `","url":"https://github.com/` + owner + `/` + name + `","branch":null}]`),
+	})
+	if err != nil {
+		t.Fatalf("create the review session: %v", err)
+	}
+	if err := rig.prSessions.EnsureRow(ctx, owner+"/"+name, prNumber); err != nil {
+		t.Fatalf("ensure github_pr_sessions row: %v", err)
+	}
+	if err := rig.prSessions.SetSessionID(ctx, owner+"/"+name, prNumber, session.ID); err != nil {
+		t.Fatalf("set github_pr_sessions session id: %v", err)
+	}
+	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	return session
+}
+
+// outboxSuppression is every outbox row the session enqueued, kind by kind,
+// with its suppressed_in_shadow stamp, by transaction and then by kind (rows
+// one transaction enqueues share its timestamp).
+func outboxSuppression(ctx context.Context, t *testing.T, rig testRig, sessionID pgtype.UUID) []string {
+	t.Helper()
+	rows, err := rig.pool.Query(ctx, `SELECT kind, suppressed_in_shadow FROM outbox WHERE session_id = $1 ORDER BY created_at, kind`, sessionID)
+	if err != nil {
+		t.Fatalf("query outbox: %v", err)
+	}
+	var out []string
+	for rows.Next() {
+		var kind string
+		var suppressed bool
+		if err := rows.Scan(&kind, &suppressed); err != nil {
+			rows.Close()
+			t.Fatalf("scan outbox row: %v", err)
+		}
+		out = append(out, fmt.Sprintf("%s:%v", kind, suppressed))
+	}
+	rows.Close()
+	return out
+}
+
+// findingLiveSeen reads one finding's status and whether a live verdict ever
+// published it.
+func findingLiveSeen(ctx context.Context, t *testing.T, rig testRig, repoFullName string, prNumber int32, hash string) (status string, liveSeen bool, rebuttal *string) {
+	t.Helper()
+	if err := rig.pool.QueryRow(ctx, `SELECT status, live_seen_at IS NOT NULL, rebuttal_text FROM review_findings WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3`, repoFullName, prNumber, hash).Scan(&status, &liveSeen, &rebuttal); err != nil {
+		t.Fatalf("query finding %s: %v", hash, err)
+	}
+	return status, liveSeen, rebuttal
+}
+
+// TestPostReviewVerdict_AttemptPreparedInShadowStaysShadowAfterActivate is
+// the shadow-to-live transition through the real endpoint on real Postgres
+// (§30.8's epoch discipline, §26.1): the repository is in shadow, a shadow
+// verdict reports a high finding F, and the repository is activated.
+//   - A verdict from an attempt prepared in shadow (its prompt may have told
+//     the reviewer not to report F again), posted after Activate and
+//     reporting nothing, is a shadow verdict: its review_verdicts row and
+//     every outbox row it enqueues are suppressed, it counts F with no fence
+//     (needs_human, review:high-risk), it is no candidate for the auto-merge
+//     worker, and F is not brought into the live era.
+//   - A verdict from an attempt prepared live, whose already-answered block
+//     was fenced, is delivered live: reporting nothing it is auto at the
+//     risk it reported with nothing of F anywhere (F was only ever seen by
+//     shadow verdicts), and reporting F again it counts F, the live
+//     reviewer still seeing it.
+func TestPostReviewVerdict_AttemptPreparedInShadowStaysShadowAfterActivate(t *testing.T) {
+	const fDescription = "Leaks the session token into the access log."
+	fHash := reviewpost.ComputeFindingIdentity(nil, "internal/auth/log.go", fDescription)
+	reportF := openFindingsVerdictJSON("low", "["+findingJSON("high", "internal/auth/log.go", fDescription)+"]", "")
 	for _, tc := range []struct {
 		name          string
-		secondPayload string
+		liveAttempt   bool
+		payload       string
 		wantShippable restdtos.PostReviewVerdictResponseShippable
 		wantLabel     string
-		wantRisk      string
+		wantFLive     bool
 	}{
-		{"the live verdict reports nothing", openFindingsVerdictJSON("low", "", ""), restdtos.PostReviewVerdictResponseShippableAuto, reviewpost.LabelLowRisk, "low"},
-		{"the live verdict reports the finding again", openFindingsVerdictJSON("low", "["+findingJSON("high", "internal/auth/log.go", shadowDescription)+"]", ""), restdtos.PostReviewVerdictResponseShippableNeedsHuman, reviewpost.LabelHighRisk, "high"},
+		{"an attempt prepared in shadow, reporting nothing", false, openFindingsVerdictJSON("low", "", ""), restdtos.PostReviewVerdictResponseShippableNeedsHuman, reviewpost.LabelHighRisk, false},
+		{"an attempt prepared live, reporting nothing", true, openFindingsVerdictJSON("low", "", ""), restdtos.PostReviewVerdictResponseShippableAuto, reviewpost.LabelLowRisk, false},
+		{"an attempt prepared live, reporting the finding again", true, reportF, restdtos.PostReviewVerdictResponseShippableNeedsHuman, reviewpost.LabelHighRisk, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newTestRig(t)
 			ctx := context.Background()
 			const repoFullName = "acme/shadow-then-live"
-			// A review session whose spec names the repository, as a real
-			// one does, so its outbox rows resolve the repository's egress
-			// mode rather than the deployment's.
-			owner, _ := rig.createAuthenticatedUser(ctx, t)
-			session, err := rig.sessions.Create(ctx, sqlcgen.CreateSessionParams{
-				SpawnSource: sqlcgen.SessionSpawnSourceGithub, CreatedBy: owner.ID,
-				Repos: []byte(`[{"name":"shadow-then-live","url":"https://github.com/acme/shadow-then-live","branch":null}]`),
-			})
-			if err != nil {
-				t.Fatalf("create the review session: %v", err)
-			}
-			if err := rig.prSessions.EnsureRow(ctx, repoFullName, 239); err != nil {
-				t.Fatalf("ensure github_pr_sessions row: %v", err)
-			}
-			if err := rig.prSessions.SetSessionID(ctx, repoFullName, 239, session.ID); err != nil {
-				t.Fatalf("set github_pr_sessions session id: %v", err)
-			}
-			createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+			session := setupNamedRepoReviewSession(ctx, t, rig, "acme", "shadow-then-live", 239)
 			if _, err := rig.repoSettings.UpsertLiveEgressEnabled(ctx, repoFullName, false); err != nil {
 				t.Fatalf("put the repository in shadow: %v", err)
 			}
-			seedHeadTurn(ctx, t, rig, session.ID, "sha-shadow-then-live", autoapproval.CurrentPolicyVersion)
-
-			first := openFindingsVerdictJSON("low", "["+findingJSON("high", "internal/auth/log.go", shadowDescription)+"]", "")
-			if status, resp := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", testDispatchMessageID, first); status != http.StatusCreated || resp.Shippable != restdtos.PostReviewVerdictResponseShippableNeedsHuman {
+			seedPreparedTurn(ctx, t, rig, session.ID, "sha-shadow-then-live", "shadow-turn", shadowStamp())
+			if status, resp := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", "shadow-turn", reportF); status != http.StatusCreated || resp.Shippable != restdtos.PostReviewVerdictResponseShippableNeedsHuman {
 				t.Fatalf("shadow verdict: status %d, Shippable %q; want 201, needs_human", status, resp.Shippable)
 			}
-			var outboxSuppressed, verdictSuppressed bool
-			if err := rig.pool.QueryRow(ctx, `SELECT suppressed_in_shadow FROM outbox WHERE session_id = $1 AND kind = $2`, session.ID, string(ports.NotificationKindGitHubVerdict)).Scan(&outboxSuppressed); err != nil || !outboxSuppressed {
-				t.Fatalf("shadow verdict's outbox row suppressed_in_shadow = %v (%v), want true", outboxSuppressed, err)
-			}
-			if err := rig.pool.QueryRow(ctx, `SELECT suppressed_in_shadow FROM review_verdicts WHERE repo_full_name = $1 AND pr_number = 239`, repoFullName).Scan(&verdictSuppressed); err != nil || !verdictSuppressed {
-				t.Fatalf("shadow verdict's row suppressed_in_shadow = %v (%v), want true", verdictSuppressed, err)
-			}
-
-			if _, err := rig.repoSettings.UpsertLiveEgressEnabled(ctx, repoFullName, true); err != nil {
+			promoted, err := rig.repoSettings.UpsertLiveEgressEnabled(ctx, repoFullName, true)
+			if err != nil {
 				t.Fatalf("promote the repository: %v", err)
 			}
+			messageID := "shadow-turn"
+			if tc.liveAttempt {
+				messageID = "live-turn"
+				seedPreparedTurn(ctx, t, rig, session.ID, "sha-shadow-then-live", messageID, liveStamp(promoted))
+			}
+			before := len(outboxSuppression(ctx, t, rig, session.ID))
 
-			status, resp := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", testDispatchMessageID, tc.secondPayload)
+			status, resp := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", messageID, tc.payload)
 			if status != http.StatusCreated {
-				t.Fatalf("live verdict: status = %d, want %d", status, http.StatusCreated)
+				t.Fatalf("second verdict: status = %d, want %d", status, http.StatusCreated)
 			}
-			if resp.Shippable != tc.wantShippable || resp.SyncedLabel != tc.wantLabel || resp.FormalReviewEvent != restdtos.PostReviewVerdictResponseFormalReviewEventCOMMENT {
-				t.Errorf("live verdict: Shippable %q, SyncedLabel %q, event %q; want %q, %q, COMMENT", resp.Shippable, resp.SyncedLabel, resp.FormalReviewEvent, tc.wantShippable, tc.wantLabel)
+			if resp.Shippable != tc.wantShippable || resp.SyncedLabel != tc.wantLabel {
+				t.Errorf("second verdict: Shippable %q, SyncedLabel %q; want %q, %q", resp.Shippable, resp.SyncedLabel, tc.wantShippable, tc.wantLabel)
 			}
 
-			var raw []byte
+			rows := outboxSuppression(ctx, t, rig, session.ID)[before:]
+			wantRows := []string{string(ports.NotificationKindGitHubReviewCheck) + ":" + fmt.Sprint(!tc.liveAttempt), string(ports.NotificationKindGitHubVerdict) + ":" + fmt.Sprint(!tc.liveAttempt)}
+			if string(ports.NotificationKindGitHubVerdict) < string(ports.NotificationKindGitHubReviewCheck) {
+				wantRows[0], wantRows[1] = wantRows[1], wantRows[0]
+			}
+			if fmt.Sprint(rows) != fmt.Sprint(wantRows) {
+				t.Errorf("second verdict's outbox rows = %v, want %v", rows, wantRows)
+			}
 			var suppressed bool
-			if err := rig.pool.QueryRow(ctx, `SELECT payload, suppressed_in_shadow FROM outbox WHERE session_id = $1 AND kind = $2 ORDER BY created_at DESC LIMIT 1`, session.ID, string(ports.NotificationKindGitHubVerdict)).Scan(&raw, &suppressed); err != nil {
-				t.Fatalf("query the live verdict's outbox row: %v", err)
+			var risk string
+			if err := rig.pool.QueryRow(ctx, `SELECT suppressed_in_shadow, risk_level FROM review_verdicts WHERE repo_full_name = $1 AND pr_number = 239 ORDER BY created_at DESC LIMIT 1`, repoFullName).Scan(&suppressed, &risk); err != nil {
+				t.Fatalf("query the second verdict's row: %v", err)
 			}
-			if suppressed {
-				t.Fatal("the live verdict's outbox row is suppressed: the test did not reach a customer-visible delivery")
+			if suppressed == tc.liveAttempt {
+				t.Errorf("second verdict's row suppressed_in_shadow = %v, want %v", suppressed, !tc.liveAttempt)
 			}
-			var payload githubapi.VerdictPayload
-			if err := json.Unmarshal(raw, &payload); err != nil {
-				t.Fatalf("unmarshal the live verdict's payload: %v", err)
+			candidates, err := rig.reviewVerdicts.ListLatestAutoApproved(ctx, repoFullName, pgtype.Timestamptz{Time: time.Now().Add(-time.Hour), Valid: true}, 20)
+			if err != nil {
+				t.Fatalf("list the worker's candidates: %v", err)
 			}
-			if payload.RiskLevel != tc.wantRisk {
-				t.Errorf("live payload risk_level = %q, want %q", payload.RiskLevel, tc.wantRisk)
+			if wantCandidate := tc.liveAttempt && tc.wantShippable == restdtos.PostReviewVerdictResponseShippableAuto; (len(candidates) == 1) != wantCandidate {
+				t.Errorf("auto-merge candidates = %d, want a candidate: %v", len(candidates), wantCandidate)
 			}
-			reReported := tc.wantRisk == "high"
-			if got := strings.Contains(payload.Body, shadowDescription); got != reReported {
-				t.Errorf("live body quotes the finding: %v, want %v (only when the live verdict reported it), Body:\n%s", got, reReported, payload.Body)
+			if _, liveSeen, _ := findingLiveSeen(ctx, t, rig, repoFullName, 239, fHash); liveSeen != tc.wantFLive {
+				t.Errorf("F sighted live = %v, want %v", liveSeen, tc.wantFLive)
 			}
-			for _, leak := range []string{"Still open from earlier reviews", "rebutted earlier"} {
-				if strings.Contains(payload.Body, leak) {
-					t.Errorf("live body carries %q from the shadow era, Body:\n%s", leak, payload.Body)
+
+			if tc.liveAttempt {
+				payload := verdictOutboxPayload(ctx, t, rig, session.ID)
+				reReported := tc.wantFLive
+				if got := strings.Contains(payload.Body, fDescription); got != reReported {
+					t.Errorf("live body quotes F: %v, want %v, Body:\n%s", got, reReported, payload.Body)
+				}
+				if strings.Contains(payload.Body, "Still open from earlier reviews") {
+					t.Errorf("live body carries over a finding only shadow saw, Body:\n%s", payload.Body)
+				}
+				if wantRisk := map[bool]string{true: "high", false: "low"}[reReported]; payload.RiskLevel != wantRisk || risk != wantRisk {
+					t.Errorf("live payload risk_level %q, stored %q; want %q", payload.RiskLevel, risk, wantRisk)
 				}
 			}
-			// The raised risk line is the live verdict's own when it reports
-			// the high finding itself, and must not appear otherwise.
-			if got := strings.Contains(payload.Body, "- **Risk**: high (reported low by the reviewer; raised by its open findings)\n"); got != reReported {
-				t.Errorf("live body states a raised risk: %v, want %v, Body:\n%s", got, reReported, payload.Body)
-			}
-			if got := strings.Contains(payload.Body, "    - open findings `1 high` (needs_human)\n"); got != reReported {
-				t.Errorf("live body names the open finding as a blocker: %v, want %v, Body:\n%s", got, reReported, payload.Body)
-			}
+		})
+	}
+}
 
-			var risk string
-			if err := rig.pool.QueryRow(ctx, `SELECT risk_level FROM review_verdicts WHERE repo_full_name = $1 AND pr_number = 239 AND NOT suppressed_in_shadow`, repoFullName).Scan(&risk); err != nil {
-				t.Fatalf("query the live review_verdicts row: %v", err)
+// TestPostReviewVerdict_ShadowRebuttalClearedWhenALiveVerdictBringsTheFindingIn
+// proves the store resets a rebuttal recorded before the promotion when a
+// live verdict brings its finding into the live era, so the stored row,
+// the readout and the tally agree (open, counted, the dismiss action
+// available again); a rebuttal recorded after the promotion stands.
+func TestPostReviewVerdict_ShadowRebuttalClearedWhenALiveVerdictBringsTheFindingIn(t *testing.T) {
+	const description = "Retries a write that is not idempotent."
+	hash := reviewpost.ComputeFindingIdentity(nil, "internal/queue/queue.go", description)
+	report := openFindingsVerdictJSON("low", "["+findingJSON("high", "internal/queue/queue.go", description)+"]", "")
+	for _, tc := range []struct {
+		name            string
+		rebutAfter      bool
+		wantStatus      string
+		wantShippable   restdtos.PostReviewVerdictResponseShippable
+		wantRebuttalSet bool
+	}{
+		{"rebutted in shadow", false, "open", restdtos.PostReviewVerdictResponseShippableNeedsHuman, false},
+		{"rebutted after the promotion", true, "rebutted", restdtos.PostReviewVerdictResponseShippableAuto, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newTestRig(t)
+			ctx := context.Background()
+			const repoFullName = "acme/shadow-rebuttal"
+			session := setupNamedRepoReviewSession(ctx, t, rig, "acme", "shadow-rebuttal", 241)
+			owner, token := rig.createAuthenticatedUser(ctx, t)
+			seedPreparedTurn(ctx, t, rig, session.ID, "sha-rebuttal", "shadow-turn", shadowStamp())
+			if status, _ := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", "shadow-turn", report); status != http.StatusCreated {
+				t.Fatalf("shadow verdict: status = %d", status)
 			}
-			if risk != tc.wantRisk {
-				t.Errorf("live review_verdicts.risk_level = %q, want %q", risk, tc.wantRisk)
+			if !tc.rebutAfter {
+				if _, err := rig.reviewFindings.MarkRebutted(ctx, repoFullName, 241, hash, "Only in shadow.", owner.ID); err != nil {
+					t.Fatalf("rebut in shadow: %v", err)
+				}
+			}
+			promoted, err := rig.repoSettings.UpsertLiveEgressEnabled(ctx, repoFullName, true)
+			if err != nil {
+				t.Fatalf("promote: %v", err)
+			}
+			if tc.rebutAfter {
+				if _, err := rig.reviewFindings.MarkRebutted(ctx, repoFullName, 241, hash, "Answered live.", owner.ID); err != nil {
+					t.Fatalf("rebut after the promotion: %v", err)
+				}
+			}
+			seedPreparedTurn(ctx, t, rig, session.ID, "sha-rebuttal", "live-turn", liveStamp(promoted))
+			status, resp := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", "live-turn", report)
+			if status != http.StatusCreated {
+				t.Fatalf("live verdict: status = %d", status)
+			}
+			if resp.Shippable != tc.wantShippable {
+				t.Errorf("live verdict Shippable = %q, want %q", resp.Shippable, tc.wantShippable)
+			}
+			gotStatus, liveSeen, rebuttal := findingLiveSeen(ctx, t, rig, repoFullName, 241, hash)
+			if gotStatus != tc.wantStatus || !liveSeen || (rebuttal != nil) != tc.wantRebuttalSet {
+				t.Errorf("stored row = status %q, live %v, rebuttal %v; want %q, true, rebuttal set %v", gotStatus, liveSeen, rebuttal, tc.wantStatus, tc.wantRebuttalSet)
+			}
+			var readout restdtos.ReviewReadout
+			if code := rig.doJSON(t, http.MethodGet, "/api/sessions/"+session.ID.String()+"/review", nil, &readout, token); code != http.StatusOK {
+				t.Fatalf("readout: status = %d", code)
+			}
+			var found bool
+			for _, f := range readout.Findings {
+				if f.IdentityHash == hash {
+					found = true
+					if string(f.Status) != tc.wantStatus {
+						t.Errorf("readout status = %q, want %q", f.Status, tc.wantStatus)
+					}
+				}
+			}
+			if !found {
+				t.Error("the finding is missing from the readout")
 			}
 		})
+	}
+}
+
+// TestPostReviewVerdict_SightingAfterTheLockWait proves a live verdict's
+// sighting is taken after the per-pull-request lock, not at its
+// transaction's start: a post that waited on an earlier post's lock records
+// last_seen_at and live_seen_at after the earlier post committed. And a
+// post that waits on the lock across Activate, its attempt prepared in
+// shadow, stays a shadow verdict: nothing delivered, nothing sighted live.
+func TestPostReviewVerdict_SightingAfterTheLockWait(t *testing.T) {
+	const description = "Acknowledges a message before it is stored."
+	hash := reviewpost.ComputeFindingIdentity(nil, "internal/queue/queue.go", description)
+	report := openFindingsVerdictJSON("low", "["+findingJSON("high", "internal/queue/queue.go", description)+"]", "")
+	for _, tc := range []struct {
+		name            string
+		activateInWait  bool
+		wantLiveSighted bool
+	}{
+		{"a live attempt waits on the lock", false, true},
+		{"an attempt prepared in shadow waits on the lock across Activate", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newTestRig(t)
+			ctx := context.Background()
+			const repoFullName = "acme/lock-wait"
+			session := setupNamedRepoReviewSession(ctx, t, rig, "acme", "lock-wait", 242)
+			if tc.activateInWait {
+				seedPreparedTurn(ctx, t, rig, session.ID, "sha-lock-wait", "the-turn", shadowStamp())
+			} else {
+				promoted, err := rig.repoSettings.UpsertLiveEgressEnabled(ctx, repoFullName, true)
+				if err != nil {
+					t.Fatalf("promote: %v", err)
+				}
+				seedPreparedTurn(ctx, t, rig, session.ID, "sha-lock-wait", "the-turn", liveStamp(promoted))
+			}
+
+			earlier, err := rig.pool.Begin(ctx)
+			if err != nil {
+				t.Fatalf("begin the earlier post's transaction: %v", err)
+			}
+			defer func() { _ = earlier.Rollback(ctx) }()
+			if err := narvipg.NewReviewVerdictStore(rig.pool).WithTx(earlier).LockPullRequest(ctx, repoFullName, 242); err != nil {
+				t.Fatalf("the earlier post's lock: %v", err)
+			}
+			done := make(chan int, 1)
+			go func() {
+				status, _ := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", "the-turn", report)
+				done <- status
+			}()
+			waitForAdvisoryWaiter(ctx, t, rig, done)
+			if tc.activateInWait {
+				if _, err := rig.repoSettings.UpsertLiveEgressEnabled(ctx, repoFullName, true); err != nil {
+					t.Fatalf("activate during the wait: %v", err)
+				}
+			}
+			var released time.Time
+			if err := earlier.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&released); err != nil {
+				t.Fatalf("read the release time: %v", err)
+			}
+			if err := earlier.Commit(ctx); err != nil {
+				t.Fatalf("commit the earlier post: %v", err)
+			}
+			if status := <-done; status != http.StatusCreated {
+				t.Fatalf("waiting post: status = %d", status)
+			}
+
+			var lastSeen time.Time
+			var liveSeen pgtype.Timestamptz
+			if err := rig.pool.QueryRow(ctx, `SELECT last_seen_at, live_seen_at FROM review_findings WHERE repo_full_name = $1 AND identity_hash = $2`, repoFullName, hash).Scan(&lastSeen, &liveSeen); err != nil {
+				t.Fatalf("query the finding: %v", err)
+			}
+			if !lastSeen.After(released) {
+				t.Errorf("last_seen_at %v is not after the lock was released at %v: the sighting was taken at the transaction's start", lastSeen, released)
+			}
+			if liveSeen.Valid != tc.wantLiveSighted || (liveSeen.Valid && !liveSeen.Time.After(released)) {
+				t.Errorf("live_seen_at = %+v, want sighted live %v after %v", liveSeen, tc.wantLiveSighted, released)
+			}
+			for _, row := range outboxSuppression(ctx, t, rig, session.ID) {
+				if strings.HasSuffix(row, ":false") == tc.activateInWait {
+					t.Errorf("outbox row %s: want suppressed %v", row, tc.activateInWait)
+				}
+			}
+		})
+	}
+}
+
+// waitForAdvisoryWaiter waits until a post is blocked on an advisory lock,
+// failing if the post finishes first.
+func waitForAdvisoryWaiter(ctx context.Context, t *testing.T, rig testRig, done <-chan int) {
+	t.Helper()
+	deadline := time.After(30 * time.Second)
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case status := <-done:
+			t.Fatalf("the post finished (status %d) while the pull request's lock was held", status)
+		case <-deadline:
+			t.Fatal("the post never waited on the pull request's lock")
+		case <-tick.C:
+			var waiters int
+			if err := rig.pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`).Scan(&waiters); err != nil {
+				t.Fatalf("query pg_locks: %v", err)
+			}
+			if waiters > 0 {
+				return
+			}
+		}
+	}
+}
+
+// TestPostReviewVerdict_PlatformShadowSightingsStayOutOfTheLiveEra proves a
+// verdict suppressed by NARVI_SHADOW_MODE never brings a finding into the
+// live era, even on an activated repository whose promotion predates it:
+// once the switch is off on the same database, the first live verdict
+// carries nothing of what the suppressed one reported.
+func TestPostReviewVerdict_PlatformShadowSightingsStayOutOfTheLiveEra(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	const repoFullName = "acme/platform-shadow"
+	const description = "Drops the retry budget on reconnect."
+	session := setupNamedRepoReviewSession(ctx, t, rig, "acme", "platform-shadow", 243)
+	promoted, err := rig.repoSettings.UpsertLiveEgressEnabled(ctx, repoFullName, true)
+	if err != nil {
+		t.Fatalf("promote: %v", err)
+	}
+	seedPreparedTurn(ctx, t, rig, session.ID, "sha-platform-shadow", "shadow-mode-turn", liveStamp(promoted))
+
+	shadowMode := chi.NewRouter()
+	shadowMode.Post("/sessions/{sessionID}/review/verdict", httpapi.PostReviewVerdict(rig.pool, rig.sandboxes, rig.sessions, rig.prSessions, rig.repoSettings, rig.reviewFindings, rig.sentinelFixes, rig.outbox, rig.reviewVerdicts, rig.turns, rig.events, rig.botHandle, rig.outbound, rig.githubSwitches, rig.diffFetcher, rig.positionResolver, platform.DefaultTimeouts(), true))
+	server := httptest.NewServer(shadowMode)
+	defer server.Close()
+	shadowRig := rig
+	shadowRig.server = server
+	report := openFindingsVerdictJSON("low", "["+findingJSON("high", "internal/net/conn.go", description)+"]", "")
+	if status, _ := postReviewVerdict(t, shadowRig, session.ID.String(), "sandbox-bearer-token", "1", "shadow-mode-turn", report); status != http.StatusCreated {
+		t.Fatalf("verdict under NARVI_SHADOW_MODE: status = %d", status)
+	}
+	if _, liveSeen, _ := findingLiveSeen(ctx, t, rig, repoFullName, 243, reviewpost.ComputeFindingIdentity(nil, "internal/net/conn.go", description)); liveSeen {
+		t.Error("a verdict suppressed by NARVI_SHADOW_MODE sighted its finding live")
+	}
+
+	// The switch is off: the rig's own endpoint, same database.
+	seedPreparedTurn(ctx, t, rig, session.ID, "sha-platform-shadow", "live-turn", liveStamp(promoted))
+	status, resp := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", "live-turn", openFindingsVerdictJSON("low", "", ""))
+	if status != http.StatusCreated {
+		t.Fatalf("live verdict: status = %d", status)
+	}
+	if resp.Shippable != restdtos.PostReviewVerdictResponseShippableAuto || resp.SyncedLabel != reviewpost.LabelLowRisk {
+		t.Errorf("first live verdict: Shippable %q, SyncedLabel %q; want auto, %q (nothing the suppressed verdict reported counts)", resp.Shippable, resp.SyncedLabel, reviewpost.LabelLowRisk)
+	}
+	if body := verdictOutboxPayload(ctx, t, rig, session.ID).Body; strings.Contains(body, description) || strings.Contains(body, "Still open from earlier reviews") {
+		t.Errorf("first live body carries the suppressed verdict's finding, Body:\n%s", body)
 	}
 }
 

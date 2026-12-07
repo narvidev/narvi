@@ -1484,7 +1484,7 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 
 // TestBuild_PromotedRepoCountsOnlyLiveEraFindings pins the inbox's half of
 // the live era (§30.8, §26.1): in a repository promoted out of shadow, a
-// finding only shadow saw -- last published before the promotion -- shows
+// finding only shadow saw -- no live verdict published it -- shows
 // in no count and keeps no PR out of ready_to_merge, while a finding
 // published after it does, exactly as the merge click and the worker read
 // it (TestRevalidateForMerge_NegativeCases, TestPumpOnce_PromotedRepo_*).
@@ -1521,22 +1521,22 @@ func TestBuild_PromotedRepoCountsOnlyLiveEraFindings(t *testing.T) {
 	}
 
 	reviewFindings := narvipg.NewReviewFindingStore(pool)
-	seed := func(pr int32, hash string) {
+	// A shadow verdict's sighting (no live sighting), then a live
+	// verdict's, after the promotion.
+	seed := func(pr int32, hash string, live bool) {
 		t.Helper()
 		if _, err := reviewFindings.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
 			RepoFullName: repo, PrNumber: pr, IdentityHash: hash, Severity: "high", FilePath: "internal/foo.go", Description: "finding " + hash,
+			LiveSighting: live,
 		}); err != nil {
 			t.Fatalf("seed finding %s: %v", hash, err)
 		}
 	}
-	seed(50, "shadow-era")
-	if _, err := pool.Exec(ctx, `UPDATE review_findings SET first_seen_at = now() - interval '1 hour', last_seen_at = now() - interval '1 hour' WHERE repo_full_name = $1 AND identity_hash = 'shadow-era'`, repo); err != nil {
-		t.Fatalf("date the shadow-era finding: %v", err)
-	}
+	seed(50, "shadow-era", false)
 	if _, err := narvipg.NewRepoSettingsStore(pool).UpsertLiveEgressEnabled(ctx, repo, true); err != nil {
 		t.Fatalf("promote the repository: %v", err)
 	}
-	seed(51, "live-era")
+	seed(51, "live-era", true)
 
 	deps := decisioninbox.Deps{
 		GitHubOutbound: testBotOutbound,

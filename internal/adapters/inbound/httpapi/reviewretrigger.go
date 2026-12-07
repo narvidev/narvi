@@ -373,8 +373,11 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 		// here -- prCtx.ChangedPaths is only known now, after the diff
 		// fetch above, and §22.1.2's retirement check needs it. Its place
 		// in the text is the composition's, not this fetch's.
+		// preparedEra (§30.8) is the era the block was read with, stamped
+		// on the turn's review_verdict_context below.
+		var preparedEra *reviewverdict.PreparedEra
 		if reviewFindings != nil {
-			blocks.AlreadyAnswered = reviewcontext.FetchAlreadyAnswered(ctx, logger, reviewFindings, prSession.RepoFullName, prSession.PrNumber, prCtx.ChangedPaths, prCtx.DiffTruncated)
+			blocks.AlreadyAnswered, preparedEra = reviewcontext.FetchAlreadyAnswered(ctx, logger, reviewFindings, prSession.RepoFullName, prSession.PrNumber, prCtx.ChangedPaths, prCtx.DiffTruncated)
 		}
 		prompt := reviewcontext.PrependReviewBlocks(blocks, manualRetriggerPromptText)
 		if havePrCtx {
@@ -412,6 +415,7 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 			BaseSHA:       prCtx.BaseSHA,
 			AncestorChain: prCtx.AncestorChain,
 			PolicyVersion: prCtx.PolicyVersion,
+			PreparedEra:   preparedEra,
 		})
 		if verdictContextErr != nil {
 			logger.Warn("httpapi: marshal review verdict context failed, turn will carry review_head_sha but no review_verdict_context", "error", verdictContextErr, "repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)

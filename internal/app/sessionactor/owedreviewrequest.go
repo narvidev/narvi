@@ -401,6 +401,7 @@ func (a *Actor) insertOwedReviewRequestTurn(ctx context.Context, tx pgx.Tx, sess
 		BaseSHA:       reviewCtx.BaseSHA,
 		AncestorChain: reviewCtx.AncestorChain,
 		PolicyVersion: reviewCtx.PolicyVersion,
+		PreparedEra:   composed.preparedEra,
 	})
 	if err != nil {
 		a.logger.Warn("sessionactor: owed_review_request: marshal review verdict context failed, the re-run will carry review_head_sha but no review_verdict_context",

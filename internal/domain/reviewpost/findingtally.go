@@ -8,61 +8,48 @@ import (
 
 // StoredFinding is one review_findings row as the open-findings tally reads
 // it: the finding as last published, its stored lifecycle status, and the
-// two moments the live era is judged by. Callers convert the store's rows
-// into it (internal/app/reviewverdict's StoredFindingsFromRows); this
-// package does no I/O.
+// moment the live era is judged by. Callers convert the store's rows into
+// it (internal/app/reviewverdict's StoredFindingsFromRows); this package
+// does no I/O.
 type StoredFinding struct {
 	Finding
 	Status FindingStatus
 	// RebuttalText is the maintainer's rebuttal, nil when there is none.
 	RebuttalText *string
-	// LastSeenAt is when a verdict last published this finding.
-	LastSeenAt time.Time
-	// RebuttedAt is when it was last rebutted, the zero time when never.
-	RebuttedAt time.Time
+	// LiveSeenAt is when a verdict that was not suppressed in shadow last
+	// published this finding (review_findings.live_seen_at), the zero time
+	// when none ever did.
+	LiveSeenAt time.Time
 }
 
 // LiveEra is when a repository's live era began: its last promotion out of
-// shadow (repo_settings.live_egress_promoted_at, §30.8). The zero value,
-// for a repository in shadow now (never promoted, or demoted since), is no
-// fence: every finding is part of the current era, whose output is
-// suppressed anyway.
+// shadow (repo_settings.live_egress_promoted_at, §30.8). The zero value is
+// no fence: every finding is part of the current era. It is the era of a
+// repository in shadow now (never promoted, or demoted since), and of a
+// verdict recorded as shadow (its attempt prepared before the current
+// promotion, or NARVI_SHADOW_MODE on), whose output is suppressed anyway.
 type LiveEra struct {
 	Since time.Time
 }
 
-// contains reports whether t falls in the era: at or after its start, or
-// any time when there is no fence.
-func (e LiveEra) contains(t time.Time) bool {
-	return e.Since.IsZero() || !t.Before(e.Since)
-}
-
-// InLiveEra returns rows as the repository's live era sees them (§30.8 and
-// §26.1, docs/DECISIONS.md), in order. A finding last seen before the era
-// began was written in shadow, and no verdict since has published it, so
-// it is dropped: its text, severity and existence never reach a
-// customer-visible surface after promotion -- not the comment, the
-// blockers, the label, the formal review, the stored risk or a notice --
-// and it counts for neither the class nor eligibility. A finding a live
-// verdict publishes again is last seen inside the era and counts as any
-// other. A rebuttal recorded before the era began resolves nothing in it:
-// such a finding, once a live verdict publishes it again, reads as open,
-// with its rebuttal dropped, so nothing on a customer-visible surface says
-// it was ever answered (only rebutted can be set in shadow among the
-// statuses that do not block merge: a sentinel fix is never spawned and a
-// suggestion never applied for a shadow repository, §30.7). The tally,
-// the findings view and the re-review prompt's already-answered block all
-// read their rows through this one function.
+// InLiveEra returns the rows of the repository's live era (§30.8 and
+// §26.1, docs/DECISIONS.md), in order: with a fence, only a finding a
+// verdict not suppressed in shadow published at or after the promotion
+// (LiveSeenAt). A finding only shadow saw -- or only suppressed verdicts,
+// as under NARVI_SHADOW_MODE on an activated repository -- is dropped: its
+// text, severity and existence never reach a customer-visible surface
+// after promotion, and it counts for neither the class nor eligibility.
+// With no fence (a repository in shadow now) every row is kept. Nothing is
+// rewritten here: a rebuttal recorded before the promotion is cleared in
+// the store by the live sighting that brings its finding into the era
+// (UpsertReviewFinding), so the stored row, the readout and the tally
+// agree. The tally, the findings view and the re-review prompt's
+// already-answered block all read their rows through this one function.
 func InLiveEra(rows []StoredFinding, era LiveEra) []StoredFinding {
 	out := make([]StoredFinding, 0, len(rows))
 	for _, r := range rows {
-		if !era.contains(r.LastSeenAt) {
+		if !era.Since.IsZero() && (r.LiveSeenAt.IsZero() || r.LiveSeenAt.Before(era.Since)) {
 			continue
-		}
-		if r.Status == FindingStatusRebutted && !era.contains(r.RebuttedAt) {
-			r.Status = FindingStatusOpen
-			r.RebuttalText = nil
-			r.RebuttedAt = time.Time{}
 		}
 		out = append(out, r)
 	}
@@ -148,8 +135,8 @@ type FindingsView struct {
 // BuildFindingsView builds the FindingsView for a verdict that reported
 // reported, over stored, every review_findings row of the pull request read
 // after reported was upserted, as the repository's live era sees them
-// (InLiveEra): a finding from before the era is neither counted nor carried
-// over, and a rebuttal from before it marks nothing. A reported finding
+// (InLiveEra): a finding outside the era is neither counted nor carried
+// over. A reported finding
 // with no row in the era -- which the endpoint's order never produces --
 // counts as open, since nothing has resolved it: the view never counts less
 // than the verdict reported.

@@ -818,30 +818,28 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 
 	// §30.8: after a promotion, the merge gate counts only the live era's
 	// findings, through the same tally as the verdict's class. A finding
-	// only shadow saw (last published before the promotion) no longer
-	// refuses the merge; one published after it does.
+	// only shadow saw (no live verdict published it) no longer refuses the
+	// merge; one a live verdict published does.
 	t.Run("PromotedRepo_ShadowEraFindingIgnored_LiveEraFindingRefused", func(t *testing.T) {
 		const repoFullName = "acme/revalidate-promoted"
 		findings := narvipg.NewReviewFindingStore(pool)
-		seedFinding := func(pr int, hash string) {
+		seedFinding := func(pr int, hash string, live bool) {
 			t.Helper()
 			if _, err := findings.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
 				RepoFullName: repoFullName, PrNumber: int32(pr), IdentityHash: hash,
 				Severity: "high", FilePath: "internal/foo.go", Description: "finding " + hash,
+				LiveSighting: live,
 			}); err != nil {
 				t.Fatalf("seed finding %s: %v", hash, err)
 			}
 		}
 		shadowPR := rs.eligiblePR(ctx, t, pool, actorGitHubID, repoFullName, 120)
 		livePR := rs.eligiblePR(ctx, t, pool, actorGitHubID, repoFullName, 121)
-		seedFinding(shadowPR.Number, "shadow-era")
-		if _, err := pool.Exec(ctx, `UPDATE review_findings SET first_seen_at = now() - interval '1 hour', last_seen_at = now() - interval '1 hour' WHERE repo_full_name = $1 AND identity_hash = 'shadow-era'`, repoFullName); err != nil {
-			t.Fatalf("date the shadow-era finding: %v", err)
-		}
+		seedFinding(shadowPR.Number, "shadow-era", false)
 		if _, err := narvipg.NewRepoSettingsStore(pool).UpsertLiveEgressEnabled(ctx, repoFullName, true); err != nil {
 			t.Fatalf("promote the repository: %v", err)
 		}
-		seedFinding(livePR.Number, "live-era")
+		seedFinding(livePR.Number, "live-era", true)
 
 		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, shadowPR.Number, "tok")
 		if err != nil || !ok {

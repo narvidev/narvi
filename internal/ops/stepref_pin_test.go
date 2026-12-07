@@ -262,6 +262,7 @@ var stepRefPins = []stepRefPin{
 	{"migrations/000127_release_manifest_checks_composition.up.sql", "125", "release composition findings"},
 	{"migrations/000131_turns_dispatched_message_id.up.sql", "173", "a review verdict does not know what it reviewed"},
 	{"migrations/000187_review_verdicts_reported_risk_level.up.sql", "233", "a verdict's class, its risk label and its formal review follow its own findings (PR 1 of 2 shipped: the class, the risk and its label, and the formal review derived from the open findings, with the recorded policy version the older of the dispatch stamp and the binary's)"},
+	{"migrations/000188_review_findings_live_seen_at.up.sql", "233", "a verdict's class, its risk label and its formal review follow its own findings (PR 1 of 2 shipped: the class, the risk and its label, and the formal review derived from the open findings, with the recorded policy version the older of the dispatch stamp and the binary's)"},
 }
 
 // stepRefPinKey is the map key TestStepRefsPinnedToPlanRows and the

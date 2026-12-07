@@ -78,6 +78,7 @@ func TestGitHubIntegration_MentionPromptIsTheSharedComposition(t *testing.T) {
 				Severity:     "medium",
 				FilePath:     "internal/live.go",
 				Description:  "The retry loop has no upper bound.",
+				LiveSighting: true, // published by a live verdict
 			}
 			// A verdict stored in shadow mode is never read back as prior
 			// knowledge: seed it with live egress on. The finding is

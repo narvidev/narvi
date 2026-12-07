@@ -8,8 +8,8 @@
 -- create-or-update keyed on (repo_full_name, pr_number, identity_hash),
 -- mirroring repo_settings'/github_pr_sessions' own established "INSERT
 -- ... ON CONFLICT" idiom. Critically, ONLY last_seen_head_sha/last_seen_at
--- (and the latest-publication columns below) are overwritten on a
--- re-report of the SAME identity -- status,
+-- (and the latest-publication and live-era columns below) are overwritten
+-- on a re-report of the SAME identity -- status,
 -- rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, and
 -- fix_pr_number are all PRESERVED (never reset back to 'open'/NULL),
 -- which is exactly what makes a finding re-reported on a LATER commit
@@ -29,20 +29,59 @@
 -- open finding at its stored severity (reviewpost.TallyOpenFindings, read
 -- right after these upserts in the same transaction), so a finding
 -- re-reported at another severity counts at the one the verdict's own
--- appendix shows. Status is still preserved, so this never reopens or
--- resolves anything.
+-- appendix shows.
+--
+-- The live era (§30.8 as amended, migrations/000188): live_sighting is
+-- true exactly when the posting verdict is not suppressed in shadow (the
+-- repository is live now, the deployment is not in NARVI_SHADOW_MODE, and
+-- the attempt was prepared in the current live era), and only such a
+-- publication sets live_seen_at, the column the era fence reads; a
+-- suppressed verdict leaves it as it was (NULL on a row it inserts).
+-- last_seen_at and live_seen_at take clock_timestamp(), not now(): this
+-- statement runs after the verdict transaction's per-pull-request lock, so
+-- a post that waited on it records its sighting after the wait, never at
+-- its transaction's start.
+--
+-- A live sighting that brings a row into the live era -- its live_seen_at
+-- NULL or before the promotion -- also clears a rebuttal recorded before
+-- the promotion, setting the row back to 'open': a rebuttal made in shadow
+-- (or before a demotion and the re-promotion since) answers nothing in the
+-- live era, and the stored row, the readout, the web's dismiss action and
+-- the tally must agree on that. A rebuttal recorded at or after the
+-- promotion stands. Otherwise status and the rebuttal fields are preserved.
+WITH era AS (
+    SELECT (SELECT rs.live_egress_promoted_at FROM repo_settings rs WHERE rs.repo_full_name = $1) AS since
+)
 INSERT INTO review_findings (
     repo_full_name, pr_number, identity_hash, sentinel_kind, severity,
     file_path, line, description, suggested_fix,
-    reported_source, addition_check
+    reported_source, addition_check, last_seen_at, live_seen_at
 )
 VALUES ($1, $2, $3, sqlc.narg('sentinel_kind'), $4, $5, sqlc.narg('line'), $6, sqlc.narg('suggested_fix'),
-    sqlc.narg('reported_source'), sqlc.narg('addition_check'))
+    sqlc.narg('reported_source'), sqlc.narg('addition_check'), clock_timestamp(),
+    CASE WHEN sqlc.arg('live_sighting')::bool THEN clock_timestamp() END)
 ON CONFLICT (repo_full_name, pr_number, identity_hash)
-DO UPDATE SET last_seen_at = now(),
+DO UPDATE SET last_seen_at = clock_timestamp(),
     severity = EXCLUDED.severity,
     reported_source = EXCLUDED.reported_source,
-    addition_check = EXCLUDED.addition_check
+    addition_check = EXCLUDED.addition_check,
+    live_seen_at = COALESCE(EXCLUDED.live_seen_at, review_findings.live_seen_at),
+    status = CASE WHEN EXCLUDED.live_seen_at IS NOT NULL AND review_findings.status = 'rebutted'
+            AND (review_findings.live_seen_at IS NULL OR review_findings.live_seen_at < (SELECT since FROM era))
+            AND (review_findings.rebutted_at IS NULL OR review_findings.rebutted_at < (SELECT since FROM era))
+        THEN 'open' ELSE review_findings.status END,
+    rebuttal_text = CASE WHEN EXCLUDED.live_seen_at IS NOT NULL AND review_findings.status = 'rebutted'
+            AND (review_findings.live_seen_at IS NULL OR review_findings.live_seen_at < (SELECT since FROM era))
+            AND (review_findings.rebutted_at IS NULL OR review_findings.rebutted_at < (SELECT since FROM era))
+        THEN NULL ELSE review_findings.rebuttal_text END,
+    rebutted_by = CASE WHEN EXCLUDED.live_seen_at IS NOT NULL AND review_findings.status = 'rebutted'
+            AND (review_findings.live_seen_at IS NULL OR review_findings.live_seen_at < (SELECT since FROM era))
+            AND (review_findings.rebutted_at IS NULL OR review_findings.rebutted_at < (SELECT since FROM era))
+        THEN NULL ELSE review_findings.rebutted_by END,
+    rebutted_at = CASE WHEN EXCLUDED.live_seen_at IS NOT NULL AND review_findings.status = 'rebutted'
+            AND (review_findings.live_seen_at IS NULL OR review_findings.live_seen_at < (SELECT since FROM era))
+            AND (review_findings.rebutted_at IS NULL OR review_findings.rebutted_at < (SELECT since FROM era))
+        THEN NULL ELSE review_findings.rebutted_at END
 RETURNING *;
 
 -- name: GetReviewFinding :one
