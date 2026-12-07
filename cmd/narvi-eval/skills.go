@@ -90,6 +90,16 @@ func loadSkillLintConfig(p string) (skilllint.Config, error) {
 	if err != nil {
 		return skilllint.Config{}, fmt.Errorf("skills lint: %s: %w", p, err)
 	}
+	// A finding about the configuration names it relative to the working
+	// directory, as every other path in the report is; one outside it
+	// keeps the path as given, which the linter refuses only if it must
+	// name it.
+	cfg.Source = filepath.ToSlash(p)
+	if cwd, err := os.Getwd(); err == nil {
+		if rel, err := displayRoot(cwd, p); err == nil {
+			cfg.Source = rel
+		}
+	}
 	return cfg, nil
 }
 
@@ -97,8 +107,9 @@ func loadSkillLintConfig(p string) (skilllint.Config, error) {
 // directory holding a SKILL.md, found recursively under each root, named
 // by its path relative to the working directory, so the report names no
 // absolute path. A symlink is recorded with its target, never followed;
-// only a SKILL.md's bytes are read. A root outside the working directory
-// is refused, since the report could not name its files.
+// only the bytes of a SKILL.md and of a skill's contract,
+// SKILL.contract.json, are read. A root outside the working directory is
+// refused, since the report could not name its files.
 func scanSkills(roots []string) ([]skilllint.File, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -164,7 +175,7 @@ func scanSkills(roots []string) ([]skilllint.File, error) {
 				}
 				f.Symlink, f.Target = true, filepath.ToSlash(target)
 			case e.mode.IsRegular():
-				if path.Base(e.name) == skilllint.SkillFile {
+				if base := path.Base(e.name); base == skilllint.SkillFile || base == skilllint.ContractFile {
 					if f.Content, err = os.ReadFile(e.osPath); err != nil {
 						return nil, fmt.Errorf("skills lint: %w", err)
 					}

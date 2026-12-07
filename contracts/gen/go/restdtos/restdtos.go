@@ -15407,6 +15407,31 @@ func (j *ShadowLedgerSummary) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// §46.2, §46.3: a skill's contract, the file SKILL.contract.json beside its
+// SKILL.md: the outputs the skill must produce, and the tools it requires and
+// forbids once it is activated. A repository writes it and this system reads it,
+// so it is graded client-to-platform (contracts/manifest.json's
+// directionOverrides). Each list is optional, an absent one declaring nothing, and
+// every string is an identifier bound by a pattern, never free text. The skill
+// linter also refuses what these keywords cannot say: an item listed twice in one
+// list, a key set twice, a tool both required and forbidden, and a contract
+// declaring nothing at all. A skill linted under the strict profile must have one.
+// It names no consumer (§46.9).
+type SkillContract struct {
+	// The tools none of which may be called after the skill's activation, named as in
+	// requires; a turn counts every call of one (§46.4).
+	Forbids []string `json:"forbids,omitempty,omitzero" yaml:"forbids,omitempty" mapstructure:"forbids,omitempty"`
+
+	// The outputs the skill must produce, each by its identifier: lowercase letters,
+	// digits and . _ -, at most 64 characters.
+	Outputs []string `json:"outputs,omitempty,omitzero" yaml:"outputs,omitempty" mapstructure:"outputs,omitempty"`
+
+	// The tools each of which must be called after the skill's activation, each by
+	// its name as the runtime reports it: letters, digits and . _ : / -, at most 128
+	// characters.
+	Requires []string `json:"requires,omitempty,omitzero" yaml:"requires,omitempty" mapstructure:"requires,omitempty"`
+}
+
 // §46.3: one finding of the skill linter.
 type SkillLintFinding struct {
 	// The 1-based line. Null for a finding about the whole file.

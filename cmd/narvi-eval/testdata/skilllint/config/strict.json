@@ -1,0 +1,10 @@
+{
+  "strictSkills": [
+    "strict-no-check",
+    "strict-no-command",
+    "strict-no-contract",
+    "strict-no-recovery",
+    "strict-pass",
+    "strict-try-again"
+  ]
+}

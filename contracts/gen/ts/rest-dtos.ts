@@ -4404,6 +4404,26 @@ export interface SkillLintFinding {
   };
 }
 /**
+ * §46.2, §46.3: a skill's contract, the file SKILL.contract.json beside its SKILL.md: the outputs the skill must produce, and the tools it requires and forbids once it is activated. A repository writes it and this system reads it, so it is graded client-to-platform (contracts/manifest.json's directionOverrides). Each list is optional, an absent one declaring nothing, and every string is an identifier bound by a pattern, never free text. The skill linter also refuses what these keywords cannot say: an item listed twice in one list, a key set twice, a tool both required and forbidden, and a contract declaring nothing at all. A skill linted under the strict profile must have one. It names no consumer (§46.9).
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "SkillContract".
+ */
+export interface SkillContract {
+  /**
+   * The outputs the skill must produce, each by its identifier: lowercase letters, digits and . _ -, at most 64 characters.
+   */
+  outputs?: string[];
+  /**
+   * The tools each of which must be called after the skill's activation, each by its name as the runtime reports it: letters, digits and . _ : / -, at most 128 characters.
+   */
+  requires?: string[];
+  /**
+   * The tools none of which may be called after the skill's activation, named as in requires; a turn counts every call of one (§46.4).
+   */
+  forbids?: string[];
+}
+/**
  * §46.6, §46.9: the review bench's report, published in the format it already had: the file `narvi-eval recorded -write-baseline` writes and evals/baselines/ stores, which a later run is compared with case by case. A case not run, run under another stamp, or whose case changed since, is not measured, never "no regression".
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema

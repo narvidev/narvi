@@ -7591,6 +7591,37 @@
         }
       }
     },
+    "SkillContract": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "§46.2, §46.3: a skill's contract, the file SKILL.contract.json beside its SKILL.md: the outputs the skill must produce, and the tools it requires and forbids once it is activated. A repository writes it and this system reads it, so it is graded client-to-platform (contracts/manifest.json's directionOverrides). Each list is optional, an absent one declaring nothing, and every string is an identifier bound by a pattern, never free text. The skill linter also refuses what these keywords cannot say: an item listed twice in one list, a key set twice, a tool both required and forbidden, and a contract declaring nothing at all. A skill linted under the strict profile must have one. It names no consumer (§46.9).",
+      "properties": {
+        "outputs": {
+          "type": "array",
+          "description": "The outputs the skill must produce, each by its identifier: lowercase letters, digits and . _ -, at most 64 characters.",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+          }
+        },
+        "requires": {
+          "type": "array",
+          "description": "The tools each of which must be called after the skill's activation, each by its name as the runtime reports it: letters, digits and . _ : / -, at most 128 characters.",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$"
+          }
+        },
+        "forbids": {
+          "type": "array",
+          "description": "The tools none of which may be called after the skill's activation, named as in requires; a turn counts every call of one (§46.4).",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$"
+          }
+        }
+      }
+    },
     "BenchReport": {
       "type": "object",
       "additionalProperties": false,

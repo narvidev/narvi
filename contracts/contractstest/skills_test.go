@@ -2,6 +2,7 @@ package contractstest
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
@@ -131,4 +132,54 @@ func benchStampRequired(t *testing.T) []string {
 		out = append(out, s)
 	}
 	return out
+}
+
+// TestSkillContractRoundTrip: a skill's contract (§46.2), written by a
+// repository beside its SKILL.md, round-trips, and the schema refuses a
+// field it does not define and any string its patterns do not bind.
+func TestSkillContractRoundTrip(t *testing.T) {
+	sch := compileSchema(t, restDTOsSchemaPath, "#/$defs/SkillContract")
+	roundTrip(t, sch, restdtos.SkillContract{
+		Outputs:  []string{"release-notes", "changelog.entry"},
+		Requires: []string{"bash", "mcp__linear__save_issue"},
+		Forbids:  []string{"github_create_issue", "server/tool.v2", "github:create-pr"},
+	})
+	roundTrip(t, sch, restdtos.SkillContract{Forbids: []string{"write"}})
+
+	for _, c := range []struct{ name, doc string }{
+		{"free text as a tool", `{"forbids": ["no ticket outside the parent ticket"]}`},
+		{"an empty tool name", `{"requires": [""]}`},
+		{"a tool name of 129 characters", `{"requires": ["` + strings.Repeat("a", 129) + `"]}`},
+		{"an upper-case output", `{"outputs": ["ReleaseNotes"]}`},
+		{"an output with a space", `{"outputs": ["release notes"]}`},
+		{"a list that is a string", `{"forbids": "write"}`},
+		{"a list that is null", `{"forbids": null}`},
+		{"an item that is a number", `{"forbids": [3]}`},
+		{"a field it does not define", `{"forbids": ["write"], "notes": "x"}`},
+		{"a skill named inside", `{"skill": "release-notes", "forbids": ["write"]}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if err := validateJSON(t, sch, []byte(c.doc)); err == nil {
+				t.Errorf("schema validation accepted %s", c.doc)
+			}
+		})
+	}
+	if err := validateJSON(t, sch, []byte(`{"requires": ["`+strings.Repeat("a", 128)+`"]}`)); err != nil {
+		t.Errorf("a tool name of 128 characters is refused: %v", err)
+	}
+}
+
+// TestSkillContractCarriesNoFreeText: every string a skill's contract
+// holds is an identifier bound by a pattern (§46.2: a rule written as a
+// contract rather than as prose), judged by the same walker as a turn's
+// facts.
+func TestSkillContractCarriesNoFreeText(t *testing.T) {
+	w := newContentWalker(restDTOsDefs(t))
+	w.walk(map[string]any{"$ref": "#/$defs/SkillContract"}, "#")
+	for _, p := range w.problems {
+		t.Errorf("SkillContract may carry free text at %s", p)
+	}
+	if !w.reached["SkillContract"] || w.strings != 3 {
+		t.Errorf("the walk reached SkillContract %v and checked %d strings, want its 3 lists' items", w.reached["SkillContract"], w.strings)
+	}
 }
