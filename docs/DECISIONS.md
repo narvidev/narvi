@@ -119,6 +119,7 @@ to adopt, and an entry that leaves with `reject` and a reason has done its job.
 | Whether the bench's report format is published in `/contracts` | **Yes, at Step 286** (2026-12-07), with no field changed, validated against the bench's own output | Step 286 |
 | Where a skill declares its contract | **A file beside `SKILL.md`** (2026-12-07), its name fixed at Step 288; the frontmatter's `metadata` holds strings only | Step 288, §46.2 |
 | Which Step publishes a skill's contract | **Step 288** (2026-12-07), graded client-to-platform, since repositories write it; taken out of Step 286, where the compatibility checker's `*Request` suffix rule would have graded it platform-to-client and let a breaking change pass as compatible | Step 288, §46.9 |
+| How a turn's facts name its repository | **By its full name, `owner/name`** (2026-12-07): every table keys a repository by it and no opaque identifier exists; it is a span attribute and a field of the feed, never a metric attribute (§33.3). Rejected: an opaque identifier made for this alone, which every reader would have to resolve back to a name | Step 286, §46.4 |
 | Whether a turn's facts carry a cost per skill activation | **Yes, as the cost from the activation to the end of the turn** (2026-12-07), under that name, never summed across skills nor presented as a skill's own cost; whether a skill pays for itself is measured by an ablation | Step 291, §46.4 |
 
 ## Deferred — and what reopens each
