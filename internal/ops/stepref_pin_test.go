@@ -43,6 +43,7 @@ var stepRefPins = []stepRefPin{
 	{"docs/DECISIONS.md", "279", "the engine on pi: a driver, an output-tool extension, a closed launch profile, a credential-free tree"},
 	{"docs/DECISIONS.md", "285", "installing, updating and removing the CI host in a repository"},
 	{"docs/DECISIONS.md", "284", "the CI host runs review attempts"},
+	{"docs/DECISIONS.md", "283", "the model relay: attempt-scoped, metered, capped"},
 	{"docs/DECISIONS.md", "267", "an evaluation bench: a changed review prompt, model or runtime is measured before it ships"},
 	{"docs/DECISIONS.md", "268", "a platform switch can be turned off at runtime, never on beyond its configuration (PRs 1-3 of 3 shipped: ingress, the MCP surface, the outbox for every kind, and GitHub outbound's two worker ticks and every request-time bot call; the Settings card) (shipped)"},
 	{"docs/DECISIONS.md", "269", "a finding says how wide its fix must be, and a defect class that comes back asks for a rethink"},
