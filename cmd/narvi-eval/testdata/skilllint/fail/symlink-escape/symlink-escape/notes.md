@@ -1,0 +1,1 @@
+../../../pass/minimal/SKILL.md

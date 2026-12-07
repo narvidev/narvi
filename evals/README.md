@@ -119,3 +119,40 @@ in the set, the live half's work; until then a pull request changing `recorded/`
 hand.
 
 To store a run's result as a baseline: `go run ./cmd/narvi-eval recorded -write-baseline evals/baselines/<name>.json`.
+
+## Linting skills
+
+`narvi-eval skills lint [-config FILE] [-format text|json|sarif] PATH [PATH ...]` lints every Agent Skill
+(a directory holding a `SKILL.md`) found under each `PATH`, all of them together (technical plan
+§46.3; `internal/domain/skilllint` holds the rules). It prints a report for a person, `/contracts`'
+`SkillLintReport` (`json`) or SARIF 2.1.0 (`sarif`), the same bytes for the same files, every path
+relative to the working directory, and exits non-zero when an error is not suppressed.
+
+- **Errors**: the open format (the frontmatter parses; `name` is 1 to 64 characters of `a-z`, `0-9`
+  and single inner hyphens and equals its directory's name; `description` 1 to 1024 characters;
+  `compatibility` at most 500; `metadata` maps strings to strings; `license` and `allowed-tools` are
+  strings), the links (a link or image in the body is relative, never through `..`, never through
+  a symlink that leaves the skill's directory, and names a file the directory holds; a symlink in
+  the directory that leaves it fails even unlinked), and the set budget.
+- **Warnings**: a field the open format does not define, and the budgets it only recommends: 100
+  estimated tokens for a name and description, 500 lines and 5000 estimated tokens for a body.
+- **Tokens** are estimated, `ceil(UTF-8 bytes / 4)`, tied to no model's tokenizer.
+- **The set budget** bounds the names and descriptions of every skill linted together, which every
+  session loads: 1500 estimated tokens unless the configuration raises it.
+
+The configuration is `.narvi/skill-lint.json` in the working directory, when it exists, or the file
+`-config` names; a key it does not define is refused:
+
+```json
+{
+  "setBudgetEstimatedTokens": 1500,
+  "disabledRules": {"budget/body-lines": "the written reason"}
+}
+```
+
+A rule is disabled only with a written reason, and its findings are still reported, as suppressed
+(in the JSON report, a `note` whose message carries its severity and the reason; in SARIF, an
+external suppression). `budget/set` is never disabled, only raised, by a reviewed pull request. A
+repository runs the linter from its root after
+`go install github.com/narvidev/narvi/cmd/narvi-eval@<version>`. `make lint-skills` runs it on the
+passing fixtures under `cmd/narvi-eval/testdata/skilllint/`, in CI's advisory `lint-skills` job.
