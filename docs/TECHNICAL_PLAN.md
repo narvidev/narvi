@@ -11676,9 +11676,16 @@ reconstructed afterwards from `events`, which carry no turn id.
 - **Nothing recorded is not zero** (§21.5's rule). A turn with no step recorded carries null tokens
   and a null cost; a turn whose steps carried no price carries its tokens and a null cost; neither is
   ever 0.
+- **What became of the work**, joined by id from what this system already records, never inferred:
+  whether the pull request the turn's session opened (its `pr` artifact) merged or closed unmerged
+  (`github_pr_sessions.pr_merged`, `pr_closed_at`), the class of that pull request's latest verdict
+  (`review_verdicts.shippable`) and, once Step 206 records them, the rulings on its findings. A
+  person seldom says whether an agent's work was good, and what happened to the work says more. An
+  outcome not yet known reads as unknown, never as merged; a revert, which nothing records today, is
+  not claimed.
 - **Measures** computed from these facts, per deployment: a skill's uses, distinct users, retention,
-  errors (the turn's end state), duration and cost from activation; the share of turns and of spend by
-  purpose.
+  errors (the turn's end state), duration and cost from activation; what became of the work; the share of
+  turns and of spend by purpose.
 
 ### 46.5 Export, and what it never carries
 
@@ -11735,6 +11742,11 @@ files.
   `candidate_worse`, `inconclusive` when the intervals overlap, or `not_measured`. A pass rate between
   70 and 90 percent says more than one of 100: `inconclusive` is a result, not a failure. The run's
   ceiling covers both arms and the judge.
+- **Frozen context.** A session the bench runs receives no context this system injects into a turn
+  (§31's per-repository knowledge; for a review, the prior decisions and the false-positive advisory
+  of §22) unless its case pins it. Pinned context is part of the case and its hash joins the stamp,
+  so context that moved between two runs reads "not measured", never as a skill's effect, and two
+  ablation arms whose context differs are refused like any other difference in their stamps.
 - **A changed skill** is named on its pull request's check as needing a live run, as a changed prompt
   is.
 - **The deterministic decides first.** The judge (§46.8) scores only what no deterministic check
