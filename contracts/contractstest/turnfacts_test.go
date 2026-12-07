@@ -73,9 +73,12 @@ func (w *contentWalker) walk(node any, ptr string) {
 
 	if slices.Contains(types, "string") {
 		w.strings++
-		_, hasPattern := obj["pattern"]
+		pattern, hasPattern := obj["pattern"]
 		if !hasEnum && !hasConst && !hasPattern && obj["format"] != "uuid" {
 			w.fail(ptr, "a string with no enum, const, pattern or uuid format: free text")
+		}
+		if hasPattern && !hasEnum && !hasConst {
+			w.checkPattern(ptr, pattern)
 		}
 	}
 
@@ -109,6 +112,39 @@ func (w *contentWalker) walk(node any, ptr string) {
 		members, _ := obj[kw].([]any)
 		for i, m := range members {
 			w.walk(m, fmt.Sprintf("%s/%s/%d", ptr, kw, i))
+		}
+	}
+}
+
+// freeTextCanaries are strings no identifier, version or hash ever is: text
+// with a space, a tab or a line break, and a run longer than any bounded
+// identifier. A pattern that admits one of them binds nothing, and a string
+// it constrains can carry content (technical plan §46.5).
+var freeTextCanaries = []string{"a b", "a\tb", "a\nb", strings.Repeat("a", 1025)}
+
+// checkPattern records a pattern that does not bound its string: one that is
+// not anchored at both ends (a JSON Schema pattern matches anywhere in the
+// value, so an unanchored one constrains only part of it), one Go cannot
+// compile, or one that admits a free-text canary.
+func (w *contentWalker) checkPattern(ptr string, v any) {
+	p, ok := v.(string)
+	if !ok {
+		w.fail(ptr, "a pattern that is not a string: %v", v)
+		return
+	}
+	if !strings.HasPrefix(p, "^") || !strings.HasSuffix(p, "$") || strings.HasSuffix(p, `\$`) {
+		w.fail(ptr, "pattern %q is not anchored at both ends, so it constrains only part of the value", p)
+		return
+	}
+	re, err := regexp.Compile(p)
+	if err != nil {
+		w.fail(ptr, "pattern %q does not compile: %v", p, err)
+		return
+	}
+	for _, c := range freeTextCanaries {
+		if re.MatchString(c) {
+			w.fail(ptr, "pattern %q admits free text (%q): it binds nothing", p, c)
+			return
 		}
 	}
 }
@@ -172,7 +208,7 @@ func TestContentWalker(t *testing.T) {
 	}{
 		{"uuid, pattern, enum and const strings pass", closed(map[string]any{
 			"id":    map[string]any{"type": "string", "format": "uuid"},
-			"name":  map[string]any{"type": []any{"string", "null"}, "pattern": "^[a-z]+$"},
+			"name":  map[string]any{"type": []any{"string", "null"}, "pattern": "^[a-z]{1,20}$"},
 			"kind":  map[string]any{"type": "string", "enum": []any{"a", "b"}},
 			"fixed": map[string]any{"type": "string", "const": "x"},
 			"n":     map[string]any{"type": "integer"},
@@ -197,6 +233,11 @@ func TestContentWalker(t *testing.T) {
 		{"an object with a schema for other properties", map[string]any{"type": "object", "additionalProperties": str, "properties": map[string]any{}}, nil, 2},
 		{"an array with no items", closed(map[string]any{"rows": map[string]any{"type": "array"}}), nil, 1},
 		{"a $ref outside $defs", closed(map[string]any{"ref": map[string]any{"$ref": "other.json#/x"}}), nil, 1},
+		{"a pattern that admits anything", closed(map[string]any{"note": map[string]any{"type": "string", "pattern": `^[\s\S]*$`}}), nil, 1},
+		{"a pattern that admits a space", closed(map[string]any{"note": map[string]any{"type": "string", "pattern": "^[a-z ]{1,20}$"}}), nil, 1},
+		{"a pattern anchored at one end only", closed(map[string]any{"note": map[string]any{"type": "string", "pattern": "^[a-z]+"}}), nil, 1},
+		{"a pattern with no length bound", closed(map[string]any{"note": map[string]any{"type": "string", "pattern": "^[a-z]+$"}}), nil, 1},
+		{"a pattern Go cannot compile", closed(map[string]any{"note": map[string]any{"type": "string", "pattern": "^(?=a)a$"}}), nil, 1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
