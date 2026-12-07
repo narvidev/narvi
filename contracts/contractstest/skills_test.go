@@ -20,6 +20,12 @@ func TestSkillLintReportRoundTrip(t *testing.T) {
 	t.Run("NoFinding", func(t *testing.T) {
 		roundTrip(t, sch, restdtos.SkillLintReport{Findings: []restdtos.SkillLintFinding{}})
 	})
+	t.Run("Suppressed", func(t *testing.T) {
+		roundTrip(t, sch, restdtos.SkillLintReport{Findings: []restdtos.SkillLintFinding{
+			{RuleId: "links/missing", Severity: restdtos.SkillLintFindingSeverityError, Path: ".agents/skills/lint/SKILL.md", Message: `link "gen.md" names a file the skill's directory does not hold`,
+				Suppressed: &restdtos.SkillLintFindingSuppressed{Reason: "gen.md is generated before the skill is delivered"}},
+		}})
+	})
 
 	finding := func(edit string) string {
 		f := map[string]any{"ruleId": "budget-body", "severity": "note", "path": "a/SKILL.md", "line": 1, "message": "m"}
@@ -46,6 +52,10 @@ func TestSkillLintReportRoundTrip(t *testing.T) {
 		{"line 0", `{"line":0}`},
 		{"a rule id with a space", `{"ruleId":"body budget"}`},
 		{"an empty message", `{"message":""}`},
+		{"a suppression with no reason", `{"suppressed":{}}`},
+		{"a suppression with an empty reason", `{"suppressed":{"reason":""}}`},
+		{"a suppression with another key", `{"suppressed":{"reason":"r","by":"someone"}}`},
+		{"a suppression that is a string", `{"suppressed":"r"}`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			payload := finding(c.edit)
