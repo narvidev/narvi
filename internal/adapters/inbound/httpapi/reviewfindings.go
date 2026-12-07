@@ -214,8 +214,8 @@ func RebutReviewFinding(sessions *postgres.SessionStore, prSessions *postgres.Gi
 // the system contradicting its own record. So this handler checks the
 // result instead: response.applied is false, response.message says
 // "recorded, not committed", and the finding is marked fix_recorded, a
-// status re-review reconciliation (internal/app/reviewcontext's
-// alreadyAnsweredStatuses) treats as still-open -- an honest update on re-detection, never a
+// status re-review reconciliation (ListOpenAndRebuttedReviewFindings)
+// treats as still-open -- an honest update on re-detection, never a
 // contradiction.
 //
 // The commit this creates is attributed to the ACTING maintainer's own
@@ -398,7 +398,7 @@ func ApplySuggestion(sessions *postgres.SessionStore, prSessions *postgres.GitHu
 		// re-review would then re-detect the SAME defect on the unchanged
 		// real head -- the system contradicting itself and, worse, a
 		// re-reviewing agent never even being told about it
-		// (the already-answered block excludes fix_applied).
+		// (ListOpenAndRebuttedReviewFindings excludes fix_applied).
 		// Instead: an honest "recorded, not committed" response, and the
 		// dedicated fix_recorded status re-review reconciliation treats as
 		// still-open -- see FindingStatusFixRecorded's own doc comment.

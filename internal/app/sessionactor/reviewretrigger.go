@@ -221,10 +221,6 @@ type reviewRetriggerDecision struct {
 	// (the Enqueue branch); nil otherwise, exactly like
 	// reviewDepthDecisionJSON.
 	knowledgeDecisionJSON []byte
-	// preparedEra (§30.8) is the era composeAutoRetriggerPrompt's
-	// already-answered block was read with, stamped onto the inserted
-	// turn's review_verdict_context (reviewverdict.Context.PreparedEra).
-	preparedEra *reviewverdict.PreparedEra
 }
 
 type reviewRetriggerAction int
@@ -305,7 +301,6 @@ func (a *Actor) handleReviewRetriggerDebounceTimer(ctx context.Context) error {
 			decision.reviewDepthDecisionJSON = composed.reviewDepthDecisionJSON
 			decision.triageModelID, decision.triageEffort = composed.modelID, composed.effort
 			decision.knowledgeDecisionJSON = composed.knowledgeDecisionJSON
-			decision.preparedEra = composed.preparedEra
 		}
 	}
 
@@ -333,7 +328,6 @@ type composedReviewTurn struct {
 	modelID                 *string
 	effort                  *string
 	knowledgeDecisionJSON   []byte
-	preparedEra             *reviewverdict.PreparedEra
 }
 
 // composeReviewTurn decides the depth of a review turn this package
@@ -445,7 +439,7 @@ func (a *Actor) composeReviewTurn(ctx context.Context, repoFullName string, prNu
 	// block's own doc comment) -- reviewCtx.DeepPath/
 	// ReviewCostBudgetUSD must already reflect the FLOORED depth
 	// this turn is about to persist before its own prompt renders.
-	out.prompt, out.knowledgeDecisionJSON, out.preparedEra = a.composeAutoRetriggerPrompt(ctx, repoFullName, prNumber, reviewCtx, baseText, archTagStrings, archRoots)
+	out.prompt, out.knowledgeDecisionJSON = a.composeAutoRetriggerPrompt(ctx, repoFullName, prNumber, reviewCtx, baseText, archTagStrings, archRoots)
 	out.reviewCtx = reviewCtx
 	return out
 }
@@ -874,7 +868,6 @@ func (a *Actor) finishReviewRetrigger(ctx context.Context, decision *reviewRetri
 					BaseSHA:       reviewCtx.BaseSHA,
 					AncestorChain: reviewCtx.AncestorChain,
 					PolicyVersion: reviewCtx.PolicyVersion,
-					PreparedEra:   decision.preparedEra,
 				})
 				if verdictContextErr != nil {
 					a.logger.Warn("sessionactor: review_retrigger_debounce: marshal review verdict context failed, turn will carry review_head_sha but no review_verdict_context",
@@ -1002,7 +995,7 @@ func (a *Actor) reviewSessionHasAwaitingApprovalPlan(ctx context.Context, tx pgx
 // to persist onto decision.knowledgeDecisionJSON, exactly like
 // reviewDepthDecisionJSON's own identical "computed here, stored on
 // decision" shape.
-func (a *Actor) composeAutoRetriggerPrompt(ctx context.Context, repoFullName string, prNumber int32, reviewCtx review.PreFetchedContext, baseText string, archTags, archRoots []string) (string, []byte, *reviewverdict.PreparedEra) {
+func (a *Actor) composeAutoRetriggerPrompt(ctx context.Context, repoFullName string, prNumber int32, reviewCtx review.PreFetchedContext, baseText string, archTags, archRoots []string) (string, []byte) {
 	var blocks reviewcontext.ReviewPromptBlocks
 	advisory := reviewcontext.FetchFalsePositivePatterns(ctx, a.logger, a.stores.falsePositivePattern, repoFullName)
 	blocks.Advisory = advisory
@@ -1035,9 +1028,8 @@ func (a *Actor) composeAutoRetriggerPrompt(ctx context.Context, repoFullName str
 	// (§31.2's own "instrumented trigger"): the token gauge, mirrors
 	// handler.go's own identical call site.
 	reviewcontext.RecordKnowledgeBlockTokens(ctx, advisory, archBlock)
-	var preparedEra *reviewverdict.PreparedEra
-	blocks.AlreadyAnswered, preparedEra = reviewcontext.FetchAlreadyAnswered(ctx, a.logger, a.stores.reviewFinding, repoFullName, prNumber, reviewCtx.ChangedPaths, reviewCtx.DiffTruncated)
-	return reviewcontext.ComposeReviewTurnPrompt(blocks, baseText, reviewCtx), knowledgeDecisionJSON, preparedEra
+	blocks.AlreadyAnswered = reviewcontext.FetchAlreadyAnswered(ctx, a.logger, a.stores.reviewFinding, repoFullName, prNumber, reviewCtx.ChangedPaths, reviewCtx.DiffTruncated)
+	return reviewcontext.ComposeReviewTurnPrompt(blocks, baseText, reviewCtx), knowledgeDecisionJSON
 }
 
 // insertAutoRetriggerTurn is §24.3 step 4's own turn creation -- CANNOT

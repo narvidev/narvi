@@ -78,18 +78,14 @@ func TestGitHubIntegration_MentionPromptIsTheSharedComposition(t *testing.T) {
 				Severity:     "medium",
 				FilePath:     "internal/live.go",
 				Description:  "The retry loop has no upper bound.",
-				LiveSighting: true, // published by a live verdict
-			}
-			// A verdict stored in shadow mode is never read back as prior
-			// knowledge: seed it with live egress on. The finding is
-			// published after the promotion too: one only shadow saw is not
-			// part of the live era, and the already-answered block leaves it
-			// out (§30.8).
-			if _, err := repoSettings.UpsertLiveEgressEnabled(ctx, repoFullName, true); err != nil {
-				t.Fatalf("enable live egress: %v", err)
 			}
 			if _, err := findings.Upsert(ctx, finding); err != nil {
 				t.Fatalf("seed review finding: %v", err)
+			}
+			// A verdict stored in shadow mode is never read back as prior
+			// knowledge: seed it with live egress on.
+			if _, err := repoSettings.UpsertLiveEgressEnabled(ctx, repoFullName, true); err != nil {
+				t.Fatalf("enable live egress: %v", err)
 			}
 			decision := reviewpost.ArchDecision{Decision: "Retries live in one helper.", RejectedAlternative: "A loop per call site.", ConventionConformance: "Follows the timeout table."}
 			const otherPR = prNumber + 100

@@ -968,11 +968,8 @@ func NewHandler(coalescer *SessionCoalescer, deliveries *postgres.WebhookDeliver
 		// prCtx.ChangedPaths is only known now, after the diff fetch
 		// above, and §22.1.2's retirement check needs it. Its place in the
 		// text is the composition's, not this fetch's.
-		// preparedEra (§30.8) is the era the block was read with, stamped
-		// on the turn's review_verdict_context below.
-		var preparedEra *domainreviewverdict.PreparedEra
 		if cfg.ReviewFindings != nil {
-			blocks.AlreadyAnswered, preparedEra = reviewcontext.FetchAlreadyAnswered(ctx, logger, cfg.ReviewFindings, m.RepoFullName, m.PRNumber, prCtx.ChangedPaths, prCtx.DiffTruncated)
+			blocks.AlreadyAnswered = reviewcontext.FetchAlreadyAnswered(ctx, logger, cfg.ReviewFindings, m.RepoFullName, m.PRNumber, prCtx.ChangedPaths, prCtx.DiffTruncated)
 		}
 		if havePrCtx {
 			m.CommentBody = reviewcontext.ComposeReviewTurnPrompt(blocks, m.CommentBody, prCtx)
@@ -1015,7 +1012,6 @@ func NewHandler(coalescer *SessionCoalescer, deliveries *postgres.WebhookDeliver
 			BaseSHA:       prCtx.BaseSHA,
 			AncestorChain: prCtx.AncestorChain,
 			PolicyVersion: prCtx.PolicyVersion,
-			PreparedEra:   preparedEra,
 		})
 		if verdictContextErr != nil {
 			logger.Warn("github: marshal review verdict context failed, turn will carry review_head_sha but no review_verdict_context", "error", verdictContextErr, "repo", m.RepoFullName, "pr_number", m.PRNumber)

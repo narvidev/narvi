@@ -1,59 +1,20 @@
 package reviewpost
 
-import (
-	"time"
-
-	"github.com/narvidev/narvi/internal/domain/review"
-)
+import "github.com/narvidev/narvi/internal/domain/review"
 
 // StoredFinding is one review_findings row as the open-findings tally reads
-// it: the finding as last published, its stored lifecycle status, and the
-// moment the live era is judged by. Callers convert the store's rows into
-// it (internal/app/reviewverdict's StoredFindingsFromRows); this package
-// does no I/O.
+// it: the finding as last published, and its stored lifecycle status.
+// Callers convert the store's rows into it (internal/app/reviewverdict's
+// StoredFindingsFromRows); this package does no I/O.
 type StoredFinding struct {
 	Finding
 	Status FindingStatus
-	// RebuttalText is the maintainer's rebuttal, nil when there is none.
-	RebuttalText *string
-	// LiveSeenAt is when a verdict that was not suppressed in shadow last
-	// published this finding (review_findings.live_seen_at), the zero time
-	// when none ever did.
-	LiveSeenAt time.Time
-}
-
-// LiveEra is when a repository's live era began: its last promotion out of
-// shadow (repo_settings.live_egress_promoted_at, §30.8). The zero value is
-// no fence: every finding is part of the current era. It is the era of a
-// repository in shadow now (never promoted, or demoted since), and of a
-// verdict recorded as shadow (its attempt prepared before the current
-// promotion, or NARVI_SHADOW_MODE on), whose output is suppressed anyway.
-type LiveEra struct {
-	Since time.Time
-}
-
-// InLiveEra returns the rows of the repository's live era (§30.8 and
-// §26.1, docs/DECISIONS.md), in order: with a fence, only a finding a
-// verdict not suppressed in shadow published at or after the promotion
-// (LiveSeenAt). A finding only shadow saw -- or only suppressed verdicts,
-// as under NARVI_SHADOW_MODE on an activated repository -- is dropped: its
-// text, severity and existence never reach a customer-visible surface
-// after promotion, and it counts for neither the class nor eligibility.
-// With no fence (a repository in shadow now) every row is kept. Nothing is
-// rewritten here: a rebuttal recorded before the promotion is cleared in
-// the store by the live sighting that brings its finding into the era
-// (UpsertReviewFinding), so the stored row, the readout and the tally
-// agree. The tally, the findings view and the re-review prompt's
-// already-answered block all read their rows through this one function.
-func InLiveEra(rows []StoredFinding, era LiveEra) []StoredFinding {
-	out := make([]StoredFinding, 0, len(rows))
-	for _, r := range rows {
-		if !era.Since.IsZero() && (r.LiveSeenAt.IsZero() || r.LiveSeenAt.Before(era.Since)) {
-			continue
-		}
-		out = append(out, r)
-	}
-	return out
+	// LiveReported is whether a verdict that was not suppressed in shadow
+	// ever published this finding (review_findings.live_seen_at, §30.8).
+	// Display only: it decides whether a live comment may quote the
+	// finding's text (FindingsView.ForLiveDelivery), never whether the
+	// finding counts.
+	LiveReported bool
 }
 
 // OpenFindingTally is TallyOpenFindings' result: the open findings by
@@ -78,9 +39,9 @@ func (t OpenFindingTally) Blocking() int {
 }
 
 // TallyOpenFindings is the one definition of "a pull request's open
-// findings" (§26.1): every row of the repository's live era (InLiveEra)
-// whose status still blocks merge (FindingStatus.BlocksMerge, which has no
-// other caller), counted by its severity. A verdict's class reads it inside the verdict's own
+// findings" (§26.1): every row whose status still blocks merge
+// (FindingStatus.BlocksMerge, which has no other caller), counted by its
+// severity. A verdict's class reads it inside the verdict's own
 // transaction, after the verdict's findings are upserted (BuildFindingsView,
 // from the verdict endpoint), and the decision inbox and the merge path
 // read it live (internal/app/reviewverdict.CountOpenFindings), so the
@@ -88,9 +49,9 @@ func (t OpenFindingTally) Blocking() int {
 // does not recognize counts as high, never as low (review/doc.go's
 // fail-conservative policy). A row with no source recorded is never an
 // unverified addition.
-func TallyOpenFindings(rows []StoredFinding, era LiveEra) OpenFindingTally {
+func TallyOpenFindings(rows []StoredFinding) OpenFindingTally {
 	t := OpenFindingTally{Open: review.OpenFindings{Known: true}}
-	for _, r := range InLiveEra(rows, era) {
+	for _, r := range rows {
 		if !r.Status.BlocksMerge() {
 			continue
 		}
@@ -125,8 +86,13 @@ type FindingsView struct {
 	NotCounted map[string]FindingStatus
 	// CarriedOver is every stored finding the tally counts that this
 	// verdict did not report, in the store's order (first seen first): the
-	// open findings a re-review was told not to re-report.
+	// open findings a re-review was told not to re-report -- those the
+	// comment quotes.
 	CarriedOver []StoredFinding
+	// Withheld counts, by severity, the carried-over findings the comment
+	// counts but does not quote (ForLiveDelivery): zero unless the view is
+	// for a live delivery.
+	Withheld review.OpenFindings
 	// Tally is the count the verdict's class reads (VerdictInput.OpenFindings
 	// takes Tally.Open).
 	Tally OpenFindingTally
@@ -134,14 +100,10 @@ type FindingsView struct {
 
 // BuildFindingsView builds the FindingsView for a verdict that reported
 // reported, over stored, every review_findings row of the pull request read
-// after reported was upserted, as the repository's live era sees them
-// (InLiveEra): a finding outside the era is neither counted nor carried
-// over. A reported finding
-// with no row in the era -- which the endpoint's order never produces --
-// counts as open, since nothing has resolved it: the view never counts less
-// than the verdict reported.
-func BuildFindingsView(reported []Finding, stored []StoredFinding, era LiveEra) FindingsView {
-	stored = InLiveEra(stored, era)
+// after reported was upserted. A reported finding with no stored row --
+// which the endpoint's order never produces -- counts as open, since nothing
+// has resolved it: the view never counts less than the verdict reported.
+func BuildFindingsView(reported []Finding, stored []StoredFinding) FindingsView {
 	view := FindingsView{Reported: reported}
 	byHash := make(map[string]FindingStatus, len(stored))
 	for _, s := range stored {
@@ -167,7 +129,37 @@ func BuildFindingsView(reported []Finding, stored []StoredFinding, era LiveEra) 
 			view.CarriedOver = append(view.CarriedOver, s)
 		}
 	}
-	// rows is already in the era; the zero era applies no second fence.
-	view.Tally = TallyOpenFindings(rows, LiveEra{})
+	view.Tally = TallyOpenFindings(rows)
 	return view
+}
+
+// ForLiveDelivery is the view for a comment that will be delivered live --
+// its verdict not suppressed in shadow (§30.8). A carried-over finding no
+// live verdict has reported (LiveReported false: recorded by shadow reviews
+// only) is never quoted on a customer-visible surface: it leaves CarriedOver
+// and is counted in Withheld by severity instead (an unrecognized severity
+// as high, as the tally counts it), so the comment gives one line with
+// those counts and no reviewer text. Nothing else changes: the tally, and
+// with it the class, its blocker count and the risk label, still count
+// every open finding, and a finding this verdict reported is its own text,
+// always shown.
+func (v FindingsView) ForLiveDelivery() FindingsView {
+	out := v
+	out.CarriedOver = nil
+	out.Withheld = review.OpenFindings{Known: true}
+	for _, f := range v.CarriedOver {
+		if f.LiveReported {
+			out.CarriedOver = append(out.CarriedOver, f)
+			continue
+		}
+		switch f.Severity {
+		case review.RiskLevelLow:
+			out.Withheld.Low++
+		case review.RiskLevelMedium:
+			out.Withheld.Medium++
+		default:
+			out.Withheld.High++
+		}
+	}
+	return out
 }

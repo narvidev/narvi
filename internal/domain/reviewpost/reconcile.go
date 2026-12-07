@@ -28,8 +28,8 @@ type ReconciledFinding struct {
 	Description  string
 	// Status is FindingStatusOpen, FindingStatusRebutted, or
 	// FindingStatusFixRecorded -- the three statuses reviewcontext's own
-	// already-answered block keeps (alreadyAnsweredStatuses, its own doc
-	// comment). "open" is included deliberately, so a NOT-yet-rebutted
+	// ListOpenAndRebuttedReviewFindings query actually selects (its own
+	// doc comment). "open" is included deliberately, so a NOT-yet-rebutted
 	// finding still reads as "already reported, no need to raise it again
 	// as if it were brand new" -- distinct from "already RESOLVED", which
 	// only FindingStatusRebutted claims. FindingStatusFixRecorded is

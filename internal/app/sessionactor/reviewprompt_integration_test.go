@@ -56,9 +56,6 @@ func TestReviewRetriggerDebounceTimer_PromptIsTheSharedComposition(t *testing.T)
 		Severity:     "medium",
 		FilePath:     "internal/foo/bar.go",
 		Description:  "The retry loop has no upper bound.",
-		// Published by a live verdict: the fixture's repository is live,
-		// and the block lists only the live era's findings (§30.8).
-		LiveSighting: true,
 	}
 	if _, err := narvipg.NewReviewFindingStore(pool).Upsert(ctx, finding); err != nil {
 		t.Fatalf("seed review finding: %v", err)

@@ -106,14 +106,16 @@ RETURNING *;
 -- The verdict endpoint's first statement in its transaction (§26.1): a
 -- transaction-scoped advisory lock keyed on (repository, pull request), so
 -- two overlapping verdict posts for one pull request serialize and the
--- later one counts the earlier one's findings. The two-int4 form, whose key
--- space never overlaps the single-bigint keys the session actors' ownership
--- locks take (Postgres keeps the two forms apart); two repositories whose
--- names hash alike only serialize their posts for the same PR number. Held
--- until the transaction commits or rolls back. Only this endpoint takes it,
--- always before any other lock its transaction takes, so no transaction
--- ever holds another lock while waiting for it, and no wait cycle can
--- include it.
+-- later one counts the earlier one's findings. It serializes verdict posts
+-- for one pull request and nothing else: no other writer takes it --
+-- Activate, a rebuttal, a fix's status write and every other review_findings
+-- write proceed without it. The two-int4 form, whose key space never
+-- overlaps the single-bigint keys the session actors' ownership locks take
+-- (Postgres keeps the two forms apart); two repositories whose names hash
+-- alike only serialize their posts for the same PR number. Held until the
+-- transaction commits or rolls back. Taken before any other lock the
+-- transaction takes, by this endpoint alone, so no transaction ever holds
+-- another lock while waiting for it, and no wait cycle can include it.
 SELECT pg_advisory_xact_lock(hashtext(sqlc.arg(repo_full_name)::text), sqlc.arg(pr_number)::int4);
 
 -- name: GetLatestReviewVerdict :one

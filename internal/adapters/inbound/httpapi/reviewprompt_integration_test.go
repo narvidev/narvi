@@ -4,13 +4,11 @@ package httpapi_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -67,18 +65,14 @@ func TestRetriggerReview_PromptIsTheSharedComposition(t *testing.T) {
 		Severity:     "medium",
 		FilePath:     "internal/live.go",
 		Description:  "The retry loop has no upper bound.",
-		LiveSighting: true, // published by a live verdict
-	}
-	// A verdict stored while the repository is in shadow mode is never
-	// read back as prior knowledge (suppressed_in_shadow): seed it live.
-	// The finding is published after the promotion too: one only shadow
-	// saw is not part of the live era, and the already-answered block
-	// leaves it out (§30.8).
-	if _, err := rig.repoSettings.UpsertLiveEgressEnabled(ctx, repoFullName, true); err != nil {
-		t.Fatalf("enable live egress: %v", err)
 	}
 	if _, err := rig.reviewFindings.Upsert(ctx, finding); err != nil {
 		t.Fatalf("seed review finding: %v", err)
+	}
+	// A verdict stored while the repository is in shadow mode is never
+	// read back as prior knowledge (suppressed_in_shadow): seed it live.
+	if _, err := rig.repoSettings.UpsertLiveEgressEnabled(ctx, repoFullName, true); err != nil {
+		t.Fatalf("enable live egress: %v", err)
 	}
 	decision := reviewpost.ArchDecision{Decision: "Retries live in one helper.", RejectedAlternative: "A loop per call site.", ConventionConformance: "Follows the timeout table."}
 	otherPR := prNumber + 100
@@ -108,22 +102,8 @@ func TestRetriggerReview_PromptIsTheSharedComposition(t *testing.T) {
 	}
 	var prompt string
 	var depth *string
-	var storedContext []byte
-	if err := rig.pool.QueryRow(ctx, `SELECT prompt, review_depth, review_verdict_context FROM turns WHERE session_id = $1`, session.ID).Scan(&prompt, &depth, &storedContext); err != nil {
+	if err := rig.pool.QueryRow(ctx, `SELECT prompt, review_depth FROM turns WHERE session_id = $1`, session.ID).Scan(&prompt, &depth); err != nil {
 		t.Fatalf("query turn: %v", err)
-	}
-	// §30.8: the turn carries the era its already-answered block was read
-	// with -- here the repository's promotion.
-	var recorded reviewverdict.Context
-	if err := json.Unmarshal(storedContext, &recorded); err != nil {
-		t.Fatalf("decode the turn's review context: %v", err)
-	}
-	var promotedAt time.Time
-	if err := rig.pool.QueryRow(ctx, `SELECT live_egress_promoted_at FROM repo_settings WHERE repo_full_name = $1`, repoFullName).Scan(&promotedAt); err != nil {
-		t.Fatalf("read the promotion: %v", err)
-	}
-	if recorded.PreparedEra == nil || recorded.PreparedEra.LiveSince == nil || !recorded.PreparedEra.LiveSince.Equal(promotedAt) {
-		t.Errorf("turn's prepared era = %+v, want the repository's promotion %v", recorded.PreparedEra, promotedAt)
 	}
 	if depth == nil || *depth != string(domainreviewtriage.DepthLight) {
 		t.Fatalf("turn's review depth = %v, want light (a one-file diff with no deep signal)", depth)

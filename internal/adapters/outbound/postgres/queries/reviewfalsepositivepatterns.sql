@@ -40,9 +40,8 @@ SELECT * FROM review_false_positive_patterns WHERE id = $1 AND repo_full_name = 
 -- name: ListActiveFalsePositivePatterns :many
 -- §22.3's own advisory-injection read: every currently-active (not
 -- retired) pattern for one repo, oldest-first (a stable, deterministic
--- order, mirroring the already-answered block's own identical
--- "byte-for-byte-repeatable render" reasoning, reviewpost.
--- RenderAlreadyAnsweredFacts).
+-- order, mirroring ListOpenAndRebuttedReviewFindings' own identical
+-- "byte-for-byte-repeatable render" reasoning, reviewfindings.sql).
 SELECT * FROM review_false_positive_patterns
 WHERE repo_full_name = $1 AND retired_at IS NULL
 ORDER BY created_at ASC;

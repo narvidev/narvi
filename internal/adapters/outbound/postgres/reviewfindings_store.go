@@ -55,24 +55,22 @@ func (s *ReviewFindingStore) Get(ctx context.Context, repoFullName string, prNum
 	})
 }
 
-// ListAllForPR returns EVERY finding ever posted for one PR, regardless of
-// status, oldest-first -- the merge readout's own collapsed appendix
-// (§26.1 item 5, §12.2 item 2), unlike the re-review prompt's narrower
-// already-answered scope (internal/app/reviewcontext, over ListWithLiveEra).
-func (s *ReviewFindingStore) ListAllForPR(ctx context.Context, repoFullName string, prNumber int32) ([]sqlcgen.ReviewFinding, error) {
-	return s.q.ListAllReviewFindingsForPR(ctx, sqlcgen.ListAllReviewFindingsForPRParams{
+// ListOpenAndRebutted returns every 'open'/'rebutted' finding for one PR,
+// oldest-first -- internal/app/reviewcontext's own re-review reconciliation
+// read (§22.1).
+func (s *ReviewFindingStore) ListOpenAndRebutted(ctx context.Context, repoFullName string, prNumber int32) ([]sqlcgen.ReviewFinding, error) {
+	return s.q.ListOpenAndRebuttedReviewFindings(ctx, sqlcgen.ListOpenAndRebuttedReviewFindingsParams{
 		RepoFullName: repoFullName,
 		PrNumber:     prNumber,
 	})
 }
 
-// ListWithLiveEra returns every finding of one PR, oldest-first, each with
-// its repository's live era (repo_settings.live_egress_promoted_at, NULL
-// while the repository is in shadow), read in one statement -- the one read
-// behind a PR's open findings (§26.1, §30.8): see
-// ListReviewFindingsForPRWithLiveEra's own doc comment.
-func (s *ReviewFindingStore) ListWithLiveEra(ctx context.Context, repoFullName string, prNumber int32) ([]sqlcgen.ListReviewFindingsForPRWithLiveEraRow, error) {
-	return s.q.ListReviewFindingsForPRWithLiveEra(ctx, sqlcgen.ListReviewFindingsForPRWithLiveEraParams{
+// ListAllForPR returns EVERY finding ever posted for one PR, regardless of
+// status, oldest-first -- the merge readout's own collapsed appendix
+// (§26.1 item 5, §12.2 item 2), unlike ListOpenAndRebutted's own narrower
+// re-review-reconciliation scope above.
+func (s *ReviewFindingStore) ListAllForPR(ctx context.Context, repoFullName string, prNumber int32) ([]sqlcgen.ReviewFinding, error) {
+	return s.q.ListAllReviewFindingsForPR(ctx, sqlcgen.ListAllReviewFindingsForPRParams{
 		RepoFullName: repoFullName,
 		PrNumber:     prNumber,
 	})

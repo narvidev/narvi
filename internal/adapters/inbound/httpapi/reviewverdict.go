@@ -798,7 +798,9 @@ func PostReviewVerdict(
 		// here, so the later one's count (read below, after its own
 		// upserts) includes every finding the earlier one upserted: the
 		// class is never laxer than the live count, concurrent posts
-		// included. Lock order in this transaction, which never varies:
+		// included. It serializes verdict posts for this pull request and
+		// nothing else: Activate, a rebuttal and every other write proceed
+		// without it. Lock order in this transaction, which never varies:
 		//   1. this per-pull-request advisory lock (transaction-scoped,
 		//      the two-int4 key space, taken by this endpoint alone);
 		//   2. review_findings rows (the upserts below);
@@ -818,24 +820,18 @@ func PostReviewVerdict(
 			return
 		}
 
-		// §30.8's epoch discipline, after the lock so no promotion or
-		// demotion can slip between this decision and the writes below: the
-		// verdict acts live only when the deployment is not in shadow mode,
-		// the pull request's repository is live now, and this attempt was
-		// prepared in the repository's current live era (its turn's stamp,
-		// appreviewverdict.AttemptEgress). Otherwise every write below is a
-		// shadow decision -- the review_verdicts row stamped suppressed, the
-		// verdict, review-check and auto-fix outbox rows forced suppressed
-		// whatever the session's repositories say, so they settle in the
-		// ledger and never reach GitHub -- and the findings are counted with
-		// no fence, as a shadow review counts them, and sighted only as
-		// shadow (no live_seen_at). An attempt prepared in shadow may have
-		// told its reviewer not to report again a finding only shadow saw;
-		// the first live verdict comes from an attempt prepared live, whose
-		// already-answered block is fenced, so it reports again what it
-		// still sees.
-		attemptLive, attemptEra := appreviewverdict.AttemptEgress(ctx, repoSettings.WithTx(tx), platformShadow, prSession.RepoFullName, verdictContext, attributed.CreatedAt.Time)
-		outboxTx := outbox.WithTx(tx).WithForcedShadow(!attemptLive)
+		// §30.8: whether this verdict's comment will be delivered live,
+		// resolved once, here, exactly as its outbox rows resolve it (the
+		// session's repositories and NARVI_SHADOW_MODE). The comment is
+		// rendered for that delivery -- a live one never quotes a
+		// carried-over finding no live verdict has reported -- and every
+		// outbox row below is stamped from this one decision (forced
+		// suppressed when it is shadow), so a promotion committed between
+		// two reads cannot deliver live a comment rendered for shadow. A live
+		// delivery also records each finding it publishes as reported live
+		// (live_seen_at, display only: nothing counts by it).
+		deliveredShadow := outbox.WithTx(tx).ResolveEffectiveMode(ctx, sessionID)
+		outboxTx := outbox.WithTx(tx).WithForcedShadow(deliveredShadow)
 
 		findingsTx := reviewFindings.WithTx(tx)
 		findingIdentityHashes := make([]string, 0, len(findings))
@@ -855,10 +851,7 @@ func PostReviewVerdict(
 				// both describe this, the finding's latest publication.
 				ReportedSource: nonEmptyColumn(string(f.Source)),
 				AdditionCheck:  nonEmptyColumn(string(f.AdditionCheck)),
-				// §30.8: only a live verdict's publication brings a finding
-				// into the live era (live_seen_at), and it clears a
-				// rebuttal recorded before the promotion.
-				LiveSighting: attemptLive,
+				LiveReported:   !deliveredShadow,
 			}); upsertErr != nil {
 				logger.Error("httpapi: review-verdict: upsert review finding failed", "error", upsertErr)
 				writeError(w, http.StatusInternalServerError, "internal error")
@@ -881,19 +874,13 @@ func PostReviewVerdict(
 		// agree with eligibility's own count at post time; afterwards that
 		// live count can only fall. A failed read rolls back, like every
 		// other store error here.
-		//
-		// §30.8: a live verdict counts and shows only the live era's
-		// findings, those a live verdict published since the promotion
-		// (reviewpost.InLiveEra over attemptEra, decided above): a finding
-		// only shadow saw reaches no part of it. A shadow verdict counts
-		// every finding, with no fence.
-		storedFindings, _, readErr := appreviewverdict.ReadStoredFindings(ctx, findingsTx, prSession.RepoFullName, prSession.PrNumber)
+		storedFindings, readErr := appreviewverdict.ReadStoredFindings(ctx, findingsTx, prSession.RepoFullName, prSession.PrNumber)
 		if readErr != nil {
 			logger.Error("httpapi: review-verdict: read the pull request's review findings failed", "error", readErr)
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
-		findingsView := reviewpost.BuildFindingsView(findings, storedFindings, attemptEra)
+		findingsView := reviewpost.BuildFindingsView(findings, storedFindings)
 		input.OpenFindings = findingsView.Tally.Open
 		verdict, shippable := reviewpost.BuildVerdict(input)
 
@@ -904,7 +891,15 @@ func PostReviewVerdict(
 		// REQUEST_CHANGES for an open high finding, which it opted into.
 		event := reviewpost.ComputeFormalReviewEvent(verdict.Shippable, verdict.RiskLevel, blockOnHighRisk)
 		syncedLabel := reviewpost.RiskLabel(verdict.RiskLevel)
-		body := reviewpost.RenderVerdictComment(verdict, shippable, findingsView, input.Digest, req.Summary, botHandle, syncedLabel)
+		// §30.8: the class, its blocker count and the label count every
+		// open finding, shadow-era ones included; only the comment's
+		// carried-over list changes for a live delivery, which shows a
+		// finding no live verdict has reported as a count, never its text.
+		rendered := findingsView
+		if !deliveredShadow {
+			rendered = findingsView.ForLiveDelivery()
+		}
+		body := reviewpost.RenderVerdictComment(verdict, shippable, rendered, input.Digest, req.Summary, botHandle, syncedLabel)
 
 		payload, err := json.Marshal(githubapi.VerdictPayload{
 			Owner:     owner,
@@ -955,7 +950,7 @@ func PostReviewVerdict(
 		// an unpersisted verdict.
 		if verdictHeadSHA == "" {
 			logger.Warn("httpapi: review-verdict: no review head sha on record, skipping review_verdicts insert", "repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
-		} else if _, insertErr := appreviewverdict.Insert(ctx, reviewVerdicts.WithTx(tx), repoSettings.WithTx(tx), platformShadow || !attemptLive, prSession.RepoFullName, prSession.PrNumber, verdictHeadSHA, sessionID, verdict, input.Digest, reviewDepth, input.CounterReview, input.FactCheck, input.FactCheckKilled, secondFactCheck, archDecisionTags, archDecisionRoots, knowledgeMode, knowledgeInfluenced, verdictContext, attemptID); insertErr != nil {
+		} else if _, insertErr := appreviewverdict.Insert(ctx, reviewVerdicts.WithTx(tx), repoSettings.WithTx(tx), platformShadow, prSession.RepoFullName, prSession.PrNumber, verdictHeadSHA, sessionID, verdict, input.Digest, reviewDepth, input.CounterReview, input.FactCheck, input.FactCheckKilled, secondFactCheck, archDecisionTags, archDecisionRoots, knowledgeMode, knowledgeInfluenced, verdictContext, attemptID); insertErr != nil {
 			logger.Error("httpapi: review-verdict: insert review_verdicts row failed", "error", insertErr)
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return

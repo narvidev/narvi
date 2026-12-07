@@ -1,13 +1,13 @@
 -- Reverses the review_findings_live_seen_at up. With the column goes the
--- record of which findings a live verdict published; the rows stay.
+-- record of which findings a live verdict reported, display data only; the
+-- rows, their statuses and every count stay.
 --
--- RUN IT WITH THE CONTROL PLANE SCALED TO ZERO, then deploy a binary
--- without this version. Do not run it against live pods of a binary that
--- carries it: its upsert and every read that returns a whole finding row
--- name the column, so each fails with SQLSTATE 42703 until the older
--- binary replaces the pod; and a pod that restarts first applies this
--- version again at boot. Guarded: IF EXISTS, so it also runs when the
--- column is already gone. A catalog change that rewrites nothing, under
--- ACCESS EXCLUSIVE on review_findings for the file's one implicit
--- transaction.
+-- RUN IT WITH THE CONTROL PLANE SCALED TO ZERO, then deploy a binary without
+-- this version. Do not run it against live pods of a binary that carries it:
+-- its upsert and every read that returns a whole finding row name the
+-- column, so each fails with SQLSTATE 42703 until the older binary replaces
+-- the pod; and a pod that restarts first applies this version again at boot.
+-- Guarded: IF EXISTS, so it also runs when the column is already gone. A
+-- catalog change that rewrites nothing, under ACCESS EXCLUSIVE on
+-- review_findings for the file's one implicit transaction.
 ALTER TABLE review_findings DROP COLUMN IF EXISTS live_seen_at;

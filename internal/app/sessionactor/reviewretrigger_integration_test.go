@@ -577,9 +577,6 @@ func TestReviewRetriggerDebounceTimer_Enqueue_PromptIncludesFalsePositiveAdvisor
 		Severity:     "medium",
 		FilePath:     "internal/foo/bar.go",
 		Description:  wantFindingDescription,
-		// Published by a live verdict: the fixture's repository is live,
-		// and the block lists only the live era's findings (§30.8).
-		LiveSighting: true,
 	}); err != nil {
 		t.Fatalf("seed review finding: %v", err)
 	}

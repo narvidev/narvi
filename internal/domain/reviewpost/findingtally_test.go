@@ -3,7 +3,6 @@ package reviewpost_test
 import (
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
@@ -65,7 +64,7 @@ func TestTallyOpenFindings(t *testing.T) {
 		for _, sv := range severities {
 			for _, so := range sources {
 				name := string(st.status) + "/" + string(sv.severity) + "/" + so.name
-				got := reviewpost.TallyOpenFindings([]reviewpost.StoredFinding{stored("a", st.status, sv.severity, so.source, so.check)}, reviewpost.LiveEra{})
+				got := reviewpost.TallyOpenFindings([]reviewpost.StoredFinding{stored("a", st.status, sv.severity, so.source, so.check)})
 				want := reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true}}
 				if st.counts {
 					want.Open = sv.want
@@ -84,7 +83,7 @@ func TestTallyOpenFindings(t *testing.T) {
 	}
 
 	t.Run("no rows is a count of nothing, still read", func(t *testing.T) {
-		got := reviewpost.TallyOpenFindings(nil, reviewpost.LiveEra{})
+		got := reviewpost.TallyOpenFindings(nil)
 		if want := (reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true}}); got != want {
 			t.Errorf("TallyOpenFindings(nil) = %+v, want %+v", got, want)
 		}
@@ -96,8 +95,7 @@ func TestTallyOpenFindings(t *testing.T) {
 			stored("c", reviewpost.FindingStatusRebutted, review.RiskLevelHigh, "", ""),
 			stored("d", reviewpost.FindingStatusOpen, review.RiskLevelLow, "", ""),
 			stored("e", reviewpost.FindingStatusOpen, review.RiskLevelMedium, reviewpost.FindingSourceCounterReview, reviewpost.AdditionChecked),
-		}, reviewpost.LiveEra{})
-
+		})
 		want := reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, High: 1, Medium: 1, Low: 2}, UnverifiedAdditions: 1}
 		if got != want || got.Blocking() != 4 {
 			t.Errorf("TallyOpenFindings() = %+v (blocking %d), want %+v (blocking 4)", got, got.Blocking(), want)
@@ -160,7 +158,7 @@ func TestBuildFindingsView(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			view := reviewpost.BuildFindingsView(tc.reported, tc.stored, reviewpost.LiveEra{})
+			view := reviewpost.BuildFindingsView(tc.reported, tc.stored)
 			if !reflect.DeepEqual(view.Reported, tc.reported) {
 				t.Errorf("Reported = %+v, want %+v", view.Reported, tc.reported)
 			}
@@ -183,74 +181,35 @@ func TestBuildFindingsView(t *testing.T) {
 	}
 }
 
-// TestInLiveEra pins the live era's one function (§30.8, §26.1): after a
-// promotion, only a finding a live verdict published at or after it
-// (LiveSeenAt) is kept -- a finding only shadow (or only suppressed
-// verdicts) saw, or last sighted live before the promotion, is dropped --
-// and nothing is rewritten: a stored rebuttal stands as stored, the store
-// having cleared any from before the era when a live sighting brought its
-// finding in. With no fence every row is kept as stored.
-func TestInLiveEra(t *testing.T) {
+// TestFindingsView_ForLiveDelivery pins the display rule (§30.8): for a
+// live delivery, a carried-over finding no live verdict has reported leaves
+// the quoted list and is counted by severity instead (an unrecognized one as
+// high); one a live verdict reported stays quoted; the tally -- the class,
+// its blocker count, the label -- is unchanged, and nothing is withheld from
+// a shadow delivery.
+func TestFindingsView_ForLiveDelivery(t *testing.T) {
 	t.Parallel()
 
-	promoted := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	before, after := promoted.Add(-time.Minute), promoted.Add(time.Minute)
-	text := "Handled elsewhere."
-	row := func(hash string, status reviewpost.FindingStatus, liveSeen time.Time) reviewpost.StoredFinding {
-		r := stored(hash, status, review.RiskLevelHigh, "", "")
-		r.LiveSeenAt = liveSeen
-		if status == reviewpost.FindingStatusRebutted {
-			r.RebuttalText = &text
-		}
-		return r
-	}
+	quoted := stored("quoted", reviewpost.FindingStatusOpen, review.RiskLevelMedium, "", "")
+	quoted.LiveReported = true
 	rows := []reviewpost.StoredFinding{
-		row("never-sighted-live", reviewpost.FindingStatusOpen, time.Time{}),
-		row("sighted-before-promotion", reviewpost.FindingStatusOpen, before),
-		row("at-promotion", reviewpost.FindingStatusOpen, promoted),
-		row("live-open", reviewpost.FindingStatusOpen, after),
-		row("live-rebuttal", reviewpost.FindingStatusRebutted, after),
+		stored("shadow-high", reviewpost.FindingStatusOpen, review.RiskLevelHigh, "", ""),
+		quoted,
+		stored("shadow-low", reviewpost.FindingStatusFixRecorded, review.RiskLevelLow, "", ""),
+		stored("shadow-unknown", reviewpost.FindingStatusOpen, "", "", ""),
 	}
-
-	got := reviewpost.InLiveEra(rows, reviewpost.LiveEra{Since: promoted})
-	if want := []reviewpost.StoredFinding{rows[2], rows[3], rows[4]}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("InLiveEra() = %+v, want the three rows a live verdict sighted at or after the promotion, as stored", got)
+	view := reviewpost.BuildFindingsView(nil, rows)
+	if len(view.CarriedOver) != 4 || view.Withheld.High+view.Withheld.Medium+view.Withheld.Low != 0 {
+		t.Fatalf("shadow view = carried %d, withheld %+v; want all four quoted, nothing withheld", len(view.CarriedOver), view.Withheld)
 	}
-	if all := reviewpost.InLiveEra(rows, reviewpost.LiveEra{}); !reflect.DeepEqual(all, rows) {
-		t.Errorf("InLiveEra() with no fence = %+v, want every row as stored", all)
+	live := view.ForLiveDelivery()
+	if len(live.CarriedOver) != 1 || live.CarriedOver[0].IdentityHash != "quoted" {
+		t.Errorf("live view quotes %+v, want only the finding a live verdict reported", live.CarriedOver)
 	}
-}
-
-// TestTallyAndView_LiveEra proves the tally and the findings view read
-// through the era: after a promotion, an open finding no live verdict has
-// published is neither counted nor carried over, while one a live verdict
-// published again counts; and with no fence -- a shadow verdict, or a
-// repository in shadow -- every open finding counts.
-func TestTallyAndView_LiveEra(t *testing.T) {
-	t.Parallel()
-
-	promoted := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	era := reviewpost.LiveEra{Since: promoted}
-	shadowOnly := stored("shadow-only", reviewpost.FindingStatusOpen, review.RiskLevelHigh, "", "")
-	if got := reviewpost.TallyOpenFindings([]reviewpost.StoredFinding{shadowOnly}, era); got.Blocking() != 0 {
-		t.Errorf("tally of a finding no live verdict published = %+v, want nothing", got)
+	if want := (review.OpenFindings{Known: true, High: 2, Low: 1}); live.Withheld != want {
+		t.Errorf("live view withholds %+v, want %+v", live.Withheld, want)
 	}
-	if view := reviewpost.BuildFindingsView(nil, []reviewpost.StoredFinding{shadowOnly}, era); len(view.CarriedOver) != 0 || view.Tally.Blocking() != 0 {
-		t.Errorf("view of a finding no live verdict published = carried %d, tally %+v; want neither", len(view.CarriedOver), view.Tally)
-	}
-	if got := reviewpost.TallyOpenFindings([]reviewpost.StoredFinding{shadowOnly}, reviewpost.LiveEra{}); got.Blocking() != 1 {
-		t.Errorf("tally of the same finding with no fence = %+v, want it counted", got)
-	}
-
-	sightedLive := shadowOnly
-	sightedLive.LiveSeenAt = promoted.Add(time.Minute)
-	if view := reviewpost.BuildFindingsView([]reviewpost.Finding{sightedLive.Finding}, []reviewpost.StoredFinding{sightedLive}, era); view.Tally.Open.High != 1 {
-		t.Errorf("a finding a live verdict published: tally %+v, want it counted", view.Tally)
-	}
-	carried := shadowOnly
-	carried.IdentityHash = "carried"
-	carried.LiveSeenAt = promoted.Add(time.Second)
-	if view := reviewpost.BuildFindingsView(nil, []reviewpost.StoredFinding{shadowOnly, carried}, era); len(view.CarriedOver) != 1 || view.CarriedOver[0].IdentityHash != "carried" {
-		t.Errorf("carried over = %+v, want only the finding sighted live", view.CarriedOver)
+	if live.Tally != view.Tally || live.Tally.Blocking() != 4 {
+		t.Errorf("live view tally = %+v, want the shadow view's, every open finding counted", live.Tally)
 	}
 }

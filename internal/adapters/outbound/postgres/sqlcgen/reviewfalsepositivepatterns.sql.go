@@ -75,9 +75,8 @@ ORDER BY created_at ASC
 
 // §22.3's own advisory-injection read: every currently-active (not
 // retired) pattern for one repo, oldest-first (a stable, deterministic
-// order, mirroring the already-answered block's own identical
-// "byte-for-byte-repeatable render" reasoning, reviewpost.
-// RenderAlreadyAnsweredFacts).
+// order, mirroring ListOpenAndRebuttedReviewFindings' own identical
+// "byte-for-byte-repeatable render" reasoning, reviewfindings.sql).
 func (q *Queries) ListActiveFalsePositivePatterns(ctx context.Context, repoFullName string) ([]ReviewFalsePositivePattern, error) {
 	rows, err := q.db.Query(ctx, listActiveFalsePositivePatterns, repoFullName)
 	if err != nil {

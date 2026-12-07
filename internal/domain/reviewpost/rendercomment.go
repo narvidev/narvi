@@ -136,9 +136,11 @@ import (
 // comment shows every finding its blocker counts, the appendix lists the
 // findings carried over from earlier verdicts under their own heading
 // (carriedOverHeading), and marks a reported finding the tally does not
-// count with its stored status (notCountedNote). The Risk bullet names the
-// reported risk beside the verdict's when an open finding raised it
-// (riskLine). A verdict with nothing carried over, nothing uncounted and a
+// count with its stored status (notCountedNote). For a comment delivered
+// live, a carried-over finding no live verdict has reported is one line of
+// counts, never its text (FindingsView.ForLiveDelivery, §30.8). The Risk
+// bullet names the reported risk beside the verdict's when an open finding
+// raised it (riskLine). A verdict with nothing carried over, nothing uncounted and a
 // risk no finding raised renders byte for byte as before.
 //
 // # The header's reviewer text cannot open a list item there
@@ -285,11 +287,17 @@ func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment
 		}
 	}
 	// §26.1: the open findings earlier verdicts reported, which the
-	// open-findings blocker counts and this verdict did not re-report.
-	if len(findings.CarriedOver) > 0 {
-		fmt.Fprintf(&b, "\n"+carriedOverHeading+"\n\n", len(findings.CarriedOver))
+	// open-findings blocker counts and this verdict did not re-report --
+	// on a live delivery, those only shadow reviews recorded as one line
+	// of counts, never their text (§30.8, FindingsView.ForLiveDelivery).
+	withheld := findings.Withheld.High + findings.Withheld.Medium + findings.Withheld.Low
+	if len(findings.CarriedOver) > 0 || withheld > 0 {
+		fmt.Fprintf(&b, "\n"+carriedOverHeading+"\n\n", len(findings.CarriedOver)+withheld)
 		for _, f := range findings.CarriedOver {
 			b.WriteString(renderFindingLine(f.Finding, carriedOverNote(f)))
+		}
+		if withheld > 0 {
+			fmt.Fprintf(&b, withheldLine+"\n", withheld, severityCounts(findings.Withheld))
 		}
 	}
 	b.WriteString("\n</details>\n\n")
@@ -348,6 +356,26 @@ func riskLine(v review.Verdict) string {
 // reported and this one did not, with their count (§26.1): the
 // open-findings blocker counts them, so the comment lists them.
 const carriedOverHeading = "**Still open from earlier reviews (%d):**"
+
+// withheldLine is the one line a live comment gives, in place of their text,
+// for the carried-over findings it counts without quoting (§30.8): server
+// text built from counts alone.
+const withheldLine = "- %d more counted in this verdict (%s); their text is not shown in this comment."
+
+// severityCounts renders counts as their non-zero tiers, highest first
+// ("1 high, 2 low").
+func severityCounts(c review.OpenFindings) string {
+	var parts []string
+	for _, tier := range []struct {
+		n    int
+		name review.RiskLevel
+	}{{c.High, review.RiskLevelHigh}, {c.Medium, review.RiskLevelMedium}, {c.Low, review.RiskLevelLow}} {
+		if tier.n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", tier.n, tier.name))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
 
 // carriedOverNote is the server's note on a carried-over finding: whether
 // a fix was recorded without reaching the head, and whether it is a

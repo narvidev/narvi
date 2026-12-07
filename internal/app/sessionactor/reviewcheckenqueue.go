@@ -21,7 +21,6 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
-	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/reviewcheck"
 	"github.com/narvidev/narvi/internal/domain/reviewverdict"
@@ -82,14 +81,7 @@ func (a *Actor) enqueueReviewCheck(ctx context.Context, tx pgx.Tx, turn sqlcgen.
 		return fmt.Errorf("sessionactor: %s: marshal payload: %w", logPrefix, err)
 	}
 
-	// §30.8's epoch discipline, the same decision the verdict endpoint
-	// takes (appreviewverdict.AttemptEgress): an attempt prepared before
-	// the repository's current promotion -- or on a repository not live, or
-	// under NARVI_SHADOW_MODE -- is a shadow attempt from its running check
-	// to its terminal one, so none of its check runs reach GitHub, even when
-	// it is dispatched after the repository was activated.
-	attemptLive, _ := appreviewverdict.AttemptEgress(ctx, a.stores.repoSettings.WithTx(tx), a.stores.outbox.PlatformShadow(), prSession.RepoFullName, verdictContext, turn.CreatedAt.Time)
-	if _, err := a.stores.outbox.WithTx(tx).WithForcedShadow(!attemptLive).Create(ctx, sqlcgen.CreateOutboxEntryParams{
+	if _, err := a.stores.outbox.WithTx(tx).Create(ctx, sqlcgen.CreateOutboxEntryParams{
 		SessionID: a.sessionID,
 		Kind:      string(ports.NotificationKindGitHubReviewCheck),
 		Payload:   payload,

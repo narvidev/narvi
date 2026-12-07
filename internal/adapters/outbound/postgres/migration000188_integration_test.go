@@ -21,59 +21,55 @@ import (
 // liveSeenAtMigration is review_findings_live_seen_at's version.
 const liveSeenAtMigration = 188
 
-// TestMigrationReviewFindingsLiveSeenAt_UpAndDown runs the migration
-// through golang-migrate against real Postgres, in a database of its own
-// migrated to the version before it (§30.8 as amended): the backfill
-// marks live-sighted only the rows of a live repository last seen at or
-// after its promotion; the default, set after the backfill, applies to the
-// previous binary's insert and to no existing row; the previous binary
-// cannot boot on it; forcing back and running the up again changes nothing
-// already set; the down drops the column, guarded, and runs again.
+// TestMigrationReviewFindingsLiveSeenAt_UpAndDown runs the migration through
+// golang-migrate against real Postgres, in a database of its own migrated to
+// the version before it (§30.8, display only): the backfill marks every
+// existing row as reported live, so none a live verdict showed can be
+// hidden; the default, set after the backfill, marks the previous binary's
+// inserts the same way; a row this version wrote unreported stays so when
+// the file runs again; the previous binary cannot boot on it; the down drops
+// the column, guarded, and runs again.
 func TestMigrationReviewFindingsLiveSeenAt_UpAndDown(t *testing.T) {
 	ctx := context.Background()
 	previousVersion := versionBefore(t, liveSeenAtMigration)
 	connStr, db := migrationTestDatabase(ctx, t, previousVersion)
 
-	exec := func(query string, args ...any) {
+	insert := func(repo, hash string) {
 		t.Helper()
-		if _, err := db.ExecContext(ctx, query, args...); err != nil {
-			t.Fatalf("%s: %v", query, err)
+		if _, err := db.ExecContext(ctx, `INSERT INTO review_findings (repo_full_name, pr_number, identity_hash, severity, file_path, description)
+			VALUES ($1, 1, $2, 'high', 'a.go', 'A finding.')`, repo, hash); err != nil {
+			t.Fatalf("insert %s: %v", hash, err)
 		}
 	}
-	exec(`INSERT INTO repo_settings (repo_full_name, live_egress_enabled, live_egress_promoted_at) VALUES ('acme/live', true, now() - interval '1 hour')`)
-	exec(`INSERT INTO repo_settings (repo_full_name, live_egress_enabled) VALUES ('acme/shadow', false)`)
-	insert := func(repo, hash, lastSeen string) {
-		t.Helper()
-		exec(`INSERT INTO review_findings (repo_full_name, pr_number, identity_hash, severity, file_path, description, last_seen_at)
-			VALUES ($1, 1, $2, 'high', 'a.go', 'A finding.', now() - $3::interval)`, repo, hash, lastSeen)
-	}
-	insert("acme/live", "live-after", "10 minutes")
-	insert("acme/live", "live-before", "2 hours")
-	insert("acme/shadow", "shadow", "10 minutes")
-	insert("acme/unknown", "no-settings", "10 minutes")
+	insert("acme/live", "existing-live-repo")
+	insert("acme/shadow", "existing-shadow-repo")
 
 	m, mdb := newMigrate(t, connStr)
 	defer func() { _ = mdb.Close() }()
 	if err := m.Migrate(liveSeenAtMigration); err != nil {
 		t.Fatalf("up to %d: %v", liveSeenAtMigration, err)
 	}
-	liveSighted := func(hash string) bool {
+	reportedLive := func(hash string) bool {
 		t.Helper()
-		var sighted bool
-		if err := db.QueryRowContext(ctx, `SELECT live_seen_at IS NOT NULL FROM review_findings WHERE identity_hash = $1`, hash).Scan(&sighted); err != nil {
+		var live bool
+		if err := db.QueryRowContext(ctx, `SELECT live_seen_at IS NOT NULL FROM review_findings WHERE identity_hash = $1`, hash).Scan(&live); err != nil {
 			t.Fatalf("read %s: %v", hash, err)
 		}
-		return sighted
+		return live
 	}
-	for hash, want := range map[string]bool{"live-after": true, "live-before": false, "shadow": false, "no-settings": false} {
-		if got := liveSighted(hash); got != want {
-			t.Errorf("after the up, %s live-sighted = %v, want %v", hash, got, want)
+	for _, hash := range []string{"existing-live-repo", "existing-shadow-repo"} {
+		if !reportedLive(hash) {
+			t.Errorf("after the up, the existing row %s is not marked reported live", hash)
 		}
 	}
-	// The previous binary's insert names its columns and takes the default.
-	insert("acme/live", "previous-binary", "0 minutes")
-	if !liveSighted("previous-binary") {
-		t.Error("the previous binary's insert did not take the default live sighting")
+	insert("acme/live", "previous-binary")
+	if !reportedLive("previous-binary") {
+		t.Error("the previous binary's insert did not take the default")
+	}
+	// A row this version writes for a suppressed verdict.
+	if _, err := db.ExecContext(ctx, `INSERT INTO review_findings (repo_full_name, pr_number, identity_hash, severity, file_path, description, live_seen_at)
+		VALUES ('acme/shadow', 1, 'shadow-only', 'high', 'a.go', 'A finding.', NULL)`); err != nil {
+		t.Fatalf("insert a shadow-only row: %v", err)
 	}
 
 	previous, pdb := previousBinaryMigrate(t, connStr, int(previousVersion))
@@ -87,8 +83,8 @@ func TestMigrationReviewFindingsLiveSeenAt_UpAndDown(t *testing.T) {
 	if err := m.Migrate(liveSeenAtMigration); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("up again: %v", err)
 	}
-	if liveSighted("live-before") || !liveSighted("previous-binary") {
-		t.Error("the up, run again, changed what was already set")
+	if reportedLive("shadow-only") {
+		t.Error("running the up again marked a row this version wrote unreported as reported live")
 	}
 
 	if err := m.Migrate(previousVersion); err != nil {
@@ -106,50 +102,32 @@ func TestMigrationReviewFindingsLiveSeenAt_UpAndDown(t *testing.T) {
 	}
 }
 
-// TestUpsertReviewFinding_LiveSightingAndShadowRebuttal pins the upsert's
-// live-era rules (§30.8): only a live sighting sets live_seen_at; a live
-// sighting that brings a row into the live era clears a rebuttal recorded
-// before the promotion, setting it back to open; a rebuttal recorded after
-// the promotion, or a sighting that is not live, leaves the row as it was.
-func TestUpsertReviewFinding_LiveSightingAndShadowRebuttal(t *testing.T) {
+// TestUpsertReviewFinding_LiveReported pins the upsert's display column:
+// only a live delivery marks a finding reported live, a later suppressed one
+// never clears it, and no status is rewritten.
+func TestUpsertReviewFinding_LiveReported(t *testing.T) {
 	ctx := context.Background()
 	pool := newTestPool(t)
 	findings := narvipg.NewReviewFindingStore(pool)
-	repoSettings := narvipg.NewRepoSettingsStore(pool)
-	const repo = "acme/live-sighting"
-	upsert := func(hash string, live bool) sqlcgen.ReviewFinding {
+	upsert := func(live bool) sqlcgen.ReviewFinding {
 		t.Helper()
-		row, err := findings.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{RepoFullName: repo, PrNumber: 5, IdentityHash: hash, Severity: "high", FilePath: "a.go", Description: "Finding " + hash + ".", LiveSighting: live})
+		row, err := findings.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{RepoFullName: "acme/live-reported", PrNumber: 5, IdentityHash: "h", Severity: "high", FilePath: "a.go", Description: "A finding.", LiveReported: live})
 		if err != nil {
-			t.Fatalf("upsert %s: %v", hash, err)
+			t.Fatalf("upsert: %v", err)
 		}
 		return row
 	}
-	if row := upsert("shadow-rebutted", false); row.LiveSeenAt.Valid {
-		t.Error("a sighting that is not live set live_seen_at")
+	if row := upsert(false); row.LiveSeenAt.Valid {
+		t.Error("a suppressed verdict's insert marked the finding reported live")
 	}
-	upsert("live-rebutted", false)
-	if _, err := findings.MarkRebutted(ctx, repo, 5, "shadow-rebutted", "Answered in shadow.", pgtype.UUID{}); err != nil {
-		t.Fatalf("rebut in shadow: %v", err)
+	if _, err := findings.MarkRebutted(ctx, "acme/live-reported", 5, "h", "Answered.", pgtype.UUID{}); err != nil {
+		t.Fatalf("rebut: %v", err)
 	}
-	if _, err := repoSettings.UpsertLiveEgressEnabled(ctx, repo, true); err != nil {
-		t.Fatalf("promote: %v", err)
+	row := upsert(true)
+	if !row.LiveSeenAt.Valid || row.Status != "rebutted" {
+		t.Errorf("a live verdict's re-report = live %v, status %q; want reported live, status kept", row.LiveSeenAt.Valid, row.Status)
 	}
-	if _, err := findings.MarkRebutted(ctx, repo, 5, "live-rebutted", "Answered live.", pgtype.UUID{}); err != nil {
-		t.Fatalf("rebut after the promotion: %v", err)
-	}
-
-	if row := upsert("shadow-rebutted", false); row.Status != "rebutted" || row.LiveSeenAt.Valid {
-		t.Errorf("a shadow sighting after the promotion = status %q, live %v; want the row unchanged", row.Status, row.LiveSeenAt.Valid)
-	}
-	row := upsert("shadow-rebutted", true)
-	if row.Status != "open" || row.RebuttalText != nil || row.RebuttedBy.Valid || row.RebuttedAt.Valid || !row.LiveSeenAt.Valid {
-		t.Errorf("a live sighting of a row rebutted in shadow = %+v; want open, the rebuttal cleared, sighted live", row)
-	}
-	if row := upsert("live-rebutted", true); row.Status != "rebutted" || row.RebuttalText == nil {
-		t.Errorf("a live sighting of a row rebutted after the promotion = status %q, text %v; want the rebuttal kept", row.Status, row.RebuttalText)
-	}
-	if row := upsert("shadow-rebutted", true); row.Status != "open" {
-		t.Errorf("a second live sighting = status %q, want open", row.Status)
+	if row := upsert(false); !row.LiveSeenAt.Valid {
+		t.Error("a later suppressed verdict cleared the live mark")
 	}
 }

@@ -816,41 +816,6 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		}
 	})
 
-	// §30.8: after a promotion, the merge gate counts only the live era's
-	// findings, through the same tally as the verdict's class. A finding
-	// only shadow saw (no live verdict published it) no longer refuses the
-	// merge; one a live verdict published does.
-	t.Run("PromotedRepo_ShadowEraFindingIgnored_LiveEraFindingRefused", func(t *testing.T) {
-		const repoFullName = "acme/revalidate-promoted"
-		findings := narvipg.NewReviewFindingStore(pool)
-		seedFinding := func(pr int, hash string, live bool) {
-			t.Helper()
-			if _, err := findings.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
-				RepoFullName: repoFullName, PrNumber: int32(pr), IdentityHash: hash,
-				Severity: "high", FilePath: "internal/foo.go", Description: "finding " + hash,
-				LiveSighting: live,
-			}); err != nil {
-				t.Fatalf("seed finding %s: %v", hash, err)
-			}
-		}
-		shadowPR := rs.eligiblePR(ctx, t, pool, actorGitHubID, repoFullName, 120)
-		livePR := rs.eligiblePR(ctx, t, pool, actorGitHubID, repoFullName, 121)
-		seedFinding(shadowPR.Number, "shadow-era", false)
-		if _, err := narvipg.NewRepoSettingsStore(pool).UpsertLiveEgressEnabled(ctx, repoFullName, true); err != nil {
-			t.Fatalf("promote the repository: %v", err)
-		}
-		seedFinding(livePR.Number, "live-era", true)
-
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, shadowPR.Number, "tok")
-		if err != nil || !ok {
-			t.Errorf("RevalidateForMerge(shadow-era finding only) = ok %v, reason %q, err %v; want ok: a finding only shadow saw is not part of the live era", ok, reason, err)
-		}
-		ok, _, reason, _, _, err = decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, livePR.Number, "tok")
-		if err != nil || ok || reason == "" {
-			t.Errorf("RevalidateForMerge(live-era finding) = ok %v, reason %q, err %v; want refused with a reason", ok, reason, err)
-		}
-	})
-
 	// (§21.2) note: classifyPRLabels' own "most restrictive risk
 	// label wins" property is no longer
 	// observable through RevalidateForMerge's own ok/refused OUTCOME --

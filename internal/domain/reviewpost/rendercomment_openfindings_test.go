@@ -13,7 +13,7 @@ import (
 // verdict and its assessment from BuildVerdict, the view's tally as the
 // server's count, and the label from the derived risk.
 func renderBuilt(in reviewpost.VerdictInput, stored []reviewpost.StoredFinding) (review.Verdict, review.ShippableAssessment, string) {
-	view := reviewpost.BuildFindingsView(reviewpost.BuildFindings(in), stored, reviewpost.LiveEra{})
+	view := reviewpost.BuildFindingsView(reviewpost.BuildFindings(in), stored)
 	in.OpenFindings = view.Tally.Open
 	verdict, assessment := reviewpost.BuildVerdict(in)
 	body := reviewpost.RenderVerdictComment(verdict, assessment, view, in.Digest, in.Summary, "narvi-bot", reviewpost.RiskLabel(verdict.RiskLevel))
@@ -214,5 +214,35 @@ func TestRenderVerdictComment_AutoVerdictBytesUnchanged(t *testing.T) {
 		"_Posted via Narvi's server-side verdict tool_ · labels synced: `review:low-risk`\n\n"
 	if got != want+reviewpost.RerunGuidance("narvi-bot") {
 		t.Errorf("an auto verdict's comment changed\n got: %q\nwant: %q", got, want+reviewpost.RerunGuidance("narvi-bot"))
+	}
+}
+
+// TestRenderVerdictComment_LiveDeliveryWithholdsShadowOnlyText proves a live
+// comment shows a carried-over finding no live verdict reported as one line
+// of counts, server text only, while still counting it in the blocker; the
+// same verdict rendered for a shadow delivery quotes it.
+func TestRenderVerdictComment_LiveDeliveryWithholdsShadowOnlyText(t *testing.T) {
+	const shadowText = "Leaks the session token into the access log."
+	in := validInput()
+	row := stored("c1", reviewpost.FindingStatusOpen, review.RiskLevelHigh, "", "")
+	row.Description = shadowText
+	view := reviewpost.BuildFindingsView(nil, []reviewpost.StoredFinding{row})
+	in.OpenFindings = view.Tally.Open
+	verdict, assessment := reviewpost.BuildVerdict(in)
+
+	live := reviewpost.RenderVerdictComment(verdict, assessment, view.ForLiveDelivery(), in.Digest, in.Summary, "narvi-bot", reviewpost.RiskLabel(verdict.RiskLevel))
+	if strings.Contains(live, shadowText) {
+		t.Errorf("the live comment quotes a finding no live verdict reported:\n%s", live)
+	}
+	for _, want := range []string{
+		"    - open findings `1 high` (needs_human)\n",
+		"**Still open from earlier reviews (1):**\n\n- 1 more counted in this verdict (1 high); their text is not shown in this comment.\n",
+	} {
+		if !strings.Contains(live, want) {
+			t.Errorf("the live comment is missing %q:\n%s", want, live)
+		}
+	}
+	if shadow := reviewpost.RenderVerdictComment(verdict, assessment, view, in.Digest, in.Summary, "narvi-bot", reviewpost.RiskLabel(verdict.RiskLevel)); !strings.Contains(shadow, shadowText) {
+		t.Errorf("the shadow comment does not quote the finding:\n%s", shadow)
 	}
 }
