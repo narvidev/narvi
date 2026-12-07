@@ -117,6 +117,8 @@ to adopt, and an entry that leaves with `reject` and a reason has done its job.
 | Whether the model router enforces a tier on a turn that loads skills | **Only when a live run stamped with that policy version measured that exact skill set** (2026-12-07), the empty set included; any other such turn runs the fallback with the reason `skills_not_measured` | Step 274 |
 | Which cases the Phase 24 amendment of Step 267's stamp covers | **Review cases only** (2026-12-07): plan, build and skill cases keep the prompts' hash, the runtime version and the lockfile hash, and carry the skill set's hash | Step 267 |
 | Whether the bench's report format is published in `/contracts` | **Yes, at Step 286** (2026-12-07), with no field changed, validated against the bench's own output | Step 286 |
+| Where a skill declares its contract | **A file beside `SKILL.md`** (2026-12-07), its name fixed at Step 288; the frontmatter's `metadata` holds strings only | Step 288, §46.2 |
+| Which Step publishes a skill's contract | **Step 288** (2026-12-07), graded client-to-platform, since repositories write it; taken out of Step 286, where the compatibility checker's `*Request` suffix rule would have graded it platform-to-client and let a breaking change pass as compatible | Step 288, §46.9 |
 | Whether a turn's facts carry a cost per skill activation | **Yes, as the cost from the activation to the end of the turn** (2026-12-07), under that name, never summed across skills nor presented as a skill's own cost; whether a skill pays for itself is measured by an ablation | Step 291, §46.4 |
 
 ## Deferred — and what reopens each
@@ -185,7 +187,6 @@ it gates. They are listed here so the set is visible in one place, not so it is 
 | Whether a native client is built at all | Steps 158 and 159, which are not started on speculation. Steps 180-183 and 217 were opened by D-01's MCP adoption, and they and Step 157 have shipped | Phase 16 preamble |
 | Whether a provider's subscription credentials may drive automated sessions | Step 209's first exit criterion, before any code: a reading of the provider's terms, recorded with its date; API-key accounts only if they forbid it | §45.1, Step 209 |
 | Which sessions may use the pool's `work` role, in particular whether a creator with no linked GitHub identity may push through a bounded App credential | Step 195's first consumer: until decided, the binding is built and exercised by tests only. Left open when OIDC sign-in shipped: such a creator cannot push until they link GitHub. The answer must also say how the push is bounded, since the sandbox never holds a `work` installation token. That bound now exists: a session's push goes through the control plane's push endpoint (§30.4), which updates only the session's own branch, so a `work` credential would be resolved there, on the control plane | §44.4, §30.4, Step 195 |
-| Where a skill declares its contract | Step 286's schema | Step 286 |
 | The token estimator, each lint rule's default severity, the set budget's value and who may raise it, and how a target repository gets the linter | Step 287's rules and their use in CI | Step 287 |
 | The exact words of the procedure convention | Step 288's rules | Step 288 |
 | The path a repository's skills are read from, and who may turn `skills_enabled` on | Step 290's delivery | Step 290 |
