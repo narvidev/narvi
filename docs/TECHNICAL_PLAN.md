@@ -11744,8 +11744,9 @@ and their bound lives in `platform/timeouts.go`.
 ### 46.9 Contracts
 
 One MINOR `/contracts` change: a turn's facts, with the OTel attribute each field maps to; a skill's
-contract; the linter's report; `skills[]` in SESSION_CONFIG; and the bench's live-run request and
-report, published from their current format with no field changed. None names a consumer (§34.4).
+contract; the linter's report; `skills[]` in SESSION_CONFIG; and the bench's report, published from
+its current format with no field changed, which the live-run request joins once Step 267's live half
+defines one. None names a consumer (§34.4).
 
 ### 46.10 Phasing
 
