@@ -208,3 +208,34 @@ replacement — planId, status, turnId nullable).
 matching Postgres `plan_status` exactly, `migrations/000034_plan_mode.up.
 sql`) rather than a narrower literal set, for forward-compatibility —
 matching `CreateTurnResponse.status`'s own identical precedent above.
+
+## Skills, a turn's facts and the bench's report (§46.9)
+
+`rest/v1/dtos.schema.json` also holds four documents that are not REST
+bodies yet: `TurnFacts` (a turn's facts, §46.4), `SkillContract` (what a
+skill promises, §46.2), `SkillLintReport` (the skill linter's findings,
+§46.3) and `BenchReport` (the review bench's report, the format of
+`evals/baselines/*.json`, §46.6). They live in this file because a schema
+file of their own would force a MAJOR bump (COMPATIBILITY.md, row 38) for
+a change that breaks nobody. None names a consumer (§46.9).
+
+- **No content in a turn's facts** (§46.5). Every string `TurnFacts`
+  reaches is an enum, a pattern-bound identifier, a uuid or a hash.
+  `contractstest`'s `TestTurnFactsCarryNoContent` walks the definition,
+  through every `$ref`, array and nested object, and fails on any other
+  string, on an object whose `additionalProperties` is not `false`, and on
+  an untyped node; `TestContentWalker` proves each case is caught.
+- **OTel attributes.** The keyword set `tools/contractscompat` accepts has
+  no annotation keyword, so each `TurnFacts` property ends its description
+  with `OTel attribute: <name>` (or `OTel span event: <name>`), and
+  `TestTurnFactsNameTheirOTelAttributes` requires one on every property.
+- **Bounds the keyword set cannot state.** There is no `maxLength`: a
+  skill's name is bounded by its pattern at 64 letters and digits, and the
+  exact 64-character limit is the linter's (§46.3).
+- **A skill's contract** is authored with the skill and read by this
+  system; this file's naming rule grades it platform-to-client all the
+  same. Where a skill declares its contract is not part of the schema.
+- **The bench's report** is published from the format the bench already
+  writes. `internal/evalbench`'s `TestBenchReportMatchesPublishedSchema`
+  validates the baseline the bench writes from the committed seed set, and
+  every committed baseline, against `BenchReport`.

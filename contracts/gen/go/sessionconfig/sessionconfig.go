@@ -5,6 +5,7 @@ package sessionconfig
 import "encoding/json"
 import "fmt"
 import "reflect"
+import "regexp"
 
 type SessionConfig struct {
 	// §6.4. Delivered to the sandbox as the NARVI_BOOT_MODE env var.
@@ -107,6 +108,15 @@ type SessionConfig struct {
 
 	// SessionId corresponds to the JSON schema field "sessionId".
 	SessionId string `json:"sessionId" yaml:"sessionId" mapstructure:"sessionId"`
+
+	// §46.2: the skills this session loads, each by its name and the git tree id of
+	// its directory, read from the default branch of the session's primary repository
+	// (the first of repos) at the commit recorded on the session, never from the
+	// session's branch or a pull request's head. The sandbox agent writes each one
+	// read-only outside the repository's tree and passes each to the runtime
+	// explicitly. Genuinely OPTIONAL: absent or empty means the session loads no
+	// skill. Always empty for a review session.
+	Skills []SessionConfigSkillsElem `json:"skills,omitempty,omitzero" yaml:"skills,omitempty" mapstructure:"skills,omitempty"`
 
 	// Technical plan §6.4, §27.1, §30.4: true when the sandbox boots without the
 	// repository's hooks -- a pull request's review session whose head is not known
@@ -322,6 +332,45 @@ func (j *SessionConfigReposElem) UnmarshalJSON(value []byte) error {
 // agent-config presence, is what actually decides whether any of them is ever
 // invoked).
 type SessionConfigReviewCounterReviewerModel *string
+
+type SessionConfigSkillsElem struct {
+	// The skill's name: lowercase letters, digits and single inner hyphens, equal to
+	// its directory's name (§46.3). The pattern admits at most 64 letters and digits;
+	// the 64-character limit itself is the linter's (§46.3), since the keyword set
+	// /contracts accepts has no maxLength.
+	Name string `json:"name" yaml:"name" mapstructure:"name"`
+
+	// The git tree id of the skill's directory at the recorded commit: 40 lowercase
+	// hexadecimal digits, or 64 in a SHA-256 repository.
+	TreeId string `json:"treeId" yaml:"treeId" mapstructure:"treeId"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionConfigSkillsElem) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in SessionConfigSkillsElem: required")
+	}
+	if _, ok := raw["treeId"]; raw != nil && !ok {
+		return fmt.Errorf("field treeId in SessionConfigSkillsElem: required")
+	}
+	type Plain SessionConfigSkillsElem
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9](-?[a-z0-9]){0,63}$`, string(plain.Name)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Name", `^[a-z0-9](-?[a-z0-9]){0,63}$`)
+	}
+	if matched, _ := regexp.MatchString(`^[0-9a-f]{40}([0-9a-f]{24})?$`, string(plain.TreeId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "TreeId", `^[0-9a-f]{40}([0-9a-f]{24})?$`)
+	}
+	*j = SessionConfigSkillsElem(plain)
+	return nil
+}
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *SessionConfig) UnmarshalJSON(value []byte) error {

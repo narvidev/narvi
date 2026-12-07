@@ -10,6 +10,57 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.34.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §46.9): four documents about Agent Skills and
+  the review bench, in this file because a schema file of their own
+  would force a MAJOR bump (row 38) for a change that breaks nobody.
+  None is produced, served or read yet; only contractstest uses the
+  generated types. None names a consumer.
+- `TurnFacts` (with `TurnFactsActivation`, `TurnFactsTokens` and
+  `SkillRef`), §46.4, §46.5: the facts of one ended turn: the turn,
+  its session and its primary repository; its kind, a closed enum
+  (`review_attempt`, `reminder`, `workflow_step`, `automation`,
+  `plan`, `answer`, `work`); the runtime's name and version, the model
+  and the effort; the delivered skill set (each skill's name and git
+  tree id) and the set's hash; each activation (skill, tree id,
+  trigger `agent_selected` or `user_invoked`, ordinal, forbidden tool
+  calls counted after it, cost from it to the turn's end); input,
+  output, cache-read and cache-write tokens; the cost, null when the
+  model is unpriced, never 0; the count of skills active; the duration;
+  and the end state (`completed`, `failed`, `cancelled`, the turn
+  machine's terminal states). It carries no content: every string is an
+  enum, a pattern-bound identifier, a uuid or a hash, which
+  `contractstest`'s `TestTurnFactsCarryNoContent` enforces by walking
+  the definition. Each property's description names the OTel attribute
+  it maps to: the GenAI semantic conventions' name where one exists,
+  `narvi.` otherwise. No routing field yet.
+- `SkillContract` (with `SkillContractOutput` and
+  `SkillContractToolAction`), §46.2: the files a skill must produce and
+  the tool actions it requires or forbids. Where a skill declares it is
+  left out on purpose. It is authored with a skill and read by this
+  system, though this file's naming rule grades it platform-to-client.
+- `SkillLintReport` (with `SkillLintFinding`), §46.3: the skill
+  linter's findings: rule id, severity (`error`, `warning`, `note`),
+  path relative to the repository, line (nullable), message.
+- `BenchReport` (with `BenchStamp` and `BenchCaseResult`), §46.6: the
+  review bench's report, the file `narvi-eval recorded -write-baseline`
+  writes under `evals/baselines/`, published in its existing format with
+  no field added, changed or renamed. `internal/evalbench`'s tests
+  validate the committed baseline and the one the bench writes from the
+  committed seed set against it.
+- Each `$defs` entry added grades MINOR (row 32).
+
+### session-config/v1/session-config.schema.json
+
+- Added: optional `skills`, an array of `{name, treeId}` (technical plan
+  §46.2): the skills the session loads, read from the default branch of
+  its primary repository at the commit recorded on the session. Absent or
+  empty means no skill. No control plane writes it and no agent reads it
+  yet. A property added, not required, grades MINOR (row 2).
+
 ## [1.33.0]
 
 ### rest/v1/dtos.schema.json

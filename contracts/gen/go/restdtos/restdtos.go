@@ -1137,6 +1137,316 @@ func (j *AutonomyFreeze) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// §46.6: one case's result.
+type BenchCaseResult struct {
+	// The version of the case the result is for: a result is compared only with one
+	// for the same version.
+	CaseHash string `json:"caseHash" yaml:"caseHash" mapstructure:"caseHash"`
+
+	// The case.
+	CaseId string `json:"caseId" yaml:"caseId" mapstructure:"caseId"`
+
+	// True for a clean case, which holds no known defect.
+	Clean bool `json:"clean" yaml:"clean" mapstructure:"clean"`
+
+	// The number of defects the case holds, measured or not.
+	Defects int `json:"defects" yaml:"defects" mapstructure:"defects"`
+
+	// The depth the case was reviewed at; empty when it was not run.
+	Depth BenchCaseResultDepth `json:"depth" yaml:"depth" mapstructure:"depth"`
+
+	// The findings the reviewer reported; 0 when the case is not measured.
+	Findings int `json:"findings" yaml:"findings" mapstructure:"findings"`
+
+	// The ids of the defects found, sorted; empty when the case is not measured.
+	Found []string `json:"found" yaml:"found" mapstructure:"found"`
+
+	// The findings the matching kept, one per defect found; 0 when the case is not
+	// measured.
+	MatchingFindings int `json:"matchingFindings" yaml:"matchingFindings" mapstructure:"matchingFindings"`
+
+	// The ids of the defects missed, sorted; empty when the case is not measured.
+	Missed []string `json:"missed" yaml:"missed" mapstructure:"missed"`
+
+	// What the recorded set held for the case. not_run, stamp_differs, case_changed
+	// and depth_changed are not measured; no_verdict, refused and accepted are.
+	Outcome BenchCaseResultOutcome `json:"outcome" yaml:"outcome" mapstructure:"outcome"`
+}
+
+type BenchCaseResultDepth string
+
+const BenchCaseResultDepthBlank BenchCaseResultDepth = ""
+const BenchCaseResultDepthDeep BenchCaseResultDepth = "deep"
+const BenchCaseResultDepthLight BenchCaseResultDepth = "light"
+
+var enumValues_BenchCaseResultDepth = []interface{}{
+	"",
+	"light",
+	"deep",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BenchCaseResultDepth) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_BenchCaseResultDepth {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_BenchCaseResultDepth, v)
+	}
+	*j = BenchCaseResultDepth(v)
+	return nil
+}
+
+type BenchCaseResultOutcome string
+
+const BenchCaseResultOutcomeAccepted BenchCaseResultOutcome = "accepted"
+const BenchCaseResultOutcomeCaseChanged BenchCaseResultOutcome = "case_changed"
+const BenchCaseResultOutcomeDepthChanged BenchCaseResultOutcome = "depth_changed"
+const BenchCaseResultOutcomeNoVerdict BenchCaseResultOutcome = "no_verdict"
+const BenchCaseResultOutcomeNotRun BenchCaseResultOutcome = "not_run"
+const BenchCaseResultOutcomeRefused BenchCaseResultOutcome = "refused"
+const BenchCaseResultOutcomeStampDiffers BenchCaseResultOutcome = "stamp_differs"
+
+var enumValues_BenchCaseResultOutcome = []interface{}{
+	"not_run",
+	"stamp_differs",
+	"case_changed",
+	"depth_changed",
+	"no_verdict",
+	"refused",
+	"accepted",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BenchCaseResultOutcome) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_BenchCaseResultOutcome {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_BenchCaseResultOutcome, v)
+	}
+	*j = BenchCaseResultOutcome(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BenchCaseResult) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["caseHash"]; raw != nil && !ok {
+		return fmt.Errorf("field caseHash in BenchCaseResult: required")
+	}
+	if _, ok := raw["caseId"]; raw != nil && !ok {
+		return fmt.Errorf("field caseId in BenchCaseResult: required")
+	}
+	if _, ok := raw["clean"]; raw != nil && !ok {
+		return fmt.Errorf("field clean in BenchCaseResult: required")
+	}
+	if _, ok := raw["defects"]; raw != nil && !ok {
+		return fmt.Errorf("field defects in BenchCaseResult: required")
+	}
+	if _, ok := raw["depth"]; raw != nil && !ok {
+		return fmt.Errorf("field depth in BenchCaseResult: required")
+	}
+	if _, ok := raw["findings"]; raw != nil && !ok {
+		return fmt.Errorf("field findings in BenchCaseResult: required")
+	}
+	if _, ok := raw["found"]; raw != nil && !ok {
+		return fmt.Errorf("field found in BenchCaseResult: required")
+	}
+	if _, ok := raw["matchingFindings"]; raw != nil && !ok {
+		return fmt.Errorf("field matchingFindings in BenchCaseResult: required")
+	}
+	if _, ok := raw["missed"]; raw != nil && !ok {
+		return fmt.Errorf("field missed in BenchCaseResult: required")
+	}
+	if _, ok := raw["outcome"]; raw != nil && !ok {
+		return fmt.Errorf("field outcome in BenchCaseResult: required")
+	}
+	type Plain BenchCaseResult
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^sha256:[0-9a-f]{64}$`, string(plain.CaseHash)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "CaseHash", `^sha256:[0-9a-f]{64}$`)
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9]+(-[a-z0-9]+)*$`, string(plain.CaseId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "CaseId", `^[a-z0-9]+(-[a-z0-9]+)*$`)
+	}
+	if 0 > plain.Defects {
+		return fmt.Errorf("field %s: must be >= %v", "defects", 0)
+	}
+	if 0 > plain.Findings {
+		return fmt.Errorf("field %s: must be >= %v", "findings", 0)
+	}
+	if 0 > plain.MatchingFindings {
+		return fmt.Errorf("field %s: must be >= %v", "matchingFindings", 0)
+	}
+	*j = BenchCaseResult(plain)
+	return nil
+}
+
+// §46.6, §46.9: the review bench's report, published in the format it already had:
+// the file `narvi-eval recorded -write-baseline` writes and evals/baselines/
+// stores, which a later run is compared with case by case. A case not run, run
+// under another stamp, or whose case changed since, is not measured, never "no
+// regression".
+type BenchReport struct {
+	// One result per case, each case id once.
+	Cases []BenchCaseResult `json:"cases" yaml:"cases" mapstructure:"cases"`
+
+	// What produced the result.
+	Stamp BenchStamp `json:"stamp" yaml:"stamp" mapstructure:"stamp"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BenchReport) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["cases"]; raw != nil && !ok {
+		return fmt.Errorf("field cases in BenchReport: required")
+	}
+	if _, ok := raw["stamp"]; raw != nil && !ok {
+		return fmt.Errorf("field stamp in BenchReport: required")
+	}
+	type Plain BenchReport
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = BenchReport(plain)
+	return nil
+}
+
+// §46.6: what produced a bench result. A result says something only under the
+// stamp it was recorded with; every field is an opaque string compared for
+// equality, and a seed set, which no reviewer produced, carries "seed" in each.
+type BenchStamp struct {
+	// The model a deep review's counter-review runs.
+	CounterReviewerModel string `json:"counterReviewerModel" yaml:"counterReviewerModel" mapstructure:"counterReviewerModel"`
+
+	// The effort a deep review runs at.
+	DeepEffort string `json:"deepEffort" yaml:"deepEffort" mapstructure:"deepEffort"`
+
+	// The model a deep review runs.
+	DeepModel string `json:"deepModel" yaml:"deepModel" mapstructure:"deepModel"`
+
+	// The hash of the runtime extension's lockfile, none when the runtime loads no
+	// extension.
+	ExtensionLockfile string `json:"extensionLockfile" yaml:"extensionLockfile" mapstructure:"extensionLockfile"`
+
+	// The effort a light review runs at.
+	LightEffort string `json:"lightEffort" yaml:"lightEffort" mapstructure:"lightEffort"`
+
+	// The model a light review runs.
+	LightModel string `json:"lightModel" yaml:"lightModel" mapstructure:"lightModel"`
+
+	// The routing policy's version for a routed run; empty for a run no router chose.
+	PolicyVersion string `json:"policyVersion" yaml:"policyVersion" mapstructure:"policyVersion"`
+
+	// The combined hash of the rendered review prompts.
+	Prompts string `json:"prompts" yaml:"prompts" mapstructure:"prompts"`
+
+	// The agent runtime's name.
+	RuntimeName string `json:"runtimeName" yaml:"runtimeName" mapstructure:"runtimeName"`
+
+	// The agent runtime's version.
+	RuntimeVersion string `json:"runtimeVersion" yaml:"runtimeVersion" mapstructure:"runtimeVersion"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BenchStamp) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["counterReviewerModel"]; raw != nil && !ok {
+		return fmt.Errorf("field counterReviewerModel in BenchStamp: required")
+	}
+	if _, ok := raw["deepEffort"]; raw != nil && !ok {
+		return fmt.Errorf("field deepEffort in BenchStamp: required")
+	}
+	if _, ok := raw["deepModel"]; raw != nil && !ok {
+		return fmt.Errorf("field deepModel in BenchStamp: required")
+	}
+	if _, ok := raw["extensionLockfile"]; raw != nil && !ok {
+		return fmt.Errorf("field extensionLockfile in BenchStamp: required")
+	}
+	if _, ok := raw["lightEffort"]; raw != nil && !ok {
+		return fmt.Errorf("field lightEffort in BenchStamp: required")
+	}
+	if _, ok := raw["lightModel"]; raw != nil && !ok {
+		return fmt.Errorf("field lightModel in BenchStamp: required")
+	}
+	if _, ok := raw["policyVersion"]; raw != nil && !ok {
+		return fmt.Errorf("field policyVersion in BenchStamp: required")
+	}
+	if _, ok := raw["prompts"]; raw != nil && !ok {
+		return fmt.Errorf("field prompts in BenchStamp: required")
+	}
+	if _, ok := raw["runtimeName"]; raw != nil && !ok {
+		return fmt.Errorf("field runtimeName in BenchStamp: required")
+	}
+	if _, ok := raw["runtimeVersion"]; raw != nil && !ok {
+		return fmt.Errorf("field runtimeVersion in BenchStamp: required")
+	}
+	type Plain BenchStamp
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.CounterReviewerModel)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "counterReviewerModel", 1)
+	}
+	if utf8.RuneCountInString(string(plain.DeepEffort)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "deepEffort", 1)
+	}
+	if utf8.RuneCountInString(string(plain.DeepModel)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "deepModel", 1)
+	}
+	if utf8.RuneCountInString(string(plain.ExtensionLockfile)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "extensionLockfile", 1)
+	}
+	if utf8.RuneCountInString(string(plain.LightEffort)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "lightEffort", 1)
+	}
+	if utf8.RuneCountInString(string(plain.LightModel)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "lightModel", 1)
+	}
+	if utf8.RuneCountInString(string(plain.Prompts)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "prompts", 1)
+	}
+	if utf8.RuneCountInString(string(plain.RuntimeName)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "runtimeName", 1)
+	}
+	if utf8.RuneCountInString(string(plain.RuntimeVersion)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "runtimeVersion", 1)
+	}
+	*j = BenchStamp(plain)
+	return nil
+}
+
 // GET /api/capabilities's own response body (technical plan §34,
 // docs/design/boundaries-design.md section 4) -- a DERIVED read model, mounted
 // behind auth.Middleware and readable by every role including viewer. Drives the
@@ -15097,6 +15407,242 @@ func (j *ShadowLedgerSummary) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// §46.2: what a skill promises: the outputs it must produce and the tool actions
+// it requires or forbids. A narrow rule written as prose can drift into a broad
+// one with nothing to catch it; written here, it is checked on every case of the
+// skill (§46.6), and the turn counts every forbidden tool called after the skill
+// was activated (§46.4). This definition is the contract's shape only: where a
+// skill declares it is not part of it. Authored with the skill and read by this
+// system, whatever direction the file's naming rule gives it.
+type SkillContract struct {
+	// Tool actions the skill must never take once activated. Absent: none.
+	Forbids []SkillContractToolAction `json:"forbids,omitempty,omitzero" yaml:"forbids,omitempty" mapstructure:"forbids,omitempty"`
+
+	// The files the skill must leave in the repository's tree, created or changed. An
+	// output another system holds (a pull request, a ticket, a posted report) is the
+	// tool action that produces it, under requires. Absent: none.
+	Outputs []SkillContractOutput `json:"outputs,omitempty,omitzero" yaml:"outputs,omitempty" mapstructure:"outputs,omitempty"`
+
+	// Tool actions every use of the skill must take. Absent: none.
+	Requires []SkillContractToolAction `json:"requires,omitempty,omitzero" yaml:"requires,omitempty" mapstructure:"requires,omitempty"`
+}
+
+// §46.2: one output a skill must produce.
+type SkillContractOutput struct {
+	// The file, relative to the repository: never absolute, never through `..`, no
+	// empty segment.
+	Path string `json:"path" yaml:"path" mapstructure:"path"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SkillContractOutput) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["path"]; raw != nil && !ok {
+		return fmt.Errorf("field path in SkillContractOutput: required")
+	}
+	type Plain SkillContractOutput
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^([^/\\\x00-\x1f\x7f.][^/\\\x00-\x1f\x7f]*|\.[^/\\\x00-\x1f\x7f.][^/\\\x00-\x1f\x7f]*|\.\.[^/\\\x00-\x1f\x7f]+)(/([^/\\\x00-\x1f\x7f.][^/\\\x00-\x1f\x7f]*|\.[^/\\\x00-\x1f\x7f.][^/\\\x00-\x1f\x7f]*|\.\.[^/\\\x00-\x1f\x7f]+))*$`, string(plain.Path)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Path", `^([^/\\\x00-\x1f\x7f.][^/\\\x00-\x1f\x7f]*|\.[^/\\\x00-\x1f\x7f.][^/\\\x00-\x1f\x7f]*|\.\.[^/\\\x00-\x1f\x7f]+)(/([^/\\\x00-\x1f\x7f.][^/\\\x00-\x1f\x7f]*|\.[^/\\\x00-\x1f\x7f.][^/\\\x00-\x1f\x7f]*|\.\.[^/\\\x00-\x1f\x7f]+))*$`)
+	}
+	*j = SkillContractOutput(plain)
+	return nil
+}
+
+// §46.2: one tool action a skill requires or forbids.
+type SkillContractToolAction struct {
+	// The tool's name as the runtime names it: 1 to 128 letters, digits, `_`, `.` or
+	// `-`.
+	Tool string `json:"tool" yaml:"tool" mapstructure:"tool"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SkillContractToolAction) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["tool"]; raw != nil && !ok {
+		return fmt.Errorf("field tool in SkillContractToolAction: required")
+	}
+	type Plain SkillContractToolAction
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9_.-]{1,128}$`, string(plain.Tool)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Tool", `^[A-Za-z0-9_.-]{1,128}$`)
+	}
+	*j = SkillContractToolAction(plain)
+	return nil
+}
+
+// §46.3: one finding of the skill linter.
+type SkillLintFinding struct {
+	// The 1-based line. Null for a finding about the whole file.
+	Line SkillLintFindingLine `json:"line" yaml:"line" mapstructure:"line"`
+
+	// What is wrong, for a person.
+	Message string `json:"message" yaml:"message" mapstructure:"message"`
+
+	// The file, relative to the repository: never absolute, never through `..`, no
+	// empty segment.
+	Path string `json:"path" yaml:"path" mapstructure:"path"`
+
+	// The rule that found it: lowercase words joined by hyphens, optionally grouped
+	// by `/`.
+	RuleId string `json:"ruleId" yaml:"ruleId" mapstructure:"ruleId"`
+
+	// SARIF 2.1.0's level names.
+	Severity SkillLintFindingSeverity `json:"severity" yaml:"severity" mapstructure:"severity"`
+}
+
+// The 1-based line. Null for a finding about the whole file.
+type SkillLintFindingLine *int
+
+type SkillLintFindingSeverity string
+
+const SkillLintFindingSeverityError SkillLintFindingSeverity = "error"
+const SkillLintFindingSeverityNote SkillLintFindingSeverity = "note"
+const SkillLintFindingSeverityWarning SkillLintFindingSeverity = "warning"
+
+var enumValues_SkillLintFindingSeverity = []interface{}{
+	"error",
+	"warning",
+	"note",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SkillLintFindingSeverity) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SkillLintFindingSeverity {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SkillLintFindingSeverity, v)
+	}
+	*j = SkillLintFindingSeverity(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SkillLintFinding) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["line"]; raw != nil && !ok {
+		return fmt.Errorf("field line in SkillLintFinding: required")
+	}
+	if _, ok := raw["message"]; raw != nil && !ok {
+		return fmt.Errorf("field message in SkillLintFinding: required")
+	}
+	if _, ok := raw["path"]; raw != nil && !ok {
+		return fmt.Errorf("field path in SkillLintFinding: required")
+	}
+	if _, ok := raw["ruleId"]; raw != nil && !ok {
+		return fmt.Errorf("field ruleId in SkillLintFinding: required")
+	}
+	if _, ok := raw["severity"]; raw != nil && !ok {
+		return fmt.Errorf("field severity in SkillLintFinding: required")
+	}
+	type Plain SkillLintFinding
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Message)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "message", 1)
+	}
+	if matched, _ := regexp.MatchString(`^([^/\\\x00-\x1f\x7f.][^/\\\x00-\x1f\x7f]*|\.[^/\\\x00-\x1f\x7f.][^/\\\x00-\x1f\x7f]*|\.\.[^/\\\x00-\x1f\x7f]+)(/([^/\\\x00-\x1f\x7f.][^/\\\x00-\x1f\x7f]*|\.[^/\\\x00-\x1f\x7f.][^/\\\x00-\x1f\x7f]*|\.\.[^/\\\x00-\x1f\x7f]+))*$`, string(plain.Path)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Path", `^([^/\\\x00-\x1f\x7f.][^/\\\x00-\x1f\x7f]*|\.[^/\\\x00-\x1f\x7f.][^/\\\x00-\x1f\x7f]*|\.\.[^/\\\x00-\x1f\x7f]+)(/([^/\\\x00-\x1f\x7f.][^/\\\x00-\x1f\x7f]*|\.[^/\\\x00-\x1f\x7f.][^/\\\x00-\x1f\x7f]*|\.\.[^/\\\x00-\x1f\x7f]+))*$`)
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9]+(-[a-z0-9]+)*(/[a-z0-9]+(-[a-z0-9]+)*)*$`, string(plain.RuleId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "RuleId", `^[a-z0-9]+(-[a-z0-9]+)*(/[a-z0-9]+(-[a-z0-9]+)*)*$`)
+	}
+	*j = SkillLintFinding(plain)
+	return nil
+}
+
+// §46.3: the skill linter's report in JSON, beside its SARIF 2.1.0 form and its
+// report for a person. It is not telemetry: a finding's message is free text.
+type SkillLintReport struct {
+	// Every finding; empty when every skill passes.
+	Findings []SkillLintFinding `json:"findings" yaml:"findings" mapstructure:"findings"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SkillLintReport) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["findings"]; raw != nil && !ok {
+		return fmt.Errorf("field findings in SkillLintReport: required")
+	}
+	type Plain SkillLintReport
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = SkillLintReport(plain)
+	return nil
+}
+
+// §46.2: a skill, identified by its name and the git tree id of its directory at
+// the commit it was read from: a content hash, with no hashing code of its own.
+type SkillRef struct {
+	// The skill's name: lowercase letters, digits and single inner hyphens, equal to
+	// its directory's name (§46.3). The pattern admits at most 64 letters and digits;
+	// the 64-character limit itself is the linter's (§46.3), since the keyword set
+	// /contracts accepts has no maxLength. OTel attribute: narvi.skill.name.
+	Name string `json:"name" yaml:"name" mapstructure:"name"`
+
+	// The git tree id of the skill's directory: 40 lowercase hexadecimal digits, or
+	// 64 in a SHA-256 repository. OTel attribute: narvi.skill.tree_id.
+	TreeId string `json:"treeId" yaml:"treeId" mapstructure:"treeId"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SkillRef) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in SkillRef: required")
+	}
+	if _, ok := raw["treeId"]; raw != nil && !ok {
+		return fmt.Errorf("field treeId in SkillRef: required")
+	}
+	type Plain SkillRef
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9](-?[a-z0-9]){0,63}$`, string(plain.Name)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Name", `^[a-z0-9](-?[a-z0-9]){0,63}$`)
+	}
+	if matched, _ := regexp.MatchString(`^[0-9a-f]{40}([0-9a-f]{24})?$`, string(plain.TreeId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "TreeId", `^[0-9a-f]{40}([0-9a-f]{24})?$`)
+	}
+	*j = SkillRef(plain)
+	return nil
+}
+
 // 202 response body for POST /api/sessions/{sessionID}/stop (technical plan §3.3):
 // a person's request to stop a session and every session it started, accepted and
 // written as data. No request body. Accepted is not done: every turn open at the
@@ -15194,6 +15740,439 @@ func (j *StopSessionToolRequest) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = StopSessionToolRequest(plain)
+	return nil
+}
+
+// Technical plan §46.4, §46.5: the facts of one ended turn, as the turn itself
+// records them at dispatch and as its events land: what it was, what ran it, which
+// skills it was given and activated, its tokens, its cost, its duration and how it
+// ended. It carries no content: every string is an enum, an identifier bound by a
+// pattern, a uuid or a hash, never a prompt, a response, a file, a tool's input or
+// output, a secret or a skill's description, and contractstest walks this
+// definition and refuses any other string. Each property names the OTel attribute
+// it maps to. Exported metrics carry only narvi.runtime.name,
+// gen_ai.request.model, narvi.turn.kind, narvi.skill.trigger and
+// narvi.turn.end_state as attributes, never a repository, a session, a skill's
+// name or a version (§46.5). It names no consumer (§46.9): whoever reads it, reads
+// it as published here.
+type TurnFacts struct {
+	// §46.4: each read of a delivered skill's SKILL.md through the runtime's read
+	// tool, in the order they happened. A skill read any other way is not observed,
+	// and is not listed. OTel span event: narvi.skill.activation, one per activation.
+	Activations []TurnFactsActivation `json:"activations" yaml:"activations" mapstructure:"activations"`
+
+	// §46.4: the turn's cost in USD, summed over its steps: the turn's, never split
+	// between skills. Null when the model is unpriced, never 0. OTel attribute:
+	// narvi.turn.cost_usd.
+	CostUsd TurnFactsCostUsd `json:"costUsd" yaml:"costUsd" mapstructure:"costUsd"`
+
+	// From the turn's dispatch to its end, in milliseconds. Null when the turn ended
+	// without being dispatched. OTel attribute: narvi.turn.duration_ms.
+	DurationMs TurnFactsDurationMs `json:"durationMs" yaml:"durationMs" mapstructure:"durationMs"`
+
+	// The reasoning effort the turn was dispatched with; its values are the model's,
+	// not this schema's. Null when none was named. OTel attribute: narvi.turn.effort.
+	Effort TurnFactsEffort `json:"effort" yaml:"effort" mapstructure:"effort"`
+
+	// The turn's terminal state, one of the turn machine's three. OTel attribute:
+	// narvi.turn.end_state.
+	EndState TurnFactsEndState `json:"endState" yaml:"endState" mapstructure:"endState"`
+
+	// §46.4: the turn's kind, derived from the turn's own columns. review_attempt: a
+	// whole review attempt of a pull request. reminder: a follow-up asking for an
+	// artifact the turn it follows owed. workflow_step: the turn of a workflow step's
+	// attempt. automation: a turn an automation's run started. plan: a plan-mode
+	// turn. answer: a turn asked only for an answer, changing nothing. work: any
+	// other turn. OTel attribute: narvi.turn.kind.
+	Kind TurnFactsKind `json:"kind" yaml:"kind" mapstructure:"kind"`
+
+	// The model the turn was dispatched with, recorded at dispatch. Null when the
+	// turn ended without being dispatched, or was dispatched naming none. OTel
+	// attribute: gen_ai.request.model.
+	ModelId TurnFactsModelId `json:"modelId" yaml:"modelId" mapstructure:"modelId"`
+
+	// The session's primary repository (the first of its repositories), as
+	// owner/name: the key every table here gives a repository, which has no other
+	// identifier. OTel attribute: narvi.repository.full_name.
+	Repository string `json:"repository" yaml:"repository" mapstructure:"repository"`
+
+	// The agent runtime the turn was dispatched to, recorded at dispatch. Null when
+	// the turn ended without being dispatched. OTel attribute: narvi.runtime.name.
+	RuntimeName TurnFactsRuntimeName `json:"runtimeName" yaml:"runtimeName" mapstructure:"runtimeName"`
+
+	// That runtime's version. Null when the turn ended without being dispatched, or
+	// the runtime reported none. OTel attribute: narvi.runtime.version.
+	RuntimeVersion TurnFactsRuntimeVersion `json:"runtimeVersion" yaml:"runtimeVersion" mapstructure:"runtimeVersion"`
+
+	// The turn's session. OTel attribute: narvi.session.id.
+	SessionId string `json:"sessionId" yaml:"sessionId" mapstructure:"sessionId"`
+
+	// §46.2, §46.6: the delivered set's hash, recorded at dispatch. The empty set has
+	// a hash of its own, so a turn dispatched with no skill still carries one. Null
+	// when the turn ended without being dispatched. OTel attribute:
+	// narvi.skills.set_hash.
+	SkillSetHash TurnFactsSkillSetHash `json:"skillSetHash" yaml:"skillSetHash" mapstructure:"skillSetHash"`
+
+	// §46.2: the skill set delivered to the turn's session, each skill by its name
+	// and tree id, in name order. Empty when none was. OTel attribute:
+	// narvi.skills.delivered, one name@treeId string per skill.
+	Skills []SkillRef `json:"skills" yaml:"skills" mapstructure:"skills"`
+
+	// §46.4: how many delivered skills the turn activated at least once, the count
+	// its tokens and cost are carried with. OTel attribute: narvi.skills.active.
+	SkillsActive int `json:"skillsActive" yaml:"skillsActive" mapstructure:"skillsActive"`
+
+	// §46.4: the turn's tokens, summed over its steps: the turn's, never split
+	// between skills. OTel attribute: gen_ai.usage.input_tokens, set to input +
+	// cacheRead + cacheWrite, since the conventions count cached input in it; each
+	// count also maps to its own attribute.
+	Tokens TurnFactsTokens `json:"tokens" yaml:"tokens" mapstructure:"tokens"`
+
+	// The turn. OTel attribute: narvi.turn.id.
+	TurnId string `json:"turnId" yaml:"turnId" mapstructure:"turnId"`
+}
+
+// §46.4: one activation of a delivered skill in a turn: a read of its SKILL.md
+// through the runtime's read tool, recorded once per tool call however often the
+// wire replays it.
+type TurnFactsActivation struct {
+	// The cost in USD of the turn's steps after the one holding this activation, to
+	// the turn's end: what followed the activation, never the skill's own cost, which
+	// only an ablation measures (§46.6). Null when the model is unpriced, never 0.
+	// OTel attribute: narvi.skill.cost_from_activation_usd.
+	CostFromActivationUsd TurnFactsActivationCostFromActivationUsd `json:"costFromActivationUsd" yaml:"costFromActivationUsd" mapstructure:"costFromActivationUsd"`
+
+	// §46.2: calls made after this activation to a tool the skill's contract forbids;
+	// 0 when it forbids none. OTel attribute: narvi.skill.forbidden_tool_calls.
+	ForbiddenToolCalls int `json:"forbiddenToolCalls" yaml:"forbiddenToolCalls" mapstructure:"forbiddenToolCalls"`
+
+	// The activation's place among the turn's activations, 1 for the first. OTel
+	// attribute: narvi.skill.activation.ordinal.
+	Ordinal int `json:"ordinal" yaml:"ordinal" mapstructure:"ordinal"`
+
+	// The activated skill's name, one of the turn's delivered skills. OTel attribute:
+	// narvi.skill.name.
+	Skill string `json:"skill" yaml:"skill" mapstructure:"skill"`
+
+	// Its tree id, as delivered. OTel attribute: narvi.skill.tree_id.
+	TreeId string `json:"treeId" yaml:"treeId" mapstructure:"treeId"`
+
+	// user_invoked when the turn's composer recorded an invocation of the skill,
+	// agent_selected otherwise. OTel attribute: narvi.skill.trigger.
+	Trigger TurnFactsActivationTrigger `json:"trigger" yaml:"trigger" mapstructure:"trigger"`
+}
+
+// The cost in USD of the turn's steps after the one holding this activation, to
+// the turn's end: what followed the activation, never the skill's own cost, which
+// only an ablation measures (§46.6). Null when the model is unpriced, never 0.
+// OTel attribute: narvi.skill.cost_from_activation_usd.
+type TurnFactsActivationCostFromActivationUsd *float64
+
+type TurnFactsActivationTrigger string
+
+const TurnFactsActivationTriggerAgentSelected TurnFactsActivationTrigger = "agent_selected"
+const TurnFactsActivationTriggerUserInvoked TurnFactsActivationTrigger = "user_invoked"
+
+var enumValues_TurnFactsActivationTrigger = []interface{}{
+	"agent_selected",
+	"user_invoked",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnFactsActivationTrigger) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_TurnFactsActivationTrigger {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_TurnFactsActivationTrigger, v)
+	}
+	*j = TurnFactsActivationTrigger(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnFactsActivation) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["costFromActivationUsd"]; raw != nil && !ok {
+		return fmt.Errorf("field costFromActivationUsd in TurnFactsActivation: required")
+	}
+	if _, ok := raw["forbiddenToolCalls"]; raw != nil && !ok {
+		return fmt.Errorf("field forbiddenToolCalls in TurnFactsActivation: required")
+	}
+	if _, ok := raw["ordinal"]; raw != nil && !ok {
+		return fmt.Errorf("field ordinal in TurnFactsActivation: required")
+	}
+	if _, ok := raw["skill"]; raw != nil && !ok {
+		return fmt.Errorf("field skill in TurnFactsActivation: required")
+	}
+	if _, ok := raw["treeId"]; raw != nil && !ok {
+		return fmt.Errorf("field treeId in TurnFactsActivation: required")
+	}
+	if _, ok := raw["trigger"]; raw != nil && !ok {
+		return fmt.Errorf("field trigger in TurnFactsActivation: required")
+	}
+	type Plain TurnFactsActivation
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 0 > plain.ForbiddenToolCalls {
+		return fmt.Errorf("field %s: must be >= %v", "forbiddenToolCalls", 0)
+	}
+	if 1 > plain.Ordinal {
+		return fmt.Errorf("field %s: must be >= %v", "ordinal", 1)
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9](-?[a-z0-9]){0,63}$`, string(plain.Skill)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Skill", `^[a-z0-9](-?[a-z0-9]){0,63}$`)
+	}
+	if matched, _ := regexp.MatchString(`^[0-9a-f]{40}([0-9a-f]{24})?$`, string(plain.TreeId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "TreeId", `^[0-9a-f]{40}([0-9a-f]{24})?$`)
+	}
+	*j = TurnFactsActivation(plain)
+	return nil
+}
+
+// §46.4: the turn's cost in USD, summed over its steps: the turn's, never split
+// between skills. Null when the model is unpriced, never 0. OTel attribute:
+// narvi.turn.cost_usd.
+type TurnFactsCostUsd *float64
+
+// From the turn's dispatch to its end, in milliseconds. Null when the turn ended
+// without being dispatched. OTel attribute: narvi.turn.duration_ms.
+type TurnFactsDurationMs *int
+
+// The reasoning effort the turn was dispatched with; its values are the model's,
+// not this schema's. Null when none was named. OTel attribute: narvi.turn.effort.
+type TurnFactsEffort *string
+
+type TurnFactsEndState string
+
+const TurnFactsEndStateCancelled TurnFactsEndState = "cancelled"
+const TurnFactsEndStateCompleted TurnFactsEndState = "completed"
+const TurnFactsEndStateFailed TurnFactsEndState = "failed"
+
+var enumValues_TurnFactsEndState = []interface{}{
+	"completed",
+	"failed",
+	"cancelled",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnFactsEndState) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_TurnFactsEndState {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_TurnFactsEndState, v)
+	}
+	*j = TurnFactsEndState(v)
+	return nil
+}
+
+type TurnFactsKind string
+
+const TurnFactsKindAnswer TurnFactsKind = "answer"
+const TurnFactsKindAutomation TurnFactsKind = "automation"
+const TurnFactsKindPlan TurnFactsKind = "plan"
+const TurnFactsKindReminder TurnFactsKind = "reminder"
+const TurnFactsKindReviewAttempt TurnFactsKind = "review_attempt"
+const TurnFactsKindWork TurnFactsKind = "work"
+const TurnFactsKindWorkflowStep TurnFactsKind = "workflow_step"
+
+var enumValues_TurnFactsKind = []interface{}{
+	"review_attempt",
+	"reminder",
+	"workflow_step",
+	"automation",
+	"plan",
+	"answer",
+	"work",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnFactsKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_TurnFactsKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_TurnFactsKind, v)
+	}
+	*j = TurnFactsKind(v)
+	return nil
+}
+
+// The model the turn was dispatched with, recorded at dispatch. Null when the turn
+// ended without being dispatched, or was dispatched naming none. OTel attribute:
+// gen_ai.request.model.
+type TurnFactsModelId *string
+
+// The agent runtime the turn was dispatched to, recorded at dispatch. Null when
+// the turn ended without being dispatched. OTel attribute: narvi.runtime.name.
+type TurnFactsRuntimeName *string
+
+// That runtime's version. Null when the turn ended without being dispatched, or
+// the runtime reported none. OTel attribute: narvi.runtime.version.
+type TurnFactsRuntimeVersion *string
+
+// §46.2, §46.6: the delivered set's hash, recorded at dispatch. The empty set has
+// a hash of its own, so a turn dispatched with no skill still carries one. Null
+// when the turn ended without being dispatched. OTel attribute:
+// narvi.skills.set_hash.
+type TurnFactsSkillSetHash *string
+
+// §46.4: a turn's tokens in four disjoint counts, summed over its steps as the
+// runtime reported them.
+type TurnFactsTokens struct {
+	// Input tokens read from the provider's cache. Null when the runtime reported no
+	// such count. OTel attribute: gen_ai.usage.cache_read.input_tokens.
+	CacheRead TurnFactsTokensCacheRead `json:"cacheRead" yaml:"cacheRead" mapstructure:"cacheRead"`
+
+	// Input tokens written to the provider's cache. Null when the runtime reported no
+	// such count. OTel attribute: gen_ai.usage.cache_creation.input_tokens.
+	CacheWrite TurnFactsTokensCacheWrite `json:"cacheWrite" yaml:"cacheWrite" mapstructure:"cacheWrite"`
+
+	// Input tokens neither read from nor written to a cache. OTel attribute:
+	// narvi.usage.uncached_input_tokens.
+	Input int `json:"input" yaml:"input" mapstructure:"input"`
+
+	// Output tokens, reasoning included. OTel attribute: gen_ai.usage.output_tokens.
+	Output int `json:"output" yaml:"output" mapstructure:"output"`
+}
+
+// Input tokens read from the provider's cache. Null when the runtime reported no
+// such count. OTel attribute: gen_ai.usage.cache_read.input_tokens.
+type TurnFactsTokensCacheRead *int
+
+// Input tokens written to the provider's cache. Null when the runtime reported no
+// such count. OTel attribute: gen_ai.usage.cache_creation.input_tokens.
+type TurnFactsTokensCacheWrite *int
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnFactsTokens) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["cacheRead"]; raw != nil && !ok {
+		return fmt.Errorf("field cacheRead in TurnFactsTokens: required")
+	}
+	if _, ok := raw["cacheWrite"]; raw != nil && !ok {
+		return fmt.Errorf("field cacheWrite in TurnFactsTokens: required")
+	}
+	if _, ok := raw["input"]; raw != nil && !ok {
+		return fmt.Errorf("field input in TurnFactsTokens: required")
+	}
+	if _, ok := raw["output"]; raw != nil && !ok {
+		return fmt.Errorf("field output in TurnFactsTokens: required")
+	}
+	type Plain TurnFactsTokens
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 0 > plain.Input {
+		return fmt.Errorf("field %s: must be >= %v", "input", 0)
+	}
+	if 0 > plain.Output {
+		return fmt.Errorf("field %s: must be >= %v", "output", 0)
+	}
+	*j = TurnFactsTokens(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnFacts) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["activations"]; raw != nil && !ok {
+		return fmt.Errorf("field activations in TurnFacts: required")
+	}
+	if _, ok := raw["costUsd"]; raw != nil && !ok {
+		return fmt.Errorf("field costUsd in TurnFacts: required")
+	}
+	if _, ok := raw["durationMs"]; raw != nil && !ok {
+		return fmt.Errorf("field durationMs in TurnFacts: required")
+	}
+	if _, ok := raw["effort"]; raw != nil && !ok {
+		return fmt.Errorf("field effort in TurnFacts: required")
+	}
+	if _, ok := raw["endState"]; raw != nil && !ok {
+		return fmt.Errorf("field endState in TurnFacts: required")
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in TurnFacts: required")
+	}
+	if _, ok := raw["modelId"]; raw != nil && !ok {
+		return fmt.Errorf("field modelId in TurnFacts: required")
+	}
+	if _, ok := raw["repository"]; raw != nil && !ok {
+		return fmt.Errorf("field repository in TurnFacts: required")
+	}
+	if _, ok := raw["runtimeName"]; raw != nil && !ok {
+		return fmt.Errorf("field runtimeName in TurnFacts: required")
+	}
+	if _, ok := raw["runtimeVersion"]; raw != nil && !ok {
+		return fmt.Errorf("field runtimeVersion in TurnFacts: required")
+	}
+	if _, ok := raw["sessionId"]; raw != nil && !ok {
+		return fmt.Errorf("field sessionId in TurnFacts: required")
+	}
+	if _, ok := raw["skillSetHash"]; raw != nil && !ok {
+		return fmt.Errorf("field skillSetHash in TurnFacts: required")
+	}
+	if _, ok := raw["skills"]; raw != nil && !ok {
+		return fmt.Errorf("field skills in TurnFacts: required")
+	}
+	if _, ok := raw["skillsActive"]; raw != nil && !ok {
+		return fmt.Errorf("field skillsActive in TurnFacts: required")
+	}
+	if _, ok := raw["tokens"]; raw != nil && !ok {
+		return fmt.Errorf("field tokens in TurnFacts: required")
+	}
+	if _, ok := raw["turnId"]; raw != nil && !ok {
+		return fmt.Errorf("field turnId in TurnFacts: required")
+	}
+	type Plain TurnFacts
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`, string(plain.Repository)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Repository", `^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
+	}
+	if 0 > plain.SkillsActive {
+		return fmt.Errorf("field %s: must be >= %v", "skillsActive", 0)
+	}
+	*j = TurnFacts(plain)
 	return nil
 }
 
@@ -17160,15 +18139,6 @@ const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_de
 const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
 const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
 const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
-const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
-
-var enumValues_WorkflowStepRunStatus = []interface{}{
-	"awaiting_decision",
-	"running",
-	"completed",
-	"failed",
-	"cancelled",
-}
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
@@ -17252,8 +18222,18 @@ func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
+
+const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
+
 type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
 
-type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
+var enumValues_WorkflowStepRunStatus = []interface{}{
+	"awaiting_decision",
+	"running",
+	"completed",
+	"failed",
+	"cancelled",
+}
 
 type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
