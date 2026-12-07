@@ -67,6 +67,43 @@ func TestSessionConfigRoundTrip(t *testing.T) {
 		})
 	})
 
+	t.Run("WithSkills", func(t *testing.T) {
+		// Technical plan §46.2: the skills the session loads, each by name
+		// and tree id; optional, so every document above stays valid.
+		roundTrip(t, sch, sessionconfig.SessionConfig{
+			SessionId:         testSessionID,
+			Gen:               4,
+			SandboxId:         testSandboxID,
+			SandboxToken:      "sandbox-token-plaintext",
+			BootMode:          sessionconfig.SessionConfigBootModeFresh,
+			ControlPlaneWsUrl: "wss://cp.narvi.dev/sessions/" + testSessionID + "/ws?type=sandbox",
+			Repos: []sessionconfig.SessionConfigReposElem{
+				{Name: "widgets", Url: "https://github.com/acme/widgets.git", Branch: nil},
+			},
+			Skills: []sessionconfig.SessionConfigSkillsElem{
+				{Name: "open-pull-request", TreeId: "4b825dc642cb6eb9a060e54bf8d69288fbee4904"},
+				{Name: "release-notes", TreeId: "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"},
+			},
+		})
+	})
+
+	t.Run("SkillOutOfRangeRejected", func(t *testing.T) {
+		for _, skill := range []string{
+			`{"name":"open--pr","treeId":"4b825dc642cb6eb9a060e54bf8d69288fbee4904"}`,
+			`{"name":"-lint","treeId":"4b825dc642cb6eb9a060e54bf8d69288fbee4904"}`,
+			`{"name":"lint","treeId":"4b825dc"}`,
+			`{"name":"lint"}`,
+			`{"name":"lint","treeId":"4b825dc642cb6eb9a060e54bf8d69288fbee4904","path":"/tmp/x"}`,
+		} {
+			payload := []byte(`{"sessionId":"` + testSessionID + `","gen":1,"sandboxId":"` + testSandboxID +
+				`","sandboxToken":"t","bootMode":"fresh","controlPlaneWsUrl":"wss://cp.narvi.dev/ws","correlationId":null,` +
+				`"repos":[{"name":"widgets","url":"https://github.com/acme/widgets.git","branch":null}],"skills":[` + skill + `]}`)
+			if err := validateJSON(t, sch, payload); err == nil {
+				t.Errorf("skill %s: expected schema validation to fail, got nil error", skill)
+			}
+		}
+	})
+
 	// ref names a pull request's head ref and nothing else: a branch, the
 	// merge ref or any other shape is refused by the schema.
 	t.Run("RefOtherThanAPullRequestHeadRejected", func(t *testing.T) {

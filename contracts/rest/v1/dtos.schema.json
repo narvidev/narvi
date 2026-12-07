@@ -7264,6 +7264,493 @@
           "description": "When the advance was held: the end of the step's turn."
         }
       }
+    },
+    "TurnFacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Technical plan §46.4, §46.5: the facts of one ended turn, as the turn itself records them at dispatch and as its events land: what it was for, what ran it, which skills it was given and activated, its tokens, its cost, its duration and how it ended. It carries no content: every string is an enum, an identifier bound by a pattern (anchored at both ends, identifier characters only, its length bounded), a uuid carrying such a pattern, or a hash, never a prompt, a response, a file, a tool's input or output, a secret or a skill's description, and contractstest walks this definition and refuses any other string, any keyword it does not understand and any $ref it cannot resolve as written. Each property names the OTel attribute it maps to. Exported metrics carry only narvi.runtime.name, gen_ai.request.model, narvi.turn.purpose, narvi.skill.trigger and narvi.turn.end_state as attributes, never a repository, a session, a skill's name or a version (§46.5). It names no consumer (§46.9): whoever reads it, reads it as published here.",
+      "required": [
+        "turnId",
+        "sessionId",
+        "repository",
+        "purpose",
+        "reminder",
+        "runtimeName",
+        "runtimeVersion",
+        "modelId",
+        "effort",
+        "skills",
+        "skillSetHash",
+        "activations",
+        "tokens",
+        "costUsd",
+        "skillsActive",
+        "durationMs",
+        "endState"
+      ],
+      "properties": {
+        "turnId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "description": "The turn. OTel attribute: narvi.turn.id."
+        },
+        "sessionId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "description": "The turn's session. OTel attribute: narvi.session.id."
+        },
+        "repository": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$",
+          "description": "The session's primary repository (the first of its repositories), as owner/name: the key every table here gives a repository, which has no other identifier. OTel attribute: narvi.repository.full_name."
+        },
+        "purpose": {
+          "type": "string",
+          "enum": [
+            "review_attempt",
+            "workflow_step",
+            "automation",
+            "plan",
+            "answer",
+            "work"
+          ],
+          "description": "§46.4: what the turn was for, derived from the turn's own columns: the first of these that applies, in this order. review_attempt: a whole review attempt of a pull request. workflow_step: the turn of a workflow step's attempt. automation: a turn an automation's run started. plan: a plan-mode turn. answer: a turn asked only for an answer, changing nothing. work: any other turn. A reminder takes the purpose of the turn it reminds (reminder). OTel attribute: narvi.turn.purpose."
+        },
+        "reminder": {
+          "type": "boolean",
+          "description": "§46.4: true when the turn is a reminder, a follow-up asking for an artifact the turn it follows owed (§36); its purpose is then that turn's. OTel attribute: narvi.turn.reminder."
+        },
+        "runtimeName": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-z0-9](-?[a-z0-9]){0,31}$",
+          "description": "The agent runtime the turn was dispatched to, recorded at dispatch. Null when the turn ended without being dispatched. OTel attribute: narvi.runtime.name."
+        },
+        "runtimeVersion": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$",
+          "description": "That runtime's version as pinned at dispatch (§45.3), never a version the sandbox reports. Null when the turn ended without being dispatched, or no version was pinned for its runtime. OTel attribute: narvi.runtime.version."
+        },
+        "modelId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,255}$",
+          "description": "The model the turn was dispatched with, recorded at dispatch, as a model catalogue id. A request can set a turn's model id as typed, so an id the catalogue does not list is exported as unlisted, never as requested (§46.5). Null when the turn ended without being dispatched, or was dispatched naming none. OTel attribute: gen_ai.request.model."
+        },
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+          "description": "The reasoning effort the turn was dispatched with; its values are the model's, not this schema's. Null when none was named. OTel attribute: narvi.turn.effort."
+        },
+        "skills": {
+          "type": "array",
+          "description": "§46.2: the skill set delivered to the turn's session, each skill by its name and tree id, in name order. Empty when none was. OTel attribute: narvi.skills.delivered, one name@treeId string per skill.",
+          "items": {
+            "$ref": "#/$defs/SkillRef"
+          }
+        },
+        "skillSetHash": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "§46.2, §46.6: the delivered set's hash, recorded at dispatch. The empty set has a hash of its own, so a turn dispatched with no skill still carries one. Null when the turn ended without being dispatched. OTel attribute: narvi.skills.set_hash."
+        },
+        "activations": {
+          "type": "array",
+          "description": "§46.4: each read of a delivered skill's SKILL.md through the runtime's read tool, in the order they happened. A skill read any other way is not observed, and is not listed. OTel span event: narvi.skill.activation, one per activation.",
+          "items": {
+            "$ref": "#/$defs/TurnFactsActivation"
+          }
+        },
+        "tokens": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "description": "§46.4: the turn's tokens as step_finish reports them (sandbox-ws events, StepFinish.cost.tokens), summed over its recorded steps: input, output and cached, the cache reads; step_finish carries no count of cache writes, and neither does this. The turn's, never split between skills. Null when the turn recorded no step: nothing recorded is not zero. OTel attribute: gen_ai.usage.input_tokens, set to input + cached, since the conventions count cached input in it; each count also maps to its own attribute.",
+          "required": [
+            "input",
+            "output",
+            "cached"
+          ],
+          "properties": {
+            "input": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Input tokens, as step_finish's tokens.input reports them: those not read from a cache, which cached counts. OTel attribute: narvi.usage.uncached_input_tokens."
+            },
+            "output": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Output tokens, as step_finish's tokens.output reports them. OTel attribute: gen_ai.usage.output_tokens."
+            },
+            "cached": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "description": "Input tokens read from the provider's cache, as step_finish's tokens.cached reports them. Null when no recorded step reported one. OTel attribute: gen_ai.usage.cache_read.input_tokens."
+            }
+          }
+        },
+        "costUsd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "§46.4: the turn's cost in USD, summed over its steps: the turn's, never split between skills. Null when no step was recorded or no step carried a price, never 0; null tokens tell the two apart. OTel attribute: narvi.turn.cost_usd."
+        },
+        "skillsActive": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "§46.4: how many delivered skills the turn activated at least once, the count its tokens and cost are carried with. OTel attribute: narvi.skills.active."
+        },
+        "durationMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "From the turn's dispatch to its end, in milliseconds. Null when the turn ended without being dispatched. OTel attribute: narvi.turn.duration_ms."
+        },
+        "endState": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "failed",
+            "cancelled"
+          ],
+          "description": "The turn's terminal state, one of the turn machine's three. OTel attribute: narvi.turn.end_state."
+        }
+      }
+    },
+    "SkillRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "§46.2: a skill, identified by its name and the git tree id of its directory at the commit it was read from: a content hash, with no hashing code of its own.",
+      "required": [
+        "name",
+        "treeId"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9](-?[a-z0-9]){0,63}$",
+          "description": "The skill's name: lowercase letters, digits and single inner hyphens, equal to its directory's name (§46.3). The pattern admits at most 64 letters and digits; the 64-character limit itself is the linter's (§46.3), since the keyword set /contracts accepts has no maxLength. OTel attribute: narvi.skill.name."
+        },
+        "treeId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+          "description": "The git tree id of the skill's directory: 40 lowercase hexadecimal digits, or 64 in a SHA-256 repository. OTel attribute: narvi.skill.tree_id."
+        }
+      }
+    },
+    "TurnFactsActivation": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "§46.4: one activation of a delivered skill in a turn: a read of its SKILL.md through the runtime's read tool, recorded once per tool call however often the wire replays it.",
+      "required": [
+        "skill",
+        "treeId",
+        "trigger",
+        "ordinal",
+        "forbiddenToolCalls",
+        "costFromActivationUsd"
+      ],
+      "properties": {
+        "skill": {
+          "type": "string",
+          "pattern": "^[a-z0-9](-?[a-z0-9]){0,63}$",
+          "description": "The activated skill's name: a skill of the turn's delivered set, taken from the set, never from the path the agent read (§46.4). OTel attribute: narvi.skill.name."
+        },
+        "treeId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+          "description": "Its tree id, taken from the delivered set too. OTel attribute: narvi.skill.tree_id."
+        },
+        "trigger": {
+          "type": "string",
+          "enum": [
+            "agent_selected",
+            "user_invoked"
+          ],
+          "description": "user_invoked when the turn's composer recorded an invocation of the skill, agent_selected otherwise. OTel attribute: narvi.skill.trigger."
+        },
+        "ordinal": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The activation's place among the turn's activations, 1 for the first. OTel attribute: narvi.skill.activation.ordinal."
+        },
+        "forbiddenToolCalls": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "§46.2: calls made after this activation to a tool the skill's contract forbids; 0 when it forbids none. OTel attribute: narvi.skill.forbidden_tool_calls."
+        },
+        "costFromActivationUsd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The cost in USD of the turn's steps after the one holding this activation, to the turn's end: what followed the activation, never the skill's own cost, which only an ablation measures (§46.6). Null when no step after that one was recorded, or none carried a price; never 0. OTel attribute: narvi.skill.cost_from_activation_usd."
+        }
+      }
+    },
+    "SkillLintReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "§46.3: the skill linter's report in JSON, beside its SARIF 2.1.0 form and its report for a person. It is not telemetry: a finding's message is free text.",
+      "required": [
+        "findings"
+      ],
+      "properties": {
+        "findings": {
+          "type": "array",
+          "description": "Every finding; empty when every skill passes.",
+          "items": {
+            "$ref": "#/$defs/SkillLintFinding"
+          }
+        }
+      }
+    },
+    "SkillLintFinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "§46.3: one finding of the skill linter.",
+      "required": [
+        "ruleId",
+        "severity",
+        "path",
+        "line",
+        "message"
+      ],
+      "properties": {
+        "ruleId": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(/[a-z0-9]+(-[a-z0-9]+)*)*$",
+          "description": "The rule that found it: lowercase words joined by hyphens, optionally grouped by `/`."
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warning",
+            "note"
+          ],
+          "description": "SARIF 2.1.0's level names."
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^([^/\\\\\\x00-\\x1f\\x7f.][^/\\\\\\x00-\\x1f\\x7f]*|\\.[^/\\\\\\x00-\\x1f\\x7f.][^/\\\\\\x00-\\x1f\\x7f]*|\\.\\.[^/\\\\\\x00-\\x1f\\x7f]+)(/([^/\\\\\\x00-\\x1f\\x7f.][^/\\\\\\x00-\\x1f\\x7f]*|\\.[^/\\\\\\x00-\\x1f\\x7f.][^/\\\\\\x00-\\x1f\\x7f]*|\\.\\.[^/\\\\\\x00-\\x1f\\x7f]+))*$",
+          "description": "The file, relative to the repository: never absolute, never through `..`, no empty segment."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "The 1-based line. Null for a finding about the whole file."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What is wrong, for a person."
+        }
+      }
+    },
+    "BenchReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "§46.6, §46.9: the review bench's report, published in the format it already had: the file `narvi-eval recorded -write-baseline` writes and evals/baselines/ stores, which a later run is compared with case by case. A case not run, run under another stamp, or whose case changed since, is not measured, never \"no regression\".",
+      "required": [
+        "stamp",
+        "cases"
+      ],
+      "properties": {
+        "stamp": {
+          "$ref": "#/$defs/BenchStamp",
+          "description": "What produced the result."
+        },
+        "cases": {
+          "type": "array",
+          "description": "One result per case, each case id once.",
+          "items": {
+            "$ref": "#/$defs/BenchCaseResult"
+          }
+        }
+      }
+    },
+    "BenchStamp": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "§46.6: what produced a bench result. A result says something only under the stamp it was recorded with; every field is an opaque string compared for equality, and a seed set, which no reviewer produced, carries \"seed\" in each.",
+      "required": [
+        "prompts",
+        "lightModel",
+        "lightEffort",
+        "deepModel",
+        "deepEffort",
+        "counterReviewerModel",
+        "runtimeName",
+        "runtimeVersion",
+        "extensionLockfile",
+        "policyVersion"
+      ],
+      "properties": {
+        "prompts": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The combined hash of the rendered review prompts."
+        },
+        "lightModel": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The model a light review runs."
+        },
+        "lightEffort": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The effort a light review runs at."
+        },
+        "deepModel": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The model a deep review runs."
+        },
+        "deepEffort": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The effort a deep review runs at."
+        },
+        "counterReviewerModel": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The model a deep review's counter-review runs."
+        },
+        "runtimeName": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The agent runtime's name."
+        },
+        "runtimeVersion": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The agent runtime's version."
+        },
+        "extensionLockfile": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The hash of the runtime extension's lockfile, none when the runtime loads no extension."
+        },
+        "policyVersion": {
+          "type": "string",
+          "description": "The routing policy's version for a routed run; empty for a run no router chose."
+        }
+      }
+    },
+    "BenchCaseResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "§46.6: one case's result.",
+      "required": [
+        "caseId",
+        "caseHash",
+        "depth",
+        "clean",
+        "outcome",
+        "defects",
+        "found",
+        "missed",
+        "findings",
+        "matchingFindings"
+      ],
+      "properties": {
+        "caseId": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+          "description": "The case."
+        },
+        "caseHash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "The version of the case the result is for: a result is compared only with one for the same version."
+        },
+        "depth": {
+          "type": "string",
+          "enum": [
+            "",
+            "light",
+            "deep"
+          ],
+          "description": "The depth the case was reviewed at; empty when it was not run."
+        },
+        "clean": {
+          "type": "boolean",
+          "description": "True for a clean case, which holds no known defect."
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "not_run",
+            "stamp_differs",
+            "case_changed",
+            "depth_changed",
+            "no_verdict",
+            "refused",
+            "accepted"
+          ],
+          "description": "What the recorded set held for the case. not_run, stamp_differs, case_changed and depth_changed are not measured; no_verdict, refused and accepted are."
+        },
+        "defects": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of defects the case holds, measured or not."
+        },
+        "found": {
+          "type": "array",
+          "description": "The ids of the defects found, sorted; empty when the case is not measured.",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          }
+        },
+        "missed": {
+          "type": "array",
+          "description": "The ids of the defects missed, sorted; empty when the case is not measured.",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          }
+        },
+        "findings": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The findings the reviewer reported; 0 when the case is not measured."
+        },
+        "matchingFindings": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The findings the matching kept, one per defect found; 0 when the case is not measured."
+        }
+      }
     }
   }
 }

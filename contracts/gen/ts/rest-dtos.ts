@@ -4217,3 +4217,334 @@ export interface TurnPlatformSwitchOffRequest {
    */
   reason: string;
 }
+/**
+ * Technical plan §46.4, §46.5: the facts of one ended turn, as the turn itself records them at dispatch and as its events land: what it was for, what ran it, which skills it was given and activated, its tokens, its cost, its duration and how it ended. It carries no content: every string is an enum, an identifier bound by a pattern (anchored at both ends, identifier characters only, its length bounded), a uuid carrying such a pattern, or a hash, never a prompt, a response, a file, a tool's input or output, a secret or a skill's description, and contractstest walks this definition and refuses any other string, any keyword it does not understand and any $ref it cannot resolve as written. Each property names the OTel attribute it maps to. Exported metrics carry only narvi.runtime.name, gen_ai.request.model, narvi.turn.purpose, narvi.skill.trigger and narvi.turn.end_state as attributes, never a repository, a session, a skill's name or a version (§46.5). It names no consumer (§46.9): whoever reads it, reads it as published here.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "TurnFacts".
+ */
+export interface TurnFacts {
+  /**
+   * The turn. OTel attribute: narvi.turn.id.
+   */
+  turnId: string;
+  /**
+   * The turn's session. OTel attribute: narvi.session.id.
+   */
+  sessionId: string;
+  /**
+   * The session's primary repository (the first of its repositories), as owner/name: the key every table here gives a repository, which has no other identifier. OTel attribute: narvi.repository.full_name.
+   */
+  repository: string;
+  /**
+   * §46.4: what the turn was for, derived from the turn's own columns: the first of these that applies, in this order. review_attempt: a whole review attempt of a pull request. workflow_step: the turn of a workflow step's attempt. automation: a turn an automation's run started. plan: a plan-mode turn. answer: a turn asked only for an answer, changing nothing. work: any other turn. A reminder takes the purpose of the turn it reminds (reminder). OTel attribute: narvi.turn.purpose.
+   */
+  purpose: 'review_attempt' | 'workflow_step' | 'automation' | 'plan' | 'answer' | 'work';
+  /**
+   * §46.4: true when the turn is a reminder, a follow-up asking for an artifact the turn it follows owed (§36); its purpose is then that turn's. OTel attribute: narvi.turn.reminder.
+   */
+  reminder: boolean;
+  /**
+   * The agent runtime the turn was dispatched to, recorded at dispatch. Null when the turn ended without being dispatched. OTel attribute: narvi.runtime.name.
+   */
+  runtimeName: string | null;
+  /**
+   * That runtime's version as pinned at dispatch (§45.3), never a version the sandbox reports. Null when the turn ended without being dispatched, or no version was pinned for its runtime. OTel attribute: narvi.runtime.version.
+   */
+  runtimeVersion: string | null;
+  /**
+   * The model the turn was dispatched with, recorded at dispatch, as a model catalogue id. A request can set a turn's model id as typed, so an id the catalogue does not list is exported as unlisted, never as requested (§46.5). Null when the turn ended without being dispatched, or was dispatched naming none. OTel attribute: gen_ai.request.model.
+   */
+  modelId: string | null;
+  /**
+   * The reasoning effort the turn was dispatched with; its values are the model's, not this schema's. Null when none was named. OTel attribute: narvi.turn.effort.
+   */
+  effort: string | null;
+  /**
+   * §46.2: the skill set delivered to the turn's session, each skill by its name and tree id, in name order. Empty when none was. OTel attribute: narvi.skills.delivered, one name@treeId string per skill.
+   */
+  skills: SkillRef[];
+  /**
+   * §46.2, §46.6: the delivered set's hash, recorded at dispatch. The empty set has a hash of its own, so a turn dispatched with no skill still carries one. Null when the turn ended without being dispatched. OTel attribute: narvi.skills.set_hash.
+   */
+  skillSetHash: string | null;
+  /**
+   * §46.4: each read of a delivered skill's SKILL.md through the runtime's read tool, in the order they happened. A skill read any other way is not observed, and is not listed. OTel span event: narvi.skill.activation, one per activation.
+   */
+  activations: TurnFactsActivation[];
+  /**
+   * §46.4: the turn's tokens as step_finish reports them (sandbox-ws events, StepFinish.cost.tokens), summed over its recorded steps: input, output and cached, the cache reads; step_finish carries no count of cache writes, and neither does this. The turn's, never split between skills. Null when the turn recorded no step: nothing recorded is not zero. OTel attribute: gen_ai.usage.input_tokens, set to input + cached, since the conventions count cached input in it; each count also maps to its own attribute.
+   */
+  tokens: {
+    /**
+     * Input tokens, as step_finish's tokens.input reports them: those not read from a cache, which cached counts. OTel attribute: narvi.usage.uncached_input_tokens.
+     */
+    input: number;
+    /**
+     * Output tokens, as step_finish's tokens.output reports them. OTel attribute: gen_ai.usage.output_tokens.
+     */
+    output: number;
+    /**
+     * Input tokens read from the provider's cache, as step_finish's tokens.cached reports them. Null when no recorded step reported one. OTel attribute: gen_ai.usage.cache_read.input_tokens.
+     */
+    cached: number | null;
+  } | null;
+  /**
+   * §46.4: the turn's cost in USD, summed over its steps: the turn's, never split between skills. Null when no step was recorded or no step carried a price, never 0; null tokens tell the two apart. OTel attribute: narvi.turn.cost_usd.
+   */
+  costUsd: number | null;
+  /**
+   * §46.4: how many delivered skills the turn activated at least once, the count its tokens and cost are carried with. OTel attribute: narvi.skills.active.
+   */
+  skillsActive: number;
+  /**
+   * From the turn's dispatch to its end, in milliseconds. Null when the turn ended without being dispatched. OTel attribute: narvi.turn.duration_ms.
+   */
+  durationMs: number | null;
+  /**
+   * The turn's terminal state, one of the turn machine's three. OTel attribute: narvi.turn.end_state.
+   */
+  endState: 'completed' | 'failed' | 'cancelled';
+}
+/**
+ * §46.2: a skill, identified by its name and the git tree id of its directory at the commit it was read from: a content hash, with no hashing code of its own.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "SkillRef".
+ */
+export interface SkillRef {
+  /**
+   * The skill's name: lowercase letters, digits and single inner hyphens, equal to its directory's name (§46.3). The pattern admits at most 64 letters and digits; the 64-character limit itself is the linter's (§46.3), since the keyword set /contracts accepts has no maxLength. OTel attribute: narvi.skill.name.
+   */
+  name: string;
+  /**
+   * The git tree id of the skill's directory: 40 lowercase hexadecimal digits, or 64 in a SHA-256 repository. OTel attribute: narvi.skill.tree_id.
+   */
+  treeId: string;
+}
+/**
+ * §46.4: one activation of a delivered skill in a turn: a read of its SKILL.md through the runtime's read tool, recorded once per tool call however often the wire replays it.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "TurnFactsActivation".
+ */
+export interface TurnFactsActivation {
+  /**
+   * The activated skill's name: a skill of the turn's delivered set, taken from the set, never from the path the agent read (§46.4). OTel attribute: narvi.skill.name.
+   */
+  skill: string;
+  /**
+   * Its tree id, taken from the delivered set too. OTel attribute: narvi.skill.tree_id.
+   */
+  treeId: string;
+  /**
+   * user_invoked when the turn's composer recorded an invocation of the skill, agent_selected otherwise. OTel attribute: narvi.skill.trigger.
+   */
+  trigger: 'agent_selected' | 'user_invoked';
+  /**
+   * The activation's place among the turn's activations, 1 for the first. OTel attribute: narvi.skill.activation.ordinal.
+   */
+  ordinal: number;
+  /**
+   * §46.2: calls made after this activation to a tool the skill's contract forbids; 0 when it forbids none. OTel attribute: narvi.skill.forbidden_tool_calls.
+   */
+  forbiddenToolCalls: number;
+  /**
+   * The cost in USD of the turn's steps after the one holding this activation, to the turn's end: what followed the activation, never the skill's own cost, which only an ablation measures (§46.6). Null when no step after that one was recorded, or none carried a price; never 0. OTel attribute: narvi.skill.cost_from_activation_usd.
+   */
+  costFromActivationUsd: number | null;
+}
+/**
+ * §46.3: the skill linter's report in JSON, beside its SARIF 2.1.0 form and its report for a person. It is not telemetry: a finding's message is free text.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "SkillLintReport".
+ */
+export interface SkillLintReport {
+  /**
+   * Every finding; empty when every skill passes.
+   */
+  findings: SkillLintFinding[];
+}
+/**
+ * §46.3: one finding of the skill linter.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "SkillLintFinding".
+ */
+export interface SkillLintFinding {
+  /**
+   * The rule that found it: lowercase words joined by hyphens, optionally grouped by `/`.
+   */
+  ruleId: string;
+  /**
+   * SARIF 2.1.0's level names.
+   */
+  severity: 'error' | 'warning' | 'note';
+  /**
+   * The file, relative to the repository: never absolute, never through `..`, no empty segment.
+   */
+  path: string;
+  /**
+   * The 1-based line. Null for a finding about the whole file.
+   */
+  line: number | null;
+  /**
+   * What is wrong, for a person.
+   */
+  message: string;
+}
+/**
+ * §46.6, §46.9: the review bench's report, published in the format it already had: the file `narvi-eval recorded -write-baseline` writes and evals/baselines/ stores, which a later run is compared with case by case. A case not run, run under another stamp, or whose case changed since, is not measured, never "no regression".
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "BenchReport".
+ */
+export interface BenchReport {
+  stamp: BenchStamp;
+  /**
+   * One result per case, each case id once.
+   */
+  cases: BenchCaseResult[];
+}
+/**
+ * What produced the result.
+ */
+export interface BenchStamp {
+  /**
+   * The combined hash of the rendered review prompts.
+   */
+  prompts: string;
+  /**
+   * The model a light review runs.
+   */
+  lightModel: string;
+  /**
+   * The effort a light review runs at.
+   */
+  lightEffort: string;
+  /**
+   * The model a deep review runs.
+   */
+  deepModel: string;
+  /**
+   * The effort a deep review runs at.
+   */
+  deepEffort: string;
+  /**
+   * The model a deep review's counter-review runs.
+   */
+  counterReviewerModel: string;
+  /**
+   * The agent runtime's name.
+   */
+  runtimeName: string;
+  /**
+   * The agent runtime's version.
+   */
+  runtimeVersion: string;
+  /**
+   * The hash of the runtime extension's lockfile, none when the runtime loads no extension.
+   */
+  extensionLockfile: string;
+  /**
+   * The routing policy's version for a routed run; empty for a run no router chose.
+   */
+  policyVersion: string;
+}
+/**
+ * §46.6: one case's result.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "BenchCaseResult".
+ */
+export interface BenchCaseResult {
+  /**
+   * The case.
+   */
+  caseId: string;
+  /**
+   * The version of the case the result is for: a result is compared only with one for the same version.
+   */
+  caseHash: string;
+  /**
+   * The depth the case was reviewed at; empty when it was not run.
+   */
+  depth: '' | 'light' | 'deep';
+  /**
+   * True for a clean case, which holds no known defect.
+   */
+  clean: boolean;
+  /**
+   * What the recorded set held for the case. not_run, stamp_differs, case_changed and depth_changed are not measured; no_verdict, refused and accepted are.
+   */
+  outcome: 'not_run' | 'stamp_differs' | 'case_changed' | 'depth_changed' | 'no_verdict' | 'refused' | 'accepted';
+  /**
+   * The number of defects the case holds, measured or not.
+   */
+  defects: number;
+  /**
+   * The ids of the defects found, sorted; empty when the case is not measured.
+   */
+  found: string[];
+  /**
+   * The ids of the defects missed, sorted; empty when the case is not measured.
+   */
+  missed: string[];
+  /**
+   * The findings the reviewer reported; 0 when the case is not measured.
+   */
+  findings: number;
+  /**
+   * The findings the matching kept, one per defect found; 0 when the case is not measured.
+   */
+  matchingFindings: number;
+}
+/**
+ * §46.6: what produced a bench result. A result says something only under the stamp it was recorded with; every field is an opaque string compared for equality, and a seed set, which no reviewer produced, carries "seed" in each.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "BenchStamp".
+ */
+export interface BenchStamp1 {
+  /**
+   * The combined hash of the rendered review prompts.
+   */
+  prompts: string;
+  /**
+   * The model a light review runs.
+   */
+  lightModel: string;
+  /**
+   * The effort a light review runs at.
+   */
+  lightEffort: string;
+  /**
+   * The model a deep review runs.
+   */
+  deepModel: string;
+  /**
+   * The effort a deep review runs at.
+   */
+  deepEffort: string;
+  /**
+   * The model a deep review's counter-review runs.
+   */
+  counterReviewerModel: string;
+  /**
+   * The agent runtime's name.
+   */
+  runtimeName: string;
+  /**
+   * The agent runtime's version.
+   */
+  runtimeVersion: string;
+  /**
+   * The hash of the runtime extension's lockfile, none when the runtime loads no extension.
+   */
+  extensionLockfile: string;
+  /**
+   * The routing policy's version for a routed run; empty for a run no router chose.
+   */
+  policyVersion: string;
+}
