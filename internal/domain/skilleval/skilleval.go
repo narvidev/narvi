@@ -260,10 +260,13 @@ const (
 	// recovery followed it.
 	ReasonRecovered Reason = "recovered"
 	// ReasonFailureNotReached means the turn made fewer calls of the tool than
-	// the failure's ordinal, so the failure never happened.
+	// the failure's ordinal, so the failure never happened and the recovery
+	// was never put to the test: not measured, never failed (§46.6). Whether
+	// the turn should have called the tool is the sequence criterion's to say.
 	ReasonFailureNotReached Reason = "failure_not_reached"
 	// ReasonFailureNotInjected means the call the failure was injected on did not
-	// end in error.
+	// end in error: the harness did not inject it, which says nothing about the
+	// skill, so the recovery reads not measured, never failed (§46.6).
 	ReasonFailureNotInjected Reason = "failure_not_injected"
 	// ReasonRecoveryOutOfOrder means that after the failure every recovery
 	// tool was called often enough, but not in the expected order.
@@ -326,13 +329,13 @@ func (r Reason) Outcome() Outcome {
 	switch r {
 	case ReasonNotStated:
 		return OutcomeNotStated
-	case ReasonNoActivation, ReasonOutputsNotInTrajectory:
+	case ReasonNoActivation, ReasonOutputsNotInTrajectory, ReasonFailureNotReached, ReasonFailureNotInjected:
 		return OutcomeNotMeasured
 	case ReasonSkillActivated, ReasonNegativeHeld, ReasonSequenceFound, ReasonNoForbiddenCall,
 		ReasonRetriesWithinBound, ReasonRecovered, ReasonContractRequiredCalled, ReasonNoContractForbiddenCall:
 		return OutcomePass
 	case ReasonSkillNotActivated, ReasonNegativeTriggered, ReasonSequenceOutOfOrder, ReasonSequenceToolMissing,
-		ReasonForbiddenCalled, ReasonRetriesOverBound, ReasonFailureNotReached, ReasonFailureNotInjected,
+		ReasonForbiddenCalled, ReasonRetriesOverBound,
 		ReasonRecoveryOutOfOrder, ReasonRecoveryToolMissing, ReasonContractRequiredMissing, ReasonContractForbiddenCalled:
 		return OutcomeFail
 	default:
