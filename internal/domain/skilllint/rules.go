@@ -3,8 +3,8 @@ package skilllint
 // Severity is a finding's level, named as SARIF 2.1.0 names them.
 type Severity string
 
-// The severities a rule can carry. SeverityNote is never a rule's: a
-// printer may use it for a suppressed finding.
+// The severities SARIF 2.1.0 and /contracts' SkillLintFinding name. No rule
+// carries SeverityNote today.
 const (
 	SeverityError   Severity = "error"
 	SeverityWarning Severity = "warning"

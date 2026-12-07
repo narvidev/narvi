@@ -247,26 +247,24 @@ func location(f skilllint.Finding) string {
 	return f.Path
 }
 
-// renderSkillJSON is /contracts' SkillLintReport (§46.9). Its finding has
-// no suppression field, so a suppressed finding is a note whose message
-// carries its own severity and the written reason: it is in the report,
-// and it counts as no error.
+// renderSkillJSON is /contracts' SkillLintReport (§46.9). A suppressed
+// finding keeps its severity and carries its written reason in
+// `suppressed`; it never fails the run.
 func renderSkillJSON(rep skilllint.Report) ([]byte, error) {
 	out := restdtos.SkillLintReport{Findings: []restdtos.SkillLintFinding{}}
 	for _, f := range rep.Findings {
-		sev, msg := f.Severity, f.Message
-		if f.Suppressed != "" {
-			sev = skilllint.SeverityNote
-			msg = fmt.Sprintf("suppressed %s, the rule is disabled: %s. %s", f.Severity, f.Suppressed, f.Message)
-		}
 		var line restdtos.SkillLintFindingLine
 		if f.Line > 0 {
 			n := f.Line
 			line = &n
 		}
-		out.Findings = append(out.Findings, restdtos.SkillLintFinding{
-			RuleId: f.Rule, Severity: restdtos.SkillLintFindingSeverity(sev), Path: f.Path, Line: line, Message: msg,
-		})
+		finding := restdtos.SkillLintFinding{
+			RuleId: f.Rule, Severity: restdtos.SkillLintFindingSeverity(f.Severity), Path: f.Path, Line: line, Message: f.Message,
+		}
+		if f.Suppressed != "" {
+			finding.Suppressed = &restdtos.SkillLintFindingSuppressed{Reason: f.Suppressed}
+		}
+		out.Findings = append(out.Findings, finding)
 	}
 	return marshalIndent(out)
 }

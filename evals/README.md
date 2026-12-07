@@ -150,9 +150,10 @@ The configuration is `.narvi/skill-lint.json` in the working directory, when it 
 }
 ```
 
-A rule is disabled only with a written reason, and its findings are still reported, as suppressed
-(in the JSON report, a `note` whose message carries its severity and the reason; in SARIF, an
-external suppression). `budget/set` is never disabled, only raised, by a reviewed pull request. A
+A rule is disabled only with a written reason, and its findings are still reported, as suppressed,
+and never fail the run: in the JSON report a finding keeps its severity and carries the reason in
+`suppressed.reason`; in SARIF it keeps its level and carries an external suppression whose
+justification is the reason. `budget/set` is never disabled, only raised, by a reviewed pull request. A
 repository runs the linter from its root after
 `go install github.com/narvidev/narvi/cmd/narvi-eval@<version>`. `make lint-skills` runs it on the
 passing fixtures under `cmd/narvi-eval/testdata/skilllint/`, in CI's advisory `lint-skills` job.

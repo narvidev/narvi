@@ -15425,6 +15425,11 @@ type SkillLintFinding struct {
 
 	// SARIF 2.1.0's level names.
 	Severity SkillLintFindingSeverity `json:"severity" yaml:"severity" mapstructure:"severity"`
+
+	// Present when the repository's configuration disables the finding's rule: the
+	// finding keeps its severity and stays in the report, and never fails the run.
+	// Absent when the finding is not suppressed.
+	Suppressed *SkillLintFindingSuppressed `json:"suppressed,omitempty,omitzero" yaml:"suppressed,omitempty" mapstructure:"suppressed,omitempty"`
 }
 
 // The 1-based line. Null for a finding about the whole file.
@@ -15459,6 +15464,36 @@ func (j *SkillLintFindingSeverity) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SkillLintFindingSeverity, v)
 	}
 	*j = SkillLintFindingSeverity(v)
+	return nil
+}
+
+// Present when the repository's configuration disables the finding's rule: the
+// finding keeps its severity and stays in the report, and never fails the run.
+// Absent when the finding is not suppressed.
+type SkillLintFindingSuppressed struct {
+	// The written reason the configuration gives for disabling the rule, for a
+	// person.
+	Reason string `json:"reason" yaml:"reason" mapstructure:"reason"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SkillLintFindingSuppressed) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["reason"]; raw != nil && !ok {
+		return fmt.Errorf("field reason in SkillLintFindingSuppressed: required")
+	}
+	type Plain SkillLintFindingSuppressed
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Reason)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "reason", 1)
+	}
+	*j = SkillLintFindingSuppressed(plain)
 	return nil
 }
 
@@ -15502,7 +15537,8 @@ func (j *SkillLintFinding) UnmarshalJSON(value []byte) error {
 }
 
 // §46.3: the skill linter's report in JSON, beside its SARIF 2.1.0 form and its
-// report for a person. It is not telemetry: a finding's message is free text.
+// report for a person. It is not telemetry: a finding's message, and a suppressed
+// finding's reason, are free text.
 type SkillLintReport struct {
 	// Every finding; empty when every skill passes.
 	Findings []SkillLintFinding `json:"findings" yaml:"findings" mapstructure:"findings"`

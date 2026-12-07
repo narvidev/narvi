@@ -41,11 +41,14 @@ func jsonFindings(t *testing.T, args ...string) ([]jsonFinding, error) {
 }
 
 type jsonFinding struct {
-	RuleID   string `json:"ruleId"`
-	Severity string `json:"severity"`
-	Path     string `json:"path"`
-	Line     *int   `json:"line"`
-	Message  string `json:"message"`
+	RuleID     string `json:"ruleId"`
+	Severity   string `json:"severity"`
+	Path       string `json:"path"`
+	Line       *int   `json:"line"`
+	Message    string `json:"message"`
+	Suppressed *struct {
+		Reason string `json:"reason"`
+	} `json:"suppressed"`
 }
 
 func ruleIDs(fs []jsonFinding) []string {
@@ -235,7 +238,7 @@ func TestSkillsLint_TwoRunsPrintIdenticalBytes(t *testing.T) {
 			if strings.Contains(first, cwd) {
 				t.Error("the output names an absolute path")
 			}
-			mark := map[string]string{"text": "suppressed error", "json": "suppressed error", "sarif": `"justification"`}[format]
+			mark := map[string]string{"text": "suppressed error", "json": `"suppressed": {`, "sarif": `"justification"`}[format]
 			if !strings.Contains(first, mark) || !strings.Contains(first, skilllint.RuleSetBudget) {
 				t.Error("the run does not exercise a suppressed finding and the set budget")
 			}
@@ -316,10 +319,17 @@ func TestSkillsLint_SuppressedFindingIsReportedInEveryFormat(t *testing.T) {
 		t.Errorf("text report:\n%s", text)
 	}
 
-	got, _ := jsonFindings(t, "-config", cfg, dir)
-	if len(got) != 1 || got[0].RuleID != skilllint.RuleLinkMissing || got[0].Severity != "note" ||
-		!strings.Contains(got[0].Message, reason) || !strings.Contains(got[0].Message, "suppressed error") {
-		t.Errorf("JSON findings = %+v, want the missing link as a suppressed note carrying its reason", got)
+	got, err := jsonFindings(t, "-config", cfg, dir)
+	if err != nil {
+		t.Errorf("a suppressed error failed the JSON run: %v", err)
+	}
+	if len(got) != 1 || got[0].RuleID != skilllint.RuleLinkMissing || got[0].Severity != "error" ||
+		got[0].Suppressed == nil || got[0].Suppressed.Reason != reason || strings.Contains(got[0].Message, reason) {
+		t.Errorf("JSON findings = %+v, want the missing link as an error, its reason in suppressed.reason", got)
+	}
+	unsuppressed, err := jsonFindings(t, dir)
+	if err == nil || len(unsuppressed) != 1 || unsuppressed[0].Suppressed != nil {
+		t.Errorf("with nothing disabled: error %v, findings %+v; want a failed run and no suppressed field", err, unsuppressed)
 	}
 
 	out, _ := lintSkills(t, "-config", cfg, "-format", "sarif", dir)
