@@ -111,13 +111,55 @@ func TestBenchReportRoundTrip(t *testing.T) {
 			Outcome: restdtos.BenchCaseResultOutcomeNotRun, Found: []string{}, Missed: []string{}},
 	}})
 
-	// A required stamp field left empty is refused, as the bench's own
-	// loader refuses it; policyVersion alone may be empty.
-	data, err := json.Marshal(restdtos.BenchReport{Stamp: restdtos.BenchStamp{PolicyVersion: "v1"}, Cases: []restdtos.BenchCaseResult{}})
-	if err != nil {
-		t.Fatal(err)
+	// Each required stamp field left empty on its own is refused, as the
+	// bench's own loader refuses it; policyVersion alone may be empty.
+	report := func(field string, value any) []byte {
+		raw, err := json.Marshal(stamp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s map[string]any
+		if err := json.Unmarshal(raw, &s); err != nil {
+			t.Fatal(err)
+		}
+		s[field] = value
+		data, err := json.Marshal(map[string]any{"stamp": s, "cases": []any{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
 	}
-	if err := validateJSON(t, sch, data); err == nil {
-		t.Errorf("schema validation accepted an empty stamp: %s", data)
+	if err := validateJSON(t, sch, report("policyVersion", "")); err != nil {
+		t.Errorf("an empty policyVersion is refused: %v", err)
 	}
+	required := benchStampRequired(t)
+	if len(required) != 10 {
+		t.Fatalf("BenchStamp requires %d fields, want 10: %v", len(required), required)
+	}
+	for _, field := range required {
+		if field == "policyVersion" {
+			continue
+		}
+		t.Run("empty "+field, func(t *testing.T) {
+			if data := report(field, ""); validateJSON(t, sch, data) == nil {
+				t.Errorf("schema validation accepted an empty %s: %s", field, data)
+			}
+		})
+	}
+}
+
+// benchStampRequired is BenchStamp's required list, as published.
+func benchStampRequired(t *testing.T) []string {
+	t.Helper()
+	def, _ := restDTOsDefs(t)["BenchStamp"].(map[string]any)
+	list, _ := def["required"].([]any)
+	out := make([]string, 0, len(list))
+	for _, f := range list {
+		s, ok := f.(string)
+		if !ok {
+			t.Fatalf("BenchStamp.required holds %v", f)
+		}
+		out = append(out, s)
+	}
+	return out
 }

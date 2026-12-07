@@ -115,7 +115,9 @@ type SessionConfig struct {
 	// session's branch or a pull request's head. The sandbox agent writes each one
 	// read-only outside the repository's tree and passes each to the runtime
 	// explicitly. Genuinely OPTIONAL: absent or empty means the session loads no
-	// skill. Always empty for a review session.
+	// skill. A name appears at most once in the list, which the control plane holds
+	// to when it assembles the document, not this schema. A review session never
+	// carries a skill: for it the list is absent or empty.
 	Skills []SessionConfigSkillsElem `json:"skills,omitempty,omitzero" yaml:"skills,omitempty" mapstructure:"skills,omitempty"`
 
 	// Technical plan §6.4, §27.1, §30.4: true when the sandbox boots without the

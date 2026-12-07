@@ -4218,7 +4218,7 @@ export interface TurnPlatformSwitchOffRequest {
   reason: string;
 }
 /**
- * Technical plan §46.4, §46.5: the facts of one ended turn, as the turn itself records them at dispatch and as its events land: what it was, what ran it, which skills it was given and activated, its tokens, its cost, its duration and how it ended. It carries no content: every string is an enum, an identifier bound by a pattern, a uuid or a hash, never a prompt, a response, a file, a tool's input or output, a secret or a skill's description, and contractstest walks this definition and refuses any other string. Each property names the OTel attribute it maps to. Exported metrics carry only narvi.runtime.name, gen_ai.request.model, narvi.turn.kind, narvi.skill.trigger and narvi.turn.end_state as attributes, never a repository, a session, a skill's name or a version (§46.5). It names no consumer (§46.9): whoever reads it, reads it as published here.
+ * Technical plan §46.4, §46.5: the facts of one ended turn, as the turn itself records them at dispatch and as its events land: what it was for, what ran it, which skills it was given and activated, its tokens, its cost, its duration and how it ended. It carries no content: every string is an enum, an identifier bound by a pattern (anchored at both ends, identifier characters only, its length bounded), a uuid carrying such a pattern, or a hash, never a prompt, a response, a file, a tool's input or output, a secret or a skill's description, and contractstest walks this definition and refuses any other string, any keyword it does not understand and any $ref it cannot resolve as written. Each property names the OTel attribute it maps to. Exported metrics carry only narvi.runtime.name, gen_ai.request.model, narvi.turn.purpose, narvi.skill.trigger and narvi.turn.end_state as attributes, never a repository, a session, a skill's name or a version (§46.5). It names no consumer (§46.9): whoever reads it, reads it as published here.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "TurnFacts".
@@ -4237,19 +4237,23 @@ export interface TurnFacts {
    */
   repository: string;
   /**
-   * §46.4: the turn's kind, derived from the turn's own columns. review_attempt: a whole review attempt of a pull request. reminder: a follow-up asking for an artifact the turn it follows owed. workflow_step: the turn of a workflow step's attempt. automation: a turn an automation's run started. plan: a plan-mode turn. answer: a turn asked only for an answer, changing nothing. work: any other turn. OTel attribute: narvi.turn.kind.
+   * §46.4: what the turn was for, derived from the turn's own columns: the first of these that applies, in this order. review_attempt: a whole review attempt of a pull request. workflow_step: the turn of a workflow step's attempt. automation: a turn an automation's run started. plan: a plan-mode turn. answer: a turn asked only for an answer, changing nothing. work: any other turn. A reminder takes the purpose of the turn it reminds (reminder). OTel attribute: narvi.turn.purpose.
    */
-  kind: 'review_attempt' | 'reminder' | 'workflow_step' | 'automation' | 'plan' | 'answer' | 'work';
+  purpose: 'review_attempt' | 'workflow_step' | 'automation' | 'plan' | 'answer' | 'work';
+  /**
+   * §46.4: true when the turn is a reminder, a follow-up asking for an artifact the turn it follows owed (§36); its purpose is then that turn's. OTel attribute: narvi.turn.reminder.
+   */
+  reminder: boolean;
   /**
    * The agent runtime the turn was dispatched to, recorded at dispatch. Null when the turn ended without being dispatched. OTel attribute: narvi.runtime.name.
    */
   runtimeName: string | null;
   /**
-   * That runtime's version. Null when the turn ended without being dispatched, or the runtime reported none. OTel attribute: narvi.runtime.version.
+   * That runtime's version as pinned at dispatch (§45.3), never a version the sandbox reports. Null when the turn ended without being dispatched, or no version was pinned for its runtime. OTel attribute: narvi.runtime.version.
    */
   runtimeVersion: string | null;
   /**
-   * The model the turn was dispatched with, recorded at dispatch. Null when the turn ended without being dispatched, or was dispatched naming none. OTel attribute: gen_ai.request.model.
+   * The model the turn was dispatched with, recorded at dispatch, as a model catalogue id. A request can set a turn's model id as typed, so an id the catalogue does not list is exported as unlisted, never as requested (§46.5). Null when the turn ended without being dispatched, or was dispatched naming none. OTel attribute: gen_ai.request.model.
    */
   modelId: string | null;
   /**
@@ -4268,9 +4272,25 @@ export interface TurnFacts {
    * §46.4: each read of a delivered skill's SKILL.md through the runtime's read tool, in the order they happened. A skill read any other way is not observed, and is not listed. OTel span event: narvi.skill.activation, one per activation.
    */
   activations: TurnFactsActivation[];
-  tokens: TurnFactsTokens;
   /**
-   * §46.4: the turn's cost in USD, summed over its steps: the turn's, never split between skills. Null when the model is unpriced, never 0. OTel attribute: narvi.turn.cost_usd.
+   * §46.4: the turn's tokens as step_finish reports them (sandbox-ws events, StepFinish.cost.tokens), summed over its recorded steps: input, output and cached, the cache reads; step_finish carries no count of cache writes, and neither does this. The turn's, never split between skills. Null when the turn recorded no step: nothing recorded is not zero. OTel attribute: gen_ai.usage.input_tokens, set to input + cached, since the conventions count cached input in it; each count also maps to its own attribute.
+   */
+  tokens: {
+    /**
+     * Input tokens, as step_finish's tokens.input reports them: those not read from a cache, which cached counts. OTel attribute: narvi.usage.uncached_input_tokens.
+     */
+    input: number;
+    /**
+     * Output tokens, as step_finish's tokens.output reports them. OTel attribute: gen_ai.usage.output_tokens.
+     */
+    output: number;
+    /**
+     * Input tokens read from the provider's cache, as step_finish's tokens.cached reports them. Null when no recorded step reported one. OTel attribute: gen_ai.usage.cache_read.input_tokens.
+     */
+    cached: number | null;
+  } | null;
+  /**
+   * §46.4: the turn's cost in USD, summed over its steps: the turn's, never split between skills. Null when no step was recorded or no step carried a price, never 0; null tokens tell the two apart. OTel attribute: narvi.turn.cost_usd.
    */
   costUsd: number | null;
   /**
@@ -4310,11 +4330,11 @@ export interface SkillRef {
  */
 export interface TurnFactsActivation {
   /**
-   * The activated skill's name, one of the turn's delivered skills. OTel attribute: narvi.skill.name.
+   * The activated skill's name: a skill of the turn's delivered set, taken from the set, never from the path the agent read (§46.4). OTel attribute: narvi.skill.name.
    */
   skill: string;
   /**
-   * Its tree id, as delivered. OTel attribute: narvi.skill.tree_id.
+   * Its tree id, taken from the delivered set too. OTel attribute: narvi.skill.tree_id.
    */
   treeId: string;
   /**
@@ -4330,54 +4350,9 @@ export interface TurnFactsActivation {
    */
   forbiddenToolCalls: number;
   /**
-   * The cost in USD of the turn's steps after the one holding this activation, to the turn's end: what followed the activation, never the skill's own cost, which only an ablation measures (§46.6). Null when the model is unpriced, never 0. OTel attribute: narvi.skill.cost_from_activation_usd.
+   * The cost in USD of the turn's steps after the one holding this activation, to the turn's end: what followed the activation, never the skill's own cost, which only an ablation measures (§46.6). Null when no step after that one was recorded, or none carried a price; never 0. OTel attribute: narvi.skill.cost_from_activation_usd.
    */
   costFromActivationUsd: number | null;
-}
-/**
- * §46.4: the turn's tokens, summed over its steps: the turn's, never split between skills. OTel attribute: gen_ai.usage.input_tokens, set to input + cacheRead + cacheWrite, since the conventions count cached input in it; each count also maps to its own attribute.
- */
-export interface TurnFactsTokens {
-  /**
-   * Input tokens neither read from nor written to a cache. OTel attribute: narvi.usage.uncached_input_tokens.
-   */
-  input: number;
-  /**
-   * Output tokens, reasoning included. OTel attribute: gen_ai.usage.output_tokens.
-   */
-  output: number;
-  /**
-   * Input tokens read from the provider's cache. Null when the runtime reported no such count. OTel attribute: gen_ai.usage.cache_read.input_tokens.
-   */
-  cacheRead: number | null;
-  /**
-   * Input tokens written to the provider's cache. Null when the runtime reported no such count. OTel attribute: gen_ai.usage.cache_creation.input_tokens.
-   */
-  cacheWrite: number | null;
-}
-/**
- * §46.4: a turn's tokens in four disjoint counts, summed over its steps as the runtime reported them.
- *
- * This interface was referenced by `RestDtos`'s JSON-Schema
- * via the `definition` "TurnFactsTokens".
- */
-export interface TurnFactsTokens1 {
-  /**
-   * Input tokens neither read from nor written to a cache. OTel attribute: narvi.usage.uncached_input_tokens.
-   */
-  input: number;
-  /**
-   * Output tokens, reasoning included. OTel attribute: gen_ai.usage.output_tokens.
-   */
-  output: number;
-  /**
-   * Input tokens read from the provider's cache. Null when the runtime reported no such count. OTel attribute: gen_ai.usage.cache_read.input_tokens.
-   */
-  cacheRead: number | null;
-  /**
-   * Input tokens written to the provider's cache. Null when the runtime reported no such count. OTel attribute: gen_ai.usage.cache_creation.input_tokens.
-   */
-  cacheWrite: number | null;
 }
 /**
  * §46.2: what a skill promises: the outputs it must produce and the tool actions it requires or forbids. A narrow rule written as prose can drift into a broad one with nothing to catch it; written here, it is checked on every case of the skill (§46.6), and the turn counts every forbidden tool called after the skill was activated (§46.4). This definition is the contract's shape only: where a skill declares it is not part of it. Authored with the skill and read by this system, whatever direction the file's naming rule gives it.

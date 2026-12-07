@@ -15744,17 +15744,19 @@ func (j *StopSessionToolRequest) UnmarshalJSON(value []byte) error {
 }
 
 // Technical plan §46.4, §46.5: the facts of one ended turn, as the turn itself
-// records them at dispatch and as its events land: what it was, what ran it, which
-// skills it was given and activated, its tokens, its cost, its duration and how it
-// ended. It carries no content: every string is an enum, an identifier bound by a
-// pattern, a uuid or a hash, never a prompt, a response, a file, a tool's input or
-// output, a secret or a skill's description, and contractstest walks this
-// definition and refuses any other string. Each property names the OTel attribute
-// it maps to. Exported metrics carry only narvi.runtime.name,
-// gen_ai.request.model, narvi.turn.kind, narvi.skill.trigger and
-// narvi.turn.end_state as attributes, never a repository, a session, a skill's
-// name or a version (§46.5). It names no consumer (§46.9): whoever reads it, reads
-// it as published here.
+// records them at dispatch and as its events land: what it was for, what ran it,
+// which skills it was given and activated, its tokens, its cost, its duration and
+// how it ended. It carries no content: every string is an enum, an identifier
+// bound by a pattern (anchored at both ends, identifier characters only, its
+// length bounded), a uuid carrying such a pattern, or a hash, never a prompt, a
+// response, a file, a tool's input or output, a secret or a skill's description,
+// and contractstest walks this definition and refuses any other string, any
+// keyword it does not understand and any $ref it cannot resolve as written. Each
+// property names the OTel attribute it maps to. Exported metrics carry only
+// narvi.runtime.name, gen_ai.request.model, narvi.turn.purpose,
+// narvi.skill.trigger and narvi.turn.end_state as attributes, never a repository,
+// a session, a skill's name or a version (§46.5). It names no consumer (§46.9):
+// whoever reads it, reads it as published here.
 type TurnFacts struct {
 	// §46.4: each read of a delivered skill's SKILL.md through the runtime's read
 	// tool, in the order they happened. A skill read any other way is not observed,
@@ -15762,8 +15764,8 @@ type TurnFacts struct {
 	Activations []TurnFactsActivation `json:"activations" yaml:"activations" mapstructure:"activations"`
 
 	// §46.4: the turn's cost in USD, summed over its steps: the turn's, never split
-	// between skills. Null when the model is unpriced, never 0. OTel attribute:
-	// narvi.turn.cost_usd.
+	// between skills. Null when no step was recorded or no step carried a price,
+	// never 0; null tokens tell the two apart. OTel attribute: narvi.turn.cost_usd.
 	CostUsd TurnFactsCostUsd `json:"costUsd" yaml:"costUsd" mapstructure:"costUsd"`
 
 	// From the turn's dispatch to its end, in milliseconds. Null when the turn ended
@@ -15778,18 +15780,26 @@ type TurnFacts struct {
 	// narvi.turn.end_state.
 	EndState TurnFactsEndState `json:"endState" yaml:"endState" mapstructure:"endState"`
 
-	// §46.4: the turn's kind, derived from the turn's own columns. review_attempt: a
-	// whole review attempt of a pull request. reminder: a follow-up asking for an
-	// artifact the turn it follows owed. workflow_step: the turn of a workflow step's
-	// attempt. automation: a turn an automation's run started. plan: a plan-mode
-	// turn. answer: a turn asked only for an answer, changing nothing. work: any
-	// other turn. OTel attribute: narvi.turn.kind.
-	Kind TurnFactsKind `json:"kind" yaml:"kind" mapstructure:"kind"`
-
-	// The model the turn was dispatched with, recorded at dispatch. Null when the
-	// turn ended without being dispatched, or was dispatched naming none. OTel
-	// attribute: gen_ai.request.model.
+	// The model the turn was dispatched with, recorded at dispatch, as a model
+	// catalogue id. A request can set a turn's model id as typed, so an id the
+	// catalogue does not list is exported as unlisted, never as requested (§46.5).
+	// Null when the turn ended without being dispatched, or was dispatched naming
+	// none. OTel attribute: gen_ai.request.model.
 	ModelId TurnFactsModelId `json:"modelId" yaml:"modelId" mapstructure:"modelId"`
+
+	// §46.4: what the turn was for, derived from the turn's own columns: the first of
+	// these that applies, in this order. review_attempt: a whole review attempt of a
+	// pull request. workflow_step: the turn of a workflow step's attempt. automation:
+	// a turn an automation's run started. plan: a plan-mode turn. answer: a turn
+	// asked only for an answer, changing nothing. work: any other turn. A reminder
+	// takes the purpose of the turn it reminds (reminder). OTel attribute:
+	// narvi.turn.purpose.
+	Purpose TurnFactsPurpose `json:"purpose" yaml:"purpose" mapstructure:"purpose"`
+
+	// §46.4: true when the turn is a reminder, a follow-up asking for an artifact the
+	// turn it follows owed (§36); its purpose is then that turn's. OTel attribute:
+	// narvi.turn.reminder.
+	Reminder bool `json:"reminder" yaml:"reminder" mapstructure:"reminder"`
 
 	// The session's primary repository (the first of its repositories), as
 	// owner/name: the key every table here gives a repository, which has no other
@@ -15800,8 +15810,9 @@ type TurnFacts struct {
 	// the turn ended without being dispatched. OTel attribute: narvi.runtime.name.
 	RuntimeName TurnFactsRuntimeName `json:"runtimeName" yaml:"runtimeName" mapstructure:"runtimeName"`
 
-	// That runtime's version. Null when the turn ended without being dispatched, or
-	// the runtime reported none. OTel attribute: narvi.runtime.version.
+	// That runtime's version as pinned at dispatch (§45.3), never a version the
+	// sandbox reports. Null when the turn ended without being dispatched, or no
+	// version was pinned for its runtime. OTel attribute: narvi.runtime.version.
 	RuntimeVersion TurnFactsRuntimeVersion `json:"runtimeVersion" yaml:"runtimeVersion" mapstructure:"runtimeVersion"`
 
 	// The turn's session. OTel attribute: narvi.session.id.
@@ -15822,11 +15833,14 @@ type TurnFacts struct {
 	// its tokens and cost are carried with. OTel attribute: narvi.skills.active.
 	SkillsActive int `json:"skillsActive" yaml:"skillsActive" mapstructure:"skillsActive"`
 
-	// §46.4: the turn's tokens, summed over its steps: the turn's, never split
-	// between skills. OTel attribute: gen_ai.usage.input_tokens, set to input +
-	// cacheRead + cacheWrite, since the conventions count cached input in it; each
-	// count also maps to its own attribute.
-	Tokens TurnFactsTokens `json:"tokens" yaml:"tokens" mapstructure:"tokens"`
+	// §46.4: the turn's tokens as step_finish reports them (sandbox-ws events,
+	// StepFinish.cost.tokens), summed over its recorded steps: input, output and
+	// cached, the cache reads; step_finish carries no count of cache writes, and
+	// neither does this. The turn's, never split between skills. Null when the turn
+	// recorded no step: nothing recorded is not zero. OTel attribute:
+	// gen_ai.usage.input_tokens, set to input + cached, since the conventions count
+	// cached input in it; each count also maps to its own attribute.
+	Tokens *TurnFactsTokens `json:"tokens" yaml:"tokens" mapstructure:"tokens"`
 
 	// The turn. OTel attribute: narvi.turn.id.
 	TurnId string `json:"turnId" yaml:"turnId" mapstructure:"turnId"`
@@ -15838,8 +15852,9 @@ type TurnFacts struct {
 type TurnFactsActivation struct {
 	// The cost in USD of the turn's steps after the one holding this activation, to
 	// the turn's end: what followed the activation, never the skill's own cost, which
-	// only an ablation measures (§46.6). Null when the model is unpriced, never 0.
-	// OTel attribute: narvi.skill.cost_from_activation_usd.
+	// only an ablation measures (§46.6). Null when no step after that one was
+	// recorded, or none carried a price; never 0. OTel attribute:
+	// narvi.skill.cost_from_activation_usd.
 	CostFromActivationUsd TurnFactsActivationCostFromActivationUsd `json:"costFromActivationUsd" yaml:"costFromActivationUsd" mapstructure:"costFromActivationUsd"`
 
 	// §46.2: calls made after this activation to a tool the skill's contract forbids;
@@ -15850,11 +15865,13 @@ type TurnFactsActivation struct {
 	// attribute: narvi.skill.activation.ordinal.
 	Ordinal int `json:"ordinal" yaml:"ordinal" mapstructure:"ordinal"`
 
-	// The activated skill's name, one of the turn's delivered skills. OTel attribute:
+	// The activated skill's name: a skill of the turn's delivered set, taken from the
+	// set, never from the path the agent read (§46.4). OTel attribute:
 	// narvi.skill.name.
 	Skill string `json:"skill" yaml:"skill" mapstructure:"skill"`
 
-	// Its tree id, as delivered. OTel attribute: narvi.skill.tree_id.
+	// Its tree id, taken from the delivered set too. OTel attribute:
+	// narvi.skill.tree_id.
 	TreeId string `json:"treeId" yaml:"treeId" mapstructure:"treeId"`
 
 	// user_invoked when the turn's composer recorded an invocation of the skill,
@@ -15864,8 +15881,9 @@ type TurnFactsActivation struct {
 
 // The cost in USD of the turn's steps after the one holding this activation, to
 // the turn's end: what followed the activation, never the skill's own cost, which
-// only an ablation measures (§46.6). Null when the model is unpriced, never 0.
-// OTel attribute: narvi.skill.cost_from_activation_usd.
+// only an ablation measures (§46.6). Null when no step after that one was
+// recorded, or none carried a price; never 0. OTel attribute:
+// narvi.skill.cost_from_activation_usd.
 type TurnFactsActivationCostFromActivationUsd *float64
 
 type TurnFactsActivationTrigger string
@@ -15944,8 +15962,8 @@ func (j *TurnFactsActivation) UnmarshalJSON(value []byte) error {
 }
 
 // §46.4: the turn's cost in USD, summed over its steps: the turn's, never split
-// between skills. Null when the model is unpriced, never 0. OTel attribute:
-// narvi.turn.cost_usd.
+// between skills. Null when no step was recorded or no step carried a price, never
+// 0; null tokens tell the two apart. OTel attribute: narvi.turn.cost_usd.
 type TurnFactsCostUsd *float64
 
 // From the turn's dispatch to its end, in milliseconds. Null when the turn ended
@@ -15988,19 +16006,24 @@ func (j *TurnFactsEndState) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-type TurnFactsKind string
+// The model the turn was dispatched with, recorded at dispatch, as a model
+// catalogue id. A request can set a turn's model id as typed, so an id the
+// catalogue does not list is exported as unlisted, never as requested (§46.5).
+// Null when the turn ended without being dispatched, or was dispatched naming
+// none. OTel attribute: gen_ai.request.model.
+type TurnFactsModelId *string
 
-const TurnFactsKindAnswer TurnFactsKind = "answer"
-const TurnFactsKindAutomation TurnFactsKind = "automation"
-const TurnFactsKindPlan TurnFactsKind = "plan"
-const TurnFactsKindReminder TurnFactsKind = "reminder"
-const TurnFactsKindReviewAttempt TurnFactsKind = "review_attempt"
-const TurnFactsKindWork TurnFactsKind = "work"
-const TurnFactsKindWorkflowStep TurnFactsKind = "workflow_step"
+type TurnFactsPurpose string
 
-var enumValues_TurnFactsKind = []interface{}{
+const TurnFactsPurposeAnswer TurnFactsPurpose = "answer"
+const TurnFactsPurposeAutomation TurnFactsPurpose = "automation"
+const TurnFactsPurposePlan TurnFactsPurpose = "plan"
+const TurnFactsPurposeReviewAttempt TurnFactsPurpose = "review_attempt"
+const TurnFactsPurposeWork TurnFactsPurpose = "work"
+const TurnFactsPurposeWorkflowStep TurnFactsPurpose = "workflow_step"
+
+var enumValues_TurnFactsPurpose = []interface{}{
 	"review_attempt",
-	"reminder",
 	"workflow_step",
 	"automation",
 	"plan",
@@ -16009,36 +16032,32 @@ var enumValues_TurnFactsKind = []interface{}{
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
-func (j *TurnFactsKind) UnmarshalJSON(value []byte) error {
+func (j *TurnFactsPurpose) UnmarshalJSON(value []byte) error {
 	var v string
 	if err := json.Unmarshal(value, &v); err != nil {
 		return err
 	}
 	var ok bool
-	for _, expected := range enumValues_TurnFactsKind {
+	for _, expected := range enumValues_TurnFactsPurpose {
 		if reflect.DeepEqual(v, expected) {
 			ok = true
 			break
 		}
 	}
 	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_TurnFactsKind, v)
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_TurnFactsPurpose, v)
 	}
-	*j = TurnFactsKind(v)
+	*j = TurnFactsPurpose(v)
 	return nil
 }
-
-// The model the turn was dispatched with, recorded at dispatch. Null when the turn
-// ended without being dispatched, or was dispatched naming none. OTel attribute:
-// gen_ai.request.model.
-type TurnFactsModelId *string
 
 // The agent runtime the turn was dispatched to, recorded at dispatch. Null when
 // the turn ended without being dispatched. OTel attribute: narvi.runtime.name.
 type TurnFactsRuntimeName *string
 
-// That runtime's version. Null when the turn ended without being dispatched, or
-// the runtime reported none. OTel attribute: narvi.runtime.version.
+// That runtime's version as pinned at dispatch (§45.3), never a version the
+// sandbox reports. Null when the turn ended without being dispatched, or no
+// version was pinned for its runtime. OTel attribute: narvi.runtime.version.
 type TurnFactsRuntimeVersion *string
 
 // §46.2, §46.6: the delivered set's hash, recorded at dispatch. The empty set has
@@ -16047,32 +16066,32 @@ type TurnFactsRuntimeVersion *string
 // narvi.skills.set_hash.
 type TurnFactsSkillSetHash *string
 
-// §46.4: a turn's tokens in four disjoint counts, summed over its steps as the
-// runtime reported them.
+// §46.4: the turn's tokens as step_finish reports them (sandbox-ws events,
+// StepFinish.cost.tokens), summed over its recorded steps: input, output and
+// cached, the cache reads; step_finish carries no count of cache writes, and
+// neither does this. The turn's, never split between skills. Null when the turn
+// recorded no step: nothing recorded is not zero. OTel attribute:
+// gen_ai.usage.input_tokens, set to input + cached, since the conventions count
+// cached input in it; each count also maps to its own attribute.
 type TurnFactsTokens struct {
-	// Input tokens read from the provider's cache. Null when the runtime reported no
-	// such count. OTel attribute: gen_ai.usage.cache_read.input_tokens.
-	CacheRead TurnFactsTokensCacheRead `json:"cacheRead" yaml:"cacheRead" mapstructure:"cacheRead"`
+	// Input tokens read from the provider's cache, as step_finish's tokens.cached
+	// reports them. Null when no recorded step reported one. OTel attribute:
+	// gen_ai.usage.cache_read.input_tokens.
+	Cached TurnFactsTokensCached `json:"cached" yaml:"cached" mapstructure:"cached"`
 
-	// Input tokens written to the provider's cache. Null when the runtime reported no
-	// such count. OTel attribute: gen_ai.usage.cache_creation.input_tokens.
-	CacheWrite TurnFactsTokensCacheWrite `json:"cacheWrite" yaml:"cacheWrite" mapstructure:"cacheWrite"`
-
-	// Input tokens neither read from nor written to a cache. OTel attribute:
-	// narvi.usage.uncached_input_tokens.
+	// Input tokens, as step_finish's tokens.input reports them: those not read from a
+	// cache, which cached counts. OTel attribute: narvi.usage.uncached_input_tokens.
 	Input int `json:"input" yaml:"input" mapstructure:"input"`
 
-	// Output tokens, reasoning included. OTel attribute: gen_ai.usage.output_tokens.
+	// Output tokens, as step_finish's tokens.output reports them. OTel attribute:
+	// gen_ai.usage.output_tokens.
 	Output int `json:"output" yaml:"output" mapstructure:"output"`
 }
 
-// Input tokens read from the provider's cache. Null when the runtime reported no
-// such count. OTel attribute: gen_ai.usage.cache_read.input_tokens.
-type TurnFactsTokensCacheRead *int
-
-// Input tokens written to the provider's cache. Null when the runtime reported no
-// such count. OTel attribute: gen_ai.usage.cache_creation.input_tokens.
-type TurnFactsTokensCacheWrite *int
+// Input tokens read from the provider's cache, as step_finish's tokens.cached
+// reports them. Null when no recorded step reported one. OTel attribute:
+// gen_ai.usage.cache_read.input_tokens.
+type TurnFactsTokensCached *int
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *TurnFactsTokens) UnmarshalJSON(value []byte) error {
@@ -16080,11 +16099,8 @@ func (j *TurnFactsTokens) UnmarshalJSON(value []byte) error {
 	if err := json.Unmarshal(value, &raw); err != nil {
 		return err
 	}
-	if _, ok := raw["cacheRead"]; raw != nil && !ok {
-		return fmt.Errorf("field cacheRead in TurnFactsTokens: required")
-	}
-	if _, ok := raw["cacheWrite"]; raw != nil && !ok {
-		return fmt.Errorf("field cacheWrite in TurnFactsTokens: required")
+	if _, ok := raw["cached"]; raw != nil && !ok {
+		return fmt.Errorf("field cached in TurnFactsTokens: required")
 	}
 	if _, ok := raw["input"]; raw != nil && !ok {
 		return fmt.Errorf("field input in TurnFactsTokens: required")
@@ -16128,11 +16144,14 @@ func (j *TurnFacts) UnmarshalJSON(value []byte) error {
 	if _, ok := raw["endState"]; raw != nil && !ok {
 		return fmt.Errorf("field endState in TurnFacts: required")
 	}
-	if _, ok := raw["kind"]; raw != nil && !ok {
-		return fmt.Errorf("field kind in TurnFacts: required")
-	}
 	if _, ok := raw["modelId"]; raw != nil && !ok {
 		return fmt.Errorf("field modelId in TurnFacts: required")
+	}
+	if _, ok := raw["purpose"]; raw != nil && !ok {
+		return fmt.Errorf("field purpose in TurnFacts: required")
+	}
+	if _, ok := raw["reminder"]; raw != nil && !ok {
+		return fmt.Errorf("field reminder in TurnFacts: required")
 	}
 	if _, ok := raw["repository"]; raw != nil && !ok {
 		return fmt.Errorf("field repository in TurnFacts: required")
@@ -16169,8 +16188,14 @@ func (j *TurnFacts) UnmarshalJSON(value []byte) error {
 	if matched, _ := regexp.MatchString(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`, string(plain.Repository)); !matched {
 		return fmt.Errorf("field %s pattern match: must match %s", "Repository", `^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
 	}
+	if matched, _ := regexp.MatchString(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`, string(plain.SessionId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "SessionId", `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	}
 	if 0 > plain.SkillsActive {
 		return fmt.Errorf("field %s: must be >= %v", "skillsActive", 0)
+	}
+	if matched, _ := regexp.MatchString(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`, string(plain.TurnId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "TurnId", `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	}
 	*j = TurnFacts(plain)
 	return nil
@@ -18139,6 +18164,15 @@ const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_de
 const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
 const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
 const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
+const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
+
+var enumValues_WorkflowStepRunStatus = []interface{}{
+	"awaiting_decision",
+	"running",
+	"completed",
+	"failed",
+	"cancelled",
+}
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
@@ -18224,16 +18258,6 @@ func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 
 type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
 
-const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
-
 type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
-
-var enumValues_WorkflowStepRunStatus = []interface{}{
-	"awaiting_decision",
-	"running",
-	"completed",
-	"failed",
-	"cancelled",
-}
 
 type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict

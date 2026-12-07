@@ -220,11 +220,27 @@ file of their own would force a MAJOR bump (COMPATIBILITY.md, row 38) for
 a change that breaks nobody. None names a consumer (§46.9).
 
 - **No content in a turn's facts** (§46.5). Every string `TurnFacts`
-  reaches is an enum, a pattern-bound identifier, a uuid or a hash.
-  `contractstest`'s `TestTurnFactsCarryNoContent` walks the definition,
-  through every `$ref`, array and nested object, and fails on any other
-  string, on an object whose `additionalProperties` is not `false`, and on
-  an untyped node; `TestContentWalker` proves each case is caught.
+  reaches is an enum, an identifier bound by a pattern, a uuid carrying
+  such a pattern, or a hash. `contractstest`'s
+  `TestTurnFactsCarryNoContent` walks the definition, through every
+  `$ref`, array and nested object, and fails closed: on any other string
+  (a uuid's `format` alone included, since a validator need not assert
+  it), on a keyword outside the few it understands, on a `$ref` other
+  than `#/$defs/<letters, digits, _>` (a validator decodes
+  percent-encoding and `~0`/`~1`, so another spelling may resolve
+  elsewhere), on an object whose `additionalProperties` is not `false`,
+  and on an untyped node. Each pattern is judged from its parsed syntax
+  (`regexp/syntax`), never by trying strings: anchored at both ends at
+  its top level, no any-character, no unbounded repeat, every literal and
+  class inside the identifier alphabet (letters, digits and `._:/@+-`,
+  case folding included), at most 256 characters, and no Go-only syntax
+  ECMA-262 reads otherwise (`\A`, `\z`, `\Q`). `TestContentWalker` proves
+  each case is caught.
+- **Nothing recorded is not zero** (§46.4). A turn with no step recorded
+  carries null `tokens` and a null `costUsd`; one whose steps carried no
+  price carries its tokens and a null cost. `tokens` is the nullable
+  inline object `{input, output, cached}` that `step_finish` reports,
+  so its Go type is `*TurnFactsTokens`.
 - **OTel attributes.** The keyword set `tools/contractscompat` accepts has
   no annotation keyword, so each `TurnFacts` property ends its description
   with `OTel attribute: <name>` (or `OTel span event: <name>`), and
@@ -237,5 +253,7 @@ a change that breaks nobody. None names a consumer (§46.9).
   same. Where a skill declares its contract is not part of the schema.
 - **The bench's report** is published from the format the bench already
   writes. `internal/evalbench`'s `TestBenchReportMatchesPublishedSchema`
-  validates the baseline the bench writes from the committed seed set, and
-  every committed baseline, against `BenchReport`.
+  validates the baseline the bench writes from the committed seed set, one
+  it writes holding every outcome `internal/domain/evalscore` declares at
+  both depths, and every committed baseline, against `BenchReport`, and
+  requires the published outcome enum to equal those outcomes exactly.
