@@ -11615,8 +11615,9 @@ fork's head never supplies one. Should a review ever need a skill, it is part of
 listed in its manifest and passed by its launch profile (Steps 279 and 280), covered by its digest, never read from the repository under
 review, its default branch included.
 
-**A skill's contract.** A skill may declare the outputs it must produce and the tool actions it
-requires or forbids. A narrow rule written as prose ("no ticket outside the parent ticket") drifts
+**A skill's contract.** A skill may declare, in a file beside its `SKILL.md`, the outputs it must
+produce and the tool actions it requires or forbids; the frontmatter's `metadata` holds strings
+only, so it does not carry the contract. A narrow rule written as prose ("no ticket outside the parent ticket") drifts
 into a broad one ("no ticket at all") with nothing to catch the drift; written as a contract, it is
 checked on every case of that skill (§46.6), and the turn counts every forbidden tool called after the
 skill was activated (§46.4).
@@ -11763,10 +11764,11 @@ and their bound lives in `platform/timeouts.go`.
 
 ### 46.9 Contracts
 
-One MINOR `/contracts` change: a turn's facts, with the OTel attribute each field maps to; a skill's
-contract; the linter's report; `skills[]` in SESSION_CONFIG; and the bench's report, published from
+One MINOR `/contracts` change: a turn's facts, with the OTel attribute each field maps to; the
+linter's report; `skills[]` in SESSION_CONFIG; and the bench's report, published from
 its current format with no field changed, which the live-run request joins once Step 267's live half
-defines one. None names a consumer (§34.4).
+defines one. A skill's contract, which repositories write, is published with the procedure rules
+(Step 288) and graded client-to-platform. None names a consumer (§34.4).
 
 ### 46.10 Phasing
 
