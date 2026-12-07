@@ -2,51 +2,10 @@ package contractstest
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 )
-
-func TestSkillContractRoundTrip(t *testing.T) {
-	sch := compileSchema(t, restDTOsSchemaPath, "#/$defs/SkillContract")
-
-	t.Run("Full", func(t *testing.T) {
-		roundTrip(t, sch, restdtos.SkillContract{
-			Outputs:  []restdtos.SkillContractOutput{{Path: "CHANGELOG.md"}, {Path: ".github/release/notes.md"}},
-			Requires: []restdtos.SkillContractToolAction{{Tool: "bash"}, {Tool: "narvi_post_step_outcome"}},
-			Forbids:  []restdtos.SkillContractToolAction{{Tool: "linear.create_issue"}, {Tool: "write"}},
-		})
-	})
-	t.Run("Empty", func(t *testing.T) {
-		roundTrip(t, sch, restdtos.SkillContract{})
-	})
-}
-
-func TestSkillContractRefusesOutOfRange(t *testing.T) {
-	sch := compileSchema(t, restDTOsSchemaPath, "#/$defs/SkillContract")
-	cases := []struct {
-		name    string
-		payload string
-	}{
-		{"an absolute output path", `{"outputs":[{"path":"/etc/passwd"}]}`},
-		{"an output path through ..", `{"outputs":[{"path":"docs/../../secret"}]}`},
-		{"an output path that is ..", `{"outputs":[{"path":".."}]}`},
-		{"an output path with an empty segment", `{"outputs":[{"path":"docs//notes.md"}]}`},
-		{"an output path with a backslash", `{"outputs":[{"path":"docs\\..\\x"}]}`},
-		{"a tool name with a space", `{"forbids":[{"tool":"create issue"}]}`},
-		{"an empty tool name", `{"requires":[{"tool":""}]}`},
-		{"a tool name of 129 characters", `{"requires":[{"tool":"` + strings.Repeat("a", 129) + `"}]}`},
-		{"an unnamed property", `{"note":"no ticket outside the parent ticket"}`},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if err := validateJSON(t, sch, []byte(c.payload)); err == nil {
-				t.Errorf("schema validation accepted %s", c.payload)
-			}
-		})
-	}
-}
 
 func TestSkillLintReportRoundTrip(t *testing.T) {
 	sch := compileSchema(t, restDTOsSchemaPath, "#/$defs/SkillLintReport")

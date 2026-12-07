@@ -211,9 +211,8 @@ matching `CreateTurnResponse.status`'s own identical precedent above.
 
 ## Skills, a turn's facts and the bench's report (§46.9)
 
-`rest/v1/dtos.schema.json` also holds four documents that are not REST
-bodies yet: `TurnFacts` (a turn's facts, §46.4), `SkillContract` (what a
-skill promises, §46.2), `SkillLintReport` (the skill linter's findings,
+`rest/v1/dtos.schema.json` also holds three documents that are not REST
+bodies yet: `TurnFacts` (a turn's facts, §46.4), `SkillLintReport` (the skill linter's findings,
 §46.3) and `BenchReport` (the review bench's report, the format of
 `evals/baselines/*.json`, §46.6). They live in this file because a schema
 file of their own would force a MAJOR bump (COMPATIBILITY.md, row 38) for

@@ -4355,50 +4355,6 @@ export interface TurnFactsActivation {
   costFromActivationUsd: number | null;
 }
 /**
- * §46.2: what a skill promises: the outputs it must produce and the tool actions it requires or forbids. A narrow rule written as prose can drift into a broad one with nothing to catch it; written here, it is checked on every case of the skill (§46.6), and the turn counts every forbidden tool called after the skill was activated (§46.4). This definition is the contract's shape only: where a skill declares it is not part of it. Authored with the skill and read by this system, whatever direction the file's naming rule gives it.
- *
- * This interface was referenced by `RestDtos`'s JSON-Schema
- * via the `definition` "SkillContract".
- */
-export interface SkillContract {
-  /**
-   * The files the skill must leave in the repository's tree, created or changed. An output another system holds (a pull request, a ticket, a posted report) is the tool action that produces it, under requires. Absent: none.
-   */
-  outputs?: SkillContractOutput[];
-  /**
-   * Tool actions every use of the skill must take. Absent: none.
-   */
-  requires?: SkillContractToolAction[];
-  /**
-   * Tool actions the skill must never take once activated. Absent: none.
-   */
-  forbids?: SkillContractToolAction[];
-}
-/**
- * §46.2: one output a skill must produce.
- *
- * This interface was referenced by `RestDtos`'s JSON-Schema
- * via the `definition` "SkillContractOutput".
- */
-export interface SkillContractOutput {
-  /**
-   * The file, relative to the repository: never absolute, never through `..`, no empty segment.
-   */
-  path: string;
-}
-/**
- * §46.2: one tool action a skill requires or forbids.
- *
- * This interface was referenced by `RestDtos`'s JSON-Schema
- * via the `definition` "SkillContractToolAction".
- */
-export interface SkillContractToolAction {
-  /**
-   * The tool's name as the runtime names it: 1 to 128 letters, digits, `_`, `.` or `-`.
-   */
-  tool: string;
-}
-/**
  * §46.3: the skill linter's report in JSON, beside its SARIF 2.1.0 form and its report for a person. It is not telemetry: a finding's message is free text.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema

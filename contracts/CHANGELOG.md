@@ -49,11 +49,6 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   characters. Each property's description names the OTel attribute it
   maps to: the GenAI semantic conventions' name where one exists,
   `narvi.` otherwise. No routing field yet.
-- `SkillContract` (with `SkillContractOutput` and
-  `SkillContractToolAction`), §46.2: the files a skill must produce and
-  the tool actions it requires or forbids. Where a skill declares it is
-  left out on purpose. It is authored with a skill and read by this
-  system, though this file's naming rule grades it platform-to-client.
 - `SkillLintReport` (with `SkillLintFinding`), §46.3: the skill
   linter's findings: rule id, severity (`error`, `warning`, `note`),
   path relative to the repository, line (nullable), message.
