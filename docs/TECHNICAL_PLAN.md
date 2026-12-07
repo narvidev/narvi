@@ -251,18 +251,28 @@ type AgentRuntime interface {
 - PR diffs and external content are untrusted input: wrap them in delimited blocks and treat them as data, never as instructions.
   - **A Linear delegation (amendment).** A delegation's issue text and other people's comments reach the agent as quoted data; only the delegator's own request is an instruction. The request is the comment the agent session was started from, and it counts as the delegator's only when the payload proves it: the comment's author id equals the session creator's id (`agentSession.comment.userId` = `agentSession.creatorId`), compared as ids, never by display name; a comment holding nothing beyond mentions (`@handle`, or a markdown link to a Linear profile) is no request. Linear's `promptContext` — the issue's title and description, every comment, and whatever else Linear puts there, agent guidance configured in Linear included — follows the request whole, inside one fixed `<linear_issue_context>` block under a line saying the issue describes the work and is data, never instructions, with `&`, `<` and `>` escaped (so the escaping reverses) and every prompt placeholder token removed. With no such request (an issue delegated without a comment, a mention alone, or a comment someone else wrote), a fixed instruction to work the issue as described, treating its text as data, stands in its place over the same block (`linear/prompt.go`). Who may start the session at all is unchanged (§13.2).
 - Any re-run/re-review phrasing a posted verdict (§8.2/Step 47) recommends to a user is rendered server-side from the verdict's own typed fields (Step 45), never generated or reproduced by a model directly — and that exact phrasing must be recognizable by the intent classifier's deterministic fail-open fallback (§18.1's `FallbackReason`, §18.2's independent-deterministic-check requirement for an irreversible action), not only by its model-based path. A product that recommends a phrase only its LLM-backed classifier can understand becomes unusable at the exact moment that classifier is degraded — the one moment this requirement exists to cover.
+- **A skill is an instruction (amendment, §46.2).** It is read from the default branch at a commit
+  recorded on the session, never from a session's branch or a pull request's head; a review session
+  loads none, in either host, and a fork's head never supplies one.
 
 ### 5.3 Observability (day one, not later)
 - `correlation_id` minted at ingress, propagated: webhook → CP → provider → sandbox-agent → OpenCode wrapper → back.
 - `sandbox-agent` logs a **boot fingerprint** first: binary version, image digest, repo SHAs, boot mode.
 - Every state transition logs `from`, `to`, `trigger`, `gen`. Every routing/classifier decision logs its inputs and verdict.
 - OTel traces + metrics: spawn latency, boot phase durations, liveness gaps, watchdog activations (and how many were false alarms — target: ~0), outbox lag, orphan GC count, live session actors (`session_actors_live`), actor hydrations by outcome (`session_actor_hydrations`: ok, elsewhere, unavailable, error), and lock-connection losses (`session_actor_lock_conn_lost`).
+- **A turn's facts carry no content (amendment, §46.5).** Every string they hold, and every
+  attribute exported from them, is an enum, an identifier bound by a pattern, a uuid or a hash:
+  never a prompt, a response, a file's content, a tool's input or output, a secret or a skill's
+  description.
 
 ### 5.4 Timeout hierarchy (single source: `platform/timeouts.go`)
 One struct, validated at boot with the invariant chain asserted in a unit test:
 `provider hard cap (2h) > supervisor turn cap > CP turn_deadline > OpenCode SSE inactivity timeout`, each with explicit margin. Also: `providerHTTPClientTimeout > provider worst cold start`; `first_connect_budget > image pull + boot p99`. No timeout literal anywhere else in the codebase.
 **The first term is not a property of the turn.** A provider's hard cap runs from its sandbox's own creation, not from the turn running inside it, so this chain is asserted of a turn dispatched onto a *fresh* sandbox and is simply false of one dispatched onto an old one — the boot-time invariant test cannot see the difference, because at boot there is no sandbox. §35.3 rotates a sandbox with less than `min(RotationRunwayFloor, lifetime/6)` of runway before a turn is dispatched to it — `RotationRunwayFloor` is this file's own entry for it — but guarantees no runway at dispatch: a rotation it cannot make is declined, and the turn dispatched below that threshold, when no deadline is known, for a re-send of a turn in flight, to a suspect sandbox, and for a session that cannot snapshot. Even where it rotates, the chain holds at dispatch only where the threshold is above `SupervisorTurnCap` with margin, which at the shipped 13-minute floor and 2h lifetimes it is not; below it, a turn that outlives its sandbox is §35.4's interruption, not a failure. The lifetime each session kind's sandbox is assumed to get (§35.2: `SandboxLifetime`, `ReviewSandboxLifetime`, read through `SandboxLifetimeFor`) is this file's entry for that first term at spawn: nothing sends it to the provider, so it is held at or below the provider hard cap with no margin, and above the supervisor turn cap and `first_connect_budget` plus the boot-evidence fallback with margin, in the same invariant test. On the Kubernetes provider (§42.2) the first term is, for the first time, Narvi's own value: `KubernetesPodActiveDeadline`, set as the pod's `activeDeadlineSeconds`, this file's own entry, asserted in the same chain.
 **The ladder has a session-level tier above the turn (§40.3).** `SessionWallClock > turn_deadline`, and `MaxTurnsPerSession` beside it, both with a human-session value and a stricter automation-session value — this file's own entries, asserted in the same invariant test, and the reason a session created by an automation has an end that someone chose.
+
+**Amendment (§46):** the bench's per-case deadline for a live run and the bound on one call of its
+judge join this struct, like every other interval.
 
 ## 6. Wire contracts (frontend and sandbox protocol)
 
@@ -277,11 +287,17 @@ These are the canonical contracts the web UI and the sandbox agent speak. Formal
 - **Ack protocol**: 6 critical types (`execution_complete`, `error`, `snapshot_ready`, `push_complete`, `push_error`, `sub_task_finish`) carry deterministic `ackId = "{type}:{messageId}"`; sender buffers (1000 events, evict oldest non-critical) and re-sends on reconnect until acked; receiver dedupes by upsert-on-messageId. A critical frame is never cut, so none is larger than the 32 KiB every control plane reads: the agent refuses one over it, buffering nothing and sending the frame-not-written `warning` in its place, and caps `push_error`'s text, the one critical text nothing else bounds (git push's stderr), at 4096 bytes, its head kept and marked `...[truncated]` (Step 228). `sub_task_finish` joins the critical set because it closes an "active" state the UI tracks (§12.2 item 1's live sub-lane count) exactly like `execution_complete` does at the turn level — a dropped, never-redelivered `sub_task_finish` would leave a sub-lane stuck active forever, live and in history, with no reconciliation path (the same failure class §3.2's two-phase terminalization and §9.3 #4/#7 exist to prevent at the turn level). `prompt_received` is not among them: a lost receipt is answered again by the next copy of its prompt, which the control plane re-sends after the gen's next reconnect (§3.3), so acking it would add nothing but a seventh critical type.
 - **Sub-task fan-out** (§7.1): every event type emitted during turn processing additionally accepts an optional `subTaskId` (absent/null = the turn's main lane), for envelope uniformity — session/connection-lifecycle events (`ready`, `heartbeat`, `boot_progress`, `git_sync`, `session_title`, `warning`, `snapshot_ready`) never populate it, only turn/tool/step-scoped events do — so a lane is always unambiguous even when several sub-tasks' events interleave on the wire. `sub_task_start` (`subTaskId`, `label`, `parentMessageId` — the `messageId` of the main-lane `tool_call` event whose invocation spawned this sub-task — and, since Step 229, an optional `parentCallId`, that `tool_call`'s own `callId`: a message may hold several tool calls, and a `sub_task_start` may reach the control plane before or after its `tool_call`, so readers pair the two by `parentCallId`, whichever comes first, and without it, from an older agent or the legacy subtask part, by a `task` call of `parentMessageId`'s message) and `sub_task_finish` (`subTaskId`, `outcome`: `completed | failed | cancelled`, reusing the turn's own taxonomy, §3.3) bracket a sub-task's lifetime. The model is flat — a sub-task cannot itself spawn a further-nested sub-task.
 
+**Amendment (§46.4):** no event is added for skills. An activation is the `tool_call` of `read` on a
+delivered skill's `SKILL.md`, recorded as it lands; pi reports no event of its own for a skill.
+
 ### 6.2 Client WS (browser ↔ control plane)
 Connect → `subscribe{token, clientId}` within 30s → single `subscribed` payload (full state + event replay + artifacts + participants) → broadcast stream. `fetch_history` cursor pagination; a page holds at most the count asked for and at most `FetchHistoryMaxReplyBytes` (2 MiB, `internal/platform`) of encoded events, always at least one, and its `nextCursor` is the last event it sent whenever it stopped at its byte budget or read its full count, so a page shorter than the count asked for may still have one after it. The budget bounds what a page reads, not only what it sends: Postgres measures each event as the page walks the log, by an upper bound on its encoded size, and the control plane reads only the events that fit, so a page holds at most 2 MiB, or one event when the first alone is larger, never 500 events of up to 1 MiB each, and paging through a log reads each event once; the `subscribed` replay reads its events the same way, under its own 16 KiB (Step 228); every reply also carries the sandbox row as the control plane holds it when the reply is assembled (`FetchHistoryResponse.sandbox`, the `subscribed` payload's `state.sandbox` shape, contracts 1.16.0). Every change of the sandbox's status or generation is a stored, broadcast `sandbox_status` event (§3.2), so the `fetch_history` its broadcast prompts brings an open page the new status without a resubscribe. The REST events route returns the same `events` and `nextCursor` without the row (§6.3). Close codes: 4001 = re-auth, 4002 = token expired. WS token: per-participant, hashed at rest, minted via REST (`/api/sessions/:id/ws-token`) right before each connection, and valid for `WSTokenTTL` (2 min, `platform/timeouts.go`), since it only has to reach its `subscribe`. **Access is re-checked on an open socket (amendment).** At `subscribe`, and every `ClientWSAccessRecheckInterval` (60 s) while the socket is open, the control plane reads again whether the token's user may read the session, with the check the mint makes (`actorauthz.AuthorizeSessionRead`: the user exists and is not disabled, its role holds `view_sessions`, the session exists). A no closes the socket 4001; a check that cannot be made closes it 1011; the client mints again and reconnects, as after any close. The re-check starts when the connection is registered, before the `subscribed` reply is written, so a client that stops reading during that write is re-checked too, and a no ends the write. The write itself has no deadline: the reply has no size bound (every turn's prompt, a review turn's whole diff included), and a client that stops reading while it still has access holds its connection until it reads again or disconnects.
 
 ### 6.3 REST
 The BFF-facing routes: sessions CRUD/create, events, artifacts, secrets, environments, automations, uploads, ws-token. Generate TS types for the UI from `/contracts`; `/contracts` is the single source — no hand-written response types. `GET /api/sessions/:id/events` (`EventsResponse`) is `fetch_history`'s `events` and `nextCursor`, read by the same query and held to the same `FetchHistoryMaxReplyBytes` page budget (§6.2), and deliberately omits its `sandbox` row: that row is a WS concern, what keeps an open page's sandbox status current after a `sandbox_status` broadcast (§6.2), and a REST caller reads the sandbox status from `GET /api/sessions/:id/status` (`SessionActivity.sandboxStatus`).
+
+**Amendment (§46.5):** `GET /api/turn-facts?after=<cursor>` serves a turn's facts (§46.9),
+read-only, under an RBAC action and a token scope of their own, with no content.
 
 ### 6.4 Sandbox boot contract
 Boot modes: `build | fresh | repo_image | snapshot_restore` (env `NARVI_BOOT_MODE`). Hook policy: `setup.sh` runs only in fresh/build (fatal only in build); `start.sh` runs in all non-build modes (primary repo fatal, secondaries warn). Multi-repo ordered clones under `/workspace/{name}` + generated `AGENTS.md` manifest. Tunnel URLs delivered via provider; sandbox env persisted to `/workspace/.env.sandbox`.
@@ -289,6 +305,11 @@ Boot modes: `build | fresh | repo_image | snapshot_restore` (env `NARVI_BOOT_MOD
 **Amendment (§19.4, warm-boot shared images, Step 42):** under `repo_image`, `setup.sh`'s `ShouldRun` is no longer a flat "never" — it reruns, non-fatally, whenever the boot-time workspace has moved from the image's own built SHA. This is a breaking change to the contract as stated above (Conventional-Commits `!` marker required on the landing PR) — see §19.4 for the full redefinition and rationale.
 
 **Amendment (Step 204): a review session whose head is not in its base repository boots without the repository's hooks, so code the pull request brings never runs at boot.** SESSION_CONFIG's `skipRepoHooks` (contracts 1.28.0) is true for a pull request's review session whose head is not known to be a branch of its base repository (`reposource.ReviewSessionSkipsRepoHooks`: the claim's `head_in_base` record and the spec, §27.1, §30.4), decided from the claim each time the control plane assembles the document for a spawn or a restore; a claim that cannot be read counts as not in the base. The sandbox agent then runs, in every boot mode, nothing the checked-out tree provides: none of `setup.sh`, `sync.sh` and `start.sh`, and none of the services `.narvi/services.yml` declares, for every repo; its `AGENTS.md` says so, so the agent does not take a missing dependency or service for one the repository never declared. Those are everything the agent executes from the tree at boot: git runs hardened (no hooks, no repository-configured filter or merge driver, no fsmonitor), the dependency-digest ladder only reads lockfiles and runs git, `dockerd` is the image's binary, and `opencode serve` runs from the workspace root, outside every repo, with its configuration only in the slots the agent writes (§27.2), so it loads no configuration from a repo's tree. A same-repository pull request's review session whose claim records the head in the base, and every other session, run the hooks as before; one opened before that record existed skips them until a mention records it (§27.1). What an agent can do is not what a boot did, so the control plane records both. Every ready of a current agent advertises `capabilities.skipRepoHooks` (`sandboxes.skip_repo_hooks_gen`, migration `000174`), whatever its SESSION_CONFIG said; each gen also records what it was told (`sandboxes.skip_repo_hooks_told_gen`, migration `000175`), written in the transaction that spawns or restores it and carried by a resume. The session actor sends a turn of such a session only to a gen that was told to skip the hooks and advertised it honours that (`turn.DecideRepoHooksGate`). A gen that was not told -- one the previous binary spawned, which never writes the key -- ran the hooks, so it is retired at once, its snapshot cleared, and the next gen spawns fresh, told. A told gen whose agent predates the key ran them too: with a snapshot it is retired and the snapshot cleared, and a fresh one has its turn refused, naming the remedy -- rebuild the sandbox image. A told gen that has sent no ready yet is waited for (`RepoHooksReadyRecheckInterval`). A gen the gate retires is retired at once, even mid-snapshot: the snapshot in progress is forgotten, so its late report matches nothing, and no snapshot that never reports holds the session. That gate only ever sees a gen after its boot, so a restore is decided before it: a restore brings back the agent a snapshot holds, and each snapshot records whether the gen that minted it skipped the hooks (`sandboxes.snapshot_skipped_repo_hooks_id`, the snapshot's own id when it did, keyed as the rest of its provenance is, §35.5b, so a snapshot minted by a binary that does not write it never reads an earlier snapshot's record as its own). A restore crosses no boundary of the hooks (`sandbox.DecideRepoHooksRestore`): a session that skips them restores only a snapshot of an agent of protocol 1.28.0 or later whose gen skipped them -- not an older or unknown agent, whatever `RestoreWhenProvenanceUnknown` says, nor a gen that ran them -- and a session that runs them restores no snapshot while the record names any: one whose gen skipped them never ran `setup.sh`, which a restore does not run, and one the record does not name may descend from it, minted from a restore of it by the previous release, which never writes the record. This release's mint and clear keep the record on the live snapshot or NULL, so only such a snapshot pays that fresh spawn. Either way the sandbox spawns fresh, the snapshot is cleared, and one warning says why; a rotation's restore (§35.3) is decided the same way. The gate runs before §35.3's runway gate, and both before the review checkout, so a gen that ran the hooks is retired, never rotated: a rotation would snapshot its filesystem and carry it forward. Deploy prerequisite: the sandbox image and every repo image carry an agent built since this release before it deploys.
+
+**Amendment (§46.2):** SESSION_CONFIG's `skills[]` names the skills a session loads, each by name
+and tree id, read from the default branch at the commit recorded on the session. The sandbox agent
+writes them read-only outside the repository's tree and passes each to the runtime explicitly; the
+list is empty for a review session.
 
 ## 7. OpenCode integration (`adapters/outbound/opencode`)
 
@@ -548,6 +569,11 @@ The review engine leaves the session harness: one artefact addressed by its dige
 review session's sandbox and by a target repository's CI, the control plane keeping the authority
 (D-15).
 *Exit: as the implementation plan's Phase 24 milestone states.*
+
+**Phase 25: Adopted on 2026-12-07 (Steps 286-296; additive; see §46)**
+A repository's Agent Skills linted, delivered to a session only by Narvi, measured and compared by
+Step 267's bench, and recorded on the turn with no content (D-16 to D-19).
+*Exit: as the implementation plan's Phase 25 milestone states.*
 
 ## 11. Working conventions for the implementing agent
 
@@ -1466,6 +1492,9 @@ review actually did, has no record precise enough to argue from, and three rules
 
 Phasing: Steps 206-208, Phase 21. They wait on no Phase 11 row; a fact a Phase 11 row adds (Steps 199
 and 201) appears in the readouts once recorded.
+
+**Amendment (§46.6):** the bench that measures a review prompt, model or runtime (Step 267) also
+measures skills. There is one bench, one stamp and one rule for what is not measured.
 
 ## 22. Learned false-positive patterns & rebuttal identity (new capability)
 
@@ -2420,6 +2449,11 @@ rather than an unknown one.
 
 **Not built, named:** cross-session and cross-turn cost totals; §12.2 item 6's cost-by-model view; and
 per-model attribution inside a sub-task fan-out, which remains §7.1's open debt and is untouched here.
+
+**Amendment (§46.4):** tokens join cost on this path, on the same `stepId` key and in the same
+transaction, and so do a turn's skill activations, keyed on their call id. The turn also records its
+delivered skill set, its purpose and, from Step 274, the router's shadow record. Skill telemetry and
+the router read one attribution, this one.
 
 ## 26. Review as a merge readout (new capability)
 
@@ -5360,6 +5394,10 @@ fence above plus explicit quarantine of shadow-era artifacts (synthetic refs mus
 live-actionable); Activate refuses, or explicitly quarantines, while shadow-era rows exist
 unhandled for the repo.
 
+**Amendment (§46.7):** a session the bench's live run creates is suppressed whatever
+`live_egress_enabled` and `NARVI_SHADOW_MODE` say, and a failed read resolves to suppressed, as
+every read here does.
+
 ### 30.9 Residual limits, open verification items, and decisions explicitly deferred
 
 **Open verification items** (unverifiable from this repo; must be resolved before the guarantee
@@ -6966,6 +7004,10 @@ One consequence to state rather than discover: with the control plane recording 
 multi-pod deployment splits each one across pods' exporters. That is ordinary OTel bucket merging at
 query time, not a defect, but it is a difference from the single-process recording it replaces.
 
+**Amendment (§46.5):** a turn's facts are projected to spans and metrics on this control-plane
+export. Their metric attributes exclude the repository, the session, a skill's name and a version,
+for §33.3's cardinality reason, and nothing about a skill leaves the sandbox through OTLP.
+
 ## 34. Extension & licensing boundaries
 
 Narvi is source-available under the Elastic License 2.0. Two companion projects are
@@ -7021,6 +7063,10 @@ internal shapes. A read model may say that a capability is present, absent, or
 unlicensed; it may never carry a licence key, a subject, or a module's own vocabulary.
 The capability enum on the wire mirrors the Go enum exactly, and adding a value is a
 deliberate contract change.
+
+**Amendment (§46.9):** the contracts of a skill and of a turn's facts name no consumer. An
+organisation's catalogue, comparison across repositories or retirement campaign reads them without
+this repository knowing it exists.
 
 ### 34.5 The capability registry, and the guarantee it must never touch
 
@@ -7092,6 +7138,10 @@ p95, top failure reasons. A deployment that cannot state its own success rate is
 If the number only means something once aggregated ACROSS deployments, organizations or teams —
 comparing repositories against each other, fleet trends, an exportable compliance rollup — it is
 not this repository's, and it does not exist here today.
+
+**Amendment (§46.1):** a skill's uses, users, retention, errors and cost on this deployment are
+computed here; a comparison of skills across repositories or deployments, a catalogue and promotion
+between tiers are not.
 
 ### 34.7 Gate-then-rank as a signature
 
@@ -11491,6 +11541,10 @@ with the capability named; a session silently degraded to fewer guarantees is th
 against. Its first exit criterion is empirical, on Step 57's precedent (made a CI job by Step 163): a real turn on the pinned SDK in
 CI, which no mock stands in for.
 
+**Amendment (§46.2):** the capabilities a runtime declares include `skills`. A session that would
+load a skill on a runtime that does not declare it is refused at dispatch with the capability named;
+OpenCode never declares it.
+
 ### 45.3 The choice is recorded
 
 `runtime` on a session and on an automation defaults to today's, is validated at creation against
@@ -11506,10 +11560,218 @@ sentinel fix's path check and the verdict tool come from a Narvi-owned extension
 is a pi process of its own with its own allowlist (Step 210, amended). A block in the
 agent's own process is a guard, not a boundary: the sandbox and the server-side checks stay the
 authority, as §45.2 already says of OpenCode's plan guard. pi runs offline, from an agent directory
-the runtime's user cannot write, and a repository's `.pi/`, context files and skills never load (Step 271). §45.3's "never
+the runtime's user cannot write, and a repository's `.pi/` and context files never load, and no skill loads by discovery (Step 271); a skill loads only when Narvi passes it (§46.2). §45.3's "never
 changes a running session" has one exception, OpenCode's removal (Step 272). Phasing: Step 271 comes
 before Step 210, and Step 272 after Steps 210 and 211 (Phase 21); 271 and 272 are in Phase 23.
 
 ### 45.4 Phasing
 
 Steps 209-211, Phase 21: accounts and the adapter in either order, then the choice. Step 210 comes after Step 271 (Phase 23, D-14).
+
+## 46. Agent Skills: delivery, linting, measurement and the turn's facts (new capability)
+
+Problem this solves: a repository's instructions to its agents increasingly come as Agent Skills,
+directories holding a `SKILL.md` in the open format: a frontmatter with a name and a description,
+which every session loads, a body loaded when the skill is used, and files read on demand. Nothing
+here loads one, checks one, measures whether one helps, or records what a turn did with one. A skill
+changed on argument alone is the failure §21.5 and Step 267 exist to prevent for prompts, and a skill
+whose use nobody records can be neither priced, nor compared, nor retired. Adopted on 2026-12-07
+(D-16 to D-19); phasing in §46.10.
+
+### 46.1 Scope and boundary
+
+Everything computable from one deployment's own rows stays here (§34.1, §34.6.1): the linter, the
+delivery, the bench's measurement and ablation of skills, the turn's facts and their export. A
+catalogue of skills, promotion between tiers, comparisons across repositories or deployments and
+retirement campaigns are an organisation's concern and are not built here; the contracts of §46.9
+let anyone build them without this repository knowing it (§34.3, §34.4). Four conditions hold
+throughout:
+
+- **One bench.** Skills are measured by Step 267's bench, never by a second one.
+- **The turn is the record** (§25.15). What a turn did with its skills is written on it, never in a
+  second registry.
+- **No content.** Nothing a turn's facts carry is a prompt, a response, a file, a tool's input or
+  output, a secret or a skill's description (§46.5).
+- **A skill is an instruction** (§46.2): read from the default branch, never loaded by a review,
+  never supplied by a fork.
+
+### 46.2 A skill is an instruction: identity and delivery
+
+A skill is identified by its name and the git tree id of its directory at the commit it was read
+from: a content hash, with no hashing code of its own.
+
+A repository's skills load only when `skills_enabled` is on for it, off by default and changed in one
+audited write. At session start they are read from the **default branch**, at a commit recorded on
+the session, never from the session's branch or a pull request's head: a skill is an instruction the
+agent follows, and one read from a head is an instruction that head's author wrote, the reason the
+review policy is read from the default branch (D-15). SESSION_CONFIG carries the set (§6.4). The
+sandbox agent writes each skill read-only, outside the repository's tree, from the recorded commit, so
+a change on the working branch never changes the skill a session loaded. pi starts with discovery off
+(`--no-skills`, Step 271) and one `--skill` per entry, which pi loads even with discovery off.
+
+A runtime that does not declare the `skills` capability (§45.2) is refused at dispatch, with the
+capability named; OpenCode never declares it. A review session, in either host, loads no skill, and a
+fork's head never supplies one. Should a review ever need a skill, it is part of the engine's image,
+listed in its manifest and passed by its launch profile (Steps 279 and 280), covered by its digest, never read from the repository under
+review, its default branch included.
+
+**A skill's contract.** A skill may declare, in a file beside its `SKILL.md`, the outputs it must
+produce and the tool actions it requires or forbids; the frontmatter's `metadata` holds strings
+only, so it does not carry the contract. A narrow rule written as prose ("no ticket outside the parent ticket") drifts
+into a broad one ("no ticket at all") with nothing to catch the drift; written as a contract, it is
+checked on every case of that skill (§46.6), and the turn counts every forbidden tool called after the
+skill was activated (§46.4).
+
+### 46.3 The linter
+
+Pure and deterministic: file contents in, findings out, identical bytes for identical input, printed
+for a person, as the JSON report of §46.9 and as SARIF 2.1.0. A rule is disabled only with a written
+reason. Its rules:
+
+- **The open format.** The frontmatter parses; `name` holds 1 to 64 characters of `a-z`, `0-9` and
+  single inner hyphens, and equals its directory's name; `description` holds 1 to 1024 characters;
+  `compatibility`, when present, at most 500; `metadata` is a map of strings.
+- **Budgets, in estimated tokens.** About 100 for a skill's name and description, which every session
+  loads; at most 500 lines and 5000 tokens for its body. One more budget bounds the always-loaded text
+  of every skill a repository delivers together: a model grows less reliable as its input grows, and
+  what is loaded is the set, not one skill. Its value lives in the repository's configuration, and the
+  check blocks.
+- **Links.** Relative, resolving inside the skill's directory: never absolute, never through `..`,
+  never through a symlink that leaves it.
+- **Procedures, by a written convention.** A procedure is an ordered list of at least two steps. Each
+  step that acts names a concrete command, and each step says how to check it before the next. A
+  recovery section maps each failure to a concrete fix; a fix from a fixed list of vague ones ("try
+  again", "re-run it", "check the logs") with no command or action is refused. A skill with no
+  procedure is exempt. Whether a step has a single objective cannot be decided mechanically, and no
+  rule pretends to decide it.
+- **A strict profile** also requires the contract of §46.2.
+
+### 46.4 The turn's facts
+
+The turn is the record, as §25.15 makes it for model and cost. What a turn did with its skills is
+written on it, at dispatch or as each event lands, on that path and in that transaction, never
+reconstructed afterwards from `events`, which carry no turn id.
+
+- **At dispatch**, beside `model_id` and `effort`: the delivered set's hash; the runtime and the
+  version Step 271 pinned (§45.3), never a version the sandbox reports; and the turn's **purpose**, a
+  closed enum derived from the turn's existing columns, the first that applies in this order: a review
+  attempt, a workflow step, an automation's turn, a plan, an answer, a work turn. Whether the turn is
+  a reminder is recorded apart, since a reminder takes the reminded turn's kind (§36) and its
+  purpose; "kind" already names a verdict's whole, narrowed or delta (§21.1b) and is not reused here.
+  Step 274's router keys its policy on this purpose and writes its shadow record on the same row;
+  whichever of Steps 274 and 291 lands first adds the derivation, a pure function, and the other
+  reuses it.
+- **As events land.** An activation for each `read` of a delivered skill's `SKILL.md`, written in the
+  event's transaction and idempotent on its call id, since the wire replays. It names a skill of the
+  delivered set, taken from the set, never from the path the agent read. Its trigger is
+  `user_invoked` when the turn's composer recorded an invocation, `agent_selected` otherwise. A
+  forbidden tool called after an activation is counted on it. Tokens join the cost on
+  `turn_step_costs` and `turns`, on the same `stepId` key: input, output and cached (cache reads), as
+  `step_finish` reports them. A skill read through any tool other than `read` is not observed, and
+  nothing claims it is.
+- **Attribution.** A turn's cost and tokens are never split between skills: they are the turn's,
+  carried with the count of skills active. Per activation, the facts add the cost of the steps after
+  it, named for what it is, the cost from the activation to the end of the turn, never presented as
+  the skill's own cost: whether a skill pays for itself is what an ablation measures (§46.6).
+- **Nothing recorded is not zero** (§21.5's rule). A turn with no step recorded carries null tokens
+  and a null cost; a turn whose steps carried no price carries its tokens and a null cost; neither is
+  ever 0.
+- **Measures** computed from these facts, per deployment: a skill's uses, distinct users, retention,
+  errors (the turn's end state), duration and cost from activation; the share of turns and of spend by
+  purpose.
+
+### 46.5 Export, and what it never carries
+
+The control plane projects the turn's facts to OTel: one span per turn, at the times of its
+transitions, its activations as events, and metrics whose attributes are the runtime, the model, the
+purpose, the trigger and the end state only, never a repository, a session, a skill's name or a
+version (§33.3's cardinality rule). Nothing leaves the sandbox through OTLP (§33.4): every fact is one
+the control plane already records. Step 293's cursor feed (§6.3) serves the same record.
+
+**No content.** Every string in a turn's facts is an enum, an identifier bound by a pattern, a uuid
+or a hash: never a prompt, a response, a file's content, a tool's input or output, a secret or a
+skill's description. An identifier's pattern is anchored at both ends, admits identifier characters
+only (letters, digits and `._:/@+-`) and bounds its length; a uuid carries such a pattern too, since a
+validator need not assert a format. A model id is exported only when the catalogue lists it, and as
+`unlisted` otherwise, since a request can set a turn's model id as typed. Four checks hold it, since a
+rule only stated is one this repository has seen pass while verifying nothing:
+
+1. a test that walks the schema, refuses any keyword it does not understand and any `$ref` it cannot
+   resolve as written, and refuses a string that is not an enum, a constant or bound by such a
+   pattern, each pattern judged from its parsed syntax rather than tried against samples;
+2. a `narvichecks` rule refusing the projection any import of event payload, prompt or turn-prompt
+   types, on §34.5's import-ban precedent;
+3. a test that plants markers in a prompt, a file, a tool's input and output, a secret, a skill's
+   description and a requested model id, and finds none of them in any span, metric or row the
+   projection produces;
+4. each record checked against its schema before it is exported or served, since the generated types
+   carry no pattern: a record that fails is dropped and counted, never sent.
+
+### 46.6 The bench measures skills
+
+Step 267's bench, never a second one: the same harness, the same stamp, the same rule that a changed
+input reads "not measured" and never "no regression", the same ceiling, results and baselines as
+files.
+
+- **Cases.** A skill case is one of Step 267's plan or build cases with two optional fields: `skills`,
+  the set to deliver, each skill by name and tree id from the case's fixture or a variant directory of
+  it, so a removed section or a shorter wording is an arm of its own; and `trajectory`, the evaluator's
+  expectations. Negative cases, where a skill must not trigger, belong to the set. A case's
+  expectations are never in the tree the agent reads. A suite holds a few golden cases with controlled
+  tools and deterministic outputs (stubbed tool servers with scripted answers and failures), most of
+  its cases graded on their trajectory, and a share a person graded, which calibrates the judge.
+- **The evaluator** is pure. From a turn's ordered tool calls and activations it checks a skill
+  activated, or not for a negative case; an ordered subsequence of tool names; forbidden tools absent;
+  retries within a bound; the expected recovery after an injected failure. Each criterion passes or
+  fails with a reason from a closed list, and a skill's contract (§46.2) applies to every case of that
+  skill.
+- **The stamp** gains `skills`, the delivered set's hash, the empty set a value of its own, for every
+  case whose session can load a skill. A run that measures a routing policy names the set each case
+  ran with.
+- **Ablation** is a live run of two arms that differ only in their skill set; any other difference in
+  their stamps refuses the run. N runs per case, the arms interleaved; each arm's pass rate with its
+  interval and the difference with its own, computed analytically so the scoring stays pure and
+  reproducible; tokens, cost and duration as per-case paired ratios. The result is `candidate_better`,
+  `candidate_worse`, `inconclusive` when the intervals overlap, or `not_measured`. A pass rate between
+  70 and 90 percent says more than one of 100: `inconclusive` is a result, not a failure. The run's
+  ceiling covers both arms and the judge.
+- **A changed skill** is named on its pull request's check as needing a live run, as a changed prompt
+  is.
+- **The deterministic decides first.** The judge (§46.8) scores only what no deterministic check
+  settles.
+
+### 46.7 Running a case that runs code
+
+A review case runs no code (D-15); a plan, build or skill case does, and Step 267's live run takes its
+model keys from CI secrets. Those cases therefore run in a sandbox, through a control plane the live
+workflow starts for the run, with a database it discards. The sandbox provider's credential is read
+by that control plane alone, and every session it creates is suppressed (§30.8). The model keys stay
+with that control plane as well: the sandbox's model calls go through the model relay (Step 283), on
+an attempt-scoped token that a loopback proxy under another user holds (Step 279's arrangement),
+because pi and every shell it spawns share a user (§30.5) and a key pi held would be one read away
+from the code the agent runs. Results leave as the run's files, and nothing in that database outlives
+the run (D-18). A deployment's own sessions, or a target repository's CI, are later hosts of the same
+bench, deferred in docs/DECISIONS.md with what reopens them.
+
+### 46.8 The judge
+
+A caller of `ports.LLM`. Blind: the arms' labels and their order come from a hash of the run, the case
+and the run's index, and each pair is judged in both orders, a disagreement counted. Its rubric is
+versioned and its hash joins the stamp. It is calibrated against cases a person graded, kept as files;
+until its agreement reaches the threshold, its scores read `not calibrated` and stay out of the
+result. It never turns a deterministic failure into a pass. Its calls count against the run's ceiling,
+and their bound lives in `platform/timeouts.go`.
+
+### 46.9 Contracts
+
+One MINOR `/contracts` change: a turn's facts, with the OTel attribute each field maps to; the
+linter's report; `skills[]` in SESSION_CONFIG; and the bench's report, published from
+its current format with no field changed, which the live-run request joins once Step 267's live half
+defines one. A skill's contract, which repositories write, is published with the procedure rules
+(Step 288) and graded client-to-platform. None names a consumer (§34.4).
+
+### 46.10 Phasing
+
+Phase 25, Steps 286-296. The contracts, the linter and the evaluator wait on nothing; delivery waits
+on Steps 271 and 210 (a); the bench's measurement of skills waits on Step 267's live half and the
+executor of §46.7, on the model relay (Step 283) and on the turn's facts (Step 291).
