@@ -10,6 +10,30 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.36.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §46.2, §46.3, §46.9): `SkillContract`, a skill's
+  contract, the file `SKILL.contract.json` beside its `SKILL.md`:
+  `outputs` (output identifiers), `requires` and `forbids` (tool names),
+  each an optional array, every string bound by a pattern and none free
+  text. The skill linter reads it, refusing as well what these keywords
+  cannot say (an item twice, a key twice, a tool both required and
+  forbidden, a contract declaring nothing), and requires it of a skill
+  linted under the strict profile. A new definition: MINOR
+  (COMPATIBILITY.md, row 32), in this file because a schema file of its
+  own would force a MAJOR bump (row 38).
+- Changed (manifest.json): this surface's row gains `directionOverrides`,
+  `{"SkillContract": "client-to-platform"}`. Repositories write a
+  skill's contract and this system reads it, but its name does not end
+  in `Request` (it is no request), so `by-suffix` alone would grade it
+  platform-to-client and let a later pull request tighten it (a new
+  required field, a narrower pattern) as MINOR. The override grades it,
+  and every definition only it reaches, client-to-platform
+  (COMPATIBILITY.md, "Direction vocabulary"). It names a definition new
+  in this change, so no definition's grading moves.
+
 ## [1.35.0]
 
 ### rest/v1/dtos.schema.json

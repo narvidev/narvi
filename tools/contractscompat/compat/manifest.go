@@ -31,7 +31,13 @@ type Manifest struct {
 type ManifestSurface struct {
 	Path      string `json:"path"`
 	Direction string `json:"direction"` // by-suffix | platform-to-client | client-to-platform | both
-	Status    string `json:"status"`    // current | deprecated | retired
+	// DirectionOverrides, on a by-suffix row only, maps a root $defs name
+	// to the fixed direction (platform-to-client | client-to-platform |
+	// both) that replaces its suffix category: a definition whose name
+	// cannot say its direction, such as a document a client writes that
+	// is no request (COMPATIBILITY.md, "Direction vocabulary").
+	DirectionOverrides map[string]string `json:"directionOverrides,omitempty"`
+	Status             string            `json:"status"` // current | deprecated | retired
 }
 
 // ManifestSurface.Direction/Status's own string vocabulary.
@@ -148,7 +154,8 @@ func (m Manifest) SurfaceByPath(path string) (ManifestSurface, bool) {
 
 // DefDirections computes the Direction of every def name that exists in
 // baseDefs and/or headDefs, for one surface file, given that surface's own
-// manifest directive.
+// manifest directive and, for a by-suffix surface, its direction
+// overrides (nil for none).
 //
 // For a fixed directive (platform-to-client, client-to-platform, both)
 // every def in the file gets that Direction, full stop -- sandbox-ws
@@ -158,15 +165,18 @@ func (m Manifest) SurfaceByPath(path string) (ManifestSurface, bool) {
 //
 // For "by-suffix" (rest/v1/dtos.schema.json, client-ws/v1/protocol.
 // schema.json), a def's own name decides its base category (a name
-// ending "Request" is C2P, everything else is P2C), refined by the
-// "reachable from both kinds of root" rule (§6.3 design spec §1's 8 REST
-// helper defs): a def nested (via $ref, transitively) inside at least one
-// def of EACH category becomes DirBoth. Reachability is computed as the
-// UNION of base's and head's own $ref graphs, deliberately -- computing
-// it from head alone would let a PR silently escape a rule by rewiring a
-// $ref to change a def's own reachability in the same diff that changes
-// its shape.
-func DefDirections(directive string, baseDefs, headDefs map[string]any) (map[string]Direction, error) {
+// ending "Request" is C2P, everything else is P2C) unless overrides names
+// it, in which case the override is its category ("both" counting as
+// both), refined by the "reachable from both kinds of root" rule (§6.3
+// design spec §1's 8 REST helper defs): a def nested (via $ref,
+// transitively) inside at least one def of EACH category becomes DirBoth.
+// Reachability is computed as the UNION of base's and head's own $ref
+// graphs, deliberately -- computing it from head alone would let a PR
+// silently escape a rule by rewiring a $ref to change a def's own
+// reachability in the same diff that changes its shape. Which overrides
+// apply (base's for a def base holds, head's for a def new in head) is the
+// caller's decision; see effectiveOverrides.
+func DefDirections(directive string, overrides map[string]Direction, baseDefs, headDefs map[string]any) (map[string]Direction, error) {
 	names := map[string]bool{}
 	for n := range baseDefs {
 		names[n] = true
@@ -187,11 +197,11 @@ func DefDirections(directive string, baseDefs, headDefs map[string]any) (map[str
 		return out, nil
 	}
 
-	baseReach, err := reachabilityByCategory(baseDefs)
+	baseReach, err := reachabilityByCategory(baseDefs, overrides)
 	if err != nil {
 		return nil, err
 	}
-	headReach, err := reachabilityByCategory(headDefs)
+	headReach, err := reachabilityByCategory(headDefs, overrides)
 	if err != nil {
 		return nil, err
 	}
@@ -213,11 +223,11 @@ func DefDirections(directive string, baseDefs, headDefs map[string]any) (map[str
 		case cats[DirP2C]:
 			out[n] = DirP2C
 		default:
-			// A def reachable from nothing (not even its own name's
-			// suffix category, which cannot happen since a def is always
+			// A def reachable from nothing (not even its own root
+			// category, which cannot happen since a def is always
 			// trivially reachable from itself) -- fall back to its own
-			// suffix as a defensive default.
-			out[n] = suffixCategory(n)
+			// category as a defensive default.
+			out[n] = rootCategories(n, overrides)[0]
 		}
 	}
 	return out, nil
@@ -243,11 +253,25 @@ func suffixCategory(name string) Direction {
 	return DirP2C
 }
 
+// rootCategories is the category a by-suffix def reaches what it
+// references from: its override when it has one ("both" being both
+// categories), its suffix category otherwise.
+func rootCategories(name string, overrides map[string]Direction) []Direction {
+	switch d, ok := overrides[name]; {
+	case !ok:
+		return []Direction{suffixCategory(name)}
+	case d == DirBoth:
+		return []Direction{DirP2C, DirC2P}
+	default:
+		return []Direction{d}
+	}
+}
+
 // reachabilityByCategory returns, for every def name in defs, the set of
-// root categories (DirP2C/DirC2P, by suffix) that can reach it via a
-// transitive $ref chain -- including itself, trivially, under its own
-// suffix category.
-func reachabilityByCategory(defs map[string]any) (map[string]map[Direction]bool, error) {
+// root categories (DirP2C/DirC2P, by rootCategories) that can reach it via
+// a transitive $ref chain -- including itself, trivially, under its own
+// root category.
+func reachabilityByCategory(defs map[string]any, overrides map[string]Direction) (map[string]map[Direction]bool, error) {
 	edges := make(map[string][]string, len(defs))
 	for name, node := range defs {
 		refs := map[string]bool{}
@@ -265,7 +289,7 @@ func reachabilityByCategory(defs map[string]any) (map[string]map[Direction]bool,
 	}
 
 	for root := range defs {
-		cat := suffixCategory(root)
+		cats := rootCategories(root, overrides)
 		visited := map[string]bool{}
 		queue := []string{root}
 		for len(queue) > 0 {
@@ -276,7 +300,9 @@ func reachabilityByCategory(defs map[string]any) (map[string]map[Direction]bool,
 			}
 			visited[cur] = true
 			if _, ok := result[cur]; ok {
-				result[cur][cat] = true
+				for _, cat := range cats {
+					result[cur][cat] = true
+				}
 			}
 			for _, next := range edges[cur] {
 				if !visited[next] {

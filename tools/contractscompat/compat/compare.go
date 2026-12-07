@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sort"
 )
 
@@ -98,6 +99,23 @@ func Compare(in Input) (Report, error) {
 		}
 	}
 
+	// A by-suffix row's directionOverrides (overrides.go) must be valid on
+	// both sides: an override on a fixed-direction row, with a value that
+	// is no direction, or naming a def its file does not hold fails
+	// closed rather than grading anything under a guess.
+	var overrideFindings []Finding
+	for _, side := range []struct {
+		name  string
+		m     Manifest
+		files map[string][]byte
+	}{{"base", baseManifest, in.BaseSchemaFiles}, {"head", headManifest, in.HeadSchemaFiles}} {
+		fs, err := validateDirectionOverrides(side.name, side.m, side.files)
+		if err != nil {
+			return Report{}, err
+		}
+		overrideFindings = append(overrideFindings, fs...)
+	}
+
 	// C1: openEnums is a relaxation read from the MERGE-BASE manifest
 	// only, and (G3, round 5 review) scoped to the ONE surface each entry
 	// is qualified for -- manifest.go's OpenEnumSetForSurface is called
@@ -119,6 +137,7 @@ func Compare(in Input) (Report, error) {
 			Message:  err.Error(),
 		})
 	}
+	all = append(all, overrideFindings...)
 	all = append(all, DiffSurfaceSet(baseManifest, headManifest)...)
 	all = append(all, DiffRoutes(in.BaseRoutes, in.HeadRoutes)...)
 
@@ -212,6 +231,22 @@ func Compare(in Input) (Report, error) {
 		if bs.Status != hs.Status {
 			changedSurfaces[hs.Path] = true
 		}
+		// A by-suffix row's directionOverrides is part of its direction:
+		// one added, removed or changed for a def present on both sides
+		// is row 44 too (overrides.go), and any change to the map at all
+		// marks the surface changed.
+		if !maps.Equal(bs.DirectionOverrides, hs.DirectionOverrides) {
+			changedSurfaces[hs.Path] = true
+			baseNames, err := defNamesOf(in.BaseSchemaFiles[hs.Path])
+			if err != nil {
+				return Report{}, fmt.Errorf("base %s: %w", hs.Path, err)
+			}
+			headNames, err := defNamesOf(in.HeadSchemaFiles[hs.Path])
+			if err != nil {
+				return Report{}, fmt.Errorf("head %s: %w", hs.Path, err)
+			}
+			all = append(all, overrideChanges(bs, hs, baseNames, headNames)...)
+		}
 	}
 
 	paths := map[string]bool{}
@@ -273,7 +308,9 @@ func Compare(in Input) (Report, error) {
 			// inside a two-sided diff this brand-new file never goes
 			// through. validateStructure closes that gap; see its own doc
 			// comment.
-			structFindings, err := validateStructure(directive, headRaw, baseManifest.OpenEnumSetForSurface(path))
+			headRow, _ := headManifest.SurfaceByPath(path)
+			overrides := effectiveOverrides(ManifestSurface{}, headRow, nil)
+			structFindings, err := validateStructure(directive, overrides, headRaw, baseManifest.OpenEnumSetForSurface(path))
 			if err != nil {
 				return Report{}, fmt.Errorf("validate new surface %s: %w", path, err)
 			}
@@ -313,7 +350,17 @@ func Compare(in Input) (Report, error) {
 		// later PR to touch it from the other side too. A well-formed,
 		// previously-validated file (the common case) reports zero
 		// findings here and leaves changedSurfaces untouched.
-		structFindings, err := validateStructure(directive, headRaw, baseManifest.OpenEnumSetForSurface(path))
+		// The defs are graded under base's overrides for every def base
+		// holds, head's only for a def new in head (overrides.go, C1).
+		baseRow, _ := baseManifest.SurfaceByPath(path)
+		headRow, _ := headManifest.SurfaceByPath(path)
+		baseNames, err := defNamesOf(baseRaw)
+		if err != nil {
+			return Report{}, fmt.Errorf("base %s: %w", path, err)
+		}
+		overrides := effectiveOverrides(baseRow, headRow, baseNames)
+
+		structFindings, err := validateStructure(directive, overrides, headRaw, baseManifest.OpenEnumSetForSurface(path))
 		if err != nil {
 			return Report{}, fmt.Errorf("validate %s: %w", path, err)
 		}
@@ -325,7 +372,7 @@ func Compare(in Input) (Report, error) {
 			changedSurfaces[path] = true
 		}
 
-		findings, err := DiffSurface(directive, baseRaw, headRaw, baseManifest.OpenEnumSetForSurface(path))
+		findings, err := diffSurfaceDirected(directive, overrides, baseRaw, headRaw, baseManifest.OpenEnumSetForSurface(path))
 		if err != nil {
 			return Report{}, fmt.Errorf("diff %s: %w", path, err)
 		}

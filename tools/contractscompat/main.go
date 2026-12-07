@@ -120,6 +120,14 @@ func printGenesisNotice(stdout *os.File, headRaw []byte) {
 	sort.Slice(surfaces, func(i, j int) bool { return surfaces[i].Path < surfaces[j].Path })
 	for _, s := range surfaces {
 		_, _ = fmt.Fprintf(stdout, "  %s: %s\n", s.Path, s.Direction)
+		names := make([]string, 0, len(s.DirectionOverrides))
+		for name := range s.DirectionOverrides {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			_, _ = fmt.Fprintf(stdout, "    $defs/%s: %s (directionOverrides)\n", name, s.DirectionOverrides[name])
+		}
 	}
 }
 

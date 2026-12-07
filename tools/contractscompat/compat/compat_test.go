@@ -1029,6 +1029,23 @@ var wholeSurfaceCorpus = []wholeSurfaceCase{
 			return report.Findings, err
 		},
 	},
+	{
+		// A by-suffix row's directionOverrides is part of its direction
+		// (overrides.go): one added for a def present on both sides is
+		// row 44 as well.
+		name:         "row44 direction override added for an existing def",
+		ruleID:       "44",
+		severity:     SeverityMajor,
+		keywordsUsed: []string{"$schema", "$id", "title", "description", "$defs", "type"},
+		run: func() ([]Finding, error) {
+			report, err := overrideCase{
+				headOverrides: map[string]any{"Widget": string(DirC2P)},
+				baseDefs:      defsOf("Widget", schemaObj("type", "string")),
+				headDefs:      defsOf("Widget", schemaObj("type", "string")),
+			}.run()
+			return report.Findings, err
+		},
+	},
 }
 
 func TestWholeSurfaceCorpus(t *testing.T) {

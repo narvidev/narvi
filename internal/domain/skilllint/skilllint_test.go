@@ -393,30 +393,39 @@ func TestRules_EachHasASeverityAndAValidID(t *testing.T) {
 			t.Errorf("rule %s listed twice", r.ID)
 		}
 		seen[r.ID] = true
-		if r.Severity != SeverityError && r.Severity != SeverityWarning {
-			t.Errorf("rule %s has severity %q", r.ID, r.Severity)
+		for _, sev := range []Severity{r.Severity, r.StrictSeverity} {
+			if sev != SeverityError && sev != SeverityWarning {
+				t.Errorf("rule %s has severity %q", r.ID, sev)
+			}
 		}
 		if r.Summary == "" {
 			t.Errorf("rule %s has no summary", r.ID)
 		}
 	}
 	// The open format's rules and the link rules fail the run; the budgets
-	// the format only recommends warn; the set budget fails.
-	for id, want := range map[string]Severity{
-		RuleFrontmatter: SeverityError, RuleName: SeverityError, RuleNameDirectory: SeverityError,
-		RuleDescription: SeverityError, RuleCompatibility: SeverityError, RuleMetadata: SeverityError,
-		RuleUnknownField: SeverityWarning, RuleNameDescriptionBudget: SeverityWarning,
-		RuleBodyLines: SeverityWarning, RuleBodyTokens: SeverityWarning, RuleSetBudget: SeverityError,
-		RuleLinkAbsolute: SeverityError, RuleLinkParent: SeverityError, RuleLinkSymlink: SeverityError,
-		RuleLinkMissing: SeverityError,
+	// the format only recommends warn; the set budget fails. The strict
+	// profile raises a missing check, a missing recovery section and a
+	// vague fix to errors; a step naming no command stays a warning.
+	type severities struct{ byDefault, strict Severity }
+	E, W := SeverityError, SeverityWarning
+	for id, want := range map[string]severities{
+		RuleFrontmatter: {E, E}, RuleName: {E, E}, RuleNameDirectory: {E, E},
+		RuleDescription: {E, E}, RuleCompatibility: {E, E}, RuleMetadata: {E, E},
+		RuleUnknownField: {W, W}, RuleNameDescriptionBudget: {W, W},
+		RuleBodyLines: {W, W}, RuleBodyTokens: {W, W}, RuleSetBudget: {E, E},
+		RuleLinkAbsolute: {E, E}, RuleLinkParent: {E, E}, RuleLinkSymlink: {E, E},
+		RuleLinkMissing:    {E, E},
+		RuleProcedureCheck: {W, E}, RuleProcedureCommand: {W, W}, RuleProcedureRecovery: {W, E},
+		RuleProcedureVagueFix: {W, E}, RuleContractMissing: {E, E}, RuleContractInvalid: {E, E},
+		RuleStrictSkills: {W, W},
 	} {
 		r, ok := lookupRule(id)
-		if !ok || r.Severity != want {
-			t.Errorf("rule %s: severity %q, want %q", id, r.Severity, want)
+		if !ok || r.Severity != want.byDefault || r.StrictSeverity != want.strict {
+			t.Errorf("rule %s: severities %q / %q, want %q / %q", id, r.Severity, r.StrictSeverity, want.byDefault, want.strict)
 		}
 	}
-	if len(seen) != 15 {
-		t.Errorf("%d rules, want the 15 this test names", len(seen))
+	if len(seen) != 22 {
+		t.Errorf("%d rules, want the 22 this test names", len(seen))
 	}
 }
 
@@ -442,6 +451,15 @@ func TestParseConfig(t *testing.T) {
 		{name: "a zero budget", data: `{"setBudgetEstimatedTokens": 0}`, wantErr: "at least 1"},
 		{name: "a negative budget", data: `{"setBudgetEstimatedTokens": -5}`, wantErr: "at least 1"},
 		{name: "a fractional budget", data: `{"setBudgetEstimatedTokens": 1.5}`, wantErr: "cannot unmarshal"},
+		{
+			name: "strict skills",
+			data: `{"strictSkills": ["release-notes", "deploy"]}`,
+			want: Config{SetBudget: DefaultSetBudget, StrictSkills: []string{"release-notes", "deploy"}},
+		},
+		{name: "a strict skill that is no name", data: `{"strictSkills": ["Release_Notes"]}`, wantErr: "no skill's name"},
+		{name: "a strict skill of 65 characters", data: `{"strictSkills": ["` + strings.Repeat("a", 65) + `"]}`, wantErr: "no skill's name"},
+		{name: "a strict skill listed twice", data: `{"strictSkills": ["deploy", "deploy"]}`, wantErr: "twice"},
+		{name: "strict skills that are not a list", data: `{"strictSkills": "deploy"}`, wantErr: "cannot unmarshal"},
 		{name: "trailing data", data: `{} {}`, wantErr: "data after"},
 		{name: "not JSON", data: `setBudget: 1`, wantErr: "invalid character"},
 	}
@@ -457,7 +475,7 @@ func TestParseConfig(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.SetBudget != tc.want.SetBudget || len(got.Disabled) != len(tc.want.Disabled) {
+			if got.SetBudget != tc.want.SetBudget || len(got.Disabled) != len(tc.want.Disabled) || !slices.Equal(got.StrictSkills, tc.want.StrictSkills) {
 				t.Fatalf("config = %+v, want %+v", got, tc.want)
 			}
 			for id, reason := range tc.want.Disabled {

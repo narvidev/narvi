@@ -2,6 +2,7 @@ package skilllint
 
 import (
 	"bytes"
+	"fmt"
 	"path"
 	"regexp"
 	"slices"
@@ -19,12 +20,17 @@ type skill struct {
 	skillMD string // SKILL.md's full path
 	files   map[string]File
 	dirs    map[string]bool
+	// strict is true when the skill is linted under the strict profile.
+	strict bool
 }
 
-func newSkill(skillMD string, byPath map[string]File) *skill {
+// newSkill gathers the skill whose SKILL.md is at skillMD. It is linted
+// under the strict profile when strict names its directory.
+func newSkill(skillMD string, byPath map[string]File, strict map[string]bool) *skill {
 	s := &skill{skillMD: skillMD, files: map[string]File{}, dirs: map[string]bool{"": true}}
 	if d := path.Dir(skillMD); d != "." {
 		s.dir = d
+		s.strict = strict[path.Base(d)]
 	}
 	for p, f := range byPath {
 		rel, ok := s.rel(p)
@@ -101,7 +107,20 @@ func (s *skill) lint() ([]Finding, int) {
 		out = append(out, s.checkLink(l)...)
 	}
 	out = append(out, s.checkSymlinks()...)
+	out = append(out, s.lintProcedures(doc)...)
+	out = append(out, s.lintContract()...)
 	return out, tokens
+}
+
+// finding is a finding of rule at the severity the skill's profile gives
+// it, its message saying so when the strict profile raised it.
+func (s *skill) finding(rule, p string, line int, format string, args ...any) Finding {
+	r, _ := lookupRule(rule)
+	f := Finding{Rule: rule, Severity: r.severityOf(s.strict), Path: p, Line: line, Message: fmt.Sprintf(format, args...)}
+	if s.strict && r.StrictSeverity != r.Severity {
+		f.Message += " (the skill is linted under the strict profile)"
+	}
+	return f
 }
 
 // lintFrontmatter checks the open format's fields and returns the

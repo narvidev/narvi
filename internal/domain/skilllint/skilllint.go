@@ -8,10 +8,11 @@
 // follows no link on disk, and it sorts what it returns, so the same files
 // always give the same findings, byte for byte once printed.
 //
-// # Rules and their default severities
+// # Rules and their severities
 //
 // The open format's rules and the link rules are errors; the budgets the
-// format only recommends are warnings; the set budget is an error (§46.3):
+// format only recommends are warnings; the set budget is an error (§46.3).
+// Each rule has the same severity under both profiles unless stated:
 //
 //   - format/frontmatter (error): SKILL.md opens with a frontmatter that
 //     parses as a YAML mapping, with no key twice, and is a regular file;
@@ -45,6 +46,68 @@
 //     linked or not.
 //   - links/missing (error): a link names a file the skill's directory does
 //     not hold.
+//   - procedure/check (warning; error under the strict profile): a step of
+//     a procedure holds no line starting `Check:`.
+//   - procedure/command (warning under both profiles, since a step may
+//     decide rather than act): a step of a procedure names no command.
+//   - procedure/recovery (warning; error under the strict profile): a
+//     skill holding a procedure has no recovery section, or one that maps
+//     no failure to a fix.
+//   - procedure/vague-fix (warning; error under the strict profile): a fix
+//     is empty, or vague and names no command.
+//   - contract/missing (error, strict profile only): a skill linted under
+//     the strict profile has no SKILL.contract.json.
+//   - contract/invalid (error): a skill's SKILL.contract.json is not a
+//     valid contract (ParseContract), or is a symlink.
+//   - config/strict-skills (warning): the configuration's strictSkills
+//     names a skill that is not among those linted, so the strict profile
+//     applies to nothing under that name. It is reported on the
+//     configuration file, and is a warning because one skill may be
+//     linted alone under its repository's configuration.
+//
+// # Procedures
+//
+// The procedure rules read a skill's body by a written convention (§46.3).
+// A skill whose body holds no procedure is exempt from every one of them.
+//
+//   - A procedure is a numbered Markdown list (`1.` or `1)`) of at least
+//     two steps. A numbered list nested inside a step is part of that
+//     step, and a list interrupted by a paragraph or a fenced block written
+//     flush left resumes when a later item continues its numbering before
+//     any heading (findProcedures).
+//   - Each step holds a line starting `Check:`, after its indentation, one
+//     bullet marker and a bold or italic opening, saying how to check the
+//     step before the next. A `Check:` inside a fenced block does not
+//     count.
+//   - Each step names a command: a code span or a fenced block.
+//   - A recovery section is an ATX heading titled "Error recovery" or
+//     "Troubleshooting", in any case, up to the next heading of its level
+//     or above. It holds a table whose first two header cells are Failure
+//     and Fix, each data row an entry, or bullet items written
+//     `- **failure**: fix` (or `- **failure:** fix`), each fix running to
+//     the next bullet item at its indentation or less.
+//   - A fix that names no command (no code span, no fenced block) is
+//     refused when it is empty or holds one of vaguePhrases as whole
+//     words, after lower-casing and reading every character other than a
+//     letter or a digit as a space: "try again", "try it again", "try once
+//     more", "retry"; "re-run" in any spelling ("re run", "rerun"), "run
+//     it again", "run again", "run the command again"; "check the logs",
+//     "check the log", "check logs", "check log", "look at the log(s)",
+//     "read the log(s)", "inspect the logs", "see the logs", "consult the
+//     logs". The fix is refused whatever else it says: one that names the
+//     command passes.
+//   - Whether a step has a single objective cannot be decided mechanically,
+//     and no rule pretends to decide it.
+//
+// # The strict profile
+//
+// A skill is linted under the strict profile when Config.StrictSkills
+// names its directory, which format/name-directory holds equal to its
+// name. It raises procedure/check, procedure/recovery and
+// procedure/vague-fix to errors, and requires the skill's contract (§46.2),
+// SKILL.contract.json beside its SKILL.md: a JSON object of `outputs`,
+// `requires` and `forbids`, /contracts' SkillContract. A contract present
+// is checked under either profile.
 //
 // # Tokens
 //
@@ -73,8 +136,9 @@ type File struct {
 	// Path is slash-separated and relative to the scanned root: never
 	// absolute, never through `.` or `..`, no empty segment.
 	Path string
-	// Content is the file's bytes. Only a SKILL.md's are read; a caller
-	// may leave every other file's empty.
+	// Content is the file's bytes. Only a SKILL.md's and a
+	// SKILL.contract.json's are read; a caller may leave every other
+	// file's empty.
 	Content []byte
 	// Symlink is true when the entry is a symlink, whose Target is the
 	// path it names, as written (slash-separated).
@@ -166,11 +230,19 @@ func Lint(files []File, cfg Config) (Report, error) {
 	}
 	slices.Sort(skillPaths)
 
+	strict := make(map[string]bool, len(cfg.StrictSkills))
+	for _, name := range cfg.StrictSkills {
+		strict[name] = true
+	}
 	rep := Report{Skills: len(skillPaths), SetBudget: cfg.SetBudget}
 	var heaviestPath string
 	heaviest := -1
+	linted := map[string]bool{}
 	for _, p := range skillPaths {
-		s := newSkill(p, byPath)
+		s := newSkill(p, byPath, strict)
+		if s.dir != "" {
+			linted[path.Base(s.dir)] = true
+		}
 		found, tokens := s.lint()
 		rep.Findings = append(rep.Findings, found...)
 		rep.SetTokens += tokens
@@ -182,6 +254,17 @@ func Lint(files []File, cfg Config) (Report, error) {
 		rep.Findings = append(rep.Findings, newFinding(RuleSetBudget, heaviestPath, 0,
 			"the name and description of the %d skills linted together hold %d estimated tokens (ceil(UTF-8 bytes / 4)), over the set budget of %d; this skill's hold %d, the most of any. Every session loads them all: shorten descriptions, deliver fewer skills, or raise the budget in the repository's configuration",
 			rep.Skills, rep.SetTokens, cfg.SetBudget, heaviest))
+	}
+
+	for _, name := range cfg.StrictSkills {
+		if linted[name] {
+			continue
+		}
+		if err := checkPath(cfg.Source); err != nil {
+			return Report{}, fmt.Errorf("skilllint: strictSkills names %q, which no skill linted carries, and a finding cannot name the configuration: %w", name, err)
+		}
+		rep.Findings = append(rep.Findings, newFinding(RuleStrictSkills, cfg.Source, 0,
+			"strictSkills names %q, but no skill linted in this run has that name, so the strict profile applies to no skill under it", name))
 	}
 
 	for i, f := range rep.Findings {

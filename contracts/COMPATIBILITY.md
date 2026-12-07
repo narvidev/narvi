@@ -130,6 +130,33 @@ is P2C, refined by the both-roots reachability rule above),
 `platform-to-client`, `client-to-platform`, or `both` (the whole file is
 fixed to that direction).
 
+A `by-suffix` row may also carry `directionOverrides`, a map from a root
+`$defs` name to `platform-to-client`, `client-to-platform` or `both`, for a
+definition whose name cannot say its direction: `SkillContract` (technical
+plan §46.2, §46.9) is a file a repository writes and this system reads,
+and it is no request, so it is overridden to `client-to-platform` rather
+than misnamed `*Request`. The override replaces that definition's suffix
+category as the category it reaches what it references from (`both`
+counting as both), and the both-roots reachability rule refines it as
+before. It is governed like the row's own `direction`:
+
+- a definition the merge-base file already holds is graded under the
+  MERGE-BASE manifest's override, or its suffix when the base has none,
+  never head's; an override added, removed or changed for a definition
+  present on both sides is row 44, MAJOR, so no PR regrades a definition
+  in the diff that changes it;
+- a definition new in the diff is graded under head's override, as a new
+  surface's direction is read from head: there is no earlier grading for
+  it to escape, and the reviewer checks it by hand, as in genesis mode;
+- an override on a row that is not `by-suffix`, whose value is not one of
+  the three directions, or that names a definition the file does not hold
+  fails closed (`fc-direction-override`), on either side of the diff.
+
+`tools/contractscompat/compat`'s `overrides.go` implements this, and
+`TestDirectionOverride_TighteningSkillContractIsBreaking` pins it on the
+real tree: a required field added to `SkillContract` is MAJOR, while the
+same change to `SkillLintReport`, which this system writes, is MINOR.
+
 ## Consumer obligations (why some changes are safe)
 
 A change can only be MINOR/PATCH instead of MAJOR because BOTH sides of
@@ -239,7 +266,7 @@ compatible only if compatible under **both** columns.
 | 41 | route added, on any row of `routes.golden`, under `/api/` or not | MINOR | n/a |
 | 42 | `additionalProperties` schema→`true`/absent (permissive) — distinct from row 23's `false`→anything "unlock" | MAJOR | MINOR |
 | 43 | `oneOf`/`anyOf` keyword itself added or removed (not a member of an already-existing union — that's rows 28/29) | MAJOR | MAJOR |
-| 44 | a surface's `direction` changed between the base and head `manifest.json` | MAJOR | MAJOR |
+| 44 | a surface's `direction` changed between the base and head `manifest.json`, or a `directionOverrides` entry added, removed or changed for a definition present on both sides ("Direction vocabulary") | MAJOR | MAJOR |
 | 45 | `goJSONSchema` changed | MAJOR | MAJOR |
 | 46 | `oneOf`/`anyOf` shape-A variant added whose `properties.type.const` discriminator value was already assigned to a DIFFERENT member in BASE (round 5, G2) — an in-flight consumer dispatches on the wire value, not the `$ref`'s own `$defs` name, so this is unsafe even when the member that used to own the value was removed in the same diff | MAJOR | MAJOR |
 
@@ -388,8 +415,8 @@ Per-surface **direction** (`by-suffix` / `platform-to-client` /
 relaxations above, direction has no merge-base fallback to read in
 genesis mode — there is no OLD direction to compare against, and every
 surface still needs one to be classified at all. So in genesis mode,
-direction is read from HEAD's own manifest, exactly as it always is for a
-brand-new surface. This is **not verified by the tool** — nothing checks
+direction, `directionOverrides` included, is read from HEAD's own
+manifest, exactly as it always is for a brand-new surface. This is **not verified by the tool** — nothing checks
 that a genesis-mode PR's claimed directions match how those surfaces are
 actually used. `contractscompat` prints an explicit `GENESIS MODE` notice
 naming every surface's direction as taken from HEAD when this fires, so

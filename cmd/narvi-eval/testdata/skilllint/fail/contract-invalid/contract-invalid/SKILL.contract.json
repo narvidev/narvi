@@ -1,0 +1,4 @@
+{
+  "forbids": ["linear_create_issue_outside_parent"],
+  "notes": "no ticket outside the parent ticket"
+}

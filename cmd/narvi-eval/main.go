@@ -29,14 +29,18 @@
 //
 //	{
 //	  "setBudgetEstimatedTokens": 1500,
-//	  "disabledRules": {"budget/body-lines": "the written reason"}
+//	  "disabledRules": {"budget/body-lines": "the written reason"},
+//	  "strictSkills": ["release-notes"]
 //	}
 //
-// Both keys are optional and any other is refused. The set budget bounds
+// Every key is optional and any other is refused. The set budget bounds
 // the names and descriptions of every skill linted together, 1500
 // estimated tokens by default; a rule is disabled only with a written
 // reason, its findings then reported as suppressed; budget/set is never
-// disabled, only raised. A repository runs it from its root, after
+// disabled, only raised. A skill strictSkills names is linted under the
+// strict profile, which makes its procedure findings errors and requires
+// its contract, SKILL.contract.json beside its SKILL.md. A repository runs
+// it from its root, after
 // `go install github.com/narvidev/narvi/cmd/narvi-eval@<version>`.
 package main
 

@@ -170,7 +170,7 @@ func TestStep157_RealContractsSelfValidateClean(t *testing.T) {
 		if !ok {
 			t.Fatalf("real manifest.json has no row for %s", path)
 		}
-		findings, err := validateStructure(s.Direction, raw, m.OpenEnumSetForSurface(path))
+		findings, err := validateStructure(s.Direction, effectiveOverrides(ManifestSurface{}, s, nil), raw, m.OpenEnumSetForSurface(path))
 		if err != nil {
 			t.Fatalf("validateStructure(%s): %v", path, err)
 		}
