@@ -2554,8 +2554,9 @@ verdict reported that the tally does not count, a mark with its stored status (r
 fix in flight). The verdict's risk follows the same count (§26.2). A finding resolved after its
 verdict leaves the live count at once and the class at the next whole verdict, never retroactively;
 an acceptance (§21.1b) still waives the class. After a promotion out of shadow only the live era's
-findings count or show — a finding no verdict has published since the promotion reaches no
-customer-visible surface (§30.8's amendment). Overlapping verdict posts for one pull request
+findings count or show — a finding no live verdict has published since the promotion reaches no
+customer-visible surface, and a review prepared before the promotion is delivered as shadow
+(§30.8's amendments). Overlapping verdict posts for one pull request
 serialize on a transaction-scoped advisory lock keyed on the repository and pull request, taken
 first in the verdict's transaction, so the later post counts the earlier one's findings. The
 decisions are recorded in `docs/DECISIONS.md`.
@@ -5409,16 +5410,42 @@ suppression, in both directions. Concretely:
   request (§26.1). The same promotion fence applies to them: the live era starts at
   `live_egress_promoted_at`, and a finding counts — for the class, the comment's carried-over
   list, and eligibility in the decision inbox, the merge click and the auto-merge worker — only
-  when a verdict last published it at or after that moment (`last_seen_at`); a rebuttal recorded
-  before it resolves nothing in the live era. One pure function applies the fence
-  (`reviewpost.InLiveEra`), over one read that returns the rows with the fence
-  (`ListReviewFindingsForPRWithLiveEra`), so the class and eligibility cannot disagree. The
-  re-review prompt's already-answered block reads through the same function, so a live review is
-  never told not to re-report a defect only shadow saw: it reports again what it still sees, the
-  upsert brings that finding into the live era, and it counts. A finding the live review no
-  longer reports drops out; that is the fence's purpose, not a loss. While a repository is in
-  shadow (never promoted, or demoted since) there is no fence and every finding counts; its
-  output is suppressed anyway. Decided in `docs/DECISIONS.md`.
+  when a verdict that was not suppressed in shadow published it at or after that moment
+  (`review_findings.live_seen_at`, taken with `clock_timestamp()` after the verdict's
+  per-pull-request lock). `last_seen_at` cannot be the fence: it moves on every publication,
+  shadow ones included, among them a verdict suppressed by `NARVI_SHADOW_MODE` on an activated
+  repository. The live sighting that brings a finding into the era clears, in the same upsert, a
+  rebuttal recorded before the promotion, so the stored row, the readout, the web's dismiss action
+  and the gates agree. One pure function applies the fence (`reviewpost.InLiveEra`), over one
+  read that returns the rows with the fence (`ListReviewFindingsForPRWithLiveEra`), so the class
+  and eligibility cannot disagree; while a repository is in shadow (never promoted, or demoted
+  since) there is no fence. The re-review prompt's already-answered block reads through the same
+  function, so a review prepared live is never told not to re-report a defect only shadow saw: it
+  reports again what it still sees, its live verdict brings that finding into the era, and it
+  counts. A finding no live review reports again drops out — the fence's purpose, not a loss.
+  Under `NARVI_SHADOW_MODE`, an activated repository's block therefore lists only findings a
+  live verdict published, none in a deployment that has always run in shadow mode: dedicated
+  evaluation deployments review those repositories without already-answered facts.
+- **A review prepared before the current promotion stays shadow (amendment, Step 233).** A
+  prompt composed while the repository was in shadow lists shadow findings as already answered,
+  and Activate does not wait for in-flight reviews. Every review-turn producer therefore stamps
+  the era its already-answered block was read with on the turn (`review_verdict_context`'s
+  `preparedEra`), and the verdict endpoint and the review check enqueue decide once, from the pull
+  request's own repository: the attempt acts live only when the deployment is not in shadow
+  mode, the repository is live now, and the stamp is its current promotion (no stamp: the turn
+  was created at or after it). Any other verdict is recorded and delivered as shadow — its
+  `review_verdicts` row and every outbox row it enqueues (verdict, review check from the running
+  phase on, auto-fix) stamped suppressed whatever the session's repositories say, its findings
+  counted with no fence and sighted only as shadow — so it never reaches GitHub, never feeds the
+  auto-merge worker, and the first live verdict comes from an attempt prepared live. The paths
+  across the transition each resolve to one of the two outcomes: an attempt prepared in shadow
+  and posted after Activate, or waiting on the verdict lock across it, is shadow; an attempt
+  prepared before a demotion and the re-promotion since is shadow; a verdict under
+  `NARVI_SHADOW_MODE` is shadow and sights nothing live, so turning the switch off later carries
+  nothing over; a session naming several repositories, or none, cannot deliver a shadow
+  repository's review, the decision being the pull request's repository's. Rows born suppressed
+  after Activate settle in the ledger like any other, which Activate's refusal on unsettled rows
+  and the outbox worker already handle. Decided in `docs/DECISIONS.md`.
 - **The push/PR pair resolves its mode once per turn.** Push and `CreatePR` are two separate
   async stages (`sessionactor/pushpr.go`); a flip between them yields either an orphan branch in
   a customer repo or a live `CreatePR` on a never-pushed branch. The mode is resolved at push
