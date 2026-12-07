@@ -111,7 +111,7 @@ to adopt, and an entry that leaves with `reject` and a reason has done its job.
 | What a narrowed request that is also a mandated step's attempt records, and whether it still replies | **The no-answer reply is owed whenever a narrowed turn ends without an answer, once, whatever the step owes; `missing_artifact` keeps one value, in the precedence verdict, then step outcome, then answer** (2026-12-06): a failed turn names the mandated contract it broke (`step_outcome`), and a turn that stays completed -- unmandated, or reminded for the report -- records `answer`, its follow-up recording its own miss. Rejected: letting the step's reminder or backstop stand in for the reply, which left the requester with no word at all | Step 141 (decision 18) |
 | Whether this repository lints, delivers, measures and records Agent Skills | **Adopt** (2026-12-07), as Phase 25 on four conditions: one bench, the turn is the record, no content in a turn's facts, a skill is an instruction (D-16) | Phase 25, §46 |
 | Where a work session's skills come from | **The default branch, at a commit recorded on the session** (2026-12-07), per repository and off by default; never in a review, never from a fork's head (D-17) | Step 290, §46.2 |
-| How Step 267's live run executes a case that runs code | **A control plane the live workflow starts for the run** (2026-12-07), with a database it discards, the sandbox provider's credential read by it alone and its sessions suppressed; results as files; owned by Step 267 (D-18) | Step 267, §46.7 |
+| How Step 267's live run executes a case that runs code | **A control plane the live workflow starts for the run** (2026-12-07), with a database it discards, the sandbox provider's credential read by it alone, its sessions suppressed and their model calls going through the relay (Step 283), so no model key enters a sandbox; results as files; owned by Step 267 (D-18) | Step 267, §46.7 |
 | Whether a database the live run discards contradicts "the bench runs in CI with no database" | **No** (2026-12-07): no result is kept in it, and the files stay the record | Step 267 |
 | Where a turn's skill and routing facts live | **On the turn** (2026-12-07), on §25.15's path; OTel a projection, a cursor feed its reader (D-19) | Steps 291, 274, §46.4 |
 | Whether the model router enforces a tier on a turn that loads skills | **Only when a live run stamped with that policy version measured that exact skill set** (2026-12-07), the empty set included; any other such turn runs the fallback with the reason `skills_not_measured` | Step 274 |
@@ -150,7 +150,7 @@ whenever this file is opened to record a new decision.
 | Agent Substrate as what runs the Kubernetes provider's sandboxes, in place of pods this system manages itself (§42.9). AX above it is rejected there, not deferred | 2026-09-29 | Phase 18 opens, that is, work starts on its first Step, the adapter (§42.8): re-read Substrate's then-current API and roadmap against §42.9's list of costs before writing the adapter, since its API was renamed twice in the week of the study. Or earlier, if a deployment needs snapshot restore or in-place resume on its own cluster, the two capabilities §42's pod design reports `false` |
 | Pushing and opening a pull request as whoever prompted a follow-up, instead of as the session's creator (§8.11). The rule today, accepted v1: the push credential and the PR token are the creator's, whoever prompted the turn; `pushBlockedByMissingGitHubIdentity` and `decryptCreatorGitHubToken` (internal/app/sessionactor/pushpr.go) both read the session's `created_by`. The same shape as the model seat (§29.10, item 4) | 2026-09-30 | A deployment asks for a follow-up prompted by someone other than the creator (a member who joined the session, or an admin or maintainer, whom `ActionPromptSession` (internal/domain/authz/action.go) lets prompt any session) to push and open its pull request as that person; or a pull request is found attributed to its session's creator for work someone else prompted, where a reviewer or an audit needed the other name. The cost that made deferral easy is the half that gets forgotten: no turn records who prompted it (the `turns` table has no user column), so the prompter has to be recorded first; the push credential and the PR token then resolve per turn rather than per session; a pull request the creator opened goes on receiving pushes made as someone else; and a prompter with no usable GitHub token needs a rule of its own that never falls back to the creator's token or the bot's, for the reason §41.3 gives for removing the bot fallback |
 | §36.2's second limit, "only when nothing worked", for a contract about an external prerequisite: the broken-contract backstop (Step 141) reports a mandated artifact that never arrived, and nothing yet declares a prerequisite whose failures it would count | 2026-12-05 | A turn or an automation gains a declared external prerequisite -- Step 143's mandatory closing report is the first candidate -- so a failure-with-zero-successes count has a contract to apply to; the limit is then specified with it, never inferred from tool names |
-| A bench run in a target team's own context, over its own skills, real prompts and outcomes, which this repository's cases can never hold (never a customer's code) | 2026-12-07 | A first deployment of this system exists, or a bench installable in a target repository's CI is proposed on Step 285's model; either way the bench's report contract (Step 286) and the live-run request Step 267 defines stay the interface |
+| A bench run in a target team's own context, over its own skills, real prompts and outcomes, which this repository's cases can never hold (never a customer's code) | 2026-12-07 | A first deployment of this system exists, or a bench installable in a target repository's CI is proposed on Step 285's model; either way the bench's report contract (Step 286), and a live-run request once Step 267's live half defines one, stay the interface |
 
 ### Deferrals that live in a plan row
 
@@ -189,7 +189,7 @@ it gates. They are listed here so the set is visible in one place, not so it is 
 | The token estimator, each lint rule's default severity, the set budget's value and who may raise it, and how a target repository gets the linter | Step 287's rules and their use in CI | Step 287 |
 | The exact words of the procedure convention | Step 288's rules | Step 288 |
 | The path a repository's skills are read from, and who may turn `skills_enabled` on | Step 290's delivery | Step 290 |
-| How an invocation is recognised on the pinned pi | `user_invoked` in Step 291's activations | Step 291 |
+| How the turn's composer recognises, on the pinned pi, that a turn invokes a skill (`/skill:name` over RPC, or otherwise) | `user_invoked` in Step 291's activations | Step 291 |
 | The cursor's mechanism and the token scope's name | Step 293's feed | Step 293 |
 | The runs per case and the interval method | Step 294's ablation result | Step 294 |
 | How a stub tool server reaches a session on pi | Step 295's golden cases | Step 295 |
@@ -611,7 +611,9 @@ breaks another. Step 272's flip needs build cases, so the answer is on its path 
 
 **As adopted.** A control plane the live workflow starts for the run, with a database it discards; the
 sandbox provider's credential read by that control plane alone; every session it creates suppressed
-(§30.8); results leaving as the run's files, nothing in that database outliving the run. Owned by Step
+(§30.8); the sandbox's model calls going through the model relay (Step 283) on an attempt-scoped
+token, since pi and every shell it spawns share a user (§30.5) and a key pi held would be readable
+by the code the agent runs; results leaving as the run's files, nothing in that database outliving the run. Owned by Step
 267, by amendment; a database discarded at the end of the run does not contradict "no database",
 since no result is kept in it. Rejected: a deployment's sessions, since none exists; the CI runner
 alone behind the model relay, since the relay is a control plane's anyway. The host for a target
@@ -628,7 +630,7 @@ same record the model router writes in shadow.
 `events` carry no turn id; a second registry would reconstruct the same attribution differently and
 drift from it. Telemetry export is best-effort (§33.3), so it cannot be the record.
 
-**As adopted.** On the turn: its delivered skill set, kind, runtime and, from Step 274, the router's
+**As adopted.** On the turn: its delivered skill set, purpose, runtime and, from Step 274, the router's
 shadow record, written at dispatch; its activations and tokens written as events land, on §25.15's
 path; OTel a projection of it; a cursor feed reading it. A result of the bench is never a database row
 of record (Step 267's files are). Rejected: a separate invocation registry; OTel as the only record.

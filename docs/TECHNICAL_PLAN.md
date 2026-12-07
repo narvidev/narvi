@@ -296,7 +296,7 @@ Connect → `subscribe{token, clientId}` within 30s → single `subscribed` payl
 ### 6.3 REST
 The BFF-facing routes: sessions CRUD/create, events, artifacts, secrets, environments, automations, uploads, ws-token. Generate TS types for the UI from `/contracts`; `/contracts` is the single source — no hand-written response types. `GET /api/sessions/:id/events` (`EventsResponse`) is `fetch_history`'s `events` and `nextCursor`, read by the same query and held to the same `FetchHistoryMaxReplyBytes` page budget (§6.2), and deliberately omits its `sandbox` row: that row is a WS concern, what keeps an open page's sandbox status current after a `sandbox_status` broadcast (§6.2), and a REST caller reads the sandbox status from `GET /api/sessions/:id/status` (`SessionActivity.sandboxStatus`).
 
-**Amendment (§46.5):** `GET /api/v1/turn-facts?after=<cursor>` serves a turn's facts (§46.9),
+**Amendment (§46.5):** `GET /api/turn-facts?after=<cursor>` serves a turn's facts (§46.9),
 read-only, under an RBAC action and a token scope of their own, with no content.
 
 ### 6.4 Sandbox boot contract
@@ -2452,7 +2452,7 @@ per-model attribution inside a sub-task fan-out, which remains §7.1's open debt
 
 **Amendment (§46.4):** tokens join cost on this path, on the same `stepId` key and in the same
 transaction, and so do a turn's skill activations, keyed on their call id. The turn also records its
-delivered skill set, its kind and, from Step 274, the router's shadow record. Skill telemetry and
+delivered skill set, its purpose and, from Step 274, the router's shadow record. Skill telemetry and
 the router read one attribution, this one.
 
 ## 26. Review as a merge readout (new capability)
@@ -11611,8 +11611,8 @@ a change on the working branch never changes the skill a session loaded. pi star
 
 A runtime that does not declare the `skills` capability (§45.2) is refused at dispatch, with the
 capability named; OpenCode never declares it. A review session, in either host, loads no skill, and a
-fork's head never supplies one. Should a review ever need a skill, it is part of the engine's image
-and listed in its manifest, covered by its digest (Step 280), never read from the repository under
+fork's head never supplies one. Should a review ever need a skill, it is part of the engine's image,
+listed in its manifest and passed by its launch profile (Steps 279 and 280), covered by its digest, never read from the repository under
 review, its default branch included.
 
 **A skill's contract.** A skill may declare the outputs it must produce and the tool actions it
@@ -11651,43 +11651,60 @@ The turn is the record, as §25.15 makes it for model and cost. What a turn did 
 written on it, at dispatch or as each event lands, on that path and in that transaction, never
 reconstructed afterwards from `events`, which carry no turn id.
 
-- **At dispatch**, beside `model_id` and `effort`: the delivered set's hash; the runtime (§45.3); and
-  the turn's **kind**, a closed enum derived from the turn's existing columns (a review attempt, a
-  reminder, a workflow step, an automation's turn, a plan, a work turn, an answer). Step 274's router
-  keys its policy on this kind and writes its shadow record on the same row.
+- **At dispatch**, beside `model_id` and `effort`: the delivered set's hash; the runtime and the
+  version Step 271 pinned (§45.3), never a version the sandbox reports; and the turn's **purpose**, a
+  closed enum derived from the turn's existing columns, the first that applies in this order: a review
+  attempt, a workflow step, an automation's turn, a plan, an answer, a work turn. Whether the turn is
+  a reminder is recorded apart, since a reminder takes the reminded turn's kind (§36) and its
+  purpose; "kind" already names a verdict's whole, narrowed or delta (§21.1b) and is not reused here.
+  Step 274's router keys its policy on this purpose and writes its shadow record on the same row;
+  whichever of Steps 274 and 291 lands first adds the derivation, a pure function, and the other
+  reuses it.
 - **As events land.** An activation for each `read` of a delivered skill's `SKILL.md`, written in the
-  event's transaction and idempotent on its call id, since the wire replays. Its trigger is
+  event's transaction and idempotent on its call id, since the wire replays. It names a skill of the
+  delivered set, taken from the set, never from the path the agent read. Its trigger is
   `user_invoked` when the turn's composer recorded an invocation, `agent_selected` otherwise. A
-  forbidden tool called after an activation is counted on it. Tokens (input, output, cache read, cache
-  write) join the cost on `turn_step_costs` and `turns`, on the same `stepId` key. A skill read
-  through any tool other than `read` is not observed, and nothing claims it is.
+  forbidden tool called after an activation is counted on it. Tokens join the cost on
+  `turn_step_costs` and `turns`, on the same `stepId` key: input, output and cached (cache reads), as
+  `step_finish` reports them. A skill read through any tool other than `read` is not observed, and
+  nothing claims it is.
 - **Attribution.** A turn's cost and tokens are never split between skills: they are the turn's,
   carried with the count of skills active. Per activation, the facts add the cost of the steps after
   it, named for what it is, the cost from the activation to the end of the turn, never presented as
-  the skill's own cost: whether a skill pays for itself is what an ablation measures (§46.6). An
-  unpriced model leaves the cost null, never 0.
+  the skill's own cost: whether a skill pays for itself is what an ablation measures (§46.6).
+- **Nothing recorded is not zero** (§21.5's rule). A turn with no step recorded carries null tokens
+  and a null cost; a turn whose steps carried no price carries its tokens and a null cost; neither is
+  ever 0.
 - **Measures** computed from these facts, per deployment: a skill's uses, distinct users, retention,
   errors (the turn's end state), duration and cost from activation; the share of turns and of spend by
-  kind.
+  purpose.
 
 ### 46.5 Export, and what it never carries
 
 The control plane projects the turn's facts to OTel: one span per turn, at the times of its
 transitions, its activations as events, and metrics whose attributes are the runtime, the model, the
-kind, the trigger and the end state only, never a repository, a session, a skill's name or a version
-(§33.3's cardinality rule). Nothing leaves the sandbox through OTLP (§33.4): every fact is one the
-control plane already records. Step 293's cursor feed (§6.3) serves the same record.
+purpose, the trigger and the end state only, never a repository, a session, a skill's name or a
+version (§33.3's cardinality rule). Nothing leaves the sandbox through OTLP (§33.4): every fact is one
+the control plane already records. Step 293's cursor feed (§6.3) serves the same record.
 
-**No content.** Every string in a turn's facts is an enum, an identifier bound by a pattern, a uuid or
-a hash: never a prompt, a response, a file's content, a tool's input or output, a secret or a skill's
-description. Three checks hold it, since a rule only stated is the kind this repository has seen
-pass while verifying nothing:
+**No content.** Every string in a turn's facts is an enum, an identifier bound by a pattern, a uuid
+or a hash: never a prompt, a response, a file's content, a tool's input or output, a secret or a
+skill's description. An identifier's pattern is anchored at both ends, admits identifier characters
+only (letters, digits and `._:/@+-`) and bounds its length; a uuid carries such a pattern too, since a
+validator need not assert a format. A model id is exported only when the catalogue lists it, and as
+`unlisted` otherwise, since a request can set a turn's model id as typed. Four checks hold it, since a
+rule only stated is one this repository has seen pass while verifying nothing:
 
-1. a test that walks the schema and refuses any other kind of string;
+1. a test that walks the schema, refuses any keyword it does not understand and any `$ref` it cannot
+   resolve as written, and refuses a string that is not an enum, a constant or bound by such a
+   pattern, each pattern judged from its parsed syntax rather than tried against samples;
 2. a `narvichecks` rule refusing the projection any import of event payload, prompt or turn-prompt
    types, on §34.5's import-ban precedent;
-3. a test that plants markers in a prompt, a file, a tool's input and output, a secret and a skill's
-   description, and finds none of them in any span, metric or row the projection produces.
+3. a test that plants markers in a prompt, a file, a tool's input and output, a secret, a skill's
+   description and a requested model id, and finds none of them in any span, metric or row the
+   projection produces;
+4. each record checked against its schema before it is exported or served, since the generated types
+   carry no pattern: a record that fails is dropped and counted, never sent.
 
 ### 46.6 The bench measures skills
 
@@ -11726,11 +11743,14 @@ files.
 
 A review case runs no code (D-15); a plan, build or skill case does, and Step 267's live run takes its
 model keys from CI secrets. Those cases therefore run in a sandbox, through a control plane the live
-workflow starts for the run, with a database it discards: the sandbox provider's credential is read
-by that control plane alone, every such session is suppressed (§30.8), and no model or provider key is
-reachable by code the agent runs. Results leave as the run's files, and nothing in that database
-outlives the run (D-18). A deployment's own sessions, or a target repository's CI, are later hosts of
-the same bench, deferred in docs/DECISIONS.md with what reopens them.
+workflow starts for the run, with a database it discards. The sandbox provider's credential is read
+by that control plane alone, and every session it creates is suppressed (§30.8). The model keys stay
+with that control plane as well: the sandbox's model calls go through the model relay (Step 283), on
+an attempt-scoped token that a loopback proxy under another user holds (Step 279's arrangement),
+because pi and every shell it spawns share a user (§30.5) and a key pi held would be one read away
+from the code the agent runs. Results leave as the run's files, and nothing in that database outlives
+the run (D-18). A deployment's own sessions, or a target repository's CI, are later hosts of the same
+bench, deferred in docs/DECISIONS.md with what reopens them.
 
 ### 46.8 The judge
 
@@ -11752,4 +11772,4 @@ defines one. None names a consumer (§34.4).
 
 Phase 25, Steps 286-296. The contracts, the linter and the evaluator wait on nothing; delivery waits
 on Steps 271 and 210 (a); the bench's measurement of skills waits on Step 267's live half and the
-executor of §46.7.
+executor of §46.7, on the model relay (Step 283) and on the turn's facts (Step 291).
