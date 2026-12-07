@@ -453,6 +453,31 @@ jobs:
             env -i "$RUNNER_TEMP/narvi-eval" recorded -root "$GITHUB_WORKSPACE" > "$RUNNER_TEMP/eval-report.md"
           cat "$RUNNER_TEMP/eval-report.md" >> "$GITHUB_STEP_SUMMARY"
 
+  # lint-skills is ADVISORY: no ruleset requires it, and it is not to be
+  # made a required check while it is. It runs the skill linter (technical
+  # plan §46.3) on its passing fixtures, as the eval-recorded job runs the
+  # bench, so a change that makes the linter refuse a valid skill shows
+  # here. The linter's own tests, the fixtures that must fail included, run
+  # in the required checks job above.
+  lint-skills:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Lint the skill linter's passing fixtures
+        run: make lint-skills
+
   test-integration:
     needs: checks
     runs-on: ubuntu-latest

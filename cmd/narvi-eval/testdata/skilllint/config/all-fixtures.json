@@ -1,0 +1,6 @@
+{
+  "setBudgetEstimatedTokens": 500,
+  "disabledRules": {
+    "links/missing": "the guide is generated before the skill is delivered"
+  }
+}

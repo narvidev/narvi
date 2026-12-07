@@ -1,7 +1,7 @@
 .PHONY: build vet fmt tidy lint lint-web-assets test test-integration \
 	test-integration-group-1 test-integration-group-2 test-integration-group-3 test-integration-group-4 \
 	test-integration-postgres test-integration-postgres-floor \
-	contracts-generate contracts-check contracts-compat eval-triage dev \
+	contracts-generate contracts-check contracts-compat eval-triage lint-skills dev \
 	web-typecheck web-lint web-check-dto-types web-test web-build web-check dist \
 	verify-control-plane-image
 
@@ -441,6 +441,14 @@ eval-triage:
 	fi; \
 	rm -rf "$$tmp"; \
 	exit $$status
+
+# lint-skills (§46.3) runs the skill linter, narvi-eval skills lint, on its
+# passing fixtures: every skill there passes every rule, so a change that
+# makes the linter refuse a valid skill fails here. The fixtures that must
+# fail, and the bytes of each format, are held by cmd/narvi-eval's tests.
+# CI's lint-skills job runs it, advisory.
+lint-skills:
+	go run ./cmd/narvi-eval skills lint cmd/narvi-eval/testdata/skilllint/pass
 
 # web-* targets (§12.1, "ui bootstrap"): the frontend's own equivalent of
 # vet/lint/test/build above, over web/ (Vite + React + TanStack Query/

@@ -10,6 +10,19 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.35.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §46.3): `SkillLintFinding.suppressed`, optional,
+  `{reason}`. A finding whose rule the repository's configuration
+  disables, with its written reason, keeps its real severity and stays in
+  the report, carrying that reason here; it never fails the run. Absent
+  when the finding is not suppressed. The reason is free text, as a
+  finding's message already is: the report is not telemetry. An optional
+  property on a platform-to-client document: MINOR (COMPATIBILITY.md,
+  row 2).
+
 ## [1.34.0]
 
 ### rest/v1/dtos.schema.json

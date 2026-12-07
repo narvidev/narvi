@@ -1,7 +1,9 @@
-// Command narvi-eval runs the review bench (§21.5, evals/README.md).
+// Command narvi-eval runs the review bench (§21.5, evals/README.md) and
+// lints Agent Skills (§46.3).
 //
 //	narvi-eval recorded [-root DIR] [-baseline FILE] [-write-baseline FILE]
 //	narvi-eval triage -diffs DIR [-root DIR] [-update]
+//	narvi-eval skills lint [-config FILE] [-format text|json|sarif] PATH [PATH ...]
 //
 // recorded replays the recorded set under evals/recorded/ through the
 // verdict endpoint's own parsing path, scores it against evals/cases/,
@@ -15,6 +17,27 @@
 // this command never runs), with production's own parsers, and exits
 // non-zero when a case's stored signals differ or its diff is missing.
 // -update rewrites the stored signals instead.
+//
+// skills lint finds every directory holding a SKILL.md under each PATH,
+// recursively, lints them together with internal/domain/skilllint and
+// prints the report: for a person (text, the default), as /contracts'
+// SkillLintReport (json) or as SARIF 2.1.0 (sarif), the same bytes for the
+// same files, every path relative to the working directory. It exits
+// non-zero when an error-severity finding is not suppressed. Its
+// configuration is .narvi/skill-lint.json in the working directory, when
+// that file exists, or the file -config names:
+//
+//	{
+//	  "setBudgetEstimatedTokens": 1500,
+//	  "disabledRules": {"budget/body-lines": "the written reason"}
+//	}
+//
+// Both keys are optional and any other is refused. The set budget bounds
+// the names and descriptions of every skill linted together, 1500
+// estimated tokens by default; a rule is disabled only with a written
+// reason, its findings then reported as suppressed; budget/set is never
+// disabled, only raised. A repository runs it from its root, after
+// `go install github.com/narvidev/narvi/cmd/narvi-eval@<version>`.
 package main
 
 import (
@@ -34,11 +57,14 @@ func main() {
 	}
 }
 
-const usage = "usage: narvi-eval recorded [-root DIR] [-baseline FILE] [-write-baseline FILE] | narvi-eval triage -diffs DIR [-root DIR] [-update]"
+const usage = "usage: narvi-eval recorded [-root DIR] [-baseline FILE] [-write-baseline FILE] | narvi-eval triage -diffs DIR [-root DIR] [-update] | narvi-eval skills lint [-config FILE] [-format text|json|sarif] PATH [PATH ...]"
 
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) > 0 && args[0] == "triage" {
 		return runTriage(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "skills" {
+		return runSkills(args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || args[0] != "recorded" {
 		return errors.New(usage)

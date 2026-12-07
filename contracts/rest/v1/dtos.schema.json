@@ -7516,7 +7516,7 @@
     "SkillLintReport": {
       "type": "object",
       "additionalProperties": false,
-      "description": "§46.3: the skill linter's report in JSON, beside its SARIF 2.1.0 form and its report for a person. It is not telemetry: a finding's message is free text.",
+      "description": "§46.3: the skill linter's report in JSON, beside its SARIF 2.1.0 form and its report for a person. It is not telemetry: a finding's message, and a suppressed finding's reason, are free text.",
       "required": [
         "findings"
       ],
@@ -7573,6 +7573,21 @@
           "type": "string",
           "minLength": 1,
           "description": "What is wrong, for a person."
+        },
+        "suppressed": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Present when the repository's configuration disables the finding's rule: the finding keeps its severity and stays in the report, and never fails the run. Absent when the finding is not suppressed.",
+          "required": [
+            "reason"
+          ],
+          "properties": {
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The written reason the configuration gives for disabling the rule, for a person."
+            }
+          }
         }
       }
     },

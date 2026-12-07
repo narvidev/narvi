@@ -4355,7 +4355,7 @@ export interface TurnFactsActivation {
   costFromActivationUsd: number | null;
 }
 /**
- * §46.3: the skill linter's report in JSON, beside its SARIF 2.1.0 form and its report for a person. It is not telemetry: a finding's message is free text.
+ * §46.3: the skill linter's report in JSON, beside its SARIF 2.1.0 form and its report for a person. It is not telemetry: a finding's message, and a suppressed finding's reason, are free text.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "SkillLintReport".
@@ -4393,6 +4393,15 @@ export interface SkillLintFinding {
    * What is wrong, for a person.
    */
   message: string;
+  /**
+   * Present when the repository's configuration disables the finding's rule: the finding keeps its severity and stays in the report, and never fails the run. Absent when the finding is not suppressed.
+   */
+  suppressed?: {
+    /**
+     * The written reason the configuration gives for disabling the rule, for a person.
+     */
+    reason: string;
+  };
 }
 /**
  * §46.6, §46.9: the review bench's report, published in the format it already had: the file `narvi-eval recorded -write-baseline` writes and evals/baselines/ stores, which a later run is compared with case by case. A case not run, run under another stamp, or whose case changed since, is not measured, never "no regression".
