@@ -1,0 +1,49 @@
+{
+  "name": "narvi-pi-runtime",
+  "private": true,
+  "workspaces": [
+    "extension"
+  ],
+  "engines": {
+    "node": "24.23.0"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.8.0"
+  },
+  "narvi": {
+    "runtime": "pi",
+    "lockfileSha256": "ec41e5df73d7f20f21ba2242912e7156312b16a1d8b7a130fbbbccfcbaee4dde",
+    "integrity": {
+      "@earendil-works/pi-coding-agent": "sha512-0ZsEDc+/Gl/ag6TNpPGecIWfC0DGsaVJonAT/8erGfBbSBwd8y/MQHZ+27uKT6SdWRsNjORQgcOz+dBILLep5g==",
+      "@earendil-works/pi-ai": "sha512-piJgd8RcoF4AmGB2wHXdefCa7ERua9bgnTZTTJNaEfgiTt8Q3mAcvVWSavEk43/S9WG58lK8O36RTJty6EFUDw=="
+    },
+    "node": {
+      "amd64": "2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369",
+      "arm64": "2887a787e600588c0bac69748f8544b5627aff1e6957634225e6f59940297d7b"
+    },
+    "tools": {
+      "rg": {
+        "version": "14.1.1",
+        "amd64": {
+          "target": "x86_64-unknown-linux-musl",
+          "sha256": "4cf9f2741e6c465ffdb7c26f38056a59e2a2544b51f7cc128ef28337eeae4d8e"
+        },
+        "arm64": {
+          "target": "aarch64-unknown-linux-gnu",
+          "sha256": "c827481c4ff4ea10c9dc7a4022c8de5db34a5737cb74484d62eb94a95841ab2f"
+        }
+      },
+      "fd": {
+        "version": "10.5.2",
+        "amd64": {
+          "target": "x86_64-unknown-linux-musl",
+          "sha256": "7e2d07fa2b8807642aaec67b7e2972a9fbe4db26fcb340a7372392db42b26694"
+        },
+        "arm64": {
+          "target": "aarch64-unknown-linux-musl",
+          "sha256": "63ea52cb31586e6d98efa2f06d73d542f16c7d0c4af0f07b579aaf9714cf907a"
+        }
+      }
+    }
+  }
+}

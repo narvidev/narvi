@@ -764,7 +764,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// type's own doc comment for why this is a trailing options struct,
 	// not more positional parameters).
 	registry, err := sessionactor.NewRegistry(ctx, pool, cfg.Timeouts, hub, commander, sandboxProvider, cfg.PublicBaseURL,
-		sourceControl, cfg.TokenEncryptionKey, cfg.OpenCodeRuntimeVersion, sourceControl, cfg.EpistemicCheckDefault,
+		sourceControl, cfg.TokenEncryptionKey, cfg.ImageRuntimeIdentity, sourceControl, cfg.EpistemicCheckDefault,
 		sessionactor.RegistryOptions{
 			GitHubOutbound:    cfg.GitHubOutbound,
 			Switches:          platformSwitches,

@@ -1077,7 +1077,7 @@ Repo URLs must stay in the key rather than dropping to just `(base, runtimeVersi
 Baked into the image at build time:
 1. **Full (non-shallow) clone of every repo at its default-branch tip.** Full history is load-bearing for §19.3: the boot-time fetch must be a small delta against a complete object store.
 2. **`setup.sh` executed against that tip**, unchanged `BootModeBuild` semantics (fatal on failure, `hook.go:41-47`). Its real payload is the warm dependency caches (`node_modules`, venvs, build caches).
-3. **Pinned runtime** (`RuntimeVersion`), unchanged.
+3. **Pinned runtime** (`RuntimeVersion`), unchanged. Since Step 271 it is `platform.ImageRuntimeIdentity`, every runtime the image carries by version plus the digest of pi's pinned files (`opencode@<v>;pi@<v>;node@<v>;pin@<sha256>`), so a change to pi, its Node, its lockfile or its extension is a runtime bump, with the cliff below.
 4. **A baked self-description manifest**, `/narvi/image-manifest.json`: `{fingerprint, built_at, built_repo_shas: {name: sha}, dependency_manifest_digests: {name: digest}}`. This lets sandbox-agent decide the setup-rerun question (§19.4) locally, with no extra control-plane round trip — the image describes itself. `dependency_manifest_digests` is §19.6's own tier-1 digest-skip input, produced by this build service and consumed at boot by `internal/sandboxagent/boot.ComputeDependencyManifestDigest` — since the two run in different processes (this build service is external and unmodeled, §19.1's own baked-vs-recomputed split), the algorithm below is this document's own byte-for-byte specification, not merely a description of what one implementation happens to do:
 
    - For each repo, walk its own working tree **recursively** from the repo root, never descending into a directory whose basename is one of the fixed, closed set `.git`, `node_modules`, `vendor`, `bower_components`, `dist`, `build`, `target`, `.venv`, `venv`, `__pycache__` (at any depth; the repo root itself is always descended into regardless of its own basename), and never following symlinks.
@@ -3797,7 +3797,7 @@ architecture. The base image is the `Base` every build and cold boot already sta
 (`defaultBaseImage`, `dispatch.go:153` — today a placeholder tag; its real build definition is
 where these land), NOT the per-repo-set prebuild pipeline (§19 bakes repos and dependency caches
 *on top of* base; tools belong below). The additions: Playwright + Chromium (installed with its
-OS deps, pinned), `ripgrep`, `typescript-language-server` (+ `typescript`), the Docker CLI/engine
+OS deps, pinned), `ripgrep` (with `fd`, pinned with pi in `piruntime/package.json` since Step 271), `typescript-language-server` (+ `typescript`), the Docker CLI/engine
 binaries (daemon dormant unless §27.5's flag is set), and §27.4's three cloud exec-credential
 plugins. Versions pinned and visible via the boot fingerprint's existing image digest (§5.3). The
 one real consideration: Chromium adds on the order of a gigabyte, which prices into image pull

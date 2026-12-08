@@ -363,7 +363,7 @@ func (a *Actor) decideImage(ctx context.Context, plan *spawnPlan) (imagedecision
 	// DENIAL's own persisted decision still carry a fingerprint an
 	// operator can cross-reference against image_builds, rather than
 	// leaving it blank for every denial.
-	fingerprint := imagebuild.Fingerprint(defaultBaseImage, repoURLs, a.openCodeRuntimeVersion)
+	fingerprint := imagebuild.Fingerprint(defaultBaseImage, repoURLs, a.imageRuntimeIdentity)
 
 	// Audit fix ("warm-boot image access control", HIGH): gate BEFORE
 	// either branch below can run -- see this file's own top "# Repo-access
@@ -445,7 +445,7 @@ func (a *Actor) upsertPendingImageBuildBestEffort(ctx context.Context, fingerpri
 		Fingerprint:    fingerprint,
 		Base:           defaultBaseImage,
 		RepoUrls:       raw,
-		RuntimeVersion: a.openCodeRuntimeVersion,
+		RuntimeVersion: a.imageRuntimeIdentity,
 	}); err != nil {
 		a.logger.Error("sessionactor: resolve image: upsert pending image_builds row failed",
 			"fingerprint", fingerprint, "error", err)

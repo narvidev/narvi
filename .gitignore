@@ -31,3 +31,7 @@
 # committed -- a build artifact, like /control-plane and /sandbox-agent
 # above.
 /internal/adapters/inbound/webui/dist
+
+# The pinned pi runtime's install (`npm ci` in piruntime/, CI and local
+# runs): the committed lockfile is the record, never the tree it installs.
+/piruntime/node_modules/
