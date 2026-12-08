@@ -39,6 +39,13 @@ func TestSpawn_RealBinary(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 	defer cancel()
 
+	// Created BEFORE the stop cleanup below is registered: t.TempDir()
+	// registers its RemoveAll cleanup on its first call and cleanups run
+	// last-registered-first, so this order kills and reaps the server
+	// before its working directory is removed, never the reverse (see
+	// internal/adapters/outbound/opencode/helpers_test.go's startServer).
+	workDir := t.TempDir()
+
 	// Registered BEFORE the fallible Spawn call below, deliberately: even
 	// when Spawn's own readiness wait times out, its own internal
 	// sup.Spawn call already registered the OS process with sup the
@@ -61,7 +68,7 @@ func TestSpawn_RealBinary(t *testing.T) {
 		_ = sup.StopAll(stopCtx, 5*time.Second)
 	})
 
-	result, err := opencodeproc.Spawn(ctx, sup, t.TempDir(), nil, nil, nil, 150*time.Second, 250*time.Millisecond)
+	result, err := opencodeproc.Spawn(ctx, sup, workDir, nil, nil, nil, 150*time.Second, 250*time.Millisecond)
 	if err != nil {
 		t.Fatalf("Spawn() error = %v, want nil (real opencode binary should be on PATH)", err)
 	}
