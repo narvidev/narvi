@@ -1,7 +1,7 @@
 .PHONY: build vet fmt tidy lint lint-web-assets test test-integration \
 	test-integration-group-1 test-integration-group-2 test-integration-group-3 test-integration-group-4 \
 	test-integration-postgres test-integration-postgres-floor \
-	contracts-generate contracts-check contracts-compat eval-triage lint-skills dev \
+	contracts-generate contracts-check contracts-compat eval-triage lint-skills pi-catalog dev \
 	web-typecheck web-lint web-check-dto-types web-test web-build web-check dist \
 	verify-control-plane-image
 
@@ -449,6 +449,17 @@ eval-triage:
 # CI's lint-skills job runs it, advisory.
 lint-skills:
 	go run ./cmd/narvi-eval skills lint cmd/narvi-eval/testdata/skilllint/pass
+
+# pi-catalog (technical plan §45.3, docs/DECISIONS.md)
+# writes pi's model catalogue, internal/app/modelcatalog/snapshot.json,
+# from the bundled model data of the pi-ai package pinned in
+# piruntime/package-lock.json, with no network. It assumes
+# `cd piruntime && npm ci --ignore-scripts` has already been run, as
+# contracts-generate assumes contracts/node_modules. CI's checks job runs
+# it on the pinned Node and fails on any difference, so the file is never
+# edited by hand.
+pi-catalog:
+	node piruntime/catalog/generate.mjs internal/app/modelcatalog/snapshot.json
 
 # web-* targets (§12.1, "ui bootstrap"): the frontend's own equivalent of
 # vet/lint/test/build above, over web/ (Vite + React + TanStack Query/

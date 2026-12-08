@@ -1,8 +1,18 @@
 package modelcatalog
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"os"
+	"reflect"
+	"slices"
 	"testing"
+	"time"
+
+	"github.com/narvidev/narvi/piruntime"
 )
 
 // TestCatalog_HasExpectedProviders proves the embedded snapshot parses and
@@ -41,11 +51,11 @@ func TestCatalog_HasExpectedProviders(t *testing.T) {
 // clean-config instance, GET /provider): gpt-5.3-codex-spark's own cost
 // object is NOT all zeros -- {input: 1.75, output: 14, cache.read: 0.175,
 // cache.write: 0} USD per million tokens -- and neither is any of the
-// other 18 openai models snapshot.json carries (all 19 were zero-cost
+// other 18 openai models opencode_snapshot.json carries (all 19 were zero-cost
 // before this fix; all 19 have real pricing live). anthropic's and
 // google's own snapshot entries were independently re-verified the same
 // way and found byte-for-byte correct -- this was an openai-only
-// discrepancy. See snapshot.json's own git history for the corresponding
+// discrepancy. See opencode_snapshot.json's own git history (snapshot.json's before pi's catalogue took that name) for the corresponding
 // fix to every other openai model's own cost fields.
 func TestCatalog_CodexModelHasExpectedShape(t *testing.T) {
 	t.Parallel()
@@ -146,4 +156,271 @@ func TestCatalog_ReturnsDefensiveCopy(t *testing.T) {
 		}
 		*first[0].Models[0].Cost.CacheRead = originalCacheRead
 	}
+}
+
+// opencodeSnapshotSHA256 is opencode_snapshot.json's SHA-256: the bytes
+// snapshot.json held before pi's catalogue took that name. OpenCode's
+// catalogue is kept by hand until its removal (§45.3); a deliberate
+// edit updates this value in the same change.
+const opencodeSnapshotSHA256 = "5a840488b64e96258f7bf4ff08dbf5deea0efd47fa4d4e7e7896913104a14906"
+
+// TestCatalog_ServesOpenCodeSnapshotByteForByte: /api/models keeps serving
+// OpenCode's catalogue, unchanged by pi's generated one beside it.
+func TestCatalog_ServesOpenCodeSnapshotByteForByte(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile("opencode_snapshot.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	if got := hex.EncodeToString(sum[:]); got != opencodeSnapshotSHA256 {
+		t.Errorf("opencode_snapshot.json SHA-256 = %s, want %s", got, opencodeSnapshotSHA256)
+	}
+	if !bytes.Equal(opencodeSnapshotJSON, raw) {
+		t.Error("Catalog's embedded bytes are not opencode_snapshot.json")
+	}
+	var want snapshot
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatal(err)
+	}
+	if got := Catalog(); !reflect.DeepEqual(emptyVariantsAsNil(got), emptyVariantsAsNil(want.Providers)) {
+		t.Error("Catalog() is not opencode_snapshot.json's providers")
+	}
+}
+
+// emptyVariantsAsNil equates "variants": [] with the nil slice Catalog's
+// copy makes of it (the httpapi layer writes both as []).
+func emptyVariantsAsNil(ps []Provider) []Provider {
+	for i := range ps {
+		for j := range ps[i].Models {
+			if len(ps[i].Models[j].Variants) == 0 {
+				ps[i].Models[j].Variants = nil
+			}
+		}
+	}
+	return ps
+}
+
+// TestPiCatalog_SourceIsThePinnedPiAI: the catalogue names the pi-ai
+// package and version the lockfile pins; a pi bump that does not
+// regenerate it fails here as well as in CI's drift step.
+func TestPiCatalog_SourceIsThePinnedPiAI(t *testing.T) {
+	t.Parallel()
+
+	pin, err := piruntime.Pin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := PiCatalog().Source
+	if src.Package != piruntime.PiAIPackage {
+		t.Errorf("source package = %q, want %q", src.Package, piruntime.PiAIPackage)
+	}
+	if src.Version != pin.PiAIVersion {
+		t.Errorf("source version = %q, want the lockfile's pi-ai %q", src.Version, pin.PiAIVersion)
+	}
+	if _, err := time.Parse(time.RFC3339Nano, src.DataGeneratedAt); err != nil {
+		t.Errorf("source dataGeneratedAt = %q: %v", src.DataGeneratedAt, err)
+	}
+}
+
+// piLevels is pi's thinking levels, lowest first: the order pi-ai's
+// getSupportedThinkingLevels returns them in.
+var piLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+
+// TestPiCatalog_EveryModelIsWellFormed holds every model of the generated
+// file to decision 8's shape.
+func TestPiCatalog_EveryModelIsWellFormed(t *testing.T) {
+	t.Parallel()
+
+	c := PiCatalog()
+	var ids []string
+	for _, p := range c.Providers {
+		ids = append(ids, p.ID)
+	}
+	if want := []string{"anthropic", "google", "openai"}; !slices.Equal(ids, want) {
+		t.Fatalf("providers = %v, want %v", ids, want)
+	}
+	for _, p := range c.Providers {
+		if len(p.Models) == 0 {
+			t.Errorf("%s has no model", p.ID)
+		}
+		for i, m := range p.Models {
+			name := p.ID + "/" + m.ID
+			// Sorted and unique: a classifier model pi-ai lists under a chat
+			// model's id would appear twice.
+			if i > 0 && p.Models[i-1].ID >= m.ID {
+				t.Errorf("%s follows %s/%s: models must be sorted by id and listed once", name, p.ID, p.Models[i-1].ID)
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				checkPiModel(t, m)
+			})
+		}
+	}
+}
+
+func checkPiModel(t *testing.T, m PiModel) {
+	t.Helper()
+	if m.ID == "" || m.Name == "" || m.ContextWindow <= 0 {
+		t.Errorf("id %q, name %q, context window %d", m.ID, m.Name, m.ContextWindow)
+	}
+	if !m.ToolCall {
+		t.Error("toolCall = false, want true")
+	}
+	last := -1
+	for _, v := range m.Variants {
+		i := slices.Index(piLevels, v)
+		if i <= last {
+			t.Errorf("variants %v: %q is not a pi level, or is out of pi's order or repeated", m.Variants, v)
+		}
+		last = i
+	}
+	if !slices.Contains(m.Variants, m.DefaultLevel) {
+		t.Errorf("defaultLevel %q is not among variants %v", m.DefaultLevel, m.Variants)
+	}
+	if slices.Contains(m.Variants, "medium") && m.DefaultLevel != "medium" {
+		t.Errorf("defaultLevel %q, want medium, which the model supports", m.DefaultLevel)
+	}
+	if !m.Reasoning && (!slices.Equal(m.Variants, []string{"off"}) || m.DefaultLevel != "off") {
+		t.Errorf("a model without reasoning has variants %v and defaultLevel %q, want [off] and off", m.Variants, m.DefaultLevel)
+	}
+	if m.Cost == nil {
+		return
+	}
+	if m.Cost.Input <= 0 || m.Cost.Output <= 0 || m.Cost.CacheRead < 0 || m.Cost.CacheWrite < 0 {
+		t.Errorf("cost %+v: a priced model needs input and output above 0, or cost null", *m.Cost)
+	}
+	for i, tier := range m.Cost.Tiers {
+		if tier.Input <= 0 || tier.Output <= 0 || tier.CacheRead < 0 || tier.CacheWrite < 0 ||
+			(i > 0 && tier.InputTokensAbove <= m.Cost.Tiers[i-1].InputTokensAbove) || tier.InputTokensAbove <= 0 {
+			t.Errorf("tier %d %+v: unpriced, or out of order", i, tier)
+		}
+	}
+}
+
+// TestPiCatalog_Entries pins entries of pi-ai's bundled data the shape
+// depends on: a tiered price, a model without reasoning, a model whose
+// levels lack medium, and the two models pi prices at 0, which are
+// unpriced rather than free.
+func TestPiCatalog_Entries(t *testing.T) {
+	t.Parallel()
+
+	gpt54Cost := &PiCost{Input: 2.5, Output: 15, CacheRead: 0.25, CacheWrite: 0, Tiers: []PiCostTier{
+		{InputTokensAbove: 272000, Input: 5, Output: 22.5, CacheRead: 0.5, CacheWrite: 0},
+	}}
+	tests := []struct {
+		provider, id string
+		variants     []string
+		defaultLevel string
+		cost         *PiCost
+	}{
+		{"openai", "gpt-5.4", []string{"off", "low", "medium", "high", "xhigh"}, "medium", gpt54Cost},
+		{"openai", "gpt-4o-mini", []string{"off"}, "off", &PiCost{Input: 0.15, Output: 0.6, CacheRead: 0.075, CacheWrite: 0}},
+		{"openai", "gpt-5-pro", []string{"high"}, "high", &PiCost{Input: 15, Output: 120, CacheRead: 0, CacheWrite: 0}},
+		{"google", "gemma-4-26b-a4b-it", []string{"minimal", "high"}, "high", nil},
+		{"google", "gemma-4-31b-it", []string{"minimal", "high"}, "high", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.provider+"/"+tt.id, func(t *testing.T) {
+			t.Parallel()
+			m, ok := piModel(tt.provider, tt.id)
+			if !ok {
+				t.Fatalf("PiCatalog() has no %s/%s", tt.provider, tt.id)
+			}
+			if !slices.Equal(m.Variants, tt.variants) || m.DefaultLevel != tt.defaultLevel {
+				t.Errorf("variants %v, defaultLevel %q, want %v and %q", m.Variants, m.DefaultLevel, tt.variants, tt.defaultLevel)
+			}
+			if !reflect.DeepEqual(m.Cost, tt.cost) {
+				t.Errorf("cost = %s, want %s", costString(m.Cost), costString(tt.cost))
+			}
+		})
+	}
+}
+
+func piModel(provider, id string) (PiModel, bool) {
+	for _, p := range PiCatalog().Providers {
+		for _, m := range p.Models {
+			if p.ID == provider && m.ID == id {
+				return m, true
+			}
+		}
+	}
+	return PiModel{}, false
+}
+
+func costString(c *PiCost) string {
+	if c == nil {
+		return "null"
+	}
+	return fmt.Sprintf("%+v", *c)
+}
+
+func TestPiDefaultLevel(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, provider, id string
+		want               string
+		wantOK             bool
+	}{
+		{"medium when the model has it", "anthropic", "claude-fable-5", "medium", true},
+		{"off without reasoning", "openai", "gpt-4o", "off", true},
+		{"clamped up when medium is missing", "google", "gemma-4-31b-it", "high", true},
+		{"an unlisted model", "openai", "no-such-model", "", false},
+		{"an unlisted provider", "openai-codex", "gpt-5.4", "", false},
+		{"a model under another provider", "google", "gpt-5.4", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := PiDefaultLevel(tt.provider, tt.id)
+			if got != tt.want || ok != tt.wantOK {
+				t.Errorf("PiDefaultLevel(%q, %q) = %q, %v, want %q, %v", tt.provider, tt.id, got, ok, tt.want, tt.wantOK)
+			}
+		})
+	}
+}
+
+// TestPiCatalog_ReturnsDefensiveCopy: as Catalog's, at every depth.
+func TestPiCatalog_ReturnsDefensiveCopy(t *testing.T) {
+	t.Parallel()
+
+	m, ok := piModel("openai", "gpt-5.4")
+	if !ok || m.Cost == nil || len(m.Cost.Tiers) == 0 {
+		t.Fatal("PiCatalog() has no tiered openai/gpt-5.4")
+	}
+	edits := []struct {
+		name string
+		edit func(c *PiCatalogue)
+	}{
+		{"source", func(c *PiCatalogue) { c.Source.Version = "MUTATED" }},
+		{"provider", func(c *PiCatalogue) { c.Providers[0].ID = "MUTATED" }},
+		{"model", func(c *PiCatalogue) { c.Providers[0].Models[0].ID = "MUTATED" }},
+		{"variants", func(c *PiCatalogue) { c.Providers[0].Models[0].Variants[0] = "MUTATED" }},
+		{"cost", func(c *PiCatalogue) { piModelIn(c, "gpt-5.4").Cost.Input = -1 }},
+		{"tiers", func(c *PiCatalogue) { piModelIn(c, "gpt-5.4").Cost.Tiers[0].Input = -1 }},
+	}
+	want := PiCatalog()
+	for _, e := range edits {
+		t.Run(e.name, func(t *testing.T) {
+			t.Parallel()
+			c := PiCatalog()
+			e.edit(&c)
+			if got := PiCatalog(); !reflect.DeepEqual(got, want) {
+				t.Errorf("mutating a returned catalogue's %s leaked into a later PiCatalog() call", e.name)
+			}
+		})
+	}
+}
+
+func piModelIn(c *PiCatalogue, id string) *PiModel {
+	for i := range c.Providers {
+		for j := range c.Providers[i].Models {
+			if c.Providers[i].Models[j].ID == id {
+				return &c.Providers[i].Models[j]
+			}
+		}
+	}
+	panic("no model " + id)
 }

@@ -6,7 +6,7 @@ package reviewtriage
 // per-model "variant" string (§29.8: "valid values owned per-
 // model by OpenCode's catalog variants maps, no Narvi-side enum"); "high"
 // is the one variant present on every real model in this codebase's own
-// model catalog snapshot (internal/app/modelcatalog/snapshot.json),
+// model catalog snapshot (internal/app/modelcatalog/opencode_snapshot.json),
 // verified directly rather than assumed.
 const EffortHigh = "high"
 

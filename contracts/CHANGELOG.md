@@ -10,6 +10,20 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.36.2]
+
+### rest/v1/dtos.schema.json
+
+- Changed (description only, annotation-only PATCH): `ModelCatalog`, the
+  body of `GET /api/models`, no longer says its snapshot is refreshed by
+  hand at every OpenCode bump. OpenCode's snapshot is kept by hand until
+  its removal and serves this endpoint; pi's catalogue is generated from
+  the pinned runtime's model data and checked in CI (technical plan
+  §45.3), and serves no endpoint yet. The endpoint's body is unchanged,
+  byte for byte.
+- No field, type, enum value or requiredness changed. A description
+  grades PATCH (row 35).
+
 ## [1.36.1]
 
 ### rest/v1/dtos.schema.json

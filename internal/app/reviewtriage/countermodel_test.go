@@ -113,7 +113,7 @@ func TestResolveCounterReviewerModel_CredentialGating(t *testing.T) {
 
 // TestResolveCounterReviewerModel_RanksByContextWindowThenCost_NotAlphabetical
 // is B3's own regression test: pins a LITERAL, hand-computed model ID from
-// the embedded catalog snapshot (internal/app/modelcatalog/snapshot.json),
+// the embedded catalog snapshot (internal/app/modelcatalog/opencode_snapshot.json),
 // so this genuinely exercises rankCounterReviewerCandidates' own
 // ContextWindow-desc/Cost.Output-desc/ID-asc ranking, rather than merely
 // asserting "some non-blank string came back" (this file's own pre-
