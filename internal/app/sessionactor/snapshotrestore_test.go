@@ -2,6 +2,7 @@ package sessionactor
 
 import (
 	"encoding/json"
+	"io/fs"
 	"strings"
 	"testing"
 	"time"
@@ -16,16 +17,25 @@ import (
 
 // TestReportedSnapshotProvenance pins how the control plane reads the
 // provenance a snapshot_ready carries (technical plan §35.5b): leniently,
-// each member a string or nothing, and nothing at all for a provenance
-// that is not an object.
+// each member a string or nothing, a runtime name only when it matches the
+// contract's pattern, and nothing at all for a provenance that is not an
+// object.
 func TestReportedSnapshotProvenance(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name              string
-		raw               string
-		protocol, runtime string // "" for nil
+		name                     string
+		raw                      string
+		protocol, runtime, rname string // "" for nil
 	}{
 		{name: "both reported", raw: `{"type":"snapshot_ready","provenance":{"agentProtocol":"1.25.0","runtimeVersion":"1.14.19"}}`, protocol: "1.25.0", runtime: "1.14.19"},
+		{name: "all three reported", raw: `{"provenance":{"agentProtocol":"1.37.0","runtimeVersion":"1.14.19","runtimeName":"opencode"}}`, protocol: "1.37.0", runtime: "1.14.19", rname: "opencode"},
+		{name: "another runtime's name", raw: `{"provenance":{"agentProtocol":"1.37.0","runtimeVersion":"1.8.0","runtimeName":"pi"}}`, protocol: "1.37.0", runtime: "1.8.0", rname: "pi"},
+		{name: "a runtime name of null", raw: `{"provenance":{"agentProtocol":"1.37.0","runtimeName":null}}`, protocol: "1.37.0"},
+		{name: "an empty runtime name", raw: `{"provenance":{"agentProtocol":"1.37.0","runtimeName":""}}`, protocol: "1.37.0"},
+		{name: "a runtime name outside the pattern", raw: `{"provenance":{"agentProtocol":"1.37.0","runtimeVersion":"1.14.19","runtimeName":"OpenCode 1.14"}}`, protocol: "1.37.0", runtime: "1.14.19"},
+		{name: "a runtime name past 32 characters", raw: `{"provenance":{"agentProtocol":"1.37.0","runtimeName":"` + "a" + strings.Repeat("b", 32) + `"}}`, protocol: "1.37.0"},
+		{name: "a runtime name that is a number", raw: `{"provenance":{"agentProtocol":"1.37.0","runtimeName":7}}`, protocol: "1.37.0"},
+		{name: "only a runtime name", raw: `{"provenance":{"runtimeName":"opencode"}}`, rname: "opencode"},
 		{name: "a runtime version of null", raw: `{"provenance":{"agentProtocol":"1.25.0","runtimeVersion":null}}`, protocol: "1.25.0"},
 		{name: "no runtime version", raw: `{"provenance":{"agentProtocol":"1.25.0"}}`, protocol: "1.25.0"},
 		{name: "no protocol", raw: `{"provenance":{"runtimeVersion":"1.14.19"}}`, runtime: "1.14.19"},
@@ -37,18 +47,51 @@ func TestReportedSnapshotProvenance(t *testing.T) {
 		{name: "a provenance that is a list", raw: `{"provenance":[]}`},
 		{name: "no provenance", raw: `{"type":"snapshot_ready","snapshotId":"snap-1"}`},
 		{name: "a frame that is not JSON", raw: `{"provenance":{"agentProtocol":"1.25.0"}`},
-		{name: "the key in another case, as the generated decode matches it", raw: `{"Provenance":{"AgentProtocol":"1.25.0"}}`, protocol: "1.25.0"},
+		{name: "the key in another case, as the generated decode matches it", raw: `{"Provenance":{"AgentProtocol":"1.25.0","RuntimeName":"opencode"}}`, protocol: "1.25.0", rname: "opencode"},
 		{name: "unknown members beside", raw: `{"provenance":{"agentProtocol":"1.25.0","imageDigest":"sha256:x"}}`, protocol: "1.25.0"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			protocol, runtime := reportedSnapshotProvenance(json.RawMessage(tc.raw))
-			if stringOrEmpty(protocol) != tc.protocol || stringOrEmpty(runtime) != tc.runtime ||
-				(protocol != nil && *protocol == "") || (runtime != nil && *runtime == "") {
-				t.Errorf("reportedSnapshotProvenance(%s) = (%v, %v), want (%q, %q), nil for empty", tc.raw, protocol, runtime, tc.protocol, tc.runtime)
+			got := reportedSnapshotProvenance(json.RawMessage(tc.raw))
+			for _, m := range []struct {
+				member string
+				got    *string
+				want   string
+			}{{"agentProtocol", got.agentProtocol, tc.protocol}, {"runtimeVersion", got.runtimeVersion, tc.runtime}, {"runtimeName", got.runtimeName, tc.rname}} {
+				if stringOrEmpty(m.got) != m.want || (m.got != nil && *m.got == "") {
+					t.Errorf("reportedSnapshotProvenance(%s).%s = %q (nil %v), want %q, nil for empty", tc.raw, m.member, stringOrEmpty(m.got), m.got == nil, m.want)
+				}
 			}
 		})
+	}
+}
+
+// TestRuntimeNamePatternIsTheContracts pins the runtime-name pattern the
+// control plane reads a snapshot_ready with to the one
+// SnapshotReady.provenance.runtimeName declares, so the two cannot drift:
+// the generated sandboxws type does not check a nullable string's pattern.
+func TestRuntimeNamePatternIsTheContracts(t *testing.T) {
+	t.Parallel()
+	raw, err := fs.ReadFile(contracts.FS, "sandbox-ws/v1/events.schema.json")
+	if err != nil {
+		t.Fatalf("read the events schema: %v", err)
+	}
+	var schema struct {
+		Defs map[string]struct {
+			Properties map[string]struct {
+				Properties map[string]struct {
+					Pattern string `json:"pattern"`
+				} `json:"properties"`
+			} `json:"properties"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatalf("decode the events schema: %v", err)
+	}
+	got := schema.Defs["SnapshotReady"].Properties["provenance"].Properties["runtimeName"].Pattern
+	if got == "" || got != sandbox.RuntimeNamePattern {
+		t.Fatalf("SnapshotReady.provenance.runtimeName's pattern = %q, want sandbox.RuntimeNamePattern %q", got, sandbox.RuntimeNamePattern)
 	}
 }
 
@@ -68,6 +111,19 @@ func TestSnapshotProvenance(t *testing.T) {
 		{"recorded, nothing reported", sqlcgen.Sandbox{SnapshotID: s("snap-1"), SnapshotProvenanceID: s("snap-1")}, sandbox.SnapshotProvenance{Recorded: true}},
 		{"recorded", sqlcgen.Sandbox{SnapshotID: s("snap-1"), SnapshotProvenanceID: s("snap-1"), SnapshotAgentProtocol: s("1.25.0"), SnapshotRuntimeVersion: s("1.14.19")},
 			sandbox.SnapshotProvenance{Recorded: true, AgentProtocol: "1.25.0", RuntimeVersion: "1.14.19"}},
+		{"recorded with the runtime's name", sqlcgen.Sandbox{SnapshotID: s("snap-1"), SnapshotProvenanceID: s("snap-1"), SnapshotAgentProtocol: s("1.37.0"), SnapshotRuntimeVersion: s("1.14.19"),
+			SnapshotRuntimeName: s("opencode"), SnapshotRuntimeNameRecordedID: s("snap-1")},
+			sandbox.SnapshotProvenance{Recorded: true, AgentProtocol: "1.37.0", RuntimeVersion: "1.14.19", RuntimeName: "opencode"}},
+		{"recorded, no runtime name reported", sqlcgen.Sandbox{SnapshotID: s("snap-1"), SnapshotProvenanceID: s("snap-1"), SnapshotAgentProtocol: s("1.37.0"), SnapshotRuntimeNameRecordedID: s("snap-1")},
+			sandbox.SnapshotProvenance{Recorded: true, AgentProtocol: "1.37.0"}},
+		{"an earlier snapshot's runtime name, left by a binary that records none", sqlcgen.Sandbox{SnapshotID: s("snap-2"), SnapshotProvenanceID: s("snap-2"), SnapshotAgentProtocol: s("1.37.0"),
+			SnapshotRuntimeName: s("opencode"), SnapshotRuntimeNameRecordedID: s("snap-1")},
+			sandbox.SnapshotProvenance{Recorded: true, AgentProtocol: "1.37.0"}},
+		{"a runtime name with no key", sqlcgen.Sandbox{SnapshotID: s("snap-1"), SnapshotProvenanceID: s("snap-1"), SnapshotRuntimeName: s("opencode")},
+			sandbox.SnapshotProvenance{Recorded: true}},
+		{"a runtime name keyed to the snapshot, the rest of its provenance not", sqlcgen.Sandbox{SnapshotID: s("snap-2"), SnapshotProvenanceID: s("snap-1"),
+			SnapshotRuntimeName: s("opencode"), SnapshotRuntimeNameRecordedID: s("snap-2")},
+			sandbox.SnapshotProvenance{}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

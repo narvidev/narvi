@@ -1954,9 +1954,9 @@ type SnapshotReady struct {
 
 	// What the sandbox being snapshotted holds, as its own sandbox-agent reports it
 	// (technical plan §35.5b): the protocol its binary was compiled with, and the
-	// agent runtime version it discovered. Never a version the control plane
-	// supplied. Absent on an agent that predates it, which the control plane records
-	// as provenance unknown.
+	// name and version of the agent runtime it spawned. Never a value the control
+	// plane supplied. Absent on an agent that predates it, which the control plane
+	// records as provenance unknown.
 	Provenance *SnapshotReadyProvenance `json:"provenance,omitempty,omitzero" yaml:"provenance,omitempty" mapstructure:"provenance,omitempty"`
 
 	// SessionId corresponds to the JSON schema field "sessionId".
@@ -1970,18 +1970,32 @@ type SnapshotReady struct {
 }
 
 // What the sandbox being snapshotted holds, as its own sandbox-agent reports it
-// (technical plan §35.5b): the protocol its binary was compiled with, and the
-// agent runtime version it discovered. Never a version the control plane supplied.
-// Absent on an agent that predates it, which the control plane records as
-// provenance unknown.
+// (technical plan §35.5b): the protocol its binary was compiled with, and the name
+// and version of the agent runtime it spawned. Never a value the control plane
+// supplied. Absent on an agent that predates it, which the control plane records
+// as provenance unknown.
 type SnapshotReadyProvenance struct {
 	// The contracts VERSION the sandbox-agent binary was compiled with.
 	AgentProtocol *string `json:"agentProtocol,omitempty,omitzero" yaml:"agentProtocol,omitempty" mapstructure:"agentProtocol,omitempty"`
+
+	// The name of the agent runtime the sandbox-agent spawned, as its adapter for
+	// that runtime names it: "opencode" on every agent until sessions move to pi
+	// (technical plan §45.3). Absent on an agent that predates it, and absent or null
+	// when it reports none. The control plane records a value that does not match the
+	// pattern as not reported, never as the snapshot's runtime.
+	RuntimeName SnapshotReadyProvenanceRuntimeName `json:"runtimeName,omitempty,omitzero" yaml:"runtimeName,omitempty" mapstructure:"runtimeName,omitempty"`
 
 	// The agent runtime's version, as the sandbox-agent discovered it when it spawned
 	// the runtime. Absent or null when it discovered none.
 	RuntimeVersion SnapshotReadyProvenanceRuntimeVersion `json:"runtimeVersion,omitempty,omitzero" yaml:"runtimeVersion,omitempty" mapstructure:"runtimeVersion,omitempty"`
 }
+
+// The name of the agent runtime the sandbox-agent spawned, as its adapter for that
+// runtime names it: "opencode" on every agent until sessions move to pi (technical
+// plan §45.3). Absent on an agent that predates it, and absent or null when it
+// reports none. The control plane records a value that does not match the pattern
+// as not reported, never as the snapshot's runtime.
+type SnapshotReadyProvenanceRuntimeName *string
 
 // The agent runtime's version, as the sandbox-agent discovered it when it spawned
 // the runtime. Absent or null when it discovered none.

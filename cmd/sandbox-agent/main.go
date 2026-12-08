@@ -1046,20 +1046,25 @@ func (h *commandHandler) HandleSnapshot(_ context.Context, cmd sandboxws.Snapsho
 
 // snapshotProvenance is what a snapshot this process mints holds, as
 // snapshot_ready reports it (technical plan §35.5b): the contracts
-// protocol this binary was compiled with, and the version of the agent
+// protocol this binary was compiled with; the version of the agent
 // runtime it talks to, as the runtime's spawn discovered it -- the one the
 // adapter was built with (opencode.Adapter.RuntimeVersion), absent when it
-// was not discoverable. Both are facts of the binaries the snapshot
-// captures, which a restore of it runs. Neither is a value this process
-// was told: not cfg.AgentVersion, which is "dev" on every agent built
-// without a stamped version, nor anything the control plane configures,
-// which describes what it would run today, not what the snapshot holds.
+// was not discoverable; and that runtime's name, as the adapter names it
+// (opencode.Adapter.RuntimeName, technical plan §45.3), absent with no
+// adapter. All three are facts of the binaries the snapshot captures,
+// which a restore of it runs. None is a value this process was told: not
+// cfg.AgentVersion, which is "dev" on every agent built without a stamped
+// version, nor anything the control plane configures, which describes what
+// it would run today, not what the snapshot holds.
 func (h *commandHandler) snapshotProvenance() *sandboxws.SnapshotReadyProvenance {
 	protocol := contracts.Version
 	provenance := &sandboxws.SnapshotReadyProvenance{AgentProtocol: &protocol}
 	if h.adapter != nil {
 		if runtimeVersion := h.adapter.RuntimeVersion(); runtimeVersion != "" {
 			provenance.RuntimeVersion = &runtimeVersion
+		}
+		if runtimeName := h.adapter.RuntimeName(); runtimeName != "" {
+			provenance.RuntimeName = &runtimeName
 		}
 	}
 	return provenance

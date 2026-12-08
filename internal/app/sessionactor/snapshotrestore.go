@@ -43,28 +43,53 @@ import (
 // committed (logRestoreConversation). Instrumented, not acted on: such a
 // restore gets no warning, no mark and no recap.
 
+// reportedProvenance is what a snapshot_ready reports of the agent that
+// minted the snapshot, each member nil when it reports none.
+type reportedProvenance struct {
+	// agentProtocol is the contracts VERSION the agent's binary was
+	// compiled with.
+	agentProtocol *string
+	// runtimeVersion is the agent runtime version it discovered at spawn.
+	runtimeVersion *string
+	// runtimeName is the name of the agent runtime it spawned (technical
+	// plan §45.3), nil as well when it does not match
+	// sandbox.RuntimeNamePattern.
+	runtimeName *string
+}
+
 // reportedSnapshotProvenance returns the provenance a snapshot_ready
-// reports -- the protocol the minting agent's binary was compiled with and
-// the agent runtime version it discovered -- each nil when it reports none.
-// It reads the one key itself, leniently, never through the generated
-// sandboxws types, which decode the frame without it (decodeSnapshotReady,
-// framekey.go): a provenance that is not an object, or a member that is not
-// a string, reports nothing for it and never costs the snapshot.
-func reportedSnapshotProvenance(raw json.RawMessage) (agentProtocol, runtimeVersion *string) {
+// reports -- the protocol the minting agent's binary was compiled with,
+// and the name and version of the agent runtime it spawned -- each nil
+// when it reports none. It reads the one key itself, leniently, never
+// through the generated sandboxws types, which decode the frame without it
+// (decodeSnapshotReady, framekey.go): a provenance that is not an object,
+// or a member that is not a string, reports nothing for it and never costs
+// the snapshot. A runtime name outside the contract's pattern reports
+// nothing either, so no value the agent sends is recorded as a runtime it
+// does not name.
+func reportedSnapshotProvenance(raw json.RawMessage) reportedProvenance {
 	var frame struct {
 		Provenance json.RawMessage `json:"provenance"`
 	}
 	if err := json.Unmarshal(raw, &frame); err != nil || len(frame.Provenance) == 0 {
-		return nil, nil
+		return reportedProvenance{}
 	}
 	var provenance struct {
 		AgentProtocol  json.RawMessage `json:"agentProtocol"`
 		RuntimeVersion json.RawMessage `json:"runtimeVersion"`
+		RuntimeName    json.RawMessage `json:"runtimeName"`
 	}
 	if err := json.Unmarshal(frame.Provenance, &provenance); err != nil {
-		return nil, nil
+		return reportedProvenance{}
 	}
-	return reportedString(provenance.AgentProtocol), reportedString(provenance.RuntimeVersion)
+	reported := reportedProvenance{
+		agentProtocol:  reportedString(provenance.AgentProtocol),
+		runtimeVersion: reportedString(provenance.RuntimeVersion),
+	}
+	if name := reportedString(provenance.RuntimeName); name != nil && sandbox.ValidRuntimeName(*name) {
+		reported.runtimeName = name
+	}
+	return reported
 }
 
 // reportedString is raw when it is a non-empty JSON string, and nil for
@@ -80,16 +105,24 @@ func reportedString(raw json.RawMessage) *string {
 // snapshotProvenance is what row records of the agent that minted its
 // snapshot: recorded only while snapshot_provenance_id names that snapshot,
 // so a snapshot the previous control-plane binary recorded, or one taken
-// before the record existed, reads as not recorded.
+// before the record existed, reads as not recorded. The runtime's name
+// has its own key (migrations/000189), since a binary that records no name
+// still moves snapshot_provenance_id: it is read only while
+// snapshot_runtime_name_recorded_id names that snapshot too, so a snapshot
+// such a binary recorded never reads an earlier snapshot's name.
 func snapshotProvenance(row sqlcgen.Sandbox) sandbox.SnapshotProvenance {
 	if row.SnapshotID == nil || row.SnapshotProvenanceID == nil || *row.SnapshotProvenanceID != *row.SnapshotID {
 		return sandbox.SnapshotProvenance{}
 	}
-	return sandbox.SnapshotProvenance{
+	p := sandbox.SnapshotProvenance{
 		Recorded:       true,
 		AgentProtocol:  stringOrEmpty(row.SnapshotAgentProtocol),
 		RuntimeVersion: stringOrEmpty(row.SnapshotRuntimeVersion),
 	}
+	if row.SnapshotRuntimeNameRecordedID != nil && *row.SnapshotRuntimeNameRecordedID == *row.SnapshotID {
+		p.RuntimeName = stringOrEmpty(row.SnapshotRuntimeName)
+	}
+	return p
 }
 
 // snapshotMintedAt is when row's snapshot was recorded, invalid when row
@@ -294,6 +327,7 @@ func (a *Actor) logSnapshotRestore(ctx context.Context, plan *spawnPlan) {
 		"session_id", a.sessionID.String(), "gen", plan.gen, "snapshot_id", d.snapshotID,
 		"snapshot_provenance_recorded", d.provenance.Recorded,
 		"snapshot_agent_protocol", d.provenance.AgentProtocol, "snapshot_runtime_version", d.provenance.RuntimeVersion,
+		"snapshot_runtime_name", d.provenance.RuntimeName,
 		"floor_agent_protocol", d.floor.AgentProtocol, "floor_runtime_version", d.floor.RuntimeVersion,
 		"control_plane_protocol", d.floor.ControlPlaneProtocol,
 		"provenance", string(d.verdict.State), "reason", string(d.verdict.Reason),

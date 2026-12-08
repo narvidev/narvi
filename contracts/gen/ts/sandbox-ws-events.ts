@@ -443,7 +443,7 @@ export interface SnapshotReady {
    */
   commandMessageId?: string;
   /**
-   * What the sandbox being snapshotted holds, as its own sandbox-agent reports it (technical plan §35.5b): the protocol its binary was compiled with, and the agent runtime version it discovered. Never a version the control plane supplied. Absent on an agent that predates it, which the control plane records as provenance unknown.
+   * What the sandbox being snapshotted holds, as its own sandbox-agent reports it (technical plan §35.5b): the protocol its binary was compiled with, and the name and version of the agent runtime it spawned. Never a value the control plane supplied. Absent on an agent that predates it, which the control plane records as provenance unknown.
    */
   provenance?: {
     /**
@@ -454,6 +454,10 @@ export interface SnapshotReady {
      * The agent runtime's version, as the sandbox-agent discovered it when it spawned the runtime. Absent or null when it discovered none.
      */
     runtimeVersion?: string | null;
+    /**
+     * The name of the agent runtime the sandbox-agent spawned, as its adapter for that runtime names it: "opencode" on every agent until sessions move to pi (technical plan §45.3). Absent on an agent that predates it, and absent or null when it reports none. The control plane records a value that does not match the pattern as not reported, never as the snapshot's runtime.
+     */
+    runtimeName?: string | null;
   };
 }
 /**
