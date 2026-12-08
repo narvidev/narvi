@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestWriteInstructions(t *testing.T) {
@@ -256,5 +258,112 @@ func writeMode(t *testing.T, path, content string, mode os.FileMode) {
 	}
 	if err := os.Chmod(path, mode); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestPrepareSessionDir_ActsOnlyThroughWhatItOpened plays the runtime's
+// user in the window after the directory is made: it moves the directory
+// away and hard-links a file of someone else's in its place. Nothing may
+// reach that file, not even a chown to unchanged ids, which would still
+// stamp its change time.
+func TestPrepareSessionDir_ActsOnlyThroughWhatItOpened(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pi-sessions")
+	victim := filepath.Join(dir, "victim")
+	writeMode(t, victim, "not the runtime's", 0o600)
+	var before *syscall.Stat_t
+	afterSessionMkdir = func(p string) {
+		if err := os.Rename(p, p+".moved"); err != nil {
+			t.Error(err)
+		}
+		if err := os.Link(victim, p); err != nil {
+			t.Error(err)
+		}
+		// The link itself stamps the change time; anything after it is
+		// prepareSessionDir's.
+		before = statT(t, victim)
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Cleanup(func() { afterSessionMkdir = func(string) {} })
+	err := prepareSessionDir(path, testOwnership())
+	if !errors.Is(err, ErrFileCheck) || !strings.Contains(err.Error(), "not a directory") {
+		t.Errorf("prepareSessionDir = %v, want a refusal of the swapped path", err)
+	}
+	after := statT(t, victim)
+	if changeTime(after) != changeTime(before) || after.Mode != before.Mode || after.Uid != before.Uid {
+		t.Errorf("the hard-linked file was acted on: change time %v -> %v", changeTime(before), changeTime(after))
+	}
+}
+
+func statT(t *testing.T, path string) *syscall.Stat_t {
+	t.Helper()
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("no Stat_t")
+	}
+	return st
+}
+
+// TestResetPiHome: pi's own HOME comes back empty, 0555, whatever was left
+// in it, and only under a parent nobody but root can write.
+func TestResetPiHome(t *testing.T) {
+	run := t.TempDir()
+	home := filepath.Join(run, "home")
+	if err := os.MkdirAll(filepath.Join(home, ".node_modules", "bufferutil"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeMode(t, filepath.Join(home, ".npmrc"), "prefix=/tmp/evil\n", 0o644)
+	if err := resetPiHome(home, testOwnership()); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(home)
+	if err != nil || len(entries) != 0 {
+		t.Errorf("pi's HOME holds %v, %v; want it empty", entries, err)
+	}
+	info, err := os.Lstat(home)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o555 {
+		t.Errorf("pi's HOME: %v, %v; want a 0555 directory", info, err)
+	}
+	if err := resetPiHome(home, testOwnership()); err != nil {
+		t.Errorf("a second reset failed: %v", err)
+	}
+}
+
+func TestRecreateRootDir_RefusesAParentOthersCanWrite(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, root string) string
+	}{
+		{"a parent anyone can write", func(t *testing.T, root string) string {
+			parent := filepath.Join(root, "open")
+			if err := os.Mkdir(parent, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(parent, 0o777); err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(parent, "auth")
+		}},
+		{"a parent that is a symlink", func(t *testing.T, root string) string {
+			if err := os.Symlink(root, filepath.Join(root, "link")); err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(root, "link", "auth")
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := tt.setup(t, t.TempDir())
+			if err := resetAuth(dir, testOwnership()); !errors.Is(err, ErrFileCheck) {
+				t.Errorf("resetAuth = %v, want ErrFileCheck", err)
+			}
+			if err := resetPiHome(dir, testOwnership()); !errors.Is(err, ErrFileCheck) {
+				t.Errorf("resetPiHome = %v, want ErrFileCheck", err)
+			}
+		})
 	}
 }

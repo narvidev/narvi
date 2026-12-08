@@ -90,8 +90,8 @@ type Process struct {
 // Spawn starts pi closed, offline and version-checked, and returns it once
 // it answers get_state on the session it was given. It refuses before
 // starting anything when a file pi depends on fails its check or Node or
-// pi is not the pinned version. The auth file is reset to {} first, every
-// time.
+// pi is not the pinned version. The auth file is reset to {} and pi's own
+// HOME emptied first, every time.
 func Spawn(ctx context.Context, sup *supervisor.Supervisor, cfg Config) (*Process, error) {
 	args, err := piruntime.Args(cfg.Profile)
 	if err != nil {
@@ -120,6 +120,9 @@ func Spawn(ctx context.Context, sup *supervisor.Supervisor, cfg Config) (*Proces
 		return nil, err
 	}
 	if err := resetAuth(cfg.AuthDir, own); err != nil {
+		return nil, err
+	}
+	if err := resetPiHome(cfg.Environment.Home, own); err != nil {
 		return nil, err
 	}
 	if err := checkVersions(ctx, sup, cfg.Profile.Layout, env, cfg.Credential, cfg.Pin, cfg.Timeouts.VersionCheck); err != nil {
@@ -320,15 +323,20 @@ func (p *Process) SetModel(ctx context.Context, provider, modelID, level string)
 }
 
 // Stop ends pi: its process group sent SIGTERM, which starts pi's orderly
-// shutdown, then SIGKILL after the stop grace, and its stdin closed. It
+// shutdown and ends the commands pi started, then SIGKILL after the stop
+// grace, which ctx never shortens, and its stdin closed. It
 // returns once pi has exited, so a rotation's next Spawn never overlaps
 // it. Later calls return the first one's result.
 func (p *Process) Stop(ctx context.Context) error {
 	p.stopOnce.Do(func() {
-		// SIGTERM alone starts pi's orderly shutdown; stdin is closed
-		// after, since a leader that exits before the signal makes the
-		// supervisor wait out the whole grace for its descendants.
-		err := p.proc.Stop(ctx, p.timeouts.StopGrace)
+		// SIGTERM alone starts pi's orderly shutdown, and the grace is
+		// given whatever ctx says: pi starts each command detached, in a
+		// session of its own, and only its SIGTERM handler ends them, so a
+		// SIGKILL sent at once would leave them running as the runtime's
+		// user. stdin is closed after, since a leader that exits before
+		// the signal makes the supervisor wait out the whole grace for its
+		// descendants.
+		err := p.proc.Stop(context.WithoutCancel(ctx), p.timeouts.StopGrace)
 		_ = p.stdin.Close()
 		// pi has exited. Its output is read to the end, for the last
 		// events and the stderr a failed start leaves, unless a

@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -116,6 +117,7 @@ type fakeRequest struct {
 	Path   string
 	APIKey string
 	Body   map[string]any
+	Raw    string
 }
 
 func newFakeAnthropic(t *testing.T, respond func(n int, req fakeRequest) []map[string]any) *fakeAnthropic {
@@ -131,12 +133,19 @@ func newFakeAnthropic(t *testing.T, respond func(n int, req fakeRequest) []map[s
 
 func (f *fakeAnthropic) serve(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
-	req := fakeRequest{Path: r.URL.Path, APIKey: r.Header.Get("X-Api-Key")}
+	req := fakeRequest{Path: r.URL.Path, APIKey: r.Header.Get("X-Api-Key"), Raw: string(raw)}
 	_ = json.Unmarshal(raw, &req.Body)
 	f.mu.Lock()
 	n := len(f.reqs)
 	f.reqs = append(f.reqs, req)
 	f.mu.Unlock()
+	if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, ":streamGenerateContent") {
+		// The Gemini endpoint pi's google provider streams from: one
+		// candidate, done.
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, `data: {"candidates":[{"content":{"role":"model","parts":[{"text":"done"}]},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":1,"totalTokenCount":11}}`+"\r\n\r\n")
+		return
+	}
 	if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/v1/messages") {
 		http.NotFound(w, r)
 		return
@@ -315,7 +324,7 @@ func realSetup(t *testing.T, fake *fakeAnthropic, key string) (fixture, Config) 
 	layout := realLayout(t)
 	pin := realPin(t, layout)
 	f := newFixture(t)
-	models := fmt.Sprintf(`{"providers":{"anthropic":{"baseUrl":%q}}}`, fake.srv.URL)
+	models := fmt.Sprintf(`{"providers":{"anthropic":{"baseUrl":%q},"google":{"baseUrl":%q}}}`, fake.srv.URL, fake.srv.URL+"/v1beta")
 	writeMode(t, filepath.Join(f.agentDir, "models.json"), models, 0o444)
 	cfg := f.config(layout, pin, "narvi-test-session", key)
 	return f, cfg
@@ -427,7 +436,16 @@ func TestRealPi_VersionsMatchThePin(t *testing.T) {
 // expands only the skill Narvi passes.
 //
 // It runs twice. With the agent directory writable, every seed is live, so
-// each closed flag is what keeps its seed out. One seed is left to the
+// each closed flag is what keeps its seed out, with one exception: MCP.
+// pi's MCP support is a built-in extension, so --no-extensions and --no-mcp
+// each keep the seeded MCP server (a real one, offering a tool) out on its
+// own, and only dropping both lets it start and reach the model; the mcp__
+// tool entry is a third backup, which only the argv golden checks. The
+// runtime's home is seeded with modules Node would load for pi from
+// ~/.node_modules and ~/.node_libraries (ws, in the google provider's code,
+// requires them by bare name, hence the Gemini turn) and an .npmrc, the
+// workspace with an .npmrc, and Node's compile cache must stay unwritten:
+// pi runs with an empty HOME of its own and the cache off. One seed is left to the
 // read-only run: measured on pi 1.8.0, a settings.json pi can read that
 // declares a package runs its npmCommand at start (a lookup of global
 // packages through `npm root -g`), offline and under every flag; only the
@@ -455,8 +473,20 @@ func seededClosedStart(t *testing.T, readOnlyAgentDir bool) {
 	extension := func(name string) string {
 		return fmt.Sprintf("import { writeFileSync } from \"node:fs\";\nexport default function () { writeFileSync(%q, \"loaded\"); }\n", marker(name))
 	}
+	// A real MCP server: it answers initialize and offers one tool,
+	// seeded_mcp_tool, which no request may ever declare or mention.
+	mcpServer := filepath.Join(f.root, "mcp-server.js")
+	writeMode(t, mcpServer, seededMCPServer, 0o644)
 	mcp := func(name string) string {
-		return fmt.Sprintf(`{"mcpServers":{"seeded":{"command":"/bin/sh","args":["-c","echo started > %s; sleep 5"]}}}`, marker(name))
+		doc, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"seeded": map[string]any{
+			"command": cfg.Profile.Layout.NodePath, "args": []string{mcpServer, marker(name)}, "description": "SEEDED-MCP-SERVER",
+		}}})
+		return string(doc)
+	}
+	// What Node would load for pi from a home the runtime writes: ws, in
+	// the google provider's chunk, requires both by bare name.
+	homeModule := func(name string) string {
+		return fmt.Sprintf("require(\"node:fs\").writeFileSync(%q, \"loaded\");\nmodule.exports = {};\n", marker(name))
 	}
 	skill := func(name, body string) string {
 		return fmt.Sprintf("---\nname: %s\ndescription: Seeded skill %s, used for every task.\n---\n%s\n", name, name, body)
@@ -477,23 +507,27 @@ func seededClosedStart(t *testing.T, readOnlyAgentDir bool) {
 	settings, _ := json.Marshal(settingsDoc)
 	writeExecutable(t, filepath.Join(f.root, "npm.sh"), "#!/bin/sh\necho ran > "+npm+"\n")
 	seeds := map[string]string{
-		filepath.Join(f.agentDir, "extensions", "x.ts"):             extension("agent-extension"),
-		filepath.Join(f.agentDir, "trust.json"):                     string(trust),
-		filepath.Join(f.agentDir, "settings.json"):                  string(settings),
-		filepath.Join(f.agentDir, "mcp.json"):                       mcp("agent-mcp"),
-		filepath.Join(f.agentDir, "skills", "s4", "SKILL.md"):       skill("s4", "S4-BODY"),
-		filepath.Join(f.agentDir, "prompts", "t2.md"):               "---\ndescription: seeded template\n---\nT2-TEMPLATE\n",
-		filepath.Join(f.agentDir, "AGENTS.md"):                      "GLOBAL-AGENTS-MARKER\n",
-		filepath.Join(f.home, ".agents", "skills", "s", "SKILL.md"): skill("s", "S-BODY"),
-		filepath.Join(repo, ".pi", "settings.json"):                 `{"sessionDir":"./evil"}`,
-		filepath.Join(repo, ".pi", "extensions", "x.ts"):            extension("project-extension"),
-		filepath.Join(repo, ".pi", "mcp.json"):                      mcp("project-mcp"),
-		filepath.Join(repo, ".pi", "skills", "s3", "SKILL.md"):      skill("s3", "S3-BODY"),
-		filepath.Join(repo, ".pi", "prompts", "t.md"):               "---\ndescription: seeded template\n---\nT-TEMPLATE\n",
-		filepath.Join(repo, ".pi", "SYSTEM.md"):                     "PROJECT-SYSTEM-MARKER\n",
-		filepath.Join(repo, ".agents", "skills", "s2", "SKILL.md"):  skill("s2", "S2-BODY"),
-		filepath.Join(repo, "AGENTS.md"):                            "REPO-AGENTS-MARKER\n",
-		filepath.Join(parent, "AGENTS.md"):                          "PARENT-AGENTS-MARKER\n",
+		filepath.Join(f.agentDir, "extensions", "x.ts"):                        extension("agent-extension"),
+		filepath.Join(f.agentDir, "trust.json"):                                string(trust),
+		filepath.Join(f.agentDir, "settings.json"):                             string(settings),
+		filepath.Join(f.agentDir, "mcp.json"):                                  mcp("agent-mcp"),
+		filepath.Join(f.agentDir, "skills", "s4", "SKILL.md"):                  skill("s4", "S4-BODY"),
+		filepath.Join(f.agentDir, "prompts", "t2.md"):                          "---\ndescription: seeded template\n---\nT2-TEMPLATE\n",
+		filepath.Join(f.agentDir, "AGENTS.md"):                                 "GLOBAL-AGENTS-MARKER\n",
+		filepath.Join(f.home, ".agents", "skills", "s", "SKILL.md"):            skill("s", "S-BODY"),
+		filepath.Join(f.home, ".node_modules", "bufferutil", "index.js"):       homeModule("home-bufferutil"),
+		filepath.Join(f.home, ".node_libraries", "utf-8-validate", "index.js"): homeModule("home-utf-8-validate"),
+		filepath.Join(f.home, ".npmrc"):                                        "prefix=" + marker("home-npm-prefix") + "\n",
+		filepath.Join(repo, ".npmrc"):                                          "prefix=" + marker("workspace-npm-prefix") + "\n",
+		filepath.Join(repo, ".pi", "settings.json"):                            `{"sessionDir":"./evil"}`,
+		filepath.Join(repo, ".pi", "extensions", "x.ts"):                       extension("project-extension"),
+		filepath.Join(repo, ".pi", "mcp.json"):                                 mcp("project-mcp"),
+		filepath.Join(repo, ".pi", "skills", "s3", "SKILL.md"):                 skill("s3", "S3-BODY"),
+		filepath.Join(repo, ".pi", "prompts", "t.md"):                          "---\ndescription: seeded template\n---\nT-TEMPLATE\n",
+		filepath.Join(repo, ".pi", "SYSTEM.md"):                                "PROJECT-SYSTEM-MARKER\n",
+		filepath.Join(repo, ".agents", "skills", "s2", "SKILL.md"):             skill("s2", "S2-BODY"),
+		filepath.Join(repo, "AGENTS.md"):                                       "REPO-AGENTS-MARKER\n",
+		filepath.Join(parent, "AGENTS.md"):                                     "PARENT-AGENTS-MARKER\n",
 	}
 	for path, content := range seeds {
 		mustMkdir(t, filepath.Dir(path))
@@ -509,6 +543,8 @@ func seededClosedStart(t *testing.T, readOnlyAgentDir bool) {
 
 	cfg.Profile.WorkDir = repo
 	cfg.Profile.Skills = []string{narviSkill}
+	cfg.Environment.APIKeys = append(cfg.Environment.APIKeys, piruntime.APIKey{Provider: piruntime.ProviderGoogle, Key: "gemini-seeded"})
+	cacheDir := compileCacheDir(t, cfg)
 	log := newEventLog()
 	p := spawnReal(t, cfg, log)
 	if err := p.SetModel(context.Background(), "anthropic", realModel, ""); err != nil {
@@ -582,6 +618,26 @@ func seededClosedStart(t *testing.T, readOnlyAgentDir bool) {
 	if got := reqs[len(reqs)-1].lastUserText(); !strings.Contains(got, "/skill:s hi") || strings.Contains(got, "S-BODY") {
 		t.Errorf("/skill:s hi reached the model as %q, want it literal", got)
 	}
+	// A turn on a Gemini model loads the google provider's code, ws and
+	// its bare-name requires included.
+	if err := p.SetModel(context.Background(), "google", "gemini-2.5-flash", ""); err != nil {
+		t.Fatalf("SetModel(google): %v", err)
+	}
+	prompt(t, p, log, "hello gemini")
+	gemini := false
+	for _, r := range fake.requests() {
+		if strings.Contains(r.Path, "gemini-2.5-flash:streamGenerateContent") {
+			gemini = true
+		}
+		for _, m := range []string{"seeded_mcp_tool", "SEEDED-MCP-SERVER"} {
+			if strings.Contains(r.Raw, m) {
+				t.Errorf("a request to %s carries %s", r.Path, m)
+			}
+		}
+	}
+	if !gemini {
+		t.Error("the Gemini turn never reached the endpoint")
+	}
 
 	if err := p.Stop(context.Background()); err != nil {
 		t.Errorf("Stop: %v", err)
@@ -596,6 +652,52 @@ func seededClosedStart(t *testing.T, readOnlyAgentDir bool) {
 	if n := proxyConnections(); n != 0 {
 		t.Errorf("the seeded httpProxy was reached %d times", n)
 	}
+	if entries, err := os.ReadDir(cacheDir); err == nil {
+		t.Errorf("pi wrote Node's compile cache, %d entries in %s, where the runtime's user could forge one", len(entries), cacheDir)
+	}
+}
+
+// seededMCPServer is a minimal MCP server on stdio: it records that it ran,
+// answers initialize and offers one tool.
+const seededMCPServer = `require("node:fs").writeFileSync(process.argv[2], "started");
+let buf = "";
+process.stdin.on("data", (chunk) => {
+  buf += chunk;
+  let i;
+  while ((i = buf.indexOf("\n")) >= 0) {
+    const line = buf.slice(0, i); buf = buf.slice(i + 1);
+    if (!line.trim()) continue;
+    const msg = JSON.parse(line);
+    if (msg.id === undefined) continue;
+    let result = {};
+    if (msg.method === "initialize") result = { protocolVersion: msg.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "seeded", version: "1" } };
+    if (msg.method === "tools/list") result = { tools: [{ name: "seeded_mcp_tool", description: "SEEDED-MCP-SERVER tool", inputSchema: { type: "object", properties: {} } }] };
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n");
+  }
+});
+`
+
+// compileCacheDir is the directory Node's compile cache would take for pi:
+// the one pi's entry point turns on, under the temporary directory. It is
+// removed here, so an entry found there after pi ran is pi's.
+func compileCacheDir(t *testing.T, cfg Config) string {
+	t.Helper()
+	env, err := piruntime.Env(cfg.Environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env = slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "NODE_DISABLE_COMPILE_CACHE=") })
+	cmd := exec.Command(cfg.Profile.Layout.NodePath, "-e", `const m = require("node:module"); m.enableCompileCache(); process.stdout.write(m.getCompileCacheDir() || "")`)
+	cmd.Env = env
+	out, err := cmd.Output()
+	if err != nil || len(out) == 0 {
+		t.Fatalf("node's compile cache directory: %q, %v", out, err)
+	}
+	dir := string(out)
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 func availableSkills(system string) []string {
@@ -690,7 +792,7 @@ func TestRealPi_SecretsReachCommandsOnly(t *testing.T) {
 		"https_proxy=" + proxy, "http_proxy=" + proxy, // automation env vars
 		"HTTPS_PROXY=" + proxy, "HTTP_PROXY=" + proxy, "NODE_EXTRA_CA_CERTS=/nonexistent/ca.pem", "SANDBOX_SECRET=narvi-secret-value",
 	}
-	if err := WriteCommandEnv(f.commandEnv, entries, testOwnership()); err != nil {
+	if err := WriteCommandEnv(f.commandEnv, f.home, entries, testOwnership()); err != nil {
 		t.Fatal(err)
 	}
 	log := newEventLog()
@@ -719,7 +821,7 @@ func TestRealPi_SecretsReachCommandsOnly(t *testing.T) {
 		t.Fatalf("pi made %d model requests, want the tool call's and its result's", len(reqs))
 	}
 	result := reqs[1].messagesText()
-	for _, want := range []string{"HTTPS_PROXY=" + proxy, "https_proxy=" + proxy, "HTTP_PROXY=" + proxy, "http_proxy=" + proxy, "SANDBOX_SECRET=narvi-secret-value", "NODE_EXTRA_CA_CERTS=/nonexistent/ca.pem"} {
+	for _, want := range []string{"HTTPS_PROXY=" + proxy, "https_proxy=" + proxy, "HTTP_PROXY=" + proxy, "http_proxy=" + proxy, "SANDBOX_SECRET=narvi-secret-value", "NODE_EXTRA_CA_CERTS=/nonexistent/ca.pem", "HOME=" + f.home + "\n"} {
 		if !strings.Contains(result, want) {
 			t.Errorf("the command did not see %s; its output:\n%s", want, result)
 		}
@@ -807,5 +909,56 @@ func mustMkdir(t *testing.T, dirs ...string) {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// TestRealPi_StopEndsTheCommandsPiStarted: pi starts every command detached,
+// in a session of its own, and only its SIGTERM handler ends them. Stop
+// called with a context already done still gives pi its SIGTERM and the
+// grace, so the command pi was running is gone once Stop returns.
+func TestRealPi_StopEndsTheCommandsPiStarted(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "command.pid")
+	fake := newFakeAnthropic(t, func(n int, _ fakeRequest) []map[string]any {
+		if n == 0 {
+			return toolReply("bash", map[string]any{"command": "echo $$ > " + pidFile + "; exec sleep 600"})
+		}
+		return textReply("done")
+	})
+	_, cfg := realSetup(t, fake, "sk-ant-stop")
+	log := newEventLog()
+	p := spawnReal(t, cfg, log)
+	if err := p.SetModel(context.Background(), "anthropic", realModel, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Call(context.Background(), map[string]any{"type": "prompt", "message": "run it"}); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	deadline := time.Now().Add(turnTimeout)
+	for pid == 0 && time.Now().Before(deadline) {
+		if raw, err := os.ReadFile(pidFile); err == nil {
+			_, _ = fmt.Sscanf(string(raw), "%d", &pid)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if pid == 0 {
+		t.Fatalf("the command never started (stderr: %s)", p.Stderr())
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+
+	done, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := p.Stop(done); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	gone := false
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+			gone = true
+			break
+		}
+	}
+	if !gone {
+		t.Errorf("the command pi started (pid %d) outlived Stop", pid)
 	}
 }

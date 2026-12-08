@@ -31,6 +31,13 @@ const (
 	// AuthPath is the file the agent directory's auth.json symlink names.
 	// It holds {} and never a credential: keys reach pi by environment.
 	AuthPath = AuthDir + "/auth.json"
+	// HomePath is pi's own HOME, apart from the runtime's: root-owned,
+	// empty and read-only, recreated before every spawn, so nothing the
+	// runtime's user writes under its own home (a module Node would load
+	// from ~/.node_modules, an .npmrc, ~/.agents) reaches pi's process.
+	// The commands pi runs get the runtime's home back from the command
+	// environment file.
+	HomePath = RunDir + "/home"
 )
 
 // Layout is where a pi installation's files are. ImageLayout is the
@@ -219,7 +226,8 @@ type APIKey struct {
 
 // Environment is what pi's process environment is built from.
 type Environment struct {
-	// Home is the runtime's home directory.
+	// Home is pi's own HOME, HomePath in the image: never the runtime's
+	// home, which the runtime's user writes.
 	Home string
 	// CommandEnvPath is the file BASH_ENV names.
 	CommandEnvPath string
@@ -229,10 +237,17 @@ type Environment struct {
 }
 
 // Env returns pi's process environment, built from nothing: PATH, HOME,
-// LANG, BASH_ENV, pi's two offline switches, and one key variable per
-// delivered API key. Nothing else ever reaches pi's own process: no
-// sandbox secret, automation env var, proxy variable or NODE_* variable,
-// whatever the sandbox agent's own environment holds.
+// LANG, BASH_ENV, pi's two offline switches, the switch that turns Node's
+// compile cache off, and one key variable per delivered API key. Nothing
+// else ever reaches pi's own process: no sandbox secret, automation env
+// var, proxy variable or other NODE_* variable, whatever the sandbox
+// agent's own environment holds.
+//
+// NODE_DISABLE_COMPILE_CACHE is the one NODE_* variable, recorded as an
+// exception in docs/DECISIONS.md: pi's entry point turns Node's compile
+// cache on, and Node keeps it under the temporary directory, in a
+// directory the runtime's user creates and owns, so a forged entry would
+// run in place of pi's own code, the version check included.
 func Env(e Environment) ([]string, error) {
 	var problems []error
 	add := func(format string, args ...any) {
@@ -271,6 +286,7 @@ func Env(e Environment) ([]string, error) {
 		"BASH_ENV=" + e.CommandEnvPath,
 		"PI_OFFLINE=1",
 		"PI_SKIP_VERSION_CHECK=1",
+		"NODE_DISABLE_COMPILE_CACHE=1",
 	}
 	return append(env, keys...), nil
 }

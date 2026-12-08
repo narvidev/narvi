@@ -10,7 +10,7 @@ import (
 )
 
 func TestCommandEnv_Golden(t *testing.T) {
-	got, err := commandEnv([]string{"API_TOKEN=s3cr'et", "https_proxy=http://proxy:3128", "MULTI=a\nb"})
+	got, err := commandEnv("/home/run'time", []string{"API_TOKEN=s3cr'et", "https_proxy=http://proxy:3128", "MULTI=a\nb"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,6 +21,7 @@ export API_TOKEN='s3cr'\''et'
 export https_proxy='http://proxy:3128'
 export MULTI='a
 b'
+export HOME='/home/run'\''time'
 unset ANTHROPIC_API_KEY GEMINI_API_KEY OPENAI_API_KEY
 fi
 `
@@ -36,19 +37,25 @@ func TestCommandEnv_Refuses(t *testing.T) {
 		{"no =", "NAME", "NAME=VALUE"},
 		{"a name bash cannot export", "A-B=x", "NAME=VALUE"},
 		{"a name starting with a digit", "1A=x", "NAME=VALUE"},
-		{"the guard", "NARVI_PI_COMMAND_ENV=", "guard"},
+		{"the guard", "NARVI_PI_COMMAND_ENV=", "sets itself"},
+		{"HOME", "HOME=/tmp", "sets itself"},
 		{"a NUL", "A=x\x00y", "NUL"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := commandEnv([]string{tt.entry})
+			_, err := commandEnv("/home/runtime", []string{tt.entry})
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("commandEnv(%q) error = %v, want one naming %q", tt.entry, err, tt.want)
 			}
 		})
 	}
-	if _, err := commandEnv([]string{"A-B=topsecret"}); err == nil || strings.Contains(err.Error(), "topsecret") {
+	if _, err := commandEnv("/home/runtime", []string{"A-B=topsecret"}); err == nil || strings.Contains(err.Error(), "topsecret") {
 		t.Errorf("a refusal leaks the value: %v", err)
+	}
+	for _, home := range []string{"", "home", "/home/../etc"} {
+		if _, err := commandEnv(home, nil); err == nil {
+			t.Errorf("commandEnv accepted the runtime home %q", home)
+		}
 	}
 }
 
@@ -70,13 +77,13 @@ func TestCommandEnv_BashReadsIt(t *testing.T) {
 		entries = append(entries, name+"="+values[name])
 	}
 	path := filepath.Join(t.TempDir(), "command-env.sh")
-	if err := WriteCommandEnv(path, entries, testOwnership()); err != nil {
+	if err := WriteCommandEnv(path, "/home/runtime", entries, testOwnership()); err != nil {
 		t.Fatal(err)
 	}
 	run := func(script string) string {
 		t.Helper()
 		cmd := exec.Command(bash, "-c", script)
-		cmd.Env = []string{"PATH=/usr/bin:/bin", "BASH_ENV=" + path, "ANTHROPIC_API_KEY=sk-ant", "OPENAI_API_KEY=sk-oai", "GEMINI_API_KEY=g"}
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/run/narvi/pi/home", "BASH_ENV=" + path, "ANTHROPIC_API_KEY=sk-ant", "OPENAI_API_KEY=sk-oai", "GEMINI_API_KEY=g"}
 		var out, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &stderr
 		if err := cmd.Run(); err != nil {
@@ -92,6 +99,9 @@ func TestCommandEnv_BashReadsIt(t *testing.T) {
 	if got := run(`printf '%s|%s|%s' "${ANTHROPIC_API_KEY-unset}" "${OPENAI_API_KEY-unset}" "${GEMINI_API_KEY-unset}"`); got != "unset|unset|unset" {
 		t.Errorf("a command sees a provider key: %q", got)
 	}
+	if got := run(`printf %s "$HOME"`); got != "/home/runtime" {
+		t.Errorf("a command's HOME = %q, want the runtime's home", got)
+	}
 	if got := run(`export QUOTE=changed; bash -c 'printf %s "$QUOTE"'`); got != "changed" {
 		t.Errorf("a nested bash reset a script's own change: %q", got)
 	}
@@ -99,13 +109,13 @@ func TestCommandEnv_BashReadsIt(t *testing.T) {
 
 func TestWriteCommandEnv_OwnerAndMode(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run", "command-env.sh")
-	if err := WriteCommandEnv(path, []string{"A=b"}, testOwnership()); err != nil {
+	if err := WriteCommandEnv(path, "/home/runtime", []string{"A=b"}, testOwnership()); err != nil {
 		t.Fatal(err)
 	}
 	if err := checkRootReadable("command environment file", path, testOwnership()); err != nil {
 		t.Error(err)
 	}
-	if err := WriteCommandEnv(path, []string{"bad name=x"}, testOwnership()); err == nil {
+	if err := WriteCommandEnv(path, "/home/runtime", []string{"bad name=x"}, testOwnership()); err == nil {
 		t.Error("WriteCommandEnv wrote an entry bash cannot export")
 	}
 	raw, err := os.ReadFile(path)

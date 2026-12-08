@@ -2,6 +2,7 @@ package piproc
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -20,14 +21,16 @@ var shellName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // WriteCommandEnv writes the file BASH_ENV names in pi's environment
 // (piruntime.CommandEnvPath in the image): entries, "NAME=VALUE" each, as
-// the commands pi runs see them, and pi's own provider keys unset. entries
+// the commands pi runs see them, HOME set back to runtimeHome, the runtime's
+// own home (pi's process runs with an empty one of its own), and pi's own
+// provider keys unset. entries
 // is what reached OpenCode's commands before pi (automation env vars, then
 // sandbox secrets, cloud identity and kubeconfig, a later entry winning),
 // without OpenCode's config. The file is root-owned and readable by the
 // runtime's group only. It is a guard against a command printing a key,
 // not a boundary: pi and its commands share a user (docs/DECISIONS.md).
-func WriteCommandEnv(path string, entries []string, own Ownership) error {
-	data, err := commandEnv(entries)
+func WriteCommandEnv(path, runtimeHome string, entries []string, own Ownership) error {
+	data, err := commandEnv(runtimeHome, entries)
 	if err != nil {
 		return err
 	}
@@ -35,7 +38,10 @@ func WriteCommandEnv(path string, entries []string, own Ownership) error {
 }
 
 // commandEnv renders the command environment file.
-func commandEnv(entries []string) ([]byte, error) {
+func commandEnv(runtimeHome string, entries []string) ([]byte, error) {
+	if !filepath.IsAbs(runtimeHome) || filepath.Clean(runtimeHome) != runtimeHome {
+		return nil, fmt.Errorf("piproc: the runtime's home %q is not a clean absolute path", runtimeHome)
+	}
 	var b strings.Builder
 	b.WriteString("# Written by the sandbox agent before pi starts; every bash pi runs reads it through BASH_ENV.\n")
 	fmt.Fprintf(&b, "if [ -z \"${%s:-}\" ]; then\n", commandEnvGuard)
@@ -45,13 +51,14 @@ func commandEnv(entries []string) ([]byte, error) {
 		switch {
 		case !ok || !shellName.MatchString(name):
 			return nil, fmt.Errorf("piproc: command environment entry %q is not NAME=VALUE with a name bash can export", redactEntry(entry))
-		case name == commandEnvGuard:
-			return nil, fmt.Errorf("piproc: command environment entry names the guard %s", commandEnvGuard)
+		case name == commandEnvGuard || name == "HOME":
+			return nil, fmt.Errorf("piproc: command environment entry names %s, which this file sets itself", name)
 		case strings.ContainsRune(value, 0):
 			return nil, fmt.Errorf("piproc: command environment entry %s holds a NUL", name)
 		}
 		fmt.Fprintf(&b, "export %s=%s\n", name, shellQuote(value))
 	}
+	fmt.Fprintf(&b, "export HOME=%s\n", shellQuote(runtimeHome))
 	fmt.Fprintf(&b, "unset %s\n", strings.Join(piruntime.KeyEnvNames(), " "))
 	b.WriteString("fi\n")
 	return []byte(b.String()), nil

@@ -158,7 +158,7 @@ func TestArgs_SkillBesideTheWorkingDirectory(t *testing.T) {
 
 func testEnvironment() Environment {
 	return Environment{
-		Home:           "/home/runtime",
+		Home:           HomePath,
 		CommandEnvPath: CommandEnvPath,
 		APIKeys: []APIKey{
 			{Provider: ProviderOpenAI, Key: "sk-openai"},
@@ -190,11 +190,12 @@ func TestEnv_ExactlyTheAllowlist(t *testing.T) {
 	}
 	base := []string{
 		"PATH=" + DefaultPath,
-		"HOME=/home/runtime",
+		"HOME=" + HomePath,
 		"LANG=C.UTF-8",
 		"BASH_ENV=" + CommandEnvPath,
 		"PI_OFFLINE=1",
 		"PI_SKIP_VERSION_CHECK=1",
+		"NODE_DISABLE_COMPILE_CACHE=1",
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -251,7 +252,7 @@ func TestKeyEnvNames(t *testing.T) {
 // TestRunPaths: everything the sandbox agent writes for pi is under RunDir,
 // and the auth file under the one directory the runtime's user owns.
 func TestRunPaths(t *testing.T) {
-	for _, p := range []string{InstructionsPath, CommandEnvPath, AuthDir} {
+	for _, p := range []string{InstructionsPath, CommandEnvPath, AuthDir, HomePath} {
 		if !cleanAbs(p) || !within(RunDir, p) || p == RunDir {
 			t.Errorf("%s is not a clean path under %s", p, RunDir)
 		}

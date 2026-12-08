@@ -16,12 +16,12 @@ func testOwnership() Ownership {
 }
 
 // fixture is one spawn's directories, laid out as the image lays them out:
-// a run directory holding the instructions, the command environment file
-// and the auth directory, an agent directory whose auth.json links into
-// it, a working directory and a runtime home.
+// a run directory holding the instructions, the command environment file,
+// the auth directory and pi's own HOME, an agent directory whose auth.json
+// links into it, a working directory and the runtime's home.
 type fixture struct {
-	root, runDir, authDir, agentDir, workDir, home, sessionDir string
-	instructions, commandEnv                                   string
+	root, runDir, authDir, piHome, agentDir, workDir, home, sessionDir string
+	instructions, commandEnv                                           string
 }
 
 func newFixture(t *testing.T) fixture {
@@ -41,6 +41,7 @@ func newFixture(t *testing.T) fixture {
 		home:     filepath.Join(root, "home"),
 	}
 	f.authDir = filepath.Join(f.runDir, "auth")
+	f.piHome = filepath.Join(f.runDir, "home")
 	f.sessionDir = filepath.Join(f.home, "pi-sessions")
 	f.instructions = filepath.Join(f.runDir, "instructions.md")
 	f.commandEnv = filepath.Join(f.runDir, "command-env.sh")
@@ -55,7 +56,7 @@ func newFixture(t *testing.T) fixture {
 	if err := WriteInstructions(f.instructions, []byte("Narvi instructions marker NARVI-INSTR-7f3.\n"), testOwnership()); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteCommandEnv(f.commandEnv, nil, testOwnership()); err != nil {
+	if err := WriteCommandEnv(f.commandEnv, f.home, nil, testOwnership()); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -77,7 +78,7 @@ func (f fixture) config(layout piruntime.Layout, pin piruntime.Pinned, sessionID
 			InstructionsPath: f.instructions,
 			Tools:            []string{"read", "bash"},
 		},
-		Environment: piruntime.Environment{Home: f.home, CommandEnvPath: f.commandEnv, APIKeys: keys},
+		Environment: piruntime.Environment{Home: f.piHome, CommandEnvPath: f.commandEnv, APIKeys: keys},
 		Pin:         pin,
 		AuthDir:     f.authDir,
 		Ownership:   testOwnership(),

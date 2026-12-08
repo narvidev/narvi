@@ -128,49 +128,70 @@ func checkSkill(path string, own Ownership) error {
 	return nil
 }
 
+// afterSessionMkdir runs between the session directory's creation and the
+// opening that hands it over. A test replaces it to play the runtime's user
+// rearranging its home in that window; it does nothing otherwise.
+var afterSessionMkdir = func(string) {}
+
 // prepareSessionDir creates the session directory, the runtime user's
 // alone, or checks the one already there. Its parent is the runtime's
-// home, which that user can rearrange, so nothing here follows a link or
-// changes the mode of a path it did not just create.
+// home, which that user can rearrange at any moment, so nothing here acts
+// on the path after creating it: the directory is opened without following
+// a link, checked and handed over through that descriptor, and a directory
+// this call made must still be root's when it is opened, or someone else
+// put it there.
 func prepareSessionDir(path string, own Ownership) error {
-	err := os.Mkdir(path, runtimeOnlyDir)
-	switch {
+	created := false
+	switch err := os.Mkdir(path, runtimeOnlyDir); {
 	case err == nil:
-		if err := os.Lchown(path, own.RuntimeUID, own.RuntimeGID); err != nil {
-			return fmt.Errorf("piproc: session directory %s: %w", path, err)
-		}
+		created = true
+		afterSessionMkdir(path)
 	case !errors.Is(err, fs.ErrExist):
 		return fmt.Errorf("piproc: session directory %s: %w", path, err)
 	}
-	info, err := os.Lstat(path)
+	d, err := openDirNoFollow(path)
+	if err != nil {
+		return fmt.Errorf("%w: session directory %s is not a directory: %w", ErrFileCheck, path, err)
+	}
+	defer func() { _ = d.Close() }()
+	info, err := d.Stat()
 	if err != nil {
 		return fmt.Errorf("%w: session directory: %w", ErrFileCheck, err)
 	}
 	uid, _ := owner(info)
+	wantUID := own.RuntimeUID
+	if created {
+		wantUID = own.RootUID
+	}
 	switch {
 	case !info.IsDir():
 		return fmt.Errorf("%w: session directory %s is not a directory", ErrFileCheck, path)
-	case uid != own.RuntimeUID:
-		return fmt.Errorf("%w: session directory %s is owned by uid %d, want %d", ErrFileCheck, path, uid, own.RuntimeUID)
+	case uid != wantUID:
+		return fmt.Errorf("%w: session directory %s is owned by uid %d, want %d", ErrFileCheck, path, uid, wantUID)
 	case info.Mode().Perm() != runtimeOnlyDir:
 		return fmt.Errorf("%w: session directory %s has mode %o, want %o", ErrFileCheck, path, info.Mode().Perm(), runtimeOnlyDir)
+	}
+	if created {
+		if err := d.Chown(own.RuntimeUID, own.RuntimeGID); err != nil {
+			return fmt.Errorf("piproc: session directory %s: %w", path, err)
+		}
 	}
 	return nil
 }
 
 // resetAuth recreates dir holding an auth.json of {}: removed with
 // whatever pi or a command left in it, recreated, the file written and
-// given to the runtime's user first, the directory last, so that user
-// never holds the directory before the file is in place. pi takes its lock
-// by creating auth.json.lock beside the file, which is why the directory
-// is the runtime user's. dir's parent must be root's.
+// given to the runtime's user first, the directory last, through its
+// descriptor, so that user never holds the directory before the file is in
+// place. pi takes its lock by creating auth.json.lock beside the file,
+// which is why the directory is the runtime user's. dir's parent must be
+// root's and writable by nobody else.
 func resetAuth(dir string, own Ownership) error {
-	if err := os.RemoveAll(dir); err != nil {
-		return fmt.Errorf("piproc: reset %s: %w", dir, err)
+	d, err := recreateRootDir(dir, own)
+	if err != nil {
+		return err
 	}
-	if err := os.Mkdir(dir, runtimeOnlyDir); err != nil {
-		return fmt.Errorf("piproc: reset %s: %w", dir, err)
-	}
+	defer func() { _ = d.Close() }()
 	path := filepath.Join(dir, authFileName)
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, runtimeOnlyFile)
 	if err != nil {
@@ -184,12 +205,73 @@ func resetAuth(dir string, own Ownership) error {
 		err = closeErr
 	}
 	if err == nil {
-		err = os.Lchown(dir, own.RuntimeUID, own.RuntimeGID)
+		err = d.Chown(own.RuntimeUID, own.RuntimeGID)
 	}
 	if err != nil {
 		return fmt.Errorf("piproc: reset %s: %w", path, err)
 	}
 	return nil
+}
+
+// resetPiHome recreates pi's own HOME empty, root-owned and read-only
+// (0555), so nothing anyone left there, and nothing the runtime's user
+// writes under its own home, is read or loaded by pi or the commands it
+// starts for itself. dir's parent must be root's and writable by nobody
+// else.
+func resetPiHome(dir string, own Ownership) error {
+	d, err := recreateRootDir(dir, own)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	err = d.Chown(own.RootUID, own.RuntimeGID)
+	if err == nil {
+		err = d.Chmod(piHomeMode)
+	}
+	if err != nil {
+		return fmt.Errorf("piproc: reset %s: %w", dir, err)
+	}
+	return nil
+}
+
+// piHomeMode is pi's own HOME: anyone may enter it, nobody may write it.
+const piHomeMode fs.FileMode = 0o555
+
+// recreateRootDir removes dir with everything in it, without following a
+// link, makes it again root's and private, and returns it opened without
+// following a link, checked to be the directory just made. dir's parent
+// must be a directory owned by root that nobody else can write, so no one
+// can swap dir between these steps.
+func recreateRootDir(dir string, own Ownership) (*os.File, error) {
+	parent := filepath.Dir(dir)
+	info, err := os.Lstat(parent)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrFileCheck, parent, err)
+	}
+	if uid, _ := owner(info); !info.IsDir() || uid != own.RootUID || info.Mode().Perm()&0o022 != 0 {
+		return nil, fmt.Errorf("%w: %s is not a directory only root can write (owner %d, mode %o)", ErrFileCheck, parent, uid, info.Mode().Perm())
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return nil, fmt.Errorf("piproc: reset %s: %w", dir, err)
+	}
+	if err := os.Mkdir(dir, runtimeOnlyDir); err != nil {
+		return nil, fmt.Errorf("piproc: reset %s: %w", dir, err)
+	}
+	d, err := openDirNoFollow(dir)
+	if err != nil {
+		return nil, fmt.Errorf("piproc: reset %s: %w", dir, err)
+	}
+	info, err = d.Stat()
+	if uid, _ := owner(info); err != nil || !info.IsDir() || uid != own.RootUID {
+		_ = d.Close()
+		return nil, fmt.Errorf("%w: %s is not the directory just made", ErrFileCheck, dir)
+	}
+	return d, nil
+}
+
+// openDirNoFollow opens path, which must be a directory and not a link.
+func openDirNoFollow(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 }
 
 // owner returns a file's uid and gid, or -1 for both where the platform
