@@ -31,6 +31,8 @@ func validInput() reviewpost.VerdictInput {
 			AdequacyExplanation: "The PR body accurately describes the retry helper this diff adds.",
 		},
 		FactCheck: reviewpost.FactCheckDone,
+		// The server's count, read from the store: nothing open.
+		OpenFindings: review.OpenFindings{Known: true},
 	}
 }
 
@@ -1073,5 +1075,135 @@ func TestValidateVerdictInput_LengthCapsCheckedLastAmongExisting(t *testing.T) {
 	err := reviewpost.ValidateVerdictInput(in)
 	if !errors.Is(err, reviewpost.ErrInvalidRiskLevel) {
 		t.Errorf("ValidateVerdictInput() = %v, want %v (riskLevel checked before the length caps)", err, reviewpost.ErrInvalidRiskLevel)
+	}
+}
+
+// TestBuildVerdict_OpenHighFindingOnLowVerdict is the open-findings exit
+// fixture at BuildVerdict: a verdict the reviewer rated low, with one open high
+// finding counted by the server, is needs_human with that finding as its
+// one blocker, its risk is high with the reported low kept beside it, and
+// the label and formal review agree: review:high-risk, a COMMENT, and
+// REQUEST_CHANGES only for a repository that opted into blockOnHighRisk.
+func TestBuildVerdict_OpenHighFindingOnLowVerdict(t *testing.T) {
+	in := validInput()
+	in.RiskLevel = review.RiskLevelLow
+	in.OpenFindings = review.OpenFindings{Known: true, High: 1}
+
+	verdict, assessment := reviewpost.BuildVerdict(in)
+
+	if verdict.Shippable != review.ShippableNeedsHuman || assessment.Class() != review.ShippableNeedsHuman {
+		t.Errorf("Shippable = %q (assessment %q), want %q", verdict.Shippable, assessment.Class(), review.ShippableNeedsHuman)
+	}
+	wantBlockers := []review.Blocker{{Input: review.ShippableInputOpenFindings, Value: "1 high", Level: review.ShippableNeedsHuman}}
+	if got := assessment.Blockers(); !reflect.DeepEqual(got, wantBlockers) {
+		t.Errorf("Blockers() = %+v, want %+v", got, wantBlockers)
+	}
+	if verdict.RiskLevel != review.RiskLevelHigh || verdict.ReportedRiskLevel != review.RiskLevelLow {
+		t.Errorf("RiskLevel = %q, ReportedRiskLevel = %q; want high, low", verdict.RiskLevel, verdict.ReportedRiskLevel)
+	}
+	if got := reviewpost.RiskLabel(verdict.RiskLevel); got != reviewpost.LabelHighRisk {
+		t.Errorf("RiskLabel(verdict.RiskLevel) = %q, want %q", got, reviewpost.LabelHighRisk)
+	}
+	if got := reviewpost.ComputeFormalReviewEvent(verdict.Shippable, verdict.RiskLevel, false); got != reviewpost.FormalReviewEventComment {
+		t.Errorf("formal review event without blockOnHighRisk = %q, want %q", got, reviewpost.FormalReviewEventComment)
+	}
+	if got := reviewpost.ComputeFormalReviewEvent(verdict.Shippable, verdict.RiskLevel, true); got != reviewpost.FormalReviewEventRequestChanges {
+		t.Errorf("formal review event with blockOnHighRisk = %q, want %q", got, reviewpost.FormalReviewEventRequestChanges)
+	}
+}
+
+// TestBuildVerdict_UnsetOpenFindingsFailsConservative proves a caller that
+// forgets the server's count cannot get auto: OpenFindings' zero value is
+// "not read", which forces needs_human with an "unread" blocker and reads
+// as high risk, so the class is never laxer than eligibility's own count.
+func TestBuildVerdict_UnsetOpenFindingsFailsConservative(t *testing.T) {
+	in := validInput()
+	in.OpenFindings = review.OpenFindings{}
+
+	verdict, assessment := reviewpost.BuildVerdict(in)
+
+	if verdict.Shippable != review.ShippableNeedsHuman {
+		t.Errorf("Shippable = %q, want %q for a count nobody read", verdict.Shippable, review.ShippableNeedsHuman)
+	}
+	wantBlockers := []review.Blocker{{Input: review.ShippableInputOpenFindings, Value: "unread", Level: review.ShippableNeedsHuman}}
+	if got := assessment.Blockers(); !reflect.DeepEqual(got, wantBlockers) {
+		t.Errorf("Blockers() = %+v, want %+v", got, wantBlockers)
+	}
+	if verdict.RiskLevel != review.RiskLevelHigh {
+		t.Errorf("RiskLevel = %q, want high for a count nobody read", verdict.RiskLevel)
+	}
+}
+
+// TestBuildVerdict_RiskIsRaisedNeverLowered pins the verdict's risk at its
+// one construction site: the reported risk raised by the open findings,
+// never lowered, with ReportedRiskLevel always the reviewer's own value.
+func TestBuildVerdict_RiskIsRaisedNeverLowered(t *testing.T) {
+	tests := []struct {
+		reported review.RiskLevel
+		findings review.OpenFindings
+		want     review.RiskLevel
+	}{
+		{review.RiskLevelLow, review.OpenFindings{Known: true}, review.RiskLevelLow},
+		{review.RiskLevelLow, review.OpenFindings{Known: true, Medium: 1}, review.RiskLevelMedium},
+		{review.RiskLevelMedium, review.OpenFindings{Known: true, Low: 3}, review.RiskLevelMedium},
+		{review.RiskLevelHigh, review.OpenFindings{Known: true, Low: 1}, review.RiskLevelHigh},
+		{review.RiskLevelHigh, review.OpenFindings{Known: true}, review.RiskLevelHigh},
+	}
+	for _, tc := range tests {
+		in := validInput()
+		in.RiskLevel, in.OpenFindings = tc.reported, tc.findings
+		verdict, _ := reviewpost.BuildVerdict(in)
+		if verdict.RiskLevel != tc.want || verdict.ReportedRiskLevel != tc.reported {
+			t.Errorf("reported %q, findings %+v: RiskLevel = %q, ReportedRiskLevel = %q; want %q, %q", tc.reported, tc.findings, verdict.RiskLevel, verdict.ReportedRiskLevel, tc.want, tc.reported)
+		}
+	}
+}
+
+// TestBuildVerdict_ContestedPoints pins the contested-points blocker
+// (§26.1) on both paths: contested points that are non-blank after
+// trimming force needs_human with the blocker value "present", never the
+// reviewer's text; blank and whitespace-only contested points add nothing.
+func TestBuildVerdict_ContestedPoints(t *testing.T) {
+	const text = "The counter-reviewer holds that the retry masks a data race."
+	for _, depth := range []reviewtriage.ReviewDepth{reviewtriage.DepthDeep, reviewtriage.DepthLight} {
+		for _, tc := range []struct {
+			name      string
+			contested string
+			blocks    bool
+		}{
+			{"blank", "", false},
+			{"whitespace only", " \n\t ", false},
+			{"text", text, true},
+			{"text with surrounding whitespace", "\n  " + text + "  \n", true},
+		} {
+			in := validInput()
+			in.ReviewDepth = depth
+			if depth == reviewtriage.DepthDeep {
+				in.CounterReview = review.CounterReviewDone
+				in.CounterReviewCorroborated = true
+			}
+			in.Digest.ContestedPoints = tc.contested
+
+			verdict, assessment := reviewpost.BuildVerdict(in)
+
+			var want []review.Blocker
+			wantClass := review.ShippableAuto
+			if tc.blocks {
+				want = []review.Blocker{{Input: review.ShippableInputContestedPoints, Value: "present", Level: review.ShippableNeedsHuman}}
+				wantClass = review.ShippableNeedsHuman
+			}
+			if got := assessment.Blockers(); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s/%s: Blockers() = %+v, want %+v", depth, tc.name, got, want)
+			}
+			if verdict.Shippable != wantClass {
+				t.Errorf("%s/%s: Shippable = %q, want %q", depth, tc.name, verdict.Shippable, wantClass)
+			}
+			if verdict.RiskLevel != review.RiskLevelLow {
+				t.Errorf("%s/%s: RiskLevel = %q, want low: contested points never raise the risk", depth, tc.name, verdict.RiskLevel)
+			}
+			if got := reviewpost.HasContestedPoints(in.Digest); got != tc.blocks {
+				t.Errorf("%s/%s: HasContestedPoints() = %v, want %v", depth, tc.name, got, tc.blocks)
+			}
+		}
 	}
 }

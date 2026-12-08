@@ -1015,7 +1015,7 @@
             "medium",
             "high"
           ],
-          "description": "Matches internal/domain/review.RiskLevel's own three values exactly."
+          "description": "The reviewer's own overall risk, one of internal/domain/review.RiskLevel's three values. The server keeps it as the reported risk and derives the verdict's risk from it, raised to the highest severity among the pull request's open findings, never lowered (technical plan §26.2 as amended); the response's syncedLabel and formalReviewEvent follow the derived risk."
         },
         "premise": {
           "type": "string",
@@ -1422,7 +1422,7 @@
         },
         "syncedLabel": {
           "type": "string",
-          "description": "The review:*-risk label (internal/domain/reviewpost.RiskLabel) now reflecting this verdict's own RiskLevel on the pull request."
+          "description": "The review:*-risk label (internal/domain/reviewpost.RiskLabel) now reflecting this verdict's risk on the pull request: the risk the reviewer reported (riskLevel), raised to the highest severity among the pull request's open findings, never lowered (technical plan §26.2 as amended). A verdict rated low with an open high finding syncs review:high-risk."
         },
         "findingIdentityHashes": {
           "type": "array",
@@ -1662,7 +1662,8 @@
       "properties": {
         "riskLevel": {
           "type": "string",
-          "enum": ["low", "medium", "high"]
+          "enum": ["low", "medium", "high"],
+          "description": "The verdict's risk: the risk the reviewer reported, raised to the highest severity among the pull request's open findings when the verdict was posted, never lowered (technical plan §26.2 as amended, §26.1). The review:*-risk label and the formal review follow it. A verdict posted before open findings were counted carries the reported risk, which was then the same value."
         },
         "premise": {
           "type": "string",
@@ -1810,7 +1811,8 @@
         },
         "riskLevel": {
           "type": "string",
-          "enum": ["low", "medium", "high"]
+          "enum": ["low", "medium", "high"],
+          "description": "The verdict's risk: the risk the reviewer reported, raised to the highest severity among the pull request's open findings when the verdict was posted, never lowered (technical plan §26.2 as amended, §26.1). The review:*-risk label and the formal review follow it. A verdict posted before open findings were counted carries the reported risk, which was then the same value."
         },
         "shippable": {
           "type": "string",
@@ -6862,7 +6864,8 @@
             "low",
             "medium",
             "high"
-          ]
+          ],
+          "description": "The verdict's risk: the risk the reviewer reported, raised to the highest severity among the pull request's open findings when the verdict was posted, never lowered (technical plan §26.2 as amended, §26.1). The review:*-risk label and the formal review follow it. A verdict posted before open findings were counted carries the reported risk, which was then the same value."
         },
         "shippable": {
           "type": "string",
