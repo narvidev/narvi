@@ -1,0 +1,159 @@
+// Generates pi's model catalogue (technical plan §45.3; its shape is
+// recorded in docs/DECISIONS.md) from the bundled model data of the pi-ai
+// package pinned in piruntime/package-lock.json, with no network.
+//
+// Run by `make pi-catalog` on the pinned Node, after
+// `npm ci --ignore-scripts` in piruntime/:
+//
+//   node piruntime/catalog/generate.mjs internal/app/modelcatalog/snapshot.json
+//
+// CI regenerates the file and fails on any difference, so the catalogue is
+// never edited by hand. The levels come from pi-ai's own functions, never a
+// copy of its rules: `variants` is getSupportedThinkingLevels, in pi's
+// order, and `defaultLevel` is clampThinkingLevel(model, "medium"), since
+// pi's data records no default and set_model otherwise keeps the session's
+// current level. A model whose input or output price is not strictly
+// positive is unpriced, `cost: null`, never 0, so it never reads as free.
+// The output is stable: providers and models sorted by id, object keys
+// sorted, the `source` header first.
+
+import { readFileSync, writeFileSync } from "node:fs";
+import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
+import { getBuiltinModelDataGeneratedAt, getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
+
+const PACKAGE = "@earendil-works/pi-ai";
+
+// The providers Narvi delivers an API key for (technical plan §25.1).
+const PROVIDERS = ["anthropic", "google", "openai"];
+
+// The level a turn runs at when it names none, before clamping to the
+// model's own levels.
+const DEFAULT_LEVEL = "medium";
+
+function fail(message) {
+  throw new Error(`pi-catalog: ${message}`);
+}
+
+function isPositive(n) {
+  return Number.isFinite(n) && n > 0;
+}
+
+function isPrice(n) {
+  return Number.isFinite(n) && n >= 0;
+}
+
+// The installed package's own version: the lockfile's, after `npm ci`.
+function installedVersion() {
+  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.resolve(PACKAGE)), "utf8"));
+  if (manifest.name !== PACKAGE || typeof manifest.version !== "string") {
+    fail(`resolved ${manifest.name}@${manifest.version}, want ${PACKAGE}`);
+  }
+  return manifest.version;
+}
+
+function dataGeneratedAt() {
+  const ms = getBuiltinModelDataGeneratedAt();
+  if (!Number.isFinite(ms)) {
+    fail("the bundled model data records no generation time");
+  }
+  return new Date(ms).toISOString();
+}
+
+function tier(model, t) {
+  if (!Number.isInteger(t.inputTokensAbove) || t.inputTokensAbove <= 0) {
+    fail(`${model.provider}/${model.id}: a tier starts at ${t.inputTokensAbove} input tokens`);
+  }
+  if (!isPositive(t.input) || !isPositive(t.output) || !isPrice(t.cacheRead) || !isPrice(t.cacheWrite)) {
+    fail(`${model.provider}/${model.id}: the tier above ${t.inputTokensAbove} tokens is not priced`);
+  }
+  return {
+    inputTokensAbove: t.inputTokensAbove,
+    input: t.input,
+    output: t.output,
+    cacheRead: t.cacheRead,
+    cacheWrite: t.cacheWrite,
+  };
+}
+
+function cost(model) {
+  const c = model.cost ?? {};
+  if (!isPositive(c.input) || !isPositive(c.output)) {
+    return null;
+  }
+  if (!isPrice(c.cacheRead) || !isPrice(c.cacheWrite)) {
+    fail(`${model.provider}/${model.id}: cache prices ${c.cacheRead} and ${c.cacheWrite}`);
+  }
+  const out = { input: c.input, output: c.output, cacheRead: c.cacheRead, cacheWrite: c.cacheWrite };
+  const tiers = (c.tiers ?? []).map((t) => tier(model, t));
+  if (tiers.length > 0) {
+    out.tiers = tiers.sort((a, b) => a.inputTokensAbove - b.inputTokensAbove);
+  }
+  return out;
+}
+
+function entry(provider, model) {
+  if (model.type !== "chat") {
+    fail(`${provider}/${model.id} is a ${model.type} model, want chat models only`);
+  }
+  if (model.provider !== provider) {
+    fail(`${provider}/${model.id} names provider ${model.provider}`);
+  }
+  if (typeof model.id !== "string" || model.id === "" || typeof model.name !== "string") {
+    fail(`${provider}: a model without an id or a name`);
+  }
+  if (!Number.isInteger(model.contextWindow) || model.contextWindow <= 0) {
+    fail(`${provider}/${model.id}: context window ${model.contextWindow}`);
+  }
+  return {
+    id: model.id,
+    name: model.name,
+    contextWindow: model.contextWindow,
+    reasoning: model.reasoning === true,
+    toolCall: true,
+    variants: getSupportedThinkingLevels(model),
+    defaultLevel: clampThinkingLevel(model, DEFAULT_LEVEL),
+    cost: cost(model),
+  };
+}
+
+function providers() {
+  return PROVIDERS.map((id) => {
+    const models = getBuiltinModels(id).map((m) => entry(id, m));
+    if (models.length === 0) {
+      fail(`${id} has no chat model`);
+    }
+    models.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    for (let i = 1; i < models.length; i++) {
+      if (models[i].id === models[i - 1].id) {
+        fail(`${id}/${models[i].id} is listed twice`);
+      }
+    }
+    return { id, models };
+  });
+}
+
+// sortKeys returns value with every object's keys in sorted order; arrays
+// keep theirs.
+function sortKeys(value) {
+  if (Array.isArray(value)) {
+    return value.map(sortKeys);
+  }
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((k) => [k, sortKeys(value[k])]),
+    );
+  }
+  return value;
+}
+
+const output = process.argv[2];
+if (!output) {
+  fail("usage: node piruntime/catalog/generate.mjs <output path>");
+}
+const catalogue = {
+  source: sortKeys({ package: PACKAGE, version: installedVersion(), dataGeneratedAt: dataGeneratedAt() }),
+  providers: sortKeys(providers()),
+};
+writeFileSync(output, `${JSON.stringify(catalogue, null, 2)}\n`);

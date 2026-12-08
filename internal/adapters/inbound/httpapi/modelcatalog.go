@@ -56,7 +56,7 @@ func modelCatalogResponse(providers []modelcatalog.Provider) restdtos.ModelCatal
 				// -- e.g. the TypeScript SDK -- would fail every
 				// narvi_list_models call). copyModel
 				// (internal/app/modelcatalog/catalog.go) turns even an
-				// explicit "variants": [] in snapshot.json into a nil
+				// explicit "variants": [] in opencode_snapshot.json into a nil
 				// slice; nonNilStrings undoes that here, at the one
 				// place this value crosses into the wire DTO.
 				Variants: nonNilStrings(m.Variants),
