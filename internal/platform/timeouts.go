@@ -963,8 +963,8 @@ type Timeouts struct {
 
 	// PiStopGrace is how long internal/sandboxagent/piproc's Stop waits after
 	// sending SIGTERM to pi's process group before it sends SIGKILL, whatever
-	// the caller's context says, so pi's own handler can end the commands it
-	// started; pi's stdin is closed once it has exited, and the same bound
+	// the caller's context says, so pi's own handler can kill the process
+	// groups of the commands it started; pi's stdin is closed once it has exited, and the same bound
 	// caps the final read of its output. A rotation waits for the exit
 	// before the next spawn. Not specified; chosen as 10s.
 	PiStopGrace time.Duration

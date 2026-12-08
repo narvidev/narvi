@@ -234,6 +234,22 @@ func resetPiHome(dir string, own Ownership) error {
 	return nil
 }
 
+// resetPiTmp recreates pi's own TMPDIR empty and gives it to the runtime's
+// user (0700): pi writes temporary files there, and since a command pi
+// runs shares that user, nothing left there may outlive the process it was
+// written for. dir's parent must be root's and writable by nobody else.
+func resetPiTmp(dir string, own Ownership) error {
+	d, err := recreateRootDir(dir, own)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	if err := d.Chown(own.RuntimeUID, own.RuntimeGID); err != nil {
+		return fmt.Errorf("piproc: reset %s: %w", dir, err)
+	}
+	return nil
+}
+
 // piHomeMode is pi's own HOME: anyone may enter it, nobody may write it.
 const piHomeMode fs.FileMode = 0o555
 

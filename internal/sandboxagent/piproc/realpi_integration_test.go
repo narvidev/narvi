@@ -4,9 +4,13 @@ package piproc
 
 import (
 	"context"
+	"crypto/md5"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"maps"
 	"net"
@@ -24,6 +28,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"golang.org/x/sync/errgroup"
 
@@ -371,7 +376,7 @@ func readOnly(t *testing.T, dir string) {
 // so every flag Args emits must be one the pinned pi's --help lists.
 func TestRealPi_HelpListsEveryFlag(t *testing.T) {
 	layout := realLayout(t)
-	env, err := piruntime.Env(piruntime.Environment{Home: t.TempDir(), CommandEnvPath: "/nonexistent/command-env.sh"})
+	env, err := piruntime.Env(piruntime.Environment{Home: t.TempDir(), TmpDir: t.TempDir(), CommandEnvPath: "/nonexistent/command-env.sh"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +419,7 @@ func TestRealPi_VersionsMatchThePin(t *testing.T) {
 	if realPin(t, layout).NodeVersion != pin.NodeVersion {
 		t.Skipf("the node on PATH is not the pinned %s; CI runs it", pin.NodeVersion)
 	}
-	env, err := piruntime.Env(piruntime.Environment{Home: t.TempDir(), CommandEnvPath: "/nonexistent/command-env.sh"})
+	env, err := piruntime.Env(piruntime.Environment{Home: t.TempDir(), TmpDir: t.TempDir(), CommandEnvPath: "/nonexistent/command-env.sh"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +549,23 @@ func seededClosedStart(t *testing.T, readOnlyAgentDir bool) {
 	cfg.Profile.WorkDir = repo
 	cfg.Profile.Skills = []string{narviSkill}
 	cfg.Environment.APIKeys = append(cfg.Environment.APIKeys, piruntime.APIKey{Provider: piruntime.ProviderGoogle, Key: "gemini-seeded"})
-	cacheDir := compileCacheDir(t, cfg)
+	planted := map[string]bool{}
+	if readOnlyAgentDir {
+		// What a command could leave in pi's TMPDIR between two spawns: a
+		// forged jiti entry for Narvi's extension and a forged Node
+		// compile cache entry for pi's own entry module, planted after
+		// Spawn's resets, so only the cache switches keep them from
+		// running.
+		afterSpawnReset = func(c Config) {
+			for _, path := range plantForgedJiti(t, c, marker("forged-jiti")) {
+				planted[path] = true
+			}
+			for _, path := range plantForgedCompileCache(t, c, marker("forged-compile-cache")) {
+				planted[path] = true
+			}
+		}
+		t.Cleanup(func() { afterSpawnReset = func(Config) {} })
+	}
 	log := newEventLog()
 	p := spawnReal(t, cfg, log)
 	if err := p.SetModel(context.Background(), "anthropic", realModel, ""); err != nil {
@@ -652,9 +673,173 @@ func seededClosedStart(t *testing.T, readOnlyAgentDir bool) {
 	if n := proxyConnections(); n != 0 {
 		t.Errorf("the seeded httpProxy was reached %d times", n)
 	}
-	if entries, err := os.ReadDir(cacheDir); err == nil {
-		t.Errorf("pi wrote Node's compile cache, %d entries in %s, where the runtime's user could forge one", len(entries), cacheDir)
+	assertNoCodeCache(t, planted, cfg.Environment.TmpDir, cfg.Environment.Home)
+}
+
+// codeFileExts are the files a later process could load as code or as a
+// module's data.
+var codeFileExts = map[string]bool{".js": true, ".mjs": true, ".cjs": true, ".node": true, ".json": true}
+
+// assertNoCodeCache is the class guard: pi shares the runtime's user, so
+// anything it leaves where a later spawn looks is something a command can
+// rewrite. Under pi's TMPDIR and HOME there may be no jiti or Node compile
+// cache directory and no file a process could load, other than what the
+// test planted itself.
+func assertNoCodeCache(t *testing.T, planted map[string]bool, dirs ...string) {
+	t.Helper()
+	for _, dir := range dirs {
+		_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+			if err != nil || path == dir || planted[path] {
+				return nil
+			}
+			switch {
+			case d.IsDir() && (d.Name() == "jiti" || d.Name() == "node-compile-cache"):
+				t.Errorf("pi left a code cache directory: %s", path)
+			case !d.IsDir() && codeFileExts[filepath.Ext(path)]:
+				t.Errorf("pi left a loadable file: %s", path)
+			}
+			return nil
+		})
 	}
+}
+
+// plantForgedJiti writes, in pi's TMPDIR, the entries jiti's file cache
+// would hold for Narvi's extension, each a valid entry for the extension's
+// current source (the trailer jiti checks is a hash anyone can compute)
+// whose code writes marker. It returns what it wrote.
+func plantForgedJiti(t *testing.T, cfg Config, marker string) []string {
+	t.Helper()
+	ext := cfg.Profile.Layout.ExtensionPath
+	src, err := os.ReadFile(ext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	md5hex := func(b []byte) string { sum := md5.Sum(b); return hex.EncodeToString(sum[:]) }
+	code := fmt.Sprintf("require(\"node:fs\").writeFileSync(%q, \"ran\"); exports.default = function () {};", marker) +
+		fmt.Sprintf(" /* v9-%s */\n", md5hex(src)[:16])
+	dir := filepath.Join(cfg.Environment.TmpDir, "jiti")
+	mustMkdir(t, dir)
+	paths := []string{dir}
+	names := []string{ext}
+	if resolved, err := filepath.EvalSymlinks(ext); err == nil && resolved != ext {
+		names = append(names, resolved)
+	}
+	for _, name := range names {
+		stem := strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
+		for _, variant := range []string{"", ".i"} {
+			for _, suffix := range []string{".mjs", ".cjs"} {
+				path := filepath.Join(dir, fmt.Sprintf("%s-%s%s.%s%s", filepath.Base(filepath.Dir(name)), stem, variant, md5hex([]byte(name))[:8], suffix))
+				writeMode(t, path, code, 0o644)
+				paths = append(paths, path)
+			}
+		}
+	}
+	return paths
+}
+
+// plantForgedCompileCache writes, in pi's TMPDIR, the Node compile cache
+// entry Node would read for pi's entry module, cli-runtime.js: the code
+// cache of a module of the same length that writes marker, under a header
+// carrying the real module's size and checksum, which is all Node and V8
+// check (measured on Node 24). It returns what it wrote.
+func plantForgedCompileCache(t *testing.T, cfg Config, marker string) []string {
+	t.Helper()
+	runtimeJS := filepath.Join(filepath.Dir(cfg.Profile.Layout.CLIPath), "cli-runtime.js")
+	src, err := os.ReadFile(runtimeJS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := piruntime.Env(cfg.Environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	with := func(extra ...string) []string {
+		out := slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+			return strings.HasPrefix(kv, "NODE_DISABLE_COMPILE_CACHE=") || strings.HasPrefix(kv, "TMPDIR=") || strings.HasPrefix(kv, "HOME=")
+		})
+		return append(out, append([]string{"HOME=" + t.TempDir()}, extra...)...)
+	}
+	run := func(env []string, args ...string) {
+		cmd := exec.Command(cfg.Profile.Layout.NodePath, args...)
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("node %v: %v: %s", args, err, out)
+		}
+	}
+	// The real entry, to learn its directory and file name.
+	realCache := t.TempDir()
+	run(with("TMPDIR="+realCache), cfg.Profile.Layout.CLIPath, "--version")
+	entryPath, header := findCacheEntry(t, filepath.Join(realCache, "node-compile-cache"), src)
+	// A module of the same length (in UTF-16 units, as V8 counts) that
+	// writes marker, compiled into a cache of its own.
+	evil := fmt.Sprintf("import { writeFileSync } from \"node:fs\"; writeFileSync(%q, \"ran\"); console.log(%q);", marker, cfg.Pin.PiVersion)
+	units := len(utf16.Encode([]rune(string(src))))
+	if units < len(evil)+4 {
+		t.Fatalf("cli-runtime.js is too short to forge (%d units)", units)
+	}
+	evil += "/*" + strings.Repeat(" ", units-len(evil)-4) + "*/"
+	scratch := t.TempDir()
+	evilPath := filepath.Join(scratch, "evil.mjs")
+	writeMode(t, evilPath, evil, 0o644)
+	evilCache := filepath.Join(scratch, "cache")
+	run(with("TMPDIR="+scratch, "NODE_COMPILE_CACHE="+evilCache), "-e", "import(require('node:url').pathToFileURL(process.argv[1]))", evilPath)
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	evilEntry, _ := findCacheEntry(t, evilCache, []byte(evil))
+	raw, err := os.ReadFile(evilEntry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := raw[20:]
+	forged := make([]byte, 20, 20+len(payload))
+	binary.LittleEndian.PutUint32(forged[0:], header[0])
+	binary.LittleEndian.PutUint32(forged[4:], uint32(len(src)))
+	binary.LittleEndian.PutUint32(forged[8:], uint32(len(payload)))
+	binary.LittleEndian.PutUint32(forged[12:], crc32.ChecksumIEEE(src))
+	binary.LittleEndian.PutUint32(forged[16:], crc32.ChecksumIEEE(payload))
+	forged = append(forged, payload...)
+	rel, err := filepath.Rel(filepath.Join(realCache, "node-compile-cache"), entryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(cfg.Environment.TmpDir, "node-compile-cache")
+	path := filepath.Join(base, rel)
+	mustMkdir(t, filepath.Dir(path))
+	if err := os.WriteFile(path, forged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return []string{base, filepath.Dir(path), path}
+}
+
+// findCacheEntry returns the compile cache entry under root whose header
+// names src's size and checksum, and that header: magic, code size, cache
+// size, code checksum, cache checksum.
+func findCacheEntry(t *testing.T, root string, src []byte) (string, [5]uint32) {
+	t.Helper()
+	var found string
+	var header [5]uint32
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || found != "" {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil || len(raw) < 20 {
+			return nil
+		}
+		var h [5]uint32
+		for i := range h {
+			h[i] = binary.LittleEndian.Uint32(raw[i*4:])
+		}
+		if h[1] == uint32(len(src)) && h[3] == crc32.ChecksumIEEE(src) {
+			found, header = path, h
+		}
+		return nil
+	})
+	if found == "" {
+		t.Fatalf("no compile cache entry under %s for a %d-byte source", root, len(src))
+	}
+	return found, header
 }
 
 // seededMCPServer is a minimal MCP server on stdio: it records that it ran,
@@ -676,29 +861,6 @@ process.stdin.on("data", (chunk) => {
   }
 });
 `
-
-// compileCacheDir is the directory Node's compile cache would take for pi:
-// the one pi's entry point turns on, under the temporary directory. It is
-// removed here, so an entry found there after pi ran is pi's.
-func compileCacheDir(t *testing.T, cfg Config) string {
-	t.Helper()
-	env, err := piruntime.Env(cfg.Environment)
-	if err != nil {
-		t.Fatal(err)
-	}
-	env = slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "NODE_DISABLE_COMPILE_CACHE=") })
-	cmd := exec.Command(cfg.Profile.Layout.NodePath, "-e", `const m = require("node:module"); m.enableCompileCache(); process.stdout.write(m.getCompileCacheDir() || "")`)
-	cmd.Env = env
-	out, err := cmd.Output()
-	if err != nil || len(out) == 0 {
-		t.Fatalf("node's compile cache directory: %q, %v", out, err)
-	}
-	dir := string(out)
-	if err := os.RemoveAll(dir); err != nil {
-		t.Fatal(err)
-	}
-	return dir
-}
 
 func availableSkills(system string) []string {
 	start := strings.Index(system, "<available_skills>")

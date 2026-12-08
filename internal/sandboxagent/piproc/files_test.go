@@ -367,3 +367,24 @@ func TestRecreateRootDir_RefusesAParentOthersCanWrite(t *testing.T) {
 		})
 	}
 }
+
+// TestResetPiTmp: pi's own TMPDIR comes back empty and the runtime user's,
+// whatever pi or a command left in it, a forged cache entry included.
+func TestResetPiTmp(t *testing.T) {
+	tmp := filepath.Join(t.TempDir(), "tmp")
+	if err := os.MkdirAll(filepath.Join(tmp, "jiti"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeMode(t, filepath.Join(tmp, "jiti", "extension-index.0000.mjs"), "forged", 0o644)
+	if err := resetPiTmp(tmp, testOwnership()); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(tmp)
+	if err != nil || len(entries) != 0 {
+		t.Errorf("pi's TMPDIR holds %v, %v; want it empty", entries, err)
+	}
+	info, err := os.Lstat(tmp)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Errorf("pi's TMPDIR: %v, %v; want a 0700 directory", info, err)
+	}
+}

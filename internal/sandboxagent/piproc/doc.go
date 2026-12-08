@@ -24,7 +24,10 @@
 //   - pi's own HOME is recreated empty, root-owned and read-only: Node
 //     loads modules pi requires by bare name from ~/.node_modules, so pi
 //     never runs with the runtime's home, which the commands get back from
-//     the command environment file.
+//     the command environment file. Its TMPDIR is recreated empty too, the
+//     runtime user's since pi writes temporary files there, and the code
+//     caches pi would keep (Node's compile cache, jiti's transpiled
+//     modules) are off: whatever pi writes, a command can rewrite.
 //   - Node's and pi's versions equal the pin (piruntime.Pin), each run
 //     under the closed environment and bounded.
 //
@@ -34,7 +37,8 @@
 // (Process.SetModel), never with --model. A rotation is Stop, which
 // returns only once pi has exited, then Spawn on the same session id. Stop
 // always lets pi's SIGTERM handler run for the stop grace: pi starts each
-// command detached and only that handler ends them.
+// command detached and only that handler kills their process groups; a
+// command that left its group survives it.
 //
 // Every process starts through supervisor.Supervisor.Spawn, in its own
 // process group. Nothing calls this package from a turn yet: the pi

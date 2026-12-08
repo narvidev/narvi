@@ -22,6 +22,7 @@ export https_proxy='http://proxy:3128'
 export MULTI='a
 b'
 export HOME='/home/run'\''time'
+unset TMPDIR
 unset ANTHROPIC_API_KEY GEMINI_API_KEY OPENAI_API_KEY
 fi
 `
@@ -39,6 +40,7 @@ func TestCommandEnv_Refuses(t *testing.T) {
 		{"a name starting with a digit", "1A=x", "NAME=VALUE"},
 		{"the guard", "NARVI_PI_COMMAND_ENV=", "sets itself"},
 		{"HOME", "HOME=/tmp", "sets itself"},
+		{"TMPDIR", "TMPDIR=/tmp/x", "sets itself"},
 		{"a NUL", "A=x\x00y", "NUL"},
 	}
 	for _, tt := range tests {
@@ -83,7 +85,7 @@ func TestCommandEnv_BashReadsIt(t *testing.T) {
 	run := func(script string) string {
 		t.Helper()
 		cmd := exec.Command(bash, "-c", script)
-		cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/run/narvi/pi/home", "BASH_ENV=" + path, "ANTHROPIC_API_KEY=sk-ant", "OPENAI_API_KEY=sk-oai", "GEMINI_API_KEY=g"}
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/run/narvi/pi/home", "TMPDIR=/run/narvi/pi/tmp", "BASH_ENV=" + path, "ANTHROPIC_API_KEY=sk-ant", "OPENAI_API_KEY=sk-oai", "GEMINI_API_KEY=g"}
 		var out, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &stderr
 		if err := cmd.Run(); err != nil {
@@ -101,6 +103,9 @@ func TestCommandEnv_BashReadsIt(t *testing.T) {
 	}
 	if got := run(`printf %s "$HOME"`); got != "/home/runtime" {
 		t.Errorf("a command's HOME = %q, want the runtime's home", got)
+	}
+	if got := run(`printf %s "${TMPDIR-unset}"`); got != "unset" {
+		t.Errorf("a command's TMPDIR = %q, want pi's unset", got)
 	}
 	if got := run(`export QUOTE=changed; bash -c 'printf %s "$QUOTE"'`); got != "changed" {
 		t.Errorf("a nested bash reset a script's own change: %q", got)

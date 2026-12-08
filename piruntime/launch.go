@@ -38,6 +38,12 @@ const (
 	// The commands pi runs get the runtime's home back from the command
 	// environment file.
 	HomePath = RunDir + "/home"
+	// TmpPath is pi's own TMPDIR: the runtime user's (0700), since pi
+	// writes temporary files there, recreated empty before every spawn, so
+	// nothing written there, by pi or by a command (they share a user),
+	// outlives the process it was written for. The commands pi runs get
+	// the system's temporary directory back.
+	TmpPath = RunDir + "/tmp"
 )
 
 // Layout is where a pi installation's files are. ImageLayout is the
@@ -229,6 +235,8 @@ type Environment struct {
 	// Home is pi's own HOME, HomePath in the image: never the runtime's
 	// home, which the runtime's user writes.
 	Home string
+	// TmpDir is pi's own TMPDIR, TmpPath in the image.
+	TmpDir string
 	// CommandEnvPath is the file BASH_ENV names.
 	CommandEnvPath string
 	// APIKeys are the delivered API-key credentials, at most one per
@@ -237,17 +245,21 @@ type Environment struct {
 }
 
 // Env returns pi's process environment, built from nothing: PATH, HOME,
-// LANG, BASH_ENV, pi's two offline switches, the switch that turns Node's
-// compile cache off, and one key variable per delivered API key. Nothing
-// else ever reaches pi's own process: no sandbox secret, automation env
-// var, proxy variable or other NODE_* variable, whatever the sandbox
-// agent's own environment holds.
+// TMPDIR, LANG, BASH_ENV, pi's two offline switches, the two switches that
+// turn its code caches off, and one key variable per delivered API key.
+// Nothing else ever reaches pi's own process: no sandbox secret,
+// automation env var, proxy variable or other NODE_* variable, whatever
+// the sandbox agent's own environment holds.
 //
-// NODE_DISABLE_COMPILE_CACHE is the one NODE_* variable, recorded as an
-// exception in docs/DECISIONS.md: pi's entry point turns Node's compile
-// cache on, and Node keeps it under the temporary directory, in a
-// directory the runtime's user creates and owns, so a forged entry would
-// run in place of pi's own code, the version check included.
+// pi shares the runtime's user, so any code cache pi writes is one that
+// user can rewrite, and every on-disk cache whose entries pi later loads
+// as code is off (recorded in docs/DECISIONS.md): NODE_DISABLE_COMPILE_CACHE,
+// for the V8 code cache pi's entry point turns on, where a forged entry
+// runs in place of pi, its version check included; and JITI_FS_CACHE=0,
+// for the cache of transpiled modules jiti keeps when it loads Narvi's
+// extension, whose entries carry nothing a writer cannot recompute. HOME
+// and TMPDIR are pi's own, emptied before every spawn, so no other cache a
+// library may keep there outlives one process.
 func Env(e Environment) ([]string, error) {
 	var problems []error
 	add := func(format string, args ...any) {
@@ -255,6 +267,9 @@ func Env(e Environment) ([]string, error) {
 	}
 	if !cleanAbs(e.Home) {
 		add("the home directory %q is not a clean absolute path", e.Home)
+	}
+	if !cleanAbs(e.TmpDir) {
+		add("the temporary directory %q is not a clean absolute path", e.TmpDir)
 	}
 	if !cleanAbs(e.CommandEnvPath) {
 		add("the command environment file %q is not a clean absolute path", e.CommandEnvPath)
@@ -282,11 +297,13 @@ func Env(e Environment) ([]string, error) {
 	env := []string{
 		"PATH=" + DefaultPath,
 		"HOME=" + e.Home,
+		"TMPDIR=" + e.TmpDir,
 		"LANG=C.UTF-8",
 		"BASH_ENV=" + e.CommandEnvPath,
 		"PI_OFFLINE=1",
 		"PI_SKIP_VERSION_CHECK=1",
 		"NODE_DISABLE_COMPILE_CACHE=1",
+		"JITI_FS_CACHE=0",
 	}
 	return append(env, keys...), nil
 }

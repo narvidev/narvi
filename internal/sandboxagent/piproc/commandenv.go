@@ -22,8 +22,9 @@ var shellName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // WriteCommandEnv writes the file BASH_ENV names in pi's environment
 // (piruntime.CommandEnvPath in the image): entries, "NAME=VALUE" each, as
 // the commands pi runs see them, HOME set back to runtimeHome, the runtime's
-// own home (pi's process runs with an empty one of its own), and pi's own
-// provider keys unset. entries
+// own home (pi's process runs with an empty one of its own), TMPDIR unset
+// so they use the system's temporary directory rather than pi's, and pi's
+// own provider keys unset. entries
 // is what reached OpenCode's commands before pi (automation env vars, then
 // sandbox secrets, cloud identity and kubeconfig, a later entry winning),
 // without OpenCode's config. The file is root-owned and readable by the
@@ -51,7 +52,7 @@ func commandEnv(runtimeHome string, entries []string) ([]byte, error) {
 		switch {
 		case !ok || !shellName.MatchString(name):
 			return nil, fmt.Errorf("piproc: command environment entry %q is not NAME=VALUE with a name bash can export", redactEntry(entry))
-		case name == commandEnvGuard || name == "HOME":
+		case name == commandEnvGuard || name == "HOME" || name == "TMPDIR":
 			return nil, fmt.Errorf("piproc: command environment entry names %s, which this file sets itself", name)
 		case strings.ContainsRune(value, 0):
 			return nil, fmt.Errorf("piproc: command environment entry %s holds a NUL", name)
@@ -59,6 +60,7 @@ func commandEnv(runtimeHome string, entries []string) ([]byte, error) {
 		fmt.Fprintf(&b, "export %s=%s\n", name, shellQuote(value))
 	}
 	fmt.Fprintf(&b, "export HOME=%s\n", shellQuote(runtimeHome))
+	b.WriteString("unset TMPDIR\n")
 	fmt.Fprintf(&b, "unset %s\n", strings.Join(piruntime.KeyEnvNames(), " "))
 	b.WriteString("fi\n")
 	return []byte(b.String()), nil

@@ -35,8 +35,9 @@ type fakeStart struct {
 	Env  []string `json:"env"`
 	Cwd  string   `json:"cwd"`
 	Auth string   `json:"auth"`
-	// Home lists what pi's HOME held when it started.
+	// Home and Tmp list what pi's HOME and TMPDIR held when it started.
 	Home []string `json:"home"`
+	Tmp  []string `json:"tmp"`
 }
 
 // fakeNode writes the fake pi's node script, the fake running in mode.
@@ -99,15 +100,18 @@ func TestHelperFakePi(t *testing.T) {
 	}
 	cwd, _ := os.Getwd()
 	auth, _ := os.ReadFile(filepath.Join(flag("--agent-dir"), authFileName))
-	home := []string{}
-	entries, err := os.ReadDir(os.Getenv("HOME"))
-	if err != nil {
-		home = append(home, "unreadable: "+err.Error())
+	list := func(dir string) []string {
+		names := []string{}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			names = append(names, "unreadable: "+err.Error())
+		}
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		return names
 	}
-	for _, e := range entries {
-		home = append(home, e.Name())
-	}
-	dump, _ := json.Marshal(fakeStart{Args: args, Env: env, Cwd: cwd, Auth: string(auth), Home: home})
+	dump, _ := json.Marshal(fakeStart{Args: args, Env: env, Cwd: cwd, Auth: string(auth), Home: list(os.Getenv("HOME")), Tmp: list(os.Getenv("TMPDIR"))})
 	if err := os.WriteFile(os.Getenv(fakeEnvDump), dump, 0o600); err != nil {
 		os.Exit(2)
 	}
@@ -181,8 +185,8 @@ func spawnFake(t *testing.T, f fixture, mode string, edit func(*Config)) (*Proce
 
 // TestSpawn_ClosedStart: pi starts with exactly piruntime.Args and
 // piruntime.Env, nothing from the sandbox agent's own environment, in the
-// working directory, finds auth.json reset to {} and its own HOME emptied
-// and read-only.
+// working directory, finds auth.json reset to {}, its own HOME emptied and
+// read-only and its own TMPDIR emptied.
 func TestSpawn_ClosedStart(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:9")
 	t.Setenv("NODE_OPTIONS", "--require /tmp/x.js")
@@ -194,6 +198,9 @@ func TestSpawn_ClosedStart(t *testing.T) {
 	writeMode(t, filepath.Join(f.authDir, authFileName), `{"anthropic":{"type":"api_key","key":"stale"}}`, 0o600)
 	mustMkdirAll(t, filepath.Join(f.piHome, ".node_modules", "bufferutil"))
 	writeMode(t, filepath.Join(f.piHome, ".npmrc"), "prefix=/tmp/evil\n", 0o644)
+	mustMkdirAll(t, filepath.Join(f.piTmp, "jiti"))
+	writeMode(t, filepath.Join(f.piTmp, "jiti", "extension-index.0000.mjs"), "forged", 0o644)
+	mustMkdirAll(t, filepath.Join(f.piTmp, "node-compile-cache"))
 
 	p, dump, _, err := spawnFake(t, f, "", nil)
 	if err != nil {
@@ -227,6 +234,12 @@ func TestSpawn_ClosedStart(t *testing.T) {
 	}
 	if info, err := os.Stat(f.piHome); err != nil || info.Mode().Perm() != 0o555 {
 		t.Errorf("pi's HOME: %v, %v; want it 0555", info, err)
+	}
+	if len(start.Tmp) != 0 {
+		t.Errorf("pi's TMPDIR held %q when it started, want nothing", start.Tmp)
+	}
+	if info, err := os.Stat(f.piTmp); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("pi's TMPDIR: %v, %v; want it 0700", info, err)
 	}
 	if info, err := os.Stat(f.sessionDir); err != nil || info.Mode().Perm() != 0o700 {
 		t.Errorf("session directory: %v, %v; want it created 0700", info, err)
@@ -373,7 +386,7 @@ func TestCall_RefusedAndAfterStop(t *testing.T) {
 // to exactly the providers a provider credential can name.
 func TestKeyProvidersAreTheCredentialProviders(t *testing.T) {
 	for _, p := range providercredential.AllProviders {
-		if _, err := piruntime.Env(piruntime.Environment{Home: "/h", CommandEnvPath: "/c", APIKeys: []piruntime.APIKey{{Provider: string(p), Key: "k"}}}); err != nil {
+		if _, err := piruntime.Env(piruntime.Environment{Home: "/h", TmpDir: "/t", CommandEnvPath: "/c", APIKeys: []piruntime.APIKey{{Provider: string(p), Key: "k"}}}); err != nil {
 			t.Errorf("provider %s: %v", p, err)
 		}
 	}
