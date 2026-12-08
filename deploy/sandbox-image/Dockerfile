@@ -26,7 +26,8 @@
 # internal/sandboxagent/boot/config.go; nothing new needed there, a
 # content change to this file simply produces a new digest). Every ARG
 # below is the ONE place its own version lives — bump here, rebuild,
-# done.
+# done. The pi stage's versions are the exception: they live in
+# piruntime/package.json, which CI and the control plane read too.
 #
 # Three named stages, not one: builder (compiles sandbox-agent) feeds only
 # the FINAL stage at the bottom, never runtime-base/toolchain below — so
@@ -42,7 +43,9 @@
 # ~1GB, Chromium-inclusive image build. The default `docker build .` (no
 # --target) still walks all three stages in the same order as before this
 # was split apart -- byte-for-byte the same layer stack, just grouped
-# under names.
+# under names. A fourth stage, pi (FROM runtime-base), installs the agent
+# runtime under /opt/narvi/pi; the final stage copies that directory from
+# it, and the same CI job builds it alone with `--target=pi`.
 
 # Must track this repo's own go.mod "go" directive -- go.mod's own tool
 # directive (Go's own module-scoped tool-dependency mechanism, backing
@@ -129,9 +132,84 @@ RUN ARCH="$(dpkg --print-architecture)" && \
     install -m 0755 /tmp/docker/docker-init /usr/local/bin/docker-init && \
     rm -rf /tmp/docker /tmp/docker.tgz
 
+# pi: the agent runtime that replaces OpenCode (technical plan §45.3),
+# with the Node it runs on and the rg and fd its search tools use. Every
+# version and checksum is read with jq from piruntime/package.json, the
+# one place they are pinned (docs/DECISIONS.md), so nothing below names
+# one: piruntime's own tests fail on a copy written here. Node is pi's
+# own, at a fixed path apart from the repositories' Node 20 in the
+# toolchain stage; each download is checked against the pin's SHA-256
+# before it is unpacked. pi and every package it needs come from the
+# committed lockfile (`npm ci`, install scripts off); `pi update` never
+# runs. The agent directory holds only bin/rg and bin/fd, where pi looks
+# for them before PATH, so it never downloads its own. Everything under
+# /opt/narvi/pi is owned by root and read-only. Its own stage, FROM
+# runtime-base, so jq stays out of the image and CI's sandbox-image job
+# can build and check it alone (`--target=pi`); the final stage copies
+# /opt/narvi/pi and nothing else.
+FROM runtime-base AS pi
+
+RUN apt-get update && apt-get install -y --no-install-recommends jq \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY piruntime/package.json piruntime/package-lock.json /opt/narvi/pi/runtime/
+COPY piruntime/extension/ /opt/narvi/pi/runtime/extension/
+WORKDIR /opt/narvi/pi/runtime
+
+# --- Node, by the pin's version and its SHA-256 for this architecture ---
+RUN ARCH="$(dpkg --print-architecture)" && \
+    case "$ARCH" in \
+        amd64) NODE_ARCH=x64 ;; \
+        arm64) NODE_ARCH=arm64 ;; \
+        *) echo "unsupported architecture: $ARCH" >&2; exit 1 ;; \
+    esac && \
+    NODE_VERSION="$(jq -er .engines.node package.json)" && \
+    NODE_SHA256="$(jq -er ".narvi.node.${ARCH}" package.json)" && \
+    curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz" \
+        -o /tmp/node.tar.xz && \
+    echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c - && \
+    mkdir -p /opt/narvi/pi/node && \
+    tar -xJf /tmp/node.tar.xz -C /opt/narvi/pi/node --strip-components=1 --no-same-owner && \
+    rm /tmp/node.tar.xz && \
+    test "$(/opt/narvi/pi/node/bin/node --version)" = "v${NODE_VERSION}"
+
+# --- pi, from the committed lockfile, on that Node ---
+RUN PATH="/opt/narvi/pi/node/bin:${PATH}" NO_UPDATE_NOTIFIER=1 npm_config_update_notifier=false \
+        npm ci --ignore-scripts --omit=dev --no-audit --no-fund && \
+    rm -rf /root/.npm
+
+# --- rg and fd, by the pin's version, release target and SHA-256 ---
+RUN ARCH="$(dpkg --print-architecture)" && \
+    mkdir -p /opt/narvi/pi/bin && \
+    for TOOL in rg fd; do \
+        VERSION="$(jq -er ".narvi.tools.${TOOL}.version" package.json)" && \
+        TARGET="$(jq -er ".narvi.tools.${TOOL}.${ARCH}.target" package.json)" && \
+        SHA256="$(jq -er ".narvi.tools.${TOOL}.${ARCH}.sha256" package.json)" && \
+        case "$TOOL" in \
+            rg) DIR="ripgrep-${VERSION}-${TARGET}"; \
+                URL="https://github.com/BurntSushi/ripgrep/releases/download/${VERSION}/${DIR}.tar.gz" ;; \
+            fd) DIR="fd-v${VERSION}-${TARGET}"; \
+                URL="https://github.com/sharkdp/fd/releases/download/v${VERSION}/${DIR}.tar.gz" ;; \
+        esac && \
+        curl -fsSL "$URL" -o "/tmp/${TOOL}.tar.gz" && \
+        echo "${SHA256}  /tmp/${TOOL}.tar.gz" | sha256sum -c - && \
+        tar -xzf "/tmp/${TOOL}.tar.gz" -C /tmp && \
+        install -m 0755 "/tmp/${DIR}/${TOOL}" "/opt/narvi/pi/bin/${TOOL}" && \
+        "/opt/narvi/pi/bin/${TOOL}" --version | head -n 1 | grep -q " ${VERSION}" && \
+        rm -rf "/tmp/${TOOL}.tar.gz" "/tmp/${DIR}" || exit 1; \
+    done
+
+# --- the agent directory, and everything read-only ---
+RUN mkdir -p /opt/narvi/pi/agent/bin && \
+    ln -s /opt/narvi/pi/bin/rg /opt/narvi/pi/agent/bin/rg && \
+    ln -s /opt/narvi/pi/bin/fd /opt/narvi/pi/agent/bin/fd && \
+    chown -R root:root /opt/narvi/pi && \
+    chmod -R a-w /opt/narvi/pi
+
 # toolchain: runtime-base plus every other §27.7 toolchain addition
-# (ripgrep, Node/typescript-language-server/typescript, Playwright+
-# Chromium, the three cloud exec-credential plugins). Split into its own
+# (Node/typescript-language-server/typescript, Playwright+Chromium, the
+# three cloud exec-credential plugins; ripgrep comes from the pi stage
+# above, pinned with pi). Split into its own
 # stage purely so runtime-base above stays CI-targetable without dragging
 # these in — no behavioral difference for the default `docker build .`:
 # the final stage below still layers FROM this one, so the shipped image
@@ -141,13 +219,6 @@ FROM runtime-base AS toolchain
 
 # --- §27.7's own named additions, each pinned ---
 
-# ripgrep: installed from its own pinned GitHub release tarball (Debian's
-# own bookworm apt repo carries a much older version by default, and a
-# release tarball pins exactly, the same way every other tool below
-# does) rather than the OS package manager, so this ARG is the single
-# source of truth for the shipped version regardless of which Debian
-# release this base image is ever rebased onto.
-ARG RIPGREP_VERSION=14.1.1
 # typescript-language-server + typescript (§27.7: "typescript-language-
 # server (+ typescript)") — installed via npm, which needs Node.js first;
 # Node's own LTS line, pinned.
@@ -166,19 +237,6 @@ ARG PLAYWRIGHT_VERSION=1.48.2
 ARG AWSCLI_VERSION=2.19.4
 ARG GCLOUD_VERSION=502.0.0
 ARG KUBELOGIN_VERSION=0.2.4
-
-# --- ripgrep ---
-RUN ARCH="$(dpkg --print-architecture)" && \
-    case "$ARCH" in \
-        amd64) RG_ARCH=x86_64-unknown-linux-musl ;; \
-        arm64) RG_ARCH=aarch64-unknown-linux-gnu ;; \
-        *) echo "unsupported architecture: $ARCH" >&2; exit 1 ;; \
-    esac && \
-    curl -fsSL "https://github.com/BurntSushi/ripgrep/releases/download/${RIPGREP_VERSION}/ripgrep-${RIPGREP_VERSION}-${RG_ARCH}.tar.gz" \
-        -o /tmp/ripgrep.tar.gz && \
-    tar -xzf /tmp/ripgrep.tar.gz -C /tmp && \
-    install -m 0755 "/tmp/ripgrep-${RIPGREP_VERSION}-${RG_ARCH}/rg" /usr/local/bin/rg && \
-    rm -rf /tmp/ripgrep*
 
 # --- Node.js (a prerequisite for typescript-language-server/typescript/
 # Playwright below, not itself one of §27.7's named additions) ---
@@ -232,6 +290,11 @@ RUN ARCH="$(dpkg --print-architecture)" && \
     rm -rf /tmp/kubelogin.zip /tmp/bin
 
 FROM toolchain
+
+# --- pi, its Node, rg and fd (the pi stage above) ---
+COPY --from=pi /opt/narvi/pi /opt/narvi/pi
+RUN ln -s /opt/narvi/pi/bin/rg /usr/local/bin/rg && \
+    ln -s /opt/narvi/pi/bin/fd /usr/local/bin/fd
 
 # --- sandbox-agent itself ---
 COPY --from=builder /out/sandbox-agent /usr/local/bin/sandbox-agent

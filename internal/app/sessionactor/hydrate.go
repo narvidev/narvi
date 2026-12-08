@@ -124,7 +124,7 @@ func (r *Registry) hydrateAndAcquire(ctx context.Context, sessionID pgtype.UUID)
 		publicBaseURL:           r.publicBaseURL,
 		sourceControl:           r.sourceControl,
 		tokenEncryptionKey:      r.tokenEncryptionKey,
-		openCodeRuntimeVersion:  r.openCodeRuntimeVersion,
+		imageRuntimeIdentity:    r.imageRuntimeIdentity,
 		diffFetcher:             r.diffFetcher,
 		reviewDiffFetcher:       r.reviewDiffFetcher,
 		reviewLiveReader:        r.reviewLiveReader,

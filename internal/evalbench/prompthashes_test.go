@@ -17,6 +17,7 @@ import (
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
 	"github.com/narvidev/narvi/internal/evalbench"
 	"github.com/narvidev/narvi/internal/platform"
+	"github.com/narvidev/narvi/piruntime"
 )
 
 var updatePromptHashes = flag.Bool("update-prompt-hashes", false, "rewrite evals/prompt-hashes.json from the rendered review prompts")
@@ -223,7 +224,8 @@ func TestPromptHashes_EachPromptCounts(t *testing.T) {
 
 // TestTarget_PinsTheRuntimeVersion fails when the pinned runtime moved and
 // evals/target.json did not, so a runtime bump changes the target and is
-// named as needing a live run. It also pins both branches of production's
+// named as needing a live run (targetRuntimeProblem says how each runtime
+// is bound). It also pins both branches of production's
 // model and effort resolution (reviewtriage.ModelAndEffort) the target's
 // per-depth names stand for: the light path pins no model and no effort
 // (the deployment's defaults, which light.model and light.effort name),
@@ -234,9 +236,12 @@ func TestTarget_PinsTheRuntimeVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if target.Runtime.Name != "opencode" || target.Runtime.Version != platform.DefaultOpenCodeRuntimeVersion() {
-		t.Errorf("evals/target.json runtime = %s %s, want opencode %s (platform.DefaultOpenCodeRuntimeVersion)",
-			target.Runtime.Name, target.Runtime.Version, platform.DefaultOpenCodeRuntimeVersion())
+	pin, err := piruntime.Pin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problem := targetRuntimeProblem(target, pin); problem != "" {
+		t.Errorf("evals/target.json: %s", problem)
 	}
 	_, deepEffort := reviewtriage.ModelAndEffort(reviewtriage.DepthDeep, "")
 	if deepEffort == nil || target.Deep.Effort == nil || *target.Deep.Effort != *deepEffort {
@@ -247,5 +252,59 @@ func TestTarget_PinsTheRuntimeVersion(t *testing.T) {
 	}
 	if model, _ := reviewtriage.ModelAndEffort(reviewtriage.DepthDeep, "deep-model"); model == nil || *model != "deep-model" {
 		t.Errorf("the deep path resolves model %v from NARVI_REVIEW_MODEL_DEEP %q; evals/target.json's deep.model assumes it runs that model", model, "deep-model")
+	}
+}
+
+// targetRuntimeProblem binds the target's runtime to the pinned one, or
+// says why it is not: OpenCode at platform.DefaultOpenCodeRuntimeVersion;
+// pi at piruntime's pinned version, with its lockfile as the extension
+// lockfile the stamp hashes.
+func targetRuntimeProblem(target evalbench.Target, pin piruntime.Pinned) string {
+	rt := target.Runtime
+	switch rt.Name {
+	case "opencode":
+		if rt.Version != platform.DefaultOpenCodeRuntimeVersion() {
+			return "runtime opencode " + rt.Version + ", want " + platform.DefaultOpenCodeRuntimeVersion() + " (platform.DefaultOpenCodeRuntimeVersion)"
+		}
+	case pin.Runtime:
+		if rt.Version != pin.PiVersion {
+			return "runtime pi " + rt.Version + ", want " + pin.PiVersion + " (piruntime.Pin)"
+		}
+		if target.ExtensionLockfile == nil || *target.ExtensionLockfile != piruntime.LockfilePath {
+			return "a target on pi names the extension lockfile " + piruntime.LockfilePath
+		}
+	default:
+		return "runtime " + rt.Name + " is neither opencode nor " + pin.Runtime
+	}
+	return ""
+}
+
+// TestTargetRuntimeProblem covers both runtimes the target can name, so the
+// binding to pi's pin holds before the bench first runs on pi.
+func TestTargetRuntimeProblem(t *testing.T) {
+	pin := piruntime.Pinned{Runtime: "pi", PiVersion: "1.8.0", NodeVersion: "24.23.0"}
+	lock := piruntime.LockfilePath
+	other := "web/package-lock.json"
+	tests := []struct {
+		name    string
+		runtime evalbench.TargetRuntime
+		lock    *string
+		ok      bool
+	}{
+		{"opencode at its pinned version", evalbench.TargetRuntime{Name: "opencode", Version: platform.DefaultOpenCodeRuntimeVersion()}, nil, true},
+		{"opencode at another version", evalbench.TargetRuntime{Name: "opencode", Version: "0.0.1"}, nil, false},
+		{"pi at its pinned version, with its lockfile", evalbench.TargetRuntime{Name: "pi", Version: "1.8.0"}, &lock, true},
+		{"pi at another version", evalbench.TargetRuntime{Name: "pi", Version: "1.7.0"}, &lock, false},
+		{"pi with no extension lockfile", evalbench.TargetRuntime{Name: "pi", Version: "1.8.0"}, nil, false},
+		{"pi with another lockfile", evalbench.TargetRuntime{Name: "pi", Version: "1.8.0"}, &other, false},
+		{"another runtime", evalbench.TargetRuntime{Name: "other", Version: "1.8.0"}, &lock, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			problem := targetRuntimeProblem(evalbench.Target{Runtime: tt.runtime, ExtensionLockfile: tt.lock}, pin)
+			if (problem == "") != tt.ok {
+				t.Errorf("targetRuntimeProblem() = %q, want ok = %v", problem, tt.ok)
+			}
+		})
 	}
 }

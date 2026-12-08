@@ -1,0 +1,10 @@
+{
+  "name": "@narvi/pi-extension",
+  "private": true,
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  }
+}

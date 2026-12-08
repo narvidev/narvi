@@ -26,6 +26,7 @@ worktrees/
 node_modules/
 web/node_modules/
 contracts/node_modules/
+piruntime/node_modules/
 
 # Go/npm build artifacts a local checkout may have lying around (.gitignore's
 # own list) -- never something `make dist` reads, always something it

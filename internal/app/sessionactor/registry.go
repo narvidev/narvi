@@ -312,16 +312,16 @@ type Registry struct {
 	sourceControl      ports.SourceControl
 	tokenEncryptionKey []byte
 
-	// openCodeRuntimeVersion is §8.5's ("image builds") own remaining
+	// imageRuntimeIdentity is §8.5's ("image builds") own remaining
 	// addition, threaded through to every Actor this Registry hydrates
 	// exactly like sourceControl/tokenEncryptionKey already are: the
 	// RuntimeVersion input to domain/imagebuild.Fingerprint (dispatch.go/
 	// imageresolve.go's own resolveAndSetImage), sourced from
-	// platform.Config.OpenCodeRuntimeVersion. May be empty (tests that
-	// never exercise the image-resolution path) -- an empty runtime
-	// version still fingerprints deterministically, it just means every
+	// platform.Config.ImageRuntimeIdentity. May be empty (tests that
+	// never exercise the image-resolution path) -- an empty identity
+	// still fingerprints deterministically, it just means every
 	// session's own fingerprint shares that one (test-only) value.
-	openCodeRuntimeVersion string
+	imageRuntimeIdentity string
 
 	// githubOutbound is §8.2's ("sentinels + suggestions", §17.2) own
 	// addition, threaded through to every Actor this Registry hydrates
@@ -541,7 +541,7 @@ type Registry struct {
 // decision 9): sourceControl is the ports.SourceControl every Actor's
 // createPRBestEffort (pushpr.go) calls CreatePR on; tokenEncryptionKey
 // decrypts the session creator's own stored GitHub OAuth access token for
-// that same call. openCodeRuntimeVersion is §8.5's ("image builds") own
+// that same call. imageRuntimeIdentity is §8.5's ("image builds") own
 // addition: the RuntimeVersion input to every Actor's own image-fingerprint
 // computation (dispatch.go/imageresolve.go). diffFetcher is §14.4's
 // ("handoff-readiness sentinel", §14.4) own addition: the narrow
@@ -578,7 +578,7 @@ func NewRegistry(
 	publicBaseURL string,
 	sourceControl ports.SourceControl,
 	tokenEncryptionKey []byte,
-	openCodeRuntimeVersion string,
+	imageRuntimeIdentity string,
 	diffFetcher PRDiffFetcher,
 	epistemicCheckDefault bool,
 	opts ...RegistryOptions,
@@ -626,7 +626,7 @@ func NewRegistry(
 		publicBaseURL:           publicBaseURL,
 		sourceControl:           sourceControl,
 		tokenEncryptionKey:      tokenEncryptionKey,
-		openCodeRuntimeVersion:  openCodeRuntimeVersion,
+		imageRuntimeIdentity:    imageRuntimeIdentity,
 		diffFetcher:             diffFetcher,
 		reviewDiffFetcher:       opt.ReviewDiffFetcher,
 		reviewLiveReader:        opt.ReviewLiveReader,
