@@ -178,7 +178,7 @@ func recordedContext(t *testing.T, ctxValue reviewverdict.Context) []byte {
 // defaultRecordedContext is base ref main at ctxRecordedBase, no ancestor
 // link, the current policy.
 func defaultRecordedContext() reviewverdict.Context {
-	return reviewverdict.Context{BaseRef: "main", BaseSHA: ctxRecordedBase, PolicyVersion: 1}
+	return reviewverdict.Context{BaseRef: "main", BaseSHA: ctxRecordedBase, PolicyVersion: autoapproval.CurrentPolicyVersion}
 }
 
 // backdate moves a turn's creation secs seconds into the past, on the
@@ -607,7 +607,7 @@ func TestReviewContext_AnUnreadableContextStartsTheTurnUnconfirmed(t *testing.T)
 		{name: "the pull request is no longer open", live: func(r *fakeReviewLiveReader) { r.notFound = true }},
 		{name: "no live reader is configured", noReader: true},
 		{name: "the attempt recorded no context", recorded: []byte{}},
-		{name: "the attempt recorded no base", recorded: []byte(`{"baseRef":"","baseSha":"","policyVersion":1}`)},
+		{name: "the attempt recorded no base", recorded: []byte(fmt.Sprintf(`{"baseRef":"","baseSha":"","policyVersion":%d}`, autoapproval.CurrentPolicyVersion))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newContextFixture(ctx, t, pool, fmt.Sprintf("acme/context-unread-%d", i), int32(630+i))

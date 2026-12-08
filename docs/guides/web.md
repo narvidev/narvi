@@ -476,6 +476,20 @@ carries `mergeableIfRequiredChecksPass` and still shows Merge, with a line
 saying the required checks are read when you merge: the click reads them
 with your own token, and answers `409` naming the check when one is unmet.
 
+**After an upgrade that bumps the eligibility policy version, re-run the
+reviews you want to merge.** A verdict records the policy it was produced
+under, and one recorded under an earlier policy is no longer evidence. The
+first bump (version 1 to 2) came with the review's class counting the pull
+request's open findings and contested points (technical plan §21.1,
+§26.1): every verdict recorded before it is refused as "produced under an
+earlier eligibility policy". Its row leaves ready-to-merge, a Merge click
+answers `409` with that reason (accepting the verdict does not lift it),
+the auto-merge worker skips it, and a session's result calls the verdict
+stale. Nothing is rewritten and the upgrade starts no review: re-trigger
+the review (the review screen's button, or the route under
+[Review](#review)), and the new verdict, recorded under the current
+policy, is what the inbox reads.
+
 While autonomy is frozen (technical plan §40.2, "Autonomy freeze" below),
 every role's inbox shows one banner naming when, by whom and why. A
 `ready_to_merge` row in a repository with auto-merge armed carries

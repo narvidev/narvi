@@ -11,6 +11,7 @@ import (
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/domain/autoapproval"
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/session"
@@ -260,8 +261,8 @@ func TestVerdictDTO_UnrecordedIsNull(t *testing.T) {
 	if legacy.AttemptId != nil || legacy.Context.BaseRef != nil || legacy.Context.BaseSha != nil || legacy.Context.AncestorChainLength != 0 {
 		t.Errorf("legacy verdict = %+v, want null attempt and context", legacy)
 	}
-	full := verdictDTO(reviewverdict.Record{ID: "v", AttemptID: "a", HeadSHA: "h", Context: reviewverdict.Context{BaseRef: "main", BaseSHA: "b", PolicyVersion: 1, AncestorChain: []review.AncestorLink{{Ref: "p", SHA: "s"}}}})
-	if full.AttemptId == nil || *full.AttemptId != "a" || *full.Context.BaseRef != "main" || *full.Context.BaseSha != "b" || full.Context.PolicyVersion != 1 || full.Context.AncestorChainLength != 1 {
+	full := verdictDTO(reviewverdict.Record{ID: "v", AttemptID: "a", HeadSHA: "h", Context: reviewverdict.Context{BaseRef: "main", BaseSHA: "b", PolicyVersion: autoapproval.CurrentPolicyVersion, AncestorChain: []review.AncestorLink{{Ref: "p", SHA: "s"}}}})
+	if full.AttemptId == nil || *full.AttemptId != "a" || *full.Context.BaseRef != "main" || *full.Context.BaseSha != "b" || full.Context.PolicyVersion != autoapproval.CurrentPolicyVersion || full.Context.AncestorChainLength != 1 {
 		t.Errorf("verdict = %+v, want its record copied", full)
 	}
 }

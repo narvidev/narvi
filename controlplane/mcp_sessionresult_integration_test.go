@@ -34,6 +34,7 @@ import (
 	"github.com/narvidev/narvi/contracts"
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/domain/autoapproval"
 	"github.com/narvidev/narvi/internal/domain/shadowsentinel"
 )
 
@@ -112,7 +113,7 @@ func seedResultSession(ctx context.Context, t *testing.T, pool *pgxpool.Pool, us
 	}
 
 	first := endAttempt("First review: medium risk.")
-	verdict(7, first.ID, 1)
+	verdict(7, first.ID, autoapproval.CurrentPolicyVersion)
 	endAttempt("The second review ran out of time before posting.")
 
 	for _, n := range []int{8, 9} {

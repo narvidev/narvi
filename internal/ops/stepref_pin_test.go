@@ -76,7 +76,7 @@ var stepRefPins = []stepRefPin{
 	{"docs/DECISIONS.md", "180", "the MCP surface: entry point, transport, and the tools it exposes"},
 	{"docs/DECISIONS.md", "108", "mode B: index & retrieval — **routed out**"},
 	{"docs/DECISIONS.md", "141", "the broken-contract backstop (PRs 1-3 of 3 shipped: the backstop and the one reminder for the verdict contract, the narrowed request's answer; a workflow step that requires an outcome report, with the same one reminder; the canvas toggle that sets it) (shipped)"},
-	{"docs/DECISIONS.md", "233", "a verdict's class, its risk label and its formal review follow its own findings (PR 1 of 2 shipped: the class, the risk and its label, and the formal review derived from the open findings, with the recorded policy version the older of the dispatch stamp and the binary's)"},
+	{"docs/DECISIONS.md", "233", "a verdict's class, its risk label and its formal review follow its own findings (PRs 1-2 of 2 shipped: the class, the risk and its label, and the formal review derived from the open findings, with the recorded policy version the older of the dispatch stamp and the binary's; the policy version bumped to 2, so a verdict recorded before is not eligible) (shipped)"},
 	{"docs/DECISIONS.md", "234", "what a finding's severity means"},
 	{"docs/DECISIONS.md", "142", "base-branch gate, retarget lane, write-time refusals"},
 	{"docs/DECISIONS.md", "143", "outcome reporting and the structural cycle guard"},
@@ -272,8 +272,8 @@ var stepRefPins = []stepRefPin{
 	{"migrations/000125_platform_analytics_indexes.up.sql", "120", "analytics: platform-wide rollup"},
 	{"migrations/000127_release_manifest_checks_composition.up.sql", "125", "release composition findings"},
 	{"migrations/000131_turns_dispatched_message_id.up.sql", "173", "a review verdict does not know what it reviewed"},
-	{"migrations/000187_review_verdicts_reported_risk_level.up.sql", "233", "a verdict's class, its risk label and its formal review follow its own findings (PR 1 of 2 shipped: the class, the risk and its label, and the formal review derived from the open findings, with the recorded policy version the older of the dispatch stamp and the binary's)"},
-	{"migrations/000188_review_findings_live_seen_at.up.sql", "233", "a verdict's class, its risk label and its formal review follow its own findings (PR 1 of 2 shipped: the class, the risk and its label, and the formal review derived from the open findings, with the recorded policy version the older of the dispatch stamp and the binary's)"},
+	{"migrations/000187_review_verdicts_reported_risk_level.up.sql", "233", "a verdict's class, its risk label and its formal review follow its own findings (PRs 1-2 of 2 shipped: the class, the risk and its label, and the formal review derived from the open findings, with the recorded policy version the older of the dispatch stamp and the binary's; the policy version bumped to 2, so a verdict recorded before is not eligible) (shipped)"},
+	{"migrations/000188_review_findings_live_seen_at.up.sql", "233", "a verdict's class, its risk label and its formal review follow its own findings (PRs 1-2 of 2 shipped: the class, the risk and its label, and the formal review derived from the open findings, with the recorded policy version the older of the dispatch stamp and the binary's; the policy version bumped to 2, so a verdict recorded before is not eligible) (shipped)"},
 }
 
 // stepRefPinKey is the map key TestStepRefsPinnedToPlanRows and the

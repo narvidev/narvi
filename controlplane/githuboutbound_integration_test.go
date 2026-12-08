@@ -23,6 +23,7 @@ import (
 
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/domain/autoapproval"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -373,7 +374,7 @@ func seedAssessedReviewSession(ctx context.Context, t *testing.T, pool *pgxpool.
 		RiskLevel: "low", Premise: "ok", BlastRadius: []byte(`[]`), FilesChanged: 1,
 		TestsCoverage: "adequate", DocsDrift: "none", ProposedShippable: "auto", Shippable: "auto",
 		SessionID: sess.ID, ArchDecisionTags: []byte(`[]`), ArchDecisionRoots: []byte(`[]`), AncestorChain: []byte(`[]`),
-		BaseRef: &baseRef, BaseSha: &baseSHA, PolicyVersion: 1, AttemptID: attempt.ID,
+		BaseRef: &baseRef, BaseSha: &baseSHA, PolicyVersion: autoapproval.CurrentPolicyVersion, AttemptID: attempt.ID,
 	}); err != nil {
 		t.Fatalf("insert verdict: %v", err)
 	}

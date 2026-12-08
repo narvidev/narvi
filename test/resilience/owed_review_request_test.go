@@ -16,6 +16,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/sessionactor"
+	"github.com/narvidev/narvi/internal/domain/autoapproval"
 	"github.com/narvidev/narvi/internal/domain/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/turn"
 	"github.com/narvidev/narvi/internal/platform"
@@ -138,7 +139,7 @@ func TestOwedReviewRequest_ARestartBetweenTheMoveAndTheReRunLosesNothing(t *test
 	if _, err := h.Pool.Exec(ctx, `UPDATE turns SET status = 'completed', created_at = now() - interval '30 seconds', completed_at = now() - interval '2 seconds' WHERE id = $1`, earlier.ID); err != nil {
 		t.Fatal(err)
 	}
-	recorded, err := json.Marshal(reviewverdict.Context{BaseRef: "main", BaseSHA: "base-recorded", PolicyVersion: 1})
+	recorded, err := json.Marshal(reviewverdict.Context{BaseRef: "main", BaseSHA: "base-recorded", PolicyVersion: autoapproval.CurrentPolicyVersion})
 	if err != nil {
 		t.Fatal(err)
 	}

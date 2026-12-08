@@ -27,15 +27,34 @@ const defaultMaxFilesChanged = 20
 // which rules applied." A verdict recorded under an EARLIER policy
 // version fails ComputeEligible's own policy-version check below,
 // forcing a fresh review under the current rules -- never silently
-// grandfathered in. Bump this whenever a change to this package's own
-// criteria (a new check, a changed threshold's MEANING rather than its
-// configured VALUE, a reordered precedence) would make an
+// grandfathered in. Bump this whenever a change would make an
 // already-eligible verdict's own eligibility answer no longer honest
-// under the new rules. The starting value is 1, deliberately never 0:
-// every review_verdicts row that predates this column reads back
-// policy_version = 0 (migrations' own NOT NULL DEFAULT 0), which must
-// never equal a real, current policy version by coincidence.
-const CurrentPolicyVersion = 1
+// under the new rules. That is either a change to this package's own
+// criteria (a new check, a changed threshold's MEANING rather than its
+// configured VALUE, a reordered precedence), or a change in what a
+// stored verdict's class or risk means (an input review.ComputeShippable
+// gains, a floor's level, how reviewpost.BuildVerdict derives an input):
+// the class and the risk are computed once, when the verdict is posted,
+// and stored, so a verdict classed under the old computation would
+// otherwise keep being read as though the new one had produced it.
+//
+// The starting value was 1, deliberately never 0: every review_verdicts
+// row that predates this column reads back policy_version = 0
+// (migrations' own NOT NULL DEFAULT 0), which must never equal a real,
+// current policy version by coincidence. The history (technical plan
+// §21.1):
+//
+//   - 1: the first recorded policy.
+//   - 2: a verdict's class and risk count the pull request's open
+//     findings and its contested points (§26.1, §26.2). A verdict
+//     recorded at 1 was classed reading no finding, so it may say auto
+//     beside an open finding; it stays ineligible until a review is
+//     re-run.
+//
+// A verdict records the older of the version stamped at dispatch and
+// this constant (RecordedPolicyVersion), so a bump merges only once that
+// rule runs on every replica.
+const CurrentPolicyVersion = 2
 
 // DefaultSensitiveTags is DefaultEligibilityConfig's own sensitive-path
 // tag list -- §21.2's own named defaults, verbatim: "migrations, auth

@@ -48,6 +48,15 @@
 //     equal CurrentAncestorChain (order-sensitive), and
 //     VerdictPolicyVersion must equal CurrentPolicyVersion.
 //
+//     The policy version covers more than this package's own criteria:
+//     it also changes when what a stored verdict's class or risk means
+//     changes (CurrentPolicyVersion's own doc comment), because criterion
+//     8 below reads the class as it was stored when the verdict was
+//     posted, never recomputed. Version 2 is the first bump: since it,
+//     the class counts the pull request's open findings and its contested
+//     points, so a verdict recorded at 1 refuses here
+//     (ReasonPolicyVersionMismatch) until a review is re-run.
+//
 //     VerdictBaseSHA/CurrentBaseSHA and the ancestor chain's own per-link
 //     SHA are the exceptions, mirroring one another (D3, second
 //     adversarial-review round, for the base; round-11 finding A3 for the

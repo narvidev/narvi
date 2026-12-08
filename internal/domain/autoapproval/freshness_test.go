@@ -235,6 +235,42 @@ func TestCheckFreshness_EveryReason(t *testing.T) {
 	}
 }
 
+// TestCheckFreshness_PreBumpVersionMismatch pins the first bump of the
+// policy version (technical plan §21.1): a verdict recorded at version 1
+// was classed reading no open finding and no contested point, so on an
+// otherwise fresh context it refuses as produced under an earlier policy,
+// whatever else matches -- and so does one that recorded no version at
+// all. The refused versions are literals, never relative to
+// CurrentPolicyVersion, so that undoing the bump fails here.
+func TestCheckFreshness_PreBumpVersionMismatch(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		recorded int
+		want     autoapproval.Reason
+	}{
+		{"recorded before the finding-aware class", 1, autoapproval.ReasonPolicyVersionMismatch},
+		{"recorded no policy version", 0, autoapproval.ReasonPolicyVersionMismatch},
+		{"recorded under the current policy", autoapproval.CurrentPolicyVersion, autoapproval.ReasonNone},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			in := cleanInput().Freshness()
+			in.VerdictPolicyVersion = tc.recorded
+			if got := autoapproval.CheckFreshness(in); got != tc.want {
+				t.Errorf("CheckFreshness at version %d = %q, want %q", tc.recorded, got, tc.want)
+			}
+			if tc.want != autoapproval.ReasonNone {
+				if got := autoapproval.ClassifyFreshness(autoapproval.CheckFreshness(in)); got != autoapproval.FreshnessStale {
+					t.Errorf("ClassifyFreshness at version %d = %q, want stale", tc.recorded, got)
+				}
+			}
+		})
+	}
+}
+
 // freshnessOnlyIdentifiers are the EligibilityInput fields and helpers only
 // the freshness prefix reads. computeEligibleCore touching any of them
 // directly means it compares freshness a second time, beside CheckFreshness.
