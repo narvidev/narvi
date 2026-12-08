@@ -3481,7 +3481,8 @@ sandbox_secrets(id, scope sandbox_secret_scope ENUM('automation','environment','
   too (see §27.2 — a whole namespace rather than the two names that are live today, because
   every OpenCode env var OpenCode itself may add later is by construction a slot that outranks
   or redirects something Narvi injects, and a name-by-name list would go stale the moment the
-  pinned engine version moves); the exact names `providercredential.EnvVarNames` covers
+  pinned engine version moves); pi's `PI_*` namespace rejected the same way (§45.3, Step 271:
+  pi exports `PI_*` variables to the commands it runs and reads `PI_*` switches itself); the exact names `providercredential.EnvVarNames` covers
   (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, the three Google names) rejected too, so every env-var
   name has exactly one owning mechanism and a shadowing conflict between the two tables is
   unrepresentable.
@@ -11646,7 +11647,7 @@ sentinel fix's path check and the verdict tool come from a Narvi-owned extension
 is a pi process of its own with its own allowlist (Step 210, amended). A block in the
 agent's own process is a guard, not a boundary: the sandbox and the server-side checks stay the
 authority, as §45.2 already says of OpenCode's plan guard. pi runs offline, from an agent directory
-the runtime's user cannot write, and a repository's `.pi/` and context files never load, and no skill loads by discovery (Step 271); a skill loads only when Narvi passes it (§46.2). §45.3's "never
+the runtime's user cannot write, and a repository's `.pi/` and context files never load, and no skill loads by discovery (Step 271); a skill loads only when Narvi passes it (§46.2). Its own environment is an allowlist, its provider keys and nothing else; sandbox secrets reach only the commands it runs, through `BASH_ENV`, with its keys unset there; `PI_` is a reserved secret namespace; its Node and pi versions are checked at every spawn; and a model and effort change holds only once `get_state` reads it back (Step 271). §45.3's "never
 changes a running session" has one exception, OpenCode's removal (Step 272). Phasing: Step 271 comes
 before Step 210, and Step 272 after Steps 210 and 211 (Phase 21); 271 and 272 are in Phase 23.
 

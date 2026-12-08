@@ -39,6 +39,12 @@ func (p *Process) Wait(ctx context.Context) (ExitResult, error) {
 	}
 }
 
+// Pid is the process's own pid, which is also its process group's id. A
+// test reads /proc/<pid> with it; nothing signals by it but Stop.
+func (p *Process) Pid() int {
+	return p.pgid
+}
+
 // Exited reports whether the process has already exited (reaped by the
 // background goroutine), returning its ExitResult if so. Unlike Wait, it
 // NEVER blocks -- a single non-blocking channel check.

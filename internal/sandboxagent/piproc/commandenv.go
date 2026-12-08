@@ -1,0 +1,71 @@
+package piproc
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/narvidev/narvi/piruntime"
+)
+
+// commandEnvGuard is exported by the command environment file the first
+// time a bash reads it, so a nested bash, which reads BASH_ENV again, keeps
+// whatever a script changed. It is in the reserved NARVI_ namespace, which
+// no sandbox secret or automation env var can take.
+const commandEnvGuard = "NARVI_PI_COMMAND_ENV"
+
+// shellName is a name bash can export. Automation env vars may be
+// lowercase; sandbox secrets are uppercase.
+var shellName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// WriteCommandEnv writes the file BASH_ENV names in pi's environment
+// (piruntime.CommandEnvPath in the image): entries, "NAME=VALUE" each, as
+// the commands pi runs see them, and pi's own provider keys unset. entries
+// is what reached OpenCode's commands before pi (automation env vars, then
+// sandbox secrets, cloud identity and kubeconfig, a later entry winning),
+// without OpenCode's config. The file is root-owned and readable by the
+// runtime's group only. It is a guard against a command printing a key,
+// not a boundary: pi and its commands share a user (docs/DECISIONS.md).
+func WriteCommandEnv(path string, entries []string, own Ownership) error {
+	data, err := commandEnv(entries)
+	if err != nil {
+		return err
+	}
+	return writeRootFile(path, data, own)
+}
+
+// commandEnv renders the command environment file.
+func commandEnv(entries []string) ([]byte, error) {
+	var b strings.Builder
+	b.WriteString("# Written by the sandbox agent before pi starts; every bash pi runs reads it through BASH_ENV.\n")
+	fmt.Fprintf(&b, "if [ -z \"${%s:-}\" ]; then\n", commandEnvGuard)
+	fmt.Fprintf(&b, "export %s=1\n", commandEnvGuard)
+	for _, entry := range entries {
+		name, value, ok := strings.Cut(entry, "=")
+		switch {
+		case !ok || !shellName.MatchString(name):
+			return nil, fmt.Errorf("piproc: command environment entry %q is not NAME=VALUE with a name bash can export", redactEntry(entry))
+		case name == commandEnvGuard:
+			return nil, fmt.Errorf("piproc: command environment entry names the guard %s", commandEnvGuard)
+		case strings.ContainsRune(value, 0):
+			return nil, fmt.Errorf("piproc: command environment entry %s holds a NUL", name)
+		}
+		fmt.Fprintf(&b, "export %s=%s\n", name, shellQuote(value))
+	}
+	fmt.Fprintf(&b, "unset %s\n", strings.Join(piruntime.KeyEnvNames(), " "))
+	b.WriteString("fi\n")
+	return []byte(b.String()), nil
+}
+
+// shellQuote quotes s for bash: inside single quotes nothing is special
+// but the single quote itself, closed, escaped and reopened.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// redactEntry keeps an entry's name and drops its value, which may be a
+// secret, from an error.
+func redactEntry(entry string) string {
+	name, _, _ := strings.Cut(entry, "=")
+	return name + "=..."
+}
