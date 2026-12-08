@@ -42,6 +42,7 @@ func TestValidateEnvVars(t *testing.T) {
 		// covers every individual reserved name/prefix.
 		{"reserved NARVI_ namespace", []automation.EnvVar{{Name: "NARVI_SESSION_CONFIG", Value: "v"}}, automation.ErrReservedEnvVarName},
 		{"reserved OPENCODE_ namespace", []automation.EnvVar{{Name: "OPENCODE_CONFIG", Value: "v"}}, automation.ErrReservedEnvVarName},
+		{"reserved PI_ namespace", []automation.EnvVar{{Name: "PI_X", Value: "v"}}, automation.ErrReservedEnvVarName},
 		{"reserved provider credential name", []automation.EnvVar{{Name: "ANTHROPIC_API_KEY", Value: "v"}}, automation.ErrReservedEnvVarName},
 		{"reserved cloud identity name", []automation.EnvVar{{Name: "AWS_ROLE_ARN", Value: "v"}}, automation.ErrReservedEnvVarName},
 		{"reserved cluster binding name", []automation.EnvVar{{Name: "KUBECONFIG", Value: "v"}}, automation.ErrReservedEnvVarName},
