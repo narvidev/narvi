@@ -2290,6 +2290,7 @@ type ReviewFinding struct {
 	LastSeenAt        pgtype.Timestamptz `json:"last_seen_at"`
 	ReportedSource    *string            `json:"reported_source"`
 	AdditionCheck     *string            `json:"addition_check"`
+	LiveSeenAt        pgtype.Timestamptz `json:"live_seen_at"`
 }
 
 type ReviewVerdict struct {
@@ -2332,6 +2333,7 @@ type ReviewVerdict struct {
 	AdditionsFactCheck        *string            `json:"additions_fact_check"`
 	AdditionsFactCheckKilled  *int32             `json:"additions_fact_check_killed"`
 	AdditionsCheck            *string            `json:"additions_check"`
+	ReportedRiskLevel         *string            `json:"reported_risk_level"`
 }
 
 type ReviewVerdictAcceptance struct {

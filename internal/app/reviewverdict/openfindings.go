@@ -1,0 +1,81 @@
+package reviewverdict
+
+import (
+	"context"
+
+	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/domain/review"
+	"github.com/narvidev/narvi/internal/domain/reviewpost"
+)
+
+// FindingsReader is the one read the open-findings count makes: every
+// review_findings row of one pull request, whatever its status, oldest
+// first. *postgres.ReviewFindingStore satisfies it, pool-backed or bound to
+// a transaction through WithTx.
+type FindingsReader interface {
+	ListAllForPR(ctx context.Context, repoFullName string, prNumber int32) ([]sqlcgen.ReviewFinding, error)
+}
+
+// ReadStoredFindings reads every review_findings row of repoFullName#prNumber
+// as the pure tally reads it (reviewpost.StoredFinding). The verdict endpoint
+// calls it inside the verdict's own transaction, after the verdict's
+// findings are upserted, and builds the comment's and the class's view from
+// it (reviewpost.BuildFindingsView). A failed read is returned as is; every
+// caller fails closed on it.
+func ReadStoredFindings(ctx context.Context, store FindingsReader, repoFullName string, prNumber int32) ([]reviewpost.StoredFinding, error) {
+	rows, err := store.ListAllForPR(ctx, repoFullName, prNumber)
+	if err != nil {
+		return nil, err
+	}
+	return StoredFindingsFromRows(rows), nil
+}
+
+// CountOpenFindings is the live count of repoFullName#prNumber's open
+// findings (§26.1): every row, through reviewpost.TallyOpenFindings, the
+// same tally a verdict's class read when it was posted. The decision inbox
+// and the merge path -- a person's Merge click and the auto-merge worker --
+// read eligibility's open-findings criterion here, so the class and
+// eligibility count with one predicate. After a verdict the live count can
+// only fall (only a verdict post creates or reopens a finding), so the class
+// is never laxer than it.
+func CountOpenFindings(ctx context.Context, store FindingsReader, repoFullName string, prNumber int32) (reviewpost.OpenFindingTally, error) {
+	stored, err := ReadStoredFindings(ctx, store, repoFullName, prNumber)
+	if err != nil {
+		return reviewpost.OpenFindingTally{}, err
+	}
+	return reviewpost.TallyOpenFindings(stored), nil
+}
+
+// StoredFindingsFromRows converts review_findings rows into the pure shape,
+// in order. A NULL column reads as its zero value: no sentinel kind, no
+// line, no suggested fix, no source recorded, no addition check, never
+// reported by a live verdict (live_seen_at, display only) -- the same
+// readings the verdict comment and the inbox already give those rows.
+func StoredFindingsFromRows(rows []sqlcgen.ReviewFinding) []reviewpost.StoredFinding {
+	out := make([]reviewpost.StoredFinding, 0, len(rows))
+	for _, r := range rows {
+		f := reviewpost.Finding{
+			IdentityHash: r.IdentityHash,
+			Severity:     review.RiskLevel(r.Severity),
+			FilePath:     r.FilePath,
+			Description:  r.Description,
+			SuggestedFix: r.SuggestedFix,
+		}
+		if r.SentinelKind != nil {
+			kind := reviewpost.SentinelKind(*r.SentinelKind)
+			f.SentinelKind = &kind
+		}
+		if r.Line != nil {
+			line := int(*r.Line)
+			f.Line = &line
+		}
+		if r.ReportedSource != nil {
+			f.Source = reviewpost.FindingSource(*r.ReportedSource)
+		}
+		if r.AdditionCheck != nil {
+			f.AdditionCheck = reviewpost.AdditionCheck(*r.AdditionCheck)
+		}
+		out = append(out, reviewpost.StoredFinding{Finding: f, Status: reviewpost.FindingStatus(r.Status), LiveReported: r.LiveSeenAt.Valid})
+	}
+	return out
+}

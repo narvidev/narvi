@@ -1,0 +1,16 @@
+-- Reverses the review_verdicts_reported_risk_level up. With the column goes
+-- the reviewer's own reported risk on every verdict this version posted:
+-- risk_level keeps the derived risk, which is what every reader read as the
+-- verdict's risk anyway, so the label and the readout stay as they were.
+-- The rows themselves stay.
+--
+-- RUN IT WITH THE CONTROL PLANE SCALED TO ZERO, then deploy a binary
+-- without this version. Do not run it against live pods of a binary that
+-- carries it: every query of that binary that returns a whole
+-- review_verdicts row names the column, so each fails with SQLSTATE 42703
+-- and no verdict is read or posted until the older binary replaces the pod;
+-- and a pod that restarts first applies this version again at boot.
+-- Guarded: IF EXISTS, so it also runs when the column is already gone. A
+-- catalog change that rewrites nothing, under ACCESS EXCLUSIVE on
+-- review_verdicts for the file's one implicit transaction.
+ALTER TABLE review_verdicts DROP COLUMN IF EXISTS reported_risk_level;

@@ -30,9 +30,18 @@ const (
 // ComputeFormalReviewEvent decides which FormalReviewEvent the verdict-
 // posting tool submits, given the server-computed shippable (review.
 // ComputeShippable's own return value -- see BuildVerdict, validate.go),
-// the reviewer's own overall risk, and this repo's own blockOnHighRisk
-// admin setting (§21.2, an admin, per-repo, strict-boolean flag persisted
-// in repo_settings, migrations/000044_repo_settings.up.sql).
+// the verdict's risk, and this repo's own blockOnHighRisk admin setting
+// (§21.2, an admin, per-repo, strict-boolean flag persisted in
+// repo_settings, migrations/000044_repo_settings.up.sql).
+//
+// The risk the verdict endpoint passes is the verdict's DERIVED risk
+// (§26.2 as amended): the reviewer's reported risk raised by the pull request's
+// open findings. So a repository with blockOnHighRisk on gets
+// REQUEST_CHANGES for an open high finding even on a verdict the reviewer
+// rated low -- the operator opted into exactly that -- while an open
+// finding alone forces needs_human, never block, so without the setting
+// the event stays a COMMENT (docs/DECISIONS.md: a
+// REQUEST_CHANGES stays on the pull request until a person dismisses it).
 //
 //   - shippable == block: FormalReviewEventRequestChanges, unconditionally
 //     -- review.PremiseFloor's own doc comment already frames Block as "a

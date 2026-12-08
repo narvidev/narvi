@@ -11,8 +11,6 @@ import (
 
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 )
 
 // This file runs migration 000154 (review_findings_source) through
@@ -40,6 +38,20 @@ const (
 	previousFindingColumns = "id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at"
 	previousVerdictColumns = "id, repo_full_name, pr_number, head_sha, risk_level, premise, blast_radius, files_changed, tests_coverage, docs_drift, proposed_shippable, shippable, session_id, created_at, digest_summary, digest_arch_decisions, digest_stack_risks, digest_unverified_limits, digest_description_adequacy, digest_adequacy_explanation, digest_proposed_body, review_path, counter_review, fact_check, fact_check_killed, digest_contested_points, suppressed_in_shadow, arch_decision_tags, arch_decision_roots, knowledge_mode, knowledge_influenced, base_ref, base_sha, ancestor_chain, policy_version, attempt_id"
 )
+
+// release154UpsertReviewFinding is the upsert as the 154 release sent it --
+// a later release's upsert names columns later migrations add, which this
+// test's database, migrated to 154, does not have.
+const release154UpsertReviewFinding = `INSERT INTO review_findings (
+    repo_full_name, pr_number, identity_hash, sentinel_kind, severity,
+    file_path, line, description, suggested_fix,
+    reported_source, addition_check
+)
+VALUES ($1, $2, $3, NULL, $4, $5, NULL, $6, NULL, $7, $8)
+ON CONFLICT (repo_full_name, pr_number, identity_hash)
+DO UPDATE SET last_seen_at = now(),
+    reported_source = EXCLUDED.reported_source,
+    addition_check = EXCLUDED.addition_check`
 
 // The previous binary's statements, as its sqlc output sent them.
 const (
@@ -224,14 +236,13 @@ func TestMigrationReviewFindingsSource_UpAndDown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := sqlcgen.New(pool)
 	upsert := func(source, check string) {
 		t.Helper()
-		params := sqlcgen.UpsertReviewFindingParams{RepoFullName: migration154Repo, PrNumber: 7, IdentityHash: "before", Severity: "medium", FilePath: "a.go", Description: "desc before", ReportedSource: &source}
+		var checkArg *string
 		if check != "" {
-			params.AdditionCheck = &check
+			checkArg = &check
 		}
-		if _, err := q.UpsertReviewFinding(ctx, params); err != nil {
+		if _, err := pool.Exec(ctx, release154UpsertReviewFinding, migration154Repo, int32(7), "before", "medium", "a.go", "desc before", &source, checkArg); err != nil {
 			t.Fatalf("this release's upsert: %v", err)
 		}
 	}

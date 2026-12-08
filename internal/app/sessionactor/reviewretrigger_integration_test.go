@@ -786,6 +786,52 @@ func TestReviewRetriggerDebounceTimer_BudgetExhausted_PostsNoticeOnce(t *testing
 	}
 }
 
+// TestBudgetExhaustedNoticeKeepsDerivedRiskLabel proves the §24.6 notice
+// never moves the risk label an open finding raised back down (§26.2):
+// it carries the latest verdict's stored risk_level, which is the derived
+// risk, never the reviewer's own reported_risk_level -- so the label sync
+// the notice triggers at delivery is a no-op on the label that verdict set.
+func TestBudgetExhaustedNoticeKeepsDerivedRiskLabel(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	f := newAutoRetriggerFixture(ctx, t, pool)
+	if _, err := f.repoSettings.UpsertAutoRetriggerReviewToggle(ctx, f.repoFullName, true); err != nil {
+		t.Fatalf("enable auto-retrigger-review: %v", err)
+	}
+	reported := "low"
+	if _, err := f.reviewVerdicts.Insert(ctx, sqlcgen.InsertReviewVerdictParams{
+		RepoFullName: f.repoFullName, PrNumber: f.prNumber, HeadSha: "sha-raised",
+		RiskLevel: "high", ReportedRiskLevel: &reported,
+		Premise: "ok", BlastRadius: []byte(`[]`), FilesChanged: 1, TestsCoverage: "adequate", DocsDrift: "none",
+		ProposedShippable: "auto", Shippable: "needs_human", SessionID: f.sessionID,
+		ArchDecisionTags: []byte(`[]`), ArchDecisionRoots: []byte(`[]`), AncestorChain: []byte(`[]`),
+	}); err != nil {
+		t.Fatalf("insert a verdict an open finding raised: %v", err)
+	}
+	for i := 0; i < ReviewAutoRetriggerBudget; i++ {
+		if _, err := f.prSessions.IncrementAutoRetriggerCount(ctx, f.repoFullName, f.prNumber); err != nil {
+			t.Fatalf("seed auto_retrigger_count: %v", err)
+		}
+	}
+
+	r := newAutoRetriggerRegistry(ctx, t, pool, &fakeReviewDiffFetcher{nextHeadSHA: "sha-should-not-be-fetched", nextBaseRef: "main"})
+	f.setPendingHeadSHA(ctx, t, "sha-pending-raised")
+	f.armDebounceTimer(ctx, t)
+	fireDebounceTimer(ctx, t, r, f)
+
+	var raw []byte
+	if err := pool.QueryRow(ctx, `SELECT payload FROM outbox WHERE session_id = $1 AND kind = $2`, f.sessionID, string(ports.NotificationKindGitHubVerdict)).Scan(&raw); err != nil {
+		t.Fatalf("query the notice's outbox row: %v", err)
+	}
+	var payload githubapi.VerdictPayload
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("unmarshal the notice's payload: %v", err)
+	}
+	if payload.RiskLevel != "high" {
+		t.Errorf("notice RiskLevel = %q, want %q: the label must stay the derived risk the verdict synced", payload.RiskLevel, "high")
+	}
+}
+
 // TestReviewRetriggerDebounceTimer_RaceWithNewerPush_NeverClobbersFresherValue
 // proves the guarded-clear compare-and-swap this handler's own top
 // comment describes: if pending_retrigger_head_sha has already moved on

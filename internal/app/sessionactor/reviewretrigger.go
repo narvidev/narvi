@@ -1176,11 +1176,14 @@ func (a *Actor) insertAutoRetriggerTurn(ctx context.Context, tx pgx.Tx, decision
 // -- there is no honestly-computed RiskLevel/Shippable to forward here).
 //
 // RiskLevel in the payload is decision.latestVerdictRiskLevel -- this
-// PR's own last REAL verdict's risk, not a fabricated new assessment.
-// When a real verdict WAS previously posted for this PR, this makes
-// VerdictNotifier's own label sync (ComputeLabelSync) resolve to a no-op
-// (the PR's current label already reflects that same risk from the real
-// verdict that posted it). When NO verdict has ever been posted for this
+// PR's own last REAL verdict's risk, not a fabricated new assessment:
+// review_verdicts.risk_level, which stores the verdict's DERIVED risk (the
+// reported one raised by its open findings, §26.2), the same value that
+// verdict's own label sync used. When a real verdict WAS previously posted
+// for this PR, this makes VerdictNotifier's own label sync
+// (ComputeLabelSync) resolve to a no-op (the PR's current label already
+// reflects that same risk from the real verdict that posted it) -- it never
+// moves a label an open finding raised back down to the reported risk. When NO verdict has ever been posted for this
 // PR (a real, reachable state: the budget can exhaust from automatic
 // re-reviews alone, with every one of them declining before ever posting
 // a verdict -- e.g. every firing hit reviewRetriggerActionFetchFailed),
