@@ -165,13 +165,13 @@ type Actor struct {
 	// never exercise the push/PR path).
 	tokenEncryptionKey []byte
 
-	// openCodeRuntimeVersion is §8.5's ("image builds") own addition:
-	// the pinned OpenCode runtime version (platform.Config.
-	// OpenCodeRuntimeVersion) fed into domain/imagebuild.Fingerprint
+	// imageRuntimeIdentity is §8.5's ("image builds") own addition: every
+	// pinned agent runtime the image carries (platform.Config.
+	// ImageRuntimeIdentity) fed into domain/imagebuild.Fingerprint
 	// alongside a spawn's own resolved repo SHAs (dispatch.go/
 	// imageresolve.go's resolveAndSetImage). May be empty (tests that
 	// never exercise the image-resolution path).
-	openCodeRuntimeVersion string
+	imageRuntimeIdentity string
 
 	// contractDriftDetected is §14.3's ("mocking + contract drift",
 	// §14.3) own OTel counter -- the SAME instance every Actor this

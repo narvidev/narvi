@@ -20,6 +20,7 @@ import (
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
 	"github.com/narvidev/narvi/internal/domain/rollout"
+	"github.com/narvidev/narvi/piruntime"
 )
 
 // Stage identifies which deployment stage the control plane is running in.
@@ -913,32 +914,36 @@ const (
 // error rather than silently vanishing.
 const rwxAccessTokenEnvVarName = "NARVI_RWX_ACCESS_TOKEN"
 
-// openCodeRuntimeVersionEnvVarName is the env var Load reads for §8.5's
-// ("image builds", §8.5-note/§10-P2) own RuntimeVersion fingerprint input
-// (domain/imagebuild.Fingerprint's third argument) -- the pinned OpenCode
-// version this control plane assumes every base/prebuilt sandbox image
-// carries. Optional: defaults to defaultOpenCodeRuntimeVersion.
-//
-// Residual drift risk, named honestly rather than silently accepted: this
-// default is a SEPARATE literal from .github/workflows/ci.yml's own
-// `opencode-ai@1.17.15` pin (confirmed by a repo-wide grep before this Step
-// started: nothing today centralizes the OpenCode version pin as a single
-// Go-level constant/config value that CI and this default could both read
-// from) -- nothing mechanically keeps the two in sync, so a future version
-// bump that updates ci.yml without ALSO updating either this default or a
-// deploy's own NARVI_OPENCODE_RUNTIME_VERSION override would silently
-// fingerprint every image against a stale runtime version. Wiring CI to
-// read this same value (or vice versa) is a natural follow-up, not built
-// here (this Step's own scope is the fingerprint mechanism, not a build-
-// tooling refactor of an unrelated, already-merged CI workflow).
+// openCodeRuntimeVersionEnvVarName is the env var Load reads for the
+// OpenCode part of §8.5's ("image builds", §8.5-note/§10-P2) runtime
+// fingerprint input (ImageRuntimeIdentity) -- the pinned OpenCode version
+// this control plane assumes every base/prebuilt sandbox image carries.
+// Optional: defaults to defaultOpenCodeRuntimeVersion. It sets only the
+// OpenCode part: pi's part comes from piruntime.Pin, compiled from the
+// same commit as the image.
 const openCodeRuntimeVersionEnvVarName = "NARVI_OPENCODE_RUNTIME_VERSION"
 
 // defaultOpenCodeRuntimeVersion is the NARVI_OPENCODE_RUNTIME_VERSION value
-// Load assumes when the variable is unset -- kept equal to ci.yml's own
-// current pin at the time this Step was written; see
-// openCodeRuntimeVersionEnvVarName's own doc comment for the drift risk
-// this equality is not mechanically guaranteed to survive.
+// Load assumes when the variable is unset. It is a separate literal from
+// .github/workflows/ci.yml's `opencode-ai@` installs; a test
+// (TestDefaultOpenCodeRuntimeVersion_IsTheOneCIInstalls) fails when they
+// differ. OpenCode is removed once pi holds parity, so its version is not
+// moved into piruntime's pin.
 const defaultOpenCodeRuntimeVersion = "1.17.15"
+
+// ImageRuntimeIdentity is §8.5's ("image builds") runtime fingerprint
+// input, domain/imagebuild.Fingerprint's third argument and the cache
+// lineage key's second (imagebuild.CacheVolumeKey): every agent runtime
+// the sandbox image carries, by version, plus the digest of pi's pinned
+// files, so changing pi, its Node, its lockfile or its extension
+// fingerprints every image anew. The form is
+// opencode@<v>;pi@<v>;node@<v>;pin@<sha256>.
+func ImageRuntimeIdentity(openCodeVersion string, pin piruntime.Pinned) string {
+	return "opencode@" + openCodeVersion +
+		";pi@" + pin.PiVersion +
+		";node@" + pin.NodeVersion +
+		";pin@" + pin.Digest
+}
 
 // DefaultOpenCodeRuntimeVersion returns defaultOpenCodeRuntimeVersion.
 // The review bench's target (evals/target.json, §21.5) is pinned to it by
@@ -2093,13 +2098,15 @@ type Config struct {
 	// doc comment above for why this is optional, unlike ModalAuthToken.
 	RWXAccessToken string
 
-	// OpenCodeRuntimeVersion is §8.5's ("image builds") own
-	// RuntimeVersion fingerprint input, read from
+	// OpenCodeRuntimeVersion is the pinned OpenCode version, read from
 	// NARVI_OPENCODE_RUNTIME_VERSION. Optional: defaults to
-	// defaultOpenCodeRuntimeVersion (see that constant's own doc comment
-	// for the residual drift risk against .github/workflows/ci.yml's own
-	// separate pin).
+	// defaultOpenCodeRuntimeVersion.
 	OpenCodeRuntimeVersion string
+
+	// ImageRuntimeIdentity is §8.5's ("image builds") own RuntimeVersion
+	// fingerprint input: ImageRuntimeIdentity(OpenCodeRuntimeVersion,
+	// piruntime.Pin()).
+	ImageRuntimeIdentity string
 
 	// LinearWebhookSecret, LinearOAuthClientID, and LinearOAuthClientSecret
 	// are §8.10's ("Linear ingress", §8.10) own Linear wiring, read from
@@ -2865,6 +2872,11 @@ func load(lookupEnv func(string) (string, bool)) (*Config, error) {
 	if openCodeRuntimeVersion == "" {
 		openCodeRuntimeVersion = defaultOpenCodeRuntimeVersion
 	}
+	pin, err := piruntime.Pin()
+	if err != nil {
+		errs = append(errs, err)
+	}
+	imageRuntimeIdentity := ImageRuntimeIdentity(openCodeRuntimeVersion, pin)
 
 	// All five Linear fields below (and both Slack fields further down) are
 	// required ONLY when their own ingress surface is enabled -- see the
@@ -3103,6 +3115,7 @@ func load(lookupEnv func(string) (string, bool)) (*Config, error) {
 		ModalEgressProxyURL:        modalEgressProxyURL,
 		RWXAccessToken:             rwxAccessToken,
 		OpenCodeRuntimeVersion:     openCodeRuntimeVersion,
+		ImageRuntimeIdentity:       imageRuntimeIdentity,
 
 		LinearWebhookSecret:     linearWebhookSecret,
 		LinearOAuthClientID:     linearOAuthClientID,
