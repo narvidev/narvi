@@ -281,16 +281,30 @@ func withHungFirstHost(t *testing.T, connStr, hungAddr string, connectTimeoutSec
 // TestLockHolder_DialsLikeThePoolPastAHungFirstHost (T9) proves the lock
 // connection is dialled with the query pool's own connect rules: behind a
 // multi-host URL whose first host accepts and never answers, the pool gets
-// through to the second host once that host's connect_timeout (2 s) runs
-// out, and so must the lock connection -- it used to be bounded by one
-// 1 s-at-most statement bound across every host, so it never got past the
-// first. Hydration is bounded tighter than one host's connect_timeout here
-// (300 ms against 2 s): the first hydration asks for the dial, fails fast
+// through to the second host once that host's connect_timeout runs out, and
+// so must the lock connection -- it used to be bounded by one 1 s-at-most
+// statement bound across every host, so it never got past the first. Run
+// at the shipped timeouts, as ActorHydrateTimeout's doc comment states the
+// behavior: the hydration bound (2 s) is shorter than the hung host's
+// connect_timeout (3 s, the bound plus a second, in the whole seconds the
+// URL takes), so the first hydration asks for the dial, fails at its bound
 // with ErrActorUnavailable, and the dial goes on without it; once it lands,
-// hydration succeeds. The probe loop, started on its own with an interval
-// far longer than the wait, dials at once, before any hydration asks.
+// the next hydration succeeds within the same bound production gives it.
+// The first leg's failure is ordered, not timed: the dial starts inside
+// that hydration and cannot pass the hung host before connect_timeout,
+// which outlasts the hydration's bound on any runner. The probe loop,
+// started on its own with an interval far longer than the wait, dials at
+// once, before any hydration asks.
+//
+// It used to run at lockTestTimeouts' 300 ms bound, which only the first
+// leg needed below connect_timeout; the second leg then had to finish a
+// whole hydration -- about ten round trips on two connections that had not
+// run its statements yet, 5-20 ms -- within 300 ms, so a runner that held
+// it up for about 290 ms failed the test with the epoch bump's statement
+// cut at the bound, where the shipped bound leaves almost 2 s.
 func TestLockHolder_DialsLikeThePoolPastAHungFirstHost(t *testing.T) {
-	const connectTimeoutSeconds = 2
+	shipped := lockTestShippedTimeouts(t)
+	connectTimeoutSeconds := int(shipped.ActorHydrateTimeout/time.Second) + 1
 	for _, tc := range []struct {
 		name      string
 		withProbe bool
@@ -313,11 +327,12 @@ func TestLockHolder_DialsLikeThePoolPastAHungFirstHost(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the pool's first query through the multi-host URL: %v", err)
 			}
-			if took := time.Since(warmStarted); took < connectTimeoutSeconds*time.Second {
+			connectTimeout := time.Duration(connectTimeoutSeconds) * time.Second
+			if took := time.Since(warmStarted); took < connectTimeout {
 				t.Fatalf("the pool's first connection took %v, want at least the hung host's connect_timeout (%ds): the first host is not hanging", took, connectTimeoutSeconds)
 			}
 
-			timeouts := lockTestTimeouts()
+			timeouts := shipped
 			if tc.withProbe {
 				// No tick falls inside the wait below: only the dial the
 				// loop starts at once can bring the connection up in time.
@@ -346,7 +361,7 @@ func TestLockHolder_DialsLikeThePoolPastAHungFirstHost(t *testing.T) {
 				}
 			}
 
-			waitUntil(t, 4*connectTimeoutSeconds*time.Second, func() bool {
+			waitUntil(t, 4*connectTimeout, func() bool {
 				return r.locks.backendPIDForTest() != 0
 			})
 			lockPID := r.locks.backendPIDForTest()
