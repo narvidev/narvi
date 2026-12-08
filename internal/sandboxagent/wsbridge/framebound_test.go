@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -441,8 +442,17 @@ func (h *warnCounter) count() int {
 func TestFlushBuffer_BoundBelowAWarning_ReplayEndsWarnedOnce(t *testing.T) {
 	counter := &warnCounter{bound: 150}
 	previous := slog.Default()
+	// slog.SetDefault also sends the log package's output to counter, and
+	// setting the previous default back does not undo that: restore the
+	// log package by hand, or every later line this process logs, the
+	// bridge's warnings included, reaches counter and is dropped.
+	previousWriter, previousFlags := log.Writer(), log.Flags()
 	slog.SetDefault(slog.New(counter))
-	t.Cleanup(func() { slog.SetDefault(previous) })
+	t.Cleanup(func() {
+		slog.SetDefault(previous)
+		log.SetOutput(previousWriter)
+		log.SetFlags(previousFlags)
+	})
 
 	srv := &boundServer{fallback: boundStep{header: "150"}}
 	server := httptest.NewServer(srv)

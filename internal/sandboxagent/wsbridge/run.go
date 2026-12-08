@@ -99,7 +99,7 @@ func (b *Bridge) dial(ctx context.Context) (*websocket.Conn, *http.Response, err
 	header.Set("X-Sandbox-ID", b.sandboxID)
 	header.Set("X-Sandbox-Gen", strconv.Itoa(b.sessionGen))
 
-	return websocket.Dial(dialCtx, b.dialURL, &websocket.DialOptions{HTTPHeader: header})
+	return websocket.Dial(dialCtx, b.dialURL, &websocket.DialOptions{HTTPClient: b.httpClient, HTTPHeader: header})
 }
 
 // frameWriteBound returns the largest message the control plane reads on

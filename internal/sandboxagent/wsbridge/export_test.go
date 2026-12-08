@@ -1,6 +1,15 @@
 package wsbridge
 
-import "time"
+import (
+	"net/http"
+	"time"
+)
+
+// SetHTTPClientForTest makes b dial with client instead of
+// http.DefaultClient (see Bridge.httpClient). Call it before Run.
+func SetHTTPClientForTest(b *Bridge, client *http.Client) {
+	b.httpClient = client
+}
 
 // SetFlushWriteHookForTest installs hook to run after flushBuffer writes
 // each buffered entry (see Bridge.flushWriteHook). Call it before Run; the
