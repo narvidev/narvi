@@ -8,7 +8,8 @@
 -- create-or-update keyed on (repo_full_name, pr_number, identity_hash),
 -- mirroring repo_settings'/github_pr_sessions' own established "INSERT
 -- ... ON CONFLICT" idiom. Critically, ONLY last_seen_head_sha/last_seen_at
--- are overwritten on a re-report of the SAME identity -- status,
+-- (and the latest-publication and live_seen_at columns below) are
+-- overwritten on a re-report of the SAME identity -- status,
 -- rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, and
 -- fix_pr_number are all PRESERVED (never reset back to 'open'/NULL),
 -- which is exactly what makes a finding re-reported on a LATER commit
@@ -22,17 +23,34 @@
 -- re-published checked, or re-reported by the primary reviewer, reads as
 -- that later publication says. A row first published before 000154 gets
 -- both on its next publication.
+--
+-- severity follows the latest publication too (§26.1, docs/
+-- DECISIONS.md): the verdict's class, risk and label count each
+-- open finding at its stored severity (reviewpost.TallyOpenFindings, read
+-- right after these upserts in the same transaction), so a finding
+-- re-reported at another severity counts at the one the verdict's own
+-- appendix shows. Status is still preserved, so this never reopens or
+-- resolves anything.
+--
+-- live_seen_at (§30.8, migrations/000188) records that a verdict that was
+-- not suppressed in shadow published this finding: set when live_reported
+-- is true, never cleared. It is display data only -- a live verdict's
+-- comment quotes a carried-over finding's text only when a live verdict
+-- reported it -- and no count, gate or status reads it.
 INSERT INTO review_findings (
     repo_full_name, pr_number, identity_hash, sentinel_kind, severity,
     file_path, line, description, suggested_fix,
-    reported_source, addition_check
+    reported_source, addition_check, live_seen_at
 )
 VALUES ($1, $2, $3, sqlc.narg('sentinel_kind'), $4, $5, sqlc.narg('line'), $6, sqlc.narg('suggested_fix'),
-    sqlc.narg('reported_source'), sqlc.narg('addition_check'))
+    sqlc.narg('reported_source'), sqlc.narg('addition_check'),
+    CASE WHEN sqlc.arg('live_reported')::bool THEN now() END)
 ON CONFLICT (repo_full_name, pr_number, identity_hash)
 DO UPDATE SET last_seen_at = now(),
+    severity = EXCLUDED.severity,
     reported_source = EXCLUDED.reported_source,
-    addition_check = EXCLUDED.addition_check
+    addition_check = EXCLUDED.addition_check,
+    live_seen_at = COALESCE(EXCLUDED.live_seen_at, review_findings.live_seen_at)
 RETURNING *;
 
 -- name: GetReviewFinding :one

@@ -128,7 +128,7 @@ func seedArchDecisionVerdict(ctx context.Context, t *testing.T, pool *pgxpool.Po
 		DocsDrift:         review.DocsDriftStateNone,
 		ProposedShippable: review.ProposedShippableAuto,
 	}
-	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 	digest := reviewpost.Digest{
 		Summary:             "A prior deep verdict.",
 		DescriptionAdequacy: review.DescriptionAdequacyOK,

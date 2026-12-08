@@ -152,6 +152,24 @@ func CheckFreshness(in FreshnessInput) Reason {
 	return ReasonNone
 }
 
+// RecordedPolicyVersion is the policy version a verdict records (§21.1,
+// docs/DECISIONS.md): the older of the version stamped on the
+// review's context when its turn was dispatched (stampedAtDispatch) and
+// this binary's own CurrentPolicyVersion, the rules the posting binary
+// actually computed the verdict's class under. The stamp alone is not
+// enough: it is taken at fetch, and with more than one replica a turn a
+// newer replica dispatched can post its verdict to an older one, which
+// would otherwise record the newer version beside a class computed under
+// the older rules -- and CheckFreshness would read it as current. With the
+// minimum, a version bump makes every verdict an older binary posts
+// ineligible, so the bump can merge once this rule runs on every replica.
+// A stamp below the current version (a turn dispatched before a bump, or
+// 0 for one whose context recorded none) is kept: the verdict then fails
+// CheckFreshness, as it should.
+func RecordedPolicyVersion(stampedAtDispatch int) int {
+	return min(stampedAtDispatch, CurrentPolicyVersion)
+}
+
 // FreshnessClass is what a CheckFreshness answer says about a verdict: that
 // it still describes the pull request, that it provably does not, or that
 // this could not be established.

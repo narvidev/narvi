@@ -53,6 +53,19 @@ func (s *OutboxStore) WithTx(tx pgx.Tx) *OutboxStore {
 	return &OutboxStore{q: s.q.WithTx(tx), platformShadow: s.platformShadow}
 }
 
+// WithForcedShadow returns an OutboxStore whose every Create stamps the row
+// suppressed_in_shadow when shadow is true -- monotone toward suppression,
+// never the reverse: false leaves the store resolving exactly as before.
+// For a caller that has already resolved its egress mode once, in its own
+// transaction, and must stamp its rows from that one decision: the review
+// verdict endpoint renders the comment for a live or a shadow delivery
+// (§30.8: a live comment never quotes a finding only shadow saw), so a row
+// it decided was shadow must not be stamped live by a second resolution
+// that a promotion committed in between would change.
+func (s *OutboxStore) WithForcedShadow(shadow bool) *OutboxStore {
+	return &OutboxStore{q: s.q, platformShadow: s.platformShadow || shadow}
+}
+
 // Create inserts a new outbox entry and returns it. arg.SuppressedInShadow
 // is OVERWRITTEN here, unconditionally, with this call's own freshly-
 // resolved §30.8 stamp (ResolveEffectiveMode, outbox_shadow.go) -- never

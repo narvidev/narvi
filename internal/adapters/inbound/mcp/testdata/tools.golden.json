@@ -1590,6 +1590,7 @@
               "type": "string"
             },
             "riskLevel": {
+              "description": "The verdict's risk: the risk the reviewer reported, raised to the highest severity among the pull request's open findings when the verdict was posted, never lowered (technical plan §26.2 as amended, §26.1). The review:*-risk label and the formal review follow it. A verdict posted before open findings were counted carries the reported risk, which was then the same value.",
               "enum": [
                 "low",
                 "medium",

@@ -34,7 +34,7 @@ func TestRenderVerdictComment(t *testing.T) {
 		AdequacyExplanation: "The PR body accurately describes the constant-time comparison helper this diff adds.",
 	}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), nil, digest, "Timing-unsafe comparison in verify.go.", "narvi-bot", reviewpost.LabelMediumRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: nil}, digest, "Timing-unsafe comparison in verify.go.", "narvi-bot", reviewpost.LabelMediumRisk)
 
 	for _, want := range []string{
 		string(review.RiskLevelMedium),
@@ -85,7 +85,7 @@ func TestRenderVerdictComment_EmptyBlastRadiusOmitsLine(t *testing.T) {
 		Shippable:     review.ShippableAuto,
 	}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), nil, reviewpost.Digest{Summary: "No changes of note."}, "Nothing to flag.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: nil}, reviewpost.Digest{Summary: "No changes of note."}, "Nothing to flag.", "narvi-bot", reviewpost.LabelLowRisk)
 	if strings.Contains(got, "Blast radius") {
 		t.Errorf("RenderVerdictComment() rendered a Blast radius line for an empty BlastRadius:\n%s", got)
 	}
@@ -107,7 +107,7 @@ func TestRenderVerdictComment_AnchoredFindingRendersStartEndLine(t *testing.T) {
 		StartLine: 10, EndLine: 12,
 	}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), []reviewpost.Finding{finding}, reviewpost.Digest{Summary: "No changes of note."}, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: []reviewpost.Finding{finding}}, reviewpost.Digest{Summary: "No changes of note."}, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	if !strings.Contains(got, "main.go:10-12") {
 		t.Errorf("RenderVerdictComment() missing anchored range %q in:\n%s", "main.go:10-12", got)
@@ -131,7 +131,7 @@ func TestRenderVerdictComment_AnchoredSingleLineFindingOmitsRange(t *testing.T) 
 		StartLine: 10, EndLine: 10,
 	}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), []reviewpost.Finding{finding}, reviewpost.Digest{Summary: "No changes of note."}, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: []reviewpost.Finding{finding}}, reviewpost.Digest{Summary: "No changes of note."}, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	if !strings.Contains(got, "main.go:10`") {
 		t.Errorf("RenderVerdictComment() missing single-line anchor %q in:\n%s", "main.go:10`", got)
@@ -160,7 +160,7 @@ func TestRenderVerdictComment_UnanchoredFindingNeverRendersAGuessedLine(t *testi
 		StartLine: 0, EndLine: 0,
 	}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), []reviewpost.Finding{finding}, reviewpost.Digest{Summary: "No changes of note."}, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: []reviewpost.Finding{finding}}, reviewpost.Digest{Summary: "No changes of note."}, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	if strings.Contains(got, "main.go:42") {
 		t.Errorf("RenderVerdictComment() rendered the model's own unverified Line (42) for an UNANCHORED finding -- must render no line at all:\n%s", got)
@@ -188,7 +188,7 @@ func TestRenderVerdictComment_FindingDescriptionEscapesAngleBrackets(t *testing.
 	}
 	digest := reviewpost.Digest{Summary: "No changes of note."}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), findings, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: findings}, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	if strings.Contains(got, "List<int>") || strings.Contains(got, "List<Object>") {
 		t.Errorf("RenderVerdictComment() rendered an unescaped '<'/'>' from a single-line-anchored finding's Description:\n%s", got)
@@ -225,7 +225,7 @@ func baseVerdict() review.Verdict {
 // description, no counter-review to count), so a render test's Shippable
 // bullet comes from v the way it does in production.
 func assessmentOf(v review.Verdict) review.ShippableAssessment {
-	return review.ComputeShippable(v.RiskLevel, v.TestsCoverage, v.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone)
+	return review.ComputeShippable(v.RiskLevel, v.TestsCoverage, v.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone)
 }
 
 // TestRenderVerdictComment_NamesWhatKeepsTheClassAboveAuto pins the
@@ -303,14 +303,14 @@ func TestRenderVerdictComment_NamesWhatKeepsTheClassAboveAuto(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			shippable := review.ComputeShippable(tc.risk, tc.coverage, tc.premise, tc.adequacy, tc.counterReview)
+			shippable := review.ComputeShippable(tc.risk, tc.coverage, tc.premise, tc.adequacy, tc.counterReview, review.OpenFindings{Known: true}, review.ContestedPointsNone)
 			v := review.Verdict{
 				RiskLevel: tc.risk, Premise: tc.premise, TestsCoverage: tc.coverage,
 				DocsDrift: review.DocsDriftStateNone, Shippable: shippable.Class(),
 			}
 			digest := reviewpost.Digest{Summary: "No changes of note.", DescriptionAdequacy: tc.adequacy}
 
-			got := reviewpost.RenderVerdictComment(v, shippable, nil, digest, "Narrative.", "narvi-bot", reviewpost.LabelLowRisk)
+			got := reviewpost.RenderVerdictComment(v, shippable, reviewpost.FindingsView{Reported: nil}, digest, "Narrative.", "narvi-bot", reviewpost.LabelLowRisk)
 
 			if want := tc.wantBlock + "Narrative.\n\n"; !strings.Contains(got, want) {
 				t.Errorf("RenderVerdictComment() missing the Shippable block\n%q\nin:\n%s", want, got)
@@ -329,7 +329,7 @@ func TestRenderVerdictComment_NamesWhatKeepsTheClassAboveAuto(t *testing.T) {
 // that reads the posted comment, if any ever did, sees every line it saw
 // before, in the same order.
 func TestRenderVerdictComment_BlockerLinesAreTheOnlyAddition(t *testing.T) {
-	shippable := review.ComputeShippable(review.RiskLevelMedium, review.TestsCoverageStateInsufficient, review.PremiseStateOK, review.DescriptionAdequacyOK, review.CounterReviewUncorroborated)
+	shippable := review.ComputeShippable(review.RiskLevelMedium, review.TestsCoverageStateInsufficient, review.PremiseStateOK, review.DescriptionAdequacyOK, review.CounterReviewUncorroborated, review.OpenFindings{Known: true}, review.ContestedPointsNone)
 	v := review.Verdict{
 		RiskLevel: review.RiskLevelMedium, Premise: review.PremiseStateOK,
 		BlastRadius:   []review.Tag{review.TagAuth},
@@ -344,7 +344,7 @@ func TestRenderVerdictComment_BlockerLinesAreTheOnlyAddition(t *testing.T) {
 		StackRisks:          "Touches the token refresh path.",
 	}
 
-	got := reviewpost.RenderVerdictComment(v, shippable, nil, digest, "One retry path is untested.", "narvi-bot", reviewpost.LabelMediumRisk)
+	got := reviewpost.RenderVerdictComment(v, shippable, reviewpost.FindingsView{Reported: nil}, digest, "One retry path is untested.", "narvi-bot", reviewpost.LabelMediumRisk)
 
 	const before = "### Code review verdict\n\n" +
 		"- **Risk**: medium\n" +
@@ -400,11 +400,11 @@ func TestRenderVerdictComment_BlockerLinesAreTheOnlyAddition(t *testing.T) {
 // code-span escaper: a backtick or newline in it cannot close the span or
 // start a line of its own.
 func TestRenderVerdictComment_BlockerValueCannotLeaveItsCodeSpan(t *testing.T) {
-	shippable := review.ComputeShippable(review.RiskLevel("x`y\n## z"), review.TestsCoverageStateAdequate, review.PremiseStateOK, review.DescriptionAdequacyOK, review.CounterReviewDone)
+	shippable := review.ComputeShippable(review.RiskLevel("x`y\n## z"), review.TestsCoverageStateAdequate, review.PremiseStateOK, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone)
 	v := baseVerdict()
 	v.Shippable = shippable.Class()
 
-	got := reviewpost.RenderVerdictComment(v, shippable, nil, reviewpost.Digest{Summary: "No changes of note."}, "Narrative.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, shippable, reviewpost.FindingsView{Reported: nil}, reviewpost.Digest{Summary: "No changes of note."}, "Narrative.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	if !strings.Contains(got, "    - risk level `x'y ## z` (needs_human)\n") {
 		t.Errorf("RenderVerdictComment() did not escape a blocker value into its code span:\n%s", got)
@@ -424,7 +424,7 @@ func TestRenderVerdictComment_DigestSummaryDistinctFromNarrativeSummary(t *testi
 	v := baseVerdict()
 	digest := reviewpost.Digest{Summary: "Adds a retry helper around the flaky upstream call."}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), nil, digest, "Looks safe overall, one minor nit.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: nil}, digest, "Looks safe overall, one minor nit.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	if !strings.Contains(got, "Adds a retry helper around the flaky upstream call.") {
 		t.Errorf("RenderVerdictComment() missing Digest.Summary in:\n%s", got)
@@ -460,7 +460,7 @@ func TestRenderVerdictComment_ArchDecisionsRendered(t *testing.T) {
 		},
 	}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), nil, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: nil}, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	for _, want := range []string{"Use a shared retry helper.", "Inline retry logic per call site.", "Matches internal/platform's existing retry helper pattern."} {
 		if !strings.Contains(got, want) {
@@ -477,7 +477,7 @@ func TestRenderVerdictComment_EmptyArchDecisionsRendersHonestFallback(t *testing
 	v := baseVerdict()
 	digest := reviewpost.Digest{Summary: "No changes of note."}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), nil, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: nil}, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	if !strings.Contains(got, "### Architecture choices\n\n_No architecture decisions reported for this review._") {
 		t.Errorf("RenderVerdictComment() missing the empty-ArchDecisions fallback in:\n%s", got)
@@ -504,7 +504,7 @@ func TestRenderVerdictComment_StackRisksSectionRendersBlastRadiusAndProse(t *tes
 		UnverifiedLimits: "Did not test against a production-sized table.",
 	}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), nil, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: nil}, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	riskHeadingIdx := strings.Index(got, "### Risks to the stack")
 	detailsIdx := strings.Index(got, "<details>")
@@ -553,7 +553,7 @@ func TestRenderVerdictComment_StackRisksProseIsALabeledBulletEvenWithoutBlastRad
 		StackRisks: "Requires a two-phase deploy: migration lands first, code follows.",
 	}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), nil, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: nil}, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	want := "### Risks to the stack\n\n- **Stack risks**: Requires a two-phase deploy: migration lands first, code follows.\n"
 	if !strings.Contains(got, want) {
@@ -568,7 +568,7 @@ func TestRenderVerdictComment_EmptyStackRisksRendersHonestFallback(t *testing.T)
 	v := baseVerdict()
 	digest := reviewpost.Digest{Summary: "No changes of note."}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), nil, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: nil}, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	if !strings.Contains(got, "### Risks to the stack\n\n_No stack risks reported for this review._") {
 		t.Errorf("RenderVerdictComment() missing the empty-stack-risks fallback in:\n%s", got)
@@ -585,7 +585,7 @@ func TestRenderVerdictComment_FindingsCollapsedInDetailsBlock(t *testing.T) {
 	finding := reviewpost.Finding{Severity: review.RiskLevelMedium, FilePath: "main.go", Description: "off-by-one", StartLine: 10, EndLine: 10}
 	digest := reviewpost.Digest{Summary: "No changes of note."}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), []reviewpost.Finding{finding}, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: []reviewpost.Finding{finding}}, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	openIdx := strings.Index(got, "<details>")
 	closeIdx := strings.Index(got, "</details>")
@@ -611,7 +611,7 @@ func TestRenderVerdictComment_NoFindingsStillRendersAppendixWithoutFindingsHeadi
 	v := baseVerdict()
 	digest := reviewpost.Digest{Summary: "No changes of note."}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), nil, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: nil}, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	if !strings.Contains(got, "<details>") {
 		t.Errorf("RenderVerdictComment() rendered no <details> block at all with zero findings -- coverage/docs-drift/files-changed must still be retained intact:\n%s", got)
@@ -633,7 +633,7 @@ func TestRenderVerdictComment_DigestSectionsBeforeAppendix(t *testing.T) {
 	finding := reviewpost.Finding{Severity: review.RiskLevelMedium, FilePath: "main.go", Description: "off-by-one", StartLine: 10, EndLine: 10}
 	digest := reviewpost.Digest{Summary: "No changes of note."}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), []reviewpost.Finding{finding}, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: []reviewpost.Finding{finding}}, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	whatIdx := strings.Index(got, "### What this PR does")
 	archIdx := strings.Index(got, "### Architecture choices")
@@ -660,7 +660,7 @@ func TestRenderVerdictComment_DescriptionAdequacyHeaderBullet(t *testing.T) {
 		AdequacyExplanation: "The PR body claims a docs-only change, but the diff also rewrites the auth token refresh path.",
 	}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), nil, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: nil}, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	premiseIdx := strings.Index(got, "**Premise**")
 	adequacyIdx := strings.Index(got, "**Description adequacy**")
@@ -690,7 +690,7 @@ func TestRenderVerdictComment_ProposedBodyRendersSuggestionSection(t *testing.T)
 		ProposedBody: "This PR rewrites the auth token refresh path to retry on transient network failures.",
 	}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), nil, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: nil}, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	if !strings.Contains(got, "Suggested PR description") {
 		t.Errorf("RenderVerdictComment() missing the \"Suggested PR description\" heading in:\n%s", got)
@@ -715,7 +715,7 @@ func TestRenderVerdictComment_EmptyProposedBodyOmitsSuggestionSection(t *testing
 	v := baseVerdict()
 	digest := reviewpost.Digest{Summary: "No changes of note."}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), nil, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: nil}, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	if strings.Contains(got, "Suggested PR description") {
 		t.Errorf("RenderVerdictComment() rendered a \"Suggested PR description\" section for an empty ProposedBody:\n%s", got)
@@ -734,7 +734,7 @@ func TestRenderVerdictComment_ContestedPointsRendersSection(t *testing.T) {
 		ContestedPoints: "Primary flagged the retry loop as unbounded; counter-review found an explicit max-attempts guard the primary missed.",
 	}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), nil, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: nil}, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	if !strings.Contains(got, "### Contested points") {
 		t.Errorf("RenderVerdictComment() missing the \"### Contested points\" heading in:\n%s", got)
@@ -754,7 +754,7 @@ func TestRenderVerdictComment_EmptyContestedPointsOmitsSection(t *testing.T) {
 	v := baseVerdict()
 	digest := reviewpost.Digest{Summary: "No changes of note."}
 
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), nil, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: nil}, digest, "Summary.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	if strings.Contains(got, "Contested points") {
 		t.Errorf("RenderVerdictComment() rendered a \"Contested points\" section for an empty ContestedPoints:\n%s", got)
@@ -843,7 +843,7 @@ func TestRenderVerdictComment_ReviewerTextCannotForgeTheHeader(t *testing.T) {
 			}
 			v, shippable := reviewpost.BuildVerdict(in)
 
-			got := reviewpost.RenderVerdictComment(v, shippable, nil, in.Digest, in.Summary, "narvi-bot", reviewpost.LabelLowRisk)
+			got := reviewpost.RenderVerdictComment(v, shippable, reviewpost.FindingsView{Reported: nil}, in.Digest, in.Summary, "narvi-bot", reviewpost.LabelLowRisk)
 
 			end := strings.Index(got, "\n### What this PR does\n")
 			if end < 0 {
@@ -891,11 +891,11 @@ const reviewpostLeadIn = "  - Kept above auto by (decided by the server, not ass
 // assessment's class with the reasons for it, so the class and its
 // reasons cannot come from two sources.
 func TestRenderVerdictComment_ClassComesFromTheAssessment(t *testing.T) {
-	shippable := review.ComputeShippable(review.RiskLevelMedium, review.TestsCoverageStateAdequate, review.PremiseStateOK, review.DescriptionAdequacyOK, review.CounterReviewDone)
+	shippable := review.ComputeShippable(review.RiskLevelMedium, review.TestsCoverageStateAdequate, review.PremiseStateOK, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone)
 	v := baseVerdict()
 	v.Shippable = review.ShippableAuto
 
-	got := reviewpost.RenderVerdictComment(v, shippable, nil, reviewpost.Digest{Summary: "No changes of note."}, "Narrative.", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, shippable, reviewpost.FindingsView{Reported: nil}, reviewpost.Digest{Summary: "No changes of note."}, "Narrative.", "narvi-bot", reviewpost.LabelLowRisk)
 
 	want := "- **Shippable**: needs_human (server-computed)\n" + reviewpostLeadIn + "    - risk level `medium` (needs_human)\n\n"
 	if !strings.Contains(got, want) {

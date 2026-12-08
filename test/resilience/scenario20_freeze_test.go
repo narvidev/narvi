@@ -477,7 +477,7 @@ func (s *scenario20) armedMergeCandidate(ctx context.Context, t *testing.T) *sce
 		RiskLevel: review.RiskLevelLow, Premise: review.PremiseStateOK, TestsCoverage: review.TestsCoverageStateAdequate,
 		DocsDrift: review.DocsDriftStateNone, ProposedShippable: review.ProposedShippableAuto, FilesChanged: 3,
 	}
-	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone).Class()
+	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 	verdictContext := reviewverdict.Context{BaseRef: scenario20BaseRef, BaseSHA: scenario20BaseSHA, PolicyVersion: autoapproval.CurrentPolicyVersion}
 	if _, err := appreviewverdict.Insert(ctx, narvipg.NewReviewVerdictStore(s.h.Pool), repoSettings, false, repoFullName, number, head, pgtype.UUID{}, verdict,
 		reviewpost.Digest{Summary: "Scenario 20 verdict."}, "", review.CounterReviewDone, reviewpost.FactCheckDone, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, verdictContext, pgtype.UUID{}); err != nil {

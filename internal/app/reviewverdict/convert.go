@@ -184,6 +184,7 @@ func recordFromRow(row sqlcgen.ReviewVerdict) reviewverdict.Record {
 		CreatedAt:    row.CreatedAt.Time,
 		Verdict: review.Verdict{
 			RiskLevel:         review.RiskLevel(row.RiskLevel),
+			ReportedRiskLevel: reportedRiskLevelFromRow(row),
 			Premise:           review.PremiseState(row.Premise),
 			BlastRadius:       unmarshalTags(row.BlastRadius),
 			FilesChanged:      int(row.FilesChanged),
@@ -201,6 +202,19 @@ func recordFromRow(row sqlcgen.ReviewVerdict) reviewverdict.Record {
 		Context:         contextFromRow(row),
 		AttemptID:       attemptIDFromRow(row.AttemptID),
 	}
+}
+
+// reportedRiskLevelFromRow reads row's own reported_risk_level column
+// (§26.2 as amended, migrations/000187): the risk the reviewer reported, beside
+// risk_level's derived one. NULL -- a row a binary before 000187 wrote,
+// when the verdict's risk WAS the reported one -- reads as row.RiskLevel,
+// never as the empty RiskLevel, which would claim the reviewer reported
+// nothing.
+func reportedRiskLevelFromRow(row sqlcgen.ReviewVerdict) review.RiskLevel {
+	if row.ReportedRiskLevel == nil {
+		return review.RiskLevel(row.RiskLevel)
+	}
+	return review.RiskLevel(*row.ReportedRiskLevel)
 }
 
 // counterReviewFromRow reads row's own counter_review column (

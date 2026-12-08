@@ -239,6 +239,12 @@ func Insert(ctx context.Context, store *postgres.ReviewVerdictStore, repoSetting
 		AdditionsFactCheck:        nonEmptyStringPtr(string(secondFactCheck.Reported)),
 		AdditionsFactCheckKilled:  additionsFactCheckKilledPtr(secondFactCheck),
 		AdditionsCheck:            nonEmptyStringPtr(string(secondFactCheck.Resolved)),
+		// §26.2 as amended: risk_level above stores the verdict's derived risk
+		// (verdict.RiskLevel, BuildVerdict's ShippableAssessment.Risk) and
+		// this column the reviewer's own (verdict.ReportedRiskLevel). A
+		// Verdict built without it stores NULL, which reads back as
+		// risk_level (reportedRiskLevelFromRow).
+		ReportedRiskLevel: nonEmptyStringPtr(string(verdict.ReportedRiskLevel)),
 	})
 	if err != nil {
 		return reviewverdict.Record{}, err

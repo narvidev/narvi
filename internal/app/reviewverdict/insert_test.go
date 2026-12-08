@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
@@ -38,6 +39,35 @@ func TestInsert_RefusesBeforeTouchingTheStore(t *testing.T) {
 				nil, nil, "", false, reviewverdict.Context{}, pgtype.UUID{})
 			if err == nil || !strings.Contains(err.Error(), tc.wantRefusal) {
 				t.Fatalf("Insert() error = %v, want a refusal mentioning %q", err, tc.wantRefusal)
+			}
+		})
+	}
+}
+
+// TestReportedRiskLevelFromRow pins how a stored verdict's reported risk
+// reads back (§26.2 as amended): the column when it is set, and risk_level for a
+// NULL -- a row written before 000187, when the two were the same value --
+// never the empty RiskLevel.
+func TestReportedRiskLevelFromRow(t *testing.T) {
+	str := func(s string) *string { return &s }
+	tests := []struct {
+		name     string
+		risk     string
+		reported *string
+		want     review.RiskLevel
+	}{
+		{"raised: the column holds the reviewer's own", "high", str("low"), review.RiskLevelLow},
+		{"unraised: both equal", "medium", str("medium"), review.RiskLevelMedium},
+		{"NULL reads as risk_level", "medium", nil, review.RiskLevelMedium},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := recordFromRow(sqlcgen.ReviewVerdict{RiskLevel: tc.risk, ReportedRiskLevel: tc.reported})
+			if rec.Verdict.ReportedRiskLevel != tc.want {
+				t.Errorf("ReportedRiskLevel = %q, want %q", rec.Verdict.ReportedRiskLevel, tc.want)
+			}
+			if rec.Verdict.RiskLevel != review.RiskLevel(tc.risk) {
+				t.Errorf("RiskLevel = %q, want %q", rec.Verdict.RiskLevel, tc.risk)
 			}
 		})
 	}

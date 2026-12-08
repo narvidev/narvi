@@ -121,10 +121,27 @@ import (
 // (unverifiedAdditionReason). A checked addition stays among the findings,
 // marked as the counter-review's. Every other finding -- primary, or with
 // no source recorded -- renders as before, its description on one line
-// (below). Nothing here
-// touches the header: an unverified addition raises the Shippable class
-// exactly as much as any other finding does, which is not at all
-// (review.ComputeShippable reads no finding).
+// (below). An unverified addition raises the Shippable class exactly as
+// much as any other open finding does: it is counted among the open
+// findings (TallyOpenFindings), whose blocker the header names.
+//
+// # (§26.1): the open findings the class counts
+//
+// findings is the FindingsView BuildFindingsView built in the verdict's
+// own transaction: the verdict's reported findings, the stored status of
+// each one the tally does not count, and the findings still open from
+// earlier verdicts. The header's blockers name the open findings by
+// severity (the open-findings blocker) and, when the digest carries any,
+// contested points as "present" -- never the reviewer's text. So that the
+// comment shows every finding its blocker counts, the appendix lists the
+// findings carried over from earlier verdicts under their own heading
+// (carriedOverHeading), and marks a reported finding the tally does not
+// count with its stored status (notCountedNote). For a comment delivered
+// live, a carried-over finding no live verdict has reported is one line of
+// counts, never its text (FindingsView.ForLiveDelivery, §30.8). The Risk
+// bullet names the reported risk beside the verdict's when an open finding
+// raised it (riskLine). A verdict with nothing carried over, nothing uncounted and a
+// risk no finding raised renders byte for byte as before.
 //
 // # The header's reviewer text cannot open a list item there
 //
@@ -157,7 +174,7 @@ import (
 // the line stays literal text, since nothing the server appends after it
 // contains a backtick to close it. A description with no line break
 // renders byte for byte as before.
-func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment, findings []Finding, digest Digest, summary, botHandle, syncedLabel string) string {
+func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment, findings FindingsView, digest Digest, summary, botHandle, syncedLabel string) string {
 	var b strings.Builder
 
 	// --- 1. Header (§26.1 item 1, §26.2 item 1) -- risk badge, why-line,
@@ -165,7 +182,7 @@ func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment
 	// bullet (immediately after Premise -- the same structural role: a
 	// closed-vocabulary assessment that floors Shippable).
 	b.WriteString("### Code review verdict\n\n")
-	fmt.Fprintf(&b, "- **Risk**: %s\n", v.RiskLevel)
+	b.WriteString(riskLine(v))
 	fmt.Fprintf(&b, "- **Premise**: %s\n", v.Premise)
 	fmt.Fprintf(&b, "- **Description adequacy**: %s -- %s\n", digest.DescriptionAdequacy, escapeFindingDescription(foldLineBreaks(strings.TrimSpace(digest.AdequacyExplanation))))
 	fmt.Fprintf(&b, "- **Shippable**: %s (server-computed)\n", shippable.Class())
@@ -246,7 +263,7 @@ func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment
 	// or none recorded, renders as it always did, its description folded
 	// onto its one line (renderFindingLine).
 	var listed, unverified []Finding
-	for _, f := range findings {
+	for _, f := range findings.Reported {
 		if f.UnverifiedAddition() {
 			unverified = append(unverified, f)
 		} else {
@@ -260,13 +277,27 @@ func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment
 			if f.Source == FindingSourceCounterReview {
 				note = checkedAdditionNote
 			}
-			b.WriteString(renderFindingLine(f, note))
+			b.WriteString(renderFindingLine(f, note+findings.notCountedNote(f)))
 		}
 	}
 	if len(unverified) > 0 {
 		fmt.Fprintf(&b, "\n"+unverifiedAdditionsHeading+"\n\n", len(unverified))
 		for _, f := range unverified {
-			b.WriteString(renderFindingLine(f, " _(unverified: "+unverifiedAdditionReason(f.AdditionCheck)+")_"))
+			b.WriteString(renderFindingLine(f, " _(unverified: "+unverifiedAdditionReason(f.AdditionCheck)+")_"+findings.notCountedNote(f)))
+		}
+	}
+	// §26.1: the open findings earlier verdicts reported, which the
+	// open-findings blocker counts and this verdict did not re-report --
+	// on a live delivery, those only shadow reviews recorded as one line
+	// of counts, never their text (§30.8, FindingsView.ForLiveDelivery).
+	withheld := findings.Withheld.High + findings.Withheld.Medium + findings.Withheld.Low
+	if len(findings.CarriedOver) > 0 || withheld > 0 {
+		fmt.Fprintf(&b, "\n"+carriedOverHeading+"\n\n", len(findings.CarriedOver)+withheld)
+		for _, f := range findings.CarriedOver {
+			b.WriteString(renderFindingLine(f.Finding, carriedOverNote(f)))
+		}
+		if withheld > 0 {
+			fmt.Fprintf(&b, withheldLine+"\n", withheld, severityCounts(findings.Withheld))
 		}
 	}
 	b.WriteString("\n</details>\n\n")
@@ -305,6 +336,93 @@ func renderFindingLine(f Finding, note string) string {
 		return fmt.Sprintf("- [%s/%s] `%s:%d-%d`: %s%s\n", kind, f.Severity, filePath, f.StartLine, f.EndLine, description, note)
 	default:
 		return fmt.Sprintf("- [%s/%s] `%s`: %s%s\n", kind, f.Severity, filePath, description, note)
+	}
+}
+
+// riskLine renders the header's Risk bullet: the verdict's risk, and,
+// when an open finding raised it above what the reviewer reported, the
+// reported risk beside it. Both are closed enum values, so the bullet is
+// server text alone (BuildVerdict derives the one, and the other passed
+// ValidateVerdictInput's closed enum). A Verdict with no ReportedRiskLevel
+// recorded reads as unraised.
+func riskLine(v review.Verdict) string {
+	if v.ReportedRiskLevel == "" || v.ReportedRiskLevel == v.RiskLevel {
+		return fmt.Sprintf("- **Risk**: %s\n", v.RiskLevel)
+	}
+	return fmt.Sprintf("- **Risk**: %s (reported %s by the reviewer; raised by its open findings)\n", v.RiskLevel, v.ReportedRiskLevel)
+}
+
+// carriedOverHeading opens the list of open findings earlier verdicts
+// reported and this one did not, with their count (§26.1): the
+// open-findings blocker counts them, so the comment lists them.
+const carriedOverHeading = "**Still open from earlier reviews (%d):**"
+
+// withheldLine is the one line a live comment gives, in place of their text,
+// for the carried-over findings it counts without quoting (§30.8): server
+// text built from counts alone.
+const withheldLine = "- %d more counted in this verdict (%s); their text is not shown in this comment."
+
+// severityCounts renders counts as their non-zero tiers, highest first
+// ("1 high, 2 low").
+func severityCounts(c review.OpenFindings) string {
+	var parts []string
+	for _, tier := range []struct {
+		n    int
+		name review.RiskLevel
+	}{{c.High, review.RiskLevelHigh}, {c.Medium, review.RiskLevelMedium}, {c.Low, review.RiskLevelLow}} {
+		if tier.n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", tier.n, tier.name))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// carriedOverNote is the server's note on a carried-over finding: whether
+// a fix was recorded without reaching the head, and whether it is a
+// counter-review addition, checked or not. An ordinary open finding gets
+// none.
+func carriedOverNote(f StoredFinding) string {
+	note := ""
+	if f.Source == FindingSourceCounterReview {
+		if f.UnverifiedAddition() {
+			note = " _(added by the counter-review; unverified)_"
+		} else {
+			note = checkedAdditionNote
+		}
+	}
+	if f.Status == FindingStatusFixRecorded {
+		note += " _(a fix was recorded and has not reached the head; still counted)_"
+	}
+	return note
+}
+
+// notCountedNote marks a reported finding the tally does not count with
+// its stored status (§26.1), so a reader sees why the open-findings
+// blocker leaves it out: rebutted earlier, or a fix already on its way.
+// A counted finding gets no mark.
+func (v FindingsView) notCountedNote(f Finding) string {
+	status, ok := v.NotCounted[f.IdentityHash]
+	if !ok {
+		return ""
+	}
+	return " _(" + notCountedReason(status) + "; not counted)_"
+}
+
+// notCountedReason names a stored status the tally does not count.
+func notCountedReason(s FindingStatus) string {
+	switch s {
+	case FindingStatusRebutted:
+		return "rebutted earlier"
+	case FindingStatusFixPending:
+		return "an automatic fix is in progress"
+	case FindingStatusFixOpen:
+		return "an automatic fix pull request is open"
+	case FindingStatusFixMerged:
+		return "fixed by a merged automatic fix"
+	case FindingStatusFixApplied:
+		return "its suggested fix was applied"
+	default:
+		return "stored status `" + escapeFilePathForCodeSpan(string(s)) + "`"
 	}
 }
 
@@ -480,6 +598,10 @@ func shippableInputLabel(input review.ShippableInput) string {
 		return "description adequacy"
 	case review.ShippableInputCounterReview:
 		return "counter-review"
+	case review.ShippableInputOpenFindings:
+		return "open findings"
+	case review.ShippableInputContestedPoints:
+		return "contested points"
 	default:
 		return escapeFindingDescription(string(input))
 	}
@@ -538,7 +660,7 @@ func renderProposedBody(proposedBody string) string {
 // expand a fold to see.
 func renderContestedPoints(contestedPoints string) string {
 	trimmed := strings.TrimSpace(contestedPoints)
-	if trimmed == "" {
+	if !hasContestedPoints(contestedPoints) {
 		return ""
 	}
 	var b strings.Builder
@@ -546,6 +668,21 @@ func renderContestedPoints(contestedPoints string) string {
 	b.WriteString(escapeFindingDescription(trimmed))
 	b.WriteString("\n\n")
 	return b.String()
+}
+
+// HasContestedPoints reports whether d carries contested points: its
+// ContestedPoints is non-blank after trimming, on either path. It is the
+// one predicate behind both the "Contested points" section
+// (renderContestedPoints) and the contested-points blocker BuildVerdict
+// passes to review.ComputeShippable (§26.1), so a section that renders
+// is always a blocker and a blocker always has its section.
+func HasContestedPoints(d Digest) bool {
+	return hasContestedPoints(d.ContestedPoints)
+}
+
+// hasContestedPoints is HasContestedPoints over the field alone.
+func hasContestedPoints(contestedPoints string) bool {
+	return strings.TrimSpace(contestedPoints) != ""
 }
 
 // renderArchDecision renders one ArchDecision as a single bullet block --

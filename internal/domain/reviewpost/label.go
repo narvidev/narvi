@@ -38,6 +38,9 @@ const (
 var riskLabels = []string{LabelLowRisk, LabelMediumRisk, LabelHighRisk}
 
 // RiskLabel maps risk to the ONE review:*-risk label that reflects it.
+// The verdict endpoint passes the verdict's derived risk (§26.2:
+// the reported risk raised by its open findings), so a verdict rated low
+// with an open high finding is labelled review:high-risk.
 // The zero value or any other unrecognized RiskLevel fails conservative
 // to LabelHighRisk -- mirrors review.baselineFromRisk's own identical
 // "unrecognized ranks with RiskLevelHigh" policy (review/doc.go's uniform

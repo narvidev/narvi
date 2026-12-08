@@ -1719,11 +1719,14 @@ func (b *codeOwnersBudget) take(ctx context.Context) bool {
 }
 
 // countOpenFindings counts repoFullName/prNumber's own review_findings
-// rows that still represent an unresolved defect on the real head --
-// reviewpost.FindingStatus.BlocksMerge decides, never an equality check
-// here. A rebutted or fix-pending/open/merged/applied finding does not
-// count (each has an explicit resolution); a fix_recorded one DOES,
-// because recording a fix in shadow changed nothing on the head.
+// rows that still represent an unresolved defect on the real head,
+// through appreviewverdict.CountOpenFindings: the one tally
+// (reviewpost.TallyOpenFindings, where reviewpost.FindingStatus.BlocksMerge
+// decides) a verdict's class also read when it was posted (§26.1), so
+// the class and this criterion cannot disagree about what is open. A
+// rebutted or fix-pending/open/merged/applied finding does not count (each
+// has an explicit resolution); a fix_recorded one DOES, because recording
+// a fix in shadow changed nothing on the head.
 //
 // A fetch failure is propagated to the caller --
 // it must NEVER degrade to zero. This function's own doc comment used to
@@ -1748,11 +1751,11 @@ func (b *codeOwnersBudget) take(ctx context.Context) bool {
 // eligibility input; UnverifiedAdditions is the display split of it
 // (openFindingCounts).
 func countOpenFindings(ctx context.Context, deps Deps, repoFullName string, prNumber int) (openFindingCounts, error) {
-	findings, err := deps.ReviewFindings.ListOpenAndRebutted(ctx, repoFullName, int32(prNumber))
+	tally, err := appreviewverdict.CountOpenFindings(ctx, deps.ReviewFindings, repoFullName, int32(prNumber))
 	if err != nil {
 		return openFindingCounts{}, err
 	}
-	return tallyOpenFindings(findings), nil
+	return openFindingCountsFrom(tally), nil
 }
 
 // openFindingCounts is countOpenFindings' result.
@@ -1777,29 +1780,11 @@ func (c openFindingCounts) Displayed() int {
 	return c.Blocking - c.UnverifiedAdditions
 }
 
-// tallyOpenFindings is countOpenFindings' pure half: the merge gate's
-// count over rows, and the unverified additions among it. A row with no
-// source recorded -- last published before sources were recorded, or
-// posted without one -- is never an unverified addition.
-func tallyOpenFindings(rows []sqlcgen.ReviewFinding) openFindingCounts {
-	var out openFindingCounts
-	for _, f := range rows {
-		if !reviewpost.FindingStatus(f.Status).BlocksMerge() {
-			continue
-		}
-		out.Blocking++
-		finding := reviewpost.Finding{}
-		if f.ReportedSource != nil {
-			finding.Source = reviewpost.FindingSource(*f.ReportedSource)
-		}
-		if f.AdditionCheck != nil {
-			finding.AdditionCheck = reviewpost.AdditionCheck(*f.AdditionCheck)
-		}
-		if finding.UnverifiedAddition() {
-			out.UnverifiedAdditions++
-		}
-	}
-	return out
+// openFindingCountsFrom is the inbox's reading of the shared tally: every
+// finding it counts blocks merge, whatever its severity, and the unverified
+// additions among them are the display split.
+func openFindingCountsFrom(t reviewpost.OpenFindingTally) openFindingCounts {
+	return openFindingCounts{Blocking: t.Blocking(), UnverifiedAdditions: t.UnverifiedAdditions}
 }
 
 // isPlatformAuthored reports whether SOME Narvi session pushed and opened

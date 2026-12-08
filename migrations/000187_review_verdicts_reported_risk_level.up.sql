@@ -1,0 +1,42 @@
+-- Step 233 (technical plan §26.2 as amended, §26.1): a verdict's risk is
+-- derived by the server -- the risk the reviewer reported, raised to the
+-- highest severity among the pull request's open findings when the verdict
+-- is posted, never lowered -- and review_verdicts.risk_level stores that
+-- derived value, so the risk label, the formal review, the budget notice's
+-- label re-sync, triage's prior-high signal and the web risk chip all read
+-- one value.
+--
+-- review_verdicts.reported_risk_level keeps the reviewer's own reported
+-- risk beside it, for audit, the way proposed_shippable sits beside
+-- shippable. Nullable with no CHECK, matching risk_level (TEXT, its values
+-- checked by the domain's closed enum before any insert). NULL on every row
+-- that exists when this runs and on every row the previous binary writes:
+-- those verdicts were posted when the two were the same value, and the
+-- reader falls back to risk_level for a NULL
+-- (internal/app/reviewverdict's recordFromRow).
+--
+-- # Locks
+--
+-- One ADD COLUMN with no default: a catalog change that rewrites nothing,
+-- under ACCESS EXCLUSIVE on review_verdicts for the file's one implicit
+-- transaction. Every read and insert of the table waits for the statement,
+-- which reads no row.
+--
+-- # Rolling deploy
+--
+-- The previous binary works with the column present: every statement it
+-- sends names its columns (sqlc writes each SELECT * and RETURNING * out as
+-- a column list), so it neither reads nor writes it, and its inserts leave
+-- it NULL -- a verdict it posts stores the reported risk in risk_level, as
+-- it always did, and reads as unraised.
+--
+-- # Rolling back
+--
+-- The previous binary cannot boot on this version ("no migration found for
+-- version 187"). With the control plane scaled to zero, either keep the
+-- column (`migrate force 186`; this file, run again, keeps its values) or
+-- run the down. Either way the previous binary reads each row's risk_level
+-- as the verdict's risk: for a row this binary wrote, that is the derived
+-- risk, which agrees with the label the pull request already carries.
+ALTER TABLE review_verdicts
+    ADD COLUMN IF NOT EXISTS reported_risk_level TEXT;

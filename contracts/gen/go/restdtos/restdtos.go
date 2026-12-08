@@ -8169,7 +8169,11 @@ type PostReviewVerdictRequest struct {
 	// (review.ComputeShippable's own signature does not accept it).
 	ProposedShippable PostReviewVerdictRequestProposedShippable `json:"proposedShippable" yaml:"proposedShippable" mapstructure:"proposedShippable"`
 
-	// Matches internal/domain/review.RiskLevel's own three values exactly.
+	// The reviewer's own overall risk, one of internal/domain/review.RiskLevel's
+	// three values. The server keeps it as the reported risk and derives the
+	// verdict's risk from it, raised to the highest severity among the pull request's
+	// open findings, never lowered (technical plan §26.2 as amended); the response's
+	// syncedLabel and formalReviewEvent follow the derived risk.
 	RiskLevel PostReviewVerdictRequestRiskLevel `json:"riskLevel" yaml:"riskLevel" mapstructure:"riskLevel"`
 
 	// The agent's own free-text narrative explaining the verdict -- required, never
@@ -8528,7 +8532,10 @@ type PostReviewVerdictResponse struct {
 	Shippable PostReviewVerdictResponseShippable `json:"shippable" yaml:"shippable" mapstructure:"shippable"`
 
 	// The review:*-risk label (internal/domain/reviewpost.RiskLabel) now reflecting
-	// this verdict's own RiskLevel on the pull request.
+	// this verdict's risk on the pull request: the risk the reviewer reported
+	// (riskLevel), raised to the highest severity among the pull request's open
+	// findings, never lowered (technical plan §26.2 as amended). A verdict rated low
+	// with an open high finding syncs review:high-risk.
 	SyncedLabel string `json:"syncedLabel" yaml:"syncedLabel" mapstructure:"syncedLabel"`
 }
 
@@ -11633,7 +11640,11 @@ type ReviewReadoutLatestVerdict struct {
 	// or one whose turn never resolved a depth.
 	ReviewPath ReviewReadoutVerdictReviewPath `json:"reviewPath,omitempty,omitzero" yaml:"reviewPath,omitempty" mapstructure:"reviewPath,omitempty"`
 
-	// RiskLevel corresponds to the JSON schema field "riskLevel".
+	// The verdict's risk: the risk the reviewer reported, raised to the highest
+	// severity among the pull request's open findings when the verdict was posted,
+	// never lowered (technical plan §26.2 as amended, §26.1). The review:*-risk label
+	// and the formal review follow it. A verdict posted before open findings were
+	// counted carries the reported risk, which was then the same value.
 	RiskLevel ReviewReadoutVerdictRiskLevel `json:"riskLevel" yaml:"riskLevel" mapstructure:"riskLevel"`
 
 	// SessionId corresponds to the JSON schema field "sessionId".
@@ -11848,7 +11859,11 @@ type ReviewReadoutVerdict struct {
 	// or one whose turn never resolved a depth.
 	ReviewPath ReviewReadoutVerdictReviewPath `json:"reviewPath,omitempty,omitzero" yaml:"reviewPath,omitempty" mapstructure:"reviewPath,omitempty"`
 
-	// RiskLevel corresponds to the JSON schema field "riskLevel".
+	// The verdict's risk: the risk the reviewer reported, raised to the highest
+	// severity among the pull request's open findings when the verdict was posted,
+	// never lowered (technical plan §26.2 as amended, §26.1). The review:*-risk label
+	// and the formal review follow it. A verdict posted before open findings were
+	// counted carries the reported risk, which was then the same value.
 	RiskLevel ReviewReadoutVerdictRiskLevel `json:"riskLevel" yaml:"riskLevel" mapstructure:"riskLevel"`
 
 	// SessionId corresponds to the JSON schema field "sessionId".
@@ -12375,7 +12390,11 @@ type ReviewVerdictHistoryEntry struct {
 	// PostedAt corresponds to the JSON schema field "postedAt".
 	PostedAt time.Time `json:"postedAt" yaml:"postedAt" mapstructure:"postedAt"`
 
-	// RiskLevel corresponds to the JSON schema field "riskLevel".
+	// The verdict's risk: the risk the reviewer reported, raised to the highest
+	// severity among the pull request's open findings when the verdict was posted,
+	// never lowered (technical plan §26.2 as amended, §26.1). The review:*-risk label
+	// and the formal review follow it. A verdict posted before open findings were
+	// counted carries the reported risk, which was then the same value.
 	RiskLevel ReviewVerdictHistoryEntryRiskLevel `json:"riskLevel" yaml:"riskLevel" mapstructure:"riskLevel"`
 
 	// Shippable corresponds to the JSON schema field "shippable".
@@ -14423,7 +14442,11 @@ type SessionOutcomeReviewSupersededVerdict struct {
 	// PostedAt corresponds to the JSON schema field "postedAt".
 	PostedAt time.Time `json:"postedAt" yaml:"postedAt" mapstructure:"postedAt"`
 
-	// RiskLevel corresponds to the JSON schema field "riskLevel".
+	// The verdict's risk: the risk the reviewer reported, raised to the highest
+	// severity among the pull request's open findings when the verdict was posted,
+	// never lowered (technical plan §26.2 as amended, §26.1). The review:*-risk label
+	// and the formal review follow it. A verdict posted before open findings were
+	// counted carries the reported risk, which was then the same value.
 	RiskLevel SessionOutcomeVerdictRiskLevel `json:"riskLevel" yaml:"riskLevel" mapstructure:"riskLevel"`
 
 	// The server-computed classification, as ReviewReadoutVerdict.shippable.
@@ -14472,7 +14495,11 @@ type SessionOutcomeReviewVerdict struct {
 	// PostedAt corresponds to the JSON schema field "postedAt".
 	PostedAt time.Time `json:"postedAt" yaml:"postedAt" mapstructure:"postedAt"`
 
-	// RiskLevel corresponds to the JSON schema field "riskLevel".
+	// The verdict's risk: the risk the reviewer reported, raised to the highest
+	// severity among the pull request's open findings when the verdict was posted,
+	// never lowered (technical plan §26.2 as amended, §26.1). The review:*-risk label
+	// and the formal review follow it. A verdict posted before open findings were
+	// counted carries the reported risk, which was then the same value.
 	RiskLevel SessionOutcomeVerdictRiskLevel `json:"riskLevel" yaml:"riskLevel" mapstructure:"riskLevel"`
 
 	// The server-computed classification, as ReviewReadoutVerdict.shippable.
@@ -14588,7 +14615,11 @@ type SessionOutcomeVerdict struct {
 	// PostedAt corresponds to the JSON schema field "postedAt".
 	PostedAt time.Time `json:"postedAt" yaml:"postedAt" mapstructure:"postedAt"`
 
-	// RiskLevel corresponds to the JSON schema field "riskLevel".
+	// The verdict's risk: the risk the reviewer reported, raised to the highest
+	// severity among the pull request's open findings when the verdict was posted,
+	// never lowered (technical plan §26.2 as amended, §26.1). The review:*-risk label
+	// and the formal review follow it. A verdict posted before open findings were
+	// counted carries the reported risk, which was then the same value.
 	RiskLevel SessionOutcomeVerdictRiskLevel `json:"riskLevel" yaml:"riskLevel" mapstructure:"riskLevel"`
 
 	// The server-computed classification, as ReviewReadoutVerdict.shippable.
