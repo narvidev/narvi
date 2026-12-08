@@ -1,6 +1,7 @@
 package sandbox_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/narvidev/narvi/internal/domain/sandbox"
@@ -87,6 +88,60 @@ func TestEvaluateSnapshotRestore_UnknownIsNeverCompatible(t *testing.T) {
 		got := sandbox.EvaluateSnapshotRestore(p, floor)
 		if got.State != sandbox.ProvenanceUnknown || got.Reason == "" || got.Restore != sandbox.RestoreWhenProvenanceUnknown {
 			t.Errorf("EvaluateSnapshotRestore(%+v) = %+v, want unknown with a reason, restored as RestoreWhenProvenanceUnknown says", p, got)
+		}
+	}
+}
+
+// TestValidRuntimeName pins which reported runtime names a snapshot
+// records: contracts 1.37.0's pattern, nothing else.
+func TestValidRuntimeName(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		want bool
+	}{
+		{"opencode", true},
+		{"pi", true},
+		{"a", true},
+		{"pi-2", true},
+		{"a" + strings.Repeat("b", 31), true},
+		{"a" + strings.Repeat("b", 32), false},
+		{"", false},
+		{"OpenCode", false},
+		{"2pi", false},
+		{"-pi", false},
+		{"pi_agent", false},
+		{"pi 1.8.0", false},
+		{"pi@1.8.0", false},
+		{"opencode\n", false},
+		{" opencode", false},
+	}
+	for _, tc := range tests {
+		if got := sandbox.ValidRuntimeName(tc.name); got != tc.want {
+			t.Errorf("ValidRuntimeName(%q) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestEvaluateSnapshotRestore_DecidesNothingOnTheRuntimeName pins that the
+// runtime's name a snapshot records is recorded only: whatever it says, the
+// verdict is the one its protocol and version give.
+func TestEvaluateSnapshotRestore_DecidesNothingOnTheRuntimeName(t *testing.T) {
+	t.Parallel()
+	floor := sandbox.RestoreFloor{AgentProtocol: sandbox.MinRestorableAgentProtocol, ControlPlaneProtocol: "1.37.0"}
+	for _, p := range []sandbox.SnapshotProvenance{
+		{},
+		{Recorded: true},
+		{Recorded: true, AgentProtocol: "1.30.0"},
+		{Recorded: true, AgentProtocol: "1.37.0", RuntimeVersion: "1.14.19"},
+	} {
+		want := sandbox.EvaluateSnapshotRestore(p, floor)
+		for _, name := range []string{"opencode", "pi", "unknown-runtime"} {
+			named := p
+			named.RuntimeName = name
+			if got := sandbox.EvaluateSnapshotRestore(named, floor); got != want {
+				t.Errorf("EvaluateSnapshotRestore(%+v) = %+v, want %+v, as without a name", named, got, want)
+			}
 		}
 	}
 }

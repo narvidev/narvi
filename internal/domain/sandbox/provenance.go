@@ -51,13 +51,35 @@ const (
 // SnapshotProvenance is what a sandbox row records of the agent that
 // minted its snapshot. Recorded is false when the row records nothing for
 // this snapshot -- it predates the record, or the previous control-plane
-// binary recorded the snapshot; AgentProtocol and RuntimeVersion are then
-// empty. A recorded snapshot whose agent reported nothing has Recorded
-// true and both empty.
+// binary recorded the snapshot; AgentProtocol, RuntimeVersion and
+// RuntimeName are then empty. A recorded snapshot whose agent reported
+// nothing has Recorded true and all three empty.
+//
+// RuntimeName is the name of the agent runtime the minting agent reported
+// it spawned (technical plan §45.3), keyed to the snapshot on its own:
+// empty when the agent reported none, or one ValidRuntimeName refuses, and
+// when the binary that recorded the snapshot recorded no name, even with
+// Recorded true. Nothing here decides a restore on it.
 type SnapshotProvenance struct {
 	Recorded       bool
 	AgentProtocol  string
 	RuntimeVersion string
+	RuntimeName    string
+}
+
+// RuntimeNamePattern is what an agent runtime's name a snapshot records
+// must match: contracts 1.37.0's SnapshotReady.provenance.runtimeName
+// pattern, a lower-case letter, then at most 31 lower-case letters, digits
+// and hyphens.
+const RuntimeNamePattern = `^[a-z][a-z0-9-]{0,31}$`
+
+var runtimeNameRE = regexp.MustCompile(RuntimeNamePattern)
+
+// ValidRuntimeName reports whether name is an agent runtime's name a
+// snapshot may record (RuntimeNamePattern). The control plane records any
+// other reported value as not reported, never as the snapshot's runtime.
+func ValidRuntimeName(name string) bool {
+	return runtimeNameRE.MatchString(name)
 }
 
 // RestoreFloor is what a snapshot's provenance is measured against: the

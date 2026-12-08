@@ -451,7 +451,8 @@ func startSessionCommands(t *testing.T, fcp *fakeSnapshotCP, cfg boot.Config, lo
 // runtimeVersion is the agent runtime's version as its spawn discovered
 // it, carried from the spawn's result by the adapter run() builds
 // (newAgentRuntime) into the session's commands (newSessionCommands),
-// absent when it was not discoverable.
+// absent when it was not discoverable; runtimeName is that adapter's own
+// name for its runtime, "opencode" (technical plan §45.3).
 func TestHandleSnapshot_ProvenanceIsWhatTheBinaryHolds(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -499,6 +500,11 @@ func TestHandleSnapshot_ProvenanceIsWhatTheBinaryHolds(t *testing.T) {
 				t.Errorf("provenance.runtimeVersion = %q, want none: no runtime version was discovered", *got.Provenance.RuntimeVersion)
 			case tc.wantRuntime != nil && (got.Provenance.RuntimeVersion == nil || *got.Provenance.RuntimeVersion != *tc.wantRuntime):
 				t.Errorf("provenance.runtimeVersion = %v, want the discovered %q", got.Provenance.RuntimeVersion, *tc.wantRuntime)
+			}
+			// The runtime's name is the adapter's, whether or not its
+			// version was discoverable: this agent drives OpenCode.
+			if got.Provenance.RuntimeName == nil || *got.Provenance.RuntimeName != "opencode" {
+				t.Errorf("provenance.runtimeName = %v, want the adapter's \"opencode\"", got.Provenance.RuntimeName)
 			}
 		})
 	}

@@ -3,6 +3,8 @@ package contractstest
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -581,9 +583,12 @@ func TestSandboxEventsRoundTrip(t *testing.T) {
 	t.Run("SnapshotReady_Provenance", func(t *testing.T) {
 		protocol := "1.25.0"
 		runtime := "1.14.19"
+		name := "opencode"
 		for _, provenance := range []*sandboxws.SnapshotReadyProvenance{
 			{AgentProtocol: &protocol, RuntimeVersion: &runtime},
 			{AgentProtocol: &protocol, RuntimeVersion: nil},
+			{AgentProtocol: &protocol, RuntimeVersion: &runtime, RuntimeName: &name},
+			{AgentProtocol: &protocol, RuntimeName: nil},
 			{},
 		} {
 			command := "m17"
@@ -606,6 +611,43 @@ func TestSandboxEventsRoundTrip(t *testing.T) {
 		var event sandboxws.SnapshotReady
 		if err := json.Unmarshal(payload, &event); err != nil || event.Provenance == nil || event.Provenance.RuntimeVersion != nil {
 			t.Fatalf("an explicit null runtimeVersion decodes to %+v (%v); want a provenance with no runtime version", event.Provenance, err)
+		}
+	})
+
+	// Technical plan §45.3: the runtime's name is optional and nullable, and
+	// bound by a pattern a later runtime's name must also match.
+	t.Run("SnapshotReady_ProvenanceRuntimeName", func(t *testing.T) {
+		frame := func(id, name string) []byte {
+			return []byte(`{"type":"snapshot_ready","messageId":"` + id + `","sessionId":"` + testSessionID +
+				`","gen":1,"ackId":"snapshot_ready:` + id + `","snapshotId":"snap-1","provenance":{"agentProtocol":"1.37.0","runtimeName":` + name + `}}`)
+		}
+		for i, tc := range []struct {
+			name  string
+			valid bool
+		}{
+			{`"opencode"`, true},
+			{`"pi"`, true},
+			{`null`, true},
+			{`"a` + strings.Repeat("b", 31) + `"`, true},
+			{`"a` + strings.Repeat("b", 32) + `"`, false},
+			{`""`, false},
+			{`"OpenCode"`, false},
+			{`"pi@1.8.0"`, false},
+			{`"2pi"`, false},
+			{`7`, false},
+		} {
+			err := validateJSON(t, sch, frame(fmt.Sprintf("e17n%d", i), tc.name))
+			if tc.valid && err != nil {
+				t.Errorf("runtimeName %s fails validation: %v", tc.name, err)
+			}
+			if !tc.valid && err == nil {
+				t.Errorf("runtimeName %s passes validation, want it refused by the pattern", tc.name)
+			}
+		}
+		var event sandboxws.SnapshotReady
+		if err := json.Unmarshal(frame("e17m", `"opencode"`), &event); err != nil || event.Provenance == nil ||
+			event.Provenance.RuntimeName == nil || *event.Provenance.RuntimeName != "opencode" {
+			t.Fatalf("a runtimeName of \"opencode\" decodes to %+v (%v); want it carried", event.Provenance, err)
 		}
 	})
 

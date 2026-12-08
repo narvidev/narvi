@@ -2412,6 +2412,8 @@ type Sandbox struct {
 	SnapshotRecapOwedID            *string              `json:"snapshot_recap_owed_id"`
 	FreshLineageCause              *string              `json:"fresh_lineage_cause"`
 	ControlPlanePushGen            *int32               `json:"control_plane_push_gen"`
+	SnapshotRuntimeName            *string              `json:"snapshot_runtime_name"`
+	SnapshotRuntimeNameRecordedID  *string              `json:"snapshot_runtime_name_recorded_id"`
 }
 
 type SandboxHistory struct {

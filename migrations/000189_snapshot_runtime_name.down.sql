@@ -1,0 +1,27 @@
+-- Reverses 000189_snapshot_runtime_name.up.sql. With the columns goes the
+-- name of the agent runtime every sandbox's snapshot was minted under.
+-- Nothing a binary without 000189 reads; a binary with it that runs 000189
+-- again reads every snapshot's runtime name as not recorded until the
+-- sandbox's next snapshot. No restore depends on them.
+--
+-- RUN IT WITH THE CONTROL PLANE SCALED TO ZERO, then deploy a binary without
+-- 000189. Do not run it against live pods of a binary that carries 000189,
+-- for two reasons:
+--   - Every query of that binary that returns a whole sandbox row names
+--     these columns (sqlc writes each SELECT * and RETURNING * out as a
+--     column list): creating, reading and updating sandboxes among them,
+--     and its UpdateSandboxSnapshotID and ClearSandboxSnapshot write them.
+--     After this down each of them fails with SQLSTATE 42703 (column does
+--     not exist), so no sandbox is spawned, restored or snapshotted and no
+--     turn is dispatched or completed until the older binary replaces the
+--     pod.
+--   - A pod that carries 000189 and restarts before the older binary
+--     replaces it applies 000189 again at boot, which locks the older binary
+--     out again ("no migration found for version 189").
+-- Guarded: IF EXISTS, so it also runs when the columns are already gone --
+-- this down ran, the recorded version was then forced back to 189, and the
+-- down runs again. Each drop is a catalog change: it rewrites nothing, but
+-- takes ACCESS EXCLUSIVE on sandboxes for the file's one implicit
+-- transaction, and touches no other table.
+ALTER TABLE sandboxes DROP COLUMN IF EXISTS snapshot_runtime_name_recorded_id;
+ALTER TABLE sandboxes DROP COLUMN IF EXISTS snapshot_runtime_name;

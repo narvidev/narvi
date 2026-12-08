@@ -36,6 +36,7 @@ type provenanceRow struct {
 	gen                           int32
 	snapshotID, provenanceID      *string
 	agentProtocol, runtimeVersion *string
+	runtimeName, runtimeNameKey   *string
 	mintedAt                      pgtype.Timestamptz
 	suppressedInShadow            bool
 	status                        sqlcgen.SandboxStatus
@@ -50,6 +51,7 @@ func readProvenanceRow(ctx context.Context, t *testing.T, pool *pgxpool.Pool, se
 	return provenanceRow{
 		gen: row.Gen, snapshotID: row.SnapshotID, provenanceID: row.SnapshotProvenanceID,
 		agentProtocol: row.SnapshotAgentProtocol, runtimeVersion: row.SnapshotRuntimeVersion,
+		runtimeName: row.SnapshotRuntimeName, runtimeNameKey: row.SnapshotRuntimeNameRecordedID,
 		mintedAt: row.SnapshotMintedAt, suppressedInShadow: row.SnapshotSuppressedInShadow, status: row.Status,
 	}
 }
@@ -61,8 +63,8 @@ func (r provenanceRow) String() string {
 		}
 		return *p
 	}
-	return fmt.Sprintf("gen %d %s, snapshot %s, provenance id %s, protocol %s, runtime %s, minted %v",
-		r.gen, r.status, str(r.snapshotID), str(r.provenanceID), str(r.agentProtocol), str(r.runtimeVersion), r.mintedAt.Valid)
+	return fmt.Sprintf("gen %d %s, snapshot %s, provenance id %s, protocol %s, runtime %s, runtime name %s keyed to %s, minted %v",
+		r.gen, r.status, str(r.snapshotID), str(r.provenanceID), str(r.agentProtocol), str(r.runtimeVersion), str(r.runtimeName), str(r.runtimeNameKey), r.mintedAt.Valid)
 }
 
 // snapshottingSandbox makes sessionID's sandbox, at gen, Snapshotting with
@@ -111,7 +113,8 @@ func mintSnapshot(ctx context.Context, t *testing.T, pool *pgxpool.Pool, a *Acto
 }
 
 // seedStoppedSandboxWithProvenance is seedStoppedSandboxWithSnapshot
-// (dispatch_integration_test.go) with what the minting agent reported.
+// (dispatch_integration_test.go) with what the minting agent reported, the
+// runtime's name every agent reports today, "opencode", included.
 func seedStoppedSandboxWithProvenance(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID, snapshotID string, protocol, runtime *string) {
 	t.Helper()
 	store := narvipg.NewSandboxStore(pool)
@@ -122,7 +125,7 @@ func seedStoppedSandboxWithProvenance(ctx context.Context, t *testing.T, pool *p
 		t.Fatalf("move sandbox to stopped: %v", err)
 	}
 	if _, err := store.UpdateSnapshotID(ctx, sqlcgen.UpdateSandboxSnapshotIDParams{
-		SessionID: sessionID, SnapshotID: &snapshotID, AgentProtocol: protocol, RuntimeVersion: runtime,
+		SessionID: sessionID, SnapshotID: &snapshotID, AgentProtocol: protocol, RuntimeVersion: runtime, RuntimeName: strPtr("opencode"),
 	}); err != nil {
 		t.Fatalf("seed the snapshot: %v", err)
 	}
@@ -237,7 +240,8 @@ func storedWarnings(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessi
 // TestSnapshotProvenance_RecordedAtMintFromTheAgentsOwnReport: the
 // snapshot_ready that records a snapshot records, in the same statement,
 // what the minting agent reported about itself, keyed by the snapshot's
-// id, with the database's instant of the mint.
+// id, with the database's instant of the mint -- the runtime's name under
+// its own key, and a name outside the contract's pattern as none.
 func TestSnapshotProvenance_RecordedAtMintFromTheAgentsOwnReport(t *testing.T) {
 	ctx := context.Background()
 	pool := newTestPool(t)
@@ -248,12 +252,15 @@ func TestSnapshotProvenance_RecordedAtMintFromTheAgentsOwnReport(t *testing.T) {
 	t.Cleanup(func() { _ = r.Shutdown() })
 
 	tests := []struct {
-		name              string
-		provenance        string
-		protocol, runtime *string
+		name                           string
+		provenance                     string
+		protocol, runtime, runtimeName *string
 	}{
-		{"both reported", `{"agentProtocol":"1.25.0","runtimeVersion":"1.14.19"}`, strPtr("1.25.0"), strPtr("1.14.19")},
-		{"no runtime version discovered", `{"agentProtocol":"1.25.0","runtimeVersion":null}`, strPtr("1.25.0"), nil},
+		{"both reported", `{"agentProtocol":"1.25.0","runtimeVersion":"1.14.19"}`, strPtr("1.25.0"), strPtr("1.14.19"), nil},
+		{"no runtime version discovered", `{"agentProtocol":"1.25.0","runtimeVersion":null}`, strPtr("1.25.0"), nil, nil},
+		{"the runtime's name reported", `{"agentProtocol":"1.37.0","runtimeVersion":"1.14.19","runtimeName":"opencode"}`, strPtr("1.37.0"), strPtr("1.14.19"), strPtr("opencode")},
+		{"a runtime name of null", `{"agentProtocol":"1.37.0","runtimeVersion":"1.14.19","runtimeName":null}`, strPtr("1.37.0"), strPtr("1.14.19"), nil},
+		{"a runtime name outside the pattern", `{"agentProtocol":"1.37.0","runtimeVersion":"1.14.19","runtimeName":"OpenCode"}`, strPtr("1.37.0"), strPtr("1.14.19"), nil},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -275,6 +282,10 @@ func TestSnapshotProvenance_RecordedAtMintFromTheAgentsOwnReport(t *testing.T) {
 				stringOrEmpty(row.runtimeVersion) != stringOrEmpty(tc.runtime) || (row.runtimeVersion == nil) != (tc.runtime == nil) {
 				t.Fatalf("after the mint: %v; want ready, snap-mint keyed, protocol %v, runtime %v", row, stringOrEmpty(tc.protocol), stringOrEmpty(tc.runtime))
 			}
+			if row.runtimeNameKey == nil || *row.runtimeNameKey != "snap-mint" ||
+				stringOrEmpty(row.runtimeName) != stringOrEmpty(tc.runtimeName) || (row.runtimeName == nil) != (tc.runtimeName == nil) {
+				t.Fatalf("after the mint: %v; want the runtime name %v keyed to snap-mint", row, stringOrEmpty(tc.runtimeName))
+			}
 			if !row.mintedAt.Valid || row.mintedAt.Time.Before(before) {
 				t.Fatalf("snapshot_minted_at = %v, want the database's instant of the mint, at or after %v", row.mintedAt, before)
 			}
@@ -285,9 +296,11 @@ func TestSnapshotProvenance_RecordedAtMintFromTheAgentsOwnReport(t *testing.T) {
 // TestSnapshotProvenance_NeverTheControlPlanesOwnVersions: what is
 // recorded is the agent's own report, whatever this control plane's
 // protocol and runtime configuration are -- a protocol this control plane
-// has never heard of is recorded as it is, and an agent that reports
-// nothing records nothing, never contracts.Version or the runtime version
-// this control plane would configure.
+// has never heard of is recorded as it is, a runtime this control plane
+// does not configure is recorded by the name the agent gave it, and an
+// agent that reports nothing records nothing, never contracts.Version, the
+// runtime version this control plane would configure, or the name of the
+// runtime it runs today.
 func TestSnapshotProvenance_NeverTheControlPlanesOwnVersions(t *testing.T) {
 	ctx := context.Background()
 	pool := newTestPool(t)
@@ -299,12 +312,13 @@ func TestSnapshotProvenance_NeverTheControlPlanesOwnVersions(t *testing.T) {
 	t.Cleanup(func() { _ = r.Shutdown() })
 
 	tests := []struct {
-		name              string
-		provenance        string
-		protocol, runtime *string
+		name                           string
+		provenance                     string
+		protocol, runtime, runtimeName *string
 	}{
-		{"a protocol newer than this control plane's", `{"agentProtocol":"1.99.0","runtimeVersion":"0.0.1-agent"}`, strPtr("1.99.0"), strPtr("0.0.1-agent")},
-		{"an agent that reports nothing", "", nil, nil},
+		{"a protocol newer than this control plane's", `{"agentProtocol":"1.99.0","runtimeVersion":"0.0.1-agent","runtimeName":"pi"}`, strPtr("1.99.0"), strPtr("0.0.1-agent"), strPtr("pi")},
+		{"an agent that reports nothing", "", nil, nil, nil},
+		{"an agent that reports no runtime name", `{"agentProtocol":"1.36.3","runtimeVersion":"1.14.19"}`, strPtr("1.36.3"), strPtr("1.14.19"), nil},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -327,6 +341,9 @@ func TestSnapshotProvenance_NeverTheControlPlanesOwnVersions(t *testing.T) {
 			if stringOrEmpty(row.agentProtocol) != stringOrEmpty(tc.protocol) || (row.agentProtocol == nil) != (tc.protocol == nil) ||
 				stringOrEmpty(row.runtimeVersion) != stringOrEmpty(tc.runtime) || (row.runtimeVersion == nil) != (tc.runtime == nil) {
 				t.Fatalf("after the mint: %v; want exactly what the agent reported: protocol %v, runtime %v", row, tc.protocol, tc.runtime)
+			}
+			if stringOrEmpty(row.runtimeName) != stringOrEmpty(tc.runtimeName) || (row.runtimeName == nil) != (tc.runtimeName == nil) {
+				t.Fatalf("after the mint: %v; want exactly the runtime name the agent reported, %v", row, stringOrEmpty(tc.runtimeName))
 			}
 		})
 	}
@@ -384,13 +401,14 @@ func TestSnapshotProvenance_KeptAcrossEveryRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetOrSpawn: %v", err)
 	}
-	const reported = `{"agentProtocol":"1.31.0","runtimeVersion":"1.14.19"}`
+	const reported = `{"agentProtocol":"1.31.0","runtimeVersion":"1.14.19","runtimeName":"opencode"}`
 	assertKept := func(gen int32, snapshotID string) {
 		t.Helper()
 		row := readProvenanceRow(ctx, t, pool, sessionID)
 		if row.gen != gen || row.snapshotID == nil || *row.snapshotID != snapshotID || row.provenanceID == nil || *row.provenanceID != snapshotID ||
-			stringOrEmpty(row.agentProtocol) != "1.31.0" || stringOrEmpty(row.runtimeVersion) != "1.14.19" || !row.mintedAt.Valid {
-			t.Fatalf("row: %v; want gen %d still describing %s as 1.31.0 / 1.14.19", row, gen, snapshotID)
+			stringOrEmpty(row.agentProtocol) != "1.31.0" || stringOrEmpty(row.runtimeVersion) != "1.14.19" || !row.mintedAt.Valid ||
+			stringOrEmpty(row.runtimeName) != "opencode" || row.runtimeNameKey == nil || *row.runtimeNameKey != snapshotID {
+			t.Fatalf("row: %v; want gen %d still describing %s as 1.31.0 / 1.14.19 / opencode", row, gen, snapshotID)
 		}
 	}
 	stopAndRestore := func(restores int, snapshotID string) {
@@ -468,8 +486,9 @@ func TestSnapshotRestore_IncompatibleIsRefusedVisibly(t *testing.T) {
 				t.Fatalf("RestoreFromSnapshot called %d times, want 0", provider.restoreCallCount())
 			}
 			row := readProvenanceRow(ctx, t, pool, sessionID)
-			if row.gen != 2 || row.snapshotID != nil || row.provenanceID != nil || row.agentProtocol != nil || row.runtimeVersion != nil || row.mintedAt.Valid {
-				t.Fatalf("after the refusal: %v; want gen 2 with the snapshot and its provenance cleared", row)
+			if row.gen != 2 || row.snapshotID != nil || row.provenanceID != nil || row.agentProtocol != nil || row.runtimeVersion != nil ||
+				row.runtimeName != nil || row.runtimeNameKey != nil || row.mintedAt.Valid {
+				t.Fatalf("after the refusal: %v; want gen 2 with the snapshot and its provenance, the runtime's name included, cleared", row)
 			}
 			warnings := storedWarnings(ctx, t, pool, sessionID)
 			if len(warnings) != 1 || warnings[0].messageID != snapshotRefusalMessageIDPrefix+snapshotID || warnings[0].gen != 2 {
@@ -481,10 +500,10 @@ func TestSnapshotRestore_IncompatibleIsRefusedVisibly(t *testing.T) {
 				}
 			}
 			line := waitForLogEntry(t, logs, 5*time.Second, snapshotRestoreRefusedLogMessage)
-			if line["level"] != "WARN" || line["snapshot_id"] != snapshotID || line["snapshot_agent_protocol"] != tc.protocol ||
+			if line["level"] != "WARN" || line["snapshot_id"] != snapshotID || line["snapshot_agent_protocol"] != tc.protocol || line["snapshot_runtime_name"] != "opencode" ||
 				line["floor_agent_protocol"] != sandbox.MinRestorableAgentProtocol || line["control_plane_protocol"] != contracts.Version ||
 				line["reason"] != string(tc.reason) || line["gen"] != float64(2) || line["session_id"] != sessionID.String() {
-				t.Errorf("logged %v, want a WARN naming the snapshot, %s, the floor, the control plane's protocol, %s and gen 2", line, tc.protocol, tc.reason)
+				t.Errorf("logged %v, want a WARN naming the snapshot, %s, its runtime's name, the floor, the control plane's protocol, %s and gen 2", line, tc.protocol, tc.reason)
 			}
 			if got := countDelta(before, restoreCounts(ctx, t)); len(got) != 1 || got["incompatible/refused"] != 1 {
 				t.Errorf("sandbox_snapshot_restore_total moved by %v, want incompatible/refused by 1 alone", got)

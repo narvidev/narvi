@@ -10,6 +10,22 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.37.0]
+
+### sandbox-ws/v1/events.schema.json
+
+- Added (technical plan §35.5b, §45.3): `SnapshotReady.provenance.runtimeName`,
+  `["string", "null"]`, pattern `^[a-z][a-z0-9-]{0,31}$`, not required:
+  the name of the agent runtime the sandbox-agent spawned, as its adapter
+  for that runtime names it (`"opencode"` on every agent until sessions
+  move to pi). The control plane records it with the snapshot's
+  provenance, keyed by the snapshot's id, and records a value that does
+  not match the pattern as not reported. Absent on an agent built before
+  this release, whose snapshot records no runtime name. A property
+  added, not required: MINOR (COMPATIBILITY.md, row 2).
+- Changed (description only): `SnapshotReady.provenance` names the
+  runtime's name beside its version.
+
 ## [1.36.3]
 
 ### rest/v1/dtos.schema.json
