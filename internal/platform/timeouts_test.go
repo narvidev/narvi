@@ -502,6 +502,36 @@ func TestDefaultTimeouts_OpenCodeTurnCompletionStandaloneFields(t *testing.T) {
 	}
 }
 
+// TestDefaultTimeouts_PiProcessFields: pi's closed spawn (technical plan
+// §45.3) ships its four bounds at their chosen values, each positive, and
+// disturbs no chain.
+func TestDefaultTimeouts_PiProcessFields(t *testing.T) {
+	t.Parallel()
+
+	to := platform.DefaultTimeouts()
+	tests := []struct {
+		name string
+		got  time.Duration
+		want time.Duration
+	}{
+		{"PiVersionCheckTimeout", to.PiVersionCheckTimeout, 10 * time.Second},
+		{"PiReadinessTimeout", to.PiReadinessTimeout, 30 * time.Second},
+		{"PiRPCCommandTimeout", to.PiRPCCommandTimeout, 15 * time.Second},
+		{"PiStopGrace", to.PiStopGrace, 10 * time.Second},
+	}
+	for _, tt := range tests {
+		if tt.got != tt.want {
+			t.Errorf("%s = %v, want %v", tt.name, tt.got, tt.want)
+		}
+	}
+	if to.PiReadinessTimeout != to.OpenCodeReadinessTimeout {
+		t.Errorf("PiReadinessTimeout = %v, want OpenCodeReadinessTimeout's %v", to.PiReadinessTimeout, to.OpenCodeReadinessTimeout)
+	}
+	if err := to.Validate(); err != nil {
+		t.Fatalf("Validate() = %v, want nil", err)
+	}
+}
+
 // TestDefaultTimeouts_Step44StandaloneField proves §7.2's ("OpenCode
 // adapter: context-overflow compaction retry", §7.2) own addition --
 // OpenCodeSummarizeTimeout -- ships with a sensible, non-zero default,

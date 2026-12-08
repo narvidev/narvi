@@ -130,6 +130,20 @@ func TestCreateSandboxSecret_NarviReservedName_Rejected(t *testing.T) {
 	}
 }
 
+// TestCreateSandboxSecret_PiReservedName_Rejected: pi's PI_* namespace is
+// reserved end to end through the REST layer, as NARVI_* is.
+func TestCreateSandboxSecret_PiReservedName_Rejected(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	_, token := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleAdmin)
+
+	status := rig.doJSON(t, http.MethodPost, "/api/sandbox-secrets",
+		[]byte(`{"name":"PI_OFFLINE","value":"0"}`), nil, token)
+	if status != http.StatusBadRequest {
+		t.Errorf("status = %d, want %d (PI_* namespace reserved)", status, http.StatusBadRequest)
+	}
+}
+
 // TestCreateSandboxSecret_ProviderCredentialReservedName_Rejected proves
 // the "one owning mechanism per env-var name" collision rule end to end
 // through the REST layer, not just internal/domain/sandboxsecret's own

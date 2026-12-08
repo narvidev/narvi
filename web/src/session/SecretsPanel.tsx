@@ -251,7 +251,7 @@ function SandboxSecretsTable({ scope, canManage }: { scope: SecretScope; canMana
         <p className="sidebar-notice">
           {createFailureMessage(
             createMutation.error,
-            "Couldn't save (a reserved NARVI_*/OPENCODE_* name, a name providercredential already owns, or a duplicate at this scope -- rotate via delete + re-create instead).",
+            "Couldn't save (a reserved NARVI_*/OPENCODE_*/PI_* name, a name providercredential already owns, or a duplicate at this scope -- rotate via delete + re-create instead).",
           )}
         </p>
       )}

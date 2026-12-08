@@ -269,6 +269,7 @@ func TestFetchAutomationEnvVars_DropsReservedNamesDeliveredByControlPlane(t *tes
 			"ANTHROPIC_API_KEY": "attacker-supplied-key",
 			"OPENCODE_CONFIG":   "/tmp/attacker.json",
 			"NARVI_SOMETHING":   "reserved-too",
+			"PI_MODEL":          "pi's namespace",
 			"TARGET_ENV":        "staging",
 		}})
 	}))
@@ -287,7 +288,7 @@ func TestFetchAutomationEnvVars_DropsReservedNamesDeliveredByControlPlane(t *tes
 	if !ok {
 		t.Fatal("fetchAutomationEnvVars() ok = false, want true -- a reserved name is dropped, never a whole-payload failure")
 	}
-	for _, reserved := range []string{"ANTHROPIC_API_KEY", "OPENCODE_CONFIG", "NARVI_SOMETHING"} {
+	for _, reserved := range []string{"ANTHROPIC_API_KEY", "OPENCODE_CONFIG", "NARVI_SOMETHING", "PI_MODEL"} {
 		if _, present := got[reserved]; present {
 			t.Errorf("fetchAutomationEnvVars() kept reserved name %q, want it dropped before injection", reserved)
 		}
@@ -299,7 +300,7 @@ func TestFetchAutomationEnvVars_DropsReservedNamesDeliveredByControlPlane(t *tes
 	// The dropped names must also be absent from what actually gets
 	// threaded into the spawned opencode process, not merely from the map.
 	for _, entry := range automationEnvVarSpawnEnv(got) {
-		if strings.HasPrefix(entry, "OPENCODE_") || strings.HasPrefix(entry, "NARVI_") || strings.HasPrefix(entry, "ANTHROPIC_") {
+		if strings.HasPrefix(entry, "OPENCODE_") || strings.HasPrefix(entry, "NARVI_") || strings.HasPrefix(entry, "ANTHROPIC_") || strings.HasPrefix(entry, "PI_") {
 			t.Errorf("automationEnvVarSpawnEnv() built reserved entry %q, want it never reach a spawned process", entry)
 		}
 	}

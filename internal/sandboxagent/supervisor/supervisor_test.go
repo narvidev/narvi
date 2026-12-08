@@ -498,3 +498,27 @@ func TestUnconditionalReaping(t *testing.T) {
 		t.Errorf("Wait() result = %+v, want the result the reap recorded, %+v", result, reaped)
 	}
 }
+
+// TestProcess_Pid: Pid is the spawned process's own pid, the one it reads
+// for itself.
+func TestProcess_Pid(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	sup := New()
+	proc := spawnShell(t, sup, "echo $$ > "+pidFile)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := proc.Wait(ctx); err != nil {
+		t.Fatalf("Wait() error = %v", err)
+	}
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(raw)); got != strconv.Itoa(proc.Pid()) {
+		t.Errorf("Pid() = %d, the process read its own pid as %s", proc.Pid(), got)
+	}
+}

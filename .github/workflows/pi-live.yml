@@ -1,0 +1,96 @@
+# pi-live: one real turn on pi against real providers (technical plan
+# §45.3, docs/DECISIONS.md). Advisory: never a required check, started only
+# by the pi-live label on a pull request from this repository or by hand,
+# never for a fork's pull request. Each turn runs pi's closed profile with
+# the tools read and the mcp__ entry and no bash, so no command the model
+# could run sits beside a provider key, on a current Claude model and a
+# current GPT model from pi's generated catalogue, asked for one read of a
+# fixture file. Without both keys the job says so and passes.
+name: pi-live
+
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      anthropic-model:
+        description: "Anthropic model id from pi's catalogue (empty: the test's default)"
+        required: false
+        default: ""
+      openai-model:
+        description: "OpenAI model id from pi's catalogue (empty: the test's default)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pi-live-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pi-live:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.label.name == 'pi-live' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # The provider keys are CI secrets, named here once; they reach only
+      # this check and the test step below.
+      - name: Check for the provider keys
+        id: keys
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.LIVE_ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.LIVE_OPENAI_API_KEY }}
+        run: |
+          if [ -n "$ANTHROPIC_API_KEY" ] && [ -n "$OPENAI_API_KEY" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::LIVE_ANTHROPIC_API_KEY or LIVE_OPENAI_API_KEY is not set: no live turn ran."
+          fi
+
+      - name: Checkout
+        if: steps.keys.outputs.present == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        if: steps.keys.outputs.present == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # pi's Node is read from the pin, as in ci.yml.
+      - name: Read the pinned Node version
+        if: steps.keys.outputs.present == 'true'
+        id: pinned-node
+        run: |
+          set -euo pipefail
+          version="$(jq -er '.engines.node | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' piruntime/package.json)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node
+        if: steps.keys.outputs.present == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.pinned-node.outputs.version }}
+
+      - name: Install the pinned pi runtime
+        if: steps.keys.outputs.present == 'true'
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: piruntime
+
+      - name: A turn on Claude and on GPT
+        if: steps.keys.outputs.present == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.LIVE_ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.LIVE_OPENAI_API_KEY }}
+          PI_LIVE_ANTHROPIC_MODEL: ${{ inputs.anthropic-model }}
+          PI_LIVE_OPENAI_MODEL: ${{ inputs.openai-model }}
+        run: go test -tags=integration,pilive -race -count=1 -run '^TestPiLive_' -v ./internal/sandboxagent/piproc/

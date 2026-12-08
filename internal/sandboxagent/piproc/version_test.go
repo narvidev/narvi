@@ -1,0 +1,70 @@
+package piproc
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
+	"github.com/narvidev/narvi/piruntime"
+)
+
+// fakeVersionNode is a node that prints node's version for `--version`
+// and pi's for `<cli> --version`.
+func fakeVersionNode(t *testing.T, nodeOut, piOut string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "node")
+	writeExecutable(t, path, "#!/bin/sh\n"+
+		"if [ \"$1\" = --version ]; then "+nodeOut+"; exit 0; fi\n"+
+		"if [ \"$2\" = --version ]; then "+piOut+"; exit 0; fi\n"+
+		"exit 9\n")
+	return path
+}
+
+func TestCheckVersions(t *testing.T) {
+	pin := piruntime.Pinned{NodeVersion: "24.23.0", PiVersion: "1.8.0"}
+	tests := []struct {
+		name          string
+		nodeOut       string
+		piOut         string
+		wantComponent string
+		wantGot       string
+		wantErr       string
+	}{
+		{"both pinned", "echo v24.23.0", "echo 1.8.0", "", "", ""},
+		{"another Node of the same major", "echo v24.0.0", "echo 1.8.0", "node", "v24.0.0", ""},
+		{"another pi of the same major", "echo v24.23.0", "echo 1.6.9", "pi", "1.6.9", ""},
+		{"a later pi", "echo v24.23.0", "echo 1.8.1", "pi", "1.8.1", ""},
+		{"Node without its v", "echo 24.23.0", "echo 1.8.0", "node", "24.23.0", ""},
+		{"no output", "true", "echo 1.8.0", "node", "", ""},
+		{"a failing run", "exit 3", "echo 1.8.0", "", "", "exit code 3"},
+		{"a run that never ends", "echo v24.23.0", "sleep 30", "", "", "no exit within"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			layout := piruntime.Layout{NodePath: fakeVersionNode(t, tt.nodeOut, tt.piOut), CLIPath: "/fake/cli.js"}
+			sup := supervisor.New()
+			started := time.Now()
+			err := checkVersions(context.Background(), sup, layout, []string{"PATH=/usr/bin:/bin"}, nil, pin, 500*time.Millisecond)
+			if took := time.Since(started); took > 10*time.Second {
+				t.Errorf("checkVersions took %s, past its bound", took)
+			}
+			var mismatch *RuntimeVersionMismatchError
+			switch {
+			case tt.wantComponent != "":
+				if !errors.As(err, &mismatch) || mismatch.Component != tt.wantComponent || mismatch.Got != tt.wantGot {
+					t.Errorf("checkVersions = %v, want a %s mismatch reporting %q", err, tt.wantComponent, tt.wantGot)
+				}
+			case tt.wantErr != "":
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("checkVersions = %v, want an error naming %q", err, tt.wantErr)
+				}
+			case err != nil:
+				t.Errorf("checkVersions = %v, want nil", err)
+			}
+		})
+	}
+}

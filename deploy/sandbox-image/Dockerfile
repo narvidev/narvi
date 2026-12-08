@@ -142,7 +142,8 @@ RUN ARCH="$(dpkg --print-architecture)" && \
 # before it is unpacked. pi and every package it needs come from the
 # committed lockfile (`npm ci`, install scripts off); `pi update` never
 # runs. The agent directory holds only bin/rg and bin/fd, where pi looks
-# for them before PATH, so it never downloads its own. Everything under
+# for them before PATH, so it never downloads its own, and the auth.json
+# symlink described below. Everything under
 # /opt/narvi/pi is owned by root and read-only. Its own stage, FROM
 # runtime-base, so jq stays out of the image and CI's sandbox-image job
 # can build and check it alone (`--target=pi`); the final stage copies
@@ -200,9 +201,15 @@ RUN ARCH="$(dpkg --print-architecture)" && \
     done
 
 # --- the agent directory, and everything read-only ---
+# auth.json is a symlink to the file the sandbox agent resets to {} before
+# every spawn, in a directory the runtime's user owns (piruntime.AuthPath):
+# pi locks auth.json by creating a lock directory beside the resolved file,
+# and with no lock it selects no model. It never holds a credential; keys
+# reach pi by environment (docs/DECISIONS.md).
 RUN mkdir -p /opt/narvi/pi/agent/bin && \
     ln -s /opt/narvi/pi/bin/rg /opt/narvi/pi/agent/bin/rg && \
     ln -s /opt/narvi/pi/bin/fd /opt/narvi/pi/agent/bin/fd && \
+    ln -s /run/narvi/pi/auth/auth.json /opt/narvi/pi/agent/auth.json && \
     chown -R root:root /opt/narvi/pi && \
     chmod -R a-w /opt/narvi/pi
 

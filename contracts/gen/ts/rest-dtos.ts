@@ -1924,7 +1924,7 @@ export interface SandboxSecret {
    */
   scopeTarget: string | null;
   /**
-   * The POSIX-shaped environment variable name this secret is injected as into every hook/service/opencode serve process a session spawns -- validated server-side (internal/domain/sandboxsecret.ValidateName): rejects the reserved NARVI_* namespace and every name providercredential.EnvVarNames already owns.
+   * The POSIX-shaped environment variable name this secret is injected as into the hooks and services a session spawns and the commands its agent runtime runs (on pi, those commands only, never the runtime's own process) -- validated server-side (internal/domain/sandboxsecret.ValidateName): rejects the reserved NARVI_*, OPENCODE_* and PI_* namespaces and every name another injection mechanism already owns (the provider credentials' names among them).
    */
   name: string;
   /**
@@ -1942,7 +1942,7 @@ export interface SandboxSecret {
  */
 export interface CreateSandboxSecretRequest {
   /**
-   * POSIX env-var-shaped name (uppercase letters, digits, underscore; must not start with a digit), rejected if it starts with NARVI_ or exactly matches a name providercredential.EnvVarNames already owns -- the httpapi handler enforces this server-side (internal/domain/sandboxsecret.ValidateName) regardless of this field's own bare string type.
+   * POSIX env-var-shaped name (uppercase letters, digits, underscore; must not start with a digit), rejected if it starts with NARVI_, OPENCODE_ or PI_ or exactly matches a name another injection mechanism already owns (the provider credentials' names among them) -- the httpapi handler enforces this server-side (internal/domain/sandboxsecret.ValidateName) regardless of this field's own bare string type. The secret reaches the hooks and services a session spawns and the commands its agent runtime runs, never the runtime's own process on pi.
    */
   name: string;
   /**
