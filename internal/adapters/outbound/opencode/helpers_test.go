@@ -110,6 +110,20 @@ func startServer(t *testing.T) string {
 	ctx, cancel := context.WithTimeout(context.Background(), testReadinessTimeout)
 	defer cancel()
 
+	// Both directories are created BEFORE the stop cleanup below is
+	// registered, deliberately. t.TempDir() registers its own RemoveAll
+	// cleanup on a test's FIRST call, and cleanups run last-registered-
+	// first: calling it after registering the stop would remove the
+	// directories while the server is still alive. The server is not idle
+	// there: on its first instance request (here, the test's own first
+	// call) it installs its plugin dependencies, in-process, into
+	// XDG_CONFIG_HOME/opencode/node_modules, a few seconds' worth of
+	// writes that routinely outlive a short test's body -- RemoveAll then
+	// races them and fails with "directory not empty". Ordered this way,
+	// the process group is killed and reaped before anything is removed.
+	isolatedHome := t.TempDir()
+	workDir := t.TempDir()
+
 	// Registered BEFORE the fallible Spawn call below, deliberately: even
 	// when Spawn's own readiness wait times out, sup.Spawn (called
 	// internally by opencodeproc.Spawn) already registered the OS process
@@ -150,13 +164,12 @@ func startServer(t *testing.T) string {
 		_ = sup.StopAll(stopCtx, testReadinessPollInterval)
 	})
 
-	isolatedHome := t.TempDir()
 	isolatedEnv := []string{
 		"XDG_DATA_HOME=" + filepath.Join(isolatedHome, "data"),
 		"XDG_CONFIG_HOME=" + filepath.Join(isolatedHome, "config"),
 	}
 
-	result, err := opencodeproc.Spawn(ctx, sup, t.TempDir(), isolatedEnv, nil, nil, testReadinessTimeout, testReadinessPollInterval)
+	result, err := opencodeproc.Spawn(ctx, sup, workDir, isolatedEnv, nil, nil, testReadinessTimeout, testReadinessPollInterval)
 	if err != nil {
 		t.Fatalf("opencodeproc.Spawn() error = %v (is the real opencode binary on PATH?)", err)
 	}
