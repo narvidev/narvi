@@ -18,6 +18,7 @@ import (
 
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/domain/autoapproval"
 )
 
 // contextWriteMaxBuffers bounds each write technical plan §24.9's context
@@ -207,20 +208,23 @@ func storeContextPlanShape(ctx context.Context, t *testing.T, pool *pgxpool.Pool
 		} else {
 			turns("the long session's ended turns", long, shape.longEnded, `$1::uuid`)
 		}
+		// The context an automatic attempt records: base main at b, under
+		// the current policy.
+		attemptContext := fmt.Sprintf(`{"baseRef":"main","baseSha":"b","policyVersion":%d}`, autoapproval.CurrentPolicyVersion)
 		switch shape.longTail {
 		case "processing":
 			exec("the long session's processing turn", `INSERT INTO turns (session_id, status, dispatched_at) VALUES ($1, 'processing', now())`, long)
 		case "attempt":
 			exec("the long session's automatic attempt", `
 				INSERT INTO turns (session_id, status, is_review_attempt, review_head_sha, review_verdict_context, request_trigger)
-				VALUES ($1, 'pending', true, 'sha-queued', '{"baseRef":"main","baseSha":"b","policyVersion":1}', COALESCE(NULLIF($2::text, ''), 'auto'))`, long, shape.tailTrigger)
+				VALUES ($1, 'pending', true, 'sha-queued', $3::jsonb, COALESCE(NULLIF($2::text, ''), 'auto'))`, long, shape.tailTrigger, attemptContext)
 		case "queued":
 			// Created half a second before the session's last ended turn
 			// ended, after that turn was created.
 			exec("the long session's queued automatic attempt", `
 				INSERT INTO turns (session_id, status, created_at, is_review_attempt, review_head_sha, review_verdict_context, request_trigger)
-				SELECT $1, 'pending', max(completed_at) - interval '0.5 seconds', true, 'sha-queued', '{"baseRef":"main","baseSha":"b","policyVersion":1}', COALESCE(NULLIF($2::text, ''), 'auto')
-				FROM turns WHERE session_id = $1`, long, shape.tailTrigger)
+				SELECT $1, 'pending', max(completed_at) - interval '0.5 seconds', true, 'sha-queued', $3::jsonb, COALESCE(NULLIF($2::text, ''), 'auto')
+				FROM turns WHERE session_id = $1`, long, shape.tailTrigger, attemptContext)
 		}
 		exec("the long session's claim", `INSERT INTO github_pr_sessions (repo_full_name, pr_number, session_id, pending_retrigger_head_sha) VALUES ('acme/long', 1, $1, 'sha-pending')`, long)
 		exec("the long session's timers", `
