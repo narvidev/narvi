@@ -1,0 +1,5 @@
+{
+  "disabledRules": {
+    "budget/set": "too strict"
+  }
+}

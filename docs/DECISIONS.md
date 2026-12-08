@@ -109,6 +109,28 @@ to adopt, and an entry that leaves with `reject` and a reason has done its job.
 | Which turns of a step that requires an outcome report carry the tool's block | **Only the step's tracked attempt, the turn the mandate applies to and the backstop reminds; a turn resolved against the step but untracked -- queued behind the live attempt, or beside a HITL gate -- carries nothing** (2026-12-06). Rejected: every turn resolved against the step, which would let a queued turn report onto an attempt it is not, or find none | Step 141 (decision 16) |
 | Whether a built-in workflow may mandate an outcome report | **No: `ValidateDefinition` refuses a built-in definition with a step that requires one** (2026-12-06), so a later seed cannot make every ordinary review and request turn owe a report, and a reminder when it forgets, that §25.8's zero-config workflows were never meant to need. Rejected: relying on the seeded value alone, which nothing checks | Step 141 (decision 17) |
 | What a narrowed request that is also a mandated step's attempt records, and whether it still replies | **The no-answer reply is owed whenever a narrowed turn ends without an answer, once, whatever the step owes; `missing_artifact` keeps one value, in the precedence verdict, then step outcome, then answer** (2026-12-06): a failed turn names the mandated contract it broke (`step_outcome`), and a turn that stays completed -- unmandated, or reminded for the report -- records `answer`, its follow-up recording its own miss. Rejected: letting the step's reminder or backstop stand in for the reply, which left the requester with no word at all | Step 141 (decision 18) |
+| Whether this repository lints, delivers, measures and records Agent Skills | **Adopt** (2026-12-07), as Phase 25 on four conditions: one bench, the turn is the record, no content in a turn's facts, a skill is an instruction (D-16) | Phase 25, §46 |
+| Where a work session's skills come from | **The default branch, at a commit recorded on the session** (2026-12-07), per repository and off by default; never in a review, never from a fork's head (D-17) | Step 290, §46.2 |
+| How Step 267's live run executes a case that runs code | **A control plane the live workflow starts for the run** (2026-12-07), with a database it discards, the sandbox provider's credential read by it alone, its sessions suppressed and their model calls going through the relay (Step 283), so no model key enters a sandbox; results as files; owned by Step 267 (D-18) | Step 267, §46.7 |
+| Whether a database the live run discards contradicts "the bench runs in CI with no database" | **No** (2026-12-07): no result is kept in it, and the files stay the record | Step 267 |
+| Where a turn's skill and routing facts live | **On the turn** (2026-12-07), on §25.15's path; OTel a projection, a cursor feed its reader (D-19) | Steps 291, 274, §46.4 |
+| Whether the model router enforces a tier on a turn that loads skills | **Only when a live run stamped with that policy version measured that exact skill set** (2026-12-07), the empty set included; any other such turn runs the fallback with the reason `skills_not_measured` | Step 274 |
+| Which cases the Phase 24 amendment of Step 267's stamp covers | **Review cases only** (2026-12-07): plan, build and skill cases keep the prompts' hash, the runtime version and the lockfile hash, and carry the skill set's hash | Step 267 |
+| Whether the bench's report format is published in `/contracts` | **Yes, at Step 286** (2026-12-07), with no field changed, validated against the bench's own output | Step 286 |
+| Where a skill declares its contract | **A file beside `SKILL.md`** (2026-12-07), its name fixed at Step 288; the frontmatter's `metadata` holds strings only | Step 288, §46.2 |
+| Which Step publishes a skill's contract | **Step 288** (2026-12-07), graded client-to-platform, since repositories write it; taken out of Step 286, where the compatibility checker's `*Request` suffix rule would have graded it platform-to-client and let a breaking change pass as compatible | Step 288, §46.9 |
+| How a turn's facts name its repository | **By its full name, `owner/name`** (2026-12-07): every table keys a repository by it and no opaque identifier exists; it is a span attribute and a field of the feed, never a metric attribute (§33.3). Rejected: an opaque identifier made for this alone, which every reader would have to resolve back to a name | Step 286, §46.4 |
+| Whether a session the bench runs receives the context this system injects into a turn | **No, unless its case pins it** (2026-12-07): pinned context is part of the case and its hash joins the stamp, so context that moved reads "not measured" and is never taken for a skill's effect | Step 294, §46.6 |
+| Whether a turn's facts carry what became of its work | **Yes, joined by id from what is already recorded** (2026-12-07): the merge or close of the pull request its session opened, that pull request's latest verdict class, and the rulings on its findings once recorded; never inferred, unknown until known, a revert not claimed since nothing records one | Step 293, §46.4 |
+| How the skill linter counts tokens | **An estimate, `ceil(UTF-8 bytes / 4)`, labelled "estimated"** (2026-12-07): deterministic and tied to no model, which a linter needs; no tokenizer of a provider | Step 287, §46.3 |
+| The skill linter's default severities | **The open format's rules and the link rules fail the run; the budgets the format only recommends warn** (2026-12-07): about 100 estimated tokens for a name and description, which is stricter than the format's 1024 characters of description, and 500 lines and 5000 estimated tokens for a body | Step 287, §46.3 |
+| The budget on the always-loaded text of a repository's skills, and who may raise it | **1500 estimated tokens by default, raised in the repository's configuration by a reviewed pull request** (2026-12-07); the check fails the run. The value is a first figure, to be adjusted on real repositories | Step 287, §46.3 |
+| How a target repository gets the skill linter | **`go install github.com/narvidev/narvi/cmd/narvi-eval@<version>`** (2026-12-07); no published binary until someone asks for one | Step 287 |
+| The procedure convention the skill linter reads | **A numbered list of at least two steps, each carrying a line that starts `Check:`; a recovery section titled "Error recovery" or "Troubleshooting", holding a `\| Failure \| Fix \|` table or a `- **failure**: fix` list; a fix from the vague list ("try again", "re-run it", "check the logs") holding no command is refused** (2026-12-07) | Step 288, §46.3 |
+| The procedure rules' severities | **Warnings by default; under the strict profile a step with no `Check:` line, a missing recovery section or a vague fix fails the run, while a step with no command stays a warning, since a step can be a decision rather than an action** (2026-12-07): these rules are this system's conventions, beyond the open format | Step 288, §46.3 |
+| The name of a skill's contract file | **`SKILL.contract.json`, beside `SKILL.md`** (2026-12-07): tied to the skill's file by its name, and unlikely to clash with a file the skill holds | Step 288, §46.2 |
+| How a skill is linted under the strict profile | **By name, in `strictSkills` of `.narvi/skill-lint.json`** (2026-12-07), so the skills most used can be held to it one by one; a strict skill must have a contract | Step 288 |
+| Whether a turn's facts carry a cost per skill activation | **Yes, as the cost from the activation to the end of the turn** (2026-12-07), under that name, never summed across skills nor presented as a skill's own cost; whether a skill pays for itself is measured by an ablation | Step 291, §46.4 |
 | What class an open blocking finding forces | **`needs_human`, whatever its severity; the formal-event rule keeps its shape** (2026-12-06): `block` still gives `REQUEST_CHANGES`, and so does `blockOnHighRisk` with high risk, now read from the verdict's derived risk, so a repository that opted into `blockOnHighRisk` gets `REQUEST_CHANGES` for an open high finding. A `REQUEST_CHANGES` stays on the pull request until a person dismisses it, nothing here dismisses one (§21.1b), and the merge path refuses whenever changes are requested, so one high finding would take the pull request out of the merge path for good, even after a fix; `block` keeps meaning code that is not reviewable. Rejected: a high finding making the class `block`, and so `REQUEST_CHANGES` unconditionally | Step 233 (decision 1) |
 | Whether an open low finding blocks | **Yes: it forces `needs_human` in the class, exactly as eligibility already counts it** (2026-12-06). Severity has no rubric until Step 234 puts one in the instruction, so "low" does not yet mean "optional", and no stored finding records which instruction rated it; making low non-blocking now would loosen the merge gate over every low finding already stored. Reopens once Step 234's rubric ships: one predicate (`reviewpost.TallyOpenFindings`) then changes for the class and eligibility together, with a policy version bump. Rejected: low not blocking, in the class or in eligibility | Step 233 (decision 2) |
 | Where the class's open-findings count comes from | **The store, inside the verdict's own transaction, after this verdict's findings are upserted, through the one pure tally the decision inbox and the merge path use** (2026-12-06), every row of the pull request read and `FindingStatus.BlocksMerge` deciding which count; it reaches `BuildVerdict` as a server fact (`VerdictInput.OpenFindings`), never from the payload. A re-review is told not to re-report earlier findings, so the payload alone would render `auto` while those findings still block in the inbox. Rejected: tallying the payload's findings; re-implementing the upsert's status rule in Go | Step 233 (decision 3) |
@@ -153,6 +175,7 @@ whenever this file is opened to record a new decision.
 | Agent Substrate as what runs the Kubernetes provider's sandboxes, in place of pods this system manages itself (§42.9). AX above it is rejected there, not deferred | 2026-09-29 | Phase 18 opens, that is, work starts on its first Step, the adapter (§42.8): re-read Substrate's then-current API and roadmap against §42.9's list of costs before writing the adapter, since its API was renamed twice in the week of the study. Or earlier, if a deployment needs snapshot restore or in-place resume on its own cluster, the two capabilities §42's pod design reports `false` |
 | Pushing and opening a pull request as whoever prompted a follow-up, instead of as the session's creator (§8.11). The rule today, accepted v1: the push credential and the PR token are the creator's, whoever prompted the turn; `pushBlockedByMissingGitHubIdentity` and `decryptCreatorGitHubToken` (internal/app/sessionactor/pushpr.go) both read the session's `created_by`. The same shape as the model seat (§29.10, item 4) | 2026-09-30 | A deployment asks for a follow-up prompted by someone other than the creator (a member who joined the session, or an admin or maintainer, whom `ActionPromptSession` (internal/domain/authz/action.go) lets prompt any session) to push and open its pull request as that person; or a pull request is found attributed to its session's creator for work someone else prompted, where a reviewer or an audit needed the other name. The cost that made deferral easy is the half that gets forgotten: no turn records who prompted it (the `turns` table has no user column), so the prompter has to be recorded first; the push credential and the PR token then resolve per turn rather than per session; a pull request the creator opened goes on receiving pushes made as someone else; and a prompter with no usable GitHub token needs a rule of its own that never falls back to the creator's token or the bot's, for the reason §41.3 gives for removing the bot fallback |
 | §36.2's second limit, "only when nothing worked", for a contract about an external prerequisite: the broken-contract backstop (Step 141) reports a mandated artifact that never arrived, and nothing yet declares a prerequisite whose failures it would count | 2026-12-05 | A turn or an automation gains a declared external prerequisite -- Step 143's mandatory closing report is the first candidate -- so a failure-with-zero-successes count has a contract to apply to; the limit is then specified with it, never inferred from tool names |
+| A bench run in a target team's own context, over its own skills, real prompts and outcomes, which this repository's cases can never hold (never a customer's code) | 2026-12-07 | A first deployment of this system exists, or a bench installable in a target repository's CI is proposed on Step 285's model; either way the bench's report contract (Step 286), and a live-run request once Step 267's live half defines one, stay the interface |
 
 ### Deferrals that live in a plan row
 
@@ -187,6 +210,12 @@ it gates. They are listed here so the set is visible in one place, not so it is 
 | Whether a native client is built at all | Steps 158 and 159, which are not started on speculation. Steps 180-183 and 217 were opened by D-01's MCP adoption, and they and Step 157 have shipped | Phase 16 preamble |
 | Whether a provider's subscription credentials may drive automated sessions | Step 209's first exit criterion, before any code: a reading of the provider's terms, recorded with its date; API-key accounts only if they forbid it | §45.1, Step 209 |
 | Which sessions may use the pool's `work` role, in particular whether a creator with no linked GitHub identity may push through a bounded App credential | Step 195's first consumer: until decided, the binding is built and exercised by tests only. Left open when OIDC sign-in shipped: such a creator cannot push until they link GitHub. The answer must also say how the push is bounded, since the sandbox never holds a `work` installation token. That bound now exists: a session's push goes through the control plane's push endpoint (§30.4), which updates only the session's own branch, so a `work` credential would be resolved there, on the control plane | §44.4, §30.4, Step 195 |
+| The path a repository's skills are read from, and who may turn `skills_enabled` on | Step 290's delivery | Step 290 |
+| How the turn's composer recognises, on the pinned pi, that a turn invokes a skill (`/skill:name` over RPC, or otherwise) | `user_invoked` in Step 291's activations | Step 291 |
+| The cursor's mechanism and the token scope's name | Step 293's feed | Step 293 |
+| The runs per case and the interval method | Step 294's ablation result | Step 294 |
+| How a stub tool server reaches a session on pi | Step 295's golden cases | Step 295 |
+| The judge's model, its agreement threshold and where the graded cases live | Whether Step 296's judge counts | Step 296 |
 
 **What the build decision on mode B turns on.** Step 156 stops being conditional: a hosted
 embeddings provider receiving customer-derived prose is a real egress channel, and the wire-compatible
@@ -554,6 +583,99 @@ self-hosted runners refused; each run stateless, continuity carried by the bundl
 the CI run, by `workflow_dispatch` on the default branch, so the workflow that runs is never one the
 pull request edited. Decided on 2026-12-03: a review never runs code, tests or builds, in either host; it reads the tree
 under review and never executes it. Rejected: keeping the engine inside the harness; a CI-only engine.
+
+### D-16 - Lint, deliver, measure and record Agent Skills in this repository - **ADOPTED 2026-12-07** - see Steps 286-296
+
+Raised on 2026-12-07.
+
+**The question.** Whether a repository's Agent Skills (`SKILL.md` directories in the open format) are
+checked, loaded, measured and recorded by this system, and on what terms.
+
+**Why it cannot be defaulted.** A skill is an instruction the agent follows. Loading one touches the
+runtime's closed profile (Step 271); measuring one touches the bench (Step 267); recording its use
+touches the turn's record (§25.15) and what leaves this system. Each easy shape is a known failure: a
+second bench that agrees with the first by convention, a second registry of costs, telemetry that
+carries what the agent read.
+
+**As adopted.** Adopt, as Phase 25 and §46, on four conditions: one bench, Step 267's; the turn is the
+record; nothing a turn's facts carry is content; a skill is an instruction (D-17). A catalogue,
+promotion between tiers, comparisons across repositories and retirement campaigns are not built here
+(§34.6.1). Rejected: a separate skill runner; a separate invocation registry; organisation-level
+features in this repository.
+
+### D-17 - Whether a work session loads a repository's skills, and from where - **ADOPTED 2026-12-07** - see Step 290
+
+Raised on 2026-12-07.
+
+**The question.** Whether a session loads the skills a repository holds, and which copy of them.
+
+**Why it cannot be defaulted.** The copy decides who instructs the agent. A skill read from a pull
+request's head is an instruction its author wrote, the reason the review policy is read from the
+default branch (D-15).
+
+**As adopted.** Per repository, off by default; read from the default branch at a commit recorded on
+the session, written read-only outside the repository's tree, passed to the runtime explicitly with
+discovery off. Never in a review session, in either host; never from a fork's head; a skill a review
+ever needs lives in the engine's image, covered by its digest. Rejected: the session's branch or the
+pull request's head; on by default.
+
+### D-18 - How Step 267's live run executes a case that runs code - **ADOPTED 2026-12-07** - see Step 267, §46.7
+
+Raised on 2026-12-07.
+
+**The question.** Plan, build and skill cases run code, and Step 267's live run takes its model keys
+from CI secrets; how such a case runs without those keys being reachable by the code the agent runs.
+
+**Why it cannot be defaulted.** The bench's results live in files and the bench runs in CI with no
+database (Step 267); this system is deployed nowhere yet; the original requirement for skills was a
+run in this system's own sandboxes, under its session machine. Each host satisfies some of these and
+breaks another. Step 272's flip needs build cases, so the answer is on its path too.
+
+**As adopted.** A control plane the live workflow starts for the run, with a database it discards; the
+sandbox provider's credential read by that control plane alone; every session it creates suppressed
+(§30.8); the sandbox's model calls going through the model relay (Step 283) on an attempt-scoped
+token, since pi and every shell it spawns share a user (§30.5) and a key pi held would be readable
+by the code the agent runs; results leaving as the run's files, nothing in that database outliving the run. Owned by Step
+267, by amendment; a database discarded at the end of the run does not contradict "no database",
+since no result is kept in it. Rejected: a deployment's sessions, since none exists; the CI runner
+alone behind the model relay, since the relay is a control plane's anyway. The host for a target
+team's own bench is deferred (table above).
+
+### D-19 - Where a turn's skill and routing facts live - **ADOPTED 2026-12-07** - see Steps 291, 274
+
+Raised on 2026-12-07.
+
+**The question.** Where the record of what a turn did with its skills lives, and whether it is the
+same record the model router writes in shadow.
+
+**Why it cannot be defaulted.** §25.15 attributes cost to the turn as each event lands, since
+`events` carry no turn id; a second registry would reconstruct the same attribution differently and
+drift from it. Telemetry export is best-effort (§33.3), so it cannot be the record.
+
+**As adopted.** On the turn: its delivered skill set, purpose, runtime and, from Step 274, the router's
+shadow record, written at dispatch; its activations and tokens written as events land, on §25.15's
+path; OTel a projection of it; a cursor feed reading it. A result of the bench is never a database row
+of record (Step 267's files are). Rejected: a separate invocation registry; OTel as the only record.
+
+### D-20 - A filter between agents and the people they ask - open
+
+Raised on 2026-12-07.
+
+**The question.** Whether a question an agent sends a person (a decision-inbox item, a chat message)
+first passes through a filter that may deliver it rewritten for its reader, merge it with another open
+question for the same person, return it as already answered by citing the recorded decision, who made
+it and when, return it as not a person's decision, or cut a progress post that carries nothing new.
+
+**Why it cannot be defaulted.** Questions that lack context or were already answered cost the people
+this system waits on, and the decision inbox (§16) shows them as they come. A filter that rewrites can
+also change what a person approves. Its guards would be requirements, not details: the options are
+typed values bound to the buttons and never rewritten; nothing disappears silently, a returned question
+keeping its owner waiting with a deadline and the reason; when the filter is down the question goes
+out as written, marked as not reviewed; it answers nothing itself. A shadow period and a hand review of
+its decisions would precede any action, and a "useful / not useful" signal on what reaches a person
+would measure it.
+
+**Options.** Build it on the decision inbox, in shadow first; or not.
 
 ## Recording an outcome
 

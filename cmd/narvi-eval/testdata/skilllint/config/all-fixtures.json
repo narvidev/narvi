@@ -1,0 +1,15 @@
+{
+  "setBudgetEstimatedTokens": 500,
+  "disabledRules": {
+    "links/missing": "the guide is generated before the skill is delivered"
+  },
+  "strictSkills": [
+    "strict-no-check",
+    "strict-no-command",
+    "strict-no-contract",
+    "strict-no-recovery",
+    "strict-pass",
+    "strict-try-again",
+    "no-such-skill"
+  ]
+}

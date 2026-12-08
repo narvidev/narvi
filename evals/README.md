@@ -119,3 +119,67 @@ in the set, the live half's work; until then a pull request changing `recorded/`
 hand.
 
 To store a run's result as a baseline: `go run ./cmd/narvi-eval recorded -write-baseline evals/baselines/<name>.json`.
+
+## Linting skills
+
+`narvi-eval skills lint [-config FILE] [-format text|json|sarif] PATH [PATH ...]` lints every Agent Skill
+(a directory holding a `SKILL.md`) found under each `PATH`, all of them together (technical plan
+§46.3; `internal/domain/skilllint` holds the rules). It prints a report for a person, `/contracts`'
+`SkillLintReport` (`json`) or SARIF 2.1.0 (`sarif`), the same bytes for the same files, every path
+relative to the working directory, and exits non-zero when an error is not suppressed.
+
+- **Errors**: the open format (the frontmatter parses; `name` is 1 to 64 characters of `a-z`, `0-9`
+  and single inner hyphens and equals its directory's name; `description` 1 to 1024 characters;
+  `compatibility` at most 500; `metadata` maps strings to strings; `license` and `allowed-tools` are
+  strings), the links (a link or image in the body is relative, never through `..`, never through
+  a symlink that leaves the skill's directory, and names a file the directory holds; a symlink in
+  the directory that leaves it fails even unlinked), and the set budget.
+- **Warnings**: a field the open format does not define, and the budgets it only recommends: 100
+  estimated tokens for a name and description, 500 lines and 5000 estimated tokens for a body.
+- **Tokens** are estimated, `ceil(UTF-8 bytes / 4)`, tied to no model's tokenizer.
+- **The set budget** bounds the names and descriptions of every skill linted together, which every
+  session loads: 1500 estimated tokens unless the configuration raises it.
+- **Procedures**, by a written convention, and only in a skill that holds one: a procedure is a
+  numbered list of at least two steps. Each step holds a line starting `Check:` saying how to check
+  it before the next (`procedure/check`) and names a command, in a code span or a fenced block
+  (`procedure/command`). The skill has a recovery section, a heading titled "Error recovery" or
+  "Troubleshooting" holding a `Failure | Fix` table or a list of `- **failure**: fix`
+  (`procedure/recovery`), and no fix in it is empty, or says "try again", "re-run it", "check the
+  logs" or a close variant without naming a command (`procedure/vague-fix`). Each is a warning;
+  `internal/domain/skilllint`'s package documentation lists the variants and how a list is read.
+  Whether a step has a single objective is not checked: no rule can decide it.
+- **The strict profile**, for each skill `strictSkills` names: a missing `Check:`, a missing
+  recovery section and a vague fix become errors (a step naming no command stays a warning, since a
+  step may decide rather than act), and the skill must have a contract (`contract/missing`).
+- **A skill's contract** is `SKILL.contract.json` beside its `SKILL.md`, `/contracts`'
+  `SkillContract`: the outputs the skill must produce and the tools it requires or forbids once it
+  is activated, each list optional and every entry an identifier, never prose. A contract that does
+  not parse, holds another field, lists an entry twice, both requires and forbids a tool, or declares
+  nothing is an error under either profile (`contract/invalid`):
+
+  ```json
+  {"outputs": ["release-notes"], "requires": ["bash"], "forbids": ["github_create_issue"]}
+  ```
+
+The configuration is `.narvi/skill-lint.json` in the working directory, when it exists, or the file
+`-config` names; a key it does not define is refused:
+
+```json
+{
+  "setBudgetEstimatedTokens": 1500,
+  "disabledRules": {"budget/body-lines": "the written reason"},
+  "strictSkills": ["release-notes"]
+}
+```
+
+A name in `strictSkills` that no skill linted carries is reported on the configuration file as a
+warning (`config/strict-skills`): a typo would otherwise leave a skill unchecked, and one skill may
+still be linted alone under its repository's configuration.
+
+A rule is disabled only with a written reason, and its findings are still reported, as suppressed,
+and never fail the run: in the JSON report a finding keeps its severity and carries the reason in
+`suppressed.reason`; in SARIF it keeps its level and carries an external suppression whose
+justification is the reason. `budget/set` is never disabled, only raised, by a reviewed pull request. A
+repository runs the linter from its root after
+`go install github.com/narvidev/narvi/cmd/narvi-eval@<version>`. `make lint-skills` runs it on the
+passing fixtures under `cmd/narvi-eval/testdata/skilllint/`, in CI's advisory `lint-skills` job.

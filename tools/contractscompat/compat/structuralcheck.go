@@ -57,7 +57,10 @@ import (
 // HEAD against itself, so it can never legitimately fire -- and if some
 // future edit ever made one, it would only be noise, not something the
 // PR being checked caused.
-func validateStructure(directive string, headRaw []byte, openEnums map[string]bool) ([]Finding, error) {
+//
+// overrides are the by-suffix direction overrides the surface's defs are
+// graded under (effectiveOverrides); nil for none.
+func validateStructure(directive string, overrides map[string]Direction, headRaw []byte, openEnums map[string]bool) ([]Finding, error) {
 	var headRoot map[string]any
 	if err := json.Unmarshal(headRaw, &headRoot); err != nil {
 		return nil, fmt.Errorf("parse head schema: %w", err)
@@ -72,7 +75,7 @@ func validateStructure(directive string, headRaw []byte, openEnums map[string]bo
 	// one document here -- so its reachability computation runs entirely
 	// over head's own content, same as a real diff's would if base and
 	// head happened to be identical.
-	dirs, err := DefDirections(directive, headDefs, headDefs)
+	dirs, err := DefDirections(directive, overrides, headDefs, headDefs)
 	if err != nil {
 		if fc, ok := err.(*FailClosedError); ok {
 			return []Finding{fc.Finding}, nil

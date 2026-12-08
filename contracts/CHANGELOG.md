@@ -10,7 +10,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
-## [1.33.1]
+## [1.36.1]
 
 ### rest/v1/dtos.schema.json
 
@@ -30,6 +30,103 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   finding syncs `review:high-risk`.
 - No field, type, enum value or requiredness changed. A description
   grades PATCH (row 35).
+
+## [1.36.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §46.2, §46.3, §46.9): `SkillContract`, a skill's
+  contract, the file `SKILL.contract.json` beside its `SKILL.md`:
+  `outputs` (output identifiers), `requires` and `forbids` (tool names),
+  each an optional array, every string bound by a pattern and none free
+  text. The skill linter reads it, refusing as well what these keywords
+  cannot say (an item twice, a key twice, a tool both required and
+  forbidden, a contract declaring nothing), and requires it of a skill
+  linted under the strict profile. A new definition: MINOR
+  (COMPATIBILITY.md, row 32), in this file because a schema file of its
+  own would force a MAJOR bump (row 38).
+- Changed (manifest.json): this surface's row gains `directionOverrides`,
+  `{"SkillContract": "client-to-platform"}`. Repositories write a
+  skill's contract and this system reads it, but its name does not end
+  in `Request` (it is no request), so `by-suffix` alone would grade it
+  platform-to-client and let a later pull request tighten it (a new
+  required field, a narrower pattern) as MINOR. The override grades it,
+  and every definition only it reaches, client-to-platform
+  (COMPATIBILITY.md, "Direction vocabulary"). It names a definition new
+  in this change, so no definition's grading moves.
+
+## [1.35.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §46.3): `SkillLintFinding.suppressed`, optional,
+  `{reason}`. A finding whose rule the repository's configuration
+  disables, with its written reason, keeps its real severity and stays in
+  the report, carrying that reason here; it never fails the run. Absent
+  when the finding is not suppressed. The reason is free text, as a
+  finding's message already is: the report is not telemetry. An optional
+  property on a platform-to-client document: MINOR (COMPATIBILITY.md,
+  row 2).
+
+## [1.34.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §46.9): four documents about Agent Skills and
+  the review bench, in this file because a schema file of their own
+  would force a MAJOR bump (row 38) for a change that breaks nobody.
+  None is produced, served or read yet; only contractstest uses the
+  generated types. None names a consumer.
+- `TurnFacts` (with `TurnFactsActivation` and `SkillRef`), §46.4,
+  §46.5: the facts of one ended turn: the turn, its session and its
+  primary repository; its purpose, a closed enum derived in this order,
+  the first that applies (`review_attempt`, `workflow_step`,
+  `automation`, `plan`, `answer`, `work`), and `reminder`, a required
+  boolean, since a reminder takes the purpose of the turn it reminds;
+  the runtime's name and the version pinned at dispatch, never one the
+  sandbox reports; the model, a catalogue id, exported as `unlisted`
+  when the catalogue does not list the requested id; the effort; the
+  delivered skill set (each skill's name and git tree id) and the
+  set's hash; each activation (a skill of the delivered set, never a
+  path the agent read; its tree id; trigger `agent_selected` or
+  `user_invoked`; ordinal; forbidden tool calls counted after it; cost
+  from it to the turn's end); the tokens as `step_finish` reports them
+  (`input`, `output` and `cached`, the cache reads), null when no step
+  was recorded; the cost, null when no step was recorded or no step
+  carried a price, never 0, null tokens telling the two apart; the
+  count of skills active; the duration; and the end state
+  (`completed`, `failed`, `cancelled`, the turn machine's terminal
+  states). It carries no content: every string is an enum, an
+  identifier bound by a pattern, a uuid carrying such a pattern (its
+  format alone is not enough, since a validator need not assert one),
+  or a hash. `contractstest`'s `TestTurnFactsCarryNoContent` walks the
+  definition and refuses any other string, any keyword it does not
+  understand and any `$ref` other than `#/$defs/<name>`, and judges each
+  pattern from its parsed syntax: anchored at both ends, identifier
+  characters only (letters, digits and `._:/@+-`), at most 256
+  characters. Each property's description names the OTel attribute it
+  maps to: the GenAI semantic conventions' name where one exists,
+  `narvi.` otherwise. No routing field yet.
+- `SkillLintReport` (with `SkillLintFinding`), §46.3: the skill
+  linter's findings: rule id, severity (`error`, `warning`, `note`),
+  path relative to the repository, line (nullable), message.
+- `BenchReport` (with `BenchStamp` and `BenchCaseResult`), §46.6: the
+  review bench's report, the file `narvi-eval recorded -write-baseline`
+  writes under `evals/baselines/`, published in its existing format with
+  no field added, changed or renamed. `internal/evalbench`'s tests
+  validate the committed baseline and the one the bench writes from the
+  committed seed set against it.
+- Each `$defs` entry added grades MINOR (row 32).
+
+### session-config/v1/session-config.schema.json
+
+- Added: optional `skills`, an array of `{name, treeId}` (technical plan
+  §46.2): the skills the session loads, read from the default branch of
+  its primary repository at the commit recorded on the session. Absent or
+  empty means no skill. A name appears at most once, and a review session
+  carries none; the control plane holds both, not the schema. No control
+  plane writes it and no agent reads it yet. A property added, not
+  required, grades MINOR (row 2).
 
 ## [1.33.0]
 
