@@ -1,0 +1,81 @@
+-- Technical plan §35.5b and §45.3: a snapshot records which agent runtime
+-- it was minted under, beside that runtime's version (000170). A version
+-- alone does not say what it is a version of, and once sessions move to
+-- pi, a restore of a snapshot minted under OpenCode still brings OpenCode
+-- back.
+--
+-- sandboxes.snapshot_runtime_name: the runtime's name, as the
+-- sandbox-agent that answered the snapshot command reported it on its
+-- snapshot_ready (provenance.runtimeName, contracts 1.37.0): "opencode" on
+-- every agent until sessions move to pi. NULL when it reported none --
+-- every agent built before that release -- and when what it reported does
+-- not match ^[a-z][a-z0-9-]{0,31}$, which the control plane records as not
+-- reported.
+--
+-- sandboxes.snapshot_runtime_name_recorded_id: the snapshot id the column
+-- above describes. UpdateSandboxSnapshotID writes both with the rest of
+-- the snapshot's provenance, in one statement, and ClearSandboxSnapshot
+-- clears both with it; the name counts only while this equals
+-- snapshot_id. Its own key, not snapshot_provenance_id: the previous
+-- binary's UpdateSandboxSnapshotID moves snapshot_provenance_id to the
+-- snapshot it records and leaves the name as it is, so a name keyed by
+-- snapshot_provenance_id would label a snapshot that binary records during
+-- a rolling deploy with the name of the snapshot before it -- the mislabel
+-- 000170's key exists to prevent. Keyed here, that snapshot reads "not
+-- recorded", the way 000177 keys the conversation a snapshot was minted
+-- under.
+--
+-- Never recorded here, because each would label an old snapshot with a
+-- current runtime: a name the control plane holds, the runtime it would
+-- configure today, or one inferred from snapshot_runtime_version.
+--
+-- No backfill. Every snapshot that exists when this runs was recorded by a
+-- binary that did not record a name, so every one reads "not recorded"
+-- until the sandbox's next snapshot. No restore is decided on either
+-- column yet (sandbox.EvaluateSnapshotRestore reads neither); the session
+-- actor logs the name with every restore decision.
+--
+-- # Locks
+--
+-- golang-migrate sends this file as one batch, one implicit transaction.
+-- Each ADD COLUMN, nullable with no default, is a catalog change that
+-- rewrites nothing, but takes ACCESS EXCLUSIVE on sandboxes until the file
+-- ends -- an instant once granted. It waits behind any open transaction
+-- that has read or written sandboxes, and every new read and write of
+-- sandboxes queues behind it; controlplane/migrate.go sets no
+-- lock_timeout. The file touches sandboxes alone.
+--
+-- # Rolling deploy
+--
+-- The previous binary works with these columns present:
+--   - Every statement it sends names its columns (sqlc writes each
+--     SELECT * and RETURNING * out as a column list), so it neither reads
+--     nor writes them.
+--   - Its UpdateSandboxSnapshotID records the snapshot and the rest of its
+--     provenance and leaves both columns as they are, so the key keeps
+--     naming an earlier snapshot or nothing: a snapshot it records reads
+--     "not recorded" here, never the earlier snapshot's name.
+--   - Its ClearSandboxSnapshot leaves both naming an id that is no longer
+--     snapshot_id, which counts for nothing.
+--   - It restores every snapshot it restored before: nothing it decides
+--     reads a name.
+-- migration000189_integration_test.go runs the previous binary's own
+-- statements against the columns.
+--
+-- # Rolling back
+--
+-- Every control-plane boot runs the embedded migrations up
+-- (controlplane/migrate.go), and golang-migrate refuses a database whose
+-- version it has no file for, so the previous binary cannot boot on this
+-- version ("no migration found for version 189"). With the control plane
+-- scaled to zero, either:
+--   - keep the columns: `migrate force 188`, after which the previous
+--     binary boots and works with them present as above, and this file
+--     runs again, keeping their values, when this release is deployed
+--     again. A value kept names only the snapshot it was written for, so a
+--     snapshot the previous binary records meanwhile reads, after the
+--     redeploy, as not recorded; or
+--   - drop them: run this migration's down (goto 188) with this release's
+--     migrations. The down file says what it removes.
+ALTER TABLE sandboxes ADD COLUMN IF NOT EXISTS snapshot_runtime_name TEXT;
+ALTER TABLE sandboxes ADD COLUMN IF NOT EXISTS snapshot_runtime_name_recorded_id TEXT;

@@ -362,6 +362,20 @@ func (a *Adapter) RuntimeVersion() string {
 	return a.runtimeVersion
 }
 
+// RuntimeName is the name of the agent runtime this adapter drives,
+// matching contracts 1.37.0's SnapshotReady.provenance.runtimeName pattern.
+const RuntimeName = "opencode"
+
+// RuntimeName is the name of the runtime this adapter talks to: always
+// RuntimeName, since this adapter drives OpenCode alone. Like
+// RuntimeVersion, not part of ports.AgentRuntime: cmd/sandbox-agent reports
+// it as what a snapshot of this sandbox holds (technical plan §35.5b,
+// §45.3), a fact of the adapter compiled into the snapshot's agent, never a
+// value the control plane configures.
+func (a *Adapter) RuntimeName() string {
+	return RuntimeName
+}
+
 // Connected blocks until the persistent SSE stream has observed at least
 // one server.connected handshake, or ctx is done — used by this package's
 // own tests to prove the stream came up; not required for StartTurn's own

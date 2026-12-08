@@ -287,6 +287,16 @@ RETURNING *;
 -- received, so every restore of it is marked (sandbox.DecideFreshLineage).
 -- Keyed by the id, as the rest of the provenance is, so a snapshot a binary
 -- that does not write it mints reads as owing nothing.
+--
+-- snapshot_runtime_name and snapshot_runtime_name_recorded_id (technical
+-- plan §35.5b, §45.3, migrations/000189_snapshot_runtime_name.up.sql) are
+-- the rest of that provenance: the name of the agent runtime the minting
+-- sandbox-agent reported it spawned, NULL when it reported none or one the
+-- caller read as not reported, and the snapshot id it describes. Its own
+-- key, not snapshot_provenance_id, which the previous binary's statement
+-- moves while leaving the name: so a snapshot that binary records reads
+-- its name as not recorded, never an earlier snapshot's. Never a name the
+-- control plane holds.
 UPDATE sandboxes
 SET snapshot_id = sqlc.arg('snapshot_id'),
     snapshot_suppressed_in_shadow = sqlc.arg('snapshot_suppressed_in_shadow'),
@@ -296,6 +306,8 @@ SET snapshot_id = sqlc.arg('snapshot_id'),
     snapshot_provenance_id = sqlc.arg('snapshot_id'),
     snapshot_agent_protocol = sqlc.narg('agent_protocol'),
     snapshot_runtime_version = sqlc.narg('runtime_version'),
+    snapshot_runtime_name = sqlc.narg('runtime_name'),
+    snapshot_runtime_name_recorded_id = sqlc.arg('snapshot_id'),
     snapshot_skipped_repo_hooks_id = CASE WHEN skip_repo_hooks_told_gen = gen AND skip_repo_hooks_gen = gen THEN sqlc.arg('snapshot_id') END,
     snapshot_conversation_id = (SELECT s.opencode_conversation_id FROM sessions s WHERE s.id = sandboxes.session_id),
     snapshot_conversation_recorded_id = sqlc.arg('snapshot_id'),
@@ -828,7 +840,8 @@ WHERE session_id = sqlc.arg('session_id') AND gen = sqlc.arg('gen')::integer;
 -- fresh instead (snapshotrestore.go): a floor only rises, so a refused
 -- snapshot never becomes restorable, and a later death of the new gen must
 -- not offer it again. The provenance describes the snapshot as well
--- (migrations/000170), so it goes with it, and so do the conversation it
+-- (migrations/000170, and the runtime's name, migrations/000189), so it
+-- goes with it, and so do the conversation it
 -- was minted under (technical plan §35.5, migrations/000177) and whether
 -- its gen still owed a recap (the sandbox_fresh_lineage migration). Guarded on
 -- the snapshot the caller decided on, so a snapshot recorded since that
@@ -839,6 +852,8 @@ SET snapshot_id = NULL,
     snapshot_provenance_id = NULL,
     snapshot_agent_protocol = NULL,
     snapshot_runtime_version = NULL,
+    snapshot_runtime_name = NULL,
+    snapshot_runtime_name_recorded_id = NULL,
     snapshot_skipped_repo_hooks_id = NULL,
     snapshot_conversation_id = NULL,
     snapshot_conversation_recorded_id = NULL,
