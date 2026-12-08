@@ -209,6 +209,15 @@ func TestRun_FatalStatus(t *testing.T) {
 
 			bridge := wsbridge.New(testSessionConfig(server.URL), "sbx-1", "test-agent-version", "test-image-digest", noopHandler{},
 				testDialTimeout, testLongHeartbeat, testMinBackoff, testMaxBackoff)
+			// Dial on this server's own transport, never on
+			// http.DefaultTransport: every other test's
+			// httptest.Server.Close closes that transport's idle
+			// connections, and the transport parks this keep-alive
+			// connection in its idle pool an instant before it hands the
+			// status to the dial. A close in that instant fails the dial
+			// with no status, which Run rightly retries -- a second
+			// attempt this test would count.
+			wsbridge.SetHTTPClientForTest(bridge, server.Client())
 
 			ctx, cancel := context.WithTimeout(context.Background(), testWait)
 			defer cancel()
