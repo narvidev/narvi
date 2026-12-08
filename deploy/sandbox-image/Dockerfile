@@ -195,6 +195,7 @@ RUN ARCH="$(dpkg --print-architecture)" && \
         echo "${SHA256}  /tmp/${TOOL}.tar.gz" | sha256sum -c - && \
         tar -xzf "/tmp/${TOOL}.tar.gz" -C /tmp && \
         install -m 0755 "/tmp/${DIR}/${TOOL}" "/opt/narvi/pi/bin/${TOOL}" && \
+        "/opt/narvi/pi/bin/${TOOL}" --version | head -n 1 | grep -q " ${VERSION}" && \
         rm -rf "/tmp/${TOOL}.tar.gz" "/tmp/${DIR}" || exit 1; \
     done
 

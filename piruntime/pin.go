@@ -76,6 +76,12 @@ var (
 // architectures are the image's architectures, as dpkg names them.
 var architectures = []string{"amd64", "arm64"}
 
+// targetCPU is the CPU a release target must name for each architecture:
+// a target is only ever fetched for the architecture it is pinned under,
+// so an x86_64 asset pinned as arm64 would install a binary the arm64
+// image cannot run, with its checksum passing.
+var targetCPU = map[string]string{"amd64": "x86_64-", "arm64": "aarch64-"}
+
 // tools are the binaries pi's search tools run, by the pin's names.
 var tools = []string{"fd", "rg"}
 
@@ -192,6 +198,9 @@ func parse(fsys fs.FS) (Pinned, error) {
 			add("narvi.node.%s is not a lowercase SHA-256: %q", arch, sum)
 		}
 	}
+	if n.Node["amd64"] != "" && n.Node["amd64"] == n.Node["arm64"] {
+		add("narvi.node.amd64 and narvi.node.arm64 are the same SHA-256: one architecture's tarball is pinned under both")
+	}
 	if got := slices.Sorted(maps.Keys(n.Tools)); !slices.Equal(got, tools) {
 		add("narvi.tools names %v, want %v", got, tools)
 	}
@@ -206,9 +215,14 @@ func parse(fsys fs.FS) (Pinned, error) {
 				add("narvi.tools.%s has no %s asset", name, arch)
 			case !releaseTarget.MatchString(a.Target):
 				add("narvi.tools.%s.%s.target is not a Linux release target: %q", name, arch, a.Target)
+			case !strings.HasPrefix(a.Target, targetCPU[arch]):
+				add("narvi.tools.%s.%s.target names another architecture's CPU: %q, want a %s target", name, arch, a.Target, strings.TrimSuffix(targetCPU[arch], "-"))
 			case !sha256Hex.MatchString(a.SHA256):
 				add("narvi.tools.%s.%s.sha256 is not a lowercase SHA-256: %q", name, arch, a.SHA256)
 			}
+		}
+		if tool.AMD64 != nil && tool.ARM64 != nil && tool.AMD64.SHA256 == tool.ARM64.SHA256 {
+			add("narvi.tools.%s.amd64 and narvi.tools.%s.arm64 are the same SHA-256: one architecture's asset is pinned under both", name, name)
 		}
 	}
 	wantIntegrity := []string{PiAIPackage, PiPackage}

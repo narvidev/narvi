@@ -80,6 +80,14 @@ func TestParse_RefusesAPinThatDisagreesWithItself(t *testing.T) {
 		{"node checksum for one architecture missing", func(p pinFiles) { delete(p.narvi("node"), "arm64") }, false, "architectures"},
 		{"tool checksum in upper case", func(p pinFiles) { p.tool("rg", "arm64")["sha256"] = strings.Repeat("A", 64) }, false, "narvi.tools.rg.arm64.sha256"},
 		{"tool target not a Linux release", func(p pinFiles) { p.tool("fd", "amd64")["target"] = "x86_64-apple-darwin" }, false, "narvi.tools.fd.amd64.target"},
+		{"arm64 tool target names the x86_64 build", func(p pinFiles) { p.tool("fd", "arm64")["target"] = "x86_64-unknown-linux-musl" }, false, "narvi.tools.fd.arm64.target names another architecture's CPU"},
+		{"amd64 tool target names the aarch64 build", func(p pinFiles) { p.tool("rg", "amd64")["target"] = "aarch64-unknown-linux-gnu" }, false, "narvi.tools.rg.amd64.target names another architecture's CPU"},
+		{"one tool asset's hash pinned under both architectures", func(p pinFiles) {
+			p.tool("fd", "arm64")["sha256"] = p.tool("fd", "amd64")["sha256"]
+		}, false, "narvi.tools.fd.amd64 and narvi.tools.fd.arm64 are the same SHA-256"},
+		{"one Node tarball's hash pinned under both architectures", func(p pinFiles) {
+			p.narvi("node")["arm64"] = p.narvi("node")["amd64"]
+		}, false, "narvi.node.amd64 and narvi.node.arm64 are the same SHA-256"},
 		{"tool version as a range", func(p pinFiles) { p.narvi("tools")["fd"].(map[string]any)["version"] = "10" }, false, "narvi.tools.fd.version"},
 		{"tool asset missing", func(p pinFiles) { delete(p.narvi("tools")["fd"].(map[string]any), "arm64") }, false, "no arm64 asset"},
 		{"misspelled key in the pin", func(p pinFiles) { p.manifest["narvi"].(map[string]any)["nodes"] = map[string]any{} }, false, "unknown field"},
