@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/http"
 	"sync"
 	"time"
 
@@ -141,6 +142,12 @@ type Bridge struct {
 	flushWriteHook     func()
 	enqueueHeldHook    func()
 	replayCaughtUpHook func()
+
+	// httpClient carries every handshake (dial). Always nil in
+	// production, where the websocket library dials with
+	// http.DefaultClient; set only through export_test.go, so a test
+	// that counts handshakes dials on a transport no other test closes.
+	httpClient *http.Client
 
 	// bootMu guards lastBootPhase, read by the heartbeat loop and written
 	// by SendBootProgress/MarkBootComplete. lastBootPhase is never nil
