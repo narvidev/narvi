@@ -703,8 +703,10 @@ jobs:
           expect "node --version" "$(as_runtime "$node" --version)" "v$(pin .engines.node)"
           expect "pi --version" "$(as_runtime "$node" "$cli" --offline --agent-dir "$agent" --version)" \
             "$(pin '.dependencies["@earendil-works/pi-coding-agent"]')"
-          expect "rg --version" "$(as_runtime "$agent/bin/rg" --version | head -n1)" "ripgrep $(pin .narvi.tools.rg.version)"
-          expect "fd --version" "$(as_runtime "$agent/bin/fd" --version)" "fd $(pin .narvi.tools.fd.version)"
+          # A release build's first line adds its revision after the
+          # version ("ripgrep X.Y.Z (rev ...)"): compare name and version.
+          expect "rg --version" "$(as_runtime "$agent/bin/rg" --version | awk 'NR == 1 { print $1, $2 }')" "ripgrep $(pin .narvi.tools.rg.version)"
+          expect "fd --version" "$(as_runtime "$agent/bin/fd" --version | awk 'NR == 1 { print $1, $2 }')" "fd $(pin .narvi.tools.fd.version)"
           expect "the agent directory's owner and mode" "$(as_root stat -c '%U:%G %a' "$agent")" "root:root 555"
           expect "the agent directory's entries" "$(as_root ls -A "$agent" | tr '\n' ' ')" "bin "
           expect "the agent directory's bin/" "$(as_root ls -A "$agent/bin" | tr '\n' ' ')" "fd rg "
