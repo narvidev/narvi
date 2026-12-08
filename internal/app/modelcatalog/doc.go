@@ -3,14 +3,31 @@
 // /provider catalog is the source of truth for providers/models/variants/
 // cost" framing).
 //
+// # Two catalogues until OpenCode's removal (§45.3)
+//
+// snapshot.json is pi's catalogue, served by PiCatalog. `make pi-catalog`
+// generates it, with no network, from the bundled model data of the pi-ai
+// package pinned in piruntime/package-lock.json
+// (piruntime/catalog/generate.mjs): the same three providers, chat models
+// only, each model's thinking levels and default level computed by pi-ai's
+// own functions, base prices plus tiers, and a model pi prices at 0 left
+// unpriced (a nil Cost), never free. CI regenerates it and fails on any
+// difference, so it is never edited by hand.
+//
+// opencode_snapshot.json is OpenCode's catalogue, described below, kept by
+// hand until OpenCode's removal. Catalog serves it byte for byte: GET
+// /api/models and the counter-reviewer pick (internal/app/reviewtriage)
+// read it, and sessions on pi will read PiCatalog once they run.
+//
 // # Structural decision (named here, since §29 leaves it open)
 //
-// snapshot.json is a control-plane-embedded SNAPSHOT of OpenCode's own
-// live GET /provider catalog for the 3 providers §25.1 already wires
-// credential injection for (google/anthropic/openai) -- live-verified
-// against the pinned OpenCode 1.17.15 binary during this Step's own
-// implementation research (a clean-config instance; the same discipline
-// §25.2's own Gemini finding used), NOT a live per-sandbox proxy.
+// opencode_snapshot.json is a control-plane-embedded SNAPSHOT of
+// OpenCode's own live GET /provider catalog for the 3 providers §25.1
+// already wires credential injection for (google/anthropic/openai) --
+// live-verified against the pinned OpenCode 1.17.15 binary during this
+// Step's own implementation research (a clean-config instance; the same
+// discipline §25.2's own Gemini finding used), NOT a live per-sandbox
+// proxy.
 //
 // Why a snapshot, not a live call: the control-plane image does not ship
 // the OpenCode binary (§29.9's own identical reasoning for why the

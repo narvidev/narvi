@@ -148,6 +148,20 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: piruntime
 
+      # pi's catalogue is generated from the pinned pi-ai package's model
+      # data (technical plan §45.3, docs/DECISIONS.md): regenerated here on
+      # the pinned Node, with no network, it must equal the committed file,
+      # so a hand edit, or a pi bump or generator change committed without
+      # `make pi-catalog`, fails.
+      - name: pi catalogue drift
+        run: |
+          set -euo pipefail
+          make pi-catalog
+          if ! git diff --exit-code -- internal/app/modelcatalog/snapshot.json; then
+            echo "internal/app/modelcatalog/snapshot.json differs from what the pinned pi-ai package generates (diff above): run 'make pi-catalog' and commit the result, never edit it by hand"
+            exit 1
+          fi
+
       # Step 17 (§7): installs the real OpenCode binary so the OpenCode
       # adapter's own server-only contract tests (spawning it, GET
       # /api/health, POST /session, GET /event's server.connected

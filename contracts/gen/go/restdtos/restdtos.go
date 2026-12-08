@@ -6404,14 +6404,16 @@ func (j *MintUploadResponse) UnmarshalJSON(value []byte) error {
 // could query live even if it wanted to. This is the SAME 'pinned known-good set'
 // convention §7 already established for the sandbox-side per-turn fallback (the
 // opencode adapter's own resolveProviderModel/fallbackModel), applied here as the
-// control plane's ONLY source rather than a fallback of last resort -- refreshed
-// by hand whenever the pinned OpenCode version bumps, exactly like that fallback
-// constant already is. Scope: the 3 providers §25.1 already wires credential
-// injection for (google/anthropic/openai) -- every model id is the exact catalog
-// id OpenCode itself recognizes, usable verbatim as the '<providerId>/<modelId>'
-// string modelId/buildModelId/effort/buildEffort already accept end to end today
-// (§25.1's own 'no Narvi-side allowlist' passthrough, unchanged by this catalog's
-// existence -- it is a discovery aid, never a validating allowlist).
+// control plane's ONLY source rather than a fallback of last resort -- OpenCode's
+// snapshot is kept by hand until its removal and serves this endpoint; pi's
+// catalogue is generated from the pinned runtime's model data and checked in CI,
+// and serves no endpoint yet. Scope: the 3 providers §25.1 already wires
+// credential injection for (google/anthropic/openai) -- every model id is the
+// exact catalog id OpenCode itself recognizes, usable verbatim as the
+// '<providerId>/<modelId>' string modelId/buildModelId/effort/buildEffort already
+// accept end to end today (§25.1's own 'no Narvi-side allowlist' passthrough,
+// unchanged by this catalog's existence -- it is a discovery aid, never a
+// validating allowlist).
 type ModelCatalog struct {
 	// Providers corresponds to the JSON schema field "providers".
 	Providers []ModelCatalogProvider `json:"providers" yaml:"providers" mapstructure:"providers"`
