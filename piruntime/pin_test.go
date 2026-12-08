@@ -208,6 +208,7 @@ func TestPinnedValuesAreWrittenOnlyInThePin(t *testing.T) {
 		path, reads string
 	}{
 		{"../.github/workflows/ci.yml", "piruntime/package.json"},
+		{"../.github/workflows/pi-live.yml", "piruntime/package.json"},
 		{"../deploy/sandbox-image/Dockerfile", "piruntime/package-lock.json"},
 	}
 	for _, tt := range tests {

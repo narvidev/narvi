@@ -10,6 +10,21 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.36.3]
+
+### rest/v1/dtos.schema.json
+
+- Changed (descriptions only, annotation-only PATCH): `SandboxSecret.name`
+  and `CreateSandboxSecretRequest.name` now say that the `NARVI_`,
+  `OPENCODE_` and `PI_` namespaces are reserved, `PI_` being new (pi, the
+  agent runtime that replaces OpenCode, exports `PI_*` variables to the
+  commands it runs, technical plan §45.3), and that a secret reaches the
+  hooks and services a session spawns and the commands its agent runtime
+  runs, never the runtime's own process on pi. The server refused
+  `OPENCODE_*` names before this description said so.
+- No field, type, enum value or requiredness changed. A description
+  grades PATCH (row 35).
+
 ## [1.36.2]
 
 ### rest/v1/dtos.schema.json

@@ -61,6 +61,18 @@ const narviReservedPrefix = "NARVI_"
 // did before this fix (see that file's own doc comment).
 const OpenCodeReservedPrefix = "OPENCODE_"
 
+// PiReservedPrefix reserves the "PI_" env-var namespace, as
+// OpenCodeReservedPrefix reserves OpenCode's, for pi, the runtime that
+// replaces OpenCode (technical plan §45.3): pi exports
+// PI_SESSION_*, PI_CODING_AGENT_DIR and PI_MODEL to the commands it runs,
+// and reads PI_* switches of its own (PI_OFFLINE, PI_SKIP_VERSION_CHECK,
+// PI_CODING_AGENT_SESSION_DIR, PI_CACHE_RETENTION among them). A sandbox
+// secret or automation env var of that name could shadow what pi tells a
+// command, and is refused at the write path and dropped at injection, the
+// sandbox agent re-validating every delivered name through this function.
+// A prefix, for the same fail-closed reason as the two above.
+const PiReservedPrefix = "PI_"
+
 // posixEnvVarNamePattern is the classic POSIX "Environment Variable Name"
 // shape (IEEE Std 1003.1: "words consisting solely of uppercase letters,
 // digits, and the '_'... and do not begin with a digit") -- the same
@@ -97,6 +109,9 @@ var (
 	// OpenCodeReservedPrefix ("OPENCODE_") -- adversarial-review CRITICAL
 	// fix, see that constant's own doc comment for the full "why".
 	ErrNameReservedOpenCodeNamespace = errors.New("sandboxsecret: name is in the reserved OPENCODE_ namespace")
+	// ErrNameReservedPiNamespace means name starts with PiReservedPrefix
+	// ("PI_"), pi's own namespace -- see that constant's doc comment.
+	ErrNameReservedPiNamespace = errors.New("sandboxsecret: name is in the reserved PI_ namespace")
 	// ErrNameReservedProviderCredential means name is exactly one of
 	// providercredential.AllEnvVarNames -- already owned by §25.1's
 	// provider-credential injection mechanism. §27.1's own "one owning
@@ -284,7 +299,8 @@ func ValidateName(name string) error {
 // ValidateNotReserved reports whether name collides with a namespace or
 // exact name another injection mechanism already owns: the reserved
 // NARVI_* namespace, the reserved OPENCODE_* namespace (adversarial-review
-// CRITICAL fix -- see OpenCodeReservedPrefix's own doc comment), one of
+// CRITICAL fix -- see OpenCodeReservedPrefix's own doc comment), pi's
+// reserved PI_* namespace (PiReservedPrefix), one of
 // the names providercredential.EnvVarNames already owns, one of §27.4's
 // own §27.3 cloud-identity names (cloudidentity.ReservedEnvVarNames), or
 // §27.4's own KUBECONFIG (clusterbinding.ReservedEnvVarNames) -- the "one
@@ -312,6 +328,9 @@ func ValidateNotReserved(name string) error {
 	}
 	if strings.HasPrefix(name, OpenCodeReservedPrefix) {
 		return fmt.Errorf("%w: %q", ErrNameReservedOpenCodeNamespace, name)
+	}
+	if strings.HasPrefix(name, PiReservedPrefix) {
+		return fmt.Errorf("%w: %q", ErrNameReservedPiNamespace, name)
 	}
 	for _, reserved := range providercredential.AllEnvVarNames() {
 		if name == reserved {

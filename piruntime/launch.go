@@ -1,0 +1,323 @@
+package piruntime
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode"
+)
+
+// The files the sandbox agent writes for pi before every spawn, under a
+// directory owned by root (docs/DECISIONS.md).
+const (
+	// RunDir holds what the sandbox agent writes for pi. It is root-owned
+	// and 0755: the runtime's user can read through it, not write in it.
+	RunDir = "/run/narvi/pi"
+	// InstructionsPath is Narvi's instructions, passed with
+	// --append-system-prompt: root-owned, readable by the runtime's group
+	// only (0440).
+	InstructionsPath = RunDir + "/instructions.md"
+	// CommandEnvPath is the file every bash pi starts reads through
+	// BASH_ENV: the sandbox secrets and automation env vars, exported for
+	// the commands pi runs and never for pi itself. Root-owned, 0440.
+	CommandEnvPath = RunDir + "/command-env.sh"
+	// AuthDir holds the auth.json pi locks. It is the runtime user's,
+	// 0700, because pi takes its lock by creating auth.json.lock beside
+	// the file; the sandbox agent recreates it before every spawn.
+	AuthDir = RunDir + "/auth"
+	// AuthPath is the file the agent directory's auth.json symlink names.
+	// It holds {} and never a credential: keys reach pi by environment.
+	AuthPath = AuthDir + "/auth.json"
+	// HomePath is pi's own HOME, apart from the runtime's: root-owned,
+	// empty and read-only, recreated before every spawn, so nothing the
+	// runtime's user writes under its own home (a module Node would load
+	// from ~/.node_modules, an .npmrc, ~/.agents) reaches pi's process.
+	// The commands pi runs get the runtime's home back from the command
+	// environment file.
+	HomePath = RunDir + "/home"
+	// TmpPath is pi's own TMPDIR: the runtime user's (0700), since pi
+	// writes temporary files there, recreated empty before every spawn, so
+	// nothing written there, by pi or by a command (they share a user),
+	// outlives the process it was written for. The commands pi runs get
+	// the system's temporary directory back.
+	TmpPath = RunDir + "/tmp"
+)
+
+// Layout is where a pi installation's files are. ImageLayout is the
+// sandbox image's; a test points one at an installation of its own.
+type Layout struct {
+	// NodePath is the Node binary pi runs on.
+	NodePath string
+	// CLIPath is pi's entry point, NodePath's first argument.
+	CLIPath string
+	// AgentDir is pi's agent directory.
+	AgentDir string
+	// ExtensionPath is Narvi's extension, passed by path.
+	ExtensionPath string
+}
+
+// ImageLayout is the sandbox image's layout, the paths the pi stage of
+// deploy/sandbox-image/Dockerfile installs.
+func ImageLayout() Layout {
+	return Layout{NodePath: NodePath, CLIPath: CLIPath, AgentDir: AgentDir, ExtensionPath: ExtensionPath}
+}
+
+// Profile is one pi process's closed profile: everything its argv names.
+type Profile struct {
+	// Layout is the installation the process runs from.
+	Layout Layout
+	// WorkDir is the process's working directory. A skill may not lie
+	// under it.
+	WorkDir string
+	// SessionDir is where pi stores and looks up sessions.
+	SessionDir string
+	// SessionID names the session; the same id resumes it.
+	SessionID string
+	// InstructionsPath is the file pi appends to its system prompt.
+	InstructionsPath string
+	// Tools is the allowlist of tool names. Args appends the mcp__ entry.
+	Tools []string
+	// NoTools starts pi with no tool at all, MCP included. Tools must then
+	// be empty.
+	NoTools bool
+	// Skills are the absolute paths of the SKILL.md files pi is given,
+	// each outside WorkDir. Nothing passes one yet (technical plan §46.2).
+	Skills []string
+}
+
+// mcpToolEntry is appended to every tool list. It names no tool; an entry
+// starting with mcp__ is what makes pi filter MCP tools by the list rather
+// than keep them all.
+const mcpToolEntry = "mcp__"
+
+// skillFileName is the only file name --skill is given: a directory
+// without one at its root makes pi load the files around it.
+const skillFileName = "SKILL.md"
+
+// sessionIDPattern is pi's own rule for a session id.
+var sessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$`)
+
+// ErrInvalidProfile is wrapped by every refusal of Args and Env.
+var ErrInvalidProfile = errors.New("piruntime: invalid pi profile")
+
+// Args returns pi's argv, the CLI path first, for p; the binary is
+// p.Layout.NodePath. It is the only producer of pi argv: a primary, a
+// sub-agent and an engine pass all start through it. It never emits a flag
+// that selects a model, a provider, a key, a thinking level, a theme, a
+// prompt template, a system prompt in place of pi's, or a session other
+// than p's, and never trusts the project.
+func Args(p Profile) ([]string, error) {
+	var problems []error
+	add := func(format string, args ...any) {
+		problems = append(problems, fmt.Errorf(format, args...))
+	}
+	for _, f := range []struct{ name, path string }{
+		{"node path", p.Layout.NodePath},
+		{"CLI path", p.Layout.CLIPath},
+		{"agent directory", p.Layout.AgentDir},
+		{"extension path", p.Layout.ExtensionPath},
+		{"working directory", p.WorkDir},
+		{"session directory", p.SessionDir},
+		{"instructions path", p.InstructionsPath},
+	} {
+		if !cleanAbs(f.path) {
+			add("the %s %q is not a clean absolute path", f.name, f.path)
+		}
+	}
+	if !sessionIDPattern.MatchString(p.SessionID) {
+		add("the session id %q is not one pi accepts", p.SessionID)
+	}
+	switch {
+	case p.NoTools && len(p.Tools) > 0:
+		add("no tools is asked for with a tool list %v", p.Tools)
+	case !p.NoTools && len(p.Tools) == 0:
+		add("the tool list is empty; ask for no tools explicitly")
+	}
+	for _, tool := range p.Tools {
+		switch {
+		case tool == "":
+			add("a tool entry is empty")
+		case strings.HasPrefix(tool, "+"), strings.HasPrefix(tool, "-"):
+			add("the tool entry %q edits pi's default tools instead of naming one", tool)
+		case strings.ContainsAny(tool, ",*") || strings.ContainsFunc(tool, unicode.IsSpace):
+			add("the tool entry %q is a list or a pattern, not a tool name", tool)
+		}
+	}
+	for i, skill := range p.Skills {
+		switch {
+		case !cleanAbs(skill):
+			add("the skill path %q is not a clean absolute path", skill)
+		case filepath.Base(skill) != skillFileName:
+			add("the skill path %q does not name a %s file", skill, skillFileName)
+		case cleanAbs(p.WorkDir) && within(p.WorkDir, skill):
+			add("the skill path %q lies under the working directory %s", skill, p.WorkDir)
+		case slices.Contains(p.Skills[:i], skill):
+			add("the skill path %q is given twice", skill)
+		}
+	}
+	if len(problems) > 0 {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidProfile, errors.Join(problems...))
+	}
+
+	args := []string{
+		p.Layout.CLIPath,
+		"--mode", "rpc",
+		"--offline",
+		"--no-approve",
+		"--no-extensions",
+		"--extension", p.Layout.ExtensionPath,
+		"--no-mcp",
+		"--no-skills",
+	}
+	for _, skill := range p.Skills {
+		args = append(args, "--skill", skill)
+	}
+	args = append(args,
+		"--no-prompt-templates",
+		"--no-themes",
+		"--no-context-files",
+		"--agent-dir", p.Layout.AgentDir,
+		"--session-dir", p.SessionDir,
+		"--session-id", p.SessionID,
+		"--append-system-prompt", p.InstructionsPath,
+	)
+	if p.NoTools {
+		return append(args, "--no-tools"), nil
+	}
+	return append(args, "--tools", strings.Join(append(slices.Clone(p.Tools), mcpToolEntry), ",")), nil
+}
+
+// The providers whose API keys pi is given, by the names
+// internal/domain/providercredential gives them.
+const (
+	ProviderAnthropic = "anthropic"
+	ProviderOpenAI    = "openai"
+	ProviderGoogle    = "google"
+)
+
+// keyEnvNames is the one environment variable pi-ai reads each provider's
+// API key from. pi-ai reads ANTHROPIC_OAUTH_TOKEN before ANTHROPIC_API_KEY;
+// Env never sets it.
+var keyEnvNames = map[string]string{
+	ProviderAnthropic: "ANTHROPIC_API_KEY",
+	ProviderOpenAI:    "OPENAI_API_KEY",
+	ProviderGoogle:    "GEMINI_API_KEY",
+}
+
+// KeyEnvNames returns every environment variable Env can put a provider key
+// in, sorted: the names the commands pi runs have unset.
+func KeyEnvNames() []string {
+	names := make([]string, 0, len(keyEnvNames))
+	for _, name := range keyEnvNames {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// DefaultPath is pi's PATH, the image's standard one. pi puts its agent
+// directory's bin/ first for the commands it runs.
+const DefaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+// APIKey is one delivered API-key credential.
+type APIKey struct {
+	// Provider is anthropic, openai or google.
+	Provider string
+	// Key is the key itself.
+	Key string
+}
+
+// Environment is what pi's process environment is built from.
+type Environment struct {
+	// Home is pi's own HOME, HomePath in the image: never the runtime's
+	// home, which the runtime's user writes.
+	Home string
+	// TmpDir is pi's own TMPDIR, TmpPath in the image.
+	TmpDir string
+	// CommandEnvPath is the file BASH_ENV names.
+	CommandEnvPath string
+	// APIKeys are the delivered API-key credentials, at most one per
+	// provider.
+	APIKeys []APIKey
+}
+
+// Env returns pi's process environment, built from nothing: PATH, HOME,
+// TMPDIR, LANG, BASH_ENV, pi's two offline switches, the two switches that
+// turn its code caches off, and one key variable per delivered API key.
+// Nothing else ever reaches pi's own process: no sandbox secret,
+// automation env var, proxy variable or other NODE_* variable, whatever
+// the sandbox agent's own environment holds.
+//
+// pi shares the runtime's user, so any code cache pi writes is one that
+// user can rewrite, and every on-disk cache whose entries pi later loads
+// as code is off (recorded in docs/DECISIONS.md): NODE_DISABLE_COMPILE_CACHE,
+// for the V8 code cache pi's entry point turns on, where a forged entry
+// runs in place of pi, its version check included; and JITI_FS_CACHE=0,
+// for the cache of transpiled modules jiti keeps when it loads Narvi's
+// extension, whose entries carry nothing a writer cannot recompute. HOME
+// and TMPDIR are pi's own, emptied before every spawn, so no other cache a
+// library may keep there outlives one process.
+func Env(e Environment) ([]string, error) {
+	var problems []error
+	add := func(format string, args ...any) {
+		problems = append(problems, fmt.Errorf(format, args...))
+	}
+	if !cleanAbs(e.Home) {
+		add("the home directory %q is not a clean absolute path", e.Home)
+	}
+	if !cleanAbs(e.TmpDir) {
+		add("the temporary directory %q is not a clean absolute path", e.TmpDir)
+	}
+	if !cleanAbs(e.CommandEnvPath) {
+		add("the command environment file %q is not a clean absolute path", e.CommandEnvPath)
+	}
+	seen := map[string]bool{}
+	var keys []string
+	for _, k := range e.APIKeys {
+		name, ok := keyEnvNames[k.Provider]
+		switch {
+		case !ok:
+			add("no key variable for provider %q", k.Provider)
+		case seen[k.Provider]:
+			add("provider %q is given two keys", k.Provider)
+		case k.Key == "" || strings.ContainsAny(k.Key, "\x00\n\r"):
+			add("provider %q's key is empty or holds a NUL or a line break", k.Provider)
+		default:
+			keys = append(keys, name+"="+k.Key)
+		}
+		seen[k.Provider] = true
+	}
+	if len(problems) > 0 {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidProfile, errors.Join(problems...))
+	}
+	slices.Sort(keys)
+	env := []string{
+		"PATH=" + DefaultPath,
+		"HOME=" + e.Home,
+		"TMPDIR=" + e.TmpDir,
+		"LANG=C.UTF-8",
+		"BASH_ENV=" + e.CommandEnvPath,
+		"PI_OFFLINE=1",
+		"PI_SKIP_VERSION_CHECK=1",
+		"NODE_DISABLE_COMPILE_CACHE=1",
+		"JITI_FS_CACHE=0",
+	}
+	return append(env, keys...), nil
+}
+
+// cleanAbs reports whether p is absolute and already clean, so that no
+// "..", "." or doubled separator can make it name another place than it
+// reads.
+func cleanAbs(p string) bool {
+	return filepath.IsAbs(p) && filepath.Clean(p) == p
+}
+
+// within reports whether p is dir or lies under it. Both are clean and
+// absolute.
+func within(dir, p string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}

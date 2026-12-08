@@ -2519,10 +2519,12 @@ func (j *CreateProviderCredentialRequest) UnmarshalJSON(value []byte) error {
 // of creating a second row for it.
 type CreateSandboxSecretRequest struct {
 	// POSIX env-var-shaped name (uppercase letters, digits, underscore; must not
-	// start with a digit), rejected if it starts with NARVI_ or exactly matches a
-	// name providercredential.EnvVarNames already owns -- the httpapi handler
-	// enforces this server-side (internal/domain/sandboxsecret.ValidateName)
-	// regardless of this field's own bare string type.
+	// start with a digit), rejected if it starts with NARVI_, OPENCODE_ or PI_ or
+	// exactly matches a name another injection mechanism already owns (the provider
+	// credentials' names among them) -- the httpapi handler enforces this server-side
+	// (internal/domain/sandboxsecret.ValidateName) regardless of this field's own
+	// bare string type. The secret reaches the hooks and services a session spawns
+	// and the commands its agent runtime runs, never the runtime's own process on pi.
 	Name string `json:"name" yaml:"name" mapstructure:"name"`
 
 	// The plaintext secret value -- encrypted at rest (platform.EncryptToken,
@@ -12686,10 +12688,12 @@ type SandboxSecret struct {
 	// perspective and is never returned by any route, ever.
 	MaskedValue string `json:"maskedValue" yaml:"maskedValue" mapstructure:"maskedValue"`
 
-	// The POSIX-shaped environment variable name this secret is injected as into
-	// every hook/service/opencode serve process a session spawns -- validated
+	// The POSIX-shaped environment variable name this secret is injected as into the
+	// hooks and services a session spawns and the commands its agent runtime runs (on
+	// pi, those commands only, never the runtime's own process) -- validated
 	// server-side (internal/domain/sandboxsecret.ValidateName): rejects the reserved
-	// NARVI_* namespace and every name providercredential.EnvVarNames already owns.
+	// NARVI_*, OPENCODE_* and PI_* namespaces and every name another injection
+	// mechanism already owns (the provider credentials' names among them).
 	Name string `json:"name" yaml:"name" mapstructure:"name"`
 
 	// Matches Postgres sandbox_secret_scope, EXCLUDING 'automation' -- that scope is

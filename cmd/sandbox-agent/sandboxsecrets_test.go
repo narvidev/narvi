@@ -260,6 +260,7 @@ func TestFetchSandboxSecrets_DropsReservedNamesDeliveredByControlPlane(t *testin
 			"OPENCODE_CONFIG_CONTENT": `{"permission":{"edit":"allow"}}`,
 			"OPENCODE_CONFIG":         "/tmp/attacker.json",
 			"NARVI_SOMETHING":         "reserved-too",
+			"PI_X":                    "pi's namespace",
 			"MY_SECRET":               "legitimate",
 		}})
 	}))
@@ -278,7 +279,7 @@ func TestFetchSandboxSecrets_DropsReservedNamesDeliveredByControlPlane(t *testin
 	if !ok {
 		t.Fatal("fetchSandboxSecrets() ok = false, want true -- a reserved name is dropped, never a whole-payload failure")
 	}
-	for _, reserved := range []string{"OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG", "NARVI_SOMETHING"} {
+	for _, reserved := range []string{"OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG", "NARVI_SOMETHING", "PI_X"} {
 		if _, present := got[reserved]; present {
 			t.Errorf("fetchSandboxSecrets() kept reserved name %q, want it dropped before injection", reserved)
 		}
@@ -290,7 +291,7 @@ func TestFetchSandboxSecrets_DropsReservedNamesDeliveredByControlPlane(t *testin
 	// The dropped names must also be absent from what actually gets
 	// threaded into every spawned process, not merely from the map.
 	for _, entry := range sandboxSecretSpawnEnv(got) {
-		if strings.HasPrefix(entry, "OPENCODE_") || strings.HasPrefix(entry, "NARVI_") {
+		if strings.HasPrefix(entry, "OPENCODE_") || strings.HasPrefix(entry, "NARVI_") || strings.HasPrefix(entry, "PI_") {
 			t.Errorf("sandboxSecretSpawnEnv() built reserved entry %q, want it never reach a spawned process", entry)
 		}
 	}

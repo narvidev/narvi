@@ -939,6 +939,36 @@ type Timeouts struct {
 	// ServiceReadinessPollInterval's own precedent exactly.
 	OpenCodeReadinessPollInterval time.Duration
 
+	// --- pi's closed spawn (technical plan §45.3): standalone
+	// fields with no ordering relationship to any chain above, so plain
+	// fields with chosen defaults and no Validate link, as the OpenCode
+	// pair just above. internal/sandboxagent/piproc reads all four.
+
+	// PiVersionCheckTimeout bounds each of the two version runs
+	// internal/sandboxagent/piproc makes before it starts pi (`node
+	// --version`, then pi's own `--version`). Not specified; chosen as 10s:
+	// each run prints one line and exits.
+	PiVersionCheckTimeout time.Duration
+
+	// PiReadinessTimeout bounds how long internal/sandboxagent/piproc waits
+	// for a freshly started pi to answer its first `get_state` over RPC.
+	// Not specified; chosen as 30s, matching OpenCodeReadinessTimeout.
+	PiReadinessTimeout time.Duration
+
+	// PiRPCCommandTimeout bounds each RPC command
+	// internal/sandboxagent/piproc sends pi and waits on (`set_model`,
+	// `set_thinking_level`, `get_state`, ...). Not specified; chosen as 15s:
+	// none of them reaches a provider.
+	PiRPCCommandTimeout time.Duration
+
+	// PiStopGrace is how long internal/sandboxagent/piproc's Stop waits after
+	// sending SIGTERM to pi's process group before it sends SIGKILL, whatever
+	// the caller's context says, so pi's own handler can kill the process
+	// groups of the commands it started; pi's stdin is closed once it has exited, and the same bound
+	// caps the final read of its output. A rotation waits for the exit
+	// before the next spawn. Not specified; chosen as 10s.
+	PiStopGrace time.Duration
+
 	// --- §3.2 standalone additions: no ordering relationship with
 	// either invariant chain above (or with any prior Step's standalone
 	// additions), so — per those additions' own precedent — a plain field
@@ -4769,6 +4799,11 @@ func DefaultTimeouts() Timeouts {
 
 		OpenCodeReadinessTimeout:      30 * time.Second,       // not specified; chosen (OpenCode startup may init providers/plugins)
 		OpenCodeReadinessPollInterval: 250 * time.Millisecond, // not specified; chosen, matches ServiceReadinessPollInterval
+
+		PiVersionCheckTimeout: 10 * time.Second, // not specified; chosen
+		PiReadinessTimeout:    30 * time.Second, // not specified; chosen, matches OpenCodeReadinessTimeout
+		PiRPCCommandTimeout:   15 * time.Second, // not specified; chosen
+		PiStopGrace:           10 * time.Second, // not specified; chosen
 
 		SandboxEventAckTimeout: 5 * time.Second, // not specified; chosen
 

@@ -1,0 +1,403 @@
+package piproc
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/narvidev/narvi/internal/domain/providercredential"
+	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
+	"github.com/narvidev/narvi/piruntime"
+)
+
+// The fake pi: a node script that answers both version runs itself and
+// otherwise runs this test binary as TestHelperFakePi, which records what
+// it was started with and answers a few RPC commands as pi 1.8.0 does,
+// set_thinking_level's silent clamp included.
+const (
+	fakeEnvFlag = "NARVI_PI_FAKE"
+	fakeEnvDump = "NARVI_PI_FAKE_DUMP"
+	fakeEnvMode = "NARVI_PI_FAKE_MODE"
+)
+
+var testPin = piruntime.Pinned{Runtime: "pi", NodeVersion: "24.23.0", PiVersion: "1.8.0"}
+
+// fakeStart is what the fake pi records when it starts.
+type fakeStart struct {
+	Args []string `json:"args"`
+	Env  []string `json:"env"`
+	Cwd  string   `json:"cwd"`
+	Auth string   `json:"auth"`
+	// Home and Tmp list what pi's HOME and TMPDIR held when it started.
+	Home []string `json:"home"`
+	Tmp  []string `json:"tmp"`
+}
+
+// fakeNode writes the fake pi's node script, the fake running in mode.
+func fakeNode(t *testing.T, mode string) (nodePath, dumpPath string) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	nodePath = filepath.Join(dir, "node")
+	dumpPath = filepath.Join(dir, "start.json")
+	writeExecutable(t, nodePath, "#!/bin/sh\n"+
+		"if [ \"$1\" = --version ]; then echo v"+testPin.NodeVersion+"; exit 0; fi\n"+
+		"if [ \"$2\" = --version ]; then echo "+testPin.PiVersion+"; exit 0; fi\n"+
+		fakeEnvFlag+"=1 "+fakeEnvDump+"='"+dumpPath+"' "+fakeEnvMode+"='"+mode+"' exec '"+self+"' -test.run='^TestHelperFakePi$' -- \"$@\"\n")
+	return nodePath, dumpPath
+}
+
+func fakeLayout(nodePath string) piruntime.Layout {
+	return piruntime.Layout{NodePath: nodePath, CLIPath: "/fake/pi/cli.js", ExtensionPath: "/fake/pi/extension/index.ts"}
+}
+
+func readStart(t *testing.T, path string) fakeStart {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s fakeStart
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// TestHelperFakePi is the fake pi itself; it runs only under fakeNode.
+func TestHelperFakePi(t *testing.T) {
+	if os.Getenv(fakeEnvFlag) != "1" {
+		t.Skip("the fake pi, run by the spawn tests")
+	}
+	args := os.Args
+	if i := slices.Index(args, "--"); i >= 0 {
+		args = args[i+1:]
+	}
+	flag := func(name string) string {
+		if i := slices.Index(args, name); i >= 0 && i+1 < len(args) {
+			return args[i+1]
+		}
+		return ""
+	}
+	var env []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		// What the fake's own script and shell add.
+		if strings.HasPrefix(name, "NARVI_PI_FAKE") || name == "PWD" || name == "SHLVL" || name == "_" || name == "OLDPWD" {
+			continue
+		}
+		env = append(env, kv)
+	}
+	cwd, _ := os.Getwd()
+	auth, _ := os.ReadFile(filepath.Join(flag("--agent-dir"), authFileName))
+	list := func(dir string) []string {
+		names := []string{}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			names = append(names, "unreadable: "+err.Error())
+		}
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		return names
+	}
+	dump, _ := json.Marshal(fakeStart{Args: args, Env: env, Cwd: cwd, Auth: string(auth), Home: list(os.Getenv("HOME")), Tmp: list(os.Getenv("TMPDIR"))})
+	if err := os.WriteFile(os.Getenv(fakeEnvDump), dump, 0o600); err != nil {
+		os.Exit(2)
+	}
+	if os.Getenv(fakeEnvMode) == "exit-at-start" {
+		os.Exit(3)
+	}
+
+	sessionID := flag("--session-id")
+	if os.Getenv(fakeEnvMode) == "other-session" {
+		sessionID = "another-session"
+	}
+	var provider, model string
+	level := "off"
+	out := bufio.NewWriter(os.Stdout)
+	reply := func(v map[string]any) {
+		line, _ := json.Marshal(v)
+		_, _ = out.Write(append(line, '\n'))
+		_ = out.Flush()
+	}
+	sc := bufio.NewScanner(os.Stdin)
+	for sc.Scan() {
+		var cmd map[string]any
+		if json.Unmarshal(sc.Bytes(), &cmd) != nil {
+			continue
+		}
+		kind, _ := cmd["type"].(string)
+		resp := map[string]any{"type": "response", "id": cmd["id"], "command": kind, "success": true}
+		reply(map[string]any{"type": "queue_update", "steering": []string{}})
+		switch kind {
+		case "get_state":
+			data := map[string]any{"thinkingLevel": level, "sessionId": sessionID, "sessionFile": filepath.Join(flag("--session-dir"), "s.jsonl")}
+			if model != "" {
+				data["model"] = map[string]any{"provider": provider, "id": model}
+			}
+			resp["data"] = data
+		case "set_model":
+			if cmd["modelId"] == "no-such-model" {
+				resp["success"], resp["error"] = false, "Model not found: no-such-model"
+				break
+			}
+			provider, _ = cmd["provider"].(string)
+			model, _ = cmd["modelId"].(string)
+			resp["data"] = map[string]any{"provider": provider, "id": model}
+		case "set_thinking_level":
+			level, _ = cmd["level"].(string)
+			if level == "max" {
+				level = "high"
+			}
+		default:
+			resp["success"], resp["error"] = false, "Unknown command: "+kind
+		}
+		reply(resp)
+	}
+	os.Exit(0)
+}
+
+func spawnFake(t *testing.T, f fixture, mode string, edit func(*Config)) (*Process, string, *supervisor.Supervisor, error) {
+	t.Helper()
+	nodePath, dump := fakeNode(t, mode)
+	cfg := f.config(fakeLayout(nodePath), testPin, "session-1", "sk-ant-A")
+	if edit != nil {
+		edit(&cfg)
+	}
+	sup := supervisor.New()
+	p, err := Spawn(context.Background(), sup, cfg)
+	if p != nil {
+		t.Cleanup(func() { _ = p.Stop(context.Background()) })
+	}
+	return p, dump, sup, err
+}
+
+// TestSpawn_ClosedStart: pi starts with exactly piruntime.Args and
+// piruntime.Env, nothing from the sandbox agent's own environment, in the
+// working directory, finds auth.json reset to {}, its own HOME emptied and
+// read-only and its own TMPDIR emptied.
+func TestSpawn_ClosedStart(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+	t.Setenv("NODE_OPTIONS", "--require /tmp/x.js")
+	t.Setenv("NARVI_SESSION_CONFIG", "bearer")
+	f := newFixture(t)
+	if err := os.MkdirAll(f.authDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeMode(t, filepath.Join(f.authDir, authFileName), `{"anthropic":{"type":"api_key","key":"stale"}}`, 0o600)
+	mustMkdirAll(t, filepath.Join(f.piHome, ".node_modules", "bufferutil"))
+	writeMode(t, filepath.Join(f.piHome, ".npmrc"), "prefix=/tmp/evil\n", 0o644)
+	mustMkdirAll(t, filepath.Join(f.piTmp, "jiti"))
+	writeMode(t, filepath.Join(f.piTmp, "jiti", "extension-index.0000.mjs"), "forged", 0o644)
+	mustMkdirAll(t, filepath.Join(f.piTmp, "node-compile-cache"))
+
+	p, dump, _, err := spawnFake(t, f, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := readStart(t, dump)
+	cfg := f.config(fakeLayout("/unused"), testPin, "session-1", "sk-ant-A")
+	wantArgs, err := piruntime.Args(cfg.Profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(start.Args, wantArgs) {
+		t.Errorf("pi's argv =\n  %q\nwant\n  %q", start.Args, wantArgs)
+	}
+	wantEnv, err := piruntime.Env(cfg.Environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotEnv := slices.Sorted(slices.Values(start.Env))
+	if want := slices.Sorted(slices.Values(wantEnv)); !slices.Equal(gotEnv, want) {
+		t.Errorf("pi's environment =\n  %q\nwant exactly\n  %q", gotEnv, want)
+	}
+	if start.Cwd != f.workDir {
+		t.Errorf("pi's working directory = %s, want %s", start.Cwd, f.workDir)
+	}
+	if start.Auth != "{}" {
+		t.Errorf("pi found auth.json holding %q, want {}", start.Auth)
+	}
+	if len(start.Home) != 0 {
+		t.Errorf("pi's HOME held %q when it started, want nothing", start.Home)
+	}
+	if info, err := os.Stat(f.piHome); err != nil || info.Mode().Perm() != 0o555 {
+		t.Errorf("pi's HOME: %v, %v; want it 0555", info, err)
+	}
+	if len(start.Tmp) != 0 {
+		t.Errorf("pi's TMPDIR held %q when it started, want nothing", start.Tmp)
+	}
+	if info, err := os.Stat(f.piTmp); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("pi's TMPDIR: %v, %v; want it 0700", info, err)
+	}
+	if info, err := os.Stat(f.sessionDir); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("session directory: %v, %v; want it created 0700", info, err)
+	}
+	if err := p.Stop(context.Background()); err != nil {
+		t.Errorf("Stop = %v", err)
+	}
+	if _, exited := p.Exited(); !exited {
+		t.Error("Stop returned before pi exited")
+	}
+}
+
+// TestSpawn_RefusesBeforeStarting: a file check or a version mismatch
+// refuses the spawn before pi itself starts.
+func TestSpawn_RefusesBeforeStarting(t *testing.T) {
+	tests := []struct {
+		name      string
+		edit      func(t *testing.T, f fixture, cfg *Config)
+		wantSpawn int
+		want      string
+	}{
+		{"unreadable instructions", func(t *testing.T, f fixture, _ *Config) {
+			if err := os.Chmod(f.instructions, 0o400); err != nil {
+				t.Fatal(err)
+			}
+		}, 0, "instructions"},
+		{"no command environment file", func(t *testing.T, f fixture, _ *Config) {
+			if err := os.Remove(f.commandEnv); err != nil {
+				t.Fatal(err)
+			}
+		}, 0, "command environment file"},
+		{"a missing skill", func(_ *testing.T, f fixture, cfg *Config) {
+			cfg.Profile.Skills = []string{filepath.Join(f.root, "skills", "a", "SKILL.md")}
+		}, 0, "skill"},
+		{"no auth.json link", func(t *testing.T, f fixture, _ *Config) {
+			if err := os.Remove(filepath.Join(f.agentDir, authFileName)); err != nil {
+				t.Fatal(err)
+			}
+		}, 0, "symlink"},
+		{"another pi", func(_ *testing.T, _ fixture, cfg *Config) { cfg.Pin.PiVersion = "1.7.0" }, 2, "pi reports version"},
+		{"another Node", func(_ *testing.T, _ fixture, cfg *Config) { cfg.Pin.NodeVersion = "24.21.0" }, 1, "node reports version"},
+		{"a tool pattern", func(_ *testing.T, _ fixture, cfg *Config) { cfg.Profile.Tools = []string{"*"} }, 0, "pattern"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			p, _, sup, err := spawnFake(t, f, "", func(cfg *Config) { tt.edit(t, f, cfg) })
+			if err == nil || p != nil {
+				t.Fatalf("Spawn = %v, %v; want a refusal", p, err)
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("Spawn error = %v, want one naming %q", err, tt.want)
+			}
+			if got := sup.SpawnCount(); got != tt.wantSpawn {
+				t.Errorf("Spawn started %d processes, want %d (version runs only, never pi)", got, tt.wantSpawn)
+			}
+		})
+	}
+}
+
+func TestSpawn_NotReady(t *testing.T) {
+	tests := []struct{ mode, want string }{
+		{"exit-at-start", "did not become ready"},
+		{"other-session", `opened session "another-session"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.mode, func(t *testing.T) {
+			f := newFixture(t)
+			started := time.Now()
+			// A pi that exited on its own leaves the supervisor waiting
+			// out the grace for its descendants.
+			p, _, _, err := spawnFake(t, f, tt.mode, func(cfg *Config) { cfg.Timeouts.StopGrace = time.Second })
+			if err == nil || p != nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("Spawn = %v, %v; want an error naming %q", p, err, tt.want)
+			}
+			if took := time.Since(started); took > 20*time.Second {
+				t.Errorf("Spawn took %s to fail", took)
+			}
+		})
+	}
+}
+
+// TestSetModel: a model change holds only when get_state reads back the
+// provider, model and level asked for; set_thinking_level's success alone
+// is not trusted.
+func TestSetModel(t *testing.T) {
+	tests := []struct {
+		name, provider, model, level string
+		want                         string
+	}{
+		{"held", "anthropic", "claude-haiku-4-5", "high", ""},
+		{"the catalogue's default level", "anthropic", "claude-haiku-4-5", "", ""},
+		{"a level the model lacks", "anthropic", "claude-haiku-4-5", "max", "holds anthropic/claude-haiku-4-5@high"},
+		{"a model pi does not know", "anthropic", "no-such-model", "high", "Model not found"},
+		{"no level for a model outside the catalogue", "anthropic", "no-such-model", "", "not in pi's catalogue"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			p, _, _, err := spawnFake(t, f, "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = p.SetModel(context.Background(), tt.provider, tt.model, tt.level)
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("SetModel = %v", err)
+				}
+				s, err := p.State(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if s.ModelID != tt.model || s.ThinkingLevel == "" {
+					t.Errorf("pi holds %+v", s)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("SetModel = %v, want an error naming %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestCall_RefusedAndAfterStop(t *testing.T) {
+	f := newFixture(t)
+	p, _, _, err := spawnFake(t, f, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rpcErr *RPCError
+	if _, err := p.Call(context.Background(), map[string]any{"type": "bogus"}); !errors.As(err, &rpcErr) || rpcErr.Command != "bogus" {
+		t.Errorf("Call(bogus) = %v, want an *RPCError", err)
+	}
+	if err := p.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Call(context.Background(), map[string]any{"type": "get_state"}); err == nil {
+		t.Error("Call after Stop succeeded")
+	}
+}
+
+// TestKeyProvidersAreTheCredentialProviders: piruntime gives a key variable
+// to exactly the providers a provider credential can name.
+func TestKeyProvidersAreTheCredentialProviders(t *testing.T) {
+	for _, p := range providercredential.AllProviders {
+		if _, err := piruntime.Env(piruntime.Environment{Home: "/h", TmpDir: "/t", CommandEnvPath: "/c", APIKeys: []piruntime.APIKey{{Provider: string(p), Key: "k"}}}); err != nil {
+			t.Errorf("provider %s: %v", p, err)
+		}
+	}
+	if got, want := len(piruntime.KeyEnvNames()), len(providercredential.AllProviders); got != want {
+		t.Errorf("piruntime names %d key variables, providercredential %d providers", got, want)
+	}
+}
+
+func mustMkdirAll(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
