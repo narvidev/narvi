@@ -25,9 +25,11 @@ import (
 //
 //   - It makes itself a child subreaper (PR_SET_CHILD_SUBREAPER), so every
 //     process pi starts that outlives its parent is reparented to it,
-//     never to the sandbox agent or to init, and sets its own
-//     oom_score_adj to -1000, so the kernel's OOM killer takes pi, never
-//     it.
+//     never to the sandbox agent or to init. Once pi is forked, and only
+//     then, it sets its own oom_score_adj to -1000, so the kernel's OOM
+//     killer takes pi or one of its commands, never the reaper: a fork
+//     copies oom_score_adj, so pi, forked first, keeps the score it
+//     inherited, and so does everything pi starts.
 //   - It starts pi in a process group of its own under the runtime's
 //     credential, with SIGKILL as pi's parent-death signal, and reaps
 //     every child it is handed while pi runs.
@@ -186,8 +188,9 @@ func runReaper(args []string, stderr io.Writer) int {
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
 	defer signal.Stop(signals)
 
+	// A subreaper's children do not inherit the setting, so it can be set
+	// before pi is forked.
 	subreaperErr := becomeSubreaper()
-	oomErr := protectFromOOM()
 
 	proc, err := os.StartProcess(cfg.argv[0], cfg.argv, &os.ProcAttr{
 		Env:   os.Environ(),
@@ -196,9 +199,14 @@ func runReaper(args []string, stderr io.Writer) int {
 	})
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "%scould not start pi: %v\n", reaperStderrPrefix, err)
-		report("%s pi=0 subreaper=%s oom=%s", reaperStartLine, outcomeWord(subreaperErr), outcomeWord(oomErr))
+		report("%s pi=0 subreaper=%s oom=%s", reaperStartLine, outcomeWord(subreaperErr), outcomeWord(errNotStarted))
 		return reaperExitStart
 	}
+	// After the fork, never before: a fork copies oom_score_adj (and the
+	// floor a privileged lowering sets), so lowering it first would leave
+	// pi and every command it runs unkillable by the OOM killer, which
+	// would then take the sandbox agent instead.
+	oomErr := protectFromOOM()
 	pid := proc.Pid
 	report("%s pi=%d subreaper=%s oom=%s", reaperStartLine, pid, outcomeWord(subreaperErr), outcomeWord(oomErr))
 	if subreaperErr != nil {
@@ -259,6 +267,9 @@ func runReaper(args []string, stderr io.Writer) int {
 	return code
 }
 
+// errNotStarted is the OOM protection's outcome when pi never started.
+var errNotStarted = errors.New("pi did not start")
+
 // outcomeWord is "ok" for a nil error, "unavailable" otherwise.
 func outcomeWord(err error) string {
 	if err == nil {
@@ -283,8 +294,9 @@ func exitCode(ws syscall.WaitStatus, err error) int {
 type reaperReport struct {
 	// piPid is pi's pid, 0 until the start record.
 	piPid int
-	// subreaper is false when the reaper is not a child subreaper.
-	subreaper bool
+	// subreaper is false when the reaper is not a child subreaper;
+	// oomProtected is true once the reaper lowered its own oom_score_adj.
+	subreaper, oomProtected bool
 	// started is true once the start record is read.
 	started bool
 	// exited is true once the exit record is read; code, swept and left
@@ -319,6 +331,7 @@ func (r *reaperReport) parse(line string) error {
 		r.started = true
 		r.piPid = atoi("pi")
 		r.subreaper = values["subreaper"] == "ok"
+		r.oomProtected = values["oom"] == "ok"
 	case reaperExitLine:
 		r.exited = true
 		r.code, r.swept, r.left = atoi("code"), atoi("swept"), atoi("left")

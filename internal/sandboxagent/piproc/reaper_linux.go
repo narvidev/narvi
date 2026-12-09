@@ -22,7 +22,8 @@ func becomeSubreaper() error {
 
 // protectFromOOM makes the kernel's OOM killer never pick this process,
 // so a pi that runs out of memory dies alone and its reaper still sweeps.
-// Lowering the score takes privilege; an unprivileged run says so.
+// It must run after pi is forked: a fork copies the score. Lowering it
+// takes privilege; an unprivileged run says so.
 func protectFromOOM() error {
 	return os.WriteFile("/proc/self/oom_score_adj", []byte("-1000"), 0)
 }
@@ -104,7 +105,12 @@ func sweepChildren(bound, pause time.Duration) (killed, left int) {
 		}
 		live := 0
 		for _, c := range children {
-			if c.state == 'Z' {
+			// A child whose /proc stat reads 'Z' is not always dead: a
+			// process whose main thread exited while other threads run
+			// reads 'Z' and cannot be reaped until its last thread exits.
+			// SIGKILL to it ends every thread (a true zombie ignores it),
+			// and only a child with a live thread counts as killed.
+			if c.state == 'Z' && !hasLiveThread(c.pid) {
 				continue
 			}
 			live++
@@ -135,6 +141,41 @@ func reapAll() bool {
 		}
 		reaped = true
 	}
+}
+
+// hasLiveThread reports whether any thread of pid is not a zombie, from
+// /proc/<pid>/task/<tid>/stat.
+func hasLiveThread(pid int) bool {
+	dir := "/proc/" + strconv.Itoa(pid) + "/task"
+	tasks, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, task := range tasks {
+		raw, err := os.ReadFile(dir + "/" + task.Name() + "/stat")
+		if err != nil {
+			continue
+		}
+		if state, ok := statState(string(raw)); ok && state != 'Z' {
+			return true
+		}
+	}
+	return false
+}
+
+// statState is the state field of a /proc stat line: pid (comm) state
+// ...; comm may hold spaces and parentheses, so the field comes past its
+// last ')'.
+func statState(stat string) (byte, bool) {
+	end := strings.LastIndexByte(stat, ')')
+	if end < 0 {
+		return 0, false
+	}
+	fields := strings.Fields(stat[end+1:])
+	if len(fields) == 0 || fields[0] == "" {
+		return 0, false
+	}
+	return fields[0][0], true
 }
 
 // child is one direct child of this process, as /proc reports it.

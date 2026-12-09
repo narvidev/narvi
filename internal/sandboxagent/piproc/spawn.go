@@ -331,6 +331,29 @@ func (p *Process) Call(ctx context.Context, cmd map[string]any) (json.RawMessage
 	return p.rpc.call(callCtx, cmd)
 }
 
+// Prompt sends message as a prompt and returns pi's answer, which pi
+// writes only once the run is accepted: after its preflight, which may run
+// a threshold compaction, a full summarization call. So it is bounded by
+// ctx alone, never by the RPC command timeout; the run's events arrive
+// meanwhile, and a stop aborts it. A prompt pi refuses is an *RPCError.
+func (p *Process) Prompt(ctx context.Context, message string) (json.RawMessage, error) {
+	return p.rpc.call(ctx, map[string]any{"type": "prompt", "message": message})
+}
+
+// StreamErr is why pi's RPC stream ended, once Done is closed: nil when
+// every writer closed it (pi and its reaper exited), an error when the
+// read itself failed (a record over the bound).
+func (p *Process) StreamErr() error {
+	select {
+	case <-p.rpc.done:
+	default:
+		return nil
+	}
+	p.rpc.mu.Lock()
+	defer p.rpc.mu.Unlock()
+	return p.rpc.readErr
+}
+
 // State is the part of pi's get_state answer Narvi reads.
 type State struct {
 	// Provider and ModelID are the selected model's. With no model
@@ -499,6 +522,9 @@ type ReaperReport struct {
 	// Subreaper is false when the reaper could not become a child
 	// subreaper, so pi's leftovers are not swept (any system but Linux).
 	Subreaper bool
+	// OOMProtected is true when the reaper lowered its own oom_score_adj
+	// to -1000, after forking pi (it takes privilege).
+	OOMProtected bool
 	// Started is true once the reaper reported pi started.
 	Started bool
 	// Exited is true once the reaper reported pi's exit; Code is pi's
@@ -513,7 +539,7 @@ func (p *Process) Reaper() ReaperReport {
 	p.reportMu.Lock()
 	defer p.reportMu.Unlock()
 	r := p.report
-	return ReaperReport{PiPid: r.piPid, Subreaper: r.subreaper, Started: r.started, Exited: r.exited, Code: r.code, Swept: r.swept, Left: r.left}
+	return ReaperReport{PiPid: r.piPid, Subreaper: r.subreaper, OOMProtected: r.oomProtected, Started: r.started, Exited: r.exited, Code: r.code, Swept: r.swept, Left: r.left}
 }
 
 // Pid is pi's reaper's pid; Reaper().PiPid is pi's own.
