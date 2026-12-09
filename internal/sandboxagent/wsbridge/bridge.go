@@ -76,6 +76,9 @@ type Bridge struct {
 	// controlPlanePush: every ready advertises
 	// capabilities.controlPlanePush (AdvertiseControlPlanePush).
 	controlPlanePush bool
+	// runtimeName: every ready states it as runtimeName when set
+	// (AdvertiseRuntimeName).
+	runtimeName string
 
 	dialURL      string
 	sandboxToken string
@@ -220,6 +223,14 @@ func (b *Bridge) AdvertiseSkipRepoHooks() {
 // repository (technical plan §30.4). Call it once, before Run.
 func (b *Bridge) AdvertiseControlPlanePush() {
 	b.controlPlanePush = true
+}
+
+// AdvertiseRuntimeName makes every ready this Bridge sends state name as
+// runtimeName: the agent runtime the sandbox agent built its adapter for,
+// "opencode" or "pi" (technical plan §45.3, Step 210), a fact of the
+// agent, never echoed from SESSION_CONFIG. Call it once, before Run.
+func (b *Bridge) AdvertiseRuntimeName(name string) {
+	b.runtimeName = name
 }
 
 // SetLifetimeDeadline records the instant the sandbox's provider stated it
