@@ -1,0 +1,187 @@
+package agentruntime
+
+import (
+	"maps"
+	"slices"
+
+	"github.com/narvidev/narvi/internal/domain/providercredential"
+)
+
+// Name is an agent runtime's name, as its adapter names it: the value a
+// snapshot's provenance and a ready report (contracts' runtimeName).
+type Name string
+
+// The agent runtimes this release knows.
+const (
+	// OpenCode is the runtime every session runs on until Step 272.
+	OpenCode Name = "opencode"
+	// Pi is the runtime that replaces it (technical plan §45.3, D-14).
+	Pi Name = "pi"
+)
+
+// Capability is one thing a turn may need from its runtime.
+type Capability string
+
+// The capabilities a runtime may declare (technical plan §45.2).
+const (
+	// PlanMode: a plan-mode turn cannot use an edit or write tool.
+	PlanMode Capability = "plan_mode"
+	// SubTasks: a turn can fan out to sub-agents (§7.1).
+	SubTasks Capability = "sub_tasks"
+	// Compaction: the runtime compacts a conversation that outgrows its
+	// context window.
+	Compaction Capability = "compaction"
+	// Resume: a prompt naming a conversation resumes it.
+	Resume Capability = "resume"
+	// CostPerStep: every cost of a turn reaches the stream as a
+	// step_finish before its execution_complete (§25.15).
+	CostPerStep Capability = "cost_per_step"
+	// VerdictTool: a review turn posts its verdict through the verdict
+	// tool and its raw-comment block (§8.2).
+	VerdictTool Capability = "verdict_tool"
+	// ReviewSubAgents: a review turn runs its review sub-agents (§26.4,
+	// §26.6).
+	ReviewSubAgents Capability = "review_sub_agents"
+	// SentinelFixRestriction: a sentinel fix edits only test and doc
+	// paths (§17.2).
+	SentinelFixRestriction Capability = "sentinel_fix_restriction"
+	// Skills: the runtime loads the skills a session delivers (§46.2).
+	Skills Capability = "skills"
+)
+
+// AllCapabilities is every capability, sorted.
+var AllCapabilities = []Capability{
+	Compaction, CostPerStep, PlanMode, Resume, ReviewSubAgents,
+	SentinelFixRestriction, Skills, SubTasks, VerdictTool,
+}
+
+// Capabilities is one runtime's declaration: the capabilities it allows,
+// sorted, and for each model provider it can run the credential kinds it
+// accepts. A provider absent from Providers is one the runtime cannot run;
+// the map is a fact about the runtime, never a model allowlist.
+type Capabilities struct {
+	Allow     []Capability
+	Providers map[providercredential.Provider][]providercredential.Kind
+}
+
+// Allows reports whether c is declared.
+func (c Capabilities) Allows(capability Capability) bool {
+	_, found := slices.BinarySearch(c.Allow, capability)
+	return found
+}
+
+// Accepts reports whether the runtime can run provider with a credential
+// of kind.
+func (c Capabilities) Accepts(provider providercredential.Provider, kind providercredential.Kind) bool {
+	return slices.Contains(c.Providers[provider], kind)
+}
+
+// apiKeyOnly is every catalogue provider, run with an API key alone.
+func apiKeyOnly() map[providercredential.Provider][]providercredential.Kind {
+	return map[providercredential.Provider][]providercredential.Kind{
+		providercredential.ProviderAnthropic: {providercredential.KindAPIKey},
+		providercredential.ProviderGoogle:    {providercredential.KindAPIKey},
+		providercredential.ProviderOpenAI:    {providercredential.KindAPIKey},
+	}
+}
+
+// declared is the table. OpenCode declares everything but skills, and
+// accepts the ChatGPT link (§29) for openai. pi declares what its adapter
+// implements so far, and accepts API keys only: OAuth credentials never
+// reach it (Step 271). sub_tasks and sentinel_fix_restriction join pi's
+// row with the pull requests that build them (Step 210 (b) and (c));
+// skills is Step 290's, and the review capabilities come from Step 279's
+// engine, never from this adapter.
+func declared() map[Name]Capabilities {
+	openCodeProviders := apiKeyOnly()
+	openCodeProviders[providercredential.ProviderOpenAI] = []providercredential.Kind{providercredential.KindAPIKey, providercredential.KindOAuth}
+	return map[Name]Capabilities{
+		OpenCode: {
+			Allow:     sorted(Compaction, CostPerStep, PlanMode, Resume, ReviewSubAgents, SentinelFixRestriction, SubTasks, VerdictTool),
+			Providers: openCodeProviders,
+		},
+		Pi: {
+			Allow:     sorted(Compaction, CostPerStep, PlanMode, Resume),
+			Providers: apiKeyOnly(),
+		},
+	}
+}
+
+func sorted(c ...Capability) []Capability {
+	slices.Sort(c)
+	return slices.Compact(c)
+}
+
+// Declared returns name's declaration, a fresh copy, and false for a
+// runtime this release does not know.
+func Declared(name Name) (Capabilities, bool) {
+	c, ok := declared()[name]
+	if !ok {
+		return Capabilities{}, false
+	}
+	return Capabilities{Allow: slices.Clone(c.Allow), Providers: maps.Clone(c.Providers)}, true
+}
+
+// Known reports whether name is a runtime this release knows.
+func Known(name Name) bool {
+	_, ok := declared()[name]
+	return ok
+}
+
+// TurnFacts is what Needs reads of a turn and its session.
+type TurnFacts struct {
+	// PlanMode is the turn's plan-mode toggle.
+	PlanMode bool
+	// SentinelFix is a sentinel auto-fix child session's turn (§17.2).
+	SentinelFix bool
+	// Review is a review or composition-review session's turn.
+	Review bool
+	// Skills is a turn of a session that loads at least one skill.
+	Skills bool
+}
+
+// baseline is what every turn needs.
+var baseline = []Capability{Compaction, CostPerStep, Resume}
+
+// Needs returns what a turn needs from its runtime, sorted: the baseline
+// every turn needs, plus plan_mode for a plan-mode turn,
+// sentinel_fix_restriction for a sentinel fix, the verdict tool, the
+// review sub-agents and sub-tasks for a review, and skills for a session
+// that loads one.
+func Needs(t TurnFacts) []Capability {
+	need := slices.Clone(baseline)
+	if t.PlanMode {
+		need = append(need, PlanMode)
+	}
+	if t.SentinelFix {
+		need = append(need, SentinelFixRestriction)
+	}
+	if t.Review {
+		need = append(need, VerdictTool, ReviewSubAgents, SubTasks)
+	}
+	if t.Skills {
+		need = append(need, Skills)
+	}
+	return sorted(need...)
+}
+
+// Missing returns what need holds that have does not declare, sorted.
+func Missing(need []Capability, have Capabilities) []Capability {
+	var missing []Capability
+	for _, c := range need {
+		if !have.Allows(c) {
+			missing = append(missing, c)
+		}
+	}
+	return sorted(missing...)
+}
+
+// RefusalMessage is the reason a turn refused for a missing capability
+// carries, at dispatch and in the sandbox alike: it names the runtime and
+// the first missing capability.
+func RefusalMessage(name Name, missing []Capability) string {
+	if len(missing) == 0 {
+		return ""
+	}
+	return "this session's runtime `" + string(name) + "` does not declare `" + string(missing[0]) + "`"
+}

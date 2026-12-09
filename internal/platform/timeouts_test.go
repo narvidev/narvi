@@ -503,7 +503,7 @@ func TestDefaultTimeouts_OpenCodeTurnCompletionStandaloneFields(t *testing.T) {
 }
 
 // TestDefaultTimeouts_PiProcessFields: pi's closed spawn (technical plan
-// §45.3) ships its four bounds at their chosen values, each positive, and
+// §45.3) ships its bounds at their chosen values, each positive, and
 // disturbs no chain.
 func TestDefaultTimeouts_PiProcessFields(t *testing.T) {
 	t.Parallel()
@@ -518,6 +518,8 @@ func TestDefaultTimeouts_PiProcessFields(t *testing.T) {
 		{"PiReadinessTimeout", to.PiReadinessTimeout, 30 * time.Second},
 		{"PiRPCCommandTimeout", to.PiRPCCommandTimeout, 15 * time.Second},
 		{"PiStopGrace", to.PiStopGrace, 10 * time.Second},
+		{"PiLeftoverSweepTimeout", to.PiLeftoverSweepTimeout, 5 * time.Second},
+		{"PiReaperExitTimeout", to.PiReaperExitTimeout, 20 * time.Second},
 	}
 	for _, tt := range tests {
 		if tt.got != tt.want {
@@ -4598,6 +4600,59 @@ func TestValidate_ControlPlanePushReadyRecheckInterval(t *testing.T) {
 			}
 			if gotPositive != tc.wantPositive {
 				t.Fatalf("Validate() = %v; positive rule reported %v, want %v", err, gotPositive, tc.wantPositive)
+			}
+		})
+	}
+}
+
+// TestValidate_PiTimeouts: a pi process's reaper must finish its stop
+// grace and its sweep before piproc's Stop gives up on it, so
+// PiReaperExitTimeout lies strictly above PiStopGrace plus
+// PiLeftoverSweepTimeout, and the grace and the sweep are positive.
+func TestValidate_PiTimeouts(t *testing.T) {
+	t.Parallel()
+
+	const chain = "PiReaperExitTimeout > PiStopGrace + PiLeftoverSweepTimeout"
+	for _, tc := range []struct {
+		name      string
+		edit      func(*platform.Timeouts)
+		wantField string
+		wantChain string
+	}{
+		{name: "the default", edit: func(*platform.Timeouts) {}},
+		{name: "a second above the sum", edit: func(to *platform.Timeouts) {
+			to.PiReaperExitTimeout = to.PiStopGrace + to.PiLeftoverSweepTimeout + time.Second
+		}},
+		{name: "at the sum", edit: func(to *platform.Timeouts) {
+			to.PiReaperExitTimeout = to.PiStopGrace + to.PiLeftoverSweepTimeout
+		}, wantChain: chain},
+		{name: "a longer sweep", edit: func(to *platform.Timeouts) {
+			to.PiLeftoverSweepTimeout = to.PiReaperExitTimeout
+		}, wantChain: chain},
+		{name: "a longer grace", edit: func(to *platform.Timeouts) {
+			to.PiStopGrace = to.PiReaperExitTimeout
+		}, wantChain: chain},
+		{name: "no sweep", edit: func(to *platform.Timeouts) { to.PiLeftoverSweepTimeout = 0 }, wantField: "PiLeftoverSweepTimeout"},
+		{name: "no grace", edit: func(to *platform.Timeouts) { to.PiStopGrace = 0 }, wantField: "PiStopGrace"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			to := platform.DefaultTimeouts()
+			tc.edit(&to)
+			err := to.Validate()
+			switch {
+			case tc.wantField != "":
+				var pos *platform.TimeoutMustBePositiveError
+				if !errors.As(err, &pos) || pos.Field != tc.wantField {
+					t.Fatalf("Validate() = %v, want %s refused as non-positive", err, tc.wantField)
+				}
+			case tc.wantChain != "":
+				var inv *platform.TimeoutInvariantError
+				if !errors.As(err, &inv) || inv.Chain != tc.wantChain {
+					t.Fatalf("Validate() = %v, want the broken link %q", err, tc.wantChain)
+				}
+			case err != nil:
+				t.Fatalf("Validate() = %v, want nil", err)
 			}
 		})
 	}

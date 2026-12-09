@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 )
 
 // AgentEvent is one wire-ready event produced while an AgentRuntime
@@ -125,6 +126,15 @@ type AgentRuntime interface {
 	// anything to a sink directly, it only requests the abort). A Stop
 	// with nothing in flight is a safe no-op, not an error.
 	Stop(ctx context.Context, cmd sandboxws.Stop) error
+
+	// Capabilities is what this runtime declares (technical plan §45.2):
+	// the capabilities it allows, and the providers it can run with the
+	// credential kinds it accepts for each. It is always the runtime's row
+	// of internal/domain/agentruntime's table, which the control plane
+	// reads at dispatch where it cannot build an adapter; each adapter's
+	// tests pin the two equal. A turn needing a capability not declared
+	// is refused, never silently degraded.
+	Capabilities() agentruntime.Capabilities
 }
 
 // ClassifyAgentEvent reports whether payload is one of the 6 critical
