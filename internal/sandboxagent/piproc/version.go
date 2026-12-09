@@ -96,3 +96,29 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 func (b *limitedBuffer) String() string { return b.buf.String() }
+
+// Preflight runs at boot, once, the checks every spawn repeats before pi
+// starts (Step 210 decision 15): the instructions and command environment
+// files cfg names, and Node's and pi's versions against cfg.Pin, under
+// pi's closed environment and cfg.Credential. pi itself starts lazily, at
+// the first prompt, which names its session; an image built from another
+// commit fails the boot visibly instead, and a snapshot's provenance has
+// the confirmed version before any turn. Only cfg's Profile.Layout,
+// Profile.InstructionsPath, Environment.CommandEnvPath, Pin, Ownership,
+// Credential and Timeouts.VersionCheck are read.
+func Preflight(ctx context.Context, sup *supervisor.Supervisor, cfg Config) error {
+	if err := checkRootReadable("instructions", cfg.Profile.InstructionsPath, cfg.Ownership); err != nil {
+		return err
+	}
+	if err := checkRootReadable("command environment file", cfg.Environment.CommandEnvPath, cfg.Ownership); err != nil {
+		return err
+	}
+	// The version runs read no HOME or TMPDIR; slot 0's paths make the
+	// environment the one a spawn builds.
+	slot := piruntime.SlotIn(piruntime.ProcDir, 0)
+	env, err := piruntime.Env(piruntime.Environment{Home: slot.Home(), TmpDir: slot.Tmp(), CommandEnvPath: cfg.Environment.CommandEnvPath})
+	if err != nil {
+		return err
+	}
+	return checkVersions(ctx, sup, cfg.Profile.Layout, env, cfg.Credential, cfg.Pin, cfg.Timeouts.VersionCheck)
+}

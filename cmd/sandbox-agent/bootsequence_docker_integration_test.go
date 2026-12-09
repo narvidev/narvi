@@ -133,7 +133,7 @@ func TestRunBootSequence_DockerRequired_SpawnsDockerdBeforeRunBoot(t *testing.T)
 	noopHookTiming := func(string, string, string, bool, bool, float64) {}
 	secretEnv := []string{dockerMarkerEnvVar + "=" + markerPath}
 
-	bootErr := runBootSequence(ctx, sup, cfg, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: cfg.WorkspaceDir}, nil, timeouts, secretEnv, nil, noopProgress, noopGitSync, noopFetchTiming, noopCheckoutTiming, noopHookTiming)
+	bootErr := runBootSequence(ctx, sup, cfg, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: cfg.WorkspaceDir}, nil, timeouts, secretEnv, nil, noopProgress, noopGitSync, noopFetchTiming, noopCheckoutTiming, noopHookTiming, nil)
 	t.Logf("runBootSequence() returned: %v (outcome depends on this machine's own real docker socket state; not asserted on)", bootErr)
 
 	// 10s, not a tighter budget: this test proved flaky under a full,
@@ -187,7 +187,7 @@ func TestRunBootSequence_DockerFalse_NeverSpawnsDockerd(t *testing.T) {
 	noopHookTiming := func(string, string, string, bool, bool, float64) {}
 	secretEnv := []string{dockerMarkerEnvVar + "=" + markerPath}
 
-	if err := runBootSequence(ctx, sup, cfg, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: cfg.WorkspaceDir}, nil, platform.DefaultTimeouts(), secretEnv, nil, noopProgress, noopGitSync, noopFetchTiming, noopCheckoutTiming, noopHookTiming); err != nil {
+	if err := runBootSequence(ctx, sup, cfg, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: cfg.WorkspaceDir}, nil, platform.DefaultTimeouts(), secretEnv, nil, noopProgress, noopGitSync, noopFetchTiming, noopCheckoutTiming, noopHookTiming, nil); err != nil {
 		t.Fatalf("runBootSequence() error = %v, want nil (Docker=false must never even attempt to spawn dockerd)", err)
 	}
 

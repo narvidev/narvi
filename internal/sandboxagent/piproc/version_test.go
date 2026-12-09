@@ -3,6 +3,7 @@ package piproc
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -66,5 +67,28 @@ func TestCheckVersions(t *testing.T) {
 				t.Errorf("checkVersions = %v, want nil", err)
 			}
 		})
+	}
+}
+
+// TestPreflight: the boot's preflight refuses an unreadable instructions
+// file and a version the pin does not name, and passes the fake pi.
+func TestPreflight(t *testing.T) {
+	f := newFixture(t)
+	nodePath, _ := fakeNode(t, "")
+	cfg := f.config(fakeLayout(nodePath), testPin, "s", "")
+	if err := Preflight(context.Background(), supervisor.New(), cfg); err != nil {
+		t.Fatalf("Preflight(the fake pi) = %v", err)
+	}
+	other := cfg
+	other.Pin.PiVersion = "1.7.0"
+	var mismatch *RuntimeVersionMismatchError
+	if err := Preflight(context.Background(), supervisor.New(), other); !errors.As(err, &mismatch) {
+		t.Errorf("Preflight(pi 1.7.0) = %v, want a version mismatch", err)
+	}
+	if err := os.Chmod(f.instructions, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := Preflight(context.Background(), supervisor.New(), cfg); !errors.Is(err, ErrFileCheck) {
+		t.Errorf("Preflight(unreadable instructions) = %v, want ErrFileCheck", err)
 	}
 }
