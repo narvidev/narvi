@@ -34,9 +34,9 @@ type fakeProc struct {
 	// as a record over the bound or a closed stdout does.
 	streamOnly bool
 	stopped    bool
-	done        chan struct{}
-	closeOnce   sync.Once
-	group       errgroup.Group
+	done       chan struct{}
+	closeOnce  sync.Once
+	group      errgroup.Group
 }
 
 func (f *fakeProc) emit(lines ...string) {
