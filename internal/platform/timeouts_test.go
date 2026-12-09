@@ -520,6 +520,8 @@ func TestDefaultTimeouts_PiProcessFields(t *testing.T) {
 		{"PiStopGrace", to.PiStopGrace, 10 * time.Second},
 		{"PiLeftoverSweepTimeout", to.PiLeftoverSweepTimeout, 5 * time.Second},
 		{"PiReaperExitTimeout", to.PiReaperExitTimeout, 20 * time.Second},
+		{"PiSweepPause", to.PiSweepPause, 10 * time.Millisecond},
+		{"PiZombieReapInterval", to.PiZombieReapInterval, time.Second},
 	}
 	for _, tt := range tests {
 		if tt.got != tt.want {
@@ -4634,6 +4636,14 @@ func TestValidate_PiTimeouts(t *testing.T) {
 		}, wantChain: chain},
 		{name: "no sweep", edit: func(to *platform.Timeouts) { to.PiLeftoverSweepTimeout = 0 }, wantField: "PiLeftoverSweepTimeout"},
 		{name: "no grace", edit: func(to *platform.Timeouts) { to.PiStopGrace = 0 }, wantField: "PiStopGrace"},
+		{name: "no sweep pause", edit: func(to *platform.Timeouts) { to.PiSweepPause = 0 }, wantField: "PiSweepPause"},
+		{name: "a sweep pause as long as the sweep", edit: func(to *platform.Timeouts) {
+			to.PiSweepPause = to.PiLeftoverSweepTimeout
+		}, wantChain: "PiLeftoverSweepTimeout > PiSweepPause"},
+		{name: "no reaping interval", edit: func(to *platform.Timeouts) { to.PiZombieReapInterval = 0 }, wantField: "PiZombieReapInterval"},
+		{name: "a reaping interval as long as the reaper's exit", edit: func(to *platform.Timeouts) {
+			to.PiZombieReapInterval = to.PiReaperExitTimeout
+		}, wantChain: "PiReaperExitTimeout > PiZombieReapInterval"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

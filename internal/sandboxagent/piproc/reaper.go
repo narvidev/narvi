@@ -92,6 +92,10 @@ type reaperConfig struct {
 	grace time.Duration
 	// sweep bounds the sweep of pi's leftovers.
 	sweep time.Duration
+	// reapInterval is how often the orphans that exit while pi runs are
+	// reaped; sweepPause is the pause between sweep rounds that reaped
+	// nothing.
+	reapInterval, sweepPause time.Duration
 	// argv is pi's: the node binary, absolute, then its arguments.
 	argv []string
 }
@@ -103,6 +107,8 @@ func reaperArgs(cfg reaperConfig) []string {
 		"--gid", strconv.Itoa(cfg.gid),
 		"--grace", cfg.grace.String(),
 		"--sweep", cfg.sweep.String(),
+		"--reap-interval", cfg.reapInterval.String(),
+		"--sweep-pause", cfg.sweepPause.String(),
 		"--",
 	}
 	return append(args, cfg.argv...)
@@ -117,6 +123,8 @@ func parseReaperArgs(args []string) (reaperConfig, error) {
 	fs.IntVar(&cfg.gid, "gid", -2, "")
 	fs.DurationVar(&cfg.grace, "grace", 0, "")
 	fs.DurationVar(&cfg.sweep, "sweep", 0, "")
+	fs.DurationVar(&cfg.reapInterval, "reap-interval", 0, "")
+	fs.DurationVar(&cfg.sweepPause, "sweep-pause", 0, "")
 	if err := fs.Parse(args); err != nil {
 		return reaperConfig{}, err
 	}
@@ -124,8 +132,8 @@ func parseReaperArgs(args []string) (reaperConfig, error) {
 	switch {
 	case (cfg.uid == -1) != (cfg.gid == -1), cfg.uid < -1, cfg.gid < -1:
 		return reaperConfig{}, fmt.Errorf("uid %d and gid %d must both be ids, or both -1", cfg.uid, cfg.gid)
-	case cfg.grace <= 0 || cfg.sweep <= 0:
-		return reaperConfig{}, fmt.Errorf("grace %s and sweep %s must be positive", cfg.grace, cfg.sweep)
+	case cfg.grace <= 0 || cfg.sweep <= 0 || cfg.reapInterval <= 0 || cfg.sweepPause <= 0:
+		return reaperConfig{}, fmt.Errorf("grace %s, sweep %s, reap interval %s and sweep pause %s must be positive", cfg.grace, cfg.sweep, cfg.reapInterval, cfg.sweepPause)
 	case len(cfg.argv) == 0 || !strings.HasPrefix(cfg.argv[0], "/"):
 		return reaperConfig{}, fmt.Errorf("pi's argv %q does not start with an absolute path", cfg.argv)
 	}
@@ -233,7 +241,7 @@ func runReaper(args []string, stderr io.Writer) int {
 		}
 	})
 
-	ws, waitErr := waitForPi(pid, func() {
+	ws, waitErr := waitForPi(pid, cfg.reapInterval, func() {
 		mu.Lock()
 		exited = true
 		mu.Unlock()
@@ -243,7 +251,7 @@ func runReaper(args []string, stderr io.Writer) int {
 
 	killed, left := 0, 0
 	if subreaperErr == nil {
-		killed, left = sweepChildren(cfg.sweep)
+		killed, left = sweepChildren(cfg.sweep, cfg.sweepPause)
 	}
 	code := exitCode(ws, waitErr)
 	report("%s code=%d swept=%d left=%d", reaperExitLine, code, killed, left)

@@ -38,6 +38,12 @@ type Timeouts struct {
 	// ReaperExit is how long Stop waits for the reaper to exit after
 	// SIGTERM before it SIGKILLs it.
 	ReaperExit time.Duration
+	// ZombieReap is how often the reaper reaps the orphans that exit
+	// while pi runs.
+	ZombieReap time.Duration
+	// SweepPause is the reaper's pause between sweep rounds that reaped
+	// nothing.
+	SweepPause time.Duration
 }
 
 // TimeoutsFrom reads pi's bounds from t.
@@ -49,6 +55,8 @@ func TimeoutsFrom(t platform.Timeouts) Timeouts {
 		StopGrace:     t.PiStopGrace,
 		LeftoverSweep: t.PiLeftoverSweepTimeout,
 		ReaperExit:    t.PiReaperExitTimeout,
+		ZombieReap:    t.PiZombieReapInterval,
+		SweepPause:    t.PiSweepPause,
 	}
 }
 
@@ -263,6 +271,7 @@ func start(sup *supervisor.Supervisor, cfg Config, args, env []string) (*Process
 	reaper := append([]string{reaperArg}, reaperArgs(reaperConfig{
 		uid: uid, gid: gid,
 		grace: cfg.Timeouts.StopGrace, sweep: cfg.Timeouts.LeftoverSweep,
+		reapInterval: cfg.Timeouts.ZombieReap, sweepPause: cfg.Timeouts.SweepPause,
 		argv: append([]string{cfg.Profile.Layout.NodePath}, args...),
 	})...)
 	proc, err := sup.Spawn(supervisor.Spec{

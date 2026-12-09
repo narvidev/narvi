@@ -35,17 +35,13 @@ func piSysProcAttr(cred *syscall.Credential) *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Setpgid: true, Credential: cred, Pdeathsig: syscall.SIGKILL}
 }
 
-// zombieReapInterval is how often the reaper reaps the orphans that exited
-// while pi still runs. Not a timeout: nothing waits on it, and a zombie
-// holds only a process table entry until then.
-const zombieReapInterval = time.Second
-
 // waitForPi waits for pi to exit and returns its status. It first observes
 // the exit without reaping (waitid with WNOWAIT), calls onExit, and only
 // then reaps pi, so pi's pid cannot be reused while anything may still
 // signal its group. While pi runs, every other child that exits, an
-// orphan reparented here, is reaped by its own pid, never pi's.
-func waitForPi(pid int, onExit func()) (syscall.WaitStatus, error) {
+// orphan reparented here, is reaped by its own pid, never pi's, every
+// reapInterval (platform.Timeouts.PiZombieReapInterval).
+func waitForPi(pid int, reapInterval time.Duration, onExit func()) (syscall.WaitStatus, error) {
 	exited := make(chan error, 1)
 	// The observer blocks until pi exits; this function returns only after
 	// it has sent, so the Wait below never blocks.
@@ -63,7 +59,7 @@ func waitForPi(pid int, onExit func()) (syscall.WaitStatus, error) {
 		exited <- err
 		return nil
 	})
-	ticker := time.NewTicker(zombieReapInterval)
+	ticker := time.NewTicker(reapInterval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -90,17 +86,14 @@ func waitForPi(pid int, onExit func()) (syscall.WaitStatus, error) {
 	}
 }
 
-// sweepPause is how long a sweep pauses between rounds that reaped
-// nothing, for a killed child to die. Not a timeout: the sweep's bound is
-// PiLeftoverSweepTimeout.
-const sweepPause = 10 * time.Millisecond
-
 // sweepChildren kills every direct child of this process, reaps them, and
 // repeats, since a killed child's own children are reparented here, until
-// none is left or bound has passed. It never signals a process group or a
-// uid. It returns how many distinct processes it killed and how many live
-// children were still there at the bound.
-func sweepChildren(bound time.Duration) (killed, left int) {
+// none is left or bound has passed, pausing pause between rounds that
+// reaped nothing, for a killed child to die (platform.Timeouts'
+// PiLeftoverSweepTimeout and PiSweepPause). It never signals a process
+// group or a uid. It returns how many distinct processes it killed and
+// how many live children were still there at the bound.
+func sweepChildren(bound, pause time.Duration) (killed, left int) {
 	deadline := time.Now().Add(bound)
 	seen := map[int]bool{}
 	for {
@@ -122,7 +115,7 @@ func sweepChildren(bound time.Duration) (killed, left int) {
 			return len(seen), live
 		}
 		if !reapAll() {
-			time.Sleep(sweepPause)
+			time.Sleep(pause)
 		}
 	}
 }

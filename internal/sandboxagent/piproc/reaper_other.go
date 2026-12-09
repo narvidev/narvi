@@ -27,7 +27,7 @@ func piSysProcAttr(cred *syscall.Credential) *syscall.SysProcAttr {
 // waitForPi reaps pi and calls onExit. Off Linux the reaper is a
 // development convenience: between the reap and onExit, pi's pid could in
 // principle be reused before the signal side stops.
-func waitForPi(pid int, onExit func()) (syscall.WaitStatus, error) {
+func waitForPi(pid int, _ time.Duration, onExit func()) (syscall.WaitStatus, error) {
 	var ws syscall.WaitStatus
 	for {
 		_, err := syscall.Wait4(pid, &ws, 0, nil)
@@ -40,4 +40,4 @@ func waitForPi(pid int, onExit func()) (syscall.WaitStatus, error) {
 }
 
 // sweepChildren never runs off Linux, where the reaper is no subreaper.
-func sweepChildren(time.Duration) (killed, left int) { return 0, 0 }
+func sweepChildren(_, _ time.Duration) (killed, left int) { return 0, 0 }

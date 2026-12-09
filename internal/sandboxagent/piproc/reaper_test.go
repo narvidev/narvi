@@ -14,9 +14,10 @@ import (
 )
 
 func TestParseReaperArgs(t *testing.T) {
-	good := reaperConfig{uid: 1000, gid: 1000, grace: 10 * time.Second, sweep: 5 * time.Second, argv: []string{"/usr/bin/node", "cli.js", "--mode", "rpc"}}
+	good := reaperConfig{uid: 1000, gid: 1000, grace: 10 * time.Second, sweep: 5 * time.Second, reapInterval: time.Second, sweepPause: 10 * time.Millisecond, argv: []string{"/usr/bin/node", "cli.js", "--mode", "rpc"}}
 	got, err := parseReaperArgs(reaperArgs(good))
-	if err != nil || got.uid != good.uid || got.gid != good.gid || got.grace != good.grace || got.sweep != good.sweep || strings.Join(got.argv, " ") != strings.Join(good.argv, " ") {
+	if err != nil || got.uid != good.uid || got.gid != good.gid || got.grace != good.grace || got.sweep != good.sweep ||
+		got.reapInterval != good.reapInterval || got.sweepPause != good.sweepPause || strings.Join(got.argv, " ") != strings.Join(good.argv, " ") {
 		t.Fatalf("parseReaperArgs(reaperArgs(%+v)) = %+v, %v", good, got, err)
 	}
 	for name, edit := range map[string]func(*reaperConfig){
@@ -24,6 +25,8 @@ func TestParseReaperArgs(t *testing.T) {
 		"a negative id":    func(c *reaperConfig) { c.uid, c.gid = -5, -5 },
 		"no grace":         func(c *reaperConfig) { c.grace = 0 },
 		"no sweep":         func(c *reaperConfig) { c.sweep = 0 },
+		"no reap interval": func(c *reaperConfig) { c.reapInterval = 0 },
+		"no sweep pause":   func(c *reaperConfig) { c.sweepPause = 0 },
 		"no argv":          func(c *reaperConfig) { c.argv = nil },
 		"a relative node":  func(c *reaperConfig) { c.argv = []string{"node"} },
 		"a flag as binary": func(c *reaperConfig) { c.argv = []string{"--help"} },
@@ -36,7 +39,7 @@ func TestParseReaperArgs(t *testing.T) {
 			}
 		})
 	}
-	if c, err := parseReaperArgs(reaperArgs(reaperConfig{uid: -1, gid: -1, grace: time.Second, sweep: time.Second, argv: []string{"/bin/true"}})); err != nil || c.credential() != nil {
+	if c, err := parseReaperArgs(reaperArgs(reaperConfig{uid: -1, gid: -1, grace: time.Second, sweep: time.Second, reapInterval: time.Second, sweepPause: time.Millisecond, argv: []string{"/bin/true"}})); err != nil || c.credential() != nil {
 		t.Errorf("uid and gid -1: %+v, %v; want no credential", c, err)
 	}
 }
@@ -69,7 +72,7 @@ func runTestReaper(t *testing.T, script string, sweep time.Duration) (int, reape
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(os.Args[0], append([]string{reaperArg}, reaperArgs(reaperConfig{uid: -1, gid: -1, grace: 2 * time.Second, sweep: sweep, argv: []string{"/bin/sh", pi}})...)...)
+	cmd := exec.Command(os.Args[0], append([]string{reaperArg}, reaperArgs(reaperConfig{uid: -1, gid: -1, grace: 2 * time.Second, sweep: sweep, reapInterval: time.Second, sweepPause: 10 * time.Millisecond, argv: []string{"/bin/sh", pi}})...)...)
 	cmd.ExtraFiles = []*os.File{statusW}
 	cmd.Stderr = os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
