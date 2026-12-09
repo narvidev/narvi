@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -89,9 +90,10 @@ func (tp *tapped) write(t *testing.T, r *rig, name string) {
 }
 
 // TestRealPi_AdapterPlainTurn: a turn that reads a file and answers emits
-// step_start and step_finish for the message calling the tool, tool_call
-// and tool_result as pi runs it, then step_start, token and step_finish,
-// then one execution_complete, completed; every payload
+// step_start, tool_call, tool_result and step_finish for the message
+// calling the tool, then step_start, token and step_finish, then one
+// execution_complete, completed, the order the session timeline reads
+// steps in; every payload
 // validates against events.schema.json; tool names are pi's own.
 func TestRealPi_AdapterPlainTurn(t *testing.T) {
 	r := newRig(t, func(n int, _ pitest.Request) []map[string]any {
@@ -118,7 +120,7 @@ func TestRealPi_AdapterPlainTurn(t *testing.T) {
 	for _, ev := range res.events {
 		kinds = append(kinds, strings.ToLower(typeName(ev)))
 	}
-	want := []string{"stepstart", "stepfinish", "toolcall", "toolresult", "stepstart", "token", "stepfinish", "executioncomplete"}
+	want := []string{"stepstart", "toolcall", "toolresult", "stepfinish", "stepstart", "token", "stepfinish", "executioncomplete"}
 	if !slices.Equal(kinds, want) {
 		t.Errorf("events = %v, want %v", kinds, want)
 	}
@@ -139,6 +141,7 @@ func TestRealPi_AdapterPlainTurn(t *testing.T) {
 		}
 	}
 	validate(t, eventsSchema(t), res)
+	checkTimeline(t, res.events)
 	if res.conversationID == "" {
 		t.Error("no conversation id was reported")
 	}
@@ -450,5 +453,86 @@ func TestRealPi_NoCacheWarmAfterSettle(t *testing.T) {
 	}
 	if got := r.adapter.Stats().Breaches; got != 0 {
 		t.Errorf("%d usage reports outside the turn", got)
+	}
+}
+
+// TestRealPi_SlowCompactionBeforeThePrompt: pi answers a prompt only after
+// its preflight, which here runs a threshold compaction (the turn's model
+// has a smaller context window than the conversation fills) whose summary
+// the provider takes longer than the RPC command timeout to write; the
+// turn still runs, completes, and records the compaction's spend.
+func TestRealPi_SlowCompactionBeforeThePrompt(t *testing.T) {
+	long := strings.Repeat("History that fills most of the context window. ", 4000)
+	r := newRigWithModels(t, func(n int, _ pitest.Request) []map[string]any {
+		switch n {
+		case 0:
+			return pitest.MessageEventsUsing(pitest.Usage{Input: 90000, Output: 20}, "end_turn", pitest.TextBlock(0, long))
+		case 1:
+			time.Sleep(4 * time.Second)
+			return pitest.MessageEventsUsing(pitest.Usage{Input: 700, Output: 60}, "end_turn", pitest.TextBlock(0, "SUMMARY"))
+		default:
+			return pitest.TextReply("AFTER-THE-SLOW-COMPACTION")
+		}
+	}, map[string]any{"modelOverrides": map[string]any{"claude-sonnet-4-6": map[string]any{"contextWindow": 100000}}},
+		func(c *Config) { c.Timeouts.RPCCommand = 2 * time.Second })
+	first := r.turn(context.Background(), prompt("fill the window", nil))
+	if first.err != nil {
+		t.Fatal(first.err)
+	}
+	for _, sf := range first.stepFinishes() {
+		if strings.Contains(sf.StepId, ".c") {
+			t.Fatalf("the first turn compacted already: %+v", sf)
+		}
+	}
+	conv := first.conversationID
+	// The second turn runs on a model with a smaller context window, which
+	// the conversation already overflows: pi compacts in the prompt's
+	// preflight, before it answers the prompt.
+	cmd := prompt("one more", &conv)
+	smaller := "anthropic/claude-sonnet-4-6"
+	cmd.Model = sandboxws.PromptModel(&smaller)
+	res := r.turn(context.Background(), cmd)
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	if ec := res.complete(t); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+		t.Fatalf("outcome %s (%v), want completed after the slow compaction; requests %d", ec.Outcome, ec.Reason, len(r.fake.Requests()))
+	}
+	compacted := false
+	for _, sf := range res.stepFinishes() {
+		compacted = compacted || (strings.Contains(sf.StepId, ".c") && sf.Cost.Tokens.Input == 700 && sf.Cost.Tokens.Output == 60)
+	}
+	if !compacted {
+		t.Errorf("no step_finish carries the compaction's usage: %+v", res.stepFinishes())
+	}
+}
+
+// TestRealPi_DeathMidTurnIsExited: pi killed while its turn waits on the
+// provider fails the turn as an exit, not as a failed read, though its
+// reaper outlives it by the sweep.
+func TestRealPi_DeathMidTurnIsExited(t *testing.T) {
+	release := make(chan struct{})
+	r := newRig(t, func(int, pitest.Request) []map[string]any {
+		<-release
+		return pitest.TextReply("late")
+	})
+	t.Cleanup(func() { close(release) })
+	var g errgroup.Group
+	g.Go(func() error {
+		for len(r.fake.Requests()) == 0 {
+			time.Sleep(20 * time.Millisecond)
+		}
+		r.adapter.mu.Lock()
+		p := r.adapter.cur.p.(*piproc.Process)
+		r.adapter.mu.Unlock()
+		return syscall.Kill(p.Reaper().PiPid, syscall.SIGKILL)
+	})
+	res := r.turn(context.Background(), prompt("hang", nil))
+	if err := g.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	ec := res.complete(t)
+	if ec.Outcome != sandboxws.ExecutionCompleteOutcomeFailed || ec.Reason == nil || *ec.Reason != reasonExited {
+		t.Errorf("execution_complete = %+v (%v), want failed: %s", ec, ec.Reason, reasonExited)
 	}
 }

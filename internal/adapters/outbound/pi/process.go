@@ -12,6 +12,8 @@ import (
 // production, a scripted fake in this package's unit tests.
 type process interface {
 	Call(ctx context.Context, cmd map[string]any) (json.RawMessage, error)
+	Prompt(ctx context.Context, message string) (json.RawMessage, error)
+	StreamErr() error
 	State(ctx context.Context) (piproc.State, error)
 	SetModel(ctx context.Context, provider, modelID, level string) error
 	Stop(ctx context.Context) error

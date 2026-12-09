@@ -87,13 +87,22 @@ type Stats struct {
 	Spawns int64
 }
 
+// queued is one item of a process's queue: a record pi wrote, or a barrier
+// StartTurn puts behind every record already queued, closed once the
+// consumer reaches it. A barrier is never a record, so nothing pi writes
+// can pass for one.
+type queued struct {
+	raw     json.RawMessage
+	barrier chan struct{}
+}
+
 // live is one running pi process and its consumer.
 type live struct {
 	p        process
 	mode     piruntime.Mode
 	session  string
 	keys     string
-	events   chan json.RawMessage
+	events   chan queued
 	consumed chan struct{}
 	// dead is set once its stream ended or it breached; it is never
 	// reused.
@@ -284,8 +293,24 @@ func (a *Adapter) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink port
 	if err := l.p.SetModel(ctx, provider, model, effort); err != nil {
 		return id, a.endEarly(ctx, ts, fmt.Sprintf("pi: model %s/%s at effort %q was refused: %v", provider, model, effort, err))
 	}
-	data, err := l.p.Call(ctx, map[string]any{"type": "prompt", "message": cmd.Text})
+	// A Stop during SetModel aborted an idle pi, which does nothing: it is
+	// honoured here, before the prompt is sent.
+	if ts.isStopRequested() {
+		ts.finalize(outcome{result: sandboxws.ExecutionCompleteOutcomeCancelled, reason: reasonStopped})
+		return id, nil
+	}
+	// pi answers a prompt only once the run is accepted, after a
+	// preflight that may compact the conversation first: the acceptance is
+	// bounded by the turn's own context and the stop path, never by the
+	// RPC command timeout, and the consumer translates the run's events
+	// meanwhile.
+	data, err := l.p.Prompt(ctx, cmd.Text)
 	if err != nil {
+		a.flush(l)
+		if ts.isStopRequested() && ctx.Err() == nil {
+			ts.finalize(outcome{result: sandboxws.ExecutionCompleteOutcomeCancelled, reason: reasonStopped})
+			return id, nil
+		}
 		return id, a.endEarly(ctx, ts, fmt.Sprintf("pi: the prompt was refused: %v", err))
 	}
 	var resp struct {
@@ -295,9 +320,18 @@ func (a *Adapter) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink port
 	switch resp.Disposition {
 	case "started":
 	case "queued":
+		a.flush(l)
 		return id, a.endEarly(ctx, ts, reasonQueued)
 	default:
+		a.flush(l)
 		return id, a.endEarly(ctx, ts, reasonHandled)
+	}
+	// A Stop between the prompt's sending and its acceptance may have
+	// reached a pi with no run yet: abort the run it now has.
+	if ts.isStopRequested() {
+		if _, err := l.p.Call(ctx, map[string]any{"type": "abort"}); err != nil {
+			a.log.Warn("pi: abort after a stop during the prompt's acceptance failed", "error", err)
+		}
 	}
 
 	select {
@@ -306,6 +340,23 @@ func (a *Adapter) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink port
 	case <-ctx.Done():
 		a.shutdownTurn(ctx, ts, l)
 		return id, ctx.Err()
+	}
+}
+
+// flush waits until l's consumer has handled every record queued before
+// it, so a turn that ends early still records the spend its run reported
+// (a compaction run before the prompt was refused, for one). It returns at
+// once once the consumer has ended.
+func (a *Adapter) flush(l *live) {
+	done := make(chan struct{})
+	select {
+	case l.events <- queued{barrier: done}:
+	case <-l.consumed:
+		return
+	}
+	select {
+	case <-done:
+	case <-l.consumed:
 	}
 }
 
@@ -369,7 +420,7 @@ func (a *Adapter) ensure(ctx context.Context, mode piruntime.Mode, session strin
 	}
 
 	tools, _ := piruntime.ToolsFor(mode)
-	l := &live{mode: mode, session: session, keys: digest, events: make(chan json.RawMessage, eventQueue), consumed: make(chan struct{})}
+	l := &live{mode: mode, session: session, keys: digest, events: make(chan queued, eventQueue), consumed: make(chan struct{})}
 	p, err := a.spawn(ctx, piproc.Config{
 		Profile: piruntime.Profile{
 			Layout:           a.cfg.Layout,
@@ -387,7 +438,7 @@ func (a *Adapter) ensure(ctx context.Context, mode piruntime.Mode, session strin
 		Ownership:   a.cfg.Ownership,
 		Credential:  a.cfg.Credential,
 		Timeouts:    a.cfg.Timeouts,
-		OnEvent:     func(raw json.RawMessage) { l.events <- raw },
+		OnEvent:     func(raw json.RawMessage) { l.events <- queued{raw: raw} },
 	})
 	if err != nil {
 		return nil, "", err
@@ -435,13 +486,13 @@ func (a *Adapter) consume(l *live) error {
 	defer close(l.consumed)
 	for {
 		select {
-		case raw := <-l.events:
-			a.handle(l, raw)
+		case q := <-l.events:
+			a.take(l, q)
 		case <-l.p.Done():
 			for {
 				select {
-				case raw := <-l.events:
-					a.handle(l, raw)
+				case q := <-l.events:
+					a.take(l, q)
 				default:
 					a.ended(l)
 					return nil
@@ -449,6 +500,15 @@ func (a *Adapter) consume(l *live) error {
 			}
 		}
 	}
+}
+
+// take handles one queued item: a record, or a barrier it releases.
+func (a *Adapter) take(l *live, q queued) {
+	if q.barrier != nil {
+		close(q.barrier)
+		return
+	}
+	a.handle(l, q.raw)
 }
 
 // current returns the turn in flight on l, nil when l runs none: a turn
@@ -506,14 +566,19 @@ func (a *Adapter) breach(l *live) {
 }
 
 // ended is l's stream ending: a turn in flight on it fails, or ends
-// cancelled when it was stopped or the sandbox is stopping; a process
-// whose stream ended while it still runs is stopped (a record over the
-// bound, or a closed stdout).
+// cancelled when it was stopped or the sandbox is stopping. How the read
+// ended says why: at the end of the stream, every writer closed it (pi
+// exited, and its reaper after sweeping, which the supervisor may not have
+// reaped yet); with an error, the read itself failed (a record over the
+// bound) while pi may still run, and the process is stopped. Either way a
+// process not yet seen exited is stopped, which confirms its exit.
 func (a *Adapter) ended(l *live) {
 	retiring := l.dead.Swap(true)
-	_, exited := l.p.Exited()
-	if !exited && !retiring {
-		a.log.Warn("pi: the agent process's output ended while it ran; stopping it", "stderr", capText(l.p.Stderr(), maxWarningText))
+	streamErr := l.p.StreamErr()
+	if _, exited := l.p.Exited(); !exited && !retiring {
+		if streamErr != nil {
+			a.log.Warn("pi: reading the agent process's output failed while it ran; stopping it", "error", streamErr, "stderr", capText(l.p.Stderr(), maxWarningText))
+		}
 		a.group.Go(func() error {
 			_ = l.p.Stop(context.Background())
 			return nil
@@ -524,7 +589,7 @@ func (a *Adapter) ended(l *live) {
 		return
 	}
 	reason := reasonExited
-	if !exited {
+	if streamErr != nil {
 		reason = reasonStreamEnded
 	}
 	ts.finalize(ts.endedOutcome(reason))

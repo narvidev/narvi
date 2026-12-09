@@ -14,7 +14,7 @@ const (
 	reasonProviderError = "pi: the provider ended the turn with an error"
 	reasonNoOutput      = "pi: the turn produced no output"
 	reasonExited        = "pi: the agent process exited during the turn"
-	reasonStreamEnded   = "pi: the agent process's output ended while it ran; it was stopped"
+	reasonStreamEnded   = "pi: reading the agent process's output failed while it ran; it was stopped"
 	reasonStopped       = "pi: the turn was stopped"
 	reasonShutdown      = "pi: the sandbox is stopping"
 	reasonQueued        = "pi: the prompt was queued behind another run instead of starting"
@@ -95,6 +95,7 @@ func (ts *turnState) finalize(out outcome) bool {
 	if ts.finalized {
 		return false
 	}
+	ts.releaseHeld()
 	if ts.cur != nil {
 		if ts.cur.lastUsage != nil {
 			ts.stepFinish(ts.cur.id, ts.cur.id+".s", stepCost(*ts.cur.lastUsage, ts.provider, ts.model, true))

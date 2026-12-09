@@ -1,6 +1,7 @@
 package pi
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,12 +32,20 @@ type fakeProc struct {
 	disposition string
 	abortHangs  bool
 	// streamOnly makes die end the stream while the process still runs,
-	// as a record over the bound or a closed stdout does.
+	// as a record over the bound does, with that read error.
 	streamOnly bool
-	stopped    bool
-	done       chan struct{}
-	closeOnce  sync.Once
-	group      errgroup.Group
+	// onSetModel and onPrompt run inside SetModel and before a prompt is
+	// answered, to play a Stop arriving then.
+	onSetModel, onPrompt func()
+	// reapLate makes Exited lag behind the stream's end, as the
+	// supervisor's reaping of pi's reaper does.
+	reapLate bool
+	// running is a run in flight: an abort ends only that.
+	running   bool
+	stopped   bool
+	done      chan struct{}
+	closeOnce sync.Once
+	group     errgroup.Group
 }
 
 func (f *fakeProc) emit(lines ...string) {
@@ -61,6 +70,11 @@ func (f *fakeProc) Call(_ context.Context, cmd map[string]any) (json.RawMessage,
 		if disposition == "" {
 			disposition = "started"
 		}
+		if disposition == "started" {
+			f.mu.Lock()
+			f.running = true
+			f.mu.Unlock()
+		}
 		text, _ := cmd["message"].(string)
 		if disposition == "started" && f.script != nil {
 			lines := f.script(text)
@@ -74,13 +88,39 @@ func (f *fakeProc) Call(_ context.Context, cmd map[string]any) (json.RawMessage,
 		if abortHangs {
 			return nil, errors.New("no answer")
 		}
-		f.group.Go(func() error {
-			f.emit(`{"type":"agent_settled","aborted":true}`)
-			return nil
-		})
+		// An idle pi has nothing to abort, and says nothing.
+		f.mu.Lock()
+		running := f.running
+		f.running = false
+		f.mu.Unlock()
+		if running {
+			f.group.Go(func() error {
+				f.emit(`{"type":"agent_settled","aborted":true}`)
+				return nil
+			})
+		}
 		return nil, nil
 	}
 	return nil, nil
+}
+
+func (f *fakeProc) Prompt(ctx context.Context, message string) (json.RawMessage, error) {
+	if f.onPrompt != nil {
+		f.onPrompt()
+	}
+	return f.Call(ctx, map[string]any{"type": "prompt", "message": message})
+}
+
+func (f *fakeProc) StreamErr() error {
+	select {
+	case <-f.done:
+	default:
+		return nil
+	}
+	if f.streamOnly {
+		return bufio.ErrTooLong
+	}
+	return nil
 }
 
 func (f *fakeProc) State(context.Context) (piproc.State, error) {
@@ -88,6 +128,9 @@ func (f *fakeProc) State(context.Context) (piproc.State, error) {
 }
 
 func (f *fakeProc) SetModel(_ context.Context, provider, model, level string) error {
+	if f.onSetModel != nil {
+		f.onSetModel()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "set_model "+provider+"/"+model+"@"+level)
@@ -117,9 +160,9 @@ func (f *fakeProc) Done() <-chan struct{} { return f.done }
 
 func (f *fakeProc) Exited() (supervisor.ExitResult, bool) {
 	f.mu.Lock()
-	running := f.streamOnly && !f.stopped
+	alive := (f.streamOnly || f.reapLate) && !f.stopped
 	f.mu.Unlock()
-	if running {
+	if alive {
 		return supervisor.ExitResult{}, false
 	}
 	select {
@@ -533,4 +576,73 @@ func (a *Adapter) hasProcess() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.cur != nil
+}
+
+// TestStartTurn_ExitSeenBeforeItsReaping: pi's stream ending cleanly is pi
+// exiting, though the supervisor has not yet reaped its reaper: the turn
+// fails as exited, not as a failed read.
+func TestStartTurn_ExitSeenBeforeItsReaping(t *testing.T) {
+	r := newFakeRig(t, nil)
+	var victim atomic.Pointer[fakeProc]
+	r.edit = func(f *fakeProc) { f.reapLate = true }
+	r.script = func(string) []string {
+		victim.Store(r.procs()[len(r.procs())-1])
+		return []string{assistantStart}
+	}
+	var g errgroup.Group
+	g.Go(func() error {
+		for victim.Load() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(20 * time.Millisecond)
+		victim.Load().die()
+		return nil
+	})
+	events, _, err := r.run(context.Background(), t, turnCmd(nil))
+	_ = g.Wait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ec := lastComplete(t, events); ec.Outcome != sandboxws.ExecutionCompleteOutcomeFailed || ec.Reason == nil || *ec.Reason != reasonExited {
+		t.Errorf("execution_complete = %+v (%v), want failed: %s", ec, ec.Reason, reasonExited)
+	}
+}
+
+// TestStartTurn_StopBeforeTheRun: a Stop that arrives while the model is
+// being set, or while the prompt is being accepted, reaches a pi with no
+// run to abort; it is honoured all the same: the prompt is never sent, or
+// the run it started is aborted once accepted, and the turn ends
+// cancelled.
+func TestStartTurn_StopBeforeTheRun(t *testing.T) {
+	for _, during := range []string{"set_model", "prompt"} {
+		t.Run(during, func(t *testing.T) {
+			r := newFakeRig(t, func(string) []string { return []string{assistantStart} })
+			stop := func() { _ = r.adapter.Stop(context.Background(), sandboxws.Stop{}) }
+			r.edit = func(f *fakeProc) {
+				if during == "set_model" {
+					f.onSetModel = stop
+				} else {
+					f.onPrompt = stop
+				}
+			}
+			started := time.Now()
+			events, _, err := r.run(context.Background(), t, turnCmd(nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ec := lastComplete(t, events); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCancelled || ec.Interruption != nil {
+				t.Errorf("execution_complete = %+v, want cancelled", ec)
+			}
+			if took := time.Since(started); took > 5*time.Second {
+				t.Errorf("the turn took %s to end", took)
+			}
+			sent := false
+			for _, c := range r.procs()[0].calls {
+				sent = sent || c == "prompt"
+			}
+			if want := during == "prompt"; sent != want {
+				t.Errorf("prompt sent %v, want %v", sent, want)
+			}
+		})
+	}
 }

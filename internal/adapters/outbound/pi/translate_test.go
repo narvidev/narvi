@@ -75,8 +75,9 @@ func replay(t *testing.T, name string) (*turnState, *collector, bool) {
 // the real-binary tests with -update) and checks the mapping: one
 // step_start and one step_finish per assistant message, under ids
 // ascending within the turn; tokens cumulative per text block; tool calls
-// and results, which pi runs once the message calling them has ended,
-// under that message's id, their input verbatim;
+// and results under the message calling them, inside its step: its
+// step_finish is held until the tools it called have returned, though pi
+// runs them after its message_end; their input verbatim;
 // nothing from thinking or tool-call deltas; and the outcome.
 func TestTranslate(t *testing.T) {
 	ts, c, aborted := replay(t, "plain")
@@ -123,10 +124,11 @@ func TestTranslate(t *testing.T) {
 			t.Errorf("unexpected %T", p)
 		}
 	}
-	want := []string{"step_start", "step_finish", "tool_call:read", "tool_result", "step_start", "token", "step_finish"}
+	want := []string{"step_start", "tool_call:read", "tool_result", "step_finish", "step_start", "token", "step_finish"}
 	if !reflect.DeepEqual(kinds, want) {
 		t.Errorf("events = %v, want %v", kinds, want)
 	}
+	checkTimeline(t, c.payloads())
 	if out := ts.settleOutcome(false, "1.8.0", "sbx"); out.result != sandboxws.ExecutionCompleteOutcomeCompleted {
 		t.Errorf("outcome = %+v, want completed", out)
 	}
@@ -153,7 +155,6 @@ func TestTranslate_Records(t *testing.T) {
 		`{"type":"compaction_end","reason":"threshold","aborted":true}`,
 		`{"type":"entry_appended","entry":{"type":"usage","kind":"cache_warm","provider":"anthropic","model":"claude-haiku-4-5","usage":` + u + `}}`,
 		`{"type":"entry_appended","entry":{"type":"custom","data":{}}}`,
-		`{"type":"auto_retry_end","success":false,"attempt":3,"finalError":"529 overloaded"}`,
 		`{"type":"queue_update","steering":[],"followUp":[]}`,
 		`{"type":"thinking_level_changed","level":"low"}`,
 		`{"type":"agent_end","messages":[],"willRetry":false}`,
@@ -201,15 +202,17 @@ func TestTranslate_Records(t *testing.T) {
 		"warning " + overflowWarning,
 		"warning pi: compaction failed: no room",
 		"finish msg1.p.u1",
+		"start msg1.p.2",
 		"token msg1.p.2.t0 orphan",
 		"finish msg1.p.2.s",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("events =\n  %q\nwant\n  %q", got, want)
 	}
-	if out := ts.settleOutcome(false, "1.8.0", "sbx-1"); out.result != sandboxws.ExecutionCompleteOutcomeFailed || out.diagnostic == nil || *out.diagnostic.Message != "529 overloaded" {
-		t.Errorf("a final failed retry: outcome %+v", out)
+	if out := ts.settleOutcome(false, "1.8.0", "sbx-1"); out.result != sandboxws.ExecutionCompleteOutcomeCompleted {
+		t.Errorf("outcome %+v, want completed", out)
 	}
+	checkTimeline(t, c.payloads())
 	if spent := ts.spentUSD; spent != 2.5 {
 		t.Errorf("spent %v, want the five priced reports' 2.5", spent)
 	}
@@ -374,4 +377,147 @@ func TestCapabilities_EachHasItsBehaviour(t *testing.T) {
 	if len(declared) != len(capabilityBehaviour) {
 		t.Errorf("pi declares %v; the behaviour table names %d", declared, len(capabilityBehaviour))
 	}
+}
+
+// checkTimeline replays events as the session timeline does
+// (web/src/session/timelineModel.ts): a step_start opens its step, a
+// step_finish closes the step of its stepId, or else the unfinished step
+// of its messageId, and a token or tool_call lands in the open step. One
+// arriving with no step open makes the timeline invent an implicit step,
+// which is the failure. Every started step must be finished.
+func checkTimeline(t *testing.T, events []any) {
+	t.Helper()
+	open := ""
+	started := map[string]string{}
+	finished := map[string]bool{}
+	for i, ev := range events {
+		switch e := ev.(type) {
+		case sandboxws.StepStart:
+			started[e.StepId] = e.MessageId
+			open = e.StepId
+		case sandboxws.StepFinish:
+			step := ""
+			if _, ok := started[e.StepId]; ok {
+				step = e.StepId
+			} else {
+				for id, msg := range started {
+					if msg == e.MessageId && !finished[id] {
+						step = id
+					}
+				}
+			}
+			if step == "" {
+				continue
+			}
+			finished[step] = true
+			if open == step {
+				open = ""
+			}
+		case sandboxws.Token, sandboxws.ToolCall:
+			if open == "" {
+				t.Errorf("event %d (%T) arrives with no step open: the timeline files it under an implicit step", i, ev)
+			}
+		}
+	}
+	for id := range started {
+		if !finished[id] {
+			t.Errorf("step %s never finished", id)
+		}
+	}
+}
+
+// TestOutcome_RetryThenRecovery: a retry that gave up does not fail a turn
+// pi then recovered (an overflow compacted and retried, and that run
+// ended well); one nothing recovered still fails it, with its error.
+func TestOutcome_RetryThenRecovery(t *testing.T) {
+	u := `{"input":10,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":12,"cost":{"total":0.1}}`
+	errored := `{"type":"message_end","message":{"role":"assistant","provider":"anthropic","model":"claude-haiku-4-5","stopReason":"error","errorMessage":"529 overloaded","content":[],"usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"total":0}}}}`
+	gaveUp := `{"type":"auto_retry_end","success":false,"attempt":3,"finalError":"529 overloaded"}`
+	recovered := []string{
+		`{"type":"message_start","message":{"role":"assistant","content":[]}}`,
+		`{"type":"message_end","message":{"role":"assistant","provider":"anthropic","model":"claude-haiku-4-5","stopReason":"error","errorMessage":"prompt is too long: 213462 tokens > 200000 maximum","content":[],"usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"total":0}}}}`,
+		`{"type":"compaction_end","reason":"overflow","result":{"summary":"s","usage":` + u + `},"aborted":false,"willRetry":true}`,
+		`{"type":"message_start","message":{"role":"assistant","content":[]}}`,
+		`{"type":"message_end","message":{"role":"assistant","provider":"anthropic","model":"claude-haiku-4-5","stopReason":"stop","content":[{"type":"text","text":"recovered"}],"usage":` + u + `}}`,
+	}
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  sandboxws.ExecutionCompleteOutcome
+	}{
+		{"recovered after the retry gave up", append([]string{`{"type":"message_start","message":{"role":"assistant","content":[]}}`, errored, gaveUp}, recovered...), sandboxws.ExecutionCompleteOutcomeCompleted},
+		{"nothing recovered", []string{`{"type":"message_start","message":{"role":"assistant","content":[]}}`, errored, gaveUp}, sandboxws.ExecutionCompleteOutcomeFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := newTurnState(testCmd(), (&collector{}).sink, "anthropic", "claude-haiku-4-5")
+			for _, l := range append(tc.lines, `{"type":"agent_settled","aborted":false}`) {
+				var rec record
+				if err := json.Unmarshal([]byte(l), &rec); err != nil {
+					t.Fatal(err)
+				}
+				ts.handle(rec)
+			}
+			out := ts.settleOutcome(false, "1.8.0", "sbx-1")
+			if out.result != tc.want {
+				t.Errorf("outcome %+v, want %s", out, tc.want)
+			}
+			if tc.want == sandboxws.ExecutionCompleteOutcomeFailed && (out.diagnostic == nil || *out.diagnostic.Message != "529 overloaded") {
+				t.Errorf("diagnostic %+v, want the retry's final error", out.diagnostic)
+			}
+		})
+	}
+}
+
+// TestTranslate_StepHeldUntilItsTools: a message calling two tools has its
+// step_finish after both results, exactly once, and a tool's usage, a
+// compaction or a usage entry never closes it.
+func TestTranslate_StepHeldUntilItsTools(t *testing.T) {
+	u := `{"input":10,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":12,"cost":{"total":0.1}}`
+	lines := []string{
+		`{"type":"message_start","message":{"role":"assistant","content":[]}}`,
+		`{"type":"message_end","message":{"role":"assistant","provider":"anthropic","model":"claude-haiku-4-5","stopReason":"toolUse","content":[{"type":"toolCall","id":"c1","name":"read","arguments":{}},{"type":"toolCall","id":"c2","name":"ls","arguments":{}}],"usage":` + u + `}}`,
+		`{"type":"tool_execution_start","toolCallId":"c1","toolName":"read","args":{"path":"a"}}`,
+		`{"type":"tool_execution_start","toolCallId":"c2","toolName":"ls","args":{}}`,
+		`{"type":"tool_execution_end","toolCallId":"c1","toolName":"read","result":{"content":[]},"isError":false}`,
+		`{"type":"message_end","message":{"role":"toolResult","toolCallId":"c1","usage":` + u + `}}`,
+		`{"type":"entry_appended","entry":{"type":"usage","kind":"cache_warm","provider":"anthropic","model":"claude-haiku-4-5","usage":` + u + `}}`,
+		`{"type":"tool_execution_end","toolCallId":"c2","toolName":"ls","result":{"content":[]},"isError":false}`,
+		`{"type":"message_start","message":{"role":"assistant","content":[]}}`,
+		`{"type":"message_end","message":{"role":"assistant","provider":"anthropic","model":"claude-haiku-4-5","stopReason":"stop","content":[{"type":"text","text":"done"}],"usage":` + u + `}}`,
+	}
+	c := &collector{}
+	ts := newTurnState(testCmd(), c.sink, "anthropic", "claude-haiku-4-5")
+	for _, l := range lines {
+		var rec record
+		if err := json.Unmarshal([]byte(l), &rec); err != nil {
+			t.Fatal(err)
+		}
+		ts.handle(rec)
+	}
+	ts.finalize(outcome{result: sandboxws.ExecutionCompleteOutcomeCompleted})
+	var got []string
+	for _, p := range c.payloads() {
+		switch e := p.(type) {
+		case sandboxws.StepStart:
+			got = append(got, "start "+e.StepId)
+		case sandboxws.StepFinish:
+			got = append(got, "finish "+e.StepId)
+		case sandboxws.ToolCall:
+			got = append(got, "call "+e.CallId)
+		case sandboxws.ToolResult:
+			got = append(got, "result "+e.CallId)
+		case sandboxws.Token:
+			got = append(got, "token")
+		case sandboxws.ExecutionComplete:
+			got = append(got, "complete")
+		}
+	}
+	want := []string{
+		"start msg1.p.1.s", "call c1", "call c2", "result c1", "finish msg1.p.r1", "finish msg1.p.u1", "result c2", "finish msg1.p.1.s",
+		"start msg1.p.2.s", "token", "finish msg1.p.2.s", "complete",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("events =\n  %q\nwant\n  %q", got, want)
+	}
+	checkTimeline(t, c.payloads())
 }

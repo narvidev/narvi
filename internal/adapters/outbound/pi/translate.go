@@ -64,6 +64,8 @@ type message struct {
 type block struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
+	// ID is a toolCall block's call id.
+	ID string `json:"id"`
 }
 
 // usageEntry is a usage entry pi appends to the session (entry_appended):
@@ -88,6 +90,17 @@ type assistant struct {
 	lastUsage *usage
 }
 
+// heldFinish is an ended assistant message's step_finish, held until the
+// tools it called have returned: pi runs a message's tools after its
+// message_end, and a step's tool calls belong inside the step, before its
+// step_finish, as OpenCode's adapter and the session timeline have them.
+type heldFinish struct {
+	id   string
+	cost sandboxws.StepFinishCost
+	// open are the call ids whose tool_execution_end has not arrived.
+	open map[string]bool
+}
+
 // turnState is one turn's translation. Every event goes to sink through
 // it, under mu, and nothing is emitted once the turn is finalized: every
 // step_finish precedes the one execution_complete, and no cost follows it.
@@ -102,6 +115,8 @@ type turnState struct {
 	lane string
 	seq  int
 	cur  *assistant
+	// held is the ended message whose step_finish waits for its tools.
+	held *heldFinish
 	// lastID is the last assistant message's id, the messageId of the
 	// tool calls it made.
 	lastID string
@@ -190,11 +205,28 @@ func (ts *turnState) handle(rec record) (settled, aborted bool) {
 	return false, false
 }
 
+// releaseHeld emits the held step_finish, if any; the caller holds mu.
+func (ts *turnState) releaseHeld() {
+	if ts.held == nil {
+		return
+	}
+	h := ts.held
+	ts.held = nil
+	ts.stepFinish(h.id, h.id+".s", h.cost)
+}
+
 func (ts *turnState) messageStart(rec record) {
 	var m message
 	if json.Unmarshal(rec.Message, &m) != nil || m.Role != "assistant" {
 		return
 	}
+	ts.releaseHeld()
+	ts.openStep()
+}
+
+// openStep mints the next assistant message's id and opens its step; the
+// caller holds mu.
+func (ts *turnState) openStep() {
 	ts.seq++
 	id := ts.prefix() + strconv.Itoa(ts.seq)
 	ts.cur = &assistant{id: id, texts: map[int]string{}, sent: map[int]string{}}
@@ -243,39 +275,52 @@ func (ts *turnState) messageEnd(rec record) {
 	}
 	switch m.Role {
 	case "assistant":
+		ts.releaseHeld()
 		if ts.cur == nil {
-			// An end with no start: a step of its own.
-			ts.seq++
-			ts.cur = &assistant{id: ts.prefix() + strconv.Itoa(ts.seq), texts: map[int]string{}, sent: map[int]string{}}
-			ts.lastID = ts.cur.id
+			// An end with no start: a step of its own, opened here.
+			ts.openStep()
 		}
 		var blocks []block
 		_ = json.Unmarshal(m.Content, &blocks)
+		calls := map[string]bool{}
 		for i, b := range blocks {
 			switch b.Type {
 			case "text":
 				ts.token(i, b.Text)
 			case "toolCall":
 				ts.hasOutput = true
+				if b.ID != "" {
+					calls[b.ID] = true
+				}
 			}
 		}
 		u := usage{}
 		if m.Usage != nil {
 			u = *m.Usage
 		}
-		ts.stepFinish(ts.cur.id, ts.cur.id+".s", stepCost(u, m.Provider, m.Model, endedWithoutUsage(m.StopReason, u)))
+		cost := stepCost(u, m.Provider, m.Model, endedWithoutUsage(m.StopReason, u))
+		if len(calls) > 0 {
+			ts.held = &heldFinish{id: ts.cur.id, cost: cost, open: calls}
+		} else {
+			ts.stepFinish(ts.cur.id, ts.cur.id+".s", cost)
+		}
+		// A message that ended well supersedes a retry that gave up
+		// before it: pi recovered (an overflow compacted and retried, for
+		// one), and the turn's outcome is how it actually ended.
+		if m.StopReason != "error" && m.StopReason != "aborted" {
+			ts.retryFailed, ts.retryError = false, ""
+		}
 		ts.last = m
 		ts.cur = nil
 	case "toolResult":
 		if m.Usage == nil {
 			return
 		}
+		// A step of its own, under an id of its own, so it never closes
+		// the assistant step its tool belongs to.
 		ts.toolUsages++
-		owner := ts.lastID
-		if owner == "" {
-			owner = ts.prefix() + "0"
-		}
-		ts.stepFinish(owner, ts.prefix()+"r"+strconv.Itoa(ts.toolUsages), stepCost(*m.Usage, ts.provider, ts.model, false))
+		id := ts.prefix() + "r" + strconv.Itoa(ts.toolUsages)
+		ts.stepFinish(id, id, stepCost(*m.Usage, ts.provider, ts.model, false))
 	}
 }
 
@@ -319,6 +364,12 @@ func (ts *turnState) toolEnd(rec record) {
 		Type: "tool_result", MessageId: owner, SessionId: ts.cmd.SessionId, Gen: ts.cmd.Gen,
 		CallId: rec.ToolCallID, Output: output, IsError: rec.IsError,
 	})
+	if ts.held != nil {
+		delete(ts.held.open, rec.ToolCallID)
+		if len(ts.held.open) == 0 {
+			ts.releaseHeld()
+		}
+	}
 }
 
 func (ts *turnState) compactionEnd(rec record) {
@@ -329,15 +380,12 @@ func (ts *turnState) compactionEnd(rec record) {
 	switch {
 	case hasResult:
 		ts.compactions++
-		owner := ts.lastID
-		if owner == "" {
-			owner = ts.prefix() + "0"
-		}
+		id := ts.prefix() + "c" + strconv.Itoa(ts.compactions)
 		u := usage{}
 		if result.Usage != nil {
 			u = *result.Usage
 		}
-		ts.stepFinish(owner, ts.prefix()+"c"+strconv.Itoa(ts.compactions), stepCost(u, ts.provider, ts.model, false))
+		ts.stepFinish(id, id, stepCost(u, ts.provider, ts.model, false))
 		if rec.Reason == "overflow" {
 			ts.warning(overflowWarning)
 		}
@@ -354,11 +402,8 @@ func (ts *turnState) entryAppended(rec record) {
 		return
 	}
 	ts.usageEntries++
-	owner := ts.lastID
-	if owner == "" {
-		owner = ts.prefix() + "0"
-	}
-	ts.stepFinish(owner, ts.prefix()+"u"+strconv.Itoa(ts.usageEntries), stepCost(*e.Usage, e.Provider, e.Model, false))
+	id := ts.prefix() + "u" + strconv.Itoa(ts.usageEntries)
+	ts.stepFinish(id, id, stepCost(*e.Usage, e.Provider, e.Model, false))
 }
 
 // usageEntryOf returns rec's usage entry, when it is an entry_appended of
