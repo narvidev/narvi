@@ -1,0 +1,69 @@
+package pi
+
+import (
+	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
+	"github.com/narvidev/narvi/internal/app/modelcatalog"
+)
+
+// usage is pi's per-message usage: an assistant message's, a compaction
+// summary's, a usage entry's. Never a session total (get_session_stats is
+// cumulative and never read).
+type usage struct {
+	Input       int `json:"input"`
+	Output      int `json:"output"`
+	CacheRead   int `json:"cacheRead"`
+	CacheWrite  int `json:"cacheWrite"`
+	TotalTokens int `json:"totalTokens"`
+	Cost        *struct {
+		Total *float64 `json:"total"`
+	} `json:"cost"`
+}
+
+// tokens reports whether any token was counted.
+func (u usage) tokens() int {
+	return u.Input + u.Output + u.CacheRead + u.CacheWrite
+}
+
+// priced reports whether pi's generated catalogue lists provider/model
+// with a price. A model it lists unpriced (cost null: a price pi's data
+// holds as zero or below) or does not list at all is never priced, since
+// pi-ai's zero price for it must not read as free (Step 271 decision 8).
+func priced(provider, model string) bool {
+	for _, p := range modelcatalog.PiCatalog().Providers {
+		if p.ID != provider {
+			continue
+		}
+		for _, m := range p.Models {
+			if m.ID == model {
+				return m.Cost != nil
+			}
+		}
+	}
+	return false
+}
+
+// stepCost is the wire cost of one usage report: input and output tokens,
+// cached from cache reads, and usd from pi's own cost.total, pi-ai having
+// applied the model's tiers. usd is null when the model is not priced in
+// pi's catalogue, when pi reports no total, and when unreported is set: an
+// aborted or errored message reporting zero tokens, or spend recorded from
+// a message that never ended (decision 18).
+func stepCost(u usage, provider, model string, unreported bool) sandboxws.StepFinishCost {
+	cached := u.CacheRead
+	cost := sandboxws.StepFinishCost{
+		Tokens: sandboxws.StepFinishCostTokens{Input: u.Input, Output: u.Output, Cached: &cached},
+	}
+	if unreported || u.Cost == nil || u.Cost.Total == nil || !priced(provider, model) {
+		return cost
+	}
+	usd := *u.Cost.Total
+	cost.Usd = &usd
+	return cost
+}
+
+// endedWithoutUsage reports whether an assistant message's usage is not a
+// report of spend: an aborted or errored message whose usage counts no
+// token, which pi reports when the provider never answered.
+func endedWithoutUsage(stopReason string, u usage) bool {
+	return (stopReason == "aborted" || stopReason == "error") && u.tokens() == 0
+}

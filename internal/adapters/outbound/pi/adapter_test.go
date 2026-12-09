@@ -1,0 +1,490 @@
+package pi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
+	"github.com/narvidev/narvi/internal/sandboxagent/piproc"
+	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
+	"github.com/narvidev/narvi/piruntime"
+)
+
+// fakeProc is a scripted pi: a prompt's answer is followed by the records
+// its script returns, written from its own goroutine as pi writes them.
+type fakeProc struct {
+	cfg      piproc.Config
+	script   func(text string) []string
+	messages int
+
+	mu          sync.Mutex
+	calls       []string
+	setModelErr error
+	disposition string
+	abortHangs  bool
+	stopped     bool
+	done        chan struct{}
+	closeOnce   sync.Once
+	group       errgroup.Group
+}
+
+func (f *fakeProc) emit(lines ...string) {
+	for _, l := range lines {
+		f.cfg.OnEvent(json.RawMessage(l))
+	}
+}
+
+func (f *fakeProc) Call(_ context.Context, cmd map[string]any) (json.RawMessage, error) {
+	kind, _ := cmd["type"].(string)
+	f.mu.Lock()
+	f.calls = append(f.calls, kind)
+	disposition, abortHangs := f.disposition, f.abortHangs
+	f.mu.Unlock()
+	select {
+	case <-f.done:
+		return nil, piproc.ErrRPCClosed
+	default:
+	}
+	switch kind {
+	case "prompt":
+		if disposition == "" {
+			disposition = "started"
+		}
+		text, _ := cmd["message"].(string)
+		if disposition == "started" && f.script != nil {
+			lines := f.script(text)
+			f.group.Go(func() error {
+				f.emit(lines...)
+				return nil
+			})
+		}
+		return json.RawMessage(`{"disposition":"` + disposition + `"}`), nil
+	case "abort":
+		if abortHangs {
+			return nil, errors.New("no answer")
+		}
+		f.group.Go(func() error {
+			f.emit(`{"type":"agent_settled","aborted":true}`)
+			return nil
+		})
+		return nil, nil
+	}
+	return nil, nil
+}
+
+func (f *fakeProc) State(context.Context) (piproc.State, error) {
+	return piproc.State{SessionID: f.cfg.Profile.SessionID, MessageCount: f.messages}, nil
+}
+
+func (f *fakeProc) SetModel(_ context.Context, provider, model, level string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "set_model "+provider+"/"+model+"@"+level)
+	return f.setModelErr
+}
+
+func (f *fakeProc) Stop(context.Context) error {
+	_ = f.group.Wait()
+	f.mu.Lock()
+	f.stopped = true
+	f.mu.Unlock()
+	f.die()
+	return nil
+}
+
+// isStopped reports whether Stop was called.
+func (f *fakeProc) isStopped() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stopped
+}
+
+// die ends the fake's stream, as pi's exit does.
+func (f *fakeProc) die() { f.closeOnce.Do(func() { close(f.done) }) }
+
+func (f *fakeProc) Done() <-chan struct{} { return f.done }
+
+func (f *fakeProc) Exited() (supervisor.ExitResult, bool) {
+	select {
+	case <-f.done:
+		return supervisor.ExitResult{}, true
+	default:
+		return supervisor.ExitResult{}, false
+	}
+}
+
+func (f *fakeProc) Stderr() string { return "" }
+
+func (f *fakeProc) Reaper() piproc.ReaperReport {
+	return piproc.ReaperReport{Started: true, Subreaper: true}
+}
+
+// fakeRig is an adapter over fake processes.
+type fakeRig struct {
+	mu      sync.Mutex
+	spawned []*fakeProc
+	script  func(text string) []string
+	edit    func(*fakeProc)
+	keys    []piruntime.APIKey
+	adapter *Adapter
+}
+
+func newFakeRig(t *testing.T, script func(text string) []string, opts ...func(*Config)) *fakeRig {
+	t.Helper()
+	r := &fakeRig{script: script, keys: []piruntime.APIKey{{Provider: "anthropic", Key: "k1"}}}
+	cfg := Config{
+		DefaultModel: "anthropic/claude-haiku-4-5",
+		SandboxID:    "sbx-fake",
+		Pin:          piruntime.Pinned{PiVersion: "1.8.0"},
+		APIKeys: func(context.Context) ([]piruntime.APIKey, error) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			return append([]piruntime.APIKey(nil), r.keys...), nil
+		},
+	}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	r.adapter = newAdapter(cfg, func(_ context.Context, pc piproc.Config) (process, error) {
+		f := &fakeProc{cfg: pc, script: r.script, done: make(chan struct{})}
+		r.mu.Lock()
+		if r.edit != nil {
+			r.edit(f)
+		}
+		r.spawned = append(r.spawned, f)
+		r.mu.Unlock()
+		return f, nil
+	})
+	t.Cleanup(r.adapter.Close)
+	return r
+}
+
+func (r *fakeRig) procs() []*fakeProc {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]*fakeProc(nil), r.spawned...)
+}
+
+func (r *fakeRig) run(t *testing.T, ctx context.Context, cmd sandboxws.Prompt) ([]any, string, error) {
+	t.Helper()
+	c := &collector{}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	id, err := r.adapter.StartTurn(ctx, cmd, c.sink, nil)
+	return c.payloads(), id, err
+}
+
+func lastComplete(t *testing.T, events []any) sandboxws.ExecutionComplete {
+	t.Helper()
+	if len(events) == 0 {
+		t.Fatal("no events")
+	}
+	ec, ok := events[len(events)-1].(sandboxws.ExecutionComplete)
+	if !ok {
+		t.Fatalf("the last event is %T, not execution_complete: %#v", events[len(events)-1], events)
+	}
+	for _, ev := range events[:len(events)-1] {
+		if _, dup := ev.(sandboxws.ExecutionComplete); dup {
+			t.Fatalf("two execution_complete: %#v", events)
+		}
+	}
+	return ec
+}
+
+const (
+	assistantStart = `{"type":"message_start","message":{"role":"assistant","content":[]}}`
+	assistantEnd   = `{"type":"message_end","message":{"role":"assistant","provider":"anthropic","model":"claude-haiku-4-5","stopReason":"stop","content":[{"type":"text","text":"ok"}],"usage":{"input":5,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":6,"cost":{"total":0.01}}}}`
+	settled        = `{"type":"agent_settled","aborted":false}`
+)
+
+func okScript(string) []string { return []string{assistantStart, assistantEnd, settled} }
+
+func turnCmd(conversation *string) sandboxws.Prompt {
+	cmd := testCmd()
+	cmd.ConversationId = sandboxws.PromptConversationId(conversation)
+	return cmd
+}
+
+// TestStartTurn_ProcessReuse: a turn in the live process's mode, session
+// and keys reuses it; a mode change, another session or new keys start a
+// new process on the session, the previous one stopped first.
+func TestStartTurn_ProcessReuse(t *testing.T) {
+	r := newFakeRig(t, okScript)
+	_, conv, err := r.run(t, context.Background(), turnCmd(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := []struct {
+		name  string
+		cmd   func() sandboxws.Prompt
+		keys  []piruntime.APIKey
+		procs int
+		mode  piruntime.Mode
+	}{
+		{"the same mode, session and keys", func() sandboxws.Prompt { return turnCmd(&conv) }, nil, 1, piruntime.ModeBuild},
+		{"plan mode", func() sandboxws.Prompt { c := turnCmd(&conv); c.PlanMode = true; return c }, nil, 2, piruntime.ModePlan},
+		{"build again", func() sandboxws.Prompt { return turnCmd(&conv) }, nil, 3, piruntime.ModeBuild},
+		{"new keys", func() sandboxws.Prompt { return turnCmd(&conv) }, []piruntime.APIKey{{Provider: "anthropic", Key: "k2"}}, 4, piruntime.ModeBuild},
+		{"another session", func() sandboxws.Prompt { other := "other-conv"; return turnCmd(&other) }, nil, 5, piruntime.ModeBuild},
+	}
+	for _, s := range steps {
+		if s.keys != nil {
+			r.mu.Lock()
+			r.keys = s.keys
+			r.mu.Unlock()
+		}
+		events, _, err := r.run(t, context.Background(), s.cmd())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ec := lastComplete(t, events); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+			t.Fatalf("%s: %+v", s.name, ec)
+		}
+		procs := r.procs()
+		if len(procs) != s.procs {
+			t.Fatalf("%s: %d processes, want %d", s.name, len(procs), s.procs)
+		}
+		last := procs[len(procs)-1]
+		tools, _ := piruntime.ToolsFor(s.mode)
+		if last.cfg.Profile.Mode != s.mode || strings.Join(last.cfg.Profile.Tools, ",") != strings.Join(tools, ",") {
+			t.Errorf("%s: process mode %s tools %v", s.name, last.cfg.Profile.Mode, last.cfg.Profile.Tools)
+		}
+		for _, p := range procs[:len(procs)-1] {
+			if !p.isStopped() {
+				t.Errorf("%s: a replaced process was not stopped", s.name)
+			}
+		}
+	}
+	if got := r.procs()[3].cfg.Environment.APIKeys; len(got) != 1 || got[0].Key != "k2" {
+		t.Errorf("the process after the key change got %v", got)
+	}
+}
+
+// TestStartTurn_RefusedBeforeAnythingIsSent: a capability pi does not
+// declare, a model pi refuses, a prompt queued or handled, each end the
+// turn failed naming why; the capability refusal starts no process.
+func TestStartTurn_RefusedBeforeAnythingIsSent(t *testing.T) {
+	tests := []struct {
+		name   string
+		opt    func(*Config)
+		edit   func(*fakeProc)
+		reason string
+		spawns int
+	}{
+		{"a sentinel fix", func(c *Config) { c.CapabilityRestricted = true }, nil, "this session's runtime `pi` does not declare `sentinel_fix_restriction`", 0},
+		{"no model", func(c *Config) { c.DefaultModel = "" }, nil, "names no provider/model", 0},
+		{"a refused model", nil, func(f *fakeProc) { f.setModelErr = errors.New("Model not found") }, "model anthropic/claude-haiku-4-5 at effort \"\" was refused", 1},
+		{"a queued prompt", nil, func(f *fakeProc) { f.disposition = "queued" }, reasonQueued, 1},
+		{"a handled prompt", nil, func(f *fakeProc) { f.disposition = "handled" }, reasonHandled, 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var opts []func(*Config)
+			if tc.opt != nil {
+				opts = append(opts, tc.opt)
+			}
+			r := newFakeRig(t, okScript, opts...)
+			r.edit = tc.edit
+			events, _, err := r.run(t, context.Background(), turnCmd(nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ec := lastComplete(t, events)
+			if ec.Outcome != sandboxws.ExecutionCompleteOutcomeFailed || ec.Reason == nil || !strings.Contains(*ec.Reason, tc.reason) {
+				t.Errorf("execution_complete = %+v (%v), want failed naming %q", ec, ec.Reason, tc.reason)
+			}
+			if got := len(r.procs()); got != tc.spawns {
+				t.Errorf("%d processes, want %d", got, tc.spawns)
+			}
+		})
+	}
+}
+
+// TestStartTurn_Stop: Stop aborts the turn, which ends cancelled; a pi
+// that does not answer the abort is stopped, and the turn still ends
+// cancelled.
+func TestStartTurn_Stop(t *testing.T) {
+	for _, hangs := range []bool{false, true} {
+		t.Run(map[bool]string{false: "abort answered", true: "abort unanswered"}[hangs], func(t *testing.T) {
+			started := make(chan struct{})
+			r := newFakeRig(t, func(string) []string {
+				close(started)
+				return []string{assistantStart}
+			})
+			r.edit = func(f *fakeProc) { f.abortHangs = hangs }
+			var g errgroup.Group
+			g.Go(func() error {
+				<-started
+				for !r.adapter.hasProcess() {
+					time.Sleep(time.Millisecond)
+				}
+				return r.adapter.Stop(context.Background(), sandboxws.Stop{})
+			})
+			events, _, err := r.run(t, context.Background(), turnCmd(nil))
+			if err != nil || g.Wait() != nil {
+				t.Fatal(err)
+			}
+			if ec := lastComplete(t, events); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCancelled || ec.Interruption != nil {
+				t.Errorf("execution_complete = %+v, want cancelled with no interruption", ec)
+			}
+		})
+	}
+}
+
+// TestStartTurn_Shutdown: a turn whose context ends (the sandbox agent
+// stopping) ends cancelled with interruption sandbox_stopping, the spend
+// of a message that never ended recorded unpriced first, and StartTurn
+// returns the context's error.
+func TestStartTurn_Shutdown(t *testing.T) {
+	started := make(chan struct{})
+	r := newFakeRig(t, func(string) []string {
+		defer close(started)
+		return []string{assistantStart, `{"type":"message_update","usage":{"input":40,"output":3,"cacheRead":0,"cacheWrite":0,"totalTokens":43,"cost":{"total":0.2}},"assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"par"}}`}
+	})
+	r.edit = func(f *fakeProc) { f.abortHangs = true }
+	ctx, cancel := context.WithCancel(context.Background())
+	var g errgroup.Group
+	g.Go(func() error {
+		<-started
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+		return nil
+	})
+	events, _, err := r.run(t, ctx, turnCmd(nil))
+	_ = g.Wait()
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("StartTurn = %v, want the context's error", err)
+	}
+	ec := lastComplete(t, events)
+	if ec.Outcome != sandboxws.ExecutionCompleteOutcomeCancelled || ec.Interruption == nil || *ec.Interruption != sandboxws.ExecutionCompleteInterruptionSandboxStopping {
+		t.Errorf("execution_complete = %+v, want cancelled with interruption sandbox_stopping", ec)
+	}
+	sf, ok := events[len(events)-2].(sandboxws.StepFinish)
+	if !ok || sf.Cost.Tokens.Input != 40 || sf.Cost.Usd != nil {
+		t.Errorf("before execution_complete: %#v, want the unended message's usage, unpriced", events[len(events)-2])
+	}
+}
+
+// TestStartTurn_ProcessDies: pi exiting mid-turn fails the turn with a
+// fixed reason, and the next turn starts a new process.
+func TestStartTurn_ProcessDies(t *testing.T) {
+	r := newFakeRig(t, nil)
+	var victim atomic.Pointer[fakeProc]
+	r.script = func(string) []string {
+		victim.Store(r.procs()[len(r.procs())-1])
+		return []string{assistantStart}
+	}
+	var g errgroup.Group
+	g.Go(func() error {
+		for victim.Load() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(20 * time.Millisecond)
+		victim.Load().die()
+		return nil
+	})
+	events, _, err := r.run(t, context.Background(), turnCmd(nil))
+	_ = g.Wait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ec := lastComplete(t, events); ec.Outcome != sandboxws.ExecutionCompleteOutcomeFailed || ec.Reason == nil || *ec.Reason != reasonExited {
+		t.Errorf("execution_complete = %+v, want failed: %s", ec, reasonExited)
+	}
+	r.script = okScript
+	events, _, err = r.run(t, context.Background(), turnCmd(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ec := lastComplete(t, events); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted || len(r.procs()) != 2 {
+		t.Errorf("the next turn: %+v on %d processes, want completed on a new one", ec, len(r.procs()))
+	}
+}
+
+// TestStartTurn_BreachOutsideATurn: usage reported once the turn has
+// ended, a prompt-cache refresh, is counted, its process stopped and
+// never reused; nothing reaches the ended turn's stream.
+func TestStartTurn_BreachOutsideATurn(t *testing.T) {
+	r := newFakeRig(t, okScript)
+	events, _, err := r.run(t, context.Background(), turnCmd(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := len(events)
+	first := r.procs()[0]
+	first.emit(`{"type":"entry_appended","entry":{"type":"usage","kind":"cache_warm","provider":"anthropic","model":"claude-haiku-4-5","usage":{"input":1000,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":1001,"cost":{"total":0.3}}}}`)
+	deadline := time.Now().Add(5 * time.Second)
+	for r.adapter.Stats().Breaches == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := r.adapter.Stats().Breaches; got != 1 {
+		t.Fatalf("breaches = %d, want 1", got)
+	}
+	if len(events) != n {
+		t.Error("the breach reached the ended turn's stream")
+	}
+	if _, _, err := r.run(t, context.Background(), turnCmd(nil)); err != nil {
+		t.Fatal(err)
+	}
+	if procs := r.procs(); len(procs) != 2 || !procs[0].isStopped() {
+		t.Errorf("after a breach: %d processes, first stopped %v; want it stopped and a new one", len(procs), procs[0].isStopped())
+	}
+}
+
+// TestStartTurn_NothingAfterComplete: records the process writes after
+// the turn's agent_settled never reach its stream: every step_finish
+// precedes execution_complete.
+func TestStartTurn_NothingAfterComplete(t *testing.T) {
+	r := newFakeRig(t, func(string) []string {
+		return []string{assistantStart, assistantEnd, settled, assistantStart, assistantEnd}
+	})
+	c := &collector{}
+	if _, err := r.adapter.StartTurn(context.Background(), turnCmd(nil), c.sink, nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.procs()[0].group.Wait()
+	time.Sleep(20 * time.Millisecond)
+	lastComplete(t, c.payloads())
+}
+
+// TestStartTurn_ModelAndEffort: the turn's own model and effort, or the
+// session's default model at the catalogue's default level (an empty
+// effort), are set before every prompt.
+func TestStartTurn_ModelAndEffort(t *testing.T) {
+	r := newFakeRig(t, okScript)
+	cmd := turnCmd(nil)
+	model, effort := "openai/gpt-5", "high"
+	cmd.Model, cmd.Effort = &model, &effort
+	if _, _, err := r.run(t, context.Background(), cmd); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r.run(t, context.Background(), turnCmd(nil)); err != nil {
+		t.Fatal(err)
+	}
+	var sets []string
+	for _, p := range r.procs() {
+		for _, c := range p.calls {
+			if strings.HasPrefix(c, "set_model") {
+				sets = append(sets, c)
+			}
+		}
+	}
+	if strings.Join(sets, "|") != "set_model openai/gpt-5@high|set_model anthropic/claude-haiku-4-5@" {
+		t.Errorf("set_model calls = %v", sets)
+	}
+}
+
+// hasProcess reports whether the adapter holds a live process.
+func (a *Adapter) hasProcess() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cur != nil
+}

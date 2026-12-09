@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -131,13 +132,66 @@ func TestHelperFakePi(t *testing.T) {
 		_, _ = out.Write(append(line, '\n'))
 		_ = out.Flush()
 	}
+	// Narvi's extension reports its mode before pi reads its first
+	// command, as pi runs session_start first.
+	status := map[string]any{"type": "extension_ui_request", "id": "status-1", "method": "setStatus", "statusKey": "narvi", "statusText": "ready:" + flag("--narvi-mode")}
+	switch os.Getenv(fakeEnvMode) {
+	case "no-ready":
+		status = nil
+	case "wrong-ready":
+		status["statusText"] = "ready:plan"
+	}
 	sc := bufio.NewScanner(os.Stdin)
-	for sc.Scan() {
+	var held [][]byte
+	if os.Getenv(fakeEnvMode) == "dialog-first" {
+		// An extension dialog, then a garbage line, before the status:
+		// as with a real extension awaiting it in session_start, nothing
+		// goes on until the dialog is answered.
+		reply(map[string]any{"type": "extension_ui_request", "id": "dialog-1", "method": "select", "title": "pick", "options": []string{"a"}})
+		_, _ = out.WriteString("not a record\n")
+		_ = out.Flush()
+		for sc.Scan() {
+			var resp map[string]any
+			if json.Unmarshal(sc.Bytes(), &resp) == nil && resp["type"] != "extension_ui_response" {
+				// A command sent meanwhile waits, as pi's own input does.
+				held = append(held, append([]byte(nil), sc.Bytes()...))
+				continue
+			}
+			if resp["type"] == "extension_ui_response" && resp["id"] == "dialog-1" {
+				if resp["cancelled"] == true {
+					reply(map[string]any{"type": "extension_ui_request", "id": "status-2", "method": "setStatus", "statusKey": "fake", "statusText": "dialog cancelled"})
+				}
+				break
+			}
+		}
+	}
+	if status != nil {
+		reply(status)
+	}
+	next := func() ([]byte, bool) {
+		if len(held) > 0 {
+			line := held[0]
+			held = held[1:]
+			return line, true
+		}
+		if sc.Scan() {
+			return sc.Bytes(), true
+		}
+		return nil, false
+	}
+	for {
+		line, ok := next()
+		if !ok {
+			break
+		}
 		var cmd map[string]any
-		if json.Unmarshal(sc.Bytes(), &cmd) != nil {
+		if json.Unmarshal(line, &cmd) != nil {
 			continue
 		}
 		kind, _ := cmd["type"].(string)
+		if kind == "extension_ui_response" {
+			continue
+		}
 		resp := map[string]any{"type": "response", "id": cmd["id"], "command": kind, "success": true}
 		reply(map[string]any{"type": "queue_update", "steering": []string{}})
 		switch kind {
@@ -208,6 +262,9 @@ func TestSpawn_ClosedStart(t *testing.T) {
 	}
 	start := readStart(t, dump)
 	cfg := f.config(fakeLayout("/unused"), testPin, "session-1", "sk-ant-A")
+	slot0 := piruntime.SlotIn(f.procDir, 0)
+	cfg.Profile.Layout.AgentDir = slot0.AgentDir()
+	cfg.Environment.Home, cfg.Environment.TmpDir = slot0.Home(), slot0.Tmp()
 	wantArgs, err := piruntime.Args(cfg.Profile)
 	if err != nil {
 		t.Fatal(err)
@@ -274,11 +331,12 @@ func TestSpawn_RefusesBeforeStarting(t *testing.T) {
 		{"a missing skill", func(_ *testing.T, f fixture, cfg *Config) {
 			cfg.Profile.Skills = []string{filepath.Join(f.root, "skills", "a", "SKILL.md")}
 		}, 0, "skill"},
-		{"no auth.json link", func(t *testing.T, f fixture, _ *Config) {
-			if err := os.Remove(filepath.Join(f.agentDir, authFileName)); err != nil {
-				t.Fatal(err)
-			}
-		}, 0, "symlink"},
+		{"a relative tools directory", func(_ *testing.T, _ fixture, cfg *Config) { cfg.ToolsDir = "tools" }, 0, "tools directory"},
+		{"no slots", func(_ *testing.T, _ fixture, cfg *Config) { cfg.Slots = nil }, 0, "no slots"},
+		{"no mode", func(_ *testing.T, _ fixture, cfg *Config) { cfg.Profile.Mode = "" }, 0, "mode"},
+		{"edit in plan mode", func(_ *testing.T, _ fixture, cfg *Config) {
+			cfg.Profile.Mode, cfg.Profile.Tools = piruntime.ModePlan, []string{"read", "edit"}
+		}, 0, "not one mode plan allows"},
 		{"another pi", func(_ *testing.T, _ fixture, cfg *Config) { cfg.Pin.PiVersion = "1.7.0" }, 2, "pi reports version"},
 		{"another Node", func(_ *testing.T, _ fixture, cfg *Config) { cfg.Pin.NodeVersion = "24.21.0" }, 1, "node reports version"},
 		{"a tool pattern", func(_ *testing.T, _ fixture, cfg *Config) { cfg.Profile.Tools = []string{"*"} }, 0, "pattern"},
@@ -304,6 +362,8 @@ func TestSpawn_NotReady(t *testing.T) {
 	tests := []struct{ mode, want string }{
 		{"exit-at-start", "did not become ready"},
 		{"other-session", `opened session "another-session"`},
+		{"no-ready", `reported "", not "ready:build"`},
+		{"wrong-ready", `reported "ready:plan", not "ready:build"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.mode, func(t *testing.T) {
@@ -399,5 +459,50 @@ func mustMkdirAll(t *testing.T, dir string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestSpawn_UnknownDialogIsCancelled: a dialog request no handler claims
+// is answered cancelled at once, so the extension that asked goes on and
+// pi becomes ready; a line that is not a record is dropped and counted;
+// a claimed dialog is left to its handler.
+func TestSpawn_UnknownDialogIsCancelled(t *testing.T) {
+	f := newFixture(t)
+	var events []string
+	var mu sync.Mutex
+	p, _, _, err := spawnFake(t, f, "dialog-first", func(cfg *Config) {
+		cfg.OnEvent = func(raw json.RawMessage) {
+			mu.Lock()
+			events = append(events, string(raw))
+			mu.Unlock()
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.State(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	dropped, cancelled := p.Counts()
+	if dropped != 1 || cancelled != 1 {
+		t.Errorf("Counts() = %d dropped, %d dialogs cancelled; want 1 and 1", dropped, cancelled)
+	}
+	if got, _ := p.rpc.status("fake"); got != "dialog cancelled" {
+		t.Errorf("the fake saw %q, want its dialog answered cancelled", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) == 0 || !strings.Contains(events[0], `"method":"select"`) {
+		t.Errorf("OnEvent saw %q, want the dialog request first", events)
+	}
+
+	claimed := 0
+	f2 := newFixture(t)
+	if _, _, _, err := spawnFake(t, f2, "dialog-first", func(cfg *Config) {
+		cfg.OnDialog = func(id, method string, _ json.RawMessage) bool { claimed++; return true }
+		cfg.Timeouts.Readiness = 2 * time.Second
+		cfg.Timeouts.StopGrace = time.Second
+	}); err == nil || claimed != 1 {
+		t.Errorf("a claimed dialog left unanswered: Spawn = %v, claimed %d; want the fake never ready and one claim", err, claimed)
 	}
 }
