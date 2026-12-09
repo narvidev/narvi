@@ -160,7 +160,10 @@ func TestReaper_SweepsOnlyDirectChildren(t *testing.T) {
 			_ = syscall.Kill(pid, syscall.SIGKILL)
 		}
 	}
-	if err := sibling.Process.Signal(syscall.Signal(0)); err != nil {
-		t.Errorf("a process of the same user outside the reaper's tree was killed: %v", err)
+	// The sibling is this test's child: killed, it would be a zombie until
+	// reaped, which a signal 0 still reaches, so ask whether it exited.
+	var ws syscall.WaitStatus
+	if pid, err := syscall.Wait4(sibling.Process.Pid, &ws, syscall.WNOHANG, nil); err == nil && pid == sibling.Process.Pid {
+		t.Errorf("a process of the same user outside the reaper's tree was killed (%v)", ws)
 	}
 }
