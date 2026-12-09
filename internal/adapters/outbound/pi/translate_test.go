@@ -3,6 +3,7 @@ package pi
 import (
 	"bufio"
 	"encoding/json"
+	"flag"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -128,7 +129,9 @@ func TestTranslate(t *testing.T) {
 	if !reflect.DeepEqual(kinds, want) {
 		t.Errorf("events = %v, want %v", kinds, want)
 	}
-	checkTimeline(t, c.payloads())
+	if stored := checkTimeline(t, c.payloads()); stored == 0 || stored != ts.spentUSD {
+		t.Errorf("stored step_finish rows add up to %v, the turn spent %v", stored, ts.spentUSD)
+	}
 	if out := ts.settleOutcome(false, "1.8.0", "sbx"); out.result != sandboxws.ExecutionCompleteOutcomeCompleted {
 		t.Errorf("outcome = %+v, want completed", out)
 	}
@@ -184,7 +187,7 @@ func TestTranslate_Records(t *testing.T) {
 		case sandboxws.Token:
 			got = append(got, "token "+e.MessageId+" "+e.Text)
 		case sandboxws.StepFinish:
-			got = append(got, "finish "+e.StepId)
+			got = append(got, "finish "+e.MessageId+" "+e.StepId)
 		case sandboxws.Warning:
 			got = append(got, "warning "+e.Message)
 		default:
@@ -196,15 +199,15 @@ func TestTranslate_Records(t *testing.T) {
 		"token msg1.p.1.t1 Hel",
 		"token msg1.p.1.t1 Hello",
 		"token msg1.p.1.t1 Hello!",
-		"finish msg1.p.1.s",
-		"finish msg1.p.r1",
-		"finish msg1.p.c1",
+		"finish msg1.p.1 msg1.p.1.s",
+		"finish msg1.p.1 msg1.p.r1",
+		"finish msg1.p.1 msg1.p.c1",
 		"warning " + overflowWarning,
 		"warning pi: compaction failed: no room",
-		"finish msg1.p.u1",
+		"finish msg1.p.1 msg1.p.u1",
 		"start msg1.p.2",
 		"token msg1.p.2.t0 orphan",
-		"finish msg1.p.2.s",
+		"finish msg1.p.2 msg1.p.2.s",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("events =\n  %q\nwant\n  %q", got, want)
@@ -212,10 +215,7 @@ func TestTranslate_Records(t *testing.T) {
 	if out := ts.settleOutcome(false, "1.8.0", "sbx-1"); out.result != sandboxws.ExecutionCompleteOutcomeCompleted {
 		t.Errorf("outcome %+v, want completed", out)
 	}
-	checkTimeline(t, c.payloads())
-	if spent := ts.spentUSD; spent != 2.5 {
-		t.Errorf("spent %v, want the five priced reports' 2.5", spent)
-	}
+	checkSpend(t, ts, c.payloads(), 2.5)
 }
 
 func f64(v float64) *float64 { return &v }
@@ -379,29 +379,53 @@ func TestCapabilities_EachHasItsBehaviour(t *testing.T) {
 	}
 }
 
-// checkTimeline replays events as the session timeline does
-// (web/src/session/timelineModel.ts): a step_start opens its step, a
+// checkTimeline replays events as the control plane stores them and the
+// session timeline then reads them, and returns the spend the stored
+// step_finish rows add up to: what the page's cost read sums
+// (web/src/session/costRollup.ts).
+//
+// The control plane stores a tool_call, tool_result or step_finish only
+// under a messageId whose step_start it stored, and drops any other
+// (appendCorrelatedEvent, internal/app/sessionactor/toolevent.go): one
+// dropped is a failure, a step_finish's spend then missing from the page
+// while turns.cost_usd counts it. The timeline
+// (web/src/session/timelineModel.ts) opens a step at its step_start; a
 // step_finish closes the step of its stepId, or else the unfinished step
-// of its messageId, and a token or tool_call lands in the open step. One
-// arriving with no step open makes the timeline invent an implicit step,
-// which is the failure. Every started step must be finished.
-func checkTimeline(t *testing.T, events []any) {
+// of its messageId -- a step not its own, whose cost it overwrites, a
+// failure -- or else is a finished step of its own; a token or tool_call
+// lands in the open step, and one arriving with no step open makes the
+// timeline invent an implicit step, a failure. Every started step must be
+// finished.
+func checkTimeline(t *testing.T, events []any) (storedUSD float64) {
 	t.Helper()
 	open := ""
+	anchored := map[string]bool{}
 	started := map[string]string{}
 	finished := map[string]bool{}
+	dropped := func(i int, kind, id, messageID string) {
+		t.Errorf("event %d: %s %s under message %s, whose step_start was never sent: the control plane drops it", i, kind, id, messageID)
+	}
 	for i, ev := range events {
 		switch e := ev.(type) {
 		case sandboxws.StepStart:
+			anchored[e.MessageId] = true
 			started[e.StepId] = e.MessageId
 			open = e.StepId
 		case sandboxws.StepFinish:
+			if !anchored[e.MessageId] {
+				dropped(i, "step_finish", e.StepId, e.MessageId)
+				continue
+			}
+			if e.Cost.Usd != nil {
+				storedUSD += *e.Cost.Usd
+			}
 			step := ""
 			if _, ok := started[e.StepId]; ok {
 				step = e.StepId
 			} else {
 				for id, msg := range started {
 					if msg == e.MessageId && !finished[id] {
+						t.Errorf("event %d: step_finish %s closes step %s, not its own", i, e.StepId, id)
 						step = id
 					}
 				}
@@ -413,9 +437,20 @@ func checkTimeline(t *testing.T, events []any) {
 			if open == step {
 				open = ""
 			}
-		case sandboxws.Token, sandboxws.ToolCall:
+		case sandboxws.ToolCall:
+			if !anchored[e.MessageId] {
+				dropped(i, "tool_call", e.CallId, e.MessageId)
+			}
 			if open == "" {
-				t.Errorf("event %d (%T) arrives with no step open: the timeline files it under an implicit step", i, ev)
+				t.Errorf("event %d (tool_call) arrives with no step open: the timeline files it under an implicit step", i)
+			}
+		case sandboxws.ToolResult:
+			if !anchored[e.MessageId] {
+				dropped(i, "tool_result", e.CallId, e.MessageId)
+			}
+		case sandboxws.Token:
+			if open == "" {
+				t.Errorf("event %d (token) arrives with no step open: the timeline files it under an implicit step", i)
 			}
 		}
 	}
@@ -423,6 +458,20 @@ func checkTimeline(t *testing.T, events []any) {
 		if !finished[id] {
 			t.Errorf("step %s never finished", id)
 		}
+	}
+	return storedUSD
+}
+
+// checkSpend checks that the spend the control plane stores is the turn's
+// whole spend: its step_finish rows add up to what turns.cost_usd counts.
+func checkSpend(t *testing.T, ts *turnState, events []any, want float64) {
+	t.Helper()
+	stored := checkTimeline(t, events)
+	ts.mu.Lock()
+	spent := ts.spentUSD
+	ts.mu.Unlock()
+	if stored != want || spent != want {
+		t.Errorf("stored step_finish rows add up to %v, the turn spent %v; want %v each", stored, spent, want)
 	}
 }
 
@@ -469,10 +518,11 @@ func TestOutcome_RetryThenRecovery(t *testing.T) {
 }
 
 // TestTranslate_StepHeldUntilItsTools: a message calling two tools has its
-// step_finish after both results, exactly once, and a tool's usage, a
-// compaction or a usage entry never closes it.
+// step_finish after both results, exactly once; a tool's usage or a usage
+// entry reported meanwhile never closes it: each waits, and follows it
+// under its message's id as a finished step of its own.
 func TestTranslate_StepHeldUntilItsTools(t *testing.T) {
-	u := `{"input":10,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":12,"cost":{"total":0.1}}`
+	u := `{"input":10,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":12,"cost":{"total":0.125}}`
 	lines := []string{
 		`{"type":"message_start","message":{"role":"assistant","content":[]}}`,
 		`{"type":"message_end","message":{"role":"assistant","provider":"anthropic","model":"claude-haiku-4-5","stopReason":"toolUse","content":[{"type":"toolCall","id":"c1","name":"read","arguments":{}},{"type":"toolCall","id":"c2","name":"ls","arguments":{}}],"usage":` + u + `}}`,
@@ -501,7 +551,7 @@ func TestTranslate_StepHeldUntilItsTools(t *testing.T) {
 		case sandboxws.StepStart:
 			got = append(got, "start "+e.StepId)
 		case sandboxws.StepFinish:
-			got = append(got, "finish "+e.StepId)
+			got = append(got, "finish "+e.MessageId+" "+e.StepId)
 		case sandboxws.ToolCall:
 			got = append(got, "call "+e.CallId)
 		case sandboxws.ToolResult:
@@ -513,11 +563,133 @@ func TestTranslate_StepHeldUntilItsTools(t *testing.T) {
 		}
 	}
 	want := []string{
-		"start msg1.p.1.s", "call c1", "call c2", "result c1", "finish msg1.p.r1", "finish msg1.p.u1", "result c2", "finish msg1.p.1.s",
-		"start msg1.p.2.s", "token", "finish msg1.p.2.s", "complete",
+		"start msg1.p.1.s", "call c1", "call c2", "result c1", "result c2",
+		"finish msg1.p.1 msg1.p.1.s", "finish msg1.p.1 msg1.p.r1", "finish msg1.p.1 msg1.p.u1",
+		"start msg1.p.2.s", "token", "finish msg1.p.2 msg1.p.2.s", "complete",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("events =\n  %q\nwant\n  %q", got, want)
 	}
-	checkTimeline(t, c.payloads())
+	checkSpend(t, ts, c.payloads(), 0.5)
+}
+
+// feed sends each JSON record line through ts.
+func feed(t *testing.T, ts *turnState, lines ...string) {
+	t.Helper()
+	for _, l := range lines {
+		var rec record
+		if err := json.Unmarshal([]byte(l), &rec); err != nil {
+			t.Fatalf("%s: %v", l, err)
+		}
+		ts.handle(rec)
+	}
+}
+
+// stepTrace is events as "start <stepId>", "finish <messageId> <stepId>",
+// "call <callId>", "result <callId>", "token" and "complete".
+func stepTrace(events []any) []string {
+	var got []string
+	for _, p := range events {
+		switch e := p.(type) {
+		case sandboxws.StepStart:
+			got = append(got, "start "+e.StepId)
+		case sandboxws.StepFinish:
+			got = append(got, "finish "+e.MessageId+" "+e.StepId)
+		case sandboxws.ToolCall:
+			got = append(got, "call "+e.CallId)
+		case sandboxws.ToolResult:
+			got = append(got, "result "+e.CallId)
+		case sandboxws.Token:
+			got = append(got, "token")
+		case sandboxws.ExecutionComplete:
+			got = append(got, "complete")
+		}
+	}
+	return got
+}
+
+// updateEvents rewrites testdata/spend.events.jsonl from the translation.
+var updateEvents = flag.Bool("update-events", false, "rewrite testdata/spend.events.jsonl from the translation")
+
+// spendRecords is a turn reporting spend at every point pi does: a
+// compaction in the prompt's preflight, before any assistant message; a
+// usage entry while a message streams; a message calling two tools; a
+// tool's usage while the other still runs; a compaction between messages;
+// and a last message.
+func spendRecords() []string {
+	u := func(total string) string {
+		return `{"input":10,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":12,"cost":{"total":` + total + `}}`
+	}
+	return []string{
+		`{"type":"compaction_end","reason":"threshold","result":{"summary":"s","usage":` + u("0.125") + `},"aborted":false,"willRetry":false}`,
+		`{"type":"message_start","message":{"role":"assistant","content":[]}}`,
+		`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Rea"}}`,
+		`{"type":"entry_appended","entry":{"type":"usage","kind":"cache_warm","provider":"anthropic","model":"claude-haiku-4-5","usage":` + u("0.25") + `}}`,
+		`{"type":"message_end","message":{"role":"assistant","provider":"anthropic","model":"claude-haiku-4-5","stopReason":"toolUse","content":[{"type":"text","text":"Reading."},{"type":"toolCall","id":"a","name":"read","arguments":{}},{"type":"toolCall","id":"b","name":"ls","arguments":{}}],"usage":` + u("0.5") + `}}`,
+		`{"type":"tool_execution_start","toolCallId":"a","toolName":"read","args":{"path":"a.txt"}}`,
+		`{"type":"tool_execution_start","toolCallId":"b","toolName":"ls","args":{}}`,
+		`{"type":"tool_execution_end","toolCallId":"a","toolName":"read","result":{"content":[]},"isError":false}`,
+		`{"type":"message_end","message":{"role":"toolResult","toolCallId":"a","usage":` + u("1") + `}}`,
+		`{"type":"tool_execution_end","toolCallId":"b","toolName":"ls","result":{"content":[]},"isError":false}`,
+		`{"type":"compaction_end","reason":"threshold","result":{"summary":"s","usage":` + u("2") + `},"aborted":false,"willRetry":false}`,
+		`{"type":"message_start","message":{"role":"assistant","content":[]}}`,
+		`{"type":"message_end","message":{"role":"assistant","provider":"anthropic","model":"claude-haiku-4-5","stopReason":"stop","content":[{"type":"text","text":"done"}],"usage":` + u("4") + `}}`,
+		`{"type":"agent_settled","aborted":false}`,
+	}
+}
+
+// spendTotal is what spendRecords' turn spends.
+const spendTotal = 7.875
+
+// TestTranslate_SpendFiledWhereTheControlPlaneStoresIt: every spend pi
+// reports in a turn is a step_finish the control plane stores, under a
+// message whose step_start it stored, and the timeline files each as a
+// finished step of its own, never closing another; the stored rows add up
+// to the turn's whole spend. Its step and tool events are
+// testdata/spend.events.jsonl, which the session actor's integration test
+// sends through the real actor
+// (TestStepCost_PiTurnStoredRowsAddUpToTheTurnCost,
+// internal/app/sessionactor).
+func TestTranslate_SpendFiledWhereTheControlPlaneStoresIt(t *testing.T) {
+	c := &collector{}
+	ts := newTurnState(testCmd(), c.sink, "anthropic", "claude-haiku-4-5")
+	feed(t, ts, spendRecords()...)
+	ts.finalize(outcome{result: sandboxws.ExecutionCompleteOutcomeCompleted})
+	want := []string{
+		"start msg1.p.c1", "finish msg1.p.c1 msg1.p.c1",
+		"start msg1.p.1.s", "token", "token", "call a", "call b", "result a", "result b",
+		"finish msg1.p.1 msg1.p.1.s", "finish msg1.p.1 msg1.p.u1", "finish msg1.p.1 msg1.p.r1",
+		"finish msg1.p.1 msg1.p.c2",
+		"start msg1.p.2.s", "token", "finish msg1.p.2 msg1.p.2.s", "complete",
+	}
+	if got := stepTrace(c.payloads()); !reflect.DeepEqual(got, want) {
+		t.Errorf("events =\n  %q\nwant\n  %q", got, want)
+	}
+	checkSpend(t, ts, c.payloads(), spendTotal)
+
+	var lines []string
+	for _, p := range c.payloads() {
+		switch p.(type) {
+		case sandboxws.StepStart, sandboxws.StepFinish, sandboxws.ToolCall, sandboxws.ToolResult:
+			raw, err := json.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines = append(lines, string(raw))
+		}
+	}
+	got := strings.Join(lines, "\n") + "\n"
+	path := filepath.Join("testdata", "spend.events.jsonl")
+	if *updateEvents {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	golden, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(golden) != got {
+		t.Errorf("%s is not what the translation emits; rerun with -update-events:\n%s", path, got)
+	}
 }

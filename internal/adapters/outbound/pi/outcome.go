@@ -86,8 +86,9 @@ func nonEmpty(s string) *string {
 	return &s
 }
 
-// finalize ends the turn once: the spend of an assistant message that
-// never ended recorded unpriced (decision 18), then the one
+// finalize ends the turn once: a step still held for its tools released,
+// the spend of an assistant message that never ended recorded unpriced
+// (decision 18), the extra steps still waiting filed, then the one
 // execution_complete. It reports whether this call ended the turn.
 func (ts *turnState) finalize(out outcome) bool {
 	ts.mu.Lock()
@@ -98,10 +99,13 @@ func (ts *turnState) finalize(out outcome) bool {
 	ts.releaseHeld()
 	if ts.cur != nil {
 		if ts.cur.lastUsage != nil {
-			ts.stepFinish(ts.cur.id, ts.cur.id+".s", stepCost(*ts.cur.lastUsage, ts.provider, ts.model, true))
+			cost := stepCost(*ts.cur.lastUsage, ts.provider, ts.model, true)
+			ts.spend(cost)
+			ts.stepFinish(ts.cur.id, ts.cur.id+".s", cost)
 		}
 		ts.cur = nil
 	}
+	ts.fileExtraSteps()
 	messageID := uuid.NewString()
 	ec := sandboxws.ExecutionComplete{
 		Type: "execution_complete", MessageId: messageID, SessionId: ts.cmd.SessionId, Gen: ts.cmd.Gen,

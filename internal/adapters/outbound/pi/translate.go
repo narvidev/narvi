@@ -101,6 +101,14 @@ type heldFinish struct {
 	open map[string]bool
 }
 
+// extraStep is spend that belongs to no assistant message's step -- a
+// tool's usage, a compaction, a usage entry -- waiting to be filed as a
+// finished step of its own (fileExtraSteps).
+type extraStep struct {
+	id   string
+	cost sandboxws.StepFinishCost
+}
+
 // turnState is one turn's translation. Every event goes to sink through
 // it, under mu, and nothing is emitted once the turn is finalized: every
 // step_finish precedes the one execution_complete, and no cost follows it.
@@ -117,6 +125,9 @@ type turnState struct {
 	cur  *assistant
 	// held is the ended message whose step_finish waits for its tools.
 	held *heldFinish
+	// extras are the extra steps reported while a step was open, filed
+	// once it has finished.
+	extras []extraStep
 	// lastID is the last assistant message's id, the messageId of the
 	// tool calls it made.
 	lastID string
@@ -126,7 +137,7 @@ type turnState struct {
 	// retryFailed is a final failed retry, retryError its error.
 	retryFailed bool
 	retryError  string
-	// compactions and toolUsages number the steps without a message id.
+	// compactions, toolUsages and usageEntries number the extra steps.
 	compactions, toolUsages, usageEntries int
 	// spentUSD is the priced spend reported so far.
 	spentUSD float64
@@ -153,11 +164,17 @@ func (ts *turnState) emit(payload any) {
 // prefix is the turn's id prefix.
 func (ts *turnState) prefix() string { return ts.cmd.MessageId + "." + ts.lane + "." }
 
-// stepFinish emits one step_finish; the caller holds mu.
-func (ts *turnState) stepFinish(messageID, stepID string, cost sandboxws.StepFinishCost) {
+// spend counts a step's priced spend in the turn's running total when pi
+// reports it, whenever its step_finish is emitted; the caller holds mu.
+func (ts *turnState) spend(cost sandboxws.StepFinishCost) {
 	if cost.Usd != nil {
 		ts.spentUSD += *cost.Usd
 	}
+}
+
+// stepFinish emits one step_finish, its spend already counted; the caller
+// holds mu.
+func (ts *turnState) stepFinish(messageID, stepID string, cost sandboxws.StepFinishCost) {
 	ts.emit(sandboxws.StepFinish{
 		Type: "step_finish", MessageId: messageID, SessionId: ts.cmd.SessionId, Gen: ts.cmd.Gen,
 		StepId: stepID, Cost: cost,
@@ -205,7 +222,8 @@ func (ts *turnState) handle(rec record) (settled, aborted bool) {
 	return false, false
 }
 
-// releaseHeld emits the held step_finish, if any; the caller holds mu.
+// releaseHeld emits the held step_finish, if any, then the extra steps
+// that waited for it; the caller holds mu.
 func (ts *turnState) releaseHeld() {
 	if ts.held == nil {
 		return
@@ -213,6 +231,46 @@ func (ts *turnState) releaseHeld() {
 	h := ts.held
 	ts.held = nil
 	ts.stepFinish(h.id, h.id+".s", h.cost)
+	ts.fileExtraSteps()
+}
+
+// addExtraStep reports spend that belongs to no assistant message's step
+// as a finished step of its own, stepID; the caller holds mu.
+func (ts *turnState) addExtraStep(stepID string, cost sandboxws.StepFinishCost) {
+	ts.spend(cost)
+	ts.extras = append(ts.extras, extraStep{id: stepID, cost: cost})
+	ts.fileExtraSteps()
+}
+
+// fileExtraSteps emits the extra steps waiting, once no step is open; the
+// caller holds mu.
+//
+// Each goes under the last assistant message's id, with its own stepId:
+// the control plane stores a step_finish only under a messageId whose
+// step_start it stored, and drops any other, so the page's cost read
+// would miss it while turns.cost_usd counts it (appendCorrelatedEvent,
+// internal/app/sessionactor/toolevent.go). It waits while a step is open
+// -- a message streaming, or one held for its tools -- because the
+// timeline pairs a step_finish whose stepId it never saw with the
+// unfinished step of its messageId: emitted then, it would close that
+// step, its cost overwritten (web/src/session/timelineModel.ts). Emitted
+// after that step's step_finish, it is a finished step of its own. Before
+// the turn's first assistant message (a compaction pi's prompt preflight
+// ran) there is no such id: it gets a step_start of its own, under its
+// own id, to anchor it.
+func (ts *turnState) fileExtraSteps() {
+	if ts.cur != nil || ts.held != nil {
+		return
+	}
+	for _, x := range ts.extras {
+		owner := ts.lastID
+		if owner == "" {
+			owner = x.id
+			ts.emit(sandboxws.StepStart{Type: "step_start", MessageId: owner, SessionId: ts.cmd.SessionId, Gen: ts.cmd.Gen, StepId: x.id})
+		}
+		ts.stepFinish(owner, x.id, x.cost)
+	}
+	ts.extras = nil
 }
 
 func (ts *turnState) messageStart(rec record) {
@@ -299,6 +357,7 @@ func (ts *turnState) messageEnd(rec record) {
 			u = *m.Usage
 		}
 		cost := stepCost(u, m.Provider, m.Model, endedWithoutUsage(m.StopReason, u))
+		ts.spend(cost)
 		if len(calls) > 0 {
 			ts.held = &heldFinish{id: ts.cur.id, cost: cost, open: calls}
 		} else {
@@ -312,15 +371,13 @@ func (ts *turnState) messageEnd(rec record) {
 		}
 		ts.last = m
 		ts.cur = nil
+		ts.fileExtraSteps()
 	case "toolResult":
 		if m.Usage == nil {
 			return
 		}
-		// A step of its own, under an id of its own, so it never closes
-		// the assistant step its tool belongs to.
 		ts.toolUsages++
-		id := ts.prefix() + "r" + strconv.Itoa(ts.toolUsages)
-		ts.stepFinish(id, id, stepCost(*m.Usage, ts.provider, ts.model, false))
+		ts.addExtraStep(ts.prefix()+"r"+strconv.Itoa(ts.toolUsages), stepCost(*m.Usage, ts.provider, ts.model, false))
 	}
 }
 
@@ -380,12 +437,11 @@ func (ts *turnState) compactionEnd(rec record) {
 	switch {
 	case hasResult:
 		ts.compactions++
-		id := ts.prefix() + "c" + strconv.Itoa(ts.compactions)
 		u := usage{}
 		if result.Usage != nil {
 			u = *result.Usage
 		}
-		ts.stepFinish(id, id, stepCost(u, ts.provider, ts.model, false))
+		ts.addExtraStep(ts.prefix()+"c"+strconv.Itoa(ts.compactions), stepCost(u, ts.provider, ts.model, false))
 		if rec.Reason == "overflow" {
 			ts.warning(overflowWarning)
 		}
@@ -402,8 +458,7 @@ func (ts *turnState) entryAppended(rec record) {
 		return
 	}
 	ts.usageEntries++
-	id := ts.prefix() + "u" + strconv.Itoa(ts.usageEntries)
-	ts.stepFinish(id, id, stepCost(*e.Usage, e.Provider, e.Model, false))
+	ts.addExtraStep(ts.prefix()+"u"+strconv.Itoa(ts.usageEntries), stepCost(*e.Usage, e.Provider, e.Model, false))
 }
 
 // usageEntryOf returns rec's usage entry, when it is an entry_appended of

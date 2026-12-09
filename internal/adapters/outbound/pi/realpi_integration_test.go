@@ -371,8 +371,9 @@ func TestRealPi_InterruptionOnShutdown(t *testing.T) {
 
 // TestRealPi_CompactionStepAndWarning: a prompt the provider refuses as
 // too long makes pi compact the conversation and retry, on its own; the
-// summary's usage is a step_finish of the turn, a warning says the
-// context overflowed, and the turn completes on the retry.
+// summary's usage is a step_finish of the turn the control plane stores,
+// a warning says the context overflowed, and the turn completes on the
+// retry.
 func TestRealPi_CompactionStepAndWarning(t *testing.T) {
 	long := strings.Repeat("History that fills the context window. ", 4000)
 	r := newRig(t, func(n int, _ pitest.Request) []map[string]any {
@@ -421,6 +422,7 @@ func TestRealPi_CompactionStepAndWarning(t *testing.T) {
 	if !warned {
 		t.Errorf("no warning %q", overflowWarning)
 	}
+	checkTimeline(t, res.events)
 }
 
 // TestRealPi_NoCacheWarmAfterSettle: on a model whose prompt cache pi
@@ -460,7 +462,8 @@ func TestRealPi_NoCacheWarmAfterSettle(t *testing.T) {
 // its preflight, which here runs a threshold compaction (the turn's model
 // has a smaller context window than the conversation fills) whose summary
 // the provider takes longer than the RPC command timeout to write; the
-// turn still runs, completes, and records the compaction's spend.
+// turn still runs, completes, and records the compaction's spend, as a step
+// the control plane stores.
 func TestRealPi_SlowCompactionBeforeThePrompt(t *testing.T) {
 	long := strings.Repeat("History that fills most of the context window. ", 4000)
 	r := newRigWithModels(t, func(n int, _ pitest.Request) []map[string]any {
@@ -505,6 +508,10 @@ func TestRealPi_SlowCompactionBeforeThePrompt(t *testing.T) {
 	if !compacted {
 		t.Errorf("no step_finish carries the compaction's usage: %+v", res.stepFinishes())
 	}
+	// The compaction ran before the turn's first assistant message: its
+	// step is anchored on a step_start of its own, or the control plane
+	// would drop it.
+	checkTimeline(t, res.events)
 }
 
 // TestRealPi_DeathMidTurnIsExited: pi killed while its turn waits on the
