@@ -27,7 +27,7 @@ func (u usage) tokens() int {
 // priced reports whether pi's generated catalogue lists provider/model
 // with a price. A model it lists unpriced (cost null: a price pi's data
 // holds as zero or below) or does not list at all is never priced, since
-// pi-ai's zero price for it must not read as free (Step 271 decision 8).
+// pi-ai's zero price for it must not read as free (docs/DECISIONS.md).
 func priced(provider, model string) bool {
 	for _, p := range modelcatalog.PiCatalog().Providers {
 		if p.ID != provider {

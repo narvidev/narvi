@@ -98,7 +98,7 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 func (b *limitedBuffer) String() string { return b.buf.String() }
 
 // Preflight runs at boot, once, the checks every spawn repeats before pi
-// starts (Step 210 decision 15): the instructions and command environment
+// starts (docs/DECISIONS.md): the instructions and command environment
 // files cfg names, and Node's and pi's versions against cfg.Pin, under
 // pi's closed environment and cfg.Credential. pi itself starts lazily, at
 // the first prompt, which names its session; an image built from another

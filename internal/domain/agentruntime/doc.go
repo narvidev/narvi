@@ -5,6 +5,6 @@
 // it at dispatch, where it cannot build an adapter; each adapter returns
 // its own row from ports.AgentRuntime.Capabilities, and a test pins the
 // two equal. A turn needing a capability its runtime does not declare is
-// refused, never silently degraded (docs/DECISIONS.md, Step 210). Pure:
+// refused, never silently degraded (docs/DECISIONS.md). Pure:
 // no I/O, no clock.
 package agentruntime

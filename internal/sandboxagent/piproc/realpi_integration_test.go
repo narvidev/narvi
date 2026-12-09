@@ -1089,12 +1089,12 @@ export default function (pi: any) {
 	}
 }
 
-// TestRealPi_StdoutInjectionIsValidated measures §2.3's item 5 of Step
-// 210's design on Linux: a command pi runs shares its user, and a Node
-// process is dumpable, so the command may write records into pi's own
-// stdout. If it can, a line that is not a record is dropped and counted,
-// and a forged readiness status changes nothing: the mode is argv, read
-// once. The test logs what it measured.
+// TestRealPi_StdoutInjectionIsValidated measures, on Linux, what the
+// design reasoned from kernel rules: a command pi runs shares its user,
+// and a Node process is dumpable, so the command may write records into
+// pi's own stdout. If it can, a line that is not a record is dropped and
+// counted, and a forged readiness status changes nothing: the mode is
+// argv, read once. The test logs what it measured.
 func TestRealPi_StdoutInjectionIsValidated(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("/proc/<pid>/fd is Linux's")

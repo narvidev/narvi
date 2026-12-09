@@ -227,7 +227,7 @@ func (b *Bridge) AdvertiseControlPlanePush() {
 
 // AdvertiseRuntimeName makes every ready this Bridge sends state name as
 // runtimeName: the agent runtime the sandbox agent built its adapter for,
-// "opencode" or "pi" (technical plan §45.3, Step 210), a fact of the
+// "opencode" or "pi" (technical plan §45.3), a fact of the
 // agent, never echoed from SESSION_CONFIG. Call it once, before Run.
 func (b *Bridge) AdvertiseRuntimeName(name string) {
 	b.runtimeName = name

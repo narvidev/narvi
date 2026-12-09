@@ -38,7 +38,7 @@ type runtimeAdapter interface {
 }
 
 // sessionRuntime is the runtime SESSION_CONFIG names (technical plan
-// §45.3, Step 210): OpenCode when agentRuntime is absent, as from every
+// §45.3): OpenCode when agentRuntime is absent, as from every
 // control plane before the key. The name is a closed enum, so a document
 // naming a runtime this agent does not know never decodes, and the boot
 // fails rather than running another runtime in its place.
@@ -50,7 +50,7 @@ func sessionRuntime(sc *sessionconfig.SessionConfig) agentruntime.Name {
 }
 
 // piDefaultModel is a pi session's default model, which its boot requires,
-// and which pi's generated catalogue must list (Step 210 decision 13).
+// and which pi's generated catalogue must list (docs/DECISIONS.md).
 func piDefaultModel(sc *sessionconfig.SessionConfig) (string, error) {
 	if sc == nil || sc.AgentRuntime == nil || sc.AgentRuntime.DefaultModel == nil || *sc.AgentRuntime.DefaultModel == "" {
 		return "", errors.New("SESSION_CONFIG.agentRuntime.defaultModel is required for a pi session")
@@ -98,7 +98,7 @@ func piOwnership(cfg boot.Config) piproc.Ownership {
 
 // piAPIKeys keeps the API-key credentials pi can be given, one per
 // provider it has a key variable for. An OAuth credential never reaches
-// pi (Step 271 decision 11), and is only logged.
+// pi (docs/DECISIONS.md), and is only logged.
 func piAPIKeys(resolved map[string]credentials.AuthValue) []piruntime.APIKey {
 	providers := make([]string, 0, len(resolved))
 	for provider := range resolved {
@@ -168,8 +168,8 @@ func piRuntimeConfig(sup *supervisor.Supervisor, cfg boot.Config, timeouts platf
 	}
 }
 
-// startPiRuntime prepares a pi session at boot (Step 210 decisions 14 and
-// 15) and returns its adapter: the default model checked against pi's
+// startPiRuntime prepares a pi session at boot (technical plan §45.3,
+// docs/DECISIONS.md) and returns its adapter: the default model checked against pi's
 // catalogue; the command environment file written with the same entries
 // OpenCode's commands got (automation env vars, sandbox secrets, cloud
 // identity, kubeconfig); the instructions written, Narvi's header alone

@@ -80,7 +80,7 @@ export interface Ready {
    */
   lifetimeRemainingSeconds?: number;
   /**
-   * The name of the agent runtime this gen's sandbox-agent built its adapter for, as that adapter names it: "opencode" or "pi" (technical plan §45.3, Step 210), sent on every ready of an agent that knows the key. A fact of the agent, never echoed from SESSION_CONFIG.agentRuntime: an agent that predates the key omits it and runs OpenCode whatever the document says. The control plane reads it on its own, leniently, and treats a value outside the pattern as not reported.
+   * The name of the agent runtime this gen's sandbox-agent built its adapter for, as that adapter names it: "opencode" or "pi" (technical plan §45.3), sent on every ready of an agent that knows the key. A fact of the agent, never echoed from SESSION_CONFIG.agentRuntime: an agent that predates the key omits it and runs OpenCode whatever the document says. The control plane reads it on its own, leniently, and treats a value outside the pattern as not reported.
    */
   runtimeName?: string;
 }

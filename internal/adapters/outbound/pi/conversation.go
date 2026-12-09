@@ -17,8 +17,8 @@ const (
 	// its messages.
 	Resumed Resolution = "resumed"
 	// NotHeld: the prompt named a conversation this sandbox does not
-	// hold, and pi silently began an empty one under its id. Step 139's
-	// amendment reports it and sends nothing; until then the turn runs
+	// hold, and pi silently began an empty one under its id. A later change
+	// reports it and sends nothing (docs/DECISIONS.md); until then the turn runs
 	// on the empty conversation, as on OpenCode.
 	NotHeld Resolution = "not_held"
 	// Live: the prompt continued the live process's own conversation.

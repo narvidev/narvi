@@ -1,7 +1,7 @@
 // Package pi implements ports.AgentRuntime on pi, the agent runtime that
-// replaces OpenCode (technical plan §45.3, D-14, Step 210), behind the same
+// replaces OpenCode (technical plan §45.3, D-14), behind the same
 // anti-corruption contract (§7): pi's RPC records in, the same AgentEvent
-// vocabulary out. Its choices are recorded in docs/DECISIONS.md (Step 210).
+// vocabulary out. Its choices are recorded in docs/DECISIONS.md.
 //
 // A turn:
 //

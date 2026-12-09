@@ -59,7 +59,7 @@ type DialogHandler func(id, method string, raw json.RawMessage) bool
 // dropped. Extension UI requests are handled on the reading goroutine
 // before onEvent sees them: a status is recorded by key, and a dialog no
 // handler claims is answered cancelled at once, since an unanswered
-// dialog blocks pi forever (Step 210 decision 16).
+// dialog blocks pi forever (docs/DECISIONS.md).
 type rpcClient struct {
 	w       io.Writer
 	writeMu sync.Mutex

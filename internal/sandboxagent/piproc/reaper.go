@@ -17,8 +17,8 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// Every pi process starts under a reaper of its own (docs/DECISIONS.md,
-// Step 210 decision 6): this binary again, re-executed with reaperArg as
+// Every pi process starts under a reaper of its own (technical plan
+// §45.3, docs/DECISIONS.md): this binary again, re-executed with reaperArg as
 // its first argument, which RunReaperIfRequested answers. The reaper runs
 // as the sandbox agent's user (root in the image), with exactly pi's
 // environment, so no SESSION_CONFIG and no bearer:
@@ -47,7 +47,7 @@ import (
 //
 // Where the kernel refuses PR_SET_CHILD_SUBREAPER (any system but Linux)
 // it runs pi plainly and says so: pi's leftovers are then not swept, the
-// residual Step 271 recorded staying open on that substrate.
+// residual docs/DECISIONS.md records staying open on that substrate.
 
 // reaperArg, as a binary's first argument, makes RunReaperIfRequested run
 // the reaper instead of returning.

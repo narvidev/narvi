@@ -157,7 +157,7 @@ func (ts *turnState) warning(text string) {
 }
 
 // handle translates one record of the turn's process (the mapping table
-// in package doc's Step 210 decisions). It reports whether the record is
+// in docs/DECISIONS.md). It reports whether the record is
 // the turn's agent_settled, aborted being its flag.
 func (ts *turnState) handle(rec record) (settled, aborted bool) {
 	ts.mu.Lock()

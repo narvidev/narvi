@@ -8,13 +8,13 @@ import "reflect"
 import "regexp"
 
 type SessionConfig struct {
-	// Technical plan §45.3 (Step 210): the agent runtime this session runs on,
-	// resolved once when the session was created and never changed for it. Genuinely
-	// OPTIONAL: absent means OpenCode, the runtime every session ran on before this
-	// key, and every document an older control plane writes. An agent that predates
-	// the key ignores it and runs OpenCode, which is why the control plane reads the
-	// runtime each gen actually built from its ready (Ready.runtimeName), never from
-	// this document.
+	// Technical plan §45.3: the agent runtime this session runs on, resolved once
+	// when the session was created and never changed for it. Genuinely OPTIONAL:
+	// absent means OpenCode, the runtime every session ran on before this key, and
+	// every document an older control plane writes. An agent that predates the key
+	// ignores it and runs OpenCode, which is why the control plane reads the runtime
+	// each gen actually built from its ready (Ready.runtimeName), never from this
+	// document.
 	AgentRuntime *SessionConfigAgentRuntime `json:"agentRuntime,omitempty,omitzero" yaml:"agentRuntime,omitempty" mapstructure:"agentRuntime,omitempty"`
 
 	// §6.4. Delivered to the sandbox as the NARVI_BOOT_MODE env var.
@@ -145,13 +145,12 @@ type SessionConfig struct {
 	SkipRepoHooks bool `json:"skipRepoHooks,omitempty,omitzero" yaml:"skipRepoHooks,omitempty" mapstructure:"skipRepoHooks,omitempty"`
 }
 
-// Technical plan §45.3 (Step 210): the agent runtime this session runs on,
-// resolved once when the session was created and never changed for it. Genuinely
-// OPTIONAL: absent means OpenCode, the runtime every session ran on before this
-// key, and every document an older control plane writes. An agent that predates
-// the key ignores it and runs OpenCode, which is why the control plane reads the
-// runtime each gen actually built from its ready (Ready.runtimeName), never from
-// this document.
+// Technical plan §45.3: the agent runtime this session runs on, resolved once when
+// the session was created and never changed for it. Genuinely OPTIONAL: absent
+// means OpenCode, the runtime every session ran on before this key, and every
+// document an older control plane writes. An agent that predates the key ignores
+// it and runs OpenCode, which is why the control plane reads the runtime each gen
+// actually built from its ready (Ready.runtimeName), never from this document.
 type SessionConfigAgentRuntime struct {
 	// The "provider/model" a turn runs on when it names no model, for a runtime that
 	// has no default of its own to fall back on: required for pi, whose agent refuses

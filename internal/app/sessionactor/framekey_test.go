@@ -106,7 +106,7 @@ var runtimeNameValues = []string{
 }
 
 // TestDecodeReady_AnyRuntimeNameKeepsTheFrame: a ready's runtimeName can
-// never cost it its capabilities (technical plan §45.3, Step 210): whatever
+// never cost it its capabilities (technical plan §45.3): whatever
 // the key holds, under its own name or in another case, beside a
 // lifetimeRemainingSeconds or not, the frame decodes field for field as
 // the same frame without the key does. The generated decode itself

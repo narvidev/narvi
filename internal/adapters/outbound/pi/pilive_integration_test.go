@@ -22,7 +22,7 @@ import (
 // liveMarker is the word the fixture file holds and the model must read.
 const liveMarker = "NARVI-LIVE-ADAPTER-41c7"
 
-// TestPiLive_AdapterPlanAndBuildTurns is Step 210's live turn, run only by
+// TestPiLive_AdapterPlanAndBuildTurns is the adapter's live turn, run only by
 // .github/workflows/pi-live.yml: on a current Claude model and a current
 // GPT model from pi's generated catalogue, with real keys, one plan-mode
 // turn and one build turn through this adapter, on one conversation, each

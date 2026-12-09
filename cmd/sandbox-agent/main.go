@@ -191,7 +191,7 @@ func main() {
 	// Then pi's reaper: every pi process starts under this binary
 	// re-executed as its child subreaper, and that child must run the
 	// reaper and exit here (piproc.RunReaperIfRequested, technical plan
-	// §45.3, Step 210).
+	// §45.3).
 	piproc.RunReaperIfRequested(os.Args)
 
 	// A bare-bones dispatch, not a flag-parsing library, mirroring
@@ -1388,7 +1388,7 @@ func newSessionCommands(ctx context.Context, logger *slog.Logger, cfg boot.Confi
 	// §30.4), which every ready says.
 	bridge.AdvertiseControlPlanePush()
 	// Every ready states the runtime this agent built its adapter for
-	// (technical plan §45.3, Step 210), a fact of the agent, never echoed
+	// (technical plan §45.3), a fact of the agent, never echoed
 	// from SESSION_CONFIG.
 	if adapter != nil {
 		bridge.AdvertiseRuntimeName(adapter.RuntimeName())
@@ -1575,7 +1575,7 @@ func run() error {
 	// openCodeAdapter is agentRuntime when the session runs on OpenCode,
 	// nil otherwise: only OpenCode takes the oauth-kind credentials PUT
 	// below; on pi only API keys ever reach the runtime (technical plan
-	// §45.3, Step 210).
+	// §45.3).
 	var openCodeAdapter *opencode.Adapter
 	// runtimeName is the runtime SESSION_CONFIG names, OpenCode when it
 	// names none.
@@ -1888,7 +1888,7 @@ func run() error {
 		// /auth/{providerID} call once bridge exists (§29.6).
 		//
 		// A pi session fetches its API keys before every turn instead
-		// (startPiRuntime, technical plan §45.3, Step 210), and never takes
+		// (startPiRuntime, technical plan §45.3), and never takes
 		// an oauth-kind credential.
 		var providerCredentialEnv []string
 		if runtimeName == agentruntime.OpenCode {
@@ -1948,7 +1948,7 @@ func run() error {
 
 		switch runtimeName {
 		case agentruntime.Pi:
-			// Technical plan §45.3, Step 210: pi starts lazily, at the
+			// Technical plan §45.3: pi starts lazily, at the
 			// first prompt; the boot writes its command environment file
 			// (the same entries OpenCode's commands get, without OpenCode's
 			// configuration) and its instructions, and runs the preflight.
@@ -2436,7 +2436,7 @@ func run() error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), timeouts.SupervisorShutdownTimeout)
 	defer cancel()
 	// The agent runtime's adapter is closed first (technical plan §45.3,
-	// Step 210): on pi it stops every pi process through its own reaper,
+	// §45.3): on pi it stops every pi process through its own reaper,
 	// which sweeps the commands pi left running; StopAll below would
 	// instead SIGTERM each reaper, then SIGKILL it after
 	// ProcessStopGracePeriod, before its sweep could finish. Closing an
@@ -3067,7 +3067,7 @@ func runBootSequence(
 			return fmt.Errorf("write AGENTS.md: %w", err)
 		}
 		// pi reads no AGENTS.md (--no-context-files): the same manifest
-		// goes into its instructions (technical plan §45.3, Step 210).
+		// goes into its instructions (technical plan §45.3).
 		if onManifest != nil {
 			if err := onManifest(gitclone.RenderAgentsManifest(manifestInput, degradeNotes)); err != nil {
 				return fmt.Errorf("write the manifest into the runtime's instructions: %w", err)

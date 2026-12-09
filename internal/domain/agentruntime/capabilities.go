@@ -13,7 +13,7 @@ type Name string
 
 // The agent runtimes this release knows.
 const (
-	// OpenCode is the runtime every session runs on until Step 272.
+	// OpenCode is the runtime every session runs on until the flip.
 	OpenCode Name = "opencode"
 	// Pi is the runtime that replaces it (technical plan §45.3, D-14).
 	Pi Name = "pi"
@@ -88,10 +88,10 @@ func apiKeyOnly() map[providercredential.Provider][]providercredential.Kind {
 // declared is the table. OpenCode declares everything but skills, and
 // accepts the ChatGPT link (§29) for openai. pi declares what its adapter
 // implements so far, and accepts API keys only: OAuth credentials never
-// reach it (Step 271). sub_tasks and sentinel_fix_restriction join pi's
-// row with the pull requests that build them (Step 210 (b) and (c));
-// skills is Step 290's, and the review capabilities come from Step 279's
-// engine, never from this adapter.
+// reach it. sub_tasks and sentinel_fix_restriction join pi's row with
+// the changes that build them; skills joins once a session loads skills
+// (§46.2), and the review capabilities come from the review engine's
+// passes on pi, never from this adapter.
 func declared() map[Name]Capabilities {
 	openCodeProviders := apiKeyOnly()
 	openCodeProviders[providercredential.ProviderOpenAI] = []providercredential.Kind{providercredential.KindAPIKey, providercredential.KindOAuth}

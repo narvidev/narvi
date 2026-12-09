@@ -560,7 +560,7 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 				readyAdvertisesPromptReceipt(cmd.Raw), readyAdvertisesReviewCheckout(cmd.Raw), readyAdvertisesSkipRepoHooks(cmd.Raw), readyAdvertisesControlPlanePush(cmd.Raw), readyStatedMaxFrameBytes(cmd.Raw)); err != nil {
 				return fmt.Errorf("sessionactor: record the ready: %w", err)
 			}
-			// Technical plan §45.3 (Step 210): the runtime the gen's agent
+			// Technical plan §45.3: the runtime the gen's agent
 			// built its adapter for, read leniently and only logged:
 			// recording it per gen and gating dispatch on it is the
 			// runtime choice's own change.

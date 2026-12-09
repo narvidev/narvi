@@ -33,7 +33,7 @@ const (
 	// with it; decodeExecutionComplete decodes without it.
 	interruptionKey = "interruption"
 	// runtimeNameKey is ready's runtimeName (contracts 1.38.0, technical
-	// plan §45.3, Step 210), read by reportedRuntimeName. The generated
+	// plan §45.3), read by reportedRuntimeName. The generated
 	// type binds it to a pattern, so a generated decode refuses a value
 	// outside it, and the whole ready with it; decodeReady decodes
 	// without it.
@@ -121,8 +121,8 @@ func decodeReady(raw json.RawMessage) (sandboxws.Ready, error) {
 // null, empty, not a string or outside the pattern, which reads as not
 // reported, never as a runtime the agent does not name. An agent that
 // predates the key reports none, and runs OpenCode. Nothing records it
-// yet: Step 210's second pull request records it per gen and gates
-// dispatch on it.
+// yet: the runtime choice records it per gen and gates dispatch on
+// it.
 func reportedRuntimeName(raw json.RawMessage) (string, bool) {
 	var frame struct {
 		RuntimeName json.RawMessage `json:"runtimeName"`

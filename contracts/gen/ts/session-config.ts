@@ -107,7 +107,7 @@ export interface SessionConfig {
     treeId: string;
   }[];
   /**
-   * Technical plan §45.3 (Step 210): the agent runtime this session runs on, resolved once when the session was created and never changed for it. Genuinely OPTIONAL: absent means OpenCode, the runtime every session ran on before this key, and every document an older control plane writes. An agent that predates the key ignores it and runs OpenCode, which is why the control plane reads the runtime each gen actually built from its ready (Ready.runtimeName), never from this document.
+   * Technical plan §45.3: the agent runtime this session runs on, resolved once when the session was created and never changed for it. Genuinely OPTIONAL: absent means OpenCode, the runtime every session ran on before this key, and every document an older control plane writes. An agent that predates the key ignores it and runs OpenCode, which is why the control plane reads the runtime each gen actually built from its ready (Ready.runtimeName), never from this document.
    */
   agentRuntime?: {
     /**

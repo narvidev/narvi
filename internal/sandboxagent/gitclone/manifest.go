@@ -18,7 +18,7 @@ const agentsManifestFilename = "AGENTS.md"
 // primary/secondary -- then degradeNotes, if any. WriteAgentsManifest
 // writes it as workspaceDir/AGENTS.md, which OpenCode reads; pi, which
 // starts with --no-context-files, gets the same text appended to its
-// instructions file (Step 210).
+// instructions file (technical plan §45.3).
 //
 // This exact markdown shape is this Step's own invented, documented
 // convention: no contracts/ schema governs it, exactly like §14.2

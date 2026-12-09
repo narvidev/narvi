@@ -4,8 +4,8 @@
 # never for a fork's pull request. On a current Claude model and a current
 # GPT model from pi's generated catalogue, each asked for one read of a
 # fixture file: first one turn on pi's closed profile with the tools read
-# and the mcp__ entry and no bash (Step 271), then one plan-mode turn and
-# one build turn through the pi adapter (Step 210), whose mode allowlists
+# and the mcp__ entry and no bash, then one plan-mode turn and one build
+# turn through the pi adapter, whose mode allowlists
 # both carry bash, as every session turn's does; their prompts ask for a
 # read only. Without both keys the job says so and passes.
 name: pi-live
