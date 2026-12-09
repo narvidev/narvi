@@ -11,6 +11,12 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
+// leaderExitEnv makes this test binary, started with it, play a process
+// whose main thread exits while another thread keeps running (Linux): its
+// /proc stat then reads 'Z' although it is alive, and it cannot be reaped
+// until its last thread exits.
+const leaderExitEnv = "NARVI_PI_TEST_LEADER_EXIT"
+
 func init() {
 	if os.Getenv(leaderExitEnv) == "1" {
 		// The main goroutine stays on the main thread, the thread-group

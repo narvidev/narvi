@@ -10,12 +10,6 @@ import (
 	"github.com/narvidev/narvi/piruntime"
 )
 
-// leaderExitEnv makes this test binary, started with it, play a process
-// whose main thread exits while another thread keeps running (Linux): its
-// /proc stat then reads 'Z' although it is alive, and it cannot be reaped
-// until its last thread exits.
-const leaderExitEnv = "NARVI_PI_TEST_LEADER_EXIT"
-
 // TestMain lets this package's test binary run pi's reaper, which Spawn
 // re-executes this binary as: without it, that child would run the whole
 // test suite instead.
