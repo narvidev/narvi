@@ -10,6 +10,35 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.38.0]
+
+### session-config/v1/session-config.schema.json
+
+- Added (technical plan §45.3, Step 210): `SessionConfig.agentRuntime`,
+  an optional object, closed, `{name, defaultModel}`: `name` is required
+  and the closed enum `["opencode", "pi"]`, the runtime the session runs
+  on; `defaultModel` is an optional `"provider/model"` string, pattern
+  `^[a-z][a-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._:-]*$`, the model a turn naming
+  none runs on, which an agent booting pi requires and checks against
+  pi's generated catalogue. Absent means OpenCode, as every document an
+  older control plane writes; an agent that predates the key ignores it
+  and runs OpenCode, and one that does not know a name refuses to boot.
+  No control plane sends it yet (Step 210's second pull request will). A
+  property added, not required: MINOR (COMPATIBILITY.md, row 2).
+
+### sandbox-ws/v1/events.schema.json
+
+- Added (technical plan §45.3, Step 210): `Ready.runtimeName`, a
+  string, pattern `^[a-z][a-z0-9-]{0,31}$` (the snapshot provenance's),
+  not required: the name of the runtime the agent built its adapter for,
+  `"opencode"` or `"pi"`, a fact of the agent and never echoed from
+  `SESSION_CONFIG`. The control plane strips it before the generated
+  decode and reads it on its own, leniently, as it reads
+  `lifetimeRemainingSeconds`; a value outside the pattern reads as not
+  reported. Absent on an agent built before this release, which runs
+  OpenCode. A property added, not required: MINOR (COMPATIBILITY.md,
+  row 2).
+
 ## [1.37.0]
 
 ### sandbox-ws/v1/events.schema.json
