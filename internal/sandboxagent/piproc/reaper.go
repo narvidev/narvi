@@ -192,22 +192,22 @@ func runReaper(args []string, stderr io.Writer) int {
 	// before pi is forked.
 	subreaperErr := becomeSubreaper()
 
-	proc, err := os.StartProcess(cfg.argv[0], cfg.argv, &os.ProcAttr{
-		Env:   os.Environ(),
-		Files: []*os.File{os.Stdin, os.Stdout, os.Stderr},
-		Sys:   piSysProcAttr(cfg.credential()),
-	})
+	pid, oomErr, err := startThenProtect(func() (int, error) {
+		proc, err := os.StartProcess(cfg.argv[0], cfg.argv, &os.ProcAttr{
+			Env:   os.Environ(),
+			Files: []*os.File{os.Stdin, os.Stdout, os.Stderr},
+			Sys:   piSysProcAttr(cfg.credential()),
+		})
+		if err != nil {
+			return 0, err
+		}
+		return proc.Pid, nil
+	}, protectFromOOM)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "%scould not start pi: %v\n", reaperStderrPrefix, err)
-		report("%s pi=0 subreaper=%s oom=%s", reaperStartLine, outcomeWord(subreaperErr), outcomeWord(errNotStarted))
+		report("%s pi=0 subreaper=%s oom=%s", reaperStartLine, outcomeWord(subreaperErr), outcomeWord(oomErr))
 		return reaperExitStart
 	}
-	// After the fork, never before: a fork copies oom_score_adj (and the
-	// floor a privileged lowering sets), so lowering it first would leave
-	// pi and every command it runs unkillable by the OOM killer, which
-	// would then take the sandbox agent instead.
-	oomErr := protectFromOOM()
-	pid := proc.Pid
 	report("%s pi=%d subreaper=%s oom=%s", reaperStartLine, pid, outcomeWord(subreaperErr), outcomeWord(oomErr))
 	if subreaperErr != nil {
 		_, _ = fmt.Fprintf(stderr, "%snot a child subreaper (%v): pi's leftovers will not be swept\n", reaperStderrPrefix, subreaperErr)
@@ -269,6 +269,21 @@ func runReaper(args []string, stderr io.Writer) int {
 
 // errNotStarted is the OOM protection's outcome when pi never started.
 var errNotStarted = errors.New("pi did not start")
+
+// startThenProtect starts pi with start, then lowers the reaper's own OOM
+// score with protect: after the fork, never before. A fork copies
+// oom_score_adj (and the floor a privileged lowering sets), so lowering it
+// first would leave pi and every command it runs unkillable by the OOM
+// killer, which would then take the sandbox agent instead. When pi does
+// not start, protect is not called and the OOM outcome is errNotStarted.
+// It returns pi's pid, protect's outcome and start's error.
+func startThenProtect(start func() (int, error), protect func() error) (pid int, oomErr, err error) {
+	pid, err = start()
+	if err != nil {
+		return 0, errNotStarted, err
+	}
+	return pid, protect(), nil
+}
 
 // outcomeWord is "ok" for a nil error, "unavailable" otherwise.
 func outcomeWord(err error) string {

@@ -2,6 +2,7 @@ package piproc
 
 import (
 	"bufio"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -168,5 +169,48 @@ func TestReaper_SweepsOnlyDirectChildren(t *testing.T) {
 	var ws syscall.WaitStatus
 	if pid, err := syscall.Wait4(sibling.Process.Pid, &ws, syscall.WNOHANG, nil); err == nil && pid == sibling.Process.Pid {
 		t.Errorf("a process of the same user outside the reaper's tree was killed (%v)", ws)
+	}
+}
+
+// TestReaper_ForksPiBeforeProtectingItself: the reaper lowers its own OOM
+// score only once pi is forked, so pi does not inherit the lowered score,
+// and not at all when pi did not start. It holds the order on any host,
+// unprivileged: TestReaper_PiKeepsItsOOMScore checks its effect on Linux,
+// which only a reaper with CAP_SYS_RESOURCE, able to lower its score, can
+// show.
+func TestReaper_ForksPiBeforeProtectingItself(t *testing.T) {
+	refused := errors.New("no such file")
+	denied := errors.New("permission denied")
+	tests := []struct {
+		name               string
+		startErr, protects error
+		wantCalls          string
+		wantPid            int
+		wantOOM            error
+	}{
+		{"pi started, the score lowered", nil, nil, "start protect", 4242, nil},
+		{"pi started, the score left (no privilege)", nil, denied, "start protect", 4242, denied},
+		{"pi did not start", refused, nil, "start", 0, errNotStarted},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			pid, oomErr, err := startThenProtect(func() (int, error) {
+				calls = append(calls, "start")
+				if tc.startErr != nil {
+					return 0, tc.startErr
+				}
+				return 4242, nil
+			}, func() error {
+				calls = append(calls, "protect")
+				return tc.protects
+			})
+			if got := strings.Join(calls, " "); got != tc.wantCalls {
+				t.Errorf("calls %q, want %q: the score is lowered only once pi is forked", got, tc.wantCalls)
+			}
+			if pid != tc.wantPid || !errors.Is(oomErr, tc.wantOOM) || !errors.Is(err, tc.startErr) {
+				t.Errorf("startThenProtect = %d, %v, %v; want %d, %v, %v", pid, oomErr, err, tc.wantPid, tc.wantOOM, tc.startErr)
+			}
+		})
 	}
 }

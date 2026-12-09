@@ -50,8 +50,10 @@ func TestReaper_SweepsAProcessWhoseMainThreadExited(t *testing.T) {
 // TestReaper_PiKeepsItsOOMScore: pi is forked before the reaper lowers its
 // own oom_score_adj, so pi, and every command it starts, keeps the score it
 // inherited and stays killable by the OOM killer; the reaper alone is
-// protected. The reaper can lower its score only with CAP_SYS_RESOURCE;
-// without it the test still checks that pi's score is the inherited one.
+// protected. The reaper can lower its score only with CAP_SYS_RESOURCE:
+// without it, pi's score is the inherited one whatever the order, so this
+// test pins the effect only on a privileged host, and
+// TestReaper_ForksPiBeforeProtectingItself pins the order on every host.
 func TestReaper_PiKeepsItsOOMScore(t *testing.T) {
 	own, err := os.ReadFile("/proc/self/oom_score_adj")
 	if err != nil {
