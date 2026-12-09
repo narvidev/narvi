@@ -30,7 +30,10 @@ type fakeProc struct {
 	setModelErr error
 	disposition string
 	abortHangs  bool
-	stopped     bool
+	// streamOnly makes die end the stream while the process still runs,
+	// as a record over the bound or a closed stdout does.
+	streamOnly bool
+	stopped    bool
 	done        chan struct{}
 	closeOnce   sync.Once
 	group       errgroup.Group
@@ -113,6 +116,12 @@ func (f *fakeProc) die() { f.closeOnce.Do(func() { close(f.done) }) }
 func (f *fakeProc) Done() <-chan struct{} { return f.done }
 
 func (f *fakeProc) Exited() (supervisor.ExitResult, bool) {
+	f.mu.Lock()
+	running := f.streamOnly && !f.stopped
+	f.mu.Unlock()
+	if running {
+		return supervisor.ExitResult{}, false
+	}
 	select {
 	case <-f.done:
 		return supervisor.ExitResult{}, true
@@ -406,6 +415,43 @@ func TestStartTurn_ProcessDies(t *testing.T) {
 	}
 	if ec := lastComplete(t, events); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted || len(r.procs()) != 2 {
 		t.Errorf("the next turn: %+v on %d processes, want completed on a new one", ec, len(r.procs()))
+	}
+}
+
+// TestStartTurn_StreamEndsWhileRunning: pi's output ending while pi still
+// runs (a record over the bound, a closed stdout) is fatal to the process:
+// it is stopped, and the turn fails with a fixed reason.
+func TestStartTurn_StreamEndsWhileRunning(t *testing.T) {
+	r := newFakeRig(t, nil)
+	var victim atomic.Pointer[fakeProc]
+	r.edit = func(f *fakeProc) { f.streamOnly = true }
+	r.script = func(string) []string {
+		victim.Store(r.procs()[len(r.procs())-1])
+		return []string{assistantStart}
+	}
+	var g errgroup.Group
+	g.Go(func() error {
+		for victim.Load() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(20 * time.Millisecond)
+		victim.Load().die()
+		return nil
+	})
+	events, _, err := r.run(context.Background(), t, turnCmd(nil))
+	_ = g.Wait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ec := lastComplete(t, events); ec.Outcome != sandboxws.ExecutionCompleteOutcomeFailed || ec.Reason == nil || *ec.Reason != reasonStreamEnded {
+		t.Errorf("execution_complete = %+v, want failed: %s", ec, reasonStreamEnded)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !victim.Load().isStopped() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !victim.Load().isStopped() {
+		t.Error("a process whose stream ended while it ran was not stopped")
 	}
 }
 
