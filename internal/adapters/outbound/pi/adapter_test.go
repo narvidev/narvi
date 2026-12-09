@@ -173,7 +173,7 @@ func (r *fakeRig) procs() []*fakeProc {
 	return append([]*fakeProc(nil), r.spawned...)
 }
 
-func (r *fakeRig) run(t *testing.T, ctx context.Context, cmd sandboxws.Prompt) ([]any, string, error) {
+func (r *fakeRig) run(ctx context.Context, t *testing.T, cmd sandboxws.Prompt) ([]any, string, error) {
 	t.Helper()
 	c := &collector{}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -218,7 +218,7 @@ func turnCmd(conversation *string) sandboxws.Prompt {
 // new process on the session, the previous one stopped first.
 func TestStartTurn_ProcessReuse(t *testing.T) {
 	r := newFakeRig(t, okScript)
-	_, conv, err := r.run(t, context.Background(), turnCmd(nil))
+	_, conv, err := r.run(context.Background(), t, turnCmd(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestStartTurn_ProcessReuse(t *testing.T) {
 			r.keys = s.keys
 			r.mu.Unlock()
 		}
-		events, _, err := r.run(t, context.Background(), s.cmd())
+		events, _, err := r.run(context.Background(), t, s.cmd())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -293,7 +293,7 @@ func TestStartTurn_RefusedBeforeAnythingIsSent(t *testing.T) {
 			}
 			r := newFakeRig(t, okScript, opts...)
 			r.edit = tc.edit
-			events, _, err := r.run(t, context.Background(), turnCmd(nil))
+			events, _, err := r.run(context.Background(), t, turnCmd(nil))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -328,7 +328,7 @@ func TestStartTurn_Stop(t *testing.T) {
 				}
 				return r.adapter.Stop(context.Background(), sandboxws.Stop{})
 			})
-			events, _, err := r.run(t, context.Background(), turnCmd(nil))
+			events, _, err := r.run(context.Background(), t, turnCmd(nil))
 			if err != nil || g.Wait() != nil {
 				t.Fatal(err)
 			}
@@ -358,7 +358,7 @@ func TestStartTurn_Shutdown(t *testing.T) {
 		cancel()
 		return nil
 	})
-	events, _, err := r.run(t, ctx, turnCmd(nil))
+	events, _, err := r.run(ctx, t, turnCmd(nil))
 	_ = g.Wait()
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("StartTurn = %v, want the context's error", err)
@@ -391,7 +391,7 @@ func TestStartTurn_ProcessDies(t *testing.T) {
 		victim.Load().die()
 		return nil
 	})
-	events, _, err := r.run(t, context.Background(), turnCmd(nil))
+	events, _, err := r.run(context.Background(), t, turnCmd(nil))
 	_ = g.Wait()
 	if err != nil {
 		t.Fatal(err)
@@ -400,7 +400,7 @@ func TestStartTurn_ProcessDies(t *testing.T) {
 		t.Errorf("execution_complete = %+v, want failed: %s", ec, reasonExited)
 	}
 	r.script = okScript
-	events, _, err = r.run(t, context.Background(), turnCmd(nil))
+	events, _, err = r.run(context.Background(), t, turnCmd(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +414,7 @@ func TestStartTurn_ProcessDies(t *testing.T) {
 // never reused; nothing reaches the ended turn's stream.
 func TestStartTurn_BreachOutsideATurn(t *testing.T) {
 	r := newFakeRig(t, okScript)
-	events, _, err := r.run(t, context.Background(), turnCmd(nil))
+	events, _, err := r.run(context.Background(), t, turnCmd(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +431,7 @@ func TestStartTurn_BreachOutsideATurn(t *testing.T) {
 	if len(events) != n {
 		t.Error("the breach reached the ended turn's stream")
 	}
-	if _, _, err := r.run(t, context.Background(), turnCmd(nil)); err != nil {
+	if _, _, err := r.run(context.Background(), t, turnCmd(nil)); err != nil {
 		t.Fatal(err)
 	}
 	if procs := r.procs(); len(procs) != 2 || !procs[0].isStopped() {
@@ -463,10 +463,10 @@ func TestStartTurn_ModelAndEffort(t *testing.T) {
 	cmd := turnCmd(nil)
 	model, effort := "openai/gpt-5", "high"
 	cmd.Model, cmd.Effort = &model, &effort
-	if _, _, err := r.run(t, context.Background(), cmd); err != nil {
+	if _, _, err := r.run(context.Background(), t, cmd); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := r.run(t, context.Background(), turnCmd(nil)); err != nil {
+	if _, _, err := r.run(context.Background(), t, turnCmd(nil)); err != nil {
 		t.Fatal(err)
 	}
 	var sets []string

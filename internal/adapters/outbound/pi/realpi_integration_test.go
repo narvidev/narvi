@@ -257,7 +257,7 @@ func TestRealPi_ResumeResolution(t *testing.T) {
 // come back as errors and change nothing.
 func TestRealPi_PlanModeRefusesEditWriteMCP(t *testing.T) {
 	target := "plan-target.txt"
-	r := newRig(t, func(n int, req pitest.Request) []map[string]any {
+	r := newRig(t, func(n int, _ pitest.Request) []map[string]any {
 		switch n {
 		case 0:
 			return pitest.MessageEvents("tool_use",
@@ -340,7 +340,7 @@ func TestRealPi_ModeChangeIsANewProcessOnTheSameSession(t *testing.T) {
 // spend it reported.
 func TestRealPi_InterruptionOnShutdown(t *testing.T) {
 	release := make(chan struct{})
-	r := newRig(t, func(n int, _ pitest.Request) []map[string]any {
+	r := newRig(t, func(int, pitest.Request) []map[string]any {
 		<-release
 		return pitest.TextReply("late")
 	})
@@ -372,13 +372,13 @@ func TestRealPi_InterruptionOnShutdown(t *testing.T) {
 // context overflowed, and the turn completes on the retry.
 func TestRealPi_CompactionStepAndWarning(t *testing.T) {
 	long := strings.Repeat("History that fills the context window. ", 4000)
-	r := newRig(t, func(n int, req pitest.Request) []map[string]any {
-		switch {
-		case n == 0:
+	r := newRig(t, func(n int, _ pitest.Request) []map[string]any {
+		switch n {
+		case 0:
 			return pitest.TextReply(long)
-		case n == 1:
+		case 1:
 			return pitest.HTTPError(400, "prompt is too long: 213462 tokens > 200000 maximum")
-		case n == 2:
+		case 2:
 			return pitest.MessageEventsUsing(pitest.Usage{Input: 900, Output: 70}, "end_turn", pitest.TextBlock(0, "SUMMARY OF THE CONVERSATION"))
 		default:
 			return pitest.TextReply("AFTER-COMPACTION")

@@ -499,7 +499,7 @@ func TestSpawn_UnknownDialogIsCancelled(t *testing.T) {
 	claimed := 0
 	f2 := newFixture(t)
 	if _, _, _, err := spawnFake(t, f2, "dialog-first", func(cfg *Config) {
-		cfg.OnDialog = func(id, method string, _ json.RawMessage) bool { claimed++; return true }
+		cfg.OnDialog = func(_, _ string, _ json.RawMessage) bool { claimed++; return true }
 		cfg.Timeouts.Readiness = 2 * time.Second
 		cfg.Timeouts.StopGrace = time.Second
 	}); err == nil || claimed != 1 {
