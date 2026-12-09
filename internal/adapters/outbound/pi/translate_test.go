@@ -608,6 +608,42 @@ func stepTrace(events []any) []string {
 	return got
 }
 
+// TestTranslate_HeldStepReleasedAtTheNextMessage: a message whose tool
+// never reports its end still has its step finished, with the spend that
+// waited behind it, when the next message begins, whether that message
+// starts or only ends.
+func TestTranslate_HeldStepReleasedAtTheNextMessage(t *testing.T) {
+	u := `{"input":10,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":12,"cost":{"total":0.25}}`
+	calling := []string{
+		`{"type":"message_start","message":{"role":"assistant","content":[]}}`,
+		`{"type":"message_end","message":{"role":"assistant","provider":"anthropic","model":"claude-haiku-4-5","stopReason":"toolUse","content":[{"type":"toolCall","id":"c1","name":"bash","arguments":{}}],"usage":` + u + `}}`,
+		`{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash","args":{"command":"sleep 1000"}}`,
+		`{"type":"entry_appended","entry":{"type":"usage","kind":"cache_warm","provider":"anthropic","model":"claude-haiku-4-5","usage":` + u + `}}`,
+	}
+	next := `{"type":"message_end","message":{"role":"assistant","provider":"anthropic","model":"claude-haiku-4-5","stopReason":"stop","content":[{"type":"text","text":"next"}],"usage":` + u + `}}`
+	want := []string{
+		"start msg1.p.1.s", "call c1", "finish msg1.p.1 msg1.p.1.s", "finish msg1.p.1 msg1.p.u1",
+		"start msg1.p.2.s", "token", "finish msg1.p.2 msg1.p.2.s",
+	}
+	for _, tc := range []struct {
+		name string
+		next []string
+	}{
+		{"the next message starts", []string{`{"type":"message_start","message":{"role":"assistant","content":[]}}`, next}},
+		{"the next message only ends", []string{next}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &collector{}
+			ts := newTurnState(testCmd(), c.sink, "anthropic", "claude-haiku-4-5")
+			feed(t, ts, append(append([]string(nil), calling...), tc.next...)...)
+			if got := stepTrace(c.payloads()); !reflect.DeepEqual(got, want) {
+				t.Errorf("events =\n  %q\nwant\n  %q", got, want)
+			}
+			checkSpend(t, ts, c.payloads(), 0.75)
+		})
+	}
+}
+
 // updateEvents rewrites testdata/spend.events.jsonl from the translation.
 var updateEvents = flag.Bool("update-events", false, "rewrite testdata/spend.events.jsonl from the translation")
 

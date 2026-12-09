@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,8 @@ type fakeProc struct {
 	mu          sync.Mutex
 	calls       []string
 	setModelErr error
+	// promptErr is the prompt's refusal, before any run starts.
+	promptErr   error
 	disposition string
 	abortHangs  bool
 	// streamOnly makes die end the stream while the process still runs,
@@ -58,7 +61,7 @@ func (f *fakeProc) Call(_ context.Context, cmd map[string]any) (json.RawMessage,
 	kind, _ := cmd["type"].(string)
 	f.mu.Lock()
 	f.calls = append(f.calls, kind)
-	disposition, abortHangs := f.disposition, f.abortHangs
+	disposition, abortHangs, promptErr := f.disposition, f.abortHangs, f.promptErr
 	f.mu.Unlock()
 	select {
 	case <-f.done:
@@ -67,6 +70,9 @@ func (f *fakeProc) Call(_ context.Context, cmd map[string]any) (json.RawMessage,
 	}
 	switch kind {
 	case "prompt":
+		if promptErr != nil {
+			return nil, promptErr
+		}
 		if disposition == "" {
 			disposition = "started"
 		}
@@ -643,6 +649,156 @@ func TestStartTurn_StopBeforeTheRun(t *testing.T) {
 			if want := during == "prompt"; sent != want {
 				t.Errorf("prompt sent %v, want %v", sent, want)
 			}
+		})
+	}
+}
+
+// turnInFlight returns the adapter's turn in flight, nil with none.
+func (a *Adapter) turnInFlight() *turnState {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.turn
+}
+
+// TestStartTurn_HeldStepReleasedOnFinalize: a turn that ends while a tool
+// still runs -- pi dying, or the sandbox agent shutting down -- still
+// finishes the step that called it, with the message's spend, then files
+// the spend that waited behind it, all before its execution_complete.
+func TestStartTurn_HeldStepReleasedOnFinalize(t *testing.T) {
+	u := `{"input":10,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":12,"cost":{"total":0.25}}`
+	script := func(string) []string {
+		return []string{
+			assistantStart,
+			`{"type":"message_end","message":{"role":"assistant","provider":"anthropic","model":"claude-haiku-4-5","stopReason":"toolUse","content":[{"type":"toolCall","id":"x","name":"read","arguments":{}},{"type":"toolCall","id":"y","name":"bash","arguments":{}}],"usage":` + u + `}}`,
+			`{"type":"tool_execution_start","toolCallId":"x","toolName":"read","args":{"path":"a.txt"}}`,
+			`{"type":"tool_execution_start","toolCallId":"y","toolName":"bash","args":{"command":"sleep 1000"}}`,
+			`{"type":"tool_execution_end","toolCallId":"x","toolName":"read","result":{"content":[]},"isError":false}`,
+			`{"type":"message_end","message":{"role":"toolResult","toolCallId":"x","usage":` + u + `}}`,
+		}
+	}
+	want := []string{
+		"start msg1.p.1.s", "call x", "call y", "result x",
+		"finish msg1.p.1 msg1.p.1.s", "finish msg1.p.1 msg1.p.r1", "complete",
+	}
+	for _, tc := range []struct {
+		name         string
+		dies         bool
+		outcome      sandboxws.ExecutionCompleteOutcome
+		reason       string
+		interruption bool
+	}{
+		{"pi dies mid-tool", true, sandboxws.ExecutionCompleteOutcomeFailed, reasonExited, false},
+		{"the sandbox agent shuts down mid-tool", false, sandboxws.ExecutionCompleteOutcomeCancelled, reasonShutdown, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newFakeRig(t, script)
+			r.edit = func(f *fakeProc) { f.abortHangs = true }
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var ts atomic.Pointer[turnState]
+			var g errgroup.Group
+			g.Go(func() error {
+				// Until the step is held for y, with x's usage waiting
+				// behind it; the turn is ended either way.
+				defer func() {
+					if tc.dies {
+						r.procs()[0].die()
+					} else {
+						cancel()
+					}
+				}()
+				for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+					if cur := r.adapter.turnInFlight(); cur != nil {
+						cur.mu.Lock()
+						waiting := cur.held != nil && len(cur.extras) == 1
+						cur.mu.Unlock()
+						if waiting {
+							ts.Store(cur)
+							return nil
+						}
+					}
+				}
+				return errors.New("the step was never held with the tool's usage waiting behind it")
+			})
+			c := &collector{}
+			_, err := r.adapter.StartTurn(ctx, turnCmd(nil), c.sink, nil)
+			if werr := g.Wait(); werr != nil {
+				t.Fatal(werr)
+			}
+			if tc.dies != (err == nil) {
+				t.Errorf("StartTurn = %v", err)
+			}
+			events := c.payloads()
+			ec := lastComplete(t, events)
+			if ec.Outcome != tc.outcome || ec.Reason == nil || *ec.Reason != tc.reason || (ec.Interruption != nil) != tc.interruption {
+				t.Errorf("execution_complete = %+v (%v), want %s: %s", ec, ec.Reason, tc.outcome, tc.reason)
+			}
+			if got := stepTrace(events); !reflect.DeepEqual(got, want) {
+				t.Errorf("events =\n  %q\nwant\n  %q", got, want)
+			}
+			checkSpend(t, ts.Load(), events, 0.5)
+		})
+	}
+}
+
+// TestStartTurn_PreflightSpendKeptWhenThePromptIsNotRun: a prompt pi
+// refuses, queues or handles itself may follow a compaction its preflight
+// ran; the turn ends only once every record pi wrote before its answer is
+// translated (the barrier), so the compaction's spend is a step of the turn,
+// before its execution_complete. The consumer is held on the adapter's
+// stats lock, by an extension error queued first, until StartTurn returns
+// or a while has passed: without the barrier, the turn would end with the
+// compaction still queued.
+func TestStartTurn_PreflightSpendKeptWhenThePromptIsNotRun(t *testing.T) {
+	preflight := []string{
+		`{"type":"extension_error","extensionPath":"narvi","event":"tool_call","error":"boom"}`,
+		`{"type":"compaction_end","reason":"threshold","result":{"summary":"s","usage":{"input":700,"output":60,"cacheRead":0,"cacheWrite":0,"totalTokens":760,"cost":{"total":0.5}}},"aborted":false,"willRetry":false}`,
+	}
+	for _, tc := range []struct {
+		name   string
+		edit   func(*fakeProc)
+		reason string
+	}{
+		{"refused", func(f *fakeProc) { f.promptErr = errors.New("no API key for anthropic") }, "pi: the prompt was refused: no API key for anthropic"},
+		{"queued", func(f *fakeProc) { f.disposition = "queued" }, reasonQueued},
+		{"handled", func(f *fakeProc) { f.disposition = "handled" }, reasonHandled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newFakeRig(t, okScript)
+			returned := make(chan struct{})
+			var g errgroup.Group
+			r.edit = func(f *fakeProc) {
+				tc.edit(f)
+				f.onPrompt = func() {
+					r.adapter.statsMu.Lock()
+					g.Go(func() error {
+						select {
+						case <-returned:
+						case <-time.After(200 * time.Millisecond):
+						}
+						r.adapter.statsMu.Unlock()
+						return nil
+					})
+					f.emit(preflight...)
+				}
+			}
+			c := &collector{}
+			_, err := r.adapter.StartTurn(context.Background(), turnCmd(nil), c.sink, nil)
+			close(returned)
+			_ = g.Wait()
+			if err != nil {
+				t.Fatal(err)
+			}
+			events := c.payloads()
+			ec := lastComplete(t, events)
+			if ec.Outcome != sandboxws.ExecutionCompleteOutcomeFailed || ec.Reason == nil || *ec.Reason != tc.reason {
+				t.Errorf("execution_complete = %+v (%v), want failed: %s", ec, ec.Reason, tc.reason)
+			}
+			want := []string{"start msg1.p.c1", "finish msg1.p.c1 msg1.p.c1", "complete"}
+			if got := stepTrace(events); !reflect.DeepEqual(got, want) {
+				t.Errorf("events =\n  %q\nwant\n  %q: the preflight's compaction is missing", got, want)
+			}
+			checkTimeline(t, events)
 		})
 	}
 }
