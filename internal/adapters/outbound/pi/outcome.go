@@ -90,6 +90,10 @@ func nonEmpty(s string) *string {
 // the spend of an assistant message that never ended recorded unpriced
 // (decision 18), the extra steps still waiting filed, then the one
 // execution_complete. It reports whether this call ended the turn.
+//
+// A message that never ended and never reported usage has no spend to
+// record: its step stays unfinished, so the extra steps waiting are not
+// filed under its id, where they would close it (fileExtraSteps).
 func (ts *turnState) finalize(out outcome) bool {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
@@ -102,6 +106,8 @@ func (ts *turnState) finalize(out outcome) bool {
 			cost := stepCost(*ts.cur.lastUsage, ts.provider, ts.model, true)
 			ts.spend(cost)
 			ts.stepFinish(ts.cur.id, ts.cur.id+".s", cost)
+		} else {
+			ts.lastID = ""
 		}
 		ts.cur = nil
 	}

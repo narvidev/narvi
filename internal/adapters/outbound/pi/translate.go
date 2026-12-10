@@ -129,7 +129,8 @@ type turnState struct {
 	// once it has finished.
 	extras []extraStep
 	// lastID is the last assistant message's id, the messageId of the
-	// tool calls it made.
+	// tool calls it made and of the extra steps filed after its step;
+	// finalize clears it when that step is left unfinished.
 	lastID string
 
 	hasOutput bool
@@ -256,8 +257,9 @@ func (ts *turnState) addExtraStep(stepID string, cost sandboxws.StepFinishCost) 
 // step, its cost overwritten (web/src/session/timelineModel.ts). Emitted
 // after that step's step_finish, it is a finished step of its own. Before
 // the turn's first assistant message (a compaction pi's prompt preflight
-// ran) there is no such id: it gets a step_start of its own, under its
-// own id, to anchor it.
+// ran), and when the turn ends with that message's step unfinished (it
+// reported no usage, finalize), there is no such finished step: it gets
+// a step_start of its own, under its own id, to anchor it.
 func (ts *turnState) fileExtraSteps() {
 	if ts.cur != nil || ts.held != nil {
 		return

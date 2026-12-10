@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -395,8 +396,11 @@ func TestCapabilities_EachHasItsBehaviour(t *testing.T) {
 // failure -- or else is a finished step of its own; a token or tool_call
 // lands in the open step, and one arriving with no step open makes the
 // timeline invent an implicit step, a failure. Every started step must be
-// finished.
-func checkTimeline(t *testing.T, events []any) (storedUSD float64) {
+// finished but those in unfinished: a message the turn ended before it
+// reported any usage has no spend to record (decision 18), and the
+// timeline leaves its step unfinished, no longer live, at the
+// execution_complete.
+func checkTimeline(t *testing.T, events []any, unfinished ...string) (storedUSD float64) {
 	t.Helper()
 	open := ""
 	anchored := map[string]bool{}
@@ -455,7 +459,7 @@ func checkTimeline(t *testing.T, events []any) (storedUSD float64) {
 		}
 	}
 	for id := range started {
-		if !finished[id] {
+		if !finished[id] && !slices.Contains(unfinished, id) {
 			t.Errorf("step %s never finished", id)
 		}
 	}
@@ -464,9 +468,10 @@ func checkTimeline(t *testing.T, events []any) (storedUSD float64) {
 
 // checkSpend checks that the spend the control plane stores is the turn's
 // whole spend: its step_finish rows add up to what turns.cost_usd counts.
-func checkSpend(t *testing.T, ts *turnState, events []any, want float64) {
+// unfinished is checkTimeline's.
+func checkSpend(t *testing.T, ts *turnState, events []any, want float64, unfinished ...string) {
 	t.Helper()
-	stored := checkTimeline(t, events)
+	stored := checkTimeline(t, events, unfinished...)
 	ts.mu.Lock()
 	spent := ts.spentUSD
 	ts.mu.Unlock()
@@ -640,6 +645,67 @@ func TestTranslate_HeldStepReleasedAtTheNextMessage(t *testing.T) {
 				t.Errorf("events =\n  %q\nwant\n  %q", got, want)
 			}
 			checkSpend(t, ts, c.payloads(), 0.75)
+		})
+	}
+}
+
+// TestTranslate_SpendWaitingBehindAStreamingMessage: a usage entry
+// reported while a message streams waits for that message's step, then is
+// a finished step of its own: filed right after the message's step_finish,
+// before the next message's step_start; when the turn ends mid-message,
+// after the step_finish of the spend the message reported so far, before
+// the execution_complete; and when the message reported none, so its step
+// stays unfinished, under a step_start of its own, never closing that
+// step.
+func TestTranslate_SpendWaitingBehindAStreamingMessage(t *testing.T) {
+	u := `{"input":10,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":12,"cost":{"total":0.25}}`
+	start := `{"type":"message_start","message":{"role":"assistant","content":[]}}`
+	waiting := []string{
+		start,
+		`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Rea"}}`,
+		`{"type":"entry_appended","entry":{"type":"usage","kind":"cache_warm","provider":"anthropic","model":"claude-haiku-4-5","usage":` + u + `}}`,
+	}
+	ended := func(text string) string {
+		return `{"type":"message_end","message":{"role":"assistant","provider":"anthropic","model":"claude-haiku-4-5","stopReason":"stop","content":[{"type":"text","text":"` + text + `"}],"usage":` + u + `}}`
+	}
+	for _, tc := range []struct {
+		name       string
+		then       []string
+		want       []string
+		spent      float64
+		unfinished []string
+	}{
+		{
+			"the message ends, then the next one runs",
+			[]string{ended("Reading."), start, ended("done")},
+			[]string{
+				"start msg1.p.1.s", "token", "token", "finish msg1.p.1 msg1.p.1.s", "finish msg1.p.1 msg1.p.u1",
+				"start msg1.p.2.s", "token", "finish msg1.p.2 msg1.p.2.s", "complete",
+			},
+			0.75, nil,
+		},
+		{
+			"the turn ends mid-message, its usage reported",
+			[]string{`{"type":"message_update","usage":` + u + `,"assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"d"}}`},
+			[]string{"start msg1.p.1.s", "token", "token", "finish msg1.p.1 msg1.p.1.s", "finish msg1.p.1 msg1.p.u1", "complete"},
+			0.25, nil,
+		},
+		{
+			"the turn ends mid-message, no usage reported",
+			nil,
+			[]string{"start msg1.p.1.s", "token", "start msg1.p.u1", "finish msg1.p.u1 msg1.p.u1", "complete"},
+			0.25, []string{"msg1.p.1.s"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &collector{}
+			ts := newTurnState(testCmd(), c.sink, "anthropic", "claude-haiku-4-5")
+			feed(t, ts, append(append([]string(nil), waiting...), tc.then...)...)
+			ts.finalize(outcome{result: sandboxws.ExecutionCompleteOutcomeCancelled})
+			if got := stepTrace(c.payloads()); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("events =\n  %q\nwant\n  %q", got, tc.want)
+			}
+			checkSpend(t, ts, c.payloads(), tc.spent, tc.unfinished...)
 		})
 	}
 }
