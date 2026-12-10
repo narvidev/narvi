@@ -656,18 +656,19 @@ func (a *Actor) planDispatch(ctx context.Context, check *reviewContextCheck) (*s
 		entries := toQueueEntries(turns)
 		pendingID, hasPending := turn.NextToDispatch(entries)
 
-		// Technical plan §29.4: a pending turn whose model only a personal
-		// provider link could run, in a session that never resolves that
-		// link (a pull request's review session, a child session), is
-		// refused here, named, before anything is spawned or sent for it
-		// (credentialgate.go). The turns and the pending pick are re-read
-		// when one is; a turn the refusal itself queued waits for the next
-		// round.
+		// Technical plan §45.2 and §29.4: a pending turn needing a
+		// capability its session's runtime does not declare, or whose model
+		// only a personal provider link could run in a session that never
+		// resolves that link (a pull request's review session, a child
+		// session), is refused here, named, before anything is spawned or
+		// sent for it (dispatchrefusal.go, credentialgate.go). The turns
+		// and the pending pick are re-read when one is; a turn the refusal
+		// itself queued waits for the next round.
 		gen := 0
 		if hasSandbox {
 			gen = int(sandboxRow.Gen)
 		}
-		if turns, pendingID, hasPending, err = a.refusePersonalLinkOnlyPending(ctx, tx, sessionRow, turns, pendingID, hasPending, gen, now, a.refusePersonalLinkOnly); err != nil {
+		if turns, pendingID, hasPending, err = a.refuseAtDispatchPending(ctx, tx, sessionRow, turns, pendingID, hasPending, gen, now, a.refuseAtDispatch); err != nil {
 			return err
 		}
 		entries = toQueueEntries(turns)
@@ -806,6 +807,23 @@ func (a *Actor) planDispatch(ctx context.Context, check *reviewContextCheck) (*s
 			switch push.decision {
 			case reviewCheckoutHold, reviewCheckoutFailForward:
 				dispatch = push.plan
+				return nil
+			case reviewCheckoutEnded:
+				repick = true
+				return nil
+			}
+			// Technical plan §45.3: a turn is sent only to a gen whose agent
+			// runs its session's runtime (runtimegate.go). Beside the push
+			// gate, before the runway gate, for the same reason: a gen it
+			// retires is retired, never rotated into a snapshot of the same
+			// agent.
+			runtimeGate, err := a.applyRuntimeGate(ctx, tx, sessionRow, sandboxRow, turns, target, now)
+			if err != nil {
+				return err
+			}
+			switch runtimeGate.decision {
+			case reviewCheckoutHold, reviewCheckoutFailForward:
+				dispatch = runtimeGate.plan
 				return nil
 			case reviewCheckoutEnded:
 				repick = true
@@ -1086,6 +1104,16 @@ func (a *Actor) planReenqueueOrRespawn(
 		switch push.decision {
 		case reviewCheckoutHold, reviewCheckoutFailForward, reviewCheckoutEnded:
 			return nil, push.plan, "", nil, nil
+		}
+		// Technical plan §45.3: as planDispatch's own gate
+		// (runtimegate.go), beside the push gate.
+		runtimeGate, err := a.applyRuntimeGate(ctx, tx, sessionRow, sandboxRow, turns, target, now)
+		if err != nil {
+			return nil, nil, "", nil, err
+		}
+		switch runtimeGate.decision {
+		case reviewCheckoutHold, reviewCheckoutFailForward, reviewCheckoutEnded:
+			return nil, runtimeGate.plan, "", nil, nil
 		}
 		// Technical plan §35.3: the gate, with a turn in flight
 		// (runway.go). Nothing is rotated under it (row 10), so it consumes
@@ -1439,6 +1467,16 @@ func (a *Actor) tryPlanSpawn(
 		dockerRequired, err = a.refuseIfSubstrateUnsupported(ctx, tx, sessionRow, caps)
 		if err != nil {
 			return nil, a.endTurnsOnSpawnRefusal(ctx, tx, sessionRow, sandboxGen(sandboxRow, hasSandbox), err, now)
+		}
+
+		// Technical plan §45.3 (runtimegate.go): a pi session's sandbox
+		// boots only with a default model, which its SESSION_CONFIG carries.
+		// A resume delivers no new SESSION_CONFIG, so only a spawn or a
+		// restore needs one.
+		if action.Kind != sandbox.SpawnActionResume {
+			if err := a.refuseIfRuntimeUnconfigured(sessionRow); err != nil {
+				return nil, a.endTurnsOnSpawnRefusal(ctx, tx, sessionRow, sandboxGen(sandboxRow, hasSandbox), err, now)
+			}
 		}
 
 		// §10's own dispatch-time half of the "fail-closed, twice"
@@ -1994,9 +2032,9 @@ func (r *spawnRefusal) Error() string { return "sessionactor: spawn refused: " +
 // ends a turn already processing (executeDispatch). Each gets the
 // synthetic execution_complete that refusal writes, with the same reason
 // text, and the channel notice (enqueueOutboxNotification, as
-// refusePersonalLinkOnly calls it) that each path ending a turn enqueues
+// refuseAtDispatch calls it) that each path ending a turn enqueues
 // -- completeProcessingTurn, handleTurnDeadlineTimer, cancelStoppedTurns,
-// refusePersonalLinkOnly, failDispatchedTurn: the Slack or Linear "Turn
+// refuseAtDispatch, failDispatchedTurn: the Slack or Linear "Turn
 // failed" message, and for a review attempt the check closed as not
 // assessed with the refusal named -- the notice turn_deadline used to
 // send for a turn in flight before this deleted that timer. One session warning (the banner) names the refusal and what
@@ -2771,6 +2809,14 @@ func (a *Actor) tryPlanDispatch(
 	// verdict-posting turn BY, instead of "whichever turn is processing
 	// for this session right now".
 	messageID := uuid.NewString()
+	// The runtime the turn is dispatched to, and the version this binary
+	// pins for it (technical plan §45.3, §46.4; runtimegate.go's
+	// turnRuntime), never one the sandbox reports: written here, with
+	// dispatched_at, and set once -- a re-send keeps them.
+	runtimeName, runtimeVersion, err := a.turnRuntime(sessionRow)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := a.turnWrites(tx).UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{
 		ID:                   turnID,
 		Status:               sqlcgen.TurnStatus(toDispatched),
@@ -2778,6 +2824,8 @@ func (a *Actor) tryPlanDispatch(
 		DispatchedSandboxGen: &dispatchedGen,
 		DispatchedEventID:    &dispatchedEventID,
 		DispatchedMessageID:  &messageID,
+		RuntimeName:          runtimeName,
+		RuntimeVersion:       runtimeVersion,
 	}); err != nil {
 		return nil, fmt.Errorf("sessionactor: update turn status to dispatched: %w", err)
 	}

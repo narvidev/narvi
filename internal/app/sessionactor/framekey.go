@@ -120,9 +120,9 @@ func decodeReady(raw json.RawMessage) (sandboxws.Ready, error) {
 // pattern (sandbox.ValidRuntimeName), and false for a key that is absent,
 // null, empty, not a string or outside the pattern, which reads as not
 // reported, never as a runtime the agent does not name. An agent that
-// predates the key reports none, and runs OpenCode. Nothing records it
-// yet: the runtime choice records it per gen and gates dispatch on
-// it.
+// predates the key reports none, and runs OpenCode. The gen's first ready
+// records it (RecordReadyRuntimeName, sandboxevent.go), and the runtime
+// gate reads it (runtimegate.go).
 func reportedRuntimeName(raw json.RawMessage) (string, bool) {
 	var frame struct {
 		RuntimeName json.RawMessage `json:"runtimeName"`

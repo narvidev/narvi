@@ -69,7 +69,7 @@
 //     that kept failing, naming the error the agent reported.
 //
 // A refused pending turn ends as one refused before it started
-// (refusePersonalLinkOnly's shape); a turn already processing, re-sent to
+// (refuseAtDispatch's shape); a turn already processing, re-sent to
 // a new gen, is failed forward instead (failDispatchedTurn), never marked
 // undelivered: an earlier gen did receive its prompt.
 //
@@ -601,7 +601,7 @@ func fetchRefusedAccess(errText string) bool {
 // attempt's check closed not assessed with refusal.notAssessed, and the
 // session's status re-derived. The dispatch timer is re-armed due at once,
 // the trigger of the rest of the queue, which planDispatch evaluates again
-// at once. refusePersonalLinkOnly's shape (credentialgate.go).
+// at once. refuseAtDispatch's shape (dispatchrefusal.go).
 func (a *Actor) refuseReviewCheckout(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session, turns []sqlcgen.Turn, target sqlcgen.Turn, refusal reviewCheckoutRefusalText, gen int, now time.Time) error {
 	if err := a.refusePendingTurn(ctx, tx, sessionRow, turns, target, refusal, gen, now); err != nil {
 		return err

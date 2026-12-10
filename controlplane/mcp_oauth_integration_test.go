@@ -1233,6 +1233,15 @@ func TestOAuth_ProductionRouter(t *testing.T) {
 	t.Run("CreateSession_RevokedRepo_ToolErrorNamesRevocation_SDKClient", func(t *testing.T) {
 		sdkCreateSessionRevokedRepo(t, createRig)
 	})
+	// Technical plan §45.3: the deployment's default agent runtime, on a
+	// router of its own whose default is pi.
+	piRig := createRouterRigWith(t, connStr, map[string]string{
+		"NARVI_AGENT_RUNTIME_DEFAULT": "pi",
+		"NARVI_PI_DEFAULT_MODEL":      "anthropic/claude-haiku-4-5",
+	}, liftEndpointBrakes)
+	t.Run("CreateSession_RecordsTheDeploymentRuntime_SDKClient", func(t *testing.T) {
+		sdkCreateSessionRuntime(t, piRig)
+	})
 	// Row 183's plan decisions, revisions and prompts over MCP (technical
 	// plan §43.21), on createRig too: every approval or turn that is
 	// accepted spawns a session actor. mcp_plandecisions_integration_test.go

@@ -560,12 +560,22 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 				readyAdvertisesPromptReceipt(cmd.Raw), readyAdvertisesReviewCheckout(cmd.Raw), readyAdvertisesSkipRepoHooks(cmd.Raw), readyAdvertisesControlPlanePush(cmd.Raw), readyStatedMaxFrameBytes(cmd.Raw)); err != nil {
 				return fmt.Errorf("sessionactor: record the ready: %w", err)
 			}
-			// Technical plan §45.3: the runtime the gen's agent
-			// built its adapter for, read leniently and only logged:
-			// recording it per gen and gating dispatch on it is the
-			// runtime choice's own change.
+			// Technical plan §45.3 (runtimegate.go): the runtime the
+			// gen's agent built its adapter for, read leniently, recorded
+			// by the gen's first ready -- none when the agent states none,
+			// which runs OpenCode, never a name it did not state -- and
+			// read by the runtime gate this event's own dispatch
+			// evaluation applies.
+			var stated *string
 			if name, ok := reportedRuntimeName(cmd.Raw); ok {
-				a.logger.Debug("sessionactor: the gen's agent states its runtime", "gen", row.Gen, "runtime_name", name)
+				stated = &name
+			}
+			recorded, err := a.stores.sandbox.WithTx(tx).RecordReadyRuntimeName(ctx, a.sessionID, row.Gen, stated)
+			if err != nil {
+				return fmt.Errorf("sessionactor: record the runtime the ready states: %w", err)
+			}
+			if recorded {
+				a.logger.Debug("sessionactor: the gen's agent states its runtime", "gen", row.Gen, "runtime_name", stringOrEmpty(stated))
 			}
 		}
 

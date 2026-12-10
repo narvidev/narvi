@@ -790,6 +790,12 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 			// "fail-closed, twice" pair -- consults this on every
 			// Spawn/Restore/Resume attempt.
 			RolloutMode: cfg.RolloutMode,
+			// PiDefaultModel and OpenCodeRuntimeVersion (technical plan
+			// §45.3, §46.4): a pi session's SESSION_CONFIG.agentRuntime
+			// carries the first, and an OpenCode turn records the second
+			// as the version it was dispatched to.
+			PiDefaultModel:         cfg.PiDefaultModel,
+			OpenCodeRuntimeVersion: cfg.OpenCodeRuntimeVersion,
 			// PlatformShadow (§30.8): this Registry's own storeBundle
 			// constructs its OWN *postgres.OutboxStore (newStoreBundle,
 			// registry.go), separate from the outboxStore variable below --
@@ -821,7 +827,11 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// caller replies on the session's own channel (AnsweredOnChannel).
 	sessionGuard := turnguard.New(pool, hub, cfg.ShadowMode).WithNoticeHold(cfg.Timeouts.SessionGuardNoticeHold)
 
-	sessionStore := postgres.NewSessionStore(pool)
+	// The one session store every creation path inserts through
+	// (httpapi.CreateSessionOnTx, from the API, an automation, a review, a
+	// sentinel fix, a child): it records the deployment's default agent
+	// runtime on every session it creates (technical plan §45.3).
+	sessionStore := postgres.NewSessionStore(pool).WithAgentRuntime(cfg.AgentRuntimeDefault)
 	turnStore := postgres.NewTurnStore(pool)
 	sandboxStore := postgres.NewSandboxStore(pool)
 	eventStore := postgres.NewEventStore(pool)
