@@ -1,0 +1,545 @@
+//go:build integration
+
+package pi
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
+	"github.com/narvidev/narvi/internal/sandboxagent/piproc"
+	"github.com/narvidev/narvi/internal/sandboxagent/piproc/pitest"
+	"github.com/narvidev/narvi/piruntime"
+)
+
+var update = flag.Bool("update", false, "rewrite testdata/*.jsonl from the records the real pi writes")
+
+// tapped is a rig whose records are kept, in order, as pi wrote them.
+type tapped struct {
+	mu      sync.Mutex
+	records []json.RawMessage
+}
+
+// tap rebuilds r's adapter so every record pi writes is kept in tp.
+func (r *rig) tap(tp *tapped) {
+	r.adapter.Close()
+	spawn := spawnPiproc(r.cfg.Supervisor)
+	r.adapter = newAdapter(r.cfg, func(ctx context.Context, cfg piproc.Config) (process, error) {
+		forward := cfg.OnEvent
+		cfg.OnEvent = func(raw json.RawMessage) {
+			tp.mu.Lock()
+			tp.records = append(tp.records, raw)
+			tp.mu.Unlock()
+			forward(raw)
+		}
+		return spawn(ctx, cfg)
+	})
+	r.t.Cleanup(r.adapter.Close)
+}
+
+// write saves tp's records, the ones a turn's translation reads, as
+// testdata/name.jsonl when -update is set: records that repeat whole
+// messages (turn_end, agent_end), the system prompt's and the user's
+// messages and extension UI requests are dropped, and every local path
+// (the repository's, the rig's) is replaced by a fixed one.
+func (tp *tapped) write(t *testing.T, r *rig, name string) {
+	t.Helper()
+	if !*update {
+		return
+	}
+	tp.mu.Lock()
+	defer tp.mu.Unlock()
+	var b strings.Builder
+	for _, raw := range tp.records {
+		var head struct {
+			Type    string `json:"type"`
+			Message struct {
+				Role string `json:"role"`
+			} `json:"message"`
+		}
+		_ = json.Unmarshal(raw, &head)
+		switch {
+		case head.Type == "extension_ui_request", head.Type == "turn_end", head.Type == "agent_end":
+			continue
+		case head.Message.Role == "system", head.Message.Role == "user":
+			continue
+		}
+		line := strings.ReplaceAll(string(raw), pitest.RepoRoot(t), "/repo")
+		line = strings.ReplaceAll(line, r.root, "/rig")
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	out := b.String()
+	if strings.Contains(out, os.Getenv("HOME")) || strings.Contains(out, "/Users/") || strings.Contains(out, "/var/folders/") {
+		t.Fatalf("testdata/%s.jsonl would hold a local path", name)
+	}
+	if err := os.WriteFile(filepath.Join("testdata", name+".jsonl"), []byte(out), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestRealPi_AdapterPlainTurn: a turn that reads a file and answers emits
+// step_start, tool_call, tool_result and step_finish for the message
+// calling the tool, then step_start, token and step_finish, then one
+// execution_complete, completed, the order the session timeline reads
+// steps in; every payload
+// validates against events.schema.json; tool names are pi's own.
+func TestRealPi_AdapterPlainTurn(t *testing.T) {
+	r := newRig(t, func(n int, _ pitest.Request) []map[string]any {
+		if n == 0 {
+			return pitest.ToolReply("read", map[string]any{"path": "fixture.txt"})
+		}
+		return pitest.TextReply("PLAIN-ANSWER")
+	})
+	tp := &tapped{}
+	r.tap(tp)
+	if err := os.WriteFile(filepath.Join(r.work, "fixture.txt"), []byte("FIXTURE-CONTENT\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res := r.turn(context.Background(), prompt("read the fixture", nil))
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	tp.write(t, r, "plain")
+	ec := res.complete(t)
+	if ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+		t.Fatalf("outcome %s (%v), want completed", ec.Outcome, ec.Reason)
+	}
+	var kinds []string
+	for _, ev := range res.events {
+		kinds = append(kinds, strings.ToLower(typeName(ev)))
+	}
+	want := []string{"stepstart", "toolcall", "toolresult", "stepfinish", "stepstart", "token", "stepfinish", "executioncomplete"}
+	if !slices.Equal(kinds, want) {
+		t.Errorf("events = %v, want %v", kinds, want)
+	}
+	for _, ev := range res.events {
+		switch e := ev.(type) {
+		case sandboxws.ToolCall:
+			if e.ToolName != "read" || e.Input["path"] != "fixture.txt" {
+				t.Errorf("tool_call = %+v, want read of fixture.txt, its input verbatim", e)
+			}
+		case sandboxws.ToolResult:
+			if e.IsError || !strings.Contains(pitest.Flatten(map[string]any(e.Output)), "FIXTURE-CONTENT") {
+				t.Errorf("tool_result = %+v, want the file's content", e)
+			}
+		case sandboxws.Token:
+			if e.Text != "PLAIN-ANSWER" {
+				t.Errorf("token = %q", e.Text)
+			}
+		}
+	}
+	validate(t, eventsSchema(t), res)
+	checkTimeline(t, res.events)
+	if res.conversationID == "" {
+		t.Error("no conversation id was reported")
+	}
+}
+
+func typeName(v any) string {
+	switch v.(type) {
+	case sandboxws.StepStart:
+		return "StepStart"
+	case sandboxws.StepFinish:
+		return "StepFinish"
+	case sandboxws.Token:
+		return "Token"
+	case sandboxws.ToolCall:
+		return "ToolCall"
+	case sandboxws.ToolResult:
+		return "ToolResult"
+	case sandboxws.Warning:
+		return "Warning"
+	case sandboxws.ExecutionComplete:
+		return "ExecutionComplete"
+	}
+	return "other"
+}
+
+// TestRealPi_CostPerMessageNeverCumulative: each assistant message is one
+// step_finish carrying that message's usage alone; a second turn, a turn
+// after a process replacement (new keys) and a turn after a resume (a new
+// adapter on the same sessions) each record only their own steps; nothing
+// follows execution_complete.
+func TestRealPi_CostPerMessageNeverCumulative(t *testing.T) {
+	usages := []pitest.Usage{{Input: 100, Output: 7}, {Input: 200, Output: 11, CacheRead: 50}, {Input: 300, Output: 13}, {Input: 400, Output: 17}}
+	r := newRig(t, func(n int, _ pitest.Request) []map[string]any {
+		return pitest.MessageEventsUsing(usages[n%len(usages)], "end_turn", pitest.TextBlock(0, "COST"))
+	})
+	var id *string
+	check := func(name string, u pitest.Usage) {
+		t.Helper()
+		res := r.turn(context.Background(), prompt(name, id))
+		if res.err != nil {
+			t.Fatal(res.err)
+		}
+		conv := res.conversationID
+		id = &conv
+		if ec := res.complete(t); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+			t.Fatalf("%s: outcome %s (%v)", name, ec.Outcome, ec.Reason)
+		}
+		steps := res.stepFinishes()
+		if len(steps) != 1 {
+			t.Fatalf("%s: %d step_finish, want 1", name, len(steps))
+		}
+		got := steps[0].Cost
+		if got.Tokens.Input != u.Input || got.Tokens.Output != u.Output || got.Tokens.Cached == nil || *got.Tokens.Cached != u.CacheRead {
+			t.Errorf("%s: tokens %+v (cached %v), want only this message's %+v", name, got.Tokens, got.Tokens.Cached, u)
+		}
+		if got.Usd == nil || *got.Usd <= 0 {
+			t.Errorf("%s: usd %v, want this priced model's positive cost", name, got.Usd)
+		}
+	}
+	check("TURN-ONE", usages[0])
+	check("TURN-TWO", usages[1])
+	r.setKeys(piruntime.APIKey{Provider: piruntime.ProviderAnthropic, Key: "sk-ant-rotated"})
+	check("AFTER-REPLACEMENT", usages[2])
+	if got := r.adapter.Stats().Spawns; got != 2 {
+		t.Errorf("%d processes started, want 2: one replaced on the key change", got)
+	}
+	r.adapter.Close()
+	r.adapter = New(r.cfg)
+	t.Cleanup(r.adapter.Close)
+	check("AFTER-RESUME", usages[3])
+	if got := r.adapter.Stats().Resolutions[Resumed]; got != 1 {
+		t.Errorf("the turn after the resume resolved %v, want resumed", r.adapter.Stats().Resolutions)
+	}
+}
+
+// TestRealPi_ResumeResolution: a prompt naming no conversation creates
+// one; a new process naming it resumes it; naming one this sandbox does
+// not hold is not held, though pi starts a session under that id.
+func TestRealPi_ResumeResolution(t *testing.T) {
+	r := newRig(t, nil)
+	first := r.turn(context.Background(), prompt("one", nil))
+	if first.err != nil {
+		t.Fatal(first.err)
+	}
+	conv := first.conversationID
+	r.adapter.Close()
+	r.adapter = New(r.cfg)
+	t.Cleanup(r.adapter.Close)
+	if res := r.turn(context.Background(), prompt("two", &conv)); res.err != nil || res.conversationID != conv {
+		t.Fatalf("resume: %v, %q", res.err, res.conversationID)
+	}
+	other := "never-held-conversation"
+	r.adapter.Close()
+	r.adapter = New(r.cfg)
+	t.Cleanup(r.adapter.Close)
+	if res := r.turn(context.Background(), prompt("three", &other)); res.err != nil || res.conversationID != other {
+		t.Fatalf("not held: %v, %q", res.err, res.conversationID)
+	}
+	if got := r.adapter.Stats().Resolutions; got[NotHeld] != 1 {
+		t.Errorf("naming an unknown conversation resolved %v, want not_held", got)
+	}
+	// The first adapter's resolutions are gone with it; count them anew.
+	r.adapter.Close()
+	r.adapter = New(r.cfg)
+	t.Cleanup(r.adapter.Close)
+	if res := r.turn(context.Background(), prompt("four", nil)); res.err != nil {
+		t.Fatal(res.err)
+	}
+	if got := r.adapter.Stats().Resolutions; got[Created] != 1 {
+		t.Errorf("a prompt naming no conversation resolved %v, want created", got)
+	}
+}
+
+// TestRealPi_PlanModeRefusesEditWriteMCP: a plan-mode turn's process holds
+// no edit and no write tool, and no MCP tool; the model's calls to each
+// come back as errors and change nothing.
+func TestRealPi_PlanModeRefusesEditWriteMCP(t *testing.T) {
+	target := "plan-target.txt"
+	r := newRig(t, func(n int, _ pitest.Request) []map[string]any {
+		switch n {
+		case 0:
+			return pitest.MessageEvents("tool_use",
+				pitest.ToolBlock(0, "toolu_edit", "edit", map[string]any{"path": target, "edits": []any{map[string]any{"oldText": "BEFORE", "newText": "AFTER"}}}),
+				pitest.ToolBlock(1, "toolu_write", "write", map[string]any{"path": target, "content": "OVERWRITTEN"}),
+				pitest.ToolBlock(2, "toolu_mcp", "mcp__server__tool", map[string]any{}))
+		default:
+			return pitest.TextReply("planned")
+		}
+	})
+	if err := os.WriteFile(filepath.Join(r.work, target), []byte("BEFORE\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := prompt("plan it", nil)
+	cmd.PlanMode = true
+	res := r.turn(context.Background(), cmd)
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	res.complete(t)
+	reqs := r.fake.Requests()
+	if len(reqs) == 0 {
+		t.Fatal("no model request")
+	}
+	if got := reqs[0].ToolNames(); !slices.Equal(got, []string{"bash", "find", "grep", "ls", "read"}) {
+		t.Errorf("a plan-mode request declares %v, want read, bash, grep, find and ls only", got)
+	}
+	errs := 0
+	for _, ev := range res.events {
+		if tr, ok := ev.(sandboxws.ToolResult); ok {
+			if !tr.IsError {
+				t.Errorf("a plan-mode tool call succeeded: %+v", tr)
+			}
+			errs++
+		}
+	}
+	if errs != 3 {
+		t.Errorf("%d tool results, want the three refused calls", errs)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(r.work, target)); string(raw) != "BEFORE\n" {
+		t.Errorf("the file reads %q after a plan-mode turn", raw)
+	}
+}
+
+// TestRealPi_ModeChangeIsANewProcessOnTheSameSession: a build turn, then a
+// plan-mode turn on its conversation, runs in a new process holding the
+// plan tools, on the same session: the plan turn's request carries the
+// build turn's history.
+func TestRealPi_ModeChangeIsANewProcessOnTheSameSession(t *testing.T) {
+	r := newRig(t, func(n int, _ pitest.Request) []map[string]any {
+		return pitest.TextReply("REPLY-" + string(rune('A'+n)))
+	})
+	first := r.turn(context.Background(), prompt("BUILD-TURN", nil))
+	if first.err != nil {
+		t.Fatal(first.err)
+	}
+	conv := first.conversationID
+	cmd := prompt("PLAN-TURN", &conv)
+	cmd.PlanMode = true
+	if res := r.turn(context.Background(), cmd); res.err != nil {
+		t.Fatal(res.err)
+	}
+	if got := r.adapter.Stats().Spawns; got != 2 {
+		t.Errorf("%d processes, want 2: the mode change starts a new one", got)
+	}
+	reqs := r.fake.Requests()
+	if len(reqs) != 2 {
+		t.Fatalf("%d requests, want 2", len(reqs))
+	}
+	if !slices.Contains(reqs[0].ToolNames(), "edit") || slices.Contains(reqs[1].ToolNames(), "edit") {
+		t.Errorf("tools: build %v, plan %v", reqs[0].ToolNames(), reqs[1].ToolNames())
+	}
+	if history := reqs[1].MessagesText(); !strings.Contains(history, "BUILD-TURN") || !strings.Contains(history, "REPLY-A") {
+		t.Errorf("the plan turn's request lacks the build turn:\n%s", history)
+	}
+}
+
+// TestRealPi_InterruptionOnShutdown: a turn the sandbox agent's shutdown
+// interrupts ends cancelled, with interruption sandbox_stopping, after any
+// spend it reported.
+func TestRealPi_InterruptionOnShutdown(t *testing.T) {
+	release := make(chan struct{})
+	r := newRig(t, func(int, pitest.Request) []map[string]any {
+		<-release
+		return pitest.TextReply("late")
+	})
+	// Before the fake's own cleanup, which waits for this handler.
+	t.Cleanup(func() { close(release) })
+	ctx, cancel := context.WithCancel(context.Background())
+	var g errgroup.Group
+	g.Go(func() error {
+		for len(r.fake.Requests()) == 0 {
+			time.Sleep(20 * time.Millisecond)
+		}
+		cancel()
+		return nil
+	})
+	res := r.turn(ctx, prompt("hang", nil))
+	_ = g.Wait()
+	if res.err == nil {
+		t.Error("StartTurn returned no error for a cancelled context")
+	}
+	ec := res.complete(t)
+	if ec.Outcome != sandboxws.ExecutionCompleteOutcomeCancelled || ec.Interruption == nil || *ec.Interruption != sandboxws.ExecutionCompleteInterruptionSandboxStopping {
+		t.Errorf("execution_complete = %+v, want cancelled with interruption sandbox_stopping", ec)
+	}
+}
+
+// TestRealPi_CompactionStepAndWarning: a prompt the provider refuses as
+// too long makes pi compact the conversation and retry, on its own; the
+// summary's usage is a step_finish of the turn the control plane stores,
+// a warning says the context overflowed, and the turn completes on the
+// retry.
+func TestRealPi_CompactionStepAndWarning(t *testing.T) {
+	long := strings.Repeat("History that fills the context window. ", 4000)
+	r := newRig(t, func(n int, _ pitest.Request) []map[string]any {
+		switch n {
+		case 0:
+			return pitest.TextReply(long)
+		case 1:
+			return pitest.HTTPError(400, "prompt is too long: 213462 tokens > 200000 maximum")
+		case 2:
+			return pitest.MessageEventsUsing(pitest.Usage{Input: 900, Output: 70}, "end_turn", pitest.TextBlock(0, "SUMMARY OF THE CONVERSATION"))
+		default:
+			return pitest.TextReply("AFTER-COMPACTION")
+		}
+	})
+	first := r.turn(context.Background(), prompt("fill the window", nil))
+	if first.err != nil {
+		t.Fatal(first.err)
+	}
+	conv := first.conversationID
+	res := r.turn(context.Background(), prompt("one more", &conv))
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	ec := res.complete(t)
+	if ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+		t.Fatalf("outcome %s (%v), want completed after pi's own compaction and retry; requests: %d", ec.Outcome, ec.Reason, len(r.fake.Requests()))
+	}
+	var compaction *sandboxws.StepFinish
+	warned := false
+	for _, ev := range res.events {
+		switch e := ev.(type) {
+		case sandboxws.StepFinish:
+			if strings.Contains(e.StepId, ".c") {
+				e := e
+				compaction = &e
+			}
+		case sandboxws.Warning:
+			if e.Message == overflowWarning {
+				warned = true
+			}
+		}
+	}
+	if compaction == nil || compaction.Cost.Tokens.Input != 900 || compaction.Cost.Tokens.Output != 70 {
+		t.Errorf("compaction step_finish = %+v, want the summary's usage (900 in, 70 out)", compaction)
+	}
+	if !warned {
+		t.Errorf("no warning %q", overflowWarning)
+	}
+	checkTimeline(t, res.events)
+}
+
+// TestRealPi_NoCacheWarmAfterSettle: on a model whose prompt cache pi
+// would refresh about a second after each request (an 11-second lifetime
+// and prices that make every refresh pay), pi sends nothing after the
+// turn's own request: Narvi's extension stops every refresh, and no usage
+// arrives outside the turn.
+func TestRealPi_NoCacheWarmAfterSettle(t *testing.T) {
+	r := newRigWithModels(t, func(int, pitest.Request) []map[string]any {
+		return pitest.MessageEventsUsing(pitest.Usage{Input: 1_000_000, Output: 5}, "end_turn", pitest.TextBlock(0, "WARM?"))
+	}, map[string]any{"modelOverrides": map[string]any{pitest.RealModel: map[string]any{
+		"promptCache": map[string]any{"short": 11},
+		"cost":        map[string]any{"input": 1, "output": 5, "cacheRead": 0.1, "cacheWrite": 100},
+	}}})
+	cmd := prompt("hello", nil)
+	off := "off" // a replayable request: no budget-based thinking
+	cmd.Effort = sandboxws.PromptEffort(&off)
+	res := r.turn(context.Background(), cmd)
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	if ec := res.complete(t); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+		t.Fatalf("outcome %s (%v)", ec.Outcome, ec.Reason)
+	}
+	// A refresh would come at 90% of the lifetime less ten seconds after
+	// the request, a second; wait well past it, and past a second one.
+	time.Sleep(4 * time.Second)
+	if got := len(r.fake.Requests()); got != 1 {
+		t.Errorf("the fake received %d requests, want only the turn's: pi refreshed the prompt cache", got)
+	}
+	if got := r.adapter.Stats().Breaches; got != 0 {
+		t.Errorf("%d usage reports outside the turn", got)
+	}
+}
+
+// TestRealPi_SlowCompactionBeforeThePrompt: pi answers a prompt only after
+// its preflight, which here runs a threshold compaction (the turn's model
+// has a smaller context window than the conversation fills) whose summary
+// the provider takes longer than the RPC command timeout to write; the
+// turn still runs, completes, and records the compaction's spend, as a step
+// the control plane stores.
+func TestRealPi_SlowCompactionBeforeThePrompt(t *testing.T) {
+	long := strings.Repeat("History that fills most of the context window. ", 4000)
+	r := newRigWithModels(t, func(n int, _ pitest.Request) []map[string]any {
+		switch n {
+		case 0:
+			return pitest.MessageEventsUsing(pitest.Usage{Input: 90000, Output: 20}, "end_turn", pitest.TextBlock(0, long))
+		case 1:
+			time.Sleep(4 * time.Second)
+			return pitest.MessageEventsUsing(pitest.Usage{Input: 700, Output: 60}, "end_turn", pitest.TextBlock(0, "SUMMARY"))
+		default:
+			return pitest.TextReply("AFTER-THE-SLOW-COMPACTION")
+		}
+	}, map[string]any{"modelOverrides": map[string]any{"claude-sonnet-4-6": map[string]any{"contextWindow": 100000}}},
+		func(c *Config) { c.Timeouts.RPCCommand = 2 * time.Second })
+	first := r.turn(context.Background(), prompt("fill the window", nil))
+	if first.err != nil {
+		t.Fatal(first.err)
+	}
+	for _, sf := range first.stepFinishes() {
+		if strings.Contains(sf.StepId, ".c") {
+			t.Fatalf("the first turn compacted already: %+v", sf)
+		}
+	}
+	conv := first.conversationID
+	// The second turn runs on a model with a smaller context window, which
+	// the conversation already overflows: pi compacts in the prompt's
+	// preflight, before it answers the prompt.
+	cmd := prompt("one more", &conv)
+	smaller := "anthropic/claude-sonnet-4-6"
+	cmd.Model = sandboxws.PromptModel(&smaller)
+	res := r.turn(context.Background(), cmd)
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	if ec := res.complete(t); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+		t.Fatalf("outcome %s (%v), want completed after the slow compaction; requests %d", ec.Outcome, ec.Reason, len(r.fake.Requests()))
+	}
+	compacted := false
+	for _, sf := range res.stepFinishes() {
+		compacted = compacted || (strings.Contains(sf.StepId, ".c") && sf.Cost.Tokens.Input == 700 && sf.Cost.Tokens.Output == 60)
+	}
+	if !compacted {
+		t.Errorf("no step_finish carries the compaction's usage: %+v", res.stepFinishes())
+	}
+	// The compaction ran before the turn's first assistant message: its
+	// step is anchored on a step_start of its own, or the control plane
+	// would drop it.
+	checkTimeline(t, res.events)
+}
+
+// TestRealPi_DeathMidTurnIsExited: pi killed while its turn waits on the
+// provider fails the turn as an exit, not as a failed read, though its
+// reaper outlives it by the sweep.
+func TestRealPi_DeathMidTurnIsExited(t *testing.T) {
+	release := make(chan struct{})
+	r := newRig(t, func(int, pitest.Request) []map[string]any {
+		<-release
+		return pitest.TextReply("late")
+	})
+	t.Cleanup(func() { close(release) })
+	var g errgroup.Group
+	g.Go(func() error {
+		for len(r.fake.Requests()) == 0 {
+			time.Sleep(20 * time.Millisecond)
+		}
+		r.adapter.mu.Lock()
+		p := r.adapter.cur.p.(*piproc.Process)
+		r.adapter.mu.Unlock()
+		return syscall.Kill(p.Reaper().PiPid, syscall.SIGKILL)
+	})
+	res := r.turn(context.Background(), prompt("hang", nil))
+	if err := g.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	ec := res.complete(t)
+	if ec.Outcome != sandboxws.ExecutionCompleteOutcomeFailed || ec.Reason == nil || *ec.Reason != reasonExited {
+		t.Errorf("execution_complete = %+v (%v), want failed: %s", ec, ec.Reason, reasonExited)
+	}
+}

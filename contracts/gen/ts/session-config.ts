@@ -106,4 +106,17 @@ export interface SessionConfig {
      */
     treeId: string;
   }[];
+  /**
+   * Technical plan §45.3: the agent runtime this session runs on, resolved once when the session was created and never changed for it. Genuinely OPTIONAL: absent means OpenCode, the runtime every session ran on before this key, and every document an older control plane writes. An agent that predates the key ignores it and runs OpenCode, which is why the control plane reads the runtime each gen actually built from its ready (Ready.runtimeName), never from this document.
+   */
+  agentRuntime?: {
+    /**
+     * The runtime's name, as its adapter names it. Closed: an agent that does not know the name refuses to boot rather than run another runtime in its place.
+     */
+    name: 'opencode' | 'pi';
+    /**
+     * The "provider/model" a turn runs on when it names no model, for a runtime that has no default of its own to fall back on: required for pi, whose agent refuses to boot without one or with one pi's generated catalogue does not list, and absent for OpenCode. A turn that names no effort runs at the catalogue's default level for its model.
+     */
+    defaultModel?: string;
+  };
 }

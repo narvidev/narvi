@@ -98,3 +98,66 @@ func TestReportedInterruption(t *testing.T) {
 		})
 	}
 }
+
+// runtimeNameValues are runtimeName values a ready can carry: the names
+// this release knows, a later runtime's, and values outside the pattern.
+var runtimeNameValues = []string{
+	`"pi"`, `"opencode"`, `"later-runtime"`, `"Pi"`, `"pi@1.8.0"`, `""`, `null`, `7`, `{}`, `["pi"]`,
+}
+
+// TestDecodeReady_AnyRuntimeNameKeepsTheFrame: a ready's runtimeName can
+// never cost it its capabilities (technical plan §45.3): whatever
+// the key holds, under its own name or in another case, beside a
+// lifetimeRemainingSeconds or not, the frame decodes field for field as
+// the same frame without the key does. The generated decode itself
+// refuses a value outside the pattern.
+func TestDecodeReady_AnyRuntimeNameKeepsTheFrame(t *testing.T) {
+	t.Parallel()
+	const base = `"type":"ready","messageId":"m1","sessionId":"s","gen":2,"timestamp":"2026-12-09T10:00:00Z","agentVersion":"v1","imageDigest":"d","capabilities":{"promptReceipt":true,"maxFrameBytes":4096}`
+	var want sandboxws.Ready
+	if err := json.Unmarshal([]byte(`{`+base+`}`), &want); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range runtimeNameValues {
+		for _, key := range []string{"runtimeName", "RuntimeName", "runtimename"} {
+			for _, lifetime := range []string{"", `,"lifetimeRemainingSeconds":60.5`} {
+				raw := `{` + base + lifetime + `,"` + key + `":` + value + `}`
+				got, err := decodeReady(json.RawMessage(raw))
+				if err != nil || !reflect.DeepEqual(got, want) {
+					t.Errorf("decodeReady(%s) = %+v, %v; want %+v", raw, got, err, want)
+				}
+			}
+		}
+	}
+}
+
+// TestReportedRuntimeName: a runtime name is read only from a non-empty
+// string within the pattern; anything else is not reported.
+func TestReportedRuntimeName(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		member string
+		want   string
+		ok     bool
+	}{
+		{`,"runtimeName":"pi"`, "pi", true},
+		{`,"runtimeName":"opencode"`, "opencode", true},
+		{`,"RuntimeName":"pi"`, "pi", true},
+		{`,"runtimeName":"opencode","runtimeName":"pi"`, "pi", true},
+		{``, "", false},
+		{`,"runtimeName":null`, "", false},
+		{`,"runtimeName":""`, "", false},
+		{`,"runtimeName":"Pi"`, "", false},
+		{`,"runtimeName":"pi@1.8.0"`, "", false},
+		{`,"runtimeName":7`, "", false},
+	} {
+		raw := json.RawMessage(`{"type":"ready","gen":1` + tc.member + `}`)
+		got, ok := reportedRuntimeName(raw)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("reportedRuntimeName(%s) = %q, %v; want %q, %v", raw, got, ok, tc.want, tc.ok)
+		}
+	}
+	if _, ok := reportedRuntimeName(json.RawMessage(`not json`)); ok {
+		t.Error("a frame that is not an object reported a runtime")
+	}
+}

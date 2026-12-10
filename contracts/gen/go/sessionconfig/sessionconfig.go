@@ -8,6 +8,15 @@ import "reflect"
 import "regexp"
 
 type SessionConfig struct {
+	// Technical plan §45.3: the agent runtime this session runs on, resolved once
+	// when the session was created and never changed for it. Genuinely OPTIONAL:
+	// absent means OpenCode, the runtime every session ran on before this key, and
+	// every document an older control plane writes. An agent that predates the key
+	// ignores it and runs OpenCode, which is why the control plane reads the runtime
+	// each gen actually built from its ready (Ready.runtimeName), never from this
+	// document.
+	AgentRuntime *SessionConfigAgentRuntime `json:"agentRuntime,omitempty,omitzero" yaml:"agentRuntime,omitempty" mapstructure:"agentRuntime,omitempty"`
+
 	// §6.4. Delivered to the sandbox as the NARVI_BOOT_MODE env var.
 	BootMode SessionConfigBootMode `json:"bootMode" yaml:"bootMode" mapstructure:"bootMode"`
 
@@ -134,6 +143,78 @@ type SessionConfig struct {
 	// plane sends no turn of such a session to a gen whose ready did not advertise
 	// capabilities.skipRepoHooks.
 	SkipRepoHooks bool `json:"skipRepoHooks,omitempty,omitzero" yaml:"skipRepoHooks,omitempty" mapstructure:"skipRepoHooks,omitempty"`
+}
+
+// Technical plan §45.3: the agent runtime this session runs on, resolved once when
+// the session was created and never changed for it. Genuinely OPTIONAL: absent
+// means OpenCode, the runtime every session ran on before this key, and every
+// document an older control plane writes. An agent that predates the key ignores
+// it and runs OpenCode, which is why the control plane reads the runtime each gen
+// actually built from its ready (Ready.runtimeName), never from this document.
+type SessionConfigAgentRuntime struct {
+	// The "provider/model" a turn runs on when it names no model, for a runtime that
+	// has no default of its own to fall back on: required for pi, whose agent refuses
+	// to boot without one or with one pi's generated catalogue does not list, and
+	// absent for OpenCode. A turn that names no effort runs at the catalogue's
+	// default level for its model.
+	DefaultModel *string `json:"defaultModel,omitempty,omitzero" yaml:"defaultModel,omitempty" mapstructure:"defaultModel,omitempty"`
+
+	// The runtime's name, as its adapter names it. Closed: an agent that does not
+	// know the name refuses to boot rather than run another runtime in its place.
+	Name SessionConfigAgentRuntimeName `json:"name" yaml:"name" mapstructure:"name"`
+}
+
+type SessionConfigAgentRuntimeName string
+
+const SessionConfigAgentRuntimeNameOpencode SessionConfigAgentRuntimeName = "opencode"
+const SessionConfigAgentRuntimeNamePi SessionConfigAgentRuntimeName = "pi"
+
+var enumValues_SessionConfigAgentRuntimeName = []interface{}{
+	"opencode",
+	"pi",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionConfigAgentRuntimeName) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SessionConfigAgentRuntimeName {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionConfigAgentRuntimeName, v)
+	}
+	*j = SessionConfigAgentRuntimeName(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionConfigAgentRuntime) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in SessionConfigAgentRuntime: required")
+	}
+	type Plain SessionConfigAgentRuntime
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if plain.DefaultModel != nil {
+		if matched, _ := regexp.MatchString(`^[a-z][a-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._:-]*$`, string(*plain.DefaultModel)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "DefaultModel", `^[a-z][a-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._:-]*$`)
+		}
+	}
+	*j = SessionConfigAgentRuntime(plain)
+	return nil
 }
 
 type SessionConfigBootMode string

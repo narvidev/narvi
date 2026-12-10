@@ -1650,6 +1650,14 @@ type Ready struct {
 	// MessageId corresponds to the JSON schema field "messageId".
 	MessageId string `json:"messageId" yaml:"messageId" mapstructure:"messageId"`
 
+	// The name of the agent runtime this gen's sandbox-agent built its adapter for,
+	// as that adapter names it: "opencode" or "pi" (technical plan §45.3), sent on
+	// every ready of an agent that knows the key. A fact of the agent, never echoed
+	// from SESSION_CONFIG.agentRuntime: an agent that predates the key omits it and
+	// runs OpenCode whatever the document says. The control plane reads it on its
+	// own, leniently, and treats a value outside the pattern as not reported.
+	RuntimeName *string `json:"runtimeName,omitempty,omitzero" yaml:"runtimeName,omitempty" mapstructure:"runtimeName,omitempty"`
+
 	// SessionId corresponds to the JSON schema field "sessionId".
 	SessionId string `json:"sessionId" yaml:"sessionId" mapstructure:"sessionId"`
 
@@ -1744,6 +1752,11 @@ func (j *Ready) UnmarshalJSON(value []byte) error {
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
+	}
+	if plain.RuntimeName != nil {
+		if matched, _ := regexp.MatchString(`^[a-z][a-z0-9-]{0,31}$`, string(*plain.RuntimeName)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "RuntimeName", `^[a-z][a-z0-9-]{0,31}$`)
+		}
 	}
 	if plain.Type != "ready" {
 		return fmt.Errorf("field %s: must be equal to %s", "type", "ready")

@@ -34,6 +34,44 @@ func TestSandboxEventsRoundTrip(t *testing.T) {
 		})
 	})
 
+	// Technical plan §45.3: the runtime the agent built its adapter for,
+	// optional, bound by the snapshot provenance's pattern.
+	t.Run("Ready/RuntimeName", func(t *testing.T) {
+		frame := func(member string) []byte {
+			return []byte(`{"type":"ready","messageId":"e1r","sessionId":"` + testSessionID +
+				`","gen":1,"timestamp":"2026-07-16T12:00:00Z","agentVersion":"v1","imageDigest":"d"` + member + `}`)
+		}
+		t.Run("Absent", func(t *testing.T) {
+			if err := validateJSON(t, sch, frame("")); err != nil {
+				t.Fatalf("a ready with no runtimeName fails validation: %v", err)
+			}
+			var event sandboxws.Ready
+			if err := json.Unmarshal(frame(""), &event); err != nil || event.RuntimeName != nil {
+				t.Fatalf("a ready with no runtimeName decodes to %v (%v), want none", event.RuntimeName, err)
+			}
+		})
+		t.Run("Pi", func(t *testing.T) {
+			name := "pi"
+			roundTrip(t, sch, sandboxws.Ready{
+				Type:         "ready",
+				MessageId:    "e1r",
+				SessionId:    testSessionID,
+				Gen:          1,
+				Timestamp:    testTimestamp,
+				AgentVersion: "v1.4.2",
+				ImageDigest:  "sha256:9f31c00abcdef",
+				RuntimeName:  &name,
+			})
+		})
+		t.Run("OutsidePattern", func(t *testing.T) {
+			for _, value := range []string{`""`, `"Pi"`, `"pi@1.8.0"`, `"a` + strings.Repeat("b", 32) + `"`, `null`, `7`} {
+				if err := validateJSON(t, sch, frame(`,"runtimeName":`+value)); err == nil {
+					t.Errorf("runtimeName %s passes validation, want it refused", value)
+				}
+			}
+		})
+	})
+
 	t.Run("Ready_Capabilities", func(t *testing.T) {
 		// Technical plan §3.3, prompt receipts: capabilities is optional, and
 		// so is each capability inside it; an agent that predates it sends

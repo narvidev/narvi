@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/narvidev/narvi/internal/app/modelcatalog"
+	"github.com/narvidev/narvi/internal/sandboxagent/piproc/pitest"
 	"github.com/narvidev/narvi/piruntime"
 )
 
@@ -42,10 +43,10 @@ func TestPiLive_ReadsAFixture(t *testing.T) {
 			if !inPiCatalogue(c.provider, model) {
 				t.Fatalf("%s/%s is not a priced model in pi's generated catalogue", c.provider, model)
 			}
-			layout := realLayout(t)
+			layout := pitest.RealLayout(t)
 			f := newFixture(t)
 			writeMode(t, filepath.Join(f.workDir, "fixture.txt"), liveMarker+"\n", 0o644)
-			cfg := f.config(layout, realPin(t, layout), "narvi-live", "")
+			cfg := f.config(layout, pitest.RealPin(t, layout), "narvi-live", "")
 			cfg.Environment.APIKeys = []piruntime.APIKey{{Provider: c.provider, Key: key}}
 			cfg.Profile.Tools = []string{"read"}
 			log := newEventLog()

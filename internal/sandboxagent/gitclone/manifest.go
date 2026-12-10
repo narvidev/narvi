@@ -11,11 +11,14 @@ import (
 // manifest ("generated AGENTS.md manifest").
 const agentsManifestFilename = "AGENTS.md"
 
-// WriteAgentsManifest writes workspaceDir/AGENTS.md, a plain markdown
-// manifest listing every SUCCESSFULLY cloned repo from results (any
+// RenderAgentsManifest renders the generated manifest (§6.4): a plain
+// markdown table listing every SUCCESSFULLY cloned repo from results (any
 // CloneResult with a non-nil Err is skipped entirely) -- name, path
 // (workspaceDir/<name>), branch ("(default)" when Repo.Branch is nil), and
-// primary/secondary.
+// primary/secondary -- then degradeNotes, if any. WriteAgentsManifest
+// writes it as workspaceDir/AGENTS.md, which OpenCode reads; pi, which
+// starts with --no-context-files, gets the same text appended to its
+// instructions file (technical plan §45.3).
 //
 // This exact markdown shape is this Step's own invented, documented
 // convention: no contracts/ schema governs it, exactly like §14.2
@@ -38,7 +41,7 @@ const agentsManifestFilename = "AGENTS.md"
 // session has none of §27.1's own fetches to begin with) omits this
 // section entirely -- this is an ADDITIVE section, never a replacement
 // for the repo table above.
-func WriteAgentsManifest(workspaceDir string, results []CloneResult, degradeNotes []string) error {
+func RenderAgentsManifest(results []CloneResult, degradeNotes []string) string {
 	var b strings.Builder
 
 	b.WriteString("# AGENTS.md\n\n")
@@ -76,8 +79,14 @@ func WriteAgentsManifest(workspaceDir string, results []CloneResult, degradeNote
 		}
 	}
 
+	return b.String()
+}
+
+// WriteAgentsManifest writes RenderAgentsManifest's text as
+// workspaceDir/AGENTS.md.
+func WriteAgentsManifest(workspaceDir string, results []CloneResult, degradeNotes []string) error {
 	path := filepath.Join(workspaceDir, agentsManifestFilename)
-	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(RenderAgentsManifest(results, degradeNotes)), 0o644); err != nil {
 		return fmt.Errorf("gitclone: write %s: %w", path, err)
 	}
 	return nil

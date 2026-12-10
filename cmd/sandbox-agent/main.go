@@ -164,6 +164,7 @@ import (
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
 	"github.com/narvidev/narvi/internal/adapters/outbound/opencode"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/providercredential"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/sandboxboot"
@@ -174,6 +175,7 @@ import (
 	"github.com/narvidev/narvi/internal/sandboxagent/gitdir"
 	"github.com/narvidev/narvi/internal/sandboxagent/githarden"
 	"github.com/narvidev/narvi/internal/sandboxagent/opencodeproc"
+	"github.com/narvidev/narvi/internal/sandboxagent/piproc"
 	"github.com/narvidev/narvi/internal/sandboxagent/services"
 	"github.com/narvidev/narvi/internal/sandboxagent/snapshotclient"
 	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
@@ -186,6 +188,11 @@ func main() {
 	// whether it bounds what the runtime can hard-link, and that child
 	// must answer and exit here (boot.RunHardlinkProbeIfRequested).
 	boot.RunHardlinkProbeIfRequested(os.Args)
+	// Then pi's reaper: every pi process starts under this binary
+	// re-executed as its child subreaper, and that child must run the
+	// reaper and exit here (piproc.RunReaperIfRequested, technical plan
+	// §45.3).
+	piproc.RunReaperIfRequested(os.Args)
 
 	// A bare-bones dispatch, not a flag-parsing library, mirroring
 	// cmd/control-plane/main.go's own subcommand pattern: ONE alternate
@@ -357,7 +364,7 @@ type commandHandler struct {
 	// only ever constructed at all within that same cfg.SessionConfig !=
 	// nil branch (see run()), so this nil check is defense-in-depth, not
 	// a path this binary's own current wiring can actually reach.
-	adapter *opencode.Adapter
+	adapter runtimeAdapter
 	bridge  *wsbridge.Bridge
 
 	// runCtx is run()'s own long-lived, OS-signal-driven context --
@@ -425,7 +432,7 @@ type commandHandler struct {
 
 func (h *commandHandler) HandlePrompt(_ context.Context, cmd sandboxws.Prompt) {
 	if h.adapter == nil {
-		slog.Warn("sandbox-agent: received prompt but no OpenCode adapter is configured (no live session)",
+		slog.Warn("sandbox-agent: received prompt but no agent runtime adapter is configured (no live session)",
 			"messageId", cmd.MessageId)
 		return
 	}
@@ -518,7 +525,7 @@ func (h *commandHandler) HandlePrompt(_ context.Context, cmd sandboxws.Prompt) {
 
 func (h *commandHandler) HandleStop(_ context.Context, cmd sandboxws.Stop) {
 	if h.adapter == nil {
-		slog.Warn("sandbox-agent: received stop but no OpenCode adapter is configured (no live session)",
+		slog.Warn("sandbox-agent: received stop but no agent runtime adapter is configured (no live session)",
 			"messageId", cmd.MessageId)
 		return
 	}
@@ -1365,7 +1372,7 @@ func newAgentRuntime(result opencodeproc.Result, cfg boot.Config, timeouts platf
 // reports (snapshotProvenance).
 func newSessionCommands(ctx context.Context, logger *slog.Logger, cfg boot.Config, timeouts platform.Timeouts,
 	sup *supervisor.Supervisor, layout gitdir.Layout, cred *syscall.Credential,
-	adapter *opencode.Adapter, reviewCostBudgetURL string,
+	adapter runtimeAdapter, reviewCostBudgetURL string,
 ) (*commandHandler, *wsbridge.Bridge) {
 	handler := &commandHandler{adapter: adapter, runCtx: ctx, cfg: cfg, timeouts: timeouts, sup: sup, layout: layout, cred: cred, reviewCostBudgetURL: reviewCostBudgetURL}
 	bridge := wsbridge.New(*cfg.SessionConfig, cfg.SandboxID, cfg.AgentVersion, cfg.ImageDigest, handler,
@@ -1380,6 +1387,12 @@ func newSessionCommands(ctx context.Context, logger *slog.Logger, cfg boot.Confi
 	// only for read-only, per-repository credentials (technical plan
 	// §30.4), which every ready says.
 	bridge.AdvertiseControlPlanePush()
+	// Every ready states the runtime this agent built its adapter for
+	// (technical plan §45.3), a fact of the agent, never echoed
+	// from SESSION_CONFIG.
+	if adapter != nil {
+		bridge.AdvertiseRuntimeName(adapter.RuntimeName())
+	}
 	stateSandboxDeadline(logger, bridge, cfg)
 	return handler, bridge
 }
@@ -1558,7 +1571,15 @@ func run() error {
 	// clone sequence (§6.1's own design), so the adapter must already
 	// exist by then -- see this file's own package doc comment for the
 	// full reasoning.
-	var agentRuntime *opencode.Adapter
+	var agentRuntime runtimeAdapter
+	// openCodeAdapter is agentRuntime when the session runs on OpenCode,
+	// nil otherwise: only OpenCode takes the oauth-kind credentials PUT
+	// below; on pi only API keys ever reach the runtime (technical plan
+	// §45.3).
+	var openCodeAdapter *opencode.Adapter
+	// runtimeName is the runtime SESSION_CONFIG names, OpenCode when it
+	// names none.
+	runtimeName := sessionRuntime(cfg.SessionConfig)
 	// budgetServer/reviewCostBudgetURL are §26.5's own addition (§26.7/
 	// §26.9): budgetServer is sandbox-agent's own FIRST HTTP server (a
 	// tiny, loopback-only listener serving GET /review-cost-budget,
@@ -1793,9 +1814,12 @@ func run() error {
 		// world-readable document written there is unreadable anyway, and
 		// the runtime would simply come up without its configuration.
 		homeDir, homeErr := boot.EnsureRuntimeHome(cfg.WorkspaceDir, cfg.RuntimeUID, cfg.RuntimeGID)
-		if homeErr != nil {
+		switch {
+		case homeErr != nil:
 			slog.Warn("sandbox-agent: prepare runtime home failed, skipping opencode global config injection", "error", homeErr)
-		} else {
+		case runtimeName != agentruntime.OpenCode:
+			// OpenCode's configuration document configures OpenCode alone.
+		default:
 			openCodeConfigDelivery, openCodeConfigFetchOK := fetchOpenCodeConfig(ctx, cfg, timeouts)
 			openCodeConfigEnv := applyOpenCodeConfig(openCodeConfigDelivery, openCodeConfigFetchOK, homeDir, openCodeEnvironmentConfigPath)
 			// §27.1's own explicit ordering ("appended before
@@ -1862,8 +1886,15 @@ func run() error {
 		// boot) and why it is fetched exactly ONCE here for both the
 		// api-kind env-var injection below and the oauth-kind PUT
 		// /auth/{providerID} call once bridge exists (§29.6).
-		resolvedCredentials = fetchProviderCredentials(ctx, cfg, timeouts.ProviderCredentialFetchTimeout)
-		providerCredentialEnv := providerCredentialSpawnEnv(resolvedCredentials)
+		//
+		// A pi session fetches its API keys before every turn instead
+		// (startPiRuntime, technical plan §45.3), and never takes
+		// an oauth-kind credential.
+		var providerCredentialEnv []string
+		if runtimeName == agentruntime.OpenCode {
+			resolvedCredentials = fetchProviderCredentials(ctx, cfg, timeouts.ProviderCredentialFetchTimeout)
+			providerCredentialEnv = providerCredentialSpawnEnv(resolvedCredentials)
+		}
 
 		// runtimeCredential (TECHNICAL_PLAN.md §30.5, "OS-level isolation
 		// between sandbox-agent and the agent runtime"): cfg.RuntimeUID/
@@ -1915,36 +1946,52 @@ func run() error {
 		runtimeEnv = append(runtimeEnv, sandboxSecretEnv...)
 		runtimeEnv = append(runtimeEnv, "HOME="+boot.RuntimeHomePath(cfg.WorkspaceDir))
 
-		result, spawnErr := spawnOpenCode(ctx, sup, cfg.WorkspaceDir, providerCredentialEnv, runtimeEnv,
-			runtimeCredential, timeouts.OpenCodeReadinessTimeout, timeouts.OpenCodeReadinessPollInterval)
-		if spawnErr != nil {
-			// Best-effort cleanup of whatever sup may already be tracking
-			// -- opencodeproc.Spawn's own internal Supervisor.Spawn call
-			// registers the process before its readiness check even
-			// starts, so a timed-out or crashed process is still known to
-			// sup here -- before failing fast, the same "boot.Load() is
-			// the earliest possible failure" shape as this function's own
-			// very first error path.
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), timeouts.SupervisorShutdownTimeout)
-			_ = sup.StopAll(shutdownCtx, timeouts.ProcessStopGracePeriod)
-			cancel()
-			return fmt.Errorf("sandbox-agent: spawn opencode: %w", spawnErr)
+		switch runtimeName {
+		case agentruntime.Pi:
+			// Technical plan §45.3: pi starts lazily, at the
+			// first prompt; the boot writes its command environment file
+			// (the same entries OpenCode's commands get, without OpenCode's
+			// configuration) and its instructions, and runs the preflight.
+			piAdapter, piErr := startPiRuntime(ctx, sup, cfg, timeouts, runtimeCredential, sandboxSecretEnv)
+			if piErr != nil {
+				return fmt.Errorf("sandbox-agent: prepare pi: %w", piErr)
+			}
+			agentRuntime = piAdapter
+			defer agentRuntime.Close()
+		default:
+			result, spawnErr := spawnOpenCode(ctx, sup, cfg.WorkspaceDir, providerCredentialEnv, runtimeEnv,
+				runtimeCredential, timeouts.OpenCodeReadinessTimeout, timeouts.OpenCodeReadinessPollInterval)
+			if spawnErr != nil {
+				// Best-effort cleanup of whatever sup may already be tracking
+				// -- opencodeproc.Spawn's own internal Supervisor.Spawn call
+				// registers the process before its readiness check even
+				// starts, so a timed-out or crashed process is still known to
+				// sup here -- before failing fast, the same "boot.Load() is
+				// the earliest possible failure" shape as this function's own
+				// very first error path.
+				shutdownCtx, cancel := context.WithTimeout(context.Background(), timeouts.SupervisorShutdownTimeout)
+				_ = sup.StopAll(shutdownCtx, timeouts.ProcessStopGracePeriod)
+				cancel()
+				return fmt.Errorf("sandbox-agent: spawn opencode: %w", spawnErr)
+			}
+
+			openCodeAdapter = newAgentRuntime(result, cfg, timeouts)
+			agentRuntime = openCodeAdapter
+			defer agentRuntime.Close()
+
+			// §7: "Pin the OpenCode version in the image; record it in the
+			// boot fingerprint" -- the FIRST fingerprint log (above)
+			// necessarily reported this as empty; now that OpenCode has
+			// actually been spawned, log a SECOND, supplementary line -- the
+			// SAME "log first with what's known, then a supplementary line
+			// once more is known" pattern §6.4 already established for
+			// repo_shas (see runBootSequence's own post-clone fingerprint
+			// log).
+			postSpawnFingerprint := boot.CollectFingerprint(ctx, sup, cfg, layout, runtimeCredential, nil, timeouts.RepoSHADiscoveryTimeout, timeouts.ProcessStopGracePeriod, result.Version)
+			slog.Info("sandbox-agent: boot fingerprint (post-opencode-spawn)",
+				"opencode_version", postSpawnFingerprint.OpenCodeVersion)
+
 		}
-
-		agentRuntime = newAgentRuntime(result, cfg, timeouts)
-		defer agentRuntime.Close()
-
-		// §7: "Pin the OpenCode version in the image; record it in the
-		// boot fingerprint" -- the FIRST fingerprint log (above)
-		// necessarily reported this as empty; now that OpenCode has
-		// actually been spawned, log a SECOND, supplementary line -- the
-		// SAME "log first with what's known, then a supplementary line
-		// once more is known" pattern §6.4 already established for
-		// repo_shas (see runBootSequence's own post-clone fingerprint
-		// log).
-		postSpawnFingerprint := boot.CollectFingerprint(ctx, sup, cfg, layout, runtimeCredential, nil, timeouts.RepoSHADiscoveryTimeout, timeouts.ProcessStopGracePeriod, result.Version)
-		slog.Info("sandbox-agent: boot fingerprint (post-opencode-spawn)",
-			"opencode_version", postSpawnFingerprint.OpenCodeVersion)
 
 		// (§26.7/§26.9): start the review-cost-budget loopback
 		// server NOW -- agentRuntime already exists (its own
@@ -2010,6 +2057,9 @@ func run() error {
 		// openai/... model; a turn that does need it then fails typed
 		// (ProviderAuthError) into the ordinary §8.7 recovery UX instead.
 		for provider, value := range providerCredentialOAuthSets(resolvedCredentials) {
+			if openCodeAdapter == nil {
+				break
+			}
 			if value.Access == nil || value.Expires == nil {
 				slog.Warn("sandbox-agent: oauth credential missing access/expires, skipping auth injection", "provider", provider)
 				continue
@@ -2018,7 +2068,7 @@ func run() error {
 			if value.AccountID != nil {
 				accountID = *value.AccountID
 			}
-			if err := agentRuntime.SetOAuthAuth(ctx, provider, opencode.OAuthCredential{
+			if err := openCodeAdapter.SetOAuthAuth(ctx, provider, opencode.OAuthCredential{
 				Access:    *value.Access,
 				Expires:   *value.Expires,
 				AccountID: accountID,
@@ -2319,7 +2369,11 @@ func run() error {
 	bootErr := completeBoot(bootSteps{
 		signals: signals,
 		runBoot: func() error {
-			return runBootSequence(ctx, sup, cfg, layout, runtimeCredential, timeouts, sandboxSecretEnv, bootDegradeNotes, reportBootProgress, onGitSync, onGitFetchTiming, onGitCheckoutTiming, onHookRerunTiming)
+			var onManifest func(string) error
+			if runtimeName == agentruntime.Pi {
+				onManifest = func(manifest string) error { return writePiManifest(cfg, manifest) }
+			}
+			return runBootSequence(ctx, sup, cfg, layout, runtimeCredential, timeouts, sandboxSecretEnv, bootDegradeNotes, reportBootProgress, onGitSync, onGitFetchTiming, onGitCheckoutTiming, onHookRerunTiming, onManifest)
 		},
 		reown:          reownWorkspace,
 		sendBootTiming: sendBootTiming,
@@ -2381,6 +2435,15 @@ func run() error {
 	// own shutdownOTel deferred call.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), timeouts.SupervisorShutdownTimeout)
 	defer cancel()
+	// The agent runtime's adapter is closed first (technical plan §45.3,
+	// §45.3): on pi it stops every pi process through its own reaper,
+	// which sweeps the commands pi left running; StopAll below would
+	// instead SIGTERM each reaper, then SIGKILL it after
+	// ProcessStopGracePeriod, before its sweep could finish. Closing an
+	// adapter twice (the deferred call above) is harmless.
+	if agentRuntime != nil {
+		agentRuntime.Close()
+	}
 	stopErr := sup.StopAll(shutdownCtx, timeouts.ProcessStopGracePeriod)
 
 	// (§26.7/§26.9): shut the review-cost-budget loopback server
@@ -2881,6 +2944,7 @@ func runBootSequence(
 	onGitFetchTiming gitclone.OnGitFetchTiming,
 	onGitCheckoutTiming gitclone.OnGitCheckoutTiming,
 	onHookRerunTiming boot.OnHookRerunTiming,
+	onManifest func(manifest string) error,
 ) error {
 	// §30.4(3)'s own boot-time credential-cache purge, unconditional,
 	// every mode -- run BEFORE anything in this boot sequence has a chance
@@ -3001,6 +3065,13 @@ func runBootSequence(
 		}
 		if err := gitclone.WriteAgentsManifest(cfg.WorkspaceDir, manifestInput, degradeNotes); err != nil {
 			return fmt.Errorf("write AGENTS.md: %w", err)
+		}
+		// pi reads no AGENTS.md (--no-context-files): the same manifest
+		// goes into its instructions (technical plan §45.3).
+		if onManifest != nil {
+			if err := onManifest(gitclone.RenderAgentsManifest(manifestInput, degradeNotes)); err != nil {
+				return fmt.Errorf("write the manifest into the runtime's instructions: %w", err)
+			}
 		}
 
 		// The FIRST boot-fingerprint line (in run(), above this function)

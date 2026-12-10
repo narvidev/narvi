@@ -969,6 +969,43 @@ type Timeouts struct {
 	// before the next spawn. Not specified; chosen as 10s.
 	PiStopGrace time.Duration
 
+	// PiLeftoverSweepTimeout bounds the sweep each pi process's own child
+	// subreaper runs once pi has exited (internal/sandboxagent/piproc's
+	// reaper, technical plan §45.3): it kills its direct children, the
+	// commands pi started that outlived it, and reaps them until none is
+	// left. A process stuck in an uninterruptible sleep past it is left
+	// behind and counted. Not specified; chosen as 5s: SIGKILL needs no
+	// cooperation, so only such a process takes long.
+	PiLeftoverSweepTimeout time.Duration
+
+	// PiReaperExitTimeout is how long internal/sandboxagent/piproc's Stop
+	// waits for a pi process's reaper to exit after SIGTERM before it
+	// SIGKILLs the reaper as a last resort: the reaper forwards SIGTERM to
+	// pi's process group, waits PiStopGrace, SIGKILLs it, then sweeps for
+	// up to PiLeftoverSweepTimeout. Validate keeps it strictly above the
+	// sum, with no margin: these values are seconds apart, far below
+	// MinTimeoutMargin, and the link orders a reaper's own steps. Not
+	// specified; chosen as 20s, 5s above the sum.
+	PiReaperExitTimeout time.Duration
+
+	// PiSweepPause is how long a pi process's reaper pauses between two
+	// rounds of its sweep that reaped nothing, for a child it killed to
+	// die. Not a timeout: the sweep's bound is PiLeftoverSweepTimeout, and
+	// Validate keeps the pause positive and strictly below it, so a sweep
+	// always gets more than one round. Not specified; chosen as 10ms:
+	// SIGKILL takes effect at once, and the pause only keeps the round
+	// from spinning.
+	PiSweepPause time.Duration
+
+	// PiZombieReapInterval is how often a pi process's reaper reaps the
+	// commands reparented to it that exited while pi still runs: each is
+	// a zombie, holding only a process table entry, until then. Not a
+	// timeout: nothing waits on it. Validate keeps it positive (a ticker
+	// panics otherwise) and strictly below PiReaperExitTimeout, so a
+	// reaper whose sweep is running is never mistaken for a stuck one by
+	// a reaping round alone. Not specified; chosen as 1s.
+	PiZombieReapInterval time.Duration
+
 	// --- §3.2 standalone additions: no ordering relationship with
 	// either invariant chain above (or with any prior Step's standalone
 	// additions), so — per those additions' own precedent — a plain field
@@ -4800,10 +4837,14 @@ func DefaultTimeouts() Timeouts {
 		OpenCodeReadinessTimeout:      30 * time.Second,       // not specified; chosen (OpenCode startup may init providers/plugins)
 		OpenCodeReadinessPollInterval: 250 * time.Millisecond, // not specified; chosen, matches ServiceReadinessPollInterval
 
-		PiVersionCheckTimeout: 10 * time.Second, // not specified; chosen
-		PiReadinessTimeout:    30 * time.Second, // not specified; chosen, matches OpenCodeReadinessTimeout
-		PiRPCCommandTimeout:   15 * time.Second, // not specified; chosen
-		PiStopGrace:           10 * time.Second, // not specified; chosen
+		PiVersionCheckTimeout:  10 * time.Second,      // not specified; chosen
+		PiReadinessTimeout:     30 * time.Second,      // not specified; chosen, matches OpenCodeReadinessTimeout
+		PiRPCCommandTimeout:    15 * time.Second,      // not specified; chosen
+		PiStopGrace:            10 * time.Second,      // not specified; chosen
+		PiLeftoverSweepTimeout: 5 * time.Second,       // not specified; chosen, see field doc comment
+		PiReaperExitTimeout:    20 * time.Second,      // not specified; chosen, strictly above PiStopGrace + PiLeftoverSweepTimeout
+		PiSweepPause:           10 * time.Millisecond, // not specified; chosen, strictly below PiLeftoverSweepTimeout
+		PiZombieReapInterval:   time.Second,           // not specified; chosen, strictly below PiReaperExitTimeout
 
 		SandboxEventAckTimeout: 5 * time.Second, // not specified; chosen
 
@@ -5651,6 +5692,28 @@ func (t Timeouts) Validate() error {
 			})
 		}
 	}
+	// §45.3: a pi process's reaper forwards SIGTERM to pi, waits
+	// PiStopGrace, SIGKILLs pi and sweeps for up to PiLeftoverSweepTimeout
+	// before it exits; piproc's Stop waits PiReaperExitTimeout for that
+	// exit before it SIGKILLs the reaper itself, which would leave the
+	// sweep undone. The sum lies strictly below, with no margin: these
+	// values are seconds apart. See PiReaperExitTimeout's doc comment.
+	mustBePositive("PiStopGrace", t.PiStopGrace)
+	mustBePositive("PiLeftoverSweepTimeout", t.PiLeftoverSweepTimeout)
+	strictlyBelow("PiReaperExitTimeout > PiStopGrace + PiLeftoverSweepTimeout",
+		"PiStopGrace+PiLeftoverSweepTimeout", t.PiStopGrace+t.PiLeftoverSweepTimeout,
+		"PiReaperExitTimeout", t.PiReaperExitTimeout)
+	// The reaper's sweep pauses between rounds that reaped nothing, and
+	// reaps the orphans of a running pi on a ticker: both are intervals,
+	// positive, the pause strictly below the sweep's bound and the reaping
+	// interval strictly below the bound on the reaper's exit. See
+	// PiSweepPause's and PiZombieReapInterval's doc comments.
+	mustBePositive("PiSweepPause", t.PiSweepPause)
+	strictlyBelow("PiLeftoverSweepTimeout > PiSweepPause",
+		"PiSweepPause", t.PiSweepPause, "PiLeftoverSweepTimeout", t.PiLeftoverSweepTimeout)
+	mustBePositive("PiZombieReapInterval", t.PiZombieReapInterval)
+	strictlyBelow("PiReaperExitTimeout > PiZombieReapInterval",
+		"PiZombieReapInterval", t.PiZombieReapInterval, "PiReaperExitTimeout", t.PiReaperExitTimeout)
 	strictlyBelow("MCPWaitMaxDuration > MCPWaitPollInterval",
 		"MCPWaitPollInterval", t.MCPWaitPollInterval, "MCPWaitMaxDuration", t.MCPWaitMaxDuration)
 	if t.MCPWaitPollInterval > t.MCPStatusDelayFloor {

@@ -1,0 +1,13 @@
+{"gen":3,"messageId":"msg1.p.c1","sessionId":"6b1a4b1a-9b1a-4b1c-9e2e-6b1a9b1a4b1a","stepId":"msg1.p.c1","type":"step_start"}
+{"cost":{"tokens":{"cached":0,"input":10,"output":2},"usd":0.125},"gen":3,"messageId":"msg1.p.c1","sessionId":"6b1a4b1a-9b1a-4b1c-9e2e-6b1a9b1a4b1a","stepId":"msg1.p.c1","type":"step_finish"}
+{"gen":3,"messageId":"msg1.p.1","sessionId":"6b1a4b1a-9b1a-4b1c-9e2e-6b1a9b1a4b1a","stepId":"msg1.p.1.s","type":"step_start"}
+{"callId":"a","gen":3,"input":{"path":"a.txt"},"messageId":"msg1.p.1","sessionId":"6b1a4b1a-9b1a-4b1c-9e2e-6b1a9b1a4b1a","toolName":"read","type":"tool_call"}
+{"callId":"b","gen":3,"input":{},"messageId":"msg1.p.1","sessionId":"6b1a4b1a-9b1a-4b1c-9e2e-6b1a9b1a4b1a","toolName":"ls","type":"tool_call"}
+{"callId":"a","gen":3,"isError":false,"messageId":"msg1.p.1","output":{"content":[]},"sessionId":"6b1a4b1a-9b1a-4b1c-9e2e-6b1a9b1a4b1a","type":"tool_result"}
+{"callId":"b","gen":3,"isError":false,"messageId":"msg1.p.1","output":{"content":[]},"sessionId":"6b1a4b1a-9b1a-4b1c-9e2e-6b1a9b1a4b1a","type":"tool_result"}
+{"cost":{"tokens":{"cached":0,"input":10,"output":2},"usd":0.5},"gen":3,"messageId":"msg1.p.1","sessionId":"6b1a4b1a-9b1a-4b1c-9e2e-6b1a9b1a4b1a","stepId":"msg1.p.1.s","type":"step_finish"}
+{"cost":{"tokens":{"cached":0,"input":10,"output":2},"usd":0.25},"gen":3,"messageId":"msg1.p.1","sessionId":"6b1a4b1a-9b1a-4b1c-9e2e-6b1a9b1a4b1a","stepId":"msg1.p.u1","type":"step_finish"}
+{"cost":{"tokens":{"cached":0,"input":10,"output":2},"usd":1},"gen":3,"messageId":"msg1.p.1","sessionId":"6b1a4b1a-9b1a-4b1c-9e2e-6b1a9b1a4b1a","stepId":"msg1.p.r1","type":"step_finish"}
+{"cost":{"tokens":{"cached":0,"input":10,"output":2},"usd":2},"gen":3,"messageId":"msg1.p.1","sessionId":"6b1a4b1a-9b1a-4b1c-9e2e-6b1a9b1a4b1a","stepId":"msg1.p.c2","type":"step_finish"}
+{"gen":3,"messageId":"msg1.p.2","sessionId":"6b1a4b1a-9b1a-4b1c-9e2e-6b1a9b1a4b1a","stepId":"msg1.p.2.s","type":"step_start"}
+{"cost":{"tokens":{"cached":0,"input":10,"output":2},"usd":4},"gen":3,"messageId":"msg1.p.2","sessionId":"6b1a4b1a-9b1a-4b1c-9e2e-6b1a9b1a4b1a","stepId":"msg1.p.2.s","type":"step_finish"}

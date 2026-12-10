@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sync"
 	"syscall"
@@ -44,6 +45,14 @@ type Spec struct {
 	// takes any number of them, where its argv could not. nil, the zero
 	// value, connects it to the null device, as before this field existed.
 	Stdin io.Reader
+
+	// ExtraFiles, when non-empty, are open files the child inherits as fd
+	// 3 onward (exec.Cmd's own ExtraFiles, passed through verbatim): a
+	// status pipe only that child holds, which none of its own children
+	// receives unless it passes it on. nil, the zero value, hands the
+	// child nothing beyond stdin, stdout and stderr, as before this field
+	// existed.
+	ExtraFiles []*os.File
 
 	// Credential, when non-nil, is assigned verbatim to the spawned
 	// child's own SysProcAttr.Credential -- a KERNEL-ENFORCED UID/GID
@@ -136,6 +145,7 @@ func (s *Supervisor) Spawn(spec Spec) (*Process, error) {
 	cmd.Stdout = spec.Stdout
 	cmd.Stderr = spec.Stderr
 	cmd.Stdin = spec.Stdin
+	cmd.ExtraFiles = spec.ExtraFiles
 	cmd.SysProcAttr = sysProcAttrFor(spec)
 
 	if err := cmd.Start(); err != nil {

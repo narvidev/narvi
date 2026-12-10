@@ -13,13 +13,14 @@ func testProfile() Profile {
 		WorkDir:          "/workspace",
 		SessionDir:       "/home/runtime/pi-sessions",
 		SessionID:        "s-1.a_b",
+		Mode:             ModeBuild,
 		InstructionsPath: InstructionsPath,
 		Tools:            []string{"read", "bash"},
 	}
 }
 
 // TestArgs_Golden pins the closed profile's argv, flag for flag, for a tool
-// list, no tools, and two skills.
+// list, no tools, two skills, and each mode.
 func TestArgs_Golden(t *testing.T) {
 	head := []string{
 		CLIPath,
@@ -28,8 +29,14 @@ func TestArgs_Golden(t *testing.T) {
 		"--no-approve",
 		"--no-extensions",
 		"--extension", ExtensionPath,
+		"--narvi-mode", "build",
 		"--no-mcp",
 		"--no-skills",
+	}
+	withMode := func(m Mode) []string {
+		h := slices.Clone(head)
+		h[slices.Index(h, "--narvi-mode")+1] = string(m)
+		return h
 	}
 	tail := []string{
 		"--no-prompt-templates",
@@ -51,6 +58,17 @@ func TestArgs_Golden(t *testing.T) {
 		{"two skills", func(p *Profile) {
 			p.Skills = []string{"/run/narvi/pi/skills/a/SKILL.md", "/run/narvi/pi/skills/b/SKILL.md"}
 		}, join(head, []string{"--skill", "/run/narvi/pi/skills/a/SKILL.md", "--skill", "/run/narvi/pi/skills/b/SKILL.md"}, tail, []string{"--tools", "read,bash,mcp__"})},
+		{"plan mode's list", func(p *Profile) {
+			p.Mode = ModePlan
+			p.Tools, _ = ToolsFor(ModePlan)
+		}, join(withMode(ModePlan), tail, []string{"--tools", "read,bash,grep,find,ls,mcp__"})},
+		{"build mode's list", func(p *Profile) {
+			p.Tools, _ = ToolsFor(ModeBuild)
+		}, join(head, tail, []string{"--tools", "read,bash,edit,write,grep,find,ls,mcp__"})},
+		{"a sentinel fix's list", func(p *Profile) {
+			p.Mode = ModeSentinelFix
+			p.Tools, _ = ToolsFor(ModeSentinelFix)
+		}, join(withMode(ModeSentinelFix), tail, []string{"--tools", "read,bash,edit,write,grep,find,ls,mcp__"})},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -127,6 +145,11 @@ func TestArgs_Refuses(t *testing.T) {
 		{"a skill directory", func(p *Profile) { p.Skills = []string{"/run/narvi/pi/skills/a"} }, "does not name a SKILL.md"},
 		{"a relative skill", func(p *Profile) { p.Skills = []string{"skills/a/SKILL.md"} }, "skill path"},
 		{"a skill under the working directory", func(p *Profile) { p.Skills = []string{"/workspace/.agents/skills/a/SKILL.md"} }, "under the working directory"},
+		{"no mode", func(p *Profile) { p.Mode = "" }, "mode"},
+		{"an unknown mode", func(p *Profile) { p.Mode = "review" }, "mode"},
+		{"edit in plan mode", func(p *Profile) { p.Mode, p.Tools = ModePlan, []string{"read", "edit"} }, "not one mode plan allows"},
+		{"write in plan mode", func(p *Profile) { p.Mode, p.Tools = ModePlan, []string{"write"} }, "not one mode plan allows"},
+		{"a tool no mode lists", func(p *Profile) { p.Tools = []string{"read", "webfetch"} }, "not one mode build allows"},
 		{"a skill given twice", func(p *Profile) {
 			p.Skills = []string{"/run/narvi/pi/skills/a/SKILL.md", "/run/narvi/pi/skills/a/SKILL.md"}
 		}, "given twice"},
@@ -158,8 +181,8 @@ func TestArgs_SkillBesideTheWorkingDirectory(t *testing.T) {
 
 func testEnvironment() Environment {
 	return Environment{
-		Home:           HomePath,
-		TmpDir:         TmpPath,
+		Home:           SlotIn(ProcDir, 0).Home(),
+		TmpDir:         SlotIn(ProcDir, 0).Tmp(),
 		CommandEnvPath: CommandEnvPath,
 		APIKeys: []APIKey{
 			{Provider: ProviderOpenAI, Key: "sk-openai"},
@@ -191,8 +214,8 @@ func TestEnv_ExactlyTheAllowlist(t *testing.T) {
 	}
 	base := []string{
 		"PATH=" + DefaultPath,
-		"HOME=" + HomePath,
-		"TMPDIR=" + TmpPath,
+		"HOME=" + SlotIn(ProcDir, 0).Home(),
+		"TMPDIR=" + SlotIn(ProcDir, 0).Tmp(),
 		"LANG=C.UTF-8",
 		"BASH_ENV=" + CommandEnvPath,
 		"PI_OFFLINE=1",
@@ -254,14 +277,66 @@ func TestKeyEnvNames(t *testing.T) {
 }
 
 // TestRunPaths: everything the sandbox agent writes for pi is under RunDir,
-// and the auth file under the one directory the runtime's user owns.
+// each slot under ProcDir, every slot's files under its own directory, and
+// two slots share nothing.
 func TestRunPaths(t *testing.T) {
-	for _, p := range []string{InstructionsPath, CommandEnvPath, AuthDir, HomePath, TmpPath} {
+	for _, p := range []string{InstructionsPath, CommandEnvPath, ProcDir, TemplateAuthPath} {
 		if !cleanAbs(p) || !within(RunDir, p) || p == RunDir {
 			t.Errorf("%s is not a clean path under %s", p, RunDir)
 		}
 	}
-	if !within(AuthDir, AuthPath) || AuthPath == AuthDir {
-		t.Errorf("AuthPath %s is not under AuthDir %s", AuthPath, AuthDir)
+	a, b := SlotIn(ProcDir, 0), SlotIn(ProcDir, 1)
+	if a.Dir != ProcDir+"/0" || b.Dir != ProcDir+"/1" {
+		t.Errorf("slots 0 and 1 are %s and %s", a.Dir, b.Dir)
+	}
+	for _, s := range []Slot{a, b} {
+		for _, p := range []string{s.AgentDir(), s.AuthDir(), s.AuthPath(), s.Home(), s.Tmp()} {
+			if !cleanAbs(p) || !within(s.Dir, p) || p == s.Dir {
+				t.Errorf("%s is not a clean path under its slot %s", p, s.Dir)
+			}
+			if other := map[string]Slot{a.Dir: b, b.Dir: a}[s.Dir]; within(other.Dir, p) {
+				t.Errorf("%s lies under the other slot %s", p, other.Dir)
+			}
+		}
+		if !within(s.AuthDir(), s.AuthPath()) {
+			t.Errorf("AuthPath %s is not under AuthDir %s", s.AuthPath(), s.AuthDir())
+		}
+	}
+}
+
+// TestToolsFor: plan mode holds no edit or write tool; build mode and a
+// sentinel fix hold pi's seven; an unknown mode holds nothing; every mode
+// is valid and nothing else is.
+func TestToolsFor(t *testing.T) {
+	tests := []struct {
+		mode Mode
+		want []string
+		ok   bool
+	}{
+		{ModePlan, []string{"read", "bash", "grep", "find", "ls"}, true},
+		{ModeBuild, []string{"read", "bash", "edit", "write", "grep", "find", "ls"}, true},
+		{ModeSentinelFix, []string{"read", "bash", "edit", "write", "grep", "find", "ls"}, true},
+		{"", nil, false},
+		{"review", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.mode), func(t *testing.T) {
+			got, ok := ToolsFor(tt.mode)
+			if ok != tt.ok || !slices.Equal(got, tt.want) || tt.mode.Valid() != tt.ok {
+				t.Fatalf("ToolsFor(%q) = %v, %v (Valid %v), want %v, %v", tt.mode, got, ok, tt.mode.Valid(), tt.want, tt.ok)
+			}
+			if slices.Contains(got, "mcp__") {
+				t.Errorf("ToolsFor(%q) holds the mcp__ entry, which Args appends", tt.mode)
+			}
+			if tt.mode == ModePlan && (slices.Contains(got, "edit") || slices.Contains(got, "write")) {
+				t.Errorf("plan mode's list %v holds an edit or write tool", got)
+			}
+			if ok {
+				got[0] = "mutated"
+				if again, _ := ToolsFor(tt.mode); again[0] == "mutated" {
+					t.Errorf("ToolsFor(%q) returns its own slice", tt.mode)
+				}
+			}
+		})
 	}
 }
