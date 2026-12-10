@@ -65,6 +65,7 @@ const (
 	failModel         = "narvi_task: the sub-agent's model was refused"
 	failPrompt        = "narvi_task: the sub-agent's prompt was refused"
 	failExited        = "narvi_task: the sub-agent's process exited"
+	failLastText      = "narvi_task: the sub-agent finished but its answer could not be read; check what it changed before running it again"
 	noText            = "(the sub-agent ended without a text answer)"
 )
 
@@ -296,15 +297,22 @@ func (a *Adapter) runSubAgent(sa *subAgent) {
 	}
 	select {
 	case aborted := <-sa.settled:
-		text := a.lastText(l)
+		text, read := a.lastText(l)
 		out := sa.ts.settle(aborted, a.RuntimeVersion(), a.cfg.SandboxID)
+		if !read && out.result == sandboxws.ExecutionCompleteOutcomeCompleted {
+			// Its answer is lost: never reported as a completion with no
+			// text.
+			out = failed(reasonLastText)
+		}
+		// The lane may have ended first (its process exited right after
+		// its settle): the answer is then what its sub_task_finish says.
 		sa.ts.finalize(out)
-		a.answerOutcome(sa, out, text)
+		a.answerOutcome(sa, sa.ts.recorded(), text)
 		a.retire(context.Background(), l)
 	case <-l.consumed:
 		// Its process ended on its own; its lane ended with it. Stop
 		// still confirms the exit and hands its slot back.
-		a.answer(sa.primary, sa.dialogID, false, failExited)
+		a.answerOutcome(sa, sa.ts.recorded(), "")
 		a.retire(context.Background(), l)
 	case <-sa.cancelled:
 		sa.ts.markStopRequested()
@@ -414,24 +422,31 @@ func (a *Adapter) promptSubAgent(sa *subAgent, l *live) string {
 	return ""
 }
 
-// lastText is a settled sub-agent's last text answer.
-func (a *Adapter) lastText(l *live) string {
+// lastText is a settled sub-agent's last text answer; read is false when
+// it could not be read (pi refused or never answered, or its stream
+// ended), as opposed to a sub-agent that ended with no text.
+func (a *Adapter) lastText(l *live) (text string, read bool) {
 	data, err := l.p.Call(context.Background(), map[string]any{"type": "get_last_assistant_text"})
 	if err != nil {
 		a.log.Warn("pi: reading a sub-agent's last text failed", "error", err)
-		return ""
+		return "", false
 	}
 	var resp struct {
 		Text *string `json:"text"`
 	}
-	if json.Unmarshal(data, &resp) != nil || resp.Text == nil {
-		return ""
+	if err := json.Unmarshal(data, &resp); err != nil {
+		a.log.Warn("pi: a sub-agent's last text is not one", "error", err)
+		return "", false
 	}
-	return *resp.Text
+	if resp.Text == nil {
+		return "", true
+	}
+	return *resp.Text, true
 }
 
-// answerOutcome answers sa's request with how it ended: its last text
-// when it completed, why it failed, or cancelled.
+// answerOutcome answers sa's request with how its lane ended, the outcome
+// its sub_task_finish carries: its last text when it completed, why it
+// failed, or cancelled.
 func (a *Adapter) answerOutcome(sa *subAgent, out outcome, text string) {
 	switch out.result {
 	case sandboxws.ExecutionCompleteOutcomeCompleted:
@@ -442,8 +457,19 @@ func (a *Adapter) answerOutcome(sa *subAgent, out outcome, text string) {
 	case sandboxws.ExecutionCompleteOutcomeCancelled:
 		a.answerCancelled(sa.primary, sa.dialogID)
 	default:
-		a.answer(sa.primary, sa.dialogID, false, "narvi_task: the sub-agent failed: "+out.reason)
+		a.answer(sa.primary, sa.dialogID, false, failureAnswer(out.reason))
 	}
+}
+
+// failureAnswer is what the model reads of a sub-agent that failed.
+func failureAnswer(reason string) string {
+	switch reason {
+	case reasonExited, reasonStreamEnded:
+		return failExited
+	case reasonLastText:
+		return failLastText
+	}
+	return "narvi_task: the sub-agent failed: " + reason
 }
 
 // subAgentEnded is the end of sa's life: no longer running, its turn told.

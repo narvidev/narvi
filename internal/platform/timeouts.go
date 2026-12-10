@@ -1015,7 +1015,22 @@ type Timeouts struct {
 	// recorded, unpriced where its message never ended, before the turn's
 	// end. Validate keeps it strictly above PiReaperExitTimeout, with no
 	// margin, on that field's precedent: the link orders one turn's own
-	// steps, seconds apart. Not specified; chosen as 30s.
+	// steps, seconds apart.
+	//
+	// Validate also keeps it at or below StopGrace, the window the control
+	// plane gives a stopped turn before it cancels the turn itself and
+	// retires its gen. The drain starts only once the stop has reached
+	// the sandbox and the turn's primary has ended, so even within the link
+	// a drain that runs to its bound (a sub-agent whose process tree
+	// survives its stop: an uninterruptible sleep, a stuck leftover) ends
+	// the turn after stop_requested_at plus StopGrace; the control plane's
+	// cancel-and-retire is then the fallback, and the late sub_task_finish
+	// is dropped by the gen fence, the same exposure as a primary whose own
+	// stop hangs. The link keeps that overshoot to the stop's own latency,
+	// never a configured amount. Equal is allowed and shipped: a shorter
+	// drain would race the sub-agent's own orderly stop (its abort, bounded
+	// by PiRPCCommandTimeout, then its reaper's PiStopGrace and sweep), and
+	// a kill leaves its leftovers unswept. Not specified; chosen as 30s.
 	PiSubAgentDrainTimeout time.Duration
 
 	// --- §3.2 standalone additions: no ordering relationship with
@@ -4857,7 +4872,7 @@ func DefaultTimeouts() Timeouts {
 		PiReaperExitTimeout:    20 * time.Second,      // not specified; chosen, strictly above PiStopGrace + PiLeftoverSweepTimeout
 		PiSweepPause:           10 * time.Millisecond, // not specified; chosen, strictly below PiLeftoverSweepTimeout
 		PiZombieReapInterval:   time.Second,           // not specified; chosen, strictly below PiReaperExitTimeout
-		PiSubAgentDrainTimeout: 30 * time.Second,      // not specified; chosen, strictly above PiReaperExitTimeout
+		PiSubAgentDrainTimeout: 30 * time.Second,      // not specified; chosen, strictly above PiReaperExitTimeout, at most StopGrace
 
 		SandboxEventAckTimeout: 5 * time.Second, // not specified; chosen
 
@@ -5733,6 +5748,20 @@ func (t Timeouts) Validate() error {
 	// PiSubAgentDrainTimeout's doc comment.
 	strictlyBelow("PiSubAgentDrainTimeout > PiReaperExitTimeout",
 		"PiReaperExitTimeout", t.PiReaperExitTimeout, "PiSubAgentDrainTimeout", t.PiSubAgentDrainTimeout)
+	// ... and never past the control plane's own wait for a stopped turn,
+	// equal allowed: a drain that runs to its bound on the stop path then
+	// overshoots StopGrace by the stop's latency alone, and the control
+	// plane's cancel-and-retire covers it. See PiSubAgentDrainTimeout's
+	// doc comment.
+	if t.PiSubAgentDrainTimeout > t.StopGrace {
+		errs = append(errs, &TimeoutInvariantError{
+			Chain:        "StopGrace >= PiSubAgentDrainTimeout",
+			LesserField:  "PiSubAgentDrainTimeout",
+			LesserValue:  t.PiSubAgentDrainTimeout,
+			GreaterField: "StopGrace",
+			GreaterValue: t.StopGrace,
+		})
+	}
 	strictlyBelow("MCPWaitMaxDuration > MCPWaitPollInterval",
 		"MCPWaitPollInterval", t.MCPWaitPollInterval, "MCPWaitMaxDuration", t.MCPWaitMaxDuration)
 	if t.MCPWaitPollInterval > t.MCPStatusDelayFloor {

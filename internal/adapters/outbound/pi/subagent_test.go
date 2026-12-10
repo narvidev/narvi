@@ -3,7 +3,9 @@ package pi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -649,4 +651,244 @@ func TestSubAgent_ExitedOnItsOwn(t *testing.T) {
 	}) < 0 {
 		t.Errorf("the spend in flight was not recorded unpriced: %#v", events)
 	}
+}
+
+// answerOf decodes one dialog answer: ok and text, or cancelled.
+func answerOf(t *testing.T, a dialogAnswer) (ok bool, text string, cancelled bool) {
+	t.Helper()
+	if c, _ := a.fields["cancelled"].(bool); c {
+		return false, "", true
+	}
+	v, _ := a.fields["value"].(string)
+	var ans struct {
+		OK   bool   `json:"ok"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(v), &ans); err != nil {
+		t.Fatalf("answer %+v is not {ok, text}: %v", a, err)
+	}
+	return ans.OK, ans.Text, false
+}
+
+// subFinish is the turn's one sub_task_finish.
+func subFinish(t *testing.T, events []any) sandboxws.SubTaskFinish {
+	t.Helper()
+	var found []sandboxws.SubTaskFinish
+	for _, ev := range events {
+		if f, ok := ev.(sandboxws.SubTaskFinish); ok {
+			found = append(found, f)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%d sub_task_finish, want 1: %#v", len(found), events)
+	}
+	return found[0]
+}
+
+// TestSubAgent_AnswerAgreesWithItsEnd: a sub-agent that settled but whose
+// last text cannot be read did not complete: its sub_task_finish says
+// failed and its answer is an error the model can act on, never a
+// completion with no text. When its process dies right after its settle,
+// as its text is asked for, its answer is what its sub_task_finish says,
+// whichever saw the end first. The event stream and the tool result never
+// disagree.
+func TestSubAgent_AnswerAgreesWithItsEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*fakeProc)
+		runs int
+		want []string
+	}{
+		{"its text cannot be read", func(f *fakeProc) { f.lastTextErr = errors.New("no answer") }, 1, []string{failLastText}},
+		{"its process dies right after its settle", func(f *fakeProc) { f.dieOnLastText = true }, 20, []string{failLastText, failExited}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for range tc.runs {
+				r := newSubRig(t)
+				r.subEdit = tc.edit
+				events, _, err := r.run(context.Background(), t, testCmd())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if ec := lastComplete(t, events); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+					t.Fatalf("outcome %+v: the turn itself goes on", ec)
+				}
+				finish := subFinish(t, events)
+				answers := r.primary().dialogAnswers()
+				if len(answers) != 1 {
+					t.Fatalf("answers %+v", answers)
+				}
+				ok, text, cancelled := answerOf(t, answers[0])
+				if finish.Outcome != sandboxws.SubTaskFinishOutcomeFailed || ok || cancelled || !slices.Contains(tc.want, text) {
+					t.Fatalf("sub_task_finish %s, answer ok %v %q (cancelled %v): want failed, and ok false with one of %q",
+						finish.Outcome, ok, text, cancelled, tc.want)
+				}
+			}
+		})
+	}
+}
+
+// TestSubAgent_PrimaryDiesMidCall: a turn whose primary process dies while
+// its narvi_task call waits (no tool_execution_end, no Stop) ends at once:
+// its drain cancels the sub-agent, which is aborted and stopped through
+// its reaper, never left to the drain's bound and killed.
+func TestSubAgent_PrimaryDiesMidCall(t *testing.T) {
+	const drain = 5 * time.Second
+	r := newSubRig(t, func(c *Config) { c.Timeouts.SubAgentDrain = drain })
+	r.afterRequest = true
+	streaming := make(chan struct{})
+	var once sync.Once
+	r.sub = func(string) []string {
+		once.Do(func() { close(streaming) })
+		return []string{assistantStart, subStreaming}
+	}
+	var g errgroup.Group
+	var events []any
+	g.Go(func() error {
+		var err error
+		events, _, err = r.run(context.Background(), t, testCmd())
+		return err
+	})
+	select {
+	case <-streaming:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the sub-agent never started")
+	}
+	began := time.Now()
+	r.primary().die()
+	if err := g.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(began); took >= drain/2 {
+		t.Errorf("the turn ended %v after its primary died, not at once (drain %v)", took, drain)
+	}
+	if ec := lastComplete(t, events); ec.Outcome != sandboxws.ExecutionCompleteOutcomeFailed {
+		t.Errorf("outcome %+v", ec)
+	}
+	if st := r.adapter.Stats(); st.SubAgentsKilled != 0 {
+		t.Errorf("stats %+v: the sub-agent was killed at the drain's bound, not stopped", st)
+	}
+	sub := r.subs()[0]
+	if !sub.isStopped() || slices.Index(sub.calls, "abort") < 0 {
+		t.Errorf("the sub-agent was not aborted and stopped: calls %v, stopped %v", sub.calls, sub.isStopped())
+	}
+	if f := subFinish(t, events); f.Outcome != sandboxws.SubTaskFinishOutcomeCancelled {
+		t.Errorf("sub_task_finish %+v, want cancelled", f)
+	}
+}
+
+// taskCallLines are the primary's records for its n-th narvi_task call,
+// cN, asking through dialog dN.
+func taskCallLines(n int) []string {
+	call := "c" + strconv.Itoa(n)
+	end, _ := json.Marshal(map[string]any{"type": "message_end", "message": map[string]any{
+		"role": "assistant", "provider": "anthropic", "model": "claude-haiku-4-5", "stopReason": "toolUse",
+		"content": []any{map[string]any{"type": "toolCall", "id": call, "name": "narvi_task", "arguments": map[string]any{}}},
+		"usage":   map[string]any{"input": 5, "output": 1, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 6, "cost": map[string]any{"total": 0.02}},
+	}})
+	start, _ := json.Marshal(map[string]any{"type": "tool_execution_start", "toolCallId": call, "toolName": "narvi_task", "args": map[string]any{}})
+	return []string{assistantStart, string(end), string(start), dialogLine("d"+strconv.Itoa(n), subRequest(call, "explore", "task "+strconv.Itoa(n), subPromptText))}
+}
+
+// TestSubAgent_SequentialWithinTheBounds: under the default bounds (4 at
+// once, 16 per turn), five sub-agents one after another are all admitted:
+// one that has ended no longer counts against those at once.
+func TestSubAgent_SequentialWithinTheBounds(t *testing.T) {
+	const calls = 5
+	r := newSubRig(t)
+	base := r.edit
+	r.edit = func(f *fakeProc) {
+		base(f)
+		if f.cfg.OnDialog == nil {
+			return
+		}
+		var mu sync.Mutex
+		answered := 0
+		f.onAnswer = func(id string, _ map[string]any) {
+			mu.Lock()
+			answered++
+			n := answered
+			mu.Unlock()
+			end, _ := json.Marshal(map[string]any{
+				"type": "tool_execution_end", "toolCallId": "c" + strings.TrimPrefix(id, "d"), "toolName": "narvi_task",
+				"result": map[string]any{"content": []any{map[string]any{"type": "text", "text": "done"}}}, "isError": false,
+			})
+			f.emit(string(end))
+			if n < calls {
+				f.emit(taskCallLines(n + 1)...)
+				return
+			}
+			f.emit(assistantStart, assistantEnd, settled)
+		}
+	}
+	events, _, err := r.run(context.Background(), t, testCmd())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ec := lastComplete(t, events); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+		t.Fatalf("outcome %+v", ec)
+	}
+	answers := r.primary().dialogAnswers()
+	if len(answers) != calls {
+		t.Fatalf("%d answers, want %d", len(answers), calls)
+	}
+	for i, a := range answers {
+		if ok, text, _ := answerOf(t, a); !ok {
+			t.Errorf("request %d answered %q: want each admitted and answered", i+1, text)
+		}
+	}
+	if st := r.adapter.Stats(); st.SubAgents != calls || st.SubAgentRefusals != 0 {
+		t.Errorf("stats %+v: want %d sub-agents, none refused", st, calls)
+	}
+}
+
+// TestDrain_ClosesTheTurnToNewSubAgents: once a turn's drain has begun, a
+// request is refused, while the drain waits for a sub-agent and after it,
+// even when nothing else (a stop, the turn's end) refuses it: the drain
+// runs on the sandbox agent's own shutdown while the primary's consumer
+// still handles what pi wrote.
+func TestDrain_ClosesTheTurnToNewSubAgents(t *testing.T) {
+	newTurn := func() (*Adapter, *live, *turnState) {
+		a := newAdapter(Config{Timeouts: piproc.Timeouts{SubAgentDrain: 5 * time.Second}}, nil)
+		l := &live{mode: piruntime.ModeBuild}
+		ts := newTurnState(testCmd(), (&collector{}).sink, "anthropic", "claude-haiku-4-5")
+		ts.bounds, ts.on = piruntime.DefaultSubAgentBounds(), l
+		for _, c := range []string{"c1", "c2"} {
+			ts.taskCalls[c] = &taskCall{messageID: "msg1.p.1"}
+		}
+		a.turn = ts
+		return a, l, ts
+	}
+	req := func(call string) string { return subRequest(call, "explore", "look", "do it") }
+
+	t.Run("after it", func(t *testing.T) {
+		a, l, ts := newTurn()
+		a.drainSubAgents(ts)
+		if sa, reason := a.admit(l, "d2", req("c2")); sa != nil || reason != refuseNoTurn {
+			t.Errorf("admit after the drain = %v, %q, want %q", sa, reason, refuseNoTurn)
+		}
+	})
+	t.Run("while it waits", func(t *testing.T) {
+		a, l, ts := newTurn()
+		running, reason := a.admit(l, "d1", req("c1"))
+		if running == nil {
+			t.Fatalf("refused: %s", reason)
+		}
+		var g errgroup.Group
+		g.Go(func() error {
+			a.drainSubAgents(ts)
+			return nil
+		})
+		select {
+		case <-running.cancelled:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the drain never cancelled the running sub-agent")
+		}
+		sa, reason := a.admit(l, "d2", req("c2"))
+		a.subAgentEnded(running)
+		_ = g.Wait()
+		if sa != nil || reason != refuseNoTurn {
+			t.Errorf("admit during the drain = %v, %q, want %q", sa, reason, refuseNoTurn)
+		}
+	})
 }

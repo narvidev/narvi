@@ -58,8 +58,12 @@ type fakeProc struct {
 	// to one.
 	answers  []dialogAnswer
 	onAnswer func(id string, fields map[string]any)
-	// lastText is get_last_assistant_text's answer.
-	lastText string
+	// lastText is get_last_assistant_text's answer; lastTextErr its
+	// refusal; dieOnLastText ends the stream as it is asked, a process
+	// dying right after its settle.
+	lastText      string
+	lastTextErr   error
+	dieOnLastText bool
 	// stopHangs makes Stop wait until Kill, as a reaper that does not
 	// exit does.
 	stopHangs bool
@@ -112,8 +116,15 @@ func (f *fakeProc) Call(_ context.Context, cmd map[string]any) (json.RawMessage,
 		return json.RawMessage(`{"disposition":"` + disposition + `"}`), nil
 	case "get_last_assistant_text":
 		f.mu.Lock()
-		text := f.lastText
+		text, textErr, die := f.lastText, f.lastTextErr, f.dieOnLastText
 		f.mu.Unlock()
+		if die {
+			f.die()
+			return nil, piproc.ErrRPCClosed
+		}
+		if textErr != nil {
+			return nil, textErr
+		}
 		data, _ := json.Marshal(map[string]any{"text": text})
 		return data, nil
 	case "abort":
@@ -237,12 +248,14 @@ func (f *fakeProc) AnswerDialog(id string, fields map[string]any) error {
 	return nil
 }
 
-// Kill records the kill and releases a hanging Stop.
+// Kill records the kill, releases a hanging Stop and ends the stream, as
+// a killed reaper takes pi with it.
 func (f *fakeProc) Kill() error {
 	f.mu.Lock()
 	f.killed = true
 	f.mu.Unlock()
 	f.killOnce.Do(func() { close(f.killCh) })
+	f.die()
 	return nil
 }
 

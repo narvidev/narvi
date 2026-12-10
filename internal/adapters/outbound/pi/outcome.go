@@ -19,6 +19,9 @@ const (
 	reasonShutdown      = "pi: the sandbox is stopping"
 	reasonQueued        = "pi: the prompt was queued behind another run instead of starting"
 	reasonHandled       = "pi: the prompt was handled by an extension instead of the model"
+	// reasonLastText is a sub-agent that settled but whose last text pi
+	// did not give: its answer is lost, so it did not complete.
+	reasonLastText = "pi: the sub-agent settled but its last text could not be read"
 )
 
 // maxDiagnosticMessage caps the provider message a diagnostic carries.
@@ -150,6 +153,14 @@ func (ts *turnState) finalize(out outcome) bool {
 	ts.finalized = true
 	close(ts.done)
 	return true
+}
+
+// recorded is a sub-agent lane's outcome, the one its sub_task_finish
+// carries, once finalized.
+func (ts *turnState) recorded() outcome {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.out
 }
 
 // subTaskOutcome is a sub-agent's outcome on its sub_task_finish, the
