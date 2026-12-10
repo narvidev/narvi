@@ -18,9 +18,12 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   and `TurnFacts.runtimeVersion` now say they are also null for a turn
   dispatched before migration 000190, which added the columns they are
   read from (`turns.runtime_name`, `turns.runtime_version`, technical
-  plan §45.3, §46.4). From that migration on, the control plane records
-  both in the write that dispatches a turn, from the session's runtime and
-  the version its own binary pins (Step 210).
+  plan §45.3, §46.4), and for a turn dispatched by a control plane that
+  predates that migration: an older replica during a rolling deploy, or
+  the previous binary after a rollback that keeps the columns, neither of
+  which writes them. A control plane carrying the migration records both
+  in the write that dispatches a turn, from the session's runtime and the
+  version its own binary pins (Step 210).
 - No field, type, enum value or requiredness changed. A description
   grades PATCH (row 35).
 

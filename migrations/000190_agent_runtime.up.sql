@@ -71,7 +71,10 @@
 --     runs again, keeping their values, when this release is deployed
 --     again; or
 --   - drop them: run this migration's down (goto 189) with this release's
---     migrations. The down file says what it removes.
+--     migrations, after ending every pi session: once the columns are
+--     gone, a release that runs this file again reads those sessions as
+--     OpenCode, and nothing holds their turns. The down file says what it
+--     removes.
 -- A session the previous binary resumes after a rollback runs on OpenCode,
 -- whatever its runtime column says: set NARVI_AGENT_RUNTIME_DEFAULT back
 -- to opencode before rolling back.
