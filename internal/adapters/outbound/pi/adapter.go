@@ -67,6 +67,9 @@ type Config struct {
 	// APIKeys fetches the session's API-key credentials, before every
 	// turn; OAuth credentials never reach pi.
 	APIKeys func(ctx context.Context) ([]piruntime.APIKey, error)
+	// SubAgents bounds each turn's sub-agents, validated at the sandbox
+	// agent's boot; zero is piruntime.DefaultSubAgentBounds.
+	SubAgents piruntime.SubAgentBounds
 	// Logger receives the adapter's logs; nil is slog's default.
 	Logger *slog.Logger
 }
@@ -83,8 +86,12 @@ type Stats struct {
 	// SubreaperUnavailable counts processes whose reaper could not become
 	// a child subreaper, so their leftovers are not swept.
 	SubreaperUnavailable int64
-	// Spawns counts pi processes started.
+	// Spawns counts pi processes started, sub-agents' included.
 	Spawns int64
+	// SubAgents counts sub-agent requests admitted, SubAgentRefusals
+	// those refused, and SubAgentsKilled the sub-agents whose reaper the
+	// drain killed.
+	SubAgents, SubAgentRefusals, SubAgentsKilled int64
 }
 
 // queued is one item of a process's queue: a record pi wrote, or a barrier
@@ -96,12 +103,17 @@ type queued struct {
 	barrier chan struct{}
 }
 
-// live is one running pi process and its consumer.
+// live is one running pi process and its consumer: a turn's primary, or
+// one of its sub-agents (sub set).
 type live struct {
-	p        process
-	mode     piruntime.Mode
-	session  string
-	keys     string
+	p       process
+	mode    piruntime.Mode
+	session string
+	keys    string
+	// apiKeys are the keys a primary was started with, which its
+	// sub-agents are started with too.
+	apiKeys  []piruntime.APIKey
+	sub      *subAgent
 	events   chan queued
 	consumed chan struct{}
 	// dead is set once its stream ended or it breached; it is never
@@ -142,6 +154,9 @@ func newAdapter(cfg Config, spawn spawner) *Adapter {
 	log := cfg.Logger
 	if log == nil {
 		log = slog.Default()
+	}
+	if cfg.SubAgents == (piruntime.SubAgentBounds{}) {
+		cfg.SubAgents = piruntime.DefaultSubAgentBounds()
 	}
 	return &Adapter{cfg: cfg, spawn: spawn, log: log, stats: Stats{Resolutions: map[Resolution]int64{}}}
 }
@@ -238,6 +253,7 @@ func (a *Adapter) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink port
 	named := cmd.ConversationId != nil && *cmd.ConversationId != ""
 	provider, model, effort, modelErr := a.turnModel(cmd)
 	ts := newTurnState(cmd, sink, provider, model)
+	ts.effort, ts.bounds, ts.drain = effort, a.cfg.SubAgents, a.drainSubAgents
 	if !idOK {
 		ts.finalize(failed(fmt.Sprintf("pi: the conversation id %q is not a session id pi accepts", id)))
 		return "", nil
@@ -420,7 +436,10 @@ func (a *Adapter) ensure(ctx context.Context, mode piruntime.Mode, session strin
 	}
 
 	tools, _ := piruntime.ToolsFor(mode)
-	l := &live{mode: mode, session: session, keys: digest, events: make(chan queued, eventQueue), consumed: make(chan struct{})}
+	l := &live{
+		mode: mode, session: session, keys: digest, apiKeys: slices.Clone(keys),
+		events: make(chan queued, eventQueue), consumed: make(chan struct{}),
+	}
 	p, err := a.spawn(ctx, piproc.Config{
 		Profile: piruntime.Profile{
 			Layout:           a.cfg.Layout,
@@ -439,6 +458,9 @@ func (a *Adapter) ensure(ctx context.Context, mode piruntime.Mode, session strin
 		Credential:  a.cfg.Credential,
 		Timeouts:    a.cfg.Timeouts,
 		OnEvent:     func(raw json.RawMessage) { l.events <- queued{raw: raw} },
+		// The sub-agent channel's dialogs are the consumer's to answer
+		// (subagent.go); every other dialog is answered cancelled at once.
+		OnDialog: claimSubAgentDialog,
 	})
 	if err != nil {
 		return nil, "", err
@@ -508,6 +530,10 @@ func (a *Adapter) take(l *live, q queued) {
 		close(q.barrier)
 		return
 	}
+	if l.sub != nil {
+		a.handleSub(l, q.raw)
+		return
+	}
 	a.handle(l, q.raw)
 }
 
@@ -534,6 +560,7 @@ func (a *Adapter) handle(l *live, raw json.RawMessage) {
 		a.log.Warn("pi: an extension handler failed", "record", capText(string(raw), maxWarningText))
 		return
 	case "extension_ui_request":
+		a.dialogRequest(l, raw)
 		return
 	}
 	ts := a.current(l)
@@ -585,6 +612,9 @@ func (a *Adapter) ended(l *live) {
 		})
 	}
 	ts := a.current(l)
+	if l.sub != nil {
+		ts = l.sub.ts
+	}
 	if ts == nil {
 		return
 	}
@@ -606,6 +636,7 @@ func (a *Adapter) Stop(ctx context.Context, _ sandboxws.Stop) error {
 		return nil
 	}
 	ts.markStopRequested()
+	ts.cancelSubAgents()
 	if l == nil {
 		return nil
 	}

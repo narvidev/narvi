@@ -1006,6 +1006,18 @@ type Timeouts struct {
 	// a reaping round alone. Not specified; chosen as 1s.
 	PiZombieReapInterval time.Duration
 
+	// PiSubAgentDrainTimeout bounds how long a pi turn's execution_complete
+	// waits for every sub-agent process of the turn to exit
+	// (internal/adapters/outbound/pi, docs/DECISIONS.md): each is cancelled
+	// and stopped through its reaper, which piproc's Stop waits
+	// PiReaperExitTimeout for. A sub-agent still running at the bound has
+	// its reaper's process group killed, and the spend it reported is
+	// recorded, unpriced where its message never ended, before the turn's
+	// end. Validate keeps it strictly above PiReaperExitTimeout, with no
+	// margin, on that field's precedent: the link orders one turn's own
+	// steps, seconds apart. Not specified; chosen as 30s.
+	PiSubAgentDrainTimeout time.Duration
+
 	// --- §3.2 standalone additions: no ordering relationship with
 	// either invariant chain above (or with any prior Step's standalone
 	// additions), so — per those additions' own precedent — a plain field
@@ -4845,6 +4857,7 @@ func DefaultTimeouts() Timeouts {
 		PiReaperExitTimeout:    20 * time.Second,      // not specified; chosen, strictly above PiStopGrace + PiLeftoverSweepTimeout
 		PiSweepPause:           10 * time.Millisecond, // not specified; chosen, strictly below PiLeftoverSweepTimeout
 		PiZombieReapInterval:   time.Second,           // not specified; chosen, strictly below PiReaperExitTimeout
+		PiSubAgentDrainTimeout: 30 * time.Second,      // not specified; chosen, strictly above PiReaperExitTimeout
 
 		SandboxEventAckTimeout: 5 * time.Second, // not specified; chosen
 
@@ -5714,6 +5727,12 @@ func (t Timeouts) Validate() error {
 	mustBePositive("PiZombieReapInterval", t.PiZombieReapInterval)
 	strictlyBelow("PiReaperExitTimeout > PiZombieReapInterval",
 		"PiZombieReapInterval", t.PiZombieReapInterval, "PiReaperExitTimeout", t.PiReaperExitTimeout)
+	// A pi turn's end waits for its sub-agents to exit, each stopped
+	// through its reaper, before it kills what is left: the drain lies
+	// strictly above the bound on one reaper's exit, with no margin. See
+	// PiSubAgentDrainTimeout's doc comment.
+	strictlyBelow("PiSubAgentDrainTimeout > PiReaperExitTimeout",
+		"PiReaperExitTimeout", t.PiReaperExitTimeout, "PiSubAgentDrainTimeout", t.PiSubAgentDrainTimeout)
 	strictlyBelow("MCPWaitMaxDuration > MCPWaitPollInterval",
 		"MCPWaitPollInterval", t.MCPWaitPollInterval, "MCPWaitMaxDuration", t.MCPWaitMaxDuration)
 	if t.MCPWaitPollInterval > t.MCPStatusDelayFloor {

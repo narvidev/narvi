@@ -506,3 +506,35 @@ func TestSpawn_UnknownDialogIsCancelled(t *testing.T) {
 		t.Errorf("a claimed dialog left unanswered: Spawn = %v, claimed %d; want the fake never ready and one claim", err, claimed)
 	}
 }
+
+// TestKill_EndsTheReaper: Kill SIGKILLs a running reaper's process group at
+// once, without the stop grace; Stop then confirms the exit, and a later
+// Kill, the reaper seen exited, signals nothing.
+func TestKill_EndsTheReaper(t *testing.T) {
+	f := newFixture(t)
+	p, _, _, err := spawnFake(t, f, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Kill(); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, exited := p.Exited(); exited {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the reaper still runs after Kill")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	res, _ := p.Exited()
+	if res.ExitCode == 0 && res.Err == nil {
+		t.Errorf("the reaper exited %+v, want killed", res)
+	}
+	_ = p.Stop(context.Background())
+	if err := p.Kill(); err != nil {
+		t.Errorf("Kill after the exit: %v", err)
+	}
+}

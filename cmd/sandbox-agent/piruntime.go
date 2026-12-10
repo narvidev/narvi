@@ -165,6 +165,7 @@ func piRuntimeConfig(sup *supervisor.Supervisor, cfg boot.Config, timeouts platf
 		APIKeys: func(ctx context.Context) ([]piruntime.APIKey, error) {
 			return fetchPiAPIKeys(ctx, cfg, timeouts.ProviderCredentialFetchTimeout)
 		},
+		SubAgents: cfg.PiSubAgents,
 	}
 }
 

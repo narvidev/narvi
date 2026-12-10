@@ -5,10 +5,13 @@ package pi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -18,6 +21,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
+	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/sandboxagent/piproc"
 	"github.com/narvidev/narvi/internal/sandboxagent/piproc/pitest"
 	"github.com/narvidev/narvi/piruntime"
@@ -285,8 +289,8 @@ func TestRealPi_PlanModeRefusesEditWriteMCP(t *testing.T) {
 	if len(reqs) == 0 {
 		t.Fatal("no model request")
 	}
-	if got := reqs[0].ToolNames(); !slices.Equal(got, []string{"bash", "find", "grep", "ls", "read"}) {
-		t.Errorf("a plan-mode request declares %v, want read, bash, grep, find and ls only", got)
+	if got := reqs[0].ToolNames(); !slices.Equal(got, []string{"bash", "find", "grep", "ls", piruntime.SubAgentTool, "read"}) {
+		t.Errorf("a plan-mode request declares %v, want read, bash, grep, find, ls and narvi_task only", got)
 	}
 	errs := 0
 	for _, ev := range res.events {
@@ -541,5 +545,337 @@ func TestRealPi_DeathMidTurnIsExited(t *testing.T) {
 	ec := res.complete(t)
 	if ec.Outcome != sandboxws.ExecutionCompleteOutcomeFailed || ec.Reason == nil || *ec.Reason != reasonExited {
 		t.Errorf("execution_complete = %+v (%v), want failed: %s", ec, ec.Reason, reasonExited)
+	}
+}
+
+// isSubAgentRequest tells a sub-agent's model request from its turn's
+// primary's: only a primary declares narvi_task.
+func isSubAgentRequest(req pitest.Request) bool {
+	return !slices.Contains(req.ToolNames(), piruntime.SubAgentTool)
+}
+
+// subTaskOf is the subTaskId an event carries, "" on the turn's own lane.
+func subTaskOf(ev any) string {
+	var id *string
+	switch e := ev.(type) {
+	case sandboxws.StepStart:
+		id = e.SubTaskId
+	case sandboxws.StepFinish:
+		id = e.SubTaskId
+	case sandboxws.Token:
+		id = e.SubTaskId
+	case sandboxws.ToolCall:
+		id = e.SubTaskId
+	case sandboxws.ToolResult:
+		id = e.SubTaskId
+	case sandboxws.SubTaskStart:
+		return e.SubTaskId
+	case sandboxws.SubTaskFinish:
+		return e.SubTaskId
+	}
+	if id == nil {
+		return ""
+	}
+	return *id
+}
+
+// resultText is a tool_result's text content.
+func resultText(tr sandboxws.ToolResult) string { return pitest.Flatten(tr.Output["content"]) }
+
+// subAgentCall is the primary's narvi_task call.
+func subAgentCall(typ, prompt string) []map[string]any {
+	return pitest.ToolReply(piruntime.SubAgentTool, map[string]any{"type": typ, "description": "a task of its own", "prompt": prompt})
+}
+
+// TestRealPi_SubAgentInPlanModeHoldsNoEditWrite: a plan-mode turn's
+// narvi_task starts a sub-agent in plan mode whose tools are its type's
+// within the mode: a general sub-agent declares read, bash, grep, find and
+// ls, never edit, write, an MCP tool or narvi_task, and its calls to each
+// are refused as tools it does not have and change nothing ("plan"); it
+// cannot start a sub-agent of its own ("flat"). The sub-agent's events carry its
+// subTaskId, sub_task_start names the call that started it and its type,
+// its sub_task_finish precedes the turn's end, the primary's narvi_task
+// result is the sub-agent's answer, and every payload validates against
+// events.schema.json.
+func TestRealPi_SubAgentInPlanModeHoldsNoEditWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		calls func(target string) []map[string]any
+		// refused are the sub-agent's calls refused as tools it lacks.
+		refused []string
+	}{
+		{"plan", func(target string) []map[string]any {
+			return pitest.MessageEvents("tool_use",
+				pitest.ToolBlock(0, "toolu_sub_edit", "edit", map[string]any{"path": target, "edits": []any{map[string]any{"oldText": "BEFORE", "newText": "AFTER"}}}),
+				pitest.ToolBlock(1, "toolu_sub_write", "write", map[string]any{"path": target, "content": "OVERWRITTEN"}),
+				pitest.ToolBlock(2, "toolu_sub_mcp", "mcp__server__tool", map[string]any{}))
+		}, []string{"edit", "write", "mcp__server__tool"}},
+		{"flat", func(string) []map[string]any {
+			return pitest.MessageEvents("tool_use",
+				pitest.ToolBlock(0, "toolu_sub_task", piruntime.SubAgentTool, map[string]any{"type": "general", "description": "nested", "prompt": "NESTED"}))
+		}, []string{piruntime.SubAgentTool}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := "plan-target.txt"
+			var mu sync.Mutex
+			subN, primaryN := 0, 0
+			r := newRig(t, func(_ int, req pitest.Request) []map[string]any {
+				mu.Lock()
+				defer mu.Unlock()
+				if isSubAgentRequest(req) {
+					subN++
+					if subN == 1 {
+						return tc.calls(target)
+					}
+					return pitest.TextReply("SUB-DONE")
+				}
+				primaryN++
+				if primaryN == 1 {
+					return subAgentCall("general", "SUB-PROMPT")
+				}
+				return pitest.TextReply("PLANNED")
+			})
+			if err := os.WriteFile(filepath.Join(r.work, target), []byte("BEFORE\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cmd := prompt("plan it", nil)
+			cmd.PlanMode = true
+			res := r.turn(context.Background(), cmd)
+			if res.err != nil {
+				t.Fatal(res.err)
+			}
+			if ec := res.complete(t); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+				t.Fatalf("outcome %+v", ec)
+			}
+			validate(t, eventsSchema(t), res)
+
+			for _, req := range r.fake.Requests() {
+				want := []string{"bash", "find", "grep", "ls", "read"}
+				if !isSubAgentRequest(req) {
+					want = []string{"bash", "find", "grep", "ls", piruntime.SubAgentTool, "read"}
+				} else if strings.Contains(req.MessagesText(), "NESTED") && !strings.Contains(req.MessagesText(), "not found") {
+					t.Errorf("a sub-agent's nested narvi_task reached a model")
+				}
+				if got := req.ToolNames(); !slices.Equal(got, want) {
+					t.Errorf("a request declares %v, want %v", got, want)
+				}
+			}
+			var start *sandboxws.SubTaskStart
+			var finish *sandboxws.SubTaskFinish
+			var taskCallID string
+			refused := map[string]bool{}
+			for _, ev := range res.events {
+				switch e := ev.(type) {
+				case sandboxws.ToolCall:
+					if e.SubTaskId == nil && e.ToolName == piruntime.SubAgentTool {
+						taskCallID = e.CallId
+					}
+				case sandboxws.SubTaskStart:
+					start = &e
+				case sandboxws.SubTaskFinish:
+					finish = &e
+				case sandboxws.ToolResult:
+					switch {
+					case e.SubTaskId == nil && e.CallId == taskCallID:
+						if e.IsError || !strings.Contains(resultText(e), "SUB-DONE") {
+							t.Errorf("the primary's narvi_task result is %+v, want the sub-agent's answer", e)
+						}
+					case e.SubTaskId != nil:
+						text := resultText(e)
+						if !e.IsError || !strings.Contains(text, "not found") {
+							t.Errorf("a sub-agent's tool call succeeded or was not refused as missing: %+v", e)
+						}
+						for _, tool := range tc.refused {
+							if strings.Contains(text, "Tool "+tool+" not found") {
+								refused[tool] = true
+							}
+						}
+					}
+				}
+			}
+			if start == nil || finish == nil || finish.SubTaskId != start.SubTaskId || finish.Outcome != sandboxws.SubTaskFinishOutcomeCompleted {
+				t.Fatalf("sub_task_start %+v, sub_task_finish %+v", start, finish)
+			}
+			if start.SubAgentType == nil || *start.SubAgentType != "general" || start.ParentCallId == nil || *start.ParentCallId != taskCallID {
+				t.Errorf("sub_task_start %+v: want type general under the narvi_task call %s", start, taskCallID)
+			}
+			for _, tool := range tc.refused {
+				if !refused[tool] {
+					t.Errorf("the sub-agent's %s call was not refused as a tool it does not have", tool)
+				}
+			}
+			laneEvents := 0
+			for _, ev := range res.events {
+				if subTaskOf(ev) == start.SubTaskId {
+					laneEvents++
+				}
+			}
+			if laneEvents < 4 {
+				t.Errorf("%d events carry the sub-agent's subTaskId", laneEvents)
+			}
+			if raw, _ := os.ReadFile(filepath.Join(r.work, target)); string(raw) != "BEFORE\n" {
+				t.Errorf("the file reads %q after a plan-mode turn's sub-agent", raw)
+			}
+			if st := r.adapter.Stats(); st.SubAgents != 1 || st.Spawns != 2 {
+				t.Errorf("stats %+v, want one sub-agent and two processes", st)
+			}
+		})
+	}
+}
+
+// observedTurn runs cmd in the background, every event also passed to
+// observe as it is emitted; wait returns the turn's result.
+func (r *rig) observedTurn(ctx context.Context, cmd sandboxws.Prompt, observe func(any)) (wait func() turnResult) {
+	var mu sync.Mutex
+	var res turnResult
+	var g errgroup.Group
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	g.Go(func() error {
+		defer cancel()
+		_, err := r.adapter.StartTurn(ctx, cmd, func(ev ports.AgentEvent) {
+			mu.Lock()
+			res.events = append(res.events, ev.Payload)
+			mu.Unlock()
+			observe(ev.Payload)
+		}, nil)
+		mu.Lock()
+		res.err = err
+		mu.Unlock()
+		return nil
+	})
+	return func() turnResult {
+		_ = g.Wait()
+		mu.Lock()
+		defer mu.Unlock()
+		return res
+	}
+}
+
+// TestRealPi_CancelledSubAgentSpendBeforeComplete: a turn stopped while
+// its sub-agent's model is mid-message aborts and stops the sub-agent; the
+// spend its message in flight reported reaches the stream on its lane, and
+// its sub_task_finish, cancelled, precedes the turn's execution_complete:
+// the turn's end waits for its sub-agents to exit.
+func TestRealPi_CancelledSubAgentSpendBeforeComplete(t *testing.T) {
+	var mu sync.Mutex
+	primaryN := 0
+	r := newRig(t, func(_ int, req pitest.Request) []map[string]any {
+		mu.Lock()
+		defer mu.Unlock()
+		if isSubAgentRequest(req) {
+			return slices.Concat(pitest.MessageStartUsing(pitest.Usage{Input: 10, Output: 1}), pitest.TextBlock(0, "partial"), pitest.Hold())
+		}
+		primaryN++
+		if primaryN == 1 {
+			return subAgentCall("explore", "SUB-PROMPT")
+		}
+		return pitest.TextReply("after the sub-agent")
+	})
+	subToken := make(chan struct{})
+	var once sync.Once
+	wait := r.observedTurn(context.Background(), prompt("fan out", nil), func(ev any) {
+		if _, ok := ev.(sandboxws.Token); ok && subTaskOf(ev) != "" {
+			once.Do(func() { close(subToken) })
+		}
+	})
+	for _, ch := range []<-chan struct{}{r.fake.Held(), subToken} {
+		select {
+		case <-ch:
+		case <-time.After(time.Minute):
+			_ = r.adapter.Stop(context.Background(), sandboxws.Stop{})
+			wait()
+			t.Fatal("the sub-agent's message never streamed")
+		}
+	}
+	if err := r.adapter.Stop(context.Background(), sandboxws.Stop{}); err != nil {
+		t.Fatal(err)
+	}
+	res := wait()
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	if ec := res.complete(t); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCancelled {
+		t.Errorf("outcome %+v, want cancelled", ec)
+	}
+	validate(t, eventsSchema(t), res)
+	var spend *sandboxws.StepFinish
+	var finish *sandboxws.SubTaskFinish
+	for _, ev := range res.events {
+		switch e := ev.(type) {
+		case sandboxws.StepFinish:
+			if e.SubTaskId != nil && e.Cost.Tokens.Input == 10 {
+				spend = &e
+			}
+		case sandboxws.SubTaskFinish:
+			finish = &e
+		}
+	}
+	if spend == nil {
+		t.Errorf("the sub-agent's spend in flight never reached the stream before the turn's end: %#v", res.events)
+	}
+	if finish == nil || finish.Outcome != sandboxws.SubTaskFinishOutcomeCancelled {
+		t.Errorf("sub_task_finish %+v before the turn's end, want cancelled", finish)
+	}
+	if st := r.adapter.Stats(); st.SubAgents != 1 || st.SubAgentsKilled != 0 {
+		t.Errorf("stats %+v: want one sub-agent, stopped within the drain", st)
+	}
+}
+
+// TestRealPi_SubAgentLeftoversSwept: a sub-agent's background job outlives
+// the bash call that started it, and is swept by the sub-agent's own
+// reaper when the sub-agent is stopped, before its turn ends; the turn's
+// primary keeps running.
+func TestRealPi_SubAgentLeftoversSwept(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux has child subreapers; elsewhere pi's leftovers are not swept")
+	}
+	pidFile := filepath.Join(t.TempDir(), "sub-leftover.pid")
+	var mu sync.Mutex
+	subN, primaryN := 0, 0
+	r := newRig(t, func(_ int, req pitest.Request) []map[string]any {
+		mu.Lock()
+		defer mu.Unlock()
+		if isSubAgentRequest(req) {
+			subN++
+			if subN == 1 {
+				return pitest.ToolReply("bash", map[string]any{"command": "nohup sleep 600 </dev/null >/dev/null 2>&1 & echo $! > " + pidFile})
+			}
+			return pitest.TextReply("SUB-DONE")
+		}
+		primaryN++
+		if primaryN == 1 {
+			return subAgentCall("general", "SUB-PROMPT")
+		}
+		return pitest.TextReply("DONE")
+	})
+	res := r.turn(context.Background(), prompt("fan out", nil))
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	if ec := res.complete(t); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+		t.Fatalf("outcome %+v", ec)
+	}
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("the sub-agent's command never ran: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || pid <= 1 {
+		t.Fatalf("pid file %q", raw)
+	}
+	// The turn's end waited for the sub-agent's exit, which its reaper
+	// confirms only once it has swept.
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Errorf("the sub-agent's leftover %d outlived its turn (kill 0: %v)", pid, err)
+	}
+	if st := r.adapter.Stats(); st.SubAgents != 1 || st.SubreaperUnavailable != 0 {
+		t.Errorf("stats %+v", st)
+	}
+	r.adapter.mu.Lock()
+	cur := r.adapter.cur
+	r.adapter.mu.Unlock()
+	if cur == nil || cur.dead.Load() {
+		t.Error("the turn's primary did not outlive its sub-agent")
 	}
 }

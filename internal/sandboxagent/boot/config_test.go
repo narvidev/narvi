@@ -9,6 +9,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/domain/sandboxboot"
 	"github.com/narvidev/narvi/internal/sandboxagent/boot"
+	"github.com/narvidev/narvi/piruntime"
 )
 
 // validSessionConfigJSON is a well-formed SESSION_CONFIG document (every
@@ -802,6 +803,50 @@ func TestLoad_SandboxDeadline(t *testing.T) {
 			}
 			if cfg.SandboxDeadlineMalformed != tc.wantMalformed {
 				t.Errorf("SandboxDeadlineMalformed = %q, want %q", cfg.SandboxDeadlineMalformed, tc.wantMalformed)
+			}
+		})
+	}
+}
+
+// TestLoad_PiSubAgentBounds: a pi turn's sub-agent bounds default to 4 at
+// once and 16 per turn, each variable overrides its own, and a value that
+// is not an integer, below one, or more at once than per turn fails the
+// boot.
+func TestLoad_PiSubAgentBounds(t *testing.T) {
+	tests := []struct {
+		name            string
+		atOnce, perTurn string
+		want            piruntime.SubAgentBounds
+		wantErr         bool
+	}{
+		{name: "unset", want: piruntime.SubAgentBounds{AtOnce: 4, PerTurn: 16}},
+		{name: "at once set", atOnce: "2", want: piruntime.SubAgentBounds{AtOnce: 2, PerTurn: 16}},
+		{name: "per turn set", perTurn: "8", want: piruntime.SubAgentBounds{AtOnce: 4, PerTurn: 8}},
+		{name: "both set", atOnce: "1", perTurn: "1", want: piruntime.SubAgentBounds{AtOnce: 1, PerTurn: 1}},
+		{name: "not an integer", atOnce: "four", wantErr: true},
+		{name: "zero at once", atOnce: "0", wantErr: true},
+		{name: "negative per turn", perTurn: "-1", wantErr: true},
+		{name: "more at once than per turn", atOnce: "5", perTurn: "4", wantErr: true},
+		{name: "per turn below the default at once", perTurn: "3", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("NARVI_BOOT_MODE", "fresh")
+			t.Setenv("NARVI_PI_SUB_AGENTS_AT_ONCE", tt.atOnce)
+			t.Setenv("NARVI_PI_SUB_AGENTS_PER_TURN", tt.perTurn)
+			cfg, err := boot.Load()
+			if tt.wantErr {
+				var invalid *boot.InvalidPiSubAgentBoundsError
+				if !errors.As(err, &invalid) {
+					t.Fatalf("Load() error = %v, want *InvalidPiSubAgentBoundsError", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() error = %v, want nil", err)
+			}
+			if cfg.PiSubAgents != tt.want {
+				t.Errorf("PiSubAgents = %+v, want %+v", cfg.PiSubAgents, tt.want)
 			}
 		})
 	}

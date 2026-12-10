@@ -53,6 +53,25 @@ type fakeProc struct {
 	done      chan struct{}
 	closeOnce sync.Once
 	group     errgroup.Group
+
+	// answers are the dialog answers sent; onAnswer plays pi's reaction
+	// to one.
+	answers  []dialogAnswer
+	onAnswer func(id string, fields map[string]any)
+	// lastText is get_last_assistant_text's answer.
+	lastText string
+	// stopHangs makes Stop wait until Kill, as a reaper that does not
+	// exit does.
+	stopHangs bool
+	killed    bool
+	killCh    chan struct{}
+	killOnce  sync.Once
+}
+
+// dialogAnswer is one extension_ui_response sent.
+type dialogAnswer struct {
+	id     string
+	fields map[string]any
 }
 
 func (f *fakeProc) emit(lines ...string) {
@@ -91,6 +110,12 @@ func (f *fakeProc) Call(_ context.Context, cmd map[string]any) (json.RawMessage,
 			f.goUnlessStopping(func() { f.emit(lines...) })
 		}
 		return json.RawMessage(`{"disposition":"` + disposition + `"}`), nil
+	case "get_last_assistant_text":
+		f.mu.Lock()
+		text := f.lastText
+		f.mu.Unlock()
+		data, _ := json.Marshal(map[string]any{"text": text})
+		return data, nil
 	case "abort":
 		if abortHangs {
 			return nil, errors.New("no answer")
@@ -158,7 +183,11 @@ func (f *fakeProc) goUnlessStopping(fn func()) {
 func (f *fakeProc) Stop(context.Context) error {
 	f.mu.Lock()
 	f.stopping = true
+	hangs := f.stopHangs
 	f.mu.Unlock()
+	if hangs {
+		<-f.killCh
+	}
 	_ = f.group.Wait()
 	f.mu.Lock()
 	f.stopped = true
@@ -196,6 +225,27 @@ func (f *fakeProc) Exited() (supervisor.ExitResult, bool) {
 
 func (f *fakeProc) Stderr() string { return "" }
 
+// AnswerDialog records the answer, and runs onAnswer.
+func (f *fakeProc) AnswerDialog(id string, fields map[string]any) error {
+	f.mu.Lock()
+	f.answers = append(f.answers, dialogAnswer{id: id, fields: fields})
+	onAnswer := f.onAnswer
+	f.mu.Unlock()
+	if onAnswer != nil {
+		f.goUnlessStopping(func() { onAnswer(id, fields) })
+	}
+	return nil
+}
+
+// Kill records the kill and releases a hanging Stop.
+func (f *fakeProc) Kill() error {
+	f.mu.Lock()
+	f.killed = true
+	f.mu.Unlock()
+	f.killOnce.Do(func() { close(f.killCh) })
+	return nil
+}
+
 func (f *fakeProc) Reaper() piproc.ReaperReport {
 	return piproc.ReaperReport{Started: true, Subreaper: true}
 }
@@ -227,7 +277,7 @@ func newFakeRig(t *testing.T, script func(text string) []string, opts ...func(*C
 		o(&cfg)
 	}
 	r.adapter = newAdapter(cfg, func(_ context.Context, pc piproc.Config) (process, error) {
-		f := &fakeProc{cfg: pc, script: r.script, done: make(chan struct{})}
+		f := &fakeProc{cfg: pc, script: r.script, done: make(chan struct{}), killCh: make(chan struct{})}
 		r.mu.Lock()
 		if r.edit != nil {
 			r.edit(f)
