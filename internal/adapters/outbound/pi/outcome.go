@@ -19,6 +19,9 @@ const (
 	reasonShutdown      = "pi: the sandbox is stopping"
 	reasonQueued        = "pi: the prompt was queued behind another run instead of starting"
 	reasonHandled       = "pi: the prompt was handled by an extension instead of the model"
+	// reasonLastText is a sub-agent that settled but whose last text pi
+	// did not give: its answer is lost, so it did not complete.
+	reasonLastText = "pi: the sub-agent settled but its last text could not be read"
 )
 
 // maxDiagnosticMessage caps the provider message a diagnostic carries.
@@ -86,15 +89,23 @@ func nonEmpty(s string) *string {
 	return &s
 }
 
-// finalize ends the turn once: a step still held for its tools released,
-// the spend of an assistant message that never ended recorded unpriced
-// (decision 18), the extra steps still waiting filed, then the one
-// execution_complete. It reports whether this call ended the turn.
+// finalize ends the turn once: its sub-agents drained first (every one
+// exited, or killed at the drain's bound, its spend recorded), then a
+// step still held for its tools released, the spend of an assistant
+// message that never ended recorded unpriced (decision 18), the extra
+// steps still waiting filed, then the one execution_complete. It reports
+// whether this call ended the turn. A sub-agent's lane ends the same way,
+// with its sub_task_finish, sent only after its sub_task_start, in place
+// of an execution_complete.
 //
 // A message that never ended and never reported usage has no spend to
 // record: its step stays unfinished, so the extra steps waiting are not
 // filed under its id, where they would close it (fileExtraSteps).
 func (ts *turnState) finalize(out outcome) bool {
+	if ts.parent == nil && ts.drain != nil && !ts.isFinalized() {
+		// Before the turn's lock: a sub-agent's events take it.
+		ts.drain(ts)
+	}
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	if ts.finalized {
@@ -112,6 +123,19 @@ func (ts *turnState) finalize(out outcome) bool {
 		ts.cur = nil
 	}
 	ts.fileExtraSteps()
+	if ts.parent != nil {
+		if ts.announced {
+			messageID := uuid.NewString()
+			ts.emit(sandboxws.SubTaskFinish{
+				Type: "sub_task_finish", MessageId: messageID, SessionId: ts.cmd.SessionId, Gen: ts.cmd.Gen,
+				AckId: "sub_task_finish:" + messageID, SubTaskId: ts.subTaskID, Outcome: subTaskOutcome(out.result),
+			})
+		}
+		ts.out = out
+		ts.finalized = true
+		close(ts.done)
+		return true
+	}
 	messageID := uuid.NewString()
 	ec := sandboxws.ExecutionComplete{
 		Type: "execution_complete", MessageId: messageID, SessionId: ts.cmd.SessionId, Gen: ts.cmd.Gen,
@@ -129,6 +153,27 @@ func (ts *turnState) finalize(out outcome) bool {
 	ts.finalized = true
 	close(ts.done)
 	return true
+}
+
+// recorded is a sub-agent lane's outcome, the one its sub_task_finish
+// carries, once finalized.
+func (ts *turnState) recorded() outcome {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.out
+}
+
+// subTaskOutcome is a sub-agent's outcome on its sub_task_finish, the
+// turn's taxonomy (§7.1).
+func subTaskOutcome(o sandboxws.ExecutionCompleteOutcome) sandboxws.SubTaskFinishOutcome {
+	switch o {
+	case sandboxws.ExecutionCompleteOutcomeCompleted:
+		return sandboxws.SubTaskFinishOutcomeCompleted
+	case sandboxws.ExecutionCompleteOutcomeCancelled:
+		return sandboxws.SubTaskFinishOutcomeCancelled
+	default:
+		return sandboxws.SubTaskFinishOutcomeFailed
+	}
 }
 
 // failed is a failed outcome with reason.

@@ -21,6 +21,8 @@ type process interface {
 	Exited() (supervisor.ExitResult, bool)
 	Stderr() string
 	Reaper() piproc.ReaperReport
+	AnswerDialog(id string, fields map[string]any) error
+	Kill() error
 }
 
 // spawner starts one pi process from cfg, whose OnEvent and OnDialog are

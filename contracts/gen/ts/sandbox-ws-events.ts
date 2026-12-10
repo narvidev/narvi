@@ -473,7 +473,7 @@ export interface SubTaskStart {
   sessionId: string;
   gen: number;
   /**
-   * Stable correlator for this sub-task's lifetime (§7.1), derived from whatever correlator the engine itself exposes (OpenCode's own nested-task id today).
+   * Stable correlator for this sub-task's lifetime (§7.1), derived from whatever correlator the engine itself exposes: OpenCode's own nested-task id; on pi (technical plan §45.3), the sub-agent's own session id.
    */
   subTaskId: string;
   /**
@@ -489,7 +489,7 @@ export interface SubTaskStart {
    */
   parentCallId?: string;
   /**
-   * §26.4 (§26.4/§7.1): the task tool's own 'subagent_type' dispatch parameter -- the literal named sub-agent (e.g. 'counter-reviewer', 'architecture-scribe', 'fact-check') the engine was actually told to invoke, VERIFIED LIVE as one of the task tool's own real input fields ({"description","prompt","subagent_type"}). Unlike label above (freeform, explicitly documented there as 'not a correctness-bearing value'), this is the engine's own reliable dispatch parameter, which is why post-hoc sub-task corroboration (reviewverdict.CounterReviewCorroborated) keys off this field, never off label. Optional and additive: this event has real, already-shipped production consumers that predate this field, so adding it now is not a breaking wire-contract change. Absent/omitted on any producer that predates this field, and always absent on the legacy/unverified-live subtaskPart fallback translation path (translateSubTaskStart), which has no task-tool input to extract this from at all.
+   * §26.4 (§26.4/§7.1): the task tool's own 'subagent_type' dispatch parameter -- the literal named sub-agent (e.g. 'counter-reviewer', 'architecture-scribe', 'fact-check') the engine was actually told to invoke, VERIFIED LIVE as one of the task tool's own real input fields ({"description","prompt","subagent_type"}). Unlike label above (freeform, explicitly documented there as 'not a correctness-bearing value'), this is the engine's own reliable dispatch parameter, which is why post-hoc sub-task corroboration (reviewverdict.CounterReviewCorroborated) keys off this field, never off label. Optional and additive: this event has real, already-shipped production consumers that predate this field, so adding it now is not a breaking wire-contract change. Absent/omitted on any producer that predates this field, and always absent on the legacy/unverified-live subtaskPart fallback translation path (translateSubTaskStart), which has no task-tool input to extract this from at all. On pi (technical plan §45.3), it is narvi_task's own 'type', one of a closed list: 'general' (the turn's own tools without narvi_task) or 'explore' (read, grep, find and ls), either intersected with the turn's mode; never a review sub-agent's name, so a pi sub-task corroborates no counter-review or fact-check.
    */
   subAgentType?: string;
 }

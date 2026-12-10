@@ -10,6 +10,21 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.38.2]
+
+### sandbox-ws/v1/events.schema.json
+
+- Changed (descriptions only, annotation-only PATCH): `SubTaskStart.subAgentType`
+  now names pi's sub-agent types (technical plan §45.3, Step 210): on pi
+  it is `narvi_task`'s own `type`, one of the closed list `general` (the
+  turn's own tools without `narvi_task`) or `explore` (`read`, `grep`,
+  `find` and `ls`), either intersected with the turn's mode, and never a
+  review sub-agent's name, so a pi sub-task corroborates no counter-review
+  or fact-check. `SubTaskStart.subTaskId` now says that on pi it is the
+  sub-agent's own session id.
+- No field, type, enum value or requiredness changed. A description
+  grades PATCH (row 35).
+
 ## [1.38.1]
 
 ### rest/v1/dtos.schema.json

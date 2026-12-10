@@ -218,6 +218,14 @@ func newStopRig(t *testing.T, cfg stopRigConfig) *stopRig {
 	timeouts := platform.DefaultTimeouts()
 	if cfg.grace > 0 {
 		timeouts.StopGrace = cfg.grace
+		// A pi turn's drain of its sub-agents never outlasts StopGrace
+		// (Validate), so the sandbox's pi stop chain shrinks with the
+		// grace, every link of it kept: no pi runs in this rig.
+		timeouts.PiSubAgentDrainTimeout = cfg.grace
+		timeouts.PiReaperExitTimeout = cfg.grace * 2 / 3
+		timeouts.PiStopGrace = cfg.grace / 4
+		timeouts.PiLeftoverSweepTimeout = cfg.grace / 4
+		timeouts.PiZombieReapInterval = cfg.grace / 10
 	}
 	if cfg.walk > 0 {
 		timeouts.StopDescendantWalkTimeout = cfg.walk

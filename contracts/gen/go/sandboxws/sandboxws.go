@@ -2469,11 +2469,16 @@ type SubTaskStart struct {
 	// breaking wire-contract change. Absent/omitted on any producer that predates
 	// this field, and always absent on the legacy/unverified-live subtaskPart
 	// fallback translation path (translateSubTaskStart), which has no task-tool input
-	// to extract this from at all.
+	// to extract this from at all. On pi (technical plan §45.3), it is narvi_task's
+	// own 'type', one of a closed list: 'general' (the turn's own tools without
+	// narvi_task) or 'explore' (read, grep, find and ls), either intersected with the
+	// turn's mode; never a review sub-agent's name, so a pi sub-task corroborates no
+	// counter-review or fact-check.
 	SubAgentType *string `json:"subAgentType,omitempty,omitzero" yaml:"subAgentType,omitempty" mapstructure:"subAgentType,omitempty"`
 
 	// Stable correlator for this sub-task's lifetime (§7.1), derived from whatever
-	// correlator the engine itself exposes (OpenCode's own nested-task id today).
+	// correlator the engine itself exposes: OpenCode's own nested-task id; on pi
+	// (technical plan §45.3), the sub-agent's own session id.
 	SubTaskId string `json:"subTaskId" yaml:"subTaskId" mapstructure:"subTaskId"`
 
 	// Type corresponds to the JSON schema field "type".

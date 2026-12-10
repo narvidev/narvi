@@ -44,6 +44,9 @@ type Timeouts struct {
 	// SweepPause is the reaper's pause between sweep rounds that reaped
 	// nothing.
 	SweepPause time.Duration
+	// SubAgentDrain bounds how long a turn's end waits for its sub-agent
+	// processes to exit before it kills their reapers (Kill).
+	SubAgentDrain time.Duration
 }
 
 // TimeoutsFrom reads pi's bounds from t.
@@ -57,6 +60,7 @@ func TimeoutsFrom(t platform.Timeouts) Timeouts {
 		ReaperExit:    t.PiReaperExitTimeout,
 		ZombieReap:    t.PiZombieReapInterval,
 		SweepPause:    t.PiSweepPause,
+		SubAgentDrain: t.PiSubAgentDrainTimeout,
 	}
 }
 
@@ -495,6 +499,22 @@ func (p *Process) Stop(ctx context.Context) error {
 		}
 	})
 	return p.stopErr
+}
+
+// Kill SIGKILLs pi's reaper's process group, which holds the reaper
+// alone, at once: the last resort of a turn whose sub-agent did not exit
+// within its drain. pi dies with the reaper through its parent-death
+// signal; its leftovers are not swept. A reaper already seen exited is
+// left alone, so no reused process group is ever signalled. Stop still
+// confirms the exit.
+func (p *Process) Kill() error {
+	if _, exited := p.proc.Exited(); exited {
+		return nil
+	}
+	if err := syscall.Kill(-p.proc.Pid(), syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return fmt.Errorf("piproc: kill pi's reaper: %w", err)
+	}
+	return nil
 }
 
 // Mode is the mode the process was started in.

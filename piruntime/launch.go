@@ -109,14 +109,17 @@ var Modes = []Mode{ModePlan, ModeBuild, ModeSentinelFix}
 func (m Mode) Valid() bool { return slices.Contains(Modes, m) }
 
 // The tool lists, pi's own tool names (technical plan §45.3): plan holds
-// no edit or write tool.
+// no edit or write tool. Each ends with narvi_task (SubAgentTool), which a
+// primary process holds in every mode and a sub-agent never
+// (SubAgentTools).
 var (
-	planTools  = []string{"read", "bash", "grep", "find", "ls"}
-	buildTools = []string{"read", "bash", "edit", "write", "grep", "find", "ls"}
+	planTools  = []string{"read", "bash", "grep", "find", "ls", SubAgentTool}
+	buildTools = []string{"read", "bash", "edit", "write", "grep", "find", "ls", SubAgentTool}
 )
 
-// ToolsFor returns mode's tool allowlist, a fresh slice, without the mcp__
-// entry Args appends; ok is false for an unknown mode.
+// ToolsFor returns mode's tool allowlist, a primary process's, a fresh
+// slice, without the mcp__ entry Args appends; ok is false for an unknown
+// mode. A sub-agent's is SubAgentTools'.
 func ToolsFor(m Mode) (tools []string, ok bool) {
 	switch m {
 	case ModePlan:

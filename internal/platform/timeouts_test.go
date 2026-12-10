@@ -522,6 +522,7 @@ func TestDefaultTimeouts_PiProcessFields(t *testing.T) {
 		{"PiReaperExitTimeout", to.PiReaperExitTimeout, 20 * time.Second},
 		{"PiSweepPause", to.PiSweepPause, 10 * time.Millisecond},
 		{"PiZombieReapInterval", to.PiZombieReapInterval, time.Second},
+		{"PiSubAgentDrainTimeout", to.PiSubAgentDrainTimeout, 30 * time.Second},
 	}
 	for _, tt := range tests {
 		if tt.got != tt.want {
@@ -4610,7 +4611,11 @@ func TestValidate_ControlPlanePushReadyRecheckInterval(t *testing.T) {
 // TestValidate_PiTimeouts: a pi process's reaper must finish its stop
 // grace and its sweep before piproc's Stop gives up on it, so
 // PiReaperExitTimeout lies strictly above PiStopGrace plus
-// PiLeftoverSweepTimeout, and the grace and the sweep are positive.
+// PiLeftoverSweepTimeout, and the grace and the sweep are positive; a
+// turn's drain of its sub-agents outlasts one reaper's exit, so
+// PiSubAgentDrainTimeout lies strictly above PiReaperExitTimeout, and
+// never past the control plane's own wait for a stopped turn, so at or
+// below StopGrace.
 func TestValidate_PiTimeouts(t *testing.T) {
 	t.Parallel()
 
@@ -4644,6 +4649,26 @@ func TestValidate_PiTimeouts(t *testing.T) {
 		{name: "a reaping interval as long as the reaper's exit", edit: func(to *platform.Timeouts) {
 			to.PiZombieReapInterval = to.PiReaperExitTimeout
 		}, wantChain: "PiReaperExitTimeout > PiZombieReapInterval"},
+		{name: "a drain a second above the reaper's exit", edit: func(to *platform.Timeouts) {
+			to.PiSubAgentDrainTimeout = to.PiReaperExitTimeout + time.Second
+		}},
+		{name: "a drain as long as the reaper's exit", edit: func(to *platform.Timeouts) {
+			to.PiSubAgentDrainTimeout = to.PiReaperExitTimeout
+		}, wantChain: "PiSubAgentDrainTimeout > PiReaperExitTimeout"},
+		{name: "no drain", edit: func(to *platform.Timeouts) { to.PiSubAgentDrainTimeout = 0 },
+			wantChain: "PiSubAgentDrainTimeout > PiReaperExitTimeout"},
+		{name: "a drain as long as StopGrace", edit: func(to *platform.Timeouts) {
+			to.PiSubAgentDrainTimeout = to.StopGrace
+		}},
+		{name: "a drain a second past StopGrace", edit: func(to *platform.Timeouts) {
+			to.PiSubAgentDrainTimeout = to.StopGrace + time.Second
+		}, wantChain: "StopGrace >= PiSubAgentDrainTimeout"},
+		{name: "a ten-minute drain", edit: func(to *platform.Timeouts) {
+			to.PiSubAgentDrainTimeout = 10 * time.Minute
+		}, wantChain: "StopGrace >= PiSubAgentDrainTimeout"},
+		{name: "a StopGrace shorter than the drain", edit: func(to *platform.Timeouts) {
+			to.StopGrace = to.PiSubAgentDrainTimeout - time.Second
+		}, wantChain: "StopGrace >= PiSubAgentDrainTimeout"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

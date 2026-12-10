@@ -10,6 +10,7 @@ import (
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/piruntime"
 )
 
 // overflowWarning is the warning a compaction forced by a full context
@@ -112,17 +113,45 @@ type extraStep struct {
 // turnState is one turn's translation. Every event goes to sink through
 // it, under mu, and nothing is emitted once the turn is finalized: every
 // step_finish precedes the one execution_complete, and no cost follows it.
+//
+// A sub-agent's lane is a turnState of its own, whose parent is its
+// turn's: its events carry its subTaskId and go to the turn's sink under
+// the turn's lock, never once the turn is finalized, and its spend counts
+// in the turn's. Locks are taken lane first, turn second, never the
+// reverse.
 type turnState struct {
 	mu   sync.Mutex
 	cmd  sandboxws.Prompt
 	sink ports.EventSink
 	// provider and model are the turn's, what a compaction's summary is
-	// priced on.
-	provider, model string
-	// lane is the turn's lane in every minted id: "p", the primary's.
+	// priced on; effort is the turn's, empty for the catalogue's default
+	// level. A sub-agent runs on all three.
+	provider, model, effort string
+	// lane is the turn's lane in every minted id: "p", the primary's, or
+	// "s<n>", its n-th sub-agent's.
 	lane string
 	seq  int
-	cur  *assistant
+
+	// parent is a sub-agent's turn, nil for the turn itself; subTaskID is
+	// the sub-agent's id; announced is set once its sub_task_start is
+	// sent, so its sub_task_finish follows only a start.
+	parent    *turnState
+	subTaskID string
+	announced bool
+
+	// The turn's sub-agents (subagent.go), on the turn itself only.
+	// taskCalls are its narvi_task calls in flight, by call id; subs every
+	// sub-agent it started; subRunning those whose process has not
+	// exited; subClosed is set once the turn drains them, after which it
+	// starts none; bounds bound them; drain waits for them, before the
+	// turn's end.
+	taskCalls  map[string]*taskCall
+	subs       []*subAgent
+	subRunning int
+	subClosed  bool
+	bounds     piruntime.SubAgentBounds
+	drain      func(*turnState)
+	cur        *assistant
 	// held is the ended message whose step_finish waits for its tools.
 	held *heldFinish
 	// extras are the extra steps reported while a step was open, filed
@@ -149,17 +178,71 @@ type turnState struct {
 	// stopRequested is a Stop; shutdown the sandbox agent stopping.
 	stopRequested, shutdown bool
 	finalized               bool
-	done                    chan struct{}
+	// out is a sub-agent lane's outcome, once finalized.
+	out  outcome
+	done chan struct{}
 }
 
 func newTurnState(cmd sandboxws.Prompt, sink ports.EventSink, provider, model string) *turnState {
-	return &turnState{cmd: cmd, sink: sink, provider: provider, model: model, lane: "p", done: make(chan struct{})}
+	return &turnState{
+		cmd: cmd, sink: sink, provider: provider, model: model, lane: "p", done: make(chan struct{}),
+		taskCalls: map[string]*taskCall{},
+	}
 }
 
-// emit sends one event to the sink, classified; the caller holds mu.
+// newLane is the translation of the turn's n-th sub-agent, subTaskID.
+func (ts *turnState) newLane(n int, subTaskID string) *turnState {
+	return &turnState{
+		cmd: ts.cmd, provider: ts.provider, model: ts.model, effort: ts.effort,
+		lane: "s" + strconv.Itoa(n), parent: ts, subTaskID: subTaskID, done: make(chan struct{}),
+	}
+}
+
+// emit sends one event to the sink, classified; the caller holds mu. A
+// sub-agent's event carries its subTaskId and goes through its turn.
 func (ts *turnState) emit(payload any) {
+	if ts.parent != nil {
+		ts.parent.emitFromLane(withSubTask(payload, ts.subTaskID))
+		return
+	}
 	critical, ackID := ports.ClassifyAgentEvent(payload)
 	ts.sink(ports.AgentEvent{Payload: payload, Critical: critical, AckID: ackID})
+}
+
+// emitFromLane sends a sub-agent's event, unless the turn is finalized:
+// nothing follows a turn's execution_complete. The caller holds the
+// lane's lock, never the turn's. It reports whether the event was sent.
+func (ts *turnState) emitFromLane(payload any) bool {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if ts.finalized {
+		return false
+	}
+	ts.emit(payload)
+	return true
+}
+
+// withSubTask sets a sub-agent's subTaskId on the events that carry one.
+func withSubTask(payload any, subTaskID string) any {
+	id := subTaskID
+	switch e := payload.(type) {
+	case sandboxws.StepStart:
+		e.SubTaskId = sandboxws.StepStartSubTaskId(&id)
+		return e
+	case sandboxws.StepFinish:
+		e.SubTaskId = sandboxws.StepFinishSubTaskId(&id)
+		return e
+	case sandboxws.Token:
+		e.SubTaskId = sandboxws.TokenSubTaskId(&id)
+		return e
+	case sandboxws.ToolCall:
+		e.SubTaskId = sandboxws.ToolCallSubTaskId(&id)
+		return e
+	case sandboxws.ToolResult:
+		e.SubTaskId = sandboxws.ToolResultSubTaskId(&id)
+		return e
+	}
+	return payload
 }
 
 // prefix is the turn's id prefix.
@@ -168,8 +251,14 @@ func (ts *turnState) prefix() string { return ts.cmd.MessageId + "." + ts.lane +
 // spend counts a step's priced spend in the turn's running total when pi
 // reports it, whenever its step_finish is emitted; the caller holds mu.
 func (ts *turnState) spend(cost sandboxws.StepFinishCost) {
-	if cost.Usd != nil {
-		ts.spentUSD += *cost.Usd
+	if cost.Usd == nil {
+		return
+	}
+	ts.spentUSD += *cost.Usd
+	if ts.parent != nil {
+		ts.parent.mu.Lock()
+		ts.parent.spentUSD += *cost.Usd
+		ts.parent.mu.Unlock()
 	}
 }
 
@@ -396,6 +485,9 @@ func (ts *turnState) toolStart(rec record) {
 	if owner == "" {
 		owner = ts.prefix() + "0"
 	}
+	if ts.parent == nil && rec.ToolName == piruntime.SubAgentTool && rec.ToolCallID != "" {
+		ts.taskCalls[rec.ToolCallID] = &taskCall{messageID: owner}
+	}
 	ts.emit(sandboxws.ToolCall{
 		Type: "tool_call", MessageId: owner, SessionId: ts.cmd.SessionId, Gen: ts.cmd.Gen,
 		CallId: rec.ToolCallID, ToolName: rec.ToolName, Input: input,
@@ -427,6 +519,14 @@ func (ts *turnState) toolEnd(rec record) {
 		delete(ts.held.open, rec.ToolCallID)
 		if len(ts.held.open) == 0 {
 			ts.releaseHeld()
+		}
+	}
+	// A narvi_task call that ends while its sub-agent runs (the turn was
+	// aborted, and the call with it) stops the sub-agent.
+	if tc, ok := ts.taskCalls[rec.ToolCallID]; ok {
+		delete(ts.taskCalls, rec.ToolCallID)
+		if tc.sub != nil {
+			tc.sub.cancelNow()
 		}
 	}
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
 	"github.com/narvidev/narvi/internal/domain/sandboxboot"
+	"github.com/narvidev/narvi/piruntime"
 )
 
 // The environment variables Load reads. bootModeEnvVar is the only one
@@ -79,6 +80,12 @@ const (
 	// control plane's own estimate stands, until a provider that states a
 	// deadline sets it.
 	sandboxDeadlineEnvVar = "NARVI_SANDBOX_DEADLINE"
+
+	// piSubAgentsAtOnceEnvVar and piSubAgentsPerTurnEnvVar bound a pi
+	// turn's sub-agents (Config.PiSubAgents). No provider sets them today:
+	// every sandbox runs piruntime.DefaultSubAgentBounds.
+	piSubAgentsAtOnceEnvVar  = "NARVI_PI_SUB_AGENTS_AT_ONCE"
+	piSubAgentsPerTurnEnvVar = "NARVI_PI_SUB_AGENTS_PER_TURN"
 )
 
 // Defaults for every optional env var above.
@@ -260,6 +267,16 @@ type Config struct {
 	// SandboxDeadlineMalformed is NARVI_SANDBOX_DEADLINE's value when it is
 	// set but not an RFC 3339 instant, and empty otherwise.
 	SandboxDeadlineMalformed string
+
+	// PiSubAgents bounds a pi turn's sub-agents: how many run at once, how
+	// many one turn starts (docs/DECISIONS.md). Resolved by Load from
+	// NARVI_PI_SUB_AGENTS_AT_ONCE and NARVI_PI_SUB_AGENTS_PER_TURN, each
+	// unset or empty taking piruntime.DefaultSubAgentBounds' value (4 and
+	// 16); a value that is not a decimal integer, or bounds
+	// piruntime.SubAgentBounds.Validate refuses, is a fail-fast
+	// *InvalidPiSubAgentBoundsError. Read whatever the session's runtime:
+	// a bad value fails every boot, not only a pi session's.
+	PiSubAgents piruntime.SubAgentBounds
 
 	// SessionConfig is the full SESSION_CONFIG document (§6.4), parsed
 	// from NARVI_SESSION_CONFIG when present -- nil when that env var is
@@ -653,6 +670,11 @@ func Load() (Config, error) {
 
 	sandboxDeadline, sandboxDeadlineMalformed := parseSandboxDeadline(os.Getenv(sandboxDeadlineEnvVar))
 
+	piSubAgents, err := parsePiSubAgentBounds(os.Getenv(piSubAgentsAtOnceEnvVar), os.Getenv(piSubAgentsPerTurnEnvVar))
+	if err != nil {
+		return Config{}, err
+	}
+
 	return Config{
 		BootMode:           mode,
 		AgentVersion:       agentVersion,
@@ -669,7 +691,46 @@ func Load() (Config, error) {
 
 		SandboxDeadline:          sandboxDeadline,
 		SandboxDeadlineMalformed: sandboxDeadlineMalformed,
+
+		PiSubAgents: piSubAgents,
 	}, nil
+}
+
+// InvalidPiSubAgentBoundsError is NARVI_PI_SUB_AGENTS_AT_ONCE and
+// NARVI_PI_SUB_AGENTS_PER_TURN refused (Config.PiSubAgents).
+type InvalidPiSubAgentBoundsError struct {
+	AtOnce, PerTurn string
+	Err             error
+}
+
+func (e *InvalidPiSubAgentBoundsError) Error() string {
+	return fmt.Sprintf("boot: invalid %s=%q, %s=%q: %v", piSubAgentsAtOnceEnvVar, e.AtOnce, piSubAgentsPerTurnEnvVar, e.PerTurn, e.Err)
+}
+
+func (e *InvalidPiSubAgentBoundsError) Unwrap() error { return e.Err }
+
+// parsePiSubAgentBounds reads Config.PiSubAgents from the two variables'
+// values: each empty takes the default's value; both must then be decimal
+// integers that piruntime.SubAgentBounds.Validate accepts.
+func parsePiSubAgentBounds(atOnce, perTurn string) (piruntime.SubAgentBounds, error) {
+	bounds := piruntime.DefaultSubAgentBounds()
+	for _, v := range []struct {
+		raw string
+		dst *int
+	}{{atOnce, &bounds.AtOnce}, {perTurn, &bounds.PerTurn}} {
+		if v.raw == "" {
+			continue
+		}
+		n, err := strconv.Atoi(v.raw)
+		if err != nil {
+			return piruntime.SubAgentBounds{}, &InvalidPiSubAgentBoundsError{AtOnce: atOnce, PerTurn: perTurn, Err: err}
+		}
+		*v.dst = n
+	}
+	if err := bounds.Validate(); err != nil {
+		return piruntime.SubAgentBounds{}, &InvalidPiSubAgentBoundsError{AtOnce: atOnce, PerTurn: perTurn, Err: err}
+	}
+	return bounds, nil
 }
 
 // parseSandboxDeadline reads raw, NARVI_SANDBOX_DEADLINE's value, as an
