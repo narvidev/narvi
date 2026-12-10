@@ -44,8 +44,12 @@ type fakeProc struct {
 	// supervisor's reaping of pi's reaper does.
 	reapLate bool
 	// running is a run in flight: an abort ends only that.
-	running   bool
-	stopped   bool
+	running bool
+	stopped bool
+	// stopping is set, under mu, as Stop begins: from then on no
+	// goroutine joins group, so every group.Go happens before Stop's
+	// group.Wait, as a WaitGroup requires.
+	stopping  bool
 	done      chan struct{}
 	closeOnce sync.Once
 	group     errgroup.Group
@@ -84,10 +88,7 @@ func (f *fakeProc) Call(_ context.Context, cmd map[string]any) (json.RawMessage,
 		text, _ := cmd["message"].(string)
 		if disposition == "started" && f.script != nil {
 			lines := f.script(text)
-			f.group.Go(func() error {
-				f.emit(lines...)
-				return nil
-			})
+			f.goUnlessStopping(func() { f.emit(lines...) })
 		}
 		return json.RawMessage(`{"disposition":"` + disposition + `"}`), nil
 	case "abort":
@@ -100,10 +101,7 @@ func (f *fakeProc) Call(_ context.Context, cmd map[string]any) (json.RawMessage,
 		f.running = false
 		f.mu.Unlock()
 		if running {
-			f.group.Go(func() error {
-				f.emit(`{"type":"agent_settled","aborted":true}`)
-				return nil
-			})
+			f.goUnlessStopping(func() { f.emit(`{"type":"agent_settled","aborted":true}`) })
 		}
 		return nil, nil
 	}
@@ -143,7 +141,24 @@ func (f *fakeProc) SetModel(_ context.Context, provider, model, level string) er
 	return f.setModelErr
 }
 
+// goUnlessStopping runs fn on group unless Stop has begun: a process
+// being stopped starts no new output.
+func (f *fakeProc) goUnlessStopping(fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stopping {
+		return
+	}
+	f.group.Go(func() error {
+		fn()
+		return nil
+	})
+}
+
 func (f *fakeProc) Stop(context.Context) error {
+	f.mu.Lock()
+	f.stopping = true
+	f.mu.Unlock()
 	_ = f.group.Wait()
 	f.mu.Lock()
 	f.stopped = true
