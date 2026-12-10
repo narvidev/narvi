@@ -99,7 +99,7 @@ var stepRefPins = []stepRefPin{
 	{"docs/DECISIONS.md", "206", "a human's ruling on one finding"},
 	{"docs/DECISIONS.md", "208", "review quality, readable"},
 	{"docs/DECISIONS.md", "209", "provider accounts under this deployment's roles"},
-	{"docs/DECISIONS.md", "210", "a second agent runtime, at parity (4 PRs; PRs 1 and 2 shipped: the pi adapter behind the runtime port, each pi process under its own reaper in a slot of its own; the control plane's choice of a session's runtime, its record on the turn, and the dispatch gates on the gen's runtime and the runtime's capabilities, OpenCode staying the default)"},
+	{"docs/DECISIONS.md", "210", "a second agent runtime, at parity (4 PRs; PRs 1, 2 and 3 shipped: the pi adapter behind the runtime port, each pi process under its own reaper in a slot of its own; the control plane's choice of a session's runtime, its record on the turn, and the dispatch gates on the gen's runtime and the runtime's capabilities, OpenCode staying the default; a pi turn's sub-agents, within its mode)"},
 	{"docs/DECISIONS.md", "139", "fresh-lineage continuity (shipped)"},
 	{"docs/DECISIONS.md", "140", "a deadline stop is an interruption"},
 	{"docs/DECISIONS.md", "211", "choosing the runtime"},

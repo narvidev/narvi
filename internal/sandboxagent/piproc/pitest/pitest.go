@@ -97,6 +97,9 @@ type Anthropic struct {
 	mu      sync.Mutex
 	reqs    []Request
 	respond func(n int, req Request) []map[string]any
+	// held is closed once a response first reaches a Hold.
+	held     chan struct{}
+	heldOnce sync.Once
 }
 
 // Request is one request the fake received.
@@ -110,7 +113,7 @@ type Request struct {
 // NewAnthropic starts a fake answering with respond, or "done" when nil.
 func NewAnthropic(t testing.TB, respond func(n int, req Request) []map[string]any) *Anthropic {
 	t.Helper()
-	f := &Anthropic{respond: respond}
+	f := &Anthropic{respond: respond, held: make(chan struct{})}
 	if f.respond == nil {
 		f.respond = func(int, Request) []map[string]any { return TextReply("done") }
 	}
@@ -165,9 +168,40 @@ func (f *Anthropic) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	for _, ev := range events {
+		if ev["type"] == holdEvent {
+			// What came before reaches pi; the rest never does, until pi
+			// gives the request up.
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+			f.heldOnce.Do(func() { close(f.held) })
+			<-r.Context().Done()
+			return
+		}
 		data, _ := json.Marshal(ev)
 		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev["type"], data)
 	}
+}
+
+// holdEvent marks where Hold stops a response.
+const holdEvent = "pitest_hold"
+
+// Hold is a response's end that never comes: the events before it are
+// streamed, and the response then waits until pi drops the request (an
+// abort, or pi's exit). Held is closed once one is reached.
+func Hold() []map[string]any { return []map[string]any{{"type": holdEvent}} }
+
+// Held is closed once a response first reaches a Hold.
+func (f *Anthropic) Held() <-chan struct{} { return f.held }
+
+// MessageStartUsing opens a streamed message reporting u's input, which a
+// Hold may follow: a message in flight.
+func MessageStartUsing(u Usage) []map[string]any {
+	return []map[string]any{{"type": "message_start", "message": map[string]any{
+		"id": "msg_fake", "type": "message", "role": "assistant", "model": RealModel, "content": []any{},
+		"stop_reason": nil, "stop_sequence": nil,
+		"usage": map[string]any{"input_tokens": u.Input, "output_tokens": u.Output, "cache_read_input_tokens": u.CacheRead, "cache_creation_input_tokens": u.CacheWrite},
+	}}}
 }
 
 // Requests returns every request so far.

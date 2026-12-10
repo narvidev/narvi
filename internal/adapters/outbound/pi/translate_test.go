@@ -354,6 +354,7 @@ var capabilityBehaviour = map[agentruntime.Capability]string{
 	agentruntime.Compaction:  "TestRealPi_CompactionStepAndWarning",
 	agentruntime.Resume:      "TestRealPi_ResumeResolution",
 	agentruntime.CostPerStep: "TestRealPi_CostPerMessageNeverCumulative",
+	agentruntime.SubTasks:    "TestRealPi_SubAgentInPlanModeHoldsNoEditWrite",
 }
 
 // TestCapabilities_EachHasItsBehaviour: every capability pi declares has a

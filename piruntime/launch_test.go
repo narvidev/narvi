@@ -61,14 +61,21 @@ func TestArgs_Golden(t *testing.T) {
 		{"plan mode's list", func(p *Profile) {
 			p.Mode = ModePlan
 			p.Tools, _ = ToolsFor(ModePlan)
-		}, join(withMode(ModePlan), tail, []string{"--tools", "read,bash,grep,find,ls,mcp__"})},
+		}, join(withMode(ModePlan), tail, []string{"--tools", "read,bash,grep,find,ls,narvi_task,mcp__"})},
 		{"build mode's list", func(p *Profile) {
 			p.Tools, _ = ToolsFor(ModeBuild)
-		}, join(head, tail, []string{"--tools", "read,bash,edit,write,grep,find,ls,mcp__"})},
+		}, join(head, tail, []string{"--tools", "read,bash,edit,write,grep,find,ls,narvi_task,mcp__"})},
 		{"a sentinel fix's list", func(p *Profile) {
 			p.Mode = ModeSentinelFix
 			p.Tools, _ = ToolsFor(ModeSentinelFix)
-		}, join(withMode(ModeSentinelFix), tail, []string{"--tools", "read,bash,edit,write,grep,find,ls,mcp__"})},
+		}, join(withMode(ModeSentinelFix), tail, []string{"--tools", "read,bash,edit,write,grep,find,ls,narvi_task,mcp__"})},
+		{"an explore sub-agent's list in plan mode", func(p *Profile) {
+			p.Mode = ModePlan
+			p.Tools, _ = SubAgentTools(SubAgentExplore, ModePlan)
+		}, join(withMode(ModePlan), tail, []string{"--tools", "read,grep,find,ls,mcp__"})},
+		{"a general sub-agent's list in build mode", func(p *Profile) {
+			p.Tools, _ = SubAgentTools(SubAgentGeneral, ModeBuild)
+		}, join(head, tail, []string{"--tools", "read,bash,edit,write,grep,find,ls,mcp__"})},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -305,17 +312,17 @@ func TestRunPaths(t *testing.T) {
 }
 
 // TestToolsFor: plan mode holds no edit or write tool; build mode and a
-// sentinel fix hold pi's seven; an unknown mode holds nothing; every mode
-// is valid and nothing else is.
+// sentinel fix hold pi's seven; every mode's primary holds narvi_task; an
+// unknown mode holds nothing; every mode is valid and nothing else is.
 func TestToolsFor(t *testing.T) {
 	tests := []struct {
 		mode Mode
 		want []string
 		ok   bool
 	}{
-		{ModePlan, []string{"read", "bash", "grep", "find", "ls"}, true},
-		{ModeBuild, []string{"read", "bash", "edit", "write", "grep", "find", "ls"}, true},
-		{ModeSentinelFix, []string{"read", "bash", "edit", "write", "grep", "find", "ls"}, true},
+		{ModePlan, []string{"read", "bash", "grep", "find", "ls", "narvi_task"}, true},
+		{ModeBuild, []string{"read", "bash", "edit", "write", "grep", "find", "ls", "narvi_task"}, true},
+		{ModeSentinelFix, []string{"read", "bash", "edit", "write", "grep", "find", "ls", "narvi_task"}, true},
 		{"", nil, false},
 		{"review", nil, false},
 	}
