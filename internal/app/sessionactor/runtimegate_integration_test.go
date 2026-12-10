@@ -64,13 +64,20 @@ func runtimeReady(gen int, runtime string) SandboxEvent {
 // configured.
 func newRuntimeRig(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID) *holdRig {
 	t.Helper()
+	return newRuntimeRigWithModel(ctx, t, pool, sessionID, runtimeTestPiModel)
+}
+
+// newRuntimeRigWithModel is newRuntimeRig with piDefaultModel as the
+// deployment's pi default model, "" for none.
+func newRuntimeRigWithModel(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID, piDefaultModel string) *holdRig {
+	t.Helper()
 	rig := &holdRig{
 		commander: &fakeSendCommander{},
 		provider:  &fakeSpawnProvider{nextRef: ports.SandboxRef{ProviderID: "provider-runtime"}},
 	}
 	r, err := NewRegistry(ctx, pool, platform.DefaultTimeouts(), nil, rig.commander, rig.provider, "http://localhost:8080", nil, nil, "", nil, false, RegistryOptions{
 		GitHubBotHandle: "narvi-bot", GitHubOutbound: platform.MustNewGitHubOutboundConfig("test-token"),
-		PiDefaultModel: runtimeTestPiModel, OpenCodeRuntimeVersion: runtimeTestOpenCodeVersion,
+		PiDefaultModel: piDefaultModel, OpenCodeRuntimeVersion: runtimeTestOpenCodeVersion,
 	})
 	if err != nil {
 		t.Fatalf("NewRegistry: %v", err)
@@ -261,6 +268,72 @@ func TestApplyRuntimeGate(t *testing.T) {
 	}
 }
 
+// TestRuntimeGate_APiSpawnNeedsTheDefaultModel: a pi session whose
+// deployment sets no pi default model is never spawned -- its sandbox
+// would refuse to boot without one -- and its pending turn ends through the
+// spawn refusal (endTurnsOnSpawnRefusal): never_started, its synthetic end
+// and the session's warning naming NARVI_PI_DEFAULT_MODEL. An OpenCode
+// session on the same deployment is spawned as before.
+func TestRuntimeGate_APiSpawnNeedsTheDefaultModel(t *testing.T) {
+	const want = "this session runs on pi, and this deployment sets no NARVI_PI_DEFAULT_MODEL, which a pi sandbox needs to boot"
+	for _, tc := range []struct {
+		name        string
+		runtime     agentruntime.Name
+		wantRefused bool
+	}{
+		{name: "a pi session", runtime: agentruntime.Pi, wantRefused: true},
+		{name: "an opencode session", runtime: agentruntime.OpenCode},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			pool := newTestPool(t)
+			sessionID := createRuntimeSession(ctx, t, pool, tc.runtime, sqlcgen.CreateSessionParams{})
+			turns := narvipg.NewTurnStore(pool)
+			pending := createPendingTurn(ctx, t, turns, sessionID, "change the code")
+			rig := newRuntimeRigWithModel(ctx, t, pool, sessionID, "")
+			settle(ctx, t, rig.actor)
+
+			if !tc.wantRefused {
+				waitUntil(t, 5*time.Second, func() bool { return rig.provider.callCount() == 1 })
+				if spec := spawnedSessionConfigs(rig.provider)[0].SessionConfig; spec.AgentRuntime != nil {
+					t.Fatalf("an OpenCode session's SESSION_CONFIG names a runtime: %+v", spec.AgentRuntime)
+				}
+				return
+			}
+			if n := rig.provider.callCount(); n != 0 {
+				t.Fatalf("%d spawns for a pi session with no default model, want none", n)
+			}
+			if n := countRows(ctx, t, pool, `SELECT count(*) FROM sandboxes WHERE session_id = $1`, sessionID); n != 0 {
+				t.Fatalf("%d sandbox rows, want none: the spawn was refused before it was claimed", n)
+			}
+			got, err := turns.Get(ctx, pending.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != sqlcgen.TurnStatusFailed || got.DispatchedAt.Valid {
+				t.Fatalf("turn %s, dispatched %v; want failed before it started", got.Status, got.DispatchedAt.Valid)
+			}
+			session, err := narvipg.NewSessionStore(pool).Get(ctx, sessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if session.FailureReason == nil || *session.FailureReason != sqlcgen.SessionFailureReasonNeverStarted {
+				t.Fatalf("session failure reason %v, want never_started", session.FailureReason)
+			}
+			var reason string
+			if err := pool.QueryRow(ctx, `SELECT payload->>'reason' FROM events WHERE session_id = $1 AND type = 'execution_complete' AND (payload->>'synthetic')::boolean`, sessionID).Scan(&reason); err != nil {
+				t.Fatalf("read the refused turn's terminal event: %v", err)
+			}
+			if reason != want {
+				t.Fatalf("terminal reason %q, want %q", reason, want)
+			}
+			if n := countRows(ctx, t, pool, `SELECT count(*) FROM events WHERE session_id = $1 AND type = 'warning' AND payload::text LIKE '%open turns were ended%' AND payload::text LIKE '%NARVI_PI_DEFAULT_MODEL%'`, sessionID); n != 1 {
+				t.Fatalf("%d warnings naming NARVI_PI_DEFAULT_MODEL, want 1", n)
+			}
+		})
+	}
+}
+
 // TestRuntimeGate_TheFirstReadyOfAGenRecordsItsRuntime: a later ready of
 // the same gen -- a reconnect, or anything holding the gen's bearer --
 // changes nothing the first recorded, in either direction; a ready of the
@@ -368,12 +441,19 @@ func TestCapabilityGate_RefusesWhatTheRuntimeDoesNotDeclare(t *testing.T) {
 		runtime  agentruntime.Name
 		kind     string // "web", "review" or "sentinel"
 		planMode bool
+		// notAttempt makes a review session's turn one that is no review
+		// attempt (IsReviewAttempt false), its head recorded all the same.
+		notAttempt bool
 		// missing is the capability the refusal names; "" when the turn
 		// is dispatched.
 		missing agentruntime.Capability
 	}{
 		{name: "pi: a review session", runtime: agentruntime.Pi, kind: "review", missing: agentruntime.ReviewSubAgents},
 		{name: "pi: a review session's plan-mode turn", runtime: agentruntime.Pi, kind: "review", planMode: true, missing: agentruntime.ReviewSubAgents},
+		// A turn of a review session that is no review attempt -- the
+		// release composition pass's shape, or a person's follow-up -- needs
+		// what the session's review needs all the same.
+		{name: "pi: a review session's turn that is no attempt", runtime: agentruntime.Pi, kind: "review", notAttempt: true, missing: agentruntime.ReviewSubAgents},
 		{name: "pi: a sentinel fix", runtime: agentruntime.Pi, kind: "sentinel", missing: agentruntime.SentinelFixRestriction},
 		{name: "pi: a sentinel fix's plan-mode turn", runtime: agentruntime.Pi, kind: "sentinel", planMode: true, missing: agentruntime.SentinelFixRestriction},
 		{name: "pi: a plan-mode turn", runtime: agentruntime.Pi, kind: "web", planMode: true},
@@ -399,7 +479,7 @@ func TestCapabilityGate_RefusesWhatTheRuntimeDoesNotDeclare(t *testing.T) {
 			turns := narvipg.NewTurnStore(pool)
 			turnParams := sqlcgen.CreateTurnParams{
 				SessionID: sessionID, Status: sqlcgen.TurnStatusPending, Prompt: strPtr("do the work"),
-				PlanMode: tc.planMode, IsReviewAttempt: tc.kind == "review",
+				PlanMode: tc.planMode, IsReviewAttempt: tc.kind == "review" && !tc.notAttempt,
 			}
 			if tc.kind == "review" {
 				// A review attempt's check is keyed on the head it records.
@@ -457,6 +537,10 @@ func TestCapabilityGate_RefusesWhatTheRuntimeDoesNotDeclare(t *testing.T) {
 				if n := countOutboxRowsForSession(ctx, t, pool, sessionID); n != 0 {
 					t.Fatalf("outbox rows %d, want none: not a review attempt", n)
 				}
+				return
+			}
+			if tc.notAttempt {
+				// No attempt, so no check of its own to close.
 				return
 			}
 			var payload []byte
