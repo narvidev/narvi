@@ -15829,12 +15829,14 @@ type TurnFacts struct {
 	Repository string `json:"repository" yaml:"repository" mapstructure:"repository"`
 
 	// The agent runtime the turn was dispatched to, recorded at dispatch. Null when
-	// the turn ended without being dispatched. OTel attribute: narvi.runtime.name.
+	// the turn ended without being dispatched, or dispatched before migration 000190.
+	// OTel attribute: narvi.runtime.name.
 	RuntimeName TurnFactsRuntimeName `json:"runtimeName" yaml:"runtimeName" mapstructure:"runtimeName"`
 
 	// That runtime's version as pinned at dispatch (§45.3), never a version the
-	// sandbox reports. Null when the turn ended without being dispatched, or no
-	// version was pinned for its runtime. OTel attribute: narvi.runtime.version.
+	// sandbox reports. Null when the turn ended without being dispatched, or
+	// dispatched before migration 000190, or no version was pinned for its runtime.
+	// OTel attribute: narvi.runtime.version.
 	RuntimeVersion TurnFactsRuntimeVersion `json:"runtimeVersion" yaml:"runtimeVersion" mapstructure:"runtimeVersion"`
 
 	// The turn's session. OTel attribute: narvi.session.id.
@@ -16074,12 +16076,14 @@ func (j *TurnFactsPurpose) UnmarshalJSON(value []byte) error {
 }
 
 // The agent runtime the turn was dispatched to, recorded at dispatch. Null when
-// the turn ended without being dispatched. OTel attribute: narvi.runtime.name.
+// the turn ended without being dispatched, or dispatched before migration 000190.
+// OTel attribute: narvi.runtime.name.
 type TurnFactsRuntimeName *string
 
 // That runtime's version as pinned at dispatch (§45.3), never a version the
-// sandbox reports. Null when the turn ended without being dispatched, or no
-// version was pinned for its runtime. OTel attribute: narvi.runtime.version.
+// sandbox reports. Null when the turn ended without being dispatched, or
+// dispatched before migration 000190, or no version was pinned for its runtime.
+// OTel attribute: narvi.runtime.version.
 type TurnFactsRuntimeVersion *string
 
 // §46.2, §46.6: the delivered set's hash, recorded at dispatch. The empty set has
