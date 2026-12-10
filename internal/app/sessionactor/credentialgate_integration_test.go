@@ -503,13 +503,13 @@ func TestDispatchGate_RefusedTurnThenRunnableTurn_BothInOneRound(t *testing.T) {
 	}
 }
 
-// TestRefusePersonalLinkOnlyPending_NeverRefusesATurnItsOwnRefusalQueued
+// TestRefuseAtDispatchPending_NeverRefusesATurnItsOwnRefusalQueued
 // pins the within-round bound on its own, whatever the workflow engine
 // does: a refusal that queues a new pending turn with the same refused
 // model -- what following a retry edge would do -- ends the round after
 // exactly one refusal, with the queued turn neither refused nor offered
 // for dispatch, and left pending for the next round once this one commits.
-func TestRefusePersonalLinkOnlyPending_NeverRefusesATurnItsOwnRefusalQueued(t *testing.T) {
+func TestRefuseAtDispatchPending_NeverRefusesATurnItsOwnRefusalQueued(t *testing.T) {
 	ctx := context.Background()
 	pool := newTestPool(t)
 	session := gatedReviewSession(ctx, t, pool, 402)
@@ -524,12 +524,12 @@ func TestRefusePersonalLinkOnlyPending_NeverRefusesATurnItsOwnRefusalQueued(t *t
 
 	refusals := 0
 	var queued pgtype.UUID
-	requeue := func(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session, turns []sqlcgen.Turn, target sqlcgen.Turn, provider providercredential.Provider, gen int, now time.Time) error {
+	requeue := func(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session, turns []sqlcgen.Turn, target sqlcgen.Turn, refusal dispatchRefusal, gen int, now time.Time) error {
 		refusals++
 		if refusals > 3 {
 			return fmt.Errorf("refused %d turns in one round: the round refuses what its own refusals queue", refusals)
 		}
-		if err := a.refusePersonalLinkOnly(ctx, tx, sessionRow, turns, target, provider, gen, now); err != nil {
+		if err := a.refuseAtDispatch(ctx, tx, sessionRow, turns, target, refusal, gen, now); err != nil {
 			return err
 		}
 		model := *target.ModelID
@@ -554,7 +554,7 @@ func TestRefusePersonalLinkOnlyPending_NeverRefusesATurnItsOwnRefusalQueued(t *t
 			return err
 		}
 		pendingID, hasPending := turn.NextToDispatch(toQueueEntries(turns))
-		_, _, pickOK, err = a.refusePersonalLinkOnlyPending(ctx, tx, sessionRow, turns, pendingID, hasPending, 1, time.Now(), requeue)
+		_, _, pickOK, err = a.refuseAtDispatchPending(ctx, tx, sessionRow, turns, pendingID, hasPending, 1, time.Now(), requeue)
 		return err
 	})
 	if err != nil {

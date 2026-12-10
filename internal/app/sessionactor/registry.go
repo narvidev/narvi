@@ -141,7 +141,7 @@ type storeBundle struct {
 	// cancelStoppedTurns through OnTurnCompleted; dispatch.go's
 	// failDispatchedTurn through OnTurnCompleted or, for a policy refusal,
 	// OnTurnRefused; and dispatch.go's endTurnsOnSpawnRefusal and
-	// credentialgate.go's refusePersonalLinkOnly through OnTurnRefused. See
+	// dispatchrefusal.go's refuseAtDispatch through OnTurnRefused. See
 	// that package's own doc.go for why every ending matters, and
 	// turnstatus.go for the list of those writes.
 	workflow *postgres.WorkflowStore
@@ -352,6 +352,12 @@ type Registry struct {
 	// reviewSizeExclusions -- see RegistryOptions.ReviewSizeExclusions'
 	// own doc comment.
 	reviewSizeExclusions []string
+
+	// piDefaultModel and openCodeRuntimeVersion -- see
+	// RegistryOptions.PiDefaultModel's and OpenCodeRuntimeVersion's own
+	// doc comments.
+	piDefaultModel         string
+	openCodeRuntimeVersion string
 
 	// diffFetcher is §14.4's ("handoff-readiness sentinel", §14.4) own
 	// addition, threaded through to every Actor this Registry hydrates
@@ -637,6 +643,8 @@ func NewRegistry(
 		githubOutboundSwitch:    opt.Switches,
 		reviewModelDeep:         opt.ReviewModelDeep,
 		reviewSizeExclusions:    opt.ReviewSizeExclusions,
+		piDefaultModel:          opt.PiDefaultModel,
+		openCodeRuntimeVersion:  opt.OpenCodeRuntimeVersion,
 		rolloutMode:             opt.RolloutMode,
 		contractDriftDetected:   contractDriftDetected,
 		opsMetrics:              opsMetrics,
@@ -698,6 +706,18 @@ type RegistryOptions struct {
 	// depth decision exactly as the other two review lanes receive it
 	// (appreviewtriage.Deps.SizeExclusions). Nil excludes nothing.
 	ReviewSizeExclusions []string
+
+	// PiDefaultModel is platform.Config.PiDefaultModel
+	// (NARVI_PI_DEFAULT_MODEL, technical plan §45.3): the default model a
+	// pi session's SESSION_CONFIG.agentRuntime carries. Empty refuses the
+	// spawn of a pi session, naming the variable (runtimegate.go).
+	PiDefaultModel string
+	// OpenCodeRuntimeVersion is platform.Config.OpenCodeRuntimeVersion
+	// (NARVI_OPENCODE_RUNTIME_VERSION): the version an OpenCode turn
+	// records at dispatch (turns.runtime_version, technical plan §46.4).
+	// Empty reads as platform.DefaultOpenCodeRuntimeVersion, Load's own
+	// default.
+	OpenCodeRuntimeVersion string
 
 	// RolloutMode is §10's own master switch (§10 Phase 6, §32):
 	// platform.Config.RolloutMode, threaded through to dispatch.go's own

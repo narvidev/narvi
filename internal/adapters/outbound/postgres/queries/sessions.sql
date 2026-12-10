@@ -51,8 +51,14 @@
 -- together or not at all (the table's own CHECK), and a second insert by
 -- the same creator with the same key fails with 23505 on
 -- sessions_create_idempotency_key_uniq.
-INSERT INTO sessions (title, spawn_source, created_by, repos, environment_id, provenance_tag, build_model_id, build_effort, parent_session_id, spawn_depth, epistemic_check_enabled, create_idempotency_key, create_request_sha256)
-VALUES ($1, $2, $3, COALESCE(sqlc.narg('repos'), '[]'::jsonb), sqlc.narg('environment_id'), sqlc.narg('provenance_tag'), sqlc.narg('build_model_id'), sqlc.narg('build_effort'), sqlc.narg('parent_session_id'), COALESCE(sqlc.narg('spawn_depth'), 0), sqlc.narg('epistemic_check_enabled'), sqlc.narg('create_idempotency_key'), sqlc.narg('create_request_sha256'))
+--
+-- agent_runtime (technical plan §45.3, migrations/000190) is the session's
+-- agent runtime, resolved once here and never changed. Every caller goes
+-- through postgres.SessionStore.Create, which sets it from the store's
+-- configured default (NARVI_AGENT_RUNTIME_DEFAULT) whatever the caller
+-- passed, so no creation path inserts a session without one.
+INSERT INTO sessions (title, spawn_source, created_by, repos, environment_id, provenance_tag, build_model_id, build_effort, parent_session_id, spawn_depth, epistemic_check_enabled, create_idempotency_key, create_request_sha256, agent_runtime)
+VALUES ($1, $2, $3, COALESCE(sqlc.narg('repos'), '[]'::jsonb), sqlc.narg('environment_id'), sqlc.narg('provenance_tag'), sqlc.narg('build_model_id'), sqlc.narg('build_effort'), sqlc.narg('parent_session_id'), COALESCE(sqlc.narg('spawn_depth'), 0), sqlc.narg('epistemic_check_enabled'), sqlc.narg('create_idempotency_key'), sqlc.narg('create_request_sha256'), sqlc.narg('agent_runtime'))
 RETURNING *;
 
 -- name: GetSessionByCreateIdempotencyKey :one

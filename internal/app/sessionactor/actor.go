@@ -111,6 +111,12 @@ type Actor struct {
 	// own doc comment.
 	reviewSizeExclusions []string
 
+	// piDefaultModel and openCodeRuntimeVersion -- see
+	// RegistryOptions.PiDefaultModel's and OpenCodeRuntimeVersion's own
+	// doc comments (runtimegate.go).
+	piDefaultModel         string
+	openCodeRuntimeVersion string
+
 	// diffFetcher is §14.4's ("handoff-readiness sentinel", §14.4) own
 	// addition -- see Registry's own identical field doc comment
 	// (registry.go) for the full rationale; handoffsentinel.go's own

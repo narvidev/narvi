@@ -369,6 +369,15 @@ SELECT (EXISTS (
 -- turn's deadline fails it while it still names the turn's current gen.
 -- The same sqlc.narg + COALESCE convention: every other write leaves it as
 -- it is.
+--
+-- runtime_name/runtime_version (migrations/000190, technical plan §45.3,
+-- §46.4) are stamped by tryPlanDispatch alone, in the write that sets
+-- dispatched_at: the session's runtime and the version this control
+-- plane's binary pins for it, never one the sandbox reports. Set once, the
+-- other way round from the columns above: a value already there wins, so
+-- no later write -- a re-send to another gen, a status change -- changes
+-- either. The two are written together, on whether runtime_name is set,
+-- so a version is never recorded beside another write's name.
 UPDATE turns
 SET status = $2,
     dispatched_at = COALESCE(sqlc.narg('dispatched_at'), dispatched_at),
@@ -377,7 +386,9 @@ SET status = $2,
     dispatched_event_id = COALESCE(sqlc.narg('dispatched_event_id'), dispatched_event_id),
     dispatched_message_id = COALESCE(sqlc.narg('dispatched_message_id'), dispatched_message_id),
     end_reason = COALESCE(sqlc.narg('end_reason'), end_reason),
-    reenqueued_sandbox_gen = COALESCE(sqlc.narg('reenqueued_sandbox_gen'), reenqueued_sandbox_gen)
+    reenqueued_sandbox_gen = COALESCE(sqlc.narg('reenqueued_sandbox_gen'), reenqueued_sandbox_gen),
+    runtime_name = COALESCE(runtime_name, sqlc.narg('runtime_name')),
+    runtime_version = CASE WHEN runtime_name IS NULL THEN sqlc.narg('runtime_version') ELSE runtime_version END
 WHERE id = $1
 RETURNING *;
 

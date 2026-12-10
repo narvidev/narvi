@@ -23,14 +23,13 @@ import (
 // guardPlanLatestVersion is the migration the session guard's plan test
 // migrates to: the latest whose columns or tables the statements it
 // measures name -- ListTurnsForSession returns whole turn rows, which name
-// turns.reminder_of, missing_artifact and verdict_posted_at
-// (brokenContractMigration), and that comes
-// after workflow_advance_holds, which GetSessionActivityFacts reads, and
+// turns.runtime_name and runtime_version (agentRuntimeMigration), and that
+// comes after workflow_advance_holds, which GetSessionActivityFacts reads, and
 // the review checkout's columns (reviewCheckoutGenMigration) -- which is
 // past the one that builds turns_session_dispatched_idx
 // (sessionDispatchedMigration), so the test takes that index away and
 // builds it again itself.
-const guardPlanLatestVersion = brokenContractMigration
+const guardPlanLatestVersion = agentRuntimeMigration
 
 // guardReadFixedBuffers and guardReadBuffersPerTurn bound what the session
 // guard's read (GetSessionGuardFacts) reads: a fixed number of key and claim
@@ -507,7 +506,7 @@ func TestSessionGuardFacts_ReadsTheSessionsOwnTurns(t *testing.T) {
 				return err
 			},
 			args: func(p guardPlanProbe) string {
-				return fmt.Sprintf("'%s'::uuid, 'dispatched', now(), NULL, NULL, NULL, NULL, NULL, NULL", p.pendingTurn.String())
+				return fmt.Sprintf("'%s'::uuid, 'dispatched', now(), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL", p.pendingTurn.String())
 			},
 		},
 	}
@@ -524,7 +523,7 @@ func TestSessionGuardFacts_ReadsTheSessionsOwnTurns(t *testing.T) {
 			return err
 		},
 		args: func(p guardPlanProbe) string {
-			return fmt.Sprintf("'%s'::uuid, 'completed', NULL, now(), NULL, NULL, NULL, NULL, NULL", p.processingTurn.String())
+			return fmt.Sprintf("'%s'::uuid, 'completed', NULL, now(), NULL, NULL, NULL, NULL, NULL, NULL, NULL", p.processingTurn.String())
 		},
 	}
 	reads := unchanged[:4]

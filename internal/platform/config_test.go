@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/integrations"
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
 	"github.com/narvidev/narvi/internal/domain/rollout"
@@ -52,6 +53,8 @@ func setRequiredEnv(t *testing.T) {
 	t.Setenv("NARVI_MODAL_AUTH_TOKEN", "test-modal-auth-token")
 	t.Setenv("NARVI_MODAL_EGRESS_PROXY_URL", "")
 	t.Setenv("NARVI_OPENCODE_RUNTIME_VERSION", "")
+	t.Setenv("NARVI_AGENT_RUNTIME_DEFAULT", "")
+	t.Setenv("NARVI_PI_DEFAULT_MODEL", "")
 	t.Setenv("NARVI_LINEAR_WEBHOOK_SECRET", "test-linear-webhook-secret")
 	t.Setenv("NARVI_LINEAR_CLIENT_ID", "test-linear-client-id")
 	t.Setenv("NARVI_LINEAR_CLIENT_SECRET", "test-linear-client-secret")
@@ -1184,6 +1187,65 @@ func TestLoadOpenCodeRuntimeVersion(t *testing.T) {
 			t.Errorf("Load().OpenCodeRuntimeVersion = %q, want %q", cfg.OpenCodeRuntimeVersion, "1.18.0")
 		}
 	})
+}
+
+// TestLoadAgentRuntimeDefault covers NARVI_AGENT_RUNTIME_DEFAULT and
+// NARVI_PI_DEFAULT_MODEL (technical plan §45.3, docs/DECISIONS.md): unset
+// runs every new session on OpenCode and needs no model; pi
+// needs a default model pi's generated catalogue lists; a model, whenever
+// set, must be one a pi sandbox would boot with; a runtime this release
+// does not know is refused.
+func TestLoadAgentRuntimeDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		runtime     string
+		model       string
+		wantRuntime agentruntime.Name
+		wantModel   string
+		wantErr     error
+		wantText    string
+	}{
+		{name: "unset is opencode, with no model", wantRuntime: agentruntime.OpenCode},
+		{name: "opencode explicitly", runtime: "opencode", wantRuntime: agentruntime.OpenCode},
+		{name: "pi with a listed model", runtime: "pi", model: "anthropic/claude-haiku-4-5", wantRuntime: agentruntime.Pi, wantModel: "anthropic/claude-haiku-4-5"},
+		{name: "opencode with a listed pi model kept", runtime: "opencode", model: "openai/gpt-5.4", wantRuntime: agentruntime.OpenCode, wantModel: "openai/gpt-5.4"},
+		{name: "pi without a model", runtime: "pi", wantErr: &platform.InvalidPiDefaultModelError{}, wantText: "NARVI_PI_DEFAULT_MODEL is required when NARVI_AGENT_RUNTIME_DEFAULT=pi"},
+		{name: "pi with a model the catalogue does not list", runtime: "pi", model: "anthropic/claude-nonexistent-9", wantErr: &platform.InvalidPiDefaultModelError{}, wantText: "catalogue does not list it"},
+		{name: "pi with a model that is not provider/model", runtime: "pi", model: "claude-haiku-4-5", wantErr: &platform.InvalidPiDefaultModelError{}, wantText: "provider/model"},
+		{name: "opencode with an unlisted model set", model: "anthropic/claude-nonexistent-9", wantErr: &platform.InvalidPiDefaultModelError{}, wantText: "catalogue does not list it"},
+		{name: "an unknown runtime", runtime: "nonesuch", wantErr: &platform.InvalidAgentRuntimeDefaultError{}, wantText: `NARVI_AGENT_RUNTIME_DEFAULT="nonesuch"`},
+		{name: "a runtime in the wrong case", runtime: "Pi", wantErr: &platform.InvalidAgentRuntimeDefaultError{}, wantText: `"Pi"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setRequiredEnv(t)
+			t.Setenv("NARVI_AGENT_RUNTIME_DEFAULT", tc.runtime)
+			t.Setenv("NARVI_PI_DEFAULT_MODEL", tc.model)
+
+			cfg, err := platform.Load()
+			if tc.wantErr != nil {
+				switch want := tc.wantErr.(type) {
+				case *platform.InvalidPiDefaultModelError:
+					if !errors.As(err, &want) {
+						t.Fatalf("Load() error = %v, want an *InvalidPiDefaultModelError", err)
+					}
+				case *platform.InvalidAgentRuntimeDefaultError:
+					if !errors.As(err, &want) {
+						t.Fatalf("Load() error = %v, want an *InvalidAgentRuntimeDefaultError", err)
+					}
+				}
+				if !strings.Contains(err.Error(), tc.wantText) {
+					t.Fatalf("Load() error = %q, want it to contain %q", err, tc.wantText)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() error = %v, want nil", err)
+			}
+			if cfg.AgentRuntimeDefault != tc.wantRuntime || cfg.PiDefaultModel != tc.wantModel {
+				t.Errorf("Load() = runtime %q, model %q; want %q, %q", cfg.AgentRuntimeDefault, cfg.PiDefaultModel, tc.wantRuntime, tc.wantModel)
+			}
+		})
+	}
 }
 
 // TestLoadTokenEncryptionKey covers all three outcomes for

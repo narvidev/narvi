@@ -2414,6 +2414,8 @@ type Sandbox struct {
 	ControlPlanePushGen            *int32               `json:"control_plane_push_gen"`
 	SnapshotRuntimeName            *string              `json:"snapshot_runtime_name"`
 	SnapshotRuntimeNameRecordedID  *string              `json:"snapshot_runtime_name_recorded_id"`
+	ReadyRuntimeName               *string              `json:"ready_runtime_name"`
+	ReadyRuntimeNameGen            *int32               `json:"ready_runtime_name_gen"`
 }
 
 type SandboxHistory struct {
@@ -2475,6 +2477,7 @@ type Session struct {
 	CreateIdempotencyKey   pgtype.UUID           `json:"create_idempotency_key"`
 	CreateRequestSha256    []byte                `json:"create_request_sha256"`
 	StopRequestedAt        pgtype.Timestamptz    `json:"stop_requested_at"`
+	AgentRuntime           *string               `json:"agent_runtime"`
 }
 
 type SessionTimer struct {
@@ -2562,6 +2565,8 @@ type Turn struct {
 	ReminderOf                pgtype.UUID           `json:"reminder_of"`
 	MissingArtifact           *string               `json:"missing_artifact"`
 	VerdictPostedAt           pgtype.Timestamptz    `json:"verdict_posted_at"`
+	RuntimeName               *string               `json:"runtime_name"`
+	RuntimeVersion            *string               `json:"runtime_version"`
 }
 
 type TurnStepCost struct {

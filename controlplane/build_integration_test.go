@@ -87,6 +87,8 @@ func setRequiredEnv(t *testing.T) {
 	t.Setenv("NARVI_MODAL_AUTH_TOKEN", "test-modal-auth-token")
 	t.Setenv("NARVI_MODAL_EGRESS_PROXY_URL", "")
 	t.Setenv("NARVI_OPENCODE_RUNTIME_VERSION", "")
+	t.Setenv("NARVI_AGENT_RUNTIME_DEFAULT", "")
+	t.Setenv("NARVI_PI_DEFAULT_MODEL", "")
 	t.Setenv("NARVI_LINEAR_WEBHOOK_SECRET", "test-linear-webhook-secret")
 	t.Setenv("NARVI_LINEAR_CLIENT_ID", "test-linear-client-id")
 	t.Setenv("NARVI_LINEAR_CLIENT_SECRET", "test-linear-client-secret")

@@ -38,8 +38,9 @@ import (
 //   - endTurnsOnSpawnRefusal (dispatch.go): a spawn refused on policy;
 //   - cancelStoppedTurns (stop.go): a person's stop, from the stop timer
 //     or planDispatch's gate;
-//   - refusePersonalLinkOnly (credentialgate.go): a model only a personal
-//     provider link could run;
+//   - refuseAtDispatch (dispatchrefusal.go): a capability the session's
+//     runtime does not declare, or a model only a personal provider link
+//     could run;
 //   - endContextMovedTurn (reviewcontextcheck.go): a queued review
 //     attempt -- an automatic one or a person's -- whose pull request
 //     moved past the context it recorded, ended context_moved without

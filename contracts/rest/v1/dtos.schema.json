@@ -7331,7 +7331,7 @@
             "null"
           ],
           "pattern": "^[a-z0-9](-?[a-z0-9]){0,31}$",
-          "description": "The agent runtime the turn was dispatched to, recorded at dispatch. Null when the turn ended without being dispatched. OTel attribute: narvi.runtime.name."
+          "description": "The agent runtime the turn was dispatched to, recorded at dispatch. Null when the turn ended without being dispatched, or dispatched before migration 000190, or dispatched by a control plane that predates migration 000190 (during a rolling deploy, or after a rollback that keeps the columns). OTel attribute: narvi.runtime.name."
         },
         "runtimeVersion": {
           "type": [
@@ -7339,7 +7339,7 @@
             "null"
           ],
           "pattern": "^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$",
-          "description": "That runtime's version as pinned at dispatch (§45.3), never a version the sandbox reports. Null when the turn ended without being dispatched, or no version was pinned for its runtime. OTel attribute: narvi.runtime.version."
+          "description": "That runtime's version as pinned at dispatch (§45.3), never a version the sandbox reports. Null when the turn ended without being dispatched, or dispatched before migration 000190, or dispatched by a control plane that predates migration 000190 (during a rolling deploy, or after a rollback that keeps the columns), or no version was pinned for its runtime. OTel attribute: narvi.runtime.version."
         },
         "modelId": {
           "type": [

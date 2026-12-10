@@ -7594,7 +7594,8 @@ nothing was ever in progress. Without what follows, nothing tells the user that 
   first gen, a fresh spawn before any turn was dispatched, and a resume never do; a restore does
   only as the last paragraph says. A fresh spawn in place of a gen a retirement took out, whose
   own warning announced the loss (below), is marked under the retirement's cause,
-  `checkout_retired`, `hooks_retired` or `push_retired` (§30.4's control-plane push gate).
+  `checkout_retired`, `hooks_retired`, `push_retired` (§30.4's control-plane push gate) or
+  `runtime_retired` (§45.3's runtime gate).
 - **The mark** is `sandboxes.fresh_lineage_gen` (migration 000179), set to the new gen in the
   claim's transaction. It counts only while it equals `gen`, and every claim's upsert clears it, so
   no restore or resume inherits it. A fresh claim that replaces a gen whose mark is still pending —
@@ -11672,6 +11673,24 @@ prompt-cache refresh, and usage reported outside a turn is a breach. Cost is one
 assistant message, compaction summary and usage entry, unpriced (`usd` null) for a model pi's
 generated catalogue does not price. pi starts lazily, at the first prompt, its API keys fetched
 before every turn, after a boot-time preflight.
+
+**Amendment (2026-12-10, Step 210's second pull request): how the control plane chooses and
+proves the runtime.** `NARVI_AGENT_RUNTIME_DEFAULT` (`opencode` when unset, or `pi`) is resolved
+into `sessions.agent_runtime` when a session's row is inserted, by the one store every creation
+path inserts through, and never changes; `NARVI_PI_DEFAULT_MODEL` is required for a pi default and
+must be listed in pi's generated catalogue whenever set, and a pi session's spawn is refused, the
+variable named, while none is set. A pi session's `SESSION_CONFIG` names pi and that model; an
+OpenCode session's names no runtime, as before. Each gen's first ready records the runtime its
+agent states (`sandboxes.ready_runtime_name`, keyed by gen); a ready stating none is an agent that
+predates the statement and runs OpenCode, and is never read as pi. A turn is sent only to a gen
+whose agent runs its session's runtime, on the control-plane push gate's three arms (§30.4): a pi
+session's turn waits for a gen with no ready, a gen running another runtime is retired with its
+snapshot (lineage cause `runtime_retired`, §35.5), and a fresh one has its turn refused naming the
+remedy; an OpenCode session is never held. A turn needing a capability its session's runtime does
+not declare (`agentruntime.Needs`) is refused before anything is spawned or sent for it, through the
+same refusal as §29.4's personal-link gate: `never_started`, its reason naming the runtime and the
+capability, a review's check closed not assessed (`runtime_capability`). The write that dispatches
+a turn records its runtime and the version this binary pins (§46.4), set once.
 
 ### 45.4 Phasing
 

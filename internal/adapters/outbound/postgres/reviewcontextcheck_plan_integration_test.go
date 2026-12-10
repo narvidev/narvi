@@ -509,7 +509,7 @@ func TestReviewContextCheck_PlansReadTheSessionsOwnTurns(t *testing.T) {
 					return err
 				},
 				args: func(p holdPlanProbe) string {
-					return turnArg(p) + ", 'failed', NULL, now(), NULL, NULL, NULL, 'context_moved', NULL"
+					return turnArg(p) + ", 'failed', NULL, now(), NULL, NULL, NULL, 'context_moved', NULL, NULL, NULL"
 				},
 			},
 			before: preparedStatement("UpdateTurnStatus",
@@ -518,6 +518,9 @@ func TestReviewContextCheck_PlansReadTheSessionsOwnTurns(t *testing.T) {
 					// migrations/000176's column, which main's text before
 					// 159 did not name either.
 					",\n    reenqueued_sandbox_gen = COALESCE($9, reenqueued_sandbox_gen)": 1,
+					// migrations/000190's columns, which main's text before
+					// 159 did not name either.
+					",\n    runtime_name = COALESCE(runtime_name, $10),\n    runtime_version = CASE WHEN runtime_name IS NULL THEN $11 ELSE runtime_version END": 1,
 				}),
 				func(p holdPlanProbe) []any {
 					return []any{newestTurn(p), "failed", nil, pgtype.Timestamptz{Time: time.Now(), Valid: true}, nil, nil, nil}
