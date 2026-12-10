@@ -118,6 +118,16 @@ func (s *SandboxStore) RecordReady(ctx context.Context, sessionID pgtype.UUID, g
 	})
 }
 
+// RecordReadyRuntimeName records the runtime gen's agent stated in its
+// ready, runtimeName nil when it stated none (technical plan §45.3), when
+// gen is still the sandbox's live gen and its first ready has not
+// recorded one already, and reports whether it did -- see
+// RecordReadyRuntimeName's own generated doc comment.
+func (s *SandboxStore) RecordReadyRuntimeName(ctx context.Context, sessionID pgtype.UUID, gen int32, runtimeName *string) (bool, error) {
+	n, err := s.q.RecordReadyRuntimeName(ctx, sqlcgen.RecordReadyRuntimeNameParams{RuntimeName: runtimeName, SessionID: sessionID, Gen: gen})
+	return n == 1, err
+}
+
 // RecordRepoHooksTold records whether the SESSION_CONFIG assembled for gen
 // told it to boot without the repository's hooks (technical plan §6.4,
 // §27.1), when gen is still the sandbox's live gen -- see

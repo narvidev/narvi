@@ -1,0 +1,82 @@
+-- Technical plan §45.3 and §46.4 (docs/DECISIONS.md): the agent runtime a
+-- session runs on, the runtime and version each
+-- turn was dispatched to, and the runtime each sandbox gen's agent states
+-- it built.
+--
+-- sessions.agent_runtime: the session's runtime, "opencode" or "pi",
+-- resolved once when the row is inserted, from NARVI_AGENT_RUNTIME_DEFAULT
+-- (postgres.SessionStore.Create sets it on every insert), and never
+-- changed. NULL on every row inserted before this migration, which ran on
+-- OpenCode, and reads as OpenCode; the per-session choice (§45.3)
+-- backfills those rows and makes the column NOT NULL.
+--
+-- turns.runtime_name, turns.runtime_version: the runtime the turn was
+-- dispatched to and the version this control plane's binary pins for it
+-- (piruntime.Pin for pi, NARVI_OPENCODE_RUNTIME_VERSION for OpenCode),
+-- never a version the sandbox reports. Written by the update that sets
+-- dispatched_at, and set once: UpdateTurnStatus keeps a value already
+-- there, so a re-send to another gen changes neither. NULL for a turn that
+-- ended without being dispatched, and for every turn dispatched before
+-- this migration.
+--
+-- sandboxes.ready_runtime_name, sandboxes.ready_runtime_name_gen: the
+-- runtime the gen's agent stated in its ready (ready.runtimeName,
+-- contracts 1.38.0), and the gen that statement is of. The first ready of
+-- a gen records both, the name NULL when the agent stated none (every
+-- agent built before contracts 1.38.0, which runs OpenCode) or one outside
+-- the contract's pattern; a later ready of the same gen changes nothing.
+-- The name counts only while ready_runtime_name_gen equals gen. The
+-- session actor holds a turn off a gen whose stated runtime is not its
+-- session's (internal/app/sessionactor/runtimegate.go).
+--
+-- No default, no CHECK, no backfill. The names are validated in Go
+-- (internal/domain/agentruntime), where the list of runtimes lives.
+--
+-- # Locks
+--
+-- golang-migrate sends this file as one batch, one implicit transaction.
+-- Each ADD COLUMN, nullable with no default, is a catalog change that
+-- rewrites nothing, but takes ACCESS EXCLUSIVE on its table until the file
+-- ends -- an instant once granted. It waits behind any open transaction
+-- that has read or written sessions, turns or sandboxes, and every new
+-- read and write of them queues behind it; controlplane/migrate.go sets no
+-- lock_timeout.
+--
+-- # Rolling deploy
+--
+-- The previous binary works with these columns present:
+--   - Every statement it sends names its columns (sqlc writes each
+--     SELECT * and RETURNING * out as a column list), so it neither reads
+--     nor writes them.
+--   - A session it inserts has no runtime, and runs on OpenCode, which
+--     the gate and the turn's record read it as. The previous binary
+--     sends no SESSION_CONFIG.agentRuntime, so a sandbox it spawns runs
+--     OpenCode whatever its session's runtime; a pi session whose sandbox
+--     it spawned is held off that gen by this release's gate.
+--   - A turn it dispatches records no runtime.
+--   - A ready it handles records no runtime name: the gen then reads as
+--     having stated none, the way an older agent's does.
+-- migration000190_integration_test.go runs the previous binary's own
+-- statements against the columns.
+--
+-- # Rolling back
+--
+-- Every control-plane boot runs the embedded migrations up
+-- (controlplane/migrate.go), and golang-migrate refuses a database whose
+-- version it has no file for, so the previous binary cannot boot on this
+-- version ("no migration found for version 190"). With the control plane
+-- scaled to zero, either:
+--   - keep the columns: `migrate force 189`, after which the previous
+--     binary boots and works with them present as above, and this file
+--     runs again, keeping their values, when this release is deployed
+--     again; or
+--   - drop them: run this migration's down (goto 189) with this release's
+--     migrations. The down file says what it removes.
+-- A session the previous binary resumes after a rollback runs on OpenCode,
+-- whatever its runtime column says: set NARVI_AGENT_RUNTIME_DEFAULT back
+-- to opencode before rolling back.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS agent_runtime TEXT;
+ALTER TABLE turns ADD COLUMN IF NOT EXISTS runtime_name TEXT;
+ALTER TABLE turns ADD COLUMN IF NOT EXISTS runtime_version TEXT;
+ALTER TABLE sandboxes ADD COLUMN IF NOT EXISTS ready_runtime_name TEXT;
+ALTER TABLE sandboxes ADD COLUMN IF NOT EXISTS ready_runtime_name_gen INTEGER;

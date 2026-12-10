@@ -3,12 +3,14 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 )
 
 // SessionStore is a thin, pass-through wrapper around the sqlc-generated
@@ -16,11 +18,34 @@ import (
 // rules — that lives in app/sessionactor (§2).
 type SessionStore struct {
 	q *sqlcgen.Queries
+	// agentRuntime is the runtime Create records on every session it
+	// inserts (technical plan §45.3): the deployment's default,
+	// NARVI_AGENT_RUNTIME_DEFAULT, set once by WithAgentRuntime.
+	agentRuntime agentruntime.Name
 }
 
-// NewSessionStore builds a SessionStore backed by pool.
+// NewSessionStore builds a SessionStore backed by pool, whose Create
+// records OpenCode, the built-in default runtime, until WithAgentRuntime
+// says otherwise.
 func NewSessionStore(pool *pgxpool.Pool) *SessionStore {
-	return &SessionStore{q: sqlcgen.New(pool)}
+	return &SessionStore{q: sqlcgen.New(pool), agentRuntime: agentruntime.OpenCode}
+}
+
+// WithAgentRuntime returns a SessionStore whose Create records name on
+// every session it inserts: the control plane's one store, built with the
+// deployment's configured default (platform.Config.AgentRuntimeDefault),
+// is the one every creation path inserts through. An empty name is the
+// built-in default, OpenCode, as platform.Load reads the variable unset; a
+// name this release does not know is a programming error, refused here
+// rather than stored.
+func (s *SessionStore) WithAgentRuntime(name agentruntime.Name) *SessionStore {
+	if name == "" {
+		name = agentruntime.OpenCode
+	}
+	if !agentruntime.Known(name) {
+		panic(fmt.Sprintf("postgres: SessionStore.WithAgentRuntime: unknown agent runtime %q", name))
+	}
+	return &SessionStore{q: s.q, agentRuntime: name}
 }
 
 // WithTx returns a SessionStore whose queries run on tx instead of the
@@ -28,13 +53,21 @@ func NewSessionStore(pool *pgxpool.Pool) *SessionStore {
 // epoch-fenced transactional-write helper, which needs
 // GetActorEpochForUpdate and UpdateStatus to run inside the SAME
 // transaction (§2: "state transition + appended event + outbox entries
-// commit in ONE Postgres transaction").
+// commit in ONE Postgres transaction"). It keeps the store's runtime.
 func (s *SessionStore) WithTx(tx pgx.Tx) *SessionStore {
-	return &SessionStore{q: s.q.WithTx(tx)}
+	return &SessionStore{q: s.q.WithTx(tx), agentRuntime: s.agentRuntime}
 }
 
-// Create inserts a new session row and returns it.
+// Create inserts a new session row and returns it. It is the only insert
+// of a session (queries/sessions.sql's CreateSession, which nothing else
+// calls), and records the store's agent runtime on every row, whatever
+// arg says (technical plan §45.3): a session's runtime is resolved once,
+// here, and never changed, so no creation path -- the API, an automation,
+// a review, a sentinel fix, a child -- can create one without it. The
+// per-session choice §45.3 names comes here.
 func (s *SessionStore) Create(ctx context.Context, arg sqlcgen.CreateSessionParams) (sqlcgen.Session, error) {
+	name := string(s.agentRuntime)
+	arg.AgentRuntime = &name
 	return s.q.CreateSession(ctx, arg)
 }
 
