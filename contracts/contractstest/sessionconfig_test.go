@@ -1,6 +1,8 @@
 package contractstest
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
@@ -100,6 +102,56 @@ func TestSessionConfigRoundTrip(t *testing.T) {
 				`"repos":[{"name":"widgets","url":"https://github.com/acme/widgets.git","branch":null}],"skills":[` + skill + `]}`)
 			if err := validateJSON(t, sch, payload); err == nil {
 				t.Errorf("skill %s: expected schema validation to fail, got nil error", skill)
+			}
+		}
+	})
+
+	// Technical plan §45.3: the runtime a session runs on, optional, with
+	// a closed name and an optional default model; every document above,
+	// which omits it, stays valid and reads as OpenCode.
+	t.Run("AgentRuntime", func(t *testing.T) {
+		model := "anthropic/claude-sonnet-4-6"
+		for i, rt := range []sessionconfig.SessionConfigAgentRuntime{
+			{Name: sessionconfig.SessionConfigAgentRuntimeNamePi, DefaultModel: &model},
+			{Name: sessionconfig.SessionConfigAgentRuntimeNameOpencode},
+		} {
+			roundTrip(t, sch, sessionconfig.SessionConfig{
+				SessionId:         testSessionID,
+				Gen:               5 + i,
+				SandboxId:         testSandboxID,
+				SandboxToken:      "sandbox-token-plaintext",
+				BootMode:          sessionconfig.SessionConfigBootModeFresh,
+				ControlPlaneWsUrl: "wss://cp.narvi.dev/sessions/" + testSessionID + "/ws?type=sandbox",
+				Repos: []sessionconfig.SessionConfigReposElem{
+					{Name: "widgets", Url: "https://github.com/acme/widgets.git", Branch: nil},
+				},
+				AgentRuntime: &rt,
+			})
+		}
+	})
+
+	// The name is closed, so an agent that does not know one refuses the
+	// document (and its boot) rather than run another runtime; the object
+	// is closed too, and the default model is a provider/model pair.
+	t.Run("AgentRuntimeOutOfRangeRejected", func(t *testing.T) {
+		for _, rt := range []string{
+			`{"name":"claude"}`,
+			`{"name":"Pi"}`,
+			`{"defaultModel":"anthropic/claude-sonnet-4-6"}`,
+			`{"name":"pi","defaultModel":"claude-sonnet-4-6"}`,
+			`{"name":"pi","defaultModel":"anthropic/"}`,
+			`{"name":"pi","defaultModel":"anthropic/claude sonnet"}`,
+			`{"name":"pi","version":"1.8.0"}`,
+		} {
+			payload := []byte(`{"sessionId":"` + testSessionID + `","gen":1,"sandboxId":"` + testSandboxID +
+				`","sandboxToken":"t","bootMode":"fresh","controlPlaneWsUrl":"wss://cp.narvi.dev/ws","correlationId":null,` +
+				`"repos":[{"name":"widgets","url":"https://github.com/acme/widgets.git","branch":null}],"agentRuntime":` + rt + `}`)
+			if err := validateJSON(t, sch, payload); err == nil {
+				t.Errorf("agentRuntime %s: expected schema validation to fail, got nil error", rt)
+			}
+			var cfg sessionconfig.SessionConfig
+			if err := json.Unmarshal(payload, &cfg); err == nil && !strings.Contains(rt, "version") {
+				t.Errorf("agentRuntime %s: expected the generated decode to fail, got %+v", rt, cfg.AgentRuntime)
 			}
 		}
 	})

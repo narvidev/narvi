@@ -692,6 +692,11 @@ func TestWriteAgentsManifest(t *testing.T) {
 			t.Errorf("manifest missing %q; content:\n%s", want, content)
 		}
 	}
+	// pi reads no AGENTS.md (--no-context-files): it is given the same
+	// text, rendered once, in its instructions.
+	if rendered := gitclone.RenderAgentsManifest(results, nil); rendered != content {
+		t.Errorf("RenderAgentsManifest =\n%s\nwant what WriteAgentsManifest wrote:\n%s", rendered, content)
+	}
 	if strings.Contains(content, "failed-repo") {
 		t.Errorf("manifest includes failed-repo, want it skipped; content:\n%s", content)
 	}

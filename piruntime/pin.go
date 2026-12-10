@@ -25,9 +25,14 @@ const (
 	NodePath = Root + "/node/bin/node"
 	// CLIPath is pi's entry point, run as NodePath's first argument.
 	CLIPath = Root + "/runtime/node_modules/" + PiPackage + "/dist/bundle/cli.js"
-	// AgentDir is pi's agent directory. It holds only bin/rg and bin/fd,
-	// where pi looks for them before PATH.
+	// AgentDir is the baked template agent directory the image job checks:
+	// bin/rg and bin/fd, and an auth.json symlink to TemplateAuthPath. pi
+	// is never given it: each process gets its Slot's, laid out the same
+	// way.
 	AgentDir = Root + "/agent"
+	// ToolsDir holds the pinned rg and fd, which every slot's agent
+	// directory links to from bin/, where pi looks for them before PATH.
+	ToolsDir = Root + "/bin"
 	// ExtensionPath is Narvi's pi extension, always passed by path.
 	ExtensionPath = Root + "/runtime/extension/index.ts"
 )

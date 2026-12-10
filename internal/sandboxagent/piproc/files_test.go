@@ -231,23 +231,6 @@ func assertEmptyAuth(t *testing.T, dir string) {
 	}
 }
 
-func TestCheckAuthLink(t *testing.T) {
-	f := newFixture(t)
-	if err := checkAuthLink(f.agentDir, f.authDir); err != nil {
-		t.Errorf("checkAuthLink(the fixture's link) = %v", err)
-	}
-	if err := checkAuthLink(f.agentDir, filepath.Join(f.root, "elsewhere")); err == nil {
-		t.Error("checkAuthLink accepted a link to another directory")
-	}
-	if err := os.Remove(filepath.Join(f.agentDir, authFileName)); err != nil {
-		t.Fatal(err)
-	}
-	writeMode(t, filepath.Join(f.agentDir, authFileName), "{}", 0o600)
-	if err := checkAuthLink(f.agentDir, f.authDir); !errors.Is(err, ErrFileCheck) {
-		t.Errorf("checkAuthLink(a plain auth.json) = %v, want ErrFileCheck", err)
-	}
-}
-
 func writeMode(t *testing.T, path, content string, mode os.FileMode) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {

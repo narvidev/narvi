@@ -200,12 +200,16 @@ RUN ARCH="$(dpkg --print-architecture)" && \
         rm -rf "/tmp/${TOOL}.tar.gz" "/tmp/${DIR}" || exit 1; \
     done
 
-# --- the agent directory, and everything read-only ---
-# auth.json is a symlink to the file the sandbox agent resets to {} before
-# every spawn, in a directory the runtime's user owns (piruntime.AuthPath):
-# pi locks auth.json by creating a lock directory beside the resolved file,
-# and with no lock it selects no model. It never holds a credential; keys
-# reach pi by environment (docs/DECISIONS.md).
+# --- the template agent directory, and everything read-only ---
+# This directory is the template every pi process's own agent directory
+# copies (piruntime.Slot, under /run/narvi/pi/proc/<n>/agent): bin/rg and
+# bin/fd linking to the pinned tools, and auth.json linking to the file the
+# sandbox agent resets to {} before every spawn, in a directory the
+# runtime's user owns (piruntime.TemplateAuthPath here, the slot's own
+# auth/auth.json in a slot): pi locks auth.json by creating a lock
+# directory beside the resolved file, and with no lock it selects no model.
+# It never holds a credential; keys reach pi by environment
+# (docs/DECISIONS.md). pi is never given this directory itself.
 RUN mkdir -p /opt/narvi/pi/agent/bin && \
     ln -s /opt/narvi/pi/bin/rg /opt/narvi/pi/agent/bin/rg && \
     ln -s /opt/narvi/pi/bin/fd /opt/narvi/pi/agent/bin/fd && \

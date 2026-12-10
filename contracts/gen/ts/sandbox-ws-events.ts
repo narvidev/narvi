@@ -79,6 +79,10 @@ export interface Ready {
    * Whole seconds, counted when this event was written, that the sandbox's provider will still let this sandbox run, as the provider stated it to the sandbox. Never negative. Absent when the provider stated nothing. The control plane keeps the earlier of now plus this and its own estimate (technical plan §35.2).
    */
   lifetimeRemainingSeconds?: number;
+  /**
+   * The name of the agent runtime this gen's sandbox-agent built its adapter for, as that adapter names it: "opencode" or "pi" (technical plan §45.3), sent on every ready of an agent that knows the key. A fact of the agent, never echoed from SESSION_CONFIG.agentRuntime: an agent that predates the key omits it and runs OpenCode whatever the document says. The control plane reads it on its own, leniently, and treats a value outside the pattern as not reported.
+   */
+  runtimeName?: string;
 }
 /**
  * §6.1: every 30s; carries conversation id + last_boot_phase so liveness (last_seen_at, §3.2) and turn-resume state stay current even with no other traffic.

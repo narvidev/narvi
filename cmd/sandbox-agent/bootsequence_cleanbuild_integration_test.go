@@ -149,7 +149,7 @@ func runBootSequenceForModeWithCredentialCacheDir(t *testing.T, mode sandboxboot
 	noopCheckoutTiming := func(string, float64, bool) {}
 	noopHookTiming := func(string, string, string, bool, bool, float64) {}
 
-	bootErr = runBootSequence(ctx, sup, cfg, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: cfg.WorkspaceDir}, nil, platform.DefaultTimeouts(), nil, nil, noopProgress, noopGitSync, noopFetchTiming, noopCheckoutTiming, noopHookTiming)
+	bootErr = runBootSequence(ctx, sup, cfg, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: cfg.WorkspaceDir}, nil, platform.DefaultTimeouts(), nil, nil, noopProgress, noopGitSync, noopFetchTiming, noopCheckoutTiming, noopHookTiming, nil)
 	return workspaceDir, bootErr
 }
 

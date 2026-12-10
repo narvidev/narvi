@@ -14,6 +14,7 @@ import (
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 )
 
 // ssePollDivisor derives Adapter.pollInterval from the caller-supplied
@@ -364,7 +365,14 @@ func (a *Adapter) RuntimeVersion() string {
 
 // RuntimeName is the name of the agent runtime this adapter drives,
 // matching contracts 1.37.0's SnapshotReady.provenance.runtimeName pattern.
-const RuntimeName = "opencode"
+const RuntimeName = string(agentruntime.OpenCode)
+
+// Capabilities implements ports.AgentRuntime: OpenCode's row of the
+// capability table (internal/domain/agentruntime).
+func (a *Adapter) Capabilities() agentruntime.Capabilities {
+	c, _ := agentruntime.Declared(agentruntime.OpenCode)
+	return c
+}
 
 // RuntimeName is the name of the runtime this adapter talks to: always
 // RuntimeName, since this adapter drives OpenCode alone. Like

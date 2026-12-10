@@ -14,6 +14,9 @@ package sessionactor
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -373,5 +376,146 @@ func TestStepCost_StepFinishStored_CountedOnce(t *testing.T) {
 	}
 	if steps != 1 {
 		t.Fatalf("%d turn_step_costs rows, want 1", steps)
+	}
+}
+
+// piSpendEvents are the step and tool events the pi adapter emits for a
+// turn reporting spend at every point pi does -- a compaction before the
+// turn's first message, a usage entry while a message streams, a tool's
+// usage while another tool runs, a compaction between messages
+// (internal/adapters/outbound/pi/testdata/spend.events.jsonl, which that
+// package's TestTranslate_SpendFiledWhereTheControlPlaneStoresIt holds to
+// what its translation emits) -- each re-addressed to sessionID at gen 1,
+// as wshub delivers it, and the sum of their cost.usd.
+func piSpendEvents(t *testing.T, sessionID string) ([]SandboxEvent, float64) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "adapters", "outbound", "pi", "testdata", "spend.events.jsonl"))
+	if err != nil {
+		t.Fatalf("read the pi adapter's spend events: %v", err)
+	}
+	var events []SandboxEvent
+	var total float64
+	for line := range strings.Lines(string(raw)) {
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(line), &payload); err != nil {
+			t.Fatalf("decode %q: %v", line, err)
+		}
+		payload["sessionId"], payload["gen"] = sessionID, 1
+		var peek struct {
+			Type      string `json:"type"`
+			MessageID string `json:"messageId"`
+			CallID    string `json:"callId"`
+			StepID    string `json:"stepId"`
+			Cost      struct {
+				Usd *float64 `json:"usd"`
+			} `json:"cost"`
+		}
+		if err := json.Unmarshal([]byte(line), &peek); err != nil {
+			t.Fatalf("peek %q: %v", line, err)
+		}
+		if peek.Cost.Usd != nil {
+			total += *peek.Cost.Usd
+		}
+		readdressed, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, SandboxEvent{Type: peek.Type, Gen: 1, MessageID: peek.MessageID, CallID: peek.CallID, StepID: peek.StepID, Raw: readdressed})
+	}
+	return events, total
+}
+
+// TestStepCost_PiTurnStoredRowsAddUpToTheTurnCost: every step_finish of a
+// pi turn is stored and broadcast, its message anchored by a stored
+// step_start, so the step_finish rows the page sums its cost from
+// (web/src/session/costRollup.ts) add up to turns.cost_usd. A step_finish
+// under a message id with no stored step_start is acked, counted in
+// turns.cost_usd, and never stored: the page then read less than the
+// turn cost.
+func TestStepCost_PiTurnStoredRowsAddUpToTheTurnCost(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	sessionID := createTestSession(ctx, t, pool)
+	if _, err := narvipg.NewSandboxStore(pool).Create(ctx, sessionID); err != nil {
+		t.Fatalf("create sandbox: %v", err)
+	}
+	turn := createDispatchedProcessingTurn(ctx, t, pool, sessionID)
+	fb := &fakeBroadcaster{}
+	r, err := NewRegistry(ctx, pool, platform.DefaultTimeouts(), fb, nil, nil, "", nil, nil, "", nil, false)
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown() })
+	a, err := r.GetOrSpawn(ctx, sessionID)
+	if err != nil {
+		t.Fatalf("GetOrSpawn: %v", err)
+	}
+
+	events, spent := piSpendEvents(t, sessionID.String())
+	finishes := 0
+	for _, cmd := range events {
+		if cmd.Type == "step_finish" {
+			finishes++
+		}
+		if outcome := sendSandboxEventForTest(ctx, t, a, cmd); !outcome.Persisted {
+			t.Fatalf("%s %s: outcome %+v, want Persisted", cmd.Type, cmd.MessageID, outcome)
+		}
+	}
+	if spent != 7.875 || finishes != 6 {
+		t.Fatalf("the adapter's events spend %v over %d step_finish, want 7.875 over 6", spent, finishes)
+	}
+
+	rows, err := pool.Query(ctx, `SELECT payload FROM events WHERE session_id = $1 AND type = 'step_finish' ORDER BY id`, sessionID)
+	if err != nil {
+		t.Fatalf("read the stored step_finish rows: %v", err)
+	}
+	var payloads [][]byte
+	for rows.Next() {
+		var p []byte
+		if err := rows.Scan(&p); err != nil {
+			rows.Close()
+			t.Fatalf("scan: %v", err)
+		}
+		payloads = append(payloads, p)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate: %v", err)
+	}
+	var stored float64
+	for _, p := range payloads {
+		var finish sandboxws.StepFinish
+		if err := json.Unmarshal(p, &finish); err != nil {
+			t.Fatalf("decode stored step_finish %s: %v", p, err)
+		}
+		if finish.Cost.Usd != nil {
+			stored += *finish.Cost.Usd
+		}
+	}
+	got, err := narvipg.NewTurnStore(pool).Get(ctx, turn.ID)
+	if err != nil {
+		t.Fatalf("get turn: %v", err)
+	}
+	ledger, ok := appreviewtriage.NumericToFloat64(got.CostUsd)
+	if !ok || ledger != spent {
+		t.Fatalf("turn cost_usd = %v (valid %v), want the turn's whole spend %v", ledger, ok, spent)
+	}
+	if len(payloads) != finishes || stored != ledger {
+		t.Fatalf("%d step_finish rows stored adding up to %v, turns.cost_usd %v: want all %d stored, adding up to it", len(payloads), stored, ledger, finishes)
+	}
+	broadcast := 0
+	for _, call := range fb.calls {
+		var p struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(call.payload, &p); err != nil {
+			t.Fatalf("decode broadcast: %v", err)
+		}
+		if p.Type == "step_finish" {
+			broadcast++
+		}
+	}
+	if broadcast != finishes {
+		t.Fatalf("%d step_finish broadcast, want all %d on the live page", broadcast, finishes)
 	}
 }

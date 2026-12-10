@@ -1,13 +1,14 @@
 package piproc
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
@@ -29,76 +30,145 @@ type Timeouts struct {
 	Readiness time.Duration
 	// RPCCommand bounds each command sent to pi.
 	RPCCommand time.Duration
-	// StopGrace is how long Stop waits after SIGTERM before SIGKILL.
+	// StopGrace is how long pi's reaper waits after forwarding SIGTERM
+	// before it SIGKILLs pi's process group.
 	StopGrace time.Duration
+	// LeftoverSweep bounds the reaper's sweep once pi has exited.
+	LeftoverSweep time.Duration
+	// ReaperExit is how long Stop waits for the reaper to exit after
+	// SIGTERM before it SIGKILLs it.
+	ReaperExit time.Duration
+	// ZombieReap is how often the reaper reaps the orphans that exit
+	// while pi runs.
+	ZombieReap time.Duration
+	// SweepPause is the reaper's pause between sweep rounds that reaped
+	// nothing.
+	SweepPause time.Duration
 }
 
 // TimeoutsFrom reads pi's bounds from t.
 func TimeoutsFrom(t platform.Timeouts) Timeouts {
 	return Timeouts{
-		VersionCheck: t.PiVersionCheckTimeout,
-		Readiness:    t.PiReadinessTimeout,
-		RPCCommand:   t.PiRPCCommandTimeout,
-		StopGrace:    t.PiStopGrace,
+		VersionCheck:  t.PiVersionCheckTimeout,
+		Readiness:     t.PiReadinessTimeout,
+		RPCCommand:    t.PiRPCCommandTimeout,
+		StopGrace:     t.PiStopGrace,
+		LeftoverSweep: t.PiLeftoverSweepTimeout,
+		ReaperExit:    t.PiReaperExitTimeout,
+		ZombieReap:    t.PiZombieReapInterval,
+		SweepPause:    t.PiSweepPause,
 	}
 }
 
 // Config is everything one pi process is started from.
 type Config struct {
 	// Profile is the process's closed profile, rendered by piruntime.Args.
+	// Its Layout.AgentDir is set to the slot's at spawn.
 	Profile piruntime.Profile
 	// Environment is what pi's environment is built from, by
-	// piruntime.Env.
+	// piruntime.Env. Its Home and TmpDir are set to the slot's at spawn.
 	Environment piruntime.Environment
 	// Pin holds the versions Node and pi must report: piruntime.Pin() in
 	// the image.
 	Pin piruntime.Pinned
-	// AuthDir is the directory the agent directory's auth.json symlink
-	// resolves into: piruntime.AuthDir in the image. Its parent must be
-	// root's.
-	AuthDir string
+	// Slots hands out the run directory the process runs in.
+	Slots *Slots
+	// ToolsDir holds the rg and fd every slot's agent directory links to:
+	// piruntime.ToolsDir in the image.
+	ToolsDir string
 	// Ownership is who owns the files pi depends on.
 	Ownership Ownership
 	// Credential is the runtime's uid and gid (§30.5); nil runs pi as the
-	// sandbox agent's own user, as only a test does.
+	// sandbox agent's own user, as only a test does. pi's reaper runs as
+	// the sandbox agent's user and drops to it for pi alone.
 	Credential *syscall.Credential
 	// Timeouts bound the spawn and the process's commands.
 	Timeouts Timeouts
 	// OnEvent, when set, receives every record pi writes that is not an
 	// answer to a command (session events, extension UI requests), on the
-	// reading goroutine, in order.
+	// reading goroutine, in order. It may block, which holds pi's output.
 	OnEvent func(json.RawMessage)
+	// OnDialog, when set, is offered every dialog request first; nil has
+	// every one answered cancelled at once.
+	OnDialog DialogHandler
 }
 
-// afterSpawnReset runs once Spawn has reset the auth file and pi's HOME and
-// TMPDIR, before anything starts. A test replaces it to plant what a
-// command could have left there in the meantime; it does nothing
-// otherwise.
+// afterSpawnReset runs once Spawn has laid out the process's slot, before
+// anything starts. A test replaces it to plant what a command could have
+// left there in the meantime; it does nothing otherwise.
 var afterSpawnReset = func(Config) {}
+
+// reaperExecutable is the binary re-executed as pi's reaper: this one.
+var reaperExecutable = func() (string, error) {
+	if runtime.GOOS == "linux" {
+		// Robust to the binary's path being replaced while it runs, as
+		// the hard-link probe re-executes it.
+		return "/proc/self/exe", nil
+	}
+	return os.Executable()
+}
 
 // maxStderrTail bounds how much of pi's stderr is kept for diagnostics.
 const maxStderrTail = 64 << 10
 
-// Process is one running pi.
+// ReadyStatusKey is the extension status key whose ready:<mode> value
+// Spawn waits for, and ReadyStatusPrefix its value's prefix: Narvi's
+// extension reports it once the session starts with a known mode
+// (piruntime/extension/index.ts).
+const (
+	ReadyStatusKey    = "narvi"
+	ReadyStatusPrefix = "ready:"
+)
+
+// Process is one running pi, under its own reaper.
 type Process struct {
 	proc     *supervisor.Process
 	rpc      *rpcClient
 	stdin    *os.File
 	stdout   *os.File
 	stderr   *os.File
+	status   *os.File
 	tail     *tailBuffer
 	group    errgroup.Group
 	timeouts Timeouts
+	mode     piruntime.Mode
+	slot     piruntime.Slot
+
+	reportMu sync.Mutex
+	report   reaperReport
+
+	release  func()
 	stopOnce sync.Once
 	stopErr  error
 }
 
-// Spawn starts pi closed, offline and version-checked, and returns it once
-// it answers get_state on the session it was given. It refuses before
-// starting anything when a file pi depends on fails its check or Node or
-// pi is not the pinned version. The auth file is reset to {} and pi's own
-// HOME and TMPDIR emptied first, every time.
+// Spawn starts pi closed, offline and version-checked, under a reaper of
+// its own, in a slot of its own, and returns it once Narvi's extension has
+// reported ready in the process's mode and pi answers get_state on the
+// session it was given. It refuses before starting anything when a file
+// pi depends on fails its check, Node or pi is not the pinned version, or
+// this binary cannot run the reaper. The slot is laid out afresh first,
+// every time: agent directory, auth file {}, pi's own HOME and TMPDIR.
 func Spawn(ctx context.Context, sup *supervisor.Supervisor, cfg Config) (*Process, error) {
+	if cfg.Slots == nil {
+		return nil, fmt.Errorf("%w: no slots to run pi in", ErrFileCheck)
+	}
+	if !reaperAnswered.Load() {
+		return nil, errors.New("piproc: this binary cannot run pi's reaper: its entry point never called RunReaperIfRequested")
+	}
+	slot, n := cfg.Slots.acquire()
+	release := func() { cfg.Slots.release(n) }
+	cfg.Profile.Layout.AgentDir = slot.AgentDir()
+	cfg.Environment.Home, cfg.Environment.TmpDir = slot.Home(), slot.Tmp()
+	p, err := spawnIn(ctx, sup, cfg, slot, release)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	return p, nil
+}
+
+func spawnIn(ctx context.Context, sup *supervisor.Supervisor, cfg Config, slot piruntime.Slot, release func()) (*Process, error) {
 	args, err := piruntime.Args(cfg.Profile)
 	if err != nil {
 		return nil, err
@@ -119,19 +189,10 @@ func Spawn(ctx context.Context, sup *supervisor.Supervisor, cfg Config) (*Proces
 			return nil, err
 		}
 	}
-	if err := checkAuthLink(cfg.Profile.Layout.AgentDir, cfg.AuthDir); err != nil {
-		return nil, err
-	}
 	if err := prepareSessionDir(cfg.Profile.SessionDir, own); err != nil {
 		return nil, err
 	}
-	if err := resetAuth(cfg.AuthDir, own); err != nil {
-		return nil, err
-	}
-	if err := resetPiHome(cfg.Environment.Home, own); err != nil {
-		return nil, err
-	}
-	if err := resetPiTmp(cfg.Environment.TmpDir, own); err != nil {
+	if err := PrepareSlot(slot, cfg.ToolsDir, own); err != nil {
 		return nil, err
 	}
 	afterSpawnReset(cfg)
@@ -143,23 +204,42 @@ func Spawn(ctx context.Context, sup *supervisor.Supervisor, cfg Config) (*Proces
 	if err != nil {
 		return nil, err
 	}
+	p.slot = slot
 	readyCtx, cancel := context.WithTimeout(ctx, cfg.Timeouts.Readiness)
 	defer cancel()
 	state, err := p.state(readyCtx)
 	if err == nil && state.SessionID != cfg.Profile.SessionID {
 		err = fmt.Errorf("piproc: pi opened session %q, not %q", state.SessionID, cfg.Profile.SessionID)
 	}
+	if err == nil {
+		// The extension reports its status from session_start, which pi
+		// runs before it reads its first command, so the status record
+		// precedes the get_state answer on stdout and has been read.
+		want := ReadyStatusPrefix + string(cfg.Profile.Mode)
+		if got, ok := p.rpc.status(ReadyStatusKey); !ok || got != want {
+			err = fmt.Errorf("piproc: Narvi's extension reported %q, not %q, before pi's first answer", got, want)
+		}
+	}
 	if err != nil {
 		stopErr := p.Stop(context.WithoutCancel(ctx))
 		return nil, errors.Join(fmt.Errorf("piproc: pi did not become ready: %w (stderr: %s)", err, p.Stderr()), stopErr)
 	}
+	// Only a process that became ready hands its slot back on Stop: a
+	// failed spawn's caller releases it, once Stop above has confirmed
+	// the exit.
+	p.release = release
 	return p, nil
 }
 
-// start spawns pi with its stdio on pipes this process owns: files, never
-// copied by os/exec, so a descendant holding one cannot keep the reaping
-// waiting.
+// start spawns pi's reaper, which starts pi, with pi's stdio on pipes this
+// process owns: files, never copied by os/exec, so a descendant holding
+// one cannot keep the reaping waiting. The reaper's status pipe is its
+// fourth descriptor, which pi never receives.
 func start(sup *supervisor.Supervisor, cfg Config, args, env []string) (*Process, error) {
+	exe, err := reaperExecutable()
+	if err != nil {
+		return nil, fmt.Errorf("piproc: locate this binary to run pi's reaper: %w", err)
+	}
 	var files []*os.File
 	closeAll := func() {
 		for _, f := range files {
@@ -173,69 +253,73 @@ func start(sup *supervisor.Supervisor, cfg Config, args, env []string) (*Process
 		}
 		return r, w, err
 	}
-	stdinR, stdinW, err := pipe()
-	if err != nil {
-		return nil, fmt.Errorf("piproc: %w", err)
+	var ends [4][2]*os.File
+	for i := range ends {
+		if ends[i][0], ends[i][1], err = pipe(); err != nil {
+			closeAll()
+			return nil, fmt.Errorf("piproc: %w", err)
+		}
 	}
-	stdoutR, stdoutW, err := pipe()
-	if err != nil {
-		closeAll()
-		return nil, fmt.Errorf("piproc: %w", err)
+	stdinR, stdinW := ends[0][0], ends[0][1]
+	stdoutR, stdoutW := ends[1][0], ends[1][1]
+	stderrR, stderrW := ends[2][0], ends[2][1]
+	statusR, statusW := ends[3][0], ends[3][1]
+	uid, gid := -1, -1
+	if cfg.Credential != nil {
+		uid, gid = int(cfg.Credential.Uid), int(cfg.Credential.Gid)
 	}
-	stderrR, stderrW, err := pipe()
-	if err != nil {
-		closeAll()
-		return nil, fmt.Errorf("piproc: %w", err)
-	}
+	reaper := append([]string{reaperArg}, reaperArgs(reaperConfig{
+		uid: uid, gid: gid,
+		grace: cfg.Timeouts.StopGrace, sweep: cfg.Timeouts.LeftoverSweep,
+		reapInterval: cfg.Timeouts.ZombieReap, sweepPause: cfg.Timeouts.SweepPause,
+		argv: append([]string{cfg.Profile.Layout.NodePath}, args...),
+	})...)
 	proc, err := sup.Spawn(supervisor.Spec{
-		Path:       cfg.Profile.Layout.NodePath,
-		Args:       args,
+		Path:       exe,
+		Args:       reaper,
 		Dir:        cfg.Profile.WorkDir,
 		Env:        env,
 		Stdin:      stdinR,
 		Stdout:     stdoutW,
 		Stderr:     stderrW,
-		Credential: cfg.Credential,
+		ExtraFiles: []*os.File{statusW},
 	})
 	if err != nil {
 		closeAll()
-		return nil, fmt.Errorf("piproc: start pi: %w", err)
+		return nil, fmt.Errorf("piproc: start pi's reaper: %w", err)
 	}
 	// The child holds its own copies; this process keeps only its ends.
 	_ = stdinR.Close()
 	_ = stdoutW.Close()
 	_ = stderrW.Close()
+	_ = statusW.Close()
 
 	p := &Process{
 		proc:     proc,
-		rpc:      newRPCClient(stdinW, cfg.OnEvent),
+		rpc:      newRPCClient(stdinW, cfg.OnEvent, cfg.OnDialog),
 		stdin:    stdinW,
 		stdout:   stdoutR,
 		stderr:   stderrR,
+		status:   statusR,
 		tail:     &tailBuffer{max: maxStderrTail},
 		timeouts: cfg.Timeouts,
+		mode:     cfg.Profile.Mode,
 	}
 	p.group.Go(func() error { return p.rpc.readLoop(stdoutR) })
 	p.group.Go(func() error {
 		_, _ = io.Copy(p.tail, stderrR)
 		return nil
 	})
+	p.group.Go(func() error {
+		sc := bufio.NewScanner(statusR)
+		for sc.Scan() {
+			p.reportMu.Lock()
+			_ = p.report.parse(sc.Text())
+			p.reportMu.Unlock()
+		}
+		return nil
+	})
 	return p, nil
-}
-
-// checkAuthLink checks that the agent directory's auth.json is a symlink
-// naming the file resetAuth writes, the only auth.json pi may lock.
-func checkAuthLink(agentDir, authDir string) error {
-	link := filepath.Join(agentDir, authFileName)
-	want := filepath.Join(authDir, authFileName)
-	got, err := os.Readlink(link)
-	if err != nil {
-		return fmt.Errorf("%w: %s is not a symlink to %s: %w", ErrFileCheck, link, want, err)
-	}
-	if got != want {
-		return fmt.Errorf("%w: %s links to %s, want %s", ErrFileCheck, link, got, want)
-	}
-	return nil
 }
 
 // Call sends one RPC command, which must hold a "type", and returns its
@@ -247,14 +331,44 @@ func (p *Process) Call(ctx context.Context, cmd map[string]any) (json.RawMessage
 	return p.rpc.call(callCtx, cmd)
 }
 
+// Prompt sends message as a prompt and returns pi's answer, which pi
+// writes only once the run is accepted: after its preflight, which may run
+// a threshold compaction, a full summarization call. So it is bounded by
+// ctx alone, never by the RPC command timeout; the run's events arrive
+// meanwhile, and a stop aborts it. A prompt pi refuses is an *RPCError.
+func (p *Process) Prompt(ctx context.Context, message string) (json.RawMessage, error) {
+	return p.rpc.call(ctx, map[string]any{"type": "prompt", "message": message})
+}
+
+// StreamErr is why pi's RPC stream ended, once Done is closed: nil when
+// every writer closed it (pi and its reaper exited), an error when the
+// read itself failed (a record over the bound).
+func (p *Process) StreamErr() error {
+	select {
+	case <-p.rpc.done:
+	default:
+		return nil
+	}
+	p.rpc.mu.Lock()
+	defer p.rpc.mu.Unlock()
+	return p.rpc.readErr
+}
+
 // State is the part of pi's get_state answer Narvi reads.
 type State struct {
-	// Provider and ModelID are the selected model's, empty when none is.
+	// Provider and ModelID are the selected model's. With no model
+	// available pi 1.8.0 reports a placeholder ("unknown" for both), never
+	// an absent model, so nothing reads "no model" from them; SetModel
+	// confirms what it selected instead.
 	Provider, ModelID string
 	// ThinkingLevel is the session's current level.
 	ThinkingLevel string
 	// SessionID and SessionFile name the open session.
 	SessionID, SessionFile string
+	// MessageCount is how many messages the open session holds: above zero
+	// right after a spawn, the session was resumed; zero, it is new, even
+	// when a session id was named (pi creates a missing one silently).
+	MessageCount int
 }
 
 // State asks pi for its state.
@@ -277,11 +391,12 @@ func (p *Process) state(ctx context.Context) (State, error) {
 		ThinkingLevel string `json:"thinkingLevel"`
 		SessionID     string `json:"sessionId"`
 		SessionFile   string `json:"sessionFile"`
+		MessageCount  int    `json:"messageCount"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return State{}, fmt.Errorf("piproc: get_state: %w", err)
 	}
-	s := State{ThinkingLevel: raw.ThinkingLevel, SessionID: raw.SessionID, SessionFile: raw.SessionFile}
+	s := State{ThinkingLevel: raw.ThinkingLevel, SessionID: raw.SessionID, SessionFile: raw.SessionFile, MessageCount: raw.MessageCount}
 	if raw.Model != nil {
 		s.Provider, s.ModelID = raw.Model.Provider, raw.Model.ID
 	}
@@ -332,30 +447,32 @@ func (p *Process) SetModel(ctx context.Context, provider, modelID, level string)
 	return nil
 }
 
-// Stop ends pi: its process group sent SIGTERM, which starts pi's orderly
-// shutdown, in which pi kills the process group of each command it
-// started, then SIGKILL after the stop grace, which ctx never shortens,
-// and its stdin closed. A command that moved to a session or process group
-// of its own (setsid, a terminal multiplexer, a daemon) is not in the group
-// pi kills and outlives even this Stop; so does every command of a pi that
-// dies without running its handler. It
-// returns once pi has exited, so a rotation's next Spawn never overlaps
-// it. Later calls return the first one's result.
+// Stop ends pi through its reaper and returns once the reaper has exited,
+// so a rotation's next Spawn never overlaps it and the slot is free. The
+// reaper is sent SIGTERM, which it forwards to pi's process group,
+// starting pi's orderly shutdown, in which pi kills the process group of
+// each command it still tracks; after the stop grace, which ctx never
+// shortens, it SIGKILLs the group, then kills every leftover reparented to
+// it, the commands that left pi's tracking or outlived a pi that died
+// without running its handler. A reaper still running after ReaperExit is
+// SIGKILLed, pi with it through its parent-death signal, and the sweep is
+// then not done. pi's stdin is closed once the reaper has exited. Later
+// calls return the first one's result.
 func (p *Process) Stop(ctx context.Context) error {
 	p.stopOnce.Do(func() {
-		// SIGTERM alone starts pi's orderly shutdown, and the grace is
-		// given whatever ctx says: pi starts each command detached, in a
-		// session of its own, and only its SIGTERM handler kills those
-		// process groups, so a SIGKILL sent at once would leave them
-		// running as the runtime's user. stdin is closed after, since a leader that exits before
-		// the signal makes the supervisor wait out the whole grace for its
-		// descendants.
-		err := p.proc.Stop(context.WithoutCancel(ctx), p.timeouts.StopGrace)
+		var err error
+		if _, exited := p.proc.Exited(); !exited {
+			// The reaper's process group holds the reaper alone: pi runs
+			// in a group of its own, so this SIGTERM reaches pi only as
+			// the reaper forwards it.
+			err = p.proc.Stop(context.WithoutCancel(ctx), p.timeouts.ReaperExit)
+		}
 		_ = p.stdin.Close()
-		// pi has exited. Its output is read to the end, for the last
-		// events and the stderr a failed start leaves, unless a
-		// descendant outside its process group still holds a pipe past
-		// the grace: then the reading ends are closed instead.
+		// The reaper has exited, and pi and its swept leftovers with it.
+		// Their output is read to the end, for the last events and the
+		// stderr a failed start leaves, unless something unswept still
+		// holds a pipe past the grace: then the reading ends are closed
+		// instead.
 		readersDone := make(chan struct{})
 		var wait errgroup.Group
 		wait.Go(func() error {
@@ -371,15 +488,65 @@ func (p *Process) Stop(ctx context.Context) error {
 		}
 		_ = p.stdout.Close()
 		_ = p.stderr.Close()
+		_ = p.status.Close()
 		p.stopErr = errors.Join(err, wait.Wait())
+		if p.release != nil {
+			p.release()
+		}
 	})
 	return p.stopErr
 }
 
-// Pid is pi's pid.
+// Mode is the mode the process was started in.
+func (p *Process) Mode() piruntime.Mode { return p.mode }
+
+// Done is closed once pi's RPC stream has ended: pi exited or closed its
+// stdout, or a record over the bound ended the read. A stream that ended
+// while the process is alive is fatal to it.
+func (p *Process) Done() <-chan struct{} { return p.rpc.done }
+
+// AnswerDialog answers the dialog request id a DialogHandler claimed, with
+// fields ("value", "confirmed" or "cancelled").
+func (p *Process) AnswerDialog(id string, fields map[string]any) error {
+	return p.rpc.answerDialog(id, fields)
+}
+
+// Counts reports the lines pi's stdout carried that were not a JSON record,
+// and the dialogs answered cancelled.
+func (p *Process) Counts() (dropped, cancelledDialogs int) { return p.rpc.counts() }
+
+// ReaperReport is what pi's reaper reported.
+type ReaperReport struct {
+	// PiPid is pi's pid, 0 until the reaper reported it.
+	PiPid int
+	// Subreaper is false when the reaper could not become a child
+	// subreaper, so pi's leftovers are not swept (any system but Linux).
+	Subreaper bool
+	// OOMProtected is true when the reaper lowered its own oom_score_adj
+	// to -1000, after forking pi (it takes privilege).
+	OOMProtected bool
+	// Started is true once the reaper reported pi started.
+	Started bool
+	// Exited is true once the reaper reported pi's exit; Code is pi's
+	// status, Swept the leftovers it killed, Left those still there at
+	// the sweep's bound.
+	Exited            bool
+	Code, Swept, Left int
+}
+
+// Reaper returns what pi's reaper has reported so far.
+func (p *Process) Reaper() ReaperReport {
+	p.reportMu.Lock()
+	defer p.reportMu.Unlock()
+	r := p.report
+	return ReaperReport{PiPid: r.piPid, Subreaper: r.subreaper, OOMProtected: r.oomProtected, Started: r.started, Exited: r.exited, Code: r.code, Swept: r.swept, Left: r.left}
+}
+
+// Pid is pi's reaper's pid; Reaper().PiPid is pi's own.
 func (p *Process) Pid() int { return p.proc.Pid() }
 
-// Exited reports whether pi has exited, and how.
+// Exited reports whether pi's reaper has exited, and how: it exits with
+// pi's status once pi has exited and its leftovers are swept.
 func (p *Process) Exited() (supervisor.ExitResult, bool) { return p.proc.Exited() }
 
 // Stderr returns the end of what pi wrote to stderr.

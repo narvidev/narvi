@@ -219,7 +219,8 @@ func (b *Bridge) runConnection(ctx context.Context, conn *websocket.Conn, writeB
 // capabilities.reviewCheckout exactly when the handler implements
 // CheckoutHandler, the one way a checkout command is ever run, and
 // capabilities.skipRepoHooks once AdvertiseSkipRepoHooks was called, and
-// capabilities.controlPlanePush once AdvertiseControlPlanePush was.
+// capabilities.controlPlanePush once AdvertiseControlPlanePush was. It
+// states runtimeName once AdvertiseRuntimeName was called.
 //
 // It carries lifetimeRemainingSeconds when the provider stated a deadline
 // (SetLifetimeDeadline), counted at the ready's own timestamp, and
@@ -254,6 +255,10 @@ func (b *Bridge) sendReady(ctx context.Context, conn *websocket.Conn) error {
 	if b.controlPlanePush {
 		controlPlanePush := true
 		msg.Capabilities.ControlPlanePush = &controlPlanePush
+	}
+	if b.runtimeName != "" {
+		runtimeName := b.runtimeName
+		msg.RuntimeName = &runtimeName
 	}
 	payload, err := json.Marshal(msg)
 	if err != nil {

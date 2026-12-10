@@ -1,0 +1,685 @@
+package pi
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
+	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
+	"github.com/narvidev/narvi/internal/sandboxagent/piproc"
+	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
+	"github.com/narvidev/narvi/piruntime"
+)
+
+// RuntimeName is the name of the runtime this adapter drives, as a
+// snapshot's provenance and every ready report it.
+const RuntimeName = string(agentruntime.Pi)
+
+// eventQueue bounds the records queued for one process's consumer; a full
+// queue holds pi's output, never drops it.
+const eventQueue = 1024
+
+// Config is everything the adapter starts pi processes from.
+type Config struct {
+	// Supervisor spawns every pi process's reaper.
+	Supervisor *supervisor.Supervisor
+	// Layout is the installation pi runs from (piruntime.ImageLayout()).
+	Layout piruntime.Layout
+	// Pin is the pinned runtime, its version confirmed by the preflight.
+	Pin piruntime.Pinned
+	// Slots hands out each process's run directory.
+	Slots *piproc.Slots
+	// ToolsDir holds rg and fd (piruntime.ToolsDir).
+	ToolsDir string
+	// WorkDir is the workspace pi works in.
+	WorkDir string
+	// SessionDir is where pi keeps its sessions.
+	SessionDir string
+	// InstructionsPath and CommandEnvPath are the files the sandbox
+	// agent writes for pi (piproc.WriteInstructions, WriteCommandEnv).
+	InstructionsPath, CommandEnvPath string
+	// Ownership is who owns the files pi depends on.
+	Ownership piproc.Ownership
+	// Credential is the runtime's uid and gid; nil only in tests.
+	Credential *syscall.Credential
+	// Timeouts bound each process.
+	Timeouts piproc.Timeouts
+	// DefaultModel is the provider/model a turn naming none runs on
+	// (SESSION_CONFIG.agentRuntime.defaultModel).
+	DefaultModel string
+	// CapabilityRestricted is a sentinel auto-fix session (§17.2).
+	CapabilityRestricted bool
+	// SandboxID names the sandbox in a diagnostic.
+	SandboxID string
+	// APIKeys fetches the session's API-key credentials, before every
+	// turn; OAuth credentials never reach pi.
+	APIKeys func(ctx context.Context) ([]piruntime.APIKey, error)
+	// Logger receives the adapter's logs; nil is slog's default.
+	Logger *slog.Logger
+}
+
+// Stats counts what the adapter observed, for its logs and its tests.
+type Stats struct {
+	// Resolutions counts how prompts resolved their conversation.
+	Resolutions map[Resolution]int64
+	// Breaches counts usage reported outside any turn: a prompt-cache
+	// refresh Narvi's extension should have stopped.
+	Breaches int64
+	// ExtensionErrors counts extension handler errors pi reported.
+	ExtensionErrors int64
+	// SubreaperUnavailable counts processes whose reaper could not become
+	// a child subreaper, so their leftovers are not swept.
+	SubreaperUnavailable int64
+	// Spawns counts pi processes started.
+	Spawns int64
+}
+
+// queued is one item of a process's queue: a record pi wrote, or a barrier
+// StartTurn puts behind every record already queued, closed once the
+// consumer reaches it. A barrier is never a record, so nothing pi writes
+// can pass for one.
+type queued struct {
+	raw     json.RawMessage
+	barrier chan struct{}
+}
+
+// live is one running pi process and its consumer.
+type live struct {
+	p        process
+	mode     piruntime.Mode
+	session  string
+	keys     string
+	events   chan queued
+	consumed chan struct{}
+	// dead is set once its stream ended or it breached; it is never
+	// reused.
+	dead atomic.Bool
+}
+
+// Adapter is the pi ports.AgentRuntime implementation. One turn runs at
+// a time, on at most one primary process.
+type Adapter struct {
+	cfg   Config
+	spawn spawner
+	log   *slog.Logger
+
+	// turnMu serialises StartTurn.
+	turnMu sync.Mutex
+
+	// mu guards cur, turn and closed.
+	mu     sync.Mutex
+	cur    *live
+	turn   *turnState
+	closed bool
+
+	statsMu sync.Mutex
+	stats   Stats
+
+	group errgroup.Group
+}
+
+var _ ports.AgentRuntime = (*Adapter)(nil)
+
+// New returns an adapter that starts pi lazily, at the first prompt.
+func New(cfg Config) *Adapter {
+	return newAdapter(cfg, spawnPiproc(cfg.Supervisor))
+}
+
+func newAdapter(cfg Config, spawn spawner) *Adapter {
+	log := cfg.Logger
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Adapter{cfg: cfg, spawn: spawn, log: log, stats: Stats{Resolutions: map[Resolution]int64{}}}
+}
+
+// RuntimeName implements the sandbox agent's runtime adapter: "pi".
+func (a *Adapter) RuntimeName() string { return RuntimeName }
+
+// RuntimeVersion is the pinned pi version the preflight confirmed.
+func (a *Adapter) RuntimeVersion() string { return a.cfg.Pin.PiVersion }
+
+// Capabilities implements ports.AgentRuntime: pi's row of the capability
+// table (internal/domain/agentruntime).
+func (a *Adapter) Capabilities() agentruntime.Capabilities {
+	c, _ := agentruntime.Declared(agentruntime.Pi)
+	return c
+}
+
+// Stats returns a copy of what the adapter counted.
+func (a *Adapter) Stats() Stats {
+	a.statsMu.Lock()
+	defer a.statsMu.Unlock()
+	s := a.stats
+	s.Resolutions = map[Resolution]int64{}
+	for k, v := range a.stats.Resolutions {
+		s.Resolutions[k] = v
+	}
+	return s
+}
+
+func (a *Adapter) count(edit func(*Stats)) {
+	a.statsMu.Lock()
+	defer a.statsMu.Unlock()
+	edit(&a.stats)
+}
+
+// CurrentTurnSpentUSD is the priced spend the turn in flight has reported,
+// false with no turn in flight.
+func (a *Adapter) CurrentTurnSpentUSD() (float64, bool) {
+	a.mu.Lock()
+	ts := a.turn
+	a.mu.Unlock()
+	if ts == nil {
+		return 0, false
+	}
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.spentUSD, true
+}
+
+// modeFor is the turn's mode: plan for a plan-mode turn, sentinel_fix for
+// a capability-restricted session, build otherwise. Plan wins, as on
+// OpenCode.
+func (a *Adapter) modeFor(cmd sandboxws.Prompt) piruntime.Mode {
+	switch {
+	case cmd.PlanMode:
+		return piruntime.ModePlan
+	case a.cfg.CapabilityRestricted:
+		return piruntime.ModeSentinelFix
+	default:
+		return piruntime.ModeBuild
+	}
+}
+
+// needs is what this adapter can see of a turn's needs: plan mode and the
+// sentinel restriction (dispatch sees the rest).
+func (a *Adapter) needs(cmd sandboxws.Prompt) []agentruntime.Capability {
+	return agentruntime.Needs(agentruntime.TurnFacts{PlanMode: cmd.PlanMode, SentinelFix: a.cfg.CapabilityRestricted})
+}
+
+// turnModel is the turn's provider, model and effort: the turn's own, or
+// the session's default model; an empty effort is the catalogue's default
+// level for the model.
+func (a *Adapter) turnModel(cmd sandboxws.Prompt) (provider, model, effort string, err error) {
+	raw := a.cfg.DefaultModel
+	if cmd.Model != nil && *cmd.Model != "" {
+		raw = *cmd.Model
+	}
+	provider, model, ok := strings.Cut(raw, "/")
+	if !ok || provider == "" || model == "" {
+		return "", "", "", fmt.Errorf("pi: the turn names no provider/model and the session's default %q is not one", a.cfg.DefaultModel)
+	}
+	if cmd.Effort != nil {
+		effort = *cmd.Effort
+	}
+	return provider, model, effort, nil
+}
+
+// StartTurn implements ports.AgentRuntime (package doc's steps).
+func (a *Adapter) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink ports.EventSink, onConversationID ports.ConversationIDReporter) (string, error) {
+	a.turnMu.Lock()
+	defer a.turnMu.Unlock()
+
+	id, idOK := conversationID((*string)(cmd.ConversationId))
+	named := cmd.ConversationId != nil && *cmd.ConversationId != ""
+	provider, model, effort, modelErr := a.turnModel(cmd)
+	ts := newTurnState(cmd, sink, provider, model)
+	if !idOK {
+		ts.finalize(failed(fmt.Sprintf("pi: the conversation id %q is not a session id pi accepts", id)))
+		return "", nil
+	}
+	if onConversationID != nil {
+		onConversationID(id)
+	}
+
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		ts.finalize(outcome{result: sandboxws.ExecutionCompleteOutcomeCancelled, reason: reasonShutdown, interruption: true})
+		return id, nil
+	}
+	a.turn = ts
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		if a.turn == ts {
+			a.turn = nil
+		}
+		a.mu.Unlock()
+	}()
+
+	if missing := agentruntime.Missing(a.needs(cmd), a.Capabilities()); len(missing) > 0 {
+		ts.finalize(failed(agentruntime.RefusalMessage(agentruntime.Pi, missing)))
+		return id, nil
+	}
+	if modelErr != nil {
+		ts.finalize(failed(modelErr.Error()))
+		return id, nil
+	}
+	mode := a.modeFor(cmd)
+
+	keys, err := a.cfg.APIKeys(ctx)
+	if err != nil {
+		return id, a.endEarly(ctx, ts, fmt.Sprintf("pi: the session's API keys could not be fetched: %v", err))
+	}
+	l, resolution, err := a.ensure(ctx, mode, id, keys, named)
+	if err != nil {
+		a.log.Warn("pi: could not start pi for the turn", "messageId", cmd.MessageId, "error", err)
+		return id, a.endEarly(ctx, ts, "pi: the agent process could not start; see the sandbox log")
+	}
+	a.log.Info("pi: prompt resolved its conversation", "messageId", cmd.MessageId, "resolution", string(resolution), "mode", string(mode))
+	a.mu.Lock()
+	ts.on = l
+	a.mu.Unlock()
+
+	if ts.isStopRequested() {
+		ts.finalize(outcome{result: sandboxws.ExecutionCompleteOutcomeCancelled, reason: reasonStopped})
+		return id, nil
+	}
+	if err := l.p.SetModel(ctx, provider, model, effort); err != nil {
+		return id, a.endEarly(ctx, ts, fmt.Sprintf("pi: model %s/%s at effort %q was refused: %v", provider, model, effort, err))
+	}
+	// A Stop during SetModel aborted an idle pi, which does nothing: it is
+	// honoured here, before the prompt is sent.
+	if ts.isStopRequested() {
+		ts.finalize(outcome{result: sandboxws.ExecutionCompleteOutcomeCancelled, reason: reasonStopped})
+		return id, nil
+	}
+	// pi answers a prompt only once the run is accepted, after a
+	// preflight that may compact the conversation first: the acceptance is
+	// bounded by the turn's own context and the stop path, never by the
+	// RPC command timeout, and the consumer translates the run's events
+	// meanwhile.
+	data, err := l.p.Prompt(ctx, cmd.Text)
+	if err != nil {
+		a.flush(l)
+		if ts.isStopRequested() && ctx.Err() == nil {
+			ts.finalize(outcome{result: sandboxws.ExecutionCompleteOutcomeCancelled, reason: reasonStopped})
+			return id, nil
+		}
+		return id, a.endEarly(ctx, ts, fmt.Sprintf("pi: the prompt was refused: %v", err))
+	}
+	var resp struct {
+		Disposition string `json:"disposition"`
+	}
+	_ = json.Unmarshal(data, &resp)
+	switch resp.Disposition {
+	case "started":
+	case "queued":
+		a.flush(l)
+		return id, a.endEarly(ctx, ts, reasonQueued)
+	default:
+		a.flush(l)
+		return id, a.endEarly(ctx, ts, reasonHandled)
+	}
+	// A Stop between the prompt's sending and its acceptance may have
+	// reached a pi with no run yet: abort the run it now has.
+	if ts.isStopRequested() {
+		if _, err := l.p.Call(ctx, map[string]any{"type": "abort"}); err != nil {
+			a.log.Warn("pi: abort after a stop during the prompt's acceptance failed", "error", err)
+		}
+	}
+
+	select {
+	case <-ts.done:
+		return id, nil
+	case <-ctx.Done():
+		a.shutdownTurn(ctx, ts, l)
+		return id, ctx.Err()
+	}
+}
+
+// flush waits until l's consumer has handled every record queued before
+// it, so a turn that ends early still records the spend its run reported
+// (a compaction run before the prompt was refused, for one). It returns at
+// once once the consumer has ended.
+func (a *Adapter) flush(l *live) {
+	done := make(chan struct{})
+	select {
+	case l.events <- queued{barrier: done}:
+	case <-l.consumed:
+		return
+	}
+	select {
+	case <-done:
+	case <-l.consumed:
+	}
+}
+
+// endEarly ends a turn that never ran: failed with reason, or, when ctx
+// was cancelled meanwhile, cancelled with the sandbox_stopping
+// interruption, ctx's error returned.
+func (a *Adapter) endEarly(ctx context.Context, ts *turnState, reason string) error {
+	if err := ctx.Err(); err != nil {
+		ts.markShutdown()
+		ts.finalize(outcome{result: sandboxws.ExecutionCompleteOutcomeCancelled, reason: reasonShutdown, interruption: true})
+		return err
+	}
+	ts.finalize(failed(reason))
+	return nil
+}
+
+// shutdownTurn ends a turn the sandbox agent's own shutdown interrupts:
+// pi is asked to abort, bounded, and the turn ends cancelled with the
+// sandbox_stopping interruption (decision 20), its unreported spend
+// recorded first.
+func (a *Adapter) shutdownTurn(ctx context.Context, ts *turnState, l *live) {
+	ts.markShutdown()
+	if _, err := l.p.Call(context.WithoutCancel(ctx), map[string]any{"type": "abort"}); err != nil {
+		a.log.Warn("pi: abort at shutdown failed", "error", err)
+	}
+	ts.finalize(outcome{result: sandboxws.ExecutionCompleteOutcomeCancelled, reason: reasonShutdown, interruption: true})
+}
+
+// keysDigest identifies a set of API keys without holding them.
+func keysDigest(keys []piruntime.APIKey) string {
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, k.Provider+"\x00"+k.Key)
+	}
+	slices.Sort(parts)
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x01")))
+	return hex.EncodeToString(sum[:])
+}
+
+// ensure returns a process in mode on session with keys: the live one
+// when it matches and still runs, a new one otherwise, the previous one
+// stopped, its exit confirmed, first.
+func (a *Adapter) ensure(ctx context.Context, mode piruntime.Mode, session string, keys []piruntime.APIKey, named bool) (*live, Resolution, error) {
+	digest := keysDigest(keys)
+	a.mu.Lock()
+	cur := a.cur
+	a.mu.Unlock()
+	if cur != nil {
+		alive := !cur.dead.Load()
+		select {
+		case <-cur.p.Done():
+			alive = false
+		default:
+		}
+		if alive && cur.mode == mode && cur.session == session && cur.keys == digest {
+			return cur, Live, nil
+		}
+		a.log.Info("pi: replacing the agent process", "alive", alive,
+			"modeChanged", cur.mode != mode, "sessionChanged", cur.session != session, "keysChanged", cur.keys != digest)
+		a.retire(ctx, cur)
+	}
+
+	tools, _ := piruntime.ToolsFor(mode)
+	l := &live{mode: mode, session: session, keys: digest, events: make(chan queued, eventQueue), consumed: make(chan struct{})}
+	p, err := a.spawn(ctx, piproc.Config{
+		Profile: piruntime.Profile{
+			Layout:           a.cfg.Layout,
+			WorkDir:          a.cfg.WorkDir,
+			SessionDir:       a.cfg.SessionDir,
+			SessionID:        session,
+			Mode:             mode,
+			InstructionsPath: a.cfg.InstructionsPath,
+			Tools:            tools,
+		},
+		Environment: piruntime.Environment{CommandEnvPath: a.cfg.CommandEnvPath, APIKeys: keys},
+		Pin:         a.cfg.Pin,
+		Slots:       a.cfg.Slots,
+		ToolsDir:    a.cfg.ToolsDir,
+		Ownership:   a.cfg.Ownership,
+		Credential:  a.cfg.Credential,
+		Timeouts:    a.cfg.Timeouts,
+		OnEvent:     func(raw json.RawMessage) { l.events <- queued{raw: raw} },
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	l.p = p
+	a.count(func(s *Stats) { s.Spawns++ })
+	a.mu.Lock()
+	a.cur = l
+	a.mu.Unlock()
+	a.group.Go(func() error { return a.consume(l) })
+
+	if r := p.Reaper(); r.Started && !r.Subreaper {
+		a.count(func(s *Stats) { s.SubreaperUnavailable++ })
+		a.log.Warn("pi: the agent process's reaper is not a child subreaper here; the commands it starts are not swept when it exits")
+	}
+	state, err := p.State(ctx)
+	if err != nil {
+		a.retire(ctx, l)
+		return nil, "", err
+	}
+	res := resolve(named, state.MessageCount)
+	a.count(func(s *Stats) { s.Resolutions[res]++ })
+	return l, res, nil
+}
+
+// retire stops l, waits for its exit and its consumer, and forgets it.
+func (a *Adapter) retire(ctx context.Context, l *live) {
+	l.dead.Store(true)
+	if err := l.p.Stop(context.WithoutCancel(ctx)); err != nil {
+		a.log.Warn("pi: stopping the agent process failed", "error", err)
+	}
+	<-l.consumed
+	if r := l.p.Reaper(); r.Exited {
+		a.log.Info("pi: the agent process exited", "status", r.Code, "leftoversKilled", r.Swept, "leftoversLeft", r.Left)
+	}
+	a.mu.Lock()
+	if a.cur == l {
+		a.cur = nil
+	}
+	a.mu.Unlock()
+}
+
+// consume translates l's records until its stream ends.
+func (a *Adapter) consume(l *live) error {
+	defer close(l.consumed)
+	for {
+		select {
+		case q := <-l.events:
+			a.take(l, q)
+		case <-l.p.Done():
+			for {
+				select {
+				case q := <-l.events:
+					a.take(l, q)
+				default:
+					a.ended(l)
+					return nil
+				}
+			}
+		}
+	}
+}
+
+// take handles one queued item: a record, or a barrier it releases.
+func (a *Adapter) take(l *live, q queued) {
+	if q.barrier != nil {
+		close(q.barrier)
+		return
+	}
+	a.handle(l, q.raw)
+}
+
+// current returns the turn in flight on l, nil when l runs none: a turn
+// is on the process its prompt was sent to, never on one it replaced.
+func (a *Adapter) current(l *live) *turnState {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.turn == nil || a.turn.on != l {
+		return nil
+	}
+	return a.turn
+}
+
+// handle is one record of l's.
+func (a *Adapter) handle(l *live, raw json.RawMessage) {
+	var rec record
+	if json.Unmarshal(raw, &rec) != nil {
+		return
+	}
+	switch rec.Type {
+	case "extension_error":
+		a.count(func(s *Stats) { s.ExtensionErrors++ })
+		a.log.Warn("pi: an extension handler failed", "record", capText(string(raw), maxWarningText))
+		return
+	case "extension_ui_request":
+		return
+	}
+	ts := a.current(l)
+	if ts == nil || ts.isFinalized() {
+		if _, ok := usageEntryOf(rec); ok {
+			a.breach(l)
+		}
+		return
+	}
+	if settled, aborted := ts.handle(rec); settled {
+		ts.finalize(ts.settle(aborted, a.RuntimeVersion(), a.cfg.SandboxID))
+	}
+}
+
+// breach is usage reported outside any turn: spend no turn accounts for,
+// which Narvi's extension exists to prevent. The process is stopped,
+// never reused, and the breach warned about and counted (decision 9).
+func (a *Adapter) breach(l *live) {
+	a.count(func(s *Stats) { s.Breaches++ })
+	a.log.Warn("pi: usage reported outside any turn (a prompt-cache refresh); stopping the agent process")
+	if l.dead.Swap(true) {
+		return
+	}
+	a.group.Go(func() error {
+		// On its own goroutine: Stop waits for the reading goroutine,
+		// which may be waiting on this consumer.
+		_ = l.p.Stop(context.Background())
+		return nil
+	})
+}
+
+// ended is l's stream ending: a turn in flight on it fails, or ends
+// cancelled when it was stopped or the sandbox is stopping. How the read
+// ended says why: at the end of the stream, every writer closed it (pi
+// exited, and its reaper after sweeping, which the supervisor may not have
+// reaped yet); with an error, the read itself failed (a record over the
+// bound) while pi may still run, and the process is stopped. Either way a
+// process not yet seen exited is stopped, which confirms its exit.
+func (a *Adapter) ended(l *live) {
+	retiring := l.dead.Swap(true)
+	streamErr := l.p.StreamErr()
+	if _, exited := l.p.Exited(); !exited && !retiring {
+		if streamErr != nil {
+			a.log.Warn("pi: reading the agent process's output failed while it ran; stopping it", "error", streamErr, "stderr", capText(l.p.Stderr(), maxWarningText))
+		}
+		a.group.Go(func() error {
+			_ = l.p.Stop(context.Background())
+			return nil
+		})
+	}
+	ts := a.current(l)
+	if ts == nil {
+		return
+	}
+	reason := reasonExited
+	if streamErr != nil {
+		reason = reasonStreamEnded
+	}
+	ts.finalize(ts.endedOutcome(reason))
+}
+
+// Stop implements ports.AgentRuntime: the turn in flight is aborted, and
+// ends cancelled through pi's agent_settled; a pi that does not answer
+// the abort is stopped, and the turn ends cancelled as its stream ends.
+func (a *Adapter) Stop(ctx context.Context, _ sandboxws.Stop) error {
+	a.mu.Lock()
+	ts, l := a.turn, a.cur
+	a.mu.Unlock()
+	if ts == nil {
+		return nil
+	}
+	ts.markStopRequested()
+	if l == nil {
+		return nil
+	}
+	if _, err := l.p.Call(ctx, map[string]any{"type": "abort"}); err != nil {
+		a.log.Warn("pi: abort failed; stopping the agent process", "error", err)
+		a.group.Go(func() error {
+			_ = l.p.Stop(context.WithoutCancel(ctx))
+			return nil
+		})
+	}
+	return nil
+}
+
+// Close stops the live process through its reaper, its exit and sweep
+// confirmed, and waits for everything the adapter started. The sandbox
+// agent calls it before stopping every other supervised process.
+func (a *Adapter) Close() {
+	a.mu.Lock()
+	a.closed = true
+	l := a.cur
+	a.mu.Unlock()
+	if l != nil {
+		a.retire(context.Background(), l)
+	}
+	if err := a.group.Wait(); err != nil && !errors.Is(err, context.Canceled) {
+		a.log.Warn("pi: background work ended with an error", "error", err)
+	}
+}
+
+// settle is a settled turn's outcome, under the turn's lock.
+func (ts *turnState) settle(aborted bool, runtimeVersion, sandboxID string) outcome {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	out := ts.settleOutcome(aborted, runtimeVersion, sandboxID)
+	if out.result == sandboxws.ExecutionCompleteOutcomeCancelled && ts.shutdown {
+		out.reason, out.interruption = reasonShutdown, true
+	}
+	return out
+}
+
+// endedOutcome is the outcome of a turn whose process's stream ended.
+func (ts *turnState) endedOutcome(reason string) outcome {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	switch {
+	case ts.shutdown:
+		return outcome{result: sandboxws.ExecutionCompleteOutcomeCancelled, reason: reasonShutdown, interruption: true}
+	case ts.stopRequested:
+		return outcome{result: sandboxws.ExecutionCompleteOutcomeCancelled, reason: reasonStopped}
+	default:
+		return failed(reason)
+	}
+}
+
+func (ts *turnState) markStopRequested() {
+	ts.mu.Lock()
+	ts.stopRequested = true
+	ts.mu.Unlock()
+}
+
+func (ts *turnState) isStopRequested() bool {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.stopRequested
+}
+
+func (ts *turnState) markShutdown() {
+	ts.mu.Lock()
+	ts.shutdown = true
+	ts.mu.Unlock()
+}
+
+func (ts *turnState) isFinalized() bool {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.finalized
+}

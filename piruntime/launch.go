@@ -6,45 +6,126 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 )
 
-// The files the sandbox agent writes for pi before every spawn, under a
-// directory owned by root (docs/DECISIONS.md).
+// The files the sandbox agent writes for pi, under a directory owned by
+// root (docs/DECISIONS.md).
 const (
 	// RunDir holds what the sandbox agent writes for pi. It is root-owned
 	// and 0755: the runtime's user can read through it, not write in it.
 	RunDir = "/run/narvi/pi"
 	// InstructionsPath is Narvi's instructions, passed with
 	// --append-system-prompt: root-owned, readable by the runtime's group
-	// only (0440).
+	// only (0440). Shared by every pi process and rewritten by rename, so
+	// a running process keeps what it read.
 	InstructionsPath = RunDir + "/instructions.md"
 	// CommandEnvPath is the file every bash pi starts reads through
 	// BASH_ENV: the sandbox secrets and automation env vars, exported for
-	// the commands pi runs and never for pi itself. Root-owned, 0440.
+	// the commands pi runs and never for pi itself. Root-owned, 0440,
+	// shared and rewritten by rename as the instructions are.
 	CommandEnvPath = RunDir + "/command-env.sh"
-	// AuthDir holds the auth.json pi locks. It is the runtime user's,
-	// 0700, because pi takes its lock by creating auth.json.lock beside
-	// the file; the sandbox agent recreates it before every spawn.
-	AuthDir = RunDir + "/auth"
-	// AuthPath is the file the agent directory's auth.json symlink names.
-	// It holds {} and never a credential: keys reach pi by environment.
-	AuthPath = AuthDir + "/auth.json"
-	// HomePath is pi's own HOME, apart from the runtime's: root-owned,
-	// empty and read-only, recreated before every spawn, so nothing the
-	// runtime's user writes under its own home (a module Node would load
-	// from ~/.node_modules, an .npmrc, ~/.agents) reaches pi's process.
-	// The commands pi runs get the runtime's home back from the command
-	// environment file.
-	HomePath = RunDir + "/home"
-	// TmpPath is pi's own TMPDIR: the runtime user's (0700), since pi
-	// writes temporary files there, recreated empty before every spawn, so
-	// nothing written there, by pi or by a command (they share a user),
-	// outlives the process it was written for. The commands pi runs get
-	// the system's temporary directory back.
-	TmpPath = RunDir + "/tmp"
+	// ProcDir holds one slot directory per pi process (Slot): several pi
+	// processes run at once (a primary and its sub-agents), and each
+	// spawn resets its own agent directory, auth file, HOME and TMPDIR,
+	// never another process's.
+	ProcDir = RunDir + "/proc"
+	// TemplateAuthPath is the file the baked template agent directory's
+	// auth.json symlink names (AgentDir, which the image job checks). No
+	// process reads through it: each slot's agent directory links to its
+	// own Slot.AuthPath.
+	TemplateAuthPath = RunDir + "/auth/auth.json"
 )
+
+// Slot is one pi process's run directory, ProcDir/<n>, laid out by the
+// sandbox agent before every spawn in it:
+//
+//	<dir>/        root, 0755
+//	  agent/      root, 0555: bin/rg and bin/fd, symlinks to ToolsDir's,
+//	              and auth.json, a symlink to AuthPath
+//	  auth/       the runtime's user, 0700, holding auth.json ({}) only
+//	  home/       root, 0555, empty: pi's own HOME
+//	  tmp/        the runtime's user, 0700: pi's own TMPDIR
+//
+// pi locks auth.json by creating auth.json.lock beside the resolved file,
+// which is why auth/ is the runtime user's; nothing in it is ever a
+// credential, since keys reach pi by environment. HOME is empty and
+// read-only, so nothing the runtime's user writes under its own home (a
+// module Node would load from ~/.node_modules, an .npmrc) reaches pi; the
+// commands pi runs get the runtime's home back from the command
+// environment file, and the system's temporary directory too. A slot is
+// reused only once the process that held it has exited.
+type Slot struct {
+	// Dir is the slot's directory.
+	Dir string
+}
+
+// SlotIn is slot n of procDir (ProcDir in the image).
+func SlotIn(procDir string, n int) Slot {
+	return Slot{Dir: filepath.Join(procDir, strconv.Itoa(n))}
+}
+
+// AgentDir is the slot's agent directory, the one pi is given.
+func (s Slot) AgentDir() string { return filepath.Join(s.Dir, "agent") }
+
+// AuthDir holds the auth.json the agent directory's symlink names.
+func (s Slot) AuthDir() string { return filepath.Join(s.Dir, "auth") }
+
+// AuthPath is the file the agent directory's auth.json symlink names.
+func (s Slot) AuthPath() string { return filepath.Join(s.AuthDir(), "auth.json") }
+
+// Home is pi's own HOME.
+func (s Slot) Home() string { return filepath.Join(s.Dir, "home") }
+
+// Tmp is pi's own TMPDIR.
+func (s Slot) Tmp() string { return filepath.Join(s.Dir, "tmp") }
+
+// Mode is what one pi process may do, fixed for its lifetime: its tool
+// allowlist (ToolsFor) and Narvi's extension's behaviour, which reads it
+// from --narvi-mode. A turn whose mode differs from its process's starts a
+// new process on the same session, so a turn's mode is never a message
+// the model could forge or a session file could replay.
+type Mode string
+
+// The modes.
+const (
+	// ModePlan is a plan-mode turn: no edit or write tool. bash stays, as
+	// OpenCode's plan agent allows it, so this is a guard on edits, not a
+	// sandbox (technical plan §45.3).
+	ModePlan Mode = "plan"
+	// ModeBuild is an ordinary turn.
+	ModeBuild Mode = "build"
+	// ModeSentinelFix is a sentinel auto-fix (§17.2): the build tools,
+	// with the extension's path check on edit and write (Step 210 (c)).
+	ModeSentinelFix Mode = "sentinel_fix"
+)
+
+// Modes is every mode, in declaration order.
+var Modes = []Mode{ModePlan, ModeBuild, ModeSentinelFix}
+
+// Valid reports whether m is one of Modes.
+func (m Mode) Valid() bool { return slices.Contains(Modes, m) }
+
+// The tool lists, pi's own tool names (technical plan §45.3): plan holds
+// no edit or write tool.
+var (
+	planTools  = []string{"read", "bash", "grep", "find", "ls"}
+	buildTools = []string{"read", "bash", "edit", "write", "grep", "find", "ls"}
+)
+
+// ToolsFor returns mode's tool allowlist, a fresh slice, without the mcp__
+// entry Args appends; ok is false for an unknown mode.
+func ToolsFor(m Mode) (tools []string, ok bool) {
+	switch m {
+	case ModePlan:
+		return slices.Clone(planTools), true
+	case ModeBuild, ModeSentinelFix:
+		return slices.Clone(buildTools), true
+	}
+	return nil, false
+}
 
 // Layout is where a pi installation's files are. ImageLayout is the
 // sandbox image's; a test points one at an installation of its own.
@@ -53,7 +134,7 @@ type Layout struct {
 	NodePath string
 	// CLIPath is pi's entry point, NodePath's first argument.
 	CLIPath string
-	// AgentDir is pi's agent directory.
+	// AgentDir is pi's agent directory: a Slot's, set at spawn.
 	AgentDir string
 	// ExtensionPath is Narvi's extension, passed by path.
 	ExtensionPath string
@@ -76,6 +157,9 @@ type Profile struct {
 	SessionDir string
 	// SessionID names the session; the same id resumes it.
 	SessionID string
+	// Mode is what the process may do, emitted as --narvi-mode: every
+	// entry of Tools must be one ToolsFor(Mode) lists.
+	Mode Mode
 	// InstructionsPath is the file pi appends to its system prompt.
 	InstructionsPath string
 	// Tools is the allowlist of tool names. Args appends the mcp__ entry.
@@ -130,6 +214,10 @@ func Args(p Profile) ([]string, error) {
 	if !sessionIDPattern.MatchString(p.SessionID) {
 		add("the session id %q is not one pi accepts", p.SessionID)
 	}
+	allowed, modeOK := ToolsFor(p.Mode)
+	if !modeOK {
+		add("the mode %q is not one of %v", p.Mode, Modes)
+	}
 	switch {
 	case p.NoTools && len(p.Tools) > 0:
 		add("no tools is asked for with a tool list %v", p.Tools)
@@ -144,6 +232,8 @@ func Args(p Profile) ([]string, error) {
 			add("the tool entry %q edits pi's default tools instead of naming one", tool)
 		case strings.ContainsAny(tool, ",*") || strings.ContainsFunc(tool, unicode.IsSpace):
 			add("the tool entry %q is a list or a pattern, not a tool name", tool)
+		case modeOK && !slices.Contains(allowed, tool):
+			add("the tool %q is not one mode %s allows (%v)", tool, p.Mode, allowed)
 		}
 	}
 	for i, skill := range p.Skills {
@@ -169,6 +259,7 @@ func Args(p Profile) ([]string, error) {
 		"--no-approve",
 		"--no-extensions",
 		"--extension", p.Layout.ExtensionPath,
+		"--narvi-mode", string(p.Mode),
 		"--no-mcp",
 		"--no-skills",
 	}
@@ -232,10 +323,10 @@ type APIKey struct {
 
 // Environment is what pi's process environment is built from.
 type Environment struct {
-	// Home is pi's own HOME, HomePath in the image: never the runtime's
-	// home, which the runtime's user writes.
+	// Home is pi's own HOME, its Slot's: never the runtime's home, which
+	// the runtime's user writes.
 	Home string
-	// TmpDir is pi's own TMPDIR, TmpPath in the image.
+	// TmpDir is pi's own TMPDIR, its Slot's.
 	TmpDir string
 	// CommandEnvPath is the file BASH_ENV names.
 	CommandEnvPath string

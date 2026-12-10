@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
+	"github.com/narvidev/narvi/internal/domain/sandbox"
 )
 
 // Keys a sandbox-agent added to a frame in contracts 1.25.0 that no decode
@@ -31,6 +32,12 @@ const (
 	// decode refuses any value a later agent sends, and the whole frame
 	// with it; decodeExecutionComplete decodes without it.
 	interruptionKey = "interruption"
+	// runtimeNameKey is ready's runtimeName (contracts 1.38.0, technical
+	// plan §45.3), read by reportedRuntimeName. The generated
+	// type binds it to a pattern, so a generated decode refuses a value
+	// outside it, and the whole ready with it; decodeReady decodes
+	// without it.
+	runtimeNameKey = "runtimeName"
 )
 
 // frameWithout returns raw without its top-level key, for a decode through
@@ -95,15 +102,39 @@ func decodeSnapshotReady(raw json.RawMessage) (sandboxws.SnapshotReady, error) {
 }
 
 // decodeReady decodes a ready event through the generated type, without
-// its lifetimeRemainingSeconds: technical plan §35.2's report is read on
-// its own (reportedLifetimeRemaining, lifetimereport.go), and no value it
-// holds may cost the ready its capabilities (promptreceipt.go), as none
-// could before the generated type named it. Every other field decodes as
-// it always has.
+// its lifetimeRemainingSeconds or its runtimeName: technical plan §35.2's
+// report is read on its own (reportedLifetimeRemaining,
+// lifetimereport.go), and so is the runtime's name (reportedRuntimeName),
+// and no value either holds may cost the ready its capabilities
+// (promptreceipt.go), as none could before the generated type named it.
+// Every other field decodes as it always has.
 func decodeReady(raw json.RawMessage) (sandboxws.Ready, error) {
 	var evt sandboxws.Ready
-	err := json.Unmarshal(frameWithout(raw, lifetimeReportKey), &evt)
+	err := json.Unmarshal(frameWithout(frameWithout(raw, lifetimeReportKey), runtimeNameKey), &evt)
 	return evt, err
+}
+
+// reportedRuntimeName returns the agent runtime a ready says its agent
+// built an adapter for (technical plan §45.3), read leniently and on its
+// own: a non-empty JSON string matching the snapshot provenance's
+// pattern (sandbox.ValidRuntimeName), and false for a key that is absent,
+// null, empty, not a string or outside the pattern, which reads as not
+// reported, never as a runtime the agent does not name. An agent that
+// predates the key reports none, and runs OpenCode. Nothing records it
+// yet: the runtime choice records it per gen and gates dispatch on
+// it.
+func reportedRuntimeName(raw json.RawMessage) (string, bool) {
+	var frame struct {
+		RuntimeName json.RawMessage `json:"runtimeName"`
+	}
+	if err := json.Unmarshal(raw, &frame); err != nil {
+		return "", false
+	}
+	value := reportedString(frame.RuntimeName)
+	if value == nil || !sandbox.ValidRuntimeName(*value) {
+		return "", false
+	}
+	return *value, true
 }
 
 // decodeExecutionComplete decodes an execution_complete event through the

@@ -320,6 +320,7 @@ The most delicate area of the system — budget real care here.
 - Known quirks to handle: correlate by generated lexicographically-ascending message IDs; filter the global event stream by session id; track sub-tasks (§7.1 — not Narvi's own child sessions, §14.4); handle compaction events; dedupe tool states by `sid:callID:status`; treat "no output" as failure; final-state fetch fallback; SSE inactivity timeout configurable (default 120s).
 - Model catalog: injected server-side config; must survive OpenCode upgrades — on empty/failed catalog, fall back to a pinned known-good set (a version bump can silently drop a provider's models — the fallback prevents that).
 - **Contract tests in CI against the real OpenCode binary**: start it, run a scripted turn, assert every event shape against `/contracts`. An OpenCode version bump that changes any shape must fail CI, not production.
+- **Amendment (2026-12-09, Step 210): the same contract on pi** (`adapters/outbound/pi`, §45.3). pi's RPC records on stdio are translated into the same `AgentEvent`s: message ids minted `<prompt messageId>.<lane>.<seq>`, ascending within a turn; a turn ends at `agent_settled`, never `agent_end`; tool names are pi's own (`find`, `ls`); pi's retries and overflow compaction are its own and the adapter retries nothing; there is no inactivity fallback, since pi's exit is seen directly; a turn the sandbox agent's shutdown interrupts ends with the `sandbox_stopping` interruption. Its contract tests run the pinned pi against a loopback fake provider in the integration suite.
 
 ### 7.1 Sub-task fan-out
 
@@ -11655,6 +11656,22 @@ authority, as §45.2 already says of OpenCode's plan guard. pi runs offline, fro
 the runtime's user cannot write, and a repository's `.pi/` and context files never load, and no skill loads by discovery (Step 271); a skill loads only when Narvi passes it (§46.2). Its own environment is an allowlist, its provider keys and nothing else, with a `HOME` of its own that is empty and read-only, a `TMPDIR` of its own emptied at every spawn and every on-disk code cache off, so nothing the runtime's user writes is loaded into it; sandbox secrets reach only the commands it runs, through `BASH_ENV`, with its keys unset there and the runtime's home back; `PI_` is a reserved secret namespace; its Node and pi versions are checked at every spawn; and a model and effort change holds only once `get_state` reads it back (Step 271). A snapshot records the name of the runtime it was minted under, as the agent that minted it reports it, beside its version (§35.5b), so a snapshot minted under OpenCode is told apart from one minted under pi (Step 271). §45.3's "never
 changes a running session" has one exception, OpenCode's removal (Step 272). Phasing: Step 271 comes
 before Step 210, and Step 272 after Steps 210 and 211 (Phase 21); 271 and 272 are in Phase 23.
+
+**Amendment (2026-12-09, Step 210, docs/DECISIONS.md): how a turn runs on pi.** What each runtime
+declares is one table (`internal/domain/agentruntime`), read by the control plane at dispatch and
+returned by each adapter's `Capabilities`. A session's runtime travels to the sandbox as
+`SESSION_CONFIG.agentRuntime` (absent means OpenCode), and every ready states the runtime the agent
+actually built its adapter for (`runtimeName`), which the control plane reads leniently and, from
+Step 210's second pull request, records per gen and gates dispatch on. Each pi process runs in a
+mode (`plan`, `build`, `sentinel_fix`): its tool allowlist, and Narvi's extension's flag, which
+reports ready in that mode before pi answers anything; a turn in another mode, on another session or
+with other keys starts a new process on the same session. Each process has a run directory of its
+own (`/run/narvi/pi/proc/<n>/`) and starts under a reaper of its own, the sandbox agent's binary as a
+child subreaper, which kills what pi left running once pi has exited. Narvi's extension stops every
+prompt-cache refresh, and usage reported outside a turn is a breach. Cost is one `step_finish` per
+assistant message, compaction summary and usage entry, unpriced (`usd` null) for a model pi's
+generated catalogue does not price. pi starts lazily, at the first prompt, its API keys fetched
+before every turn, after a boot-time preflight.
 
 ### 45.4 Phasing
 

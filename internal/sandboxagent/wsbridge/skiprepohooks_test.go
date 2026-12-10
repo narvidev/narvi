@@ -126,3 +126,52 @@ func TestReady_AdvertisesControlPlanePushOnlyWhenTold(t *testing.T) {
 		})
 	}
 }
+
+// TestReady_StatesTheRuntimeName: a Bridge told the runtime its agent
+// built an adapter for states it on every ready (technical plan §45.3);
+// one never told omits the key, as an agent that predates it does.
+func TestReady_StatesTheRuntimeName(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"pi", "opencode", ""} {
+		t.Run("name "+name, func(t *testing.T) {
+			t.Parallel()
+			ready := make(chan []byte, 1)
+			script := func(conn *websocket.Conn) {
+				frame, err := serverRead(conn, testWait)
+				if err != nil {
+					t.Errorf("read ready: %v", err)
+					return
+				}
+				ready <- frame
+				absorbForever(conn)
+			}
+			server := httptest.NewServer(&stepServer{steps: []func(*websocket.Conn){script}})
+			t.Cleanup(server.Close)
+
+			bridge := wsbridge.New(testSessionConfig(server.URL), "sbx-1", "test-agent-version", "test-image-digest", &spyHandler{},
+				testDialTimeout, testLongHeartbeat, testMinBackoff, testMaxBackoff)
+			if name != "" {
+				bridge.AdvertiseRuntimeName(name)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			wait := runInBackground(ctx, bridge)
+
+			var r struct {
+				RuntimeName *string `json:"runtimeName"`
+			}
+			if err := json.Unmarshal(waitChan(t, ready, testWait), &r); err != nil {
+				t.Fatalf("decode ready: %v", err)
+			}
+			switch {
+			case name != "" && (r.RuntimeName == nil || *r.RuntimeName != name):
+				t.Errorf("ready runtimeName = %v, want %q", r.RuntimeName, name)
+			case name == "" && r.RuntimeName != nil:
+				t.Errorf("ready runtimeName = %q, want it absent", *r.RuntimeName)
+			}
+			cancel()
+			if err := wait(); err != nil {
+				t.Errorf("Run() error = %v, want nil after ctx cancellation", err)
+			}
+		})
+	}
+}
