@@ -7,6 +7,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -16,6 +17,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
+	"github.com/narvidev/narvi/internal/app/modelcatalog"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/integrations"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
@@ -950,6 +954,80 @@ func ImageRuntimeIdentity(openCodeVersion string, pin piruntime.Pinned) string {
 // a test, so a pull request that bumps the pinned runtime also changes the
 // target, and is named as needing a live run.
 func DefaultOpenCodeRuntimeVersion() string { return defaultOpenCodeRuntimeVersion }
+
+// agentRuntimeDefaultEnvVarName is the env var Load reads for the agent
+// runtime every new session runs on (technical plan §45.3,
+// docs/DECISIONS.md): "opencode", the built-in default when unset, or
+// "pi". Resolved once at session creation into sessions.agent_runtime
+// (postgres.SessionStore.WithAgentRuntime), and never changed for that
+// session; a deployment that changes it changes only the sessions created
+// afterwards. A per-session choice, and the flip of the built-in default,
+// come later (§45.3).
+const agentRuntimeDefaultEnvVarName = "NARVI_AGENT_RUNTIME_DEFAULT"
+
+// piDefaultModelEnvVarName is the env var Load reads for the
+// "provider/model" a pi session's turn runs on when it names no model
+// (technical plan §45.3, docs/DECISIONS.md), sent to every pi sandbox
+// as SESSION_CONFIG.agentRuntime.defaultModel. Required when
+// NARVI_AGENT_RUNTIME_DEFAULT is pi; whenever it is set, pi's generated
+// catalogue (modelcatalog.PiCatalog) must list it, or Load refuses it, as
+// a pi sandbox's boot would.
+const piDefaultModelEnvVarName = "NARVI_PI_DEFAULT_MODEL"
+
+// InvalidAgentRuntimeDefaultError is returned when
+// NARVI_AGENT_RUNTIME_DEFAULT names no runtime this release knows.
+type InvalidAgentRuntimeDefaultError struct {
+	Value string
+}
+
+func (e *InvalidAgentRuntimeDefaultError) Error() string {
+	return fmt.Sprintf("%s=%q is not an agent runtime this release knows: set %q or %q, or leave it unset for %q",
+		agentRuntimeDefaultEnvVarName, e.Value, agentruntime.OpenCode, agentruntime.Pi, agentruntime.OpenCode)
+}
+
+// InvalidPiDefaultModelError is returned when NARVI_PI_DEFAULT_MODEL is
+// unset while the default runtime is pi, or names a model a pi sandbox
+// would refuse to boot with: one that is not "provider/model" as the
+// contract writes it, or one pi's generated catalogue does not list.
+type InvalidPiDefaultModelError struct {
+	Value  string
+	Reason string
+}
+
+func (e *InvalidPiDefaultModelError) Error() string {
+	if e.Value == "" {
+		return fmt.Sprintf("%s is required when %s=%s: %s", piDefaultModelEnvVarName, agentRuntimeDefaultEnvVarName, agentruntime.Pi, e.Reason)
+	}
+	return fmt.Sprintf("%s=%q: %s", piDefaultModelEnvVarName, e.Value, e.Reason)
+}
+
+// validatePiDefaultModel refuses a pi default model a pi sandbox would
+// refuse at boot (cmd/sandbox-agent's piDefaultModel): required when
+// required is set, and, whenever set, "provider/model" as
+// SESSION_CONFIG's contract writes it and listed in pi's generated
+// catalogue. The contract's own decoder checks the shape, so boot refuses
+// exactly what the sandbox's decode would.
+func validatePiDefaultModel(model string, required bool) error {
+	if model == "" {
+		if required {
+			return &InvalidPiDefaultModelError{Reason: "a pi session's turn that names no model runs on it, and a pi sandbox refuses to boot without one"}
+		}
+		return nil
+	}
+	doc, err := json.Marshal(map[string]string{"name": string(agentruntime.Pi), "defaultModel": model})
+	if err != nil {
+		return &InvalidPiDefaultModelError{Value: model, Reason: err.Error()}
+	}
+	var decoded sessionconfig.SessionConfigAgentRuntime
+	if err := json.Unmarshal(doc, &decoded); err != nil {
+		return &InvalidPiDefaultModelError{Value: model, Reason: "not a \"provider/model\" SESSION_CONFIG.agentRuntime.defaultModel admits: " + err.Error()}
+	}
+	provider, id, _ := strings.Cut(model, "/")
+	if _, listed := modelcatalog.PiDefaultLevel(provider, id); !listed {
+		return &InvalidPiDefaultModelError{Value: model, Reason: "pi's generated catalogue does not list it, so a pi sandbox would refuse to boot with it"}
+	}
+	return nil
+}
 
 // linearWebhookSecretEnvVarName, linearOAuthClientIDEnvVarName, and
 // linearOAuthClientSecretEnvVarName are the env vars Load reads for
@@ -2108,6 +2186,17 @@ type Config struct {
 	// piruntime.Pin()).
 	ImageRuntimeIdentity string
 
+	// AgentRuntimeDefault is the agent runtime every new session runs on
+	// (technical plan §45.3), read from NARVI_AGENT_RUNTIME_DEFAULT:
+	// agentruntime.OpenCode when unset, or agentruntime.Pi.
+	AgentRuntimeDefault agentruntime.Name
+
+	// PiDefaultModel is the "provider/model" a pi session's turn runs on
+	// when it names none, read from NARVI_PI_DEFAULT_MODEL: required when
+	// AgentRuntimeDefault is pi, and listed in pi's generated catalogue
+	// whenever set. Empty otherwise.
+	PiDefaultModel string
+
 	// LinearWebhookSecret, LinearOAuthClientID, and LinearOAuthClientSecret
 	// are §8.10's ("Linear ingress", §8.10) own Linear wiring, read from
 	// NARVI_LINEAR_WEBHOOK_SECRET / NARVI_LINEAR_CLIENT_ID /
@@ -2878,6 +2967,23 @@ func load(lookupEnv func(string) (string, bool)) (*Config, error) {
 	}
 	imageRuntimeIdentity := ImageRuntimeIdentity(openCodeRuntimeVersion, pin)
 
+	// Technical plan §45.3 (docs/DECISIONS.md): the runtime
+	// new sessions run on, and pi's default model. pi needs its pin, which
+	// piruntime.Pin above already requires of every deployment, and a
+	// default model its catalogue lists.
+	agentRuntimeDefault := agentruntime.OpenCode
+	if raw := getenv(agentRuntimeDefaultEnvVarName); raw != "" {
+		if agentruntime.Known(agentruntime.Name(raw)) {
+			agentRuntimeDefault = agentruntime.Name(raw)
+		} else {
+			errs = append(errs, &InvalidAgentRuntimeDefaultError{Value: raw})
+		}
+	}
+	piDefaultModel := getenv(piDefaultModelEnvVarName)
+	if err := validatePiDefaultModel(piDefaultModel, agentRuntimeDefault == agentruntime.Pi); err != nil {
+		errs = append(errs, err)
+	}
+
 	// All five Linear fields below (and both Slack fields further down) are
 	// required ONLY when their own ingress surface is enabled -- see the
 	// identical GitHub comment above this same pattern started with.
@@ -3116,6 +3222,8 @@ func load(lookupEnv func(string) (string, bool)) (*Config, error) {
 		RWXAccessToken:             rwxAccessToken,
 		OpenCodeRuntimeVersion:     openCodeRuntimeVersion,
 		ImageRuntimeIdentity:       imageRuntimeIdentity,
+		AgentRuntimeDefault:        agentRuntimeDefault,
+		PiDefaultModel:             piDefaultModel,
 
 		LinearWebhookSecret:     linearWebhookSecret,
 		LinearOAuthClientID:     linearOAuthClientID,
