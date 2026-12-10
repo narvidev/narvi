@@ -27,12 +27,12 @@ import (
 // row, which names github_pr_sessions.head_in_base (headInBaseMigration),
 // after workflow_advance_holds, which GetSessionActivityFacts reads, and
 // the review checkout's columns (reviewCheckoutGenMigration) -- and set to
-// the latest migration of turns (brokenContractMigration), past the
-// latest of sandboxes, so a statement that returns a whole turn row, as
+// the latest migration of turns and of sandboxes (agentRuntimeMigration,
+// which adds to both), so a statement that returns a whole turn row, as
 // ListTurnsForSession does, or comes to return a whole sandbox row, names
 // only columns that exist. A migration that adds a column to either table
 // moves it.
-const holdPlanLatestVersion = brokenContractMigration
+const holdPlanLatestVersion = agentRuntimeMigration
 
 const (
 	// holdReadMaxBuffers bounds what the re-review hold's read
