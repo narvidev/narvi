@@ -75,9 +75,9 @@ func (q *Queries) ClearSessionStopRequest(ctx context.Context, id pgtype.UUID) (
 
 const createSession = `-- name: CreateSession :one
 
-INSERT INTO sessions (title, spawn_source, created_by, repos, environment_id, provenance_tag, build_model_id, build_effort, parent_session_id, spawn_depth, epistemic_check_enabled, create_idempotency_key, create_request_sha256)
-VALUES ($1, $2, $3, COALESCE($4, '[]'::jsonb), $5, $6, $7, $8, $9, COALESCE($10, 0), $11, $12, $13)
-RETURNING id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at
+INSERT INTO sessions (title, spawn_source, created_by, repos, environment_id, provenance_tag, build_model_id, build_effort, parent_session_id, spawn_depth, epistemic_check_enabled, create_idempotency_key, create_request_sha256, agent_runtime)
+VALUES ($1, $2, $3, COALESCE($4, '[]'::jsonb), $5, $6, $7, $8, $9, COALESCE($10, 0), $11, $12, $13, $14)
+RETURNING id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime
 `
 
 type CreateSessionParams struct {
@@ -94,6 +94,7 @@ type CreateSessionParams struct {
 	EpistemicCheckEnabled *bool              `json:"epistemic_check_enabled"`
 	CreateIdempotencyKey  pgtype.UUID        `json:"create_idempotency_key"`
 	CreateRequestSha256   []byte             `json:"create_request_sha256"`
+	AgentRuntime          *string            `json:"agent_runtime"`
 }
 
 // Queries backing SessionStore (§4.3). Just enough to prove the pipeline
@@ -147,6 +148,12 @@ type CreateSessionParams struct {
 // together or not at all (the table's own CHECK), and a second insert by
 // the same creator with the same key fails with 23505 on
 // sessions_create_idempotency_key_uniq.
+//
+// agent_runtime (technical plan §45.3, migrations/000190) is the session's
+// agent runtime, resolved once here and never changed. Every caller goes
+// through postgres.SessionStore.Create, which sets it from the store's
+// configured default (NARVI_AGENT_RUNTIME_DEFAULT) whatever the caller
+// passed, so no creation path inserts a session without one.
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error) {
 	row := q.db.QueryRow(ctx, createSession,
 		arg.Title,
@@ -162,6 +169,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 		arg.EpistemicCheckEnabled,
 		arg.CreateIdempotencyKey,
 		arg.CreateRequestSha256,
+		arg.AgentRuntime,
 	)
 	var i Session
 	err := row.Scan(
@@ -188,12 +196,13 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 		&i.CreateIdempotencyKey,
 		&i.CreateRequestSha256,
 		&i.StopRequestedAt,
+		&i.AgentRuntime,
 	)
 	return i, err
 }
 
 const getSession = `-- name: GetSession :one
-SELECT id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at FROM sessions
+SELECT id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime FROM sessions
 WHERE id = $1
 `
 
@@ -224,6 +233,7 @@ func (q *Queries) GetSession(ctx context.Context, id pgtype.UUID) (Session, erro
 		&i.CreateIdempotencyKey,
 		&i.CreateRequestSha256,
 		&i.StopRequestedAt,
+		&i.AgentRuntime,
 	)
 	return i, err
 }
@@ -593,7 +603,7 @@ func (q *Queries) GetSessionActorEpochForUpdate(ctx context.Context, id pgtype.U
 }
 
 const getSessionByCreateIdempotencyKey = `-- name: GetSessionByCreateIdempotencyKey :one
-SELECT id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at FROM sessions
+SELECT id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime FROM sessions
 WHERE created_by = $1 AND create_idempotency_key = $2
 `
 
@@ -634,6 +644,7 @@ func (q *Queries) GetSessionByCreateIdempotencyKey(ctx context.Context, arg GetS
 		&i.CreateIdempotencyKey,
 		&i.CreateRequestSha256,
 		&i.StopRequestedAt,
+		&i.AgentRuntime,
 	)
 	return i, err
 }
@@ -688,7 +699,7 @@ func (q *Queries) ListChildSessionIDs(ctx context.Context, parentSessionID pgtyp
 }
 
 const listFailedSessions = `-- name: ListFailedSessions :many
-SELECT id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at FROM sessions
+SELECT id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime FROM sessions
 WHERE status = 'failed' AND NOT archived
 ORDER BY updated_at DESC
 LIMIT $1
@@ -743,6 +754,7 @@ func (q *Queries) ListFailedSessions(ctx context.Context, limit int32) ([]Sessio
 			&i.CreateIdempotencyKey,
 			&i.CreateRequestSha256,
 			&i.StopRequestedAt,
+			&i.AgentRuntime,
 		); err != nil {
 			return nil, err
 		}
@@ -832,7 +844,7 @@ func (q *Queries) ListSessionOutcomeCountsInWindow(ctx context.Context, createdA
 }
 
 const listSessions = `-- name: ListSessions :many
-SELECT s.id, s.title, s.status, s.failure_reason, s.archived, s.spawn_source, s.created_by, s.created_at, s.updated_at, s.actor_epoch, s.repos, s.opencode_conversation_id, s.environment_id, s.provenance_tag, s.intent_decision, s.build_model_id, s.parent_session_id, s.spawn_depth, s.build_effort, s.epistemic_check_enabled, s.create_idempotency_key, s.create_request_sha256, s.stop_requested_at, sb.status AS sandbox_status FROM sessions s
+SELECT s.id, s.title, s.status, s.failure_reason, s.archived, s.spawn_source, s.created_by, s.created_at, s.updated_at, s.actor_epoch, s.repos, s.opencode_conversation_id, s.environment_id, s.provenance_tag, s.intent_decision, s.build_model_id, s.parent_session_id, s.spawn_depth, s.build_effort, s.epistemic_check_enabled, s.create_idempotency_key, s.create_request_sha256, s.stop_requested_at, s.agent_runtime, sb.status AS sandbox_status FROM sessions s
 LEFT JOIN sandboxes sb ON sb.session_id = s.id
 WHERE NOT s.archived
   AND (
@@ -908,6 +920,7 @@ func (q *Queries) ListSessions(ctx context.Context, arg ListSessionsParams) ([]L
 			&i.Session.CreateIdempotencyKey,
 			&i.Session.CreateRequestSha256,
 			&i.Session.StopRequestedAt,
+			&i.Session.AgentRuntime,
 			&i.SandboxStatus,
 		); err != nil {
 			return nil, err
@@ -1085,7 +1098,7 @@ const updateSessionConversationID = `-- name: UpdateSessionConversationID :one
 UPDATE sessions
 SET opencode_conversation_id = $2, updated_at = now()
 WHERE id = $1
-RETURNING id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at
+RETURNING id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime
 `
 
 type UpdateSessionConversationIDParams struct {
@@ -1126,6 +1139,7 @@ func (q *Queries) UpdateSessionConversationID(ctx context.Context, arg UpdateSes
 		&i.CreateIdempotencyKey,
 		&i.CreateRequestSha256,
 		&i.StopRequestedAt,
+		&i.AgentRuntime,
 	)
 	return i, err
 }
@@ -1163,7 +1177,7 @@ const updateSessionStatus = `-- name: UpdateSessionStatus :one
 UPDATE sessions
 SET status = $2, failure_reason = $3, updated_at = now()
 WHERE id = $1
-RETURNING id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at
+RETURNING id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime
 `
 
 type UpdateSessionStatusParams struct {
@@ -1203,6 +1217,7 @@ func (q *Queries) UpdateSessionStatus(ctx context.Context, arg UpdateSessionStat
 		&i.CreateIdempotencyKey,
 		&i.CreateRequestSha256,
 		&i.StopRequestedAt,
+		&i.AgentRuntime,
 	)
 	return i, err
 }

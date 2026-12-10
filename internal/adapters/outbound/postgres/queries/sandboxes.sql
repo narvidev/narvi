@@ -467,6 +467,28 @@ SET ready_seq = ready_seq + 1,
     updated_at = now()
 WHERE session_id = sqlc.arg('session_id') AND gen = sqlc.arg('gen')::integer;
 
+-- name: RecordReadyRuntimeName :execrows
+-- Technical plan §45.3 (migrations/000190, docs/DECISIONS.md): records the
+-- runtime gen $gen's agent stated in its ready
+-- (ready.runtimeName, read leniently by sessionactor's reportedRuntimeName),
+-- NULL when it stated none -- an agent built before contracts 1.38.0, which
+-- runs OpenCode -- or one outside the contract's pattern, never a name the
+-- control plane holds. The first ready of a gen records it, and a later
+-- ready of that gen changes nothing: an agent builds its runtime once, at
+-- boot, and anything else holding the gen's bearer could send a ready. A
+-- name recorded for an earlier gen is replaced. handleSandboxEvent
+-- (sandboxevent.go) calls it beside RecordSandboxReady, in the transaction
+-- that stores the ready. Guarded on gen like RecordSandboxReady: a ready of
+-- any other gen records nothing. Reports the rows it wrote: 1 when it
+-- recorded the gen's statement.
+UPDATE sandboxes
+SET ready_runtime_name = sqlc.narg('runtime_name')::text,
+    ready_runtime_name_gen = gen,
+    updated_at = now()
+WHERE session_id = sqlc.arg('session_id')
+  AND gen = sqlc.arg('gen')::integer
+  AND ready_runtime_name_gen IS DISTINCT FROM gen;
+
 -- name: TightenSandboxLifetimeDeadline :execrows
 -- Technical plan §35.2 (migrations/000162_sandbox_lifetime_deadline.up.sql):
 -- the exact value a sandbox-agent reports on a ready or heartbeat of gen

@@ -90,12 +90,16 @@ const (
 	// replaced gen (§30.4): its agent cannot push through the control
 	// plane, and its own warning announced the loss.
 	LineageCausePushRetired LineageCause = "push_retired"
+	// LineageCauseRuntimeRetired: the runtime gate retired the replaced gen
+	// (§45.3): its agent runs another runtime than its session names, and
+	// its own warning announced the loss.
+	LineageCauseRuntimeRetired LineageCause = "runtime_retired"
 )
 
 // IsRetirement reports whether c is the cause a retirement records with
 // the mark it sets on the gen it retires.
 func (c LineageCause) IsRetirement() bool {
-	return c == LineageCauseCheckoutRetired || c == LineageCauseHooksRetired || c == LineageCausePushRetired
+	return c == LineageCauseCheckoutRetired || c == LineageCauseHooksRetired || c == LineageCausePushRetired || c == LineageCauseRuntimeRetired
 }
 
 // LineageFacts is what DecideFreshLineage decides on, read in the claim's

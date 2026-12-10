@@ -99,3 +99,19 @@ func TestReasonExplanation_ReviewCheckout(t *testing.T) {
 		}
 	}
 }
+
+// TestReasonExplanation_RuntimeCapability pins the sentence a review check
+// closed by the dispatch refusal of a capability its session's runtime does
+// not declare adds (technical plan §45.2): that the review was not run with
+// fewer guarantees, where the capability is named, and what lifts it.
+func TestReasonExplanation_RuntimeCapability(t *testing.T) {
+	got := ComputeOutputWithReason(PhaseTerminalNotAssessed, NotAssessedRuntimeCapability)
+	for _, want := range []string{"agent runtime that does not declare a capability a review needs", "not run with fewer guarantees", "The session names the capability", "default runtime to one that declares it"} {
+		if !strings.Contains(got.Summary, want) {
+			t.Errorf("summary = %q, want it to contain %q", got.Summary, want)
+		}
+	}
+	if NotAssessedRuntimeCapability != "runtime_capability" {
+		t.Errorf("NotAssessedRuntimeCapability = %q, want runtime_capability", NotAssessedRuntimeCapability)
+	}
+}

@@ -114,7 +114,7 @@ func (a *Actor) enqueueReviewCheckRunning(ctx context.Context, tx pgx.Tx, turn s
 // review_verdicts insert), and publishing NotAssessed on top of it here
 // would be racing an accurate result with an inaccurate one for the
 // exact same attempt. reason is why the attempt ended, when this actor
-// refused it itself (refusePersonalLinkOnly, credentialgate.go); empty
+// refused it itself (refuseAtDispatch, dispatchrefusal.go); empty
 // for every attempt that ran.
 func (a *Actor) enqueueReviewCheckNotAssessed(ctx context.Context, tx pgx.Tx, processing sqlcgen.Turn, reason reviewcheck.NotAssessedReason) error {
 	assessed, err := a.stores.reviewVerdict.WithTx(tx).ExistsForAttempt(ctx, processing.ID)

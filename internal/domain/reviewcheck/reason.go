@@ -65,6 +65,13 @@ const (
 	// sandbox image needs rebuilding with a current one.
 	NotAssessedRepoHooksUnsupported NotAssessedReason = "repo_hooks_unsupported"
 
+	// NotAssessedRuntimeCapability means the review was not run because
+	// its session's agent runtime does not declare a capability a review
+	// needs (technical plan §45.2, internal/domain/agentruntime): the turn
+	// was refused at dispatch, naming the capability and the runtime,
+	// rather than run with fewer guarantees.
+	NotAssessedRuntimeCapability NotAssessedReason = "runtime_capability"
+
 	// NotAssessedNoVerdict means the review ran and completed without
 	// posting its verdict, and was then failed for it (technical plan
 	// §36.2's backstop): after the one follow-up that asked for the verdict
@@ -106,6 +113,9 @@ var notAssessedExplanations = map[NotAssessedReason]string{
 	NotAssessedRepoHooksUnsupported: "The review's sandbox runs an agent too old to boot without the repository's hooks, " +
 		"which a review of a pull request whose head is not in its base repository requires, so the review was not run. " +
 		"Rebuild the sandbox image so it carries a current agent, then request the review again.",
+	NotAssessedRuntimeCapability: "The review's session runs on an agent runtime that does not declare a capability a review needs, " +
+		"so the review was not run with fewer guarantees. The session names the capability; an administrator can set the " +
+		"deployment's default runtime to one that declares it.",
 	NotAssessedNoVerdict: "The review ran but ended without posting its verdict, so it counts as not completed. " +
 		"Requesting the review again runs it anew.",
 	NotAssessedSpendCap: "The review ran but ended without posting its verdict, and this session has reached its spend cap, " +

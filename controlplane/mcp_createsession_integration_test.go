@@ -186,6 +186,7 @@ func sdkCreateSession(t *testing.T, rig *oauthRouterRig) {
 	if rest["spawnSource"] != "web" {
 		t.Fatalf("REST create by cookie recorded %v, want web", rest["spawnSource"])
 	}
+	restID := rest["id"]
 	for _, differs := range []string{"id", "createdAt", "updatedAt", "spawnSource"} {
 		delete(got, differs)
 		delete(rest, differs)
@@ -222,6 +223,45 @@ func sdkCreateSession(t *testing.T, rig *oauthRouterRig) {
 	}
 	if detail.SpawnSource != "mcp" || detail.MCP.GrantID != rig.grantOf(ctx, t, flow.member.ID) || detail.MCP.ClientID != flow.client.ClientId {
 		t.Fatalf("audit detail = %s, want spawn_source mcp and the member's grant and client", raw)
+	}
+	// Technical plan §45.3: a deployment that sets no default runtime
+	// records OpenCode on every session, over MCP and by cookie alike.
+	assertCreatedRuntime(ctx, t, rig, "opencode", id, restID)
+}
+
+// sdkCreateSessionRuntime is TestOAuth_ProductionRouter's
+// CreateSession_RecordsTheDeploymentRuntime_SDKClient (technical plan
+// §45.3): on a router whose deployment default is pi, a session a member
+// creates over MCP and one created by their cookie both record pi -- the
+// configured default reaches the one store every creation path inserts
+// through.
+func sdkCreateSessionRuntime(t *testing.T, rig *oauthRouterRig) {
+	ctx := oauthTestCtx(t)
+	flow := rig.connectSDKClient(ctx, t, nil)
+	res, err := callCreate(ctx, flow.session, "plan the change", "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d")
+	if err != nil || res.IsError {
+		t.Fatalf("CallTool narvi_create_session: res %+v err %v", res, err)
+	}
+	got, _ := structured(t, res)
+	var rest map[string]any
+	if status := rig.doJSON(t, http.MethodPost, "/api/sessions", restCreateBody("plan the change", "8b9c0d1e-2f3a-4b4c-9d5e-6f7a8b9c0d1e"), &rest, flow.cookie); status != http.StatusCreated {
+		t.Fatalf("REST create by cookie: status %d body %v", status, rest)
+	}
+	assertCreatedRuntime(ctx, t, rig, "pi", got["id"], rest["id"])
+}
+
+// assertCreatedRuntime fails unless every session ids names records want
+// as its agent runtime.
+func assertCreatedRuntime(ctx context.Context, t *testing.T, rig *oauthRouterRig, want string, ids ...any) {
+	t.Helper()
+	for _, id := range ids {
+		var runtime *string
+		if err := rig.pool.QueryRow(ctx, `SELECT agent_runtime FROM sessions WHERE id = $1`, id).Scan(&runtime); err != nil {
+			t.Fatalf("read session %v's runtime: %v", id, err)
+		}
+		if runtime == nil || *runtime != want {
+			t.Fatalf("session %v records runtime %v, want %q", id, runtime, want)
+		}
 	}
 }
 

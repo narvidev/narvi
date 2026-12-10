@@ -466,6 +466,11 @@ func (a *Actor) assembleSessionConfigWithClaim(
 	controlPlaneWsURL := strings.TrimSuffix(wsBase, "/") + "/sessions/" + sessionID + "/ws?type=sandbox"
 
 	return sessionconfig.SessionConfig{
+		// AgentRuntime (technical plan §45.3, runtimegate.go): the
+		// session's runtime and pi's default model, for a pi session
+		// only; absent for an OpenCode session, as from every control
+		// plane before the key, so its document is unchanged.
+		AgentRuntime:      a.sessionConfigAgentRuntime(sessionRow),
 		BootMode:          bootMode,
 		ControlPlaneWsUrl: controlPlaneWsURL,
 		CorrelationId:     nil,

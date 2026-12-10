@@ -4254,11 +4254,11 @@ export interface TurnFacts {
    */
   reminder: boolean;
   /**
-   * The agent runtime the turn was dispatched to, recorded at dispatch. Null when the turn ended without being dispatched. OTel attribute: narvi.runtime.name.
+   * The agent runtime the turn was dispatched to, recorded at dispatch. Null when the turn ended without being dispatched, or dispatched before migration 000190, or dispatched by a control plane that predates migration 000190 (during a rolling deploy, or after a rollback that keeps the columns). OTel attribute: narvi.runtime.name.
    */
   runtimeName: string | null;
   /**
-   * That runtime's version as pinned at dispatch (§45.3), never a version the sandbox reports. Null when the turn ended without being dispatched, or no version was pinned for its runtime. OTel attribute: narvi.runtime.version.
+   * That runtime's version as pinned at dispatch (§45.3), never a version the sandbox reports. Null when the turn ended without being dispatched, or dispatched before migration 000190, or dispatched by a control plane that predates migration 000190 (during a rolling deploy, or after a rollback that keeps the columns), or no version was pinned for its runtime. OTel attribute: narvi.runtime.version.
    */
   runtimeVersion: string | null;
   /**
