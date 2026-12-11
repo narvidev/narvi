@@ -972,6 +972,8 @@ Fires when a review verdict (§8.2) contains a finding from the test-coverage se
 ### 17.2 Fix session
 On trigger, the review session spawns a child session (existing mechanism, §14.4 v2 — `parent_session_id`/`spawn_depth`) in the origin PR's own environment (full access — sentinel fixes touch test/doc files, never a scoped prototyping environment), pre-loaded with the origin diff and the specific sentinel finding(s), started directly in build mode (no plan-mode gate: this is mechanical remediation, not a design decision, and the safety net is downstream, §17.4). It pushes a branch and opens a PR **against the origin PR's own branch, not `main`** — a stacked PR, since the fix has to apply on top of the code it's fixing, and the origin PR hasn't merged yet when this happens. The child session's write/edit tool capability is additionally restricted server-side to test/doc path patterns — a capability restriction enforced at the `AgentRuntime`/sandbox-session level (§4.2, §7), distinct from §14.1's `path_scope` (which restricts what's physically on disk via git, not what a present file's own tool calls may target) — defense in depth alongside §17.4's post-hoc diff-scope check, never a prompt-only instruction to "only touch tests and docs."
 
+**The restriction on each runtime (amendment, 2026-12-10, Step 210).** The test and doc patterns are one list, `piruntime.SentinelFixEditPatterns` (`**/*_test.go`, `**/testdata/**`, `docs/**`, `**/*.md`, `**/*.mdx`, each relative to a repository). On OpenCode it configures the session's `sentinel-fix` agent, whose `edit` permission allows those patterns and denies the rest. On pi it is rendered beside Narvi's extension, whose `tool_call` check holds `edit` and `write` in the sentinel fix's mode, its sub-agents' included, inside the workspace with symlinks followed, and fails closed (§45.3). Neither restricts bash, and on pi the check is check-then-write: a bash call running beside the edit can swap a symlink between the check and the write. §17.4's diff-scope check, a separate implementation, stays the authority.
+
 **Registering the pair as a real GitHub stack (amendment — GitHub has since made stacking a first-class server-side object; registering the pair makes the relationship above legible to it).** Once the fix PR exists, register it together with the origin PR as a stack: `POST /repos/{owner}/{repo}/stacks` with `pull_requests: [originPR, fixPR]` (bottom to top; two members, well inside the endpoint's own 100-PR ceiling). This is necessarily a **second** call, made only after both pull requests already exist — the endpoint groups pre-existing pull requests into a stack, it does not create them, and the origin PR was opened by its own independent flow (Step 21, `pushpr.go`) before this feature's trigger (§17.1) ever fires. A `404` (§17.6 discusses what that means for a given repository) or any other failure from this call is logged and otherwise ignored — it never fails the fix-session flow, and both pull requests stay open and correctly based on each other regardless of whether this call succeeds.
 
 Registering the pair is **not**, however, a cosmetic layer on top of an otherwise-unaffected merge path — GitHub's own documentation is explicit that it is not: "Merging a stacked pull request requires the Stacks API. The legacy pull request merge endpoints can't merge a stack" (docs.github.com/en/pull-requests/tutorials/roll-out-stacked-prs, fetched 2026-07-31). Once this call succeeds, the origin and fix PRs are real stack members, and per that same constraint, merging either of them now requires the Stacks API, not the legacy endpoint. §17.4's system-initiated merge (below) and §21.2's auto-merge both reuse the plan's one existing, generic merge call path unchanged, and neither is Stacks-API-aware. **This is a gap this amendment introduces and does not close — an open item for whoever implements Step 48:** either give §17.4/§21.2's merge call Stacks-API awareness for a PR carrying stack context, or hold this registration call until they do; registering the pair here and then merging through the unmodified legacy path would, per GitHub's own stated constraint, simply fail.
@@ -11708,6 +11710,24 @@ ends while its sub-agent runs, or the turn's stop, aborts and stops it, the spen
 flight reported recorded unpriced; the turn's `execution_complete` waits for every sub-agent to exit,
 up to `PiSubAgentDrainTimeout`, then kills what is left and records its spend. pi then declares
 `sub_tasks`; a review still needs the verdict tool and the review sub-agents (Phase 24).
+
+**Amendment (2026-12-10, Step 210's fourth pull request): the sentinel fix's path check on pi
+(§17.2).** §17.2's patterns are one Go list, `piruntime.SentinelFixEditPatterns`, which the OpenCode
+adapter references until Step 272 and `make pi-extension-data` renders beside the extension as
+`sentinel-fix-paths.json`; CI regenerates it and fails on a difference. In `sentinel_fix` mode, the
+primary's and every sub-agent's, the extension's `tool_call` check holds `edit` and `write`. A path
+that is missing, holds a NUL, or, after pi's own normalisation (Unicode spaces made plain, one
+leading `@` stripped), starts with `~` or `file:` is refused outright. Any other is resolved against
+the workspace as pi resolves it, its deepest existing ancestor through `realpath`, and refused when
+it lands outside the workspace, when an ancestor exists but does not resolve (a dangling symlink, a
+loop), or when no pattern matches its real path relative to the workspace or to the repository
+holding it. Anything the check cannot decide, an unreadable list included, blocks the call with its
+reason. The patterns' grammar is closed (`**` segments, `*` within a segment, literals): the
+extension's matcher and a Go statement of it agree on one shared table, and every path that table
+allows is a test or doc path to §17.4's merge gate too. Build and plan mode are not held by it, and
+bash stays allowed, as on OpenCode. pi then declares `sentinel_fix_restriction`, so a sentinel fix's
+turns, refused at dispatch on pi until then, run there. A guard, and check-then-write; §17.4 stays
+the authority.
 
 ### 45.4 Phasing
 
