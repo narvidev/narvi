@@ -1,0 +1,10 @@
+{
+  "generatedBy": "piruntime.SentinelFixEditPatterns, by make pi-extension-data; never edit by hand",
+  "patterns": [
+    "**/*_test.go",
+    "**/testdata/**",
+    "docs/**",
+    "**/*.md",
+    "**/*.mdx"
+  ]
+}

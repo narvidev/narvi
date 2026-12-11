@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -404,9 +405,43 @@ func TestStartTurn_ProcessReuse(t *testing.T) {
 	}
 }
 
-// TestStartTurn_RefusedBeforeAnythingIsSent: a capability pi does not
-// declare, a model pi refuses, a prompt queued or handled, each end the
-// turn failed naming why; the capability refusal starts no process.
+// TestStartTurn_SentinelFixRunsInItsMode: pi declares
+// sentinel_fix_restriction, so a sentinel fix's turn is no longer refused:
+// it runs in a process of mode sentinel_fix holding the build tools, where
+// Narvi's extension holds edit and write to the test and doc patterns
+// (TestRealPi_SentinelBlocks); its plan-mode turn runs in plan mode, plan
+// winning as on OpenCode.
+func TestStartTurn_SentinelFixRunsInItsMode(t *testing.T) {
+	r := newFakeRig(t, okScript, func(c *Config) { c.CapabilityRestricted = true })
+	for _, step := range []struct {
+		name     string
+		planMode bool
+		mode     piruntime.Mode
+	}{
+		{"a sentinel fix's turn", false, piruntime.ModeSentinelFix},
+		{"its plan-mode turn", true, piruntime.ModePlan},
+	} {
+		cmd := turnCmd(nil)
+		cmd.PlanMode = step.planMode
+		events, _, err := r.run(context.Background(), t, cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ec := lastComplete(t, events); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+			t.Fatalf("%s: execution_complete = %+v (%v), want completed", step.name, ec, ec.Reason)
+		}
+		procs := r.procs()
+		last := procs[len(procs)-1]
+		tools, _ := piruntime.ToolsFor(step.mode)
+		if last.cfg.Profile.Mode != step.mode || !slices.Equal(last.cfg.Profile.Tools, tools) {
+			t.Errorf("%s: process mode %s tools %v, want %s %v", step.name, last.cfg.Profile.Mode, last.cfg.Profile.Tools, step.mode, tools)
+		}
+	}
+}
+
+// TestStartTurn_RefusedBeforeAnythingIsSent: a model pi refuses, a prompt
+// queued or handled, each end the turn failed naming why; a turn naming no
+// model starts no process.
 func TestStartTurn_RefusedBeforeAnythingIsSent(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -415,7 +450,6 @@ func TestStartTurn_RefusedBeforeAnythingIsSent(t *testing.T) {
 		reason string
 		spawns int
 	}{
-		{"a sentinel fix", func(c *Config) { c.CapabilityRestricted = true }, nil, "this session's runtime `pi` does not declare `sentinel_fix_restriction`", 0},
 		{"no model", func(c *Config) { c.DefaultModel = "" }, nil, "names no provider/model", 0},
 		{"a refused model", nil, func(f *fakeProc) { f.setModelErr = errors.New("Model not found") }, "model anthropic/claude-haiku-4-5 at effort \"\" was refused", 1},
 		{"a queued prompt", nil, func(f *fakeProc) { f.disposition = "queued" }, reasonQueued, 1},
