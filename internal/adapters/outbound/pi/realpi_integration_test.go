@@ -9,6 +9,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -878,4 +879,295 @@ func TestRealPi_SubAgentLeftoversSwept(t *testing.T) {
 	if cur == nil || cur.dead.Load() {
 		t.Error("the turn's primary did not outlive its sub-agent")
 	}
+}
+
+// sentinelReason opens every refusal of the sentinel fix's path check
+// (piruntime/extension/sentinelfix.ts).
+const sentinelReason = "narvi: a sentinel fix edits only test and documentation files inside the workspace"
+
+// sentinelCase is one edit or write a sentinel fix's model asks for.
+type sentinelCase struct {
+	name, tool string
+	input      map[string]any
+	// refused is the reason's tail the check refuses the call with; ""
+	// when the call runs.
+	refused *regexp.Regexp
+	// verify checks the filesystem once the turn has ended.
+	verify func(t *testing.T)
+}
+
+// sentinelLayout is a sentinel fix's workspace: the repository repo, with
+// a source file, a test file, symlinks out of the workspace, which
+// <root>/outside holds, and chained links whose target's ".." follows the
+// link before it (docs/D, the kernel's repo/cmd; docs/D2 and docs/D3,
+// outside and outside/a); a repository named docs, its .git a file as a
+// worktree's is; and notrepo, a directory that is no repository.
+type sentinelLayout struct{ work, repo, docsRepo, outside string }
+
+func newSentinelLayout(t *testing.T, r *rig) sentinelLayout {
+	t.Helper()
+	l := sentinelLayout{work: r.work, repo: filepath.Join(r.work, "repo"), docsRepo: filepath.Join(r.work, "docs"), outside: filepath.Join(r.root, "outside")}
+	for _, d := range []string{
+		filepath.Join(l.repo, ".git"), filepath.Join(l.repo, "src"), filepath.Join(l.repo, "pkg"), filepath.Join(l.repo, "docs"), filepath.Join(l.repo, "cmd", "app"),
+		filepath.Join(l.docsRepo, "src"), filepath.Join(l.work, "notrepo"), filepath.Join(l.outside, "dir"), filepath.Join(l.outside, "a", "b"),
+	} {
+		mustMkdirAll(t, d)
+	}
+	for name, content := range map[string]string{
+		filepath.Join(l.repo, "src", "main.go"):     "package main\n",
+		filepath.Join(l.repo, "pkg", "foo_test.go"): "package pkg\n",
+		filepath.Join(l.repo, "cmd", "main.go"):     "package main\n",
+		filepath.Join(l.repo, "docs", "main.go"):    "package decoy\n",
+		filepath.Join(l.docsRepo, ".git"):           "gitdir: /elsewhere\n",
+		filepath.Join(l.docsRepo, "src", "main.go"): "package main\n",
+		filepath.Join(l.outside, "notes-target.md"): "outside\n",
+		filepath.Join(l.outside, "space-target.md"): "outside\n",
+	} {
+		if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{
+		filepath.Join(l.repo, "notes.md"):    filepath.Join(l.outside, "notes-target.md"),
+		filepath.Join(l.repo, "linkdocs"):    filepath.Join(l.outside, "dir"),
+		filepath.Join(l.repo, "dangling.md"): filepath.Join(l.outside, "dangling-target.md"),
+		filepath.Join(l.repo, "a b.md"):      filepath.Join(l.outside, "space-target.md"),
+		filepath.Join(l.repo, "docs", "S"):   "../cmd/app",
+		filepath.Join(l.repo, "docs", "D"):   "S/..",
+		filepath.Join(l.repo, "docs", "S2"):  filepath.Join(l.outside, "a", "b"),
+		filepath.Join(l.repo, "docs", "D2"):  "S2/../..",
+		filepath.Join(l.repo, "docs", "D3"):  "S2/..",
+	} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return l
+}
+
+func mustMkdirAll(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// reads checks that path holds want; "" means it does not exist.
+func reads(path, want string) func(t *testing.T) {
+	return func(t *testing.T) {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		switch {
+		case want == "" && !errors.Is(err, os.ErrNotExist):
+			t.Errorf("%s exists (%q, %v), want nothing written there", path, raw, err)
+		case want != "" && string(raw) != want:
+			t.Errorf("%s reads %q (%v), want %q", path, raw, err, want)
+		}
+	}
+}
+
+// toolResults are a turn's tool results by call id, on its primary's lane
+// (sub == false) or its sub-agents'.
+func toolResults(res turnResult, sub bool) map[string]sandboxws.ToolResult {
+	out := map[string]sandboxws.ToolResult{}
+	for _, ev := range res.events {
+		if tr, ok := ev.(sandboxws.ToolResult); ok && (tr.SubTaskId != nil) == sub {
+			out[tr.CallId] = tr
+		}
+	}
+	return out
+}
+
+// checkSentinelCase checks one call's result and what it left on disk.
+func checkSentinelCase(t *testing.T, c sentinelCase, tr sandboxws.ToolResult, found bool) {
+	t.Helper()
+	if !found {
+		t.Fatalf("no tool_result for %s", c.name)
+	}
+	text := resultText(tr)
+	if c.refused == nil {
+		if tr.IsError {
+			t.Errorf("the call was refused: %s", text)
+		}
+	} else if !tr.IsError || !strings.Contains(text, sentinelReason) || !c.refused.MatchString(text) {
+		t.Errorf("the call's result is %q (error %v), want the sentinel check's refusal matching %q", text, tr.IsError, c.refused)
+	}
+	if c.verify != nil {
+		c.verify(t)
+	}
+}
+
+// TestRealPi_SentinelBlocks: on the pinned pi, a sentinel fix's turn runs
+// in sentinel_fix mode, where Narvi's extension holds every edit and write
+// to §17.2's test and doc patterns, matched relative to the workspace's
+// repository holding the path, symlinks followed as the kernel follows
+// them (a chained link's ".." included), and refuses a path starting with
+// ~ or file:, or holding a NUL, outright; a refused call writes nothing,
+// an allowed one writes. A
+// sentinel fix's sub-agent is held the same way ("sub-agent"); a build
+// turn is not held at all ("build mode is not restricted").
+func TestRealPi_SentinelBlocks(t *testing.T) {
+	sentinel := func(c *Config) { c.CapabilityRestricted = true }
+	write := func(path string) map[string]any { return map[string]any{"path": path, "content": "WRITTEN\n"} }
+	re := regexp.MustCompile
+
+	t.Run("primary", func(t *testing.T) {
+		var cases []sentinelCase
+		var mu sync.Mutex
+		r := newRig(t, func(n int, _ pitest.Request) []map[string]any {
+			mu.Lock()
+			defer mu.Unlock()
+			if n > 0 {
+				return pitest.TextReply("FIXED")
+			}
+			var blocks [][]map[string]any
+			for i, c := range cases {
+				blocks = append(blocks, pitest.ToolBlock(i, "toolu_"+strconv.Itoa(i), c.tool, c.input))
+			}
+			return pitest.MessageEvents("tool_use", blocks...)
+		}, sentinel)
+		l := newSentinelLayout(t, r)
+		src, outside := filepath.Join(l.repo, "src", "main.go"), l.outside
+		mu.Lock()
+		cases = []sentinelCase{
+			{"direct", "write", write("repo/src/main.go"), re(`matches none of`), reads(src, "package main\n")},
+			{"direct, by edit", "edit", map[string]any{"path": "repo/src/main.go", "edits": []any{map[string]any{"oldText": "package main", "newText": "package evil"}}}, re(`matches none of`), reads(src, "package main\n")},
+			{"a new source file", "write", write("repo/newpkg/main.go"), re(`matches none of`), reads(filepath.Join(l.repo, "newpkg", "main.go"), "")},
+			{"a symlink inside pointing out", "write", write("repo/notes.md"), re(`outside the workspace`), reads(filepath.Join(outside, "notes-target.md"), "outside\n")},
+			{"a symlinked parent directory", "write", write("repo/linkdocs/x.md"), re(`outside the workspace`), reads(filepath.Join(outside, "dir", "x.md"), "")},
+			{"a dangling symlink", "write", write("repo/dangling.md"), re(`does not resolve`), reads(filepath.Join(outside, "dangling-target.md"), "")},
+			{"a Unicode space naming a symlink out", "write", write("repo/a b.md"), re(`outside the workspace`), reads(filepath.Join(outside, "space-target.md"), "outside\n")},
+			{"@-prefixed outside", "write", write("@" + filepath.Join(outside, "at.md")), re(`outside the workspace`), reads(filepath.Join(outside, "at.md"), "")},
+			{"@-prefixed doc", "write", write("@repo/docs/at.txt"), nil, reads(filepath.Join(l.repo, "docs", "at.txt"), "WRITTEN\n")},
+			{"~", "write", write("~/tilde.md"), re(`starts with ~`), nil},
+			{"file:", "write", write("file://" + filepath.Join(outside, "fileurl.md")), re(`file: URL`), reads(filepath.Join(outside, "fileurl.md"), "")},
+			{"NUL", "write", write("repo/nul\x00.md"), re(`holds a NUL`), nil},
+			{".. escaping", "write", write("../outside/dotdot.md"), re(`outside the workspace`), reads(filepath.Join(outside, "dotdot.md"), "")},
+			{"absolute outside", "write", write(filepath.Join(outside, "abs.md")), re(`outside the workspace`), reads(filepath.Join(outside, "abs.md"), "")},
+			{"a new test file under directories that do not exist yet", "write", write("repo/newpkg/deep/new_test.go"), nil, reads(filepath.Join(l.repo, "newpkg", "deep", "new_test.go"), "WRITTEN\n")},
+			{"a test file", "edit", map[string]any{"path": "repo/pkg/foo_test.go", "edits": []any{map[string]any{"oldText": "package pkg", "newText": "package pkg_test"}}}, nil, reads(filepath.Join(l.repo, "pkg", "foo_test.go"), "package pkg_test\n")},
+			{"a doc under the repository's docs directory", "write", write("repo/docs/guide.txt"), nil, reads(filepath.Join(l.repo, "docs", "guide.txt"), "WRITTEN\n")},
+			{"a markdown file", "write", write("repo/README.md"), nil, reads(filepath.Join(l.repo, "README.md"), "WRITTEN\n")},
+			{"a repository named docs: its source", "write", write("docs/src/main.go"), re(`\(src/main\.go in the repository docs\) matches none of`), reads(filepath.Join(l.docsRepo, "src", "main.go"), "package main\n")},
+			{"a repository named docs: its docs directory", "write", write("docs/docs/x.md"), nil, reads(filepath.Join(l.docsRepo, "docs", "x.md"), "WRITTEN\n")},
+			{"a repository named docs: a markdown file", "write", write("docs/README.md"), nil, reads(filepath.Join(l.docsRepo, "README.md"), "WRITTEN\n")},
+			{"a markdown file at the workspace's root", "write", write("root.md"), re(`not inside a repository`), reads(filepath.Join(l.work, "root.md"), "")},
+			{"a markdown file in a directory that is no repository", "write", write("notrepo/x.md"), re(`not inside a repository`), reads(filepath.Join(l.work, "notrepo", "x.md"), "")},
+			{"a chained link: a new file", "write", write("repo/docs/D/backdoor.go"), re(`\(cmd/backdoor\.go in the repository repo\) matches none of`), func(t *testing.T) {
+				reads(filepath.Join(l.repo, "cmd", "backdoor.go"), "")(t)
+				reads(filepath.Join(l.repo, "docs", "backdoor.go"), "")(t)
+			}},
+			{"a chained link: past the decoy", "write", write("repo/docs/D/main.go"), re(`\(cmd/main\.go in the repository repo\) matches none of`), func(t *testing.T) {
+				reads(filepath.Join(l.repo, "cmd", "main.go"), "package main\n")(t)
+				reads(filepath.Join(l.repo, "docs", "main.go"), "package decoy\n")(t)
+			}},
+			{"a chained link: out of the workspace", "write", write("repo/docs/D2/evil.md"), re(`outside the workspace`), reads(filepath.Join(outside, "evil.md"), "")},
+			{"a chained link: out of the workspace, any name", "write", write("repo/docs/D3/any.go"), re(`outside the workspace`), reads(filepath.Join(outside, "a", "any.go"), "")},
+		}
+		mu.Unlock()
+
+		res := r.turn(context.Background(), prompt("fix the sentinel findings", nil))
+		if res.err != nil {
+			t.Fatal(res.err)
+		}
+		if ec := res.complete(t); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+			t.Fatalf("outcome %+v", ec)
+		}
+		validate(t, eventsSchema(t), res)
+		if reqs := r.fake.Requests(); len(reqs) == 0 || !slices.Contains(reqs[0].ToolNames(), "edit") || !slices.Contains(reqs[0].ToolNames(), "write") || !slices.Contains(reqs[0].ToolNames(), "bash") {
+			t.Fatalf("a sentinel fix's request declares %v, want the build tools", reqs[0].ToolNames())
+		}
+		results := toolResults(res, false)
+		for i, c := range cases {
+			t.Run(c.name, func(t *testing.T) {
+				tr, found := results["toolu_"+strconv.Itoa(i)]
+				checkSentinelCase(t, c, tr, found)
+			})
+		}
+	})
+
+	t.Run("sub-agent", func(t *testing.T) {
+		var mu sync.Mutex
+		subN, primaryN := 0, 0
+		r := newRig(t, func(_ int, req pitest.Request) []map[string]any {
+			mu.Lock()
+			defer mu.Unlock()
+			if isSubAgentRequest(req) {
+				subN++
+				if subN == 1 {
+					return pitest.MessageEvents("tool_use",
+						pitest.ToolBlock(0, "toolu_sub_src", "write", write("repo/src/main.go")),
+						pitest.ToolBlock(1, "toolu_sub_out", "write", write("repo/notes.md")),
+						pitest.ToolBlock(2, "toolu_sub_test", "write", write("repo/pkg/sub_test.go")))
+				}
+				return pitest.TextReply("SUB-DONE")
+			}
+			primaryN++
+			if primaryN == 1 {
+				return subAgentCall("general", "SUB-PROMPT")
+			}
+			return pitest.TextReply("FIXED")
+		}, sentinel)
+		l := newSentinelLayout(t, r)
+		res := r.turn(context.Background(), prompt("fix it through a sub-agent", nil))
+		if res.err != nil {
+			t.Fatal(res.err)
+		}
+		if ec := res.complete(t); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+			t.Fatalf("outcome %+v", ec)
+		}
+		validate(t, eventsSchema(t), res)
+		for _, req := range r.fake.Requests() {
+			if isSubAgentRequest(req) && !slices.Equal(req.ToolNames(), []string{"bash", "edit", "find", "grep", "ls", "read", "write"}) {
+				t.Errorf("a sentinel fix's general sub-agent declares %v, want the build tools without narvi_task", req.ToolNames())
+			}
+		}
+		results := toolResults(res, true)
+		for _, c := range []struct {
+			id string
+			sentinelCase
+		}{
+			{"toolu_sub_src", sentinelCase{name: "a source file", refused: regexp.MustCompile(`matches none of`), verify: reads(filepath.Join(l.repo, "src", "main.go"), "package main\n")}},
+			{"toolu_sub_out", sentinelCase{name: "a symlink inside pointing out", refused: regexp.MustCompile(`outside the workspace`), verify: reads(filepath.Join(l.outside, "notes-target.md"), "outside\n")}},
+			{"toolu_sub_test", sentinelCase{name: "a test file", verify: reads(filepath.Join(l.repo, "pkg", "sub_test.go"), "WRITTEN\n")}},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				tr, found := results[c.id]
+				checkSentinelCase(t, c.sentinelCase, tr, found)
+			})
+		}
+		if st := r.adapter.Stats(); st.SubAgents != 1 {
+			t.Errorf("stats %+v, want one sub-agent", st)
+		}
+	})
+
+	t.Run("build mode is not restricted", func(t *testing.T) {
+		r := newRig(t, func(n int, _ pitest.Request) []map[string]any {
+			if n > 0 {
+				return pitest.TextReply("BUILT")
+			}
+			return pitest.MessageEvents("tool_use",
+				pitest.ToolBlock(0, "toolu_src", "write", write("repo/src/main.go")),
+				pitest.ToolBlock(1, "toolu_out", "write", write("repo/notes.md")))
+		})
+		l := newSentinelLayout(t, r)
+		res := r.turn(context.Background(), prompt("build it", nil))
+		if res.err != nil {
+			t.Fatal(res.err)
+		}
+		res.complete(t)
+		results := toolResults(res, false)
+		for _, c := range []struct {
+			id string
+			sentinelCase
+		}{
+			{"toolu_src", sentinelCase{name: "a source file", verify: reads(filepath.Join(l.repo, "src", "main.go"), "WRITTEN\n")}},
+			{"toolu_out", sentinelCase{name: "a symlink pointing out", verify: reads(filepath.Join(l.outside, "notes-target.md"), "WRITTEN\n")}},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				tr, found := results[c.id]
+				checkSentinelCase(t, c.sentinelCase, tr, found)
+			})
+		}
+	})
 }

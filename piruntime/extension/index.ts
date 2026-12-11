@@ -1,9 +1,10 @@
 // Narvi's pi extension (technical plan §45.3, docs/DECISIONS.md, Step 210).
 // pi loads it only because Narvi passes it by path (`--extension`), never
-// by discovery. It imports nothing, not even pi's package: the types it
-// needs are the few below, so it adds no dependency and every byte of it
-// is inside the pin's digest. It registers no command, since pi runs an
-// extension's command for any prompt that starts with `/<name>`.
+// by discovery. It imports Node's built-ins and its own sentinelfix.ts,
+// never pi's package or any other: the types it needs are the few below,
+// so it adds no dependency, and every byte of it, the data file beside it
+// included, is inside the pin's digest. It registers no command, since pi
+// runs an extension's command for any prompt that starts with `/<name>`.
 //
 // What it does:
 //   - `--narvi-mode plan|build|sentinel_fix` is its flag. The process's
@@ -13,6 +14,15 @@
 //     before it sends anything: the handshake proves the extension loaded
 //     with that mode. A missing or unknown mode reports nothing, so the
 //     process never becomes ready, and blocks every tool call.
+//   - In `sentinel_fix` mode, every `edit` and `write` goes through the
+//     sentinel fix's path check (sentinelfix.ts): §17.2's test and doc
+//     patterns, the Go list rendered beside this file, matched relative
+//     to the workspace's repository holding the path, symlinks followed
+//     as the kernel follows them. A sentinel fix's sub-agents run in its
+//     mode, so the check holds them too. The check fails closed: anything
+//     it cannot decide, an unreadable list included, blocks the call with
+//     a reason. Build and plan mode are not restricted by it; bash stays
+//     allowed in every mode, as on OpenCode.
 //   - Prompt-cache warming is stopped, always: pi's default spends during
 //     a run and for up to 30 minutes after one, outside any turn's cost.
 //     The handler returns a constant and cannot throw, since a handler
@@ -28,6 +38,8 @@
 //     cancelled, or aborted with the turn, is an error result. Only a
 //     primary process's allowlist names the tool; a sub-agent's never does,
 //     and its dialogs are answered cancelled.
+
+import { block, check, guards, loadPatterns, patternsFile } from "./sentinelfix.ts";
 
 type Mode = "plan" | "build" | "sentinel_fix";
 
@@ -60,6 +72,12 @@ interface UI {
 
 interface Context {
 	ui: UI;
+	cwd: string;
+}
+
+interface ToolCallEvent {
+	toolName: string;
+	input: unknown;
 }
 
 interface TextContent {
@@ -114,7 +132,7 @@ interface ExtensionAPI {
 	getFlag(name: string): string | boolean | undefined;
 	on(event: "session_start", handler: (event: unknown, ctx: Context) => void): void;
 	on(event: "cache_warming_decision", handler: () => CacheWarmingAction): void;
-	on(event: "tool_call", handler: () => ToolCallBlock | undefined): void;
+	on(event: "tool_call", handler: (event: ToolCallEvent, ctx: Context) => ToolCallBlock | undefined): void;
 	registerTool(tool: ToolDefinition): void;
 }
 
@@ -168,11 +186,27 @@ export default function narvi(pi: ExtensionAPI): void {
 
 	pi.on("cache_warming_decision", () => ({ action: "stop" }));
 
-	pi.on("tool_call", () =>
-		mode === undefined
-			? { block: true, reason: "narvi: this process has no valid --narvi-mode; every tool is blocked" }
-			: undefined,
-	);
+	// The sentinel fix's patterns, read at the first edit or write a
+	// sentinel_fix process checks, and again after a failed read.
+	let patterns: string[] | undefined;
+
+	pi.on("tool_call", (event, ctx) => {
+		if (mode === undefined) {
+			return { block: true, reason: "narvi: this process has no valid --narvi-mode; every tool is blocked" };
+		}
+		if (mode !== "sentinel_fix") {
+			return undefined;
+		}
+		try {
+			if (!guards(event.toolName)) {
+				return undefined;
+			}
+			patterns ??= loadPatterns(patternsFile());
+			return check(event.toolName, event.input, ctx.cwd, patterns);
+		} catch (err) {
+			return block(`the path check could not decide (${err instanceof Error ? err.message : String(err)}), so the call is blocked`);
+		}
+	});
 
 	pi.registerTool({
 		name: SUBAGENT_TOOL,

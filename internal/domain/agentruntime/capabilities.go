@@ -89,10 +89,10 @@ func apiKeyOnly() map[providercredential.Provider][]providercredential.Kind {
 // accepts the ChatGPT link (§29) for openai. pi declares what its adapter
 // implements so far, and accepts API keys only: OAuth credentials never
 // reach it. sub_tasks is narvi_task's sub-agents, each within its turn's
-// mode; sentinel_fix_restriction joins pi's row with the change that
-// builds it; skills joins once a session loads skills (§46.2), and the
-// review capabilities come from the review engine's passes on pi, never
-// from this adapter.
+// mode; sentinel_fix_restriction is Narvi's extension's path check on a
+// sentinel fix's edit and write, its sub-agents' included; skills joins
+// once a session loads skills (§46.2), and the review capabilities come
+// from the review engine's passes on pi, never from this adapter.
 func declared() map[Name]Capabilities {
 	openCodeProviders := apiKeyOnly()
 	openCodeProviders[providercredential.ProviderOpenAI] = []providercredential.Kind{providercredential.KindAPIKey, providercredential.KindOAuth}
@@ -102,7 +102,7 @@ func declared() map[Name]Capabilities {
 			Providers: openCodeProviders,
 		},
 		Pi: {
-			Allow:     sorted(Compaction, CostPerStep, PlanMode, Resume, SubTasks),
+			Allow:     sorted(Compaction, CostPerStep, PlanMode, Resume, SentinelFixRestriction, SubTasks),
 			Providers: apiKeyOnly(),
 		},
 	}

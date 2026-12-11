@@ -1,6 +1,10 @@
 package opencode
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/narvidev/narvi/piruntime"
+)
 
 // This file implements §8.2's own ("sentinels + suggestions", §17.2)
 // capability-restriction mechanism: "the child session's write/edit tool
@@ -78,20 +82,14 @@ import "encoding/json"
 // session (cmd/sandbox-agent/main.go).
 const sentinelFixAgentName = "sentinel-fix"
 
-// sentinelFixAllowedEditGlobs is the fixed, server-computed set of path
-// patterns a sentinel-auto-fix child session's own edit tool is allowed
-// to touch -- test and documentation files only (§17.1: "sentinel fixes
-// touch test/doc files, never a scoped prototyping environment"; §17.2:
-// "restricted server-side to test/doc path patterns"). Fixed, not
-// per-repo-configurable, matching this Step's own scope -- a repo-
-// specific override is not something the plan asks for.
-var sentinelFixAllowedEditGlobs = []string{
-	"**/*_test.go",
-	"**/testdata/**",
-	"docs/**",
-	"**/*.md",
-	"**/*.mdx",
-}
+// The path patterns a sentinel-auto-fix child session's own edit tool is
+// allowed to touch -- test and documentation files only (§17.1: "sentinel
+// fixes touch test/doc files, never a scoped prototyping environment";
+// §17.2: "restricted server-side to test/doc path patterns") -- are
+// piruntime.SentinelFixEditPatterns, the one list, which Narvi's pi
+// extension reads too (rendered beside it as sentinel-fix-paths.json).
+// This adapter references it until OpenCode's removal (§45.3); it never
+// keeps a copy of its own. Fixed, not per-repo-configurable.
 
 // sentinelFixAgentEntry is one entry in the opencode.json "agent" config
 // object's own shape -- VERIFIED live during this Step's own research
@@ -110,7 +108,7 @@ type sentinelFixAgentEntry struct {
 // MergeSentinelFixAgentConfig (below).
 func sentinelFixAgentEntryValue() sentinelFixAgentEntry {
 	permission := map[string]string{"*": "deny"}
-	for _, glob := range sentinelFixAllowedEditGlobs {
+	for _, glob := range piruntime.SentinelFixEditPatterns() {
 		permission[glob] = "allow"
 	}
 	return sentinelFixAgentEntry{

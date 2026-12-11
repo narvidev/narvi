@@ -454,8 +454,10 @@ func TestCapabilityGate_RefusesWhatTheRuntimeDoesNotDeclare(t *testing.T) {
 		// release composition pass's shape, or a person's follow-up -- needs
 		// what the session's review needs all the same.
 		{name: "pi: a review session's turn that is no attempt", runtime: agentruntime.Pi, kind: "review", notAttempt: true, missing: agentruntime.ReviewSubAgents},
-		{name: "pi: a sentinel fix", runtime: agentruntime.Pi, kind: "sentinel", missing: agentruntime.SentinelFixRestriction},
-		{name: "pi: a sentinel fix's plan-mode turn", runtime: agentruntime.Pi, kind: "sentinel", planMode: true, missing: agentruntime.SentinelFixRestriction},
+		// pi declares sentinel_fix_restriction (Narvi's extension's path
+		// check), so a sentinel fix's turns are dispatched on it.
+		{name: "pi: a sentinel fix", runtime: agentruntime.Pi, kind: "sentinel"},
+		{name: "pi: a sentinel fix's plan-mode turn", runtime: agentruntime.Pi, kind: "sentinel", planMode: true},
 		{name: "pi: a plan-mode turn", runtime: agentruntime.Pi, kind: "web", planMode: true},
 		{name: "opencode: a review session", runtime: agentruntime.OpenCode, kind: "review"},
 		{name: "opencode: a sentinel fix's plan-mode turn", runtime: agentruntime.OpenCode, kind: "sentinel", planMode: true},

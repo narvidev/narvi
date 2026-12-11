@@ -8,8 +8,10 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/opencode"
 	"github.com/narvidev/narvi/internal/adapters/outbound/pi"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
+	"github.com/narvidev/narvi/internal/platform"
 	"github.com/narvidev/narvi/internal/sandboxagent/boot"
 	"github.com/narvidev/narvi/internal/sandboxagent/credentials"
+	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
 	"github.com/narvidev/narvi/piruntime"
 )
 
@@ -115,5 +117,28 @@ func TestPiInstructions(t *testing.T) {
 	}
 	if !strings.Contains(piInstructionsHeader, "stopped") {
 		t.Error("the instructions do not say a mode change stops what the previous process left running")
+	}
+}
+
+// TestPiRuntimeConfig_CapabilityRestricted: a pi session's adapter is
+// restricted exactly when its session document says so. That field alone
+// runs a dispatched sentinel fix in --narvi-mode sentinel_fix (technical
+// plan §17.2): the adapter's capability check and its mode both read it,
+// so neither backstops a config that drops it.
+func TestPiRuntimeConfig_CapabilityRestricted(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		restricted bool
+	}{
+		{"a sentinel fix's session", true},
+		{"any other session", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := boot.Config{WorkspaceDir: "/workspace", SessionConfig: &sessionconfig.SessionConfig{CapabilityRestricted: tc.restricted}}
+			got := piRuntimeConfig(supervisor.New(), cfg, platform.DefaultTimeouts(), nil, piruntime.Pinned{}, "anthropic/claude-haiku-4-5")
+			if got.CapabilityRestricted != tc.restricted {
+				t.Errorf("pi.Config.CapabilityRestricted = %v, want %v", got.CapabilityRestricted, tc.restricted)
+			}
+		})
 	}
 }
