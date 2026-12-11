@@ -1,7 +1,8 @@
 .PHONY: build vet fmt tidy lint lint-web-assets test test-integration \
 	test-integration-group-1 test-integration-group-2 test-integration-group-3 test-integration-group-4 \
 	test-integration-postgres test-integration-postgres-floor \
-	contracts-generate contracts-check contracts-compat eval-triage lint-skills pi-catalog dev \
+	contracts-generate contracts-check contracts-compat eval-triage lint-skills pi-catalog \
+	pi-extension-data pi-extension-test dev \
 	web-typecheck web-lint web-check-dto-types web-test web-build web-check dist \
 	verify-control-plane-image
 
@@ -460,6 +461,25 @@ lint-skills:
 # edited by hand.
 pi-catalog:
 	node piruntime/catalog/generate.mjs internal/app/modelcatalog/snapshot.json
+
+# pi-extension-data (technical plan §17.2, §45.3, docs/DECISIONS.md)
+# writes the data files Narvi's pi extension reads beside its index.ts,
+# rendered from the Go values they come from (tools/piextensiondata):
+# today piruntime/extension/sentinel-fix-paths.json, §17.2's sentinel-fix
+# path patterns (piruntime.SentinelFixEditPatterns). Go only, no network.
+# CI's checks job runs it and fails on any difference, so the file is
+# never edited by hand; piruntime's TestSentinelPatternsGenerated compares
+# it too.
+pi-extension-data:
+	go run ./tools/piextensiondata piruntime/extension
+
+# pi-extension-test runs the extension's own tests on Node's test runner,
+# Node stripping the TypeScript types itself, with no package installed:
+# the sentinel fix's path check, its glob matcher against the vector table
+# piruntime's Go tests read too, and its tool_call handler. CI's checks
+# job runs it on the pinned Node.
+pi-extension-test:
+	node --test piruntime/extensiontest/*.test.ts
 
 # web-* targets (§12.1, "ui bootstrap"): the frontend's own equivalent of
 # vet/lint/test/build above, over web/ (Vite + React + TanStack Query/

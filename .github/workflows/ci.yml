@@ -162,6 +162,33 @@ jobs:
             exit 1
           fi
 
+      # The data files Narvi's pi extension reads are rendered from the Go
+      # values they come from (technical plan §17.2, docs/DECISIONS.md):
+      # today the sentinel fix's path patterns,
+      # piruntime.SentinelFixEditPatterns. Regenerated here, the committed
+      # file must not change, so a hand edit, or a change to the Go list
+      # committed without `make pi-extension-data`, fails.
+      - name: pi extension data drift
+        run: |
+          set -euo pipefail
+          make pi-extension-data
+          if ! git diff --exit-code -- piruntime/extension/; then
+            echo "piruntime/extension/ differs from what the Go values render (diff above): run 'make pi-extension-data' and commit the result, never edit it by hand"
+            exit 1
+          fi
+          if [ -n "$(git status --porcelain -- piruntime/extension/)" ]; then
+            git status --porcelain -- piruntime/extension/
+            echo "make pi-extension-data wrote a file that is not committed: commit it"
+            exit 1
+          fi
+
+      # The extension's own tests, on the pinned Node, which strips their
+      # types itself: the sentinel fix's path check, its glob matcher
+      # against the vector table piruntime's Go tests read too, and the
+      # tool_call handler in every mode.
+      - name: pi extension tests
+        run: make pi-extension-test
+
       # Step 17 (§7): installs the real OpenCode binary so the OpenCode
       # adapter's own server-only contract tests (spawning it, GET
       # /api/health, POST /session, GET /event's server.connected
