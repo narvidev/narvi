@@ -11,6 +11,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/sandboxagent/opencodeproc"
 	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
+	"github.com/narvidev/narvi/piruntime"
 )
 
 // TestSentinelFixAgent_RegistersAgainstRealPinnedBinary is this Step's own
@@ -118,7 +119,7 @@ func TestSentinelFixAgent_RegistersAgainstRealPinnedBinary(t *testing.T) {
 	if editEntries["*"] != "deny" {
 		t.Errorf(`real server's own edit["*"] = %q, want "deny"`, editEntries["*"])
 	}
-	for _, glob := range sentinelFixAllowedEditGlobs {
+	for _, glob := range piruntime.SentinelFixEditPatterns() {
 		if editEntries[glob] != "allow" {
 			t.Errorf("real server's own edit[%q] = %q, want \"allow\"", glob, editEntries[glob])
 		}

@@ -2,9 +2,65 @@ package opencode
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/narvidev/narvi/piruntime"
 )
+
+// TestSentinelFixAgent_GlobsAreTheOneList: the sentinel-fix agent's edit
+// permission is exactly piruntime.SentinelFixEditPatterns allowed and
+// everything else denied, and no file of this package spells one of those
+// patterns itself: the adapter references the one list, which Narvi's pi
+// extension reads too, and keeps no copy that could drift from it.
+func TestSentinelFixAgent_GlobsAreTheOneList(t *testing.T) {
+	edit := sentinelFixAgentEntryValue().Permission["edit"]
+	want := map[string]string{"*": "deny"}
+	for _, glob := range piruntime.SentinelFixEditPatterns() {
+		want[glob] = "allow"
+	}
+	if !maps.Equal(edit, want) {
+		t.Errorf("the edit permission is %v, want %v", edit, want)
+	}
+
+	patterns := piruntime.SentinelFixEditPatterns()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := parser.ParseFile(fset, name, src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			lit, ok := n.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			if value, err := strconv.Unquote(lit.Value); err == nil && slices.Contains(patterns, value) {
+				t.Errorf("%s spells the sentinel-fix pattern %q itself: reference piruntime.SentinelFixEditPatterns", fset.Position(lit.Pos()), value)
+			}
+			return true
+		})
+	}
+}
 
 // TestMergeSentinelFixAgentConfig_NoExistingFile proves the common case:
 // a workspace with no opencode.json at all gets exactly one agent
@@ -37,7 +93,7 @@ func TestMergeSentinelFixAgentConfig_NoExistingFile(t *testing.T) {
 	if edit["*"] != "deny" {
 		t.Errorf(`edit["*"] = %q, want "deny"`, edit["*"])
 	}
-	for _, glob := range sentinelFixAllowedEditGlobs {
+	for _, glob := range piruntime.SentinelFixEditPatterns() {
 		if edit[glob] != "allow" {
 			t.Errorf("edit[%q] = %q, want \"allow\"", glob, edit[glob])
 		}
