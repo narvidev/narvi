@@ -29,7 +29,7 @@ func TestDeclared(t *testing.T) {
 		{
 			name:  Pi,
 			ok:    true,
-			allow: []Capability{Compaction, CostPerStep, PlanMode, Resume, SubTasks},
+			allow: []Capability{Compaction, CostPerStep, PlanMode, Resume, SentinelFixRestriction, SubTasks},
 			providers: map[providercredential.Provider][]providercredential.Kind{
 				providercredential.ProviderAnthropic: api,
 				providercredential.ProviderGoogle:    api,
@@ -136,7 +136,8 @@ func TestMissing(t *testing.T) {
 		message string
 	}{
 		{"a plan-mode turn on pi", TurnFacts{PlanMode: true}, pi, nil, ""},
-		{"a sentinel fix on pi", TurnFacts{SentinelFix: true}, pi, []Capability{SentinelFixRestriction}, "this session's runtime `pi` does not declare `sentinel_fix_restriction`"},
+		{"a sentinel fix on pi", TurnFacts{SentinelFix: true}, pi, nil, ""},
+		{"a sentinel fix's plan-mode turn on pi", TurnFacts{PlanMode: true, SentinelFix: true}, pi, nil, ""},
 		{"a review on pi", TurnFacts{Review: true}, pi, []Capability{ReviewSubAgents, VerdictTool}, "this session's runtime `pi` does not declare `review_sub_agents`"},
 		{"a review on OpenCode", TurnFacts{Review: true}, openCode, nil, ""},
 		{"skills on OpenCode", TurnFacts{Skills: true}, openCode, []Capability{Skills}, "this session's runtime `opencode` does not declare `skills`"},
