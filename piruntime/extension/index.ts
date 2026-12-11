@@ -16,8 +16,9 @@
 //     process never becomes ready, and blocks every tool call.
 //   - In `sentinel_fix` mode, every `edit` and `write` goes through the
 //     sentinel fix's path check (sentinelfix.ts): §17.2's test and doc
-//     patterns, the Go list rendered beside this file, inside the
-//     workspace, symlinks followed. A sentinel fix's sub-agents run in its
+//     patterns, the Go list rendered beside this file, matched relative
+//     to the workspace's repository holding the path, symlinks followed
+//     as the kernel follows them. A sentinel fix's sub-agents run in its
 //     mode, so the check holds them too. The check fails closed: anything
 //     it cannot decide, an unreadable list included, blocks the call with
 //     a reason. Build and plan mode are not restricted by it; bash stays

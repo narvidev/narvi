@@ -10,7 +10,7 @@
 // failing closed.
 
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
@@ -33,7 +33,13 @@ const table = JSON.parse(
 const patterns = loadPatterns(patternsFile());
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "narvi-sentinel-")));
-after(() => rmSync(scratch, { recursive: true, force: true }));
+// A directory the check may not search, made searchable again before the
+// scratch tree is removed.
+const locked = join(scratch, "ws", "repo", "locked");
+after(() => {
+	chmodSync(locked, 0o755);
+	rmSync(scratch, { recursive: true, force: true });
+});
 
 describe("the shared table", () => {
 	test("the grammar: each pattern is valid exactly when the table says", () => {
@@ -75,15 +81,34 @@ describe("loadPatterns", () => {
 	}
 });
 
-// The workspace check decides on: <scratch>/ws, holding one repository,
-// and <scratch>/outside beside it.
+// The workspace check decides on: <scratch>/ws, holding the repository
+// repo, a repository named docs (its .git a file, as a worktree's is), a
+// repository casey holding Docs/, and notrepo, a directory that is no
+// repository; <scratch>/outside beside it.
 const ws = join(scratch, "ws");
 const outside = join(scratch, "outside");
-for (const dir of [join(ws, "repo", "src"), join(ws, "repo", "pkg"), join(ws, "repo", "docs"), join(outside, "dir")]) {
+for (const dir of [
+	join(ws, "repo", ".git"),
+	join(ws, "repo", "src"),
+	join(ws, "repo", "pkg"),
+	join(ws, "repo", "docs"),
+	join(ws, "repo", "cmd", "app"),
+	join(ws, "docs", "src"),
+	join(ws, "casey", ".git"),
+	join(ws, "casey", "Docs"),
+	join(ws, "notrepo", "pkg"),
+	join(outside, "dir"),
+	join(outside, "a", "b"),
+	locked,
+]) {
 	mkdirSync(dir, { recursive: true });
 }
 writeFileSync(join(ws, "repo", "src", "main.go"), "package main\n");
 writeFileSync(join(ws, "repo", "pkg", "foo_test.go"), "package pkg\n");
+writeFileSync(join(ws, "repo", "cmd", "main.go"), "package main\n");
+writeFileSync(join(ws, "repo", "docs", "main.go"), "package decoy\n");
+writeFileSync(join(ws, "docs", ".git"), "gitdir: /elsewhere\n");
+writeFileSync(join(ws, "docs", "src", "main.go"), "package main\n");
 writeFileSync(join(outside, "target.md"), "outside\n");
 symlinkSync(join(outside, "target.md"), join(ws, "repo", "notes.md"));
 symlinkSync(join(outside, "dir"), join(ws, "repo", "linkdocs"));
@@ -91,22 +116,77 @@ symlinkSync(join(outside, "nothing.md"), join(ws, "repo", "dangling.md"));
 symlinkSync(join(ws, "repo", "src", "main.go"), join(ws, "repo", "alias_test.go"));
 symlinkSync(join(outside, "target.md"), join(ws, "repo", "a b.md"));
 symlinkSync("loop.md", join(ws, "loop.md"));
+symlinkSync("loopb", join(ws, "repo", "docs", "loopa"));
+symlinkSync("loopa", join(ws, "repo", "docs", "loopb"));
+// Chained links whose target's ".." follows the link before it: the
+// kernel resolves D to repo/cmd, D2 to outside, D3 to outside/a, where a
+// lexical "S/.." would cancel S and land in repo/docs.
+symlinkSync("../cmd/app", join(ws, "repo", "docs", "S"));
+symlinkSync("S/..", join(ws, "repo", "docs", "D"));
+symlinkSync(join(outside, "a", "b"), join(ws, "repo", "docs", "S2"));
+symlinkSync("S2/../..", join(ws, "repo", "docs", "D2"));
+symlinkSync("S2/..", join(ws, "repo", "docs", "D3"));
+chmodSync(locked, 0o000);
+
+// <scratch>/plain is a workspace whose docs/ is no repository, beside its
+// repository repo.
+const plain = join(scratch, "plain");
+for (const dir of [join(plain, "docs"), join(plain, "repo", ".git"), join(plain, "repo", "docs")]) {
+	mkdirSync(dir, { recursive: true });
+}
+
+// <scratch>/lw/W is a workspace reached through a chained link: the
+// kernel resolves W to lw/real; a lexical "S/.." resolves it to lw, where
+// a repository repo sits beside the workspace.
+const lw = join(scratch, "lw");
+for (const dir of [join(lw, "real", "sub"), join(lw, "real", "repo", ".git"), join(lw, "real", "repo", "pkg"), join(lw, "repo", ".git"), join(lw, "repo", "pkg")]) {
+	mkdirSync(dir, { recursive: true });
+}
+symlinkSync("real/sub", join(lw, "S"));
+symlinkSync("S/..", join(lw, "W"));
+
+// Whether this filesystem folds case, as macOS's does by default: there
+// casey/docs is casey/Docs, and a path is judged on the name on disk.
+const foldsCase = existsSync(join(ws, "casey", "docs"));
 
 type Want = "allow" | "throw" | RegExp;
 
-const cases: { name: string; tool?: string; input: unknown; want: Want }[] = [
+const cases: { name: string; tool?: string; input: unknown; cwd?: string; want: Want }[] = [
 	{ name: "a test file", input: { path: "repo/pkg/foo_test.go" }, want: "allow" },
 	{ name: "a test file, by edit", tool: "edit", input: { path: "repo/pkg/foo_test.go", edits: [] }, want: "allow" },
 	{ name: "a doc under the repository's docs/", input: { path: "repo/docs/guide.txt" }, want: "allow" },
-	{ name: "a doc under the workspace's docs/", input: { path: "docs/guide.txt" }, want: "allow" },
 	{ name: "a new markdown file", input: { path: "repo/README.md" }, want: "allow" },
 	{ name: "a new file under directories that do not exist yet", input: { path: "repo/new/deeper/x_test.go" }, want: "allow" },
 	{ name: "an absolute test path inside", input: { path: join(ws, "repo", "pkg", "bar_test.go") }, want: "allow" },
-	{ name: "@-prefixed, allowed once stripped", input: { path: "@docs/guide.txt" }, want: "allow" },
-	{ name: "a source file", input: { path: "repo/src/main.go" }, want: /matches none of/ },
+	{ name: "@-prefixed, allowed once stripped", input: { path: "@repo/docs/guide.txt" }, want: "allow" },
+	{ name: "a source file", input: { path: "repo/src/main.go" }, want: /\(src\/main\.go in the repository repo\) matches none of/ },
 	{ name: "a source file, by edit", tool: "edit", input: { path: "repo/src/main.go", edits: [] }, want: /matches none of/ },
 	{ name: "a new source file under a new directory", input: { path: "repo/new/main.go" }, want: /matches none of/ },
-	{ name: "a file at the workspace's root", input: { path: "Makefile" }, want: /matches none of/ },
+	{ name: "a repository named docs: its source", input: { path: "docs/src/main.go" }, want: /\(src\/main\.go in the repository docs\) matches none of/ },
+	{ name: "a repository named docs: its docs/", input: { path: "docs/docs/x.md" }, want: "allow" },
+	{ name: "a repository named docs: a markdown file", input: { path: "docs/README.md" }, want: "allow" },
+	{ name: "a file at the workspace's root", input: { path: "Makefile" }, want: /not inside a repository/ },
+	{ name: "a repository itself", input: { path: "repo" }, want: /not inside a repository/ },
+	{ name: "a directory that is no repository", input: { path: "notrepo/pkg/x_test.go" }, want: /not inside a repository/ },
+	{ name: "a new directory at the workspace's root", input: { path: "newrepo/x_test.go" }, want: /not inside a repository/ },
+	{ name: "no repository: a markdown file at the root", input: { path: "x.md" }, cwd: plain, want: /not inside a repository/ },
+	{ name: "no repository: docs/ at the root", input: { path: "docs/x.md" }, cwd: plain, want: /not inside a repository/ },
+	{ name: "no repository: the repository beside it still allowed", input: { path: "repo/docs/x.md" }, cwd: plain, want: "allow" },
+	{ name: "a chained link: a new file lands in cmd/", input: { path: "repo/docs/D/backdoor.go" }, want: /\(cmd\/backdoor\.go in the repository repo\) matches none of/ },
+	{ name: "a chained link: the decoy itself", input: { path: "repo/docs/main.go" }, want: "allow" },
+	{ name: "a chained link: past the decoy, cmd/main.go", input: { path: "repo/docs/D/main.go" }, want: /\(cmd\/main\.go in the repository repo\) matches none of/ },
+	{ name: "a chained link: out of the workspace", input: { path: "repo/docs/D2/evil.md" }, want: /outside the workspace/ },
+	{ name: "a chained link: out of the workspace, any name", input: { path: "repo/docs/D3/any.go" }, want: /outside the workspace/ },
+	{ name: "a workspace through a chained link: a test file inside", input: { path: "repo/pkg/x_test.go" }, cwd: join(lw, "W"), want: "allow" },
+	{ name: "a workspace through a chained link: .. to the repository beside it", input: { path: "../repo/pkg/x_test.go" }, cwd: join(lw, "W"), want: /outside the workspace/ },
+	{
+		name: "a directory whose name on disk differs in case",
+		input: { path: "casey/docs/x.go" },
+		want: foldsCase ? /\(Docs\/x\.go in the repository casey\) matches none of/ : "allow",
+	},
+	{ name: "a markdown file under it", input: { path: "casey/docs/x.md" }, want: "allow" },
+	{ name: "a file used as a directory", input: { path: "repo/pkg/foo_test.go/x_test.go" }, want: "throw" },
+	{ name: "a symlink loop as a directory", input: { path: "repo/docs/loopa/x.md" }, want: "throw" },
 	{ name: "~", input: { path: "~" }, want: /starts with ~/ },
 	{ name: "~/", input: { path: "~/notes.md" }, want: /starts with ~/ },
 	{ name: "@~/", input: { path: "@~/notes.md" }, want: /starts with ~/ },
@@ -136,7 +216,7 @@ const cases: { name: string; tool?: string; input: unknown; want: Want }[] = [
 describe("check", () => {
 	for (const c of cases) {
 		test(c.name, () => {
-			const run = () => check(c.tool ?? "write", c.input, ws, patterns);
+			const run = () => check(c.tool ?? "write", c.input, c.cwd ?? ws, patterns);
 			if (c.want === "throw") {
 				assert.throws(run);
 				return;
@@ -153,6 +233,9 @@ describe("check", () => {
 	test("a workspace that is not absolute, or does not exist, throws", () => {
 		assert.throws(() => check("write", { path: "x_test.go" }, "ws", patterns));
 		assert.throws(() => check("write", { path: "x_test.go" }, join(scratch, "no-such-workspace"), patterns));
+	});
+	test("a directory it may not search throws", { skip: process.getuid?.() === 0 ? "root searches every directory" : false }, () => {
+		assert.throws(() => check("write", { path: "repo/locked/x_test.go" }, ws, patterns), { code: "EACCES" });
 	});
 });
 
@@ -209,6 +292,16 @@ describe("the tool_call handler", () => {
 		};
 		blocked(handler({ type: "tool_call", toolName: "write", input: { path: "x_test.go" } }, throwingCtx), /could not decide/);
 		blocked(handler(null, { cwd: ws }), /could not decide/);
+	});
+	test("sentinel_fix: a path the kernel does not resolve blocks the call, with the kernel's reason", () => {
+		const r = load(narvi as (pi: unknown) => void, "sentinel_fix");
+		blocked(toolCall(r, "write", { path: "repo/dangling.md", content: "x" }), /could not decide .*does not resolve/);
+		blocked(toolCall(r, "write", { path: "repo/pkg/foo_test.go/x_test.go", content: "x" }), /could not decide .*ENOTDIR/);
+		blocked(toolCall(r, "write", { path: "repo/docs/loopa/x.md", content: "x" }), /could not decide .*ELOOP/);
+		blocked(toolCall(r, "write", { path: "loop.md", content: "x" }), /could not decide .*ELOOP/);
+		if (process.getuid?.() !== 0) {
+			blocked(toolCall(r, "write", { path: "repo/locked/x_test.go", content: "x" }), /could not decide .*EACCES/);
+		}
 	});
 	for (const mode of ["build", "plan"]) {
 		test(`${mode}: not restricted by the check`, () => {

@@ -16,22 +16,26 @@
 // plain ones, then one leading "@" stripped, as pi's resolveToCwd does)
 // begins with "~" or "file:", forms Narvi never needs, refused rather than
 // expanded as pi would. Otherwise the path is resolved against the
-// workspace (pi's cwd) as pi resolves it, and its deepest existing
-// ancestor through realpath, symlinks followed: a path whose real place is
-// outside the workspace is blocked, and so is one whose ancestor exists
-// but does not resolve (a dangling symlink, a loop). A path inside is
-// allowed when a pattern matches its real path relative to the workspace,
-// or relative to the repository holding it (every repository is cloned at
-// <workspace>/<name>, and the patterns are repository-relative, as the
-// diff §17.4 checks is); otherwise it is blocked. Every reason names the
-// call's path.
+// workspace (pi's cwd) as pi resolves it, lexically, and its deepest
+// existing ancestor through the kernel's realpath(3), symlinks followed
+// the way pi's write will follow them: Node's own realpathSync is not
+// used, since it applies a link target's ".." before following the link
+// that precedes it, where the kernel follows that link first. A path
+// whose real place is outside the workspace is blocked, and so is one
+// whose ancestor exists but does not resolve (a dangling symlink, a loop,
+// a file used as a directory, a directory it may not search). A path
+// inside is allowed only when it lies inside a repository, a directory
+// <workspace>/<name> holding .git (every repository is cloned there), and
+// a pattern matches its real path relative to that repository, the path
+// §17.4's merge gate checks; a path anywhere else in the workspace is
+// blocked. Every reason names the call's path.
 //
 // This is a guard in the agent's own process, and check-then-write: a
 // bash call running beside the edit can swap a symlink between the check
 // and the write. bash itself stays allowed, as on OpenCode. §17.4's merge
 // gate re-checks the fix's diff and stays the authority.
 
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -135,15 +139,21 @@ function errorCode(err: unknown): string | undefined {
 }
 
 // realPlace is where a write to the absolute, lexically resolved path p
-// lands: its deepest existing ancestor through realpath, joined with the
-// rest. It throws when an ancestor exists but does not resolve (a
-// dangling symlink, a loop) or cannot be read, so the caller blocks.
+// lands: its deepest existing ancestor through the kernel's realpath(3)
+// (realpathSync.native: each symlink followed before any ".." after it is
+// applied, as an open of p resolves it), joined with the rest. The rest
+// holds no "." or ".." (p is resolved) and none of it exists, so pi's
+// write creates it as plain directories and a file under that ancestor;
+// lstat, which tells "does not exist" from "does not resolve", is the
+// kernel's too. It throws when an ancestor exists but does not resolve (a
+// dangling symlink, a loop, a file used as a directory) or cannot be
+// read, so the caller blocks.
 function realPlace(p: string): string {
 	const rest: string[] = [];
 	let current = p;
 	for (;;) {
 		try {
-			return join(realpathSync(current), ...rest);
+			return join(realpathSync.native(current), ...rest);
 		} catch (err) {
 			if (errorCode(err) !== "ENOENT") {
 				throw err;
@@ -199,7 +209,8 @@ export function check(toolName: string, input: unknown, cwd: string, patterns: r
 	if (typeof cwd !== "string" || !isAbsolute(cwd)) {
 		throw new Error(`the workspace ${JSON.stringify(cwd)} is not an absolute path`);
 	}
-	const root = realpathSync(cwd);
+	// The workspace's real place, resolved the same way as the target's.
+	const root = realpathSync.native(cwd);
 	const target = realPlace(isAbsolute(normalized) ? resolve(normalized) : resolve(cwd, normalized));
 	const rel = relative(root, target);
 	if (rel === "") {
@@ -208,12 +219,32 @@ export function check(toolName: string, input: unknown, cwd: string, patterns: r
 	if (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) {
 		return block(`the path ${quoted} is outside the workspace (it lands at ${target})`);
 	}
-	const segments = rel.split(sep);
-	const inRepository = segments.slice(1);
+	const [repository, ...inside] = rel.split(sep);
+	if (inside.length === 0 || !isRepository(join(root, repository))) {
+		return block(`the path ${quoted} (${rel}) is not inside a repository of the workspace`);
+	}
+	const inRepository = inside.join("/");
 	for (const pattern of patterns) {
-		if (matchesPattern(pattern, segments.join("/")) || (inRepository.length > 0 && matchesPattern(pattern, inRepository.join("/")))) {
+		if (matchesPattern(pattern, inRepository)) {
 			return undefined;
 		}
 	}
-	return block(`the path ${quoted} (${rel}) matches none of ${patterns.join(", ")}`);
+	return block(`the path ${quoted} (${inRepository} in the repository ${repository}) matches none of ${patterns.join(", ")}`);
+}
+
+// isRepository reports whether dir, a directory directly under the
+// workspace, is a repository: it holds .git, a directory or a file, as
+// the sandbox's boot fingerprint reads one. It throws when that cannot be
+// told, so the caller blocks.
+function isRepository(dir: string): boolean {
+	try {
+		statSync(join(dir, ".git"));
+		return true;
+	} catch (err) {
+		const code = errorCode(err);
+		if (code === "ENOENT" || code === "ENOTDIR") {
+			return false;
+		}
+		throw err;
+	}
 }
