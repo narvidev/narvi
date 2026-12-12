@@ -103,6 +103,7 @@ var stepRefPins = []stepRefPin{
 	{"docs/DECISIONS.md", "139", "fresh-lineage continuity (shipped)"},
 	{"docs/DECISIONS.md", "140", "a deadline stop is an interruption"},
 	{"docs/DECISIONS.md", "211", "choosing the runtime"},
+	{"docs/DECISIONS.md", "273", "a model enters the catalogue from Settings only once a turn has run on it with a price"},
 	{"docs/DECISIONS.md", "212", "a narrowed review request never stands for the whole pull request"},
 	{"docs/DECISIONS.md", "213", "a verdict's findings, inline on the diff"},
 	{"docs/DECISIONS.md", "214", "a delta re-review of a stack layer (experimental, shadow)"},
