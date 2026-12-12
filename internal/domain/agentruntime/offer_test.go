@@ -2,9 +2,8 @@ package agentruntime
 
 import (
 	"errors"
+	"reflect"
 	"testing"
-
-	"github.com/narvidev/narvi/internal/domain/providercredential"
 )
 
 func TestOffer(t *testing.T) {
@@ -101,23 +100,23 @@ func TestOffer(t *testing.T) {
 		t.Parallel()
 		// A declaration of its own: the parallel subtests share pi's.
 		ownPi, _ := Declared(Pi)
+		want, _ := Declared(Pi)
 		offered := map[Name]Offered{Pi: {Capabilities: ownPi, DefaultModel: piModel}}
 		o, err := NewOffer(Pi, offered)
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Neither the map handed to NewOffer nor a looked-up copy reaches
-		// the offer.
-		offered[Pi].Capabilities.Providers[providercredential.ProviderOpenAI] = []providercredential.Kind{providercredential.KindOAuth}
+		// Neither the declaration handed to NewOffer nor a looked-up copy
+		// reaches the offer, written through in its slices' elements
+		// (Allow, each provider's kinds) as well as its map.
+		scribble(offered[Pi].Capabilities)
 		got, ok := o.Lookup(Pi)
-		if !ok || got.DefaultModel != piModel || !got.Capabilities.ClosedCatalogue {
-			t.Fatalf("Lookup(pi) = %+v, %v", got, ok)
+		if !ok || got.DefaultModel != piModel || !reflect.DeepEqual(got.Capabilities, want) {
+			t.Fatalf("after an edit of the declaration handed to NewOffer, Lookup(pi) = %+v, %v; want %+v", got, ok, want)
 		}
-		got.Capabilities.Providers[providercredential.ProviderAnthropic] = nil
-		again, _ := o.Lookup(Pi)
-		if again.Capabilities.Accepts(providercredential.ProviderOpenAI, providercredential.KindOAuth) ||
-			!again.Capabilities.Accepts(providercredential.ProviderAnthropic, providercredential.KindAPIKey) {
-			t.Errorf("an edited map or copy changed the offer: %+v", again.Capabilities)
+		scribble(got.Capabilities)
+		if again, _ := o.Lookup(Pi); !reflect.DeepEqual(again.Capabilities, want) {
+			t.Errorf("after an edit of a looked-up copy, Lookup(pi) = %+v, want %+v", again.Capabilities, want)
 		}
 		if _, ok := o.Lookup("claude"); ok {
 			t.Error("Lookup(claude) = true, want false")

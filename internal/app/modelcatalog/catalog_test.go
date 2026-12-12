@@ -428,7 +428,10 @@ func piModelIn(c *PiCatalogue, id string) *PiModel {
 
 // TestLists: pi's catalogue is closed, read from its generated snapshot;
 // OpenCode's is open, every model listed; a runtime this release does not
-// know lists nothing.
+// know lists nothing. pi's lookup is exact: its adapter sends a model's
+// provider and id as the turn names them, and pi's set_model compares them
+// exactly, so a model it lists in another case or with a space is a model
+// it refuses, and must read as unlisted.
 func TestLists(t *testing.T) {
 	for _, tc := range []struct {
 		runtime agentruntime.Name
@@ -442,6 +445,13 @@ func TestLists(t *testing.T) {
 		{agentruntime.Pi, "otherlab/large-1", false},
 		{agentruntime.Pi, "claude-haiku-4-5", false},
 		{agentruntime.Pi, "", false},
+		{agentruntime.Pi, "Anthropic/claude-haiku-4-5", false},
+		{agentruntime.Pi, "anthropic/Claude-Haiku-4-5", false},
+		{agentruntime.Pi, " anthropic/claude-haiku-4-5", false},
+		{agentruntime.Pi, "anthropic/claude-haiku-4-5 ", false},
+		{agentruntime.Pi, "anthropic /claude-haiku-4-5", false},
+		{agentruntime.Pi, "anthropic/ claude-haiku-4-5", false},
+		{agentruntime.Pi, "anthropic//claude-haiku-4-5", false},
 		{agentruntime.OpenCode, "anthropic/claude-nonexistent-9", true},
 		{agentruntime.OpenCode, "otherlab/large-1", true},
 		{"claude", "anthropic/claude-haiku-4-5", false},

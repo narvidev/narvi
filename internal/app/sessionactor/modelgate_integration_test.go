@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/providercredential"
 	"github.com/narvidev/narvi/internal/domain/reviewcheck"
+	"github.com/narvidev/narvi/internal/domain/turn"
 )
 
 const (
@@ -408,5 +410,95 @@ func TestDispatchGate_ReadsCredentialsOnlyWhenKindsMatter(t *testing.T) {
 				t.Fatalf("provider credentials read = %v, want %v", reads.credentials.listed, tc.wantRead)
 			}
 		})
+	}
+}
+
+// gateReadsCounted marks, true or false, whether the statements sent under
+// a context are counted by a gateReadCounter.
+type gateReadsCounted struct{}
+
+// gateReadCounter is a pgx.QueryTracer that counts, by sqlc query name,
+// the statements a pool sends under a context gateReadsCounted marks true.
+type gateReadCounter struct {
+	mu    sync.Mutex
+	sends map[string]int
+}
+
+func (c *gateReadCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if counted, _ := ctx.Value(gateReadsCounted{}).(bool); counted {
+		name, _, _ := strings.Cut(strings.TrimPrefix(data.SQL, "-- name: "), " ")
+		c.mu.Lock()
+		c.sends[name]++
+		c.mu.Unlock()
+	}
+	return ctx
+}
+
+func (*gateReadCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func (c *gateReadCounter) count(name string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sends[name]
+}
+
+// TestDispatchGate_ReadsCredentialsOncePerRound: one round reads its
+// session's credential scope and resolution once, however many of its arms
+// and turns need them. Each of the three pending turns needs the
+// resolution twice: pi takes openai by key alone, so the model arm reads
+// the kind it resolves to, and only the creator's link, which a review
+// session withholds, carries openai, so the personal-link arm reads it too,
+// and refuses. The round gates all three. A tracer on the actor's pool
+// counts what the gate sends; the refusals' own writes are not counted.
+func TestDispatchGate_ReadsCredentialsOncePerRound(t *testing.T) {
+	ctx := context.Background()
+	pool, connStr := IntegrationTestPoolAndConnStr(t)
+	creator := createLinkedMember(ctx, t, pool, "once-per-round")
+	sessionID := modelGateSession(ctx, t, pool, agentruntime.Pi, "review", creator)
+	for range 3 {
+		modelGateTurn(ctx, t, pool, sessionID, modelGateOpenAI, false)
+	}
+
+	cfg, err := pgxpool.ParseConfig(connStr)
+	if err != nil {
+		t.Fatalf("parse connection string: %v", err)
+	}
+	counter := &gateReadCounter{sends: map[string]int{}}
+	cfg.ConnConfig.Tracer = counter
+	traced, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("open traced pool: %v", err)
+	}
+	t.Cleanup(traced.Close)
+	a := newRuntimeRigWithOffer(ctx, t, traced, sessionID, modelGateOffer(t, runtimeTestPiModel, piRunsReviews)).actor
+
+	var refusals []reviewcheck.NotAssessedReason
+	refuse := func(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session, turns []sqlcgen.Turn, target sqlcgen.Turn, refusal dispatchRefusal, gen int, now time.Time) error {
+		refusals = append(refusals, refusal.notAssessed)
+		return a.refuseAtDispatch(context.WithValue(ctx, gateReadsCounted{}, false), tx, sessionRow, turns, target, refusal, gen, now)
+	}
+	err = a.transact(context.WithValue(ctx, gateReadsCounted{}, true), func(ctx context.Context, tx pgx.Tx) error {
+		sessionRow, err := a.stores.session.WithTx(tx).Get(ctx, a.sessionID)
+		if err != nil {
+			return err
+		}
+		turns, err := a.stores.turn.WithTx(tx).ListForSession(ctx, a.sessionID)
+		if err != nil {
+			return err
+		}
+		pendingID, hasPending := turn.NextToDispatch(toQueueEntries(turns))
+		_, _, _, err = a.refuseAtDispatchPending(ctx, tx, sessionRow, turns, pendingID, hasPending, 1, time.Now(), refuse)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("round: %v", err)
+	}
+	if want := slices.Repeat([]reviewcheck.NotAssessedReason{reviewcheck.NotAssessedPersonalLinkOnly}, 3); !slices.Equal(refusals, want) {
+		t.Fatalf("refusals %v, want %v: each turn reaches both arms that read the resolution", refusals, want)
+	}
+	for _, read := range []string{"GetGitHubPRSessionBySessionID", "ListProviderCredentialsForResolution"} {
+		if n := counter.count(read); n != 1 {
+			t.Errorf("the round sent %s %d times, want once", read, n)
+		}
 	}
 }

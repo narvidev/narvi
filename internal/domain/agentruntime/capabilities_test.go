@@ -1,6 +1,7 @@
 package agentruntime
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 
@@ -74,17 +75,31 @@ func TestDeclared(t *testing.T) {
 	}
 }
 
+// scribble writes through every slice c holds, and its map: a copy that
+// shares any of them with c changes with it.
+func scribble(c Capabilities) {
+	c.Allow[0] = Skills
+	for p := range c.Providers {
+		c.Providers[p][0] = providercredential.KindOAuth
+	}
+	c.Providers["otherlab"] = []providercredential.Kind{providercredential.KindAPIKey}
+}
+
 // TestDeclared_Copy: a caller that edits its copy changes nobody else's.
+// The table is built afresh on every call, so a Declared that skipped its
+// clone would pass too: nothing else holds what it returns. The clone's
+// depth is pinned where a declaration is held across calls, an Offer's
+// (TestOffer, "lookup is a copy").
 func TestDeclared_Copy(t *testing.T) {
 	t.Parallel()
-	c, _ := Declared(Pi)
-	c.Allow[0] = Skills
-	c.Providers[providercredential.ProviderOpenAI] = []providercredential.Kind{providercredential.KindOAuth}
-	c.Providers[providercredential.ProviderAnthropic][0] = providercredential.KindOAuth
-	again, _ := Declared(Pi)
-	if again.Allows(Skills) || again.Accepts(providercredential.ProviderOpenAI, providercredential.KindOAuth) ||
-		again.Accepts(providercredential.ProviderAnthropic, providercredential.KindOAuth) || !again.ClosedCatalogue {
-		t.Fatalf("an edited copy changed the table: %+v", again)
+	for _, name := range []Name{OpenCode, Pi} {
+		c, _ := Declared(name)
+		scribble(c)
+		again, _ := Declared(name)
+		want := declared()[name]
+		if !reflect.DeepEqual(again, want) {
+			t.Errorf("an edited copy changed %s's table: %+v, want %+v", name, again, want)
+		}
 	}
 }
 
