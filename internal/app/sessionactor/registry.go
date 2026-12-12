@@ -20,6 +20,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	"github.com/narvidev/narvi/internal/app/turnguard"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -353,10 +354,10 @@ type Registry struct {
 	// own doc comment.
 	reviewSizeExclusions []string
 
-	// piDefaultModel and openCodeRuntimeVersion -- see
-	// RegistryOptions.PiDefaultModel's and OpenCodeRuntimeVersion's own
-	// doc comments.
-	piDefaultModel         string
+	// runtimeOffer and openCodeRuntimeVersion -- see
+	// RegistryOptions.RuntimeOffer's and OpenCodeRuntimeVersion's own doc
+	// comments.
+	runtimeOffer           agentruntime.Offer
 	openCodeRuntimeVersion string
 
 	// diffFetcher is §14.4's ("handoff-readiness sentinel", §14.4) own
@@ -643,7 +644,7 @@ func NewRegistry(
 		githubOutboundSwitch:    opt.Switches,
 		reviewModelDeep:         opt.ReviewModelDeep,
 		reviewSizeExclusions:    opt.ReviewSizeExclusions,
-		piDefaultModel:          opt.PiDefaultModel,
+		runtimeOffer:            opt.RuntimeOffer,
 		openCodeRuntimeVersion:  opt.OpenCodeRuntimeVersion,
 		rolloutMode:             opt.RolloutMode,
 		contractDriftDetected:   contractDriftDetected,
@@ -707,11 +708,18 @@ type RegistryOptions struct {
 	// (appreviewtriage.Deps.SizeExclusions). Nil excludes nothing.
 	ReviewSizeExclusions []string
 
-	// PiDefaultModel is platform.Config.PiDefaultModel
-	// (NARVI_PI_DEFAULT_MODEL, technical plan §45.3): the default model a
-	// pi session's SESSION_CONFIG.agentRuntime carries. Empty refuses the
-	// spawn of a pi session, naming the variable (runtimegate.go).
-	PiDefaultModel string
+	// RuntimeOffer is platform.Config.RuntimeOffer (technical plan §45.3):
+	// the runtimes the deployment offers, each with its declaration and the
+	// default model the control plane knows for it. pi's default model
+	// (NARVI_PI_DEFAULT_MODEL) is what a pi session's
+	// SESSION_CONFIG.agentRuntime carries and what a pi turn naming no
+	// model is checked on at dispatch (modelgate.go); a pi session's spawn
+	// is refused, naming the variable, while the offer knows none
+	// (runtimegate.go). The dispatch gate reads an offered runtime's
+	// declaration from it, agentruntime.Declared's for one it does not
+	// offer. The zero Offer offers nothing: every runtime's declaration is
+	// the table's and pi has no default model (tests only).
+	RuntimeOffer agentruntime.Offer
 	// OpenCodeRuntimeVersion is platform.Config.OpenCodeRuntimeVersion
 	// (NARVI_OPENCODE_RUNTIME_VERSION): the version an OpenCode turn
 	// records at dispatch (turns.runtime_version, technical plan §46.4).

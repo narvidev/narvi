@@ -208,11 +208,10 @@ func SandboxSecretsDelivery(
 			return
 		}
 
-		// repoRank mirrors ProviderCredentialsDelivery's own identical
-		// primary-first tie-break re-establishment -- see that handler's
-		// own doc comment for the full "why" (raw SQL row order is not a
-		// guaranteed proxy for repoFullNames' own position-0-is-primary
-		// convention, §3.4).
+		// repoRank mirrors the provider credentials' identical
+		// primary-first tie-break (credentialscope.Scope.Winners): raw SQL
+		// row order is not a guaranteed proxy for repoFullNames' own
+		// position-0-is-primary convention, §3.4.
 		repoRank := make(map[string]int, len(repoFullNames))
 		for i, name := range repoFullNames {
 			repoRank[name] = i
@@ -255,11 +254,10 @@ func SandboxSecretsDelivery(
 	}
 }
 
-// sandboxSecretRepoTieBreakRank mirrors repoTieBreakRank
-// (providercredentialsdelivery.go) exactly, over sqlcgen.SandboxSecret
-// instead of sqlcgen.ProviderCredential -- see that function's own doc
-// comment for the full "why" (only ScopeRepo can ever have more than one
-// same-name candidate here).
+// sandboxSecretRepoTieBreakRank mirrors credentialscope's repoTieBreakRank
+// (the provider credentials' tie-break) exactly, over sqlcgen.SandboxSecret
+// instead of sqlcgen.ProviderCredential: only ScopeRepo can ever have more
+// than one same-name candidate here.
 func sandboxSecretRepoTieBreakRank(candidate providercredential.Candidate[sqlcgen.SandboxSecret], repoRank map[string]int) int {
 	if candidate.Scope != providercredential.ScopeRepo || candidate.Value.ScopeTargetID == nil {
 		return -1

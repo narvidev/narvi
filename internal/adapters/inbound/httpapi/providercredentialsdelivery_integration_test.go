@@ -416,8 +416,9 @@ const providerCredsTwoRepos = `[{"name":"primary-repo","url":"https://github.com
 // row is deliberately created FIRST here -- an unfixed, raw-SQL-row-order
 // caller is the caller most likely to surface exactly the wrong row in
 // that case, so this ordering proves the test would have caught the bug,
-// not merely restated the fix (providercredentialsdelivery.go's own
-// repoRank re-sort, ahead of providercredential.Resolve).
+// not merely restated the fix (credentialscope.Scope.Winners' repoRank
+// re-sort, ahead of providercredential.Resolve, which delivery picks
+// through).
 func TestProviderCredentialsDelivery_MultiRepo_PrimaryRepoCredentialWins(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()

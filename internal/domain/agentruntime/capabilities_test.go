@@ -11,10 +11,12 @@ func TestDeclared(t *testing.T) {
 	t.Parallel()
 	api := []providercredential.Kind{providercredential.KindAPIKey}
 	tests := []struct {
-		name      Name
-		ok        bool
-		allow     []Capability
-		providers map[providercredential.Provider][]providercredential.Kind
+		name            Name
+		ok              bool
+		allow           []Capability
+		providers       map[providercredential.Provider][]providercredential.Kind
+		openProviders   bool
+		closedCatalogue bool
 	}{
 		{
 			name:  OpenCode,
@@ -25,6 +27,9 @@ func TestDeclared(t *testing.T) {
 				providercredential.ProviderGoogle:    api,
 				providercredential.ProviderOpenAI:    {providercredential.KindAPIKey, providercredential.KindOAuth},
 			},
+			// OpenCode runs a provider outside the table on a key from
+			// sandbox secrets, and any model of a provider it runs.
+			openProviders: true,
 		},
 		{
 			name:  Pi,
@@ -35,6 +40,8 @@ func TestDeclared(t *testing.T) {
 				providercredential.ProviderGoogle:    api,
 				providercredential.ProviderOpenAI:    api,
 			},
+			// pi's set_model refuses a model its catalogue does not list.
+			closedCatalogue: true,
 		},
 		{name: "claude", ok: false},
 		{name: "", ok: false},
@@ -57,6 +64,9 @@ func TestDeclared(t *testing.T) {
 					t.Errorf("Declared(%q).Providers[%s] = %v, want %v", tc.name, p, got.Providers[p], kinds)
 				}
 			}
+			if got.OpenProviders != tc.openProviders || got.ClosedCatalogue != tc.closedCatalogue {
+				t.Errorf("Declared(%q) OpenProviders, ClosedCatalogue = %v, %v; want %v, %v", tc.name, got.OpenProviders, got.ClosedCatalogue, tc.openProviders, tc.closedCatalogue)
+			}
 			if !slices.IsSorted(got.Allow) {
 				t.Errorf("Declared(%q).Allow = %v is not sorted", tc.name, got.Allow)
 			}
@@ -70,8 +80,10 @@ func TestDeclared_Copy(t *testing.T) {
 	c, _ := Declared(Pi)
 	c.Allow[0] = Skills
 	c.Providers[providercredential.ProviderOpenAI] = []providercredential.Kind{providercredential.KindOAuth}
+	c.Providers[providercredential.ProviderAnthropic][0] = providercredential.KindOAuth
 	again, _ := Declared(Pi)
-	if again.Allows(Skills) || again.Accepts(providercredential.ProviderOpenAI, providercredential.KindOAuth) {
+	if again.Allows(Skills) || again.Accepts(providercredential.ProviderOpenAI, providercredential.KindOAuth) ||
+		again.Accepts(providercredential.ProviderAnthropic, providercredential.KindOAuth) || !again.ClosedCatalogue {
 		t.Fatalf("an edited copy changed the table: %+v", again)
 	}
 }

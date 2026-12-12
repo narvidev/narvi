@@ -1029,6 +1029,34 @@ func validatePiDefaultModel(model string, required bool) error {
 	return nil
 }
 
+// RuntimeOffer is the agent runtimes this deployment offers (technical
+// plan §45.3, docs/DECISIONS.md): OpenCode always, until it is removed,
+// picking its own model when a turn names none; pi only while
+// NARVI_PI_DEFAULT_MODEL is set, with that model as its default; each with
+// its declaration (agentruntime.Declared); and AgentRuntimeDefault, the
+// runtime a session naming none runs on, OpenCode when unset. The
+// composition root builds it once and hands it to everything that reads a
+// session's runtime. Load refuses a configuration this cannot build (a pi
+// default with no pi default model), so the error is a Config built
+// otherwise.
+func (c Config) RuntimeOffer() (agentruntime.Offer, error) {
+	openCode, _ := agentruntime.Declared(agentruntime.OpenCode)
+	offered := map[agentruntime.Name]agentruntime.Offered{agentruntime.OpenCode: {Capabilities: openCode}}
+	if c.PiDefaultModel != "" {
+		pi, _ := agentruntime.Declared(agentruntime.Pi)
+		offered[agentruntime.Pi] = agentruntime.Offered{Capabilities: pi, DefaultModel: c.PiDefaultModel}
+	}
+	def := c.AgentRuntimeDefault
+	if def == "" {
+		def = agentruntime.OpenCode
+	}
+	offer, err := agentruntime.NewOffer(def, offered)
+	if err != nil {
+		return agentruntime.Offer{}, fmt.Errorf("platform: the agent runtimes this deployment offers: %w", err)
+	}
+	return offer, nil
+}
+
 // linearWebhookSecretEnvVarName, linearOAuthClientIDEnvVarName, and
 // linearOAuthClientSecretEnvVarName are the env vars Load reads for
 // §8.10's ("Linear ingress") Linear wiring. All three are required --

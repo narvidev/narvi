@@ -65,6 +65,27 @@ func statedRuntime(row sqlcgen.Sandbox) agentruntime.Name {
 	return agentruntime.Name(*row.ReadyRuntimeName)
 }
 
+// runtimeCapabilities is name's declaration as this deployment offers it
+// (RegistryOptions.RuntimeOffer), which is the table's in production; for
+// a runtime the deployment does not offer -- a pi session created while pi
+// was offered, its default model unset since -- the table's
+// (agentruntime.Declared), nothing for a runtime this release does not
+// know.
+func (a *Actor) runtimeCapabilities(name agentruntime.Name) agentruntime.Capabilities {
+	if offered, ok := a.runtimeOffer.Lookup(name); ok {
+		return offered.Capabilities
+	}
+	have, _ := agentruntime.Declared(name)
+	return have
+}
+
+// piDefaultModel is the deployment's pi default model
+// (NARVI_PI_DEFAULT_MODEL), as the runtime offer knows it: "" while pi is
+// not offered.
+func (a *Actor) piDefaultModel() string {
+	return a.runtimeOffer.EffectiveModel(agentruntime.Pi, "")
+}
+
 // sessionConfigAgentRuntime is SESSION_CONFIG.agentRuntime for
 // sessionRow: absent for an OpenCode session, as every document before the
 // key, so an OpenCode session's SESSION_CONFIG is unchanged; for a pi
@@ -75,8 +96,7 @@ func (a *Actor) sessionConfigAgentRuntime(sessionRow sqlcgen.Session) *sessionco
 		return nil
 	}
 	out := &sessionconfig.SessionConfigAgentRuntime{Name: sessionconfig.SessionConfigAgentRuntimeNamePi}
-	if a.piDefaultModel != "" {
-		model := a.piDefaultModel
+	if model := a.piDefaultModel(); model != "" {
 		out.DefaultModel = &model
 	}
 	return out
@@ -92,7 +112,7 @@ func (a *Actor) sessionConfigAgentRuntime(sessionRow sqlcgen.Session) *sessionco
 // named. tryPlanSpawn hands the refusal to endTurnsOnSpawnRefusal, as it
 // does every spawn refusal.
 func (a *Actor) refuseIfRuntimeUnconfigured(sessionRow sqlcgen.Session) error {
-	if sessionAgentRuntime(sessionRow) != agentruntime.Pi || a.piDefaultModel != "" {
+	if sessionAgentRuntime(sessionRow) != agentruntime.Pi || a.piDefaultModel() != "" {
 		return nil
 	}
 	a.logger.Error("sessionactor: refusing to spawn: the session runs on pi and this deployment configures no NARVI_PI_DEFAULT_MODEL",
