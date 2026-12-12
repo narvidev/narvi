@@ -276,6 +276,11 @@ type pagePlanScan struct {
 	Loops, Buffers        float64
 	// RowsRemoved is per loop, as EXPLAIN gives it.
 	RowsRemoved float64
+	// Own is the buffers the node read itself: Buffers less its child
+	// plans' -- a Bitmap Heap Scan's less its Bitmap Index Scan's, a node's
+	// less an init plan's or a sub-plan's it ran -- so a sum of Own over a
+	// plan's scans counts each read of a relation once.
+	Own float64
 }
 
 func (s pagePlanScan) String() string {
@@ -338,7 +343,8 @@ func pagePlanScans(plan string) ([]pagePlanScan, error) {
 // every relation, bitmap index scans included, when relation is "" -- and
 // the buffers the whole statement
 // read: the plan's top node's Shared Hit and Read Blocks, which count its
-// children's, init plans' and sub-plans' too.
+// children's, init plans' and sub-plans' too. Each scan's Own is what it
+// read less its child plans.
 func planScans(plan, relation string) ([]pagePlanScan, float64, error) {
 	type node struct {
 		NodeType    string  `json:"Node Type"`
@@ -369,18 +375,26 @@ func planScans(plan, relation string) ([]pagePlanScan, float64, error) {
 		// A Bitmap Index Scan names its index but no relation: its parent
 		// Bitmap Heap Scan names the relation. Both count among every
 		// relation's scans.
+		buffers, scan := n.SharedHit+n.SharedRead, -1
 		if (n.Relation != "" && (relation == "" || n.Relation == relation)) || (relation == "" && n.Index != "") {
 			scans = append(scans, pagePlanScan{
 				Relation: n.Relation, Node: n.NodeType, Index: n.Index, Loops: n.Loops,
-				Buffers: n.SharedHit + n.SharedRead, RowsRemoved: n.RowsRemoved,
+				Buffers: buffers, RowsRemoved: n.RowsRemoved,
 			})
+			scan = len(scans) - 1
 		}
+		own := buffers
 		for _, child := range n.Plans {
-			if _, err := walk(child); err != nil {
+			b, err := walk(child)
+			if err != nil {
 				return 0, err
 			}
+			own -= b
 		}
-		return n.SharedHit + n.SharedRead, nil
+		if scan >= 0 {
+			scans[scan].Own = own
+		}
+		return buffers, nil
 	}
 	buffers, err := walk(top[0].Plan)
 	if err != nil {
