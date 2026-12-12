@@ -72,6 +72,15 @@ const (
 	// rather than run with fewer guarantees.
 	NotAssessedRuntimeCapability NotAssessedReason = "runtime_capability"
 
+	// NotAssessedRuntimeModel means the review was not run because its
+	// session's agent runtime cannot run the review's model (technical
+	// plan §45.3, agentruntime.CheckModel): the runtime's catalogue does not
+	// list it, the runtime does not run its provider, or the credential the
+	// session resolves for that provider is of a kind the runtime does not
+	// accept. The turn was refused at dispatch, naming the model and the
+	// runtime, and never run on another model in its place.
+	NotAssessedRuntimeModel NotAssessedReason = "runtime_model"
+
 	// NotAssessedNoVerdict means the review ran and completed without
 	// posting its verdict, and was then failed for it (technical plan
 	// §36.2's backstop): after the one follow-up that asked for the verdict
@@ -116,6 +125,9 @@ var notAssessedExplanations = map[NotAssessedReason]string{
 	NotAssessedRuntimeCapability: "The review's session runs on an agent runtime that does not declare a capability a review needs, " +
 		"so the review was not run with fewer guarantees. The session names the capability; an administrator can set the " +
 		"deployment's default runtime to one that declares it.",
+	NotAssessedRuntimeModel: "The review's session runs on an agent runtime that cannot run the review's model, " +
+		"so the review was not run on another model in its place. The session names the model and the runtime; an administrator " +
+		"can choose a model the runtime runs, or give it a credential it accepts for the model's provider, then request the review again.",
 	NotAssessedNoVerdict: "The review ran but ended without posting its verdict, so it counts as not completed. " +
 		"Requesting the review again runs it anew.",
 	NotAssessedSpendCap: "The review ran but ended without posting its verdict, and this session has reached its spend cap, " +

@@ -225,11 +225,11 @@ func ptr(s string) *string { return &s }
 // Providers puts it on the withheld side everywhere else.
 func TestScope_CandidatesAndProviders(t *testing.T) {
 	rows := []sqlcgen.ProviderCredential{
-		{Scope: sqlcgen.ProviderCredentialScopeGlobal, Provider: sqlcgen.ProviderCredentialProviderAnthropic},
+		{Scope: sqlcgen.ProviderCredentialScopeGlobal, Provider: sqlcgen.ProviderCredentialProviderAnthropic, Kind: sqlcgen.ProviderCredentialKindApiKey},
 		{Scope: sqlcgen.ProviderCredentialScopeUser, ScopeTargetID: ptr(creatorID), Provider: sqlcgen.ProviderCredentialProviderOpenai, Kind: sqlcgen.ProviderCredentialKindOauth},
 	}
-	anthropic := map[providercredential.Provider]bool{providercredential.ProviderAnthropic: true}
-	both := map[providercredential.Provider]bool{providercredential.ProviderAnthropic: true, providercredential.ProviderOpenAI: true}
+	anthropic := map[providercredential.Provider]providercredential.Kind{providercredential.ProviderAnthropic: providercredential.KindAPIKey}
+	both := map[providercredential.Provider]providercredential.Kind{providercredential.ProviderAnthropic: providercredential.KindAPIKey, providercredential.ProviderOpenAI: providercredential.KindOAuth}
 	openai := map[providercredential.Provider]bool{providercredential.ProviderOpenAI: true}
 	none := map[providercredential.Provider]bool{}
 
@@ -237,7 +237,7 @@ func TestScope_CandidatesAndProviders(t *testing.T) {
 		name           string
 		origin         providercredential.SessionOrigin
 		wantCandidates int
-		wantResolvable map[providercredential.Provider]bool
+		wantResolvable map[providercredential.Provider]providercredential.Kind
 		wantPersonal   map[providercredential.Provider]bool
 	}{
 		{"web session", providercredential.SessionOrigin{CreatedBy: creatorID}, 2, both, none},
@@ -265,6 +265,91 @@ func TestScope_CandidatesAndProviders(t *testing.T) {
 			}
 			if !reflect.DeepEqual(personal, tc.wantPersonal) {
 				t.Errorf("personal = %v, want %v", personal, tc.wantPersonal)
+			}
+		})
+	}
+}
+
+// TestScopeProviders_ResolvedKind: Providers answers, for each provider the
+// session's resolution reaches, the kind of the credential the sandbox's
+// delivery would be given (Winners): the most specific scope's, the
+// creator's link where the rule resolves it, a deployment key below it
+// never counted in its place, and the primary repository's within the
+// repository scope, whatever order the rows come back in.
+func TestScopeProviders_ResolvedKind(t *testing.T) {
+	global := func(p sqlcgen.ProviderCredentialProvider) sqlcgen.ProviderCredential {
+		return sqlcgen.ProviderCredential{Scope: sqlcgen.ProviderCredentialScopeGlobal, Provider: p, Kind: sqlcgen.ProviderCredentialKindApiKey}
+	}
+	repo := func(name string, kind sqlcgen.ProviderCredentialKind) sqlcgen.ProviderCredential {
+		return sqlcgen.ProviderCredential{Scope: sqlcgen.ProviderCredentialScopeRepo, ScopeTargetID: ptr(name), Provider: sqlcgen.ProviderCredentialProviderAnthropic, Kind: kind}
+	}
+	link := sqlcgen.ProviderCredential{Scope: sqlcgen.ProviderCredentialScopeUser, ScopeTargetID: ptr(creatorID), Provider: sqlcgen.ProviderCredentialProviderOpenai, Kind: sqlcgen.ProviderCredentialKindOauth}
+	env := sqlcgen.ProviderCredential{Scope: sqlcgen.ProviderCredentialScopeEnvironment, ScopeTargetID: ptr(envID), Provider: sqlcgen.ProviderCredentialProviderOpenai, Kind: sqlcgen.ProviderCredentialKindApiKey}
+	apiKey, oauth := providercredential.KindAPIKey, providercredential.KindOAuth
+	for _, tc := range []struct {
+		name   string
+		scope  Scope
+		rows   []sqlcgen.ProviderCredential
+		want   map[providercredential.Provider]providercredential.Kind
+		wantPr map[providercredential.Provider]bool
+	}{
+		{
+			name:  "the creator's link wins over a deployment key below it",
+			scope: Scope{Origin: providercredential.SessionOrigin{CreatedBy: creatorID}},
+			rows:  []sqlcgen.ProviderCredential{global(sqlcgen.ProviderCredentialProviderOpenai), link},
+			want:  map[providercredential.Provider]providercredential.Kind{providercredential.ProviderOpenAI: oauth},
+		},
+		{
+			name:   "a withheld link leaves the deployment key",
+			scope:  Scope{Origin: providercredential.SessionOrigin{CreatedBy: creatorID, PullRequestReview: true}},
+			rows:   []sqlcgen.ProviderCredential{global(sqlcgen.ProviderCredentialProviderOpenai), link},
+			want:   map[providercredential.Provider]providercredential.Kind{providercredential.ProviderOpenAI: apiKey},
+			wantPr: map[providercredential.Provider]bool{providercredential.ProviderOpenAI: true},
+		},
+		{
+			name:  "the environment's key wins over the global one",
+			scope: Scope{EnvironmentID: ptr(envID)},
+			rows:  []sqlcgen.ProviderCredential{global(sqlcgen.ProviderCredentialProviderOpenai), env},
+			want:  map[providercredential.Provider]providercredential.Kind{providercredential.ProviderOpenAI: apiKey},
+		},
+		{
+			// The secondary repository's row comes first, as the query
+			// may return it: the primary's is the one delivered.
+			name:  "the primary repository's credential wins a tie",
+			scope: Scope{RepoFullNames: []string{"acme/widgets", "acme/gears"}},
+			rows:  []sqlcgen.ProviderCredential{repo("acme/gears", sqlcgen.ProviderCredentialKindApiKey), repo("acme/widgets", sqlcgen.ProviderCredentialKindOauth)},
+			want:  map[providercredential.Provider]providercredential.Kind{providercredential.ProviderAnthropic: oauth},
+		},
+		{
+			name:  "nothing resolves",
+			scope: Scope{},
+			want:  map[providercredential.Provider]providercredential.Kind{},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolved, personal, err := tc.scope.Providers(context.Background(), &fakeLister{rows: tc.rows})
+			if err != nil {
+				t.Fatalf("Providers: %v", err)
+			}
+			if !reflect.DeepEqual(resolved, tc.want) {
+				t.Errorf("resolved = %v, want %v", resolved, tc.want)
+			}
+			wantPr := tc.wantPr
+			if wantPr == nil {
+				wantPr = map[providercredential.Provider]bool{}
+			}
+			if !reflect.DeepEqual(personal, wantPr) {
+				t.Errorf("personal = %v, want %v", personal, wantPr)
+			}
+			// Delivery picks through Winners: the same rows, the same kind.
+			candidates, err := tc.scope.Candidates(context.Background(), &fakeLister{rows: tc.rows})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for p, winner := range tc.scope.Winners(candidates) {
+				if providercredential.Kind(winner.Kind) != resolved[p] {
+					t.Errorf("Winners picks a %s credential for %s, Providers says %s", winner.Kind, p, resolved[p])
+				}
 			}
 		})
 	}

@@ -1,15 +1,20 @@
 // This file (dispatchrefusal.go) is the dispatch gate's refusal of a
 // pending turn before anything is spawned or sent for it, on what the turn
-// and its session say, whatever sandbox runs it. Two checks, in order:
+// and its session say, whatever sandbox runs it. Three checks, in order:
 //
 //   - the runtime's capabilities (technical plan §45.2, docs/DECISIONS.md):
 //     a turn needing a capability its session's
 //     runtime does not declare -- agentruntime.Needs over the turn and its
-//     session, against agentruntime.Declared -- is refused, the reason
+//     session, against the runtime's declaration as the deployment offers
+//     it (runtimeCapabilities) -- is refused, the reason
 //     naming the runtime and the capability, never run with fewer
 //     guarantees; a review's check closes not assessed with
 //     runtime_capability. The sandbox's adapter refuses the same turn as a
 //     backstop, with the same words.
+//   - the runtime's model (technical plan §45.3, modelgate.go): a turn
+//     whose effective model its session's runtime cannot run is refused,
+//     the model and the runtime named; a review's check closes not
+//     assessed with runtime_model.
 //   - the personal provider link (technical plan §29.4,
 //     credentialgate.go).
 //
@@ -55,10 +60,11 @@ type refuseTurnFunc func(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Sess
 
 // dispatchGateReads is what one round's checks read, each at most once,
 // and only when a check needs it: whether the session is a pull request's
-// review session, and its personal-link gate.
+// review session, and its provider-credential resolution, which the model
+// and personal-link arms share.
 type dispatchGateReads struct {
-	review       *bool
-	personalLink *personalLinkGate
+	review      *bool
+	credentials credentialReads
 }
 
 // refuseAtDispatchPending runs the dispatch gate over the turn planDispatch
@@ -118,18 +124,10 @@ func (a *Actor) dispatchGateRefusal(ctx context.Context, tx pgx.Tx, sessionRow s
 	if refusal, refused, err := a.capabilityRefusal(ctx, tx, sessionRow, target, reads); err != nil || refused {
 		return refusal, refused, err
 	}
-	if target.ModelID == nil || *target.ModelID == "" {
-		return dispatchRefusal{}, false, nil
+	if refusal, refused, err := a.modelRefusal(ctx, tx, sessionRow, target, &reads.credentials); err != nil || refused {
+		return refusal, refused, err
 	}
-	if reads.personalLink == nil {
-		loaded, err := a.loadPersonalLinkGate(ctx, tx, sessionRow)
-		if err != nil {
-			return dispatchRefusal{}, false, err
-		}
-		reads.personalLink = &loaded
-	}
-	refusal, refused := personalLinkRefusal(target, *reads.personalLink)
-	return refusal, refused, nil
+	return a.personalLinkRefusal(ctx, tx, sessionRow, target, &reads.credentials)
 }
 
 // capabilityRefusal reports whether target needs a capability its
@@ -140,7 +138,7 @@ func (a *Actor) dispatchGateRefusal(ctx context.Context, tx pgx.Tx, sessionRow s
 // review needs, so an OpenCode session's turn costs no read.
 func (a *Actor) capabilityRefusal(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session, target sqlcgen.Turn, reads *dispatchGateReads) (dispatchRefusal, bool, error) {
 	runtime := sessionAgentRuntime(sessionRow)
-	have, _ := agentruntime.Declared(runtime)
+	have := a.runtimeCapabilities(runtime)
 	facts := agentruntime.TurnFacts{
 		PlanMode:    target.PlanMode,
 		SentinelFix: provenance.IsSentinelAutoFix(sessionRow.ProvenanceTag),

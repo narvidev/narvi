@@ -5,6 +5,9 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"strings"
+
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 )
 
 // opencodeSnapshotJSON is OpenCode's hand-kept catalogue, served by
@@ -190,8 +193,8 @@ func mustParsePiSnapshot() PiCatalogue {
 }
 
 // PiCatalog returns pi's generated catalogue, a deep copy as Catalog's is.
-// Nothing reads it yet: sessions on pi will once they run, and /api/models
-// moves to it when OpenCode is removed (§45.3).
+// /api/models moves to it when OpenCode is removed (§45.3); until then
+// Lists reads it, through PiDefaultLevel.
 func PiCatalog() PiCatalogue {
 	out := PiCatalogue{Source: piParsed.Source, Providers: make([]PiProvider, len(piParsed.Providers))}
 	for i, p := range piParsed.Providers {
@@ -230,4 +233,26 @@ func PiDefaultLevel(provider, id string) (level string, ok bool) {
 		}
 	}
 	return "", false
+}
+
+// Lists reports whether name's catalogue lists model, a "provider/model"
+// id: what agentruntime.CheckModel reads as ModelFacts.Listed for a
+// runtime whose catalogue is closed. pi's is its generated catalogue
+// (PiDefaultLevel). OpenCode's is open, so every model reads as listed:
+// its own catalogue, Catalog, is what the composer offers, never a limit
+// on what it runs. A runtime this release does not know lists nothing.
+func Lists(name agentruntime.Name, model string) bool {
+	switch name {
+	case agentruntime.OpenCode:
+		return true
+	case agentruntime.Pi:
+		provider, id, ok := strings.Cut(model, "/")
+		if !ok {
+			return false
+		}
+		_, listed := PiDefaultLevel(provider, id)
+		return listed
+	default:
+		return false
+	}
 }

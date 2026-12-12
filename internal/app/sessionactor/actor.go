@@ -18,6 +18,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -111,10 +112,10 @@ type Actor struct {
 	// own doc comment.
 	reviewSizeExclusions []string
 
-	// piDefaultModel and openCodeRuntimeVersion -- see
-	// RegistryOptions.PiDefaultModel's and OpenCodeRuntimeVersion's own
-	// doc comments (runtimegate.go).
-	piDefaultModel         string
+	// runtimeOffer and openCodeRuntimeVersion -- see
+	// RegistryOptions.RuntimeOffer's and OpenCodeRuntimeVersion's own doc
+	// comments (runtimegate.go, modelgate.go).
+	runtimeOffer           agentruntime.Offer
 	openCodeRuntimeVersion string
 
 	// diffFetcher is §14.4's ("handoff-readiness sentinel", §14.4) own
