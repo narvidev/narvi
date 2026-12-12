@@ -350,11 +350,12 @@ func TestCapabilities_MatchesTheTable(t *testing.T) {
 // declared with no entry here is a capability declared without its
 // behaviour.
 var capabilityBehaviour = map[agentruntime.Capability]string{
-	agentruntime.PlanMode:    "TestRealPi_PlanModeRefusesEditWriteMCP",
-	agentruntime.Compaction:  "TestRealPi_CompactionStepAndWarning",
-	agentruntime.Resume:      "TestRealPi_ResumeResolution",
-	agentruntime.CostPerStep: "TestRealPi_CostPerMessageNeverCumulative",
-	agentruntime.SubTasks:    "TestRealPi_SubAgentInPlanModeHoldsNoEditWrite",
+	agentruntime.PlanMode:               "TestRealPi_PlanModeRefusesEditWriteMCP",
+	agentruntime.Compaction:             "TestRealPi_CompactionStepAndWarning",
+	agentruntime.Resume:                 "TestRealPi_ResumeResolution",
+	agentruntime.CostPerStep:            "TestRealPi_CostPerMessageNeverCumulative",
+	agentruntime.SubTasks:               "TestRealPi_SubAgentInPlanModeHoldsNoEditWrite",
+	agentruntime.SentinelFixRestriction: "TestRealPi_SentinelBlocks",
 }
 
 // TestCapabilities_EachHasItsBehaviour: every capability pi declares has a
