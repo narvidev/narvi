@@ -71,13 +71,20 @@ func newRuntimeRig(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessio
 // deployment's pi default model, "" for none.
 func newRuntimeRigWithModel(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID, piDefaultModel string) *holdRig {
 	t.Helper()
+	return newRuntimeRigWithOffer(ctx, t, pool, sessionID, testRuntimeOffer(t, agentruntime.OpenCode, piDefaultModel))
+}
+
+// newRuntimeRigWithOffer is newRuntimeRig with offer as the deployment's
+// runtime offer.
+func newRuntimeRigWithOffer(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID, offer agentruntime.Offer) *holdRig {
+	t.Helper()
 	rig := &holdRig{
 		commander: &fakeSendCommander{},
 		provider:  &fakeSpawnProvider{nextRef: ports.SandboxRef{ProviderID: "provider-runtime"}},
 	}
 	r, err := NewRegistry(ctx, pool, platform.DefaultTimeouts(), nil, rig.commander, rig.provider, "http://localhost:8080", nil, nil, "", nil, false, RegistryOptions{
 		GitHubBotHandle: "narvi-bot", GitHubOutbound: platform.MustNewGitHubOutboundConfig("test-token"),
-		PiDefaultModel: piDefaultModel, OpenCodeRuntimeVersion: runtimeTestOpenCodeVersion,
+		RuntimeOffer: offer, OpenCodeRuntimeVersion: runtimeTestOpenCodeVersion,
 	})
 	if err != nil {
 		t.Fatalf("NewRegistry: %v", err)

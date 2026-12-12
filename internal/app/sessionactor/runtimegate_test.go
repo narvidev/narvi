@@ -16,6 +16,18 @@ import (
 	"github.com/narvidev/narvi/piruntime"
 )
 
+// testRuntimeOffer is the runtime offer platform.Config.RuntimeOffer
+// builds for a deployment whose default runtime is def and whose pi
+// default model is piModel ("" for none, so pi is not offered).
+func testRuntimeOffer(t *testing.T, def agentruntime.Name, piModel string) agentruntime.Offer {
+	t.Helper()
+	offer, err := platform.Config{AgentRuntimeDefault: def, PiDefaultModel: piModel}.RuntimeOffer()
+	if err != nil {
+		t.Fatalf("RuntimeOffer: %v", err)
+	}
+	return offer
+}
+
 // TestAssembleSessionConfig_AgentRuntime: SESSION_CONFIG names the
 // session's runtime and pi's default model for a pi session only; an
 // OpenCode session's document, whether its row names OpenCode or predates
@@ -37,7 +49,7 @@ func TestAssembleSessionConfig_AgentRuntime(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			a := &Actor{publicBaseURL: "https://narvi.example.com", piDefaultModel: model}
+			a := &Actor{publicBaseURL: "https://narvi.example.com", runtimeOffer: testRuntimeOffer(t, agentruntime.OpenCode, model)}
 			sessionRow := sessionRowWithRepos(t, `[{"name":"widgets","url":"https://github.com/acme/widgets","branch":null}]`)
 			sessionRow.AgentRuntime = tc.runtime
 			cfg, err := a.assembleSessionConfig(context.Background(), nil, sessionRow, 1, "plaintext-token", uuid.NewString(), sessionconfig.SessionConfigBootModeFresh)
@@ -84,7 +96,7 @@ func TestRefuseIfRuntimeUnconfigured(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			a := &Actor{piDefaultModel: tc.model, logger: platform.Logger(context.Background())}
+			a := &Actor{runtimeOffer: testRuntimeOffer(t, agentruntime.OpenCode, tc.model), logger: platform.Logger(context.Background())}
 			err := a.refuseIfRuntimeUnconfigured(sqlcgen.Session{AgentRuntime: tc.runtime})
 			if !tc.wantRefused {
 				if err != nil {

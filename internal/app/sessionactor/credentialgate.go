@@ -21,7 +21,7 @@
 // either way.
 //
 // Bounded twice (dispatchrefusal.go, which runs this check after the
-// runtime's capability check). Within one round, only the turns pending
+// runtime's capability check and its model check, modelgate.go). Within one round, only the turns pending
 // when the round began are ever refused: a turn the refusal itself queued
 // is neither refused nor dispatched in that round. Across rounds, a
 // refusal queues nothing, because the workflow run escalates rather than
@@ -47,54 +47,89 @@ import (
 	"github.com/narvidev/narvi/internal/domain/reviewcheck"
 )
 
-// personalLinkGate is what one planDispatch round needs to know to refuse
-// a turn: the providers the session's resolution reaches, and those its
-// creator's own link carries that the resolution withholds. Loaded at most
-// once per round, and only when the turn about to be dispatched names a
-// model.
-type personalLinkGate struct {
-	resolvable map[providercredential.Provider]bool
-	personal   map[providercredential.Provider]bool
+// credentialReads is what one dispatch round reads of its session's
+// provider-credential resolution, each read at most once, and only when a
+// check of the round needs it: the session's credential scope
+// (credentialscope.Load, which reads its github_pr_sessions membership),
+// then the providers that resolution reaches with the kind of the
+// credential each resolves to, beside the providers its creator's own link
+// carries that it withholds (Scope.Providers). The model arm
+// (modelgate.go) and the personal-link arm share them.
+type credentialReads struct {
+	scope    *credentialscope.Scope
+	listed   bool
+	resolved map[providercredential.Provider]providercredential.Kind
+	personal map[providercredential.Provider]bool
 }
 
-// loadPersonalLinkGate reads sessionRow's credential scope -- its
-// github_pr_sessions membership included, read here, in this transaction --
-// and, when the scope withholds its creator's link, which providers fall on
-// each side. A read failure is returned, never taken as "nothing
+// roundScope is sessionRow's credential scope, loaded the first time a
+// check of the round asks for it. ok is false when the actor holds no
+// store to read it with (tests only), and nothing is then known to resolve
+// or to be withheld. A read failure is returned, never taken as "nothing
 // withheld": planDispatch then dispatches nothing this round.
-func (a *Actor) loadPersonalLinkGate(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session) (personalLinkGate, error) {
+func (a *Actor) roundScope(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session, reads *credentialReads) (credentialscope.Scope, bool, error) {
 	if a.stores.githubPRSession == nil || a.stores.providerCredential == nil {
-		return personalLinkGate{}, nil
+		return credentialscope.Scope{}, false, nil
 	}
-	scope, err := credentialscope.Load(ctx, a.stores.githubPRSession.WithTx(tx), sessionRow)
-	if err != nil {
-		return personalLinkGate{}, fmt.Errorf("sessionactor: personal-link gate: %w", err)
+	if reads.scope == nil {
+		scope, err := credentialscope.Load(ctx, a.stores.githubPRSession.WithTx(tx), sessionRow)
+		if err != nil {
+			return credentialscope.Scope{}, false, fmt.Errorf("sessionactor: dispatch gate: %w", err)
+		}
+		reads.scope = &scope
 	}
-	if scope.UserID() != nil || scope.Origin.CreatedBy == "" {
-		// The session resolves its creator's link, or has no creator:
-		// nothing is withheld, so nothing can be refused for it.
-		return personalLinkGate{}, nil
+	return *reads.scope, true, nil
+}
+
+// roundResolution is what sessionRow's resolution reaches, read the first
+// time a check of the round asks for it: for each provider, the kind of
+// the credential it resolves to, and the providers its creator's link
+// carries that it withholds. Both are empty when the actor holds no store
+// to read them with (tests only). A read failure is returned.
+func (a *Actor) roundResolution(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session, reads *credentialReads) (map[providercredential.Provider]providercredential.Kind, map[providercredential.Provider]bool, error) {
+	scope, ok, err := a.roundScope(ctx, tx, sessionRow, reads)
+	if err != nil || !ok {
+		return nil, nil, err
 	}
-	resolvable, personal, err := scope.Providers(ctx, a.stores.providerCredential.WithTx(tx))
-	if err != nil {
-		return personalLinkGate{}, fmt.Errorf("sessionactor: personal-link gate: %w", err)
+	if !reads.listed {
+		resolved, personal, err := scope.Providers(ctx, a.stores.providerCredential.WithTx(tx))
+		if err != nil {
+			return nil, nil, fmt.Errorf("sessionactor: dispatch gate: %w", err)
+		}
+		reads.resolved, reads.personal, reads.listed = resolved, personal, true
 	}
-	return personalLinkGate{resolvable: resolvable, personal: personal}, nil
+	return reads.resolved, reads.personal, nil
 }
 
 // personalLinkRefusal reports whether target, a pending turn, names a
-// model only a personal link this session withholds could run (gate,
-// loaded once per round by the caller), and the refusal that names it:
-// its reason, which the session warning repeats, and the review check's
-// not-assessed reason. A turn naming no model is not this gate's business
-// (this file's top comment).
-func personalLinkRefusal(target sqlcgen.Turn, gate personalLinkGate) (dispatchRefusal, bool) {
+// model only a personal link this session withholds could run, and the
+// refusal that names it: its reason, which the session warning repeats,
+// and the review check's not-assessed reason. A turn naming no model is
+// not this gate's business (this file's top comment); neither is a session
+// that resolves its creator's link, or has no creator, since nothing is
+// withheld from it: the round reads no credential for either.
+func (a *Actor) personalLinkRefusal(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session, target sqlcgen.Turn, reads *credentialReads) (dispatchRefusal, bool, error) {
 	if target.ModelID == nil || *target.ModelID == "" {
-		return dispatchRefusal{}, false
+		return dispatchRefusal{}, false, nil
 	}
-	provider, refused := providercredential.PersonalLinkOnly(*target.ModelID, gate.resolvable, gate.personal)
+	scope, ok, err := a.roundScope(ctx, tx, sessionRow, reads)
+	if err != nil || !ok {
+		return dispatchRefusal{}, false, err
+	}
+	if scope.UserID() != nil || scope.Origin.CreatedBy == "" {
+		return dispatchRefusal{}, false, nil
+	}
+	resolved, personal, err := a.roundResolution(ctx, tx, sessionRow, reads)
+	if err != nil {
+		return dispatchRefusal{}, false, err
+	}
+	resolvable := make(map[providercredential.Provider]bool, len(resolved))
+	for p := range resolved {
+		resolvable[p] = true
+	}
+	provider, refused := providercredential.PersonalLinkOnly(*target.ModelID, resolvable, personal)
 	if !refused {
-		return dispatchRefusal{}, false
+		return dispatchRefusal{}, false, nil
 	}
 	reason := providercredential.PersonalLinkOnlyMessage(*target.ModelID, provider)
 	return dispatchRefusal{
@@ -103,5 +138,5 @@ func personalLinkRefusal(target sqlcgen.Turn, gate personalLinkGate) (dispatchRe
 		notAssessed: reviewcheck.NotAssessedPersonalLinkOnly,
 		log:         "sessionactor: turn refused: its model is available only through a personal provider link this session never runs on",
 		logAttrs:    []any{"model", *target.ModelID, "provider", string(provider), "refusal", string(providercredential.RefusalPersonalLinkOnly)},
-	}, true
+	}, true, nil
 }

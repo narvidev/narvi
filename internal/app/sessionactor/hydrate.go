@@ -136,7 +136,7 @@ func (r *Registry) hydrateAndAcquire(ctx context.Context, sessionID pgtype.UUID)
 		githubBotHandle:         r.githubBotHandle,
 		reviewModelDeep:         r.reviewModelDeep,
 		reviewSizeExclusions:    r.reviewSizeExclusions,
-		piDefaultModel:          r.piDefaultModel,
+		runtimeOffer:            r.runtimeOffer,
 		openCodeRuntimeVersion:  r.openCodeRuntimeVersion,
 		contractDriftDetected:   r.contractDriftDetected,
 		opsMetrics:              r.opsMetrics,
