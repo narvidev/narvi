@@ -763,6 +763,15 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// GitHubOutbound, bundled into sessionactor.RegistryOptions (see that
 	// type's own doc comment for why this is a trailing options struct,
 	// not more positional parameters).
+	// runtimeOffer (technical plan §45.3): the agent runtimes this
+	// deployment offers, built once and handed both to the session actors,
+	// which check a turn's model against its session's runtime at dispatch
+	// and send a pi session its default model, and to the session store
+	// below, which records the default on every session it creates.
+	runtimeOffer, err := cfg.RuntimeOffer()
+	if err != nil {
+		return nil, err
+	}
 	registry, err := sessionactor.NewRegistry(ctx, pool, cfg.Timeouts, hub, commander, sandboxProvider, cfg.PublicBaseURL,
 		sourceControl, cfg.TokenEncryptionKey, cfg.ImageRuntimeIdentity, sourceControl, cfg.EpistemicCheckDefault,
 		sessionactor.RegistryOptions{
@@ -790,11 +799,13 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 			// "fail-closed, twice" pair -- consults this on every
 			// Spawn/Restore/Resume attempt.
 			RolloutMode: cfg.RolloutMode,
-			// PiDefaultModel and OpenCodeRuntimeVersion (technical plan
+			// RuntimeOffer and OpenCodeRuntimeVersion (technical plan
 			// §45.3, §46.4): a pi session's SESSION_CONFIG.agentRuntime
-			// carries the first, and an OpenCode turn records the second
-			// as the version it was dispatched to.
-			PiDefaultModel:         cfg.PiDefaultModel,
+			// carries the offer's pi default model, and the dispatch gate
+			// checks every turn's model against its session's runtime;
+			// an OpenCode turn records the second as the version it was
+			// dispatched to.
+			RuntimeOffer:           runtimeOffer,
 			OpenCodeRuntimeVersion: cfg.OpenCodeRuntimeVersion,
 			// PlatformShadow (§30.8): this Registry's own storeBundle
 			// constructs its OWN *postgres.OutboxStore (newStoreBundle,
@@ -830,8 +841,9 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// The one session store every creation path inserts through
 	// (httpapi.CreateSessionOnTx, from the API, an automation, a review, a
 	// sentinel fix, a child): it records the deployment's default agent
-	// runtime on every session it creates (technical plan §45.3).
-	sessionStore := postgres.NewSessionStore(pool).WithAgentRuntime(cfg.AgentRuntimeDefault)
+	// runtime, the runtime offer's, on every session it creates (technical
+	// plan §45.3).
+	sessionStore := postgres.NewSessionStore(pool).WithAgentRuntime(runtimeOffer.Default())
 	turnStore := postgres.NewTurnStore(pool)
 	sandboxStore := postgres.NewSandboxStore(pool)
 	eventStore := postgres.NewEventStore(pool)

@@ -1,7 +1,6 @@
 package agentruntime
 
 import (
-	"maps"
 	"slices"
 
 	"github.com/narvidev/narvi/internal/domain/providercredential"
@@ -58,10 +57,20 @@ var AllCapabilities = []Capability{
 // Capabilities is one runtime's declaration: the capabilities it allows,
 // sorted, and for each model provider it can run the credential kinds it
 // accepts. A provider absent from Providers is one the runtime cannot run;
-// the map is a fact about the runtime, never a model allowlist.
+// the map is a fact about the runtime, never a model allowlist. Two more
+// facts about the runtime say how CheckModel reads a model's provider and
+// its catalogue.
 type Capabilities struct {
 	Allow     []Capability
 	Providers map[providercredential.Provider][]providercredential.Kind
+	// OpenProviders: the runtime may run a model of a provider outside
+	// Narvi's credential table (providercredential.AllProviders), on a key
+	// Narvi does not deliver -- OpenCode, whose environment holds the
+	// sandbox secrets too.
+	OpenProviders bool
+	// ClosedCatalogue: the runtime refuses a model its own catalogue does
+	// not list -- pi, whose set_model refuses a model it does not know.
+	ClosedCatalogue bool
 }
 
 // Allows reports whether c is declared.
@@ -85,25 +94,29 @@ func apiKeyOnly() map[providercredential.Provider][]providercredential.Kind {
 	}
 }
 
-// declared is the table. OpenCode declares everything but skills, and
-// accepts the ChatGPT link (§29) for openai. pi declares what its adapter
+// declared is the table. OpenCode declares everything but skills, accepts
+// the ChatGPT link (§29) for openai, and runs providers outside the table
+// on keys from sandbox secrets. pi declares what its adapter
 // implements so far, and accepts API keys only: OAuth credentials never
 // reach it. sub_tasks is narvi_task's sub-agents, each within its turn's
 // mode; sentinel_fix_restriction is Narvi's extension's path check on a
 // sentinel fix's edit and write, its sub-agents' included; skills joins
 // once a session loads skills (§46.2), and the review capabilities come
-// from the review engine's passes on pi, never from this adapter.
+// from the review engine's passes on pi, never from this adapter. pi's
+// catalogue is closed: it runs only the models it lists.
 func declared() map[Name]Capabilities {
 	openCodeProviders := apiKeyOnly()
 	openCodeProviders[providercredential.ProviderOpenAI] = []providercredential.Kind{providercredential.KindAPIKey, providercredential.KindOAuth}
 	return map[Name]Capabilities{
 		OpenCode: {
-			Allow:     sorted(Compaction, CostPerStep, PlanMode, Resume, ReviewSubAgents, SentinelFixRestriction, SubTasks, VerdictTool),
-			Providers: openCodeProviders,
+			Allow:         sorted(Compaction, CostPerStep, PlanMode, Resume, ReviewSubAgents, SentinelFixRestriction, SubTasks, VerdictTool),
+			Providers:     openCodeProviders,
+			OpenProviders: true,
 		},
 		Pi: {
-			Allow:     sorted(Compaction, CostPerStep, PlanMode, Resume, SentinelFixRestriction, SubTasks),
-			Providers: apiKeyOnly(),
+			Allow:           sorted(Compaction, CostPerStep, PlanMode, Resume, SentinelFixRestriction, SubTasks),
+			Providers:       apiKeyOnly(),
+			ClosedCatalogue: true,
 		},
 	}
 }
@@ -120,7 +133,20 @@ func Declared(name Name) (Capabilities, bool) {
 	if !ok {
 		return Capabilities{}, false
 	}
-	return Capabilities{Allow: slices.Clone(c.Allow), Providers: maps.Clone(c.Providers)}, true
+	return c.clone(), true
+}
+
+// clone is a copy of c that shares no slice or map with it.
+func (c Capabilities) clone() Capabilities {
+	out := c
+	out.Allow = slices.Clone(c.Allow)
+	if c.Providers != nil {
+		out.Providers = make(map[providercredential.Provider][]providercredential.Kind, len(c.Providers))
+		for p, kinds := range c.Providers {
+			out.Providers[p] = slices.Clone(kinds)
+		}
+	}
+	return out
 }
 
 // Known reports whether name is a runtime this release knows.

@@ -11732,6 +11732,33 @@ plan mode are not held by it, and bash stays allowed, as on OpenCode. pi then de
 `sentinel_fix_restriction`, so a sentinel fix's turns, refused at dispatch on pi until then, run
 there. A guard, and check-then-write; §17.4 stays the authority.
 
+**Amendment (2026-12-12, Step 211's first pull request, docs/DECISIONS.md): a model the session's
+runtime cannot run is refused at dispatch.** One pure check, `agentruntime.CheckModel`, decides
+whether a runtime can run a turn's effective model: the model the turn names or, when it names
+none, the runtime's default model the control plane knows (`NARVI_PI_DEFAULT_MODEL` for pi; none
+for OpenCode, which picks its own). Its arms, in order: no model known here passes; a closed
+catalogue that does not list the model refuses `not_in_catalogue`; a provider outside Narvi's
+credential table passes on a runtime with open providers and, like a provider the runtime does not
+declare, is refused `provider_not_run` otherwise; a credential of a kind the runtime does not accept
+for the provider refuses `credential_kind`, the credential being the one the session's resolution
+picks for that provider, the one its sandbox is delivered. Each runtime's declaration says which
+facts apply: OpenCode has open providers (its environment holds the sandbox secrets, so it runs
+other providers on keys Narvi does not deliver) and an open catalogue; pi has a closed catalogue,
+since its `set_model` refuses a model it does not know, so "never a model allowlist" holds only in
+that the list is pi's own. The deployment's runtimes are one value, built once from the
+configuration: the default runtime and, for each offered runtime, its declaration and default model,
+pi being offered only while `NARVI_PI_DEFAULT_MODEL` is set. The dispatch gate runs the check on
+every pending turn, whatever inserted it, after the capability check and before §29.4's
+personal-link check, reading the session's credentials at most once per round, in the read the
+personal-link check shares, and only when the runtime restricts the kinds of the model's provider.
+A refused turn ends as a capability refusal does: `never_started`, its terminal event and a session
+warning naming the model and the runtime (and the kind), a review attempt's check closed not
+assessed with `runtime_model`, a workflow run escalated for a person, the next pending turn
+dispatched in the same round; it never runs on another model in its place. OpenCode's turns are
+dispatched as before: no OAuth credential exists for a provider it takes by key alone. The same
+check refuses earlier where a model enters a session (session and turn creation, workflow save, an
+automation's create and launch) in Step 211's later pull requests; effort is Step 272's arm.
+
 ### 45.4 Phasing
 
 Steps 209-211, Phase 21: accounts and the adapter in either order, then the choice. Step 210 comes after Step 271 (Phase 23, D-14).

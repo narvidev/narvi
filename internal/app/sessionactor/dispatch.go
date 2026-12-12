@@ -656,12 +656,13 @@ func (a *Actor) planDispatch(ctx context.Context, check *reviewContextCheck) (*s
 		entries := toQueueEntries(turns)
 		pendingID, hasPending := turn.NextToDispatch(entries)
 
-		// Technical plan §45.2 and §29.4: a pending turn needing a
-		// capability its session's runtime does not declare, or whose model
-		// only a personal provider link could run in a session that never
-		// resolves that link (a pull request's review session, a child
-		// session), is refused here, named, before anything is spawned or
-		// sent for it (dispatchrefusal.go, credentialgate.go). The turns
+		// Technical plan §45.2, §45.3 and §29.4: a pending turn needing a
+		// capability its session's runtime does not declare, whose model
+		// that runtime cannot run, or whose model only a personal provider
+		// link could run in a session that never resolves that link (a
+		// pull request's review session, a child session), is refused
+		// here, named, before anything is spawned or sent for it
+		// (dispatchrefusal.go, modelgate.go, credentialgate.go). The turns
 		// and the pending pick are re-read when one is; a turn the refusal
 		// itself queued waits for the next round.
 		gen := 0

@@ -2775,3 +2775,52 @@ func TestLoadReviewSizeExcludedPaths(t *testing.T) {
 		})
 	}
 }
+
+// TestConfig_RuntimeOffer: OpenCode is always offered, picking its own
+// model; pi only while a pi default model is set, with it as its default;
+// each with the table's declaration; the default is AgentRuntimeDefault,
+// OpenCode when unset; a pi default with no pi default model, which Load
+// refuses, cannot be built either.
+func TestConfig_RuntimeOffer(t *testing.T) {
+	t.Parallel()
+	const model = "anthropic/claude-haiku-4-5"
+	for _, tc := range []struct {
+		name    string
+		cfg     platform.Config
+		def     agentruntime.Name
+		piModel string // "" when pi is not offered
+		wantErr error
+	}{
+		{name: "nothing configured", def: agentruntime.OpenCode},
+		{name: "a pi default model, opencode the default", cfg: platform.Config{AgentRuntimeDefault: agentruntime.OpenCode, PiDefaultModel: model}, def: agentruntime.OpenCode, piModel: model},
+		{name: "pi the default", cfg: platform.Config{AgentRuntimeDefault: agentruntime.Pi, PiDefaultModel: model}, def: agentruntime.Pi, piModel: model},
+		{name: "pi the default with no model", cfg: platform.Config{AgentRuntimeDefault: agentruntime.Pi}, wantErr: agentruntime.ErrRuntimeNotOffered},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			offer, err := tc.cfg.RuntimeOffer()
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("RuntimeOffer() error = %v, want %v", err, tc.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if offer.Default() != tc.def {
+				t.Errorf("Default() = %q, want %q", offer.Default(), tc.def)
+			}
+			openCode, ok := offer.Lookup(agentruntime.OpenCode)
+			want, _ := agentruntime.Declared(agentruntime.OpenCode)
+			if !ok || openCode.DefaultModel != "" || !reflect.DeepEqual(openCode.Capabilities, want) {
+				t.Errorf("Lookup(opencode) = %+v, %v; want the table's row, picking its own model", openCode, ok)
+			}
+			pi, ok := offer.Lookup(agentruntime.Pi)
+			if ok != (tc.piModel != "") {
+				t.Fatalf("pi offered = %v, want %v", ok, tc.piModel != "")
+			}
+			want, _ = agentruntime.Declared(agentruntime.Pi)
+			if ok && (pi.DefaultModel != tc.piModel || !reflect.DeepEqual(pi.Capabilities, want)) {
+				t.Errorf("Lookup(pi) = %+v, want the table's row with default model %q", pi, tc.piModel)
+			}
+		})
+	}
+}

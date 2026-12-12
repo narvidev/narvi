@@ -3,9 +3,12 @@
 // resolve it: the sandbox's credential delivery
 // (httpapi.ProviderCredentialsDelivery) and the counter-reviewer's choice
 // of an opposing model (sessionactor's reviewCredentialedProviders), plus
-// the dispatch gate that refuses a turn whose model only a withheld
-// personal link could run. Each of them loads a Scope here and lists its
-// candidates through it, so the three cannot key resolution differently.
+// the dispatch gate, which refuses a turn whose model only a withheld
+// personal link could run, or whose model's resolved credential is of a
+// kind its runtime does not accept. Each of them loads a Scope here and
+// lists its candidates through it, so the three cannot key resolution
+// differently; delivery and the gate pick each provider's credential
+// through Winners, so they cannot pick differently either.
 //
 // Whether the user scope is read at all is providercredential.
 // UserScopeTarget's decision, the one rule; this package only supplies it
@@ -19,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -129,13 +133,69 @@ func (s Scope) Candidates(ctx context.Context, lister CandidateLister) ([]sqlcge
 	return lister.ListForResolution(ctx, s.RepoFullNames, s.EnvironmentID, s.UserID())
 }
 
-// Providers returns the providers this session's resolution reaches
-// (resolvable: what its sandbox is delivered) and the providers its
-// creator's own link carries that this resolution withholds (personal) --
-// providercredential.PersonalLinkOnly's two inputs. personal is empty
-// whenever the session resolves its creator's link (nothing is withheld)
-// or has no creator (there is no one whose link it would be).
-func (s Scope) Providers(ctx context.Context, lister CandidateLister) (resolvable, personal map[providercredential.Provider]bool, err error) {
+// Winners picks, for each provider, the one credential this session's
+// resolution delivers out of rows, its candidates (Candidates):
+// providercredential.Resolve's most specific scope, and within the
+// repository scope the first repository of RepoFullNames, primary first
+// (§3.4) -- an order ListForResolution's query does not guarantee, so it
+// is established here, before Resolve, whose same-scope tie goes to the
+// first candidate. The sandbox's credential delivery and the dispatch
+// gate's credential-kind check both pick through it, so the kind the gate
+// reads is the kind the sandbox is given.
+func (s Scope) Winners(rows []sqlcgen.ProviderCredential) map[providercredential.Provider]sqlcgen.ProviderCredential {
+	repoRank := make(map[string]int, len(s.RepoFullNames))
+	for i, name := range s.RepoFullNames {
+		repoRank[name] = i
+	}
+	byProvider := make(map[providercredential.Provider][]providercredential.Candidate[sqlcgen.ProviderCredential], len(rows))
+	for _, row := range rows {
+		p := providercredential.Provider(row.Provider)
+		byProvider[p] = append(byProvider[p], providercredential.Candidate[sqlcgen.ProviderCredential]{
+			Scope: providercredential.Scope(row.Scope),
+			Value: row,
+		})
+	}
+	winners := make(map[providercredential.Provider]sqlcgen.ProviderCredential, len(byProvider))
+	for p, candidates := range byProvider {
+		// Only the repository scope can tie: a global row has no target
+		// and an environment row is this session's one environment's, so
+		// both rank -1 and keep their order (a stable sort).
+		sort.SliceStable(candidates, func(i, j int) bool {
+			return repoTieBreakRank(candidates[i], repoRank) < repoTieBreakRank(candidates[j], repoRank)
+		})
+		if winner, ok := providercredential.Resolve(candidates); ok {
+			winners[p] = winner
+		}
+	}
+	return winners
+}
+
+// repoTieBreakRank is candidate's position in repoRank when it is a
+// repository row of a repository this session names, and -1 otherwise
+// (any other scope, or -- defensively -- a repository row of a repository
+// the session does not name), so it sorts before every ranked repository
+// row and never takes part in the tie-break this exists for.
+func repoTieBreakRank(candidate providercredential.Candidate[sqlcgen.ProviderCredential], repoRank map[string]int) int {
+	if candidate.Scope != providercredential.ScopeRepo || candidate.Value.ScopeTargetID == nil {
+		return -1
+	}
+	rank, ok := repoRank[*candidate.Value.ScopeTargetID]
+	if !ok {
+		return -1
+	}
+	return rank
+}
+
+// Providers returns, for each provider this session's resolution reaches,
+// the kind of the credential it resolves to (resolved: what its sandbox is
+// delivered, Winners' pick), and the providers its creator's own link
+// carries that this resolution withholds (personal). The dispatch gate
+// reads both from one call: personal and resolved's providers are
+// providercredential.PersonalLinkOnly's inputs, and resolved's kinds
+// agentruntime.CheckModel's. personal is empty whenever the session
+// resolves its creator's link (nothing is withheld) or has no creator
+// (there is no one whose link it would be).
+func (s Scope) Providers(ctx context.Context, lister CandidateLister) (resolved map[providercredential.Provider]providercredential.Kind, personal map[providercredential.Provider]bool, err error) {
 	// Listed for the creator whether or not the rule resolves their link:
 	// which side their user-scope rows fall on is decided below, by the
 	// same rule Candidates applies.
@@ -150,24 +210,21 @@ func (s Scope) Providers(ctx context.Context, lister CandidateLister) (resolvabl
 	}
 
 	withheld := s.UserID() == nil
-	byProvider := make(map[providercredential.Provider][]providercredential.Candidate[struct{}], len(rows))
+	candidates := make([]sqlcgen.ProviderCredential, 0, len(rows))
 	personal = make(map[providercredential.Provider]bool)
 	for _, row := range rows {
-		p := providercredential.Provider(row.Provider)
-		scope := providercredential.Scope(row.Scope)
-		if scope == providercredential.ScopeUser && withheld {
-			personal[p] = true
+		if providercredential.Scope(row.Scope) == providercredential.ScopeUser && withheld {
+			personal[providercredential.Provider(row.Provider)] = true
 			continue
 		}
-		byProvider[p] = append(byProvider[p], providercredential.Candidate[struct{}]{Scope: scope})
+		candidates = append(candidates, row)
 	}
-	resolvable = make(map[providercredential.Provider]bool, len(byProvider))
-	for p, candidates := range byProvider {
-		if _, ok := providercredential.Resolve(candidates); ok {
-			resolvable[p] = true
-		}
+	winners := s.Winners(candidates)
+	resolved = make(map[providercredential.Provider]providercredential.Kind, len(winners))
+	for p, winner := range winners {
+		resolved[p] = providercredential.Kind(winner.Kind)
 	}
-	return resolvable, personal, nil
+	return resolved, personal, nil
 }
 
 // repoFullNames reads sessions.repos' raw JSONB into the "owner/repo" full

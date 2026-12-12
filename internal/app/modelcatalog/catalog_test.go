@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/piruntime"
 )
 
@@ -423,4 +424,40 @@ func piModelIn(c *PiCatalogue, id string) *PiModel {
 		}
 	}
 	panic("no model " + id)
+}
+
+// TestLists: pi's catalogue is closed, read from its generated snapshot;
+// OpenCode's is open, every model listed; a runtime this release does not
+// know lists nothing. pi's lookup is exact: its adapter sends a model's
+// provider and id as the turn names them, and pi's set_model compares them
+// exactly, so a model it lists in another case or with a space is a model
+// it refuses, and must read as unlisted.
+func TestLists(t *testing.T) {
+	for _, tc := range []struct {
+		runtime agentruntime.Name
+		model   string
+		want    bool
+	}{
+		{agentruntime.Pi, "anthropic/claude-haiku-4-5", true},
+		{agentruntime.Pi, "openai/gpt-5.4", true},
+		{agentruntime.Pi, "google/gemini-2.5-pro", true},
+		{agentruntime.Pi, "anthropic/claude-nonexistent-9", false},
+		{agentruntime.Pi, "otherlab/large-1", false},
+		{agentruntime.Pi, "claude-haiku-4-5", false},
+		{agentruntime.Pi, "", false},
+		{agentruntime.Pi, "Anthropic/claude-haiku-4-5", false},
+		{agentruntime.Pi, "anthropic/Claude-Haiku-4-5", false},
+		{agentruntime.Pi, " anthropic/claude-haiku-4-5", false},
+		{agentruntime.Pi, "anthropic/claude-haiku-4-5 ", false},
+		{agentruntime.Pi, "anthropic /claude-haiku-4-5", false},
+		{agentruntime.Pi, "anthropic/ claude-haiku-4-5", false},
+		{agentruntime.Pi, "anthropic//claude-haiku-4-5", false},
+		{agentruntime.OpenCode, "anthropic/claude-nonexistent-9", true},
+		{agentruntime.OpenCode, "otherlab/large-1", true},
+		{"claude", "anthropic/claude-haiku-4-5", false},
+	} {
+		if got := Lists(tc.runtime, tc.model); got != tc.want {
+			t.Errorf("Lists(%s, %q) = %v, want %v", tc.runtime, tc.model, got, tc.want)
+		}
+	}
 }
