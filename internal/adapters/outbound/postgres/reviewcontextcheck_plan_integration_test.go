@@ -347,6 +347,39 @@ func measureAgainstMain(ctx context.Context, t *testing.T, pool *pgxpool.Pool, c
 	return measureHoldPlan(ctx, t, pool, changed, probe, mode), measureHoldPlan(ctx, t, pool, before, probe, mode)
 }
 
+// scanBuffers is the buffers m's plan read in its scans, every relation's,
+// each scan's own (pagePlanScan.Own): its total less what the nodes above
+// the scans read themselves. Those read no relation's rows here but the
+// catalog: a parallel plan runs a Sort, for one, in each worker it
+// launches too, a process of its own that starts with cold catalog caches,
+// and the Sort's first run looks up each sort key's ordering in the
+// catalog. Measured on the long interleaved session, ListTurnsForSession's
+// custom plan -- Gather Merge over a Sort over a Parallel Bitmap Heap Scan
+// -- read 8 buffers more a worker at the Sort than its scans under main's
+// text (created_at), 15 under this release's (created_at, id), on every
+// run, a worker that scanned no page included; its serial plan, 0 under
+// both.
+func (m holdPlanMeasurement) scanBuffers() float64 {
+	var buffers float64
+	for _, s := range m.scans {
+		buffers += s.Own
+	}
+	return buffers
+}
+
+// contextReadWorse returns why after, this release's text of a read,
+// reads more than before, main's text, measured as measureAgainstMain
+// measures them, or "": by the buffers their scans read
+// (holdPlanMeasurement.scanBuffers), so a text that reads more of turns,
+// adds a scan or scans another relation is worse, and one whose only
+// difference is a sort key its workers look up is not.
+func contextReadWorse(after, before holdPlanMeasurement) string {
+	if a, b := after.scanBuffers(), before.scanBuffers(); a > b {
+		return fmt.Sprintf("reads %.0f buffers in its scans (%.0f in all), main's text %.0f (%.0f in all): the change made it worse", a, after.buffers, b, before.buffers)
+	}
+	return ""
+}
+
 // scanShape is a plan's scans without their counts: which node reads
 // which relation through which index, in plan order.
 func scanShape(scans []pagePlanScan) string {
@@ -355,6 +388,58 @@ func scanShape(scans []pagePlanScan) string {
 		parts[i] = s.Node + " " + s.Relation + " " + s.Index
 	}
 	return "[" + strings.Join(parts, "; ") + "]"
+}
+
+// TestContextReadWorse pins how the plan test below holds a changed read
+// to main's text: by the buffers its plan's scans read, so the catalog
+// reads a parallel plan's workers make at a Sort do not count, and a read
+// of more of turns, or of another relation, does.
+func TestContextReadWorse(t *testing.T) {
+	// listTurns is ListTurnsForSession's plan on the long interleaved
+	// session, sort keys keys: with top buffers at the top two nodes, over
+	// a bitmap heap scan reading heap of turns and 6 of its index; above
+	// them, extra, an init plan, when not empty.
+	listTurns := func(top, heap float64, keys, extra string) string {
+		node := fmt.Sprintf(`{"Node Type": "Sort", "Sort Key": [%s], "Actual Loops": 2, "Shared Hit Blocks": %.0f, "Plans": [
+			{"Node Type": "Bitmap Heap Scan", "Relation Name": "turns", "Parallel Aware": true, "Actual Loops": 2, "Shared Hit Blocks": %.0f, "Plans": [
+				{"Node Type": "Bitmap Index Scan", "Index Name": "turns_session_id_dispatched_message_id_idx", "Actual Loops": 1, "Shared Hit Blocks": 6}]}]}`,
+			keys, top, heap+6)
+		if extra != "" {
+			node = extra + ", " + node
+		}
+		return fmt.Sprintf(`[{"Plan": {"Node Type": "Gather Merge", "Workers Launched": 1, "Actual Loops": 1, "Shared Hit Blocks": %.0f, "Plans": [%s]}}]`, top, node)
+	}
+	measured := func(plan string) holdPlanMeasurement {
+		t.Helper()
+		scans, buffers, err := planScans(plan, "")
+		if err != nil {
+			t.Fatalf("planScans: %v\n%s", err, plan)
+		}
+		return holdPlanMeasurement{buffers: buffers, scans: scans}
+	}
+	sessionsProbe := `{"Node Type": "Index Only Scan", "Parent Relationship": "InitPlan", "Relation Name": "sessions", "Index Name": "sessions_pkey", "Actual Loops": 1, "Shared Hit Blocks": 3}`
+	// main's text as CI measured it with one worker: 3978 in all, 3970 in
+	// its scans.
+	mainText := measured(listTurns(3978, 3964, `"turns.created_at"`, ""))
+	if got := mainText.scanBuffers(); got != 3970 {
+		t.Fatalf("main's scanBuffers = %.0f, want 3970: the heap's 3964 and the index's 6, each once", got)
+	}
+	for _, tt := range []struct {
+		name, plan string
+		worse      bool
+	}{
+		{name: "this release's second sort key, looked up by the worker: 3985 in all", plan: listTurns(3985, 3964, `"turns.created_at", "turns.id"`, "")},
+		{name: "the same pages of turns, no catalog read: 3970 in all", plan: listTurns(3970, 3964, `"turns.created_at", "turns.id"`, "")},
+		{name: "one more page of turns", plan: listTurns(3986, 3965, `"turns.created_at", "turns.id"`, ""), worse: true},
+		{name: "a probe of sessions besides", plan: listTurns(3988, 3964, `"turns.created_at", "turns.id"`, sessionsProbe), worse: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := measured(tt.plan)
+			if problem := contextReadWorse(got, mainText); (problem != "") != tt.worse {
+				t.Errorf("contextReadWorse(%v, %v) = %q, want worse %v", got, mainText, problem, tt.worse)
+			}
+		})
+	}
 }
 
 // contextReadProblem returns why a read of a session's turns reads more
@@ -387,8 +472,9 @@ func contextReadProblem(m holdPlanMeasurement, ownTurns int, noSeqScan bool) str
 // GetSessionActivityFacts, whose last run and newest turn skip it and
 // which reads the re-review's drop, and ListTurnsForSession, which breaks
 // a created_at tie by id -- must read no more than main's text of the same
-// statement on the same table, the two measured once the table is settled
-// for both (measureAgainstMain), and, like the context check's own pre-read
+// statement on the same table in their scans (contextReadWorse), the two
+// measured once the table is settled for both (measureAgainstMain), and,
+// like the context check's own pre-read
 // (GetReviewAttemptToCheck), never more than holdPlanMaxBuffers of the
 // session's own turns; the pre-read never scans turns sequentially either.
 // The writes --
@@ -666,9 +752,9 @@ func TestReviewContextCheck_PlansReadTheSessionsOwnTurns(t *testing.T) {
 						}
 						key := pr.changed.name + ", " + probe.name + ", " + mode
 						after, before := measureAgainstMain(ctx, t, pool, pr.changed, pr.before, probe, mode)
-						t.Logf("%s: main's text %v; this release's %v", key, before, after)
-						if after.buffers > before.buffers {
-							t.Errorf("%s: reads %.0f buffers, main's text %.0f: the change made it worse", key, after.buffers, before.buffers)
+						t.Logf("%s: main's text %.0f in its scans, %v; this release's %.0f in its scans, %v", key, before.scanBuffers(), before, after.scanBuffers(), after)
+						if problem := contextReadWorse(after, before); problem != "" {
+							t.Errorf("%s: %s", key, problem)
 						}
 						if problem := contextReadProblem(after, probe.turns, false); problem != "" {
 							t.Errorf("%s: %s", key, problem)
