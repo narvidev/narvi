@@ -7,7 +7,7 @@ import (
 
 func TestComputeOutputWithReason(t *testing.T) {
 	phases := []Phase{PhaseQueued, PhaseRunning, PhaseStale, PhaseTerminalAssessed, PhaseTerminalNotAssessed, Phase("bogus")}
-	reasons := []NotAssessedReason{"", NotAssessedPersonalLinkOnly, NotAssessedRolloutNotEnrolled, NotAssessedSubstrateUnsupported, NotAssessedPromptNotDelivered, NotAssessedRepoEntitlementRevoked, NotAssessedReviewCheckoutUnsupported, NotAssessedReviewCheckoutFailed, NotAssessedNoVerdict, NotAssessedSpendCap, NotAssessedReason("a_reason_this_binary_does_not_know")}
+	reasons := []NotAssessedReason{"", NotAssessedPersonalLinkOnly, NotAssessedRolloutNotEnrolled, NotAssessedSubstrateUnsupported, NotAssessedPromptNotDelivered, NotAssessedRepoEntitlementRevoked, NotAssessedReviewCheckoutUnsupported, NotAssessedReviewCheckoutFailed, NotAssessedRuntimeCapability, NotAssessedRuntimeModel, NotAssessedNoVerdict, NotAssessedSpendCap, NotAssessedReason("a_reason_this_binary_does_not_know")}
 	for _, p := range phases {
 		for _, r := range reasons {
 			t.Run(string(p)+"/"+string(r), func(t *testing.T) {
@@ -21,7 +21,8 @@ func TestComputeOutputWithReason(t *testing.T) {
 				}
 				extended := got.Summary != base.Summary
 				named := r == NotAssessedPersonalLinkOnly || r == NotAssessedRolloutNotEnrolled || r == NotAssessedSubstrateUnsupported || r == NotAssessedPromptNotDelivered || r == NotAssessedRepoEntitlementRevoked ||
-					r == NotAssessedReviewCheckoutUnsupported || r == NotAssessedReviewCheckoutFailed || r == NotAssessedNoVerdict || r == NotAssessedSpendCap
+					r == NotAssessedReviewCheckoutUnsupported || r == NotAssessedReviewCheckoutFailed || r == NotAssessedRuntimeCapability || r == NotAssessedRuntimeModel ||
+					r == NotAssessedNoVerdict || r == NotAssessedSpendCap
 				wantExtended := p == PhaseTerminalNotAssessed && named
 				if extended != wantExtended {
 					t.Errorf("summary extended = %v, want %v (summary %q)", extended, wantExtended, got.Summary)
@@ -113,5 +114,22 @@ func TestReasonExplanation_RuntimeCapability(t *testing.T) {
 	}
 	if NotAssessedRuntimeCapability != "runtime_capability" {
 		t.Errorf("NotAssessedRuntimeCapability = %q, want runtime_capability", NotAssessedRuntimeCapability)
+	}
+}
+
+// TestReasonExplanation_RuntimeModel pins the sentence a review check
+// closed by the dispatch refusal of a model its session's runtime cannot
+// run adds (technical plan §45.3): that the review was not run on another
+// model, where the model and the runtime are named, and what lifts it --
+// another model or another credential, never another runtime.
+func TestReasonExplanation_RuntimeModel(t *testing.T) {
+	got := ComputeOutputWithReason(PhaseTerminalNotAssessed, NotAssessedRuntimeModel)
+	for _, want := range []string{"agent runtime that cannot run the review's model", "not run on another model in its place", "The session names the model and the runtime", "choose a model the runtime runs", "credential it accepts"} {
+		if !strings.Contains(got.Summary, want) {
+			t.Errorf("summary = %q, want it to contain %q", got.Summary, want)
+		}
+	}
+	if NotAssessedRuntimeModel != "runtime_model" || NotAssessedRuntimeModel == NotAssessedRuntimeCapability {
+		t.Errorf("NotAssessedRuntimeModel = %q, want runtime_model, a reason of its own", NotAssessedRuntimeModel)
 	}
 }
