@@ -1,0 +1,15 @@
+-- Reverses 000193_automations_agent_runtime.up.sql: the column goes, and
+-- every automation's pinned runtime with it. A binary without 000193 runs
+-- every automation on the deployment's default, as it always did.
+--
+-- Run 000194's down first, with the control plane scaled to zero, then
+-- deploy a binary without 000193: every query of a binary that carries it
+-- and returns a whole automation names this column, and fails after this
+-- down with SQLSTATE 42703 until the older binary replaces the pod; and a
+-- pod that carries it and restarts first applies 000193 again at boot.
+--
+-- Guarded: IF EXISTS, so it also runs on a database a rollback already
+-- brought back to 192 with the column kept (`migrate force 192`) and then
+-- forced to 193 again. A catalog change that reads no row: ACCESS
+-- EXCLUSIVE on automations for an instant once granted.
+ALTER TABLE automations DROP COLUMN IF EXISTS agent_runtime;
