@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { createRootRouteWithContext, Link, Outlet } from '@tanstack/react-router'
 
 import { ThemeToggle } from '../components/ThemeToggle'
+import { NarviLogo } from '../components/brand/NarviLogo'
 
 // RouterContext (§13.1) -- queryClient is the one thing every
 // route's own beforeLoad guard needs to share the SAME TanStack Query
@@ -25,7 +26,7 @@ function RootLayout() {
   return (
     <div className="app-shell">
       <header className="app-header">
-        <span className="wordmark">Narvi</span>
+        <NarviLogo height={20} />
         {/* The real top nav (§16): Home is the decision-inbox queue
             (routes/index.tsx); Sessions is its own second tab
             (routes/sessions.tsx, §16.3 -- "sessions list moves to the

@@ -190,6 +190,53 @@ func TestMount_SPAFallback(t *testing.T) {
 	})
 }
 
+// TestMount_BrandAssets pins the files web/public/ puts at the bundle root
+// (the favicon set and the web app manifest, copied from
+// docs/design/brand): each is served as itself with its own content type,
+// never as the SPA's index.html, which a browser would reject as an icon or
+// a manifest. The manifest's type comes from extraContentTypes (mount.go),
+// since Go's own MIME table has no entry for .webmanifest.
+func TestMount_BrandAssets(t *testing.T) {
+	assets := testAssets()
+	cases := []struct {
+		path string
+		data string
+		want string
+	}{
+		{"/favicon.svg", `<svg xmlns="http://www.w3.org/2000/svg"></svg>`, "image/svg+xml"},
+		{"/site.webmanifest", `{"name":"Narvi"}`, "application/manifest+json"},
+		{"/favicon-16x16.png", "\x89PNG\r\n\x1a\n16", "image/png"},
+		{"/favicon-32x32.png", "\x89PNG\r\n\x1a\n32", "image/png"},
+		{"/favicon-48x48.png", "\x89PNG\r\n\x1a\n48", "image/png"},
+		{"/apple-touch-icon.png", "\x89PNG\r\n\x1a\n180", "image/png"},
+		{"/android-chrome-192x192.png", "\x89PNG\r\n\x1a\n192", "image/png"},
+		{"/android-chrome-512x512.png", "\x89PNG\r\n\x1a\n512", "image/png"},
+	}
+	for _, tc := range cases {
+		assets[strings.TrimPrefix(tc.path, "/")] = &fstest.MapFile{Data: []byte(tc.data)}
+	}
+	r := newProtectedRouter(t)
+	Mount(r, assets)
+
+	for _, tc := range cases {
+		t.Run(tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			if got := rec.Body.String(); got != tc.data {
+				t.Errorf("body = %q, want the file itself %q (not the SPA shell)", got, tc.data)
+			}
+			if got := rec.Header().Get("Content-Type"); got != tc.want {
+				t.Errorf("Content-Type = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestMount_NilAssets pins assets_stub.go's own contract: a nil assets
 // fs.FS (the default, no-`web_assets`-tag build) serves the documented
 // placeholder rather than panicking or 404ing every route, while protected

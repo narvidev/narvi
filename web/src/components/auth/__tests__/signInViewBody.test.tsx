@@ -87,3 +87,12 @@ describe('SignInViewBody -- oidcConfigured wiring reaches IdentityStatusPanel', 
     expect(html).toContain('>linear')
   })
 })
+
+describe('SignInViewBody -- the v2 brand on the card', () => {
+  it('shows the logo, named Narvi, and the tagline', () => {
+    const html = renderBody(false, baseMember())
+    expect(html).toContain('<span class="logo"><svg class="narvi-logo" role="img" aria-label="Narvi"')
+    expect(html).toContain('<p>Autonomous coding agents for your team</p>')
+    expect(html).not.toContain('Background coding agents')
+  })
+})

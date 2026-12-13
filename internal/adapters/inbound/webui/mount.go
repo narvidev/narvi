@@ -96,8 +96,21 @@ func Mount(r chi.Router, assets fs.FS) {
 	})
 }
 
+// extraContentTypes names the content type of every file extension the
+// bundle ships that Go's built-in MIME table lacks. http.FileServer would
+// otherwise look in the host's mime.types, which the distroless runtime
+// image does not have, and then sniff the bytes, which labels the web app
+// manifest (web/public/site.webmanifest) text/plain. A Content-Type set
+// before http.FileServer runs is the one it keeps.
+var extraContentTypes = map[string]string{
+	".webmanifest": "application/manifest+json",
+}
+
 func serveSPA(w http.ResponseWriter, req *http.Request, assets fs.FS) {
 	if servableFile(assets, req.URL.Path) {
+		if ct, ok := extraContentTypes[path.Ext(req.URL.Path)]; ok {
+			w.Header().Set("Content-Type", ct)
+		}
 		http.FileServer(http.FS(assets)).ServeHTTP(w, req)
 		return
 	}
