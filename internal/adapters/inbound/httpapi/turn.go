@@ -17,6 +17,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/sessionactor"
 	"github.com/narvidev/narvi/internal/app/turnguard"
 	"github.com/narvidev/narvi/internal/app/workflowengine"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/authz"
 	intentdomain "github.com/narvidev/narvi/internal/domain/intent"
 	plandomain "github.com/narvidev/narvi/internal/domain/plan"
@@ -162,6 +163,19 @@ func CreateTurn(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns *post
 				return
 			}
 			writeError(w, http.StatusBadRequest, "malformed request body")
+			return
+		}
+
+		// Technical plan §45.3 (docs/DECISIONS.md): what the turn needs
+		// of its session's runtime -- plan_mode for a plan-mode turn -- and
+		// its model, through the intrinsic arms of the one check, refused
+		// here with 422 naming both before anything is written
+		// (turnRuntimeRefusal). narvi_send_prompt and
+		// narvi_request_plan_revision reach this same line. The dispatch
+		// gate stays the authority: it runs the full check on every
+		// pending turn, whatever inserted it.
+		if msg := turnRuntimeRefusal(sessions.RuntimeOffer(), agentruntime.Name(sessionRow.AgentRuntime), (*string)(req.ModelId), req.PlanMode); msg != "" {
+			writeError(w, http.StatusUnprocessableEntity, msg)
 			return
 		}
 

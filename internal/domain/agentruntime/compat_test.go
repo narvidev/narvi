@@ -1,6 +1,7 @@
 package agentruntime
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/narvidev/narvi/internal/domain/providercredential"
@@ -144,6 +145,12 @@ func TestRuntimeModelMessage(t *testing.T) {
 	} {
 		if got := tc.refusal.Message(tc.runtime, tc.have); got != tc.want {
 			t.Errorf("%s: Message = %q, want %q", tc.name, got, tc.want)
+		} // Why is the reason alone: the message less its head naming the
+		// runtime and the model.
+		head := "this session's runtime `" + string(tc.runtime) + "` cannot run the model `" + tc.refusal.Model + "`: "
+		if got, want := tc.refusal.Why(tc.runtime, tc.have), strings.TrimPrefix(tc.want, head); got != want {
+			t.Errorf("%s: Why = %q, want %q", tc.name, got, want)
 		}
+
 	}
 }

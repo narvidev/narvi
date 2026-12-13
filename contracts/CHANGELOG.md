@@ -10,6 +10,42 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.40.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §45.3, Step 211): `CreateSessionRequest.runtime`
+  and `CreateSessionToolRequest.runtime`, optional strings with
+  `Session.runtime`'s pattern `^[a-z0-9](-?[a-z0-9]){0,31}$`: the agent
+  runtime a session created by `POST /api/sessions` or MCP
+  `narvi_create_session` runs on, resolved once and never changed. Absent
+  means the deployment's default runtime, as before; naming the default
+  is the same. Naming another runtime is an administrator's act: any
+  other role is refused with 403 (an MCP tool error), before anything is
+  written. An unknown runtime, one the deployment does not offer (pi
+  while `NARVI_PI_DEFAULT_MODEL` is unset), or a request the runtime
+  cannot serve (plan mode it does not declare; a `modelId` or
+  `buildModelId` it cannot run) is refused with 422,
+  writing nothing. The idempotency comparison counts `runtime`, so a
+  retry naming another runtime is refused; a request without it compares
+  as before. A pattern rather than an enum, so a runtime added or removed
+  changes no schema. Optional properties added to client-to-platform
+  definitions grade MINOR (COMPATIBILITY.md, row 2).
+- Changed (description only): `Session.runtime` now says the runtime is
+  the one the create named, else the deployment's default.
+- Changed (description only, technical plan §45.3): the early refusals
+  where a model enters an existing session or a workflow are named where
+  a caller reads them. `CreateTurnRequest.modelId` (`POST
+  /api/sessions/{sessionID}/turns`): a model the session's runtime cannot
+  run, or a plan-mode turn on a runtime that does not declare plan mode,
+  is refused with 422 and nothing is written. `SendPromptToolRequest` and
+  `RequestPlanRevisionToolRequest` (MCP `narvi_send_prompt` and
+  `narvi_request_plan_revision`, that route's twins): the same refusal, a
+  tool error naming the runtime, nothing queued. `WorkflowStepDefinition`
+  (`POST /api/workflow-definitions` and `PUT
+  /api/workflow-definitions/{id}`): a step `modelId` that no runtime the
+  deployment offers can run is refused with 400 naming the step.
+
 ## [1.39.0]
 
 ### rest/v1/dtos.schema.json

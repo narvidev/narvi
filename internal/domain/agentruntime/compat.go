@@ -114,24 +114,35 @@ func KindsMatter(have Capabilities, model string) bool {
 }
 
 // Message is the refusal's reason as a refused turn and its session
-// warning carry it: the runtime name and the model, then why. have is the
-// runtime's declaration, which names the kinds it accepts.
+// warning carry it: the runtime name and the model, then why (Why). have
+// is the runtime's declaration, which names the kinds it accepts.
 func (r ModelRefusal) Message(name Name, have Capabilities) string {
-	head := "this session's runtime `" + string(name) + "` cannot run the model `" + r.Model + "`: "
+	why := r.Why(name, have)
+	if why == "" {
+		return ""
+	}
+	return "this session's runtime `" + string(name) + "` cannot run the model `" + r.Model + "`: " + why
+}
+
+// Why is the refusal's reason alone, with neither the runtime nor the
+// model it is about: what a message that names them its own way (a
+// workflow step's, saved before any session picks a runtime) follows them
+// with.
+func (r ModelRefusal) Why(name Name, have Capabilities) string {
 	switch r.Reason {
 	case RefusalNotInCatalogue:
-		return head + "its catalogue does not list it"
+		return "its catalogue does not list it"
 	case RefusalProviderNotRun:
 		if r.Provider == "" {
-			return head + "it names no provider"
+			return "it names no provider"
 		}
-		return head + "it does not run provider `" + string(r.Provider) + "`"
+		return "it does not run provider `" + string(r.Provider) + "`"
 	case RefusalCredentialKind:
 		accepted := make([]string, 0, len(have.Providers[r.Provider]))
 		for _, k := range have.Providers[r.Provider] {
 			accepted = append(accepted, "`"+string(k)+"`")
 		}
-		return head + "the credential this session resolves for `" + string(r.Provider) + "` is `" + string(r.Kind) +
+		return "the credential this session resolves for `" + string(r.Provider) + "` is `" + string(r.Kind) +
 			"`, and `" + string(name) + "` accepts only " + strings.Join(accepted, " or ") + " for it"
 	default:
 		return ""

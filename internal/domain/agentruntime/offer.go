@@ -3,6 +3,7 @@ package agentruntime
 import (
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // ErrUnknownRuntime is a runtime name this release does not know.
@@ -64,6 +65,18 @@ func (o Offer) Resolve(requested Name) (Name, error) {
 		return "", fmt.Errorf("%w: %q", ErrRuntimeNotOffered, requested)
 	}
 	return requested, nil
+}
+
+// Offered is every runtime the deployment offers, sorted by name: what a
+// check that holds when any offered runtime can serve it (a workflow
+// step's model, saved before any session picks a runtime) ranges over.
+func (o Offer) Offered() []Name {
+	names := make([]Name, 0, len(o.offered))
+	for name := range o.offered {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
 }
 
 // Lookup returns what the deployment offers of n, a copy, and false when

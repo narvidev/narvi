@@ -288,6 +288,11 @@ var matrix = map[Action]actionRule{
 	// switch off at runtime and clearing it -- admin only, no own/joined
 	// carve-out.
 	ActionManagePlatformSwitches: {allow: roles(RoleAdmin)},
+
+	// Row 8 (§13.3's admin row, §45.3, the owner's answer): naming,
+	// at a session's creation, a runtime other than the deployment's
+	// default -- admin only, no own/joined carve-out.
+	ActionChooseAgentRuntime: {allow: roles(RoleAdmin)},
 }
 
 // Authorize renders the §13.3 verdict for actor attempting action against

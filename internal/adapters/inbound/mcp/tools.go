@@ -477,15 +477,20 @@ func buildCreateSessionRequest(arguments json.RawMessage) (twinCall, error) {
 	prompt := in.Prompt
 	key := in.IdempotencyKey
 	return twinCall{Body: restdtos.CreateSessionRequest{
-		SpawnSource:    restdtos.CreateSessionRequestSpawnSourceWeb,
-		Title:          restdtos.CreateSessionRequestTitle(in.Title),
-		Prompt:         restdtos.CreateSessionRequestPrompt(&prompt),
-		Repos:          repos,
-		ModelId:        restdtos.CreateSessionRequestModelId(in.ModelId),
-		Effort:         restdtos.CreateSessionRequestEffort(in.Effort),
-		PlanMode:       in.PlanMode,
-		BuildModelId:   restdtos.CreateSessionRequestBuildModelId(in.BuildModelId),
-		BuildEffort:    restdtos.CreateSessionRequestBuildEffort(in.BuildEffort),
+		SpawnSource:  restdtos.CreateSessionRequestSpawnSourceWeb,
+		Title:        restdtos.CreateSessionRequestTitle(in.Title),
+		Prompt:       restdtos.CreateSessionRequestPrompt(&prompt),
+		Repos:        repos,
+		ModelId:      restdtos.CreateSessionRequestModelId(in.ModelId),
+		Effort:       restdtos.CreateSessionRequestEffort(in.Effort),
+		PlanMode:     in.PlanMode,
+		BuildModelId: restdtos.CreateSessionRequestBuildModelId(in.BuildModelId),
+		BuildEffort:  restdtos.CreateSessionRequestBuildEffort(in.BuildEffort),
+		// Technical plan §45.3: the runtime, nil (the deployment's default)
+		// when omitted; the route refuses a runtime other than the default
+		// to anyone but an administrator, and one the deployment does not
+		// offer.
+		Runtime:        in.Runtime,
 		IdempotencyKey: &key,
 	}}, nil
 }
@@ -692,7 +697,7 @@ func toolSpecs(twins Twins) []toolSpec {
 		},
 		{
 			Name:         "narvi_create_session",
-			Description:  "Start a new session as the user who approved this client -- the same as POST /api/sessions, with the same checks: that user's own role (a viewer may not start one), and every repository must be one this deployment knows. The session clones the repositories and runs a first turn with prompt at once: this runs code in those repositories and spends on models. With planMode true, the first turn writes a plan and nothing is implemented until a person approves it. idempotencyKey is required: a new UUID for each session you mean to start, and the same one only to retry this call -- a retry with the same key and the same arguments returns the session the first call started and starts nothing; the same key with different arguments is refused, and so is a key the user already used to start a session another way. Returns the Session, whose spawnSource is mcp; follow it with narvi_wait_for_session or narvi_get_session_status. One authorization may call this tool 5 times at once, then once a minute (as shipped), and a retry counts as a call: past that the call is refused, starts nothing and says how many seconds to wait. After that wait, a retry with the same key and the same arguments returns the session an earlier call with that key started, if one did.",
+			Description:  "Start a new session as the user who approved this client -- the same as POST /api/sessions, with the same checks: that user's own role (a viewer may not start one), and every repository must be one this deployment knows. The session clones the repositories and runs a first turn with prompt at once: this runs code in those repositories and spends on models. With planMode true, the first turn writes a plan and nothing is implemented until a person approves it. idempotencyKey is required: a new UUID for each session you mean to start, and the same one only to retry this call -- a retry with the same key and the same arguments returns the session the first call started and starts nothing; the same key with different arguments is refused, and so is a key the user already used to start a session another way. runtime picks the agent runtime the session runs on for good: omitted, the deployment's default; only an admin may name another, and a runtime the deployment does not offer, or one that cannot serve the plan mode or models asked for, is refused and starts nothing. Returns the Session, whose spawnSource is mcp; follow it with narvi_wait_for_session or narvi_get_session_status. One authorization may call this tool 5 times at once, then once a minute (as shipped), and a retry counts as a call: past that the call is refused, starts nothing and says how many seconds to wait. After that wait, a retry with the same key and the same arguments returns the session an earlier call with that key started, if one did.",
 			Scope:        mcpscope.Write,
 			Instruction:  "narvi_create_session (start a session as that user on repositories this deployment knows, with a first prompt; a new idempotencyKey for each session, the same one only to retry)",
 			Twin:         twin{method: http.MethodPost, pathTemplate: "/api/sessions", handler: twins.CreateSession},
@@ -727,7 +732,7 @@ func toolSpecs(twins Twins) []toolSpec {
 		},
 		{
 			Name:                 "narvi_request_plan_revision",
-			Description:          "Ask for the next version of a session's plan, as the user who approved this client -- the same as POST /api/sessions/{sessionID}/turns with planMode true and feedback as the prompt, the web's own request for changes, with the same checks: that user's own role (an admin or maintainer on any session, a member only on a session they started or joined, a viewer never). It queues a plan-mode turn in the session's own conversation, which runs in its sandbox and spends on models; when that turn completes it writes the next plan version, awaiting approval, and the version it replaces, if one was still awaiting approval, is superseded. Refused while any turn of the session is queued or running -- an approved implementation included: nothing is queued, that implementation keeps its approval and delivers what it changes, and the call can be made again once the session has settled (narvi_wait_for_session). Returns the new turn's id and status.",
+			Description:          "Ask for the next version of a session's plan, as the user who approved this client -- the same as POST /api/sessions/{sessionID}/turns with planMode true and feedback as the prompt, the web's own request for changes, with the same checks: that user's own role (an admin or maintainer on any session, a member only on a session they started or joined, a viewer never). It queues a plan-mode turn in the session's own conversation, which runs in its sandbox and spends on models; when that turn completes it writes the next plan version, awaiting approval, and the version it replaces, if one was still awaiting approval, is superseded. Refused while any turn of the session is queued or running -- an approved implementation included: nothing is queued, that implementation keeps its approval and delivers what it changes, and the call can be made again once the session has settled (narvi_wait_for_session). Refused too, and nothing queued, when the session's runtime does not declare plan mode or cannot run the modelId asked for; the refusal names the runtime. Returns the new turn's id and status.",
 			Scope:                mcpscope.Write,
 			Instruction:          "narvi_request_plan_revision (ask for the next version of a plan, with feedback)",
 			Twin:                 twin{method: http.MethodPost, pathTemplate: "/api/sessions/{sessionID}/turns", handler: twins.CreateTurn},
@@ -739,7 +744,7 @@ func toolSpecs(twins Twins) []toolSpec {
 		},
 		{
 			Name:                 "narvi_send_prompt",
-			Description:          "Send a prompt to a session, as the user who approved this client -- the same as POST /api/sessions/{sessionID}/turns with planMode false, with the same checks: that user's own role (an admin or maintainer on any session, a member only on a session they started or joined, a viewer never). It queues a turn in the session's own conversation, which runs code in its repositories and spends on models. Refused while any turn of the session is queued or running: nothing is queued, so wait for the session to settle (narvi_wait_for_session) and send it then. While a plan awaits approval it is refused too, unless the server reads the prompt as a change to that plan, in which case it is queued as a revision of it; to decide the plan instead, use narvi_approve_plan or narvi_reject_plan. Returns the new turn's id and status.",
+			Description:          "Send a prompt to a session, as the user who approved this client -- the same as POST /api/sessions/{sessionID}/turns with planMode false, with the same checks: that user's own role (an admin or maintainer on any session, a member only on a session they started or joined, a viewer never). It queues a turn in the session's own conversation, which runs code in its repositories and spends on models. Refused while any turn of the session is queued or running: nothing is queued, so wait for the session to settle (narvi_wait_for_session) and send it then. While a plan awaits approval it is refused too, unless the server reads the prompt as a change to that plan, in which case it is queued as a revision of it; to decide the plan instead, use narvi_approve_plan or narvi_reject_plan. A modelId the session's runtime cannot run is refused, and nothing queued; the refusal names the runtime and the model. Returns the new turn's id and status.",
 			Scope:                mcpscope.Write,
 			Instruction:          "narvi_send_prompt (send a prompt to a session with no turn queued or running)",
 			Twin:                 twin{method: http.MethodPost, pathTemplate: "/api/sessions/{sessionID}/turns", handler: twins.CreateTurn},

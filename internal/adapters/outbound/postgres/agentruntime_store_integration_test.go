@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -13,32 +14,68 @@ import (
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 )
 
+// storeOffer is a runtime offer whose default is def, offering pi (with a
+// default model) when withPi is true and OpenCode always.
+func storeOffer(t *testing.T, def agentruntime.Name, withPi bool) agentruntime.Offer {
+	t.Helper()
+	openCode, _ := agentruntime.Declared(agentruntime.OpenCode)
+	offered := map[agentruntime.Name]agentruntime.Offered{agentruntime.OpenCode: {Capabilities: openCode}}
+	if withPi {
+		pi, _ := agentruntime.Declared(agentruntime.Pi)
+		offered[agentruntime.Pi] = agentruntime.Offered{Capabilities: pi, DefaultModel: "anthropic/claude-haiku-4-5"}
+	}
+	offer, err := agentruntime.NewOffer(def, offered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return offer
+}
+
 // TestSessionStore_CreateRecordsItsAgentRuntime: every session the store
-// inserts records the store's agent runtime (technical plan §45.3) --
-// OpenCode, the built-in default, for a store nothing configured or one
-// configured with the empty name; the configured one otherwise, through a
-// transaction too -- whatever the caller's params say.
+// inserts records the runtime its caller names, resolved through the
+// store's offer (technical plan §45.3) -- the offer's default when it names
+// none (OpenCode for a store nothing configured), the named runtime when
+// the offer has it, through a transaction too, and never the default over
+// an explicit name. A name the offer does not have, or this release does
+// not know, is refused and nothing is inserted.
 func TestSessionStore_CreateRecordsItsAgentRuntime(t *testing.T) {
 	ctx := context.Background()
 	pool := newTestPool(t)
 	for _, tc := range []struct {
-		name   string
-		store  func() *postgres.SessionStore
-		params sqlcgen.CreateSessionParams
-		inTx   bool
-		want   string
+		name    string
+		store   func() *postgres.SessionStore
+		named   string
+		inTx    bool
+		want    string
+		wantErr error
 	}{
-		{name: "a store nothing configured", store: func() *postgres.SessionStore { return postgres.NewSessionStore(pool) }, want: "opencode"},
-		{name: "configured with the empty name", store: func() *postgres.SessionStore { return postgres.NewSessionStore(pool).WithAgentRuntime("") }, want: "opencode"},
-		{name: "configured with pi", store: func() *postgres.SessionStore { return postgres.NewSessionStore(pool).WithAgentRuntime(agentruntime.Pi) }, want: "pi"},
-		{name: "configured with pi, in a transaction", store: func() *postgres.SessionStore { return postgres.NewSessionStore(pool).WithAgentRuntime(agentruntime.Pi) }, inTx: true, want: "pi"},
-		{name: "configured with opencode, the caller naming pi", store: func() *postgres.SessionStore {
-			return postgres.NewSessionStore(pool).WithAgentRuntime(agentruntime.OpenCode)
-		}, params: sqlcgen.CreateSessionParams{AgentRuntime: "pi"}, want: "opencode"},
+		{name: "a store nothing configured, naming none", store: func() *postgres.SessionStore { return postgres.NewSessionStore(pool) }, want: "opencode"},
+		{name: "a pi default, naming none", store: func() *postgres.SessionStore {
+			return postgres.NewSessionStore(pool).WithRuntimeOffer(storeOffer(t, agentruntime.Pi, true))
+		}, want: "pi"},
+		{name: "a pi default, naming none, in a transaction", store: func() *postgres.SessionStore {
+			return postgres.NewSessionStore(pool).WithRuntimeOffer(storeOffer(t, agentruntime.Pi, true))
+		}, inTx: true, want: "pi"},
+		{name: "an opencode default, naming pi", store: func() *postgres.SessionStore {
+			return postgres.NewSessionStore(pool).WithRuntimeOffer(storeOffer(t, agentruntime.OpenCode, true))
+		}, named: "pi", want: "pi"},
+		{name: "an opencode default, naming pi, in a transaction", store: func() *postgres.SessionStore {
+			return postgres.NewSessionStore(pool).WithRuntimeOffer(storeOffer(t, agentruntime.OpenCode, true))
+		}, named: "pi", inTx: true, want: "pi"},
+		{name: "a pi default, naming opencode", store: func() *postgres.SessionStore {
+			return postgres.NewSessionStore(pool).WithRuntimeOffer(storeOffer(t, agentruntime.Pi, true))
+		}, named: "opencode", want: "opencode"},
+		{name: "naming pi where it is not offered", store: func() *postgres.SessionStore {
+			return postgres.NewSessionStore(pool).WithRuntimeOffer(storeOffer(t, agentruntime.OpenCode, false))
+		}, named: "pi", wantErr: agentruntime.ErrRuntimeNotOffered},
+		{name: "naming pi on a store nothing configured", store: func() *postgres.SessionStore { return postgres.NewSessionStore(pool) }, named: "pi", wantErr: agentruntime.ErrRuntimeNotOffered},
+		{name: "naming a runtime this release does not know", store: func() *postgres.SessionStore {
+			return postgres.NewSessionStore(pool).WithRuntimeOffer(storeOffer(t, agentruntime.OpenCode, true))
+		}, named: "nonesuch", wantErr: agentruntime.ErrUnknownRuntime},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			params := tc.params
-			params.SpawnSource = sqlcgen.SessionSpawnSourceWeb
+			title := "store runtime: " + tc.name
+			params := sqlcgen.CreateSessionParams{SpawnSource: sqlcgen.SessionSpawnSourceWeb, Title: &title, AgentRuntime: tc.named}
 			store := tc.store()
 			var created sqlcgen.Session
 			var err error
@@ -49,6 +86,19 @@ func TestSessionStore_CreateRecordsItsAgentRuntime(t *testing.T) {
 				})
 			} else {
 				created, err = store.Create(ctx, params)
+			}
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("create naming %q: error %v, want %v", tc.named, err, tc.wantErr)
+				}
+				var n int
+				if err := pool.QueryRow(ctx, `SELECT count(*) FROM sessions WHERE title = $1`, title).Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				if n != 0 {
+					t.Fatalf("a refused create inserted %d sessions, want none", n)
+				}
+				return
 			}
 			if err != nil {
 				t.Fatalf("create: %v", err)
@@ -62,13 +112,13 @@ func TestSessionStore_CreateRecordsItsAgentRuntime(t *testing.T) {
 			}
 		})
 	}
-	t.Run("an unknown runtime is refused, never stored", func(t *testing.T) {
+	t.Run("an offer with no default is refused", func(t *testing.T) {
 		defer func() {
 			if recover() == nil {
-				t.Fatal("WithAgentRuntime(\"nonesuch\") did not panic")
+				t.Fatal("WithRuntimeOffer(the zero Offer) did not panic")
 			}
 		}()
-		postgres.NewSessionStore(pool).WithAgentRuntime("nonesuch")
+		postgres.NewSessionStore(pool).WithRuntimeOffer(agentruntime.Offer{})
 	})
 }
 

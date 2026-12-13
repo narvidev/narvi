@@ -390,6 +390,18 @@ func CreateSession(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns *p
 			return
 		}
 
+		// Technical plan §45.3 and §13.3 (docs/DECISIONS.md, the owner's
+		// answer): naming a runtime other than the deployment's
+		// default is an administrator's act. Checked here, before the
+		// replay below and before CreateSessionCore resolves the runtime
+		// against what the deployment offers (422), so a caller who may not
+		// choose learns nothing about the offer, and a key is never a way
+		// round the check; an MCP call reaches this same line, as the user
+		// who approved its client. Nothing is written on a refusal.
+		if !authorizeRuntimeChoice(w, r, sessions.RuntimeOffer(), req) {
+			return
+		}
+
 		// §43.1: the source this session records is decided here, from the
 		// request's context, never from its body -- mcp exactly when an MCP
 		// tool call bridged here, web otherwise (recordedSpawnSource).
@@ -1113,8 +1125,16 @@ func CreateSessionOnTx(ctx context.Context, tx pgx.Tx, sessions *postgres.Sessio
 		// hash, both NULL when it carries none.
 		CreateIdempotencyKey: validated.idempotencyKey,
 		CreateRequestSha256:  validated.requestSHA256,
+		// Technical plan §45.3: the runtime the request names, "" for
+		// none; the store resolves it through the deployment's offer --
+		// the default for none, never the default over a name -- and
+		// refuses a name the offer does not have, before inserting.
+		AgentRuntime: string(requestedRuntime(req)),
 	})
 	if err != nil {
+		if isRuntimeResolveError(err) {
+			return sqlcgen.Session{}, false, &CreateSessionError{Status: http.StatusUnprocessableEntity, Message: runtimeResolveMessage(requestedRuntime(req), err)}
+		}
 		if isCreateIdempotencyConflict(err) {
 			// Expected under concurrency, not a defect: the caller reads
 			// the winner back (CreateSessionError.IdempotencyConflict).
@@ -1307,6 +1327,19 @@ func CreateSessionCore(ctx context.Context, pool *pgxpool.Pool, sessions *postgr
 	// has that validateCreateSessionRequest itself does not: a live
 	// ports.SandboxProvider to actually consult).
 	if verr := checkSubstrateCapabilitiesUpFront(registry, req); verr != nil {
+		return sqlcgen.Session{}, verr
+	}
+
+	// Technical plan §45.3 (docs/DECISIONS.md): the runtime the
+	// request names, or the deployment's default, resolved through the
+	// offer the session store holds, then what the first turn needs of it
+	// and the models it names -- refused HERE with 422, before any write
+	// (checkRuntimeUpFront's own doc comment). Only this function's
+	// callers (the API, MCP through it, Slack, Linear, the bot path) are
+	// refused here: CreateSessionOnTx's other callers -- a review session,
+	// a sentinel fix, an automation, a child -- never are, since their
+	// turns meet the dispatch gate, the check's authority.
+	if verr := checkRuntimeUpFront(sessions.RuntimeOffer(), req); verr != nil {
 		return sqlcgen.Session{}, verr
 	}
 

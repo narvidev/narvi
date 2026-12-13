@@ -2688,6 +2688,24 @@ type CreateSessionRequest struct {
 	// contracts.
 	Repos []CreateSessionRequestReposElem `json:"repos" yaml:"repos" mapstructure:"repos"`
 
+	// Optional (technical plan §45.3). The agent runtime the session runs on,
+	// resolved once here and never changed (Session.runtime). Absent means the
+	// deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT); naming the default
+	// is the same choice, and either needs no more than creating the session does.
+	// Naming any other runtime is an administrator's act: POST /api/sessions refuses
+	// it to any other role with 403, before anything is written and whether or not
+	// this deployment offers that runtime. A runtime this release does not know, or
+	// one this deployment does not offer (pi while NARVI_PI_DEFAULT_MODEL is unset),
+	// is refused with 422, as is a request the runtime cannot serve: plan mode on a
+	// runtime that does not declare plan_mode, or a modelId or buildModelId it cannot
+	// run (its catalogue does not list it, or it does not run its provider); a
+	// plan-mode session naming no buildModelId has the runtime's default model
+	// checked in its place. Nothing is written on any refusal. Every other ingress
+	// surface (Slack, Linear, GitHub, automations, a sentinel fix) creates its
+	// sessions on the deployment's default. A pattern, not an enum, as
+	// Session.runtime; this release's runtimes are opencode and pi.
+	Runtime *string `json:"runtime,omitempty,omitzero" yaml:"runtime,omitempty" mapstructure:"runtime,omitempty"`
+
 	// A closed subset of Postgres session_spawn_source: the sources an ingress
 	// surface passes in this shape. POST /api/sessions accepts only 'web' and refuses
 	// any other value with 400. 'mcp' is never accepted here: the server sets it for
@@ -2969,6 +2987,11 @@ func (j *CreateSessionRequest) UnmarshalJSON(value []byte) error {
 	if plain.Repos != nil && len(plain.Repos) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "repos", 1)
 	}
+	if plain.Runtime != nil {
+		if matched, _ := regexp.MatchString(`^[a-z0-9](-?[a-z0-9]){0,31}$`, string(*plain.Runtime)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Runtime", `^[a-z0-9](-?[a-z0-9]){0,31}$`)
+		}
+	}
 	*j = CreateSessionRequest(plain)
 	return nil
 }
@@ -3016,6 +3039,15 @@ type CreateSessionToolRequest struct {
 	// The repositories the session works on. Each must be one this deployment already
 	// knows, or the call is refused exactly as POST /api/sessions refuses it.
 	Repos []CreateSessionToolRequestReposElem `json:"repos" yaml:"repos" mapstructure:"repos"`
+
+	// The agent runtime the session runs on, opencode or pi. Absent: the deployment's
+	// default; a session's runtime never changes. Naming the default is the same as
+	// omitting it. Only an administrator may name another runtime: for any other role
+	// the call is refused and starts nothing. A runtime this deployment does not
+	// offer (pi while it configures no pi default model) is refused, and so are plan
+	// mode, a modelId or a buildModelId that runtime cannot serve; nothing is
+	// started.
+	Runtime *string `json:"runtime,omitempty,omitzero" yaml:"runtime,omitempty" mapstructure:"runtime,omitempty"`
 
 	// The session's title. Omitted means none.
 	Title *string `json:"title,omitempty,omitzero" yaml:"title,omitempty" mapstructure:"title,omitempty"`
@@ -3082,6 +3114,11 @@ func (j *CreateSessionToolRequest) UnmarshalJSON(value []byte) error {
 	if plain.Repos != nil && len(plain.Repos) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "repos", 1)
 	}
+	if plain.Runtime != nil {
+		if matched, _ := regexp.MatchString(`^[a-z0-9](-?[a-z0-9]){0,31}$`, string(*plain.Runtime)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Runtime", `^[a-z0-9](-?[a-z0-9]){0,31}$`)
+		}
+	}
 	*j = CreateSessionToolRequest(plain)
 	return nil
 }
@@ -3114,7 +3151,11 @@ type CreateTurnRequest struct {
 	Effort CreateTurnRequestEffort `json:"effort" yaml:"effort" mapstructure:"effort"`
 
 	// Null means use the default model catalog entry -- same convention as
-	// CreateSessionRequest.modelId.
+	// CreateSessionRequest.modelId. A model the session's runtime cannot run (a
+	// closed catalogue that does not list it, a provider it does not run) is refused
+	// with 422 naming the runtime and the model, and so is a plan-mode turn on a
+	// runtime that does not declare plan mode; nothing is written (technical plan
+	// §45.3).
 	ModelId CreateTurnRequestModelId `json:"modelId" yaml:"modelId" mapstructure:"modelId"`
 
 	// PlanMode corresponds to the JSON schema field "planMode".
@@ -3132,7 +3173,10 @@ type CreateTurnRequest struct {
 type CreateTurnRequestEffort *string
 
 // Null means use the default model catalog entry -- same convention as
-// CreateSessionRequest.modelId.
+// CreateSessionRequest.modelId. A model the session's runtime cannot run (a closed
+// catalogue that does not list it, a provider it does not run) is refused with 422
+// naming the runtime and the model, and so is a plan-mode turn on a runtime that
+// does not declare plan mode; nothing is written (technical plan §45.3).
 type CreateTurnRequestModelId *string
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -10595,7 +10639,9 @@ func (j *RepoSettings) UnmarshalJSON(value []byte) error {
 // the plan-mode turn it queued, which writes the next plan version for approval
 // when it completes. While any turn of the session is pending, dispatched or
 // processing -- an approved implementation included -- the twin refuses it with
-// 409 and queues nothing.
+// 409 and queues nothing. A session whose runtime does not declare plan mode, or
+// cannot run the modelId asked for, is refused with 422, a tool error naming the
+// runtime, and nothing is queued.
 type RequestPlanRevisionToolRequest struct {
 	// The reasoning effort of the revision turn, one of that model's variants in
 	// narvi_list_models. Omitted means the default.
@@ -12791,7 +12837,9 @@ func (j *SandboxSecret) UnmarshalJSON(value []byte) error {
 // for the turn it queued. While any turn of the session is pending, dispatched or
 // processing, the twin refuses it with 409 and queues nothing. While a plan awaits
 // approval, the twin refuses it with 409 too, unless it reads the prompt as a
-// change to that plan, which it then queues as a revision.
+// change to that plan, which it then queues as a revision. A modelId the session's
+// runtime cannot run is refused with 422, a tool error naming the runtime and the
+// model, and nothing is queued.
 type SendPromptToolRequest struct {
 	// The reasoning effort of the turn, one of that model's variants in
 	// narvi_list_models. Omitted means the default.
@@ -12889,11 +12937,13 @@ type Session struct {
 
 	// The agent runtime this session runs on (technical plan §45.3,
 	// sessions.agent_runtime), resolved once when the session is created and never
-	// changed: the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT) for
-	// every session today. Every session has one: a session created before migration
-	// 000190 ran on OpenCode and reads as opencode (migration 000191). A pattern, not
-	// an enum, as TurnFacts.runtimeName, so a runtime added or removed changes no
-	// schema; this release's runtimes are opencode and pi.
+	// changed: the runtime POST /api/sessions or narvi_create_session named
+	// (CreateSessionRequest.runtime, an administrator's choice when it is not the
+	// default), and otherwise the deployment's default runtime
+	// (NARVI_AGENT_RUNTIME_DEFAULT). Every session has one: a session created before
+	// migration 000190 ran on OpenCode and reads as opencode (migration 000191). A
+	// pattern, not an enum, as TurnFacts.runtimeName, so a runtime added or removed
+	// changes no schema; this release's runtimes are opencode and pi.
 	Runtime string `json:"runtime" yaml:"runtime" mapstructure:"runtime"`
 
 	// Matches Postgres sandbox_status exactly (migrations/000006_sandboxes.up.sql).
@@ -17776,7 +17826,10 @@ func (j *WorkflowStepDecideResponse) UnmarshalJSON(value []byte) error {
 // already use (§25.1/§25.7, no Narvi-side allowlist). effort (§29.8) mirrors
 // modelId's own shape and inherit-when-null semantics exactly, one field over.
 // promptTemplate uses the established '{{variable_name}}' placeholder syntax
-// (§18.6); '{{prompt}}' is the caller's own text.
+// (§18.6); '{{prompt}}' is the caller's own text. A non-null modelId that no
+// runtime the deployment offers can run (§45.3: a closed catalogue that does not
+// list it, a provider it does not run) is refused when the definition is created
+// or replaced, with 400 naming the step; a model any offered runtime runs saves.
 type WorkflowStepDefinition struct {
 	// §25.10's optional canvas-layout attachment: this step's node position on the
 	// visual editor's canvas (§25.12). OPAQUE server-side -- stored verbatim

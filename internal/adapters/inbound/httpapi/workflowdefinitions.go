@@ -95,6 +95,7 @@ import (
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/authz"
 	"github.com/narvidev/narvi/internal/domain/workflow"
 	"github.com/narvidev/narvi/internal/platform"
@@ -407,10 +408,14 @@ func stepRequiresOutcome(s restdtos.WorkflowStepDefinition) bool {
 // else -- ordered steps, edges keyed only on the 3 StepOutcomeStatus
 // values, every toStepId resolving inside this same definition, step
 // order positive/unique, prompt_template non-empty -- to
-// ValidateDefinition itself, never restating its rules here. Returns a
+// ValidateDefinition itself, never restating its rules here. Last, each
+// step's model is checked against offer (technical plan §45.3,
+// docs/DECISIONS.md): a definition is bound to no runtime, so a step whose model
+// no runtime the deployment offers can run is refused, naming the step,
+// the model and each runtime's reason (stepModelRefusal). Returns a
 // caller-facing message naming which rule broke, or "" when steps is
 // executable.
-func validateStepsForWrite(lane workflow.Lane, steps []restdtos.WorkflowStepDefinition) string {
+func validateStepsForWrite(lane workflow.Lane, steps []restdtos.WorkflowStepDefinition, offer agentruntime.Offer) string {
 	for _, s := range steps {
 		var u pgtype.UUID
 		if err := u.Scan(s.Id); err != nil {
@@ -437,6 +442,14 @@ func validateStepsForWrite(lane workflow.Lane, steps []restdtos.WorkflowStepDefi
 	}
 	if err := workflow.ValidateDefinition(candidate); err != nil {
 		return err.Error()
+	}
+	for _, s := range steps {
+		if s.ModelId == nil {
+			continue
+		}
+		if msg := stepModelRefusal(offer, *s.ModelId); msg != "" {
+			return fmt.Sprintf("step %q (order %d): %s", s.Id, s.Order, msg)
+		}
 	}
 	return ""
 }
@@ -561,7 +574,7 @@ func duplicateDefinition(ctx context.Context, workflows *postgres.WorkflowStore,
 // req.Steps required) OR a duplicate of an existing definition
 // (req.SourceDefinitionId non-nil; req.Lane/req.Steps ignored). 201 with
 // the resulting whole document on success.
-func CreateWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore) http.HandlerFunc {
+func CreateWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore, offer agentruntime.Offer) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		logger := platform.Logger(ctx)
@@ -622,7 +635,7 @@ func CreateWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowSt
 				return
 			}
 			lane := workflow.Lane(*req.Lane)
-			if msg := validateStepsForWrite(lane, req.Steps); msg != "" {
+			if msg := validateStepsForWrite(lane, req.Steps, offer); msg != "" {
 				writeError(w, http.StatusBadRequest, "invalid workflow definition: "+msg)
 				return
 			}
@@ -706,7 +719,7 @@ func refusalReasonForMutation(ctx context.Context, workflows *postgres.WorkflowS
 // workflow_step_definitions/workflow_edges cascade-delete from the
 // definition and are re-inserted from the body, never hand-diffed
 // (§25.10). Bumps version by exactly 1 on success.
-func PutWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore) http.HandlerFunc {
+func PutWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore, offer agentruntime.Offer) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		logger := platform.Logger(ctx)
@@ -779,7 +792,7 @@ func PutWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore
 		// the EXISTING row's own lane, never a value the caller could
 		// influence.
 		lane := workflow.Lane(existing.Lane)
-		if msg := validateStepsForWrite(lane, req.Steps); msg != "" {
+		if msg := validateStepsForWrite(lane, req.Steps, offer); msg != "" {
 			writeError(w, http.StatusBadRequest, "invalid workflow definition: "+msg)
 			return
 		}

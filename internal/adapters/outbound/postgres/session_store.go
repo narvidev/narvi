@@ -18,34 +18,52 @@ import (
 // rules — that lives in app/sessionactor (§2).
 type SessionStore struct {
 	q *sqlcgen.Queries
-	// agentRuntime is the runtime Create records on every session it
-	// inserts (technical plan §45.3): the deployment's default,
-	// NARVI_AGENT_RUNTIME_DEFAULT, set once by WithAgentRuntime.
-	agentRuntime agentruntime.Name
+	// runtimeOffer is the agent runtimes this deployment offers and its
+	// default (technical plan §45.3): Create resolves every session's
+	// runtime through it, and the creation routes read it to refuse a
+	// runtime or a model up front (RuntimeOffer). Set once by
+	// WithRuntimeOffer.
+	runtimeOffer agentruntime.Offer
+}
+
+// builtInRuntimeOffer is the offer a store built by NewSessionStore holds
+// until WithRuntimeOffer says otherwise: OpenCode alone, the built-in
+// default, as platform.Config.RuntimeOffer builds it for a deployment that
+// configures no runtime.
+func builtInRuntimeOffer() agentruntime.Offer {
+	openCode, _ := agentruntime.Declared(agentruntime.OpenCode)
+	offer, err := agentruntime.NewOffer(agentruntime.OpenCode, map[agentruntime.Name]agentruntime.Offered{agentruntime.OpenCode: {Capabilities: openCode}})
+	if err != nil {
+		panic(fmt.Sprintf("postgres: the built-in runtime offer: %v", err))
+	}
+	return offer
 }
 
 // NewSessionStore builds a SessionStore backed by pool, whose Create
-// records OpenCode, the built-in default runtime, until WithAgentRuntime
+// records OpenCode, the built-in default runtime, until WithRuntimeOffer
 // says otherwise.
 func NewSessionStore(pool *pgxpool.Pool) *SessionStore {
-	return &SessionStore{q: sqlcgen.New(pool), agentRuntime: agentruntime.OpenCode}
+	return &SessionStore{q: sqlcgen.New(pool), runtimeOffer: builtInRuntimeOffer()}
 }
 
-// WithAgentRuntime returns a SessionStore whose Create records name on
-// every session it inserts: the control plane's one store, built with the
-// deployment's configured default (platform.Config.AgentRuntimeDefault),
-// is the one every creation path inserts through. An empty name is the
-// built-in default, OpenCode, as platform.Load reads the variable unset; a
-// name this release does not know is a programming error, refused here
-// rather than stored.
-func (s *SessionStore) WithAgentRuntime(name agentruntime.Name) *SessionStore {
-	if name == "" {
-		name = agentruntime.OpenCode
+// WithRuntimeOffer returns a SessionStore whose Create resolves every
+// session's runtime through offer (platform.Config.RuntimeOffer): the
+// control plane's one store, built with the deployment's offer, is the one
+// every creation path inserts through. An offer with no default -- the
+// zero Offer, which offers nothing -- is a programming error, refused here
+// rather than left to fail every create.
+func (s *SessionStore) WithRuntimeOffer(offer agentruntime.Offer) *SessionStore {
+	if _, err := offer.Resolve(""); err != nil {
+		panic(fmt.Sprintf("postgres: SessionStore.WithRuntimeOffer: an offer with no default runtime: %v", err))
 	}
-	if !agentruntime.Known(name) {
-		panic(fmt.Sprintf("postgres: SessionStore.WithAgentRuntime: unknown agent runtime %q", name))
-	}
-	return &SessionStore{q: s.q, agentRuntime: name}
+	return &SessionStore{q: s.q, runtimeOffer: offer}
+}
+
+// RuntimeOffer is the offer this store resolves runtimes through: what
+// the creation routes check a requested runtime, plan mode and models
+// against before anything is written (technical plan §45.3).
+func (s *SessionStore) RuntimeOffer() agentruntime.Offer {
+	return s.runtimeOffer
 }
 
 // WithTx returns a SessionStore whose queries run on tx instead of the
@@ -53,20 +71,29 @@ func (s *SessionStore) WithAgentRuntime(name agentruntime.Name) *SessionStore {
 // epoch-fenced transactional-write helper, which needs
 // GetActorEpochForUpdate and UpdateStatus to run inside the SAME
 // transaction (§2: "state transition + appended event + outbox entries
-// commit in ONE Postgres transaction"). It keeps the store's runtime.
+// commit in ONE Postgres transaction"). It keeps the store's offer.
 func (s *SessionStore) WithTx(tx pgx.Tx) *SessionStore {
-	return &SessionStore{q: s.q.WithTx(tx), agentRuntime: s.agentRuntime}
+	return &SessionStore{q: s.q.WithTx(tx), runtimeOffer: s.runtimeOffer}
 }
 
 // Create inserts a new session row and returns it. It is the only insert
 // of a session (queries/sessions.sql's CreateSession, which nothing else
-// calls), and records the store's agent runtime on every row, whatever
-// arg says (technical plan §45.3): a session's runtime is resolved once,
-// here, and never changed, so no creation path -- the API, an automation,
-// a review, a sentinel fix, a child -- can create one without it. The
-// per-session choice §45.3 names comes here.
+// calls), and records on every row the runtime arg.AgentRuntime names,
+// resolved through the store's offer (technical plan §45.3): the
+// deployment's default when it names none, the named runtime when the
+// deployment offers it -- never the default over an explicit name. A name
+// this release does not know is refused with agentruntime.ErrUnknownRuntime
+// and one the deployment does not offer with ErrRuntimeNotOffered, before
+// anything is inserted. A session's runtime is resolved once, here, and
+// nothing changes it afterwards (TestNoQueryChangesASessionsRuntime), so no
+// creation path -- the API, an automation, a review, a sentinel fix, a
+// child -- can create one without it.
 func (s *SessionStore) Create(ctx context.Context, arg sqlcgen.CreateSessionParams) (sqlcgen.Session, error) {
-	arg.AgentRuntime = string(s.agentRuntime)
+	runtime, err := s.runtimeOffer.Resolve(agentruntime.Name(arg.AgentRuntime))
+	if err != nil {
+		return sqlcgen.Session{}, fmt.Errorf("postgres: create session: %w", err)
+	}
+	arg.AgentRuntime = string(runtime)
 	return s.q.CreateSession(ctx, arg)
 }
 

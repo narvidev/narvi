@@ -1,0 +1,226 @@
+// This file (runtimechoice.go) is a session's runtime chosen at creation,
+// and the early refusals where a model enters a session (technical plan
+// §45.3 and §13.3, docs/DECISIONS.md).
+//
+// A create may name its runtime (CreateSessionRequest.runtime, POST
+// /api/sessions and MCP narvi_create_session, which reaches that route).
+// Naming none, or the deployment's default, is the default; naming any
+// other runtime is an administrator's act (authz.ActionChooseAgentRuntime),
+// refused to every other role with 403 before the route reads which
+// runtimes the deployment offers, so the refusal tells nothing about them.
+// The runtime is then resolved through the deployment's offer
+// (agentruntime.Offer, held by the session store): an unknown runtime, one
+// the deployment does not offer, plan mode it does not declare, or a model
+// it cannot run (the intrinsic arms of agentruntime.CheckModel, with no
+// credential read) is refused with 422 before anything is written. The
+// session store records the resolved runtime and nothing changes it.
+//
+// These are early refusals, at the interactive entry points: session
+// create, a turn's create (REST and its MCP twins narvi_send_prompt and
+// narvi_request_plan_revision), and a workflow definition's save. The
+// dispatch gate (sessionactor's modelgate.go) stays the authority over
+// every pending turn, whatever inserted it -- a plan's approval, a review
+// session the GitHub coalescer creates, a sentinel fix: none of those is
+// refused at creation, since a refusal there would strand a plan or be
+// only a log line, while the dispatch refusal closes a review's check and
+// leaves a failed turn the session shows.
+
+package httpapi
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
+	"github.com/narvidev/narvi/internal/app/modelcatalog"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
+	"github.com/narvidev/narvi/internal/domain/authz"
+	"github.com/narvidev/narvi/internal/platform"
+)
+
+// requestedRuntime is the runtime req names, "" when it names none.
+func requestedRuntime(req restdtos.CreateSessionRequest) agentruntime.Name {
+	if req.Runtime == nil {
+		return ""
+	}
+	return agentruntime.Name(*req.Runtime)
+}
+
+// choosesRuntime reports whether req names a runtime other than offer's
+// default: the choice only an administrator may make. Naming the default
+// is no choice.
+func choosesRuntime(offer agentruntime.Offer, req restdtos.CreateSessionRequest) bool {
+	requested := requestedRuntime(req)
+	return requested != "" && requested != offer.Default()
+}
+
+// authorizeRuntimeChoice runs the role check on req's runtime for the
+// request's caller: nothing to check when req names no runtime or the
+// deployment's default; otherwise authz.ActionChooseAgentRuntime, and a
+// 403 naming the runtime when the caller is not an administrator. It
+// reads the offer's default alone, never which runtimes it offers, so a
+// refused caller learns nothing about them: a runtime the deployment does
+// not offer, or one this release does not know, is refused the same way.
+// It reports whether the request may go on, having written the response
+// when it may not.
+func authorizeRuntimeChoice(w http.ResponseWriter, r *http.Request, offer agentruntime.Offer, req restdtos.CreateSessionRequest) bool {
+	if !choosesRuntime(offer, req) {
+		return true
+	}
+	ctx := r.Context()
+	authUser, ok := platform.UserFromContext(ctx)
+	if !ok {
+		platform.Logger(ctx).Error("httpapi: no authenticated user in context (route not mounted behind auth.Middleware?)")
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return false
+	}
+	err := authz.Authorize(authz.Actor{UserID: authUser.ID, Role: authz.Role(authUser.Role)}, authz.ActionChooseAgentRuntime, authz.Resource{})
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, authz.ErrForbidden):
+		writeError(w, http.StatusForbidden, runtimeChoiceForbiddenMessage(requestedRuntime(req)))
+		return false
+	default:
+		platform.Logger(ctx).Error("httpapi: authz.Authorize failed", "error", err, "action", string(authz.ActionChooseAgentRuntime))
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return false
+	}
+}
+
+// runtimeChoiceForbiddenMessage is the 403 a caller who is not an
+// administrator gets for naming requested.
+func runtimeChoiceForbiddenMessage(requested agentruntime.Name) string {
+	return fmt.Sprintf("runtime `%s`: only an admin may choose a runtime other than the deployment's default; omit runtime to use the default", requested)
+}
+
+// runtimeResolveMessage is the 422 for requested, which the offer refused
+// with err (agentruntime.ErrUnknownRuntime or ErrRuntimeNotOffered).
+func runtimeResolveMessage(requested agentruntime.Name, err error) string {
+	switch {
+	case errors.Is(err, agentruntime.ErrUnknownRuntime):
+		return fmt.Sprintf("unknown runtime `%s`", requested)
+	case errors.Is(err, agentruntime.ErrRuntimeNotOffered) && requested == agentruntime.Pi:
+		return "this deployment does not offer `pi`: NARVI_PI_DEFAULT_MODEL is unset"
+	default:
+		return fmt.Sprintf("this deployment does not offer `%s`", requested)
+	}
+}
+
+// isRuntimeResolveError reports whether err is the session store's
+// refusal of the runtime a create named.
+func isRuntimeResolveError(err error) bool {
+	return errors.Is(err, agentruntime.ErrUnknownRuntime) || errors.Is(err, agentruntime.ErrRuntimeNotOffered)
+}
+
+// runtimeCapabilitiesIn is name's declaration as offer offers it; for a
+// runtime offer does not offer -- a pi session created while pi was
+// offered, its default model unset since -- the table's
+// (agentruntime.Declared), as the dispatch gate reads it.
+func runtimeCapabilitiesIn(offer agentruntime.Offer, name agentruntime.Name) agentruntime.Capabilities {
+	if offered, ok := offer.Lookup(name); ok {
+		return offered.Capabilities
+	}
+	have, _ := agentruntime.Declared(name)
+	return have
+}
+
+// intrinsicModelRefusal is CheckModel's verdict on model, run on the
+// session runtime name whose declaration is have, with no credential read:
+// the arms a request can be refused on before anything is written (no
+// model known passes; a closed catalogue not listing it; a provider the
+// runtime does not run). The model checked is model, or the runtime's
+// default model the control plane knows when model is "" (Offer.
+// EffectiveModel), as the dispatch gate checks it. The message names the
+// runtime and the model.
+func intrinsicModelRefusal(offer agentruntime.Offer, name agentruntime.Name, have agentruntime.Capabilities, model string) (string, bool) {
+	effective := offer.EffectiveModel(name, model)
+	refusal, refused := agentruntime.CheckModel(have, agentruntime.ModelFacts{Model: effective, Listed: modelcatalog.Lists(name, effective)})
+	if !refused {
+		return "", false
+	}
+	return refusal.Message(name, have), true
+}
+
+// checkRuntimeUpFront is the runtime's half of POST /api/sessions'
+// refusals before any write (CreateSessionCore): req's runtime resolved
+// through offer (the deployment's default when it names none), then what
+// the session's first turn needs of it -- the baseline, and plan_mode for
+// a plan-mode session -- then its modelId and its buildModelId, each run
+// through CheckModel's intrinsic arms. Each refusal is a 422 naming the
+// runtime and the capability or the model. A buildModelId is checked
+// whenever it is named, plan mode or not: a plan-mode turn sent later
+// gives the session a plan, and its approval queues the build turn on the
+// stored build model (decideplan.go). A plan-mode session naming none has
+// the runtime's default model checked in its place, the model its build
+// turn runs on; a plan-less session naming none checks nothing more.
+func checkRuntimeUpFront(offer agentruntime.Offer, req restdtos.CreateSessionRequest) *CreateSessionError {
+	requested := requestedRuntime(req)
+	name, err := offer.Resolve(requested)
+	if err != nil {
+		return &CreateSessionError{Status: http.StatusUnprocessableEntity, Message: runtimeResolveMessage(requested, err)}
+	}
+	have := runtimeCapabilitiesIn(offer, name)
+	if missing := agentruntime.Missing(agentruntime.Needs(agentruntime.TurnFacts{PlanMode: req.PlanMode}), have); len(missing) > 0 {
+		return &CreateSessionError{Status: http.StatusUnprocessableEntity, Message: agentruntime.RefusalMessage(name, missing)}
+	}
+	if msg, refused := intrinsicModelRefusal(offer, name, have, derefString((*string)(req.ModelId))); refused {
+		return &CreateSessionError{Status: http.StatusUnprocessableEntity, Message: "modelId: " + msg}
+	}
+	if req.PlanMode || req.BuildModelId != nil {
+		if msg, refused := intrinsicModelRefusal(offer, name, have, derefString((*string)(req.BuildModelId))); refused {
+			return &CreateSessionError{Status: http.StatusUnprocessableEntity, Message: "buildModelId: " + msg}
+		}
+	}
+	return nil
+}
+
+// turnRuntimeRefusal is POST /api/sessions/{sessionID}/turns' refusal
+// before any write (and its MCP twins'): what the turn needs of its
+// session's runtime -- the baseline, and plan_mode for a plan-mode turn --
+// then its model through CheckModel's intrinsic arms; "" when the turn may
+// be queued. The session's runtime is never re-resolved: it was resolved
+// when the session was created, and a runtime the deployment no longer
+// offers is the dispatch gate's to refuse.
+func turnRuntimeRefusal(offer agentruntime.Offer, runtime agentruntime.Name, modelID *string, planMode bool) string {
+	have := runtimeCapabilitiesIn(offer, runtime)
+	if missing := agentruntime.Missing(agentruntime.Needs(agentruntime.TurnFacts{PlanMode: planMode}), have); len(missing) > 0 {
+		return agentruntime.RefusalMessage(runtime, missing)
+	}
+	if msg, refused := intrinsicModelRefusal(offer, runtime, have, derefString(modelID)); refused {
+		return "modelId: " + msg
+	}
+	return ""
+}
+
+// stepModelRefusal is a workflow step's model checked when its definition
+// is saved: a definition is bound to no runtime (a lane binds per
+// repository), so the model passes when any runtime offer offers can run
+// it through CheckModel's intrinsic arms, and a step naming none passes.
+// When none can, the reason names each runtime and why; "" otherwise.
+func stepModelRefusal(offer agentruntime.Offer, model string) string {
+	if model == "" {
+		return ""
+	}
+	offered := offer.Offered()
+	reasons := make([]string, 0, len(offered))
+	for _, name := range offered {
+		have := runtimeCapabilitiesIn(offer, name)
+		refusal, refused := agentruntime.CheckModel(have, agentruntime.ModelFacts{Model: model, Listed: modelcatalog.Lists(name, model)})
+		if !refused {
+			return ""
+		}
+		reasons = append(reasons, "`"+string(name)+"`: "+refusal.Why(name, have))
+	}
+	return fmt.Sprintf("no runtime this deployment offers can run the model `%s` (%s)", model, strings.Join(reasons, "; "))
+}
+
+// derefString is *s, "" for nil.
+func derefString(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}

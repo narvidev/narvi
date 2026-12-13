@@ -79,7 +79,7 @@ export interface Session {
    */
   buildEffort: string | null;
   /**
-   * The agent runtime this session runs on (technical plan §45.3, sessions.agent_runtime), resolved once when the session is created and never changed: the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT) for every session today. Every session has one: a session created before migration 000190 ran on OpenCode and reads as opencode (migration 000191). A pattern, not an enum, as TurnFacts.runtimeName, so a runtime added or removed changes no schema; this release's runtimes are opencode and pi.
+   * The agent runtime this session runs on (technical plan §45.3, sessions.agent_runtime), resolved once when the session is created and never changed: the runtime POST /api/sessions or narvi_create_session named (CreateSessionRequest.runtime, an administrator's choice when it is not the default), and otherwise the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT). Every session has one: a session created before migration 000190 ran on OpenCode and reads as opencode (migration 000191). A pattern, not an enum, as TurnFacts.runtimeName, so a runtime added or removed changes no schema; this release's runtimes are opencode and pi.
    */
   runtime: string;
 }
@@ -185,6 +185,10 @@ export interface CreateSessionRequest {
     mode: 'open' | 'allowlist';
     allowlist: string[];
   } | null;
+  /**
+   * Optional (technical plan §45.3). The agent runtime the session runs on, resolved once here and never changed (Session.runtime). Absent means the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT); naming the default is the same choice, and either needs no more than creating the session does. Naming any other runtime is an administrator's act: POST /api/sessions refuses it to any other role with 403, before anything is written and whether or not this deployment offers that runtime. A runtime this release does not know, or one this deployment does not offer (pi while NARVI_PI_DEFAULT_MODEL is unset), is refused with 422, as is a request the runtime cannot serve: plan mode on a runtime that does not declare plan_mode, or a modelId or buildModelId it cannot run (its catalogue does not list it, or it does not run its provider); a plan-mode session naming no buildModelId has the runtime's default model checked in its place. Nothing is written on any refusal. Every other ingress surface (Slack, Linear, GitHub, automations, a sentinel fix) creates its sessions on the deployment's default. A pattern, not an enum, as Session.runtime; this release's runtimes are opencode and pi.
+   */
+  runtime?: string;
 }
 /**
  * POST /api/sessions/:id/turns ('turn recovery', §8.7 'relaunch-and-resume: conversation id replay'). Enqueues a new turn on an EXISTING session -- mirrors CreateSessionRequest's own prompt/modelId/planMode fields exactly (same shape, not reinvented) for the turn's own dispatch-time inputs. Deliberately has NO 'resume'/'conversationId' field of its own: sessions.opencode_conversation_id (already persisted across turns, §3.3) is threaded into every dispatched Prompt automatically by the control plane's own dispatch logic, so a new turn on a session that already has one continues that same OpenCode conversation on a live or restored sandbox with no separate request field needed. A sandbox spawned fresh in place of a lost one holds no such conversation (§35.5): its first prompt names none and opens with a recap of the session's earlier turns instead.
@@ -198,7 +202,7 @@ export interface CreateTurnRequest {
    */
   prompt: string;
   /**
-   * Null means use the default model catalog entry -- same convention as CreateSessionRequest.modelId.
+   * Null means use the default model catalog entry -- same convention as CreateSessionRequest.modelId. A model the session's runtime cannot run (a closed catalogue that does not list it, a provider it does not run) is refused with 422 naming the runtime and the model, and so is a plan-mode turn on a runtime that does not declare plan mode; nothing is written (technical plan §45.3).
    */
   modelId: string | null;
   /**
@@ -2031,7 +2035,7 @@ export interface WorkflowEdge {
   toStepId: string;
 }
 /**
- * One workflow_step_definitions row plus its outgoing edges (§25.10). order is 1-based and unique per definition, not required contiguous. modelId null means inherit exactly what the session would use today (turns.model_id/sessions.build_model_id -- §25.8's zero-config proof); non-null is the same opaque 'provider/model' passthrough convention modelId fields already use (§25.1/§25.7, no Narvi-side allowlist). effort (§29.8) mirrors modelId's own shape and inherit-when-null semantics exactly, one field over. promptTemplate uses the established '{{variable_name}}' placeholder syntax (§18.6); '{{prompt}}' is the caller's own text.
+ * One workflow_step_definitions row plus its outgoing edges (§25.10). order is 1-based and unique per definition, not required contiguous. modelId null means inherit exactly what the session would use today (turns.model_id/sessions.build_model_id -- §25.8's zero-config proof); non-null is the same opaque 'provider/model' passthrough convention modelId fields already use (§25.1/§25.7, no Narvi-side allowlist). effort (§29.8) mirrors modelId's own shape and inherit-when-null semantics exactly, one field over. promptTemplate uses the established '{{variable_name}}' placeholder syntax (§18.6); '{{prompt}}' is the caller's own text. A non-null modelId that no runtime the deployment offers can run (§45.3: a closed catalogue that does not list it, a provider it does not run) is refused when the definition is created or replaced, with 400 naming the step; a model any offered runtime runs saves.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "WorkflowStepDefinition".
@@ -3539,6 +3543,10 @@ export interface CreateSessionToolRequest {
    */
   buildEffort?: string;
   /**
+   * The agent runtime the session runs on, opencode or pi. Absent: the deployment's default; a session's runtime never changes. Naming the default is the same as omitting it. Only an administrator may name another runtime: for any other role the call is refused and starts nothing. A runtime this deployment does not offer (pi while it configures no pi default model) is refused, and so are plan mode, a modelId or a buildModelId that runtime cannot serve; nothing is started.
+   */
+  runtime?: string;
+  /**
    * A new UUID for each session you mean to start, reused only to retry that same call. A retry with the same key and the same arguments returns the session the first call started and starts nothing; the same key with different arguments is refused, and so is a key the user already used to start a session another way.
    */
   idempotencyKey: string;
@@ -3588,7 +3596,7 @@ export interface RejectPlanToolRequest {
   planId: string;
 }
 /**
- * The narvi_request_plan_revision MCP tool's own input (technical plan §43.21) -- the tool bridge's twin of POST /api/sessions/{sessionID}/turns with planMode true, the web's own request for changes to a plan. Self-contained: it references no other $def. The bridge sends a CreateTurnRequest whose prompt is feedback and whose planMode is true, never these arguments themselves; it offers no planMode (always true here) and no attachments. The answer is CreateTurnResponse: 201 for the plan-mode turn it queued, which writes the next plan version for approval when it completes. While any turn of the session is pending, dispatched or processing -- an approved implementation included -- the twin refuses it with 409 and queues nothing.
+ * The narvi_request_plan_revision MCP tool's own input (technical plan §43.21) -- the tool bridge's twin of POST /api/sessions/{sessionID}/turns with planMode true, the web's own request for changes to a plan. Self-contained: it references no other $def. The bridge sends a CreateTurnRequest whose prompt is feedback and whose planMode is true, never these arguments themselves; it offers no planMode (always true here) and no attachments. The answer is CreateTurnResponse: 201 for the plan-mode turn it queued, which writes the next plan version for approval when it completes. While any turn of the session is pending, dispatched or processing -- an approved implementation included -- the twin refuses it with 409 and queues nothing. A session whose runtime does not declare plan mode, or cannot run the modelId asked for, is refused with 422, a tool error naming the runtime, and nothing is queued.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "RequestPlanRevisionToolRequest".
@@ -3612,7 +3620,7 @@ export interface RequestPlanRevisionToolRequest {
   effort?: string;
 }
 /**
- * The narvi_send_prompt MCP tool's own input (technical plan §43.21) -- the tool bridge's twin of POST /api/sessions/{sessionID}/turns with planMode false. Self-contained: it references no other $def. The bridge sends a CreateTurnRequest whose prompt is prompt and whose planMode is false, never these arguments themselves; it offers no planMode (narvi_request_plan_revision is the plan-mode turn) and no attachments. The answer is CreateTurnResponse: 201 for the turn it queued. While any turn of the session is pending, dispatched or processing, the twin refuses it with 409 and queues nothing. While a plan awaits approval, the twin refuses it with 409 too, unless it reads the prompt as a change to that plan, which it then queues as a revision.
+ * The narvi_send_prompt MCP tool's own input (technical plan §43.21) -- the tool bridge's twin of POST /api/sessions/{sessionID}/turns with planMode false. Self-contained: it references no other $def. The bridge sends a CreateTurnRequest whose prompt is prompt and whose planMode is false, never these arguments themselves; it offers no planMode (narvi_request_plan_revision is the plan-mode turn) and no attachments. The answer is CreateTurnResponse: 201 for the turn it queued. While any turn of the session is pending, dispatched or processing, the twin refuses it with 409 and queues nothing. While a plan awaits approval, the twin refuses it with 409 too, unless it reads the prompt as a change to that plan, which it then queues as a revision. A modelId the session's runtime cannot run is refused with 422, a tool error naming the runtime and the model, and nothing is queued.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "SendPromptToolRequest".
