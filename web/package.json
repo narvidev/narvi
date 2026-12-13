@@ -10,7 +10,7 @@
     "typecheck": "npm run generate-routes && tsc -b",
     "lint": "oxlint",
     "check-dto-types": "node scripts/check-no-dto-redeclaration.mjs",
-    "typecheck:tests": "tsc -p tsconfig.vitest.json --noEmit",
+    "typecheck:tests": "npm run generate-routes && tsc -p tsconfig.vitest.json --noEmit",
     "test": "npm run typecheck:tests && vitest run",
     "build": "npm run generate-routes && tsc -b && vite build",
     "preview": "vite preview"

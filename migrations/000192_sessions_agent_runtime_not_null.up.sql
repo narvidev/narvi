@@ -1,0 +1,55 @@
+-- Technical plan §45.3 (docs/DECISIONS.md): the second of two files that
+-- make sessions.agent_runtime NOT NULL. 000191 backfilled the column, gave
+-- it the default 'opencode' and a NOT VALID CHECK that it is not NULL;
+-- this file proves the CHECK over every row, sets NOT NULL, and drops the
+-- CHECK, which NOT NULL then says alone.
+--
+-- It writes no row. 000191 backfilled under its ACCESS EXCLUSIVE lock, so
+-- it left no session NULL, and its CHECK has refused a NULL from every
+-- insert and update since. A NULL found here is a session 000191 did not
+-- backfill: VALIDATE fails, and this file with it.
+--
+-- It is a file of its own because a constraint added NOT VALID in the same
+-- transaction keeps that transaction's ACCESS EXCLUSIVE through the
+-- validating scan; here the scan runs under a weaker lock.
+--
+-- # Locks
+--
+-- golang-migrate sends this file as one batch, one implicit transaction.
+--   - VALIDATE CONSTRAINT scans sessions under SHARE UPDATE EXCLUSIVE and
+--     locks no row: reads and writes go on; only another schema change or
+--     VACUUM of sessions waits.
+--   - SET NOT NULL skips its own scan, since the valid CHECK proves it
+--     (Postgres 12 and later; the floor is 16, the
+--     Makefile's POSTGRES_FLOOR_IMAGE), and then it and the DROP take
+--     ACCESS EXCLUSIVE until the file ends, an instant once granted. Like
+--     000190's, the lock waits behind any open transaction that has read
+--     or written sessions, and every new read and write queues behind it;
+--     controlplane/migrate.go sets no lock_timeout.
+-- Its upgrade from SHARE UPDATE EXCLUSIVE to ACCESS EXCLUSIVE makes no
+-- cycle with an actor's transaction: this file touches no table but
+-- sessions and locks no row of it, and the weaker lock conflicts with no
+-- lock an actor's transaction takes, so an actor never waits for
+-- anything this file holds. A backfill here would lock the rows it
+-- wrote, and close the cycle 000191's header describes.
+--
+-- # Rolling deploy
+--
+-- The previous binary (000190) names the runtime on every insert, and a
+-- binary older than 000190 gets 000191's default: neither inserts NULL, so
+-- neither meets NOT NULL. This release reads the column as NOT NULL
+-- (sqlcgen.Session.AgentRuntime is a string), and runs only after this
+-- file, which its boot applies.
+--
+-- # Rolling back
+--
+-- With the control plane scaled to zero, either:
+--   - `migrate force 190`: the previous binary boots and works with the
+--     column NOT NULL, since it names the runtime on every insert; 000191
+--     and this file run again, finding nothing to change, when this
+--     release is deployed again; or
+--   - run this file's down, then 000191's (goto 190), with this release's
+--     migrations.
+ALTER TABLE sessions VALIDATE CONSTRAINT sessions_agent_runtime_not_null;
+ALTER TABLE sessions ALTER COLUMN agent_runtime SET NOT NULL;
+ALTER TABLE sessions DROP CONSTRAINT sessions_agent_runtime_not_null;

@@ -78,6 +78,10 @@ export interface Session {
    * The reasoning effort the approval-dispatched IMPLEMENTATION turn uses (or used), mirroring buildModelId immediately above and CreateSessionRequest.buildEffort's own doc comment.
    */
   buildEffort: string | null;
+  /**
+   * The agent runtime this session runs on (technical plan §45.3, sessions.agent_runtime), resolved once when the session is created and never changed: the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT) for every session today. Every session has one: a session created before migration 000190 ran on OpenCode and reads as opencode (migration 000191). A pattern, not an enum, as TurnFacts.runtimeName, so a runtime added or removed changes no schema; this release's runtimes are opencode and pi.
+   */
+  runtime: string;
 }
 /**
  * Same shape as CreateSessionRequest's own inline repos item (name/url/branch) -- a REAL top-level $def here (unlike CreateSessionRequest.repos' own inline item schema, which go-jsonschema cannot be $ref'd across sibling $defs) so Automation/CreateAutomationRequest can both reference it directly.

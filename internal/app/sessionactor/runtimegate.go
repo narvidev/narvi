@@ -46,13 +46,12 @@ import (
 	"github.com/narvidev/narvi/piruntime"
 )
 
-// sessionAgentRuntime is the runtime sessionRow names: OpenCode for a
-// session created before sessions.agent_runtime, which ran on OpenCode.
+// sessionAgentRuntime is the runtime sessionRow names
+// (sessions.agent_runtime, NOT NULL since migrations/000192; 000191 wrote
+// OpenCode, the runtime it ran on, into every session created before the
+// column).
 func sessionAgentRuntime(sessionRow sqlcgen.Session) agentruntime.Name {
-	if sessionRow.AgentRuntime == nil || *sessionRow.AgentRuntime == "" {
-		return agentruntime.OpenCode
-	}
-	return agentruntime.Name(*sessionRow.AgentRuntime)
+	return agentruntime.Name(sessionRow.AgentRuntime)
 }
 
 // statedRuntime is the runtime row's live gen's agent stated in its ready,

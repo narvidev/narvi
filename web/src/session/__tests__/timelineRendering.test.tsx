@@ -49,6 +49,7 @@ function baseSession(overrides: Partial<Session> = {}): Session {
     sandboxStatus: null,
     buildModelId: null,
     buildEffort: null,
+    runtime: 'opencode',
     ...overrides,
   }
 }

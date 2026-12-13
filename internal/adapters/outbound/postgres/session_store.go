@@ -66,8 +66,7 @@ func (s *SessionStore) WithTx(tx pgx.Tx) *SessionStore {
 // a review, a sentinel fix, a child -- can create one without it. The
 // per-session choice §45.3 names comes here.
 func (s *SessionStore) Create(ctx context.Context, arg sqlcgen.CreateSessionParams) (sqlcgen.Session, error) {
-	name := string(s.agentRuntime)
-	arg.AgentRuntime = &name
+	arg.AgentRuntime = string(s.agentRuntime)
 	return s.q.CreateSession(ctx, arg)
 }
 

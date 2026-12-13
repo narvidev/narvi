@@ -10,6 +10,23 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.39.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §45.3, Step 211): `Session.runtime`, a required
+  string, pattern `^[a-z0-9](-?[a-z0-9]){0,31}$` (`TurnFacts.runtimeName`'s),
+  the agent runtime the session runs on (`sessions.agent_runtime`),
+  resolved once when the session is created and never changed. Every
+  `Session` the platform serves carries it: `GET /api/sessions/{id}`,
+  `GET /api/sessions`, `POST /api/sessions` and MCP
+  `narvi_list_sessions`, `narvi_get_session` and `narvi_create_session`.
+  A session created before migration 000190 reads as `opencode`, the
+  runtime it ran on (migrations 000191 and 000192 backfill the column
+  and make it NOT NULL). A pattern rather than an enum, so a runtime
+  added or removed changes no schema. A required property added to a
+  platform-to-client definition grades MINOR (COMPATIBILITY.md, row 3).
+
 ## [1.38.2]
 
 ### sandbox-ws/v1/events.schema.json

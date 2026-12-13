@@ -32,6 +32,7 @@ function session(spawnSource: Session['spawnSource']): Session {
     sandboxStatus: null,
     buildModelId: null,
     buildEffort: null,
+    runtime: 'opencode',
   }
 }
 
