@@ -51,6 +51,6 @@ security-sensitive, see [SECURITY.md](SECURITY.md).
 
 ## License
 
-Copyright (C) 2026 Benoît LELEVÉ.
+Copyright (C) 2026 Benoît Lelevé.
 
 Source-available under the [Elastic License 2.0](LICENSE) (ELv2).
