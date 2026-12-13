@@ -2,32 +2,38 @@
 -- runtime it runs on. The first of two files that make
 -- sessions.agent_runtime NOT NULL; 000192 validates and sets it.
 --
--- Every session inserted before 000190 ran on OpenCode and has NULL here
--- (000190's header); this file writes 'opencode' into each of them, the
--- runtime they ran on, and every reader already took NULL for. It then
--- gives the column the default 'opencode', which means "an insert that
+-- It gives the column the default 'opencode', which means "an insert that
 -- names no runtime ran on OpenCode": true of every binary older than
 -- 000190, the only ones that name none. The default stays when the
 -- deployment's default runtime becomes pi (that flip is configuration),
--- and goes with OpenCode's removal. Last, a CHECK that the
--- column is not NULL, NOT VALID: it refuses a NULL from every insert and
--- update from now on, without scanning the rows already there, which
--- 000192 does under a weaker lock.
+-- and goes with OpenCode's removal. It adds a CHECK that the column is not
+-- NULL, NOT VALID: it refuses a NULL from every insert and update from now
+-- on, without scanning the rows already there, which 000192 does under a
+-- weaker lock. Last, it writes 'opencode' into every session inserted
+-- before 000190, which has NULL here (000190's header): the runtime each
+-- ran on, and the one every reader already took NULL for.
 --
 -- # Locks
 --
 -- golang-migrate sends this file as one batch, one implicit transaction.
---   - The UPDATE takes ROW EXCLUSIVE on sessions (reads and writes go on)
---     and a row lock on each session inserted before 000190 alone. It
---     waits for a transaction holding one of those rows, an actor's
---     evaluation of an old session for instance, and blocks nothing else.
---     It runs first so the lock below is never held across its scan.
---   - The two ALTERs then take ACCESS EXCLUSIVE on sessions until the file
---     ends, an instant once granted: setting a default rewrites nothing,
---     and a NOT VALID constraint reads no row. Like 000190's, the lock
---     waits behind any open transaction that has read or written sessions,
---     and every new read and write of sessions queues behind it;
---     controlplane/migrate.go sets no lock_timeout.
+--   - The first ALTER takes ACCESS EXCLUSIVE on sessions, held until the
+--     file ends. Like 000190's, it waits behind any open transaction that
+--     has read or written sessions, and every new read and write of
+--     sessions queues behind it; controlplane/migrate.go sets no
+--     lock_timeout. Setting a default rewrites nothing, and a NOT VALID
+--     constraint reads no row.
+--   - The UPDATE then runs under that lock, so every read and write of
+--     sessions also waits through its scan: a few milliseconds for a few
+--     thousand sessions. Once the lock is granted, no other transaction
+--     holds a lock on sessions or on any of its rows, so the UPDATE waits
+--     for nothing, and the lock is never upgraded.
+-- The UPDATE comes last on purpose. First, it would hold its row locks
+-- while the ALTER asked for ACCESS EXCLUSIVE, and an actor's transaction
+-- that holds a lock on sessions and waits for one of those rows (its
+-- GetSessionActorEpochForUpdate on a session inserted before 000190)
+-- would close a cycle: the ALTER waits for the actor, the actor for the
+-- UPDATE's row. Postgres aborts one of the two (40P01); when it is this
+-- file, the version is left dirty at 191 and the next boot refuses it.
 -- The DROP ... IF EXISTS in front of the ADD lets this file run again over
 -- the constraint it left, after `migrate force 190` (Rolling back, below).
 --
@@ -38,11 +44,10 @@
 --     change nothing for it: its sessions record the runtime it runs them
 --     on, the deployment's default.
 --   - A binary older than 000190 names none: its insert gets the default,
---     'opencode', which is what it runs.
---   - Such a binary's insert that commits after the UPDATE above has
---     scanned and before the ALTERs take their lock keeps NULL: the
---     default is not set yet, and the NOT VALID constraint reads no
---     existing row. 000192 backfills again before it validates.
+--     'opencode', which is what it runs. An insert of its still open when
+--     this file starts commits before the ALTER's lock is granted, so the
+--     UPDATE, which scans after, writes 'opencode' into it too: this file
+--     leaves no session NULL.
 -- migration000191_000192_integration_test.go runs both binaries' own insert
 -- statements against this file and 000192.
 --
@@ -56,8 +61,8 @@
 --     file runs again when this release is deployed again; or
 --   - run this file's down (goto 190) with this release's migrations,
 --     after 000192's.
-UPDATE sessions SET agent_runtime = 'opencode' WHERE agent_runtime IS NULL;
 ALTER TABLE sessions ALTER COLUMN agent_runtime SET DEFAULT 'opencode';
 ALTER TABLE sessions
     DROP CONSTRAINT IF EXISTS sessions_agent_runtime_not_null,
     ADD CONSTRAINT sessions_agent_runtime_not_null CHECK (agent_runtime IS NOT NULL) NOT VALID;
+UPDATE sessions SET agent_runtime = 'opencode' WHERE agent_runtime IS NULL;

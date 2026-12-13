@@ -23,17 +23,18 @@ import (
 // This file runs 000191 and 000192 through golang-migrate against real
 // Postgres, each case in a database of its own migrated to the version
 // before them first. Together they make sessions.agent_runtime NOT NULL
-// (technical plan §45.3, docs/DECISIONS.md): 000191
-// backfills 'opencode', sets that default and adds a NOT VALID CHECK;
-// 000192 backfills again, validates the CHECK, sets NOT NULL and drops the
-// CHECK.
+// (technical plan §45.3, docs/DECISIONS.md): 000191 sets the default
+// 'opencode', adds a NOT VALID CHECK and backfills 'opencode' under the
+// lock its first ALTER took; 000192 validates the CHECK, sets NOT NULL and
+// drops the CHECK.
 //
 // It pins what the files' "Rolling deploy" and "Rolling back" sections say
 // of the two binaries that can run beside them -- the previous one (000190),
 // whose insert names a runtime, and one older than 000190, whose insert
 // names none -- with their own statements, copied below verbatim from the
-// sqlc output each was built with; the downs; and the lock profile: no
-// read or write of sessions waits while 000192 validates.
+// sqlc output each was built with; the downs; and the lock profiles: an
+// actor's row lock on a session 000191 backfills makes no deadlock with
+// it, and no read or write of sessions waits while 000192 validates.
 
 const (
 	sessionRuntimeBackfillMigration = 191
@@ -54,6 +55,13 @@ INSERT INTO sessions (title, spawn_source, created_by, repos, environment_id, pr
 VALUES ($1, $2, $3, COALESCE($4, '[]'::jsonb), $5, $6, $7, $8, $9, COALESCE($10, 0), $11, $12, $13, $14)
 RETURNING ` + pre191SessionColumns
 )
+
+// actorEpochForUpdate is GetSessionActorEpochForUpdate, copied verbatim
+// from queries/sessions.sql: the statement every transactional write of a
+// session actor starts with.
+const actorEpochForUpdate = `SELECT actor_epoch FROM sessions
+WHERE id = $1
+FOR UPDATE`
 
 // The shapes of sessions.agent_runtime agentRuntimeShape reads at each
 // version.
@@ -172,6 +180,44 @@ func migrationStatements(t *testing.T, name string) []string {
 	return statements
 }
 
+// waitForLockWait polls pg_locks until a backend of db's database waits
+// for a lock: the backend pid, or any when pid is 0. It reports false
+// after 20 seconds.
+func waitForLockWait(ctx context.Context, t *testing.T, db *sql.DB, pid int) bool {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		var waiting bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+			WHERE NOT l.granted AND a.datname = current_database() AND ($1::int = 0 OR l.pid = $1::int))`, pid).Scan(&waiting); err != nil {
+			t.Fatalf("read pg_locks: %v", err)
+		}
+		if waiting {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// beginOnOwnConnection opens a transaction on a connection of its own, and
+// returns it with its backend's pid.
+func beginOnOwnConnection(ctx context.Context, t *testing.T, db *sql.DB) (*sql.Tx, int) {
+	t.Helper()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback() })
+	var pid int
+	if err := tx.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	return tx, pid
+}
+
 // withLockTimeout is connStr with a lock_timeout of two seconds on every
 // connection it opens, so a statement that waits for a lock fails
 // (SQLSTATE 55P03) rather than hangs.
@@ -227,54 +273,113 @@ func TestMigration000191_000192(t *testing.T) {
 		assertCleanVersion(t, connStr, sessionRuntimeNotNullMigration)
 	})
 
-	// A binary older than 000190 inserts a session while 000191 runs: its
-	// insert commits after 000191's UPDATE has scanned and before its
-	// ALTERs take their lock, so the row keeps NULL. 000192 backfills it
-	// before it validates, and both apply.
-	t.Run("insert_racing_the_backfill", func(t *testing.T) {
+	// A binary older than 000190 has an insert open when 000191 starts.
+	// 000191's first ALTER waits for it to commit, and its UPDATE, which
+	// scans after, writes opencode into the row: 000191 leaves no session
+	// NULL, and 000192 applies over it.
+	t.Run("older_insert_open_during_000191", func(t *testing.T) {
 		connStr, db := migrationTestDatabase(ctx, t, previous)
-		olderConn, err := db.Conn(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = olderConn.Close() }()
-		older, err := olderConn.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = older.Rollback() }()
-		if _, err := older.ExecContext(ctx, pre190CreateSession, "racing", "web", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil); err != nil {
+		older, _ := beginOnOwnConnection(ctx, t, db)
+		if _, err := older.ExecContext(ctx, pre190CreateSession, "open", "web", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil); err != nil {
 			t.Fatalf("the older binary's insert: %v", err)
 		}
 
 		m, mdb := newMigrate(t, connStr)
 		defer func() { _ = mdb.Close() }()
 		var migration errgroup.Group
-		migration.Go(func() error { return m.Migrate(sessionRuntimeNotNullMigration) })
-		deadline := time.Now().Add(20 * time.Second)
-		for {
-			var waiting int
-			if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
-				WHERE c.relname = 'sessions' AND l.mode = 'AccessExclusiveLock' AND NOT l.granted`).Scan(&waiting); err != nil {
-				t.Fatalf("read pg_locks: %v", err)
-			}
-			if waiting > 0 {
-				break
-			}
-			if time.Now().After(deadline) {
-				_ = older.Rollback()
-				t.Fatalf("000191's ALTER never queued behind the older binary's insert; migrate = %v", migration.Wait())
-			}
-			time.Sleep(10 * time.Millisecond)
+		migration.Go(func() error { return m.Migrate(sessionRuntimeBackfillMigration) })
+		if !waitForLockWait(ctx, t, db, 0) {
+			_ = older.Rollback()
+			t.Fatalf("000191 never waited behind the older binary's open insert; migrate = %v", migration.Wait())
 		}
 		if err := older.Commit(); err != nil {
 			t.Fatalf("commit the older binary's insert: %v", err)
 		}
 		if err := migration.Wait(); err != nil {
-			t.Fatalf("up to %d with a NULL session committed during 000191: %v", sessionRuntimeNotNullMigration, err)
+			t.Fatalf("up to %d with an insert open: %v", sessionRuntimeBackfillMigration, err)
 		}
-		assertSessionRuntimes(ctx, t, db, "after both", map[string]string{"racing": "opencode"})
+		assertSessionRuntimes(ctx, t, db, fmt.Sprint("at ", sessionRuntimeBackfillMigration), map[string]string{"open": "opencode"})
+		if err := m.Migrate(sessionRuntimeNotNullMigration); err != nil {
+			t.Fatalf("up to %d: %v", sessionRuntimeNotNullMigration, err)
+		}
 		assertCleanVersion(t, connStr, sessionRuntimeNotNullMigration)
+	})
+
+	// Session actors lock sessions created before 000190 while 000191 runs:
+	// one holds "second" (its GetSessionActorEpochForUpdate), and once
+	// 000191 waits, another asks for "first". 000191 takes its ACCESS
+	// EXCLUSIVE lock before its UPDATE locks any row, so the second actor
+	// queues behind the file, and the actors and the file all go through.
+	// Were the UPDATE first, it would hold "first" and wait for "second",
+	// the actor asking for "first" would hold a lock on sessions while it
+	// waits for the UPDATE, and the ALTER would wait for that lock: a cycle,
+	// in which Postgres aborts the file or the actor (40P01). The order of
+	// events is read from pg_locks, and either way the outcome is certain.
+	t.Run("actor_row_locks_during_000191", func(t *testing.T) {
+		connStr, db := migrationTestDatabase(ctx, t, previous)
+		olderBinaryInsert(ctx, t, db, "first")
+		olderBinaryInsert(ctx, t, db, "second")
+		ids := map[string]string{}
+		var order []string
+		rows, err := db.QueryContext(ctx, `SELECT title, id::text FROM sessions ORDER BY ctid`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var title, id string
+			if err := rows.Scan(&title, &id); err != nil {
+				_ = rows.Close()
+				t.Fatal(err)
+			}
+			ids[title] = id
+			order = append(order, title)
+		}
+		iterErr := rows.Err()
+		_ = rows.Close()
+		if iterErr != nil {
+			t.Fatal(iterErr)
+		}
+		if fmt.Sprint(order) != "[first second]" {
+			t.Fatalf("sessions in heap order %v, want [first second]: a scan of sessions must meet first before second", order)
+		}
+
+		holder, _ := beginOnOwnConnection(ctx, t, db)
+		var epoch int64
+		if err := holder.QueryRowContext(ctx, actorEpochForUpdate, ids["second"]).Scan(&epoch); err != nil {
+			t.Fatalf("the first actor locks second: %v", err)
+		}
+		m, mdb := newMigrate(t, connStr)
+		defer func() { _ = mdb.Close() }()
+		var migration errgroup.Group
+		migration.Go(func() error { return m.Migrate(sessionRuntimeBackfillMigration) })
+		if !waitForLockWait(ctx, t, db, 0) {
+			_ = holder.Rollback()
+			t.Fatalf("000191 never waited behind the first actor; migrate = %v", migration.Wait())
+		}
+
+		actor, actorPID := beginOnOwnConnection(ctx, t, db)
+		actorCtx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		var actorWrite errgroup.Group
+		actorWrite.Go(func() error {
+			var actorEpoch int64
+			return actor.QueryRowContext(actorCtx, actorEpochForUpdate, ids["first"]).Scan(&actorEpoch)
+		})
+		waited := waitForLockWait(ctx, t, db, actorPID)
+		if err := holder.Commit(); err != nil {
+			t.Fatalf("the first actor's commit: %v", err)
+		}
+		actorErr := actorWrite.Wait()
+		_ = actor.Rollback()
+		migrationErr := migration.Wait()
+		if !waited {
+			t.Fatalf("the second actor never waited for first; actor = %v, migrate = %v", actorErr, migrationErr)
+		}
+		if actorErr != nil || migrationErr != nil {
+			t.Fatalf("an actor locking first while 000191 runs: actor = %v, migrate = %v; want both to go through (SQLSTATE 40P01 is a deadlock)", actorErr, migrationErr)
+		}
+		assertCleanVersion(t, connStr, sessionRuntimeBackfillMigration)
+		assertSessionRuntimes(ctx, t, db, fmt.Sprint("at ", sessionRuntimeBackfillMigration), map[string]string{"first": "opencode", "second": "opencode"})
 	})
 
 	// The previous binary, still running during a rolling deploy, names
