@@ -11761,18 +11761,19 @@ automation's create and launch) in Step 211's later pull requests; effort is Ste
 
 **Amendment (2026-12-13, Step 211's second pull request, docs/DECISIONS.md): every session records
 its runtime.** `sessions.agent_runtime` is `NOT NULL`, with the default `opencode`. Two migrations
-make it so: 000191 writes `opencode` into every session created before 000190, the runtime each ran
-on, sets the default and adds a `NOT VALID` check that the column is not NULL; 000192 backfills
-again (a session an older replica inserts while 000191 runs keeps NULL), validates the check under
-a lock that lets reads and writes go on, sets `NOT NULL`, which the valid check spares a second
-scan, and drops the check. The default means "an insert that names no runtime ran on OpenCode",
-which holds for every binary older than 000190; the deployment's default runtime is configuration
-and leaves it alone, and OpenCode's removal (Step 272) drops it. Every `Session` the platform serves
-names its runtime (`Session.runtime`, contracts 1.39.0, a pattern rather than an enum): REST get,
-list and create, MCP `narvi_get_session` and `narvi_create_session`. The session rail shows it as
-"runtime", and the agent version and image its sandbox reports, the row that was labelled
-"runtime", as "agent". Every session is still created on the deployment's default; the choice is
-Step 211's third pull request.
+make it so: 000191 sets the default, adds a `NOT VALID` check that the column is not NULL, and then,
+under the lock its first statement took, writes `opencode` into every session created before 000190,
+the runtime each ran on (backfilling first would hold row locks while the lock is awaited, a
+deadlock with an actor's write); 000192 validates the check under a lock that lets reads and writes
+go on, sets `NOT NULL`, which the valid check spares a second scan, and drops the check. The default
+means "an insert that names no runtime ran on OpenCode", which holds for every binary older than
+000190; the deployment's default runtime is configuration and leaves it alone, and OpenCode's
+removal (Step 272) drops it. Every `Session` the platform serves names its runtime
+(`Session.runtime`, contracts 1.39.0, a pattern rather than an enum): REST get, list and create, MCP
+`narvi_list_sessions`, `narvi_get_session` and `narvi_create_session`. The session rail shows it as
+"runtime", and the agent version and image its sandbox reports, the row that was labelled "runtime",
+as "agent". Every session is still created on the deployment's default; the choice is Step 211's
+third pull request.
 
 ### 45.4 Phasing
 
