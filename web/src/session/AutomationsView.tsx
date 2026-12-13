@@ -18,8 +18,8 @@
 //
 // # What this view declines to build, and why
 //
-// "New automation" opens a MINIMAL creation form (name + one repo,
-// triggerType fixed to "manual") -- CreateAutomationRequest's full surface
+// "New automation" opens a MINIMAL creation form (name + one repo, the
+// runtime, triggerType fixed to "manual") -- CreateAutomationRequest's full surface
 // (cron/GitHub/Linear trigger-config editors, sandbox path-scope/mock
 // config, per-automation env vars) is a materially larger settings-style
 // form, out of this view's own named scope (the automations health/runs
@@ -33,18 +33,31 @@
 // invocation, already rendered on the automation row's own "Last run"
 // cell below) -- this view renders each run's REAL fields (target,
 // status, timestamps, a link to its own session for the full story)
-// rather than fabricating one.
+// rather than fabricating one. The one typed reason a run does carry,
+// failureReason (decision 19's "reason: ..."; technical plan §3.5 and
+// §45.3: the launch check refused the automation's runtime before any
+// session existed), is shown on its row.
+//
+// # The runtime (technical plan §45.3, decision 16)
+//
+// Each automation row shows the runtime every run launches on
+// (Automation.runtime) as a chip beside its name. The new-automation form
+// offers the runtimes GET /api/agent-runtimes says the caller may name,
+// defaulting to the deployment's default: an admin chooses among every
+// offered runtime; anyone else sees the default, read-only, since only an
+// admin may name another. The form names a runtime in its request only
+// when it is not the default, so a non-admin's create never names one.
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 
-import type { Automation, AutomationInvocation, AutomationRun, CreateAutomationRequest } from '@narvi/contracts/rest-dtos'
+import type { AgentRuntimesResponse, Automation, AutomationInvocation, AutomationRun } from '@narvi/contracts/rest-dtos'
 
-import { createAutomation, listAutomationInvocations, listAutomations, resumeAutomation } from '../api/endpoints'
+import { createAutomation, getAgentRuntimes, listAutomationInvocations, listAutomations, resumeAutomation } from '../api/endpoints'
 import { ApiError } from '../api/http'
 import { automationQueryKeys } from '../api/queryKeys'
 import { meQueryOptions } from '../auth/session'
-import { AUTO_PAUSE_THRESHOLD, automationStatusTone, creatorUnauthorizedLabel, lastRunTone, nextRunSummary, runHealthLabel, runStatusTone, targetsSummary, triggerSummary } from './automationFormat'
+import { AUTO_PAUSE_THRESHOLD, automationStatusTone, creatorUnauthorizedLabel, lastRunTone, newAutomationRequest, nextRunSummary, runHealthLabel, runStatusTone, targetsSummary, triggerSummary } from './automationFormat'
 import { formatRelativeTime } from './relativeTime'
 import { truncateForDisplay } from './textSafety'
 
@@ -58,6 +71,15 @@ function isMaintainerPlus(role: string | undefined): boolean {
   return role === 'admin' || role === 'maintainer'
 }
 
+/** RuntimeChip is the runtime every run of an automation launches on (technical plan §45.3) -- a server-validated name, rendered as plain text. */
+function RuntimeChip({ runtime }: { runtime: string }) {
+  return (
+    <span className="chip neutral" title="The agent runtime every run of this automation launches on">
+      {runtime}
+    </span>
+  )
+}
+
 /** RunRow renders one automation run -- exported for direct render-safety testing (mirrors CodeReviewView.tsx's own FindingCard precedent): run.target.name (human-authored config, snapshotted at invocation time) must render as plain text only. */
 export function RunRow({ invocation, run }: { invocation: AutomationInvocation; run: AutomationRun }) {
   return (
@@ -69,7 +91,10 @@ export function RunRow({ invocation, run }: { invocation: AutomationInvocation; 
       <span className="target">
         <T text={run.target.name} />
       </span>
-      <span className="sum">{formatRelativeTime(run.completedAt ?? run.startedAt)} ago</span>
+      <span className="sum">
+        {run.failureReason && <>reason: {run.failureReason} · </>}
+        {formatRelativeTime(run.completedAt ?? run.startedAt)} ago
+      </span>
       {run.sessionId && (
         <Link to="/session/$sessionId" params={{ sessionId: run.sessionId }} style={{ marginLeft: 'auto', color: 'var(--accent)', fontSize: '11.5px', fontWeight: 600, textDecoration: 'none' }}>
           session →
@@ -130,7 +155,8 @@ export function AutomationRow({ automation, canManage }: { automation: Automatio
         <td>
           <b>
             <T text={automation.name} />
-          </b>
+          </b>{' '}
+          <RuntimeChip runtime={automation.runtime} />
           {automation.prompt && (
             <div className="trig">
               <T text={automation.prompt} />
@@ -206,23 +232,46 @@ export function AutomationRow({ automation, canManage }: { automation: Automatio
   )
 }
 
-function NewAutomationForm({ onDone }: { onDone: () => void }) {
+/** RuntimeSelect offers the runtimes the caller may name, the default selected until changed; with one choice -- anyone but an admin, or a deployment offering one runtime -- it shows it read-only. */
+function RuntimeSelect({ runtimes, value, onChange }: { runtimes: AgentRuntimesResponse | undefined; value: string; onChange: (runtime: string) => void }) {
+  if (!runtimes) {
+    return (
+      <select className="sel" aria-label="Runtime" disabled value="">
+        <option value="">Loading runtimes…</option>
+      </select>
+    )
+  }
+  const selected = value === '' ? runtimes.defaultRuntime : value
+  return (
+    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--text-sm-alt)', color: 'var(--faint)' }}>
+      Runtime
+      <select className="sel" aria-label="Runtime" value={selected} disabled={runtimes.runtimes.length < 2} onChange={(e) => onChange(e.target.value)}>
+        {runtimes.runtimes.map((runtime) => (
+          <option key={runtime} value={runtime}>
+            {runtime === runtimes.defaultRuntime ? `${runtime} (default)` : runtime}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
+/** NewAutomationForm is the minimal creation form (this file's top comment) -- exported for direct render testing of its runtime select, which reads GET /api/agent-runtimes itself. */
+export function NewAutomationForm({ onDone }: { onDone: () => void }) {
   const queryClient = useQueryClient()
   const [name, setName] = useState('')
   const [repoName, setRepoName] = useState('')
   const [repoUrl, setRepoUrl] = useState('')
   const [prompt, setPrompt] = useState('')
+  const [runtime, setRuntime] = useState('')
+
+  const runtimesQuery = useQuery({
+    queryKey: automationQueryKeys.agentRuntimes(),
+    queryFn: ({ signal }) => getAgentRuntimes(signal),
+  })
 
   const createMutation = useMutation({
-    mutationFn: () => {
-      const body: CreateAutomationRequest = {
-        name,
-        prompt: prompt.trim().length > 0 ? prompt : null,
-        repos: [{ name: repoName, url: repoUrl, branch: null }],
-        triggerType: 'manual',
-      }
-      return createAutomation(body)
-    },
+    mutationFn: () => createAutomation(newAutomationRequest({ name, repoName, repoUrl, prompt, runtime }, runtimesQuery.data)),
     onSuccess: () => {
       onDone()
       void queryClient.invalidateQueries({ queryKey: automationQueryKeys.list({}) })
@@ -244,6 +293,7 @@ function NewAutomationForm({ onDone }: { onDone: () => void }) {
         <input className="btn" style={{ textAlign: 'left' }} placeholder="Repo name (e.g. acme/widgets)" value={repoName} onChange={(e) => setRepoName(e.target.value)} />
         <input className="btn" style={{ textAlign: 'left' }} placeholder="Repo URL (e.g. https://github.com/acme/widgets)" value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} />
         <textarea className="btn" style={{ resize: 'vertical', minHeight: 60, textAlign: 'left' }} placeholder="Prompt (what should this automation do?)" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
+        <RuntimeSelect runtimes={runtimesQuery.data} value={runtime} onChange={setRuntime} />
         <div className="btnrow">
           <button type="button" className="btn primary" disabled={!canSubmit || createMutation.isPending} onClick={() => createMutation.mutate()}>
             {createMutation.isPending ? 'Creating…' : 'Create automation'}
@@ -254,7 +304,11 @@ function NewAutomationForm({ onDone }: { onDone: () => void }) {
         </div>
         {createMutation.isError && (
           <p className="sidebar-notice" role="alert">
-            {createMutation.error instanceof ApiError && createMutation.error.status === 403 ? "You're not authorized to create automations (admin/maintainer only)." : 'Creating the automation failed. Try again.'}
+            {createMutation.error instanceof ApiError && createMutation.error.status === 403
+              ? "You're not authorized to create automations (admin/maintainer only)."
+              : createMutation.error instanceof ApiError && createMutation.error.status === 422
+                ? createMutation.error.message
+                : 'Creating the automation failed. Try again.'}
           </p>
         )}
       </div>

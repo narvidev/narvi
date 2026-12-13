@@ -1,7 +1,7 @@
 // automationFormat.ts -- small, pure formatting/mapping helpers for
 // AutomationsView.tsx, mirroring reviewFormat.ts/planFormat.ts's own
 // "closed-enum -> chip-tone/label mappings, no I/O, no rendering" shape.
-import type { Automation, AutomationRun } from '@narvi/contracts/rest-dtos'
+import type { AgentRuntimesResponse, Automation, AutomationRun, CreateAutomationRequest } from '@narvi/contracts/rest-dtos'
 
 import type { ChipTone } from './reviewFormat'
 
@@ -102,4 +102,18 @@ export function nextRunSummary(automation: Automation): string {
   }
   if (automation.triggerType === 'github' || automation.triggerType === 'linear') return 'on event'
   return '—'
+}
+
+/** newAutomationRequest is the create the new-automation form sends (technical plan §45.3): runtime is named only when it is not the deployment's default, so naming none -- the default -- needs no more than creating an automation does, and a non-admin's create never names one. */
+export function newAutomationRequest(fields: { name: string; repoName: string; repoUrl: string; prompt: string; runtime: string }, runtimes: AgentRuntimesResponse | undefined): CreateAutomationRequest {
+  const body: CreateAutomationRequest = {
+    name: fields.name,
+    prompt: fields.prompt.trim().length > 0 ? fields.prompt : null,
+    repos: [{ name: fields.repoName, url: fields.repoUrl, branch: null }],
+    triggerType: 'manual',
+  }
+  if (runtimes && fields.runtime !== '' && fields.runtime !== runtimes.defaultRuntime) {
+    body.runtime = fields.runtime
+  }
+  return body
 }

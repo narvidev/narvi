@@ -19,6 +19,7 @@
 // through the same request<T> plus a generated type from rest-dtos.ts,
 // and nothing here declares an interface of its own.
 import type {
+  AgentRuntimesResponse,
   ApplySuggestionResponse,
   Automation,
   ArtifactsResponse,
@@ -395,6 +396,11 @@ export function pauseAutomation(automationId: string, signal?: AbortSignal): Pro
 /** resumeAutomation calls POST /api/automations/:id/resume -- same server-side gate as pauseAutomation above; this is the mockup's own "auto-paused chip + Resume" action. */
 export function resumeAutomation(automationId: string, signal?: AbortSignal): Promise<Automation> {
   return request<Automation>(`/api/automations/${encodeURIComponent(automationId)}/resume`, { method: 'POST', signal })
+}
+
+/** getAgentRuntimes calls GET /api/agent-runtimes (technical plan §45.3) -- the deployment's default runtime, and the runtimes this caller may name when creating an automation: every offered runtime for an admin, the default alone for anyone else. Readable by every signed-in role. The new-automation form's runtime select reads it. */
+export function getAgentRuntimes(signal?: AbortSignal): Promise<AgentRuntimesResponse> {
+  return request<AgentRuntimesResponse>('/api/agent-runtimes', { signal })
 }
 
 // -- members & access, audit log (§13.2/§13.3, §12.2 item 5). --
