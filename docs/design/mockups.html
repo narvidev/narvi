@@ -1,4 +1,4 @@
-<title>UI Redesign — 10 Views</title>
+<title>UI Redesign — 16 Views</title>
 <style>
   :root{
     --ground:#F8FAFC; --surface:#FFFFFF; --surface-2:#F1F5F9;
@@ -274,9 +274,9 @@
   .runrow{background:var(--ground)}
   .runrow td{padding:12px 14px 14px}
   .runs{display:flex;flex-direction:column;gap:7px}
-  .run{display:flex;align-items:center;gap:10px;font-size:12px}
-  .run .target{font-family:var(--mono);font-size:11px;color:var(--muted);min-width:180px}
-  .run .sum{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .runs>.run{display:flex;align-items:center;gap:10px;font-size:12px}
+  .runs>.run .target{font-family:var(--mono);font-size:11px;color:var(--muted);min-width:180px}
+  .runs>.run .sum{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .strike{font-family:var(--mono);font-size:10.5px;color:var(--warn)}
 
   /* settings */
@@ -459,30 +459,139 @@
                  color:var(--faint)}
   .wffield.row{flex-direction:row;gap:16px;align-items:center;flex-wrap:wrap}
   .wffield .sel{width:fit-content}
+
+  /* app shell */
+  .apphead{display:flex;align-items:center;gap:16px;padding:10px 18px;border-bottom:1px solid var(--line);
+           background:var(--surface);flex-wrap:wrap}
+  .appnav{display:flex;gap:2px;flex-wrap:wrap}
+  .appnav a{padding:6px 11px;border-radius:7px;color:var(--muted);font-size:12.5px;font-weight:600;text-decoration:none}
+  .appnav a:hover{background:var(--surface-2);color:var(--ink)}
+  .appnav a.on{background:var(--accent-soft);color:var(--accent-ink)}
+  .themeseg{display:inline-flex;border:1px solid var(--line-strong);border-radius:7px;overflow:hidden;flex:none}
+  .themeseg button{border:none;background:var(--surface);color:var(--muted);font-family:var(--sans);font-size:11.5px;
+                   font-weight:600;padding:4px 10px;cursor:pointer}
+  .themeseg button+button{border-left:1px solid var(--line-strong)}
+  .themeseg button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-ink)}
+  .whoami{display:flex;align-items:center;gap:8px}
+  .whoami .wn{display:flex;flex-direction:column;line-height:1.25}
+  .whoami .wn b{font-size:12px}
+  .whoami .wn span{font-family:var(--mono);font-size:10px;color:var(--faint)}
+  .outlet{padding:18px;background:var(--ground);min-height:420px;display:flex;flex-direction:column;gap:12px}
+  .routerow{display:grid;grid-template-columns:110px 120px 1fr;gap:12px;align-items:baseline;padding:9px 2px;
+            border-bottom:1px solid var(--line)}
+  .routerow:last-child{border-bottom:none}
+  .routerow b{font-size:12.5px}
+  .routerow code{font-family:var(--mono);font-size:11px;color:var(--faint)}
+  .routerow span{color:var(--muted);font-size:12px}
+
+  /* settings scope and forms */
+  .scope{display:flex;flex-direction:column;gap:6px;padding:2px 6px 12px;margin-bottom:6px;border-bottom:1px dashed var(--line)}
+  .scope>span:first-child{font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);
+                          display:flex;align-items:center;gap:6px}
+  .scope .sel{width:fit-content}
+  .scope .inps{display:flex;gap:5px}
+  .inp{display:inline-flex;align-items:center;border:1px solid var(--line-strong);border-radius:6px;padding:3px 9px;
+       font-family:var(--mono);font-size:11.5px;color:var(--ink);background:var(--surface);min-width:0}
+  .inp.empty{color:var(--faint)}
+  .inp.off,.sel.off{color:var(--faint);background:var(--surface-2);cursor:default}
+  .sel.off:hover{border-color:var(--line-strong);color:var(--faint)}
+  .inp.area{display:block;white-space:pre-wrap;width:100%;padding:6px 9px}
+  .cb{display:flex;align-items:center;gap:8px;font-size:12px;padding:3px 0}
+  .cb i{width:13px;height:13px;border:1.5px solid var(--line-strong);border-radius:3px;flex:none;display:inline-flex;
+        align-items:center;justify-content:center;font-style:normal;font-size:9px;font-weight:700;color:var(--surface)}
+  .cb i.on{background:var(--accent);border-color:var(--accent)}
+  .cb.off{color:var(--muted)}
+  .cb.off i.on{background:var(--faint);border-color:var(--faint)}
+  .cbs{display:flex;flex-wrap:wrap;gap:2px 16px}
+  .notav{margin:0;padding:8px 11px;border:1px dashed var(--line-strong);border-radius:7px;color:var(--muted);font-size:12px}
+  .cards2{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
+  @media (max-width:980px){.cards2{grid-template-columns:1fr}}
+  .sectable .num{font-family:var(--mono);font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .sectable .idline{font-family:var(--sans);font-size:11px;font-weight:400;color:var(--faint)}
+  .fieldrow{display:flex;align-items:center;gap:10px;margin:6px 0;flex-wrap:wrap}
+  .fieldrow>label{font-family:var(--mono);font-size:10.5px;color:var(--faint);min-width:180px}
 </style>
 
 <div class="wrap">
-  <p class="eyebrow">UI redesign proposal · 10 views</p>
+  <p class="eyebrow">UI redesign proposal · 16 views</p>
   <h1>The new UI, screen by screen</h1>
-  <p class="lede">A decision inbox as the home screen, plus session, code review, release review, plan mode,
-  automations, the workflow editor, settings, analytics and sign-in — a thin SPA rendering the typed events of
+  <p class="lede">The app shell and a decision inbox as the home screen, plus the sessions list, session, workflow runs,
+  code review, release review, plan mode, automations, the workflow editor, settings (organization-wide, general,
+  integrations, and one repository's own), analytics and sign-in — a thin SPA rendering the typed events of
   the generated contracts, embedded in the Go binary. Every numbered marker maps to a design decision justified
   by a real failure mode it prevents (details below the mockup). Light/dark theme follows your system.</p>
 
   <div class="tabs" role="tablist">
+    <button class="tab" role="tab" aria-selected="false" data-v="v-shell">App shell</button>
     <button class="tab active" role="tab" aria-selected="true" data-v="v-inbox">Inbox</button>
+    <button class="tab" role="tab" aria-selected="false" data-v="v-sessions">Sessions</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-session">Session</button>
+    <button class="tab" role="tab" aria-selected="false" data-v="v-runs">Workflow runs</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-review">Code review</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-release">Release review</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-plan">Plan mode</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-autos">Automations</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-workflow">Workflow editor</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-settings">Settings</button>
+    <button class="tab" role="tab" aria-selected="false" data-v="v-set-general">Settings · general</button>
+    <button class="tab" role="tab" aria-selected="false" data-v="v-set-integrations">Settings · integrations</button>
+    <button class="tab" role="tab" aria-selected="false" data-v="v-set-repo">Settings · repository</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-analytics">Analytics</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-signin">Sign in</button>
   </div>
 
   <div class="frame">
+
+    <!-- ================= VIEW S : APP SHELL ================= -->
+    <div class="view" id="v-shell">
+      <header class="apphead">
+        <span class="logo">
+          <svg role="img" aria-label="Narvi" width="82.3" height="20" viewBox="44 20 856.1 208">
+            <path fill="var(--ink)" d="M 44 228 L 44 104 A 84.0 84.0 0 0 1 212 104 L 212 228 L 184 228 L 184 104 L 171.9 69.17 L 147.66 48.0 L 108.34 48.0 L 84.1 69.17 L 72 104 L 72 228 Z"/>
+            <path fill="var(--spark)" d="M 128 75 Q 133.92 100.08 159 106 Q 133.92 111.92 128 137 Q 122.08 111.92 97 106 Q 122.08 100.08 128 75 Z"/>
+            <g fill="var(--ink)" fill-rule="evenodd" transform="translate(287 71.8) scale(2.9)">
+              <path d="M 0 36 L 0 0 L 5.4 0 L 22.6 26.8 L 22.6 0 L 28 0 L 28 36 L 22.6 36 L 5.4 9.2 L 5.4 36 Z"/>
+              <path d="M 66 0 L 82 36 L 76.1 36 L 72.3 27.2 L 59.7 27.2 L 55.9 36 L 50 36 L 66 0 Z M 66 7.8 L 61.7 22.2 L 70.3 22.2 Z"/>
+              <path d="M 104 0 L 119.5 0 C 126.8 0 131.5 4.2 131.5 10.6 C 131.5 15.8 128.3 19.6 123.1 20.8 L 132.2 36 L 125.9 36 L 117.4 21.4 L 109.4 21.4 L 109.4 36 L 104 36 Z M 109.4 5 L 109.4 16.5 L 119.1 16.5 C 123.5 16.5 126 14.2 126 10.7 C 126 7.2 123.5 5 119.1 5 Z"/>
+              <path d="M 152 0 L 158 0 L 168 28.4 L 178 0 L 184 0 L 170.7 36 L 165.3 36 Z"/>
+              <path d="M 206 0 L 211.4 0 L 211.4 36 L 206 36 Z"/>
+            </g>
+          </svg>
+          <span class="mk" title="Decision 42">42</span>
+        </span>
+        <nav class="appnav" aria-label="Main">
+          <a href="#" onclick="return false" class="on" aria-current="page">Home</a>
+          <a href="#" onclick="return false">Sessions</a>
+          <a href="#" onclick="return false">Automations</a>
+          <a href="#" onclick="return false">Workflows</a>
+          <a href="#" onclick="return false">Analytics</a>
+          <a href="#" onclick="return false">Settings</a>
+        </nav>
+        <span class="mk" title="Decision 45">45</span>
+        <span style="flex:1"></span>
+        <div class="themeseg" role="group" aria-label="Theme">
+          <button aria-pressed="true">System</button><button aria-pressed="false">Light</button><button aria-pressed="false">Dark</button>
+        </div>
+        <span class="whoami">
+          <span class="avatar">BL</span>
+          <span class="wn"><b>Benoît L.</b><span>admin</span></span>
+        </span>
+        <button class="btn">Sign out</button>
+      </header>
+      <div class="outlet">
+        <div class="resumed-note">each destination renders below this header, which every signed-in screen shares</div>
+        <div class="panel">
+          <h4>Where each destination leads</h4>
+          <p class="ph">six destinations · the current one marked · a repository's settings are a scope of Settings, not a seventh entry</p>
+          <div class="routerow"><b>Home</b><code>/</code><span>The decision inbox: everything waiting on you, ranked by decision cost, then age.</span></div>
+          <div class="routerow"><b>Sessions</b><code>/sessions</code><span>The sessions list, mine or all. A session opens below this header; its own sidebar keeps New session and the filter.</span></div>
+          <div class="routerow"><b>Automations</b><code>/automations</code><span>Health, invocations and runs, and the new-automation form.</span></div>
+          <div class="routerow"><b>Workflows</b><code>/workflows</code><span>The workflow editor. A session's own workflow runs open from that session.</span></div>
+          <div class="routerow"><b>Analytics</b><code>/analytics</code><span>Platform-wide, over the last 30 days.</span></div>
+          <div class="routerow"><b>Settings</b><code>/settings</code><span>The organization's settings; the scope switcher narrows the same screen to one repository, replacing the separate repository settings page.</span></div>
+        </div>
+      </div>
+    </div>
 
     <!-- ================= VIEW 0 : INBOX (HOME) ================= -->
     <div class="view on" id="v-inbox">
@@ -605,25 +714,86 @@
     </div>
     </div>
 
+    <!-- ================= VIEW SL : SESSIONS LIST ================= -->
+    <div class="view" id="v-sessions">
+    <div class="app one">
+      <section class="main">
+        <div class="toolbar">
+          <span class="sel" title="My sessions (created or joined) · All sessions">My sessions ▾</span>
+        </div>
+        <div style="overflow-x:auto">
+        <table class="atable">
+          <thead>
+            <tr><th>Session</th><th>Status <span class="mk" title="Decision 1">1</span></th><th>Repo</th><th>Source <span class="mk" title="Decision 31">31</span></th><th>Runtime <span class="mk" title="Decision 44">44</span></th><th>Updated</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><b>Investigate slow boot on payroll monorepo</b>
+                <div class="boot-mini" role="progressbar" aria-valuenow="2" aria-valuemin="0" aria-valuemax="4" style="max-width:120px"><i style="width:50%"></i></div></td>
+              <td><span class="chip warn"><span class="dot"></span>booting 2/4</span></td>
+              <td class="trig">acme/payroll</td>
+              <td><span class="srctag" title="Started from Slack"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.3 3.8c0-.83.67-1.5 1.5-1.5h6.4c.83 0 1.5.67 1.5 1.5v4.4c0 .83-.67 1.5-1.5 1.5H6l-2.4 2.1v-2.1H3.8c-.83 0-1.5-.67-1.5-1.5V3.8Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg> Slack</span></td>
+              <td class="trig">opencode</td>
+              <td class="num">1 min ago</td>
+            </tr>
+            <tr>
+              <td><b>Add retry with backoff to scheduler sweep</b></td>
+              <td><span class="chip run"><span class="dot"></span>running</span></td>
+              <td class="trig">acme/narvi</td>
+              <td><span class="srctag" title="Started from the web app"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="5.6" stroke="currentColor" stroke-width="1.2"/><path d="M1.6 7h10.8M7 1.4c1.8 1.8 1.8 9.4 0 11.2M7 1.4c-1.8 1.8-1.8 9.4 0 11.2" stroke="currentColor" stroke-width="1.1"/></svg> web</span></td>
+              <td class="trig">pi</td>
+              <td class="num">2 min ago</td>
+            </tr>
+            <tr>
+              <td><b>Refactor webhook dedupe claims</b></td>
+              <td><span class="chip neutral"><span class="dot"></span>cancelled</span></td>
+              <td class="trig">acme/narvi</td>
+              <td><span class="srctag" title="Started from GitHub"><svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg> GitHub</span></td>
+              <td class="trig">opencode</td>
+              <td class="num">1 h ago</td>
+            </tr>
+            <tr>
+              <td><b>Add e2e coverage for plan mode</b></td>
+              <td><span class="chip crit"><span class="dot"></span>failed · timeout</span></td>
+              <td class="trig">acme/narvi</td>
+              <td><span class="srctag" title="Started from the web app"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="5.6" stroke="currentColor" stroke-width="1.2"/><path d="M1.6 7h10.8M7 1.4c1.8 1.8 1.8 9.4 0 11.2M7 1.4c-1.8 1.8-1.8 9.4 0 11.2" stroke="currentColor" stroke-width="1.1"/></svg> web</span></td>
+              <td class="trig">opencode</td>
+              <td class="num">3 h ago</td>
+            </tr>
+            <tr>
+              <td><b>Bump pgx to v5.6 across services</b></td>
+              <td><span class="chip ok"><span class="dot"></span>completed</span></td>
+              <td class="trig">acme/narvi</td>
+              <td><span class="srctag" title="Started from Linear"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><rect x="1.8" y="2.4" width="10.4" height="9.2" rx="1.4" stroke="currentColor" stroke-width="1.1"/><path d="M4 5.8h6M4 8.2h3.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg> Linear</span></td>
+              <td class="trig">opencode</td>
+              <td class="num">1 d ago</td>
+            </tr>
+            <tr>
+              <td><b style="color:var(--faint);font-weight:600">(untitled session)</b></td>
+              <td><span class="chip neutral"><span class="dot"></span>created</span></td>
+              <td class="trig">acme/storefront-web</td>
+              <td><span class="srctag" title="Started from an MCP client"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M5.2 1.6v2.6M8.8 1.6v2.6M7 9.6v2.8" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><path d="M3.4 4.2h7.2v1.8a3.6 3.6 0 0 1-7.2 0V4.2Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg> MCP</span></td>
+              <td class="trig">opencode</td>
+              <td class="num">2 d ago</td>
+            </tr>
+          </tbody>
+        </table>
+        </div>
+        <div class="verdict-foot" style="margin:0;padding:10px 18px;background:var(--surface)">
+          <span>most recently updated first · the latest 50, with no paging yet <span class="mk" title="Decision 43">43</span></span>
+        </div>
+        <div class="timeline" style="flex:none;padding-top:14px">
+          <div class="resumed-note">with no session to list, the table is replaced by one line: No sessions yet.</div>
+        </div>
+      </section>
+    </div>
+    </div>
+
     <!-- ================= VIEW 1 : SESSION ================= -->
     <div class="view" id="v-session">
     <div class="app">
       <nav class="sidebar" aria-label="Sessions">
         <div class="side-head">
-          <span class="logo">
-            <svg role="img" aria-label="Narvi" width="82.3" height="20" viewBox="44 20 856.1 208">
-              <path fill="var(--ink)" d="M 44 228 L 44 104 A 84.0 84.0 0 0 1 212 104 L 212 228 L 184 228 L 184 104 L 171.9 69.17 L 147.66 48.0 L 108.34 48.0 L 84.1 69.17 L 72 104 L 72 228 Z"/>
-              <path fill="var(--spark)" d="M 128 75 Q 133.92 100.08 159 106 Q 133.92 111.92 128 137 Q 122.08 111.92 97 106 Q 122.08 100.08 128 75 Z"/>
-              <g fill="var(--ink)" fill-rule="evenodd" transform="translate(287 71.8) scale(2.9)">
-                <path d="M 0 36 L 0 0 L 5.4 0 L 22.6 26.8 L 22.6 0 L 28 0 L 28 36 L 22.6 36 L 5.4 9.2 L 5.4 36 Z"/>
-                <path d="M 66 0 L 82 36 L 76.1 36 L 72.3 27.2 L 59.7 27.2 L 55.9 36 L 50 36 L 66 0 Z M 66 7.8 L 61.7 22.2 L 70.3 22.2 Z"/>
-                <path d="M 104 0 L 119.5 0 C 126.8 0 131.5 4.2 131.5 10.6 C 131.5 15.8 128.3 19.6 123.1 20.8 L 132.2 36 L 125.9 36 L 117.4 21.4 L 109.4 21.4 L 109.4 36 L 104 36 Z M 109.4 5 L 109.4 16.5 L 119.1 16.5 C 123.5 16.5 126 14.2 126 10.7 C 126 7.2 123.5 5 119.1 5 Z"/>
-                <path d="M 152 0 L 158 0 L 168 28.4 L 178 0 L 184 0 L 170.7 36 L 165.3 36 Z"/>
-                <path d="M 206 0 L 211.4 0 L 211.4 36 L 206 36 Z"/>
-              </g>
-            </svg>
-            <span class="mk" title="Decision 42">42</span>
-          </span>
           <button class="newbtn" disabled title="Not available yet">New session</button>
         </div>
         <div class="side-label">Sessions <span class="mk" title="Decision 1">1</span>
@@ -780,6 +950,136 @@
             <dt>session</dt><dd>$0.84</dd>
             <dt>tokens</dt><dd>31.2k in · 8.4k out</dd>
           </dl>
+        </div>
+      </aside>
+    </div>
+    </div>
+
+    <!-- ================= VIEW WR : WORKFLOW RUNS ================= -->
+    <div class="view" id="v-runs">
+    <div class="app two">
+      <section class="main">
+        <header class="sess-head">
+          <span class="repo">← Session</span>
+          <span class="title">Rate-limit webhook intake per repository</span>
+          <span class="repo">acme/narvi</span>
+          <span class="chip neutral">Request lane</span>
+          <span class="chip run"><span class="dot"></span>running</span>
+          <span class="spacer"></span>
+          <span class="cost">$2.92 so far</span>
+        </header>
+
+        <div class="timeline">
+          <div class="card">
+            <div class="who"><span class="avatar b">1</span><b>Step 1</b><time>14:01</time>
+              <span class="chip ok" style="margin-left:auto"><span class="dot"></span>completed</span></div>
+            <dl class="kv">
+              <dt>model</dt><dd>gemini-2.5-pro</dd>
+              <dt>cost</dt><dd>$0.21</dd>
+              <dt>outcome</dt><dd><span class="chip ok"><span class="dot"></span>ok</span></dd>
+            </dl>
+            <p style="margin:6px 0 0;color:var(--muted);font-size:12.5px">Spec written: a per-repository token bucket on webhook intake, refused deliveries answered 429 and counted.</p>
+          </div>
+          <div class="resumed-note">ok → step 2</div>
+          <div class="card">
+            <div class="who"><span class="avatar b">2</span><b>Step 2</b><time>14:04</time>
+              <span class="chip ok" style="margin-left:auto"><span class="dot"></span>completed</span></div>
+            <dl class="kv">
+              <dt>model</dt><dd>claude-opus-4-8</dd>
+              <dt>cost</dt><dd>$0.64</dd>
+              <dt>outcome</dt><dd><span class="chip ok"><span class="dot"></span>ok</span></dd>
+            </dl>
+            <p style="margin:6px 0 0;color:var(--muted);font-size:12.5px">Scaffolded internal/app/intake/ratelimit with its interface and a table-driven test skeleton.</p>
+          </div>
+          <div class="resumed-note">ok → step 3</div>
+          <div class="card">
+            <div class="who"><span class="avatar b">3</span><b>Step 3</b><time>14:09</time>
+              <span class="chip ok" style="margin-left:auto"><span class="dot"></span>completed</span></div>
+            <dl class="kv">
+              <dt>model</dt><dd>claude-sonnet-5</dd>
+              <dt>cost</dt><dd>$1.12</dd>
+              <dt>outcome</dt><dd><span class="chip ok"><span class="dot"></span>ok</span></dd>
+            </dl>
+            <p style="margin:6px 0 0;color:var(--muted);font-size:12.5px">Built the bucket and wired it in front of signature checking.</p>
+          </div>
+          <div class="resumed-note">ok → step 4</div>
+          <div class="card">
+            <div class="who"><span class="avatar b">4</span><b>Step 4</b><time>14:21</time>
+              <span class="chip ok" style="margin-left:auto"><span class="dot"></span>completed</span></div>
+            <dl class="kv">
+              <dt>model</dt><dd>codex</dd>
+              <dt>cost</dt><dd>$0.18</dd>
+              <dt>outcome</dt><dd><span class="chip warn"><span class="dot"></span>needs fix</span></dd>
+            </dl>
+            <p style="margin:6px 0 0;color:var(--muted);font-size:12.5px">Two requirements missed: refusals are not counted, and the bucket ignores the per-repository override.</p>
+          </div>
+          <div class="resumed-note">needs fix → step 3 <span class="mk" title="Decision 38">38</span></div>
+          <div class="card">
+            <div class="who"><span class="avatar b">3</span><b>Step 3 · attempt 2</b> <span class="mk" title="Decision 50">50</span><time>14:23</time>
+              <span class="chip ok" style="margin-left:auto"><span class="dot"></span>completed</span></div>
+            <dl class="kv">
+              <dt>model</dt><dd>claude-sonnet-5</dd>
+              <dt>cost</dt><dd>$0.47</dd>
+              <dt>outcome</dt><dd><span class="chip ok"><span class="dot"></span>ok</span></dd>
+            </dl>
+            <p style="margin:6px 0 0;color:var(--muted);font-size:12.5px">Counted refusals and read the per-repository override.</p>
+          </div>
+          <div class="resumed-note">ok → step 4</div>
+          <div class="card">
+            <div class="who"><span class="avatar b">4</span><b>Step 4 · attempt 2</b><time>14:30</time>
+              <span class="chip ok" style="margin-left:auto"><span class="dot"></span>completed</span></div>
+            <dl class="kv">
+              <dt>model</dt><dd>codex</dd>
+              <dt>cost</dt><dd>$0.16</dd>
+              <dt>outcome</dt><dd><span class="chip ok"><span class="dot"></span>ok</span></dd>
+            </dl>
+            <p style="margin:6px 0 0;color:var(--muted);font-size:12.5px">Every requirement met.</p>
+            <div class="verdict-foot"><span>revision requested by Benoît L. · 14:34</span></div>
+          </div>
+          <div class="resumed-note">revision requested → re-running step 4</div>
+          <div class="card">
+            <div class="who"><span class="avatar b">4</span><b>Step 4 · attempt 3</b><time>14:35</time>
+              <span class="chip warn" style="margin-left:auto"><span class="dot"></span>awaiting decision</span></div>
+            <dl class="kv">
+              <dt>model</dt><dd>codex</dd>
+              <dt>cost</dt><dd>$0.14</dd>
+              <dt>outcome</dt><dd><span class="chip ok"><span class="dot"></span>ok</span></dd>
+            </dl>
+            <p style="margin:6px 0 0;color:var(--muted);font-size:12.5px">Every requirement met, and the 429 body now names the retry delay as asked.</p>
+          </div>
+        </div>
+
+        <div class="approvalbar">
+          <button class="btn primary">Approve</button>
+          <button class="btn">Revise</button>
+          <button class="btn danger">Reject</button>
+          <span class="mk" title="Decision 37">37</span>
+          <span class="channels">approve continues the run · reject ends it · revise re-runs this step with your instructions</span>
+        </div>
+      </section>
+
+      <aside class="rail" aria-label="Workflow run details">
+        <div>
+          <h3>Run</h3>
+          <dl class="kv">
+            <dt>lane</dt><dd>Request</dd>
+            <dt>definition v</dt><dd>2</dd>
+            <dt>started</dt><dd>14:01</dd>
+          </dl>
+        </div>
+        <div>
+          <h3>Decision</h3>
+          <dl class="kv">
+            <dt>status</dt><dd><span class="chip warn"><span class="dot"></span>awaiting decision</span></dd>
+            <dt>who may decide</dt><dd>admin/maintainer (any) · member (own or joined sessions)</dd>
+          </dl>
+        </div>
+        <div>
+          <h3>Run history</h3>
+          <ul class="transitions">
+            <li><b>Request · needs review</b> · 11:20</li>
+            <li class="now"><b>Request · running</b> · 14:01</li>
+          </ul>
         </div>
       </aside>
     </div>
@@ -1148,16 +1448,35 @@
           <span class="spacer" style="flex:1"></span>
           <button class="btn primary">New automation</button>
         </div>
+        <div class="card" style="margin:12px 18px">
+          <div class="who"><b>New automation</b></div>
+          <p style="margin:2px 0 10px;color:var(--faint);font-size:11.5px">Manual trigger only here: cron, GitHub and Linear trigger config, sandbox scoping and env vars are configured after creation.</p>
+          <div class="fieldrow"><label>Name</label><span class="inp">Nightly flaky-test sweep</span></div>
+          <div class="fieldrow"><label>Repo name</label><span class="inp">acme/narvi</span></div>
+          <div class="fieldrow"><label>Repo URL</label><span class="inp">https://github.com/acme/narvi</span></div>
+          <div class="fieldrow"><label>Prompt</label><span class="inp" style="flex:1">Re-run the suites marked flaky, quarantine any test that failed twice, and open one pull request.</span></div>
+          <div class="fieldrow"><label>Runtime <span class="mk" title="Decision 51">51</span></label>
+            <span class="sel">opencode · deployment default ▾</span>
+            <span style="color:var(--faint);font-size:11.5px">only an administrator may choose another runtime</span></div>
+          <div class="fieldrow"><label style="font-style:italic">as anyone else sees it</label>
+            <span class="sel off" title="Only an administrator can choose another runtime">opencode · deployment default</span>
+            <span style="color:var(--faint);font-size:11.5px">read-only at the deployment default</span></div>
+          <div class="btnrow" style="margin-top:10px">
+            <button class="btn primary">Create automation</button>
+            <button class="btn">Cancel</button>
+          </div>
+        </div>
         <div style="overflow-x:auto">
         <table class="atable">
           <thead>
-            <tr><th>Automation</th><th>Trigger</th><th>Targets</th><th>Last run</th><th>Next</th><th>Health <span class="mk" title="Decision 18">18</span></th></tr>
+            <tr><th>Automation</th><th>Trigger</th><th>Targets</th><th>Runtime</th><th>Last run</th><th>Next</th><th>Health <span class="mk" title="Decision 18">18</span></th></tr>
           </thead>
           <tbody>
             <tr>
               <td><b>Nightly dependency audit</b> <span class="chip neutral" title="Runtime every run launches on">opencode</span></td>
               <td class="trig">cron · 0 2 * * *</td>
               <td class="num">3 repos</td>
+              <td class="trig">opencode</td>
               <td><span class="chip ok"><span class="dot"></span>succeeded</span> <span class="num">6 h ago</span>
                 <div class="trig">Succeeded: 3/3 targets.</div></td>
               <td class="num" style="white-space:nowrap">0 2 * * *</td>
@@ -1167,13 +1486,14 @@
               <td><b>PR review on label review</b> <span class="chip neutral" title="Runtime every run launches on">pi</span></td>
               <td class="trig">github · pull_request.labeled</td>
               <td class="num">payroll-api</td>
+              <td class="trig">pi</td>
               <td><span class="chip ok"><span class="dot"></span>succeeded</span> <span class="num">12 min ago</span>
                 <div class="trig">Succeeded: 1/1 target. <span class="mk" title="Decision 20">20</span></div></td>
               <td class="num">on event</td>
               <td><span class="num">47/48 ok</span></td>
             </tr>
             <tr class="runrow">
-              <td colspan="6">
+              <td colspan="7">
                 <div class="runs">
                   <div class="run"><span class="chip ok"><span class="dot"></span>succeeded</span>
                     <span class="target">payroll-api</span>
@@ -1194,6 +1514,7 @@
               <td><b>Linear bug triage</b> <span class="chip neutral" title="Runtime every run launches on">opencode</span></td>
               <td class="trig">linear · Issue.create</td>
               <td class="num">2 repos</td>
+              <td class="trig">opencode</td>
               <td><span class="chip crit"><span class="dot"></span>failed</span> <span class="num">1 h ago</span>
                 <div class="trig">Failed: 2/2 targets failed (payroll-api, payroll-web); 0 succeeded.</div></td>
               <td class="num">on event</td>
@@ -1203,6 +1524,7 @@
               <td><b>Weekly changelog draft</b> <span class="chip neutral" title="Runtime every run launches on">opencode</span></td>
               <td class="trig">cron · 0 9 * * 1</td>
               <td class="num">narvi</td>
+              <td class="trig">opencode</td>
               <td><span class="chip crit"><span class="dot"></span>failed</span> <span class="num">3 d ago</span>
                 <div class="trig">Failed: 1/1 target failed (narvi); 0 succeeded.</div></td>
               <td class="num">—</td>
@@ -1402,6 +1724,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
     <div class="view" id="v-settings">
     <div class="settings">
       <nav class="setnav" aria-label="Settings sections">
+        <div class="scope"><span>Scope</span><span class="sel">Organization ▾</span></div>
         <a href="#" onclick="return false">General</a>
         <a href="#" onclick="return false" class="on">Environments</a>
         <a href="#" onclick="return false">Secrets</a>
@@ -1504,6 +1827,291 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
             <b>release_composition_review</b>
             <span class="meta">updated 2026-07-08 13:02:31Z</span>
             <span style="margin-left:auto"><button class="btn" style="padding:2px 9px;font-size:11px">Edit</button></span>
+          </div>
+        </div>
+      </div>
+    </div>
+    </div>
+
+    <!-- ================= VIEW 6a : SETTINGS · GENERAL ================= -->
+    <div class="view" id="v-set-general">
+    <div class="settings">
+      <nav class="setnav" aria-label="Settings sections">
+        <div class="scope"><span>Scope</span><span class="sel">Organization ▾</span></div>
+        <a href="#" onclick="return false" class="on">General</a>
+        <a href="#" onclick="return false">Environments</a>
+        <a href="#" onclick="return false">Secrets</a>
+        <a href="#" onclick="return false">Members &amp; access</a>
+        <a href="#" onclick="return false">Integrations</a>
+        <a href="#" onclick="return false">Models</a>
+        <a href="#" onclick="return false">Prompt templates</a>
+        <a href="#" onclick="return false">Image builds</a>
+      </nav>
+
+      <div class="setbody">
+        <div class="panel">
+          <h4>Autonomy freeze <span class="mk" title="Decision 48">48</span></h4>
+          <p class="ph">platform-wide · audited · a person's own actions are never held</p>
+          <p style="margin:0 0 10px;color:var(--muted);font-size:12.5px">Freezing stops every automatic action at once, on every replica: auto-merge, sentinel auto-fix, description rewrites, automatic re-reviews, automation runs and workflow advances. Once the freeze is lifted, held actions start within about a minute. Three do not: a scheduled automation run held more than ten minutes waits for its next occurrence; a sentinel fix held from merging stays open for a person; and a pull request auto-approved more than seven days ago waits for a person's Merge click.</p>
+          <div class="btnrow"><span class="chip ok"><span class="dot"></span>not frozen</span>
+            <span style="color:var(--muted);font-size:12.5px">Automatic actions start as each repository and automation is configured.</span></div>
+          <div style="margin-top:12px;display:flex;flex-direction:column;gap:6px">
+            <span class="meta" style="font-family:var(--mono);font-size:10.5px;color:var(--faint)">Reason (required, at most 500 characters)</span>
+            <span class="inp area empty">&nbsp;</span>
+            <div class="btnrow"><button class="btn">Freeze autonomy</button></div>
+          </div>
+          <p class="ph" style="margin:10px 0 0"><i>any other role reads the state above, and in place of the form:</i> Admin only. Your role can see the freeze but not set or lift it, enforced by the server, not merely hidden on this screen.</p>
+        </div>
+
+        <div class="panel">
+          <h4>Platform switches</h4>
+          <p class="ph">platform-wide · audited · turned off and cleared here, never on beyond the deployment's configuration</p>
+          <p style="margin:0 0 8px;color:var(--muted);font-size:12.5px">Turning a surface off stops it at once, on every replica, as if the deployment had it off, with no restart. Its webhooks are refused, and the messages Narvi queues for it wait and are sent once the switch is cleared; an automatic re-review that falls due meanwhile is dropped, so re-run it after clearing. Clearing returns a surface to its configured value, never beyond it.</p>
+          <div class="tplrow">
+            <div style="flex:1;min-width:0"><b>Slack ingress</b> <span class="chip ok"><span class="dot"></span>On</span>
+              <div class="meta" style="margin-top:2px">Slack events, commands and buttons, and the messages Narvi posts in Slack</div></div>
+            <button class="btn" style="padding:2px 9px;font-size:11px">Turn off</button>
+          </div>
+          <div class="tplrow" style="flex-wrap:wrap">
+            <div style="flex:1;min-width:0"><b>Linear ingress</b> <span class="chip warn"><span class="dot"></span>Off</span>
+              <span style="font-size:12px"> since 2026-07-15 08:05 by Benoît L.: Linear signing secret rotated, waiting for the new one</span>
+              <div class="meta" style="margin-top:2px">Linear webhooks and installation, and the updates Narvi posts in Linear</div></div>
+            <div style="flex-basis:100%;display:flex;flex-direction:column;gap:6px;margin-top:6px">
+              <span style="color:var(--muted);font-size:12px">Clearing turns Linear ingress back on.</span>
+              <div class="btnrow"><button class="btn primary" style="padding:2px 9px;font-size:11px">Confirm clear</button><button class="btn" style="padding:2px 9px;font-size:11px">Cancel</button></div>
+            </div>
+          </div>
+          <div class="tplrow">
+            <div style="flex:1;min-width:0"><b>GitHub ingress</b> <span class="chip ok"><span class="dot"></span>On</span>
+              <div class="meta" style="margin-top:2px">GitHub webhooks: mentions, labels, pushes and pull request events</div></div>
+            <button class="btn" style="padding:2px 9px;font-size:11px">Turn off</button>
+          </div>
+          <div class="tplrow">
+            <div style="flex:1;min-width:0"><b>GitHub outbound</b> <span class="chip ok"><span class="dot"></span>On</span>
+              <div class="meta" style="margin-top:2px">everything Narvi does on GitHub as its bot: comments, reviews, checks, pull requests, merges and the reads behind them</div></div>
+            <button class="btn" style="padding:2px 9px;font-size:11px">Turn off</button>
+          </div>
+          <div class="tplrow">
+            <div style="flex:1;min-width:0"><b>MCP surface</b> <span class="chip ok"><span class="dot"></span>On</span>
+              <div class="meta" style="margin-top:2px">agents connecting to Narvi over MCP, and their sign-in</div></div>
+            <button class="btn" style="padding:2px 9px;font-size:11px">Turn off</button>
+          </div>
+          <div class="tplrow" style="padding-left:24px">
+            <div style="flex:1;min-width:0"><b>Client metadata documents</b> <span class="chip neutral"><span class="dot"></span>Off in configuration</span>
+              <div class="meta" style="margin-top:2px">MCP clients identified by a metadata document URL</div></div>
+          </div>
+          <div class="tplrow" style="padding-left:24px">
+            <div style="flex:1;min-width:0"><b>Dynamic registration</b> <span class="chip ok"><span class="dot"></span>On</span>
+              <div class="meta" style="margin-top:2px">MCP clients registering themselves</div></div>
+            <button class="btn" style="padding:2px 9px;font-size:11px">Turn off</button>
+          </div>
+          <p class="ph" style="margin:10px 0 0"><i>any other role sees every line, and in place of the buttons:</i> Admin only. Your role can see the switches but not turn one off or clear it, enforced by the server, not merely hidden on this screen.</p>
+          <p class="ph" style="margin:6px 0 0">The configured value is the one of the server that answered this page. Turning a surface on beyond its configuration is a deployment change, not a switch here.</p>
+        </div>
+      </div>
+    </div>
+    </div>
+
+    <!-- ================= VIEW 6b : SETTINGS · INTEGRATIONS ================= -->
+    <div class="view" id="v-set-integrations">
+    <div class="settings">
+      <nav class="setnav" aria-label="Settings sections">
+        <div class="scope"><span>Scope</span><span class="sel">Organization ▾</span></div>
+        <a href="#" onclick="return false">General</a>
+        <a href="#" onclick="return false">Environments</a>
+        <a href="#" onclick="return false">Secrets</a>
+        <a href="#" onclick="return false">Members &amp; access</a>
+        <a href="#" onclick="return false" class="on">Integrations</a>
+        <a href="#" onclick="return false">Models</a>
+        <a href="#" onclick="return false">Prompt templates</a>
+        <a href="#" onclick="return false">Image builds</a>
+      </nav>
+
+      <div class="setbody">
+        <div class="panel">
+          <h4>Ingress integrations <span class="mk" title="Decision 49">49</span></h4>
+          <p class="ph">Slack, Linear and GitHub connect by deployment configuration, not a button here. Each row is a fact with a timestamp, never a health verdict: a quiet surface and a broken one can look identical from here.</p>
+          <table class="sectable">
+            <thead><tr><th>Surface</th><th>Status</th><th>Last inbound</th><th>Last outbound</th><th>Last outbound error</th></tr></thead>
+            <tbody>
+              <tr><td>Slack</td><td><span class="chip ok"><span class="dot"></span>configured</span></td>
+                  <td class="num">2026-07-15 09:12:40Z</td>
+                  <td><span class="chip ok"><span class="dot"></span>delivered</span> <span class="num">2026-07-15 09:13:02Z</span></td><td style="color:var(--faint)">none</td></tr>
+              <tr><td>Linear</td><td><span class="chip ok"><span class="dot"></span>configured</span></td>
+                  <td class="num">2026-07-15 08:04:51Z</td>
+                  <td><span class="chip warn"><span class="dot"></span>pending</span> <span class="num">2026-07-15 08:06:30Z</span></td><td style="color:var(--faint)">none</td></tr>
+              <tr><td>GitHub</td><td><span class="chip ok"><span class="dot"></span>configured</span></td>
+                  <td class="num">2026-07-15 09:14:03Z</td>
+                  <td><span class="chip crit"><span class="dot"></span>dead_letter</span> <span class="num">2026-07-15 07:52:18Z</span></td>
+                  <td style="font-family:var(--mono);font-size:11px;color:var(--muted)">422 Validation Failed: pull request already exists</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="panel">
+          <h4>ChatGPT account (Codex)</h4>
+          <p class="ph">Personal and subscription-tied: links your own ChatGPT Plus/Pro account over the device flow so Codex models run under your seat. The control plane is the only refresher; a sandbox never sees the rotating token.</p>
+          <div class="btnrow"><span class="chip ok"><span class="dot"></span>connected</span><button class="btn danger">Disconnect</button></div>
+        </div>
+
+        <div class="panel">
+          <h4>Connected apps</h4>
+          <p class="ph">MCP clients, editor plugins and assistants, you allowed to use Narvi as you. An app can never do more than your own role allows. Access shows your most recent approval; approving an app again never takes away access you allowed it before, so revoke to withdraw it. Revoking takes effect on the app's very next call.</p>
+          <table class="sectable">
+            <thead><tr><th>App</th><th>Access</th><th>Connected</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
+            <tbody>
+              <tr><td>Terminal assistant<div class="idline">Registered by the app itself</div></td>
+                  <td>Last approved: Read models and sessions, Act on sessions</td>
+                  <td class="num">2026-07-02 10:14:09Z</td><td class="num">2026-07-15 09:02:47Z</td><td class="num">2026-08-01 10:14:09Z</td>
+                  <td style="text-align:right"><button class="btn danger" style="padding:2px 9px;font-size:11px">Revoke</button></td></tr>
+              <tr><td>Team docs bot<div class="idline">Registered by an administrator of this deployment</div></td>
+                  <td>Last approved: Read models and sessions</td>
+                  <td class="num">2026-07-09 16:40:31Z</td><td class="num">never</td><td class="num">2026-08-08 16:40:31Z</td>
+                  <td style="text-align:right"><button class="btn danger" style="padding:2px 9px;font-size:11px">Revoke</button></td></tr>
+              <tr><td>Notes app<div class="idline">Identified by notes.example.dev</div></td>
+                  <td>Last approved: no tools</td>
+                  <td class="num">2026-07-12 08:21:55Z</td><td class="num">2026-07-12 08:22:10Z</td><td class="num">2026-08-11 08:21:55Z</td>
+                  <td style="text-align:right"><button class="btn danger" style="padding:2px 9px;font-size:11px">Revoke</button></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="panel">
+          <h4>MCP clients</h4>
+          <p class="ph">The apps that may ask this deployment's users for access. Configure the client ID below in the app; each user still approves it themselves. Disabling a client refuses every user of it from its next call and deletes nothing. Admin only: no other role sees this section.</p>
+          <div class="btnrow" style="margin-bottom:10px">
+            <span class="inp empty">App name</span>
+            <span class="inp empty" style="min-width:240px">Redirect URIs, one per line</span>
+            <span class="inp empty">Homepage (optional, https)</span>
+            <button class="btn primary">Register client</button>
+          </div>
+          <table class="sectable">
+            <thead><tr><th>Client</th><th>Client ID</th><th>Redirect URIs</th><th>Registered</th><th></th></tr></thead>
+            <tbody>
+              <tr><td>Team docs bot</td><td style="font-family:var(--mono);font-size:11px">3f9a6c0e2b7d41c8</td>
+                  <td style="font-family:var(--mono);font-size:11px">https://docs-bot.example.dev/oauth/callback</td>
+                  <td class="num">2026-07-09 16:32:04Z</td>
+                  <td style="text-align:right;white-space:nowrap"><button class="btn danger" style="padding:2px 9px;font-size:11px">Disable</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Delete</button></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="panel">
+          <h4>Cloud-identity signing-key rotation</h4>
+          <p class="ph" style="margin:0">Cloud identity federation is not configured on this deployment, so there is nothing to rotate.</p>
+        </div>
+      </div>
+    </div>
+    </div>
+
+    <!-- ================= VIEW 6c : SETTINGS · REPOSITORY ================= -->
+    <div class="view" id="v-set-repo">
+    <div class="settings">
+      <nav class="setnav" aria-label="Repository settings sections">
+        <div class="scope"><span>Scope <span class="mk" title="Decision 46">46</span></span><span class="sel">Repository ▾</span>
+          <span class="inps"><span class="inp">acme</span><span class="inp">payroll-api</span></span></div>
+        <a href="#" onclick="return false" class="on">Overview</a>
+        <a href="#" onclick="return false">Merge &amp; risk policy</a>
+        <a href="#" onclick="return false">Auto-merge</a>
+        <a href="#" onclick="return false">Auto-approval eligibility</a>
+        <a href="#" onclick="return false">Review automation</a>
+        <a href="#" onclick="return false">Review depth &amp; budget</a>
+        <a href="#" onclick="return false">Shadow ledger</a>
+        <a href="#" onclick="return false">Session eligibility</a>
+        <a href="#" onclick="return false">Enrollment &amp; previews</a>
+      </nav>
+
+      <div class="setbody">
+        <div class="resumed-note">as a maintainer sees it: one card is theirs to save, the others read-only or closed</div>
+        <div class="panel">
+          <h4>acme/payroll-api</h4>
+          <p class="ph">Currently saved configuration, before any edit below is made.</p>
+          <dl class="kv" style="grid-template-columns:auto 1fr auto 1fr;gap:4px 14px">
+            <dt>Block merge on high risk</dt><dd>on</dd><dt>Sentinel auto-fix</dt><dd>off</dd>
+            <dt>Auto-merge</dt><dd>off</dd><dt>Auto-retrigger review</dt><dd>on</dd>
+            <dt>Description autofix</dt><dd>off</dd><dt>Max auto-approve files changed</dt><dd>12</dd>
+            <dt>Sensitive blast-radius tags</dt><dd>auth, migrations, contracts, secrets</dd><dt>Review depth mode</dt><dd>auto (routes each review by its own signals)</dd>
+            <dt>Review depth · additional deep paths</dt><dd>internal/payroll/**</dd><dt>Review cost budget · light</dt><dd>engine default ($0.50)</dd>
+            <dt>Review cost budget · deep</dt><dd>$8</dd>
+          </dl>
+        </div>
+
+        <div class="cards2">
+          <div class="panel">
+            <h4>Merge &amp; risk policy</h4>
+            <p class="ph">Both settings change what happens automatically on this repository's own pull requests, so both are admin-only and are saved together.</p>
+            <label class="cb off"><i class="on">✓</i>Block merge when a review verdict comes back high risk</label>
+            <label class="cb off"><i></i>Let coverage/doc-drift findings open their own auto-fix follow-up pull request</label>
+            <p class="ph" style="margin:8px 0 0">Admin only. Your role can see these values but not change them here, enforced by the server, not merely hidden on this screen.</p>
+          </div>
+          <div class="panel">
+            <h4>Auto-merge</h4>
+            <p class="ph">A human has since disagreed with the automated verdict on 4.2% of this repository's own auto-approved pull requests, over 48 recorded outcomes: weigh this before arming the toggle below.</p>
+            <label class="cb off"><i></i>Merge an auto-approved pull request unattended, instead of waiting for a 1-click human confirm</label>
+            <p class="ph" style="margin:8px 0 0">Admin only. Your role can see these values but not change them here, enforced by the server, not merely hidden on this screen.</p>
+          </div>
+        </div>
+
+        <div class="panel" style="border-color:color-mix(in srgb,var(--accent) 35%,var(--line))">
+          <h4>Auto-approval eligibility <span class="mk" title="Decision 47">47</span></h4>
+          <p class="ph">Two of the criteria the automated approval engine checks, both against the server's own view of a pull request's diff, never a reviewing model's own self-report.</p>
+          <div class="fieldrow"><label>Diff-size ceiling, in changed files</label><span class="inp" style="width:140px">12</span></div>
+          <p style="margin:8px 0 4px;color:var(--muted);font-size:12px">Sensitive paths that always block auto-approval. This selection is the <b>complete</b> list once you save it: it replaces the engine's defaults rather than adding to them, so keep migrations, auth and contracts checked unless you intend to drop them. Leave every box unchecked to fall back to those three defaults.</p>
+          <div class="cbs"><label class="cb"><i class="on">✓</i>auth</label><label class="cb"><i class="on">✓</i>migrations</label><label class="cb"><i class="on">✓</i>contracts</label><label class="cb"><i class="on">✓</i>secrets</label><label class="cb"><i></i>infra</label><label class="cb"><i></i>public_api</label><label class="cb"><i></i>data_layer</label><label class="cb"><i></i>dependencies</label></div>
+          <div class="btnrow" style="margin-top:10px"><button class="btn primary">Save</button></div>
+        </div>
+
+        <div class="cards2">
+          <div class="panel">
+            <h4>Auto-retrigger review on new commits</h4>
+            <p class="ph">Once armed, a new commit pushed to a pull request with an existing review session enqueues a fresh review turn automatically, after a short quiet period, instead of waiting for a manual re-trigger. This never auto-approves anything on its own.</p>
+            <label class="cb off"><i class="on">✓</i>Automatically re-review on new commits</label>
+            <p class="ph" style="margin:8px 0 0">Admin only. Your role can see these values but not change them here, enforced by the server, not merely hidden on this screen.</p>
+          </div>
+          <div class="panel">
+            <h4>Description autofix</h4>
+            <p class="ph">Once armed, a Narvi-authored pull request whose description is flagged as drifted or misleading may have its body automatically rewritten (the original is preserved, collapsed). Only ever applies to Narvi-authored pull requests: a human-authored one only ever gets a rendered suggestion, never a write.</p>
+            <label class="cb off"><i></i>Automatically rewrite a drifted or misleading description</label>
+            <p class="ph" style="margin:8px 0 0">Admin only. Your role can see these values but not change them here, enforced by the server, not merely hidden on this screen.</p>
+          </div>
+          <div class="panel">
+            <h4>Review depth routing</h4>
+            <p class="ph">Which review model/effort tier, and how much an automated review is allowed to cost, a pull request on this repository gets routed to.</p>
+            <span class="sel off">auto (routes each review by its own signals)</span>
+            <p style="margin:8px 0 4px;color:var(--faint);font-size:11.5px">Additional deep-routing path patterns, one per line, layered on top of the engine's own fixed sensitive-path set, never replacing it</p>
+            <span class="inp area off">internal/payroll/**</span>
+            <p class="ph" style="margin:8px 0 0">Admin only. Your role can see these values but not change them here, enforced by the server, not merely hidden on this screen.</p>
+          </div>
+          <div class="panel">
+            <h4>Review cost budget</h4>
+            <p class="ph">A per-review spending ceiling, checked before each optional pass (fact-check, counter-review), never the primary pass a verdict depends on, and never the architecture recap, which always runs regardless of cost.</p>
+            <div class="fieldrow"><label>Light path, in USD</label><span class="inp off" style="width:190px">engine default ($0.50)</span></div>
+            <div class="fieldrow"><label>Deep path, in USD</label><span class="inp off" style="width:190px">8</span></div>
+            <p class="ph" style="margin:8px 0 0">Admin only. Your role can see these values but not change them here, enforced by the server, not merely hidden on this screen.</p>
+          </div>
+        </div>
+
+        <div class="cards2">
+          <div class="panel">
+            <h4>Shadow ledger</h4>
+            <p class="ph">What platform shadow mode suppressed on this repository's behalf: every customer-visible write it would have made, and what running the agent actually cost. Admin-only: this is the one surface in the product that can hold a customer repository's own file content at rest, in full.</p>
+            <p class="notav">Shadow ledger is admin-only. Your role cannot view this card, enforced server-side (authz.ActionViewShadowLedger), not merely hidden here.</p>
+          </div>
+          <div class="panel">
+            <h4>Session eligibility</h4>
+            <p class="ph">An administrator can revoke this repository's eligibility for new sessions, from the web, chat, pull-request mentions and automations alike, and restore it later. Restoring only lifts the revocation: it never makes a repository eligible that this deployment does not already know.</p>
+            <p class="notav">Revoking and restoring a repository is admin-only. Your role cannot view or change it, enforced by the server, not merely hidden on this screen.</p>
+          </div>
+        </div>
+
+        <div class="cards2">
+          <div class="panel">
+            <h4>Session enrollment <span class="mk" title="Decision 43">43</span></h4>
+            <p class="notav">Whether this repository is enrolled to receive automated sessions at all is not shown or changed on this screen. Enrollment comes from the deployment's own configuration, and turning it off there is also how a repository is rolled back: that takes effect immediately, refusing new sessions, sandbox restarts and further turns alike. It is deliberately not editable from a running screen: this one can only ever be reached for a repository that has already sent at least one pull-request session, so a toggle here would always arrive too late to be the control that matters.</p>
+          </div>
+          <div class="panel">
+            <h4>PR preview links</h4>
+            <p class="notav">A pull request can get an automatic preview-app link at its newest commit, configured per repository (a dispatch key, a build endpoint template, and an organization slug). That configuration is not readable or writable from this screen yet: there is no way here to see whether preview links are set up for this repository, or to change it.</p>
           </div>
         </div>
       </div>
@@ -1650,13 +2258,25 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
     </div>
 
     <h2>Every screen</h2>
-    <p class="sub">One rule that holds across all ten views.</p>
+    <p class="sub">One rule that holds across all sixteen views.</p>
     <div class="dgrid">
       <div class="dcard"><div class="dh"><span class="mk">43</span><b>A screen says what it cannot show</b></div>
         <p>A screen is never drawn with a number the system does not have (§12.4). Where the data will exist but does not yet, it
         shows the honest state in plain words ("not available yet", "not reported yet", "nothing to show") with the reason
         when there is one, never a placeholder that reads as real. A value that could not be computed is never shown as zero,
         and an action with no endpoint behind it is drawn disabled, with its reason, like New session here.</p></div>
+    </div>
+
+    <h2>App shell</h2>
+    <p class="sub">One header over every signed-in screen.</p>
+    <div class="dgrid">
+      <div class="dcard"><div class="dh"><span class="mk">45</span><b>The logo lives once, in the shell</b></div>
+        <p>The header carries the logo once, at the favicon cut's 20px with its wordmark, so the session sidebar no longer repeats
+        it and keeps only New session and its filter. Six destinations follow (Home, Sessions, Automations, Workflows, Analytics,
+        Settings), the current one marked; a repository's settings are a scope of Settings (decision 46), not a seventh entry.
+        Then the three-way theme toggle, where following the system stays a state you can return to, and who you are signed in
+        as, with your role and Sign out. The improvised header had a plain-text name and two settings entries side by side,
+        which left where a setting lives to guesswork.</p></div>
     </div>
 
     <h2>Inbox (home)</h2>
@@ -1714,9 +2334,10 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         notification to. A session opened directly in the web app has no callback channel; showing that
         plainly is itself useful, not just decorative.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">44</span><b>The runtime is a fact of the session</b></div>
-        <p>Every session records the agent runtime it runs on when it is created (pi today), records it again on each turn beside
-        the model, and never changes it while the session runs. The rail shows the session's own record, so it is never "not
-        reported": an older session reads as the runtime it actually ran on.</p></div>
+        <p>Every session records the agent runtime it runs on when it is created: the deployment's default (opencode unless the
+        deployment names pi), or another an administrator chose (decision 51). It records it again on each turn beside the model,
+        and never changes it while the session runs. The rail and the sessions list show the session's own record, so it is
+        never "not reported": an older session reads as the runtime it actually ran on.</p></div>
     </div>
 
     <h2>Code review</h2>
@@ -1803,6 +2424,13 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         "Failed: 1/2 targets failed (payroll-api); 1 succeeded."), sits under the automation's last run. The backend fills it
         mechanically from the typed outcomes, never from a model's prose, which closes the classic gap: a column the UI shows
         and the backend never fills.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">51</span><b>Choosing a runtime is an admin's act</b></div>
+        <p>The new-automation form carries a runtime select set to the deployment's default (opencode unless the deployment names
+        pi). Only an administrator may choose another; anyone else sees it read-only at the default, and the server refuses
+        another choice with a 403 naming the runtime, whatever the form shows. An automation keeps the runtime it was created
+        with: moving it is an admin's act on its own route, from its next launch, and a running session never changes runtime.
+        Every automation and session row shows its runtime (decision 44). Unattended work must never move to a runtime no
+        administrator chose.</p></div>
     </div>
 
     <h2>Workflow editor</h2>
@@ -1852,6 +2480,19 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         something you can only discover by first switching into that repo.</p></div>
     </div>
 
+    <h2>Workflow runs</h2>
+    <p class="sub">A run is read attempt by attempt.</p>
+    <div class="dgrid">
+      <div class="dcard"><div class="dh"><span class="mk">50</span><b>A workflow run shows every attempt, and who decided</b></div>
+        <p>Each attempt of a step is its own card, captioned by the step's order and the attempt (a step has no name on the wire),
+        with its model, its cost and its typed outcome; between two cards the edge the engine took is written out ("ok → step 4",
+        "needs fix → step 3", "revision requested → re-running step 4"). A human verdict carries who gave it and when, and the
+        header's cost is the sum of what the attempts reported, "so far" while the run lives. A step waiting on a person gets
+        Approve, Revise and Reject, disabled with the reason for anyone who may not decide; a run that escalated says why, and
+        that there is no retry action here. A retry loop drawn as one step hides how often a fix bounced, and a verdict without
+        its author cannot be audited.</p></div>
+    </div>
+
     <h2>Settings</h2>
     <p class="sub">Configuration stops being a source of incidents.</p>
     <div class="dgrid">
@@ -1875,6 +2516,35 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         <p>Templates are editable in production, with an assembled-prompt preview, and an edit takes effect on every session at
         once. There is no version history, shadow comparison or record of who edited what yet, so the panel says so in its
         header instead of drawing a version badge or a divergence figure: change these deliberately.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">46</span><b>The repository is a scope of Settings, not a second page</b></div>
+        <p>Settings opens on the organization's settings; the scope switcher above its sections narrows the same screen to one
+        repository, whose own sections replace them (decision 40's one axis, applied to settings). No endpoint lists the
+        repositories this deployment knows, so the switcher takes the owner and the name as GitHub spells them, and a
+        repository Narvi has never seen reads "Repo not known to this deployment yet", never an empty form (decision 43). Two
+        top-level entries made each setting a guess between two pages, and nothing in Settings led to a repository's own.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">47</span><b>Each repository setting is saved by whoever may change it</b></div>
+        <p>One <code>GET</code> reads every per-repository setting and seven separately gated <code>PUT</code>s write them, so
+        each card has its own Save and its own role check. A maintainer saves auto-approval eligibility and nothing else; the
+        merge and risk policy, auto-merge, automatic re-review, description autofix, review depth and the review cost budget
+        are an admin's; the shadow ledger and session eligibility are an admin's even to read. A control a role cannot use is
+        drawn disabled with the reason, never hidden and never wired to an endpoint that would refuse. One Save for the whole
+        screen would have pushed every field through the admin-only write and locked a maintainer out of the one setting they
+        hold.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">48</span><b>The guardrails are read by every role and changed by an admin</b></div>
+        <p>Settings → General carries the autonomy freeze and the platform switches (§40.2), platform-wide and audited. Every role
+        sees the state: frozen or not, since when, by whom and why; each switch on, off in configuration, off since when, by whom
+        and why, or off because GitHub outbound is off. An admin freezes, or turns a switch off, with a required reason; lifts
+        the freeze; and clears a switch after a confirmation naming what clearing returns to, never beyond the deployment's
+        configuration. A state the server cannot read is shown as unknown or off, never as "not frozen" or on: a stop only
+        its author can see leaves everyone else wondering why nothing merges.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">49</span><b>An integration is a fact with a timestamp, never a health verdict</b></div>
+        <p>Slack, Linear and GitHub connect by deployment configuration. The admin-only ingress table shows whether each surface
+        is configured, when Narvi last accepted a webhook from it, and when it last tried to post there, with that attempt's
+        status and error: two independent facts, because a surface that receives fine but cannot post must never read as
+        healthy (§12.5). The rest of the tab is the person's own: their ChatGPT account for Codex (§29), which a viewer cannot
+        link, and the MCP apps they allowed to act as them, never beyond their role and cut off from the app's next call once
+        revoked. Registering MCP clients and rotating the cloud-identity signing key are an admin's, and a deployment without
+        federation says there is nothing to rotate.</p></div>
     </div>
 
     <h2>Analytics</h2>
