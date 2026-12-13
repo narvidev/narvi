@@ -29,7 +29,10 @@ type AutomationStore struct {
 
 // NewAutomationStore builds an AutomationStore backed by pool, whose
 // Create records OpenCode, the built-in default runtime, for an automation
-// naming none, until WithRuntimeOffer says otherwise.
+// naming none, until WithRuntimeOffer says otherwise. Every non-test file
+// builds it WithRuntimeOffer, with the deployment's offer
+// (TestEveryAutomationStoreHoldsTheDeploymentsOffer): the control plane's
+// store and the seed command's.
 func NewAutomationStore(pool *pgxpool.Pool) *AutomationStore {
 	return &AutomationStore{q: sqlcgen.New(pool), runtimeOffer: builtInRuntimeOffer()}
 }
