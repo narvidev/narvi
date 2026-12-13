@@ -155,15 +155,23 @@ func automationRunToDTO(run sqlcgen.AutomationRun) restdtos.AutomationRun {
 		completedAt = restdtos.AutomationRunCompletedAt(&t)
 	}
 
+	// failureReason (§3.5, §45.3): why the run failed before any session
+	// existed, when the launch check recorded one; absent otherwise.
+	var failureReason *restdtos.AutomationRunFailureReason
+	if run.FailureReason != nil {
+		failureReason = &restdtos.AutomationRunFailureReason{Value: *run.FailureReason}
+	}
+
 	return restdtos.AutomationRun{
-		Id:           run.ID.String(),
-		InvocationId: run.InvocationID.String(),
-		AutomationId: run.AutomationID.String(),
-		Target:       target,
-		SessionId:    sessionID,
-		Status:       restdtos.AutomationRunStatus(run.Status),
-		StartedAt:    run.StartedAt.Time,
-		RunningAt:    runningAt,
-		CompletedAt:  completedAt,
+		Id:            run.ID.String(),
+		InvocationId:  run.InvocationID.String(),
+		AutomationId:  run.AutomationID.String(),
+		Target:        target,
+		SessionId:     sessionID,
+		Status:        restdtos.AutomationRunStatus(run.Status),
+		StartedAt:     run.StartedAt.Time,
+		RunningAt:     runningAt,
+		CompletedAt:   completedAt,
+		FailureReason: failureReason,
 	}
 }

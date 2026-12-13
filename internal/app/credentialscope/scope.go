@@ -115,6 +115,18 @@ func Load(ctx context.Context, prSessions PRSessionReader, sessionRow sqlcgen.Se
 	return scope, nil
 }
 
+// ForUnattendedSession is the Scope of a session not created yet that
+// will name repoURLs as its repositories, primary first, with no
+// Environment, no creator, no parent and no pull request: what an
+// automation's run creates (app/automation's fan-out), read by its launch
+// check before the session exists (technical plan §45.3), as Load would
+// read the row the fan-out inserts. A URL that does not parse is skipped,
+// as Load skips it. It reads no user-scope row: no one created the
+// session.
+func ForUnattendedSession(repoURLs ...string) Scope {
+	return Scope{RepoFullNames: fullNamesOf(repoURLs)}
+}
+
 // UserID is the users.id whose user-scope rows this session's resolution
 // reads, or nil when it reads none -- providercredential.UserScopeTarget,
 // the one rule.
@@ -239,13 +251,23 @@ func repoFullNames(rawRepos []byte) ([]string, error) {
 	if err := json.Unmarshal(rawRepos, &repos); err != nil {
 		return nil, err
 	}
-	fullNames := make([]string, 0, len(repos))
-	for _, repo := range repos {
-		owner, name, err := reposource.ParseOwnerRepo(repo.URL)
+	urls := make([]string, len(repos))
+	for i, repo := range repos {
+		urls[i] = repo.URL
+	}
+	return fullNamesOf(urls), nil
+}
+
+// fullNamesOf is the "owner/repo" full names urls parse to, in order,
+// skipping any that do not.
+func fullNamesOf(urls []string) []string {
+	fullNames := make([]string, 0, len(urls))
+	for _, raw := range urls {
+		owner, name, err := reposource.ParseOwnerRepo(raw)
 		if err != nil {
 			continue
 		}
 		fullNames = append(fullNames, owner+"/"+name)
 	}
-	return fullNames, nil
+	return fullNames
 }

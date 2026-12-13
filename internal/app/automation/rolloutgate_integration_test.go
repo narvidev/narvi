@@ -49,7 +49,7 @@ func newFixtureWithRolloutMode(t *testing.T, mode platform.RolloutMode) *testFix
 
 	repoSettings := narvipg.NewRepoSettingsStore(pool)
 	prSessions := narvipg.NewGitHubPRSessionStore(pool)
-	engine, err := automation.NewEngine(automations, invocations, runs, sessions, turns, environments, auditLog, pool, registry, platform.DefaultTimeouts(), false, mode, repoSettings, prSessions)
+	engine, err := automation.NewEngine(automations, invocations, runs, sessions, turns, environments, auditLog, pool, registry, platform.DefaultTimeouts(), false, mode, repoSettings, prSessions, narvipg.NewProviderCredentialStore(pool))
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
 	}

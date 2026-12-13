@@ -10,6 +10,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/app/autonomy"
+	"github.com/narvidev/narvi/internal/app/credentialscope"
 	"github.com/narvidev/narvi/internal/app/sessionactor"
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -75,6 +76,14 @@ type Engine struct {
 	// applies here too, one gate later: this Engine passes the SAME real
 	// githubPRSessionStore every other caller does, never a carve-out.
 	prSessions *postgres.GitHubPRSessionStore
+	// providerCredentials (technical plan §45.3) is what a run's launch
+	// check (launchcheck.go) reads the credential kinds its target
+	// repository resolves through, when the automation's runtime restricts
+	// the kinds of its model's provider -- the SAME store the sandbox's
+	// credential delivery and the dispatch gate read. Required, like
+	// prSessions: a check that cannot read the kind would pass a model the
+	// runtime cannot run on the credential delivery gives it.
+	providerCredentials credentialscope.CandidateLister
 
 	// gate is the autonomy freeze (§40.2), built in NewEngine from pool:
 	// the cron trigger reads it before it claims a fire, and the fan-out
@@ -90,8 +99,10 @@ type Engine struct {
 // httpapi.TriggerDispatch drives, once a run's own session is committed),
 // and timeouts (for AutomationEnginePumpInterval/AutomationSweepInterval/
 // the two orphan thresholds, consulted by Run/PumpOnce/ReconcileOnce/
-// SweepOnce). It fails only if the autonomy gate's counter cannot be
-// built.
+// SweepOnce), and providerCredentials (the provider credential store a
+// run's launch check reads its target repository's credential kinds
+// through). It fails if the autonomy gate's counter cannot be built, or
+// providerCredentials is nil.
 func NewEngine(
 	automations *postgres.AutomationStore,
 	invocations *postgres.AutomationInvocationStore,
@@ -107,7 +118,11 @@ func NewEngine(
 	rolloutMode platform.RolloutMode,
 	repoSettings *postgres.RepoSettingsStore,
 	prSessions *postgres.GitHubPRSessionStore,
+	providerCredentials credentialscope.CandidateLister,
 ) (*Engine, error) {
+	if providerCredentials == nil {
+		return nil, fmt.Errorf("automation: NewEngine: no provider credential store for the launch check")
+	}
 	gate, err := autonomy.NewGate(pool)
 	if err != nil {
 		return nil, fmt.Errorf("automation: %w", err)
@@ -127,6 +142,7 @@ func NewEngine(
 		rolloutMode:           rolloutMode,
 		repoSettings:          repoSettings,
 		prSessions:            prSessions,
+		providerCredentials:   providerCredentials,
 		gate:                  gate,
 	}, nil
 }

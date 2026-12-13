@@ -18,6 +18,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/automation"
 	"github.com/narvidev/narvi/internal/app/sessionactor"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	domainautomation "github.com/narvidev/narvi/internal/domain/automation"
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -47,6 +48,15 @@ type testFixture struct {
 
 func newFixture(t *testing.T) *testFixture {
 	t.Helper()
+	return newFixtureOffering(t, nil)
+}
+
+// newFixtureOffering is newFixture whose session and automation stores --
+// the ones the engine creates sessions through and reads its launch
+// check's offer from -- resolve runtimes through offer (technical plan
+// §45.3); nil is the built-in offer, OpenCode alone.
+func newFixtureOffering(t *testing.T, offer *agentruntime.Offer) *testFixture {
+	t.Helper()
 	pool := automation.IntegrationTestPool(t)
 	ctx := context.Background()
 
@@ -54,6 +64,10 @@ func newFixture(t *testing.T) *testFixture {
 	invocations := narvipg.NewAutomationInvocationStore(pool)
 	runs := narvipg.NewAutomationRunStore(pool)
 	sessions := narvipg.NewSessionStore(pool)
+	if offer != nil {
+		automations = automations.WithRuntimeOffer(*offer)
+		sessions = sessions.WithRuntimeOffer(*offer)
+	}
 	turns := narvipg.NewTurnStore(pool)
 	environments := narvipg.NewEnvironmentStore(pool)
 	auditLog := narvipg.NewAuditLogStore(pool)
@@ -79,7 +93,7 @@ func newFixture(t *testing.T) *testFixture {
 	// entitlement gate admits them exactly like it would a real,
 	// previously-mentioned repo.
 	prSessions := narvipg.NewGitHubPRSessionStore(pool)
-	engine, err := automation.NewEngine(automations, invocations, runs, sessions, turns, environments, auditLog, pool, registry, platform.DefaultTimeouts(), false, platform.RolloutModeOpen, repoSettings, prSessions)
+	engine, err := automation.NewEngine(automations, invocations, runs, sessions, turns, environments, auditLog, pool, registry, platform.DefaultTimeouts(), false, platform.RolloutModeOpen, repoSettings, prSessions, narvipg.NewProviderCredentialStore(pool))
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
 	}
