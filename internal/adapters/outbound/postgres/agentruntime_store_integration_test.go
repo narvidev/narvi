@@ -21,7 +21,6 @@ import (
 func TestSessionStore_CreateRecordsItsAgentRuntime(t *testing.T) {
 	ctx := context.Background()
 	pool := newTestPool(t)
-	pi := "pi"
 	for _, tc := range []struct {
 		name   string
 		store  func() *postgres.SessionStore
@@ -35,7 +34,7 @@ func TestSessionStore_CreateRecordsItsAgentRuntime(t *testing.T) {
 		{name: "configured with pi, in a transaction", store: func() *postgres.SessionStore { return postgres.NewSessionStore(pool).WithAgentRuntime(agentruntime.Pi) }, inTx: true, want: "pi"},
 		{name: "configured with opencode, the caller naming pi", store: func() *postgres.SessionStore {
 			return postgres.NewSessionStore(pool).WithAgentRuntime(agentruntime.OpenCode)
-		}, params: sqlcgen.CreateSessionParams{AgentRuntime: &pi}, want: "opencode"},
+		}, params: sqlcgen.CreateSessionParams{AgentRuntime: "pi"}, want: "opencode"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			params := tc.params
@@ -58,8 +57,8 @@ func TestSessionStore_CreateRecordsItsAgentRuntime(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if read.AgentRuntime == nil || *read.AgentRuntime != tc.want {
-				t.Fatalf("agent_runtime = %v, want %q", read.AgentRuntime, tc.want)
+			if read.AgentRuntime != tc.want {
+				t.Fatalf("agent_runtime = %q, want %q", read.AgentRuntime, tc.want)
 			}
 		})
 	}

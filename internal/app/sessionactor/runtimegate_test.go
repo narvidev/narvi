@@ -30,22 +30,20 @@ func testRuntimeOffer(t *testing.T, def agentruntime.Name, piModel string) agent
 
 // TestAssembleSessionConfig_AgentRuntime: SESSION_CONFIG names the
 // session's runtime and pi's default model for a pi session only; an
-// OpenCode session's document, whether its row names OpenCode or predates
-// the column, carries no agentRuntime key at all, as from every control
-// plane before it, and every document decodes through the contract's own
-// generated type.
+// OpenCode session's document carries no agentRuntime key at all, as from
+// every control plane before it, and every document decodes through the
+// contract's own generated type.
 func TestAssembleSessionConfig_AgentRuntime(t *testing.T) {
 	t.Parallel()
 	const model = "anthropic/claude-haiku-4-5"
 	for _, tc := range []struct {
 		name      string
-		runtime   *string
+		runtime   string
 		wantPi    bool
 		wantModel string
 	}{
-		{name: "a session created before the column"},
-		{name: "an opencode session", runtime: strPtr("opencode")},
-		{name: "a pi session", runtime: strPtr("pi"), wantPi: true, wantModel: model},
+		{name: "an opencode session", runtime: "opencode"},
+		{name: "a pi session", runtime: "pi", wantPi: true, wantModel: model},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -85,14 +83,13 @@ func TestRefuseIfRuntimeUnconfigured(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name        string
-		runtime     *string
+		runtime     string
 		model       string
 		wantRefused bool
 	}{
-		{name: "pi without a default model", runtime: strPtr("pi"), wantRefused: true},
-		{name: "pi with a default model", runtime: strPtr("pi"), model: "anthropic/claude-haiku-4-5"},
-		{name: "opencode without a default model", runtime: strPtr("opencode")},
-		{name: "a session created before the column", runtime: nil},
+		{name: "pi without a default model", runtime: "pi", wantRefused: true},
+		{name: "pi with a default model", runtime: "pi", model: "anthropic/claude-haiku-4-5"},
+		{name: "opencode without a default model", runtime: "opencode"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -120,7 +117,7 @@ func TestRefuseIfRuntimeUnconfigured(t *testing.T) {
 // TestTurnRuntime_FromTheControlPlanesPin: a turn records its session's
 // runtime and the version this binary pins for it -- the configured
 // OpenCode version (Load's default when unset), pi's from its embedded pin
-// -- and a session created before the column records OpenCode.
+// -- and a name this release does not know is recorded as it stands.
 func TestTurnRuntime_FromTheControlPlanesPin(t *testing.T) {
 	t.Parallel()
 	pin, err := piruntime.Pin()
@@ -129,16 +126,15 @@ func TestTurnRuntime_FromTheControlPlanesPin(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name        string
-		runtime     *string
+		runtime     string
 		configured  string
 		wantName    string
 		wantVersion *string
 	}{
-		{name: "a session created before the column", wantName: "opencode", configured: "1.17.99", wantVersion: strPtr("1.17.99")},
-		{name: "opencode, configured", runtime: strPtr("opencode"), configured: "1.17.99", wantName: "opencode", wantVersion: strPtr("1.17.99")},
-		{name: "opencode, unset", runtime: strPtr("opencode"), wantName: "opencode", wantVersion: strPtr(platform.DefaultOpenCodeRuntimeVersion())},
-		{name: "pi", runtime: strPtr("pi"), configured: "1.17.99", wantName: "pi", wantVersion: strPtr(pin.PiVersion)},
-		{name: "a runtime this release does not know", runtime: strPtr("nonesuch"), wantName: "nonesuch"},
+		{name: "opencode, configured", runtime: "opencode", configured: "1.17.99", wantName: "opencode", wantVersion: strPtr("1.17.99")},
+		{name: "opencode, unset", runtime: "opencode", wantName: "opencode", wantVersion: strPtr(platform.DefaultOpenCodeRuntimeVersion())},
+		{name: "pi", runtime: "pi", configured: "1.17.99", wantName: "pi", wantVersion: strPtr(pin.PiVersion)},
+		{name: "a runtime this release does not know", runtime: "nonesuch", wantName: "nonesuch"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
