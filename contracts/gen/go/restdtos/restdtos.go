@@ -12887,6 +12887,15 @@ type Session struct {
 	// -- reused here rather than a third near-identical inline copy.
 	Repos []AutomationReposElem `json:"repos" yaml:"repos" mapstructure:"repos"`
 
+	// The agent runtime this session runs on (technical plan §45.3,
+	// sessions.agent_runtime), resolved once when the session is created and never
+	// changed: the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT) for
+	// every session today. Every session has one: a session created before migration
+	// 000190 ran on OpenCode and reads as opencode (migration 000191). A pattern, not
+	// an enum, as TurnFacts.runtimeName, so a runtime added or removed changes no
+	// schema; this release's runtimes are opencode and pi.
+	Runtime string `json:"runtime" yaml:"runtime" mapstructure:"runtime"`
+
 	// Matches Postgres sandbox_status exactly (migrations/000006_sandboxes.up.sql).
 	// Null when this session has no sandbox row yet (e.g. status='created', never
 	// dispatched). Populated by GET /api/sessions (list) only, sourced from a LEFT
@@ -14989,6 +14998,9 @@ func (j *Session) UnmarshalJSON(value []byte) error {
 	if _, ok := raw["repos"]; raw != nil && !ok {
 		return fmt.Errorf("field repos in Session: required")
 	}
+	if _, ok := raw["runtime"]; raw != nil && !ok {
+		return fmt.Errorf("field runtime in Session: required")
+	}
 	if _, ok := raw["sandboxStatus"]; raw != nil && !ok {
 		return fmt.Errorf("field sandboxStatus in Session: required")
 	}
@@ -15008,6 +15020,9 @@ func (j *Session) UnmarshalJSON(value []byte) error {
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9](-?[a-z0-9]){0,31}$`, string(plain.Runtime)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Runtime", `^[a-z0-9](-?[a-z0-9]){0,31}$`)
 	}
 	*j = Session(plain)
 	return nil

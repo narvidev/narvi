@@ -90,7 +90,8 @@ func TestToolOutputSchemas_ValidateRealBodies(t *testing.T) {
 		"repos": [{"name": "repo", "url": "https://example.com/repo", "branch": null}],
 		"sandboxStatus": null,
 		"buildModelId": null,
-		"buildEffort": null
+		"buildEffort": null,
+		"runtime": "opencode"
 	}`
 
 	modelCatalogBody := `{
