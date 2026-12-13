@@ -1,7 +1,7 @@
 # Narvi Individual Contributor License Agreement
 
 Thank you for your interest in contributing to Narvi (the "Project"), owned and
-maintained by Benoît LELEVÉ (the "Project Owner").
+maintained by Benoît Lelevé (the "Project Owner").
 
 This Contributor License Agreement ("Agreement") documents the rights You grant
 to the Project Owner for Your Contributions. By signing this Agreement through
