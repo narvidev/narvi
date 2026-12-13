@@ -1,51 +1,51 @@
 <title>UI Redesign — 10 Views</title>
 <style>
   :root{
-    --ground:#F2F6F5; --surface:#FFFFFF; --surface-2:#EAF0EE;
-    --ink:#17221F; --muted:#5C6B67; --faint:#8CA09A;
-    --line:#DCE5E2; --line-strong:#C4D2CD;
-    --accent:#0E7C6B; --accent-soft:#E0EFEC; --accent-ink:#0A5A4E;
-    --ok:#2E7D5B; --ok-soft:#E1F0E8;
-    --warn:#9A6B12; --warn-soft:#F5EBD6;
+    --ground:#F8FAFC; --surface:#FFFFFF; --surface-2:#F1F5F9;
+    --ink:#0B0F17; --muted:#475569; --faint:#7C8BA1;
+    --line:#E2E8F0; --line-strong:#CBD5E1;
+    --accent:#0369A1; --accent-soft:#E0F2FE; --accent-ink:#075985; --spark:#0284C7;
+    --ok:#2C7757; --ok-soft:#E1F0E8;
+    --warn:#8D6211; --warn-soft:#F5EBD6;
     --crit:#B0402F; --crit-soft:#F6E3DF;
-    --neutral:#5F6F6B; --neutral-soft:#E7ECEA;
-    --shadow:0 1px 2px rgba(23,34,31,.05),0 8px 28px rgba(23,34,31,.08);
+    --neutral:#606F85; --neutral-soft:#EEF2F6;
+    --shadow:0 1px 2px rgba(11,15,23,.05),0 8px 28px rgba(11,15,23,.08);
     --mono:"SF Mono",ui-monospace,"Cascadia Mono","JetBrains Mono",Menlo,monospace;
     --sans:"Avenir Next",Seravek,"Segoe UI",system-ui,sans-serif;
   }
   @media (prefers-color-scheme: dark){
     :root{
-      --ground:#0D1413; --surface:#151E1C; --surface-2:#1B2624;
-      --ink:#E3ECE9; --muted:#93A5A0; --faint:#667873;
-      --line:#243230; --line-strong:#32423F;
-      --accent:#3FB89F; --accent-soft:#173129; --accent-ink:#7DD8C3;
+      --ground:#0B0F17; --surface:#121926; --surface-2:#182131;
+      --ink:#E2E8F0; --muted:#94A3B8; --faint:#66768C;
+      --line:#1E293B; --line-strong:#2C3A4F;
+      --accent:#38BDF8; --accent-soft:#0C2A3D; --accent-ink:#7DD3FC; --spark:#38BDF8;
       --ok:#46B380; --ok-soft:#14291F;
       --warn:#D9A544; --warn-soft:#2E2412;
       --crit:#E06A5E; --crit-soft:#331813;
-      --neutral:#8FA09B; --neutral-soft:#1F2A28;
+      --neutral:#8B9BB0; --neutral-soft:#1C2534;
       --shadow:0 1px 2px rgba(0,0,0,.35),0 10px 32px rgba(0,0,0,.4);
     }
   }
   :root[data-theme="light"]{
-    --ground:#F2F6F5; --surface:#FFFFFF; --surface-2:#EAF0EE;
-    --ink:#17221F; --muted:#5C6B67; --faint:#8CA09A;
-    --line:#DCE5E2; --line-strong:#C4D2CD;
-    --accent:#0E7C6B; --accent-soft:#E0EFEC; --accent-ink:#0A5A4E;
-    --ok:#2E7D5B; --ok-soft:#E1F0E8;
-    --warn:#9A6B12; --warn-soft:#F5EBD6;
+    --ground:#F8FAFC; --surface:#FFFFFF; --surface-2:#F1F5F9;
+    --ink:#0B0F17; --muted:#475569; --faint:#7C8BA1;
+    --line:#E2E8F0; --line-strong:#CBD5E1;
+    --accent:#0369A1; --accent-soft:#E0F2FE; --accent-ink:#075985; --spark:#0284C7;
+    --ok:#2C7757; --ok-soft:#E1F0E8;
+    --warn:#8D6211; --warn-soft:#F5EBD6;
     --crit:#B0402F; --crit-soft:#F6E3DF;
-    --neutral:#5F6F6B; --neutral-soft:#E7ECEA;
-    --shadow:0 1px 2px rgba(23,34,31,.05),0 8px 28px rgba(23,34,31,.08);
+    --neutral:#606F85; --neutral-soft:#EEF2F6;
+    --shadow:0 1px 2px rgba(11,15,23,.05),0 8px 28px rgba(11,15,23,.08);
   }
   :root[data-theme="dark"]{
-    --ground:#0D1413; --surface:#151E1C; --surface-2:#1B2624;
-    --ink:#E3ECE9; --muted:#93A5A0; --faint:#667873;
-    --line:#243230; --line-strong:#32423F;
-    --accent:#3FB89F; --accent-soft:#173129; --accent-ink:#7DD8C3;
+    --ground:#0B0F17; --surface:#121926; --surface-2:#182131;
+    --ink:#E2E8F0; --muted:#94A3B8; --faint:#66768C;
+    --line:#1E293B; --line-strong:#2C3A4F;
+    --accent:#38BDF8; --accent-soft:#0C2A3D; --accent-ink:#7DD3FC; --spark:#38BDF8;
     --ok:#46B380; --ok-soft:#14291F;
     --warn:#D9A544; --warn-soft:#2E2412;
     --crit:#E06A5E; --crit-soft:#331813;
-    --neutral:#8FA09B; --neutral-soft:#1F2A28;
+    --neutral:#8B9BB0; --neutral-soft:#1C2534;
     --shadow:0 1px 2px rgba(0,0,0,.35),0 10px 32px rgba(0,0,0,.4);
   }
 
@@ -646,11 +646,18 @@
       <nav class="sidebar" aria-label="Sessions">
         <div class="side-head">
           <span class="logo">
-            <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
-              <circle cx="9" cy="9" r="7.2" stroke="var(--accent)" stroke-width="2.1"/>
-              <circle cx="9" cy="9" r="2.6" fill="var(--accent)"/>
+            <svg role="img" aria-label="Narvi" width="82.3" height="20" viewBox="44 20 856.1 208">
+              <path fill="var(--ink)" d="M 44 228 L 44 104 A 84.0 84.0 0 0 1 212 104 L 212 228 L 184 228 L 184 104 L 171.9 69.17 L 147.66 48.0 L 108.34 48.0 L 84.1 69.17 L 72 104 L 72 228 Z"/>
+              <path fill="var(--spark)" d="M 128 75 Q 133.92 100.08 159 106 Q 133.92 111.92 128 137 Q 122.08 111.92 97 106 Q 122.08 100.08 128 75 Z"/>
+              <g fill="var(--ink)" fill-rule="evenodd" transform="translate(287 71.8) scale(2.9)">
+                <path d="M 0 36 L 0 0 L 5.4 0 L 22.6 26.8 L 22.6 0 L 28 0 L 28 36 L 22.6 36 L 5.4 9.2 L 5.4 36 Z"/>
+                <path d="M 66 0 L 82 36 L 76.1 36 L 72.3 27.2 L 59.7 27.2 L 55.9 36 L 50 36 L 66 0 Z M 66 7.8 L 61.7 22.2 L 70.3 22.2 Z"/>
+                <path d="M 104 0 L 119.5 0 C 126.8 0 131.5 4.2 131.5 10.6 C 131.5 15.8 128.3 19.6 123.1 20.8 L 132.2 36 L 125.9 36 L 117.4 21.4 L 109.4 21.4 L 109.4 36 L 104 36 Z M 109.4 5 L 109.4 16.5 L 119.1 16.5 C 123.5 16.5 126 14.2 126 10.7 C 126 7.2 123.5 5 119.1 5 Z"/>
+                <path d="M 152 0 L 158 0 L 168 28.4 L 178 0 L 184 0 L 170.7 36 L 165.3 36 Z"/>
+                <path d="M 206 0 L 211.4 0 L 211.4 36 L 206 36 Z"/>
+              </g>
             </svg>
-            narvi
+            <span class="mk" title="Decision 42">42</span>
           </span>
           <button class="newbtn">New session</button>
         </div>
@@ -1644,13 +1651,19 @@
     <div class="signin">
       <div class="authcard">
         <span class="logo">
-          <svg width="20" height="20" viewBox="0 0 18 18" fill="none" aria-hidden="true">
-            <circle cx="9" cy="9" r="7.2" stroke="var(--accent)" stroke-width="2.1"/>
-            <circle cx="9" cy="9" r="2.6" fill="var(--accent)"/>
+          <svg role="img" aria-label="Narvi" width="148.2" height="36" viewBox="44 20 856.1 208">
+            <path fill="var(--ink)" d="M 44 228 L 44 104 A 84.0 84.0 0 0 1 212 104 L 212 228 L 184 228 L 184 104 L 171.9 69.17 L 147.66 48.0 L 108.34 48.0 L 84.1 69.17 L 72 104 L 72 228 Z"/>
+            <path fill="var(--spark)" d="M 128 75 Q 133.92 100.08 159 106 Q 133.92 111.92 128 137 Q 122.08 111.92 97 106 Q 122.08 100.08 128 75 Z"/>
+            <g fill="var(--ink)" fill-rule="evenodd" transform="translate(287 71.8) scale(2.9)">
+              <path d="M 0 36 L 0 0 L 5.4 0 L 22.6 26.8 L 22.6 0 L 28 0 L 28 36 L 22.6 36 L 5.4 9.2 L 5.4 36 Z"/>
+              <path d="M 66 0 L 82 36 L 76.1 36 L 72.3 27.2 L 59.7 27.2 L 55.9 36 L 50 36 L 66 0 Z M 66 7.8 L 61.7 22.2 L 70.3 22.2 Z"/>
+              <path d="M 104 0 L 119.5 0 C 126.8 0 131.5 4.2 131.5 10.6 C 131.5 15.8 128.3 19.6 123.1 20.8 L 132.2 36 L 125.9 36 L 117.4 21.4 L 109.4 21.4 L 109.4 36 L 104 36 Z M 109.4 5 L 109.4 16.5 L 119.1 16.5 C 123.5 16.5 126 14.2 126 10.7 C 126 7.2 123.5 5 119.1 5 Z"/>
+              <path d="M 152 0 L 158 0 L 168 28.4 L 178 0 L 184 0 L 170.7 36 L 165.3 36 Z"/>
+              <path d="M 206 0 L 211.4 0 L 211.4 36 L 206 36 Z"/>
+            </g>
           </svg>
-          narvi
         </span>
-        <p>Background coding agents for your team</p>
+        <p>Autonomous coding agents for your team</p>
         <button class="ghbtn">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
             <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
@@ -1673,6 +1686,18 @@
 
   <!-- ================= DECISIONS ================= -->
   <div class="decisions">
+    <h2>Brand</h2>
+    <p class="sub">The UI takes its palette from the logo.</p>
+    <div class="dgrid">
+      <div class="dcard"><div class="dh"><span class="mk">42</span><b>One accent, and it is the logo's spark</b></div>
+        <p>The accent is the spark under the logo's keystone, and the grounds are the logo's own, so the brand
+        and the UI share one accent instead of two near-misses. The sky blue also keeps decision 1 honest:
+        <code>running</code> (accent) and <code>completed</code> (ok green) now sit two hues apart, where the
+        old teal accent blurred them into one. In the light theme, anything that carries text uses
+        <code>#0369A1</code>: white on the spark's own <code>#0284C7</code> is 4.1:1, under AA's 4.5:1, so
+        that shade stays in the logo alone.</p></div>
+    </div>
+
     <h2>Inbox (home)</h2>
     <p class="sub">The home screen routes attention — it doesn't monitor activity.</p>
     <div class="dgrid">
