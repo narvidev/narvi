@@ -216,6 +216,11 @@ func TestAutomationRuntime_ProductionRouter(t *testing.T) {
 			{"member names the default", `{"runtime":"opencode"}`, memberCookie, http.StatusForbidden, ""},
 			{"maintainer names pi", `{"runtime":"pi"}`, maintainerCookie, http.StatusForbidden,
 				"runtime `pi`: only an admin may choose a runtime other than the deployment's default; name the default to use it"},
+			// The role check comes before the runtime is resolved: a
+			// maintainer naming a runtime this release does not know learns
+			// nothing about the offer, a 403 and not a 422.
+			{"maintainer names an unknown runtime", `{"runtime":"nope"}`, maintainerCookie, http.StatusForbidden,
+				"runtime `nope`: only an admin may choose a runtime other than the deployment's default; name the default to use it"},
 			{"admin names an unknown runtime", `{"runtime":"nope"}`, adminCookie, http.StatusUnprocessableEntity, "runtime: unknown runtime `nope`"},
 			{"admin names none", `{}`, adminCookie, http.StatusBadRequest, ""},
 		} {
@@ -316,7 +321,9 @@ func TestAutomationRuntime_ProductionRouter(t *testing.T) {
 
 	// A deployment that does not offer pi refuses an admin naming it, at
 	// creation and on the runtime route, with 422, and tells an admin the
-	// default alone.
+	// default alone. A maintainer naming it gets the 403 instead, on both
+	// routes: the role check comes first, so the refusal says nothing about
+	// whether the deployment offers pi.
 	t.Run("pi_not_offered", func(t *testing.T) {
 		notOffered := buildAutomationRuntimeApp(t, pool, nil)
 		const notOfferedError = "runtime: this deployment does not offer `pi`: NARVI_PI_DEFAULT_MODEL is unset"
@@ -335,6 +342,27 @@ func TestAutomationRuntime_ProductionRouter(t *testing.T) {
 		status, got = serveJSON(t, notOffered.Router, http.MethodPut, "/api/automations/"+id+"/runtime", `{"runtime":"pi"}`, adminCookie)
 		if status != http.StatusUnprocessableEntity || got["error"] != notOfferedError {
 			t.Fatalf("put pi: status %d body %v, want 422 %q", status, got, notOfferedError)
+		}
+		// A maintainer of its own: the launch subtest demoted the shared one.
+		_, notOfferedMaintainerCookie := createRouterUser(ctx, t, pool, sqlcgen.UserRoleMaintainer)
+		for _, tc := range []struct {
+			method, path, body, want string
+		}{
+			{http.MethodPost, "/api/automations", createAutomationBody("not offered, maintainer", "pi"),
+				"runtime `pi`: only an admin may choose a runtime other than the deployment's default; omit runtime to use the default"},
+			{http.MethodPut, "/api/automations/" + id + "/runtime", `{"runtime":"pi"}`,
+				"runtime `pi`: only an admin may choose a runtime other than the deployment's default; name the default to use it"},
+		} {
+			status, got := serveJSON(t, notOffered.Router, tc.method, tc.path, tc.body, notOfferedMaintainerCookie)
+			if status != http.StatusForbidden || got["error"] != tc.want {
+				t.Fatalf("a maintainer's %s %s naming pi where it is not offered: status %d body %v, want 403 %q", tc.method, tc.path, status, got, tc.want)
+			}
+		}
+		if stored := storedAutomationRuntimes(ctx, t, pool, "not offered, put"); len(stored) != 1 || stored[0] != "opencode" {
+			t.Fatalf("after the refusals: stored %v, want opencode, unchanged", stored)
+		}
+		if stored := storedAutomationRuntimes(ctx, t, pool, "not offered, maintainer"); len(stored) != 0 {
+			t.Fatalf("a maintainer's refused create stored %v", stored)
 		}
 		status, got = serveJSON(t, notOffered.Router, http.MethodGet, "/api/agent-runtimes", "", adminCookie)
 		if runtimes, _ := got["runtimes"].([]any); status != http.StatusOK || len(runtimes) != 1 || runtimes[0] != "opencode" {

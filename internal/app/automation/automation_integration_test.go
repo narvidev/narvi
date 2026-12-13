@@ -17,6 +17,7 @@ import (
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/automation"
+	"github.com/narvidev/narvi/internal/app/credentialscope"
 	"github.com/narvidev/narvi/internal/app/sessionactor"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	domainautomation "github.com/narvidev/narvi/internal/domain/automation"
@@ -57,6 +58,13 @@ func newFixture(t *testing.T) *testFixture {
 // §45.3); nil is the built-in offer, OpenCode alone.
 func newFixtureOffering(t *testing.T, offer *agentruntime.Offer) *testFixture {
 	t.Helper()
+	return newFixtureWith(t, offer, nil)
+}
+
+// newFixtureWith is newFixtureOffering whose engine's launch check reads
+// provider credentials through credentials; nil is the real store.
+func newFixtureWith(t *testing.T, offer *agentruntime.Offer, credentials credentialscope.CandidateLister) *testFixture {
+	t.Helper()
 	pool := automation.IntegrationTestPool(t)
 	ctx := context.Background()
 
@@ -93,7 +101,10 @@ func newFixtureOffering(t *testing.T, offer *agentruntime.Offer) *testFixture {
 	// entitlement gate admits them exactly like it would a real,
 	// previously-mentioned repo.
 	prSessions := narvipg.NewGitHubPRSessionStore(pool)
-	engine, err := automation.NewEngine(automations, invocations, runs, sessions, turns, environments, auditLog, pool, registry, platform.DefaultTimeouts(), false, platform.RolloutModeOpen, repoSettings, prSessions, narvipg.NewProviderCredentialStore(pool))
+	if credentials == nil {
+		credentials = narvipg.NewProviderCredentialStore(pool)
+	}
+	engine, err := automation.NewEngine(automations, invocations, runs, sessions, turns, environments, auditLog, pool, registry, platform.DefaultTimeouts(), false, platform.RolloutModeOpen, repoSettings, prSessions, credentials)
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
 	}

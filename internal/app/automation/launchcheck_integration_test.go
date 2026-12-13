@@ -4,6 +4,7 @@ package automation_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/app/automation"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	domainautomation "github.com/narvidev/narvi/internal/domain/automation"
 )
@@ -234,5 +236,109 @@ func TestAutomationLaunch_RefusedBeforeAnySandbox(t *testing.T) {
 				t.Fatalf("consecutive failures %d, want 1: the refusal counts one strike", after.ConsecutiveFailures)
 			}
 		})
+	}
+}
+
+// createAutomationOn inserts an automation named name whose one target is
+// repo, which nothing makes known (no github_pr_sessions row): a target
+// the repository entitlement refuses.
+func (f *testFixture) createAutomationOn(t *testing.T, name, repo string) (sqlcgen.Automation, []domainautomation.Target) {
+	t.Helper()
+	targets := []domainautomation.Target{{Name: repo, URL: "https://github.com/" + repo}}
+	reposJSON, err := automation.MarshalTargets(targets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := "do the thing"
+	row, err := f.automations.Create(context.Background(), sqlcgen.CreateAutomationParams{
+		Name: name, Prompt: &prompt, Repos: reposJSON,
+		TriggerType: sqlcgen.AutomationTriggerTypeManual, TriggerConfig: []byte("{}"), EnvVars: []byte("[]"),
+	})
+	if err != nil {
+		t.Fatalf("create automation: %v", err)
+	}
+	return row, targets
+}
+
+// entitlementDenials counts the repository entitlement's denial audit rows
+// for repo: what resolving it writes when it refuses the repository.
+func (f *testFixture) entitlementDenials(t *testing.T, repo string) int {
+	t.Helper()
+	var n int
+	if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'session.repo_entitlement_denied' AND resource_id = $1`, repo).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestAutomationLaunch_CheckedBeforeTheRepositoryEntitlement: the launch
+// check runs before the run's repository entitlement is resolved. On a
+// target the entitlement refuses, an automation pinned to a runtime the
+// deployment does not offer fails with runtime_unconfigured, and the
+// entitlement is never resolved for it (no denial is audited). The
+// control, the same target on the default runtime, fails with no reason
+// and a denial audited: the entitlement does refuse that target, so its
+// absence above is the check coming first.
+func TestAutomationLaunch_CheckedBeforeTheRepositoryEntitlement(t *testing.T) {
+	f := newFixture(t)
+	nonce := time.Now().UnixNano()
+
+	refusedRepo := fmt.Sprintf("acme/unentitled-refused-%d", nonce)
+	auto, targets := f.createAutomationOn(t, fmt.Sprint("unentitled, refused runtime ", nonce), refusedRepo)
+	f.pinAutomation(t, auto.ID, "pi", pgtype.UUID{})
+	_, run := f.fireOnce(t, auto, targets)
+	if run.Status != sqlcgen.AutomationRunStatusFailed || run.SessionID.Valid || run.FailureReason == nil || *run.FailureReason != string(domainautomation.LaunchRuntimeUnconfigured) {
+		t.Fatalf("run status %s session %v reason %v; want failed with no session and reason runtime_unconfigured", run.Status, run.SessionID.Valid, run.FailureReason)
+	}
+	if n := f.entitlementDenials(t, refusedRepo); n != 0 {
+		t.Fatalf("entitlement denials audited for %s: %d, want none: the launch check refused the run before the entitlement was resolved", refusedRepo, n)
+	}
+
+	controlRepo := fmt.Sprintf("acme/unentitled-control-%d", nonce)
+	control, controlTargets := f.createAutomationOn(t, fmt.Sprint("unentitled, default runtime ", nonce), controlRepo)
+	_, controlRun := f.fireOnce(t, control, controlTargets)
+	if controlRun.Status != sqlcgen.AutomationRunStatusFailed || controlRun.SessionID.Valid || controlRun.FailureReason != nil {
+		t.Fatalf("control run status %s session %v reason %v; want failed with no session and no reason", controlRun.Status, controlRun.SessionID.Valid, controlRun.FailureReason)
+	}
+	if n := f.entitlementDenials(t, controlRepo); n != 1 {
+		t.Fatalf("entitlement denials audited for the control %s: %d, want 1", controlRepo, n)
+	}
+}
+
+// failingCredentials is a provider credential lister whose every read
+// fails.
+type failingCredentials struct{}
+
+func (failingCredentials) ListForResolution(context.Context, []string, *string, *string) ([]sqlcgen.ProviderCredential, error) {
+	return nil, errors.New("provider_credentials unreadable")
+}
+
+// TestAutomationLaunch_ACredentialReadThatFailsIsNoVerdict: when the
+// launch check cannot read the credentials the target resolves, the run
+// neither launches nor records a reason it does not know: it fails with
+// no session and failure_reason NULL, its invocation fails, and one strike
+// is counted, as for any run that could not create its session.
+func TestAutomationLaunch_ACredentialReadThatFailsIsNoVerdict(t *testing.T) {
+	ctx := context.Background()
+	f := newFixtureWith(t, launchTestOffer(t, launchTestOpenAIModel, nil), failingCredentials{})
+	auto, targets := f.createAutomation(t, fmt.Sprint("credentials unreadable ", time.Now().UnixNano()), 1)
+	f.pinAutomation(t, auto.ID, "pi", pgtype.UUID{})
+	inv, run := f.fireOnce(t, auto, targets)
+	if run.Status != sqlcgen.AutomationRunStatusFailed || run.SessionID.Valid || run.FailureReason != nil {
+		t.Fatalf("run status %s session %v reason %v; want failed with no session and no reason", run.Status, run.SessionID.Valid, run.FailureReason)
+	}
+	closed, err := f.invocations.Get(ctx, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closed.Status != sqlcgen.AutomationInvocationStatusFailed {
+		t.Fatalf("invocation status %s, want failed", closed.Status)
+	}
+	after, err := f.automations.Get(ctx, auto.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ConsecutiveFailures != 1 {
+		t.Fatalf("consecutive failures %d, want 1", after.ConsecutiveFailures)
 	}
 }
