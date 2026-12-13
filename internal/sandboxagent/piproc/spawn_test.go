@@ -369,14 +369,21 @@ func TestSpawn_NotReady(t *testing.T) {
 		t.Run(tt.mode, func(t *testing.T) {
 			f := newFixture(t)
 			started := time.Now()
-			// A pi that exited on its own leaves the supervisor waiting
-			// out the grace for its descendants.
-			p, _, _, err := spawnFake(t, f, tt.mode, func(cfg *Config) { cfg.Timeouts.StopGrace = time.Second })
+			// The stop grace bounds a refused pi's time between SIGTERM
+			// and SIGKILL, and Stop's read of its output.
+			var reaperExit time.Duration
+			p, _, _, err := spawnFake(t, f, tt.mode, func(cfg *Config) {
+				cfg.Timeouts.StopGrace = time.Second
+				reaperExit = cfg.Timeouts.ReaperExit
+			})
 			if err == nil || p != nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("Spawn = %v, %v; want an error naming %q", p, err, tt.want)
 			}
-			if took := time.Since(started); took > 20*time.Second {
-				t.Errorf("Spawn took %s to fail", took)
+			// A pi that ends at start, or is refused, fails Spawn once its
+			// reaper has exited: well inside the reaper-exit bound, which
+			// only a reaper that does not exit waits out.
+			if took := time.Since(started); took >= reaperExit/2 {
+				t.Errorf("Spawn took %s to fail, want well under the reaper-exit bound %s", took, reaperExit)
 			}
 		})
 	}
@@ -536,5 +543,51 @@ func TestKill_EndsTheReaper(t *testing.T) {
 	_ = p.Stop(context.Background())
 	if err := p.Kill(); err != nil {
 		t.Errorf("Kill after the exit: %v", err)
+	}
+}
+
+// TestStop_ReaperExitsOnItsOwn: a reaper that exits on its own after Stop
+// saw it running, before the supervisor stops it, ends Stop at its exit,
+// well inside the reaper-exit bound the supervisor otherwise waits out for
+// a leader it finds already gone.
+func TestStop_ReaperExitsOnItsOwn(t *testing.T) {
+	tests := []struct {
+		name string
+		// exit makes the reaper exit without Stop.
+		exit func(p *Process)
+	}{
+		{"pi ends at its input's end", func(p *Process) { _ = p.stdin.Close() }},
+		{"Kill lands", func(p *Process) { _ = p.Kill() }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			p, _, _, err := spawnFake(t, f, "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bound := p.timeouts.ReaperExit
+			exitedFirst := false
+			previous := beforeReaperStop
+			t.Cleanup(func() { beforeReaperStop = previous })
+			beforeReaperStop = func(p *Process) {
+				tt.exit(p)
+				ctx, cancel := context.WithTimeout(context.Background(), bound/2)
+				defer cancel()
+				_, err := p.proc.Wait(ctx)
+				exitedFirst = err == nil
+			}
+			started := time.Now()
+			if err := p.Stop(context.Background()); err != nil {
+				t.Errorf("Stop = %v", err)
+			}
+			took := time.Since(started)
+			if !exitedFirst {
+				t.Fatal("the reaper did not exit on its own before the supervisor's stop")
+			}
+			if took >= bound/2 {
+				t.Errorf("Stop took %s, want well under the reaper-exit bound %s", took, bound)
+			}
+		})
 	}
 }
