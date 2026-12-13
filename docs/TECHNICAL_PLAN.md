@@ -266,6 +266,13 @@ type AgentRuntime interface {
   attribute exported from them, is an enum, an identifier bound by a pattern, a uuid or a hash:
   never a prompt, a response, a file's content, a tool's input or output, a secret or a skill's
   description.
+- **The fingerprint's version and digest are stated, never defaulted (amendment, Phase 26, Step
+  298).** Every agent reports the binary version `dev` and the image digest `unknown` today, since
+  nothing sets `NARVI_AGENT_VERSION` or `NARVI_IMAGE_DIGEST`. The version becomes the binary's own,
+  compiled in by the image build, never read from what a sandbox is told (§35.5b's rule). An image
+  cannot carry its own digest, so the digest becomes the one named by the reference the gen was
+  booted from, stated by the control plane in SESSION_CONFIG (§6.4); a restore, or a reference that
+  names no digest, still reports `unknown`.
 
 ### 5.4 Timeout hierarchy (single source: `platform/timeouts.go`)
 One struct, validated at boot with the invariant chain asserted in a unit test:
@@ -578,6 +585,12 @@ A repository's Agent Skills linted, delivered to a session only by Narvi, measur
 Step 267's bench, and recorded on the turn with no content (D-16 to D-19).
 *Exit: as the implementation plan's Phase 25 milestone states.*
 
+**Phase 26: Adopted on 2026-12-13 (Steps 297-298; additive)**
+Two gaps a comparison of the mockups with the shipped product found: the Code review view's header
+shows the why-line and the blockers the posted comment shows, and the sandbox fingerprint names the
+agent's build and the image it booted.
+*Exit: as the implementation plan's Phase 26 milestone states.*
+
 ## 11. Working conventions for the implementing agent
 
 - Never put I/O, `time.Now()`, or randomness in `/internal/domain` — inject `Clock`/`IDGen`.
@@ -605,7 +618,7 @@ Design mockups of the nine views exist (decision inbox/home, session workspace, 
 5. **Settings**: sectioned nav (general, environments, members & access, secrets, integrations, models, prompt templates, image builds). Environments: ordered repo cards with prebuilt-image status (fingerprint, build duration, drift-check countdown, failed-rebuild state showing backoff + base-image fallback + reason), and a sentinel auto-fix toggle (per repo, off by default, §17). Members & access (§13): role management per member, linked-identity chips (github/slack/linear with pending + resend), audit-log view. Secrets: table with scope chips and per-target resolution display (order: automation → environment → repo → global, "this value wins"). Prompt templates: versioned classifier templates, editable, assembled-prompt preview, shadow-mode divergence metric + Activate.
 6. **Analytics**: my-sessions/all + date-range filters; KPI tiles (sessions, success rate, **false failures** = watchdog kills later proven alive with target 0, cost + median per session, boot p95 with sparkline); sessions-per-day stacked by outcome (status colors, legend + hover, 2px spacers); cost-by-model horizontal bars; Review finding outcomes (accepted/rebutted/dismissed — fed by §21's read model; precision computed only over definitively-resolved findings, dismiss-rate reported separately); top typed failure reasons linked to sessions.
 7. **Sign-in** (§13.1): "Continue with GitHub" primary + "Continue with SSO (OIDC)" secondary; identity auto-link status panel (github/slack verified, linear pending with in-channel link); allowlist note; mention that the GitHub token also drives PR attribution.
-8. **Decision inbox — the home view** (§16): sectioned queue (Ready to merge / Needs your review / Awaiting your approval / Needs attention) with per-row inline actions (Merge, Open review, Approve & build, Assign to engineering, Resume), assignment provenance printed on every row, age with stale highlighting, repo filter only (the inbox is inherently scoped to the signed-in user — a "Mine" filter there would be redundant), median time-to-decision in the toolbar. Sessions list becomes the second tab.
+8. **Decision inbox — the home view** (§16): sectioned queue (Ready to merge / Needs your review / Awaiting your approval / Needs attention) with per-row inline actions: Merge on a ready-to-merge row, and on a needs-review row that an acceptance or the base branch's required checks let through; Open review on a needs-review row, or Open release review on a release cut, when its review session is known, and Open on GitHub otherwise; Open on GitHub on a handoff row (§14.4), its only action, since no endpoint assigns a handoff to engineering (Step 124 left "Assign to engineering" unbuilt: the domain has no engineering queue for it to target); Approve & build on a plan, or Open when its text was cut on its way from the sandbox; Resume on a failed session or an auto-paused automation; and a dead-lettered delivery shows its last error. Assignment provenance printed on every row, age with stale highlighting, repo filter only (the inbox is inherently scoped to the signed-in user — a "Mine" filter there would be redundant), median time-to-decision in the toolbar. Sessions list becomes the second tab.
 9. **Release review** (§15): manifest table of constituent PRs (review state, CI at merge SHA, flags for admin overrides / red-at-merge / unreviewed reverts), aggregate-diff trigger banner showing why the conditional pass fired, composition findings with Block release / Acknowledge & ship actions.
 
 ### 12.3 UX items to land with the UI
@@ -624,22 +637,45 @@ running it from a directory where no copy of the SPA existed on disk.
 
 But **the first clause of this definition cannot be met as written**, and pretending otherwise would
 be the exact defect this codebase spends most of its effort on. §12.2's inventory was written as a
-description of the finished product, and a substantial part of it names data that no backend
-component computes: there is no platform-wide analytics rollup, no composition-review pass, no
-structured plan schema, no persisted sandbox fingerprint, no automation run-health aggregate, and no
-wire field for four of the review readout's own listed contents. A screen cannot be "built to the
-mockup" when the mockup draws a number the system does not have.
+description of the finished product, and when the review ran a substantial part of it named data
+that no backend component computed: there was no platform-wide analytics rollup, no
+composition-review pass, no structured plan schema, no persisted sandbox fingerprint, no automation
+run-health aggregate, and no wire field for four of the review readout's own listed contents. A
+screen cannot be "built to the mockup" when the mockup draws a number the system does not have.
 
-Every one of those is filed as a named gap rather than faked, and **every affected screen says on
-screen what it cannot show** — "not available yet", "not tracked here", "not reported yet" — which
-is the behaviour this project requires and the reason those Steps shipped correctly without them.
+Every one of those was filed as a named gap rather than faked (Phase 11), and **every affected
+screen said on screen what it could not show** ("not available yet", "not tracked here", "not
+reported yet"), which is the behaviour this project requires and the reason those Steps shipped
+correctly without them.
+
+**All six have shipped since.** The platform-wide rollup behind Analytics' five KPI tiles and three
+of its charts (Step 120, `internal/app/platformanalytics`); the review readout's four fields:
+session reuse, visual-QA status, the sentinel fix and handoff readiness (Step 122,
+`internal/adapters/inbound/httpapi/reviewreadout.go`); the automations' run-health ratio, computed
+per request from `automation_runs` (Step 123); the composition pass, dispatched, with its Block
+release and Acknowledge & ship actions (Step 125, `internal/app/releasereview/compositiondispatch.go`);
+the structured plan document (Step 126, `internal/domain/plan/structured.go`); and the sandbox's
+fingerprint, persisted on `sandboxes` from each gen's `ready` (Step 127, migration `000120`). What
+is still missing:
+
+- the fingerprint's two values: nothing sets `NARVI_AGENT_VERSION` or `NARVI_IMAGE_DIGEST`
+  (`internal/sandboxagent/boot/config.go`), so every gen reports `dev` and `unknown` and the rail
+  reads "dev · img unknown" (Step 298);
+- the readout's header: the why-line and the blockers that raised the class are on the posted
+  comment only, so the Code review view shows the class and the risk alone (Step 297);
+- Analytics' my-sessions/all and date-range filters and the boot p95 sparkline: the rollup reads one
+  platform-wide window, `PlatformAnalyticsWindow` (30 days, `internal/platform/timeouts.go`), and no
+  row names them yet.
 
 Two corrections to §12.2 itself, which the review surfaced. Item 2's "risk-map verdict table (area ×
 severity × assessment) editable by maintainers" is **superseded by §26.1**, which deliberately
 replaces that table with a header risk badge plus prose digest sections; the shipped screen matches
 §26.1, so this is a stale inventory line, not a gap — though §26.1 does not restore the
-"editable by maintainers" capability, and no edit path exists. Item 7's SSO/OIDC secondary is built
-but unconfigurable by design, which is a deliberate posture rather than an omission.
+"editable by maintainers" capability, and no edit path exists. Item 7's SSO/OIDC secondary was
+built disabled, and §41.3 (Step 164) superseded that posture: OIDC is a second sign-in provider,
+configured by `NARVI_OIDC_ISSUER`, `NARVI_OIDC_CLIENT_ID` and `NARVI_OIDC_CLIENT_SECRET` (all or none,
+validated at boot); when they are set the button is a live link to `/auth/oidc/login`, and when
+they are unset it stays disabled and says SSO becomes available once configured.
 
 The honest reading of this phase's exit: the UI is complete against what the system can actually
 answer, and §12.2 remains the record of what it should eventually answer.
@@ -899,7 +935,7 @@ The mock is a **versioned repo artifact**, authored once and reviewed like code 
 **Drift detection**: extend the image-build fingerprint/staleness mechanism (§8.5-note, same PR scope as image builds) to also fingerprint `contracts/api/*`. If a real backend endpoint changes without the contract being updated, this doesn't block anything — it feeds the handoff sentinel (§14.4).
 
 ### 14.4 Handoff to engineering
-On PR creation from a scoped session (§14.1), `domain/review` (§8.2) runs a **handoff-readiness sentinel** alongside or instead of a normal risk verdict: it reports which endpoints the prototype calls that have no entry in `contracts/api/*`, and any backend-adjacent TODOs the agent left behind.
+On PR creation from a scoped session (§14.1), `domain/review` (§8.2) runs a **handoff-readiness sentinel** alongside or instead of a normal risk verdict: it reports whether the repository's backend has drifted from its declared contract, one flag for the whole repository (the repository moved since its last recorded snapshot, taken when a session spawns or restores, while its `contracts/api/*` fingerprint did not, §14.3, `contractdrift.HasDrifted`), never a per-endpoint list, which nothing in the pipeline can see; and the TODO and FIXME markers the pull request's added lines introduce, each listed by file and line in the posted comment. `handoff_sentinel_runs` records the flag and the marker count (`contract_drift_flagged`, `todo_count`, migration `000123`), which is what the Code review view shows (design decision 11, `docs/design/mockups.html`).
 
 - **v1 (ship first, cheap)**: auto-apply a `handoff` label + post the sentinel's summary as a PR comment; optionally open a linked Linear/GitHub issue assigned to an engineering queue.
 - **v2 (only if handoff volume justifies it)**: a "Send to engineering" action spawns a **child session** (existing mechanism — `parent_session_id`/`spawn_depth`, max depth 2) in a full-access Environment, pre-loaded with the prototype diff + sentinel summary, started directly in **plan mode** (§8.1) so an engineer approves an implementation plan instead of starting from a blank prompt.
@@ -2538,8 +2574,12 @@ The rendered verdict is restructured to front-load the decision:
 4. **"Risks to the stack"** — blast radius in the existing fixed vocabulary (`BlastRadius []Tag`,
    Step 45); coupling and deployment risks (migrations, multi-phase deploys, image rebuilds);
    reversibility; and — explicitly — what was **not** verified (honest limits).
-5. **Collapsed appendix**: findings, coverage, docs-drift, worth-a-look — retained intact, demoted
-   to supporting evidence.
+5. **Collapsed appendix**: findings, coverage, docs-drift, retained intact and demoted to supporting
+   evidence. (A fourth entry, "worth-a-look", was dropped on 2026-12-13: no verdict field, review
+   prompt or renderer ever carried it, so it named nothing. The appendix the server renders holds
+   the test coverage, the docs drift, the files changed, the findings this verdict reported, its
+   unverified counter-review additions, and the findings still open from earlier reviews,
+   `RenderVerdictComment`, `internal/domain/reviewpost/rendercomment.go`.)
 
 **Typed fields, never markers.** All of this rides the verdict-posting tool's structured payload
 (Step 47): `Digest{Summary, ArchDecisions []ArchDecision{Decision, RejectedAlternative,
@@ -2612,6 +2652,22 @@ first in the verdict's transaction, so the later post counts the earlier one's f
 serializes verdict posts for one pull request and nothing else. Every open finding counts, shadow-era
 ones included; a comment delivered live quotes only those a live verdict has reported (§30.8). The
 decisions are recorded in `docs/DECISIONS.md`.
+
+**Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the
+blockers.** Item 1's header is complete only on the posted comment. The why-line
+(`PostReviewVerdictRequest.summary`) is stored nowhere, `review_verdicts` having no column for it,
+and the blockers are not persisted (the Step 200 amendment above), so `ReviewReadoutVerdict` carries
+neither and the Code review view (`web/src/session/CodeReviewView.tsx`) shows the class and risk
+chips alone. Step 297 stores both on the verdict, in the verdict's own insert: the why-line as the
+reviewer wrote it, and the blockers as the `ShippableAssessment` that computed the stored class
+holds them (each its input, its value and the level it alone forces), so a stored class and its
+stored blockers cannot disagree. Once it ships, the Step 200 amendment's "the blockers are not
+persisted" no longer holds; what still holds is that no gate reads them: auto-approval, auto-merge
+and the decision inbox read what they read before, and the two values are display data. A verdict
+stored before reads both as not recorded, never backfilled from the posted comment, which is never
+parsed back (Step 45). `ReviewReadoutVerdict` serves them, a MINOR `/contracts` change, and the
+view's header shows them where item 1 puts them: the why-line beside the risk badge, and the
+blockers under the class with the lead-in that marks them as the server's decision.
 
 ### 26.2 Description adequacy: does the PR tell the truth? (Step 67)
 
