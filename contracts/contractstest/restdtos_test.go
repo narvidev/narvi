@@ -1446,6 +1446,8 @@ func TestAutomationRoundTrip(t *testing.T) {
 			ArtifactSummary:       restdtos.AutomationArtifactSummary(&artifactSummary),
 			// §40.1: a cap the automation sets for every session it creates.
 			SessionSpendCapUsd: restdtos.AutomationSessionSpendCapUsd(&spendCap),
+			// §45.3: the runtime every run launches on, required.
+			Runtime: "pi",
 		})
 	})
 
@@ -1476,6 +1478,7 @@ func TestAutomationRoundTrip(t *testing.T) {
 			// null rather than dispatching to the wrapper's UnmarshalJSON.
 			LastRunStatus:   nil,
 			ArtifactSummary: nil,
+			Runtime:         "opencode",
 		})
 	})
 
@@ -1495,6 +1498,7 @@ func TestAutomationRoundTrip(t *testing.T) {
 			TriggerConfig:         json.RawMessage(`{}`),
 			EnvVars:               []restdtos.AutomationEnvVarElem{},
 			SandboxMockConfigured: false,
+			Runtime:               "opencode",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -1617,4 +1621,50 @@ func TestSessionActivityRoundTrip(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestAutomationRuntimeRoundTrip (technical plan §45.3, contracts 1.41.0):
+// an automation's runtime, the runtime a create may name and the runtime
+// route's body, a run's failure reason -- each launch check refusal, and
+// none -- and the runtimes a caller may name, each through the schema and
+// back.
+func TestAutomationRuntimeRoundTrip(t *testing.T) {
+	createdAt := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	t.Run("Automation", func(t *testing.T) {
+		roundTrip(t, compileSchema(t, restDTOsSchemaPath, "#/$defs/Automation"), restdtos.Automation{
+			Id: testSessionID, Name: "nightly audit", Repos: []restdtos.AutomationReposElem{{Name: "widgets", Url: "https://github.com/acme/widgets"}},
+			Status: restdtos.AutomationStatusActive, CreatedAt: createdAt, UpdatedAt: createdAt,
+			TriggerType: restdtos.AutomationTriggerTypeManual, TriggerConfig: json.RawMessage(`{}`), EnvVars: []restdtos.AutomationEnvVarElem{},
+			Runtime: "pi",
+		})
+	})
+	t.Run("CreateAutomationRequest", func(t *testing.T) {
+		runtime := "pi"
+		roundTrip(t, compileSchema(t, restDTOsSchemaPath, "#/$defs/CreateAutomationRequest"), restdtos.CreateAutomationRequest{
+			Name: "nightly audit", Repos: []restdtos.AutomationReposElem{{Name: "widgets", Url: "https://github.com/acme/widgets"}},
+			TriggerType: restdtos.CreateAutomationRequestTriggerTypeManual, Runtime: &runtime,
+		})
+	})
+	t.Run("UpdateAutomationRuntimeRequest", func(t *testing.T) {
+		roundTrip(t, compileSchema(t, restDTOsSchemaPath, "#/$defs/UpdateAutomationRuntimeRequest"), restdtos.UpdateAutomationRuntimeRequest{Runtime: "opencode"})
+	})
+	t.Run("AgentRuntimesResponse", func(t *testing.T) {
+		roundTrip(t, compileSchema(t, restDTOsSchemaPath, "#/$defs/AgentRuntimesResponse"), restdtos.AgentRuntimesResponse{DefaultRuntime: "opencode", Runtimes: []string{"opencode", "pi"}})
+	})
+	runSchema := compileSchema(t, restDTOsSchemaPath, "#/$defs/AutomationRun")
+	run := func(reason *restdtos.AutomationRunFailureReason) restdtos.AutomationRun {
+		return restdtos.AutomationRun{
+			Id: testSessionID, InvocationId: testSessionID, AutomationId: testSessionID,
+			Target: restdtos.AutomationReposElem{Name: "widgets", Url: "https://github.com/acme/widgets"},
+			Status: restdtos.AutomationRunStatusFailed, StartedAt: createdAt, FailureReason: reason,
+		}
+	}
+	for _, reason := range []string{"runtime_unknown", "runtime_unconfigured", "runtime_capability", "runtime_model"} {
+		t.Run("AutomationRun/"+reason, func(t *testing.T) {
+			roundTrip(t, runSchema, run(&restdtos.AutomationRunFailureReason{Value: reason}))
+		})
+	}
+	t.Run("AutomationRun/none", func(t *testing.T) {
+		roundTrip(t, runSchema, run(nil))
+	})
 }
