@@ -423,6 +423,18 @@ func TestAuthorize_ExhaustiveMatrix(t *testing.T) {
 		{"member cannot manage the platform switches even if ownedOrJoined", authz.RoleMember, authz.ActionManagePlatformSwitches, true, false},
 		{"viewer cannot manage the platform switches", authz.RoleViewer, authz.ActionManagePlatformSwitches, false, false},
 		{"viewer cannot manage the platform switches even if ownedOrJoined", authz.RoleViewer, authz.ActionManagePlatformSwitches, true, false},
+
+		// Row 8 (§13.3's admin row, §45.3, as the owner answered it):
+		// naming a runtime other than the deployment's default at a
+		// session's creation -- admin only, never widened by ownership.
+		{"admin chooses an agent runtime", authz.RoleAdmin, authz.ActionChooseAgentRuntime, false, true},
+		{"admin chooses an agent runtime if ownedOrJoined", authz.RoleAdmin, authz.ActionChooseAgentRuntime, true, true},
+		{"maintainer cannot choose an agent runtime", authz.RoleMaintainer, authz.ActionChooseAgentRuntime, false, false},
+		{"maintainer cannot choose an agent runtime even if ownedOrJoined", authz.RoleMaintainer, authz.ActionChooseAgentRuntime, true, false},
+		{"member cannot choose an agent runtime", authz.RoleMember, authz.ActionChooseAgentRuntime, false, false},
+		{"member cannot choose an agent runtime even if ownedOrJoined", authz.RoleMember, authz.ActionChooseAgentRuntime, true, false},
+		{"viewer cannot choose an agent runtime", authz.RoleViewer, authz.ActionChooseAgentRuntime, false, false},
+		{"viewer cannot choose an agent runtime even if ownedOrJoined", authz.RoleViewer, authz.ActionChooseAgentRuntime, true, false},
 	}
 
 	for _, tc := range tests {

@@ -959,10 +959,12 @@ func DefaultOpenCodeRuntimeVersion() string { return defaultOpenCodeRuntimeVersi
 // runtime every new session runs on (technical plan §45.3,
 // docs/DECISIONS.md): "opencode", the built-in default when unset, or
 // "pi". Resolved once at session creation into sessions.agent_runtime
-// (postgres.SessionStore.WithAgentRuntime), and never changed for that
-// session; a deployment that changes it changes only the sessions created
-// afterwards. A per-session choice, and the flip of the built-in default,
-// come later (§45.3).
+// (postgres.SessionStore.Create, through RuntimeOffer), for every session
+// whose create names no runtime, and never changed for that session; a
+// deployment that changes it changes only the sessions created afterwards.
+// Naming another runtime at creation is an administrator's act
+// (authz.ActionChooseAgentRuntime); the flip of the built-in default comes
+// later (§45.3).
 const agentRuntimeDefaultEnvVarName = "NARVI_AGENT_RUNTIME_DEFAULT"
 
 // piDefaultModelEnvVarName is the env var Load reads for the

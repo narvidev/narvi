@@ -138,6 +138,12 @@ type createRequestFingerprint struct {
 	Docker     bool    `json:"docker"`
 	// EgressPolicy's Allowlist is nil when the request's is null or empty.
 	EgressPolicy *createRequestFingerprintEgress `json:"egressPolicy"`
+	// Runtime is the runtime the request names (technical plan §45.3),
+	// left out of the encoding when it names none, so a request without
+	// it hashes as every request did before the field. Naming the
+	// deployment's default hashes apart from naming none: the default
+	// may change between two attempts, the named runtime does not.
+	Runtime *string `json:"runtime,omitempty"`
 }
 
 // createRequestFingerprintRepo is one repository of a fingerprint. Branch
@@ -167,6 +173,7 @@ func fingerprintOf(req restdtos.CreateSessionRequest) createRequestFingerprint {
 		BuildEffort:           req.BuildEffort,
 		EpistemicCheckEnabled: req.EpistemicCheckEnabled,
 		Docker:                req.Docker,
+		Runtime:               req.Runtime,
 	}
 	for _, repo := range req.Repos {
 		f.Repos = append(f.Repos, createRequestFingerprintRepo{Name: repo.Name, URL: repo.Url, Branch: repo.Branch})

@@ -1242,6 +1242,27 @@ func TestOAuth_ProductionRouter(t *testing.T) {
 	t.Run("CreateSession_RecordsTheDeploymentRuntime_SDKClient", func(t *testing.T) {
 		sdkCreateSessionRuntime(t, piRig)
 	})
+	// Technical plan §45.3 and §13.3 (docs/DECISIONS.md): a session's
+	// runtime chosen at creation, an admin's act, and a prompt its runtime
+	// cannot serve, over REST and MCP (mcp_runtimechoice_integration_test.go
+	// has each one's doc) -- on piRig, on createRig, which does not offer
+	// pi, and on a router of their own offering pi beside its default,
+	// OpenCode.
+	t.Run("CreateSession_RuntimeChoiceOnPiDefault", func(t *testing.T) {
+		sdkCreateSessionRuntimeOnPiDefault(t, piRig)
+	})
+	t.Run("SendPrompt_RuntimeRefusedLikeREST_SDKClient", func(t *testing.T) {
+		sdkSendPromptRuntimeRefused(t, piRig)
+	})
+	t.Run("CreateSession_RuntimeNotOffered_SDKClient", func(t *testing.T) {
+		sdkCreateSessionRuntimeNotOffered(t, createRig)
+	})
+	offeredRig := createRouterRigWith(t, connStr, map[string]string{
+		"NARVI_PI_DEFAULT_MODEL": "anthropic/claude-haiku-4-5",
+	}, liftEndpointBrakes)
+	t.Run("CreateSession_RuntimeChoice_SDKClient", func(t *testing.T) {
+		sdkCreateSessionRuntimeChoice(t, offeredRig)
+	})
 	// Row 183's plan decisions, revisions and prompts over MCP (technical
 	// plan §43.21), on createRig too: every approval or turn that is
 	// accepted spawns a session actor. mcp_plandecisions_integration_test.go

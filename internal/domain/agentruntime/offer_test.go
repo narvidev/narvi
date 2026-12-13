@@ -71,6 +71,31 @@ func TestOffer(t *testing.T) {
 		}
 	})
 
+	t.Run("offered", func(t *testing.T) {
+		t.Parallel()
+		withPi, err := NewOffer(Pi, both)
+		if err != nil {
+			t.Fatal(err)
+		}
+		withoutPi, err := NewOffer(OpenCode, openCodeOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name  string
+			offer Offer
+			want  []Name
+		}{
+			{"both, sorted whatever the default", withPi, []Name{OpenCode, Pi}},
+			{"opencode alone", withoutPi, []Name{OpenCode}},
+			{"the zero offer offers nothing", Offer{}, []Name{}},
+		} {
+			if got := tc.offer.Offered(); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("%s: Offered() = %v, want %v", tc.name, got, tc.want)
+			}
+		}
+	})
+
 	t.Run("effective model", func(t *testing.T) {
 		t.Parallel()
 		o, err := NewOffer(OpenCode, both)

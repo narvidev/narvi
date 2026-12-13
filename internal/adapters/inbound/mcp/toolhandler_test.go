@@ -268,6 +268,7 @@ var toolCallArgs = map[string]struct {
 			{keywords: []string{"/properties/planMode/type"}, arguments: `{"prompt":"Fix the flaky test","repos":[{"name":"widgets","url":"https://github.com/acme/widgets"}],"idempotencyKey":"5b1c1e2e-6b1a-4b1a-9b1a-6b1a4b1a9b1a","planMode":null}`, realRefusal: "invalid arguments: - at '/planMode': got null, want boolean"},
 			{keywords: []string{"/properties/buildModelId/type"}, arguments: `{"prompt":"Fix the flaky test","repos":[{"name":"widgets","url":"https://github.com/acme/widgets"}],"idempotencyKey":"5b1c1e2e-6b1a-4b1a-9b1a-6b1a4b1a9b1a","buildModelId":null}`, realRefusal: "invalid arguments: - at '/buildModelId': got null, want string"},
 			{keywords: []string{"/properties/buildEffort/type"}, arguments: `{"prompt":"Fix the flaky test","repos":[{"name":"widgets","url":"https://github.com/acme/widgets"}],"idempotencyKey":"5b1c1e2e-6b1a-4b1a-9b1a-6b1a4b1a9b1a","buildEffort":null}`, realRefusal: "invalid arguments: - at '/buildEffort': got null, want string"},
+			{keywords: []string{"/properties/runtime/type"}, arguments: `{"prompt":"Fix the flaky test","repos":[{"name":"widgets","url":"https://github.com/acme/widgets"}],"idempotencyKey":"5b1c1e2e-6b1a-4b1a-9b1a-6b1a4b1a9b1a","runtime":null}`, realRefusal: "invalid arguments: - at '/runtime': got null, want string"},
 			{keywords: []string{"/properties/idempotencyKey/type"}, arguments: `{"prompt":"p","repos":[{"name":"widgets","url":"https://github.com/acme/widgets"}],"idempotencyKey":null}`, realRefusal: "invalid arguments: - at '/idempotencyKey': got null, want string"},
 			{keywords: []string{"/properties/idempotencyKey/format"}, arguments: `{"prompt":"p","repos":[{"name":"widgets","url":"https://github.com/acme/widgets"}],"idempotencyKey":"not-a-uuid"}`, realRefusal: "invalid arguments: - at '/idempotencyKey': 'not-a-uuid' is not valid uuid: must have 5 elements"},
 		},
@@ -381,6 +382,7 @@ var buildRequestEnforces = map[string]map[string]string{
 		"/required":                    "restdtos.CreateSessionToolRequest.UnmarshalJSON refuses every object without a prompt, repos or idempotencyKey key",
 		"/properties/prompt/type":      "a non-string prompt fails to decode, and a null one leaves prompt empty, which the generated minLength check refuses",
 		"/properties/prompt/minLength": "restdtos.CreateSessionToolRequest.UnmarshalJSON refuses an empty prompt itself",
+		"/properties/runtime/pattern":  "restdtos.CreateSessionToolRequest.UnmarshalJSON refuses a runtime its pattern does not match itself",
 		"/properties/repos/minItems": "restdtos.CreateSessionToolRequest.UnmarshalJSON refuses an empty repos array itself; " +
 			"the one value it carries through with no repo, null, is not an array, and minItems constrains arrays only",
 	},
