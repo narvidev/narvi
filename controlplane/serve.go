@@ -764,10 +764,12 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// type's own doc comment for why this is a trailing options struct,
 	// not more positional parameters).
 	// runtimeOffer (technical plan §45.3): the agent runtimes this
-	// deployment offers, built once and handed both to the session actors,
+	// deployment offers, built once and handed to the session actors,
 	// which check a turn's model against its session's runtime at dispatch
-	// and send a pi session its default model, and to the session store
-	// below, which records the default on every session it creates.
+	// and send a pi session its default model; to the session store below,
+	// which resolves every session's runtime through it and from which the
+	// creation and turn routes read it; and to the workflow definition
+	// routes, which refuse a step's model no offered runtime runs.
 	runtimeOffer, err := cfg.RuntimeOffer()
 	if err != nil {
 		return nil, err
@@ -840,10 +842,11 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 
 	// The one session store every creation path inserts through
 	// (httpapi.CreateSessionOnTx, from the API, an automation, a review, a
-	// sentinel fix, a child): it records the deployment's default agent
-	// runtime, the runtime offer's, on every session it creates (technical
-	// plan §45.3).
-	sessionStore := postgres.NewSessionStore(pool).WithAgentRuntime(runtimeOffer.Default())
+	// sentinel fix, a child): it resolves every session's agent runtime
+	// through the runtime offer, recording the runtime a create names (an
+	// administrator's choice, POST /api/sessions) or else the deployment's
+	// default (technical plan §45.3).
+	sessionStore := postgres.NewSessionStore(pool).WithRuntimeOffer(runtimeOffer)
 	turnStore := postgres.NewTurnStore(pool)
 	sandboxStore := postgres.NewSandboxStore(pool)
 	eventStore := postgres.NewEventStore(pool)
@@ -2534,9 +2537,9 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	router.Route("/api/workflow-definitions", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
 		r.Get("/", httpapi.ListWorkflowDefinitions(workflowStore))
-		r.Post("/", httpapi.CreateWorkflowDefinition(pool, workflowStore))
+		r.Post("/", httpapi.CreateWorkflowDefinition(pool, workflowStore, runtimeOffer))
 		r.Get("/{id}", httpapi.GetWorkflowDefinition(workflowStore))
-		r.Put("/{id}", httpapi.PutWorkflowDefinition(pool, workflowStore))
+		r.Put("/{id}", httpapi.PutWorkflowDefinition(pool, workflowStore, runtimeOffer))
 		r.Delete("/{id}", httpapi.DeleteWorkflowDefinition(pool, workflowStore))
 	})
 	router.Route("/api/workflow-bindings", func(r chi.Router) {

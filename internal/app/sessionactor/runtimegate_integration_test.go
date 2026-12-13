@@ -98,9 +98,9 @@ func newRuntimeRigWithOffer(ctx context.Context, t *testing.T, pool *pgxpool.Poo
 }
 
 // createRuntimeSession creates a session through the store every creation
-// path uses, configured with runtime ("" for a store nothing configured,
-// which records OpenCode), naming one repo with no branch, so no push gate
-// is involved.
+// path uses, naming runtime ("" for none, which records the offer's
+// default, OpenCode) on a store offering both runtimes, and one repo with
+// no branch, so no push gate is involved.
 func createRuntimeSession(ctx context.Context, t *testing.T, pool *pgxpool.Pool, runtime agentruntime.Name, params sqlcgen.CreateSessionParams) pgtype.UUID {
 	t.Helper()
 	if params.SpawnSource == "" {
@@ -109,10 +109,8 @@ func createRuntimeSession(ctx context.Context, t *testing.T, pool *pgxpool.Pool,
 	if params.Repos == nil {
 		params.Repos = []byte(`[{"name":"widgets","url":"https://github.com/acme/widgets","branch":null}]`)
 	}
-	store := narvipg.NewSessionStore(pool)
-	if runtime != "" {
-		store = store.WithAgentRuntime(runtime)
-	}
+	params.AgentRuntime = string(runtime)
+	store := narvipg.NewSessionStore(pool).WithRuntimeOffer(modelGateOffer(t, "anthropic/claude-haiku-4-5", nil))
 	created, err := store.Create(ctx, params)
 	if err != nil {
 		t.Fatalf("create session: %v", err)

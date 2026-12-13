@@ -50,10 +50,12 @@ func mapOutcome(status int, body []byte) (*sdkmcp.CallToolResult, error) {
 			StructuredContent: json.RawMessage(body),
 		}, nil
 
-	case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusConflict:
+	case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusUnprocessableEntity:
 		// Both a request-STRUCTURE problem (malformed session id, a bad
 		// filter/limit) and a business refusal (§43 D6: "ask a
-		// maintainer", "re-list", or similar) are TOOL EXECUTION errors
+		// maintainer", "re-list", or similar; 422, a runtime the
+		// deployment does not offer or one that cannot serve the plan
+		// mode or model asked for, technical plan §45.3) are TOOL EXECUTION errors
 		// per the MCP tools specification's own error taxonomy --
 		// IsError:true, never a JSON-RPC protocol code. (A prior
 		// version of this function treated 400 as a protocol error; the

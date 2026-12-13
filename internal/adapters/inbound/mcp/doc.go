@@ -130,12 +130,14 @@
 //     bytes, verbatim -- never re-encoded, so a caller sees byte-for-byte
 //     what the REST route would have written. A write twin answers 201
 //     for what it created; a replayed create answers 200.
-//   - 400 / 403 / 404 / 409       -> a successful CallToolResult with
+//   - 400 / 403 / 404 / 409 / 422 -> a successful CallToolResult with
 //     IsError:true, Content[0].Text = the REST body's own "error" string,
 //     no StructuredContent. Per the MCP tools specification, an
 //     input-validation failure (400) is classified a TOOL EXECUTION
-//     error exactly like a business refusal (403/404/409, §43 D6: RBAC
-//     denial, "not found", a conflict) -- never a JSON-RPC protocol
+//     error exactly like a business refusal (403/404/409/422, §43 D6:
+//     RBAC denial, "not found", a conflict; §45.3: a runtime the
+//     deployment does not offer, or one that cannot serve the plan mode
+//     or model asked for) -- never a JSON-RPC protocol
 //     code, so the model can read the text and correct itself. In
 //     practice this row is rarely reached for 400: validateArguments
 //     above already rejects (also as IsError:true, with the schema

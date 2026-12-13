@@ -694,6 +694,19 @@ const (
 	// switches is NOT this action: GET /api/platform-switches is gated by
 	// ActionViewSessions, so any role can see why a surface is quiet.
 	ActionManagePlatformSwitches Action = "manage_platform_switches"
+
+	// ActionChooseAgentRuntime gates naming, when a session is created, an
+	// agent runtime other than the deployment's default (technical plan
+	// §45.3 and §13.3, docs/DECISIONS.md, the owner's answer): POST
+	// /api/sessions and MCP narvi_create_session, which reaches that
+	// route. Admin only, with no own/joined carve-out: the choice is the
+	// deployment's, not the session's, and once pi is the default the
+	// same rule makes choosing OpenCode the admin's act with no change
+	// here. Naming the default, or naming none, is NOT
+	// this action: it needs no more than ActionCreateSession. The route
+	// checks it before it reads which runtimes the deployment offers, so
+	// another role learns nothing about them from the refusal.
+	ActionChooseAgentRuntime Action = "choose_agent_runtime"
 )
 
 // AllActions is every recognized Action, in this file's own declaration
@@ -752,4 +765,5 @@ var AllActions = []Action{
 	ActionManageRepoEntitlement,
 	ActionManageAutonomyFreeze,
 	ActionManagePlatformSwitches,
+	ActionChooseAgentRuntime,
 }

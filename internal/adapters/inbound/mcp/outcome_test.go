@@ -73,6 +73,14 @@ func TestMapOutcome_Table(t *testing.T) {
 			wantText: "a turn is already in flight",
 		},
 		{
+			// A refusal the caller can act on (technical plan §45.3): the
+			// runtime or model named, never "internal error".
+			name:     "422 becomes isError:true with the handler's own text",
+			status:   http.StatusUnprocessableEntity,
+			body:     "{\"error\":\"this deployment does not offer `pi`: NARVI_PI_DEFAULT_MODEL is unset\"}",
+			wantText: "this deployment does not offer `pi`: NARVI_PI_DEFAULT_MODEL is unset",
+		},
+		{
 			name:        "401 is a defect signal, never leaks the body",
 			status:      http.StatusUnauthorized,
 			body:        `{"error":"unauthorized"}`,

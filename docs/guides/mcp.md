@@ -183,7 +183,12 @@ and every repository one this deployment already knows — the same audit
 record, now also naming the app and its authorization, and the same first
 turn, queued at once with the prompt. The app names the repositories, the
 prompt and, optionally, a title, models and plan mode; it cannot set a
-session's environment (path scope, mocks, Docker, egress policy). Each call
+session's environment (path scope, mocks, Docker, egress policy). It may
+also name the agent runtime the session runs on for good, if you are an
+admin: naming none, or the deployment's default, uses the default, and any
+other role naming another runtime is refused. A runtime the deployment does
+not offer, or one that cannot serve the plan mode or the models asked for,
+is refused with the runtime or the model named, and nothing is started. Each call
 carries a new `idempotencyKey` (a UUID): an app that retries a call whose
 answer it lost, with the same key and the same arguments, gets back the
 session its first call started and starts nothing; the same key with
@@ -212,7 +217,9 @@ session is queued or running — with the same `409` the web gets — and
 nothing is queued behind it: the app waits for the session to settle
 (`narvi_wait_for_session`) and asks again. While a plan awaits approval, an
 ordinary prompt is refused too, unless Narvi reads it as a change to that
-plan, which it then queues as a revision.
+plan, which it then queues as a revision. A prompt or a revision the
+session's runtime cannot serve (a model it cannot run, plan mode it does
+not declare) is refused with the runtime named, and nothing is queued.
 
 A revision never takes back an approval. Once you approve a plan, its
 implementation keeps that approval until it ends, and no channel queues a

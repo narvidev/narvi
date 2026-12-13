@@ -20,7 +20,7 @@ import (
 // createArgs is a narvi_create_session arguments object every field of
 // which is set, so a test can tell the DTO the bridge built from it apart
 // from the arguments themselves.
-const createArgs = `{"title":"Flaky test","prompt":"Fix the flaky test","repos":[{"name":"widgets","url":"https://github.com/acme/widgets","branch":"main"},{"name":"docs","url":"https://github.com/acme/docs"}],"modelId":"m","effort":"high","planMode":true,"buildModelId":"b","buildEffort":"low","idempotencyKey":"5b1c1e2e-6b1a-4b1a-9b1a-6b1a4b1a9b1a"}`
+const createArgs = `{"title":"Flaky test","prompt":"Fix the flaky test","repos":[{"name":"widgets","url":"https://github.com/acme/widgets","branch":"main"},{"name":"docs","url":"https://github.com/acme/docs"}],"modelId":"m","effort":"high","planMode":true,"buildModelId":"b","buildEffort":"low","runtime":"pi","idempotencyKey":"5b1c1e2e-6b1a-4b1a-9b1a-6b1a4b1a9b1a"}`
 
 // minimalCreateArgs sets only the required fields.
 const minimalCreateArgs = `{"prompt":"Fix it","repos":[{"name":"widgets","url":"https://github.com/acme/widgets"}],"idempotencyKey":"5b1c1e2e-6b1a-4b1a-9b1a-6b1a4b1a9b1a"}`
@@ -59,7 +59,7 @@ func recordingCreateTwin(mu *sync.Mutex, seen *[]seenRequest) http.HandlerFunc {
 // successful result carrying its body.
 func TestBridge_PostTwinGetsTheDTOBodyAndNoHeader(t *testing.T) {
 	branch := "main"
-	title, model, effort, buildModel, buildEffort := "Flaky test", "m", "high", "b", "low"
+	title, model, effort, buildModel, buildEffort, runtime := "Flaky test", "m", "high", "b", "low", "pi"
 	full := "Fix the flaky test"
 	minimal := "Fix it"
 	key := "5b1c1e2e-6b1a-4b1a-9b1a-6b1a4b1a9b1a"
@@ -81,6 +81,7 @@ func TestBridge_PostTwinGetsTheDTOBodyAndNoHeader(t *testing.T) {
 			PlanMode:       true,
 			BuildModelId:   &buildModel,
 			BuildEffort:    &buildEffort,
+			Runtime:        &runtime,
 			IdempotencyKey: &key,
 		}},
 		{"only the required fields", minimalCreateArgs, restdtos.CreateSessionRequest{

@@ -110,6 +110,7 @@ func TestCreateRequestSHA256_Table(t *testing.T) {
 		{"mockConfig with no contracts path, and with the default one", createHashBody(`,"mockConfig":{}`), createHashBody(`,"mockConfig":{"contractsPath":"contracts/api"}`), true},
 		{"mockConfig with a null contracts path, and with none", createHashBody(`,"mockConfig":{"contractsPath":null}`), createHashBody(`,"mockConfig":{}`), true},
 		{"an empty allowlist, and a null one", createHashBody(`,"egressPolicy":{"mode":"open","allowlist":[]}`), createHashBody(`,"egressPolicy":{"mode":"open","allowlist":null}`), true},
+		{"one runtime, its key elsewhere", createHashBody(`,"runtime":"pi"`), `{"runtime":"pi","spawnSource":"web","title":null,"prompt":"fix it","repos":[{"name":"widgets","url":"https://github.com/acme/widgets","branch":null}],"modelId":null,"effort":null,"planMode":false}`, true},
 
 		// Different requests.
 		{"another prompt", base, strings.Replace(base, `"fix it"`, `"fix it again"`, 1), false},
@@ -132,6 +133,9 @@ func TestCreateRequestSHA256_Table(t *testing.T) {
 		{"an open egress policy", base, createHashBody(`,"egressPolicy":{"mode":"open","allowlist":[]}`), false},
 		{"another egress mode", createHashBody(`,"egressPolicy":{"mode":"open","allowlist":[]}`), createHashBody(`,"egressPolicy":{"mode":"allowlist","allowlist":[]}`), false},
 		{"an allowlist entry", createHashBody(`,"egressPolicy":{"mode":"allowlist","allowlist":[]}`), createHashBody(`,"egressPolicy":{"mode":"allowlist","allowlist":["example.com"]}`), false},
+		{"a runtime", base, createHashBody(`,"runtime":"pi"`), false},
+		{"the default runtime named, and none", base, createHashBody(`,"runtime":"opencode"`), false},
+		{"another runtime", createHashBody(`,"runtime":"opencode"`), createHashBody(`,"runtime":"pi"`), false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -185,5 +189,24 @@ func TestCreateRequestFingerprint_CoversTheRequest(t *testing.T) {
 	// stay its one field.
 	if got := jsonFieldNames(reflect.TypeFor[restdtos.CreateSessionRequestMockConfig]()); !slices.Equal(got, []string{"contractsPath"}) {
 		t.Fatalf("mockConfig fields %v: the fingerprint hashes contractsPath alone", got)
+	}
+}
+
+// TestCreateRequestFingerprint_NoRuntimeHashesAsBefore: a request naming no
+// runtime encodes its canonical form without the key, byte for byte as
+// every request did before CreateSessionRequest.runtime existed (technical
+// plan §45.3), so a key stored by an older release still replays the same
+// request after the upgrade.
+func TestCreateRequestFingerprint_NoRuntimeHashesAsBefore(t *testing.T) {
+	var req restdtos.CreateSessionRequest
+	if err := json.NewDecoder(strings.NewReader(createHashBody(``))).Decode(&req); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(fingerprintOf(req))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(encoded, []byte(`"runtime"`)) {
+		t.Fatalf("a request naming no runtime encodes %s, want no runtime key", encoded)
 	}
 }
