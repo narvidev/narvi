@@ -126,6 +126,7 @@
   .newbtn{border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);
           border-radius:6px;padding:3px 10px;font-size:12px;font-weight:600;cursor:pointer}
   .newbtn:hover,.newbtn:focus-visible{border-color:var(--accent);color:var(--accent);outline:none}
+  .newbtn:disabled{cursor:default;color:var(--faint);border-color:var(--line-strong)}
   .side-label{font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;
               color:var(--faint);padding:10px 8px 6px;display:flex;align-items:center;gap:6px}
   .sess{display:flex;flex-direction:column;gap:3px;padding:8px;border-radius:7px;cursor:pointer;border:1px solid transparent}
@@ -223,13 +224,22 @@
   .art a{color:var(--accent);text-decoration:none;font-size:11.5px;font-weight:600}
   .art a:hover{text-decoration:underline}
 
-  /* risk map table */
-  .rtable{width:100%;border-collapse:collapse}
-  .rtable th{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;
-             color:var(--faint);text-align:left;padding:4px 10px 6px;border-bottom:1px solid var(--line)}
-  .rtable td{padding:7px 10px;border-bottom:1px solid var(--line);font-size:12.5px;vertical-align:top}
-  .rtable tr:last-child td{border-bottom:none}
-  .rtable td:first-child{font-weight:600;white-space:nowrap}
+  /* merge readout */
+  .digest{margin-top:12px}
+  .digest h4{margin:0 0 6px;font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;
+             color:var(--faint);font-weight:600}
+  .digest p{margin:0;font-size:12.5px}
+  .digest-note{display:flex;align-items:center;gap:7px;font-family:var(--mono);font-size:10.5px;color:var(--faint);
+               border-bottom:1px dashed var(--line);padding:0 0 9px}
+  .arch{padding:8px 0;border-top:1px solid var(--line)}
+  .arch:first-of-type{border-top:none;padding-top:0}
+  .arch dl{margin:4px 0 0;display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:11.5px}
+  .arch dt{color:var(--faint);font-family:var(--mono);font-size:10.5px}
+  .arch dd{margin:0;color:var(--muted)}
+  .appendix{display:flex;align-items:center;gap:6px;width:100%;background:none;border:1px dashed var(--line-strong);
+            border-radius:7px;padding:8px 12px;color:var(--muted);font-family:var(--mono);font-size:12px;text-align:left}
+  .snippet{margin:0 0 10px;padding:8px 10px;background:var(--surface-2);border-radius:6px;font-family:var(--mono);
+           font-size:11px;color:var(--ink);white-space:pre-wrap}
   .verdict-foot{display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:10px;
                 border-top:1px dashed var(--line);color:var(--faint);font-family:var(--mono);font-size:10.5px;flex-wrap:wrap}
   .lock{display:inline-flex;align-items:center;gap:5px;color:var(--accent);font-weight:600}
@@ -285,7 +295,6 @@
   .envcard .eh{display:flex;align-items:center;gap:8px}
   .envcard .eh b{font-size:12.5px}
   .repolist{display:flex;flex-direction:column;gap:3px;font-family:var(--mono);font-size:11px;color:var(--muted)}
-  .repolist .pri{color:var(--accent);font-weight:700}
   .imgline{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:10.5px;color:var(--faint);
            border-top:1px dashed var(--line);padding-top:8px;flex-wrap:wrap}
   .sectable{width:100%;border-collapse:collapse}
@@ -308,8 +317,6 @@
   .tile .tl{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);display:flex;align-items:center;gap:6px}
   .tile .big{font-size:24px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
   .tile .delta{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
-  .tile .delta.up{color:var(--ok)}
-  .tile .delta.bad{color:var(--crit)}
   .charts2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
   @media (max-width:980px){.charts2{grid-template-columns:1fr}}
   .chart{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:14px 16px}
@@ -343,9 +350,6 @@
   .ftable tr:last-child td{border-bottom:none}
   .ftable td:first-child{font-family:var(--mono);font-size:11px;color:var(--crit)}
   .ftable td:last-child{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--muted)}
-  .spark{display:block;margin-top:4px}
-  .spark polyline{fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-  .spark circle{fill:var(--accent)}
 
   /* sign-in */
   .signin{display:flex;align-items:center;justify-content:center;min-height:660px;background:var(--ground);padding:24px}
@@ -392,16 +396,12 @@
 
   .wftoolbar{display:flex;align-items:center;gap:8px;padding:12px 18px;border-bottom:1px solid var(--line);
              background:var(--surface);flex-wrap:wrap}
-  .wfrepo{font-size:15px;font-weight:700;color:var(--ink);cursor:pointer}
-  .wfrepo:hover{color:var(--accent)}
-  .wfsep{color:var(--faint)}
   .wfdefname{font-size:13px;font-weight:600;color:var(--ink)}
 
   .wfshell{display:grid;grid-template-columns:248px 1fr 272px;min-height:660px}
   @media (max-width:980px){.wfshell{grid-template-columns:1fr}.wflist,.wfrail{display:none}}
   .wflist{border-right:1px solid var(--line);background:var(--surface);padding:12px 8px;display:flex;
           flex-direction:column;gap:0;overflow-y:auto}
-  .wfrepo-head{font-weight:700;font-size:13px;padding:2px 8px 12px;color:var(--ink)}
   .wflane{padding:2px 0 12px;margin-bottom:10px;border-bottom:1px dashed var(--line)}
   .wflane:last-child{border-bottom:none;margin-bottom:0}
   .wflane-head{display:flex;justify-content:space-between;align-items:baseline;padding:2px 8px 6px;gap:8px}
@@ -410,11 +410,6 @@
   .wfdup{display:block;padding:4px 8px 0;color:var(--accent);font-size:11px;font-weight:600;
          text-decoration:none}
   .wfdup:hover{text-decoration:underline}
-  .wfoverride{display:flex;flex-direction:column;gap:3px;padding:7px 10px 7px 18px;margin:2px 0 0;
-              border-left:2px dashed var(--line-strong);cursor:pointer}
-  .wfoverride:hover{background:var(--surface-2)}
-  .wfoverride .wt{font-size:11.5px;font-weight:600;color:var(--muted);display:flex;align-items:center;gap:6px}
-  .wfoverride .wm{font-family:var(--mono);font-size:10px;color:var(--faint)}
   .wfitem{display:flex;flex-direction:column;gap:4px;padding:9px 10px;border-radius:8px;cursor:pointer;
           border:1px solid transparent}
   .wfitem:hover{background:var(--surface-2)}
@@ -424,7 +419,7 @@
   .lockicon{display:inline-flex;color:var(--faint);flex:none}
 
   .wfmain{overflow-x:auto;background:var(--ground)}
-  .wfcanvas{position:relative;width:960px;height:480px;margin:20px auto 0;
+  .wfcanvas{position:relative;width:660px;height:420px;margin:20px auto 0;
             background-image:radial-gradient(color-mix(in srgb,var(--line-strong) 55%,transparent) 1px,transparent 1px);
             background-size:20px 20px}
   .wfedges{position:absolute;inset:0}
@@ -432,7 +427,6 @@
   .wfedges path.e-ok{stroke:var(--ok)}
   .wfedges path.e-fix{stroke:var(--warn);stroke-dasharray:5 4}
   .wfedges path.e-blocked{stroke:var(--crit);stroke-dasharray:2 4}
-  .wfedges path.e-revise{stroke:var(--accent);stroke-dasharray:3 5}
 
   .wfnode{position:absolute;width:168px;background:var(--surface);border:1.5px solid var(--line-strong);
           border-radius:10px;box-shadow:var(--shadow);padding:11px 12px;display:flex;flex-direction:column;gap:6px}
@@ -450,37 +444,14 @@
   .wfnode .hitl{display:inline-flex;align-items:center;gap:4px;font-family:var(--mono);font-size:10px;
                 color:var(--warn);width:fit-content}
 
-  .hitlnode{position:absolute;width:168px;border:1.5px dashed var(--line-strong);border-radius:10px;
-            background:var(--surface-2);padding:10px 12px;display:flex;flex-direction:column;gap:6px;
-            text-align:center}
-  .hitlnode b{font-size:12px}
-  .hitlnode .hsub{font-family:var(--mono);font-size:10px;color:var(--faint)}
-
-  .termnode{position:absolute;width:168px;border:1.5px dashed var(--line-strong);border-radius:10px;
-            padding:10px 12px;text-align:center}
-  .termnode b{font-size:12px}
-  .termnode .hsub{font-family:var(--mono);font-size:10px}
-  .termnode.crit{border-color:color-mix(in srgb,var(--crit) 40%,var(--line-strong));background:var(--crit-soft)}
-  .termnode.crit b,.termnode.crit .hsub{color:var(--crit)}
-  .termnode.ok{border-color:color-mix(in srgb,var(--ok) 40%,var(--line-strong));background:var(--ok-soft)}
-  .termnode.ok b,.termnode.ok .hsub{color:var(--ok)}
-
   .flowtag{position:absolute;font-family:var(--mono);font-size:10px;padding:3px 8px;border-radius:6px;
            display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
   .flowtag.ok{color:var(--ok);background:var(--ok-soft)}
   .flowtag.fix{color:var(--warn);background:var(--warn-soft)}
   .flowtag.blocked{color:var(--crit);background:var(--crit-soft)}
-  .flowtag.revise{color:var(--accent-ink);background:var(--accent-soft)}
 
   .wfrail{border-left:1px solid var(--line);background:var(--surface);padding:14px;display:flex;
           flex-direction:column;gap:16px;overflow-y:auto}
-  .wfvhist{display:flex;flex-direction:column;gap:3px;margin-top:9px}
-  .wfvrow{display:flex;align-items:center;justify-content:space-between;padding:5px 8px;border-radius:6px;
-          font-family:var(--mono);font-size:11.5px;color:var(--muted);cursor:pointer}
-  .wfvrow:hover{background:var(--surface-2)}
-  .wfvrow.active{background:var(--accent-soft);color:var(--accent-ink);font-weight:700}
-  .validbar{display:flex;align-items:center;gap:8px;padding:9px 18px;border-top:1px dashed var(--line);
-            font-family:var(--mono);font-size:10.5px;color:var(--muted);background:var(--surface)}
 
   .wffield{display:flex;flex-direction:column;gap:5px;margin-bottom:11px}
   .wffield:last-child{margin-bottom:0}
@@ -488,12 +459,6 @@
                  color:var(--faint)}
   .wffield.row{flex-direction:row;gap:16px;align-items:center;flex-wrap:wrap}
   .wffield .sel{width:fit-content}
-  .stepper{display:inline-flex;align-items:center;gap:8px;font-family:var(--mono);font-size:12.5px;
-           font-weight:700}
-  .stepbtn{width:20px;height:20px;border-radius:6px;border:1px solid var(--line-strong);background:var(--surface);
-           color:var(--muted);font-size:13px;line-height:1;cursor:pointer;display:inline-flex;
-           align-items:center;justify-content:center;font-family:var(--sans)}
-  .stepbtn:hover{border-color:var(--accent);color:var(--accent)}
 </style>
 
 <div class="wrap">
@@ -558,7 +523,7 @@
                 <span class="qt">#1190 docs: rotate API auth examples</span>
                 <span class="chip ok"><span class="dot"></span>review: low risk</span>
                 <span class="chip ok"><span class="dot"></span>CI green</span>
-                <span class="qage stale">3 d — going stale</span>
+                <span class="qage stale" title="Older than the staleness threshold">3 d — stale</span>
                 <button class="btn primary">Merge</button>
                 <span class="qwhy">yours via CODEOWNERS · docs/**</span>
               </div>
@@ -572,7 +537,7 @@
               <div class="qrow">
                 <span class="qkind">pr</span>
                 <span class="qt">#1187 harden webhook signature validation</span>
-                <span class="chip warn"><span class="dot"></span>review: medium risk · 2 findings</span>
+                <span class="chip crit"><span class="dot"></span>review: high risk · 2 findings</span>
                 <span class="qage">4 h</span>
                 <button class="btn">Open review →</button>
                 <span class="qwhy">requested reviewer · acme/payroll-api</span>
@@ -581,17 +546,17 @@
                 <span class="qkind">release</span>
                 <span class="qt">release/2026.07.15 — 9 PRs</span>
                 <span class="chip crit"><span class="dot"></span>manifest: 3 flags</span>
-                <span class="chip warn"><span class="dot"></span>aggregate: 2 findings</span>
+                <span class="chip warn"><span class="dot"></span>composition: decision needed</span>
                 <span class="qage">1 h</span>
                 <button class="btn">Open release review →</button>
-                <span class="qwhy">you own the release cut</span>
+                <span class="qwhy">requested reviewer · acme/narvi</span>
               </div>
             </div>
           </div>
 
           <div>
             <div class="qhead"><h4>Awaiting your approval <span class="mk" title="Decision 33">33</span></h4>
-              <span class="qcount">2</span></div>
+              <span class="qcount">2 · plans and handoffs you can act on</span></div>
             <div class="qrows">
               <div class="qrow">
                 <span class="qkind">plan</span>
@@ -600,15 +565,15 @@
                 <span class="qage">20 min</span>
                 <button class="btn primary">Approve &amp; build</button>
                 <button class="btn">Open</button>
-                <span class="qwhy">you participate in the session · also awaiting in Slack &amp; Linear — first verdict wins</span>
               </div>
               <div class="qrow">
                 <span class="qkind">handoff</span>
-                <span class="qt">Storefront hero redesign (PR #1211) — from a scoped product session</span>
-                <span class="chip neutral"><span class="dot"></span>2 uncontracted endpoints</span>
+                <span class="qt">#1211 Storefront hero redesign</span>
+                <span class="chip ok"><span class="dot"></span>review: low risk</span>
+                <span class="chip ok"><span class="dot"></span>CI green</span>
                 <span class="qage">1 d</span>
-                <button class="btn primary">Assign to engineering</button>
-                <span class="qwhy">engineering queue · storefront-prototype environment</span>
+                <button class="btn">Open on GitHub ↗</button>
+                <span class="qwhy">requested reviewer · acme/storefront-web</span>
               </div>
             </div>
           </div>
@@ -623,7 +588,7 @@
                 <span class="chip crit"><span class="dot"></span>failed · timeout</span>
                 <span class="qage">3 h</span>
                 <button class="btn primary">Resume</button>
-                <span class="qwhy">your session · conversation intact, resumes on a fresh sandbox</span>
+                <span class="qwhy">Conversation and branch are intact: resuming replays the same conversation on a fresh sandbox.</span>
               </div>
               <div class="qrow">
                 <span class="qkind">automation</span>
@@ -631,7 +596,7 @@
                 <span class="chip neutral"><span class="dot"></span>auto-paused</span>
                 <span class="qage">3 d</span>
                 <button class="btn primary">Resume</button>
-                <span class="qwhy">yours · paused after 3 failed invocations (image_build_failed)</span>
+                <span class="qwhy">Auto-paused after 3 consecutive failed invocations. Failed: 1/1 target failed (narvi); 0 succeeded.</span>
               </div>
             </div>
           </div>
@@ -659,7 +624,7 @@
             </svg>
             <span class="mk" title="Decision 42">42</span>
           </span>
-          <button class="newbtn">New session</button>
+          <button class="newbtn" disabled title="Not available yet">New session</button>
         </div>
         <div class="side-label">Sessions <span class="mk" title="Decision 1">1</span>
           <span class="sel" style="margin-left:auto;padding:1px 8px;font-size:10.5px;text-transform:none;letter-spacing:0"
@@ -675,26 +640,26 @@
           <span class="t">Investigate slow boot on payroll monorepo</span>
           <span class="m"><span class="chip warn"><span class="dot"></span>booting 2/4</span>
             <span class="srcicon" title="Started from Slack"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.3 3.8c0-.83.67-1.5 1.5-1.5h6.4c.83 0 1.5.67 1.5 1.5v4.4c0 .83-.67 1.5-1.5 1.5H6l-2.4 2.1v-2.1H3.8c-.83 0-1.5-.67-1.5-1.5V3.8Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg></span>
-            installing deps · 1:42</span>
+            acme/payroll · 1 min</span>
           <div class="boot-mini" role="progressbar" aria-valuenow="56" aria-valuemin="0" aria-valuemax="100"><i></i></div>
         </div>
         <div class="sess">
           <span class="t">Bump pgx to v5.6 across services</span>
           <span class="m"><span class="chip ok"><span class="dot"></span>completed</span>
             <span class="srcicon" title="Started from Linear"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><rect x="1.8" y="2.4" width="10.4" height="9.2" rx="1.4" stroke="currentColor" stroke-width="1.1"/><path d="M4 5.8h6M4 8.2h3.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg></span>
-            PR #1198 merged</span>
+            acme/narvi · 1 d</span>
         </div>
         <div class="sess">
           <span class="t">Refactor webhook dedupe claims</span>
           <span class="m"><span class="chip neutral"><span class="dot"></span>cancelled</span>
             <span class="srcicon" title="Started from GitHub"><svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></span>
-            stopped by you · 1 h</span>
+            acme/narvi · 1 h</span>
         </div>
         <div class="sess">
           <span class="t">Add e2e coverage for plan mode</span>
           <span class="m"><span class="chip crit"><span class="dot"></span>failed · timeout</span>
             <span class="srcicon" title="Started from the web app"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="5.6" stroke="currentColor" stroke-width="1.2"/><path d="M1.6 7h10.8M7 1.4c1.8 1.8 1.8 9.4 0 11.2M7 1.4c-1.8 1.8-1.8 9.4 0 11.2" stroke="currentColor" stroke-width="1.1"/></svg></span>
-            resume available</span>
+            acme/narvi · 3 h</span>
         </div>
       </nav>
 
@@ -732,20 +697,16 @@
 
           <div class="card failcard">
             <div class="fh">
-              <span class="chip crit"><span class="dot"></span>turn interrupted</span>
+              <span class="chip crit"><span class="dot"></span>turn failed</span>
               <b>Sandbox lost mid-turn</b>
               <span style="margin-left:auto"><span class="mk" title="Decision 3">3</span></span>
             </div>
-            <p>The sandbox stopped responding for 60&nbsp;s and was terminated after the grace window.
-               Your conversation and branch are intact — resuming replays the same conversation on a fresh sandbox.</p>
+            <p>Your conversation and branch are intact: resuming replays the same conversation on a fresh sandbox.</p>
             <div class="btnrow">
               <button class="btn primary">Resume turn</button>
-              <button class="btn">View state history</button>
-              <span class="reason" style="margin-left:auto">reason: heartbeat_silence · gen 2</span>
+              <span class="reason" style="margin-left:auto">reason: heartbeat_silence</span>
             </div>
           </div>
-
-          <div class="resumed-note">resumed on sandbox gen 3 · conversation restored · 14:09</div>
 
           <div class="card stream">
             <div class="who"><span class="avatar b">A</span><b>Agent</b><time>14:09</time></div>
@@ -764,6 +725,7 @@
             <span class="sel">Claude Sonnet 5 ▾</span>
             <span class="sel">Effort · medium ▾</span>
             <label class="toggle"><span class="tk"></span>Plan mode <span class="mk" title="Decision 5">5</span></label>
+            <button class="btn" aria-label="Attach a file">Attach</button>
             <span class="warm"><span class="dot"></span>sandbox warm · 0s to dispatch</span>
             <button class="btn primary">Send</button>
           </div>
@@ -777,22 +739,23 @@
             <dt>status</dt><dd><span class="chip ok"><span class="dot"></span>ready</span></dd>
             <dt>gen</dt><dd>3</dd>
             <dt>last seen</dt><dd>2 s ago</dd>
-            <dt>runtime</dt><dd>opencode</dd>
-            <dt>agent</dt><dd>v1.4.2 · img 9f31c</dd>
+            <dt>runtime</dt><dd>pi <span class="mk" title="Decision 44">44</span></dd>
+            <dt>agent</dt><dd>dev · img unknown</dd>
             <dt>trace</dt><dd>cor_8f3ka91</dd>
           </dl>
           <ul class="transitions">
-            <li><b>spawning</b> → connecting · 14:08:41</li>
-            <li>connecting → <b>booting</b> · 14:08:52</li>
-            <li>boot: clone ✓ deps ✓ agent ✓ · 38 s</li>
-            <li class="now">booting → <b>ready</b> · 14:09:30</li>
+            <li>spawning · 14:08:41</li>
+            <li>connecting · 14:08:47</li>
+            <li>agent connected · 14:08:52</li>
+            <li>booting · 14:08:52</li>
+            <li class="now">ready · 14:09:30</li>
           </ul>
         </div>
         <div>
           <h3>Boot progress <span class="mk" title="Decision 2">2</span></h3>
           <dl class="kv">
             <dt>clone</dt><dd>3.1 s ✓</dd>
-            <dt>deps</dt><dd>21.7 s ✓ (cached)</dd>
+            <dt>deps</dt><dd>21.7 s ✓</dd>
             <dt>agent</dt><dd>4.9 s ✓</dd>
             <dt>hooks</dt><dd>8.3 s ✓</dd>
           </dl>
@@ -800,13 +763,13 @@
         <div>
           <h3>Artifacts</h3>
           <div class="art">
-            <span class="ttl"><span class="chip ok"><span class="dot"></span>open</span> PR #1204</span>
-            <span class="sub">scheduler: exponential backoff on recovery sweep</span>
+            <span class="ttl">PR #1204</span>
+            <span class="sub">acme/narvi</span>
             <a href="#" onclick="return false">View on GitHub →</a>
           </div>
           <div class="art" style="margin-top:8px">
             <span class="ttl">Preview</span>
-            <span class="sub">deployed at latest commit · rwx</span>
+            <span class="sub">deployed at 4e1c9a2 · acme/narvi</span>
             <a href="#" onclick="return false">Open preview →</a>
           </div>
         </div>
@@ -829,101 +792,114 @@
         <header class="sess-head">
           <span class="title">Review · PR #1187 — harden webhook signature validation</span>
           <span class="repo">acme/payroll-api</span>
-          <span class="chip warn"><span class="dot"></span>review: medium risk</span>
+          <span class="chip warn"><span class="dot"></span>needs human review</span>
           <span class="spacer"></span>
           <span class="cost">review session · reused ×2</span>
+          <span class="cost"><span class="chip crit"><span class="dot"></span>high risk</span></span>
         </header>
 
         <div class="timeline">
           <div class="card">
             <div class="who"><span class="avatar b">R</span><b>Review verdict</b><time>11:34</time>
               <span style="margin-left:auto"><span class="mk" title="Decision 7">7</span></span></div>
-            <table class="rtable">
-              <thead><tr><th>Area</th><th>Risk</th><th>Assessment</th></tr></thead>
-              <tbody>
-                <tr>
-                  <td>Auth boundary</td>
-                  <td><span class="chip warn"><span class="dot"></span>medium</span></td>
-                  <td>New signature comparison is not constant-time — see finding below.</td>
-                </tr>
-                <tr>
-                  <td>Test coverage</td>
-                  <td><span class="chip ok"><span class="dot"></span>low</span></td>
-                  <td>Coverage sentinel: both new code paths covered (replay + malformed header).</td>
-                </tr>
-                <tr>
-                  <td>Docs</td>
-                  <td><span class="chip ok"><span class="dot"></span>low</span></td>
-                  <td>Drift sentinel: webhook setup guide updated with the new header name.</td>
-                </tr>
-              </tbody>
-            </table>
+            <div class="digest-note">why-line and the blockers that raised the class: read on the posted PR comment, not stored with the verdict <span class="mk" title="Decision 43">43</span></div>
+            <div class="digest">
+              <h4>What this PR does</h4>
+              <p>Moves webhook signature checking into a middleware that runs before the body is parsed, signs the
+              raw body with HMAC-SHA256, and adds a timestamp header that every request must carry. Two tests
+              cover a replayed payload and a malformed header.</p>
+            </div>
+            <div class="digest">
+              <h4>Architecture choices</h4>
+              <div class="arch">
+                <p>Verify the signature once, in middleware, ahead of every webhook handler.</p>
+                <dl>
+                  <dt>not chosen</dt><dd>a check inside each handler</dd>
+                  <dt>conformance</dt><dd>matches the existing auth middleware chain in internal/webhooks</dd>
+                </dl>
+              </div>
+            </div>
+            <div class="digest">
+              <h4>Risks to the stack</h4>
+              <div class="btnrow" style="margin-bottom:6px">
+                <span class="chip neutral"><span class="dot"></span>auth</span>
+                <span class="chip neutral"><span class="dot"></span>public api</span>
+              </div>
+              <p>Senders that do not send the timestamp header yet are refused once this deploys. No migration;
+              a revert restores the old behavior.</p>
+              <p style="margin-top:6px;color:var(--faint)">Not verified: replay protection under clock skew between
+              the sender and this service.</p>
+            </div>
+            <div class="digest">
+              <h4>Description adequacy</h4>
+              <div class="btnrow">
+                <span class="chip ok"><span class="dot"></span>ok</span>
+                <span style="color:var(--muted);font-size:12.5px">The description matches what the diff does.</span>
+              </div>
+            </div>
             <div class="verdict-foot">
               <span class="lock">⛨ posted via server-side verdict tool</span>
-              <span>· severity floor enforced · labels synced: <code>review:medium-risk</code></span>
-              <span style="margin-left:auto">edited by <b>@sarah</b> 11:52</span>
+              <span>· files changed: 3 (self-reported, display only)</span>
+              <span>· deep path</span>
             </div>
           </div>
 
+          <button class="appendix" aria-expanded="true">▾ Findings (3 total, 2 open)</button>
+
           <div class="card finding high">
-            <div class="who"><b>Timing-unsafe signature comparison</b>
+            <div class="who"><b>== on the HMAC digest leaks timing. Failure scenario: an attacker measures response…</b>
               <span class="chip crit" style="margin-left:auto"><span class="dot"></span>high</span>
+              <span class="chip crit"><span class="dot"></span>open</span>
               <span class="mk" title="Decision 9">9</span></div>
             <span class="loc">internal/webhooks/verify.go:41</span>
             <p><code>==</code> on the HMAC digest leaks timing. Failure scenario: an attacker measures response
             times to forge a valid signature byte by byte. Use <code>hmac.Equal</code>.</p>
+            <pre class="snippet">-	if sig == expected {
++	if hmac.Equal([]byte(sig), []byte(expected)) {</pre>
             <div class="btnrow">
               <button class="btn primary">Apply suggestion</button>
               <button class="btn">Dismiss with rebuttal</button>
-              <span class="reason" style="margin-left:auto;background:var(--surface-2);color:var(--muted)">verified · disprove-first passed</span>
             </div>
           </div>
 
           <div class="card finding">
-            <div class="who"><b>Replay window not bounded</b>
-              <span class="chip warn" style="margin-left:auto"><span class="dot"></span>medium</span></div>
+            <div class="who"><b>Timestamp tolerance accepts any past value. Bound it (±5 min) to close replay of…</b>
+              <span class="chip warn" style="margin-left:auto"><span class="dot"></span>medium</span>
+              <span class="chip crit"><span class="dot"></span>open</span></div>
             <span class="loc">internal/webhooks/verify.go:58</span>
             <p>Timestamp tolerance accepts any past value. Bound it (±5 min) to close replay of captured payloads.</p>
+            <pre class="snippet">+	if now.Sub(ts) &gt; 5*time.Minute || ts.Sub(now) &gt; 5*time.Minute {
++		return errStaleTimestamp
++	}</pre>
             <div class="btnrow">
               <button class="btn primary">Apply suggestion</button>
               <button class="btn">Dismiss with rebuttal</button>
             </div>
           </div>
 
-          <div class="resumed-note">maintainer rebuttal accepted on 1 earlier finding · reconciled, not re-raised</div>
+          <div class="card finding">
+            <div class="who"><b>The signature header name is not documented in the webhook setup guide.</b>
+              <span class="chip warn" style="margin-left:auto"><span class="dot"></span>medium</span>
+              <span class="chip neutral"><span class="dot"></span>rebutted</span></div>
+            <span class="loc">docs/webhooks.md:12</span>
+            <p>The signature header name is not documented in the webhook setup guide.</p>
+            <p style="color:var(--faint);font-size:11.5px">rebuttal: the guide is generated from the handler's
+            constants and was regenerated in this PR.</p>
+          </div>
 
-          <div class="resumed-note">also flagged today — handoff-readiness on a scoped session</div>
+          <div class="resumed-note">only on a PR a scoped session opened: this card sits between the verdict and the findings</div>
 
           <div class="card">
             <div class="who"><span class="avatar b">R</span><b>Handoff-readiness sentinel</b>
               <span class="chip neutral" style="margin-left:8px"><span class="dot"></span>handoff</span>
+              <time>2 h ago</time>
               <span style="margin-left:auto"><span class="mk" title="Decision 11">11</span></span></div>
-            <p style="margin:6px 0 10px;color:var(--muted);font-size:12.5px">
-              PR #1211 — <b>Storefront hero redesign</b> · from <b>storefront-prototype</b> (scoped Environment, no backend checked out)
-            </p>
-            <table class="rtable">
-              <thead><tr><th>Area</th><th>Status</th><th>Detail</th></tr></thead>
-              <tbody>
-                <tr>
-                  <td>Contract drift</td>
-                  <td><span class="chip warn"><span class="dot"></span>drifted</span></td>
-                  <td>storefront-web's own backend appears to have changed since <code>contracts/api/*</code> was last checked — a repo-level signal, never a per-endpoint list</td>
-                </tr>
-                <tr>
-                  <td>Backend TODOs</td>
-                  <td><span class="chip warn"><span class="dot"></span>1 found</span></td>
-                  <td><code>// TODO(backend): real discount calc</code> — apps/storefront-web/src/pricing.ts:41</td>
-                </tr>
-              </tbody>
-            </table>
+            <dl class="kv">
+              <dt>contract drift</dt><dd><span class="chip warn"><span class="dot"></span>drifted</span></dd>
+              <dt>backend TODOs</dt><dd><span class="chip warn"><span class="dot"></span>1 found</span></dd>
+            </dl>
             <div class="verdict-foot">
               <span class="lock">⛨ posted via the handoff-sentinel notifier</span>
-              <span>· never the review-verdict tool above — this sentinel runs alongside it, never through it</span>
-              <span>· label applied: <code>handoff</code></span>
-            </div>
-            <div class="btnrow" style="margin-top:8px">
-              <button class="btn">Open linked issue</button>
-              <button class="btn primary">Assign to engineering</button>
             </div>
           </div>
         </div>
@@ -935,16 +911,17 @@
           <dl class="kv">
             <dt>trigger</dt><dd>@mention ×2 → coalesced</dd>
             <dt>session</dt><dd>reused (same PR)</dd>
-            <dt>model</dt><dd>review · sonnet-5</dd>
-            <dt>diff</dt><dd>pre-fetched inline</dd>
           </dl>
         </div>
         <div>
           <h3>Sentinels <span class="mk" title="Decision 8">8</span></h3>
           <dl class="kv">
-            <dt>coverage</dt><dd><span class="chip ok"><span class="dot"></span>pass</span></dd>
-            <dt>doc drift</dt><dd><span class="chip ok"><span class="dot"></span>pass</span></dd>
-            <dt>visual QA</dt><dd><span class="chip neutral"><span class="dot"></span>skipped</span></dd>
+            <dt>coverage</dt><dd><span class="chip ok"><span class="dot"></span>adequate</span></dd>
+            <dt>doc drift</dt><dd><span class="chip ok"><span class="dot"></span>none</span></dd>
+            <dt>visual QA</dt><dd><span class="chip neutral"><span class="dot"></span>not set</span></dd>
+            <dt>fact check</dt><dd>done</dd>
+            <dt>counter-review</dt><dd>done</dd>
+            <dt>fact check (additions)</dt><dd>—</dd>
           </dl>
         </div>
         <div>
@@ -957,9 +934,8 @@
         <div>
           <h3>History</h3>
           <ul class="transitions">
-            <li>review #1 · <b>medium risk</b> · 3 findings · 09:12</li>
-            <li>1 finding fixed · 1 rebutted · 11:20</li>
-            <li class="now">review #2 · <b>medium risk</b> · 2 open · 11:34</li>
+            <li><b>high risk</b> · needs human review · 09:12</li>
+            <li class="now"><b>high risk</b> · needs human review · 11:34</li>
           </ul>
         </div>
       </aside>
@@ -971,11 +947,10 @@
     <div class="app one">
       <section class="main">
         <header class="sess-head">
-          <span class="title">Release review · release/2026.07.15</span>
-          <span class="repo">v2026.07.08 → release/2026.07.15 · 9 PRs</span>
+          <span class="title">Release review · acme/narvi</span>
+          <span class="repo">PR #236 · main → release/2026.07.15 · 9 PRs</span>
           <span class="chip warn"><span class="dot"></span>aggregate review triggered</span>
           <span class="spacer"></span>
-          <span class="cost">manifest + aggregate pass</span>
         </header>
 
         <div class="timeline">
@@ -983,61 +958,61 @@
             <div class="who"><span class="avatar b">R</span><b>Manifest</b><time>always runs</time>
               <span style="margin-left:auto"><span class="mk" title="Decision 12">12</span></span></div>
             <table class="atable">
-              <thead><tr><th>PR</th><th>Author</th><th>Review</th><th>CI @ merge</th><th>Notes</th></tr></thead>
+              <thead><tr><th>PR</th><th>Review</th><th>CI @ merge</th><th>Notes</th></tr></thead>
               <tbody>
                 <tr>
-                  <td class="num">#212</td><td class="trig">fix: heartbeat interval typo in sandbox-agent · @marc</td>
+                  <td><span class="num">#212</span> <span class="trig">fix: heartbeat interval typo in sandbox-agent</span></td>
                   <td><span class="chip ok"><span class="dot"></span>approved</span></td>
                   <td><span class="chip ok"><span class="dot"></span>green</span></td>
-                  <td class="num">—</td>
-                </tr>
-                <tr>
-                  <td class="num">#215</td><td class="trig">feat: per-automation secrets scope · @sarah</td>
-                  <td><span class="chip ok"><span class="dot"></span>approved</span></td>
-                  <td><span class="chip ok"><span class="dot"></span>green</span></td>
-                  <td class="num">—</td>
+                  <td><span class="num">—</span></td>
                 </tr>
                 <tr style="background:var(--warn-soft)">
-                  <td class="num">#218</td><td class="trig">fix: outbox retry backoff cap · @bleleve</td>
-                  <td><span class="chip warn"><span class="dot"></span>admin override</span></td>
-                  <td><span class="chip ok"><span class="dot"></span>green</span></td>
-                  <td style="color:var(--warn)">merged without an approving review</td>
-                </tr>
-                <tr>
-                  <td class="num">#221</td><td class="trig">chore: bump pgx to v5.6.1 · dependabot</td>
+                  <td><span class="num">#215</span> <span class="trig">feat: per-automation secrets scope</span></td>
                   <td><span class="chip ok"><span class="dot"></span>approved</span></td>
                   <td><span class="chip ok"><span class="dot"></span>green</span></td>
-                  <td class="num">—</td>
-                </tr>
-                <tr style="background:var(--warn-soft)">
-                  <td class="num">#224</td><td class="trig">fix: sandbox gen fencing off-by-one · @marc</td>
-                  <td><span class="chip ok"><span class="dot"></span>approved</span></td>
-                  <td><span class="chip warn"><span class="dot"></span>red at merge</span></td>
-                  <td style="color:var(--warn)">flaky test overridden to merge</td>
+                  <td>revert itself was not reviewed</td>
                 </tr>
                 <tr style="background:var(--crit-soft)">
-                  <td class="num">#227</td><td class="trig">revert: PR #218 outbox retry backoff cap · @bleleve</td>
+                  <td><span class="num">#218</span> <span class="trig">fix: outbox retry backoff cap</span></td>
+                  <td><span class="chip warn"><span class="dot"></span>admin override</span></td>
+                  <td><span class="chip ok"><span class="dot"></span>green</span></td>
+                  <td>merged without an approving review</td>
+                </tr>
+                <tr>
+                  <td><span class="num">#221</span> <span class="trig">chore: bump pgx to v5.6.1</span></td>
+                  <td><span class="chip ok"><span class="dot"></span>approved</span></td>
+                  <td><span class="chip ok"><span class="dot"></span>green</span></td>
+                  <td><span class="num">—</span></td>
+                </tr>
+                <tr style="background:var(--warn-soft)">
+                  <td><span class="num">#224</span> <span class="trig">fix: sandbox gen fencing off-by-one</span></td>
+                  <td><span class="chip ok"><span class="dot"></span>approved</span></td>
+                  <td><span class="chip crit"><span class="dot"></span>red at merge</span></td>
+                  <td>red at merge</td>
+                </tr>
+                <tr>
+                  <td><span class="num">#227</span> <span class="trig">revert: PR #215 per-automation secrets scope</span></td>
                   <td><span class="chip crit"><span class="dot"></span>unreviewed</span></td>
                   <td><span class="chip ok"><span class="dot"></span>green</span></td>
-                  <td style="color:var(--crit)">revert itself was not reviewed</td>
+                  <td><span class="num">—</span></td>
                 </tr>
                 <tr>
-                  <td class="num">#229</td><td class="trig">feat: tune sandbox liveness budgets · @sarah</td>
+                  <td><span class="num">#229</span> <span class="trig">feat: tune sandbox liveness budgets</span></td>
                   <td><span class="chip ok"><span class="dot"></span>approved</span></td>
                   <td><span class="chip ok"><span class="dot"></span>green</span></td>
-                  <td class="num">—</td>
+                  <td><span class="num">—</span></td>
                 </tr>
                 <tr>
-                  <td class="num">#231</td><td class="trig">feat: add audit log index · @marc</td>
+                  <td><span class="num">#231</span> <span class="trig">feat: add audit log index</span></td>
                   <td><span class="chip ok"><span class="dot"></span>approved</span></td>
                   <td><span class="chip ok"><span class="dot"></span>green</span></td>
-                  <td class="num">—</td>
+                  <td><span class="num">—</span></td>
                 </tr>
                 <tr>
-                  <td class="num">#233</td><td class="trig">feat: add automation run index · @sarah</td>
+                  <td><span class="num">#233</span> <span class="trig">feat: add automation run index</span></td>
                   <td><span class="chip ok"><span class="dot"></span>approved</span></td>
                   <td><span class="chip ok"><span class="dot"></span>green</span></td>
-                  <td class="num">—</td>
+                  <td><span class="num">—</span></td>
                 </tr>
               </tbody>
             </table>
@@ -1052,35 +1027,30 @@
               <span class="chip warn" style="margin-left:8px"><span class="dot"></span>triggered</span>
               <span style="margin-left:auto"><span class="mk" title="Decision 13">13</span></span></div>
             <p style="margin:6px 0 0;color:var(--muted);font-size:12.5px">
-              Trigger: 3 PRs (<code>#224</code>, <code>#229</code>, <code>#233</code>) touched
-              <code>internal/domain/sandbox/**</code> this release.
+              Trigger: 3 or more pull requests in this release touched an overlapping subsystem
             </p>
           </div>
 
-          <div class="card finding high">
-            <div class="who"><b>Shadowed migration</b>
-              <span class="chip crit" style="margin-left:auto"><span class="dot"></span>high</span>
-              <span class="mk" title="Decision 14">14</span></div>
-            <span class="loc">migrations/0047_add_audit_index.sql · migrations/0047_add_automation_run_index.sql</span>
-            <p>PR #231 and PR #233 both landed a migration numbered <code>0047</code>. Neither diff shows a
-            conflict — this is only visible in the merged tree. Merge order leaves one silently shadowed; only
-            the last one applies in a fresh environment. Renumber before this release ships.</p>
-            <div class="btnrow">
-              <button class="btn danger">Block release</button>
-              <button class="btn">Acknowledge &amp; ship anyway</button>
+          <div class="card">
+            <div class="who"><b>Composition findings</b>
+              <span class="chip warn" style="margin-left:8px"><span class="dot"></span>2 findings</span>
+              <span style="margin-left:auto"><span class="mk" title="Decision 14">14</span></span></div>
+            <p style="margin:2px 0 0;color:var(--faint);font-size:12.5px">Reviewed against <code>3f9c2a71b0e4</code>.</p>
+            <div class="card" style="margin-top:8px">
+              <div class="who"><span class="chip warn"><span class="dot"></span>conflict</span></div>
+              <p style="margin:6px 0 0">PR #231 and PR #233 both landed a migration numbered <code>0047</code>. Neither
+              diff shows a conflict: it is only visible in the merged tree. Merge order leaves one silently shadowed,
+              and only the last one applies in a fresh environment. Renumber before this release ships.</p>
             </div>
-          </div>
-
-          <div class="card finding">
-            <div class="who"><b>Stale assumption in a test fixture</b>
-              <span class="chip warn" style="margin-left:auto"><span class="dot"></span>medium</span></div>
-            <span class="loc">internal/domain/sandbox/liveness_test.go:88</span>
-            <p>PR #229 changed the steady-heartbeat budget default from 90s to 75s. PR #233, merged after and
-            unrelated, added a fixture that hardcodes the old 90s value as a passing boundary — it now silently
-            tests a value the system no longer uses.</p>
-            <div class="btnrow">
-              <button class="btn primary">Fix before release</button>
-              <button class="btn">Acknowledge &amp; ship anyway</button>
+            <div class="card" style="margin-top:6px">
+              <div class="who"><span class="chip warn"><span class="dot"></span>invalidated assumption</span></div>
+              <p style="margin:6px 0 0">PR #229 changed the steady-heartbeat budget default from 90s to 75s. PR #233,
+              merged after and unrelated, added a fixture in <code>internal/domain/sandbox/liveness_test.go</code> that
+              hardcodes the old 90s value as a passing boundary, so it now tests a value the system no longer uses.</p>
+            </div>
+            <div class="btnrow" style="margin-top:10px">
+              <button class="btn danger">Block release</button>
+              <button class="btn">Acknowledge &amp; ship</button>
             </div>
           </div>
         </div>
@@ -1097,7 +1067,7 @@
           <span class="repo">acme/narvi · plan</span>
           <span class="chip warn"><span class="dot"></span>awaiting approval</span>
           <span class="spacer"></span>
-          <span class="cost">planned with Opus · builds with Sonnet <span class="mk" title="Decision 17">17</span></span>
+          <span class="cost">planned with claude-opus-4-8 · builds with claude-sonnet-5 <span class="mk" title="Decision 17">17</span></span>
         </header>
 
         <div class="timeline">
@@ -1120,9 +1090,12 @@
               <li><div><b>Tests</b>
                 <p>Scope-resolution table tests; e2e: automation run sees its own secret, sibling automation does not.</p></div></li>
             </ol>
+            <p style="margin:10px 0 0;font-size:13px">The environment fallback stays, as asked: an automation with no
+            secret of its own keeps reading its environment's. Only step 1 changes how an existing read resolves;
+            the other steps are additive. One open question: should a repo-scoped secret outrank an environment's?</p>
             <div class="verdict-foot">
               <span>estimated scope: 6 files · 2 migrations</span>
-              <span class="lock" style="margin-left:auto">plan persisted · v2 (edited 15:14)</span>
+              <span class="lock" style="margin-left:auto">plan persisted · v2</span>
             </div>
           </div>
 
@@ -1133,7 +1106,7 @@
           <button class="btn primary">Approve &amp; build</button>
           <button class="btn">Request changes</button>
           <button class="btn danger">Reject</button>
-          <span class="channels">also awaiting in Slack #eng-agents · Linear ENG-142 — first verdict wins, others are notified</span>
+          <span class="channels">approvals from Slack/Linear are accepted too, if this session originated there · first verdict wins</span>
         </div>
       </section>
 
@@ -1141,10 +1114,9 @@
         <div>
           <h3>Approval</h3>
           <dl class="kv">
-            <dt>status</dt><dd><span class="chip warn"><span class="dot"></span>pending</span></dd>
-            <dt>requested</dt><dd>15:06 · by plan mode</dd>
-            <dt>approvers</dt><dd>anyone in session</dd>
-            <dt>channels</dt><dd>web · slack · linear</dd>
+            <dt>status</dt><dd><span class="chip warn"><span class="dot"></span>awaiting approval</span></dd>
+            <dt>requested</dt><dd>15:14</dd>
+            <dt>who may decide</dt><dd>admin/maintainer (any) · member (own or joined sessions)</dd>
           </dl>
         </div>
         <div>
@@ -1152,14 +1124,13 @@
           <dl class="kv">
             <dt>plan</dt><dd>claude-opus-4-8</dd>
             <dt>build</dt><dd>claude-sonnet-5</dd>
-            <dt>effort</dt><dd>high → medium</dd>
+            <dt>build effort</dt><dd>medium</dd>
           </dl>
         </div>
         <div>
           <h3>Plan history</h3>
           <ul class="transitions">
-            <li>v1 drafted · 15:06</li>
-            <li>comment: "keep env fallback" · 15:11</li>
+            <li><b>v1 superseded</b> · 15:06</li>
             <li class="now"><b>v2 awaiting approval</b> · 15:14</li>
           </ul>
         </div>
@@ -1185,51 +1156,55 @@
           <tbody>
             <tr>
               <td><b>Nightly dependency audit</b></td>
-              <td class="trig">cron · 02:00 UTC</td>
+              <td class="trig">cron · 0 2 * * *</td>
               <td class="num">3 repos</td>
-              <td><span class="chip ok"><span class="dot"></span>ok</span> <span class="num">6 h ago</span></td>
-              <td class="num">in 11 h</td>
+              <td><span class="chip ok"><span class="dot"></span>succeeded</span> <span class="num">6 h ago</span>
+                <div class="trig">Succeeded: 3/3 targets.</div></td>
+              <td class="num" style="white-space:nowrap">0 2 * * *</td>
               <td><span class="num">12/12 ok</span></td>
             </tr>
             <tr style="background:var(--accent-soft)">
               <td><b>PR review on label review</b></td>
               <td class="trig">github · pull_request.labeled</td>
               <td class="num">payroll-api</td>
-              <td><span class="chip ok"><span class="dot"></span>ok</span> <span class="num">12 min ago</span></td>
+              <td><span class="chip ok"><span class="dot"></span>succeeded</span> <span class="num">12 min ago</span>
+                <div class="trig">Succeeded: 1/1 target. <span class="mk" title="Decision 20">20</span></div></td>
               <td class="num">on event</td>
               <td><span class="num">47/48 ok</span></td>
             </tr>
             <tr class="runrow">
               <td colspan="6">
                 <div class="runs">
-                  <div class="run"><span class="chip ok"><span class="dot"></span>ok</span>
-                    <span class="target">invocation #48 → payroll-api</span>
-                    <span class="sum">Reviewed PR #1187 · verdict medium risk · 2 findings <span class="mk" title="Decision 20">20</span></span>
+                  <div class="run"><span class="chip ok"><span class="dot"></span>succeeded</span>
+                    <span class="target">payroll-api</span>
+                    <span class="sum">12 min ago</span>
                     <a href="#" onclick="return false" style="margin-left:auto;color:var(--accent);font-size:11.5px;font-weight:600;text-decoration:none">session →</a></div>
-                  <div class="run"><span class="chip ok"><span class="dot"></span>ok</span>
-                    <span class="target">invocation #47 → payroll-api</span>
-                    <span class="sum">Reviewed PR #1183 · verdict low risk · auto-approved</span>
+                  <div class="run"><span class="chip ok"><span class="dot"></span>succeeded</span>
+                    <span class="target">payroll-api</span>
+                    <span class="sum">3 h ago</span>
                     <a href="#" onclick="return false" style="margin-left:auto;color:var(--accent);font-size:11.5px;font-weight:600;text-decoration:none">session →</a></div>
                   <div class="run"><span class="chip crit"><span class="dot"></span>failed</span>
-                    <span class="target">invocation #46 → payroll-api</span>
-                    <span class="sum">reason: image_build_failed · retried with backoff, succeeded #47 <span class="mk" title="Decision 19">19</span></span>
+                    <span class="target">payroll-api</span>
+                    <span class="sum">5 h ago <span class="mk" title="Decision 19">19</span></span>
                     <a href="#" onclick="return false" style="margin-left:auto;color:var(--accent);font-size:11.5px;font-weight:600;text-decoration:none">session →</a></div>
                 </div>
               </td>
             </tr>
             <tr>
               <td><b>Linear bug triage</b></td>
-              <td class="trig">linear · issue.created [bug]</td>
+              <td class="trig">linear · Issue.create</td>
               <td class="num">2 repos</td>
-              <td><span class="chip crit"><span class="dot"></span>failed</span> <span class="num">1 h ago</span></td>
+              <td><span class="chip crit"><span class="dot"></span>failed</span> <span class="num">1 h ago</span>
+                <div class="trig">Failed: 2/2 targets failed (payroll-api, payroll-web); 0 succeeded.</div></td>
               <td class="num">on event</td>
               <td><span class="strike">▲ 2/3 strikes before auto-pause</span></td>
             </tr>
             <tr>
               <td><b>Weekly changelog draft</b></td>
-              <td class="trig">cron · mon 09:00</td>
-              <td class="num">1 repo</td>
-              <td><span class="chip crit"><span class="dot"></span>failed</span> <span class="num">3 d ago</span></td>
+              <td class="trig">cron · 0 9 * * 1</td>
+              <td class="num">narvi</td>
+              <td><span class="chip crit"><span class="dot"></span>failed</span> <span class="num">3 d ago</span>
+                <div class="trig">Failed: 1/1 target failed (narvi); 0 succeeded.</div></td>
               <td class="num">—</td>
               <td><span class="chip neutral"><span class="dot"></span>auto-paused</span> <button class="btn" style="margin-left:6px;padding:2px 9px;font-size:11px">Resume</button></td>
             </tr>
@@ -1243,123 +1218,106 @@
     <!-- ================= VIEW WF : WORKFLOW EDITOR ================= -->
     <div class="view" id="v-workflow">
     <div class="wftoolbar">
-      <span class="wfrepo">All repos ▾</span>
-      <span class="mk" title="Decision 40">40</span>
-      <span class="wfsep">/</span>
-      <span class="wfdefname">Spec-to-ship audit pipeline</span>
+      <span class="wfdefname">Spec-to-ship audit pipeline copy</span>
       <span class="chip neutral">Request lane</span>
-      <span class="sel">v3 ▾</span>
-      <span class="chip warn"><span class="dot"></span>editing draft — v2 active globally</span>
+      <span class="sel">v1</span>
       <span style="flex:1"></span>
-      <button class="btn">Save draft</button>
-      <button class="btn primary">Activate v3 globally</button>
-      <span class="chip neutral">admin-only</span>
+      <button class="btn">+ Add step</button>
+      <button class="btn">Duplicate</button>
+      <button class="btn primary">Save</button>
     </div>
 
     <div class="wfshell">
       <nav class="wflist" aria-label="Workflows">
-        <div class="wfrepo-head">All repos <span class="wm" style="font-weight:400">· org-wide defaults</span></div>
-
         <div class="wflane">
-          <div class="wflane-head"><b>Review</b>
-            <span class="wm">global: system template</span></div>
-          <div class="wfitem active">
-            <span class="wt"><span class="lockicon" title="is_built_in — a read-only starting template, never itself a live setting">
+          <div class="wflane-head"><b>Review <span class="mk" title="Decision 40">40</span></b>
+            <span class="wm">global: review</span></div>
+          <div class="wfitem">
+            <span class="wt"><span class="lockicon" title="Built-in: a read-only starting template, never itself a live setting">
               <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><rect x="2.5" y="5.3" width="7" height="5.2" rx="1" stroke="currentColor" stroke-width="1.1"/><path d="M3.8 5.3V3.6a2.2 2.2 0 0 1 4.4 0v1.7" stroke="currentColor" stroke-width="1.1"/></svg>
-            </span>Review (system template) <span class="mk" title="Decision 35">35</span></span>
-            <span class="wm">1 step · no HITL <span class="chip ok" style="margin-left:3px"><span class="dot"></span>global</span></span>
+            </span>review <span class="mk" title="Decision 35">35</span></span>
+            <span class="wm">1 step · v1 <span class="chip neutral" style="margin-left:3px"><span class="dot"></span>built-in</span> <span class="chip ok" style="margin-left:3px"><span class="dot"></span>global</span></span>
+            <a class="wfdup" href="#" onclick="return false">Duplicate →</a>
           </div>
-          <a class="wfdup" href="#" onclick="return false">Duplicate to set a global override →</a>
+          <a class="wfdup" href="#" onclick="return false">+ New review definition →</a>
         </div>
 
         <div class="wflane">
           <div class="wflane-head"><b>Request</b>
-            <span class="wm">global: Spec-to-ship audit pipeline · v2</span></div>
+            <span class="wm">global: Spec-to-ship audit pipeline</span></div>
           <div class="wfitem">
-            <span class="wt"><span class="lockicon"><svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><rect x="2.5" y="5.3" width="7" height="5.2" rx="1" stroke="currentColor" stroke-width="1.1"/><path d="M3.8 5.3V3.6a2.2 2.2 0 0 1 4.4 0v1.7" stroke="currentColor" stroke-width="1.1"/></svg></span>Request (system template)</span>
-            <span class="wm">1 step · passthrough</span>
+            <span class="wt"><span class="lockicon"><svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><rect x="2.5" y="5.3" width="7" height="5.2" rx="1" stroke="currentColor" stroke-width="1.1"/><path d="M3.8 5.3V3.6a2.2 2.2 0 0 1 4.4 0v1.7" stroke="currentColor" stroke-width="1.1"/></svg></span>request</span>
+            <span class="wm">1 step · v1 <span class="chip neutral" style="margin-left:3px"><span class="dot"></span>built-in</span></span>
+            <a class="wfdup" href="#" onclick="return false">Duplicate →</a>
+          </div>
+          <div class="wfitem">
+            <span class="wt">Spec-to-ship audit pipeline</span>
+            <span class="wm">4 steps · v2 <span class="chip warn" style="margin-left:3px"><span class="dot"></span>bound</span> <span class="chip ok" style="margin-left:3px"><span class="dot"></span>global</span></span>
+            <a class="wfdup" href="#" onclick="return false">Duplicate →</a>
           </div>
           <div class="wfitem active">
-            <span class="wt">Spec-to-ship audit pipeline</span>
-            <span class="wm">4 steps · v3 <span class="chip warn" style="margin-left:3px"><span class="dot"></span>draft</span> <span class="chip ok" style="margin-left:3px"><span class="dot"></span>global</span> <span class="mk" title="Decision 41">41</span></span>
+            <span class="wt">Spec-to-ship audit pipeline copy</span>
+            <span class="wm">4 steps · v1 <span class="mk" title="Decision 41">41</span></span>
+            <a class="wfdup" href="#" onclick="return false">Duplicate →</a>
           </div>
-          <div class="wfoverride">
-            <span class="wt">↳ acme/storefront-web <span class="chip neutral">repo override</span></span>
-            <span class="wm">Storefront quick prototype flow · 2 steps · no audit</span>
+          <div class="wfitem">
+            <span class="wt">Storefront quick prototype flow</span>
+            <span class="wm">2 steps · v1 <span class="chip warn" style="margin-left:3px"><span class="dot"></span>bound</span> <span class="chip neutral" style="margin-left:3px"><span class="dot"></span>1 repo override</span></span>
+            <a class="wfdup" href="#" onclick="return false">Duplicate →</a>
           </div>
-          <a class="wfdup" href="#" onclick="return false">Duplicate to set a global override →</a>
+          <a class="wfdup" href="#" onclick="return false">+ New request definition →</a>
         </div>
 
         <div class="wflane">
-          <div class="wflane-head"><b>Plan</b><span class="wm">global: system template</span></div>
-          <div class="wfitem active">
-            <span class="wt"><span class="lockicon"><svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><rect x="2.5" y="5.3" width="7" height="5.2" rx="1" stroke="currentColor" stroke-width="1.1"/><path d="M3.8 5.3V3.6a2.2 2.2 0 0 1 4.4 0v1.7" stroke="currentColor" stroke-width="1.1"/></svg></span>Plan (system template)</span>
-            <span class="wm">2 steps · HITL after 1 <span class="chip ok" style="margin-left:3px"><span class="dot"></span>global</span></span>
+          <div class="wflane-head"><b>Plan</b><span class="wm">global: plan</span></div>
+          <div class="wfitem">
+            <span class="wt"><span class="lockicon"><svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><rect x="2.5" y="5.3" width="7" height="5.2" rx="1" stroke="currentColor" stroke-width="1.1"/><path d="M3.8 5.3V3.6a2.2 2.2 0 0 1 4.4 0v1.7" stroke="currentColor" stroke-width="1.1"/></svg></span>plan</span>
+            <span class="wm">1 step · v1 <span class="chip neutral" style="margin-left:3px"><span class="dot"></span>built-in</span> <span class="chip ok" style="margin-left:3px"><span class="dot"></span>global</span></span>
+            <a class="wfdup" href="#" onclick="return false">Duplicate →</a>
           </div>
-          <a class="wfdup" href="#" onclick="return false">Duplicate to set a global override →</a>
+          <a class="wfdup" href="#" onclick="return false">+ New plan definition →</a>
         </div>
       </nav>
 
       <section class="wfmain">
         <div class="wfcanvas">
-          <svg class="wfedges" width="960" height="480" aria-hidden="true">
+          <svg class="wfedges" width="660" height="420" aria-hidden="true">
             <defs>
               <marker id="wf-arrow-ok" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="var(--ok)"/></marker>
               <marker id="wf-arrow-fix" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="var(--warn)"/></marker>
-              <marker id="wf-arrow-blocked" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="var(--crit)"/></marker>
-              <marker id="wf-arrow-revise" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="var(--accent)"/></marker>
             </defs>
-            <path class="e-ok" d="M198,100 L250,100" marker-end="url(#wf-arrow-ok)"/>
-            <path class="e-ok" d="M418,100 L470,100" marker-end="url(#wf-arrow-ok)"/>
-            <path class="e-ok" d="M638,100 L690,100" marker-end="url(#wf-arrow-ok)"/>
-            <path class="e-fix" d="M774,60 C 774,8 554,8 554,60" marker-end="url(#wf-arrow-fix)"/>
-            <path class="e-ok" d="M774,156 L774,250" marker-end="url(#wf-arrow-ok)"/>
-            <path class="e-blocked" d="M718,156 C 668,200 608,222 554,248" marker-end="url(#wf-arrow-blocked)"/>
-            <path class="e-ok" d="M774,312 L774,388" marker-end="url(#wf-arrow-ok)"/>
-            <path class="e-revise" d="M858,281 C 940,281 940,112 858,112" marker-end="url(#wf-arrow-revise)"/>
+            <path class="e-ok" d="M198,110 L250,110" marker-end="url(#wf-arrow-ok)"/>
+            <path class="e-ok" d="M418,110 L470,110" marker-end="url(#wf-arrow-ok)"/>
+            <path class="e-ok" d="M554,180 L554,246" marker-end="url(#wf-arrow-ok)"/>
+            <path class="e-fix" d="M470,300 C 410,300 410,150 464,150" marker-end="url(#wf-arrow-fix)"/>
           </svg>
 
-          <div class="wfnode" style="left:30px;top:60px">
-            <div class="nh"><span class="nord">1</span><span class="nt">Draft spec</span></div>
+          <div class="wfnode" style="left:30px;top:70px">
+            <div class="nh"><span class="nord">1</span><span class="nt">Write the spec for the request below.</span></div>
             <span class="nmodel">gemini-2.5-pro</span>
             <span class="nmeta">same_session · fresh</span>
           </div>
-          <div class="wfnode" style="left:250px;top:60px">
-            <div class="nh"><span class="nord">2</span><span class="nt">Scaffold</span></div>
+          <div class="wfnode" style="left:250px;top:70px">
+            <div class="nh"><span class="nord">2</span><span class="nt">Scaffold the packages the spec names.</span></div>
             <span class="nmodel">claude-opus-4-8</span>
             <span class="nmeta">same_session · continue</span>
           </div>
-          <div class="wfnode" style="left:470px;top:60px">
-            <div class="nh"><span class="nord">3</span><span class="nt">Build</span></div>
+          <div class="wfnode" style="left:470px;top:70px">
+            <div class="nh"><span class="nord">3</span><span class="nt">Build the spec on that scaffold.</span></div>
             <span class="nmodel">claude-sonnet-5</span>
             <span class="nmeta">same_session · continue</span>
           </div>
-          <div class="wfnode selected" style="left:690px;top:60px">
-            <div class="nh"><span class="nord">4</span><span class="nt">Audit</span></div>
+          <div class="wfnode selected" style="left:470px;top:250px">
+            <div class="nh"><span class="nord">4</span><span class="nt">Audit the build against the spec.</span></div>
             <span class="nmodel">codex</span>
             <span class="nmeta">same_session · fresh</span>
-            <span class="hitl">◆ HITL after</span>
+            <span class="hitl">◆ HITL after <span class="mk" title="Decision 37">37</span></span>
           </div>
 
-          <div class="hitlnode" style="left:690px;top:250px">
-            <b>HITL gate <span class="mk" title="Decision 37">37</span></b>
-            <span class="hsub">approve · reject · revise</span>
-          </div>
-
-          <div class="termnode ok" style="left:690px;top:388px">
-            <b>Done</b>
-            <div class="hsub">approved</div>
-          </div>
-
-          <div class="termnode crit" style="left:470px;top:250px">
-            <b>Needs review</b>
-            <div class="hsub">escalated · one notice</div>
-          </div>
-
-          <span class="flowtag ok" style="left:784px;top:198px">ok</span>
-          <span class="flowtag fix" style="left:565px;top:16px">needs_fix → retry (≤3, circuit breaker)</span>
-          <span class="flowtag blocked" style="left:552px;top:198px">blocked or exhausted → escalate</span>
-          <span class="flowtag revise" style="left:895px;top:192px">revise → re-run Audit</span>
+          <span class="flowtag ok" style="left:211px;top:84px">ok</span>
+          <span class="flowtag ok" style="left:431px;top:84px">ok</span>
+          <span class="flowtag ok" style="left:562px;top:204px">ok</span>
+          <span class="flowtag fix" style="left:318px;top:214px">needs_fix <span class="mk" title="Decision 38">38</span></span>
         </div>
       </section>
 
@@ -1368,30 +1326,41 @@
           <h3>Definition</h3>
           <dl class="kv">
             <dt>lane</dt><dd>request</dd>
-            <dt>scope</dt><dd>all repos (global)</dd>
-            <dt>origin</dt><dd>duplicated from Request default</dd>
+            <dt>version</dt><dd>v1</dd>
+            <dt>steps</dt><dd>4</dd>
+            <dt>updated</dt><dd>2026-07-14 10:22:05Z</dd>
           </dl>
-          <div class="wfvhist">
-            <div class="wfvrow"><span>v3</span><span class="chip warn"><span class="dot"></span>draft</span></div>
-            <div class="wfvrow active"><span>v2</span><span class="chip ok"><span class="dot"></span>active</span></div>
-            <div class="wfvrow"><span>v1</span><span class="wm">superseded</span></div>
+        </div>
+        <div>
+          <h3>Bindings <span class="wm">· Request</span></h3>
+          <dl class="kv">
+            <dt>global</dt><dd>Spec-to-ship audit pipeline</dd>
+          </dl>
+          <div class="repolist" style="margin-top:6px">
+            <span>acme/storefront-web → Storefront quick prototype flow</span>
+          </div>
+          <div class="btnrow" style="margin-top:8px">
+            <button class="btn">Activate globally for Request</button>
+          </div>
+          <div class="btnrow" style="margin-top:6px">
+            <span class="sel">owner/repo</span>
+            <button class="btn">Activate as repo override</button>
           </div>
         </div>
         <div>
-          <h3>Circuit breaker <span class="mk" title="Decision 38">38</span></h3>
-          <div class="wffield">
-            <label>Max attempts</label>
-            <span class="stepper"><button class="stepbtn" aria-label="Decrease max attempts">−</button><span>3</span><button class="stepbtn" aria-label="Increase max attempts">+</button></span>
+          <h3>Selected step</h3>
+          <div class="btnrow" style="margin-bottom:11px">
+            <button class="btn" style="padding:2px 9px;font-size:11px">↑ move earlier</button>
+            <button class="btn" style="padding:2px 9px;font-size:11px">↓ move later</button>
+            <button class="btn danger" style="padding:2px 9px;font-size:11px;margin-left:auto">Delete step</button>
           </div>
-          <p style="margin:2px 0 0;color:var(--faint);font-size:11px">On exhaust → escalates once to
-            <code>needs_review</code> (the <code>blocked</code> path, shown on canvas) — this is a design-time
-            setting, not a live run counter; this screen edits the definition, it never watches one execute.</p>
-        </div>
-        <div>
-          <h3>Selected step · Audit</h3>
           <div class="wffield">
             <label>Model</label>
-            <span class="sel">codex ▾</span>
+            <span class="sel">codex</span>
+          </div>
+          <div class="wffield">
+            <label>Effort</label>
+            <span class="sel">inherit</span>
           </div>
           <div class="wffield">
             <label>Execution scope</label>
@@ -1405,24 +1374,27 @@
             <label class="toggle"><span class="tk"></span>HITL before</label>
             <label class="toggle"><span class="tk on"></span>HITL after</label>
           </div>
-        </div>
-        <div>
-          <h3>Prompt template <span class="mk" title="Decision 39">39</span></h3>
-          <div class="wffield">
-            <label>Template</label>
-            <span class="sel">Spec-to-ship audit — review pass · v2 ▾</span>
+          <div class="wffield row">
+            <label class="toggle"><span class="tk on"></span>Requires an outcome report</label>
           </div>
-          <p style="margin:2px 0 0;color:var(--faint);font-size:11px">Reuses Settings → Prompt templates — the
-            same versioned, editable-in-production store the intent classifier's own prompts already live in,
-            never a second copy of prompt text pasted into this step.
-            <a href="#" onclick="return false" style="color:var(--accent);font-weight:600;text-decoration:none">Edit in Settings →</a></p>
+          <p style="margin:-6px 0 11px;color:var(--faint);font-size:11px">The step's agent is asked to report the step's
+            outcome. If it ends without one, it is reminded once, then the step is marked blocked.</p>
+          <div class="wffield">
+            <label>Prompt template</label>
+            <div class="snippet" style="margin:0">Audit the build against the spec.
+List each requirement the build misses, then report ok, needs_fix or blocked.</div>
+          </div>
+          <div class="wffield">
+            <label>Routing <span class="mk" title="Decision 36">36</span></label>
+            <p style="margin:0;color:var(--faint);font-size:11px">no explicit edge for a status: ok advances to the next
+              step in order; needs_fix/blocked escalate (fail-conservative)</p>
+            <div class="btnrow"><span class="chip warn"><span class="dot"></span>needs_fix</span> → <span class="sel">step 3 ▾</span>
+              <button class="btn" style="padding:1px 7px;font-size:11px">remove</button></div>
+            <div class="btnrow"><span class="sel">blocked ▾</span> → <span class="sel">step 1 ▾</span>
+              <button class="btn" style="padding:1px 7px;font-size:11px">+ add edge</button></div>
+          </div>
         </div>
       </aside>
-    </div>
-
-    <div class="validbar">
-      <span class="chip ok"><span class="dot"></span>valid</span>
-      <span>every edge resolves to a step this engine can execute <span class="mk" title="Decision 36">36</span></span>
     </div>
     </div>
 
@@ -1442,65 +1414,51 @@
 
       <div class="setbody">
         <div class="panel">
-          <h4>Environments <span class="mk" title="Decision 23">23</span></h4>
-          <p class="ph">ordered repo sets · own secrets scope · prebuilt image</p>
+          <h4>Environments</h4>
+          <p class="ph">Each environment is defined by the path scope, tooling and egress policy a session runs under. Environments have no name of their own yet, so they are identified here by id.</p>
 
           <div class="envcard">
-            <div class="eh"><b>payroll-stack</b>
-              <span class="chip ok"><span class="dot"></span>image ready</span>
-              <button class="btn" style="margin-left:auto;padding:2px 9px;font-size:11px">Edit</button></div>
-            <div class="repolist">
-              <span><span class="pri">1 · payroll-api</span> (primary)</span>
-              <span>2 · payroll-web</span>
-              <span>3 · shared-libs</span>
-            </div>
-            <div class="imgline">
-              <span>img <b>9f31c</b> · runtime v1.4.2</span><span>· built 2 h ago in 6 m 12 s</span>
-              <span>· drift check in 28 min</span>
-            </div>
+            <div class="eh"><b>9c41d2e7</b>
+              <span class="chip neutral"><span class="dot"></span>full repo access · docker required · egress: allowlist</span>
+              <button class="btn" style="margin-left:auto;padding:2px 9px;font-size:11px">Manage</button></div>
+            <div class="imgline"><span>created 2026-06-30 08:12:44Z</span></div>
           </div>
 
           <div class="envcard">
-            <div class="eh"><b>narvi-dev</b>
-              <span class="chip warn"><span class="dot"></span>rebuild failed</span>
-              <button class="btn" style="margin-left:auto;padding:2px 9px;font-size:11px">Edit</button></div>
-            <div class="repolist"><span><span class="pri">1 · narvi</span> (primary)</span></div>
-            <div class="imgline">
-              <span>last good img <b>77aa2</b> · sessions fall back to base image</span>
-              <span>· retry in 2 h (backoff ×4)</span>
-              <span class="reason">reason: setup.sh exit 1 · logs →</span>
-            </div>
+            <div class="eh"><b>4b7e0a19</b>
+              <span class="chip neutral"><span class="dot"></span>full repo access</span>
+              <button class="btn" style="margin-left:auto;padding:2px 9px;font-size:11px">Manage</button></div>
+            <div class="imgline"><span>created 2026-07-03 14:05:10Z</span></div>
           </div>
 
           <div class="envcard">
-            <div class="eh"><b>storefront-prototype</b>
-              <span class="chip neutral"><span class="dot"></span>scoped · product</span>
+            <div class="eh"><b>d1f83c56</b>
+              <span class="chip neutral"><span class="dot"></span>path-scoped (2 patterns) · mock configured</span>
               <span class="mk" title="Decision 21" style="margin-left:4px">21</span>
-              <button class="btn" style="margin-left:auto;padding:2px 9px;font-size:11px">Edit</button></div>
-            <div class="repolist"><span><span class="pri">1 · storefront-web</span> (primary)</span></div>
+              <button class="btn" style="margin-left:auto;padding:2px 9px;font-size:11px">Manage</button></div>
             <div class="imgline">
-              <span>path scope: <b>web/**</b>, <b>contracts/api/**</b> — backend repos never checked out</span>
-            </div>
-            <div class="imgline">
-              <span>services: <b>web</b> (pnpm dev · :3000, primary) · <b>mock-api</b> (prism · :4000, from contracts/api/openapi.yaml)</span>
+              <span>created 2026-07-09 10:31:02Z</span><span>· contracts: contracts/api</span>
+              <span>· path scope: <b>web/**</b>, <b>contracts/api/**</b></span>
             </div>
           </div>
         </div>
 
         <div class="panel">
+          <h4>Image builds <span class="mk" title="Decision 23">23</span></h4>
+          <p class="ph" style="margin:0">Nothing to configure here yet. Image-build history for each environment — fingerprint, duration and retry backoff — is not recorded anywhere yet, so there is nothing to show.</p>
+        </div>
+
+        <div class="panel">
           <h4>Secrets <span class="mk" title="Decision 22">22</span></h4>
-          <p class="ph">resolution order: automation → environment → repo → global</p>
+          <p class="ph">A sandbox resolves secrets most-specific-first: automation, then environment, then repository, then global. This table lists every configured row at the selected scope, not the one that would win for a particular sandbox. Global secrets are admin-only; repository and environment secrets can also be managed by maintainers.</p>
+          <div class="btnrow" style="margin-bottom:10px"><span class="sel">environment ▾</span><span class="sel">9c41d2e7 ▾</span></div>
           <table class="sectable">
-            <thead><tr><th>Name</th><th>Scope</th><th>Value</th><th>Resolved for payroll-stack</th></tr></thead>
+            <thead><tr><th>Name</th><th>Scope</th><th>Value</th></tr></thead>
             <tbody>
-              <tr><td>AWS_ROLE_ARN</td><td><span class="chip run"><span class="dot"></span>environment</span></td>
-                  <td class="masked">••••••••••••</td><td style="color:var(--muted)">this value wins</td></tr>
-              <tr><td>NPM_TOKEN</td><td><span class="chip neutral"><span class="dot"></span>global</span></td>
-                  <td class="masked">••••••••••••</td><td style="color:var(--muted)">inherited</td></tr>
-              <tr><td>SENTRY_DSN</td><td><span class="chip neutral"><span class="dot"></span>repo · payroll-api</span></td>
-                  <td class="masked">••••••••••••</td><td style="color:var(--muted)">overrides global</td></tr>
-              <tr><td>LINEAR_API_KEY</td><td><span class="chip warn"><span class="dot"></span>automation · bug-triage</span></td>
-                  <td class="masked">••••••••••••</td><td style="color:var(--muted)">only that automation</td></tr>
+              <tr><td>AWS_ROLE_ARN</td><td><span class="chip run"><span class="dot"></span>environment · 9c41d2e7</span></td>
+                  <td class="masked">••••••••</td></tr>
+              <tr><td>DATABASE_URL</td><td><span class="chip run"><span class="dot"></span>environment · 9c41d2e7</span></td>
+                  <td class="masked">••••••••</td></tr>
             </tbody>
           </table>
         </div>
@@ -1513,46 +1471,39 @@
             <tbody>
               <tr><td>Benoît L.</td><td><span class="sel">admin ▾</span></td>
                   <td><span class="idchip ok">github ✓</span> <span class="idchip ok">slack ✓</span> <span class="idchip ok">linear ✓</span></td>
-                  <td style="text-align:right"><button class="btn" style="padding:2px 9px;font-size:11px">Audit log</button></td></tr>
+                  <td style="text-align:right"><button class="btn" style="padding:2px 9px;font-size:11px">Connected apps</button> <button class="btn" style="padding:2px 9px;font-size:11px">Audit log</button></td></tr>
               <tr><td>Sarah K.</td><td><span class="sel">maintainer ▾</span></td>
-                  <td><span class="idchip ok">github ✓</span> <span class="idchip ok">slack ✓</span> <span class="idchip pend">linear · pending</span></td>
-                  <td style="text-align:right"><button class="btn" style="padding:2px 9px;font-size:11px">Resend link</button></td></tr>
+                  <td><span class="idchip ok">github ✓</span> <span class="idchip ok">slack ✓</span></td>
+                  <td style="text-align:right"><button class="btn" style="padding:2px 9px;font-size:11px">Connected apps</button> <button class="btn" style="padding:2px 9px;font-size:11px">Audit log</button></td></tr>
               <tr><td>Marc D.</td><td><span class="sel">viewer ▾</span></td>
-                  <td><span class="idchip ok">github ✓</span></td>
-                  <td style="text-align:right;color:var(--faint);font-size:11px">viewers never become PR reviewers</td></tr>
+                  <td><span class="idchip ok">github ✓</span> <span class="idchip pend" title="Force-linked by an admin, not verified by the member">linear !</span></td>
+                  <td style="text-align:right"><button class="btn" style="padding:2px 9px;font-size:11px">Connected apps</button> <button class="btn" style="padding:2px 9px;font-size:11px">Audit log</button></td></tr>
             </tbody>
           </table>
+          <div style="margin-top:12px">
+            <b style="font-size:11.5px">Pending identity links</b>
+            <p style="margin:2px 0 6px;color:var(--faint);font-family:var(--mono);font-size:11.5px">not yet matched to a member · resolves automatically once the verified email matches</p>
+            <span class="idchip pend">linear · pending (expires 2026-07-16 09:00:00Z)</span>
+          </div>
         </div>
 
         <div class="panel">
           <h4>Prompt templates <span class="mk" title="Decision 24">24</span></h4>
-          <p class="ph">editable in production · versioned · shadow mode</p>
+          <p class="ph">Editing a template takes effect immediately, on every session. There is no version history, staged rollout, or record of who last edited a template, so change these deliberately.</p>
           <div class="tplrow">
-            <b>Intent classifier — review vs request</b>
-            <span class="chip ok"><span class="dot"></span>active · v7</span>
-            <span class="meta">edited by @sarah · 3 d ago</span>
-            <span style="margin-left:auto;display:flex;gap:6px">
-              <button class="btn" style="padding:2px 9px;font-size:11px">Edit</button>
-              <button class="btn" style="padding:2px 9px;font-size:11px">Preview assembled prompt</button>
-            </span>
+            <b>intent_classifier_system</b>
+            <span class="meta">updated 2026-07-11 16:40:12Z</span>
+            <span style="margin-left:auto"><button class="btn" style="padding:2px 9px;font-size:11px">Edit</button></span>
           </div>
           <div class="tplrow">
-            <b>Intent classifier — plan vs build</b>
-            <span class="chip neutral"><span class="dot"></span>shadow · v2</span>
-            <span class="meta">divergence 3.1% on 7 d</span>
-            <span style="margin-left:auto;display:flex;gap:6px">
-              <button class="btn" style="padding:2px 9px;font-size:11px">Edit</button>
-              <button class="btn primary" style="padding:2px 9px;font-size:11px">Activate</button>
-            </span>
+            <b>intent_classifier_plan_followup</b>
+            <span class="meta">updated 2026-06-02 09:15:47Z</span>
+            <span style="margin-left:auto"><button class="btn" style="padding:2px 9px;font-size:11px">Edit</button></span>
           </div>
           <div class="tplrow">
-            <b>Spec-to-ship audit — review pass</b>
-            <span class="chip ok"><span class="dot"></span>active · v2</span>
-            <span class="meta">used by 1 workflow step · global</span>
-            <span style="margin-left:auto;display:flex;gap:6px">
-              <button class="btn" style="padding:2px 9px;font-size:11px">Edit</button>
-              <button class="btn" style="padding:2px 9px;font-size:11px">Preview assembled prompt</button>
-            </span>
+            <b>release_composition_review</b>
+            <span class="meta">updated 2026-07-08 13:02:31Z</span>
+            <span style="margin-left:auto"><button class="btn" style="padding:2px 9px;font-size:11px">Edit</button></span>
           </div>
         </div>
       </div>
@@ -1564,49 +1515,46 @@
     <div class="app one">
       <section class="main">
         <div class="anav">
-          <span class="sel">My sessions ▾</span>
-          <span class="sel">Last 7 days ▾</span>
+          <span style="font-weight:600;font-size:13px">Last 30 days · all sessions, this deployment</span>
           <span style="flex:1"></span>
-          <span class="cost">updated 2 min ago</span>
+          <span class="cost">platform-wide, computed live · never cross-repository, never cross-deployment</span>
         </div>
 
         <div class="abody">
           <div class="kpis">
-            <div class="tile"><span class="tl">Sessions</span><span class="big">214</span><span class="delta up">▲ 12% vs prev. 7 d</span></div>
-            <div class="tile"><span class="tl">Success rate</span><span class="big">92.4%</span><span class="delta up">▲ 3.1 pts</span></div>
-            <div class="tile"><span class="tl">False failures <span class="mk" title="Decision 25">25</span></span><span class="big">0</span><span class="delta">watchdog kills later proven alive</span></div>
-            <div class="tile"><span class="tl">Cost</span><span class="big">$184</span><span class="delta">$0.86 / session median</span></div>
-            <div class="tile"><span class="tl">Boot p95</span><span class="big">41 s</span>
-              <svg class="spark" width="118" height="26" viewBox="0 0 118 26" aria-label="Boot p95 trend, decreasing">
-                <polyline points="2,7 21,10 40,8 59,14 78,17 97,19 114,21"/><circle cx="114" cy="21" r="2.6"/>
-              </svg>
-            </div>
+            <div class="tile"><span class="tl">Sessions</span><span class="big">214</span><span class="delta">every session created in the window</span></div>
+            <div class="tile"><span class="tl">Success rate</span><span class="big">92.4%</span><span class="delta">of 197 resolved sessions</span></div>
+            <div class="tile"><span class="tl">False failures <span class="mk" title="Decision 25">25</span></span><span class="big">0</span><span class="delta">target 0 · watchdog kills later proven alive</span></div>
+            <div class="tile"><span class="tl">Cost</span><span class="big">$184.20</span><span class="delta">$0.86 / session median (n=201)</span></div>
+            <div class="tile"><span class="tl">Boot p95</span><span class="big">41 s</span><span class="delta">n=188 successful boots</span></div>
           </div>
 
           <div class="charts2">
             <div class="chart">
               <h4>Sessions per day</h4>
-              <p class="ch">by outcome · last 7 days</p>
+              <p class="ch">by outcome · last 30 days</p>
               <div class="legend">
                 <span><i style="background:var(--ok)"></i>completed</span>
                 <span><i style="background:var(--crit)"></i>failed</span>
                 <span><i style="background:var(--neutral)"></i>cancelled</span>
+                <span><i style="background:var(--warn)"></i>active</span>
+                <span><i style="background:var(--faint)"></i>created</span>
               </div>
               <div class="cols" role="img" aria-label="Stacked daily sessions, mostly completed, failures rare">
-                <div class="col" title="Tue · 28 ok · 3 failed · 1 cancelled"><div class="seg s-ok" style="height:84px"></div><div class="seg s-crit" style="height:9px"></div><div class="seg s-neu" style="height:3px"></div></div>
-                <div class="col" title="Wed · 34 ok · 2 failed · 2 cancelled"><div class="seg s-ok" style="height:102px"></div><div class="seg s-crit" style="height:6px"></div><div class="seg s-neu" style="height:6px"></div></div>
-                <div class="col" title="Thu · 31 ok · 1 failed · 1 cancelled"><div class="seg s-ok" style="height:93px"></div><div class="seg s-crit" style="height:3px"></div><div class="seg s-neu" style="height:3px"></div></div>
-                <div class="col" title="Fri · 38 ok · 2 failed · 2 cancelled"><div class="seg s-ok" style="height:114px"></div><div class="seg s-crit" style="height:6px"></div><div class="seg s-neu" style="height:6px"></div></div>
-                <div class="col" title="Sat · 9 ok"><div class="seg s-ok" style="height:27px"></div></div>
-                <div class="col" title="Sun · 7 ok · 1 failed"><div class="seg s-ok" style="height:21px"></div><div class="seg s-crit" style="height:3px"></div></div>
-                <div class="col" title="Mon · 40 ok · 2 failed · 1 cancelled"><div class="seg s-ok" style="height:120px"></div><div class="seg s-crit" style="height:6px"></div><div class="seg s-neu" style="height:3px"></div></div>
+                <div class="col" title="07-09 · 28 completed · 3 failed · 1 cancelled"><div class="seg s-ok" style="height:84px"></div><div class="seg s-crit" style="height:9px"></div><div class="seg s-neu" style="height:3px"></div></div>
+                <div class="col" title="07-10 · 34 completed · 2 failed · 2 cancelled"><div class="seg s-ok" style="height:102px"></div><div class="seg s-crit" style="height:6px"></div><div class="seg s-neu" style="height:6px"></div></div>
+                <div class="col" title="07-11 · 31 completed · 1 failed · 1 cancelled"><div class="seg s-ok" style="height:93px"></div><div class="seg s-crit" style="height:3px"></div><div class="seg s-neu" style="height:3px"></div></div>
+                <div class="col" title="07-12 · 38 completed · 2 failed · 2 cancelled"><div class="seg s-ok" style="height:114px"></div><div class="seg s-crit" style="height:6px"></div><div class="seg s-neu" style="height:6px"></div></div>
+                <div class="col" title="07-13 · 9 completed"><div class="seg s-ok" style="height:27px"></div></div>
+                <div class="col" title="07-14 · 7 completed · 1 failed"><div class="seg s-ok" style="height:21px"></div><div class="seg s-crit" style="height:3px"></div></div>
+                <div class="col" title="07-15 · 37 completed · 2 failed · 1 cancelled · 3 active · 1 created"><div class="seg s-ok" style="height:111px"></div><div class="seg s-crit" style="height:6px"></div><div class="seg s-neu" style="height:3px"></div><div class="seg" style="height:9px;background:var(--warn)"></div><div class="seg" style="height:3px;background:var(--faint)"></div></div>
               </div>
-              <div class="xlab"><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span><span>Mon</span></div>
+              <div class="xlab"><span>07-09</span><span>07-10</span><span>07-11</span><span>07-12</span><span>07-13</span><span>07-14</span><span>07-15</span></div>
             </div>
 
             <div class="chart">
               <h4>Cost by model <span class="mk" title="Decision 26">26</span></h4>
-              <p class="ch">last 7 days · plan vs build split visible in session detail</p>
+              <p class="ch">last 30 days</p>
               <div class="hbars">
                 <div class="hbar"><span class="hl">sonnet-5</span><span class="track"><span class="fill" style="width:100%"></span></span><span class="hv">$102.40</span></div>
                 <div class="hbar"><span class="hl">opus-4.8</span><span class="track"><span class="fill" style="width:57%"></span></span><span class="hv">$58.10</span></div>
@@ -1617,27 +1565,31 @@
 
             <div class="chart">
               <h4>Review · finding outcomes <span class="mk" title="Decision 27">27</span></h4>
-              <p class="ch">last 30 days · 143 findings posted</p>
-              <div class="outcomebar" role="img" aria-label="68% accepted, 22% rebutted, 10% dismissed">
-                <i style="width:68%;background:var(--ok)" title="accepted · 97"></i>
-                <i style="width:22%;background:var(--warn)" title="rebutted · 32"></i>
-                <i style="width:10%;background:var(--neutral)" title="dismissed · 14"></i>
+              <p class="ch">per repository · acme/payroll-api · last 30 days · by finding status</p>
+              <div class="outcomebar" role="img" aria-label="Findings by status: 61 fix merged, 32 rebutted, 22 fix open, 28 open">
+                <i style="width:43%;background:var(--ok)" title="fix merged · 61"></i>
+                <i style="width:22%;background:var(--neutral)" title="rebutted · 32"></i>
+                <i style="width:15%;background:var(--warn)" title="fix open · 22"></i>
+                <i style="width:20%;background:var(--crit)" title="open · 28"></i>
               </div>
               <div class="olabels">
-                <span><i style="background:var(--ok)"></i>accepted 68%</span>
-                <span><i style="background:var(--warn)"></i>rebutted 22%</span>
-                <span><i style="background:var(--neutral)"></i>dismissed 10%</span>
+                <span><i style="background:var(--ok)"></i>fix merged 61</span>
+                <span><i style="background:var(--neutral)"></i>rebutted 32</span>
+                <span><i style="background:var(--warn)"></i>fix open 22</span>
+                <span><i style="background:var(--crit)"></i>open 28</span>
               </div>
+              <p class="ch" style="margin:8px 0 0">2 unverified counter-review additions, counted apart</p>
             </div>
 
             <div class="chart">
               <h4>Top failure reasons</h4>
-              <p class="ch">last 7 days · typed reasons, all linked to sessions</p>
+              <p class="ch">last 30 days · typed reasons</p>
               <table class="ftable">
                 <tbody>
-                  <tr><td>heartbeat_silence</td><td>sandbox went quiet mid-turn</td><td>4</td></tr>
-                  <tr><td>image_build_failed</td><td>fell back to base image</td><td>3</td></tr>
-                  <tr><td>provider_cold_start</td><td>reconciled as late success</td><td>1</td></tr>
+                  <tr><td>failed</td><td>the agent itself reported failure</td><td>9</td></tr>
+                  <tr><td>cancelled</td><td>stopped by a user</td><td>6</td></tr>
+                  <tr><td>timeout</td><td>the turn deadline expired before completion</td><td>4</td></tr>
+                  <tr><td>never started</td><td>abandoned before a turn ever dispatched</td><td>1</td></tr>
                 </tbody>
               </table>
             </div>
@@ -1674,9 +1626,8 @@
         <button class="ssobtn">Continue with SSO (OIDC)</button>
         <div class="linknote">
           <span class="lt">Identities link themselves <span class="mk" title="Decision 29">29</span></span>
-          <span class="idrow"><span class="idchip ok">github ✓</span> @bleleve · verified email</span>
-          <span class="idrow"><span class="idchip ok">slack ✓</span> @benoit · matched by verified email</span>
-          <span class="idrow"><span class="idchip pend">linear · pending</span> link sent to your Linear inbox</span>
+          <span class="idrow">On first contact from Slack or Linear, a verified-email match connects your account automatically;
+            an ambiguous match sends a one-time link instead of guessing.</span>
         </div>
         <p class="allow">Access limited to allowed domains &amp; GitHub orgs · your GitHub token is also used to attribute PRs to you</p>
       </div>
@@ -1698,6 +1649,16 @@
         that shade stays in the logo alone.</p></div>
     </div>
 
+    <h2>Every screen</h2>
+    <p class="sub">One rule that holds across all ten views.</p>
+    <div class="dgrid">
+      <div class="dcard"><div class="dh"><span class="mk">43</span><b>A screen says what it cannot show</b></div>
+        <p>A screen is never drawn with a number the system does not have (§12.4). Where the data will exist but does not yet, it
+        shows the honest state in plain words ("not available yet", "not reported yet", "nothing to show") with the reason
+        when there is one, never a placeholder that reads as real. A value that could not be computed is never shown as zero,
+        and an action with no endpoint behind it is drawn disabled, with its reason, like New session here.</p></div>
+    </div>
+
     <h2>Inbox (home)</h2>
     <p class="sub">The home screen routes attention — it doesn't monitor activity.</p>
     <div class="dgrid">
@@ -1712,9 +1673,11 @@
         <b>server-side at click time</b>; the rendered queue is never trusted as authority, consistent with
         the platform's policy-on-the-server invariant.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">34</span><b>Every row says why it's yours</b></div>
-        <p>Direct assignment, requested review, or a CODEOWNERS path resolved to a person through the identity
-        graph — the provenance is printed on the row. A queue whose origin you can't trust becomes a queue you
-        ignore; provenance is what makes this an inbox rather than a feed.</p></div>
+        <p>A pull-request row prints its provenance: direct assignment, requested review, or a CODEOWNERS path resolved to a person
+        through the identity graph. A plan, a failed session or a paused automation says instead what happened and what its
+        action will do. A queue whose origin you can't trust becomes a queue you ignore; provenance is what makes this an
+        inbox rather than a feed. Age is the server's: a row past the staleness threshold reads <code>stale</code>, never
+        "going stale".</p></div>
     </div>
 
     <h2>Session</h2>
@@ -1733,28 +1696,47 @@
       <div class="dcard"><div class="dh"><span class="mk">4</span><b>A timeline of typed events</b></div>
         <p>Tool calls collapsed with durations, per-step cost, streaming text. The UI merely renders the
         generated contracts — thin by construction.</p></div>
-      <div class="dcard"><div class="dh"><span class="mk">5</span><b>A composer that pre-warms</b></div>
-        <p>Typing triggers sandbox warm-up ("0s to dispatch"). Plan mode, model and effort are first-class —
-        no more scattered state, the source of the repeated plan-mode regressions.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">5</span><b>A composer that says how warm the sandbox is</b></div>
+        <p>Model, effort, plan mode and attachments are first-class: no more scattered state, the source of the repeated plan-mode
+        regressions. The warmth line reads the server's sandbox status, "sandbox warm · 0s to dispatch" when it is ready and
+        "sandbox will start when you send" when there is none. Typing does not warm a cold sandbox yet: that needs a backend
+        mechanism that does not exist, so the composer shows warmth and never fakes a warm-up. The runtime is not picked here;
+        it belongs to the session (decision 44).</p></div>
       <div class="dcard"><div class="dh"><span class="mk">6</span><b>"What happened?" as self-service</b></div>
-        <p>Timestamped state transitions, generation, runtime fingerprint, correlation id — everything you'd otherwise dig out of the server logs, self-service.</p></div>
+        <p>Timestamped state transitions as the server reported them, generation, the session's runtime, the agent fingerprint its
+        sandbox reported (agent version · image digest) and the latest turn's correlation id: everything you'd otherwise dig
+        out of the server logs, self-service. Each value is shown as reported. No build stamps the agent version or injects the
+        image digest yet, so today they read <code>dev</code> and <code>unknown</code>; a value not reported yet reads "not
+        reported yet".</p></div>
       <div class="dcard"><div class="dh"><span class="mk">31</span><b>The source stays attached to the session</b></div>
         <p>A session started from Slack, Linear, or a GitHub mention carries that origin through its entire
         lifecycle — it's what tells the outbox which thread, activity, or comment to deliver the completion
         notification to. A session opened directly in the web app has no callback channel; showing that
         plainly is itself useful, not just decorative.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">44</span><b>The runtime is a fact of the session</b></div>
+        <p>Every session records the agent runtime it runs on when it is created (pi today), records it again on each turn beside
+        the model, and never changes it while the session runs. The rail shows the session's own record, so it is never "not
+        reported": an older session reads as the runtime it actually ran on.</p></div>
     </div>
 
     <h2>Code review</h2>
-    <p class="sub">The verdict as an editable object; policy enforced on the server.</p>
+    <p class="sub">The verdict as a merge readout; policy enforced on the server.</p>
     <div class="dgrid">
-      <div class="dcard"><div class="dh"><span class="mk">7</span><b>The verdict is a risk map, not a wall of text</b></div>
-        <p>Risk areas × severity × assessment, editable by maintainers, labels kept in sync. The "posted via
-        server-side verdict tool" badge makes the invariant visible: the severity floor is enforced by the
-        server, never by the prompt.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">7</span><b>The verdict is a merge readout, not a wall of text</b></div>
+        <p>§26.1 replaced the editable risk-map table. The page header carries the server-computed class (ready to merge, needs
+        human review, blocked) and the verdict's risk, raised to its most severe open finding. The verdict card then reads
+        top-down: what the PR does, written from the diff and never copied from its description; the architecture choices
+        it makes, with the alternative not chosen and how it fits the repo's conventions; the risks to the stack, blast
+        radius first, then what was not verified; and whether the description tells the truth. Findings follow in an
+        appendix that starts collapsed (drawn open here). The why-line and the blockers that raised the class are rendered
+        on the posted PR comment and not stored with the verdict, so the card says where to read them (decision 43); no
+        edit path exists. The "posted via server-side verdict tool" badge keeps the invariant visible: the class is computed
+        by the server, never by the prompt.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">8</span><b>Sentinels report their own status</b></div>
-        <p>Coverage, doc-drift, visual-QA: each sentinel reports pass/fail/skipped separately from the verdict —
-        you see what was checked, not just the conclusion.</p></div>
+        <p>Coverage (adequate, insufficient, skipped) and doc drift (none, found, skipped) come from the verdict. Visual QA is read
+        from a human-applied <code>visual-qa:</code> label, which Narvi never computes, and reads "not set" without one. The
+        fact-check and counter-review runs report beside them. Each is shown apart from the verdict: you see what was checked,
+        not just the conclusion.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">9</span><b>Suggestions apply through a validated endpoint</b></div>
         <p>"Apply suggestion" goes through the server (the agent never posts raw comments), and "Dismiss with
         rebuttal" feeds reconciliation: a rebutted finding is not re-raised on re-review.</p></div>
@@ -1765,7 +1747,8 @@
         <p>A PR from a path-scoped Environment gets an extra check: has the repo's backend drifted from its
         declared contract since it was last checked — a repo-level signal, deliberately never a fabricated
         per-endpoint list nothing in the pipeline can actually see — and what backend TODOs the agent left
-        behind. It posts through its own dedicated notifier, never the risk-verdict tool, and never blocks or
+        behind. Its card appears only in that PR's own review and shows what the sentinel recorded: a drift flag and a count
+        of TODOs. It posts through its own dedicated notifier, never the risk-verdict tool, and never blocks or
         re-litigates the PR's own risk verdict — it exists so an engineer picks up exactly what's missing, not
         the whole diff.</p></div>
     </div>
@@ -1785,15 +1768,18 @@
       <div class="dcard"><div class="dh"><span class="mk">14</span><b>A different lens: composition, not correctness</b></div>
         <p>Findings here are about how already-correct changes interact — a stale test fixture, a shadowed
         migration — never a re-litigation of logic already approved per PR. Both examples mirror concrete failure classes (a migration-numbering collision, a rename regressed by an unrelated merge) that
-        no single PR's review could have caught.</p></div>
+        no single PR's review could have caught. Each finding is typed (conflict, duplication, invalidated assumption), and
+        the pass asks for one decision on the whole release: Block release, or Acknowledge &amp; ship.</p></div>
     </div>
 
     <h2>Plan mode</h2>
     <p class="sub">The plan is an artifact; approval is multi-channel.</p>
     <div class="dgrid">
       <div class="dcard"><div class="dh"><span class="mk">15</span><b>The plan is persistent and versioned</b></div>
-        <p>A structured document (steps, scope, v1→v2 history), not a message scrolling away. Comments produce
-        a new version; approval targets a specific version.</p></div>
+        <p>A structured document (numbered steps with file refs, a scope estimate, v1→v2 history), not a message scrolling away.
+        The model's own prose stays under the steps: it is the text every channel approves, so a web approver and a Slack
+        approver decide on the same words. Requesting changes sends your feedback as a new plan-mode turn, which produces the
+        next version; approval targets a specific version.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">16</span><b>Server-side dispatch on approval</b></div>
         <p>"Approve &amp; build" triggers the implementation turn server-side — a verdict given in Slack or
         Linear has exactly the same effect; first one wins, the other channels are notified.</p></div>
@@ -1809,59 +1795,61 @@
         <p>Success ratio, strikes before auto-pause ("2/3"), auto-paused state with one-click resume. Silent
         auto-pause becomes impossible to miss.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">19</span><b>Invocation → runs, the fan-out made explicit</b></div>
-        <p>Each invocation lists its per-target runs with a typed failure reason (<code>image_build_failed</code>)
-        and a link to the session — no more "it didn't run" with no trail.</p></div>
+        <p>Each invocation lists its per-target runs, each with its status, when it ended and a link to its session, where the
+        typed failure reason lives. A run carries no reason or narrative of its own, so its row never invents one, and "it
+        didn't run" always has a trail.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">20</span><b>The result readable without opening the session</b></div>
-        <p><code>artifact_summary</code> as the first line of every run: what the automation produced, in one
-        sentence. A classic gap: the column exists in the UI but the backend never fills it.</p></div>
+        <p><code>artifact_summary</code>, one sentence over the latest invocation's run outcomes ("Succeeded: 3/3 targets.",
+        "Failed: 1/2 targets failed (payroll-api); 1 succeeded."), sits under the automation's last run. The backend fills it
+        mechanically from the typed outcomes, never from a model's prose, which closes the classic gap: a column the UI shows
+        and the backend never fills.</p></div>
     </div>
 
     <h2>Workflow editor</h2>
     <p class="sub">Every lane was already a fixed one-step pipeline; this makes the steps first-class and configurable, without touching what runs today.</p>
     <div class="dgrid">
       <div class="dcard"><div class="dh"><span class="mk">35</span><b>Built-in workflows are duplicated, never edited in place</b></div>
-        <p>Review, Request and Plan ship as three system template rows anyone can copy from — but a row marked
+        <p>Review, Request and Plan ship as three built-in rows anyone can copy from — but a row marked
         <code>is_built_in</code> refuses <code>PUT</code>/<code>DELETE</code> unconditionally, a structural
         invariant, not an RBAC check. Even an admin edits a copy, whether they're setting a new global default
-        or a repo's own override; the template itself can never silently drift underfoot.</p></div>
-      <div class="dcard"><div class="dh"><span class="mk">36</span><b>The canvas can draw more than the engine can run</b></div>
-        <p>The canvas is a general node/edge surface; the engine only ever executes ordered steps plus a closed
-        three-outcome edge model (<code>ok</code> / <code>needs_fix</code> / <code>blocked</code>) — no
-        expression language. A graph the engine cannot execute is rejected at save time, with the reason shown
-        inline, never accepted and left to fail silently the first time a session actually hits it.</p></div>
+        or a repo's own override; the template itself can never silently drift underfoot. Two more refusals freeze a
+        definition the same way, each with its own remedy: being bound (a lane runs it) and having run.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">36</span><b>An edge the engine cannot run cannot be drawn</b></div>
+        <p>The engine only ever executes ordered steps plus a closed three-outcome edge model (<code>ok</code> /
+        <code>needs_fix</code> / <code>blocked</code>), no expression language. Edges are authored through closed pickers,
+        the status from that enum and the target from this definition's own steps, so an unexecutable edge is unrepresentable
+        rather than refused. A status with no edge follows the default routing the step's Routing section states. The server
+        still re-validates the whole document at save, and its refusal is shown verbatim.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">37</span><b>One human verdict, reused everywhere</b></div>
         <p>The HITL gate posts through the exact same approve/reject/revise mechanism plan mode already uses —
         Slack, Linear, GitHub, and web all deliver to the same place, and <code>revise</code> is always the
         human's text re-run as an extra instruction, never a silent substitution of a structured artifact. A
         fourth, bespoke approval flow was never on the table.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">38</span><b>The audit-fix loop is bounded, and escalates once — not silently</b></div>
-        <p>A <code>needs_fix</code> verdict can send the run back a step, but only up to a configured attempt
-        count; past it, the run escalates to <code>needs_review</code> with a single notice, never a repeated
-        one on every later attempt. Per-step model selection itself needed no new plumbing — the real gap this
+        <p>A <code>needs_fix</code> verdict can send the run back a step, but only up to a fixed ceiling of three attempts; past it,
+        the run escalates to <code>needs_review</code> with a single notice, never a repeated one on every later attempt. The
+        ceiling is the engine's own and on no DTO, so the editor draws no setting for it. Per-step model selection itself needed no new plumbing — the real gap this
         chantier closed first was that no provider credential was ever injected into the agent process at all,
         for any provider.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">39</span><b>A step's prompt is a template reference, never pasted-in text</b></div>
-        <p>The step inspector picks an existing, versioned entry from the same Prompt templates store Settings
-        already exposes (decision 24) — it never opens a free-text box for typing a prompt directly into the
-        canvas. One editable-in-production surface for every prompt in the system, one edit history, one place
-        a maintainer checks — never a second, untracked copy of the same text drifting inside a workflow
-        definition.</p></div>
-      <div class="dcard"><div class="dh"><span class="mk">40</span><b>One screen, one axis: scope, not a menu of equals</b></div>
-        <p>The single switcher that used to default to a repo now opens on <b>All repos</b> — the org-wide
-        scope every zero-config repo actually runs — because that's the setting most edits are about. A
-        specific repository is an explicit, secondary narrowing of that same control, never a separate mode
-        with its own layout. Lane stays a fixed heading over three always-visible sections, never a dropdown;
-        version and Activate live in exactly one place each. Nothing on this screen asks the same question
-        twice, and no two panels disagree about what scope you're looking at.</p></div>
+        <p>Superseded by §25.4 and §25.12. A step carries its own prompt template text, edited in the step inspector, and the
+        canvas labels each node by its order plus that text's first line. Settings → Prompt templates holds the classifier's
+        and the release review's own prompts; no workflow step refers to it.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">40</span><b>One screen, one axis: lanes, not a menu of equals</b></div>
+        <p>Lane is a fixed heading over three always-visible sections, never a dropdown, and each heading names the definition
+        its global binding runs. Version shows read-only beside the name; Activate lives in one place, the rail's Bindings
+        section, globally or as a repo override. There is no repo switcher: a repo override is a binding, counted on the
+        definition it points at and named in Bindings. Nothing on this screen asks the same question twice, and no two
+        panels disagree about what runs where.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">41</span><b>System and global are different things: one ships templates, the other decides what runs</b></div>
         <p>The three built-in workflows are read-only starting templates — never themselves a live setting.
         Every lane also has exactly one global binding: the org-wide setting every repo runs unless it
-        overrides it, which is why this screen shows it first. A global binding always resolves to something
-        (it starts out pointing at that lane's system template, unmodified — Plan's still does), but it's a
+        overrides it, which is why each lane heading names it. A global binding always resolves to something
+        (it starts out pointing at that lane's built-in, unmodified — Plan's still does), but it's a
         real, independently-changeable setting, never a fallback you "reach" once something else is absent. A
-        repo's own override is the only thing that shadows it — visible from the global view itself as a
-        subordinate row, as <code>acme/storefront-web</code>'s is here, rather than something you can only
-        discover by first switching into that repo.</p></div>
+        repo's own override is the only thing that shadows it, visible from the lane list as a count on the definition it
+        points at and by name in the rail's Bindings section, as <code>acme/storefront-web</code>'s is here, rather than
+        something you can only discover by first switching into that repo.</p></div>
     </div>
 
     <h2>Settings</h2>
@@ -1872,18 +1860,21 @@
         (<code>sparse-checkout</code>), so backend code is physically absent from the sandbox, not merely
         off-limits by convention. The paired mock service, declared like any other <code>services.yml</code>
         entry, means the prototype still runs end-to-end.</p></div>
-      <div class="dcard"><div class="dh"><span class="mk">22</span><b>Secrets show their resolution</b></div>
-        <p>The <code>automation → environment → repo → global</code> order is displayed, and each value says
-        who wins for a given target. No more "why isn't my AWS key there" — automations once ran without their
-        sandbox settings for weeks with nothing showing it.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">22</span><b>Secrets show their resolution order</b></div>
+        <p>The <code>automation → environment → repo → global</code> order is spelled out, every row carries its scope chip, and no
+        value is ever shown. Which row wins for a given sandbox is decided server-side, at boot: this screen cannot know which
+        environment a repo's sessions use, so it says so instead of guessing. No more "why isn't my AWS key there" —
+        automations once ran without their sandbox settings for weeks with nothing showing it.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">23</span><b>Image builds are observable</b></div>
-        <p>Fingerprint, build duration, visible backoff ("retry in 2 h ×4"), and the fallback behavior spelled
-        out ("sessions fall back to base image"). Rebuilds once failed silently for 20 hours straight — here
-        failure is a displayed state, not a buried log.</p></div>
+        <p>Fingerprint, build duration, visible backoff and the fallback behavior spelled out ("sessions fall back to base image"):
+        rebuilds once failed silently for 20 hours straight. None of it is exposed per environment yet, so the Image builds
+        section says there is nothing to show (decision 43) instead of drawing a status the system cannot report.
+        Environments have no name or repo list of their own either; they are listed by id, with their path scope, tooling
+        and egress policy.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">24</span><b>Prompts are tuned in production</b></div>
-        <p>Versioned classifier templates, editable, with assembled-prompt preview and a quantified shadow mode
-        ("divergence 3.1% over 7 d") before activation — the iteration pipeline, promoted into
-        the UI.</p></div>
+        <p>Templates are editable in production, with an assembled-prompt preview, and an edit takes effect on every session at
+        once. There is no version history, shadow comparison or record of who edited what yet, so the panel says so in its
+        header instead of drawing a version badge or a divergence figure: change these deliberately.</p></div>
     </div>
 
     <h2>Analytics</h2>
@@ -1894,11 +1885,13 @@
         Left unmeasured, this share of "failures" is invisible and significant.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">26</span><b>Cost, by model and by session</b></div>
         <p>A schema bug once showed $0 cost across the entire platform for days. Cost becomes a dashboard
-        again: per model, per session (median), and the plan/build split justified by numbers.</p></div>
+        again: per model and per session (the median, with its sample size), platform-wide over the last 30 days. A rollup
+        that could not be computed reads "not available yet", never a false zero.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">27</span><b>Review quality is measured</b></div>
-        <p>Accepted / rebutted / dismissed: the finding acceptance rate drives the tuning of the
-        precision-first review. The "My sessions / All" scope applies here as everywhere. Typed failure
-        reasons link to their sessions.</p></div>
+        <p>Per repository, findings are counted by status (fix merged, rebutted, fix open, open), and the counter-review additions
+        the server could not check are counted apart. The rebutted share drives the tuning of the precision-first review.
+        Platform analytics cover the whole deployment, with no My/All scope, and count the four typed failure reasons a session
+        can carry: failed, cancelled, timeout, never started.</p></div>
     </div>
 
     <h2>Sign-in &amp; access</h2>
@@ -1906,13 +1899,15 @@
     <div class="dgrid">
       <div class="dcard"><div class="dh"><span class="mk">28</span><b>GitHub sign-in, SSO pluggable</b></div>
         <p>GitHub OAuth is the primary login and doubles as the token used to attribute PRs to the real author.
-        Session cookies are backend-issued and host-scoped — the random-logout incident was another app's cookie
+        SSO through OIDC is the secondary provider: live when the deployment configures an issuer, otherwise the button stays,
+        disabled and captioned, never a link to a route that would refuse. Session cookies are backend-issued and host-scoped — the random-logout incident was another app's cookie
         colliding on the parent domain. The domain/org allowlist gates signup.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">29</span><b>Identities link themselves</b></div>
         <p>On first contact from Slack or Linear, the platform matches the verified email and auto-links the
         identity; if the match is ambiguous, it sends an in-channel link prompt — it never guesses. Provider
         email-API failures are retried and keep the last known value: a GitHub emails outage once nulled
-        identities and broke both sign-in and the Slack↔web link.</p></div>
+        identities and broke both sign-in and the Slack↔web link. Signed out, the card states the rule; signed in, it lists
+        each identity and how it was linked.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">30</span><b>RBAC enforced server-side</b></div>
         <p>Four roles — admin, maintainer, member, viewer — checked by the same policy whatever the channel:
         a plan approval from Slack passes exactly the same authorization as one from the web. Viewers can watch
