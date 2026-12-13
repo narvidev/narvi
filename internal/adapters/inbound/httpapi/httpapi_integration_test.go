@@ -845,9 +845,9 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	router.Route("/api/workflow-definitions", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
 		r.Get("/", httpapi.ListWorkflowDefinitions(rig.workflows))
-		r.Post("/", httpapi.CreateWorkflowDefinition(rig.pool, rig.workflows))
+		r.Post("/", httpapi.CreateWorkflowDefinition(rig.pool, rig.workflows, rig.sessions.RuntimeOffer()))
 		r.Get("/{id}", httpapi.GetWorkflowDefinition(rig.workflows))
-		r.Put("/{id}", httpapi.PutWorkflowDefinition(rig.pool, rig.workflows))
+		r.Put("/{id}", httpapi.PutWorkflowDefinition(rig.pool, rig.workflows, rig.sessions.RuntimeOffer()))
 		r.Delete("/{id}", httpapi.DeleteWorkflowDefinition(rig.pool, rig.workflows))
 	})
 	router.Route("/api/workflow-bindings", func(r chi.Router) {

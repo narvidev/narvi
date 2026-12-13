@@ -839,6 +839,8 @@ Turning a platform switch off at runtime and clearing it (§40.2's amendment) ar
 
 Setting, raising, lowering and clearing a session spend cap (§40.1) are one admin-only action (`set_session_spend_cap`), for a repository's cap (`PUT /api/repos/{owner}/{repo}/session-spend-cap`) and an automation's (`PUT /api/automations/{automationID}/session-spend-cap`) alike, each write audited as `session_spend_cap.set`, naming the cap it replaced, in its own transaction. The automation's cap is stricter than the automation's other writes, which a maintainer may make: it takes precedence over its repositories' caps, so a maintainer who could set it could lift a cap an administrator set.
 
+Choosing, when a session is created, an agent runtime other than the deployment's default (§45.3) is one admin-only action (`choose_agent_runtime`, the owner's decision 15 of Step 211), checked by `POST /api/sessions` and so by MCP `narvi_create_session`, which reaches that route as the user who approved the client. Naming no runtime, or naming the default, needs nothing beyond the right to create a session. Any other role is refused with `403` naming the runtime, before the runtime is resolved against what the deployment offers and before an idempotency key is looked up, so the refusal says nothing about which runtimes are offered and writes nothing.
+
 Stopping on own/joined sessions is owner decision O1 (default taken 2026-09-29, open to revision): a member can already start and prompt that work, and a stop only ever reduces what runs. Stopping a session also stops every session it started (§3.3), authorized by the one check on the session named. Resuming stays admin/maintainer only; in practice a person resumes a stopped session by prompting it, approving its plan, or approving or revising a workflow step awaiting their decision, each under its own permission (§3.3).
 
 O1 does not reach a pull request's review session — a session a `github_pr_sessions` row points at (decided 2026-09-29, review of Step 217). That session is shared: every review attempt on the pull request runs in it, a maintainer's label re-trigger and the automatic re-review included, and the sentinel auto-fix sessions it starts are its descendants. Its creator is only whoever first mentioned the bot on the pull request. A stop would let that member end work they could not have started, so stopping a review session needs admin or maintainer, as before O1, whoever created or joined it.
@@ -9379,7 +9381,7 @@ One function converts a twin's raw HTTP outcome into the MCP outcome a tool hand
 | HTTP from the twin | MCP outcome | Why |
 |---|---|---|
 | 200 / 201 / 202 | a successful result; content and structured content are the REST body's own bytes, verbatim | never re-encoded, so a caller sees byte-for-byte what the REST route would have written; a write twin answers `201` for what it created and `202` for what it accepted, and a replayed create answers `200` |
-| 400 / 403 / 404 / 409 | a successful result with `isError:true`, content = the REST body's own error string | both a request-structure problem and a business refusal are tool execution errors per the MCP tools specification's own taxonomy — never a JSON-RPC application code, so the model can read the text and correct itself. Argument validation above already catches nearly every 400 case before the twin is ever invoked; this row is what remains reachable for a value the schema's own value-space cannot express |
+| 400 / 403 / 404 / 409 / 422 | a successful result with `isError:true`, content = the REST body's own error string | both a request-structure problem and a business refusal are tool execution errors per the MCP tools specification's own taxonomy — never a JSON-RPC application code, so the model can read the text and correct itself. Argument validation above already catches nearly every 400 case before the twin is ever invoked; this row is what remains reachable for a value the schema's own value-space cannot express. `422` joined the row with Step 211's third PR (amended 2026-12-13, the owner's decision): a session's runtime the deployment does not offer, or one that cannot serve the plan mode or the model asked for (§45.3), is a refusal the caller can act on, refused by `narvi_create_session`, `narvi_send_prompt` and `narvi_request_plan_revision` with the runtime or model named; before it, every `422` reaching the bridge would have read as an outage |
 | 401 | unreachable inside the bridge (the auth gate already ran); if seen, a defect signal | never trusted as a legitimate outcome |
 | anything else (5xx, …) | `-32603`, "internal error" | a server error is a protocol error; the body is never leaked |
 | a panic anywhere in the tool handler's own call | `-32603`, "internal error", logged with the request's own correlation id | caught by the handler's own recover (§43.7) — defense in depth, not a legitimate outcome either |
@@ -11774,6 +11776,39 @@ removal (Step 272) drops it. Every `Session` the platform serves names its runti
 "runtime", and the agent version and image its sandbox reports, the row that was labelled "runtime",
 as "agent". Every session is still created on the deployment's default; the choice is Step 211's
 third pull request.
+
+**Amendment (2026-12-13, Step 211's third pull request, docs/DECISIONS.md): a session's runtime is
+chosen at creation, and the check refuses early where a model enters.** `POST /api/sessions` and MCP
+`narvi_create_session` take an optional `runtime` (`CreateSessionRequest.runtime` and
+`CreateSessionToolRequest.runtime`, contracts 1.40.0, `Session.runtime`'s pattern rather than an
+enum). Naming none, or naming the deployment's default, is the default; naming another runtime is an
+administrator's act (`choose_agent_runtime`, §13.3, the owner's decision 15), refused to every other
+role with `403` naming the runtime. The role check runs before the runtime is resolved and before an
+idempotency key is looked up, and reads only the offer's default, so a refused caller learns nothing
+about which runtimes the deployment offers, and nothing is written, no idempotency record either.
+The runtime is then resolved through the deployment's offer: an unknown runtime, or one the
+deployment does not offer (pi while `NARVI_PI_DEFAULT_MODEL` is unset), is refused with `422`, and so
+is a session whose first turn its runtime cannot serve: plan mode it does not declare, or a
+`modelId` or `buildModelId` that `CheckModel`'s intrinsic arms refuse (a plan-mode session naming no
+`buildModelId` has the runtime's default model checked in its place, the model its build turn runs on).
+No credential is read before the write: the credential arm stays the dispatch gate's. The session
+store holds the whole offer, records the runtime it is given, the default only when none is named,
+and refuses one the offer does not hold; no query changes `sessions.agent_runtime`, which a source
+test over the queries pins. Every other ingress creates its session on the deployment's default: a
+review session the GitHub coalescer creates, a sentinel fix child (a child never takes its parent's
+runtime, decision 12), an automation's run until Step 211's fourth pull request. The same intrinsic
+check refuses early at `POST /api/sessions/{sessionID}/turns` and its MCP twins `narvi_send_prompt`
+and `narvi_request_plan_revision`, with `422` naming the session's runtime and the capability or the
+model, on the plan mode and the model the turn will run with (a workflow step's model where one
+replaces the caller's), nothing written, neither the turn nor a step attempt; and at a workflow definition's create and put
+(`POST /api/workflow-definitions`, `PUT /api/workflow-definitions/{id}`), with `400` naming the step,
+when no runtime the deployment offers can run a step's model, since a definition is bound to no
+runtime. Plan approval, the coalescer and the sentinel fix are not refused at creation: their turns
+meet the dispatch gate, which stays the authority over every pending turn. The create's idempotency
+fingerprint counts `runtime`, left out when absent, so a request without it compares as before and a
+retry naming another runtime is refused `409`. A twin's `422` reaches an MCP client as a tool error
+carrying REST's text, never `-32603` (§43.8, amended the same day, the owner's decision). No
+migration: a revert rolls it back.
 
 ### 45.4 Phasing
 

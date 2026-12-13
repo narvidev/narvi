@@ -17,8 +17,8 @@ import (
 const (
 	// sessionStoreFile is the one non-test file allowed to name
 	// sqlcgen.CreateSessionParams in a signature, and to call the sqlc
-	// CreateSession query: SessionStore.Create, which records the store's
-	// agent runtime on every session it inserts.
+	// CreateSession query: SessionStore.Create, which resolves every
+	// session's agent runtime through the store's offer.
 	sessionStoreFile = "internal/adapters/outbound/postgres/session_store.go"
 	// sessionCreateFile and sessionCreateFunc are the one place a
 	// CreateSessionParams value is built and handed to SessionStore.Create:
@@ -30,13 +30,13 @@ const (
 )
 
 // plainSessionStores are the production files that build a SessionStore
-// with postgres.NewSessionStore and no WithAgentRuntime: stores that read
+// with postgres.NewSessionStore and no WithRuntimeOffer: stores that read
 // and update sessions and never create one. Each is in a package httpapi
 // depends on, so it cannot import httpapi and reach CreateSessionOnTx (the
 // test checks it does not), and with no CreateSessionParams literal of its
 // own (the test checks that too) it cannot call Create. Every other
-// production store is the composition root's, built with the configured
-// runtime.
+// production store is the composition root's, built with the
+// deployment's runtime offer.
 var plainSessionStores = map[string]bool{
 	"internal/app/sessionactor/registry.go":  true,
 	"internal/app/turnguard/guard.go":        true,
@@ -69,7 +69,7 @@ func writesSessions(sql string) bool {
 //     Create, and the type is named otherwise only in session_store.go's
 //     own signatures, where only SessionStore.Create calls the sqlc
 //     CreateSession query;
-//   - postgres.NewSessionStore without WithAgentRuntime appears only in
+//   - postgres.NewSessionStore without WithRuntimeOffer appears only in
 //     plainSessionStores, none of whose packages imports httpapi;
 //   - no string literal inserts or copies into sessions, and no
 //     pgx.Identifier names the sessions table (pgx's CopyFrom).
@@ -123,7 +123,7 @@ func TestEverySessionInsertRecordsItsRuntime(t *testing.T) {
 	}
 	sort.Strings(plain)
 	if len(plain) != len(plainSessionStores) {
-		t.Errorf("stores built without WithAgentRuntime in %v, want exactly %d, in the files plainSessionStores names: a file that no longer builds one leaves the list", plain, len(plainSessionStores))
+		t.Errorf("stores built without WithRuntimeOffer in %v, want exactly %d, in the files plainSessionStores names: a file that no longer builds one leaves the list", plain, len(plainSessionStores))
 	}
 	for file := range plainSessionStores {
 		dir := filepath.Join(root, filepath.Dir(file))
@@ -142,7 +142,7 @@ func TestEverySessionInsertRecordsItsRuntime(t *testing.T) {
 			}
 			for _, imp := range f.Imports {
 				if path, _ := strconv.Unquote(imp.Path.Value); path == httpapiImport {
-					t.Errorf("%s imports httpapi: a store built there without WithAgentRuntime could reach %s and create a session with no runtime of the deployment's", filepath.ToSlash(filepath.Join(filepath.Dir(file), name)), sessionCreateFunc)
+					t.Errorf("%s imports httpapi: a store built there without WithRuntimeOffer could reach %s and create a session with no runtime of the deployment's", filepath.ToSlash(filepath.Join(filepath.Dir(file), name)), sessionCreateFunc)
 				}
 			}
 		}
@@ -194,7 +194,7 @@ func TestEverySessionInsertRecordsItsRuntime(t *testing.T) {
 // sessionInsertScan is what TestEverySessionInsertRecordsItsRuntime
 // gathers across files: how many CreateSessionParams literals it found
 // handed to Create where that is allowed, and which files build a store
-// without WithAgentRuntime.
+// without WithRuntimeOffer.
 type sessionInsertScan struct {
 	handed      int
 	plainStores map[string]bool
@@ -214,7 +214,7 @@ func (s *sessionInsertScan) check(t *testing.T, fset *token.FileSet, rel string,
 			return true
 		})
 	}
-	// configured are the NewSessionStore calls a WithAgentRuntime call
+	// configured are the NewSessionStore calls a WithRuntimeOffer call
 	// takes as its receiver.
 	configured := map[token.Pos]bool{}
 
@@ -252,7 +252,7 @@ func (s *sessionInsertScan) check(t *testing.T, fset *token.FileSet, rel string,
 				})
 			}
 		case *ast.CallExpr:
-			if sel, ok := n.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "WithAgentRuntime" {
+			if sel, ok := n.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "WithRuntimeOffer" {
 				if inner, ok := sel.X.(*ast.CallExpr); ok {
 					configured[inner.Pos()] = true
 				}
@@ -270,7 +270,7 @@ func (s *sessionInsertScan) check(t *testing.T, fset *token.FileSet, rel string,
 		case *ast.CallExpr:
 			if calls(n, "NewSessionStore") && !configured[n.Pos()] && rel != sessionStoreFile {
 				if !plainSessionStores[rel] {
-					t.Errorf("%s: a SessionStore built without WithAgentRuntime: one that creates a session records OpenCode whatever the deployment's default runtime is (technical plan §45.3) -- build it with WithAgentRuntime, or hand it the composition root's store", fset.Position(n.Pos()))
+					t.Errorf("%s: a SessionStore built without WithRuntimeOffer: one that creates a session records OpenCode whatever the deployment's default runtime is, and refuses every runtime the deployment offers but OpenCode (technical plan §45.3) -- build it with WithRuntimeOffer, or hand it the composition root's store", fset.Position(n.Pos()))
 				}
 				if s.plainStores == nil {
 					s.plainStores = map[string]bool{}
