@@ -600,7 +600,7 @@ agent's build and the image it booted.
 
 ## 12. Web UI (phase 7)
 
-Design mockups of the nine views exist (decision inbox/home, session workspace, code review, release review, plan mode, automations, settings, analytics, sign-in) and are the visual spec; ask the requester for the artifact if not provided. The mockups do not necessarily cover every individual screen or state phase 7 will need (an empty state, an error state, a secondary modal not explicitly drawn) — any such screen must be derived from the same visual design system the mockups establish (tokens, typography, layout, component patterns), never designed independently of it; §11's own resolve-ambiguity-against-the-mockups rule extends to this.
+Design mockups of sixteen views exist (app shell, decision inbox/home, sessions list, session workspace, workflow runs, code review, release review, plan mode, automations, workflow editor, settings with its general, integrations and repository scopes, analytics, sign-in) and are the visual spec; two more are specified and not drawn yet, the session share page (§47) and the self-host first run (§48); ask the requester for the artifact if not provided. The mockups do not necessarily cover every individual screen or state phase 7 will need (an empty state, an error state, a secondary modal not explicitly drawn) — any such screen must be derived from the same visual design system the mockups establish (tokens, typography, layout, component patterns), never designed independently of it; §11's own resolve-ambiguity-against-the-mockups rule extends to this.
 
 ### 12.1 Architecture
 - **SPA, no SSR, no BFF.** Vite + React + TanStack Query/Router. Static build embedded in the control-plane binary via `go:embed`; `narvi serve` serves API + WS + UI on one port. Self-host story: one binary + Postgres.
@@ -12089,3 +12089,435 @@ defines one. A skill's contract, which repositories write, is published with the
 Phase 25, Steps 286-296. The contracts, the linter and the evaluator wait on nothing; delivery waits
 on Steps 271 and 210 (a); the bench's measurement of skills waits on Step 267's live half and the
 executor of §46.7, on the model relay (Step 283) and on the turn's facts (Step 291).
+
+## 47. Session sharing (new capability)
+
+Problem this solves: people ask to show a session to someone. Two audiences ask, and they are not
+the same request. A member of the deployment (a teammate, a reviewer, an admin chasing a failure)
+needs to be pointed at a session. Someone with no account here (a stakeholder, a contractor, a
+customer's engineer) needs to see what an agent did and what came out of it. The mockups
+(`docs/design/mockups.html`) have listed a "session share page" as still to design since the
+repository's first commit, and nothing specifies it: no section here, no route in
+`controlplane/testdata/routes.golden`, no DTO. The mockups follow decision
+43 ("a screen says what it cannot show"), so drawing the page first would let the drawing settle two
+security questions by accident: whether anything about a session is reachable without signing in,
+and which parts of a transcript leave the deployment. This section settles both first; the page is
+drawn from it in a later change. Every route, DTO, table, action, variable, timeout and test named
+below as new is **proposed**, not built.
+
+What exists today, read in the code:
+
+- **Every enabled member reads every session.** The session read check (`actorauthz.AuthorizeSessionRead`,
+  `internal/app/actorauthz/sessionread.go`) allows any user who is not disabled and whose role holds
+  `view_sessions`, which all four roles do (§13.3). There is no per-session privacy.
+- **The session URL is already a permalink.** The workspace lives at `/session/{id}`; a signed-out
+  visitor is sent through sign-in and back, because `web/src/auth/returnTo.ts` accepts that shape
+  (`SESSION_ROUTE_PATTERN`). Viewers already watch live over the client socket (§6.2), which repeats
+  the read check every `ClientWSAccessRecheckInterval`.
+- **Nothing about a session is reachable without signing in.** Besides `/health` and
+  `/auth/capabilities`, every route that takes no browser session is a sign-in flow, an OAuth or
+  discovery endpoint, a webhook, or a route that takes a sandbox or MCP bearer instead, and
+  `TestBuild_EveryAPIRouteCarriesAGuardBeyondTheGlobalChain` (`controlplane/build_integration_test.go`)
+  fails on any `/api/` route that carries no guard beyond the global middleware.
+- **No server-side redaction of session content exists.** `web/src/session/textSafety.ts` bounds what
+  the browser renders (a long string is cut with a visible marker, a long word wraps); it protects
+  the layout, not the content. The only redaction in Go strips credentials from URLs in error
+  strings (`internal/app/outboxworker/redact.go`, `internal/adapters/outbound/modal/errors.go`).
+
+### 47.1 Audience: two capabilities, and only one of them is new
+
+**Recommended: inside the deployment, the share is the session's own URL.** A "Copy link" action in
+the session header copies `{NARVI_PUBLIC_BASE_URL}/session/{id}`. No token, no row, no route: anyone
+who can follow the link could already read the session under §13.3, and a viewer watches it live.
+**Rejected: a token-bearing link for members.** It would mint a credential that grants nothing RBAC
+does not already grant, and add a second thing that decides who reads a session.
+
+**Recommended: outside the deployment, a link usable without signing in, off unless the deployment
+declares it.** This is the new unauthenticated surface, and the rest of this section specifies it: a
+frozen snapshot, built from an allowlist, previewed by the admin who creates it, expiring and
+revocable. It is gated by a proposed environment switch, `NARVI_SESSION_SHARE_ENABLED`, unset meaning
+off, which joins the platform switches of §40.2's amendment: an admin can turn it off at runtime,
+with a reason and an audit row, and nothing stored can turn it on beyond the environment. While it is
+off, the public read answers `http.NotFound`, byte for byte an unmounted route's answer (the ingress
+gate's rule), creation is refused with `409` naming the switch, and existing links are neither
+revoked nor served; they serve again when the switch is cleared, unless they expired meanwhile.
+**Rejected: the outside link on by default.** A deployment that never asked for an unauthenticated
+surface must not gain one by upgrading. Building no outside link at all remains the owner's choice
+(§47.9); the inside link ships alone either way.
+
+### 47.2 What an outside link shows: a frozen snapshot, built from an allowlist
+
+**A snapshot, never the live session.** A live public view would publish every new event of a
+running agent before anyone read it, over an unauthenticated socket held open for as long as the
+visitor likes, and the preview of §47.3, the main guard, can only review content that no longer
+changes. **Rejected: a live outside link.**
+
+**The cut is a turn end.** The snapshot holds the session up to the last turn end (the agent's
+`execution_complete`, or the synthetic one the control plane writes when a turn ends without it,
+§3.3) at or before the preview, never part of a turn: a text part is stored as cumulative frames
+(§6.1, "Stored `token` frames"; §35.6), so a cut inside a part would publish a prefix. A session with
+no finished turn cannot be shared.
+
+**Published, and nothing else:**
+
+- the session's title, its status and failure reason in §3.1's taxonomy, and the time of the cut;
+- each turn's prompt text and the agent's text (the newest frame of each `token` part);
+- each tool call as its tool name, its duration and its outcome (ran, failed, or no result, as the
+  timeline marks it, §12.2 item 1), and each sub-task lane as its label and outcome (§7.1);
+- the links of pull requests the session opened, which the code host's own access control still
+  guards.
+
+**Always withheld:** every tool call's input and output; file contents and diffs; uploads and their
+content routes; preview URLs (a preview deployment may itself be unauthenticated); the whole sandbox
+panel (status, gen, fingerprint, image digest, correlation id, transitions, boot phases); cost; and
+every person (participants, presence, display names, linked identities): the page names no one. Plan
+documents, review readouts and release reviews are their own views and are not part of a share.
+
+**Withheld by construction, not by filter.** The snapshot is a record type that has no field for
+anything withheld (proposed `SessionShareSnapshot`), on the rule §30.6 applies to tokens: "excluding
+the credential from the ledger is a compile error, not a redaction pass". Publishing a tool output
+on a public page would be a contract change reviewed as one, never a filter someone forgot. The page
+says what it withholds, with counts ("14 tool outputs, the cost and the sandbox panel are not shown
+on a shared page"), per decision 43.
+
+### 47.3 Secrets and private code: withheld first, previewed second, scrubbed last
+
+A transcript can carry secrets and private code. The agent's shell sees every sandbox secret as an
+environment variable, consumed by the whole supervised process tree (§27.1, resolved automation,
+environment, repository, then global); the runtime holds the model provider keys
+(`provider_credentials`); a sandbox with a cloud binding mints its own cloud credentials, which "Narvi
+stores no cloud credential of any kind" means the control plane never sees (§27.3); and the
+repository itself is private code. And a transcript quotes pull request diffs and external content,
+which §5.2 already treats as untrusted input.
+
+**Why redaction by pattern is not enough on its own.** A pattern catches the token shapes it knows. A
+match on exact values catches what the control plane holds, and misses a value it holds once
+transformed (base64, URL-encoded, split across lines or text parts, printed in part), every value it
+never held (an in-sandbox cloud credential, a key committed in the repository, a connection string in
+a config file), and private code, which matches no pattern because it is not a secret. A scrub is a
+filter, and a filter that misses fails open and silently. So the server relies on four layers, in
+order of strength:
+
+1. **Withheld by construction** (§47.2): tool inputs and outputs, the likeliest carriers, have no
+   field to travel in.
+2. **The preview is the publication.** The admin creating a link first sees the exact snapshot the
+   link will serve, rendered by the same function at the same cut. Creating the link names that cut
+   and the snapshot's digest; the server rebuilds the snapshot and refuses with `409` on any
+   difference (a secret added since, a rule changed), asking for a new preview.
+3. **The scrub, as a backstop.** On the published text, every value of every sandbox secret and
+   provider credential that resolves for the session's scopes at preview time, of at least a proposed
+   minimum length (8 characters, so short values do not blank ordinary words), is replaced by
+   `[withheld]`, and so are well-known shapes (PEM private-key blocks, the code host's token
+   prefixes, JWT-shaped strings). The preview shows how many replacements were made, never the values.
+4. **Expiry and revocation** (§47.4) bound how long a mistake stays public.
+
+**The snapshot is stored as served, not rebuilt per read.** Three reasons: what was previewed is what
+is served; a secret rotated after the link was created drops out of the scrub set, and a rebuilt page
+would then show its old value; and an unauthenticated read costs one row, never a walk of the events
+log. **Rejected: storing only the cut and rebuilding on each read**, for those three reasons. The
+stored snapshot is bounded at `FetchHistoryMaxReplyBytes` (2 MiB, §6.2), cut with a visible marker
+past it.
+
+**A shadow session is never shared outside.** §30's promise is zero trace in the systems it observes;
+a public page of its work would break it. Creation is refused for a session §30 records rather than
+sends.
+
+### 47.4 The link: who creates it, the token, expiry, revocation, audit and rate limits
+
+- **Who creates it: an admin.** A proposed admin-only action, `share_session_publicly`, checked by
+  the domain matrix (§13.3). Its routes take only a cookie session and refuse a request carrying an
+  MCP grant, as the platform-switch routes do (§13.3), so an agent holding an admin's credential
+  never publishes a transcript. **Rejected: maintainers, or the session's own creator.** A public link
+  carries the deployment's content past the signup allowlist (§13.1), which is the reach of the
+  admin-only row (integrations, global secrets, platform switches). Widening it later is an open
+  question (§47.9).
+- **The token.** Minted with `platform.GenerateToken`, stored only as `platform.HashToken`'s hash, as
+  ws-tokens, user sessions and MCP tokens are, and returned once, in the create response. The link
+  carries it in the URL fragment (`/share#<token>`), which a browser never sends to a server; the
+  page sends it in an `Authorization` header. **Rejected: the token in a path or a query string**,
+  which lands in proxy logs, browser history and `Referer`. The public response sets
+  `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex` and a
+  `frame-ancestors 'none'` policy.
+- **Expiry is required.** Proposed default 7 days and maximum 30, `SessionShareDefaultTTL` and
+  `SessionShareMaxTTL` in `internal/platform/timeouts.go`, with `Validate` keeping the default under
+  the maximum. No link lives without an end.
+- **Several links per session, each its own snapshot.** Each has a required label naming its audience
+  and its own cut, expiry and revocation; at most a proposed 5 are live per session. **Rejected: one
+  link per session.** A link is a snapshot taken at a moment for an audience, and revoking it for one
+  audience would cut every other.
+- **Revocation.** An admin revokes a link, and it stops at the next read: every read looks the row up,
+  with no cache. A link also stops serving, without being revoked, while its creator is disabled or no
+  longer holds `share_session_publicly`, checked at every read the way the client socket re-checks
+  session access (§6.2), and while its session is archived (§3.1).
+- **Audit.** `session_share.created` and `session_share.revoked` go to `audit_log` in the change's own
+  transaction with the request's correlation id (§13.3), resource `session` and the session id,
+  detail: the share id, label, expiry, cut event id, snapshot digest and scrub count, never the token.
+  A view is a read, not a change, so it is not audited: the row counts views (`view_count`,
+  `last_viewed_at`), each view is logged with its correlation id and the share id, and a proposed
+  counter `session_share_views_total{outcome}` (`served`, `unknown`, `expired`, `revoked`, `off`,
+  `rate_limited`) shows probing.
+- **Rate limits.** The public read runs behind a per-network token bucket of the shape the MCP
+  authorization server already uses (`mcpauth.RateLimiter` keyed by `ByClientAddress`,
+  `internal/adapters/inbound/mcpauth/ratelimit.go`, §43.14): in memory, one per replica, a brake and
+  never state (§5.1), with a bounded table. It moves to a shared package rather than being copied, and
+  keeps its stated price: behind a proxy that hides client addresses, every visitor shares one bucket.
+  An unknown token, an expired link and a revoked one get the same `404`, byte for byte, so the route
+  cannot tell a prober which tokens ever existed. Creation is bounded by the per-session cap.
+
+### 47.5 Routes, DTOs and the socket
+
+| Route (proposed) | Action | Notes |
+|---|---|---|
+| `POST /api/sessions/{sessionID}/shares/preview` | `share_session_publicly` | builds the snapshot at the current cut; returns it with the cut event id, the digest, the withheld counts and the scrub count; writes nothing |
+| `POST /api/sessions/{sessionID}/shares` | `share_session_publicly` | label, expiry, cut event id and digest; rebuilds and refuses `409` on a mismatch; returns the link once |
+| `GET /api/sessions/{sessionID}/shares` | `view_sessions` | every role that reads the session sees its live links: label, creator, created, expiry, views; never a token |
+| `DELETE /api/sessions/{sessionID}/shares/{shareID}` | `share_session_publicly` | revokes |
+| `GET /public/session-share` | the token | outside `/api/`: the switch gate, the rate limiter, then the token; returns `SessionShareSnapshot` |
+
+Listing a session's links to every role that reads it is deliberate: a member looking at a session
+can see that it is public, to whom and until when.
+
+`/public/` joins the prefixes `internal/adapters/inbound/webui/mount.go` never answers with the SPA
+shell (`protectedPrefixes`), and the page itself is an SPA route, `/share`, that reads the fragment.
+The public read sits outside `/api/`, so `TestBuild_EveryAPIRouteCarriesAGuardBeyondTheGlobalChain`
+keeps its meaning; a proposed test pins the list of routes mounted outside `auth.Middleware`, so this
+addition is recorded and a second one cannot arrive unnoticed (shared with §48.3).
+
+DTOs, proposed, one MINOR `/contracts` change: `SessionShareSnapshot`, `SessionSharePreview`,
+`SessionShareCreateRequest`, `SessionShareCreated`, `SessionShare` and `ListSessionSharesResponse`.
+The table, proposed: `session_shares(id, session_id REFERENCES sessions ON DELETE CASCADE, label,
+token_hash UNIQUE, cut_event_id, snapshot_digest, snapshot JSONB NULL, created_by, created_at,
+expires_at, revoked_at, revoked_by, view_count, last_viewed_at)`.
+
+**The socket.** An outside link has none (§47.2). A member's live view is the existing client socket,
+unchanged: its ws-token is minted after the same read check, and an open socket repeats it every
+`ClientWSAccessRecheckInterval` (§6.2).
+
+### 47.6 Session lifetime, rotation, deletion and retention
+
+- **Rotation (§35).** A sandbox gen is not the session: the snapshot is cut from the session's events,
+  which span every gen, so a rotation between two turns changes nothing. A turn interrupted at a
+  deadline stop (§35.4) ends with the control plane's synthetic `execution_complete`, and that end is
+  a valid cut.
+- **Archiving.** A link does not serve while its session is archived (§3.1).
+- **Deletion.** Sessions are archived, never hard-deleted (§3.1; §28.4's retention note), and no route
+  archives one today. The table references `sessions` with `ON DELETE CASCADE`, so a future hard delete
+  takes its links along.
+- **Retention.** A stored snapshot is a second copy of session content, so it does not outlive its
+  link: revoking deletes the payload in the revocation's own transaction, and a sweep on its own
+  interval (proposed `SessionShareSweepInterval`, `internal/platform/timeouts.go`) deletes the payload
+  of every expired link. The row stays, without its payload, for the audit trail and the list.
+
+### 47.7 Invariants
+
+- Nothing about a session is reachable without signing in unless the environment declared the
+  capability and no admin has turned it off at runtime.
+- A public page serves exactly what its creator previewed, and nothing that was withheld has a field
+  to travel in.
+- A share token is stored only as its hash, shown once, and never placed where a server receives it
+  in a path or query.
+- Every public read is answered from one row; the rate limiter is a brake, never an authority (§5.1).
+- No link without an expiry; no expired or revoked link keeps its payload.
+
+### 47.8 What this does not do
+
+- No live public view and no public socket.
+- No tool outputs, diffs, uploads, cost, sandbox panel, plans, review readouts or names of people on a
+  public page.
+- No per-session privacy inside the deployment: every member reads every session today, and a private
+  session would be its own capability.
+- No password-protected links and no list of allowed viewer emails: a reader who must be identified
+  should sign in, and a guest role would be the honest form of that.
+- No rich unfurl of a share link's content in Slack or Linear.
+
+### 47.9 Risks and open questions
+
+- **For the owner: should the outside link exist at all?** The inside link ships alone and needs no
+  backend; the outside link is a separate, dark Step behind its environment switch.
+- **For the owner: who creates outside links** (admins only, recommended, or maintainers too), and
+  whether cost, plan documents or review readouts may join a later version of the snapshot.
+- **The preview is a human reading.** People skim. That is why tool outputs are withheld by
+  construction and links expire, rather than the preview standing alone.
+- **A forwarded link cannot be recalled except by revoking it.** The view count shows that it was
+  opened, never by whom.
+- **The scrub's minimum length leaves short secrets as they are.** The preview says so.
+
+### 47.10 Proposed Steps (not filed)
+
+1. **Copy link** (web only): a session-header action copying the session's URL.
+2. **The outside link, dark**: the table and its migration, the environment switch and its runtime off
+   (§40.2), the snapshot builder and its record type, preview, create, list and revoke with their
+   audit rows, the sweep, the timeouts, and the `/contracts` change.
+3. **The public page**: the public read behind the switch gate and the shared rate limiter, the pinned
+   list of unauthenticated routes, and the `/share` SPA page, drawn first in
+   `docs/design/mockups.html` from this section.
+
+## 48. The self-host first run (new capability)
+
+Problem this solves: §12.1's self-host story is "one binary + Postgres" (§0: "deployable on any
+Kubernetes cluster or plain Docker/VMs"), and `docs/design/mockups.html` has listed a "self-host
+onboarding" view as still to design since the repository's first commit. Nothing specifies what a
+person who has just started
+that binary sees, or what they must do before the product works. What exists is a sequence of
+refusals at boot, then a product that assumes its configuration is right. Drawing an onboarding first
+would decide the one security question this has by accident: whether anything can write configuration
+or grant a role before an admin exists. Every route, DTO, subcommand and document named below as new
+is **proposed**, not built.
+
+### 48.1 What already happens, in order
+
+1. **Configuration.** `platform.Load` (`internal/platform/config.go`) checks every variable and joins
+   every problem into one error (`errors.Join`), printed by `control-plane serve` before it opens a
+   connection. Required in every stage: `NARVI_STAGE`, `NARVI_DATABASE_URL`, the three HMAC secrets
+   (§5.2), GitHub sign-in (`NARVI_GITHUB_CLIENT_ID`, `NARVI_GITHUB_CLIENT_SECRET`,
+   `NARVI_PUBLIC_BASE_URL`), the GitHub App behind §30.4's read-only mint (`NARVI_GITHUB_APP_ID`,
+   `NARVI_GITHUB_APP_PRIVATE_KEY`), `NARVI_TOKEN_ENCRYPTION_KEY`, at least one of the three allowlist
+   variables (`EmptyAllowlistError`), and Modal's; then each enabled ingress surface's own set and the
+   bot token when GitHub outbound is on (§12.5). OIDC is all-or-none (§41.3); `NARVI_INITIAL_ADMIN_EMAILS`
+   is optional. `deploy/control-plane/secret.yaml` names every required variable, and
+   `internal/ops`'s `TestDeploySecretTemplate` keeps it to `Load` (§41.1).
+2. **Postgres.** The pool opens; `requireSupportedPostgres` refuses a server below 16 (§5.1);
+   `checkConnectionBudget` (`controlplane/dbbudget.go`) logs the connection budget and warns, never
+   refuses; `applyMigrations` applies the embedded migrations under golang-migrate's advisory lock.
+3. **The GitHub App.** `verifyGitHubAppScopeAtBoot` (`controlplane/boot.go`) reads the App's own
+   permissions from GitHub and refuses to start unless they are read-only.
+4. **Serving.** `GET /health` pings the pool. The sign-in page reads `GET /auth/capabilities`, the one
+   unauthenticated configuration fact (whether OIDC is configured).
+5. **First sign-in.** GitHub OAuth or OIDC, the allowlist gate, then a user is created, admin only if
+   its verified email is listed in `NARVI_INITIAL_ADMIN_EMAILS` (`resolveInitialRole`,
+   `internal/adapters/inbound/auth/callback.go`), member otherwise (§13.4).
+
+Stages 1 to 3 end the process when they fail, so no screen can ever show them: there is no server.
+They are the CLI's and the documentation's to explain (§48.5). Stage 5 holds a trap. The list applies
+only when a user is created, so a first person whose verified GitHub primary email is not on it,
+because the variable was unset or named another address, becomes a member, and nothing in the product
+can promote them: `PATCH /api/members/{userID}/role` needs an admin, `control-plane seed` never changes
+an existing user's role (`docs/seeding.md`), and editing the variable changes nothing for a user who
+already exists. The only way out today is an SQL update written by hand.
+
+### 48.2 A read-only checklist, never a wizard
+
+**Recommended: a read-only checklist.** A Setup card in Settings → General and a proposed page,
+`/setup`, list what is configured and what is missing, each line a fact with its source and the time
+it was read, never a health verdict (decision 49; §12.5's "a fact with a timestamp, never a health
+verdict"). Every signed-in role reads it, so a member can see why nobody can change roles; lines that
+`GET /api/integrations` would refuse them are withheld and say so (decision 43). The home view shows a
+banner linking to it while this deployment has never created a session, a fact read from `sessions`,
+so the banner goes away on its own and no dismissal is stored.
+
+**Rejected: a setup wizard that writes configuration** (the OAuth client, the App's key, the
+allowlist) from the browser. Every value it would write is environment configuration, read once at
+boot: a surface "is connected by deploying its configuration" (§12.5), and `platform.Config`'s
+boot-time validation is the single configuration surface (§41.1). A writable second surface would
+need its own validation, its own precedence over the environment, and an authenticated writer, and
+before an admin exists there is none.
+
+### 48.3 No write before an admin exists
+
+- **No new unauthenticated route.** The checklist is behind `auth.Middleware`. A signed-out visitor
+  sees what they see today: the sign-in page, `/health` and `/auth/capabilities`.
+- **The checklist reads and never probes.** It is a `GET`, it writes nothing, and a page view calls
+  no third party: no GitHub, Modal, Slack or Linear request is made because someone opened it.
+- **An admin is made in exactly three ways.** At a user's creation by `NARVI_INITIAL_ADMIN_EMAILS`, as
+  today; by an admin through `PATCH /api/members/{userID}/role`, as today; and by a proposed CLI
+  subcommand, `control-plane admin grant -email <address>`, which promotes an existing, enabled user.
+  It needs the configuration and database credentials `serve` needs, an authority whoever runs it
+  already holds, and writes the `member.role_changed` row the Members route writes
+  (`internal/adapters/inbound/httpapi/members.go`), with no actor and the run's correlation id, as
+  `seed`'s rows have (`docs/seeding.md`, "Audit trail"). No HTTP route creates an admin or
+  changes sign-in configuration, and the pinned list of routes outside `auth.Middleware` (§47.5) makes
+  a new one visible in review.
+
+**Rejected: re-reading `NARVI_INITIAL_ADMIN_EMAILS` at every sign-in.** The environment would become a
+live source of roles: an admin demoted in Settings → Members would be promoted again at their next
+sign-in, and `docs/seeding.md`'s promise that configuration never changes an existing member's role
+would break. **Rejected: the first person to sign in becomes admin.** The allowlist admits a whole
+email domain or GitHub organization, so the first of them to arrive would own the deployment: a race,
+which is a takeover. **The alternative left to the owner** (§48.8): promote a listed email at sign-in
+only while the deployment has no admin at all. It keeps the environment as the authority and needs no
+CLI, at the price of a role change no one asked for at that moment.
+
+### 48.4 What each line reads, in order
+
+| # | Line (proposed) | What it reads | Shown to |
+|---|---|---|---|
+| 1 | This process | the stage and the boot time, held in memory from this replica's boot; the line names the replica that answered. The binary's version is `not_read`: the image carries it only as a label (`Dockerfile`, §41.1) and the process does not know it | every role |
+| 2 | Database | the server version boot read (§5.1's floor), the schema version and dirty flag in golang-migrate's `schema_migrations`, and the connection budget as boot computed it (fits, or the warning it logged) | admin |
+| 3 | Sign-in | GitHub OAuth configured (always, on a running process); the callback URLs to register, `{NARVI_PUBLIC_BASE_URL}/auth/github/callback` and, when OIDC is configured, `/auth/oidc/callback`, derived and not secret; OIDC configured or not; which allowlist variables are set, as counts; the newest sign-in's time | admin, except the callback URLs and OIDC, every role |
+| 4 | Admins | the number of admins (`users.role`); whether `NARVI_INITIAL_ADMIN_EMAILS` is set; whether the reader's own verified email is on it; with no admin, the CLI command of §48.3 | every role |
+| 5 | GitHub App | the permissions boot read and when, read-only verified (§30.4); the App's installations and the repositories they reach are **not read** by this deployment until §44.4's registry (Step 192), and the line says so: a repository the App does not reach fails at its first clone, and that session reports it | admin |
+| 6 | Sandbox provider | the provider this binary constructs (Modal: `controlplane/serve.go` calls `modal.New`; §41.2's selection variable is specified, not built), and the newest sandbox's status and time from `sandboxes`, or "no sandbox started yet" | every role |
+| 7 | Repositories | `NARVI_ROLLOUT_MODE`; in cohort mode, how many repositories are enrolled (`repo_settings.sessions_enabled`); none enrolled refuses every session (§32.9; production checklist item 1) | every role |
+| 8 | Optional surfaces | the rows of `GET /api/integrations`, unchanged (§12.5); the platform switches of `GET /api/platform-switches` (§40.2); uploads' object store configured or not (production checklist item 6); `NARVI_SHADOW_MODE` set or not (§30) | the integrations rows admin; the rest every role |
+| 9 | First session | none yet, or the first session's time and outcome | every role |
+
+Each line carries one of four states (proposed): `present`, `missing`, `not_read` (this deployment
+does not read the fact) and `withheld` (the reader's role does not see it). None means healthy: a
+provider with a configured token has proved nothing until a sandbox starts, and a line that reads
+`present` says what it proves and what only a session proves. A line's fix is fixed text naming a
+variable, a command or a document, never a value. Never a secret, not even shaped: §12.5's rule.
+
+The route, proposed: `GET /api/setup-checklist` under `view_sessions`, with the admin-only lines under
+`manage_integrations`, the action `GET /api/integrations` already uses, so the checklist never shows a
+reader what that route would refuse them. The DTO, proposed, in a MINOR `/contracts` change:
+`SetupChecklist { answeredBy { replica, bootedAt }, items [ { key, state, fact, observedAt, source,
+remedy } ] }`.
+
+### 48.5 What the CLI and the documents cover instead
+
+- **What no screen can show.** Stages 1 to 3 of §48.1 end the process, so their answer is on stderr.
+  A proposed `control-plane check` subcommand runs `platform.Load` and the same pre-flights `serve`
+  runs, by calling the same functions (`requireSupportedPostgres`, `checkConnectionBudget`, the
+  pending migrations, read and never applied, and `verifyGitHubAppScopeAtBoot`), prints one line per
+  check, continues past a failure, serves nothing, and exits non-zero on any refusal. Its one outbound
+  request is the GitHub App read boot already makes.
+- **The admin trap.** `control-plane admin grant` (§48.3).
+- **A first-run document.** A proposed `docs/SELF_HOST.md`, in order: Postgres 16 or later; the GitHub
+  OAuth App and the callback URL to register; the GitHub App with Contents and Metadata read-only, as
+  the boot refusal asks; generating the HMAC secrets and the token encryption key; the allowlist and
+  `NARVI_INITIAL_ADMIN_EMAILS`, and why the listed address must be the GitHub account's verified
+  primary email; `control-plane check`; `control-plane serve`; the first sign-in; the checklist. It
+  links to `deploy/control-plane/secret.yaml` for every variable instead of restating them, to
+  `docs/seeding.md` for bulk participants and secrets, and to `docs/PRODUCTION_CHECKLIST.md` for what a
+  production launch adds (cohort mode, alerts, the rollback drill). It is not a runbook:
+  `docs/runbooks/` holds failure modes and the alerts that back them (its README's rule), and a first
+  run is neither.
+
+### 48.6 Invariants
+
+- No write, and no new route a signed-out visitor can reach, before sign-in.
+- Configuration stays in the environment; the checklist reads it and never edits it.
+- Every line is a fact with a source and a time; no line says healthy, and a fact this deployment does
+  not read is `not_read`, never assumed.
+- No secret appears in any form.
+- `control-plane check` and `serve` run the same pre-flight functions, never two copies.
+
+### 48.7 What this does not do
+
+- No wizard, no configuration writes, and no "test connection" button calling a third party from a
+  page.
+- No admin by arrival order.
+- No reading of the GitHub App's installations before §44.4's registry; §44.8's operator surface is
+  where that view lands.
+- It does not replace `docs/PRODUCTION_CHECKLIST.md`, which checks a launch, not a first run.
+
+### 48.8 Risks and open questions
+
+- **For the owner: how the admin trap is closed.** The CLI grant (recommended), or promoting a listed
+  email at sign-in while no admin exists (§48.3).
+- **For the owner: which lines a member sees.** The table keeps database, sign-in detail and the App
+  admin-only; counts instead of `withheld` would show members more.
+- **Boot facts are per replica.** Two replicas booted at different times answer lines 1 and 2
+  differently; the line names the replica that answered.
+- **A checklist with nothing missing reads as "all good".** The copy says what each line proves, and
+  that only a first session proves a sandbox starts.
+
+### 48.9 Proposed Steps (not filed)
+
+1. **`control-plane admin grant`**, audited, with its test that no HTTP route reaches it.
+2. **`control-plane check`**, on `serve`'s own pre-flight functions.
+3. **The checklist read**: `GET /api/setup-checklist`, the boot facts it reads, and its `/contracts`
+   change.
+4. **The checklist view** and the home banner, drawn first in `docs/design/mockups.html` from this
+   section.
+5. **`docs/SELF_HOST.md`.**
