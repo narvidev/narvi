@@ -104,6 +104,18 @@ app's `narvi_create_session` call, which reaches this same route (see
 [mcp.md](mcp.md)); the server decides that from how the request was
 authorized, never from the body.
 
+An optional `runtime` names the agent runtime the session runs on, for
+good (`opencode` or `pi`). Leaving it out, or naming the deployment's
+default, uses the default. Naming another runtime is an admin's act: any
+other role is refused with `403` naming the runtime, before anything else
+about it is checked, and nothing is written. An unknown runtime, one this
+deployment does not offer (pi while `NARVI_PI_DEFAULT_MODEL` is unset), or
+one that cannot serve the request (plan mode it does not declare, a
+`modelId` or `buildModelId` it cannot run) is refused with `422` naming
+the runtime and the capability or the model, and nothing is written. The
+idempotency comparison counts `runtime`, so a retry naming another runtime
+is refused with `409`.
+
 An optional `idempotencyKey` (a UUID you choose) makes a create safe to
 retry: sending the same key again with the same request answers `200` with
 the session the first request created, as it is now, and creates, audits
@@ -295,6 +307,13 @@ refused. This is the exact same `createTurnLocked` mechanism
 [slack.md](slack.md)'s own "Plan mode" section documents in full — it is
 not Slack-specific, it is shared by every surface this core serves,
 including this REST endpoint.
+
+**Negative: a turn the session's runtime cannot serve.** A `modelId` the
+session's runtime cannot run (its catalogue does not list it, or it does
+not run the provider), or `planMode` on a runtime that does not declare
+plan mode, is refused with `422` naming the runtime and the model or the
+capability, before anything is queued. The turn would otherwise be refused
+when it is dispatched.
 
 ## Stopping a session
 
