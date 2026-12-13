@@ -11827,7 +11827,8 @@ launch; it changes only through `PUT /api/automations/{automationID}/runtime`
 (`UpdateAutomationRuntimeRequest`; managing automations, audited, from the next launch; a session
 already created keeps its own; the owner's decision 14). An automation the seed command creates
 records the deployment's default the same way: every automation store a non-test file builds holds
-the deployment's offer, which a source test over the module pins. Naming another runtime than the default, at
+the deployment's offer, and no non-test file inserts an automation around the store (the sqlc query,
+raw SQL, a copy), which a source test over the module pins. Naming another runtime than the default, at
 either route, is the administrator's act of §13.3 (the owner's decision 15), checked first, with
 `403`; then an unknown runtime, one not offered, one lacking the baseline every turn needs, or one
 unable to run its own default model through `CheckModel`'s intrinsic arms, is refused with `422`;
