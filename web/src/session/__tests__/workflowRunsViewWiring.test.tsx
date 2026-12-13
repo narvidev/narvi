@@ -72,6 +72,7 @@ function session(): Session {
     sandboxStatus: null,
     buildModelId: null,
     buildEffort: null,
+    runtime: 'opencode',
   }
 }
 
