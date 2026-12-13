@@ -80,9 +80,11 @@ func (r *oauthRouterRig) writesOf(ctx context.Context, t *testing.T, user sqlcge
 // and by cookie. A member naming none, or naming the default, gets one on
 // OpenCode, over MCP and by cookie. A member naming pi is refused -- a
 // tool error carrying REST's 403 text, and the 403 itself -- and so is a
-// maintainer; neither writes a session or an audit row. A retry with the
-// same key naming another runtime is refused like any other changed
-// request, by cookie and over MCP, and starts nothing.
+// maintainer; neither writes a session or an audit row. A member's retry
+// naming pi with a key it already used gets the 403, not the 409: the role
+// check comes before the replay. An admin's retry with the same key naming
+// another runtime is refused like any other changed request, by cookie and
+// over MCP, and starts nothing.
 func sdkCreateSessionRuntimeChoice(t *testing.T, rig *oauthRouterRig) {
 	ctx := oauthTestCtx(t)
 
@@ -145,6 +147,32 @@ func sdkCreateSessionRuntimeChoice(t *testing.T, rig *oauthRouterRig) {
 	}
 	if s, a := rig.writesOf(ctx, t, maintainer); s != 0 || a != 0 {
 		t.Fatalf("a maintainer's refused choice wrote %d sessions and %d audit rows", s, a)
+	}
+
+	// A member's retry naming pi with a key it already used: the role
+	// check comes before the replay, so the answer is the 403, not the
+	// 409 a changed request gets, by cookie and over MCP.
+	const memberRESTKey = "ab1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+	const memberMCPKey = "bc2d3e4f-5a6b-4c7d-9e8f-0a1b2c3d4e5f"
+	var firstByCookie map[string]any
+	if status := rig.doJSON(t, http.MethodPost, "/api/sessions", restCreateBodyOn("keyed", memberRESTKey, ""), &firstByCookie, member.cookie); status != http.StatusCreated {
+		t.Fatalf("a member's keyed create by cookie: status %d body %v", status, firstByCookie)
+	}
+	rest.Error = ""
+	if status := rig.doJSON(t, http.MethodPost, "/api/sessions", restCreateBodyOn("keyed", memberRESTKey, "pi"), &rest, member.cookie); status != http.StatusForbidden || rest.Error != runtimeChoiceForbidden("pi") {
+		t.Fatalf("a member's retry naming pi by cookie: status %d error %q, want 403 %q", status, rest.Error, runtimeChoiceForbidden("pi"))
+	}
+	if res, err := callCreate(ctx, member.session, "keyed", memberMCPKey); err != nil || res.IsError {
+		t.Fatalf("a member's keyed create over MCP: res %+v err %v", res, err)
+	}
+	res, err = callCreateOn(ctx, member.session, "keyed", memberMCPKey, "pi")
+	if text := toolErrorText(t, res, err); text != runtimeChoiceForbidden("pi") {
+		t.Fatalf("a member's retry naming pi over MCP: %q, want %q", text, runtimeChoiceForbidden("pi"))
+	}
+	for _, key := range []string{memberRESTKey, memberMCPKey} {
+		if n := rig.countOf(ctx, t, `SELECT count(*) FROM sessions WHERE created_by = $1 AND create_idempotency_key = $2`, member.member.ID, key); n != 1 {
+			t.Fatalf("key %s started %d sessions, want 1", key, n)
+		}
 	}
 
 	// A retry naming another runtime.
