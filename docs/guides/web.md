@@ -308,11 +308,12 @@ refused. This is the exact same `createTurnLocked` mechanism
 not Slack-specific, it is shared by every surface this core serves,
 including this REST endpoint.
 
-**Negative: a turn the session's runtime cannot serve.** A `modelId` the
-session's runtime cannot run (its catalogue does not list it, or it does
-not run the provider), or `planMode` on a runtime that does not declare
-plan mode, is refused with `422` naming the runtime and the model or the
-capability, before anything is queued. The turn would otherwise be refused
+**Negative: a turn the session's runtime cannot serve.** The model the
+turn will run on (your `modelId`, or the model a workflow step names in
+its place) when the session's runtime cannot run it (its catalogue does
+not list it, or it does not run the provider), or `planMode` on a runtime
+that does not declare plan mode, is refused with `422` naming the runtime
+and the model or the capability, before anything is queued. The turn would otherwise be refused
 when it is dispatched.
 
 ## Stopping a session

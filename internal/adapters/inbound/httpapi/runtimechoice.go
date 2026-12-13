@@ -17,7 +17,9 @@
 //
 // These are early refusals, at the interactive entry points: session
 // create, a turn's create (REST and its MCP twins narvi_send_prompt and
-// narvi_request_plan_revision), and a workflow definition's save. The
+// narvi_request_plan_revision, on the model and plan mode the turn will
+// run with, after a workflow step's own model replaces the caller's), and
+// a workflow definition's save. The
 // dispatch gate (sessionactor's modelgate.go) stays the authority over
 // every pending turn, whatever inserted it -- a plan's approval, a review
 // session the GitHub coalescer creates, a sentinel fix: none of those is
@@ -178,19 +180,22 @@ func checkRuntimeUpFront(offer agentruntime.Offer, req restdtos.CreateSessionReq
 }
 
 // turnRuntimeRefusal is POST /api/sessions/{sessionID}/turns' refusal
-// before any write (and its MCP twins'): what the turn needs of its
-// session's runtime -- the baseline, and plan_mode for a plan-mode turn --
-// then its model through CheckModel's intrinsic arms; "" when the turn may
-// be queued. The session's runtime is never re-resolved: it was resolved
-// when the session was created, and a runtime the deployment no longer
-// offers is the dispatch gate's to refuse.
-func turnRuntimeRefusal(offer agentruntime.Offer, runtime agentruntime.Name, modelID *string, planMode bool) string {
+// before any write (and its MCP twins'), run by createTurnLocked on the
+// turn as it would be stored (CreateTurnOptions.CheckSessionRuntime): what
+// the turn needs of its session's runtime -- the baseline, and plan_mode
+// for a plan-mode turn -- then the model it will run on through
+// CheckModel's intrinsic arms, the refusal naming that model as
+// modelField ("modelId", or the workflow step's model that replaced it);
+// "" when the turn may be queued. The session's runtime is never
+// re-resolved: it was resolved when the session was created, and a runtime
+// the deployment no longer offers is the dispatch gate's to refuse.
+func turnRuntimeRefusal(offer agentruntime.Offer, runtime agentruntime.Name, modelID *string, planMode bool, modelField string) string {
 	have := runtimeCapabilitiesIn(offer, runtime)
 	if missing := agentruntime.Missing(agentruntime.Needs(agentruntime.TurnFacts{PlanMode: planMode}), have); len(missing) > 0 {
 		return agentruntime.RefusalMessage(runtime, missing)
 	}
 	if msg, refused := intrinsicModelRefusal(offer, runtime, have, derefString(modelID)); refused {
-		return "modelId: " + msg
+		return modelField + ": " + msg
 	}
 	return ""
 }

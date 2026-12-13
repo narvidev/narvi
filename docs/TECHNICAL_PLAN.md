@@ -11799,7 +11799,8 @@ review session the GitHub coalescer creates, a sentinel fix child (a child never
 runtime, decision 12), an automation's run until Step 211's fourth pull request. The same intrinsic
 check refuses early at `POST /api/sessions/{sessionID}/turns` and its MCP twins `narvi_send_prompt`
 and `narvi_request_plan_revision`, with `422` naming the session's runtime and the capability or the
-model, nothing queued; and at a workflow definition's create and put
+model, on the plan mode and the model the turn will run with (a workflow step's model where one
+replaces the caller's), nothing written, neither the turn nor a step attempt; and at a workflow definition's create and put
 (`POST /api/workflow-definitions`, `PUT /api/workflow-definitions/{id}`), with `400` naming the step,
 when no runtime the deployment offers can run a step's model, since a definition is bound to no
 runtime. Plan approval, the coalescer and the sentinel fix are not refused at creation: their turns

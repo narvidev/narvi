@@ -36,9 +36,10 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 - Changed (description only, technical plan §45.3): the early refusals
   where a model enters an existing session or a workflow are named where
   a caller reads them. `CreateTurnRequest.modelId` (`POST
-  /api/sessions/{sessionID}/turns`): a model the session's runtime cannot
-  run, or a plan-mode turn on a runtime that does not declare plan mode,
-  is refused with 422 and nothing is written. `SendPromptToolRequest` and
+  /api/sessions/{sessionID}/turns`): the model the turn will run on (its
+  own, or the model a workflow step names in its place) that the
+  session's runtime cannot run, or a plan-mode turn on a runtime that
+  does not declare plan mode, is refused with 422 and nothing is written. `SendPromptToolRequest` and
   `RequestPlanRevisionToolRequest` (MCP `narvi_send_prompt` and
   `narvi_request_plan_revision`, that route's twins): the same refusal, a
   tool error naming the runtime, nothing queued. `WorkflowStepDefinition`

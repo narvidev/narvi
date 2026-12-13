@@ -3151,11 +3151,12 @@ type CreateTurnRequest struct {
 	Effort CreateTurnRequestEffort `json:"effort" yaml:"effort" mapstructure:"effort"`
 
 	// Null means use the default model catalog entry -- same convention as
-	// CreateSessionRequest.modelId. A model the session's runtime cannot run (a
-	// closed catalogue that does not list it, a provider it does not run) is refused
-	// with 422 naming the runtime and the model, and so is a plan-mode turn on a
-	// runtime that does not declare plan mode; nothing is written (technical plan
-	// §45.3).
+	// CreateSessionRequest.modelId. The model the turn will run on, this one or the
+	// model a workflow step names in its place, is refused with 422 naming the
+	// runtime and the model when the session's runtime cannot run it (a closed
+	// catalogue that does not list it, a provider it does not run), and so is a
+	// plan-mode turn on a runtime that does not declare plan mode; nothing is written
+	// (technical plan §45.3).
 	ModelId CreateTurnRequestModelId `json:"modelId" yaml:"modelId" mapstructure:"modelId"`
 
 	// PlanMode corresponds to the JSON schema field "planMode".
@@ -3173,10 +3174,12 @@ type CreateTurnRequest struct {
 type CreateTurnRequestEffort *string
 
 // Null means use the default model catalog entry -- same convention as
-// CreateSessionRequest.modelId. A model the session's runtime cannot run (a closed
-// catalogue that does not list it, a provider it does not run) is refused with 422
-// naming the runtime and the model, and so is a plan-mode turn on a runtime that
-// does not declare plan mode; nothing is written (technical plan §45.3).
+// CreateSessionRequest.modelId. The model the turn will run on, this one or the
+// model a workflow step names in its place, is refused with 422 naming the runtime
+// and the model when the session's runtime cannot run it (a closed catalogue that
+// does not list it, a provider it does not run), and so is a plan-mode turn on a
+// runtime that does not declare plan mode; nothing is written (technical plan
+// §45.3).
 type CreateTurnRequestModelId *string
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -10640,8 +10643,9 @@ func (j *RepoSettings) UnmarshalJSON(value []byte) error {
 // when it completes. While any turn of the session is pending, dispatched or
 // processing -- an approved implementation included -- the twin refuses it with
 // 409 and queues nothing. A session whose runtime does not declare plan mode, or
-// cannot run the modelId asked for, is refused with 422, a tool error naming the
-// runtime, and nothing is queued.
+// cannot run the model the turn would run on (the modelId asked for, or a workflow
+// step's in its place), is refused with 422, a tool error naming the runtime, and
+// nothing is queued.
 type RequestPlanRevisionToolRequest struct {
 	// The reasoning effort of the revision turn, one of that model's variants in
 	// narvi_list_models. Omitted means the default.
@@ -12837,7 +12841,8 @@ func (j *SandboxSecret) UnmarshalJSON(value []byte) error {
 // for the turn it queued. While any turn of the session is pending, dispatched or
 // processing, the twin refuses it with 409 and queues nothing. While a plan awaits
 // approval, the twin refuses it with 409 too, unless it reads the prompt as a
-// change to that plan, which it then queues as a revision. A modelId the session's
+// change to that plan, which it then queues as a revision. A turn whose model,
+// this modelId or the model a workflow step names in its place, the session's
 // runtime cannot run is refused with 422, a tool error naming the runtime and the
 // model, and nothing is queued.
 type SendPromptToolRequest struct {

@@ -5,8 +5,9 @@
 // (technical plan §45.3, docs/DECISIONS.md), through this package's
 // router: POST /api/sessions/{sessionID}/turns -- which MCP's
 // narvi_send_prompt and narvi_request_plan_revision reach -- refuses with
-// 422, writing nothing, a turn whose session's runtime cannot serve its
-// plan mode or run its model; and a workflow definition's create and put
+// 422, writing nothing, a turn whose session's own runtime cannot serve its
+// plan mode or run the model it will run on, a workflow step's model where
+// one replaces the caller's; and a workflow definition's create and put
 // refuse with 400, naming the step, a step model no offered runtime runs.
 package httpapi_test
 
@@ -193,6 +194,133 @@ func TestPutWorkflowDefinition_RefusesAModelNoOfferedRuntimeRuns(t *testing.T) {
 				}
 			} else if status != http.StatusOK || renamed != 1 {
 				t.Fatalf("put: status %d body %v, renamed %d; want 200 and the definition written", status, put, renamed)
+			}
+		})
+	}
+}
+
+// TestCreateTurn_ChecksTheModelTheTurnRunsOn: the turn check reads the
+// model the turn will be stored and dispatched with, after a workflow
+// step's own model replaces the caller's (workflowengine's applyStep),
+// never the caller's alone. On a pi session whose request lane is bound
+// to a definition whose step names a model pi lists, a prompt naming a
+// model pi does not list is queued on the step's model; where the step
+// names a model pi does not list, a prompt naming one pi lists is refused
+// with 422 naming the step's model, and neither a turn nor a workflow run
+// or step attempt is written, while the accepted prompt shows the
+// resolution does write one.
+func TestCreateTurn_ChecksTheModelTheTurnRunsOn(t *testing.T) {
+	ctx := context.Background()
+	rig := newTestRig(t, withSessionOffer(choiceTestOffer(t, agentruntime.Pi, []agentruntime.Name{agentruntime.OpenCode, agentruntime.Pi}, nil)))
+	user, token := rig.createAuthenticatedUser(ctx, t)
+	defID, stepID := createCustomDefinition(ctx, t, rig, "request", "runtime-step-model-"+uuid.NewString())
+	bindDefinitionGlobally(ctx, t, rig, "request", defID)
+	stepModel := func(model string) {
+		t.Helper()
+		if _, err := rig.pool.Exec(ctx, `UPDATE workflow_step_definitions SET model_id = $2 WHERE id = $1`, stepID, model); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// written is what a turn's create wrote for session: its turns' models,
+	// and its workflow runs and step attempts.
+	written := func(session sqlcgen.Session) (models []string, runs, attempts int) {
+		t.Helper()
+		turns, err := rig.turns.ListForSession(ctx, session.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, turn := range turns {
+			model := ""
+			if turn.ModelID != nil {
+				model = *turn.ModelID
+			}
+			models = append(models, model)
+		}
+		if err := rig.pool.QueryRow(ctx, `SELECT count(*) FROM workflow_runs WHERE session_id = $1`, session.ID).Scan(&runs); err != nil {
+			t.Fatal(err)
+		}
+		if err := rig.pool.QueryRow(ctx, `SELECT count(*) FROM workflow_step_runs sr JOIN workflow_runs r ON r.id = sr.workflow_run_id WHERE r.session_id = $1`, session.ID).Scan(&attempts); err != nil {
+			t.Fatal(err)
+		}
+		return models, runs, attempts
+	}
+	post := func(session sqlcgen.Session, model string) (int, string) {
+		t.Helper()
+		var got map[string]any
+		status := rig.doJSON(t, http.MethodPost, "/api/sessions/"+session.ID.String()+"/turns", []byte(`{"prompt":"go","modelId":"`+model+`","effort":null,"planMode":false}`), &got, token)
+		msg, _ := got["error"].(string)
+		return status, msg
+	}
+
+	// A step model pi lists: the caller's model never runs, so it is not
+	// what refuses the turn.
+	stepModel(choiceTestListed)
+	session := createSessionForUser(ctx, t, rig, user.ID, nil)
+	if session.AgentRuntime != "pi" {
+		t.Fatalf("the session runs on %q, want pi", session.AgentRuntime)
+	}
+	if status, msg := post(session, choiceTestUnlisted); status != http.StatusCreated {
+		t.Fatalf("a prompt naming %s under a step pinning %s: status %d %q, want 201", choiceTestUnlisted, choiceTestListed, status, msg)
+	}
+	models, runs, attempts := written(session)
+	if len(models) != 1 || models[0] != choiceTestListed || runs != 1 || attempts != 1 {
+		t.Fatalf("turn models %v, %d workflow runs, %d step attempts; want one turn on the step's %s, one run and one attempt", models, runs, attempts, choiceTestListed)
+	}
+
+	// A step model pi does not list: refused, naming it, nothing written.
+	stepModel(choiceTestUnlisted)
+	session = createSessionForUser(ctx, t, rig, user.ID, nil)
+	status, msg := post(session, choiceTestListed)
+	want := "the workflow step's model: this session's runtime `pi` cannot run the model `" + choiceTestUnlisted + "`: its catalogue does not list it"
+	if status != http.StatusUnprocessableEntity || msg != want {
+		t.Fatalf("a prompt naming %s under a step pinning %s: status %d %q, want 422 %q", choiceTestListed, choiceTestUnlisted, status, msg, want)
+	}
+	if models, runs, attempts := written(session); len(models) != 0 || runs != 0 || attempts != 0 {
+		t.Fatalf("the refused turn wrote turns %v, %d workflow runs, %d step attempts; want none", models, runs, attempts)
+	}
+}
+
+// TestCreateTurn_ChecksTheSessionsRuntimeNotTheDefault: the turn check
+// reads the session's own runtime, which an admin may have chosen apart
+// from the deployment's default. On an OpenCode default, a pi session's
+// prompt naming a model pi does not list is refused with 422 naming pi;
+// on a pi default, an OpenCode session's prompt naming that model is
+// queued, OpenCode's catalogue being open.
+func TestCreateTurn_ChecksTheSessionsRuntimeNotTheDefault(t *testing.T) {
+	for _, tc := range []struct {
+		def, session agentruntime.Name
+		wantStatus   int
+	}{
+		{agentruntime.OpenCode, agentruntime.Pi, http.StatusUnprocessableEntity},
+		{agentruntime.Pi, agentruntime.OpenCode, http.StatusCreated},
+	} {
+		t.Run(string(tc.session)+" session, "+string(tc.def)+" default", func(t *testing.T) {
+			ctx := context.Background()
+			rig := newTestRig(t, withSessionOffer(choiceTestOffer(t, tc.def, []agentruntime.Name{agentruntime.OpenCode, agentruntime.Pi}, nil)))
+			user, token := rig.createAuthenticatedUser(ctx, t)
+			session, err := rig.sessions.Create(ctx, sqlcgen.CreateSessionParams{SpawnSource: sqlcgen.SessionSpawnSourceWeb, CreatedBy: user.ID, AgentRuntime: string(tc.session)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if session.AgentRuntime != string(tc.session) {
+				t.Fatalf("the session runs on %q, want %q", session.AgentRuntime, tc.session)
+			}
+			var got map[string]any
+			status := rig.doJSON(t, http.MethodPost, "/api/sessions/"+session.ID.String()+"/turns", []byte(`{"prompt":"go","modelId":"`+choiceTestUnlisted+`","effort":null,"planMode":false}`), &got, token)
+			if status != tc.wantStatus {
+				t.Fatalf("status %d (%v), want %d", status, got, tc.wantStatus)
+			}
+			turns, err := rig.turns.ListForSession(ctx, session.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantStatus == http.StatusUnprocessableEntity {
+				want := "modelId: this session's runtime `pi` cannot run the model `" + choiceTestUnlisted + "`: its catalogue does not list it"
+				if got["error"] != want || len(turns) != 0 {
+					t.Fatalf("error %v with %d turns, want %q and none", got["error"], len(turns), want)
+				}
+			} else if len(turns) != 1 {
+				t.Fatalf("%d turns, want the one queued", len(turns))
 			}
 		})
 	}

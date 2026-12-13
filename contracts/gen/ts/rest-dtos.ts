@@ -202,7 +202,7 @@ export interface CreateTurnRequest {
    */
   prompt: string;
   /**
-   * Null means use the default model catalog entry -- same convention as CreateSessionRequest.modelId. A model the session's runtime cannot run (a closed catalogue that does not list it, a provider it does not run) is refused with 422 naming the runtime and the model, and so is a plan-mode turn on a runtime that does not declare plan mode; nothing is written (technical plan §45.3).
+   * Null means use the default model catalog entry -- same convention as CreateSessionRequest.modelId. The model the turn will run on, this one or the model a workflow step names in its place, is refused with 422 naming the runtime and the model when the session's runtime cannot run it (a closed catalogue that does not list it, a provider it does not run), and so is a plan-mode turn on a runtime that does not declare plan mode; nothing is written (technical plan §45.3).
    */
   modelId: string | null;
   /**
@@ -3596,7 +3596,7 @@ export interface RejectPlanToolRequest {
   planId: string;
 }
 /**
- * The narvi_request_plan_revision MCP tool's own input (technical plan §43.21) -- the tool bridge's twin of POST /api/sessions/{sessionID}/turns with planMode true, the web's own request for changes to a plan. Self-contained: it references no other $def. The bridge sends a CreateTurnRequest whose prompt is feedback and whose planMode is true, never these arguments themselves; it offers no planMode (always true here) and no attachments. The answer is CreateTurnResponse: 201 for the plan-mode turn it queued, which writes the next plan version for approval when it completes. While any turn of the session is pending, dispatched or processing -- an approved implementation included -- the twin refuses it with 409 and queues nothing. A session whose runtime does not declare plan mode, or cannot run the modelId asked for, is refused with 422, a tool error naming the runtime, and nothing is queued.
+ * The narvi_request_plan_revision MCP tool's own input (technical plan §43.21) -- the tool bridge's twin of POST /api/sessions/{sessionID}/turns with planMode true, the web's own request for changes to a plan. Self-contained: it references no other $def. The bridge sends a CreateTurnRequest whose prompt is feedback and whose planMode is true, never these arguments themselves; it offers no planMode (always true here) and no attachments. The answer is CreateTurnResponse: 201 for the plan-mode turn it queued, which writes the next plan version for approval when it completes. While any turn of the session is pending, dispatched or processing -- an approved implementation included -- the twin refuses it with 409 and queues nothing. A session whose runtime does not declare plan mode, or cannot run the model the turn would run on (the modelId asked for, or a workflow step's in its place), is refused with 422, a tool error naming the runtime, and nothing is queued.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "RequestPlanRevisionToolRequest".
@@ -3620,7 +3620,7 @@ export interface RequestPlanRevisionToolRequest {
   effort?: string;
 }
 /**
- * The narvi_send_prompt MCP tool's own input (technical plan §43.21) -- the tool bridge's twin of POST /api/sessions/{sessionID}/turns with planMode false. Self-contained: it references no other $def. The bridge sends a CreateTurnRequest whose prompt is prompt and whose planMode is false, never these arguments themselves; it offers no planMode (narvi_request_plan_revision is the plan-mode turn) and no attachments. The answer is CreateTurnResponse: 201 for the turn it queued. While any turn of the session is pending, dispatched or processing, the twin refuses it with 409 and queues nothing. While a plan awaits approval, the twin refuses it with 409 too, unless it reads the prompt as a change to that plan, which it then queues as a revision. A modelId the session's runtime cannot run is refused with 422, a tool error naming the runtime and the model, and nothing is queued.
+ * The narvi_send_prompt MCP tool's own input (technical plan §43.21) -- the tool bridge's twin of POST /api/sessions/{sessionID}/turns with planMode false. Self-contained: it references no other $def. The bridge sends a CreateTurnRequest whose prompt is prompt and whose planMode is false, never these arguments themselves; it offers no planMode (narvi_request_plan_revision is the plan-mode turn) and no attachments. The answer is CreateTurnResponse: 201 for the turn it queued. While any turn of the session is pending, dispatched or processing, the twin refuses it with 409 and queues nothing. While a plan awaits approval, the twin refuses it with 409 too, unless it reads the prompt as a change to that plan, which it then queues as a revision. A turn whose model, this modelId or the model a workflow step names in its place, the session's runtime cannot run is refused with 422, a tool error naming the runtime and the model, and nothing is queued.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "SendPromptToolRequest".

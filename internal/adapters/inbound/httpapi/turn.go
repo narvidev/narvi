@@ -166,19 +166,6 @@ func CreateTurn(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns *post
 			return
 		}
 
-		// Technical plan §45.3 (docs/DECISIONS.md): what the turn needs
-		// of its session's runtime -- plan_mode for a plan-mode turn -- and
-		// its model, through the intrinsic arms of the one check, refused
-		// here with 422 naming both before anything is written
-		// (turnRuntimeRefusal). narvi_send_prompt and
-		// narvi_request_plan_revision reach this same line. The dispatch
-		// gate stays the authority: it runs the full check on every
-		// pending turn, whatever inserted it.
-		if msg := turnRuntimeRefusal(sessions.RuntimeOffer(), agentruntime.Name(sessionRow.AgentRuntime), (*string)(req.ModelId), req.PlanMode); msg != "" {
-			writeError(w, http.StatusUnprocessableEntity, msg)
-			return
-		}
-
 		// (§28.5): attachmentIds is parsed here, at the REST
 		// boundary, rather than deep inside createTurnLocked's own
 		// transaction -- a malformed uuid string is a client-input
@@ -199,6 +186,13 @@ func CreateTurn(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns *post
 			AttachmentIDs:     attachmentIDs,
 			StorageConfigured: objCfg != nil,
 			Effort:            (*string)(req.Effort),
+			// Technical plan §45.3 (docs/DECISIONS.md): a turn its
+			// session's runtime cannot serve is refused with 422 before
+			// anything is written, on the model and plan mode it would run
+			// with (CreateTurnOptions.CheckSessionRuntime).
+			// narvi_send_prompt and narvi_request_plan_revision reach this
+			// same line.
+			CheckSessionRuntime: true,
 		})
 		if cerr != nil {
 			logger.Error("httpapi: create turn failed", "status", cerr.Status, "message", cerr.Message)
@@ -481,6 +475,24 @@ type CreateTurnOptions struct {
 	ReviewKnowledgeMode     *string
 	ReviewKnowledgeDecision []byte
 
+	// CheckSessionRuntime (technical plan §45.3, docs/DECISIONS.md) refuses
+	// with 422, before anything is written, a turn its session's runtime
+	// cannot serve: plan_mode for a plan-mode turn, then the model the
+	// turn will run on through the intrinsic arms of agentruntime.
+	// CheckModel (turnRuntimeRefusal). Both are read as the turn would be
+	// stored: the plan mode after the plan follow-up promotion, and the
+	// model after the workflow step's own model replaces the caller's
+	// (workflowengine.ResolveStepForNewTurn), so a caller's model that
+	// would never run is never what refuses the turn. The refusal returns
+	// before the insert, and the transaction's rollback undoes the step
+	// attempt the resolution may have created, so nothing is written.
+	// Only CreateTurn's own REST handler sets it, and so the MCP tools that
+	// reach it (narvi_send_prompt, narvi_request_plan_revision): every
+	// other caller's turns -- a review re-trigger, a chat reply, a
+	// mention -- meet the dispatch gate alone, the authority over every
+	// pending turn.
+	CheckSessionRuntime bool
+
 	// ClassifyText (a follow-up fix, review Finding 1) is the raw,
 	// unprefixed human reply text the plan_followup block below (just
 	// before tx.Begin) should classify -- mirrors github/coalesce.go's own
@@ -696,6 +708,7 @@ func createTurnLocked(ctx context.Context, pool *pgxpool.Pool, sessions *postgre
 	var reviewVerdictContext []byte
 	var isReviewAttempt bool
 	var requestTrigger, requestText *string
+	var checkSessionRuntime bool
 	if len(opts) > 0 {
 		attachmentIDs = opts[0].AttachmentIDs
 		storageConfigured = opts[0].StorageConfigured
@@ -710,6 +723,7 @@ func createTurnLocked(ctx context.Context, pool *pgxpool.Pool, sessions *postgre
 		isReviewAttempt = opts[0].IsReviewAttempt
 		requestTrigger = opts[0].RequestTrigger
 		requestText = opts[0].RequestText
+		checkSessionRuntime = opts[0].CheckSessionRuntime
 	}
 	// requestedBy (technical plan §24.9): the person a review-request lane
 	// records as having asked, so a request owed to them can be authorized
@@ -995,6 +1009,20 @@ func createTurnLocked(ctx context.Context, pool *pgxpool.Pool, sessions *postgre
 		effectivePrompt, effectiveModelID, effectiveEffort = resolution.Prompt, resolution.ModelID, resolution.Effort
 		epistemicCheckOverride = sessionRow.EpistemicCheckEnabled
 		epistemicCheckSessionKnown = true
+
+		// CheckSessionRuntime's refusal (its doc comment): on the plan
+		// mode and the model the turn will be stored with, before the
+		// insert below; returning rolls back the step attempt the
+		// resolution above may have created.
+		if checkSessionRuntime {
+			modelField := "modelId"
+			if effectiveModelID != nil && (modelID == nil || *effectiveModelID != *modelID) {
+				modelField = "the workflow step's model"
+			}
+			if msg := turnRuntimeRefusal(sessions.RuntimeOffer(), agentruntime.Name(sessionRow.AgentRuntime), effectiveModelID, planMode, modelField); msg != "" {
+				return sqlcgen.Turn{}, false, &CreateTurnError{Status: http.StatusUnprocessableEntity, Message: msg}
+			}
+		}
 	}
 
 	// (§28.5): the attachment block (deterministic per-attachment
