@@ -91,9 +91,12 @@ body {
   background: var(--surface);
 }
 
-.app-header .wordmark {
-  font-weight: 600;
-  font-size: var(--text-lg);
+/* The v2 logo (components/brand/NarviLogo.tsx), here and on the sign-in
+   card: a block box, so an inline svg's baseline gap never shifts it off
+   its flex row's center, and never shrunk by its row. */
+.narvi-logo {
+  display: block;
+  flex: none;
 }
 
 /* header-nav-link (Step 85): the shell's own minimal, honest placeholder
