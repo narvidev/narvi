@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 )
@@ -75,5 +77,59 @@ func TestSessionToDTO_McpSource(t *testing.T) {
 	}
 	if source != restdtos.SessionSpawnSourceMcp {
 		t.Errorf("decoded %q, want %q", source, restdtos.SessionSpawnSourceMcp)
+	}
+}
+
+// TestSessionDTO_Runtime pins Session.runtime (technical plan §45.3,
+// contracts 1.39.0): the runtime a session's row records reaches the wire
+// as it is stored, on the single-session shape (GET and POST
+// /api/sessions, MCP narvi_get_session and narvi_create_session) and on
+// the list's, and the body decodes through the contract's generated
+// type, which requires the key and its pattern.
+func TestSessionDTO_Runtime(t *testing.T) {
+	t.Parallel()
+	running := sqlcgen.SandboxStatusReady
+	for _, tc := range []struct {
+		name   string
+		stored string
+		list   bool
+	}{
+		{name: "opencode", stored: "opencode"},
+		{name: "pi", stored: "pi"},
+		{name: "pi, in the list", stored: "pi", list: true},
+		{name: "a runtime this binary does not know", stored: "next-runtime"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			row := sqlcgen.Session{
+				ID:           pgtype.UUID{Bytes: [16]byte{1}, Valid: true},
+				Status:       sqlcgen.SessionStatusActive,
+				SpawnSource:  sqlcgen.SessionSpawnSourceWeb,
+				Repos:        []byte("[]"),
+				AgentRuntime: tc.stored,
+			}
+			dto := sessionToDTO(row)
+			if tc.list {
+				dto = sessionRowToDTO(row, &running)
+			}
+			body, err := json.Marshal(dto)
+			if err != nil {
+				t.Fatalf("marshal session DTO: %v", err)
+			}
+			var wire map[string]any
+			if err := json.Unmarshal(body, &wire); err != nil {
+				t.Fatalf("unmarshal %s: %v", body, err)
+			}
+			if got, ok := wire["runtime"].(string); !ok || got != tc.stored {
+				t.Errorf("runtime on the wire = %#v, want %q (body %s)", wire["runtime"], tc.stored, body)
+			}
+			var decoded restdtos.Session
+			if err := json.Unmarshal(body, &decoded); err != nil {
+				t.Fatalf("the body does not decode through restdtos.Session: %v\n%s", err, body)
+			}
+			if decoded.Runtime != tc.stored {
+				t.Errorf("decoded runtime = %q, want %q", decoded.Runtime, tc.stored)
+			}
+		})
 	}
 }

@@ -26,8 +26,8 @@ const (
 
 // RuntimeGateFacts are what DecideRuntimeGate reads.
 type RuntimeGateFacts struct {
-	// Session is the runtime the session names (sessions.agent_runtime),
-	// OpenCode for a session created before the column.
+	// Session is the runtime the session names (sessions.agent_runtime,
+	// which every session records).
 	Session agentruntime.Name
 	// AwaitingReady is true when the live gen has sent no ready yet.
 	AwaitingReady bool

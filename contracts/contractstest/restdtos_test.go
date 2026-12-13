@@ -39,6 +39,7 @@ func TestSessionRoundTrip(t *testing.T) {
 			// for every session (see Session.sandboxStatus's own schema
 			// doc comment -- only ListSessions ever populates it).
 			SandboxStatus: nil,
+			Runtime:       "opencode",
 		})
 	})
 
@@ -58,7 +59,59 @@ func TestSessionRoundTrip(t *testing.T) {
 			UpdatedAt:     updatedAt,
 			Repos:         []restdtos.AutomationReposElem{},
 			SandboxStatus: &restdtos.SessionSandboxStatus{Value: "failed"},
+			Runtime:       "pi",
 		})
+	})
+
+	// runtime (technical plan §45.3) is required and holds
+	// TurnFacts.runtimeName's pattern, not an enum: a runtime this
+	// release does not ship still validates, a name outside the pattern
+	// or a missing one does not, in the schema and in the generated
+	// decoder alike.
+	t.Run("Runtime", func(t *testing.T) {
+		valid, err := json.Marshal(restdtos.Session{
+			Id: testSessionID, Status: restdtos.SessionStatusActive, SpawnSource: restdtos.SessionSpawnSourceWeb,
+			CreatedAt: createdAt, UpdatedAt: updatedAt, Repos: []restdtos.AutomationReposElem{}, Runtime: "pi",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name    string
+			runtime any
+			absent  bool
+			wantErr bool
+		}{
+			{name: "pi", runtime: "pi"},
+			{name: "a runtime this release does not ship", runtime: "next-runtime-2"},
+			{name: "absent", absent: true, wantErr: true},
+			{name: "null", runtime: nil, wantErr: true},
+			{name: "empty", runtime: "", wantErr: true},
+			{name: "upper case", runtime: "Pi", wantErr: true},
+			{name: "a trailing hyphen", runtime: "pi-", wantErr: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var doc map[string]any
+				if err := json.Unmarshal(valid, &doc); err != nil {
+					t.Fatal(err)
+				}
+				if tc.absent {
+					delete(doc, "runtime")
+				} else {
+					doc["runtime"] = tc.runtime
+				}
+				data, err := json.Marshal(doc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				schemaErr := validateJSON(t, sch, data)
+				var decoded restdtos.Session
+				decodeErr := json.Unmarshal(data, &decoded)
+				if (schemaErr != nil) != tc.wantErr || (decodeErr != nil) != tc.wantErr {
+					t.Fatalf("schema: %v, decoder: %v; want an error from both: %v\n%s", schemaErr, decodeErr, tc.wantErr, data)
+				}
+			})
+		}
 	})
 }
 

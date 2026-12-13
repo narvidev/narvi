@@ -21,7 +21,8 @@
         "repos",
         "sandboxStatus",
         "buildModelId",
-        "buildEffort"
+        "buildEffort",
+        "runtime"
       ],
       "properties": {
         "id": {
@@ -129,6 +130,11 @@
             "null"
           ],
           "description": "The reasoning effort the approval-dispatched IMPLEMENTATION turn uses (or used), mirroring buildModelId immediately above and CreateSessionRequest.buildEffort's own doc comment."
+        },
+        "runtime": {
+          "type": "string",
+          "pattern": "^[a-z0-9](-?[a-z0-9]){0,31}$",
+          "description": "The agent runtime this session runs on (technical plan \u00a745.3, sessions.agent_runtime), resolved once when the session is created and never changed: the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT) for every session today. Every session has one: a session created before migration 000190 ran on OpenCode and reads as opencode (migration 000191). A pattern, not an enum, as TurnFacts.runtimeName, so a runtime added or removed changes no schema; this release's runtimes are opencode and pi."
         }
       }
     },

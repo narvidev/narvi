@@ -94,7 +94,7 @@ type CreateSessionParams struct {
 	EpistemicCheckEnabled *bool              `json:"epistemic_check_enabled"`
 	CreateIdempotencyKey  pgtype.UUID        `json:"create_idempotency_key"`
 	CreateRequestSha256   []byte             `json:"create_request_sha256"`
-	AgentRuntime          *string            `json:"agent_runtime"`
+	AgentRuntime          string             `json:"agent_runtime"`
 }
 
 // Queries backing SessionStore (§4.3). Just enough to prove the pipeline
@@ -149,11 +149,13 @@ type CreateSessionParams struct {
 // the same creator with the same key fails with 23505 on
 // sessions_create_idempotency_key_uniq.
 //
-// agent_runtime (technical plan §45.3, migrations/000190) is the session's
-// agent runtime, resolved once here and never changed. Every caller goes
-// through postgres.SessionStore.Create, which sets it from the store's
-// configured default (NARVI_AGENT_RUNTIME_DEFAULT) whatever the caller
-// passed, so no creation path inserts a session without one.
+// agent_runtime (technical plan §45.3, migrations/000190, NOT NULL since
+// 000192) is the session's agent runtime, resolved once here and never
+// changed: sqlc.arg, so the parameter is a string and the insert always
+// names one. Every caller goes through postgres.SessionStore.Create, which
+// sets it from the store's configured default (NARVI_AGENT_RUNTIME_DEFAULT)
+// whatever the caller passed, so no creation path inserts a session
+// without one.
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error) {
 	row := q.db.QueryRow(ctx, createSession,
 		arg.Title,

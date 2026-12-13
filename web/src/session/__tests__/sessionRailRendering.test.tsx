@@ -90,9 +90,11 @@ describe('ArtifactRow -- a filename containing markup renders as text, never HTM
 })
 
 // §12.2 item 1's own runtime-fingerprint/correlation-id gap: the sandbox
-// rail's own "runtime"/"trace" fields now render real data, sourced
+// rail's own "agent"/"trace" fields now render real data, sourced
 // independently (SandboxPanel takes them as two separate props/model
-// fields, never one shape -- see SessionRail.tsx's own top comment).
+// fields, never one shape -- see SessionRail.tsx's own top comment). The
+// "agent" row was labelled "runtime" until the session's own runtime
+// (Session.runtime, technical plan §45.3) took that label.
 // shortDigest/runtimeLabel themselves are unit-tested directly in
 // sandboxRail.test.ts, where they now live; this file covers only the
 // render boundary.
@@ -111,13 +113,13 @@ function baseSandboxRailModel(overrides: Partial<SandboxRailModel> = {}): Sandbo
   }
 }
 
-describe('SandboxPanel -- runtime fingerprint and correlation id', () => {
+describe('SandboxPanel -- agent fingerprint and correlation id', () => {
   // MUTATION TEST: hardcode runtime/correlationId rendering to always show
   // 'not reported yet' regardless of the real value, and re-run -- both
   // "real value" assertions below fail.
   it('renders the real runtime fingerprint and trace id when both are reported', () => {
     const html = renderToStaticMarkup(
-      <SandboxPanel model={baseSandboxRailModel({ agentVersion: 'v1.4.2', imageDigest: 'sha256:9f31c00' })} correlationId="cor_8f3ka91" />,
+      <SandboxPanel model={baseSandboxRailModel({ agentVersion: 'v1.4.2', imageDigest: 'sha256:9f31c00' })} correlationId="cor_8f3ka91" sessionRuntime="opencode" />,
     )
     expect(html).toContain('v1.4.2 · img 9f31c00')
     expect(html).toContain('cor_8f3ka91')
@@ -125,25 +127,55 @@ describe('SandboxPanel -- runtime fingerprint and correlation id', () => {
   })
 
   it('falls back to "not reported yet" for the runtime fingerprint alone when the sandbox has not reported it yet', () => {
-    const html = renderToStaticMarkup(<SandboxPanel model={baseSandboxRailModel({ agentVersion: null, imageDigest: null })} correlationId="cor_8f3ka91" />)
+    const html = renderToStaticMarkup(<SandboxPanel model={baseSandboxRailModel({ agentVersion: null, imageDigest: null })} correlationId="cor_8f3ka91" sessionRuntime="opencode" />)
     expect(html).toContain('not reported yet')
     expect(html).toContain('cor_8f3ka91')
   })
 
   it('falls back to "not reported yet" for the trace id alone when this session has no turns yet', () => {
-    const html = renderToStaticMarkup(<SandboxPanel model={baseSandboxRailModel({ agentVersion: 'v1.4.2', imageDigest: 'sha256:9f31c00' })} correlationId={null} />)
+    const html = renderToStaticMarkup(<SandboxPanel model={baseSandboxRailModel({ agentVersion: 'v1.4.2', imageDigest: 'sha256:9f31c00' })} correlationId={null} sessionRuntime="opencode" />)
     expect(html).toContain('v1.4.2 · img 9f31c00')
     expect(html).toContain('not reported yet')
   })
 
   it('renders both as "not reported yet" independently -- proves the two are not accidentally coupled to one condition', () => {
-    const html = renderToStaticMarkup(<SandboxPanel model={baseSandboxRailModel({ agentVersion: null, imageDigest: null })} correlationId={null} />)
+    const html = renderToStaticMarkup(<SandboxPanel model={baseSandboxRailModel({ agentVersion: null, imageDigest: null })} correlationId={null} sessionRuntime="opencode" />)
     const occurrences = html.split('not reported yet').length - 1
     expect(occurrences).toBe(2)
   })
 
   it('a hostile correlation id renders as text, never markup', () => {
-    const html = renderToStaticMarkup(<SandboxPanel model={baseSandboxRailModel()} correlationId={XSS_PAYLOAD} />)
+    const html = renderToStaticMarkup(<SandboxPanel model={baseSandboxRailModel()} correlationId={XSS_PAYLOAD} sessionRuntime="opencode" />)
+    expect(html).not.toContain('<img')
+    expect(html).toContain('&lt;img')
+  })
+})
+
+// Technical plan §45.3 (contracts 1.39.0): the "runtime" row is the
+// runtime the session runs on, Session.runtime, recorded when the session
+// was created; the agent fingerprint the sandbox reports moved to the
+// "agent" row. Each row is pinned with its label, so a value under the
+// wrong label fails.
+describe('SandboxPanel -- the session runtime and the agent', () => {
+  // MUTATION TEST: render the agent fingerprint under "runtime" again, or
+  // drop the runtime row, and re-run -- the row assertions below fail.
+  it('shows the session runtime under "runtime" and the agent fingerprint under "agent"', () => {
+    const html = renderToStaticMarkup(
+      <SandboxPanel model={baseSandboxRailModel({ agentVersion: 'v1.4.2', imageDigest: 'sha256:9f31c00' })} correlationId="cor_8f3ka91" sessionRuntime="pi" />,
+    )
+    expect(html).toContain('<dt>runtime</dt><dd>pi</dd>')
+    expect(html).toContain('<dt>agent</dt><dd>v1.4.2 · img 9f31c00</dd>')
+    expect(html.indexOf('<dt>runtime</dt>')).toBeLessThan(html.indexOf('<dt>agent</dt>'))
+  })
+
+  it('shows the session runtime before the sandbox has reported its agent', () => {
+    const html = renderToStaticMarkup(<SandboxPanel model={baseSandboxRailModel({ agentVersion: null, imageDigest: null })} correlationId={null} sessionRuntime="opencode" />)
+    expect(html).toContain('<dt>runtime</dt><dd>opencode</dd>')
+    expect(html).toContain('<dt>agent</dt><dd>not reported yet</dd>')
+  })
+
+  it('a hostile runtime renders as text, never markup', () => {
+    const html = renderToStaticMarkup(<SandboxPanel model={baseSandboxRailModel()} correlationId={null} sessionRuntime={XSS_PAYLOAD} />)
     expect(html).not.toContain('<img')
     expect(html).toContain('&lt;img')
   })

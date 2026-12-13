@@ -2,13 +2,15 @@
 // §12.2's own "sandbox rail (transitions, gen, fingerprint, boot phases,
 // artifacts, cost incl. sub-task roll-up)". Four panels, each sourced from
 // real data only -- see sandboxRail.ts's own top comment for the full
-// accounting of what each panel can and cannot honestly show. Runtime
+// accounting of what each panel can and cannot honestly show. The agent
 // fingerprint (agentVersion/imageDigest, sandboxRail.ts) and correlation
 // id (sessionCorrelationId.ts) are both real now, sourced from two
 // DIFFERENT tables for the reason each module's own top comment gives (a
 // fingerprint is a property of the sandbox; a correlation id names a
 // request) -- either can still honestly render "not reported yet" when
-// its own gen/turn has not reported it yet.
+// its own gen/turn has not reported it yet. The runtime row is the
+// session's own (Session.runtime, technical plan §45.3): every session
+// records one when it is created, so it is never "not reported".
 //
 // Every artifact-sourced string rendered here (filename, PR/preview repo
 // name) is plain React text content only -- never dangerouslySetInnerHTML
@@ -57,8 +59,8 @@ function statusTone(status: string | null): 'ok' | 'warn' | 'crit' | 'neutral' {
 }
 
 /** Exported for direct render-safety testing (mirrors ArtifactRow's own identical precedent, __tests__/sessionRailRendering.test.tsx) -- no Router/QueryClient dependency of its own, unlike the sibling panels SessionRail composes. */
-export function SandboxPanel({ model, correlationId }: { model: SandboxRailModel; correlationId: string | null }) {
-  const runtime = runtimeLabel(model.agentVersion, model.imageDigest)
+export function SandboxPanel({ model, correlationId, sessionRuntime }: { model: SandboxRailModel; correlationId: string | null; sessionRuntime: string }) {
+  const agent = runtimeLabel(model.agentVersion, model.imageDigest)
   return (
     <div>
       <h3>Sandbox</h3>
@@ -74,14 +76,19 @@ export function SandboxPanel({ model, correlationId }: { model: SandboxRailModel
         <dd>{model.gen ?? '—'}</dd>
         <dt>last seen</dt>
         <dd>{model.lastSeenAt ? formatRelativeTime(model.lastSeenAt) : '—'}</dd>
-        {/* runtime fingerprint (agentVersion/imageDigest, sandboxRail.ts)
-            and correlation id (sessionCorrelationId.ts) are each real now,
-            sourced independently -- see this file's own top comment for
-            why they are never a single shape even though they render
-            side by side here. Each still honestly falls back to "not
-            reported yet" on its own, independent condition. */}
+        {/* runtime: the agent runtime the session runs on (Session.runtime),
+            fixed when it was created. agent: the fingerprint of the agent
+            its sandbox reported (agentVersion/imageDigest, sandboxRail.ts).
+            The agent fingerprint and correlation id
+            (sessionCorrelationId.ts) are each real now, sourced
+            independently -- see this file's own top comment for why they
+            are never a single shape even though they render side by side
+            here. Each still honestly falls back to "not reported yet" on
+            its own, independent condition. */}
         <dt>runtime</dt>
-        <dd>{runtime ?? 'not reported yet'}</dd>
+        <dd>{sessionRuntime}</dd>
+        <dt>agent</dt>
+        <dd>{agent ?? 'not reported yet'}</dd>
         <dt>trace</dt>
         <dd>{correlationId ?? 'not reported yet'}</dd>
       </dl>
@@ -281,10 +288,10 @@ function WorkflowRunsLinkPanel({ sessionId }: { sessionId: string }) {
   )
 }
 
-export function SessionRail({ sessionId, sandbox, cost, correlationId }: { sessionId: string; sandbox: SandboxRailModel; cost: CostRollup; correlationId: string | null }) {
+export function SessionRail({ sessionId, sessionRuntime, sandbox, cost, correlationId }: { sessionId: string; sessionRuntime: string; sandbox: SandboxRailModel; cost: CostRollup; correlationId: string | null }) {
   return (
     <aside className="rail" aria-label="Session details">
-      <SandboxPanel model={sandbox} correlationId={correlationId} />
+      <SandboxPanel model={sandbox} correlationId={correlationId} sessionRuntime={sessionRuntime} />
       <BootProgressPanel model={sandbox} />
       <ArtifactsPanel sessionId={sessionId} />
       <CostPanel cost={cost} />

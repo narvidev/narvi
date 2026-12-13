@@ -2477,7 +2477,7 @@ type Session struct {
 	CreateIdempotencyKey   pgtype.UUID           `json:"create_idempotency_key"`
 	CreateRequestSha256    []byte                `json:"create_request_sha256"`
 	StopRequestedAt        pgtype.Timestamptz    `json:"stop_requested_at"`
-	AgentRuntime           *string               `json:"agent_runtime"`
+	AgentRuntime           string                `json:"agent_runtime"`
 }
 
 type SessionTimer struct {

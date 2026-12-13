@@ -71,6 +71,9 @@ func sessionRowToDTO(s sqlcgen.Session, sandboxStatus *sqlcgen.SandboxStatus) re
 		// it, sourced from a column that already existed).
 		BuildModelId: restdtos.SessionBuildModelId(s.BuildModelID),
 		BuildEffort:  restdtos.SessionBuildEffort(s.BuildEffort),
+		// Runtime (technical plan §45.3): sessions.agent_runtime, NOT NULL
+		// since migrations/000192, so every session served names one.
+		Runtime: s.AgentRuntime,
 	}
 }
 

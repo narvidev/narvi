@@ -98,9 +98,9 @@ func newRuntimeRigWithOffer(ctx context.Context, t *testing.T, pool *pgxpool.Poo
 }
 
 // createRuntimeSession creates a session through the store every creation
-// path uses, configured with runtime ("" for a session created before the
-// column, its agent_runtime cleared after), naming one repo with no
-// branch, so no push gate is involved.
+// path uses, configured with runtime ("" for a store nothing configured,
+// which records OpenCode), naming one repo with no branch, so no push gate
+// is involved.
 func createRuntimeSession(ctx context.Context, t *testing.T, pool *pgxpool.Pool, runtime agentruntime.Name, params sqlcgen.CreateSessionParams) pgtype.UUID {
 	t.Helper()
 	if params.SpawnSource == "" {
@@ -116,11 +116,6 @@ func createRuntimeSession(ctx context.Context, t *testing.T, pool *pgxpool.Pool,
 	created, err := store.Create(ctx, params)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
-	}
-	if runtime == "" {
-		if _, err := pool.Exec(ctx, `UPDATE sessions SET agent_runtime = NULL WHERE id = $1`, created.ID); err != nil {
-			t.Fatal(err)
-		}
 	}
 	return created.ID
 }
@@ -179,7 +174,6 @@ func TestApplyRuntimeGate(t *testing.T) {
 		{name: "pi: the gen states opencode, with a snapshot", runtime: agentruntime.Pi, stated: "opencode", snapshot: true, want: retired},
 		{name: "pi: a gen that has sent no ready", runtime: agentruntime.Pi, noReady: true, snapshot: true, want: waited},
 		{name: "opencode: an older agent states none, with a snapshot", runtime: agentruntime.OpenCode, snapshot: true, want: sent},
-		{name: "a session created before the column: an older agent states none", snapshot: true, want: sent},
 		{name: "opencode: the gen states pi, fresh gen", runtime: agentruntime.OpenCode, stated: "pi", want: refused},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -570,8 +564,7 @@ func TestCapabilityGate_RefusesWhatTheRuntimeDoesNotDeclare(t *testing.T) {
 // TestRecordTurnRuntime_AtDispatch: the write that dispatches a turn
 // records its session's runtime and the version this control plane's
 // binary pins for it -- never the version the sandbox row reports -- and
-// the write that moves it to processing right after keeps them. A session
-// created before the column records OpenCode.
+// the write that moves it to processing right after keeps them.
 func TestRecordTurnRuntime_AtDispatch(t *testing.T) {
 	pin, err := piruntime.Pin()
 	if err != nil {
@@ -584,7 +577,6 @@ func TestRecordTurnRuntime_AtDispatch(t *testing.T) {
 		wantVersion string
 	}{
 		{name: "opencode", runtime: agentruntime.OpenCode, wantName: "opencode", wantVersion: runtimeTestOpenCodeVersion},
-		{name: "a session created before the column", wantName: "opencode", wantVersion: runtimeTestOpenCodeVersion},
 		{name: "pi", runtime: agentruntime.Pi, wantName: "pi", wantVersion: pin.PiVersion},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

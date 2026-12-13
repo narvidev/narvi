@@ -128,7 +128,9 @@ function SessionWorkspace() {
           </>
         )}
       </section>
-      {sessionQuery.isSuccess && <SessionRail sessionId={sessionId} sandbox={sandboxModel} cost={costModel} correlationId={correlationId} />}
+      {sessionQuery.isSuccess && (
+        <SessionRail sessionId={sessionId} sessionRuntime={sessionQuery.data.runtime} sandbox={sandboxModel} cost={costModel} correlationId={correlationId} />
+      )}
     </div>
   )
 }
