@@ -12142,8 +12142,9 @@ off, the public read answers `http.NotFound`, byte for byte an unmounted route's
 gate's rule), creation is refused with `409` naming the switch, and existing links are neither
 revoked nor served; they serve again when the switch is cleared, unless they expired meanwhile.
 **Rejected: the outside link on by default.** A deployment that never asked for an unauthenticated
-surface must not gain one by upgrading. Building no outside link at all remains the owner's choice
-(§47.9); the inside link ships alone either way.
+surface must not gain one by upgrading. **Decided by the owner on 2026-12-14** (§47.9): the outside
+link is built, created by admins only, behind this switch, off by default; the inside link ships
+alone either way.
 
 ### 47.2 What an outside link shows: a frozen snapshot, built from an allowlist
 
@@ -12172,6 +12173,8 @@ content routes; preview URLs (a preview deployment may itself be unauthenticated
 panel (status, gen, fingerprint, image digest, correlation id, transitions, boot phases); cost; and
 every person (participants, presence, display names, linked identities): the page names no one. Plan
 documents, review readouts and release reviews are their own views and are not part of a share.
+**Decided by the owner on 2026-12-14** (§47.9): cost, plan documents and review readouts never join
+a snapshot in this version.
 
 **Withheld by construction, not by filter.** The snapshot is a record type that has no field for
 anything withheld (proposed `SessionShareSnapshot`), on the rule §30.6 applies to tokens: "excluding
@@ -12229,8 +12232,8 @@ sends.
   MCP grant, as the platform-switch routes do (§13.3), so an agent holding an admin's credential
   never publishes a transcript. **Rejected: maintainers, or the session's own creator.** A public link
   carries the deployment's content past the signup allowlist (§13.1), which is the reach of the
-  admin-only row (integrations, global secrets, platform switches). Widening it later is an open
-  question (§47.9).
+  admin-only row (integrations, global secrets, platform switches). **Decided by the owner on
+  2026-12-14** (§47.9): admins only.
 - **The token.** Minted with `platform.GenerateToken`, stored only as `platform.HashToken`'s hash, as
   ws-tokens, user sessions and MCP tokens are, and returned once, in the create response. The link
   carries it in the URL fragment (`/share#<token>`), which a browser never sends to a server; the
@@ -12330,12 +12333,15 @@ unchanged: its ws-token is minted after the same read check, and an open socket 
   should sign in, and a guest role would be the honest form of that.
 - No rich unfurl of a share link's content in Slack or Linear.
 
-### 47.9 Risks and open questions
+### 47.9 Decisions and risks
 
-- **For the owner: should the outside link exist at all?** The inside link ships alone and needs no
-  backend; the outside link is a separate, dark Step behind its environment switch.
-- **For the owner: who creates outside links** (admins only, recommended, or maintainers too), and
-  whether cost, plan documents or review readouts may join a later version of the snapshot.
+- **Decided by the owner on 2026-12-14: the outside link exists, admins only**, behind
+  `NARVI_SESSION_SHARE_ENABLED`, off by default (§47.1, §47.4). **Rejected: no outside link at all**,
+  the inside link alone; **rejected: maintainers creating links too**, or the session's own creator.
+- **Decided by the owner on 2026-12-14: cost, plan documents and review readouts never join a
+  snapshot in this version**, and `SessionShareSnapshot` has no field for them (§47.2). **Rejected: a
+  field for each, filled when the creating admin opts in for that link.** A later version adding one
+  is a contract change, reviewed as one.
 - **The preview is a human reading.** People skim. That is why tool outputs are withheld by
   construction and links expire, rather than the preview standing alone.
 - **A forwarded link cannot be recalled except by revoking it.** The view count shows that it was
@@ -12400,8 +12406,9 @@ already exists. The only way out today is an SQL update written by hand.
 **Recommended: a read-only checklist.** A Setup card in Settings → General and a proposed page,
 `/setup`, list what is configured and what is missing, each line a fact with its source and the time
 it was read, never a health verdict (decision 49; §12.5's "a fact with a timestamp, never a health
-verdict"). Every signed-in role reads it, so a member can see why nobody can change roles; lines that
-`GET /api/integrations` would refuse them are withheld and say so (decision 43). The home view shows a
+verdict"). Every signed-in role reads every line's state, so a member can see that no admin exists; a
+line's fact, source, time and fix are an admin's, and the line says so to anyone else (decision 43;
+**decided by the owner on 2026-12-14**, §48.8). The home view shows a
 banner linking to it while this deployment has never created a session, a fact read from `sessions`,
 so the banner goes away on its own and no dismissal is stored.
 
@@ -12433,35 +12440,42 @@ live source of roles: an admin demoted in Settings → Members would be promoted
 sign-in, and `docs/seeding.md`'s promise that configuration never changes an existing member's role
 would break. **Rejected: the first person to sign in becomes admin.** The allowlist admits a whole
 email domain or GitHub organization, so the first of them to arrive would own the deployment: a race,
-which is a takeover. **The alternative left to the owner** (§48.8): promote a listed email at sign-in
-only while the deployment has no admin at all. It keeps the environment as the authority and needs no
-CLI, at the price of a role change no one asked for at that moment.
+which is a takeover. **Decided by the owner on 2026-12-14** (§48.8): the CLI grant closes the trap.
+**Rejected: promoting a listed email at sign-in only while the deployment has no admin at all.** It
+would keep the environment as the authority and need no CLI, at the price of a role change no one
+asked for at that moment.
 
 ### 48.4 What each line reads, in order
 
-| # | Line (proposed) | What it reads | Shown to |
-|---|---|---|---|
-| 1 | This process | the stage and the boot time, held in memory from this replica's boot; the line names the replica that answered. The binary's version is `not_read`: the image carries it only as a label (`Dockerfile`, §41.1) and the process does not know it | every role |
-| 2 | Database | the server version boot read (§5.1's floor), the schema version and dirty flag in golang-migrate's `schema_migrations`, and the connection budget as boot computed it (fits, or the warning it logged) | admin |
-| 3 | Sign-in | GitHub OAuth configured (always, on a running process); the callback URLs to register, `{NARVI_PUBLIC_BASE_URL}/auth/github/callback` and, when OIDC is configured, `/auth/oidc/callback`, derived and not secret; OIDC configured or not; which allowlist variables are set, as counts; the newest sign-in's time | admin, except the callback URLs and OIDC, every role |
-| 4 | Admins | the number of admins (`users.role`); whether `NARVI_INITIAL_ADMIN_EMAILS` is set; whether the reader's own verified email is on it; with no admin, the CLI command of §48.3 | every role |
-| 5 | GitHub App | the permissions boot read and when, read-only verified (§30.4); the App's installations and the repositories they reach are **not read** by this deployment until §44.4's registry (Step 192), and the line says so: a repository the App does not reach fails at its first clone, and that session reports it | admin |
-| 6 | Sandbox provider | the provider this binary constructs (Modal: `controlplane/serve.go` calls `modal.New`; §41.2's selection variable is specified, not built), and the newest sandbox's status and time from `sandboxes`, or "no sandbox started yet" | every role |
-| 7 | Repositories | `NARVI_ROLLOUT_MODE`; in cohort mode, how many repositories are enrolled (`repo_settings.sessions_enabled`); none enrolled refuses every session (§32.9; production checklist item 1) | every role |
-| 8 | Optional surfaces | the rows of `GET /api/integrations`, unchanged (§12.5); the platform switches of `GET /api/platform-switches` (§40.2); uploads' object store configured or not (production checklist item 6); `NARVI_SHADOW_MODE` set or not (§30) | the integrations rows admin; the rest every role |
-| 9 | First session | none yet, or the first session's time and outcome | every role |
+| # | Line (proposed) | What it reads |
+|---|---|---|
+| 1 | This process | the stage and the boot time, held in memory from this replica's boot; the line names the replica that answered. The binary's version is `not_read`: the image carries it only as a label (`Dockerfile`, §41.1) and the process does not know it |
+| 2 | Database | the server version boot read (§5.1's floor), the schema version and dirty flag in golang-migrate's `schema_migrations`, and the connection budget as boot computed it (fits, or the warning it logged) |
+| 3 | Sign-in | GitHub OAuth configured (always, on a running process); the callback URLs to register, `{NARVI_PUBLIC_BASE_URL}/auth/github/callback` and, when OIDC is configured, `/auth/oidc/callback`, derived and not secret; OIDC configured or not; which allowlist variables are set, as counts; the newest sign-in's time |
+| 4 | Admins | the number of admins (`users.role`); whether `NARVI_INITIAL_ADMIN_EMAILS` is set; with no admin, the CLI command of §48.3 |
+| 5 | GitHub App | the permissions boot read and when, read-only verified (§30.4); the App's installations and the repositories they reach are **not read** by this deployment until §44.4's registry (Step 192), and the line says so: a repository the App does not reach fails at its first clone, and that session reports it |
+| 6 | Sandbox provider | the provider this binary constructs (Modal: `controlplane/serve.go` calls `modal.New`; §41.2's selection variable is specified, not built), and the newest sandbox's status and time from `sandboxes`, or "no sandbox started yet" |
+| 7 | Repositories | `NARVI_ROLLOUT_MODE`; in cohort mode, how many repositories are enrolled (`repo_settings.sessions_enabled`); none enrolled refuses every session (§32.9; production checklist item 1) |
+| 8 | Optional surfaces | the rows of `GET /api/integrations`, unchanged (§12.5); the platform switches of `GET /api/platform-switches` (§40.2); uploads' object store configured or not (production checklist item 6); `NARVI_SHADOW_MODE` set or not (§30) |
+| 9 | First session | none yet, or the first session's time and outcome |
 
-Each line carries one of four states (proposed): `present`, `missing`, `not_read` (this deployment
-does not read the fact) and `withheld` (the reader's role does not see it). None means healthy: a
-provider with a configured token has proved nothing until a sandbox starts, and a line that reads
+Each line carries one of three states (proposed): `present`, `missing` and `not_read` (this
+deployment does not read the fact). None means healthy: a provider with a configured token has proved
+nothing until a sandbox starts, and a line that reads
 `present` says what it proves and what only a session proves. A line's fix is fixed text naming a
 variable, a command or a document, never a value. Never a secret, not even shaped: §12.5's rule.
 
-The route, proposed: `GET /api/setup-checklist` under `view_sessions`, with the admin-only lines under
-`manage_integrations`, the action `GET /api/integrations` already uses, so the checklist never shows a
-reader what that route would refuse them. The DTO, proposed, in a MINOR `/contracts` change:
-`SetupChecklist { answeredBy { replica, bootedAt }, items [ { key, state, fact, observedAt, source,
-remedy } ] }`.
+**Who sees what, decided by the owner on 2026-12-14** (§48.8): every signed-in role sees each line's
+state, and only an admin sees what the line read, where and when, and its fix. With no admin, nobody
+reads line 4's fix in the product: a member sees that line `missing`, and the page's fixed copy, the
+same for every reader, links `docs/SELF_HOST.md`, which names the CLI grant.
+
+The route, proposed: `GET /api/setup-checklist` under `view_sessions`; a line's fact, source, time
+and fix, and `answeredBy`, only for a reader holding `manage_integrations`, the admin-only action
+`GET /api/integrations` already uses, so the checklist never shows a reader what that route would
+refuse them. The DTO, proposed, in a MINOR `/contracts` change: `SetupChecklist { answeredBy?
+{ replica, bootedAt }, items [ { key, state, fact?, observedAt?, source?, remedy? } ] }`, each
+optional field absent for a reader without that action.
 
 ### 48.5 What the CLI and the documents cover instead
 
@@ -12501,12 +12515,15 @@ remedy } ] }`.
   where that view lands.
 - It does not replace `docs/PRODUCTION_CHECKLIST.md`, which checks a launch, not a first run.
 
-### 48.8 Risks and open questions
+### 48.8 Decisions and risks
 
-- **For the owner: how the admin trap is closed.** The CLI grant (recommended), or promoting a listed
-  email at sign-in while no admin exists (§48.3).
-- **For the owner: which lines a member sees.** The table keeps database, sign-in detail and the App
-  admin-only; counts instead of `withheld` would show members more.
+- **Decided by the owner on 2026-12-14: the admin trap is closed by the CLI**, `control-plane admin
+  grant` (§48.3), and no one is promoted at sign-in. **Rejected: promoting a listed email at sign-in
+  while the deployment has no admin.**
+- **Decided by the owner on 2026-12-14: a member sees each line's state, and only that**; a line's
+  fact, source, time and fix are an admin's (§48.4). **Rejected: some lines shown whole to every
+  role and the others withheld from members**, which this design had recommended; **rejected: counts
+  in place of withheld lines.**
 - **Boot facts are per replica.** Two replicas booted at different times answer lines 1 and 2
   differently; the line names the replica that answered.
 - **A checklist with nothing missing reads as "all good".** The copy says what each line proves, and
