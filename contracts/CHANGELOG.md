@@ -10,6 +10,27 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.43.1]
+
+### rest/v1/dtos.schema.json
+
+- Changed (descriptions only, annotation-only PATCH): a `step_finish`
+  with input or output tokens and a cost of zero or none is now recorded
+  as unpriced, never as $0 (technical plan §25.15, Step 148), so
+  `turns.cost_usd` stays null for a turn whose every step was unpriced.
+  `WorkflowStepRun.costUsd` no longer says a null cost only means "not
+  yet" and a reported $0.00 is always a real 0: null now also means every
+  step of the attempt was unpriced, and 0 is a genuine $0.00 that only a
+  step with no input or output tokens records. `SessionOutcome.lastRun.costUsd`
+  says the same of a run, and `ShadowLedgerSummary.llmSpendComputed` says
+  a turn whose every step was unpriced is not a priced turn.
+- `narvi_get_session_result` publishes `SessionOutcome` in its output
+  schema, bundled from this `$def`, so `lastRun.costUsd`'s description
+  changes there too (`internal/adapters/inbound/mcp/testdata/
+  tools.golden.json`); no other tool changed.
+- No field, type, enum value or requiredness changed. A description
+  grades PATCH (row 35).
+
 ## [1.43.0]
 
 ### rest/v1/dtos.schema.json

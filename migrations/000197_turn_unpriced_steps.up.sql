@@ -1,0 +1,65 @@
+-- Technical plan §25.15 and §40.1: a step_finish whose input or output
+-- tokens are above zero and whose cost is zero or none is unpriced -- what
+-- a model with no price here reports (OpenCode says zero, pi says none) --
+-- and is recorded as unpriced, never as $0 (turn.ClassifyStepCost).
+--
+--   - turn_step_costs.cost_usd becomes nullable. A NULL cost on a step row
+--     means that step was unpriced, never "not yet": the row is written
+--     once, when the step_finish lands, claimed on the same
+--     (session_id, step_id) key a priced step claims, so a replay of the
+--     step counts nothing twice (RecordTurnUnpricedStep).
+--   - turns.unpriced_steps counts a turn's unpriced step rows, as
+--     turns.cost_usd sums its priced ones: the statement that claims the
+--     row increments it, and only when the row was claimed. An unpriced
+--     step never touches turns.cost_usd, so a turn whose every step was
+--     unpriced keeps cost_usd NULL ("no cost arrived", 000098), and the
+--     priced sum the session guard reads holds priced spend alone.
+--
+-- Fast default, no backfill: every turn that exists when this runs reads
+-- zero unpriced steps, and every step row it has keeps its figure. No
+-- index (nothing reads the rows by cost yet), no CHECK (Go writes the
+-- count, and validating one would scan turns).
+--
+-- # Locks
+--
+-- golang-migrate sends this file as one batch, one implicit transaction.
+-- Each statement is a catalog change that rewrites and scans nothing: the
+-- ADD COLUMN's default is stored in the catalog (Postgres 11 and later; the
+-- floor is 16), and dropping NOT NULL validates nothing. Each takes ACCESS
+-- EXCLUSIVE on its table until the file ends -- an instant once granted.
+-- The first waits behind any open transaction that has read or written
+-- turns, and while it waits every new read and write of turns queues
+-- behind it; controlplane/migrate.go sets no lock_timeout.
+--
+-- turns is taken first, in the order the control plane takes the two: the
+-- only statements that touch turn_step_costs (RecordTurnStepCost,
+-- RecordTurnUnpricedStep) lock turns first, in their first CTE, and no
+-- statement deletes sessions or turns, the cascades that could reach
+-- turn_step_costs another way. Once this file holds turns, no transaction
+-- holding turn_step_costs can still be running without having held turns
+-- before it, so the second lock is granted at once and the file never
+-- holds one table while waiting for the other in the reverse order.
+--
+-- # Rolling deploy
+--
+-- The previous binary works with both changes in place:
+--   - Every statement it sends names its columns (sqlc writes each
+--     SELECT * and RETURNING * out as a column list), so it neither reads
+--     nor writes turns.unpriced_steps, and a turn it creates reads zero.
+--   - It writes turn_step_costs only through its RecordTurnStepCost, with
+--     a figure, and nothing of it reads the table.
+--   - During the overlap, a pod of the previous binary still records an
+--     OpenCode unpriced step as $0 and a pi one as nothing, as before;
+--     such a step replayed to a new pod conflicts on its key and is not
+--     counted again. Bounded to the deploy window.
+--
+-- # Rolling back
+--
+-- The previous binary cannot boot on this version ("no migration found for
+-- version N"). With the control plane scaled to zero, either keep the
+-- record (`migrate force 196`: the previous binary works with both
+-- changes, as above; this file, run again, keeps the rows and the counts)
+-- or run the down, which deletes every unpriced step row and drops the
+-- count: the record of which turns spent tokens no price covered is lost.
+ALTER TABLE turns ADD COLUMN IF NOT EXISTS unpriced_steps INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE turn_step_costs ALTER COLUMN cost_usd DROP NOT NULL;

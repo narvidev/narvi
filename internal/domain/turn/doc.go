@@ -51,6 +51,10 @@
 //     PromptWithInterruptionContext and InterruptionWarning write the
 //     agent-facing context and the neutral warning, with no failure word
 //     and no duration.
+//   - ClassifyStepCost (stepcost.go; §25.15): what a step_finish's cost
+//     means for the record, one rule for every runtime -- a priced figure,
+//     an unpriced step (tokens with a cost of zero or none, never recorded
+//     as $0), or nothing.
 //
 // Every function here is pure per §11: no I/O, no time.Now(), no
 // randomness — anything needing "the current time" takes it as an

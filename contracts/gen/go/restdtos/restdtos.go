@@ -14265,9 +14265,11 @@ func (j *SessionOutcomeExcludedPullRequest) UnmarshalJSON(value []byte) error {
 // SessionActivity.lastRun's turn -- with what it cost and a summary of what it
 // said; null when no turn has ended.
 type SessionOutcomeLastRun struct {
-	// The run's own cost in USD, accumulated onto the turn as its steps finished
-	// (turns.cost_usd, the same total WorkflowStepRun.costUsd reads). Null when no
-	// cost was ever recorded for it -- never rendered as a free run.
+	// The run's own cost in USD, accumulated onto the turn as its priced steps
+	// finished (turns.cost_usd, the same total WorkflowStepRun.costUsd reads). Null
+	// when no priced cost was ever recorded for it, including a run whose every step
+	// was unpriced (tokens with a cost of zero or none, recorded as unpriced and
+	// never as $0, §25.15) -- never rendered as a free run.
 	CostUsd SessionOutcomeLastRunCostUsd `json:"costUsd" yaml:"costUsd" mapstructure:"costUsd"`
 
 	// Why the run did not complete, with Session.failureReason's values, under
@@ -14299,9 +14301,11 @@ type SessionOutcomeLastRun struct {
 	TurnId string `json:"turnId" yaml:"turnId" mapstructure:"turnId"`
 }
 
-// The run's own cost in USD, accumulated onto the turn as its steps finished
-// (turns.cost_usd, the same total WorkflowStepRun.costUsd reads). Null when no
-// cost was ever recorded for it -- never rendered as a free run.
+// The run's own cost in USD, accumulated onto the turn as its priced steps
+// finished (turns.cost_usd, the same total WorkflowStepRun.costUsd reads). Null
+// when no priced cost was ever recorded for it, including a run whose every step
+// was unpriced (tokens with a cost of zero or none, recorded as unpriced and never
+// as $0, §25.15) -- never rendered as a free run.
 type SessionOutcomeLastRunCostUsd *float64
 
 type SessionOutcomeLastRunFailureReason struct {
@@ -15871,9 +15875,11 @@ type ShadowLedgerSummary struct {
 	LiveEgressPromotedAt ShadowLedgerSummaryLiveEgressPromotedAt `json:"liveEgressPromotedAt" yaml:"liveEgressPromotedAt" mapstructure:"liveEgressPromotedAt"`
 
 	// §30.1's own 'surfaced, not suppressed' LLM-spend line. False means no session
-	// naming this repository has recorded a priced turn yet -- distinct from a real
-	// $0.00, mirroring RepoSettings.contradictionRateComputed's own identical 'not
-	// yet computed' sentinel discipline.
+	// naming this repository has recorded a priced turn yet -- a turn whose every
+	// step was unpriced (tokens with a cost of zero or none, never recorded as $0,
+	// §25.15) is not one -- distinct from a real $0.00, mirroring
+	// RepoSettings.contradictionRateComputed's own identical 'not yet computed'
+	// sentinel discipline.
 	LlmSpendComputed bool `json:"llmSpendComputed" yaml:"llmSpendComputed" mapstructure:"llmSpendComputed"`
 
 	// Null iff llmSpendComputed is false. The running total of every session naming
@@ -18325,13 +18331,17 @@ type WorkflowRunStatus string
 // §25.15: this attempt's own running cost total in USD, joined from turns.cost_usd
 // through turnId -- accumulated onto the turn as its own step_finish events land
 // (internal/app/sessionactor's own "step_finish" case), in the same transaction
-// that persists each event. Null means NO cost has arrived for this attempt YET --
-// an unfinished or just-dispatched step -- and must never be rendered as a free
-// ($0) step; a genuine, already-observed $0.00 step_finish is a real, distinct 0,
-// not null. Deliberately NOT internal/adapters/outbound/opencode's own
-// adapter-local turnState.spentUSD (§7.1/§26.7): that accumulator is
-// sandbox-process-local and answers a different, live-turn-only question; this is
-// an independent, Postgres-durable total computed from the same wire signal.
+// that persists each event. Null means no priced cost has arrived for this
+// attempt: an unfinished or just-dispatched step, or one whose every step_finish
+// was unpriced -- input or output tokens with a cost of zero or none, what a model
+// with no price here reports, recorded as unpriced and never as $0 (§25.15) -- and
+// it must never be rendered as a free ($0) step. 0 is a genuine $0.00: only a
+// step_finish that counted no input or output tokens is recorded at zero, and a
+// step with tokens at a reported zero adds nothing to this total. Deliberately NOT
+// internal/adapters/outbound/opencode's own adapter-local turnState.spentUSD
+// (§7.1/§26.7): that accumulator is sandbox-process-local and answers a different,
+// live-turn-only question; this is an independent, Postgres-durable total computed
+// from the same wire signal.
 type WorkflowStepRunCostUsd *float64
 
 // The user who decided this attempt's HITL verdict. Null until decided, or for a
@@ -18482,14 +18492,17 @@ type WorkflowStepRun struct {
 	// §25.15: this attempt's own running cost total in USD, joined from
 	// turns.cost_usd through turnId -- accumulated onto the turn as its own
 	// step_finish events land (internal/app/sessionactor's own "step_finish" case),
-	// in the same transaction that persists each event. Null means NO cost has
-	// arrived for this attempt YET -- an unfinished or just-dispatched step -- and
-	// must never be rendered as a free ($0) step; a genuine, already-observed $0.00
-	// step_finish is a real, distinct 0, not null. Deliberately NOT
-	// internal/adapters/outbound/opencode's own adapter-local turnState.spentUSD
-	// (§7.1/§26.7): that accumulator is sandbox-process-local and answers a
-	// different, live-turn-only question; this is an independent, Postgres-durable
-	// total computed from the same wire signal.
+	// in the same transaction that persists each event. Null means no priced cost has
+	// arrived for this attempt: an unfinished or just-dispatched step, or one whose
+	// every step_finish was unpriced -- input or output tokens with a cost of zero or
+	// none, what a model with no price here reports, recorded as unpriced and never
+	// as $0 (§25.15) -- and it must never be rendered as a free ($0) step. 0 is a
+	// genuine $0.00: only a step_finish that counted no input or output tokens is
+	// recorded at zero, and a step with tokens at a reported zero adds nothing to
+	// this total. Deliberately NOT internal/adapters/outbound/opencode's own
+	// adapter-local turnState.spentUSD (§7.1/§26.7): that accumulator is
+	// sandbox-process-local and answers a different, live-turn-only question; this is
+	// an independent, Postgres-durable total computed from the same wire signal.
 	CostUsd WorkflowStepRunCostUsd `json:"costUsd" yaml:"costUsd" mapstructure:"costUsd"`
 
 	// CreatedAt corresponds to the JSON schema field "createdAt".

@@ -20,6 +20,14 @@
 // step's own cost via workflow_step_runs.turn_id (queries/workflows.sql,
 // ListWorkflowStepRunsForRun) exactly as turns.model_id already is for a
 // step's model.
+//
+// What a step's cost means is one rule, turn.ClassifyStepCost, applied
+// here on the wire event for every runtime and every lane (a sub-task's
+// step_finish is the same event with a subTaskId): a priced figure is
+// added as above; a step with tokens and a cost of zero or none -- what a
+// model with no price here reports, OpenCode as zero and pi as none -- is
+// recorded as unpriced (RecordTurnUnpricedStep), never as $0, and never
+// touches turns.cost_usd.
 
 package sessionactor
 
@@ -31,14 +39,17 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
+	"github.com/narvidev/narvi/internal/domain/turn"
 )
 
-// recordStepFinishCost adds this step_finish event's own cost.usd (when
-// present) onto the running total of whichever turn is currently
-// processing for this session -- see RecordTurnStepCost's own generated
-// doc comment (sqlcgen/turns.sql.go) for why that is one statement, and
+// recordStepFinishCost records this step_finish event's cost on whichever
+// turn is currently processing for this session, as turn.ClassifyStepCost
+// reads it: a priced step's cost.usd is added onto the turn's running
+// total -- see RecordTurnStepCost's own generated doc comment
+// (sqlcgen/turns.sql.go) for why that is one statement, and
 // migrations/000099_turn_step_costs.up.sql for why it is idempotent on
-// the step id.
+// the step id -- and an unpriced step is recorded as unpriced on the same
+// key (RecordTurnUnpricedStep, migrations/000197_turn_unpriced_steps).
 //
 // The wire's own reconnect-resend buffer (§6.1: "buffers (1000 events,
 // evict oldest non-critical) and re-sends on reconnect") can replay an
@@ -76,12 +87,20 @@ func (a *Actor) recordStepFinishCost(ctx context.Context, tx pgx.Tx, raw json.Ra
 	}
 
 	usd := (*float64)(evt.Cost.Usd)
-	if usd == nil {
-		// §6.1: cost.usd is OPTIONAL/nullable on the wire. Absent/null
-		// means this step_finish carries no dollar figure at all -- never
-		// treated as "$0", and never touching turns.cost_usd: that column
-		// must stay NULL until a REAL figure (even a genuine $0.00) has
-		// arrived, so "no cost yet" never renders as "free" (§25.15).
+	pricing := turn.ClassifyStepCost(evt.Cost.Tokens.Input, evt.Cost.Tokens.Output, usd)
+	if usd != nil && *usd < 0 {
+		// §6.1's usd has no minimum, so a negative figure is malformed
+		// rather than impossible. It is never added: that would take money
+		// off the turn. With tokens the step is unpriced; without, nothing.
+		a.logger.Warn("sessionactor: step_finish carries a negative cost; never added to the turn",
+			"step_id", evt.StepId, "usd", *usd, "recorded_as", pricing.String())
+	}
+	if pricing == turn.StepNothing {
+		// No tokens and no figure (§6.1: cost.usd is OPTIONAL/nullable on
+		// the wire): nothing was spent that anything could record. This
+		// never touches turns.cost_usd: that column stays NULL until a REAL
+		// figure (even a genuine $0.00 for a step that counted no tokens)
+		// has arrived, so "no cost yet" never renders as "free" (§25.15).
 		return nil
 	}
 
@@ -91,7 +110,26 @@ func (a *Actor) recordStepFinishCost(ctx context.Context, tx pgx.Tx, raw json.Ra
 		// Without it there is no key to be idempotent on, and counting
 		// money that a reconnect could count again is the worse of the two
 		// errors -- so this drops the figure and says so.
-		a.logger.Warn("sessionactor: step_finish carries no stepId; cost not recorded (no idempotency key)")
+		a.logger.Warn("sessionactor: step_finish carries no stepId; cost not recorded (no idempotency key)",
+			"recorded_as", pricing.String())
+		return nil
+	}
+
+	if pricing == turn.StepUnpriced {
+		// Tokens with a cost of zero or none: recorded as unpriced, never
+		// as $0, and turns.cost_usd is not touched -- a turn whose every
+		// step is unpriced keeps it NULL, and the session guard's priced
+		// sum is not told this step was free.
+		recorded, err := a.stores.turn.WithTx(tx).RecordUnpricedStep(ctx, a.sessionID, evt.StepId)
+		if err != nil {
+			return fmt.Errorf("sessionactor: record unpriced step: %w", err)
+		}
+		if recorded == 0 {
+			// A replay of a step already recorded, priced or not, or no
+			// turn processing -- the same two ordinary cases as below.
+			a.logger.Debug("sessionactor: unpriced step not recorded; already recorded or no turn processing",
+				"step_id", evt.StepId)
+		}
 		return nil
 	}
 

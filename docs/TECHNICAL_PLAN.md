@@ -2508,6 +2508,23 @@ now has a key of its own, but is stored only while its turn is live, and whether
 whether its money is counted stay two answers to two questions. Per-step rows are kept rather than discarded
 after summing: a total nobody can recompute is a number nobody can check.
 
+**A step with tokens and no price is unpriced, never $0** (Step 148's amendment). A model with no price
+here reports its tokens with a cost of zero on OpenCode and with none on pi; each adapter puts on the wire
+what its runtime said, and one rule, applied in the control plane on the wire event for both runtimes and
+every lane, decides what it means (`turn.ClassifyStepCost`): a cost above zero is priced and summed as
+above; input or output tokens above zero with a cost of zero, none or below is **unpriced**; no tokens at
+zero is a true $0, priced as before; no tokens with no figure, or a negative one, records nothing. Cached
+tokens are not tokens to the rule, or a priced model whose cache reads cost nothing would read as
+unpriced, and a negative figure, which the wire's schema does not forbid, is never added. An unpriced step
+is a `turn_step_costs` row with a NULL cost, claimed on the same `(session_id, stepId)` key, and one more
+on `turns.unpriced_steps`, incremented by the same statement only when it claimed the row
+(`RecordTurnUnpricedStep`, migration 000197): a replay counts nothing again, a step already recorded
+priced is not recorded twice, and the count mirrors the unpriced rows as `turns.cost_usd` sums the priced
+ones. It never touches `turns.cost_usd`: a turn whose every step was unpriced keeps it NULL, so it is never
+summed as if it had cost $0, and a NULL cost on a step row means unpriced, never "not yet". The record is
+written for its readers -- the session guard (§40.1), a model's activation probe, per-turn facts -- and
+nothing reads it yet.
+
 **Attribution is by "the turn processing when the event lands"**, not by a turn id on the event,
 because §6.1 does not carry one. Same turn in every ordinary case; not the same if a turn terminalizes
 while one of its `step_finish` events is in flight. Stated here so it is not mistaken for a guarantee. The adapter-local `turnState.spentUSD` accumulator
@@ -2524,7 +2541,13 @@ records, and the copies would eventually disagree.
 `cost.tokens` being an object rather than a number applies unchanged — a shape mismatch there silently
 zeroes cost tracking, and the pinned-binary contract test is what keeps it honest. That test must now
 also fail if `cost` itself stops arriving, since a silently-absent cost would read as a free step
-rather than an unknown one.
+rather than an unknown one, and if a priced model reports a cost of zero with tokens: OpenCode's
+`TestRealTurn_PlainTextPrompt` judges every `step_finish` of its turn against the model that ran it (its
+message's provider and model), as OpenCode's pinned catalogue prices it (`checkPricedStep`): on a model
+with an input or output price above zero, a step with tokens must carry a cost above zero; on a model
+with no price, its zero is no failure, and the step must instead be classified unpriced by the control
+plane's own rule. Its tables run with no provider, since the real test is skipped wherever none is
+configured. pi's real test already fails on a priced model's cost at or below zero.
 
 **Not built, named:** cross-session and cross-turn cost totals; §12.2 item 6's cost-by-model view; and
 per-model attribution inside a sub-task fan-out, which remains §7.1's open debt and is untouched here.

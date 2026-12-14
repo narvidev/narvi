@@ -2329,7 +2329,7 @@ export interface WorkflowStepRun {
    */
   modelId: string | null;
   /**
-   * §25.15: this attempt's own running cost total in USD, joined from turns.cost_usd through turnId -- accumulated onto the turn as its own step_finish events land (internal/app/sessionactor's own "step_finish" case), in the same transaction that persists each event. Null means NO cost has arrived for this attempt YET -- an unfinished or just-dispatched step -- and must never be rendered as a free ($0) step; a genuine, already-observed $0.00 step_finish is a real, distinct 0, not null. Deliberately NOT internal/adapters/outbound/opencode's own adapter-local turnState.spentUSD (§7.1/§26.7): that accumulator is sandbox-process-local and answers a different, live-turn-only question; this is an independent, Postgres-durable total computed from the same wire signal.
+   * §25.15: this attempt's own running cost total in USD, joined from turns.cost_usd through turnId -- accumulated onto the turn as its own step_finish events land (internal/app/sessionactor's own "step_finish" case), in the same transaction that persists each event. Null means no priced cost has arrived for this attempt: an unfinished or just-dispatched step, or one whose every step_finish was unpriced -- input or output tokens with a cost of zero or none, what a model with no price here reports, recorded as unpriced and never as $0 (§25.15) -- and it must never be rendered as a free ($0) step. 0 is a genuine $0.00: only a step_finish that counted no input or output tokens is recorded at zero, and a step with tokens at a reported zero adds nothing to this total. Deliberately NOT internal/adapters/outbound/opencode's own adapter-local turnState.spentUSD (§7.1/§26.7): that accumulator is sandbox-process-local and answers a different, live-turn-only question; this is an independent, Postgres-durable total computed from the same wire signal.
    */
   costUsd: number | null;
 }
@@ -3426,7 +3426,7 @@ export interface ShadowLedgerSummary {
    */
   totalCount: number;
   /**
-   * §30.1's own 'surfaced, not suppressed' LLM-spend line. False means no session naming this repository has recorded a priced turn yet -- distinct from a real $0.00, mirroring RepoSettings.contradictionRateComputed's own identical 'not yet computed' sentinel discipline.
+   * §30.1's own 'surfaced, not suppressed' LLM-spend line. False means no session naming this repository has recorded a priced turn yet -- a turn whose every step was unpriced (tokens with a cost of zero or none, never recorded as $0, §25.15) is not one -- distinct from a real $0.00, mirroring RepoSettings.contradictionRateComputed's own identical 'not yet computed' sentinel discipline.
    */
   llmSpendComputed: boolean;
   /**
@@ -3940,7 +3940,7 @@ export interface SessionOutcome {
      */
     finishedAt: string | null;
     /**
-     * The run's own cost in USD, accumulated onto the turn as its steps finished (turns.cost_usd, the same total WorkflowStepRun.costUsd reads). Null when no cost was ever recorded for it -- never rendered as a free run.
+     * The run's own cost in USD, accumulated onto the turn as its priced steps finished (turns.cost_usd, the same total WorkflowStepRun.costUsd reads). Null when no priced cost was ever recorded for it, including a run whose every step was unpriced (tokens with a cost of zero or none, recorded as unpriced and never as $0, §25.15) -- never rendered as a free run.
      */
     costUsd: number | null;
     /**

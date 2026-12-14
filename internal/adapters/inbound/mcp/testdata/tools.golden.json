@@ -1217,7 +1217,7 @@
               "description": "The most recently created turn that reached a terminal state -- SessionActivity.lastRun's turn -- with what it cost and a summary of what it said; null when no turn has ended.",
               "properties": {
                 "costUsd": {
-                  "description": "The run's own cost in USD, accumulated onto the turn as its steps finished (turns.cost_usd, the same total WorkflowStepRun.costUsd reads). Null when no cost was ever recorded for it -- never rendered as a free run.",
+                  "description": "The run's own cost in USD, accumulated onto the turn as its priced steps finished (turns.cost_usd, the same total WorkflowStepRun.costUsd reads). Null when no priced cost was ever recorded for it, including a run whose every step was unpriced (tokens with a cost of zero or none, recorded as unpriced and never as $0, §25.15) -- never rendered as a free run.",
                   "type": [
                     "number",
                     "null"

@@ -2574,6 +2574,7 @@ type Turn struct {
 	VerdictPostedAt           pgtype.Timestamptz    `json:"verdict_posted_at"`
 	RuntimeName               *string               `json:"runtime_name"`
 	RuntimeVersion            *string               `json:"runtime_version"`
+	UnpricedSteps             int32                 `json:"unpriced_steps"`
 }
 
 type TurnStepCost struct {
