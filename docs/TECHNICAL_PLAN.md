@@ -279,6 +279,7 @@ One struct, validated at boot with the invariant chain asserted in a unit test:
 `provider hard cap (2h) > supervisor turn cap > CP turn_deadline > OpenCode SSE inactivity timeout`, each with explicit margin. Also: `providerHTTPClientTimeout > provider worst cold start`; `first_connect_budget > image pull + boot p99`. No timeout literal anywhere else in the codebase.
 **The first term is not a property of the turn.** A provider's hard cap runs from its sandbox's own creation, not from the turn running inside it, so this chain is asserted of a turn dispatched onto a *fresh* sandbox and is simply false of one dispatched onto an old one — the boot-time invariant test cannot see the difference, because at boot there is no sandbox. §35.3 rotates a sandbox with less than `min(RotationRunwayFloor, lifetime/6)` of runway before a turn is dispatched to it — `RotationRunwayFloor` is this file's own entry for it — but guarantees no runway at dispatch: a rotation it cannot make is declined, and the turn dispatched below that threshold, when no deadline is known, for a re-send of a turn in flight, to a suspect sandbox, and for a session that cannot snapshot. Even where it rotates, the chain holds at dispatch only where the threshold is above `SupervisorTurnCap` with margin, which at the shipped 13-minute floor and 2h lifetimes it is not; below it, a turn that outlives its sandbox is §35.4's interruption, not a failure. The lifetime each session kind's sandbox is assumed to get (§35.2: `SandboxLifetime`, `ReviewSandboxLifetime`, read through `SandboxLifetimeFor`) is this file's entry for that first term at spawn: nothing sends it to the provider, so it is held at or below the provider hard cap with no margin, and above the supervisor turn cap and `first_connect_budget` plus the boot-evidence fallback with margin, in the same invariant test. On the Kubernetes provider (§42.2) the first term is, for the first time, Narvi's own value: `KubernetesPodActiveDeadline`, set as the pod's `activeDeadlineSeconds`, this file's own entry, asserted in the same chain.
 **The ladder has a session-level tier above the turn (§40.3).** `SessionWallClock > turn_deadline`, and `MaxTurnsPerSession` beside it, both with a human-session value and a stricter automation-session value — this file's own entries, asserted in the same invariant test, and the reason a session created by an automation has an end that someone chose.
+**The no-progress budget is a session-level term too (§40.3's amendment, shipped).** `NoProgressActiveTime > TurnDeadline` with margin, so one whole turn always fits in a fresh window, with `NoProgressMaxTurns` at two or more and `NoProgressSpendCents` above zero beside it: one value for every session (the owner's 4 h, 40 turns and $50), this file's own entries, asserted in the same invariant test and converted once (`Timeouts.NoProgressBudget`).
 
 **Amendment (§46):** the bench's per-case deadline for a live run and the bound on one call of its
 judge join this struct, like every other interval.
@@ -8384,7 +8385,8 @@ and a source scan holds every site to it. A new session's first turn is admitted
 session with no turn has spent nothing. The second check runs at dispatch. Before the session actor
 dispatches a pending turn, or spawns a sandbox for one, it reads the guard again, and a session past
 its cap has every pending turn ended through the abandon edge with `end_reason = spend_cap` — a turn
-that never ran, which status ignores as it ignores `context_moved` — instead of dispatched. Without it,
+that never ran, which status ignores as it ignores `context_moved` — instead of dispatched (and one
+past its no-progress budget, with `end_reason = no_progress`, §40.3). Without it,
 the turns queued behind the one in flight (a bot's mention, the review button, the composition review)
 would each dispatch after the crossing.
 
@@ -8456,6 +8458,10 @@ human pressing the button is not a loop. A spend cap exists to stop *money*, and
 walk past is not a cap. So it applies to every turn on the session regardless of who asked for it; the
 human's remedy is raising the cap, which is deliberate and audited, never bypassing it, which is
 neither. The asymmetry with §24.6 is intended and is the reason the two are separate controls.
+The cap never reads who asked; the no-progress budget does (§40.3): it binds an automatic producer,
+a turn an MCP client drives and a queued turn's dispatch, and never a person's own act, which is its
+remedy. `sessionguard.Decide` checks the cap first, for every origin, so a session past both is
+refused for its cap, whose remedy a person's act does not give.
 
 **A cap of zero is refused at write time.** §37's rule: a value that cannot function is rejected when
 written. A cap of zero or less permits nothing — the same shape as `loopguard.Config.MaxAttempts <= 0`,
@@ -8745,9 +8751,75 @@ itself, and a source scan (`TestProgressMarkWritersAreTheAllowedThree`) allows n
 
 Nothing an agent reports about itself is a signal: a step outcome, a review verdict, an epistemic
 outcome, composition findings, a completed execution, a push of commits that opens no new pull
-request. During a rolling deploy the previous binary writes no mark, and nothing reads one before
-the budget lands. Nothing reads the mark yet: the budget of time, cost and attempts since it is
-Step 148's last lot.
+request. During a rolling deploy the previous binary writes no mark, and nothing read one before
+the budget landed.
+
+**The budget (shipped).** The guard reads the window in its one statement (`GetSessionGuardFacts`,
+`sessionguard.Facts.Window`), in the same transaction and after the same row lock as the cap, so a
+mark or a cost committed before is seen and one written after waits. Three quantities, over the
+session's turns the server dispatched at or after `progress_observed_at`, read as one range of
+`turns_session_dispatched_idx` from the mark on:
+
+- **Attempts**: how many. A turn counts once, at its dispatch: a re-send to a new gen or after an
+  interruption keeps its `dispatched_at`, and a turn never dispatched — pending, or ended at dispatch
+  by a moved context, the cap or this budget — counts nothing.
+- **Agent time**: each turn from its dispatch to its completion, or to the read's own `now()` while it
+  is dispatched or processing, so time the session waits on a person, or a turn waits queued, is not
+  counted; a terminal turn with no completion recorded counts none rather than running forever, which
+  is why the read fetches its status from the heap.
+- **Spend**: their priced `cost_usd`. A step recorded unpriced (§25.15) is in no sum, so a session on a
+  model with no price here is bounded by its turns and its agent time alone.
+
+The budget is the owner's (2026-12-08): **4 hours of agent time, 40 turns, $50**, one budget for every
+session, in `platform.Timeouts` (`NoProgressActiveTime`, `NoProgressMaxTurns`, `NoProgressSpendCents`,
+§5.4), compared in whole micro-dollars and microseconds; any one at or past its budget refuses, and
+the refusal names each one reached. The read is bounded by the window, never by the session's length:
+every person's act opens a new window and every automatic turn past the budget is refused, so a window
+holds at most the budget's turns and those queued ahead when it opened (the plan test measures it at
+none, ten and all of a long session's turns).
+
+**Who it binds.** `sessionguard.Decide` checks the cap first, for every origin; then, for an automatic
+producer, a turn an MCP client or a bot-attributed caller asks for, and a queued turn's dispatch, the
+budget (`ReasonNoProgress`). A person's own act — a prompt, a reply on the chat surface or the issue
+tracker, a mention on the code host, the review button, a plan approval, a workflow decision, through
+a human surface — is never refused by it, and is what resumes the session. An MCP-driven turn is
+bounded like an automatic one, and an MCP call is never a resumption (the owner, 2026-12-14). The
+automatic re-review is inside the budget like every automatic producer (the owner, 2026-12-14); a
+person's mention of the bot, the review button or the pull request's merge opens a new window.
+
+**What a refused turn does.** Exactly what a cap refusal does, site by site (§40.1): a turn refused at
+creation is never inserted (REST 409 with `"reason": "no_progress"`, MCP an `isError` result with the
+same text); a queued turn is ended on the abandon edge with `end_reason = no_progress`, which status
+and every reader of attempts ignore; a workflow advance escalates its run to `needs_review`; the
+automatic re-review drops its firing, spending none of §24.6's budget and keeping the pushed head; an
+owed review request is dropped and its requester told; the composition review is declined for the
+cycle; the broken-contract reminder is dropped and its attempt failed for the missing verdict. The
+session is never failed and never cancelled, and the turn in flight when the budget is crossed is never
+touched: it runs to its end under `turn_deadline` or a person's stop, and its re-sends are the same
+turn, never asked about. Four texts name the reason: the guard's own (`sessionguard.Text`: what opened
+the window and when, the three quantities, each budget reached, what observable progress is, that a
+running turn is left to finish, that the session has not failed, and the remedy, a person's prompt,
+plan approval or workflow decision), the workflow escalation notice ("send the session a new turn to
+go on", never a raise), the owed request's drop message ("Ask for the review again to resume it."),
+and the review check's not-assessed summary (`reviewcheck.NotAssessedNoProgress`).
+
+**One warning and one notice per crossing.** As for the cap: a crossing is the session refused after
+it was last admitted a turn, under one window. Its warning's message id is derived from
+`urn:narvi:session-guard:no_progress:<session>:<window start in Unix microseconds>:<turns>`, so a new
+window — a pull request opened or merged, a person's act — is a new crossing even with no turn admitted,
+and so is a turn admitted since; the cap's key is unchanged byte for byte, so no stored warning moves.
+The notice is the cap's: written with a new warning, held for a reply on the session's own channel.
+
+**Resetting it resets nothing else, and nothing else resets it.** A raise of the cap is no observable
+progress, so it leaves the window where it is; observable progress lifts no cap, so a session at its
+cap whose pull request merges is still refused for its cap, a person's act included. Residuals, stated:
+a person's turn queued behind automatic ones opens a window that counts them, so if they alone reach a
+budget (only the spend can) the person's turn is ended `no_progress` and sending it again opens a new
+window — the origin of a queued turn is not known at dispatch; a GitLab session's window opens again
+on a person's act only, since no GitLab adapter reports a merge request opened or merged; a review
+session's re-reviews, owed requests and reminders are bounded by §24.6's ten firings a pull request,
+so the four hours are reached first only if ten deep reviews average more than 24 minutes; and a child
+session spawned during a turn has a window of its own, as it has a cap of its own.
 
 ### 40.4 The autonomy level: one column that constrains the toggles
 
