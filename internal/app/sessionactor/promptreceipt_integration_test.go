@@ -174,15 +174,20 @@ func completedEvent(gen int) SandboxEvent {
 		Raw: json.RawMessage(fmt.Sprintf(`{"type":"execution_complete","messageId":%q,"sessionId":"s","gen":%d,"ackId":"execution_complete:%s","outcome":"completed","reason":null}`, id, gen, id))}
 }
 
-// sendAndSettle hands cmd to a and returns once a has finished with it,
-// its post-commit dispatch evaluation included: the reply comes before
-// that evaluation, so a heartbeat of gen follows it -- the mailbox is
-// handled in order, and the heartbeat's reply comes only once cmd's
-// handling has returned.
+// sendAndSettle hands cmd to a, then a heartbeat of gen, and returns once
+// a has finished with both, their post-commit dispatch evaluations
+// included. An event's reply comes before that evaluation, and the mailbox
+// is handled in order, so the heartbeat's reply comes only once cmd's
+// handling has returned, and the barrier's only once the heartbeat's has.
+// Without the barrier, the heartbeat's evaluation may still be running
+// when the caller writes to the database next, and read that write: a
+// respawn written there is then seen by the old gen's heartbeat, before
+// the new gen's ready.
 func sendAndSettle(ctx context.Context, t *testing.T, a *Actor, cmd SandboxEvent, gen int) {
 	t.Helper()
 	sendSandboxEvent(ctx, t, a, cmd)
 	sendSandboxEvent(ctx, t, a, receiptHeartbeat(gen))
+	barrier(ctx, t, a)
 }
 
 // receiptRig is one session on the real actor: a sandbox at gen 1, Ready,
