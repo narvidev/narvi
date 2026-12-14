@@ -510,6 +510,120 @@ func TestSandboxEventsRoundTrip(t *testing.T) {
 		}
 	})
 
+	// Technical plan §6.1, contracts 1.42.0: an agent's end names the
+	// prompt it ends in promptMessageId, whatever its outcome, an
+	// interrupted end included. The key is optional: an end without it (an
+	// agent built before this release) validates, decodes and marshals
+	// without the key, exactly as before the key existed.
+	t.Run("ExecutionComplete_PromptMessageId", func(t *testing.T) {
+		promptID := "6f0c2a8e-3d5b-4c1e-9a7f-2b8d4e6a1c3f"
+		stopping := sandboxws.ExecutionCompleteInterruptionSandboxStopping
+		canceled := "opencode: turn context canceled before completion"
+		failed := "opencode: APIError"
+		for _, tc := range []struct {
+			name         string
+			promptID     *string
+			outcome      sandboxws.ExecutionCompleteOutcome
+			reason       *string
+			interruption *sandboxws.ExecutionCompleteInterruption
+		}{
+			{name: "Absent", outcome: sandboxws.ExecutionCompleteOutcomeCompleted},
+			{name: "Completed", promptID: &promptID, outcome: sandboxws.ExecutionCompleteOutcomeCompleted},
+			{name: "Failed", promptID: &promptID, outcome: sandboxws.ExecutionCompleteOutcomeFailed, reason: &failed},
+			{name: "Cancelled", promptID: &promptID, outcome: sandboxws.ExecutionCompleteOutcomeCancelled, reason: &canceled},
+			{name: "Cancelled_SandboxStopping", promptID: &promptID, outcome: sandboxws.ExecutionCompleteOutcomeCancelled, reason: &canceled, interruption: &stopping},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				end := sandboxws.ExecutionComplete{
+					Type:            "execution_complete",
+					MessageId:       "e11p",
+					SessionId:       testSessionID,
+					Gen:             2,
+					AckId:           "execution_complete:e11p",
+					Outcome:         tc.outcome,
+					Reason:          tc.reason,
+					Interruption:    tc.interruption,
+					PromptMessageId: tc.promptID,
+				}
+				roundTrip(t, sch, end)
+				data, err := json.Marshal(end)
+				if err != nil {
+					t.Fatalf("marshal: %v", err)
+				}
+				if got, want := bytes.Contains(data, []byte(`"promptMessageId"`)), tc.promptID != nil; got != want {
+					t.Fatalf("execution_complete marshals as %s: promptMessageId key present = %v, want %v", data, got, want)
+				}
+				if tc.promptID != nil && !bytes.Contains(data, []byte(`"promptMessageId":"`+promptID+`"`)) {
+					t.Fatalf("execution_complete marshals as %s, want promptMessageId %q", data, promptID)
+				}
+			})
+		}
+	})
+
+	// The key is a plain string, never null: absence is its one spelling
+	// of no value. The schema refuses null and every non-string; the
+	// generated decode refuses a non-string too (encoding/json leaves the
+	// pointer nil on a null, so only the schema refuses that one).
+	t.Run("ExecutionComplete_PromptMessageIdNotAStringRejected", func(t *testing.T) {
+		for _, value := range []string{`null`, `1`, `true`, `{}`, `[]`} {
+			payload := []byte(`{"type":"execution_complete","messageId":"e11n","sessionId":"` + testSessionID +
+				`","gen":2,"ackId":"execution_complete:e11n","outcome":"completed","reason":null,"promptMessageId":` + value + `}`)
+			if err := validateJSON(t, sch, payload); err == nil {
+				t.Fatalf("expected promptMessageId %s to fail validation, got nil error", value)
+			}
+			if value == `null` {
+				continue
+			}
+			var event sandboxws.ExecutionComplete
+			if err := json.Unmarshal(payload, &event); err == nil {
+				t.Fatalf("expected promptMessageId %s to fail the generated decode, got nil error", value)
+			}
+		}
+	})
+
+	// The rule "only on the turn's own end" is prose: the schema cannot say
+	// "only when subTaskId is absent or null" without if/then, which the
+	// compatibility checker does not grade. A sub-task's end that carries
+	// the key therefore still validates and round-trips; the adapters'
+	// own tests pin that neither sets it there.
+	t.Run("ExecutionComplete_PromptMessageIdOnSubTaskStillValidates", func(t *testing.T) {
+		promptID := "6f0c2a8e-3d5b-4c1e-9a7f-2b8d4e6a1c3f"
+		subTaskID := "sub-1"
+		roundTrip(t, sch, sandboxws.ExecutionComplete{
+			Type: "execution_complete", MessageId: "e11s", SessionId: testSessionID, Gen: 2,
+			AckId: "execution_complete:e11s", Outcome: sandboxws.ExecutionCompleteOutcomeCompleted, Reason: nil,
+			SubTaskId:       sandboxws.ExecutionCompleteSubTaskId(&subTaskID),
+			PromptMessageId: &promptID,
+		})
+	})
+
+	// Version skew, both ways. A control plane built before this release
+	// decodes the frame through a generated decode of the same shape as
+	// this one, whose struct does not name the key: it checks the required
+	// keys, then runs a plain json.Unmarshal, which drops a key the struct
+	// does not name. That is shown here with a key this release's struct
+	// does not name either. This release's control plane decodes an older
+	// agent's end, which lacks the key, because the key is not required.
+	t.Run("ExecutionComplete_PromptMessageIdVersionSkew", func(t *testing.T) {
+		const base = `{"type":"execution_complete","messageId":"e11k","sessionId":"` + testSessionID +
+			`","gen":2,"ackId":"execution_complete:e11k","outcome":"completed","reason":null`
+		var older sandboxws.ExecutionComplete
+		if err := json.Unmarshal([]byte(base+`,"keyThisStructDoesNotName":"6f0c2a8e"}`), &older); err != nil {
+			t.Fatalf("the generated decode refuses a key its struct does not name: %v; a control plane built before 1.42.0 would refuse an end that names its prompt", err)
+		}
+		withoutKey := []byte(base + `}`)
+		if err := validateJSON(t, sch, withoutKey); err != nil {
+			t.Fatalf("an end without promptMessageId fails validation: %v; an agent built before 1.42.0 would be refused", err)
+		}
+		var newer sandboxws.ExecutionComplete
+		if err := json.Unmarshal(withoutKey, &newer); err != nil {
+			t.Fatalf("the generated decode refuses an end without promptMessageId: %v", err)
+		}
+		if newer.PromptMessageId != nil {
+			t.Fatalf("an end without the key decodes with PromptMessageId %q, want nil", *newer.PromptMessageId)
+		}
+	})
+
 	t.Run("PushComplete", func(t *testing.T) {
 		roundTrip(t, sch, sandboxws.PushComplete{
 			Type:      "push_complete",
