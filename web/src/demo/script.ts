@@ -23,9 +23,25 @@ export interface ControlPlaneTurnEnd {
 
 export type SessionPatch = Partial<Pick<Session, 'status' | 'failureReason' | 'title'>>
 
+/**
+ * One turn a script runs, as the control plane records it when it
+ * dispatches it (technical plan §45.3): the model and effort the turn
+ * asked for, and whether it plans. The runtime and its version are the
+ * session's, recorded at dispatch. turnId names a turn the backend already
+ * created (a turn the composer sent) or one the control plane ends itself,
+ * which its synthetic end names; null lets the backend mint it.
+ */
+export interface DemoTurn {
+  turnId: string | null
+  modelId: string | null
+  effort: string | null
+  planMode: boolean
+}
+
 /** One change a script makes to a session, in the order the backend applies it. */
 export type DemoAppend =
   | { kind: 'agent'; event: SandboxEvent }
+  | { kind: 'turn_dispatched'; turn: DemoTurn; promptMessageId: string }
   | { kind: 'sandbox_status'; gen: number; status: SandboxRowStatus }
   | { kind: 'turn_end_by_control_plane'; payload: ControlPlaneTurnEnd }
   | { kind: 'session'; patch: SessionPatch }
@@ -72,6 +88,7 @@ export class ScriptBuilder {
   private seq = 0
   private messageId = ''
   private stepId = ''
+  private promptMessageId = ''
   private readonly out: ScriptedEmission[] = []
 
   /** turn tells apart the ids of two scripts written for one session and generation (two follow-up turns on one warm sandbox). */
@@ -148,6 +165,19 @@ export class ScriptBuilder {
       this.wait(ms)
     }
     return this.sandbox('ready').wait(300)
+  }
+
+  /**
+   * The control plane dispatches turn to this generation's agent, which
+   * answers with its receipt of the prompt: the turns read lists the turn
+   * as dispatched from here, the live turn card takes its key from the
+   * receipt, and the turn's end names the same prompt.
+   */
+  dispatch(turn: DemoTurn): this {
+    this.promptMessageId = this.nextId('prm')
+    this.push({ kind: 'turn_dispatched', turn, promptMessageId: this.promptMessageId })
+    this.wait(150)
+    return this.agent({ type: 'prompt_received', ...this.envelope(`prompt_received:${this.promptMessageId}`), promptMessageId: this.promptMessageId, duplicate: false })
   }
 
   /** Opens an assistant message: the tool calls and steps that follow carry its id. */
@@ -245,10 +275,11 @@ export class ScriptBuilder {
     return this.agent({ type: 'artifact', ...this.envelope(this.nextId('art')), artifactType: 'pr', url, metadata: { repo, number } })
   }
 
-  /** The agent's own end of the turn. */
+  /** The agent's own end of the turn, naming the prompt it ends (sandbox-ws 1.42.0's promptMessageId) once dispatch() sent one. */
   end(outcome: 'completed' | 'failed' | 'cancelled', reason: string | null = null): this {
     const messageId = this.messageId || this.nextId('msg')
-    return this.agent({ type: 'execution_complete', ...this.envelope(messageId), ackId: `execution_complete:${messageId}`, outcome, reason })
+    const prompt = this.promptMessageId === '' ? {} : { promptMessageId: this.promptMessageId }
+    return this.agent({ type: 'execution_complete', ...this.envelope(messageId), ackId: `execution_complete:${messageId}`, outcome, reason, ...prompt })
   }
 
   /** The control plane's own end of a dispatched turn, for reason (`timeout` when the turn deadline passes). */

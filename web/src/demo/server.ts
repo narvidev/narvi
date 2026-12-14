@@ -184,9 +184,15 @@ export const DEMO_ROUTES: readonly DemoRoute[] = [
     if (ctx.backend.session(sessionId) === null) return fail(404, SESSION_NOT_FOUND)
     const refused = forbidden(ctx, 'prompt_session', ctx.backend.ownsOrJoined(sessionId))
     if (refused) return refused
-    const { prompt, planMode } = body<CreateTurnRequest>(ctx)
+    const { prompt, planMode, modelId, effort } = body<CreateTurnRequest>(ctx)
     if (typeof prompt !== 'string' || prompt.trim() === '') return fail(400, 'prompt is required')
-    return ok({ id: ctx.backend.startTurn(sessionId, prompt.trim(), planMode === true), status: 'pending' }, 201)
+    const id = ctx.backend.startTurn(sessionId, prompt.trim(), planMode === true, typeof modelId === 'string' ? modelId : null, typeof effort === 'string' ? effort : null)
+    return ok({ id, status: 'pending' }, 201)
+  }),
+  // Gated as the session read is (technical plan §45.3): any signed-in member, 404 for an unknown session.
+  route('listSessionTurns', 'GET', '/api/sessions/:sessionId/turns', (ctx) => {
+    const sessionId = ctx.params.sessionId ?? ''
+    return ctx.backend.session(sessionId) === null ? fail(404, SESSION_NOT_FOUND) : ok(ctx.backend.turns(sessionId))
   }),
   route('listArtifacts', 'GET', '/api/sessions/:sessionId/artifacts', (ctx) => {
     const sessionId = ctx.params.sessionId ?? ''

@@ -27,6 +27,11 @@ var attemptReadersExempt = map[string]string{
 	// It names owed_review_requests' own column of that name, as the value
 	// it writes; it reads no turn.
 	"InsertOwedReviewRequest": "writes owed_review_requests.is_review_attempt and reads no turn",
+	// GET /api/sessions/{sessionID}/turns (technical plan §45.3) lists every
+	// turn of the session, one ended context_moved included, as it ended:
+	// newest first only to keep the newest within its bound, picking no
+	// attempt and no last run.
+	"ListSessionTurns": "lists every turn, newest first only to bound the list, and picks none",
 }
 
 // attemptReadersKnown are the readers the scan must find: if it no longer

@@ -49,6 +49,8 @@ function healthyAnalytics(overrides: Partial<PlatformAnalytics> = {}): PlatformA
     costSampleSize: 3,
     costByModelComputed: true,
     costByModel: [{ modelId: 'sonnet-5', totalUsd: 16 }],
+    costByRuntimeComputed: true,
+    costByRuntime: [{ runtimeName: 'pi', totalUsd: 16 }],
     bootP95Computed: true,
     bootP95Seconds: 19.05,
     bootP95SampleSize: 20,
@@ -151,10 +153,12 @@ describe('PlatformAnalyticsBody -- the cost-summary query fails', () => {
     costSampleSize: 0,
     costByModelComputed: false,
     costByModel: null,
+    costByRuntimeComputed: false,
+    costByRuntime: null,
   })
   const html = render(degraded)
 
-  it('the Cost tile and "Cost by model" chart render "not available", never a fabricated $0.00', () => {
+  it('the Cost tile and the "Cost by model" and "Cost by runtime" charts render "not available", never a fabricated $0.00', () => {
     expect(html).toContain('Cost')
     expect(html).toContain('no costed turns yet')
     expect(html).toContain('Not available yet -- no costed turns in this window.')

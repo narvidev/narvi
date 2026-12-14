@@ -611,12 +611,12 @@ Design mockups of twenty-one views exist (app shell, decision inbox/home, sessio
 - **Theming**: light/dark via CSS custom properties, `prefers-color-scheme` + explicit toggle.
 
 ### 12.2 View inventory
-1. **Session workspace**: sidebar with status taxonomy chips (running / booting n/m with progress / completed / cancelled / failed·reason), session-source icons (web/Slack/Linear/GitHub), and a creator filter with explicit labels ("My sessions" = created or joined / "All sessions"; no "Team" option — the domain has roles and identities but no team entity), typed-event timeline (collapsed tool calls with durations -- a call without a result running while its turn runs, whatever its place, and marked "no result", never as succeeded, once the turn has ended, whether the agent's `execution_complete` or the control plane's own synthetic one ended it -- per-step cost, streaming text; sub-task fan-out, §7.1, as collapsed labeled sub-lanes nested under the spawning tool call — paired by the `sub_task_start`'s `parentCallId`, or without it by a `task` call of its message, and a sub-task that found no call shown as a lane of its turn, never dropped, §6.1 — never interleaved, with a live count while active and a distinct color/icon for a failed or cancelled sub-lane vs. completed; a real runtime's tool calls, per-step costs and sub-lanes reach it since Step 229 stored the events they come from, a step closing at its `step_finish`, paired with its `step_start` by their shared `messageId`), failure cards with persisted reason + one-click Resume (conversation replay), composer (model / effort / plan-mode toggle, warm-on-type indicator), right rail (sandbox panel: status — the server's, §3.2 — gen, last-seen, runtime fingerprint, correlation id, timestamped state transitions; boot phases with durations; artifacts: PR / preview / uploads; cost breakdown, inclusive of sub-task spend, §7.1 — which the page sums from the stored `step_finish` events alone, of which a real runtime's session had none until Step 229 stored them, §6.1). Multiplayer presence.
+1. **Session workspace**: sidebar with status taxonomy chips (running / booting n/m with progress / completed / cancelled / failed·reason), session-source icons (web/Slack/Linear/GitHub), and a creator filter with explicit labels ("My sessions" = created or joined / "All sessions"; no "Team" option — the domain has roles and identities but no team entity), typed-event timeline (collapsed tool calls with durations -- a call without a result running while its turn runs, whatever its place, and marked "no result", never as succeeded, once the turn has ended, whether the agent's `execution_complete` or the control plane's own synthetic one ended it -- per-step cost, streaming text; one quiet line per turn naming the runtime and its version, the model and the effort it was dispatched with, read from `GET /api/sessions/{sessionID}/turns` (§45.3); sub-task fan-out, §7.1, as collapsed labeled sub-lanes nested under the spawning tool call — paired by the `sub_task_start`'s `parentCallId`, or without it by a `task` call of its message, and a sub-task that found no call shown as a lane of its turn, never dropped, §6.1 — never interleaved, with a live count while active and a distinct color/icon for a failed or cancelled sub-lane vs. completed; a real runtime's tool calls, per-step costs and sub-lanes reach it since Step 229 stored the events they come from, a step closing at its `step_finish`, paired with its `step_start` by their shared `messageId`), failure cards with persisted reason + one-click Resume (conversation replay), composer (model / effort / plan-mode toggle, warm-on-type indicator), right rail (sandbox panel: status — the server's, §3.2 — gen, last-seen, runtime fingerprint, correlation id, timestamped state transitions; boot phases with durations; artifacts: PR / preview / uploads; cost breakdown, inclusive of sub-task spend, §7.1 — which the page sums from the stored `step_finish` events alone, of which a real runtime's session had none until Step 229 stored them, §6.1). Multiplayer presence.
 2. **Code review**: risk-map verdict table (area × severity × assessment) editable by maintainers, "posted via server-side verdict tool" indicator, per-sentinel status (coverage / doc-drift / visual-QA: pass/fail/skipped), finding cards (severity, file:line, failure scenario, Apply-suggestion via validated endpoint, Dismiss-with-rebuttal feeding re-review reconciliation, auto-fix PR link + merge-gated status when a coverage/doc-drift finding triggered one, §17), review history, coalesced-mention + session-reuse info, re-run action.
 3. **Plan mode**: persistent versioned plan document (numbered steps with file refs, scope estimate, v1→v2 history), approval bar (Approve & build / Request changes / Reject), cross-channel awaiting indicator (web/Slack/Linear, first verdict wins), plan-model vs build-model split visible in header.
 4. **Automations**: table with health column (success ratio, strike counter "n/3 before auto-pause", auto-paused chip + Resume), expandable invocation → runs rows (per-target status, typed failure reason, artifact_summary one-liner, link to session), triggers/targets/next-run, my-automations/status filters.
 5. **Settings**: sectioned nav (general, environments, members & access, secrets, integrations, models, prompt templates, image builds). Environments: ordered repo cards with prebuilt-image status (fingerprint, build duration, drift-check countdown, failed-rebuild state showing backoff + base-image fallback + reason), and a sentinel auto-fix toggle (per repo, off by default, §17). Members & access (§13): role management per member, linked-identity chips (github/slack/linear with pending + resend), audit-log view. Secrets: table with scope chips and per-target resolution display (order: automation → environment → repo → global, "this value wins"). Prompt templates: versioned classifier templates, editable, assembled-prompt preview, shadow-mode divergence metric + Activate.
-6. **Analytics**: my-sessions/all + date-range filters; KPI tiles (sessions, success rate, **false failures** = watchdog kills later proven alive with target 0, cost + median per session, boot p95 with sparkline); sessions-per-day stacked by outcome (status colors, legend + hover, 2px spacers); cost-by-model horizontal bars; Review finding outcomes (accepted/rebutted/dismissed — fed by §21's read model; precision computed only over definitively-resolved findings, dismiss-rate reported separately); top typed failure reasons linked to sessions.
+6. **Analytics**: my-sessions/all + date-range filters; KPI tiles (sessions, success rate, **false failures** = watchdog kills later proven alive with target 0, cost + median per session, boot p95 with sparkline); sessions-per-day stacked by outcome (status colors, legend + hover, 2px spacers); cost-by-model horizontal bars, and cost-by-runtime bars beside them, turns with no recorded runtime as "not recorded" (§45.3); Review finding outcomes (accepted/rebutted/dismissed — fed by §21's read model; precision computed only over definitively-resolved findings, dismiss-rate reported separately); top typed failure reasons linked to sessions.
 7. **Sign-in** (§13.1): "Continue with GitHub" primary + "Continue with SSO (OIDC)" secondary; identity auto-link status panel (github/slack verified, linear pending with in-channel link); allowlist note; mention that the GitHub token also drives PR attribution.
 8. **Decision inbox — the home view** (§16): sectioned queue (Ready to merge / Needs your review / Awaiting your approval / Needs attention) with per-row inline actions: Merge on a ready-to-merge row, and on a needs-review row that an acceptance or the base branch's required checks let through; Open review on a needs-review row, or Open release review on a release cut, when its review session is known, and Open on GitHub otherwise; Open on GitHub on a handoff row (§14.4), its only action, since no endpoint assigns a handoff to engineering (Step 124 left "Assign to engineering" unbuilt: the domain has no engineering queue for it to target); Approve & build on a plan, or Open when its text was cut on its way from the sandbox; Resume on a failed session or an auto-paused automation; and a dead-lettered delivery shows its last error. Assignment provenance printed on every row, age with stale highlighting, repo filter only (the inbox is inherently scoped to the signed-in user — a "Mine" filter there would be redundant), median time-to-decision in the toolbar. Sessions list becomes the second tab.
 9. **Release review** (§15): manifest table of constituent PRs (review state, CI at merge SHA, flags for admin overrides / red-at-merge / unreviewed reverts), aggregate-diff trigger banner showing why the conditional pass fired, composition findings with Block release / Acknowledge & ship actions.
@@ -7297,8 +7297,8 @@ Analytics is the one surface where "per-repository stays here" does not settle t
 itself, because a number can be about one deployment or about many. The operative test, so it is
 not re-argued at every new chart: **can the value be computed from this deployment's own rows?**
 
-If yes, it belongs here — sessions by outcome, success rate, false failures, cost by model, boot
-p95, top failure reasons. A deployment that cannot state its own success rate is incomplete, and
+If yes, it belongs here — sessions by outcome, success rate, false failures, cost by model and by
+runtime, boot p95, top failure reasons. A deployment that cannot state its own success rate is incomplete, and
 §34.1's rule applies unchanged: no capability leaves this repository.
 
 If the number only means something once aggregated ACROSS deployments, organizations or teams —
@@ -11929,6 +11929,33 @@ read-only at the default for anyone but an administrator. During a rolling deplo
 000193 launches every run on the deployment's default, a pinned automation's included; a binary
 older than 000193 inserting an automation gets `opencode`.
 
+**Amendment (2026-12-14, Step 211's fifth pull request, docs/DECISIONS.md decisions 11 and 17): a
+turn's runtime is read back as it was written.** `GET /api/sessions/{sessionID}/turns`
+(`ListSessionTurnsResponse`, contracts 1.43.0) returns each turn's status, creation and dispatch
+times, the messageId of the prompt it was last sent with, its model, effort and plan mode, and the
+runtime and version its dispatch recorded, oldest first. It sits behind `GET
+/api/sessions/{sessionID}`'s own gate: whoever may read a session reads its turns. A runtime recorded
+as NULL stays null: a turn dispatched before migration 000190 is "not recorded", never reconstructed,
+and a turn refused at dispatch, whose refusal writes its status alone, has no dispatch column at
+all. The read holds at most `platform.MaxTurnsListed` (500) turns, the newest, with `truncated` set
+past it. The web timeline joins it to its turn cards, which events alone cannot name (the owner's
+decision, 2026-12-14): an ended turn by its end alone, the turn id of the control plane's synthetic
+end or the `promptMessageId` the agent's `execution_complete` names (sandbox-ws 1.42.0, the prompt the agent
+ran, which is the turn's `dispatched_message_id`); the live turn by the `promptMessageId` of the last
+prompt receipt folded into it, so a resent turn joins on its last prompt. Neither a turn's rank nor its
+receipts stand in for its end: an agent built before its end named the prompt leaves that turn without
+a line. Once the control plane has ended a turn its agent received (a synthetic end not marked
+`"delivered": false`), that agent may still be running (`turn_deadline` does not stop it) while the next
+turn goes to the same sandbox: its late events open a card as the next turn's receipt arrives, so until
+a new generation's `ready` fences it off, no receipt keys a card and each card takes its key from its
+own end. A line is absent while such a turn runs, never another turn's. Each card shows one quiet line, "pi 1.8.0 · P/m · high" (runtime and version, model, effort,
+a null part left out), "runtime not recorded" for a turn dispatched with none, and nothing for a turn
+never dispatched. The timeline refreshes the read, one request, whenever a card gains or changes its
+key or the live turn ends. `PlatformAnalytics.costByRuntime` groups the
+window's costed turns by `turns.runtime_name` over `costByModel`'s window, cost source and filters,
+the NULLs kept as one null-named entry ("not recorded"), so its entries sum to the cost tile. No MCP
+tool changes (decision 17), and no migration.
+
 ### 45.4 Phasing
 
 Steps 209-211, Phase 21: accounts and the adapter in either order, then the choice. Step 210 comes after Step 271 (Phase 23, D-14).
@@ -12015,7 +12042,9 @@ reason. Its rules:
 
 The turn is the record, as §25.15 makes it for model and cost. What a turn did with its skills is
 written on it, at dispatch or as each event lands, on that path and in that transaction, never
-reconstructed afterwards from `events`, which carry no turn id.
+reconstructed afterwards from `events`, which carry no turn id. **Amended (Step 211's fifth pull
+request):** the runtime and its version are read back as written, a NULL as "not recorded", by `GET
+/api/sessions/{sessionID}/turns` and `PlatformAnalytics.costByRuntime` (§45.3).
 
 - **At dispatch**, beside `model_id` and `effort`: the delivered set's hash; the runtime and the
   version Step 271 pinned (§45.3), never a version the sandbox reports; and the turn's **purpose**, a

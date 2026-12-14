@@ -7,7 +7,7 @@
 import type { Session } from '@narvi/contracts/rest-dtos'
 
 import { PERSONAS } from './personas'
-import { ScriptBuilder, type StepCostSpec } from './script'
+import { ScriptBuilder, type DemoTurn, type StepCostSpec } from './script'
 
 export const SESSION_IDS = {
   live: 'e1a7c3f0-5b2d-4c8e-9f10-2a3b4c5d6e11',
@@ -34,6 +34,11 @@ function repo(name: string): Session['repos'][number] {
 const COST_SMALL: StepCostSpec = { input: 9_400, output: 520, cached: 6_100, usd: 0.0384 }
 const COST_MEDIUM: StepCostSpec = { input: 21_800, output: 1_460, cached: 15_200, usd: 0.1026 }
 const COST_LARGE: StepCostSpec = { input: 34_600, output: 2_910, cached: 24_800, usd: 0.1873 }
+
+/** A turn of a session's history or of its live script: the model and effort it ran with (the catalogue the demo serves names them). */
+function turn(modelId: string, effort: string | null, options: { turnId?: string; planMode?: boolean } = {}): DemoTurn {
+  return { turnId: options.turnId ?? null, modelId: `anthropic/${modelId}`, effort, planMode: options.planMode ?? false }
+}
 
 const BOOT = [
   { phase: 'cloning the repository', ms: 1_600 },
@@ -70,6 +75,7 @@ function base(id: string, title: string | null, repoName: string, createdBy: str
 /** The session that runs live from the moment the demo opens: a boot, three steps of tool calls with a sub-agent lane, a pull request. */
 export function liveSessionScript(b: ScriptBuilder): void {
   b.wait(1_500).boot(BOOT)
+  b.dispatch(turn('claude-sonnet-5', 'high'))
   b.message().stepStart()
   b.say("I'll start with the export handler and the middleware it sits behind, then put a per-tenant token bucket in front of it.")
   b.tool('read', { filePath: 'internal/export/handler.go' }, 'package export\n\n// Handler streams one tenant\'s payroll export as CSV.\nfunc (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {', { ms: 700 })
@@ -96,8 +102,8 @@ export function liveSessionScript(b: ScriptBuilder): void {
   b.end('completed')
 }
 
-/** The failed session's resume: a fresh sandbox (the next generation) boots, and the turn finishes the work the deadline cut short. */
-export function resumeFailedScript(b: ScriptBuilder): void {
+/** The failed session's resume (t, the turn Resume sent): a fresh sandbox (the next generation) boots, and the turn finishes the work the deadline cut short. */
+export function resumeFailedScript(b: ScriptBuilder, t: DemoTurn): void {
   b.nextGeneration()
   b.session({ status: 'active', failureReason: null })
   b.wait(600).boot([
@@ -105,6 +111,7 @@ export function resumeFailedScript(b: ScriptBuilder): void {
     { phase: 'checking out narvi/new-pdf-renderer', ms: 900 },
     { phase: 'running the repository setup hook', ms: 1_600 },
   ])
+  b.dispatch(t)
   b.message().stepStart()
   b.say('Picking up where the previous turn stopped. The full-year backfill render ran past the turn deadline, so this time I will compare the two renderers on a sample of 200 invoices.')
   b.tool('bash', { command: 'python scripts/render_backfill.py --sample 200 --compare' }, 'rendered 200 invoices with both renderers\npage counts match on 200/200, totals match on 200/200', { ms: 5_200 })
@@ -118,9 +125,10 @@ export function resumeFailedScript(b: ScriptBuilder): void {
   b.end('completed')
 }
 
-/** The build that starts once the plan is approved. */
-export function approvedPlanBuildScript(b: ScriptBuilder): void {
-  b.wait(800).message().stepStart()
+/** The build that starts once the plan is approved (t, the turn the approval dispatches). */
+export function approvedPlanBuildScript(b: ScriptBuilder, t: DemoTurn): void {
+  b.wait(800).dispatch(t)
+  b.message().stepStart()
   b.say('Building the approved plan: secrets move from the repository scope to a scope per automation, with a one-time copy for the automations that exist today.')
   b.tool('edit', { filePath: 'internal/secrets/scope.go', change: 'add the automation scope' }, 'Applied 1 edit (+46 -3)', { ms: 1_200 })
   b.tool('edit', { filePath: 'migrations/000213_automation_secret_scope.up.sql', change: 'new migration' }, 'Created file (+28)', { ms: 900 })
@@ -133,17 +141,18 @@ export function approvedPlanBuildScript(b: ScriptBuilder): void {
   b.end('completed')
 }
 
-/** A follow-up turn sent from the composer: on a sandbox that is gone, a fresh one boots first. */
-export function followUpScript(b: ScriptBuilder, prompt: string, planMode: boolean, needsSandbox: boolean): void {
+/** A follow-up turn (t) sent from the composer: on a sandbox that is gone, a fresh one boots first. */
+export function followUpScript(b: ScriptBuilder, prompt: string, t: DemoTurn, needsSandbox: boolean): void {
   if (needsSandbox) {
     b.nextGeneration()
     b.wait(500).boot(BOOT)
   } else {
     b.wait(700)
   }
+  b.dispatch(t)
   const excerpt = prompt.length > 80 ? `${prompt.slice(0, 77)}...` : prompt
   b.message().stepStart()
-  if (planMode) {
+  if (t.planMode) {
     b.say(`Plan for "${excerpt}": 1. read the code this touches; 2. make the change behind a flag; 3. add tests; 4. open a pull request. (This is the demo: the reply is scripted, and no repository changes.)`)
     b.stepFinish(COST_SMALL)
     b.end('completed')
@@ -173,6 +182,7 @@ export const SESSION_SEEDS: readonly DemoSessionSeed[] = [
     correlationId: '8d48808981e6b136613e7b08aa4c8b3b',
     history: (b) => {
       b.boot(BOOT)
+      b.dispatch(turn('claude-opus-5', 'high', { turnId: FAILED_TURN_ID }))
       b.message().stepStart()
       b.say('Switching the invoice job to the new PDF renderer. First, the current template pipeline and its tests.')
       b.tool('read', { filePath: 'jobs/invoice_pdf.py' }, 'def render_invoice(invoice):\n    html = TEMPLATE.render(invoice=invoice)\n    return legacy_renderer.to_pdf(html)', { ms: 800 })
@@ -188,11 +198,12 @@ export const SESSION_SEEDS: readonly DemoSessionSeed[] = [
     },
   },
   {
-    session: base(SESSION_IDS.plan, 'Move secrets to per-automation scope', 'acme/payroll-api', PERSONAS.member.id, 'web', 'active'),
+    session: { ...base(SESSION_IDS.plan, 'Move secrets to per-automation scope', 'acme/payroll-api', PERSONAS.member.id, 'web', 'active'), buildModelId: 'anthropic/claude-sonnet-5', buildEffort: 'medium' },
     startedAgoMs: 3 * HOUR,
     correlationId: 'acdbaeca1767fd412d458a2f95be19a3',
     history: (b) => {
       b.boot(BOOT)
+      b.dispatch(turn('claude-opus-5', 'max', { planMode: true }))
       b.message().stepStart()
       b.tool('read', { filePath: 'internal/secrets/store.go' }, 'type Scope string\n\nconst (\n\tScopeRepo Scope = "repo"\n\tScopeGlobal Scope = "global"\n)', { ms: 700 })
       b.tool('grep', { pattern: 'ScopeRepo', path: 'internal/' }, '14 matches in 6 files', { ms: 600 })
@@ -209,6 +220,7 @@ export const SESSION_SEEDS: readonly DemoSessionSeed[] = [
     correlationId: 'fbaa96eb9cfe3dfed9318c3e50a4e5fb',
     history: (b) => {
       b.boot([{ phase: 'checking out the pull request head', ms: 1_200 }])
+      b.dispatch(turn('claude-opus-5', 'high'))
       b.message().stepStart()
       b.say('Reviewing the webhook signature change: the verification code, its tests, and every caller.')
       b.tool('read', { filePath: 'src/webhooks/verify.ts' }, 'export function verify(sig: string, body: string, secret: string) {\n  return sig === hmac(body, secret)\n}', { ms: 600 })
@@ -221,11 +233,13 @@ export const SESSION_SEEDS: readonly DemoSessionSeed[] = [
     },
   },
   {
-    session: base(SESSION_IDS.done, 'Bump pgx to v5.6 across services', 'acme/payroll-api', PERSONAS.admin.id, 'slack', 'completed'),
+    // On pi, an administrator's choice (technical plan §45.3): the session that shows the second runtime.
+    session: { ...base(SESSION_IDS.done, 'Bump pgx to v5.6 across services', 'acme/payroll-api', PERSONAS.admin.id, 'slack', 'completed'), runtime: 'pi' },
     startedAgoMs: 5 * HOUR,
     correlationId: '0a4a5bd7845a6d82625049c86504087e',
     history: (b) => {
       b.boot(BOOT)
+      b.dispatch(turn('claude-haiku-4-5', null))
       b.message().stepStart()
       b.say('Bumping pgx to v5.6 in the three services that use it, then running each suite.')
       b.tool('edit', { filePath: 'go.mod', change: 'github.com/jackc/pgx/v5 v5.6.0' }, 'Applied 1 edit (+1 -1)', { ms: 500 })
@@ -245,6 +259,7 @@ export const SESSION_SEEDS: readonly DemoSessionSeed[] = [
     correlationId: '2c85e7beec4c384b0af48d4b9b14556e',
     history: (b) => {
       b.boot([{ phase: 'checking out release/2026.12.15', ms: 1_000 }])
+      b.dispatch(turn('claude-sonnet-5', 'medium'))
       b.message().stepStart()
       b.say('Checking release/2026.12.15 against the nine pull requests it carries.')
       b.tool('bash', { command: 'git log --merges release/2026.12.01..release/2026.12.15' }, '9 merge commits', { ms: 900 })
@@ -260,6 +275,7 @@ export const SESSION_SEEDS: readonly DemoSessionSeed[] = [
     correlationId: 'e3231af9130e162c1243770040bf87d0',
     history: (b) => {
       b.boot(BOOT)
+      b.dispatch(turn('claude-sonnet-5', 'low', { turnId: CANCELLED_TURN_ID }))
       b.message().stepStart()
       b.say('Trying a lighter hero: a single image, no carousel.')
       b.tool('read', { filePath: 'src/home/Hero.tsx' }, 'export function Hero() {\n  return <Carousel slides={SLIDES} />\n}', { ms: 700 })
@@ -274,6 +290,7 @@ export const SESSION_SEEDS: readonly DemoSessionSeed[] = [
     correlationId: '49a0a07482fca6dcc52764e5cc523759',
     history: (b) => {
       b.boot(BOOT)
+      b.dispatch(turn('claude-sonnet-5', 'high'))
       b.message().stepStart()
       b.say('Adding an end-to-end test that turns plan mode on, approves the plan, and checks the build starts.')
       b.tool('edit', { filePath: 'e2e/plan-mode.spec.ts', change: 'new test' }, 'Created file (+64)', { ms: 900 })

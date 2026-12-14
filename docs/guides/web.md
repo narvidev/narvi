@@ -251,6 +251,20 @@ never carries the session's events.
 {"name": "List a session's artifacts", "route": "GET /api/sessions/{sessionID}/artifacts"}
 ```
 
+A session's turns, oldest first, each with the model, effort and plan
+mode it was dispatched with and the agent runtime and version that ran
+it, as the turn recorded them at dispatch: a runtime that was never
+recorded (a turn dispatched before turns recorded it) reads `null`, never
+a guess, and a turn that never ran has no dispatch time, prompt messageId
+or runtime. Readable by whoever may read the session; at most 500 turns,
+the newest, with `truncated` set when older ones are left out. The
+timeline's line under each turn ("pi 1.8.0 · model · effort") comes from
+it.
+
+```json narvi-command
+{"name": "List a session's turns, with the model and runtime each ran on", "route": "GET /api/sessions/{sessionID}/turns"}
+```
+
 ```json narvi-command
 {"name": "Mint a live-session WebSocket token", "route": "POST /api/sessions/{sessionID}/ws-token"}
 ```

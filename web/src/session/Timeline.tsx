@@ -22,6 +22,7 @@ import { createTurn } from '../api/endpoints'
 import { sessionListQueryKeys, sessionQueryKeys } from '../api/queryKeys'
 import { safeJsonPreview } from './textSafety'
 import type { StepNode, SubTaskNode, ToolCallNode, TurnNode } from './timelineModel'
+import { useSessionTurns } from './useSessionTurns'
 
 // The composer is what lets a person type their own follow-up; the
 // "one-click Resume" here (decision 3) has no text box to draw
@@ -187,6 +188,14 @@ const OUTCOME_HEADLINE: Record<string, string> = {
   never_started: 'This turn never started',
 }
 
+// TurnRuntimeLine is a turn's one quiet line -- "pi 1.8.0 · P/m · high"
+// (turnRuntime.ts) -- shown on every turn the read holds, nothing for a
+// turn it does not hold or one never dispatched.
+function TurnRuntimeLine({ line }: { line: string | null }) {
+  if (line === null) return null
+  return <div className="turn-runtime">{line}</div>
+}
+
 function FailureCard({ sessionId, turn }: { sessionId: string; turn: TurnNode }) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
@@ -226,6 +235,7 @@ function FailureCard({ sessionId, turn }: { sessionId: string; turn: TurnNode })
 }
 
 export function Timeline({ sessionId, turns }: { sessionId: string; turns: TurnNode[] }) {
+  const runtimeLine = useSessionTurns(sessionId, turns)
   const shown = turns.slice(-MAX_RENDERED_TURNS)
   const hiddenCount = turns.length - shown.length
   return (
@@ -233,6 +243,7 @@ export function Timeline({ sessionId, turns }: { sessionId: string; turns: TurnN
       {hiddenCount > 0 && <div className="resumed-note">{hiddenCount} earlier turns not shown in this view</div>}
       {shown.map((turn) => (
         <div key={turn.firstEventId} className="turn-block">
+          <TurnRuntimeLine line={runtimeLine(turn)} />
           {turn.steps.map((step, i) => (
             <StepCard key={step.stepId} step={step} live={turn.live && i === turn.steps.length - 1} turnLive={turn.live} />
           ))}

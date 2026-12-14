@@ -412,6 +412,22 @@ func (s *TurnStore) ListCostByModelInWindow(ctx context.Context, sinceTime pgtyp
 	return s.q.ListCostByModelInWindow(ctx, sinceTime)
 }
 
+// ListCostByRuntimeInWindow returns sinceTime's own per-runtime cost
+// breakdown, spend descending, the turns whose runtime was never recorded
+// kept as one bucket with a nil name -- PlatformAnalytics.costByRuntime
+// (technical plan §45.3), ListCostByModelInWindow's twin.
+func (s *TurnStore) ListCostByRuntimeInWindow(ctx context.Context, sinceTime pgtype.Timestamptz) ([]sqlcgen.ListCostByRuntimeInWindowRow, error) {
+	return s.q.ListCostByRuntimeInWindow(ctx, sinceTime)
+}
+
+// ListForSessionRead returns the newest maxTurns of sessionID's turns,
+// oldest first, with the columns GET /api/sessions/{sessionID}/turns
+// serves (technical plan §45.3): see ListSessionTurns' own generated doc
+// comment.
+func (s *TurnStore) ListForSessionRead(ctx context.Context, sessionID pgtype.UUID, maxTurns int32) ([]sqlcgen.ListSessionTurnsRow, error) {
+	return s.q.ListSessionTurns(ctx, sqlcgen.ListSessionTurnsParams{SessionID: sessionID, MaxTurns: maxTurns})
+}
+
 // RequestStopOpen flags every turn of the session open at this instant with
 // a person's stop request (technical plan §3.3) and returns their ids. It
 // moves no turn: the session's actor does, through §3.3's cancel
