@@ -25,7 +25,7 @@ const STALE_AFTER_SECONDS = 48 * 3600
 /** The most turns GET /api/sessions/:id/turns lists, the newest (platform.MaxTurnsListed). */
 const MAX_TURNS_LISTED = 500
 
-/** The version each runtime is pinned at, which a dispatch records on its turn: OpenCode's default (internal/platform/config.go), pi's (Step 271). */
+/** The version this release pins for each runtime, which a dispatch records on its turn (technical plan §46.4, sessionactor's pinnedRuntimeVersion): OpenCode's default NARVI_OPENCODE_RUNTIME_VERSION, pi's pinned version. */
 const RUNTIME_VERSIONS: Readonly<Record<string, string>> = { opencode: '1.17.15', pi: '1.8.0' }
 
 type WireRow = { [k: string]: unknown }
@@ -277,7 +277,7 @@ export class DemoBackend {
           }
         }
         this.store(rec, event.type, event, iso)
-        if (event.type === 'execution_complete' && !event.subTaskId && 'promptMessageId' in event && event.promptMessageId) {
+        if (event.type === 'execution_complete' && !event.subTaskId && event.promptMessageId) {
           const promptMessageId = event.promptMessageId
           this.endTurn(rec, (t) => t.dispatchedMessageId === promptMessageId, event.outcome)
         }

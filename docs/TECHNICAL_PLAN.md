@@ -11940,7 +11940,7 @@ and a turn refused at dispatch, whose refusal writes its status alone, has no di
 all. The read holds at most `platform.MaxTurnsListed` (500) turns, the newest, with `truncated` set
 past it. The web timeline joins it to its turn cards, which events alone cannot name (the owner's
 decision, 2026-12-14): an ended turn by its end alone, the turn id of the control plane's synthetic
-end or the `promptMessageId` the agent's `execution_complete` names (sandbox-ws, the prompt the agent
+end or the `promptMessageId` the agent's `execution_complete` names (sandbox-ws 1.42.0, the prompt the agent
 ran, which is the turn's `dispatched_message_id`); the live turn by the `promptMessageId` of the last
 prompt receipt folded into it, so a resent turn joins on its last prompt. Neither a turn's rank nor its
 receipts stand in for its end: an agent built before its end named the prompt leaves that turn without

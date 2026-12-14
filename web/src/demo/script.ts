@@ -7,7 +7,7 @@
 // script: the demo backend either lays a script down as history (offsets
 // from a moment in the past) or plays it live (offsets from now).
 import type { Session } from '@narvi/contracts/rest-dtos'
-import type { ExecutionComplete, SandboxEvent, StepFinish } from '@narvi/contracts/sandbox-ws-events'
+import type { SandboxEvent, StepFinish } from '@narvi/contracts/sandbox-ws-events'
 
 import type { ParsedArtifact } from '../session/artifactPayloads'
 
@@ -22,18 +22,6 @@ export interface ControlPlaneTurnEnd {
 }
 
 export type SessionPatch = Partial<Pick<Session, 'status' | 'failureReason' | 'title'>>
-
-/**
- * The agent's end of a turn naming the prompt it ends (technical plan
- * §45.3): sandbox-ws's ExecutionComplete.promptMessageId, which the
- * contract that adds it types once this branch takes it. Until then the
- * field is typed here, and session/eventPayloads.ts's asTurnEnd reads it
- * from the payload as is.
- */
-type ExecutionCompleteNamingItsPrompt = ExecutionComplete & { promptMessageId?: string }
-
-/** What a demo agent sends: a contract event, its turn's end naming its prompt. */
-export type DemoAgentEvent = SandboxEvent | ExecutionCompleteNamingItsPrompt
 
 /**
  * One turn a script runs, as the control plane records it when it
@@ -52,7 +40,7 @@ export interface DemoTurn {
 
 /** One change a script makes to a session, in the order the backend applies it. */
 export type DemoAppend =
-  | { kind: 'agent'; event: DemoAgentEvent }
+  | { kind: 'agent'; event: SandboxEvent }
   | { kind: 'turn_dispatched'; turn: DemoTurn; promptMessageId: string }
   | { kind: 'sandbox_status'; gen: number; status: SandboxRowStatus }
   | { kind: 'turn_end_by_control_plane'; payload: ControlPlaneTurnEnd }
@@ -137,7 +125,7 @@ export class ScriptBuilder {
     return { messageId, sessionId: this.sessionId, gen: this.gen }
   }
 
-  private agent(event: DemoAgentEvent): this {
+  private agent(event: SandboxEvent): this {
     this.push({ kind: 'agent', event })
     return this
   }
@@ -287,7 +275,7 @@ export class ScriptBuilder {
     return this.agent({ type: 'artifact', ...this.envelope(this.nextId('art')), artifactType: 'pr', url, metadata: { repo, number } })
   }
 
-  /** The agent's own end of the turn, naming the prompt it ends once dispatch() sent one. */
+  /** The agent's own end of the turn, naming the prompt it ends (sandbox-ws 1.42.0's promptMessageId) once dispatch() sent one. */
   end(outcome: 'completed' | 'failed' | 'cancelled', reason: string | null = null): this {
     const messageId = this.messageId || this.nextId('msg')
     const prompt = this.promptMessageId === '' ? {} : { promptMessageId: this.promptMessageId }

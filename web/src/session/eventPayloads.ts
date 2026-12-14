@@ -175,7 +175,8 @@ export interface TurnEnd {
   turnId: string | null
   /**
    * The messageId of the prompt the agent's end closes (its
-   * `promptMessageId`, the turn's dispatched_message_id), null on a
+   * `promptMessageId`, sandbox-ws 1.42.0, the turn's
+   * dispatched_message_id), null on a
    * synthetic end and on the end of an agent built before the property:
    * the other key the timeline joins the runtime line on.
    */
@@ -206,7 +207,6 @@ export interface TurnEnd {
 export function asTurnEnd(env: EventEnvelope): TurnEnd | null {
   const agent = asExecutionComplete(env)
   if (agent !== null) {
-    const promptMessageId = (env.payload as Record<string, unknown>).promptMessageId
     return {
       outcome: agent.outcome,
       reason: agent.reason,
@@ -214,7 +214,8 @@ export function asTurnEnd(env: EventEnvelope): TurnEnd | null {
       synthetic: false,
       delivered: true,
       turnId: null,
-      promptMessageId: isString(promptMessageId) ? promptMessageId : null,
+      // asExecutionComplete does not check this optional key: a malformed one joins nothing, and the end still ends its turn.
+      promptMessageId: isString(agent.promptMessageId) ? agent.promptMessageId : null,
     }
   }
   if (env.type !== 'execution_complete' || !isPlainObject(env.payload)) return null
