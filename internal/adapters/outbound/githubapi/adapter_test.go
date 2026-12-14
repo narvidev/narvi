@@ -76,6 +76,9 @@ func TestCreatePR_Success(t *testing.T) {
 	if ref.URL != "https://github.com/acme/widgets/pull/42" {
 		t.Errorf("PRRef.URL = %q, want %q", ref.URL, "https://github.com/acme/widgets/pull/42")
 	}
+	if !ref.Created {
+		t.Error("PRRef.Created = false on GitHub's 201, want true: this call opened the pull request")
+	}
 }
 
 // TestCreatePR_4xxMapsToRealError proves a realistic GitHub 4xx failure
@@ -172,6 +175,9 @@ func TestCreatePR_AlreadyExists_RecoversExistingOpenPR(t *testing.T) {
 	}
 	if ref.Number != 77 || ref.URL != "https://github.com/acme/widgets/pull/77" {
 		t.Errorf("CreatePR() = %+v, want the recovered PR's own Number/URL", ref)
+	}
+	if ref.Created {
+		t.Error("PRRef.Created = true for a pull request found already open, want false: this call opened nothing")
 	}
 	if gotListPath == "" {
 		t.Fatal("no GET /pulls lookup was ever made")

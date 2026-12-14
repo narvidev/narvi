@@ -179,7 +179,7 @@ func newDeliveryFixtureWith(ctx context.Context, t *testing.T, rig testRig, live
 	var scm *deliverySourceControl
 	var sourceControl ports.SourceControl // an untyped nil unless configured
 	if withSourceControl {
-		scm = &deliverySourceControl{ref: ports.PRRef{Number: 7, URL: "https://github.com/" + repo + "/pull/7"}}
+		scm = &deliverySourceControl{ref: ports.PRRef{Number: 7, URL: "https://github.com/" + repo + "/pull/7", Created: true}}
 		sourceControl = scm
 	}
 	registry, err := sessionactor.NewRegistry(ctx, rig.pool, platform.DefaultTimeouts(), nil, commander, nil, "", sourceControl, deliveryTokenKey, "", nil, false)

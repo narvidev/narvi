@@ -32,6 +32,26 @@ type fakeMergeOutcomeRecorder struct {
 	gotClosedAt     time.Time
 
 	err error
+
+	// The merge's progress mark (MarkSessionsProgressForMergedPR).
+	markCalls    int
+	markRepoName string
+	markPRNumber int32
+	markHTMLURL  string
+	markClosedAt time.Time
+	markErr      error
+}
+
+func (f *fakeMergeOutcomeRecorder) MarkSessionsProgressForMergedPR(_ context.Context, repoFullName string, prNumber int32, htmlURL string, closedAt time.Time) (int64, error) {
+	f.markCalls++
+	f.markRepoName = repoFullName
+	f.markPRNumber = prNumber
+	f.markHTMLURL = htmlURL
+	f.markClosedAt = closedAt
+	if f.markErr != nil {
+		return 0, f.markErr
+	}
+	return 1, nil
 }
 
 func (f *fakeMergeOutcomeRecorder) RecordMergeOutcome(_ context.Context, repoFullName string, prNumber int32, merged bool, closedAt time.Time) (sqlcgen.GithubPrSession, error) {
@@ -55,8 +75,8 @@ func mergeOutcomeBody(t *testing.T, repoFullName string, prNumber int32, merged 
 	return []byte(fmt.Sprintf(`{
 		"action": "closed",
 		"repository": {"full_name": %q},
-		"pull_request": {"number": %d, "merged": %t, "closed_at": %s}
-	}`, repoFullName, prNumber, merged, closedAtField))
+		"pull_request": {"number": %d, "merged": %t, "closed_at": %s, "html_url": %q}
+	}`, repoFullName, prNumber, merged, closedAtField, fmt.Sprintf("https://github.com/%s/pull/%d", repoFullName, prNumber)))
 }
 
 // TestCaptureMergeOutcome_NilRecorder_NoOp pins the nil-safety documented
@@ -163,5 +183,79 @@ func TestCaptureMergeOutcome_GenuineStoreError_NeverPanics(t *testing.T) {
 	captureMergeOutcome(context.Background(), discardLogger(), rec, mergeOutcomeBody(t, "acme/widgets", 1, true, "2026-01-01T00:00:00Z"))
 	if rec.calls != 1 {
 		t.Fatalf("calls = %d, want 1", rec.calls)
+	}
+}
+
+// TestCaptureMergeOutcome_Merged_MarksTheSessionsAtClosedAt: a merge is
+// observable progress for the pull request's sessions (technical plan
+// §40.3's amendment): the mark is asked for with the payload's own
+// repository, number, html_url and closed_at, verbatim -- never the
+// delivery's instant.
+func TestCaptureMergeOutcome_Merged_MarksTheSessionsAtClosedAt(t *testing.T) {
+	t.Parallel()
+	rec := &fakeMergeOutcomeRecorder{}
+	const closedAt = "2026-01-15T12:30:00Z"
+	captureMergeOutcome(context.Background(), discardLogger(), rec, mergeOutcomeBody(t, "acme/widgets", 42, true, closedAt))
+	want, err := time.Parse(time.RFC3339, closedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.markCalls != 1 || rec.markRepoName != "acme/widgets" || rec.markPRNumber != 42 ||
+		rec.markHTMLURL != "https://github.com/acme/widgets/pull/42" || !rec.markClosedAt.Equal(want) {
+		t.Fatalf("mark: %d calls, %q #%d %q at %v; want one, acme/widgets #42 at its html_url and closed_at %v",
+			rec.markCalls, rec.markRepoName, rec.markPRNumber, rec.markHTMLURL, rec.markClosedAt, want)
+	}
+}
+
+// TestProgressMark_CloseWithoutMergeDoesNot: a pull request closed without
+// a merge is no progress: its outcome is recorded, and nothing is marked.
+// Neither is a close whose closed_at is missing, nor a payload that does
+// not parse.
+func TestProgressMark_CloseWithoutMergeDoesNot(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		body      []byte
+		wantCalls int
+	}{
+		{"closed without a merge", mergeOutcomeBody(t, "acme/widgets", 7, false, "2026-01-15T12:30:00Z"), 1},
+		{"merged with no closed_at", mergeOutcomeBody(t, "acme/widgets", 7, true, ""), 0},
+		{"not json", []byte(`not-json`), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rec := &fakeMergeOutcomeRecorder{}
+			captureMergeOutcome(context.Background(), discardLogger(), rec, tc.body)
+			if rec.calls != tc.wantCalls || rec.markCalls != 0 {
+				t.Fatalf("outcome recorded %d times, marked %d; want %d and none", rec.calls, rec.markCalls, tc.wantCalls)
+			}
+		})
+	}
+}
+
+// TestCaptureMergeOutcome_NoReviewSession_StillMarksTheBuildSession: a
+// pull request no review session claims (RecordMergeOutcome's
+// pgx.ErrNoRows) may still be a build session's own, so its merge is
+// marked all the same; a failure of either write is logged, never a
+// panic.
+func TestCaptureMergeOutcome_NoReviewSession_StillMarksTheBuildSession(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		err     error
+		markErr error
+	}{
+		{"no review session", pgx.ErrNoRows, nil},
+		{"the outcome write failed", errors.New("db exploded"), nil},
+		{"the mark failed", nil, errors.New("db exploded")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rec := &fakeMergeOutcomeRecorder{err: tc.err, markErr: tc.markErr}
+			captureMergeOutcome(context.Background(), discardLogger(), rec, mergeOutcomeBody(t, "acme/widgets", 1, true, "2026-01-01T00:00:00Z"))
+			if rec.calls != 1 || rec.markCalls != 1 {
+				t.Fatalf("outcome recorded %d times, marked %d; want one each", rec.calls, rec.markCalls)
+			}
+		})
 	}
 }

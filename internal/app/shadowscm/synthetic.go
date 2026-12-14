@@ -40,8 +40,10 @@ const syntheticCommitSHA = shadowsentinel.CommitSHA
 // conclude the PR is missing, rather than that it was never created.
 func syntheticPRRef(owner, repo string) ports.PRRef {
 	return ports.PRRef{
-		Number: syntheticPRNumber,
-		URL:    shadowsentinel.URLScheme + owner + "/" + repo + "/pull/not-created",
+		// Created is false: nothing was opened.
+		Created: false,
+		Number:  syntheticPRNumber,
+		URL:     shadowsentinel.URLScheme + owner + "/" + repo + "/pull/not-created",
 	}
 }
 

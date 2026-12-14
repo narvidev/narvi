@@ -77,7 +77,7 @@ const createSession = `-- name: CreateSession :one
 
 INSERT INTO sessions (title, spawn_source, created_by, repos, environment_id, provenance_tag, build_model_id, build_effort, parent_session_id, spawn_depth, epistemic_check_enabled, create_idempotency_key, create_request_sha256, agent_runtime)
 VALUES ($1, $2, $3, COALESCE($4, '[]'::jsonb), $5, $6, $7, $8, $9, COALESCE($10, 0), $11, $12, $13, $14)
-RETURNING id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime
+RETURNING id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime, progress_observed_at, progress_observed_kind
 `
 
 type CreateSessionParams struct {
@@ -199,12 +199,14 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 		&i.CreateRequestSha256,
 		&i.StopRequestedAt,
 		&i.AgentRuntime,
+		&i.ProgressObservedAt,
+		&i.ProgressObservedKind,
 	)
 	return i, err
 }
 
 const getSession = `-- name: GetSession :one
-SELECT id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime FROM sessions
+SELECT id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime, progress_observed_at, progress_observed_kind FROM sessions
 WHERE id = $1
 `
 
@@ -236,6 +238,8 @@ func (q *Queries) GetSession(ctx context.Context, id pgtype.UUID) (Session, erro
 		&i.CreateRequestSha256,
 		&i.StopRequestedAt,
 		&i.AgentRuntime,
+		&i.ProgressObservedAt,
+		&i.ProgressObservedKind,
 	)
 	return i, err
 }
@@ -605,7 +609,7 @@ func (q *Queries) GetSessionActorEpochForUpdate(ctx context.Context, id pgtype.U
 }
 
 const getSessionByCreateIdempotencyKey = `-- name: GetSessionByCreateIdempotencyKey :one
-SELECT id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime FROM sessions
+SELECT id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime, progress_observed_at, progress_observed_kind FROM sessions
 WHERE created_by = $1 AND create_idempotency_key = $2
 `
 
@@ -647,6 +651,8 @@ func (q *Queries) GetSessionByCreateIdempotencyKey(ctx context.Context, arg GetS
 		&i.CreateRequestSha256,
 		&i.StopRequestedAt,
 		&i.AgentRuntime,
+		&i.ProgressObservedAt,
+		&i.ProgressObservedKind,
 	)
 	return i, err
 }
@@ -701,7 +707,7 @@ func (q *Queries) ListChildSessionIDs(ctx context.Context, parentSessionID pgtyp
 }
 
 const listFailedSessions = `-- name: ListFailedSessions :many
-SELECT id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime FROM sessions
+SELECT id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime, progress_observed_at, progress_observed_kind FROM sessions
 WHERE status = 'failed' AND NOT archived
 ORDER BY updated_at DESC
 LIMIT $1
@@ -757,6 +763,8 @@ func (q *Queries) ListFailedSessions(ctx context.Context, limit int32) ([]Sessio
 			&i.CreateRequestSha256,
 			&i.StopRequestedAt,
 			&i.AgentRuntime,
+			&i.ProgressObservedAt,
+			&i.ProgressObservedKind,
 		); err != nil {
 			return nil, err
 		}
@@ -846,7 +854,7 @@ func (q *Queries) ListSessionOutcomeCountsInWindow(ctx context.Context, createdA
 }
 
 const listSessions = `-- name: ListSessions :many
-SELECT s.id, s.title, s.status, s.failure_reason, s.archived, s.spawn_source, s.created_by, s.created_at, s.updated_at, s.actor_epoch, s.repos, s.opencode_conversation_id, s.environment_id, s.provenance_tag, s.intent_decision, s.build_model_id, s.parent_session_id, s.spawn_depth, s.build_effort, s.epistemic_check_enabled, s.create_idempotency_key, s.create_request_sha256, s.stop_requested_at, s.agent_runtime, sb.status AS sandbox_status FROM sessions s
+SELECT s.id, s.title, s.status, s.failure_reason, s.archived, s.spawn_source, s.created_by, s.created_at, s.updated_at, s.actor_epoch, s.repos, s.opencode_conversation_id, s.environment_id, s.provenance_tag, s.intent_decision, s.build_model_id, s.parent_session_id, s.spawn_depth, s.build_effort, s.epistemic_check_enabled, s.create_idempotency_key, s.create_request_sha256, s.stop_requested_at, s.agent_runtime, s.progress_observed_at, s.progress_observed_kind, sb.status AS sandbox_status FROM sessions s
 LEFT JOIN sandboxes sb ON sb.session_id = s.id
 WHERE NOT s.archived
   AND (
@@ -923,6 +931,8 @@ func (q *Queries) ListSessions(ctx context.Context, arg ListSessionsParams) ([]L
 			&i.Session.CreateRequestSha256,
 			&i.Session.StopRequestedAt,
 			&i.Session.AgentRuntime,
+			&i.Session.ProgressObservedAt,
+			&i.Session.ProgressObservedKind,
 			&i.SandboxStatus,
 		); err != nil {
 			return nil, err
@@ -933,6 +943,93 @@ func (q *Queries) ListSessions(ctx context.Context, arg ListSessionsParams) ([]L
 		return nil, err
 	}
 	return items, nil
+}
+
+const markSessionProgress = `-- name: MarkSessionProgress :execrows
+UPDATE sessions
+SET progress_observed_kind = CASE WHEN now() > progress_observed_at
+                                  THEN $1::text ELSE progress_observed_kind END,
+    progress_observed_at = GREATEST(progress_observed_at, now())
+WHERE id = $2
+`
+
+type MarkSessionProgressParams struct {
+	Kind      string      `json:"kind"`
+	SessionID pgtype.UUID `json:"session_id"`
+}
+
+// Technical plan §40.3's amendment, migrations/000199: the session made
+// observable progress now -- a pull request the code host confirmed was
+// created ('pr_created'), or the session guard admitted a person's act
+// ('person_resumed') -- so its no-progress window opens again at this
+// transaction's now(). GREATEST, never a plain now(): a writer whose
+// transaction began before a mark another one committed never moves the
+// window back. Every SET expression reads the row as it was, so the kind
+// changes only when the instant does, and always names the signal that
+// opened the window. Run by exactly two callers, each in a transaction
+// that already holds the session's row lock (a source scan,
+// TestProgressMarkWritersAreTheAllowedThree, allows no other).
+func (q *Queries) MarkSessionProgress(ctx context.Context, arg MarkSessionProgressParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markSessionProgress, arg.Kind, arg.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markSessionsProgressForMergedPR = `-- name: MarkSessionsProgressForMergedPR :execrows
+WITH targets AS (
+    SELECT s.id FROM sessions AS s
+    WHERE s.id IN (
+        SELECT a.session_id FROM artifacts AS a
+        WHERE a.type = 'pr' AND a.url = $2::text AND $2::text <> ''
+        UNION
+        SELECT g.session_id FROM github_pr_sessions AS g
+        WHERE g.repo_full_name = $3::text
+          AND g.pr_number = $4::integer
+          AND g.session_id IS NOT NULL
+    )
+    ORDER BY s.id
+    FOR UPDATE OF s
+)
+UPDATE sessions AS s
+SET progress_observed_kind = CASE WHEN $1::timestamptz > s.progress_observed_at
+                                  THEN 'pr_merged' ELSE s.progress_observed_kind END,
+    progress_observed_at = GREATEST(s.progress_observed_at, $1::timestamptz)
+FROM targets
+WHERE s.id = targets.id
+`
+
+type MarkSessionsProgressForMergedPRParams struct {
+	ClosedAt     pgtype.Timestamptz `json:"closed_at"`
+	HtmlUrl      string             `json:"html_url"`
+	RepoFullName string             `json:"repo_full_name"`
+	PrNumber     int32              `json:"pr_number"`
+}
+
+// Technical plan §40.3's amendment, migrations/000199: a pull request
+// merged, as the code host reports it (the HMAC-verified `pull_request`
+// webhook, action "closed" with merged true), is observable progress for
+// every session it belongs to -- the build sessions that opened it (a 'pr'
+// artifact with its URL, artifacts_pr_url_idx) and the review sessions
+// claiming it (github_pr_sessions' primary key) -- so their windows open
+// again at the code host's own closed_at, never at the delivery's instant.
+// GREATEST, so a redelivery writes nothing new and a late delivery never
+// moves a later mark back; the kind follows the instant, as in
+// MarkSessionProgress. The sessions are locked in id order before any is
+// written, so two deliveries touching overlapping sets wait for each other
+// rather than deadlock. An empty URL matches no artifact.
+func (q *Queries) MarkSessionsProgressForMergedPR(ctx context.Context, arg MarkSessionsProgressForMergedPRParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markSessionsProgressForMergedPR,
+		arg.ClosedAt,
+		arg.HtmlUrl,
+		arg.RepoFullName,
+		arg.PrNumber,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const moveReviewSessionToBaseRepository = `-- name: MoveReviewSessionToBaseRepository :one
@@ -1100,7 +1197,7 @@ const updateSessionConversationID = `-- name: UpdateSessionConversationID :one
 UPDATE sessions
 SET opencode_conversation_id = $2, updated_at = now()
 WHERE id = $1
-RETURNING id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime
+RETURNING id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime, progress_observed_at, progress_observed_kind
 `
 
 type UpdateSessionConversationIDParams struct {
@@ -1142,6 +1239,8 @@ func (q *Queries) UpdateSessionConversationID(ctx context.Context, arg UpdateSes
 		&i.CreateRequestSha256,
 		&i.StopRequestedAt,
 		&i.AgentRuntime,
+		&i.ProgressObservedAt,
+		&i.ProgressObservedKind,
 	)
 	return i, err
 }
@@ -1179,7 +1278,7 @@ const updateSessionStatus = `-- name: UpdateSessionStatus :one
 UPDATE sessions
 SET status = $2, failure_reason = $3, updated_at = now()
 WHERE id = $1
-RETURNING id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime
+RETURNING id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime, progress_observed_at, progress_observed_kind
 `
 
 type UpdateSessionStatusParams struct {
@@ -1220,6 +1319,8 @@ func (q *Queries) UpdateSessionStatus(ctx context.Context, arg UpdateSessionStat
 		&i.CreateRequestSha256,
 		&i.StopRequestedAt,
 		&i.AgentRuntime,
+		&i.ProgressObservedAt,
+		&i.ProgressObservedKind,
 	)
 	return i, err
 }

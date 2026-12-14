@@ -221,7 +221,9 @@ func (a *Adapter) CreatePR(ctx context.Context, spec ports.CreatePRSpec) (ports.
 		// Recovering the EXISTING PR's own Number/URL (rather than just
 		// swallowing the error) is necessary because callers need real
 		// PRRef data, not just "it's fine" -- unlike CreateBranch, which
-		// has no return value to reconstruct.
+		// has no return value to reconstruct. The recovered ref says it
+		// was not Created: a pull request already open on the branch, by
+		// a person or another session, is no progress of this one.
 		if resp.StatusCode == http.StatusUnprocessableEntity &&
 			strings.Contains(strings.ToLower(message), alreadyExistsMarker) {
 			if ref, lookupErr := a.findExistingOpenPR(ctx, spec.Owner, spec.Repo, spec.Head, spec.Base, spec.Token); lookupErr == nil {
@@ -241,7 +243,8 @@ func (a *Adapter) CreatePR(ctx context.Context, spec ports.CreatePRSpec) (ports.
 		return ports.PRRef{}, fmt.Errorf("githubapi: decode create-pr response: %w", err)
 	}
 
-	return ports.PRRef{Number: parsed.Number, URL: parsed.HTMLURL}, nil
+	// Created only on GitHub's own 201: this call opened the pull request.
+	return ports.PRRef{Number: parsed.Number, URL: parsed.HTMLURL, Created: resp.StatusCode == http.StatusCreated}, nil
 }
 
 // pullRequestListItem is the subset of GitHub's real GET
@@ -279,7 +282,9 @@ func (a *Adapter) findExistingOpenPR(ctx context.Context, owner, repo, head, bas
 		return ports.PRRef{}, fmt.Errorf("githubapi: no open pull request found for %s:%s -> %s", owner, head, base)
 	}
 
-	return ports.PRRef{Number: items[0].Number, URL: items[0].HTMLURL}, nil
+	// Created stays false: the pull request was already open, and this
+	// call opened nothing.
+	return ports.PRRef{Number: items[0].Number, URL: items[0].HTMLURL, Created: false}, nil
 }
 
 // repoInfoResponse is the subset of GitHub's real GET /repos/{owner}/{repo}

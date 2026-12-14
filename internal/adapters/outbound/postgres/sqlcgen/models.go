@@ -2485,6 +2485,8 @@ type Session struct {
 	CreateRequestSha256    []byte                `json:"create_request_sha256"`
 	StopRequestedAt        pgtype.Timestamptz    `json:"stop_requested_at"`
 	AgentRuntime           string                `json:"agent_runtime"`
+	ProgressObservedAt     pgtype.Timestamptz    `json:"progress_observed_at"`
+	ProgressObservedKind   *string               `json:"progress_observed_kind"`
 }
 
 type SessionTimer struct {
