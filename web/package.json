@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "demo": "vite --mode demo",
     "generate-routes": "tsr generate",
     "typecheck": "npm run generate-routes && tsc -b",
     "lint": "oxlint",
