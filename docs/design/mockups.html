@@ -1,4 +1,4 @@
-<title>UI Redesign — 16 Views</title>
+<title>UI Redesign — 21 Views</title>
 <style>
   :root{
     --ground:#F8FAFC; --surface:#FFFFFF; --surface-2:#F1F5F9;
@@ -510,14 +510,85 @@
   .sectable .idline{font-family:var(--sans);font-size:11px;font-weight:400;color:var(--faint)}
   .fieldrow{display:flex;align-items:center;gap:10px;margin:6px 0;flex-wrap:wrap}
   .fieldrow>label{font-family:var(--mono);font-size:10.5px;color:var(--faint);min-width:180px}
+
+  /* session sharing */
+  .scrim{flex:1;padding:22px 20px;background:color-mix(in srgb,var(--ink) 24%,var(--ground))}
+  .dialog{background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);
+          padding:16px 18px;display:flex;flex-direction:column;gap:10px}
+  .dialog .dlg-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .dialog .dlg-head b{font-size:14px}
+  .dialog .ph{color:var(--faint);font-size:11.5px;margin:0;font-family:var(--mono)}
+  .preview{border:1px solid var(--line-strong);border-radius:9px;background:var(--ground);height:430px;overflow:hidden;
+           display:flex;flex-direction:column}
+  .preview>.pvh{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);
+                padding:7px 12px;border-bottom:1px solid var(--line);background:var(--surface)}
+  .preview>.sharebody{padding:12px;gap:9px}
+  .facts{display:flex;flex-direction:column;gap:7px;border-top:1px dashed var(--line);padding-top:10px;font-size:12px;color:var(--muted)}
+  .facts b{color:var(--ink);font-weight:600}
+  .wh{font-family:var(--mono);font-size:11px;color:var(--muted);background:var(--surface-2);padding:1px 5px;border-radius:4px}
+  .linkout{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .linkout .inp{flex:1;min-width:260px}
+  .shrow{display:flex;flex-direction:column;gap:3px;padding:9px 0;border-top:1px solid var(--line)}
+  .shrow:first-of-type{border-top:none;padding-top:0}
+  .shrow .sl{display:flex;align-items:center;gap:7px;font-weight:600;font-size:12px}
+  .shrow .sm{font-family:var(--mono);font-size:10.5px;color:var(--faint)}
+  .refusal{display:grid;grid-template-columns:200px 1fr;gap:12px;align-items:baseline;padding:9px 2px;border-bottom:1px solid var(--line)}
+  .refusal:last-child{border-bottom:none}
+  .refusal b{font-size:12px}
+  .refusal>span{color:var(--muted);font-size:12px}
+  .tool .st.fail{background:var(--crit-soft);color:var(--crit)}
+  .tool .st.none{background:var(--neutral-soft);color:var(--neutral)}
+  .lane{display:flex;align-items:center;gap:8px;margin:2px 0 4px 22px;padding:4px 10px;border-left:2px solid var(--line-strong);
+        font-family:var(--mono);font-size:11px;color:var(--muted)}
+
+  /* public share page */
+  .sharepg{background:var(--ground);min-height:660px;display:flex;flex-direction:column}
+  .sharehead{display:flex;align-items:center;gap:14px;padding:11px 22px;border-bottom:1px solid var(--line);
+             background:var(--surface);flex-wrap:wrap}
+  .sharehead .sht{font-family:var(--mono);font-size:10.5px;color:var(--faint)}
+  .sharebody{max-width:780px;width:100%;margin:0 auto;padding:22px 18px 28px;display:flex;flex-direction:column;gap:12px}
+  .sharetitle{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .sharetitle b{font-size:16px;font-weight:600}
+  .withheld{display:flex;align-items:flex-start;gap:8px;padding:9px 12px;border:1px dashed var(--line-strong);border-radius:8px;
+            color:var(--muted);font-size:12px}
+  .gone{display:flex;align-items:center;justify-content:center;padding:40px 24px 48px;background:var(--ground)}
+  .gone .authcard{width:420px}
+
+  /* first run */
+  .banner{display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:8px;flex-wrap:wrap;
+          border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));background:var(--accent-soft);color:var(--accent-ink)}
+  .banner b{font-size:12.5px}
+  .banner span{font-size:12px}
+  .banner a{margin-left:auto;color:var(--accent-ink);font-weight:600;font-size:12px}
+  .cklist{display:flex;flex-direction:column}
+  .ckrow{display:grid;grid-template-columns:24px 150px 86px 1fr;gap:4px 12px;align-items:baseline;padding:11px 2px;
+         border-bottom:1px solid var(--line)}
+  .ckrow:last-child{border-bottom:none}
+  .ckrow .n{width:20px;height:20px;border-radius:50%;border:1.5px solid var(--line-strong);color:var(--muted);display:inline-flex;
+            align-items:center;justify-content:center;font-family:var(--mono);font-size:10.5px;font-weight:700;align-self:start}
+  .ckrow>b{font-size:12.5px}
+  .ckrow .fact{font-size:12px;color:var(--ink)}
+  .ckrow .fact code{font-family:var(--mono);font-size:11px;background:var(--surface-2);padding:1px 5px;border-radius:4px}
+  .ckrow .src{grid-column:4;font-family:var(--mono);font-size:10.5px;color:var(--faint)}
+  .ckrow .fix{grid-column:4;font-size:11.5px;color:var(--muted);border-left:2px solid var(--warn);padding-left:8px}
+  .ckrow .fix code{font-family:var(--mono);font-size:11px}
+  .ckrow .only{font-family:var(--mono);font-size:10.5px;color:var(--faint)}
+  .ckgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 14px;margin:0 0 10px}
+  .ckgrid>span{display:flex;align-items:center;gap:7px;font-size:12px}
+  @media (max-width:980px){.ckrow{grid-template-columns:24px 1fr}.ckrow .fact,.ckrow .src,.ckrow .fix,.ckrow .only{grid-column:2}.ckgrid{grid-template-columns:1fr}}
+  .cmd{font-family:var(--mono);font-size:11px;background:var(--surface-2);padding:1px 6px;border-radius:4px;color:var(--ink)}
+  .specnote{padding:8px 18px;background:var(--surface-2);border-bottom:1px solid var(--line);font-family:var(--mono);
+            font-size:10.5px;color:var(--faint)}
+  .specnote code{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
 </style>
 
 <div class="wrap">
-  <p class="eyebrow">UI redesign proposal · 16 views</p>
+  <p class="eyebrow">UI redesign proposal · 21 views</p>
   <h1>The new UI, screen by screen</h1>
-  <p class="lede">The app shell and a decision inbox as the home screen, plus the sessions list, session, workflow runs,
-  code review, release review, plan mode, automations, the workflow editor, settings (organization-wide, general,
-  integrations, and one repository's own), analytics and sign-in — a thin SPA rendering the typed events of
+  <p class="lede">The app shell and a decision inbox as the home screen, plus the sessions list, session, its share dialog
+  and the public share page, workflow runs, code review, release review, plan mode, automations, the workflow editor,
+  settings (organization-wide, general, integrations, and one repository's own), analytics, sign-in, and the self-host
+  first run (home before the first session, and the setup checklist as an admin and as a member) — a thin SPA rendering the typed events of
   the generated contracts, embedded in the Go binary. Every numbered marker maps to a design decision justified
   by a real failure mode it prevents (details below the mockup). Light/dark theme follows your system.</p>
 
@@ -526,6 +597,8 @@
     <button class="tab active" role="tab" aria-selected="true" data-v="v-inbox">Inbox</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-sessions">Sessions</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-session">Session</button>
+    <button class="tab" role="tab" aria-selected="false" data-v="v-share">Session · share</button>
+    <button class="tab" role="tab" aria-selected="false" data-v="v-share-page">Share page</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-runs">Workflow runs</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-review">Code review</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-release">Release review</button>
@@ -538,6 +611,9 @@
     <button class="tab" role="tab" aria-selected="false" data-v="v-set-repo">Settings · repository</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-analytics">Analytics</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-signin">Sign in</button>
+    <button class="tab" role="tab" aria-selected="false" data-v="v-firstrun">Home · first run</button>
+    <button class="tab" role="tab" aria-selected="false" data-v="v-setup-admin">Setup · admin</button>
+    <button class="tab" role="tab" aria-selected="false" data-v="v-setup-member">Setup · member</button>
   </div>
 
   <div class="frame">
@@ -952,6 +1028,268 @@
           </dl>
         </div>
       </aside>
+    </div>
+    </div>
+
+    <!-- ================= VIEW SH : SESSION · SHARE ================= -->
+    <div class="view" id="v-share">
+    <div class="specnote">specified in §47 of the technical plan, not built · drawn ahead of the code from its routes and wording</div>
+    <div class="app two">
+      <section class="main">
+        <header class="sess-head">
+          <span class="title">Bump pgx to v5.6 across services</span>
+          <span class="repo">acme/narvi</span>
+          <span class="chip ok"><span class="dot"></span>completed</span>
+          <span class="spacer"></span>
+          <span class="cost">$1.12 · 14 tool calls</span>
+          <button class="btn" title="Copies this session's own address">Copy link <span class="mk" title="Decision 55">55</span></button>
+          <button class="btn primary">Share publicly</button>
+        </header>
+
+        <div class="scrim">
+          <div class="dialog" role="dialog" aria-label="Share outside the deployment">
+            <div class="dlg-head"><b>Share outside the deployment</b> <span class="chip neutral">admin only</span>
+              <span class="mk" title="Decision 53">53</span></div>
+            <p class="ph">Anyone with the link reads this frozen copy without signing in, until it expires or is revoked. Nothing after the cut is ever added to it.</p>
+            <div class="cards2">
+              <div class="preview">
+                <div class="pvh">Preview · exactly what the link will serve</div>
+                <div class="sharebody">
+                <div class="sharetitle"><b>Bump pgx to v5.6 across services</b>
+                  <span class="chip ok"><span class="dot"></span>completed</span></div>
+                <div class="sht" style="font-family:var(--mono);font-size:10.5px;color:var(--faint)">frozen at the end of the turn that finished 2026-07-14 16:22Z · a copy: it does not change as the session goes on</div>
+                <div class="withheld"><span class="mk" title="Decision 52">52</span>
+                  <span>14 tool inputs and outputs, the cost and the sandbox panel are not shown on a shared page, and no one is named.</span></div>
+
+                <div class="card usermsg">
+                  <div class="who"><b>Prompt</b></div>
+                  Bump pgx to v5.6 across every service, fix what the upgrade breaks, and open one pull request.
+                </div>
+
+                <div class="card">
+                  <div class="who"><span class="avatar b">A</span><b>Agent</b></div>
+                  <div class="steps">
+                    <div class="tool"><span class="st done">✓</span>Grep<span class="dur">0.3s</span></div>
+                    <div class="tool"><span class="st done">✓</span>Read<span class="dur">0.2s</span></div>
+                    <button class="fold">▸ 6 more tool calls</button>
+                    <div class="tool"><span class="st fail">✕</span>Bash · failed<span class="dur">41.2s</span></div>
+                    <div class="tool"><span class="st done">✓</span>Task<span class="dur">2m 10s</span></div>
+                    <div class="lane"><span class="chip ok"><span class="dot"></span>completed</span>Check the migration tool's own use of pgx</div>
+                    <div class="tool"><span class="st done">✓</span>Bash<span class="dur">52.8s</span></div>
+                  </div>
+                  <p style="margin:8px 0 0">pgx is v5.6.0 in all four modules. The upgrade changed how a constraint error is reported, so two
+                  checks in the Postgres adapter now read the constraint's name; the race suite passes. I opened one pull request.</p>
+                </div>
+
+                <div class="card usermsg">
+                  <div class="who"><b>Prompt</b></div>
+                  Also drop the v4 compatibility shim in the migration tool.
+                </div>
+
+                <div class="card">
+                  <div class="who"><span class="avatar b">A</span><b>Agent</b></div>
+                  <div class="steps">
+                    <div class="tool"><span class="st done">✓</span>Edit<span class="dur">0.9s</span></div>
+                    <div class="tool"><span class="st done">✓</span>Bash<span class="dur">38.5s</span></div>
+                    <div class="tool"><span class="st none">○</span>Bash · no result<span class="dur">4.0s</span></div>
+                  </div>
+                  <p style="margin:8px 0 0">The shim is gone. Its CI job still exported <span class="wh">DATABASE_URL=[withheld]</span>, which nothing
+                  reads any more, so that line went too.</p>
+                </div>
+
+                <div class="art">
+                  <span class="ttl">Pull request</span>
+                  <span class="sub">GitHub's own access control still decides who can open it</span>
+                  <a href="#" onclick="return false">github.com/acme/narvi/pull/1198 ↗</a>
+                </div>
+                </div>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:10px">
+                <div class="wffield"><label>Label · who the link is for (required)</label>
+                  <span class="inp">Contractor review, payroll team</span></div>
+                <div class="wffield"><label>Expires in</label>
+                  <span class="sel">7 days (default) ▾</span>
+                  <span style="color:var(--faint);font-size:11.5px">at most 30 days: no link lives without an end</span></div>
+                <div class="facts">
+                  <span><b>Cut</b> · the end of the turn that finished 2026-07-14 16:22Z. The session can go on; this link will not.</span>
+                  <span><b>Withheld</b> · 14 tool inputs and outputs, the cost and the sandbox panel; no one is named. Plans and review readouts are never part of a share.</span>
+                  <span><b>Scrubbed</b> · 1 replacement by <span class="wh">[withheld]</span>. Secret values of 8 characters or more that this session's scopes resolve, and known token shapes, are replaced; a shorter secret is left as it is, so read the preview.</span>
+                  <span><b>Live links</b> · 2 of 5 on this session</span>
+                </div>
+                <p class="ph">Creating the link names this cut and this preview. If anything changed since (a secret added, a rule changed), it is refused and asks you to preview again.</p>
+                <div class="btnrow"><button class="btn primary">Create link</button><button class="btn">Cancel</button></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="rail" aria-label="Session details">
+        <div>
+          <h3>Public links <span class="mk" title="Decision 55">55</span></h3>
+          <p style="margin:0 0 10px;color:var(--faint);font-size:11px;font-family:var(--mono)">2 of 5 live · every role that reads this session sees this list, never a token</p>
+          <div class="shrow">
+            <span class="sl">Release notes, platform customers</span>
+            <span class="sm">by Benoît L. · created 2026-07-14 16:30Z</span>
+            <span class="sm">expires 2026-07-21 16:30Z · 3 views</span>
+            <div class="btnrow" style="margin-top:4px"><button class="btn danger" style="padding:2px 9px;font-size:11px">Revoke</button></div>
+          </div>
+          <div class="shrow">
+            <span class="sl">Database vendor's support</span>
+            <span class="sm">by Benoît L. · created 2026-07-14 17:05Z</span>
+            <span class="sm">expires 2026-08-13 17:05Z · 0 views</span>
+            <div class="btnrow" style="margin-top:4px"><button class="btn danger" style="padding:2px 9px;font-size:11px">Revoke</button></div>
+          </div>
+          <p style="margin:10px 0 0;color:var(--faint);font-size:11px">A revoked link stops at its next read. A view count says a link was opened, never by whom.</p>
+        </div>
+        <div>
+          <h3>Inside the deployment</h3>
+          <p style="margin:0;color:var(--muted);font-size:11.5px">Copy link copies this session's own address. Whoever follows it signs in first and reads the session live, as their role already allows: no token, nothing to revoke.</p>
+        </div>
+      </aside>
+    </div>
+
+    <div class="outlet">
+      <div class="resumed-note">after Create link, the dialog shows the link once</div>
+      <div class="dialog" style="max-width:720px">
+        <div class="dlg-head"><b>Link created · Contractor review, payroll team</b> <span class="chip ok"><span class="dot"></span>live until 2026-07-21 16:40Z</span></div>
+        <div class="linkout">
+          <span class="inp">https://narvi.example.dev/share#Vb3xR9mKq2LwT8nE5yHc4dJ7sA1fZ6gU</span>
+          <button class="btn primary">Copy</button>
+        </div>
+        <p class="ph">Shown once: Narvi keeps only a hash of it, so this dialog cannot show it again. The token rides after the #, which a browser never sends to a server. A lost link is revoked and made again.</p>
+        <div class="btnrow"><button class="btn">Done</button></div>
+      </div>
+
+      <div class="resumed-note">when it cannot create a link, Share publicly is drawn disabled and says why</div>
+      <div class="panel">
+        <div class="refusal"><b>Off in configuration <span class="mk" title="Decision 56">56</span></b>
+          <span>Sharing outside the deployment is off: <code class="cmd">NARVI_SESSION_SHARE_ENABLED</code> is not set. Turning it on is a deployment change.</span></div>
+        <div class="refusal"><b>Off at runtime</b>
+          <span>Session share links are off since 2026-07-15 08:05 by Benoît L.: rotating the deployment's public address. This session's links are not served and none is revoked; they serve again once the switch is cleared, unless they expire first.</span></div>
+        <div class="refusal"><b>No finished turn</b>
+          <span>A session is shared up to the end of its last finished turn, and this one has none yet.</span></div>
+        <div class="refusal"><b>Shadow session</b>
+          <span>A shadow session is never shared outside the deployment: it records what it would have sent and leaves no trace beyond it.</span></div>
+        <div class="refusal"><b>Five live links</b>
+          <span>This session has 5 live links, the most it may have. Revoke one to create another.</span></div>
+        <div class="refusal"><b>Changed since the preview</b>
+          <span>Something changed since the preview (a secret, a rule). Read the new preview before creating the link.</span></div>
+      </div>
+
+      <div class="resumed-note">as any other role sees it: Copy link, and the same list with no Revoke</div>
+      <div class="panel">
+        <div class="btnrow" style="margin-bottom:10px"><span style="font-weight:600;font-size:13px">Bump pgx to v5.6 across services</span>
+          <span class="chip ok"><span class="dot"></span>completed</span>
+          <span style="flex:1"></span><button class="btn">Copy link</button></div>
+        <div class="shrow" style="border-top:1px solid var(--line);padding-top:9px">
+          <span class="sl">Release notes, platform customers</span>
+          <span class="sm">by Benoît L. · created 2026-07-14 16:30Z · expires 2026-07-21 16:30Z · 3 views</span>
+        </div>
+        <div class="shrow">
+          <span class="sl">Database vendor's support</span>
+          <span class="sm">by Benoît L. · created 2026-07-14 17:05Z · expires 2026-08-13 17:05Z · 0 views</span>
+        </div>
+        <p class="ph" style="margin:10px 0 0">Admin only. Your role can see these links but not create or revoke one, enforced by the server, not merely hidden on this screen.</p>
+      </div>
+    </div>
+    </div>
+
+    <!-- ================= VIEW SP : SHARE PAGE (PUBLIC) ================= -->
+    <div class="view" id="v-share-page">
+    <div class="specnote">specified in §47 of the technical plan, not built · <code>/share#&lt;token&gt;</code>, outside the app shell, no sign-in</div>
+    <div class="sharepg">
+      <header class="sharehead">
+        <span class="logo">
+          <svg role="img" aria-label="Narvi" width="82.3" height="20" viewBox="44 20 856.1 208">
+            <path fill="var(--ink)" d="M 44 228 L 44 104 A 84.0 84.0 0 0 1 212 104 L 212 228 L 184 228 L 184 104 L 171.9 69.17 L 147.66 48.0 L 108.34 48.0 L 84.1 69.17 L 72 104 L 72 228 Z"/>
+            <path fill="var(--spark)" d="M 128 75 Q 133.92 100.08 159 106 Q 133.92 111.92 128 137 Q 122.08 111.92 97 106 Q 122.08 100.08 128 75 Z"/>
+            <g fill="var(--ink)" fill-rule="evenodd" transform="translate(287 71.8) scale(2.9)">
+              <path d="M 0 36 L 0 0 L 5.4 0 L 22.6 26.8 L 22.6 0 L 28 0 L 28 36 L 22.6 36 L 5.4 9.2 L 5.4 36 Z"/>
+              <path d="M 66 0 L 82 36 L 76.1 36 L 72.3 27.2 L 59.7 27.2 L 55.9 36 L 50 36 L 66 0 Z M 66 7.8 L 61.7 22.2 L 70.3 22.2 Z"/>
+              <path d="M 104 0 L 119.5 0 C 126.8 0 131.5 4.2 131.5 10.6 C 131.5 15.8 128.3 19.6 123.1 20.8 L 132.2 36 L 125.9 36 L 117.4 21.4 L 109.4 21.4 L 109.4 36 L 104 36 Z M 109.4 5 L 109.4 16.5 L 119.1 16.5 C 123.5 16.5 126 14.2 126 10.7 C 126 7.2 123.5 5 119.1 5 Z"/>
+              <path d="M 152 0 L 158 0 L 168 28.4 L 178 0 L 184 0 L 170.7 36 L 165.3 36 Z"/>
+              <path d="M 206 0 L 211.4 0 L 211.4 36 L 206 36 Z"/>
+            </g>
+          </svg>
+        </span>
+        <span class="sht">a shared session · read-only</span>
+        <span style="flex:1"></span>
+        <span class="sht">frozen 2026-07-14 16:22Z · this link expires 2026-07-21 16:40Z</span>
+      </header>
+      <div class="sharebody">
+          <div class="sharetitle"><b>Bump pgx to v5.6 across services</b>
+            <span class="chip ok"><span class="dot"></span>completed</span></div>
+          <div class="sht" style="font-family:var(--mono);font-size:10.5px;color:var(--faint)">frozen at the end of the turn that finished 2026-07-14 16:22Z · a copy: it does not change as the session goes on</div>
+          <div class="withheld"><span class="mk" title="Decision 52">52</span>
+            <span>14 tool inputs and outputs, the cost and the sandbox panel are not shown on a shared page, and no one is named.</span></div>
+
+          <div class="card usermsg">
+            <div class="who"><b>Prompt</b></div>
+            Bump pgx to v5.6 across every service, fix what the upgrade breaks, and open one pull request.
+          </div>
+
+          <div class="card">
+            <div class="who"><span class="avatar b">A</span><b>Agent</b></div>
+            <div class="steps">
+              <div class="tool"><span class="st done">✓</span>Grep<span class="dur">0.3s</span></div>
+              <div class="tool"><span class="st done">✓</span>Read<span class="dur">0.2s</span></div>
+              <button class="fold">▸ 6 more tool calls</button>
+              <div class="tool"><span class="st fail">✕</span>Bash · failed<span class="dur">41.2s</span></div>
+              <div class="tool"><span class="st done">✓</span>Task<span class="dur">2m 10s</span></div>
+              <div class="lane"><span class="chip ok"><span class="dot"></span>completed</span>Check the migration tool's own use of pgx</div>
+              <div class="tool"><span class="st done">✓</span>Bash<span class="dur">52.8s</span></div>
+            </div>
+            <p style="margin:8px 0 0">pgx is v5.6.0 in all four modules. The upgrade changed how a constraint error is reported, so two
+            checks in the Postgres adapter now read the constraint's name; the race suite passes. I opened one pull request.</p>
+          </div>
+
+          <div class="card usermsg">
+            <div class="who"><b>Prompt</b></div>
+            Also drop the v4 compatibility shim in the migration tool.
+          </div>
+
+          <div class="card">
+            <div class="who"><span class="avatar b">A</span><b>Agent</b></div>
+            <div class="steps">
+              <div class="tool"><span class="st done">✓</span>Edit<span class="dur">0.9s</span></div>
+              <div class="tool"><span class="st done">✓</span>Bash<span class="dur">38.5s</span></div>
+              <div class="tool"><span class="st none">○</span>Bash · no result<span class="dur">4.0s</span></div>
+            </div>
+            <p style="margin:8px 0 0">The shim is gone. Its CI job still exported <span class="wh">DATABASE_URL=[withheld]</span>, which nothing
+            reads any more, so that line went too.</p>
+          </div>
+
+          <div class="art">
+            <span class="ttl">Pull request</span>
+            <span class="sub">GitHub's own access control still decides who can open it</span>
+            <a href="#" onclick="return false">github.com/acme/narvi/pull/1198 ↗</a>
+          </div>
+      </div>
+
+      <div class="timeline" style="flex:none;padding:6px 18px 0">
+        <div class="resumed-note">for every link it cannot serve, the page reads the same, whatever the reason <span class="mk" title="Decision 54">54</span></div>
+      </div>
+      <div class="gone">
+        <div class="authcard">
+          <span class="logo">
+            <svg role="img" aria-label="Narvi" width="98.8" height="24" viewBox="44 20 856.1 208">
+              <path fill="var(--ink)" d="M 44 228 L 44 104 A 84.0 84.0 0 0 1 212 104 L 212 228 L 184 228 L 184 104 L 171.9 69.17 L 147.66 48.0 L 108.34 48.0 L 84.1 69.17 L 72 104 L 72 228 Z"/>
+              <path fill="var(--spark)" d="M 128 75 Q 133.92 100.08 159 106 Q 133.92 111.92 128 137 Q 122.08 111.92 97 106 Q 122.08 100.08 128 75 Z"/>
+              <g fill="var(--ink)" fill-rule="evenodd" transform="translate(287 71.8) scale(2.9)">
+                <path d="M 0 36 L 0 0 L 5.4 0 L 22.6 26.8 L 22.6 0 L 28 0 L 28 36 L 22.6 36 L 5.4 9.2 L 5.4 36 Z"/>
+                <path d="M 66 0 L 82 36 L 76.1 36 L 72.3 27.2 L 59.7 27.2 L 55.9 36 L 50 36 L 66 0 Z M 66 7.8 L 61.7 22.2 L 70.3 22.2 Z"/>
+                <path d="M 104 0 L 119.5 0 C 126.8 0 131.5 4.2 131.5 10.6 C 131.5 15.8 128.3 19.6 123.1 20.8 L 132.2 36 L 125.9 36 L 117.4 21.4 L 109.4 21.4 L 109.4 36 L 104 36 Z M 109.4 5 L 109.4 16.5 L 119.1 16.5 C 123.5 16.5 126 14.2 126 10.7 C 126 7.2 123.5 5 119.1 5 Z"/>
+                <path d="M 152 0 L 158 0 L 168 28.4 L 178 0 L 184 0 L 170.7 36 L 165.3 36 Z"/>
+                <path d="M 206 0 L 211.4 0 L 211.4 36 L 206 36 Z"/>
+              </g>
+            </svg>
+          </span>
+          <p style="color:var(--ink);font-weight:600;font-size:14px">This link does not open anything</p>
+          <p>It may have expired or been revoked, or sharing may be off. Ask whoever sent it for a new one.</p>
+          <p class="allow">the same answer for an unknown, expired or revoked link, a link whose session is archived or whose creator may no longer share, and sharing turned off: the page cannot tell them apart, and says nothing about any session</p>
+        </div>
+      </div>
     </div>
     </div>
 
@@ -1456,11 +1794,10 @@
           <div class="fieldrow"><label>Repo URL</label><span class="inp">https://github.com/acme/narvi</span></div>
           <div class="fieldrow"><label>Prompt</label><span class="inp" style="flex:1">Re-run the suites marked flaky, quarantine any test that failed twice, and open one pull request.</span></div>
           <div class="fieldrow"><label>Runtime <span class="mk" title="Decision 51">51</span></label>
-            <span class="sel">opencode · deployment default ▾</span>
-            <span style="color:var(--faint);font-size:11.5px">only an administrator may choose another runtime</span></div>
+            <span class="sel" title="opencode (default) · pi">opencode (default) ▾</span></div>
           <div class="fieldrow"><label style="font-style:italic">as anyone else sees it</label>
-            <span class="sel off" title="Only an administrator can choose another runtime">opencode · deployment default</span>
-            <span style="color:var(--faint);font-size:11.5px">read-only at the deployment default</span></div>
+            <span class="sel off">opencode (default)</span>
+            <span style="color:var(--faint);font-size:11.5px;font-style:italic">and as an admin sees it on a deployment that offers one runtime</span></div>
           <div class="btnrow" style="margin-top:10px">
             <button class="btn primary">Create automation</button>
             <button class="btn">Cancel</button>
@@ -1469,31 +1806,29 @@
         <div style="overflow-x:auto">
         <table class="atable">
           <thead>
-            <tr><th>Automation</th><th>Trigger</th><th>Targets</th><th>Runtime</th><th>Last run</th><th>Next</th><th>Health <span class="mk" title="Decision 18">18</span></th></tr>
+            <tr><th>Automation</th><th>Trigger</th><th>Targets</th><th>Last run</th><th>Next</th><th>Health <span class="mk" title="Decision 18">18</span></th></tr>
           </thead>
           <tbody>
             <tr>
-              <td><b>Nightly dependency audit</b> <span class="chip neutral" title="Runtime every run launches on">opencode</span></td>
+              <td><b>Nightly dependency audit</b> <span class="chip neutral" title="The agent runtime every run of this automation launches on">opencode</span></td>
               <td class="trig">cron · 0 2 * * *</td>
               <td class="num">3 repos</td>
-              <td class="trig">opencode</td>
               <td><span class="chip ok"><span class="dot"></span>succeeded</span> <span class="num">6 h ago</span>
                 <div class="trig">Succeeded: 3/3 targets.</div></td>
               <td class="num" style="white-space:nowrap">0 2 * * *</td>
               <td><span class="num">12/12 ok</span></td>
             </tr>
             <tr style="background:var(--accent-soft)">
-              <td><b>PR review on label review</b> <span class="chip neutral" title="Runtime every run launches on">pi</span></td>
+              <td><b>PR review on label review</b> <span class="chip neutral" title="The agent runtime every run of this automation launches on">pi</span></td>
               <td class="trig">github · pull_request.labeled</td>
               <td class="num">payroll-api</td>
-              <td class="trig">pi</td>
               <td><span class="chip ok"><span class="dot"></span>succeeded</span> <span class="num">12 min ago</span>
                 <div class="trig">Succeeded: 1/1 target. <span class="mk" title="Decision 20">20</span></div></td>
               <td class="num">on event</td>
               <td><span class="num">47/48 ok</span></td>
             </tr>
             <tr class="runrow">
-              <td colspan="7">
+              <td colspan="6">
                 <div class="runs">
                   <div class="run"><span class="chip ok"><span class="dot"></span>succeeded</span>
                     <span class="target">payroll-api</span>
@@ -1505,26 +1840,24 @@
                     <a href="#" onclick="return false" style="margin-left:auto;color:var(--accent);font-size:11.5px;font-weight:600;text-decoration:none">session →</a></div>
                   <div class="run"><span class="chip crit"><span class="dot"></span>failed</span>
                     <span class="target">payroll-api</span>
-                    <span class="sum">5 h ago <span class="mk" title="Decision 19">19</span></span>
-                    <a href="#" onclick="return false" style="margin-left:auto;color:var(--accent);font-size:11.5px;font-weight:600;text-decoration:none">session →</a></div>
+                    <span class="sum">reason: runtime_unconfigured · 5 h ago <span class="mk" title="Decision 19">19</span></span>
+                    <span class="sum" style="margin-left:auto">invocation 7c1e0b42</span></div>
                 </div>
               </td>
             </tr>
             <tr>
-              <td><b>Linear bug triage</b> <span class="chip neutral" title="Runtime every run launches on">opencode</span></td>
+              <td><b>Linear bug triage</b> <span class="chip neutral" title="The agent runtime every run of this automation launches on">opencode</span></td>
               <td class="trig">linear · Issue.create</td>
               <td class="num">2 repos</td>
-              <td class="trig">opencode</td>
               <td><span class="chip crit"><span class="dot"></span>failed</span> <span class="num">1 h ago</span>
                 <div class="trig">Failed: 2/2 targets failed (payroll-api, payroll-web); 0 succeeded.</div></td>
               <td class="num">on event</td>
               <td><span class="strike">▲ 2/3 strikes before auto-pause</span></td>
             </tr>
             <tr>
-              <td><b>Weekly changelog draft</b> <span class="chip neutral" title="Runtime every run launches on">opencode</span></td>
+              <td><b>Weekly changelog draft</b> <span class="chip neutral" title="The agent runtime every run of this automation launches on">opencode</span></td>
               <td class="trig">cron · 0 9 * * 1</td>
               <td class="num">narvi</td>
-              <td class="trig">opencode</td>
               <td><span class="chip crit"><span class="dot"></span>failed</span> <span class="num">3 d ago</span>
                 <div class="trig">Failed: 1/1 target failed (narvi); 0 succeeded.</div></td>
               <td class="num">—</td>
@@ -1905,8 +2238,29 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
               <div class="meta" style="margin-top:2px">MCP clients registering themselves</div></div>
             <button class="btn" style="padding:2px 9px;font-size:11px">Turn off</button>
           </div>
+          <div class="tplrow">
+            <div style="flex:1;min-width:0"><b>Session share links</b> <span class="chip neutral"><span class="dot"></span>Off in configuration</span> <span class="mk" title="Decision 56">56</span>
+              <div class="meta" style="margin-top:2px">links an admin creates to a frozen copy of a session, read without signing in; while off, none is created or served, and none is revoked · specified in §47, not built</div></div>
+          </div>
           <p class="ph" style="margin:10px 0 0"><i>any other role sees every line, and in place of the buttons:</i> Admin only. Your role can see the switches but not turn one off or clear it, enforced by the server, not merely hidden on this screen.</p>
           <p class="ph" style="margin:6px 0 0">The configured value is the one of the server that answered this page. Turning a surface on beyond its configuration is a deployment change, not a switch here.</p>
+        </div>
+
+        <div class="panel">
+          <h4>Setup <span class="mk" title="Decision 57">57</span></h4>
+          <p class="ph">every role reads each line's state · what it read, where and when, and its fix are an admin's, on the checklist · present says what a line read, not that it works · specified in §48, not built</p>
+          <div class="ckgrid">
+            <span><span class="chip ok"><span class="dot"></span>present</span>1 · This process</span>
+            <span><span class="chip ok"><span class="dot"></span>present</span>2 · Database</span>
+            <span><span class="chip ok"><span class="dot"></span>present</span>3 · Sign-in</span>
+            <span><span class="chip ok"><span class="dot"></span>present</span>4 · Admins</span>
+            <span><span class="chip ok"><span class="dot"></span>present</span>5 · GitHub App</span>
+            <span><span class="chip ok"><span class="dot"></span>present</span>6 · Sandbox provider</span>
+            <span><span class="chip ok"><span class="dot"></span>present</span>7 · Repositories</span>
+            <span><span class="chip ok"><span class="dot"></span>present</span>8 · Optional surfaces</span>
+            <span><span class="chip ok"><span class="dot"></span>present</span>9 · First session</span>
+          </div>
+          <a href="#" onclick="return false" style="color:var(--accent);font-size:12px;font-weight:600;text-decoration:none">Open the setup checklist →</a>
         </div>
       </div>
     </div>
@@ -2241,6 +2595,127 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
       </div>
     </div>
     </div>
+    <!-- ================= VIEW FR : HOME · FIRST RUN ================= -->
+    <div class="view" id="v-firstrun">
+    <div class="specnote">specified in §48 of the technical plan, not built · the home view while this deployment has never created a session</div>
+    <div class="app one">
+      <section class="main">
+        <div class="anav">
+          <span style="font-weight:600;font-size:13px">Everything waiting on you</span>
+          <span class="sel">All repos ▾</span>
+        </div>
+        <div class="inbox">
+          <div class="banner" role="status">
+            <b>No session has been created on this deployment yet.</b>
+            <span>The setup checklist shows what is configured and what is missing. This banner leaves on its own once a first session exists.</span>
+            <a href="#" onclick="return false">Open the setup checklist →</a>
+            <span class="mk" title="Decision 60">60</span>
+          </div>
+          <div>
+            <div class="qhead"><h4>Ready to merge</h4><span class="qcount">0 · auto-approved by code review, CI green, assigned to you</span></div>
+            <p style="margin:8px 0 0;color:var(--faint);font-size:12px">Nothing here right now.</p>
+          </div>
+          <div>
+            <div class="qhead"><h4>Needs your review</h4><span class="qcount">0 · human judgment required</span></div>
+            <p style="margin:8px 0 0;color:var(--faint);font-size:12px">Nothing here right now.</p>
+          </div>
+          <div>
+            <div class="qhead"><h4>Awaiting your approval</h4><span class="qcount">0 · plans and handoffs you can act on</span></div>
+            <p style="margin:8px 0 0;color:var(--faint);font-size:12px">Nothing here right now.</p>
+          </div>
+          <div>
+            <div class="qhead"><h4>Needs attention</h4><span class="qcount">0 · recoverable</span></div>
+            <p style="margin:8px 0 0;color:var(--faint);font-size:12px">Nothing here right now.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+    </div>
+
+    <!-- ================= VIEW SA : SETUP · ADMIN ================= -->
+    <div class="view" id="v-setup-admin">
+    <div class="specnote">specified in §48 of the technical plan, not built · <code>/setup</code>, as an admin sees it</div>
+    <div class="app one">
+      <section class="main">
+        <div class="toolbar">
+          <span style="font-weight:600;font-size:13px">Setup checklist</span>
+          <span class="chip neutral">reads, never writes</span>
+          <span class="mk" title="Decision 57">57</span>
+          <span style="flex:1"></span>
+          <span class="cost">answered by replica narvi-cp-7f9c4 · booted 2026-07-14 08:02:11Z</span>
+        </div>
+        <div class="setbody">
+          <div class="panel">
+            <p style="margin:0 0 6px;color:var(--muted);font-size:12.5px">Each line is a fact this deployment read, with where and when; none of them says healthy, and present says what a line read, not that it works. Configuration lives in the deployment's environment and is changed there, never here. <code class="cmd">docs/SELF_HOST.md</code> walks through a first run, from the variables to the first admin. A process that refuses to start shows no page at all: <code class="cmd">control-plane check</code> prints each check it runs before serving.</p>
+            <div class="cklist">
+              <div class="ckrow"><span class="n">1</span><b>This process</b><span><span class="chip ok"><span class="dot"></span>present</span></span>
+                <span class="fact">stage <code>production</code> · this replica booted 2026-07-14 08:02:11Z · the binary's version is not read: the image carries it only as a label <span class="mk" title="Decision 59">59</span></span>
+                <span class="src">this replica's memory, from its boot · 2026-07-14 08:02:11Z</span></div>
+              <div class="ckrow"><span class="n">2</span><b>Database</b><span><span class="chip ok"><span class="dot"></span>present</span></span>
+                <span class="fact">PostgreSQL 16.4, the floor is 16 · schema version 194, not dirty · the connection budget fits, as boot computed it</span>
+                <span class="src">boot's server read · schema_migrations · boot's budget check · 2026-07-14 08:02:10Z</span></div>
+              <div class="ckrow"><span class="n">3</span><b>Sign-in</b><span><span class="chip ok"><span class="dot"></span>present</span></span>
+                <span class="fact">GitHub OAuth configured · callback to register: <code>https://narvi.example.dev/auth/github/callback</code> · OIDC not configured · allowlist: <code>NARVI_ALLOWED_EMAIL_DOMAINS</code> 1, <code>NARVI_ALLOWED_GITHUB_ORGS</code> 0, <code>NARVI_ALLOWED_EMAILS</code> 0 · newest sign-in 2026-07-14 08:14:52Z</span>
+                <span class="src">this process's configuration · sign-ins · 2026-07-14 08:20:03Z</span></div>
+              <div class="ckrow"><span class="n">4</span><b>Admins</b><span><span class="chip ok"><span class="dot"></span>present</span></span>
+                <span class="fact">1 admin · <code>NARVI_INITIAL_ADMIN_EMAILS</code> is set</span>
+                <span class="src">users · this process's configuration · 2026-07-14 08:20:03Z</span></div>
+              <div class="ckrow"><span class="n">5</span><b>GitHub App</b><span><span class="chip ok"><span class="dot"></span>present</span></span>
+                <span class="fact">read-only verified: Contents read, Metadata read · its installations and the repositories they reach are not read by this deployment: a repository the App does not reach fails at its first clone, and that session says so</span>
+                <span class="src">GitHub, read once at boot · 2026-07-14 08:02:09Z</span></div>
+              <div class="ckrow"><span class="n">6</span><b>Sandbox provider</b><span><span class="chip ok"><span class="dot"></span>present</span></span>
+                <span class="fact">Modal, the provider this binary constructs · no sandbox started yet: only a first session proves one starts</span>
+                <span class="src">this binary · sandboxes · 2026-07-14 08:20:03Z</span></div>
+              <div class="ckrow"><span class="n">7</span><b>Repositories</b><span><span class="chip warn"><span class="dot"></span>missing</span></span>
+                <span class="fact"><code>NARVI_ROLLOUT_MODE</code> cohort · no repository enrolled, so every session is refused</span>
+                <span class="src">this process's configuration · repo_settings · 2026-07-14 08:20:03Z</span>
+                <span class="fix">Enroll a repository: <code>docs/PRODUCTION_CHECKLIST.md</code>, item 1. Or leave cohort mode: <code>NARVI_ROLLOUT_MODE</code>.</span></div>
+              <div class="ckrow"><span class="n">8</span><b>Optional surfaces</b><span><span class="chip ok"><span class="dot"></span>present</span></span>
+                <span class="fact">integrations: Slack and GitHub configured, Linear not configured · platform switches as configured, session share links off in configuration · uploads' object store not configured · <code>NARVI_SHADOW_MODE</code> not set</span>
+                <span class="src">GET /api/integrations · GET /api/platform-switches · this process's configuration · 2026-07-14 08:20:03Z</span></div>
+              <div class="ckrow"><span class="n">9</span><b>First session</b><span><span class="chip warn"><span class="dot"></span>missing</span></span>
+                <span class="fact">none yet</span>
+                <span class="src">sessions · 2026-07-14 08:20:03Z</span>
+                <span class="fix">The first sign-in, then a first session: <code>docs/SELF_HOST.md</code>. Only a first session proves that a sandbox starts.</span></div>
+            </div>
+          </div>
+          <p class="ph" style="margin:0;font-family:var(--mono);font-size:11px;color:var(--faint)">Opening this page calls no third party and writes nothing: no line has a test button, and no route here changes sign-in or makes an admin.</p>
+        </div>
+      </section>
+    </div>
+    </div>
+
+    <!-- ================= VIEW SM : SETUP · MEMBER ================= -->
+    <div class="view" id="v-setup-member">
+    <div class="specnote">specified in §48 of the technical plan, not built · <code>/setup</code>, as a member sees it, on a deployment whose first person to sign in was not on the admin list</div>
+    <div class="app one">
+      <section class="main">
+        <div class="toolbar">
+          <span style="font-weight:600;font-size:13px">Setup checklist</span>
+          <span class="chip neutral">reads, never writes</span>
+          <span class="mk" title="Decision 58">58</span>
+        </div>
+        <div class="setbody">
+          <div class="panel">
+            <p style="margin:0 0 6px;color:var(--muted);font-size:12.5px">Each line is a fact this deployment read, with where and when; none of them says healthy, and present says what a line read, not that it works. Configuration lives in the deployment's environment and is changed there, never here. <code class="cmd">docs/SELF_HOST.md</code> walks through a first run, from the variables to the first admin. A process that refuses to start shows no page at all: <code class="cmd">control-plane check</code> prints each check it runs before serving.</p>
+            <div class="cklist">
+              <div class="ckrow"><span class="n">1</span><b>This process</b><span><span class="chip ok"><span class="dot"></span>present</span></span><span class="only">what it read, where, when, and its fix: an admin's</span></div>
+              <div class="ckrow"><span class="n">2</span><b>Database</b><span><span class="chip ok"><span class="dot"></span>present</span></span><span class="only">what it read, where, when, and its fix: an admin's</span></div>
+              <div class="ckrow"><span class="n">3</span><b>Sign-in</b><span><span class="chip ok"><span class="dot"></span>present</span></span><span class="only">what it read, where, when, and its fix: an admin's</span></div>
+              <div class="ckrow"><span class="n">4</span><b>Admins</b><span><span class="chip warn"><span class="dot"></span>missing</span></span><span class="only">what it read, where, when, and its fix: an admin's</span></div>
+              <div class="ckrow"><span class="n">5</span><b>GitHub App</b><span><span class="chip ok"><span class="dot"></span>present</span></span><span class="only">what it read, where, when, and its fix: an admin's</span></div>
+              <div class="ckrow"><span class="n">6</span><b>Sandbox provider</b><span><span class="chip ok"><span class="dot"></span>present</span></span><span class="only">what it read, where, when, and its fix: an admin's</span></div>
+              <div class="ckrow"><span class="n">7</span><b>Repositories</b><span><span class="chip ok"><span class="dot"></span>present</span></span><span class="only">what it read, where, when, and its fix: an admin's</span></div>
+              <div class="ckrow"><span class="n">8</span><b>Optional surfaces</b><span><span class="chip ok"><span class="dot"></span>present</span></span><span class="only">what it read, where, when, and its fix: an admin's</span></div>
+              <div class="ckrow"><span class="n">9</span><b>First session</b><span><span class="chip warn"><span class="dot"></span>missing</span></span><span class="only">what it read, where, when, and its fix: an admin's</span></div>
+            </div>
+          </div>
+          <div class="resumed-note">with no admin, no one reads line 4's fix here</div>
+          <p class="notav">The copy above, the same for every reader, links <code class="cmd">docs/SELF_HOST.md</code>, which names the way out: <code class="cmd">control-plane admin grant -email &lt;address&gt;</code>, run with the configuration and database credentials <code class="cmd">control-plane serve</code> uses, promotes an existing, enabled user, audited. No route in the product makes an admin, and no one becomes one by signing in first.</p>
+        </div>
+      </section>
+    </div>
+    </div>
   </div>
 
   <!-- ================= DECISIONS ================= -->
@@ -2258,7 +2733,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
     </div>
 
     <h2>Every screen</h2>
-    <p class="sub">One rule that holds across all sixteen views.</p>
+    <p class="sub">One rule that holds across all twenty-one views.</p>
     <div class="dgrid">
       <div class="dcard"><div class="dh"><span class="mk">43</span><b>A screen says what it cannot show</b></div>
         <p>A screen is never drawn with a number the system does not have (§12.4). Where the data will exist but does not yet, it
@@ -2340,6 +2815,43 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         never "not reported": an older session reads as the runtime it actually ran on.</p></div>
     </div>
 
+    <h2>Session sharing</h2>
+    <p class="sub">Inside the deployment, a link; outside it, a frozen copy an admin read first.</p>
+    <div class="dgrid">
+      <div class="dcard"><div class="dh"><span class="mk">52</span><b>A shared page is a frozen copy, and its type has no room for what it withholds</b></div>
+        <p>An outside link serves a snapshot cut at the end of a finished turn, never the live session and never part of a turn, so
+        no text goes out half-written and nothing the agent does next reaches the page. The page shows the title, the status and
+        its reason, the time of the cut, each prompt and the agent's text, each tool call as its name, its duration and whether it
+        ran, failed or left no result, each sub-task as its label and outcome, and the links of the pull requests the session
+        opened. The snapshot's type has no field for tool inputs or outputs, diffs, uploads, previews, the sandbox panel, cost or
+        any person, so publishing one would be a contract change reviewed as one, never a filter someone forgot, and the page
+        counts what it leaves out (decision 43). A live public view would publish every new event before anyone read it.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">53</span><b>Only an admin publishes, and only what they previewed</b></div>
+        <p>Creating a link is an admin's act, refused to an agent holding an admin's credential. The dialog shows the exact snapshot
+        the link will serve, the cut, what is withheld and how many values the scrub replaced, and says that a secret shorter than
+        8 characters is left as it is. Creating names that preview, and the server refuses it if anything changed since. Each link
+        has a required label naming its audience and a required expiry, 7 days by default and 30 at most, and is shown once: Narvi
+        stores only its hash, and the token rides after the <code>#</code>, which no server receives. A pattern scrub misses
+        what it does not know, and private code matches no pattern: a person reading the page before it goes out is the guard,
+        and expiry and revocation bound a mistake.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">54</span><b>A link that cannot be served says nothing about the session</b></div>
+        <p>An unknown token, an expired or revoked link, a link whose session is archived or whose creator may no longer share, and
+        sharing turned off all get the same answer, so the page reads the same for each: no title, no date, no hint that a
+        session exists. A page that said "expired" would tell a prober which tokens were once real.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">55</span><b>Inside the deployment, the share is the session's own link</b></div>
+        <p>Every role that reads a session can copy its address: whoever follows it signs in and reads the session live, as their
+        role already allows, with no token to mint or revoke. The same readers see the session's public links, each with its
+        label, who created it, when it expires and how often it was opened, so being public is never a secret inside the
+        deployment. A token-bearing link for members would grant nothing RBAC does not, and add a second thing that decides who
+        reads a session.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">56</span><b>Outside links are off until the deployment declares them</b></div>
+        <p><code>NARVI_SESSION_SHARE_ENABLED</code>, unset meaning off, joins the platform switches of Settings → General
+        (decision 48): an admin can turn it off at runtime, with a reason, and nothing stored can turn it on beyond the
+        environment. While it is off, no link is created or served and none is revoked: each serves again once the switch is
+        cleared, unless it expired meanwhile. A deployment that never asked for an unauthenticated surface must not gain one by
+        upgrading.</p></div>
+    </div>
+
     <h2>Code review</h2>
     <p class="sub">The verdict as a merge readout; policy enforced on the server.</p>
     <div class="dgrid">
@@ -2417,19 +2929,24 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         auto-pause becomes impossible to miss.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">19</span><b>Invocation → runs, the fan-out made explicit</b></div>
         <p>Each invocation lists its per-target runs, each with its status, when it ended and a link to its session, where the
-        typed failure reason lives. A run carries no reason or narrative of its own, so its row never invents one, and "it
-        didn't run" always has a trail.</p></div>
+        typed failure reason lives. A run carries no narrative of its own, so its row never invents one. The one reason a run
+        carries itself is why its launch was refused before any session existed (<code>runtime_unknown</code>,
+        <code>runtime_unconfigured</code>, <code>runtime_capability</code>, <code>runtime_model</code>), shown on its row,
+        which names its invocation since there is no session to link: "it didn't run" always has a trail.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">20</span><b>The result readable without opening the session</b></div>
         <p><code>artifact_summary</code>, one sentence over the latest invocation's run outcomes ("Succeeded: 3/3 targets.",
         "Failed: 1/2 targets failed (payroll-api); 1 succeeded."), sits under the automation's last run. The backend fills it
         mechanically from the typed outcomes, never from a model's prose, which closes the classic gap: a column the UI shows
         and the backend never fills.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">51</span><b>Choosing a runtime is an admin's act</b></div>
-        <p>The new-automation form carries a runtime select set to the deployment's default (opencode unless the deployment names
-        pi). Only an administrator may choose another; anyone else sees it read-only at the default, and the server refuses
-        another choice with a 403 naming the runtime, whatever the form shows. An automation keeps the runtime it was created
-        with: moving it is an admin's act on its own route, from its next launch, and a running session never changes runtime.
-        Every automation and session row shows its runtime (decision 44). Unattended work must never move to a runtime no
+        <p>The new-automation form carries a runtime select set to the deployment's default, marked "(default)" (opencode unless
+        the deployment names pi). It offers the runtimes the server says the caller may name: an administrator every runtime the
+        deployment offers, anyone else the default alone, so the select is read-only for them, and for an administrator too on a
+        deployment that offers one runtime; the server refuses another choice with a 403 naming the runtime, whatever the form
+        shows. An automation keeps the runtime it was created with until it is set on its own route, from its next launch, where
+        naming any runtime but the default is again an administrator's act; a running session never changes runtime. Each
+        automation row shows its runtime once, as a chip beside its name (decision 44), and a run its runtime cannot serve fails
+        before any session exists, with its reason on its row (decision 19). Unattended work must never move to a runtime no
         administrator chose.</p></div>
     </div>
 
@@ -2584,11 +3101,43 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         but never prompt or become PR reviewers (a real past bug), and every state change lands in an audit log
         carrying the correlation id.</p></div>
     </div>
+
+    <h2>Self-host first run</h2>
+    <p class="sub">A checklist that reads; configuration stays in the environment.</p>
+    <div class="dgrid">
+      <div class="dcard"><div class="dh"><span class="mk">57</span><b>The first run reads and never writes</b></div>
+        <p>A first run gets a checklist, at <code>/setup</code> and as a card in Settings → General, never a wizard: every value a
+        wizard would write is environment configuration read once at boot, and before an admin exists nobody could be trusted to
+        write it. Opening the checklist writes nothing and calls no third party; no line has a test button. A fix outside the
+        product is text: a variable, a document such as <code>docs/SELF_HOST.md</code>, or a command, <code>control-plane
+        check</code> for a process that refused to start and <code>control-plane admin grant</code>, the only way to an admin
+        besides the configured list and an existing admin. No route makes an admin, and nobody becomes one by signing in first,
+        which on a domain-wide allowlist would be a race to own the deployment.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">58</span><b>A member sees whether, an admin sees what</b></div>
+        <p>Every signed-in role reads each line's state, so a member can see that no admin exists or that no repository is
+        enrolled. What a line read, where and when, and its fix are an admin's, the reach of the integrations they come from, and
+        each line says so to anyone else rather than vanishing. With no admin, nobody reads line 4's fix in the product, so the
+        page's copy, the same for every reader, points to <code>docs/SELF_HOST.md</code>, which names the command. Lines hidden
+        from members, or counts in their place, would leave a member unable to tell an unfinished deployment from a finished
+        one.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">59</span><b>A line says what it read, or that it did not read it</b></div>
+        <p>Each line is <code>present</code>, <code>missing</code> or <code>not_read</code>, with the source and the time of what it
+        read, never a health verdict (decision 49). Present says what a line proves, and a fact this deployment does not read is
+        named, never assumed: the binary's version is a label on the image the process cannot see, and the GitHub App's
+        installations are not read until the App registry exists. Boot facts belong to the replica that answered, which the page
+        names. Only a first session proves that a sandbox starts, so a checklist with nothing missing must not read as "all
+        good".</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">60</span><b>The banner leaves on its own</b></div>
+        <p>Home shows a banner pointing to the checklist while this deployment has never created a session, a fact read from the
+        sessions themselves. It has no close button and no stored dismissal: the first session removes it, for everyone. A
+        banner one admin dismissed would hide an unfinished first run from every other reader.</p></div>
+    </div>
   </div>
 
   <p class="footnote">Technical target: Vite + React SPA on types generated from <code>/contracts</code>,
   served via <code>go:embed</code> from the control-plane binary — self-host install is one binary + Postgres.
-  Static mockups: interactions are indicative. Remaining views to design: session share page, self-host onboarding.</p>
+  Static mockups: interactions are indicative. Session sharing and the self-host first run are drawn ahead of the code, from §47
+  and §48 of the technical plan.</p>
 </div>
 
 <script>
