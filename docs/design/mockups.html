@@ -4,7 +4,7 @@
     --ground:#F8FAFC; --surface:#FFFFFF; --surface-2:#F1F5F9;
     --ink:#0B0F17; --muted:#475569; --faint:#7C8BA1;
     --line:#E2E8F0; --line-strong:#CBD5E1;
-    --accent:#0369A1; --accent-soft:#E0F2FE; --accent-ink:#075985; --spark:#0284C7;
+    --accent:#0369A1; --accent-soft:#E0F2FE; --accent-ink:#075985; --spark:#0EA5E9;
     --ok:#2C7757; --ok-soft:#E1F0E8;
     --warn:#8D6211; --warn-soft:#F5EBD6;
     --crit:#B0402F; --crit-soft:#F6E3DF;
@@ -15,10 +15,10 @@
   }
   @media (prefers-color-scheme: dark){
     :root{
-      --ground:#0B0F17; --surface:#121926; --surface-2:#182131;
+      --ground:#0C0F16; --surface:#121926; --surface-2:#182131;
       --ink:#E2E8F0; --muted:#94A3B8; --faint:#66768C;
       --line:#1E293B; --line-strong:#2C3A4F;
-      --accent:#38BDF8; --accent-soft:#0C2A3D; --accent-ink:#7DD3FC; --spark:#38BDF8;
+      --accent:#38BDF8; --accent-soft:#0C2A3D; --accent-ink:#7DD3FC; --spark:#3EC4F8;
       --ok:#46B380; --ok-soft:#14291F;
       --warn:#D9A544; --warn-soft:#2E2412;
       --crit:#E06A5E; --crit-soft:#331813;
@@ -30,7 +30,7 @@
     --ground:#F8FAFC; --surface:#FFFFFF; --surface-2:#F1F5F9;
     --ink:#0B0F17; --muted:#475569; --faint:#7C8BA1;
     --line:#E2E8F0; --line-strong:#CBD5E1;
-    --accent:#0369A1; --accent-soft:#E0F2FE; --accent-ink:#075985; --spark:#0284C7;
+    --accent:#0369A1; --accent-soft:#E0F2FE; --accent-ink:#075985; --spark:#0EA5E9;
     --ok:#2C7757; --ok-soft:#E1F0E8;
     --warn:#8D6211; --warn-soft:#F5EBD6;
     --crit:#B0402F; --crit-soft:#F6E3DF;
@@ -38,10 +38,10 @@
     --shadow:0 1px 2px rgba(11,15,23,.05),0 8px 28px rgba(11,15,23,.08);
   }
   :root[data-theme="dark"]{
-    --ground:#0B0F17; --surface:#121926; --surface-2:#182131;
+    --ground:#0C0F16; --surface:#121926; --surface-2:#182131;
     --ink:#E2E8F0; --muted:#94A3B8; --faint:#66768C;
     --line:#1E293B; --line-strong:#2C3A4F;
-    --accent:#38BDF8; --accent-soft:#0C2A3D; --accent-ink:#7DD3FC; --spark:#38BDF8;
+    --accent:#38BDF8; --accent-soft:#0C2A3D; --accent-ink:#7DD3FC; --spark:#3EC4F8;
     --ok:#46B380; --ok-soft:#14291F;
     --warn:#D9A544; --warn-soft:#2E2412;
     --crit:#E06A5E; --crit-soft:#331813;
@@ -123,6 +123,11 @@
   .sidebar{border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:2px;background:var(--surface)}
   .side-head{display:flex;align-items:center;justify-content:space-between;padding:2px 8px 12px}
   .logo{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px}
+  /* the logo's two drawings (decision 61): one shows, keyed on the same four states as the tokens */
+  .narvi-logo-dark{display:none}
+  @media (prefers-color-scheme: dark){.narvi-logo-light{display:none}.narvi-logo-dark{display:inline}}
+  :root[data-theme="light"] .narvi-logo-light{display:inline} :root[data-theme="light"] .narvi-logo-dark{display:none}
+  :root[data-theme="dark"] .narvi-logo-light{display:none} :root[data-theme="dark"] .narvi-logo-dark{display:inline}
   .newbtn{border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);
           border-radius:6px;padding:3px 10px;font-size:12px;font-weight:600;cursor:pointer}
   .newbtn:hover,.newbtn:focus-visible{border-color:var(--accent);color:var(--accent);outline:none}
@@ -582,6 +587,90 @@
   .specnote code{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
 </style>
 
+<!-- The logo's gradients, from the brand kit's transparent-light and transparent-dark horizontal logos
+     (docs/design/brand), defined once for every logo below. Zero-sized, not display:none: a gradient
+     under display:none does not paint in every browser. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="narvi-logo-light-outL" x1="100.0" y1="31.16" x2="38.26" y2="168.83" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="48%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="narvi-logo-light-outR" x1="100.0" y1="31.16" x2="161.74" y2="168.83" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="52%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#0B0F17"/>
+    </linearGradient>
+    <linearGradient id="narvi-logo-light-inL" x1="100.0" y1="48.45" x2="56.26" y2="153.89" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#64748B"/>
+      <stop offset="50%" stop-color="#475569"/>
+      <stop offset="100%" stop-color="#334155"/>
+    </linearGradient>
+    <linearGradient id="narvi-logo-light-inR" x1="100.0" y1="48.45" x2="143.74" y2="153.89" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#94A3B8"/>
+      <stop offset="55%" stop-color="#64748B"/>
+      <stop offset="100%" stop-color="#475569"/>
+    </linearGradient>
+    <linearGradient id="narvi-logo-light-footL" x1="58.42" y1="147.95" x2="38.26" y2="168.83" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#475569"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="narvi-logo-light-footR" x1="141.58" y1="147.95" x2="161.74" y2="168.83" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#64748B"/>
+      <stop offset="100%" stop-color="#0B0F17"/>
+    </linearGradient>
+    <linearGradient id="narvi-logo-light-star" x1="100.0" y1="85.49" x2="100.0" y2="145.25" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="narvi-logo-light-wm" x1="0" y1="0" x2="0" y2="51" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0B0F17"/>
+    </linearGradient>
+    <linearGradient id="narvi-logo-dark-outL" x1="100.0" y1="31.16" x2="38.26" y2="168.83" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="38%" stop-color="#F1F5F9"/>
+      <stop offset="72%" stop-color="#CBD6E1"/>
+      <stop offset="100%" stop-color="#B8C9D7"/>
+    </linearGradient>
+    <linearGradient id="narvi-logo-dark-outR" x1="100.0" y1="31.16" x2="161.74" y2="168.83" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E5EDF5"/>
+      <stop offset="32%" stop-color="#DCE5EE"/>
+      <stop offset="72%" stop-color="#B6C7D6"/>
+      <stop offset="100%" stop-color="#AEC1D0"/>
+    </linearGradient>
+    <linearGradient id="narvi-logo-dark-inL" x1="100.0" y1="48.45" x2="56.26" y2="153.89" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5B738A"/>
+      <stop offset="48%" stop-color="#6A839A"/>
+      <stop offset="82%" stop-color="#8FA7BC"/>
+      <stop offset="100%" stop-color="#A8BCCB"/>
+    </linearGradient>
+    <linearGradient id="narvi-logo-dark-inR" x1="100.0" y1="48.45" x2="143.74" y2="153.89" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5D768D"/>
+      <stop offset="48%" stop-color="#768FA5"/>
+      <stop offset="82%" stop-color="#9CB2C7"/>
+      <stop offset="100%" stop-color="#AFC2D0"/>
+    </linearGradient>
+    <linearGradient id="narvi-logo-dark-footL" x1="58.42" y1="147.95" x2="38.26" y2="168.83" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8399AE"/>
+      <stop offset="100%" stop-color="#566E85"/>
+    </linearGradient>
+    <linearGradient id="narvi-logo-dark-footR" x1="141.58" y1="147.95" x2="161.74" y2="168.83" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#899FB4"/>
+      <stop offset="100%" stop-color="#5D758C"/>
+    </linearGradient>
+    <linearGradient id="narvi-logo-dark-star" x1="100.0" y1="85.49" x2="100.0" y2="145.25" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3EC4F8"/>
+      <stop offset="100%" stop-color="#2BB5F2"/>
+    </linearGradient>
+    <linearGradient id="narvi-logo-dark-wm" x1="0" y1="0" x2="0" y2="51" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="52%" stop-color="#DCE5EC"/>
+      <stop offset="100%" stop-color="#C6D0DC"/>
+    </linearGradient>
+  </defs>
+</svg>
 <div class="wrap">
   <p class="eyebrow">UI redesign proposal · 21 views</p>
   <h1>The new UI, screen by screen</h1>
@@ -622,18 +711,46 @@
     <div class="view" id="v-shell">
       <header class="apphead">
         <span class="logo">
-          <svg role="img" aria-label="Narvi" width="82.3" height="20" viewBox="44 20 856.1 208">
-            <path fill="var(--ink)" d="M 44 228 L 44 104 A 84.0 84.0 0 0 1 212 104 L 212 228 L 184 228 L 184 104 L 171.9 69.17 L 147.66 48.0 L 108.34 48.0 L 84.1 69.17 L 72 104 L 72 228 Z"/>
-            <path fill="var(--spark)" d="M 128 75 Q 133.92 100.08 159 106 Q 133.92 111.92 128 137 Q 122.08 111.92 97 106 Q 122.08 100.08 128 75 Z"/>
-            <g fill="var(--ink)" fill-rule="evenodd" transform="translate(287 71.8) scale(2.9)">
-              <path d="M 0 36 L 0 0 L 5.4 0 L 22.6 26.8 L 22.6 0 L 28 0 L 28 36 L 22.6 36 L 5.4 9.2 L 5.4 36 Z"/>
-              <path d="M 66 0 L 82 36 L 76.1 36 L 72.3 27.2 L 59.7 27.2 L 55.9 36 L 50 36 L 66 0 Z M 66 7.8 L 61.7 22.2 L 70.3 22.2 Z"/>
-              <path d="M 104 0 L 119.5 0 C 126.8 0 131.5 4.2 131.5 10.6 C 131.5 15.8 128.3 19.6 123.1 20.8 L 132.2 36 L 125.9 36 L 117.4 21.4 L 109.4 21.4 L 109.4 36 L 104 36 Z M 109.4 5 L 109.4 16.5 L 119.1 16.5 C 123.5 16.5 126 14.2 126 10.7 C 126 7.2 123.5 5 119.1 5 Z"/>
-              <path d="M 152 0 L 158 0 L 168 28.4 L 178 0 L 184 0 L 170.7 36 L 165.3 36 Z"/>
-              <path d="M 206 0 L 211.4 0 L 211.4 36 L 206 36 Z"/>
+          <svg role="img" aria-label="Narvi" width="79.1" height="20" viewBox="38.26 31.16 544.415 137.67">
+            <g aria-hidden="true">
+              <g class="narvi-logo-light">
+                <path d="M 100.0 31.16 L 61.39 57.88 A 53.68 53.68 0 0 0 38.26 102.02 L 38.26 168.83 L 52.48 147.95 L 52.48 102.02 A 39.46 39.46 0 0 1 69.48 69.57 L 100.0 48.45 Z" fill="url(#narvi-logo-light-outL)"/>
+                <path d="M 100.0 31.16 L 138.61 57.88 A 53.68 53.68 0 0 1 161.74 102.02 L 161.74 168.83 L 147.52 147.95 L 147.52 102.02 A 39.46 39.46 0 0 0 130.52 69.57 L 100.0 48.45 Z" fill="url(#narvi-logo-light-outR)"/>
+                <path d="M 100.0 48.45 L 69.48 69.57 A 39.46 39.46 0 0 0 52.48 102.02 L 52.48 147.95 L 64.0 153.89 L 64.0 102.02 A 27.94 27.94 0 0 1 76.04 79.04 L 100.0 62.46 Z" fill="url(#narvi-logo-light-inL)"/>
+                <path d="M 100.0 48.45 L 130.52 69.57 A 39.46 39.46 0 0 1 147.52 102.02 L 147.52 147.95 L 136.0 153.89 L 136.0 102.02 A 27.94 27.94 0 0 0 123.96 79.04 L 100.0 62.46 Z" fill="url(#narvi-logo-light-inR)"/>
+                <path d="M 38.26 168.83 L 52.48 147.95 L 64.0 153.89 Z" fill="url(#narvi-logo-light-footL)"/>
+                <path d="M 161.74 168.83 L 147.52 147.95 L 136.0 153.89 Z" fill="url(#narvi-logo-light-footR)"/>
+                <path d="M 100.0 85.49 Q 104.63 110.44 126.46 115.37 Q 104.63 120.3 100.0 145.25 Q 95.37 120.3 73.54 115.37 Q 95.37 110.44 100.0 85.49 Z" fill="url(#narvi-logo-light-star)"/>
+                <path d="M 100.0 100.61 Q 102.65 112.86 112.6 115.37 Q 102.65 117.88 100.0 130.13 Q 97.35 117.88 87.4 115.37 Q 97.35 112.86 100.0 100.61 Z" fill="#BAE6FD"/>
+                <g transform="translate(204, 58.7) scale(1.62)" fill="url(#narvi-logo-light-wm)">
+                  <path d="M 0 51 L 0 0 L 12 0 L 35.25 31.25 L 35.25 0 L 46.5 0 L 46.5 51 L 35 51 L 11.25 19.25 L 11.25 51 Z" fill-rule="evenodd"/>
+                  <path d="M 74 0 L 87 0 L 108 51 L 95.5 51 L 91.2 40.25 L 69.8 40.25 L 65.5 51 L 53 51 Z M 80.5 12.25 L 73.2 32.25 L 87.8 32.25 Z" fill-rule="evenodd"/>
+                  <path d="M 114.75 0 L 137.5 0 C 149.8 0 157.0 6.5 157.0 16.8 C 157.0 24.8 152.3 30.8 144.4 33.0 L 158.5 51 L 144.8 51 L 132.5 34.8 L 126.0 34.8 L 126.0 51 L 114.75 51 Z M 126.0 9.75 L 126.0 26.25 L 136.8 26.25 C 142.4 26.25 145.6 22.8 145.6 18.0 C 145.6 13.2 142.4 9.75 136.8 9.75 Z" fill-rule="evenodd"/>
+                  <path d="M 162.25 0 L 174.8 0 L 188.6 37.25 L 202.4 0 L 215.0 0 L 195.25 51 L 182.0 51 Z" fill-rule="evenodd"/>
+                  <path d="M 222.25 0 L 233.75 0 L 233.75 51 L 222.25 51 Z" fill-rule="evenodd"/>
+                </g>
+              </g>
+              <g class="narvi-logo-dark">
+                <path d="M 100.0 31.16 L 61.39 57.88 A 53.68 53.68 0 0 0 38.26 102.02 L 38.26 168.83 L 52.48 147.95 L 52.48 102.02 A 39.46 39.46 0 0 1 69.48 69.57 L 100.0 48.45 Z" fill="url(#narvi-logo-dark-outL)"/>
+                <path d="M 100.0 31.16 L 138.61 57.88 A 53.68 53.68 0 0 1 161.74 102.02 L 161.74 168.83 L 147.52 147.95 L 147.52 102.02 A 39.46 39.46 0 0 0 130.52 69.57 L 100.0 48.45 Z" fill="url(#narvi-logo-dark-outR)"/>
+                <path d="M 100.0 48.45 L 69.48 69.57 A 39.46 39.46 0 0 0 52.48 102.02 L 52.48 147.95 L 64.0 153.89 L 64.0 102.02 A 27.94 27.94 0 0 1 76.04 79.04 L 100.0 62.46 Z" fill="url(#narvi-logo-dark-inL)"/>
+                <path d="M 100.0 48.45 L 130.52 69.57 A 39.46 39.46 0 0 1 147.52 102.02 L 147.52 147.95 L 136.0 153.89 L 136.0 102.02 A 27.94 27.94 0 0 0 123.96 79.04 L 100.0 62.46 Z" fill="url(#narvi-logo-dark-inR)"/>
+                <path d="M 38.26 168.83 L 52.48 147.95 L 64.0 153.89 Z" fill="url(#narvi-logo-dark-footL)"/>
+                <path d="M 161.74 168.83 L 147.52 147.95 L 136.0 153.89 Z" fill="url(#narvi-logo-dark-footR)"/>
+                <path d="M 100.0 85.49 Q 104.63 110.44 126.46 115.37 Q 104.63 120.3 100.0 145.25 Q 95.37 120.3 73.54 115.37 Q 95.37 110.44 100.0 85.49 Z" fill="url(#narvi-logo-dark-star)"/>
+                <path d="M 100.0 100.61 Q 102.65 112.86 112.6 115.37 Q 102.65 117.88 100.0 130.13 Q 97.35 117.88 87.4 115.37 Q 97.35 112.86 100.0 100.61 Z" fill="#E0F2FE"/>
+                <g transform="translate(204, 58.7) scale(1.62)" fill="url(#narvi-logo-dark-wm)">
+                  <path d="M 0 51 L 0 0 L 12 0 L 35.25 31.25 L 35.25 0 L 46.5 0 L 46.5 51 L 35 51 L 11.25 19.25 L 11.25 51 Z" fill-rule="evenodd"/>
+                  <path d="M 74 0 L 87 0 L 108 51 L 95.5 51 L 91.2 40.25 L 69.8 40.25 L 65.5 51 L 53 51 Z M 80.5 12.25 L 73.2 32.25 L 87.8 32.25 Z" fill-rule="evenodd"/>
+                  <path d="M 114.75 0 L 137.5 0 C 149.8 0 157.0 6.5 157.0 16.8 C 157.0 24.8 152.3 30.8 144.4 33.0 L 158.5 51 L 144.8 51 L 132.5 34.8 L 126.0 34.8 L 126.0 51 L 114.75 51 Z M 126.0 9.75 L 126.0 26.25 L 136.8 26.25 C 142.4 26.25 145.6 22.8 145.6 18.0 C 145.6 13.2 142.4 9.75 136.8 9.75 Z" fill-rule="evenodd"/>
+                  <path d="M 162.25 0 L 174.8 0 L 188.6 37.25 L 202.4 0 L 215.0 0 L 195.25 51 L 182.0 51 Z" fill-rule="evenodd"/>
+                  <path d="M 222.25 0 L 233.75 0 L 233.75 51 L 222.25 51 Z" fill-rule="evenodd"/>
+                </g>
+              </g>
             </g>
           </svg>
           <span class="mk" title="Decision 42">42</span>
+          <span class="mk" title="Decision 61">61</span>
         </span>
         <nav class="appnav" aria-label="Main">
           <a href="#" onclick="return false" class="on" aria-current="page">Home</a>
@@ -1201,15 +1318,42 @@
     <div class="sharepg">
       <header class="sharehead">
         <span class="logo">
-          <svg role="img" aria-label="Narvi" width="82.3" height="20" viewBox="44 20 856.1 208">
-            <path fill="var(--ink)" d="M 44 228 L 44 104 A 84.0 84.0 0 0 1 212 104 L 212 228 L 184 228 L 184 104 L 171.9 69.17 L 147.66 48.0 L 108.34 48.0 L 84.1 69.17 L 72 104 L 72 228 Z"/>
-            <path fill="var(--spark)" d="M 128 75 Q 133.92 100.08 159 106 Q 133.92 111.92 128 137 Q 122.08 111.92 97 106 Q 122.08 100.08 128 75 Z"/>
-            <g fill="var(--ink)" fill-rule="evenodd" transform="translate(287 71.8) scale(2.9)">
-              <path d="M 0 36 L 0 0 L 5.4 0 L 22.6 26.8 L 22.6 0 L 28 0 L 28 36 L 22.6 36 L 5.4 9.2 L 5.4 36 Z"/>
-              <path d="M 66 0 L 82 36 L 76.1 36 L 72.3 27.2 L 59.7 27.2 L 55.9 36 L 50 36 L 66 0 Z M 66 7.8 L 61.7 22.2 L 70.3 22.2 Z"/>
-              <path d="M 104 0 L 119.5 0 C 126.8 0 131.5 4.2 131.5 10.6 C 131.5 15.8 128.3 19.6 123.1 20.8 L 132.2 36 L 125.9 36 L 117.4 21.4 L 109.4 21.4 L 109.4 36 L 104 36 Z M 109.4 5 L 109.4 16.5 L 119.1 16.5 C 123.5 16.5 126 14.2 126 10.7 C 126 7.2 123.5 5 119.1 5 Z"/>
-              <path d="M 152 0 L 158 0 L 168 28.4 L 178 0 L 184 0 L 170.7 36 L 165.3 36 Z"/>
-              <path d="M 206 0 L 211.4 0 L 211.4 36 L 206 36 Z"/>
+          <svg role="img" aria-label="Narvi" width="79.1" height="20" viewBox="38.26 31.16 544.415 137.67">
+            <g aria-hidden="true">
+              <g class="narvi-logo-light">
+                <path d="M 100.0 31.16 L 61.39 57.88 A 53.68 53.68 0 0 0 38.26 102.02 L 38.26 168.83 L 52.48 147.95 L 52.48 102.02 A 39.46 39.46 0 0 1 69.48 69.57 L 100.0 48.45 Z" fill="url(#narvi-logo-light-outL)"/>
+                <path d="M 100.0 31.16 L 138.61 57.88 A 53.68 53.68 0 0 1 161.74 102.02 L 161.74 168.83 L 147.52 147.95 L 147.52 102.02 A 39.46 39.46 0 0 0 130.52 69.57 L 100.0 48.45 Z" fill="url(#narvi-logo-light-outR)"/>
+                <path d="M 100.0 48.45 L 69.48 69.57 A 39.46 39.46 0 0 0 52.48 102.02 L 52.48 147.95 L 64.0 153.89 L 64.0 102.02 A 27.94 27.94 0 0 1 76.04 79.04 L 100.0 62.46 Z" fill="url(#narvi-logo-light-inL)"/>
+                <path d="M 100.0 48.45 L 130.52 69.57 A 39.46 39.46 0 0 1 147.52 102.02 L 147.52 147.95 L 136.0 153.89 L 136.0 102.02 A 27.94 27.94 0 0 0 123.96 79.04 L 100.0 62.46 Z" fill="url(#narvi-logo-light-inR)"/>
+                <path d="M 38.26 168.83 L 52.48 147.95 L 64.0 153.89 Z" fill="url(#narvi-logo-light-footL)"/>
+                <path d="M 161.74 168.83 L 147.52 147.95 L 136.0 153.89 Z" fill="url(#narvi-logo-light-footR)"/>
+                <path d="M 100.0 85.49 Q 104.63 110.44 126.46 115.37 Q 104.63 120.3 100.0 145.25 Q 95.37 120.3 73.54 115.37 Q 95.37 110.44 100.0 85.49 Z" fill="url(#narvi-logo-light-star)"/>
+                <path d="M 100.0 100.61 Q 102.65 112.86 112.6 115.37 Q 102.65 117.88 100.0 130.13 Q 97.35 117.88 87.4 115.37 Q 97.35 112.86 100.0 100.61 Z" fill="#BAE6FD"/>
+                <g transform="translate(204, 58.7) scale(1.62)" fill="url(#narvi-logo-light-wm)">
+                  <path d="M 0 51 L 0 0 L 12 0 L 35.25 31.25 L 35.25 0 L 46.5 0 L 46.5 51 L 35 51 L 11.25 19.25 L 11.25 51 Z" fill-rule="evenodd"/>
+                  <path d="M 74 0 L 87 0 L 108 51 L 95.5 51 L 91.2 40.25 L 69.8 40.25 L 65.5 51 L 53 51 Z M 80.5 12.25 L 73.2 32.25 L 87.8 32.25 Z" fill-rule="evenodd"/>
+                  <path d="M 114.75 0 L 137.5 0 C 149.8 0 157.0 6.5 157.0 16.8 C 157.0 24.8 152.3 30.8 144.4 33.0 L 158.5 51 L 144.8 51 L 132.5 34.8 L 126.0 34.8 L 126.0 51 L 114.75 51 Z M 126.0 9.75 L 126.0 26.25 L 136.8 26.25 C 142.4 26.25 145.6 22.8 145.6 18.0 C 145.6 13.2 142.4 9.75 136.8 9.75 Z" fill-rule="evenodd"/>
+                  <path d="M 162.25 0 L 174.8 0 L 188.6 37.25 L 202.4 0 L 215.0 0 L 195.25 51 L 182.0 51 Z" fill-rule="evenodd"/>
+                  <path d="M 222.25 0 L 233.75 0 L 233.75 51 L 222.25 51 Z" fill-rule="evenodd"/>
+                </g>
+              </g>
+              <g class="narvi-logo-dark">
+                <path d="M 100.0 31.16 L 61.39 57.88 A 53.68 53.68 0 0 0 38.26 102.02 L 38.26 168.83 L 52.48 147.95 L 52.48 102.02 A 39.46 39.46 0 0 1 69.48 69.57 L 100.0 48.45 Z" fill="url(#narvi-logo-dark-outL)"/>
+                <path d="M 100.0 31.16 L 138.61 57.88 A 53.68 53.68 0 0 1 161.74 102.02 L 161.74 168.83 L 147.52 147.95 L 147.52 102.02 A 39.46 39.46 0 0 0 130.52 69.57 L 100.0 48.45 Z" fill="url(#narvi-logo-dark-outR)"/>
+                <path d="M 100.0 48.45 L 69.48 69.57 A 39.46 39.46 0 0 0 52.48 102.02 L 52.48 147.95 L 64.0 153.89 L 64.0 102.02 A 27.94 27.94 0 0 1 76.04 79.04 L 100.0 62.46 Z" fill="url(#narvi-logo-dark-inL)"/>
+                <path d="M 100.0 48.45 L 130.52 69.57 A 39.46 39.46 0 0 1 147.52 102.02 L 147.52 147.95 L 136.0 153.89 L 136.0 102.02 A 27.94 27.94 0 0 0 123.96 79.04 L 100.0 62.46 Z" fill="url(#narvi-logo-dark-inR)"/>
+                <path d="M 38.26 168.83 L 52.48 147.95 L 64.0 153.89 Z" fill="url(#narvi-logo-dark-footL)"/>
+                <path d="M 161.74 168.83 L 147.52 147.95 L 136.0 153.89 Z" fill="url(#narvi-logo-dark-footR)"/>
+                <path d="M 100.0 85.49 Q 104.63 110.44 126.46 115.37 Q 104.63 120.3 100.0 145.25 Q 95.37 120.3 73.54 115.37 Q 95.37 110.44 100.0 85.49 Z" fill="url(#narvi-logo-dark-star)"/>
+                <path d="M 100.0 100.61 Q 102.65 112.86 112.6 115.37 Q 102.65 117.88 100.0 130.13 Q 97.35 117.88 87.4 115.37 Q 97.35 112.86 100.0 100.61 Z" fill="#E0F2FE"/>
+                <g transform="translate(204, 58.7) scale(1.62)" fill="url(#narvi-logo-dark-wm)">
+                  <path d="M 0 51 L 0 0 L 12 0 L 35.25 31.25 L 35.25 0 L 46.5 0 L 46.5 51 L 35 51 L 11.25 19.25 L 11.25 51 Z" fill-rule="evenodd"/>
+                  <path d="M 74 0 L 87 0 L 108 51 L 95.5 51 L 91.2 40.25 L 69.8 40.25 L 65.5 51 L 53 51 Z M 80.5 12.25 L 73.2 32.25 L 87.8 32.25 Z" fill-rule="evenodd"/>
+                  <path d="M 114.75 0 L 137.5 0 C 149.8 0 157.0 6.5 157.0 16.8 C 157.0 24.8 152.3 30.8 144.4 33.0 L 158.5 51 L 144.8 51 L 132.5 34.8 L 126.0 34.8 L 126.0 51 L 114.75 51 Z M 126.0 9.75 L 126.0 26.25 L 136.8 26.25 C 142.4 26.25 145.6 22.8 145.6 18.0 C 145.6 13.2 142.4 9.75 136.8 9.75 Z" fill-rule="evenodd"/>
+                  <path d="M 162.25 0 L 174.8 0 L 188.6 37.25 L 202.4 0 L 215.0 0 L 195.25 51 L 182.0 51 Z" fill-rule="evenodd"/>
+                  <path d="M 222.25 0 L 233.75 0 L 233.75 51 L 222.25 51 Z" fill-rule="evenodd"/>
+                </g>
+              </g>
             </g>
           </svg>
         </span>
@@ -1273,15 +1417,42 @@
       <div class="gone">
         <div class="authcard">
           <span class="logo">
-            <svg role="img" aria-label="Narvi" width="98.8" height="24" viewBox="44 20 856.1 208">
-              <path fill="var(--ink)" d="M 44 228 L 44 104 A 84.0 84.0 0 0 1 212 104 L 212 228 L 184 228 L 184 104 L 171.9 69.17 L 147.66 48.0 L 108.34 48.0 L 84.1 69.17 L 72 104 L 72 228 Z"/>
-              <path fill="var(--spark)" d="M 128 75 Q 133.92 100.08 159 106 Q 133.92 111.92 128 137 Q 122.08 111.92 97 106 Q 122.08 100.08 128 75 Z"/>
-              <g fill="var(--ink)" fill-rule="evenodd" transform="translate(287 71.8) scale(2.9)">
-                <path d="M 0 36 L 0 0 L 5.4 0 L 22.6 26.8 L 22.6 0 L 28 0 L 28 36 L 22.6 36 L 5.4 9.2 L 5.4 36 Z"/>
-                <path d="M 66 0 L 82 36 L 76.1 36 L 72.3 27.2 L 59.7 27.2 L 55.9 36 L 50 36 L 66 0 Z M 66 7.8 L 61.7 22.2 L 70.3 22.2 Z"/>
-                <path d="M 104 0 L 119.5 0 C 126.8 0 131.5 4.2 131.5 10.6 C 131.5 15.8 128.3 19.6 123.1 20.8 L 132.2 36 L 125.9 36 L 117.4 21.4 L 109.4 21.4 L 109.4 36 L 104 36 Z M 109.4 5 L 109.4 16.5 L 119.1 16.5 C 123.5 16.5 126 14.2 126 10.7 C 126 7.2 123.5 5 119.1 5 Z"/>
-                <path d="M 152 0 L 158 0 L 168 28.4 L 178 0 L 184 0 L 170.7 36 L 165.3 36 Z"/>
-                <path d="M 206 0 L 211.4 0 L 211.4 36 L 206 36 Z"/>
+            <svg role="img" aria-label="Narvi" width="94.9" height="24" viewBox="38.26 31.16 544.415 137.67">
+              <g aria-hidden="true">
+                <g class="narvi-logo-light">
+                  <path d="M 100.0 31.16 L 61.39 57.88 A 53.68 53.68 0 0 0 38.26 102.02 L 38.26 168.83 L 52.48 147.95 L 52.48 102.02 A 39.46 39.46 0 0 1 69.48 69.57 L 100.0 48.45 Z" fill="url(#narvi-logo-light-outL)"/>
+                  <path d="M 100.0 31.16 L 138.61 57.88 A 53.68 53.68 0 0 1 161.74 102.02 L 161.74 168.83 L 147.52 147.95 L 147.52 102.02 A 39.46 39.46 0 0 0 130.52 69.57 L 100.0 48.45 Z" fill="url(#narvi-logo-light-outR)"/>
+                  <path d="M 100.0 48.45 L 69.48 69.57 A 39.46 39.46 0 0 0 52.48 102.02 L 52.48 147.95 L 64.0 153.89 L 64.0 102.02 A 27.94 27.94 0 0 1 76.04 79.04 L 100.0 62.46 Z" fill="url(#narvi-logo-light-inL)"/>
+                  <path d="M 100.0 48.45 L 130.52 69.57 A 39.46 39.46 0 0 1 147.52 102.02 L 147.52 147.95 L 136.0 153.89 L 136.0 102.02 A 27.94 27.94 0 0 0 123.96 79.04 L 100.0 62.46 Z" fill="url(#narvi-logo-light-inR)"/>
+                  <path d="M 38.26 168.83 L 52.48 147.95 L 64.0 153.89 Z" fill="url(#narvi-logo-light-footL)"/>
+                  <path d="M 161.74 168.83 L 147.52 147.95 L 136.0 153.89 Z" fill="url(#narvi-logo-light-footR)"/>
+                  <path d="M 100.0 85.49 Q 104.63 110.44 126.46 115.37 Q 104.63 120.3 100.0 145.25 Q 95.37 120.3 73.54 115.37 Q 95.37 110.44 100.0 85.49 Z" fill="url(#narvi-logo-light-star)"/>
+                  <path d="M 100.0 100.61 Q 102.65 112.86 112.6 115.37 Q 102.65 117.88 100.0 130.13 Q 97.35 117.88 87.4 115.37 Q 97.35 112.86 100.0 100.61 Z" fill="#BAE6FD"/>
+                  <g transform="translate(204, 58.7) scale(1.62)" fill="url(#narvi-logo-light-wm)">
+                    <path d="M 0 51 L 0 0 L 12 0 L 35.25 31.25 L 35.25 0 L 46.5 0 L 46.5 51 L 35 51 L 11.25 19.25 L 11.25 51 Z" fill-rule="evenodd"/>
+                    <path d="M 74 0 L 87 0 L 108 51 L 95.5 51 L 91.2 40.25 L 69.8 40.25 L 65.5 51 L 53 51 Z M 80.5 12.25 L 73.2 32.25 L 87.8 32.25 Z" fill-rule="evenodd"/>
+                    <path d="M 114.75 0 L 137.5 0 C 149.8 0 157.0 6.5 157.0 16.8 C 157.0 24.8 152.3 30.8 144.4 33.0 L 158.5 51 L 144.8 51 L 132.5 34.8 L 126.0 34.8 L 126.0 51 L 114.75 51 Z M 126.0 9.75 L 126.0 26.25 L 136.8 26.25 C 142.4 26.25 145.6 22.8 145.6 18.0 C 145.6 13.2 142.4 9.75 136.8 9.75 Z" fill-rule="evenodd"/>
+                    <path d="M 162.25 0 L 174.8 0 L 188.6 37.25 L 202.4 0 L 215.0 0 L 195.25 51 L 182.0 51 Z" fill-rule="evenodd"/>
+                    <path d="M 222.25 0 L 233.75 0 L 233.75 51 L 222.25 51 Z" fill-rule="evenodd"/>
+                  </g>
+                </g>
+                <g class="narvi-logo-dark">
+                  <path d="M 100.0 31.16 L 61.39 57.88 A 53.68 53.68 0 0 0 38.26 102.02 L 38.26 168.83 L 52.48 147.95 L 52.48 102.02 A 39.46 39.46 0 0 1 69.48 69.57 L 100.0 48.45 Z" fill="url(#narvi-logo-dark-outL)"/>
+                  <path d="M 100.0 31.16 L 138.61 57.88 A 53.68 53.68 0 0 1 161.74 102.02 L 161.74 168.83 L 147.52 147.95 L 147.52 102.02 A 39.46 39.46 0 0 0 130.52 69.57 L 100.0 48.45 Z" fill="url(#narvi-logo-dark-outR)"/>
+                  <path d="M 100.0 48.45 L 69.48 69.57 A 39.46 39.46 0 0 0 52.48 102.02 L 52.48 147.95 L 64.0 153.89 L 64.0 102.02 A 27.94 27.94 0 0 1 76.04 79.04 L 100.0 62.46 Z" fill="url(#narvi-logo-dark-inL)"/>
+                  <path d="M 100.0 48.45 L 130.52 69.57 A 39.46 39.46 0 0 1 147.52 102.02 L 147.52 147.95 L 136.0 153.89 L 136.0 102.02 A 27.94 27.94 0 0 0 123.96 79.04 L 100.0 62.46 Z" fill="url(#narvi-logo-dark-inR)"/>
+                  <path d="M 38.26 168.83 L 52.48 147.95 L 64.0 153.89 Z" fill="url(#narvi-logo-dark-footL)"/>
+                  <path d="M 161.74 168.83 L 147.52 147.95 L 136.0 153.89 Z" fill="url(#narvi-logo-dark-footR)"/>
+                  <path d="M 100.0 85.49 Q 104.63 110.44 126.46 115.37 Q 104.63 120.3 100.0 145.25 Q 95.37 120.3 73.54 115.37 Q 95.37 110.44 100.0 85.49 Z" fill="url(#narvi-logo-dark-star)"/>
+                  <path d="M 100.0 100.61 Q 102.65 112.86 112.6 115.37 Q 102.65 117.88 100.0 130.13 Q 97.35 117.88 87.4 115.37 Q 97.35 112.86 100.0 100.61 Z" fill="#E0F2FE"/>
+                  <g transform="translate(204, 58.7) scale(1.62)" fill="url(#narvi-logo-dark-wm)">
+                    <path d="M 0 51 L 0 0 L 12 0 L 35.25 31.25 L 35.25 0 L 46.5 0 L 46.5 51 L 35 51 L 11.25 19.25 L 11.25 51 Z" fill-rule="evenodd"/>
+                    <path d="M 74 0 L 87 0 L 108 51 L 95.5 51 L 91.2 40.25 L 69.8 40.25 L 65.5 51 L 53 51 Z M 80.5 12.25 L 73.2 32.25 L 87.8 32.25 Z" fill-rule="evenodd"/>
+                    <path d="M 114.75 0 L 137.5 0 C 149.8 0 157.0 6.5 157.0 16.8 C 157.0 24.8 152.3 30.8 144.4 33.0 L 158.5 51 L 144.8 51 L 132.5 34.8 L 126.0 34.8 L 126.0 51 L 114.75 51 Z M 126.0 9.75 L 126.0 26.25 L 136.8 26.25 C 142.4 26.25 145.6 22.8 145.6 18.0 C 145.6 13.2 142.4 9.75 136.8 9.75 Z" fill-rule="evenodd"/>
+                    <path d="M 162.25 0 L 174.8 0 L 188.6 37.25 L 202.4 0 L 215.0 0 L 195.25 51 L 182.0 51 Z" fill-rule="evenodd"/>
+                    <path d="M 222.25 0 L 233.75 0 L 233.75 51 L 222.25 51 Z" fill-rule="evenodd"/>
+                  </g>
+                </g>
               </g>
             </svg>
           </span>
@@ -2565,15 +2736,42 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
     <div class="signin">
       <div class="authcard">
         <span class="logo">
-          <svg role="img" aria-label="Narvi" width="148.2" height="36" viewBox="44 20 856.1 208">
-            <path fill="var(--ink)" d="M 44 228 L 44 104 A 84.0 84.0 0 0 1 212 104 L 212 228 L 184 228 L 184 104 L 171.9 69.17 L 147.66 48.0 L 108.34 48.0 L 84.1 69.17 L 72 104 L 72 228 Z"/>
-            <path fill="var(--spark)" d="M 128 75 Q 133.92 100.08 159 106 Q 133.92 111.92 128 137 Q 122.08 111.92 97 106 Q 122.08 100.08 128 75 Z"/>
-            <g fill="var(--ink)" fill-rule="evenodd" transform="translate(287 71.8) scale(2.9)">
-              <path d="M 0 36 L 0 0 L 5.4 0 L 22.6 26.8 L 22.6 0 L 28 0 L 28 36 L 22.6 36 L 5.4 9.2 L 5.4 36 Z"/>
-              <path d="M 66 0 L 82 36 L 76.1 36 L 72.3 27.2 L 59.7 27.2 L 55.9 36 L 50 36 L 66 0 Z M 66 7.8 L 61.7 22.2 L 70.3 22.2 Z"/>
-              <path d="M 104 0 L 119.5 0 C 126.8 0 131.5 4.2 131.5 10.6 C 131.5 15.8 128.3 19.6 123.1 20.8 L 132.2 36 L 125.9 36 L 117.4 21.4 L 109.4 21.4 L 109.4 36 L 104 36 Z M 109.4 5 L 109.4 16.5 L 119.1 16.5 C 123.5 16.5 126 14.2 126 10.7 C 126 7.2 123.5 5 119.1 5 Z"/>
-              <path d="M 152 0 L 158 0 L 168 28.4 L 178 0 L 184 0 L 170.7 36 L 165.3 36 Z"/>
-              <path d="M 206 0 L 211.4 0 L 211.4 36 L 206 36 Z"/>
+          <svg role="img" aria-label="Narvi" width="142.4" height="36" viewBox="38.26 31.16 544.415 137.67">
+            <g aria-hidden="true">
+              <g class="narvi-logo-light">
+                <path d="M 100.0 31.16 L 61.39 57.88 A 53.68 53.68 0 0 0 38.26 102.02 L 38.26 168.83 L 52.48 147.95 L 52.48 102.02 A 39.46 39.46 0 0 1 69.48 69.57 L 100.0 48.45 Z" fill="url(#narvi-logo-light-outL)"/>
+                <path d="M 100.0 31.16 L 138.61 57.88 A 53.68 53.68 0 0 1 161.74 102.02 L 161.74 168.83 L 147.52 147.95 L 147.52 102.02 A 39.46 39.46 0 0 0 130.52 69.57 L 100.0 48.45 Z" fill="url(#narvi-logo-light-outR)"/>
+                <path d="M 100.0 48.45 L 69.48 69.57 A 39.46 39.46 0 0 0 52.48 102.02 L 52.48 147.95 L 64.0 153.89 L 64.0 102.02 A 27.94 27.94 0 0 1 76.04 79.04 L 100.0 62.46 Z" fill="url(#narvi-logo-light-inL)"/>
+                <path d="M 100.0 48.45 L 130.52 69.57 A 39.46 39.46 0 0 1 147.52 102.02 L 147.52 147.95 L 136.0 153.89 L 136.0 102.02 A 27.94 27.94 0 0 0 123.96 79.04 L 100.0 62.46 Z" fill="url(#narvi-logo-light-inR)"/>
+                <path d="M 38.26 168.83 L 52.48 147.95 L 64.0 153.89 Z" fill="url(#narvi-logo-light-footL)"/>
+                <path d="M 161.74 168.83 L 147.52 147.95 L 136.0 153.89 Z" fill="url(#narvi-logo-light-footR)"/>
+                <path d="M 100.0 85.49 Q 104.63 110.44 126.46 115.37 Q 104.63 120.3 100.0 145.25 Q 95.37 120.3 73.54 115.37 Q 95.37 110.44 100.0 85.49 Z" fill="url(#narvi-logo-light-star)"/>
+                <path d="M 100.0 100.61 Q 102.65 112.86 112.6 115.37 Q 102.65 117.88 100.0 130.13 Q 97.35 117.88 87.4 115.37 Q 97.35 112.86 100.0 100.61 Z" fill="#BAE6FD"/>
+                <g transform="translate(204, 58.7) scale(1.62)" fill="url(#narvi-logo-light-wm)">
+                  <path d="M 0 51 L 0 0 L 12 0 L 35.25 31.25 L 35.25 0 L 46.5 0 L 46.5 51 L 35 51 L 11.25 19.25 L 11.25 51 Z" fill-rule="evenodd"/>
+                  <path d="M 74 0 L 87 0 L 108 51 L 95.5 51 L 91.2 40.25 L 69.8 40.25 L 65.5 51 L 53 51 Z M 80.5 12.25 L 73.2 32.25 L 87.8 32.25 Z" fill-rule="evenodd"/>
+                  <path d="M 114.75 0 L 137.5 0 C 149.8 0 157.0 6.5 157.0 16.8 C 157.0 24.8 152.3 30.8 144.4 33.0 L 158.5 51 L 144.8 51 L 132.5 34.8 L 126.0 34.8 L 126.0 51 L 114.75 51 Z M 126.0 9.75 L 126.0 26.25 L 136.8 26.25 C 142.4 26.25 145.6 22.8 145.6 18.0 C 145.6 13.2 142.4 9.75 136.8 9.75 Z" fill-rule="evenodd"/>
+                  <path d="M 162.25 0 L 174.8 0 L 188.6 37.25 L 202.4 0 L 215.0 0 L 195.25 51 L 182.0 51 Z" fill-rule="evenodd"/>
+                  <path d="M 222.25 0 L 233.75 0 L 233.75 51 L 222.25 51 Z" fill-rule="evenodd"/>
+                </g>
+              </g>
+              <g class="narvi-logo-dark">
+                <path d="M 100.0 31.16 L 61.39 57.88 A 53.68 53.68 0 0 0 38.26 102.02 L 38.26 168.83 L 52.48 147.95 L 52.48 102.02 A 39.46 39.46 0 0 1 69.48 69.57 L 100.0 48.45 Z" fill="url(#narvi-logo-dark-outL)"/>
+                <path d="M 100.0 31.16 L 138.61 57.88 A 53.68 53.68 0 0 1 161.74 102.02 L 161.74 168.83 L 147.52 147.95 L 147.52 102.02 A 39.46 39.46 0 0 0 130.52 69.57 L 100.0 48.45 Z" fill="url(#narvi-logo-dark-outR)"/>
+                <path d="M 100.0 48.45 L 69.48 69.57 A 39.46 39.46 0 0 0 52.48 102.02 L 52.48 147.95 L 64.0 153.89 L 64.0 102.02 A 27.94 27.94 0 0 1 76.04 79.04 L 100.0 62.46 Z" fill="url(#narvi-logo-dark-inL)"/>
+                <path d="M 100.0 48.45 L 130.52 69.57 A 39.46 39.46 0 0 1 147.52 102.02 L 147.52 147.95 L 136.0 153.89 L 136.0 102.02 A 27.94 27.94 0 0 0 123.96 79.04 L 100.0 62.46 Z" fill="url(#narvi-logo-dark-inR)"/>
+                <path d="M 38.26 168.83 L 52.48 147.95 L 64.0 153.89 Z" fill="url(#narvi-logo-dark-footL)"/>
+                <path d="M 161.74 168.83 L 147.52 147.95 L 136.0 153.89 Z" fill="url(#narvi-logo-dark-footR)"/>
+                <path d="M 100.0 85.49 Q 104.63 110.44 126.46 115.37 Q 104.63 120.3 100.0 145.25 Q 95.37 120.3 73.54 115.37 Q 95.37 110.44 100.0 85.49 Z" fill="url(#narvi-logo-dark-star)"/>
+                <path d="M 100.0 100.61 Q 102.65 112.86 112.6 115.37 Q 102.65 117.88 100.0 130.13 Q 97.35 117.88 87.4 115.37 Q 97.35 112.86 100.0 100.61 Z" fill="#E0F2FE"/>
+                <g transform="translate(204, 58.7) scale(1.62)" fill="url(#narvi-logo-dark-wm)">
+                  <path d="M 0 51 L 0 0 L 12 0 L 35.25 31.25 L 35.25 0 L 46.5 0 L 46.5 51 L 35 51 L 11.25 19.25 L 11.25 51 Z" fill-rule="evenodd"/>
+                  <path d="M 74 0 L 87 0 L 108 51 L 95.5 51 L 91.2 40.25 L 69.8 40.25 L 65.5 51 L 53 51 Z M 80.5 12.25 L 73.2 32.25 L 87.8 32.25 Z" fill-rule="evenodd"/>
+                  <path d="M 114.75 0 L 137.5 0 C 149.8 0 157.0 6.5 157.0 16.8 C 157.0 24.8 152.3 30.8 144.4 33.0 L 158.5 51 L 144.8 51 L 132.5 34.8 L 126.0 34.8 L 126.0 51 L 114.75 51 Z M 126.0 9.75 L 126.0 26.25 L 136.8 26.25 C 142.4 26.25 145.6 22.8 145.6 18.0 C 145.6 13.2 142.4 9.75 136.8 9.75 Z" fill-rule="evenodd"/>
+                  <path d="M 162.25 0 L 174.8 0 L 188.6 37.25 L 202.4 0 L 215.0 0 L 195.25 51 L 182.0 51 Z" fill-rule="evenodd"/>
+                  <path d="M 222.25 0 L 233.75 0 L 233.75 51 L 222.25 51 Z" fill-rule="evenodd"/>
+                </g>
+              </g>
             </g>
           </svg>
         </span>
@@ -2724,12 +2922,23 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
     <p class="sub">The UI takes its palette from the logo.</p>
     <div class="dgrid">
       <div class="dcard"><div class="dh"><span class="mk">42</span><b>One accent, and it is the logo's spark</b></div>
-        <p>The accent is the spark under the logo's keystone, and the grounds are the logo's own, so the brand
-        and the UI share one accent instead of two near-misses. The sky blue also keeps decision 1 honest:
+        <p>The accent is the sky blue of the spark under the logo's keystone, and the grounds are the logo's own, so
+        the brand and the UI share one accent instead of two near-misses. The sky blue also keeps decision 1 honest:
         <code>running</code> (accent) and <code>completed</code> (ok green) now sit two hues apart, where the
         old teal accent blurred them into one. In the light theme, anything that carries text uses
-        <code>#0369A1</code>: white on the spark's own <code>#0284C7</code> is 4.1:1, under AA's 4.5:1, so
-        that shade stays in the logo alone.</p></div>
+        <code>#0369A1</code>: white on the spark's own <code>#0EA5E9</code> is 2.8:1, under AA's 4.5:1, so
+        that shade stays in the logo alone, as does the dark theme's <code>#3EC4F8</code>, where text keeps
+        <code>#38BDF8</code> (decision 61).</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">61</span><b>The final logo, and the palette follows it</b></div>
+        <p>The logo is the brand kit's final cut (<code>docs/design/brand</code>, version <code>final-exact-v3</code> in its
+        <code>TOKENS.json</code>): a sculpted pointed arch with beveled faces and a four-pointed spark with a pale core, no glow.
+        The kit draws it once for a light surface and once for a dark one, in gradients that do not reduce to one color, so
+        every logo here carries both drawings and the theme shows one. Its colors become the UI's: the dark ground is the
+        kit's <code>#0C0F16</code> (was <code>#0B0F17</code>), and <code>--spark</code>, reserved for the spark and never
+        carrying text, is the kit's <code>#3EC4F8</code> dark and <code>#0EA5E9</code> light (were <code>#38BDF8</code> and
+        <code>#0284C7</code>). The text accent stays where AA holds (decision 42), and the light ink stays
+        <code>#0B0F17</code>, the kit's own light wordmark. A ground or spark a shade off the logo's would put two
+        near-misses side by side again, the failure decision 42 removed.</p></div>
     </div>
 
     <h2>Every screen</h2>
@@ -2746,7 +2955,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
     <p class="sub">One header over every signed-in screen.</p>
     <div class="dgrid">
       <div class="dcard"><div class="dh"><span class="mk">45</span><b>The logo lives once, in the shell</b></div>
-        <p>The header carries the logo once, at the favicon cut's 20px with its wordmark, so the session sidebar no longer repeats
+        <p>The header carries the logo once, 20px tall with its wordmark, so the session sidebar no longer repeats
         it and keeps only New session and its filter. Six destinations follow (Home, Sessions, Automations, Workflows, Analytics,
         Settings), the current one marked; a repository's settings are a scope of Settings (decision 46), not a seventh entry.
         Then the three-way theme toggle, where following the system stays a state you can return to, and who you are signed in
