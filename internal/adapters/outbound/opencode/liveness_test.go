@@ -397,6 +397,7 @@ func TestWaitForTurn_GenuinelyStuckTurnFallbackFailureCarriesDiagnostic(t *testi
 	}
 
 	final := lastExecutionComplete(t, collector.snapshot())
+	assertEndNamesPrompt(t, final, cmd.MessageId)
 	if final.Outcome != sandboxws.ExecutionCompleteOutcomeFailed {
 		t.Fatalf("execution_complete.Outcome = %q, want %q (via the fallback's own final-message fetch)",
 			final.Outcome, sandboxws.ExecutionCompleteOutcomeFailed)
