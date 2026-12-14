@@ -787,6 +787,17 @@ type ExecutionComplete struct {
 	// Outcome corresponds to the JSON schema field "outcome".
 	Outcome ExecutionCompleteOutcome `json:"outcome" yaml:"outcome" mapstructure:"outcome"`
 
+	// Technical plan §6.1, contracts 1.42.0: the messageId of the prompt command
+	// whose turn this event ends, as prompt_received's promptMessageId names the
+	// prompt it answers -- the key a reader joins this end to its turn by
+	// (turns.dispatched_message_id). An agent sets it on the turn's own end
+	// (subTaskId absent or null) whatever the outcome, an interrupted end included,
+	// and never on a sub-task's. Absent from an agent built before this version: a
+	// control plane never refuses a frame that lacks it, and a reader treats an end
+	// without it as one it cannot join. A plain string, never null: absence is its
+	// one spelling of no value.
+	PromptMessageId *string `json:"promptMessageId,omitempty,omitzero" yaml:"promptMessageId,omitempty" mapstructure:"promptMessageId,omitempty"`
+
 	// Reason corresponds to the JSON schema field "reason".
 	Reason ExecutionCompleteReason `json:"reason" yaml:"reason" mapstructure:"reason"`
 

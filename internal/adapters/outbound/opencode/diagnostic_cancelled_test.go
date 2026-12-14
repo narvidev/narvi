@@ -143,6 +143,7 @@ func TestFinalizeByFallback_AbortedTurnCarriesNoProviderFailureDiagnostic(t *tes
 	}
 
 	final := lastExecutionComplete(t, collector.snapshot())
+	assertEndNamesPrompt(t, final, cmd.MessageId)
 	if final.Outcome != sandboxws.ExecutionCompleteOutcomeCancelled {
 		t.Fatalf("execution_complete.Outcome = %q, want %q", final.Outcome, sandboxws.ExecutionCompleteOutcomeCancelled)
 	}

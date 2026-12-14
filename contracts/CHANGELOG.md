@@ -10,7 +10,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
-## [1.42.0]
+## [1.43.0]
 
 ### rest/v1/dtos.schema.json
 
@@ -57,6 +57,39 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 
 - Added `GET /api/sessions/{sessionID}/turns`. A route added grades MINOR
   (row 41).
+
+## [1.42.0]
+
+### sandbox-ws/v1/events.schema.json
+
+- Added (technical plan §6.1, Step 211): optional
+  `ExecutionComplete.promptMessageId`, a plain string: the `messageId` of
+  the `prompt` command whose turn the event ends, as
+  `PromptReceived.promptMessageId` names the prompt it answers. The
+  event's own `messageId` is a fresh id the agent mints, so until now
+  nothing in an agent's `execution_complete` named its turn; a reader
+  joins this key to `turns.dispatched_message_id` (the web timeline's
+  per-turn runtime and model line, the next part of Step 211). Both agent
+  runtime adapters set it on the turn's own end (`subTaskId` absent or
+  null) whatever the outcome, the `sandbox_stopping` interruption
+  included, and never on a sub-task's; the schema cannot say "only when
+  `subTaskId` is absent", so a sub-task frame carrying it still
+  validates. A plain string rather than `["string", "null"]`: absence is
+  its one spelling of no value, as for `interruption`, and the events
+  file is graded under both directions, so null could never be added or
+  removed later without a MAJOR change (rows 9 and 10). Version skew,
+  both ways: a control plane built before this release decodes the frame
+  through a generated `UnmarshalJSON` that checks only the required keys
+  and then runs a plain `json.Unmarshal`, which drops a key the struct
+  does not name, and it stores the frame's raw bytes, key included; this
+  release's control plane decodes a frame from an older agent, which
+  lacks the key, because the key is not required. The control plane
+  stores and forwards the event as before and reads nothing new; its own
+  synthetic end (`{turn_id, synthetic, reason}`) is not this event and
+  does not change. A property added, not required, grades MINOR (row 2)
+  under both of the events file's directions; the `execution_complete`
+  union member changes only by that property (row 30, recursing into
+  row 2).
 
 ## [1.41.0]
 

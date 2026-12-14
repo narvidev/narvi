@@ -323,9 +323,12 @@ const toolEventsFixture = "../../web/src/session/__tests__/fixtures/toolEventsOf
 
 // turnRowsAsFixture returns the session's turn-scoped rows as the web
 // client receives them, with what varies between runs pinned: ids
-// renumbered from 1, the session id replaced, one createdAt, and the fresh
+// renumbered from 1, the session id replaced, one createdAt, the fresh
 // ids the adapter mints for a sub-task's bracket and the turn's end
-// replaced by their type and position.
+// replaced by their type and position, and the prompt the end names
+// (promptMessageId, contracts 1.42.0), which the control plane mints at
+// each dispatch, checked against the turn's dispatched_message_id and
+// replaced by "prompt-1".
 func (r *eventFrameRig) turnRowsAsFixture(ctx context.Context, t *testing.T) []fixtureEvent {
 	t.Helper()
 	rows, err := r.h.Pool.Query(ctx, `SELECT type, payload FROM events WHERE session_id = $1
@@ -351,6 +354,7 @@ func (r *eventFrameRig) turnRowsAsFixture(ctx context.Context, t *testing.T) []f
 	if err := rows.Err(); err != nil {
 		t.Fatalf("iterate event rows: %v", err)
 	}
+	dispatched := r.turn(ctx, t).DispatchedMessageID
 	minted := map[string]int{}
 	out := make([]fixtureEvent, 0, len(scanned))
 	for _, row := range scanned {
@@ -367,6 +371,13 @@ func (r *eventFrameRig) turnRowsAsFixture(ctx context.Context, t *testing.T) []f
 			if _, ok := payload["ackId"]; ok {
 				payload["ackId"] = row.eventType + ":" + id
 			}
+		}
+		if row.eventType == "execution_complete" {
+			prompt, named := payload["promptMessageId"].(string)
+			if !named || dispatched == nil || prompt != *dispatched {
+				t.Fatalf("the turn's end names prompt %v, want the turn's dispatched_message_id", payload["promptMessageId"])
+			}
+			payload["promptMessageId"] = "prompt-1"
 		}
 		out = append(out, fixtureEvent{ID: len(out) + 1, Type: row.eventType, Payload: payload, CreatedAt: "2026-10-03T10:00:00Z"})
 	}

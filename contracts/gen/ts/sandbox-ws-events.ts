@@ -331,6 +331,10 @@ export interface ExecutionComplete {
    */
   subTaskId?: string | null;
   /**
+   * Technical plan §6.1, contracts 1.42.0: the messageId of the prompt command whose turn this event ends, as prompt_received's promptMessageId names the prompt it answers -- the key a reader joins this end to its turn by (turns.dispatched_message_id). An agent sets it on the turn's own end (subTaskId absent or null) whatever the outcome, an interrupted end included, and never on a sub-task's. Absent from an agent built before this version: a control plane never refuses a frame that lacks it, and a reader treats an end without it as one it cannot join. A plain string, never null: absence is its one spelling of no value.
+   */
+  promptMessageId?: string;
+  /**
    * §7.3 ("a retry decision is not a diagnosis"): the allowlisted, size-capped provider-failure record retained when outcome is "failed" AND the agent runtime (OpenCode) reported a real tagged-union error -- absent for every other outcome, and absent even for a failed outcome when no such error was ever observed (e.g. a turn that produced no output at all). Every property is OPTIONAL: OpenCode is free to omit any of these from its own error payload, and not every tagged-union member defines all of them. NEVER an input to any retry/classification decision -- that stays on OpenCode's own typed discriminator alone; this object exists purely for a human (or an operator's own correlation-id-scoped diagnostic path) to read once retries are exhausted.
    */
   diagnostic?: {

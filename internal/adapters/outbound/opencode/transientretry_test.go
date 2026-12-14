@@ -373,6 +373,7 @@ func TestTransientRetry_RetryAlsoFailsFinalizesFailedExactlyOnce(t *testing.T) {
 	}
 
 	final := lastExecutionComplete(t, collector.snapshot())
+	assertEndNamesPrompt(t, final, cmd.MessageId)
 	if final.Outcome != sandboxws.ExecutionCompleteOutcomeFailed {
 		t.Errorf("execution_complete.Outcome = %q, want %q", final.Outcome, sandboxws.ExecutionCompleteOutcomeFailed)
 	}
@@ -472,6 +473,7 @@ func TestTransientRetry_RetryDispatchFailsIsNeverRetriedAgain(t *testing.T) {
 	}
 
 	final := lastExecutionComplete(t, collector.snapshot())
+	assertEndNamesPrompt(t, final, cmd.MessageId)
 	if final.Outcome != sandboxws.ExecutionCompleteOutcomeFailed {
 		t.Errorf("execution_complete.Outcome = %q, want %q", final.Outcome, sandboxws.ExecutionCompleteOutcomeFailed)
 	}

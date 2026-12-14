@@ -1669,7 +1669,7 @@ func TestAutomationRuntimeRoundTrip(t *testing.T) {
 	})
 }
 
-// TestSessionTurnsRoundTrip (technical plan §45.3, contracts 1.42.0): a
+// TestSessionTurnsRoundTrip (technical plan §45.3, contracts 1.43.0): a
 // turn dispatched on pi, a turn never dispatched (every dispatch column
 // null), the list carrying both and its truncation flag, and the cost of a
 // runtime and of the unrecorded bucket, each through the schema and back;
