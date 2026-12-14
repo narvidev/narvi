@@ -602,7 +602,7 @@ agent's build and the image it booted.
 
 ## 12. Web UI (phase 7)
 
-Design mockups of sixteen views exist (app shell, decision inbox/home, sessions list, session workspace, workflow runs, code review, release review, plan mode, automations, workflow editor, settings with its general, integrations and repository scopes, analytics, sign-in) and are the visual spec; two more are specified and not drawn yet, the session share page (§47) and the self-host first run (§48); ask the requester for the artifact if not provided. The mockups do not necessarily cover every individual screen or state phase 7 will need (an empty state, an error state, a secondary modal not explicitly drawn) — any such screen must be derived from the same visual design system the mockups establish (tokens, typography, layout, component patterns), never designed independently of it; §11's own resolve-ambiguity-against-the-mockups rule extends to this.
+Design mockups of twenty-one views exist (app shell, decision inbox/home, sessions list, session workspace, its share dialog and the public share page, workflow runs, code review, release review, plan mode, automations, workflow editor, settings with its general, integrations and repository scopes, analytics, sign-in, and the self-host first run: home before the first session and the setup checklist as an admin and as a member) and are the visual spec; the five views of session sharing (§47) and the first run (§48) are drawn ahead of the code; ask the requester for the artifact if not provided. The mockups do not necessarily cover every individual screen or state phase 7 will need (an empty state, an error state, a secondary modal not explicitly drawn) — any such screen must be derived from the same visual design system the mockups establish (tokens, typography, layout, component patterns), never designed independently of it; §11's own resolve-ambiguity-against-the-mockups rule extends to this.
 
 ### 12.1 Architecture
 - **SPA, no SSR, no BFF.** Vite + React + TanStack Query/Router. Static build embedded in the control-plane binary via `go:embed`; `narvi serve` serves API + WS + UI on one port. Self-host story: one binary + Postgres.
@@ -12131,7 +12131,7 @@ Problem this solves: people ask to show a session to someone. Two audiences ask,
 the same request. A member of the deployment (a teammate, a reviewer, an admin chasing a failure)
 needs to be pointed at a session. Someone with no account here (a stakeholder, a contractor, a
 customer's engineer) needs to see what an agent did and what came out of it. The mockups
-(`docs/design/mockups.html`) have listed a "session share page" as still to design since the
+(`docs/design/mockups.html`) had listed a "session share page" as still to design since the
 repository's first commit, and nothing specifies it: no section here, no route in
 `controlplane/testdata/routes.golden`, no DTO. The mockups follow decision
 43 ("a screen says what it cannot show"), so drawing the page first would let the drawing settle two
@@ -12396,7 +12396,7 @@ unchanged: its ws-token is minted after the same read check, and an open socket 
 ## 48. The self-host first run (new capability)
 
 Problem this solves: §12.1's self-host story is "one binary + Postgres" (§0: "deployable on any
-Kubernetes cluster or plain Docker/VMs"), and `docs/design/mockups.html` has listed a "self-host
+Kubernetes cluster or plain Docker/VMs"), and `docs/design/mockups.html` had listed a "self-host
 onboarding" view as still to design since the repository's first commit. Nothing specifies what a
 person who has just started
 that binary sees, or what they must do before the product works. What exists is a sequence of

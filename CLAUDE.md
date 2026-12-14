@@ -31,7 +31,7 @@ Every commit message and PR title follows [Conventional Commits](https://www.con
 ## Sources of truth
 
 - `docs/TECHNICAL_PLAN.md` — the spec. Ports (§4), invariants (§5), wire contracts to preserve byte-for-byte (§6), the agent-runtime anti-corruption layer (§7), identity/RBAC (§13), product-prototyping workflow (§14), release review (§15), decision inbox (§16).
-- `docs/design/mockups.html` — the visual spec for phase 6 (sixteen views, numbered design decisions). Match it at screenshot level.
+- `docs/design/mockups.html` — the visual spec for phase 6 (twenty-one views, numbered design decisions). Match it at screenshot level.
 - When a feature's exact behavior is underspecified here, resolve it against the mockups and the §6 contracts, implement it cleanly in Go, and keep the domain paths single (repos are always a list, tokens are always hashed, one status taxonomy).
 
 ## What NOT to do
