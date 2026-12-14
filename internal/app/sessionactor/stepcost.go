@@ -27,7 +27,9 @@
 // added as above; a step with tokens and a cost of zero or none -- what a
 // model with no price here reports, OpenCode as zero and pi as none -- is
 // recorded as unpriced (RecordTurnUnpricedStep), never as $0, and never
-// touches turns.cost_usd.
+// touches turns.cost_usd. A turn's first unpriced step also tells a capped
+// session, once, that part of its spend is outside its cap
+// (turnguard.Bound.NoteUnpricedSpend).
 
 package sessionactor
 
@@ -124,11 +126,22 @@ func (a *Actor) recordStepFinishCost(ctx context.Context, tx pgx.Tx, raw json.Ra
 		if err != nil {
 			return fmt.Errorf("sessionactor: record unpriced step: %w", err)
 		}
-		if recorded == 0 {
+		switch recorded {
+		case 0:
 			// A replay of a step already recorded, priced or not, or no
 			// turn processing -- the same two ordinary cases as below.
 			a.logger.Debug("sessionactor: unpriced step not recorded; already recorded or no turn processing",
 				"step_id", evt.StepId)
+		case 1:
+			// The turn's first unpriced step: the earliest moment part of
+			// the session's spend is outside its cap. A capped session is
+			// told so, once, in this transaction (technical plan §40.1's
+			// fourth item); one with no cap is not, and is told at its next
+			// dispatch if it gains one (turnguard.Bound.Admit). A later
+			// unpriced step of the same turn reads nothing more.
+			if err := a.sessionGuard(tx).NoteUnpricedSpend(ctx, a.sessionID); err != nil {
+				return fmt.Errorf("sessionactor: tell the session its unpriced spend is outside its cap: %w", err)
+			}
 		}
 		return nil
 	}

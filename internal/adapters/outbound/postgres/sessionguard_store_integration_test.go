@@ -526,3 +526,60 @@ func TestOutboxStore_HoldNewAndMarkDeliveredInPlace(t *testing.T) {
 		t.Fatalf("the claimed row = %+v, %v; want it pending, its attempt counted", row, err)
 	}
 }
+
+// TestSessionGuardFacts_UnpricedStepsAreNotInTheSpend: the guard reads
+// whether a session has an unpriced step -- a turn_step_costs row with a
+// NULL cost (§25.15) -- and never folds it into the spend, as anything. A
+// session whose turns hold $1.25 of priced spend and two unpriced steps
+// reads $1.25 and HasUnpricedSteps; the same session's priced rows alone
+// read false; and another session's unpriced step is not this one's.
+func TestSessionGuardFacts_UnpricedStepsAreNotInTheSpend(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	store := narvipg.NewSessionGuardStore(pool)
+
+	stepRow := func(sessionID pgtype.UUID, stepID, cost string) {
+		t.Helper()
+		var costSQL any
+		if cost != "" {
+			costSQL = cost
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO turn_step_costs (session_id, turn_id, step_id, cost_usd)
+			SELECT $1, t.id, $2, $3::numeric FROM turns t WHERE t.session_id = $1 ORDER BY t.created_at DESC LIMIT 1`, sessionID, stepID, costSQL); err != nil {
+			t.Fatalf("insert step row %s: %v", stepID, err)
+		}
+	}
+
+	priced := guardTestSession(ctx, t, pool, "acme/unpriced-read")
+	guardTestTurn(ctx, t, pool, priced, true, "1.25")
+	stepRow(priced, "s-priced", "1.25")
+	facts, err := store.Facts(ctx, priced, []string{"acme/unpriced-read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if facts.HasUnpricedSteps || facts.SpentUSD != micro(t, "1.25") {
+		t.Fatalf("priced steps alone: spent %s, HasUnpricedSteps %v; want $1.25 and false", facts.SpentUSD, facts.HasUnpricedSteps)
+	}
+
+	stepRow(priced, "s-unpriced-1", "")
+	guardTestTurn(ctx, t, pool, priced, true, "")
+	stepRow(priced, "s-unpriced-2", "")
+	facts, err = store.Facts(ctx, priced, []string{"acme/unpriced-read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !facts.HasUnpricedSteps || facts.SpentUSD != micro(t, "1.25") {
+		t.Fatalf("with two unpriced steps: spent %s, HasUnpricedSteps %v; want the priced $1.25 alone and true", facts.SpentUSD, facts.HasUnpricedSteps)
+	}
+
+	other := guardTestSession(ctx, t, pool, "acme/unpriced-read")
+	guardTestTurn(ctx, t, pool, other, true, "0.50")
+	stepRow(other, "s-other", "0.50")
+	facts, err = store.Facts(ctx, other, []string{"acme/unpriced-read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if facts.HasUnpricedSteps || facts.SpentUSD != micro(t, "0.50") {
+		t.Fatalf("another session's unpriced steps read as this one's: spent %s, HasUnpricedSteps %v", facts.SpentUSD, facts.HasUnpricedSteps)
+	}
+}

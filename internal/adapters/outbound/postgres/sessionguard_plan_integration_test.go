@@ -21,16 +21,17 @@ import (
 )
 
 // guardPlanLatestVersion is the migration the session guard's plan test
-// migrates to: the latest whose columns or tables the statements it
-// measures name -- ListTurnsForSession returns whole turn rows, which name
-// turns.unpriced_steps (turnUnpricedStepsMigration), the latest column of
-// turns, and that comes after workflow_advance_holds, which
-// GetSessionActivityFacts reads, and the review checkout's columns
-// (reviewCheckoutGenMigration) -- which is past the one that builds
-// turns_session_dispatched_idx (sessionDispatchedMigration), so the test
-// takes that index away and builds it again itself. A migration that adds
-// a column to turns moves it.
-const guardPlanLatestVersion = turnUnpricedStepsMigration
+// migrates to: the latest whose columns, tables or indexes the statements
+// it measures depend on -- the guard's read of unpriced steps through
+// turn_step_costs_unpriced_session_idx (unpricedStepsIndexMigration), which
+// comes after turns.unpriced_steps (turnUnpricedStepsMigration), the latest
+// column of turns, which ListTurnsForSession's whole turn rows name, and
+// after workflow_advance_holds, which GetSessionActivityFacts reads, and
+// the review checkout's columns (reviewCheckoutGenMigration) -- which is
+// past the one that builds turns_session_dispatched_idx
+// (sessionDispatchedMigration), so the test takes that index away and
+// builds it again itself. A migration that adds a column to turns moves it.
+const guardPlanLatestVersion = unpricedStepsIndexMigration
 
 // guardReadFixedBuffers and guardReadBuffersPerTurn bound what the session
 // guard's read (GetSessionGuardFacts) reads: a fixed number of key and claim
@@ -40,11 +41,22 @@ const guardPlanLatestVersion = turnUnpricedStepsMigration
 // dispatched turns and, for the turn count, a range of (session_id,
 // dispatched_message_id) over all its turns, with each one's heap page
 // while the visibility map is unset, as on a table between two vacuums. Never a term in another
-// session's turns: a scan of the table reads every page of it.
+// session's turns: a scan of the table reads every page of it. The probe
+// of the session's unpriced steps is within the fixed part
+// (guardUnpricedProbeMaxBuffers).
 const (
 	guardReadFixedBuffers   = 60
 	guardReadBuffersPerTurn = 2
 )
+
+// guardUnpricedProbeMaxBuffers bounds what the guard's read reads of
+// turn_step_costs, whatever the session's steps or the table's: one probe
+// of turn_step_costs_unpriced_session_idx, which holds the unpriced rows
+// alone -- its root, a leaf while it holds so few, and the heap page of the
+// session's first unpriced row, if any, while the visibility map is unset
+// -- never a walk of the session's priced steps, nor of other sessions'
+// unpriced ones.
+const guardUnpricedProbeMaxBuffers = 4
 
 func guardReadMaxBuffers(ownTurns int) float64 {
 	return float64(guardReadFixedBuffers + guardReadBuffersPerTurn*ownTurns)
@@ -74,13 +86,19 @@ func sessionDispatchedIndexEntryMaxBuffers(levels int) float64 {
 // sessions more, a sentinel auto-fix child's claim for every tenth, 2,000
 // repositories' settings; and automationRuns runs (5,000 when 0) of
 // automations automations (50 when 0), each naming a session, the long
-// one's its own automation's with a cap.
+// one's its own automation's with a cap. And every costed turn holds the
+// priced step its cost came from (turn_step_costs), as production stores
+// it; the long session's turns longPricedSteps priced steps more, and one
+// unpriced step when longUnpriced; every unpricedEvery-th other session
+// (none when 0) one unpriced step.
 type guardPlanShape struct {
 	name                             string
 	others, perOther, pendingEvery   int
 	longDispatched, longUndispatched int
 	longProcessing, longAfterAnalyze bool
 	automations, automationRuns      int
+	longPricedSteps, unpricedEvery   int
+	longUnpriced                     bool
 }
 
 // guardPlanProbe is one session the statements are measured for.
@@ -109,7 +127,7 @@ func storeGuardPlanShape(ctx context.Context, t *testing.T, pool *pgxpool.Pool, 
 	// Autovacuum stays off the measured tables, so every run reads its
 	// plans in one state -- the one a busy table is in between two vacuums,
 	// its visibility map unset.
-	for _, table := range []string{"sessions", "turns", "automation_runs", "repo_settings", "github_pr_sessions", "sentinel_fixes"} {
+	for _, table := range []string{"sessions", "turns", "turn_step_costs", "automation_runs", "repo_settings", "github_pr_sessions", "sentinel_fixes"} {
 		exec("autovacuum off "+table, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
 	var others []string
@@ -135,6 +153,16 @@ func storeGuardPlanShape(ctx context.Context, t *testing.T, pool *pgxpool.Pool, 
 		       now() - make_interval(secs => $2::int - g), 0.012345,
 		       gen_random_uuid()::text, 1, g
 		FROM generate_series(1, $2::int) g`, others, shape.others*shape.perOther)
+	exec("the other sessions' priced steps", `
+		INSERT INTO turn_step_costs (session_id, turn_id, step_id, cost_usd)
+		SELECT t.session_id, t.id, 'step-' || t.id, t.cost_usd FROM turns t
+		WHERE t.session_id = ANY ($1::uuid[]) AND t.cost_usd IS NOT NULL`, others)
+	if shape.unpricedEvery > 0 {
+		exec("the other sessions' unpriced steps", `
+			INSERT INTO turn_step_costs (session_id, turn_id, step_id, cost_usd)
+			SELECT o.id, (SELECT t.id FROM turns t WHERE t.session_id = o.id AND t.dispatched_at IS NOT NULL LIMIT 1), 'unpriced-' || o.n, NULL
+			FROM unnest($1::uuid[]) WITH ORDINALITY AS o(id, n) WHERE o.n % $2::int = 0`, others, shape.unpricedEvery)
+	}
 	exec("the other sessions' pending turns", `
 		INSERT INTO turns (session_id, status)
 		SELECT o.id, 'pending' FROM unnest($1::uuid[]) WITH ORDINALITY AS o(id, n)
@@ -217,6 +245,22 @@ func storeGuardPlanShape(ctx context.Context, t *testing.T, pool *pgxpool.Pool, 
 				VALUES ($1, 'processing', now(), 0.5, gen_random_uuid()::text, 1, 1) RETURNING id`, long).Scan(&longProcessing); err != nil {
 				t.Fatalf("store the long session's processing turn: %v", err)
 			}
+		}
+		exec("the long session's priced steps", `
+			INSERT INTO turn_step_costs (session_id, turn_id, step_id, cost_usd)
+			SELECT t.session_id, t.id, 'step-' || t.id, t.cost_usd FROM turns t
+			WHERE t.session_id = $1 AND t.cost_usd IS NOT NULL`, long)
+		if shape.longPricedSteps > 0 {
+			exec("the long session's priced steps more", `
+				WITH ids AS (SELECT array_agg(t.id) AS a FROM turns t WHERE t.session_id = $1 AND t.dispatched_at IS NOT NULL)
+				INSERT INTO turn_step_costs (session_id, turn_id, step_id, cost_usd)
+				SELECT $1, ids.a[1 + g % cardinality(ids.a)], 'more-' || g, 0.000100 FROM ids, generate_series(1, $2::int) g`, long, shape.longPricedSteps)
+		}
+		if shape.longUnpriced {
+			exec("the long session's unpriced step", `
+				INSERT INTO turn_step_costs (session_id, turn_id, step_id, cost_usd)
+				SELECT $1, t.id, 'unpriced', NULL FROM turns t WHERE t.session_id = $1 AND t.dispatched_at IS NOT NULL
+				ORDER BY t.dispatched_at DESC LIMIT 1`, long)
 		}
 		exec("the long session's claim", `INSERT INTO github_pr_sessions (repo_full_name, pr_number, session_id) VALUES ($1, 1000000, $2)`, longRepo, long)
 		// automationIDs[1] is "automation 2", which sets a cap.
@@ -394,13 +438,17 @@ func measureGuardWrite(ctx context.Context, t *testing.T, pool *pgxpool.Pool, st
 // fewer, longer sessions beside one of 20,000, a quarter of the table, the
 // shape that baits a sequential scan; each of those with the long session
 // stored after the tables were analyzed, or with as many of its turns never
-// dispatched as dispatched; and automation runs by the tens of thousands,
-// which the read reaches a session's automation through. In every cell, the
-// read's only scans of turns are of turns_session_dispatched_idx (an index
-// scan, or a bitmap heap scan whose bitmap comes from it alone), every
-// other relation is read through its key or claim index, and the buffers
-// read are at most a fixed number plus a few for each of the session's own
-// turns -- never a term in the table.
+// dispatched as dispatched; automation runs by the tens of thousands,
+// which the read reaches a session's automation through; and the long
+// session's turns holding 50,000 priced steps more beside one unpriced,
+// with every tenth other session holding an unpriced step. In every cell,
+// the read's only scans of turns are of turns_session_dispatched_idx (an
+// index scan, or a bitmap heap scan whose bitmap comes from it alone), its
+// only read of turn_step_costs is one probe of
+// turn_step_costs_unpriced_session_idx, every other relation is read
+// through its key or claim index, and the buffers read are at most a fixed
+// number plus a few for each of the session's own turns -- never a term in
+// the table, nor in the session's steps.
 //
 // It also measures, before and after migration 000166 builds that index,
 // the statements of turns it enters the plan space of. The reads of a
@@ -409,10 +457,10 @@ func measureGuardWrite(ctx context.Context, t *testing.T, pool *pgxpool.Pool, st
 // are measured first, before any write leaves a dead row version behind.
 // The writes of a turn's row (CreateTurn, RecordTurnStepCost, and
 // UpdateTurnStatus as a dispatch and as an end) read at most
-// sessionDispatchedIndexEntryMaxBuffers more, their new entry's descent of
-// the index: each is measured without the index and with it, on tables
-// settled for both (measureGuardWrite), so the two measures differ by the
-// index alone. Every statement is measured serially (no parallel workers),
+// sessionDispatchedIndexEntryMaxBuffers more of turns, their new entry's
+// descent of the index (turnsSideBuffers): each is measured without the
+// index and with it, on tables settled for both (measureGuardWrite), so the
+// two measures differ by the index alone. Every statement is measured serially (no parallel workers),
 // so its buffers are its plan's own.
 func TestSessionGuardFacts_ReadsTheSessionsOwnTurns(t *testing.T) {
 	const budget = 10
@@ -538,6 +586,7 @@ func TestSessionGuardFacts_ReadsTheSessionsOwnTurns(t *testing.T) {
 		{name: "the second, half the long session's turns never dispatched", others: 300, perOther: 200, pendingEvery: 20, longDispatched: 10_000, longUndispatched: 10_000},
 		{name: "the first, with 50,000 automation runs over 200 automations", others: 5_000, perOther: 6, pendingEvery: 20, longDispatched: 4_000, longProcessing: true, automations: 200, automationRuns: 50_000},
 		{name: "the first, with 50,000 automation runs over 2,000 automations", others: 5_000, perOther: 6, pendingEvery: 20, longDispatched: 4_000, longProcessing: true, automations: 2_000, automationRuns: 50_000},
+		{name: "the first, the long session's turns holding 50,000 priced steps more and one unpriced, every 10th other session one unpriced", others: 5_000, perOther: 6, pendingEvery: 20, longDispatched: 4_000, longProcessing: true, longPricedSteps: 50_000, longUnpriced: true, unpricedEvery: 10},
 	} {
 		t.Run(shape.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -620,8 +669,8 @@ func TestSessionGuardFacts_ReadsTheSessionsOwnTurns(t *testing.T) {
 						without, with, levels := measureGuardWrite(ctx, t, pool, statement, probe, mode)
 						limit := sessionDispatchedIndexEntryMaxBuffers(levels)
 						t.Logf("%s: without 000166's index %v; with it (%d levels above its leaves) %v", key, without, levels, with)
-						if with.buffers > without.buffers+limit {
-							t.Errorf("%s: read %.0f buffers with 000166's index, %.0f without: more than its new entry's descent, %.0f", key, with.buffers, without.buffers, limit)
+						if withTurns, withoutTurns := turnsSideBuffers(with), turnsSideBuffers(without); withTurns > withoutTurns+limit {
+							t.Errorf("%s: read %.0f buffers of turns with 000166's index, %.0f without: more than its new entry's descent, %.0f", key, withTurns, withoutTurns, limit)
 						}
 					}
 				}
@@ -630,13 +679,32 @@ func TestSessionGuardFacts_ReadsTheSessionsOwnTurns(t *testing.T) {
 	}
 }
 
+// turnsSideBuffers is what a measured write read for turns' own rows and
+// indexes: its buffers less those its insert into turn_step_costs read
+// itself (RecordTurnStepCost's claimed CTE). That insert is no write of a
+// turn's row, and 000166's index changes nothing of it; but every shape
+// holds the step rows its costed turns came from, so where a measure's new
+// step row falls among them -- a leaf with room, or a full one to split --
+// varies from one measure to the next by a few buffers, whatever the index.
+func turnsSideBuffers(m holdPlanMeasurement) float64 {
+	b := m.buffers
+	for _, s := range m.scans {
+		if s.Node == "ModifyTable" && s.Relation == "turn_step_costs" {
+			b -= s.Own
+		}
+	}
+	return b
+}
+
 // guardReadIndexes is the one index the guard's read may scan each
 // relation through: turns, for the spend, through the session's own range
 // of turns_session_dispatched_idx (and, for the turn count, through
-// guardReadCountIndex), every other relation through its key or the
-// session's claim on it.
+// guardReadCountIndex); turn_step_costs, for whether the session has an
+// unpriced step, through the partial index of the unpriced rows alone;
+// every other relation through its key or the session's claim on it.
 var guardReadIndexes = map[string]string{
 	"turns":              "turns_session_dispatched_idx",
+	"turn_step_costs":    "turn_step_costs_unpriced_session_idx",
 	"sessions":           "sessions_pkey",
 	"automation_runs":    "automation_runs_session_id_idx",
 	"automations":        "automations_pkey",
@@ -663,9 +731,9 @@ const guardSmallTableSeqScanMaxBuffers = 4
 // scan of a relation is an index scan of its one index in
 // guardReadIndexes, or a bitmap heap scan whose bitmap comes from that
 // index alone -- never a sequential scan, nor a scan through another index,
-// automations' few pages aside (guardSmallTableSeqScanMaxBuffers) -- and
-// the buffers read are within guardReadMaxBuffers of the session's own
-// turns.
+// automations' few pages aside (guardSmallTableSeqScanMaxBuffers) -- the
+// buffers read are within guardReadMaxBuffers of the session's own turns,
+// and those of turn_step_costs within guardUnpricedProbeMaxBuffers.
 func guardReadProblem(m holdPlanMeasurement, ownTurns int) string {
 	if limit := guardReadMaxBuffers(ownTurns); m.buffers > limit {
 		return fmt.Sprintf("reads %.0f buffers, over %.0f for %d turns of its own (%v)", m.buffers, limit, ownTurns, m.scans)
@@ -674,12 +742,17 @@ func guardReadProblem(m holdPlanMeasurement, ownTurns int) string {
 	for _, index := range guardReadIndexes {
 		allowedBitmaps[index] = true
 	}
-	sawSpend, sawCount := false, false
+	sawSpend, sawCount, sawUnpriced := false, false, false
+	unpricedBuffers := 0.0
 	saw := func(index string) {
 		sawSpend = sawSpend || index == guardReadIndexes["turns"]
 		sawCount = sawCount || index == guardReadCountIndex
+		sawUnpriced = sawUnpriced || index == guardReadIndexes["turn_step_costs"]
 	}
 	for _, s := range m.scans {
+		if s.Relation == "turn_step_costs" || s.Index == guardReadIndexes["turn_step_costs"] {
+			unpricedBuffers += s.Own
+		}
 		switch {
 		case s.Node == "Bitmap Index Scan":
 			if !allowedBitmaps[s.Index] {
@@ -704,6 +777,12 @@ func guardReadProblem(m holdPlanMeasurement, ownTurns int) string {
 	}
 	if !sawSpend || !sawCount {
 		return fmt.Sprintf("never reads turns through %s, for the spend, and %s, for the count (%v)", guardReadIndexes["turns"], guardReadCountIndex, m.scans)
+	}
+	if !sawUnpriced {
+		return fmt.Sprintf("never reads turn_step_costs through %s, for the unpriced steps (%v)", guardReadIndexes["turn_step_costs"], m.scans)
+	}
+	if unpricedBuffers > guardUnpricedProbeMaxBuffers {
+		return fmt.Sprintf("reads %.0f buffers of turn_step_costs, over one probe's %d (%v)", unpricedBuffers, guardUnpricedProbeMaxBuffers, m.scans)
 	}
 	return ""
 }

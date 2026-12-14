@@ -395,3 +395,68 @@ func TestDecideWorkflowStep_AtSpendCap_409AndRolledBack(t *testing.T) {
 		})
 	}
 }
+
+// TestUnpricedSpend_ATurnOnAModelWithNoPriceIsAdmitted: unpriced spend is
+// never a refusal (technical plan §40.1's fourth item, the owner's answer of
+// 2026-12-08). A capped session under its cap in priced spend, whose last
+// turn ran on a model with no price -- every step unpriced, its cost NULL --
+// is admitted a person's next turn: 201, a pending turn. The create itself
+// writes nothing of it (a direct Guard.Admit); the dispatch evaluation it
+// triggers, the guard's read at the turn's dispatch, leaves the turn queued
+// and writes the session's one unpriced warning, with no notice.
+func TestUnpricedSpend_ATurnOnAModelWithNoPriceIsAdmitted(t *testing.T) {
+	ctx := context.Background()
+	rig := newTestRig(t)
+	owner, token := rig.createAuthenticatedUser(ctx, t)
+	session := createSessionForUser(ctx, t, rig, owner.ID, nil)
+	seedSpendCap(ctx, t, rig.pool, session.ID, spendCapSeed{repo: "acme/unpriced-admitted", cap: "2.00", spent: "0.500000"}, false)
+	var unpricedTurn pgtype.UUID
+	if err := rig.pool.QueryRow(ctx, `INSERT INTO turns (session_id, status, dispatched_at, completed_at, unpriced_steps)
+		VALUES ($1, 'completed', now(), now(), 2) RETURNING id`, session.ID).Scan(&unpricedTurn); err != nil {
+		t.Fatalf("store the turn on a model with no price: %v", err)
+	}
+	if _, err := rig.pool.Exec(ctx, `INSERT INTO turn_step_costs (session_id, turn_id, step_id, cost_usd) VALUES ($1, $2, 'u1', NULL), ($1, $2, 'u2', NULL)`, session.ID, unpricedTurn); err != nil {
+		t.Fatalf("store its unpriced steps: %v", err)
+	}
+	unpricedID := turnguard.UnpricedWarningMessageID(session.ID.Bytes)
+
+	var created struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	status := rig.doJSON(t, http.MethodPost, "/api/sessions/"+session.ID.String()+"/turns", turnBody("go on"), &created, token)
+	if status != http.StatusCreated || created.Status != "pending" {
+		t.Fatalf("a capped session with unpriced spend: status %d, %+v; want 201 and a pending turn, never a refusal", status, created)
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var timers int
+		if err := rig.pool.QueryRow(ctx, `SELECT count(*) FROM session_timers WHERE session_id = $1 AND name = 'dispatch'`, session.ID).Scan(&timers); err != nil {
+			t.Fatal(err)
+		}
+		if timers == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the dispatch evaluation never ran")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	var turnStatus string
+	var endReason *string
+	if err := rig.pool.QueryRow(ctx, `SELECT status::text, end_reason FROM turns WHERE id = $1::uuid`, created.ID).Scan(&turnStatus, &endReason); err != nil {
+		t.Fatal(err)
+	}
+	if turnStatus != "pending" || endReason != nil {
+		t.Fatalf("the admitted turn after its dispatch evaluation: %s (end reason %v), want still pending", turnStatus, endReason)
+	}
+	all, atID := guardWarnings(ctx, t, rig.pool, session.ID, unpricedID)
+	var notices int
+	if err := rig.pool.QueryRow(ctx, `SELECT count(*) FROM outbox WHERE session_id = $1`, session.ID).Scan(&notices); err != nil {
+		t.Fatal(err)
+	}
+	if all != 1 || atID != 1 || notices != 0 {
+		t.Fatalf("warnings = %d (%d at the unpriced id), notices = %d; want the one unpriced warning, written at the dispatch, and no notice", all, atID, notices)
+	}
+}

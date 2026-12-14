@@ -18,6 +18,8 @@ SELECT
     COALESCE((SELECT SUM(t.cost_usd) FROM turns t
               WHERE t.session_id = s.id AND t.dispatched_at IS NOT NULL), 0)::numeric(20, 6)::text AS spent_usd,
     (SELECT COUNT(*) FROM turns c WHERE c.session_id = s.id)::bigint AS turn_count,
+    EXISTS (SELECT 1 FROM turn_step_costs u
+            WHERE u.session_id = s.id AND u.cost_usd IS NULL) AS has_unpriced_steps,
     ac.automation_id::uuid AS automation_id,
     COALESCE(ac.automation_name, '')::text AS automation_name,
     COALESCE(ac.automation_cap_usd::text, '')::text AS automation_cap_usd,
@@ -59,6 +61,7 @@ type GetSessionGuardFactsRow struct {
 	ObservedAt       pgtype.Timestamptz `json:"observed_at"`
 	SpentUsd         string             `json:"spent_usd"`
 	TurnCount        int64              `json:"turn_count"`
+	HasUnpricedSteps bool               `json:"has_unpriced_steps"`
 	AutomationID     pgtype.UUID        `json:"automation_id"`
 	AutomationName   string             `json:"automation_name"`
 	AutomationCapUsd string             `json:"automation_cap_usd"`
@@ -92,6 +95,14 @@ type GetSessionGuardFactsRow struct {
 // only once the guard admitted it and is never deleted, so the count grows
 // exactly when the session is admitted a turn: it names the crossing a
 // refusal belongs to (sessionguard.WarningKey).
+//
+// has_unpriced_steps: whether any step of the session was recorded
+// unpriced -- a turn_step_costs row with a NULL cost, a step whose tokens
+// arrived without a cost above zero (migrations/000197) -- read as one
+// probe of turn_step_costs_unpriced_session_idx (000198), which holds the
+// unpriced rows alone. The spend above never folds such a step in, as
+// anything: the guard only tells a capped session once that part of its
+// spend is outside its cap (sessionguard.UnpricedSpendUnseen).
 //
 // automation_*: the automation that created the session, read through its
 // earliest automation_runs row (automation_runs_session_id_idx, 000165),
@@ -129,6 +140,7 @@ func (q *Queries) GetSessionGuardFacts(ctx context.Context, arg GetSessionGuardF
 		&i.ObservedAt,
 		&i.SpentUsd,
 		&i.TurnCount,
+		&i.HasUnpricedSteps,
 		&i.AutomationID,
 		&i.AutomationName,
 		&i.AutomationCapUsd,

@@ -34,7 +34,21 @@ var NoticeKinds = sessionnotice.Kinds{
 // (session_id, message_id) dedupe stores one warning per crossing however
 // many turns it refuses, and a raised cap, a new crossing, records anew.
 func WarningMessageID(r sessionguard.Refusal) string {
-	return uuid.NewSHA1(uuid.NameSpaceURL, []byte(sessionguard.WarningKey(r))).String()
+	return WarningMessageIDForKey(sessionguard.WarningKey(r))
+}
+
+// WarningMessageIDForKey is the message id of the warning stored under key:
+// a name-based UUID of it, so one key is one row of the events table's
+// (session_id, message_id) dedupe.
+func WarningMessageIDForKey(key string) string {
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte(key)).String()
+}
+
+// UnpricedWarningMessageID is the message id of the one warning that tells a
+// capped session its unpriced spend is outside its cap
+// (sessionguard.UnpricedWarningKey): one per session, ever.
+func UnpricedWarningMessageID(sessionID [16]byte) string {
+	return WarningMessageIDForKey(sessionguard.UnpricedWarningKey(sessionID))
 }
 
 // WarningAppender writes one session "warning" event, raw under messageID,
@@ -62,12 +76,110 @@ func (g *Guard) WithTx(tx pgx.Tx, appendWarning WarningAppender) *Bound {
 	return &Bound{g: g, tx: tx, append: appendWarning}
 }
 
-// Admit is Guard.Admit in the bound transaction.
+// Admit is Guard.Admit in the bound transaction, which also tells a capped
+// session with unpriced spend so, once (technical plan §40.1's fourth
+// item): when the facts it decided on show an effective cap and an unpriced
+// step (sessionguard.UnpricedSpendUnseen), admitted or refused, it writes
+// the session's unpriced warning (NoteUnpricedSpend's). Every turn passes
+// here at its dispatch, so a session whose cap was set after its unpriced
+// spend is told at its next dispatch. The warning refuses nothing and
+// enqueues no notice (the owner, 2026-12-08). A write that failed is an
+// error, as a read that failed is.
 func (b *Bound) Admit(ctx context.Context, sessionID pgtype.UUID, origin sessionguard.Origin, stage Stage) (sessionguard.Admission, *sessionguard.Refusal, error) {
 	if b == nil {
 		return sessionguard.Admission{}, nil, ErrNoGuard
 	}
-	return b.g.Admit(ctx, b.tx, sessionID, origin, stage)
+	sessionRow, facts, admission, refusal, err := b.g.admit(ctx, b.tx, sessionID, origin, stage)
+	if err != nil {
+		return sessionguard.Admission{}, nil, err
+	}
+	if sessionguard.UnpricedSpendUnseen(facts) {
+		if err := b.noteUnpriced(ctx, sessionRow); err != nil {
+			return sessionguard.Admission{}, nil, err
+		}
+	}
+	return admission, refusal, nil
+}
+
+// NoteUnpricedSpend is the unpriced warning's other writer: the step that
+// records a turn's first unpriced step (the session actor's
+// recordStepFinishCost) calls it in the same transaction, under the
+// session's row lock, so a session capped when the spend appears is told at
+// that moment rather than at its next dispatch. It reads the session row
+// and the guard's facts, and writes the session's unpriced warning when
+// they show an effective cap and an unpriced step; otherwise nothing. A
+// read or write that failed is an error.
+func (b *Bound) NoteUnpricedSpend(ctx context.Context, sessionID pgtype.UUID) error {
+	if b == nil {
+		return ErrNoGuard
+	}
+	sessionRow, facts, err := b.g.readFacts(ctx, b.tx, sessionID)
+	if err != nil {
+		return err
+	}
+	if !sessionguard.UnpricedSpendUnseen(facts) {
+		return nil
+	}
+	return b.noteUnpriced(ctx, sessionRow)
+}
+
+// noteUnpriced writes sessionRow's unpriced warning
+// (sessionguard.UnpricedText) at its one message id
+// (UnpricedWarningMessageID), unless the session already has it: a probe of
+// the (session_id, message_id) key first, so the many admissions and steps
+// that find it there write nothing at all -- no upsert, no id drawn -- and
+// only the first one stores and broadcasts it.
+func (b *Bound) noteUnpriced(ctx context.Context, sessionRow sqlcgen.Session) error {
+	messageID := UnpricedWarningMessageID(sessionRow.ID.Bytes)
+	if _, found, err := b.g.events.WithTx(b.tx).IDForMessageID(ctx, sessionRow.ID, messageID); err != nil {
+		return fmt.Errorf("turnguard: read the session's unpriced warning: %w", err)
+	} else if found {
+		return nil
+	}
+	inserted, _, err := b.appendWarning(ctx, sessionRow, messageID, sessionguard.UnpricedText())
+	if err != nil {
+		return fmt.Errorf("turnguard: record the unpriced warning: %w", err)
+	}
+	if inserted {
+		platform.Logger(ctx).Info("turnguard: told a capped session that its unpriced spend is outside its cap",
+			"session_id", sessionRow.ID.String(), "message_id", messageID)
+	}
+	return nil
+}
+
+// appendWarning writes one session "warning" event for sessionRow, under
+// messageID, carrying text and the session's sandbox gen (0 with no
+// sandbox), through the bound appender -- or, when it is nil, the event
+// store in the bound transaction -- and reports whether its row was new.
+func (b *Bound) appendWarning(ctx context.Context, sessionRow sqlcgen.Session, messageID, text string) (bool, json.RawMessage, error) {
+	gen := 0
+	if sandboxRow, err := b.g.sandboxes.WithTx(b.tx).Get(ctx, sessionRow.ID); err == nil {
+		gen = int(sandboxRow.Gen)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return false, nil, fmt.Errorf("turnguard: read the session's sandbox gen: %w", err)
+	}
+	msg := sandboxws.Warning{
+		Type:      "warning",
+		MessageId: messageID,
+		SessionId: sessionRow.ID.String(),
+		Gen:       gen,
+		Message:   text,
+	}
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		return false, nil, fmt.Errorf("turnguard: marshal the warning: %w", err)
+	}
+	if b.append != nil {
+		inserted, err := b.append(ctx, msg.MessageId, raw)
+		return inserted, raw, err
+	}
+	row, err := b.g.events.WithTx(b.tx).Create(ctx, sqlcgen.CreateEventParams{
+		SessionID: sessionRow.ID,
+		Type:      "warning",
+		MessageID: msg.MessageId,
+		Payload:   raw,
+	})
+	return row.Inserted, raw, err
 }
 
 // Recorded is what Record wrote: whether the crossing's warning was new,
@@ -98,36 +210,8 @@ func (b *Bound) record(ctx context.Context, sessionRow sqlcgen.Session, r *sessi
 	if b == nil {
 		return Recorded{}, ErrNoGuard
 	}
-	gen := 0
-	if sandboxRow, err := b.g.sandboxes.WithTx(b.tx).Get(ctx, sessionRow.ID); err == nil {
-		gen = int(sandboxRow.Gen)
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return Recorded{}, fmt.Errorf("turnguard: read the session's sandbox gen: %w", err)
-	}
-	msg := sandboxws.Warning{
-		Type:      "warning",
-		MessageId: WarningMessageID(*r),
-		SessionId: sessionRow.ID.String(),
-		Gen:       gen,
-		Message:   sessionguard.Text(*r),
-	}
-	raw, err := json.Marshal(msg)
-	if err != nil {
-		return Recorded{}, fmt.Errorf("turnguard: marshal the warning: %w", err)
-	}
-	var inserted bool
-	if b.append != nil {
-		inserted, err = b.append(ctx, msg.MessageId, raw)
-	} else {
-		var row sqlcgen.CreateEventRow
-		row, err = b.g.events.WithTx(b.tx).Create(ctx, sqlcgen.CreateEventParams{
-			SessionID: sessionRow.ID,
-			Type:      "warning",
-			MessageID: msg.MessageId,
-			Payload:   raw,
-		})
-		inserted = row.Inserted
-	}
+	text := sessionguard.Text(*r)
+	inserted, raw, err := b.appendWarning(ctx, sessionRow, WarningMessageID(*r), text)
 	if err != nil {
 		return Recorded{}, fmt.Errorf("turnguard: record the warning: %w", err)
 	}
@@ -140,7 +224,7 @@ func (b *Bound) record(ctx context.Context, sessionRow sqlcgen.Session, r *sessi
 		LinearAgentSessions: b.g.linear.WithTx(b.tx),
 		GitHubPRSessions:    b.g.github.WithTx(b.tx),
 		Outbox:              b.g.outbox.WithTx(b.tx),
-	}, sessionRow, NoticeKinds, msg.Message)
+	}, sessionRow, NoticeKinds, text)
 	if err != nil {
 		return Recorded{}, fmt.Errorf("turnguard: enqueue the notice: %w", err)
 	}

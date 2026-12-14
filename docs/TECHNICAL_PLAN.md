@@ -616,7 +616,7 @@ Design mockups of twenty-one views exist (app shell, decision inbox/home, sessio
 3. **Plan mode**: persistent versioned plan document (numbered steps with file refs, scope estimate, v1→v2 history), approval bar (Approve & build / Request changes / Reject), cross-channel awaiting indicator (web/Slack/Linear, first verdict wins), plan-model vs build-model split visible in header.
 4. **Automations**: table with health column (success ratio, strike counter "n/3 before auto-pause", auto-paused chip + Resume), expandable invocation → runs rows (per-target status, typed failure reason, artifact_summary one-liner, link to session), triggers/targets/next-run, my-automations/status filters.
 5. **Settings**: sectioned nav (general, environments, members & access, secrets, integrations, models, prompt templates, image builds). Environments: ordered repo cards with prebuilt-image status (fingerprint, build duration, drift-check countdown, failed-rebuild state showing backoff + base-image fallback + reason), and a sentinel auto-fix toggle (per repo, off by default, §17). Members & access (§13): role management per member, linked-identity chips (github/slack/linear with pending + resend), audit-log view. Secrets: table with scope chips and per-target resolution display (order: automation → environment → repo → global, "this value wins"). Prompt templates: versioned classifier templates, editable, assembled-prompt preview, shadow-mode divergence metric + Activate.
-6. **Analytics**: my-sessions/all + date-range filters; KPI tiles (sessions, success rate, **false failures** = watchdog kills later proven alive with target 0, cost + median per session, boot p95 with sparkline); sessions-per-day stacked by outcome (status colors, legend + hover, 2px spacers); cost-by-model horizontal bars, and cost-by-runtime bars beside them, turns with no recorded runtime as "not recorded" (§45.3); Review finding outcomes (accepted/rebutted/dismissed — fed by §21's read model; precision computed only over definitively-resolved findings, dismiss-rate reported separately); top typed failure reasons linked to sessions.
+6. **Analytics**: my-sessions/all + date-range filters; KPI tiles (sessions, success rate, **false failures** = watchdog kills later proven alive with target 0, cost + median per session, boot p95 with sparkline); sessions-per-day stacked by outcome (status colors, legend + hover, 2px spacers); cost-by-model horizontal bars, and cost-by-runtime bars beside them, turns with no recorded runtime as "not recorded" (§45.3), every cost figure priced spend only: a step recorded unpriced is in none of them, never as $0 (§40.1's fourth item; owner, 2026-12-14); Review finding outcomes (accepted/rebutted/dismissed — fed by §21's read model; precision computed only over definitively-resolved findings, dismiss-rate reported separately); top typed failure reasons linked to sessions.
 7. **Sign-in** (§13.1): "Continue with GitHub" primary + "Continue with SSO (OIDC)" secondary; identity auto-link status panel (github/slack verified, linear pending with in-channel link); allowlist note; mention that the GitHub token also drives PR attribution.
 8. **Decision inbox — the home view** (§16): sectioned queue (Ready to merge / Needs your review / Awaiting your approval / Needs attention) with per-row inline actions: Merge on a ready-to-merge row, and on a needs-review row that an acceptance or the base branch's required checks let through; Open review on a needs-review row, or Open release review on a release cut, when its review session is known, and Open on GitHub otherwise; Open on GitHub on a handoff row (§14.4), its only action, since no endpoint assigns a handoff to engineering (Step 124 left "Assign to engineering" unbuilt: the domain has no engineering queue for it to target); Approve & build on a plan, or Open when its text was cut on its way from the sandbox; Resume on a failed session or an auto-paused automation; and a dead-lettered delivery shows its last error. Assignment provenance printed on every row, age with stale highlighting, repo filter only (the inbox is inherently scoped to the signed-in user — a "Mine" filter there would be redundant), median time-to-decision in the toolbar. Sessions list becomes the second tab.
 9. **Release review** (§15): manifest table of constituent PRs (review state, CI at merge SHA, flags for admin overrides / red-at-merge / unreviewed reverts), aggregate-diff trigger banner showing why the conditional pass fired, composition findings with Block release / Acknowledge & ship actions.
@@ -2522,8 +2522,10 @@ on `turns.unpriced_steps`, incremented by the same statement only when it claime
 priced is not recorded twice, and the count mirrors the unpriced rows as `turns.cost_usd` sums the priced
 ones. It never touches `turns.cost_usd`: a turn whose every step was unpriced keeps it NULL, so it is never
 summed as if it had cost $0, and a NULL cost on a step row means unpriced, never "not yet". The record is
-written for its readers -- the session guard (§40.1), a model's activation probe, per-turn facts -- and
-nothing reads it yet.
+written for its readers -- the session guard (§40.1), a model's activation probe, per-turn facts. The
+session guard reads it (§40.1's fourth item): whether the session has an unpriced step, never folded
+into its spend, and a capped session is told once. Analytics sum `turns.cost_usd` alone, so their cost
+figures are priced spend only (§12.2, §45.3).
 
 **Attribution is by "the turn processing when the event lands"**, not by a turn id on the event,
 because §6.1 does not carry one. Same turn in every ordinary case; not the same if a turn terminalizes
@@ -8470,11 +8472,28 @@ running turn, but the cap does not send it, and a person who wants that turn sto
 most one turn is in flight at a time (`turns_one_processing_per_session`), and every pending turn is
 checked again as it is about to dispatch, so the only spend past the cap is the rest of the one turn
 that was in flight when the cap was crossed, under `turn_deadline` or a person's stop — that turn's
-re-run on a new sandbox gen included. Three things fall outside the sum. A `step_finish` landing after
+re-run on a new sandbox gen included. Four things fall outside the sum. A `step_finish` landing after
 its turn ended is attributed to whatever turn is processing then, or to none (§25.15), so the sum the
 cap reads is a lower bound, never an exact bill. Child sessions spawned during the turn in flight run
-under their own caps. And sandbox compute is not in `cost_usd` at all. None is closed here; each is
-named so nobody reads the cap as a hard ceiling on a bill.
+under their own caps. Sandbox compute is not in `cost_usd` at all. And a step whose tokens arrived
+without a cost above zero, on a model with no price here or because it ended before its cost was
+known (which a model with a price can do too), is recorded as unpriced (§25.15) and is not in the sum;
+a capped session with such spend is told once, by a persisted warning, and is not refused for it
+(owner, 2026-12-08). The guard reads only whether the session has an unpriced step, never an estimate
+of what it cost: `GetSessionGuardFacts`' `has_unpriced_steps`, one probe of
+`turn_step_costs_unpriced_session_idx`, which holds the unpriced rows alone (migration 000198). The
+warning's message id is derived from `urn:narvi:session-guard:unpriced:<session>`, so it is stored
+once, ever; it is written by the bound guard at every admission it decides, admitted or refused, so
+every turn at its dispatch (a cap set after the spend is told then), and by the step that records a
+turn's first unpriced step, in that step's transaction; never for a session with no cap, and with no
+outbox notice. Its text names both causes, never says the session's model has no price, names no
+amount and no cap value, so it stays true after a raise, a clear or more unpriced steps, and says the
+session has not failed. A cap refusal of such a session adds, after the figure, "Part of its spend was
+recorded without a price and is not in that figure.", since the refusal travels to the chat surface,
+the issue tracker and the code host, where the warning is not seen; the crossing's warning key does
+not change. The adapter-local review budget (§26.7) reads OpenCode's in-sandbox spend, which such a
+step leaves at zero, and is outside this item. None of the four is closed here, the fourth is only
+told; each is named so nobody reads the cap as a hard ceiling on a bill.
 
 ### 40.2 The freeze: no new automatic action starts
 
@@ -11976,8 +11995,11 @@ a null part left out), "runtime not recorded" for a turn dispatched with none, a
 never dispatched. The timeline refreshes the read, one request, whenever a card gains or changes its
 key or the live turn ends. `PlatformAnalytics.costByRuntime` groups the
 window's costed turns by `turns.runtime_name` over `costByModel`'s window, cost source and filters,
-the NULLs kept as one null-named entry ("not recorded"), so its entries sum to the cost tile. No MCP
-tool changes (decision 17), and no migration.
+the NULLs kept as one null-named entry ("not recorded"), so its entries sum to the cost tile. Every
+cost figure there, the tile, `costByModel` and `costByRuntime`, is priced spend only: a turn whose every
+step was unpriced has no `cost_usd` and is outside the costed sample, and a turn with both kinds counts
+its priced part (§25.15, §40.1's fourth item; owner, 2026-12-14). No MCP tool changes (decision 17), and
+no migration.
 
 ### 45.4 Phasing
 
