@@ -7,11 +7,14 @@
 // the runtime half for the shapes no contract covers.
 import { beforeAll, describe, expect, it } from 'vitest'
 
+import type { SessionTurn } from '@narvi/contracts/rest-dtos'
+
 import * as endpoints from '../../api/endpoints'
 import { parseArtifacts } from '../../session/artifactPayloads'
 import {
   asArtifact,
   asBootProgress,
+  asPromptReceived,
   asReady,
   asSessionTitle,
   asStepFinish,
@@ -25,7 +28,8 @@ import {
   asWarning,
 } from '../../session/eventPayloads'
 import { asSandboxStatusChange } from '../../session/sandboxSnapshot'
-import { buildTimelineModel } from '../../session/timelineModel'
+import { buildTimelineModel, type TurnNode } from '../../session/timelineModel'
+import { indexSessionTurns, turnRuntimeLine } from '../../session/turnRuntime'
 import type { EventEnvelope } from '../../ws/types'
 import { SESSION_IDS, SESSION_SEEDS } from '../sessions'
 import { startDemo } from './harness'
@@ -45,6 +49,7 @@ const READERS: Record<string, (env: EventEnvelope) => unknown> = {
   ready: asReady,
   warning: asWarning,
   sandbox_status: asSandboxStatusChange,
+  prompt_received: asPromptReceived,
 }
 
 /** Event types the session view does not read at all: stored, replayed, and never narrowed. */
@@ -55,21 +60,34 @@ function envelopes(raw: readonly { [k: string]: unknown }[]): EventEnvelope[] {
   return raw.flatMap((e) => (typeof e.id === 'number' && typeof e.type === 'string' && typeof e.createdAt === 'string' ? [{ id: e.id, type: e.type, payload: e.payload, createdAt: e.createdAt }] : []))
 }
 
-async function playedOut(): Promise<Map<string, EventEnvelope[]>> {
+/** lines is each card's runtime line, as the timeline shows it: the card's key looked up in the turns read. */
+function lines(cards: readonly TurnNode[], turns: readonly SessionTurn[]): (string | null)[] {
+  const lookup = indexSessionTurns([...turns])
+  return cards.map((card) => {
+    const turn = lookup(card.turnRef)
+    return turn === null ? null : turnRuntimeLine(turn)
+  })
+}
+
+async function playedOut(): Promise<{ logs: Map<string, EventEnvelope[]>; turns: Map<string, SessionTurn[]> }> {
   const demo = startDemo('admin', { startLive: true })
   try {
     await endpoints.createTurn(SESSION_IDS.failed, { prompt: 'Resume', modelId: null, effort: null, planMode: false })
     await endpoints.approvePlan(SESSION_IDS.plan, (await endpoints.listDecisionInbox()).items.find((i) => i.planId !== null)?.planId ?? '')
-    await endpoints.createTurn(SESSION_IDS.done, { prompt: 'Also bump pgx in the worker', modelId: null, effort: null, planMode: false })
+    await endpoints.createTurn(SESSION_IDS.done, { prompt: 'Also bump pgx in the worker', modelId: 'anthropic/claude-sonnet-5', effort: 'low', planMode: false })
     await endpoints.createTurn(SESSION_IDS.live, { prompt: 'Plan the docs update', modelId: null, effort: null, planMode: true })
     await demo.scheduler.advance(10 * 60_000)
-    const out = new Map<string, EventEnvelope[]>()
+    const logs = new Map<string, EventEnvelope[]>()
+    const turns = new Map<string, SessionTurn[]>()
     for (const seed of SESSION_SEEDS) {
       const page = await endpoints.listSessionEvents(seed.session.id, { limit: 200 })
       expect(page.nextCursor).toBeNull()
-      out.set(seed.session.id, envelopes(page.events))
+      logs.set(seed.session.id, envelopes(page.events))
+      const read = await endpoints.listSessionTurns(seed.session.id)
+      expect(read.truncated).toBe(false)
+      turns.set(seed.session.id, read.turns)
     }
-    return out
+    return { logs, turns }
   } finally {
     demo.restore()
   }
@@ -77,8 +95,9 @@ async function playedOut(): Promise<Map<string, EventEnvelope[]>> {
 
 describe('demo scripts', () => {
   let logs = new Map<string, EventEnvelope[]>()
+  let turnsRead = new Map<string, SessionTurn[]>()
   beforeAll(async () => {
-    logs = await playedOut()
+    ;({ logs, turns: turnsRead } = await playedOut())
   })
 
   it.each(SESSION_SEEDS.map((s) => [s.session.title ?? s.session.id, s.session.id] as const))('%s: every event passes the reader the app has for it', (_title, id) => {
@@ -115,11 +134,54 @@ describe('demo scripts', () => {
     ])
   })
 
+  const shownLines = (id: string) => lines(buildTimelineModel(logs.get(id) ?? []).turns, turnsRead.get(id) ?? [])
+
+  // MUTATION TEST: drop the promptMessageId from the script's agent end, or
+  // the turn_dispatched append, and re-run -- the agent-ended cards lose
+  // their line.
+  it.each(SESSION_SEEDS.map((s) => [s.session.title ?? s.session.id, s.session.id] as const))('%s: every turn card shows its runtime line, and every turn ended', (_title, id) => {
+    const shown = shownLines(id)
+    expect(shown.length).toBeGreaterThan(0)
+    expect(shown.filter((line) => line === null)).toEqual([])
+    expect((turnsRead.get(id) ?? []).filter((t) => !['completed', 'failed', 'cancelled'].includes(t.status))).toEqual([])
+  })
+
+  it('each line names the runtime and version the session runs on, and the model and effort its turn asked for', () => {
+    expect(shownLines(SESSION_IDS.done)).toEqual(['pi 1.8.0 · anthropic/claude-haiku-4-5', 'pi 1.8.0 · anthropic/claude-sonnet-5 · low'])
+    expect(shownLines(SESSION_IDS.failed)).toEqual(['opencode 1.17.15 · anthropic/claude-opus-5 · high', 'opencode 1.17.15'])
+    expect(shownLines(SESSION_IDS.plan)).toEqual(['opencode 1.17.15 · anthropic/claude-opus-5 · max', 'opencode 1.17.15 · anthropic/claude-sonnet-5 · medium'])
+    expect(shownLines(SESSION_IDS.cancelled)).toEqual(['opencode 1.17.15 · anthropic/claude-sonnet-5 · low'])
+  })
+
+  it('a turn the control plane ended reads as its synthetic end left it: failed past its deadline, cancelled when stopped', () => {
+    const statuses = (id: string) => (turnsRead.get(id) ?? []).map((t) => t.status)
+    expect(statuses(SESSION_IDS.failed)).toEqual(['failed', 'completed'])
+    expect(statuses(SESSION_IDS.cancelled)).toEqual(['cancelled'])
+  })
+
   it('every pull request the agents open is listed in the rail', async () => {
     const demo = startDemo('admin')
     try {
       const { artifacts } = await endpoints.listArtifacts(SESSION_IDS.done)
       expect(parseArtifacts(artifacts).map((a) => [a.type, a.url])).toEqual([['pr', 'https://github.example/acme/payroll-api/pull/1198']])
+    } finally {
+      demo.restore()
+    }
+  })
+})
+
+describe('the turns read while the live turn runs', () => {
+  // MUTATION TEST: drop the prompt_received the script's dispatch sends, and
+  // re-run -- the running card has no key, and no line.
+  it('lists the turn as processing once dispatched, and its card shows the line, keyed by its receipt', async () => {
+    const demo = startDemo('admin', { startLive: true })
+    try {
+      await demo.scheduler.advance(12_000)
+      const cards = buildTimelineModel(envelopes((await endpoints.listSessionEvents(SESSION_IDS.live, { limit: 200 })).events)).turns
+      const { turns } = await endpoints.listSessionTurns(SESSION_IDS.live)
+      expect(cards.map((card) => card.outcome)).toEqual([null])
+      expect(turns.map((t) => t.status)).toEqual(['processing'])
+      expect(lines(cards, turns)).toEqual(['opencode 1.17.15 · anthropic/claude-sonnet-5 · high'])
     } finally {
       demo.restore()
     }

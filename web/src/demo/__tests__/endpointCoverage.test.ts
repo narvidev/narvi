@@ -34,6 +34,7 @@ const CALLS: Record<EndpointName, () => Promise<unknown>> = {
   listSessions: () => endpoints.listSessions('all'),
   getSession: () => endpoints.getSession(S),
   listSessionEvents: () => endpoints.listSessionEvents(SESSION_IDS.done, { limit: 10 }),
+  listSessionTurns: () => endpoints.listSessionTurns(SESSION_IDS.done),
   mintWsToken: () => endpoints.mintWsToken(S),
   createTurn: () => endpoints.createTurn(S, { prompt: 'Add a test for the refill', modelId: null, effort: null, planMode: false }),
   listArtifacts: () => endpoints.listArtifacts(SESSION_IDS.done),

@@ -5,7 +5,7 @@
 // a session's log, its sandbox row moved, a broadcast to every subscriber),
 // so the real SPA's own pipeline (ws/sessionStream.ts) reads it exactly as
 // it reads a deployment. Nothing persists: a reload starts over.
-import type { Automation, DecisionInboxItem, ListDecisionInboxResponse, Member, Session } from '@narvi/contracts/rest-dtos'
+import type { Automation, DecisionInboxItem, ListDecisionInboxResponse, ListSessionTurnsResponse, Member, Session, SessionTurn } from '@narvi/contracts/rest-dtos'
 import type { FetchHistoryResponse, SubscribedPayload } from '@narvi/contracts/client-ws'
 
 import type { ParsedArtifact } from '../session/artifactPayloads'
@@ -15,13 +15,18 @@ import type { EventEnvelope } from '../ws/types'
 import { seedAutomation, seedInbox, type DemoInboxRow } from './inbox'
 import { PERSONAS, type DemoRole } from './personas'
 import type { DemoScheduler } from './scheduler'
-import { ScriptBuilder, type DemoAppend, type ScriptedEmission } from './script'
+import { ScriptBuilder, type DemoAppend, type DemoTurn, type ScriptedEmission } from './script'
 import { SESSION_IDS, SESSION_SEEDS, approvedPlanBuildScript, followUpScript, liveSessionScript, resumeFailedScript } from './sessions'
 
 /** What the subscribe reply and fetch_history replay at most per frame (wshub/client.go's initialReplayLimit; fetch_history's default page). */
 const REPLAY_LIMIT = 200
 const WS_TOKEN_TTL_MS = 5 * 60_000
 const STALE_AFTER_SECONDS = 48 * 3600
+/** The most turns GET /api/sessions/:id/turns lists, the newest (platform.MaxTurnsListed). */
+const MAX_TURNS_LISTED = 500
+
+/** The version each runtime is pinned at, which a dispatch records on its turn: OpenCode's default (internal/platform/config.go), pi's (Step 271). */
+const RUNTIME_VERSIONS: Readonly<Record<string, string>> = { opencode: '1.17.15', pi: '1.8.0' }
 
 type WireRow = { [k: string]: unknown }
 
@@ -33,6 +38,8 @@ interface SessionRecord {
   events: EventEnvelope[]
   sandbox: SandboxSnapshot | null
   artifacts: ParsedArtifact[]
+  /** The session's turns as the turns table holds them: created, dispatched, ended. */
+  turns: SessionTurn[]
   correlationId: string | null
   /** Scripts written for this session so far: salts the ids of the next one. */
   scripts: number
@@ -90,6 +97,7 @@ export class DemoBackend {
         events: [],
         sandbox: null,
         artifacts: [],
+        turns: [],
         correlationId: seed.correlationId,
         scripts: 0,
         playing: false,
@@ -129,6 +137,13 @@ export class DemoBackend {
     const rows = [...this.records.values()].map((r) => r.session).filter((s) => !s.archived && (filter === 'all' || s.createdBy === this.me?.id))
     rows.sort((a, b) => (a.updatedAt === b.updatedAt ? (a.id < b.id ? 1 : -1) : a.updatedAt < b.updatedAt ? 1 : -1))
     return rows.map((s) => ({ ...s, repos: s.repos.map((r) => ({ ...r })) }))
+  }
+
+  /** turns is GET /api/sessions/:id/turns: oldest first (creation, then id), at most the newest MAX_TURNS_LISTED, truncated past them. */
+  turns(sessionId: string): ListSessionTurnsResponse {
+    const all = [...(this.records.get(sessionId)?.turns ?? [])].sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? -1 : 1) : a.createdAt < b.createdAt ? -1 : 1))
+    const newest = all.slice(-MAX_TURNS_LISTED)
+    return { turns: newest.map((t) => ({ ...t })), truncated: all.length > newest.length }
   }
 
   artifacts(sessionId: string): WireRow[] {
@@ -262,8 +277,15 @@ export class DemoBackend {
           }
         }
         this.store(rec, event.type, event, iso)
+        if (event.type === 'execution_complete' && !event.subTaskId && 'promptMessageId' in event && event.promptMessageId) {
+          const promptMessageId = event.promptMessageId
+          this.endTurn(rec, (t) => t.dispatchedMessageId === promptMessageId, event.outcome)
+        }
         return
       }
+      case 'turn_dispatched':
+        this.dispatchTurn(rec, append.turn, append.promptMessageId, iso)
+        return
       case 'sandbox_status': {
         const { gen, status } = append
         rec.sandbox =
@@ -274,9 +296,12 @@ export class DemoBackend {
         this.store(rec, 'sandbox_status', { sandbox: { gen, status } }, iso)
         return
       }
-      case 'turn_end_by_control_plane':
+      case 'turn_end_by_control_plane': {
         this.store(rec, 'execution_complete', append.payload, iso)
+        const turnId = append.payload.turn_id
+        this.endTurn(rec, (t) => t.id === turnId, append.payload.reason === 'stopped' ? 'cancelled' : 'failed')
         return
+      }
       case 'session':
         rec.session = { ...rec.session, ...append.patch, updatedAt: iso }
         return
@@ -284,6 +309,50 @@ export class DemoBackend {
         rec.artifacts.push({ ...append.row, createdAt: iso })
         return
     }
+  }
+
+  /** dispatchTurn records a turn's dispatch as the control plane writes it: the prompt's messageId, the session's runtime and its pinned version; a turn the composer created keeps its row and creation time. */
+  private dispatchTurn(rec: SessionRecord, turn: DemoTurn, promptMessageId: string, iso: string): void {
+    const created = rec.turns.find((t) => t.id === turn.turnId)
+    const row: SessionTurn = {
+      id: created?.id ?? turn.turnId ?? this.nextId(),
+      status: 'processing',
+      createdAt: created?.createdAt ?? iso,
+      dispatchedAt: iso,
+      dispatchedMessageId: promptMessageId,
+      modelId: turn.modelId,
+      effort: turn.effort,
+      planMode: turn.planMode,
+      runtimeName: rec.session.runtime,
+      runtimeVersion: RUNTIME_VERSIONS[rec.session.runtime] ?? null,
+    }
+    rec.turns = created ? rec.turns.map((t) => (t === created ? row : t)) : [...rec.turns, row]
+  }
+
+  private endTurn(rec: SessionRecord, match: (t: SessionTurn) => boolean, status: 'completed' | 'failed' | 'cancelled'): void {
+    rec.turns = rec.turns.map((t) => (match(t) ? { ...t, status } : t))
+  }
+
+  /** createTurn writes a turn's row before it runs: pending, nothing dispatched yet. */
+  private createTurn(sessionId: string, turn: Omit<DemoTurn, 'turnId'>): DemoTurn & { turnId: string } {
+    const created = { ...turn, turnId: this.nextId() }
+    const rec = this.records.get(sessionId)
+    if (rec) {
+      const row: SessionTurn = {
+        id: created.turnId,
+        status: 'pending',
+        createdAt: this.iso(),
+        dispatchedAt: null,
+        dispatchedMessageId: null,
+        modelId: turn.modelId,
+        effort: turn.effort,
+        planMode: turn.planMode,
+        runtimeName: null,
+        runtimeVersion: null,
+      }
+      rec.turns = [...rec.turns, row]
+    }
+    return created
   }
 
   /** store appends one event to the session's log and broadcasts its payload, as stored, to every subscriber (internal/app/ports/eventbroadcaster.go: no wrapper envelope). */
@@ -337,26 +406,28 @@ export class DemoBackend {
 
   // -- actions ----------------------------------------------------------
 
-  /** startTurn queues a turn on sessionId: the failed session's resume on a fresh sandbox, or a scripted follow-up (on a fresh sandbox when its own is gone). */
-  startTurn(sessionId: string, prompt: string, planMode: boolean): string {
-    const turnId = this.nextId()
+  /** startTurn queues a turn on sessionId, with the model and effort it asked for: the failed session's resume on a fresh sandbox, or a scripted follow-up (on a fresh sandbox when its own is gone). */
+  startTurn(sessionId: string, prompt: string, planMode: boolean, modelId: string | null, effort: string | null): string {
+    const turn = this.createTurn(sessionId, { modelId, effort, planMode })
     const rec = this.records.get(sessionId)
     if (rec?.session.status === 'failed') this.removeInboxRows((item) => item.kind === 'needs_attention' && item.sessionId === sessionId)
     this.enqueue(sessionId, (b, current) => {
       if (current.session.id === SESSION_IDS.failed && current.session.status === 'failed') {
-        resumeFailedScript(b)
+        resumeFailedScript(b, turn)
         return
       }
       const sandboxGone = current.sandbox === null || current.sandbox.status === 'stopped' || current.sandbox.status === 'failed'
       if (current.session.status !== 'active') b.session({ status: 'active', failureReason: null })
-      followUpScript(b, prompt, planMode, sandboxGone)
+      followUpScript(b, prompt, turn, sandboxGone)
     })
-    return turnId
+    return turn.turnId
   }
 
-  /** startApprovedBuild queues the build an approved plan starts. */
+  /** startApprovedBuild queues the build an approved plan starts, on the session's build model and effort. */
   startApprovedBuild(sessionId: string): string {
-    this.enqueue(sessionId, (b) => approvedPlanBuildScript(b))
-    return this.nextId()
+    const session = this.session(sessionId)
+    const turn = this.createTurn(sessionId, { modelId: session?.buildModelId ?? null, effort: session?.buildEffort ?? null, planMode: false })
+    this.enqueue(sessionId, (b) => approvedPlanBuildScript(b, turn))
+    return turn.turnId
   }
 }
