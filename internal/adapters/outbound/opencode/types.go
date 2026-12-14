@@ -348,12 +348,13 @@ type textPart struct {
 // Cost is *float64, not float64 (§25.15) -- deliberately, so a "cost"
 // key genuinely ABSENT from OpenCode's own JSON (a version bump dropping
 // or renaming it) decodes to nil, distinguishable from an explicit
-// "cost":0 (a real, priced-at-zero step -- e.g. no catalog pricing entry
-// for the resolved model), which decodes to a non-nil pointer to 0. A
-// plain float64 here would collapse both cases onto the identical zero
-// value, making "cost stopped arriving" silently indistinguishable from
-// "this step genuinely cost nothing" -- exactly the failure §25.15 (and
-// the pinned-binary contract test, realturn_test.go's own
+// "cost":0 (what OpenCode reports for a model with no catalog pricing
+// entry), which decodes to a non-nil pointer to 0. Both reach the wire
+// as OpenCode said them: the control plane reads a step with tokens and
+// either as unpriced, never as $0, and a step with no tokens at 0 as a
+// true $0 (turn.ClassifyStepCost, §25.15). A plain float64 here would
+// collapse "cost stopped arriving" onto the zero value -- the failure
+// §25.15's pinned-binary contract test (realturn_test.go's own
 // TestRealTurn_PlainTextPrompt) exists to catch.
 type stepFinishPart struct {
 	ID        string           `json:"id"`
