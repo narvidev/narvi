@@ -165,6 +165,7 @@
   .step-sum{display:flex;align-items:center;gap:8px;border-top:1px dashed var(--line);margin-top:6px;
             padding-top:8px;color:var(--faint);font-family:var(--mono);font-size:11px;font-variant-numeric:tabular-nums}
   .fold{color:var(--accent);cursor:pointer;font-size:11.5px;font-family:var(--mono);background:none;border:none;padding:5px 2px;text-align:left}
+  .turnline{color:var(--faint);font-family:var(--mono);font-size:11px;padding:0 2px 6px;font-variant-numeric:tabular-nums}
   .fold:hover,.fold:focus-visible{text-decoration:underline;outline:none}
 
   .failcard{border-color:color-mix(in srgb,var(--crit) 35%,var(--line))}
@@ -853,6 +854,7 @@
             Add exponential backoff with jitter, cap at 5 min, and cover it with a test.
           </div>
 
+          <div class="turnline">pi 1.8.0 · anthropic/claude-sonnet-5 · medium <span class="mk" title="Decision 44">44</span></div>
           <div class="card">
             <div class="who"><span class="avatar b">A</span><b>Agent</b><time>14:02</time>
               <span style="margin-left:auto"><span class="mk" title="Decision 4">4</span></span></div>
@@ -878,6 +880,7 @@
             </div>
           </div>
 
+          <div class="turnline">pi 1.8.0 · anthropic/claude-sonnet-5 · medium</div>
           <div class="card stream">
             <div class="who"><span class="avatar b">A</span><b>Agent</b><time>14:09</time></div>
             <div class="steps">
@@ -2172,6 +2175,16 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
             </div>
 
             <div class="chart">
+              <h4>Cost by runtime <span class="mk" title="Decision 26">26</span></h4>
+              <p class="ch">last 30 days</p>
+              <div class="hbars">
+                <div class="hbar"><span class="hl">pi</span><span class="track"><span class="fill" style="width:100%"></span></span><span class="hv">$121.30</span></div>
+                <div class="hbar"><span class="hl">opencode</span><span class="track"><span class="fill" style="width:48%"></span></span><span class="hv">$58.60</span></div>
+                <div class="hbar"><span class="hl" style="color:var(--faint)">not recorded</span><span class="track"><span class="fill" style="width:4%"></span></span><span class="hv">$4.30</span></div>
+              </div>
+            </div>
+
+            <div class="chart">
               <h4>Review · finding outcomes <span class="mk" title="Decision 27">27</span></h4>
               <p class="ch">per repository · acme/payroll-api · last 30 days · by finding status</p>
               <div class="outcomebar" role="img" aria-label="Findings by status: 61 fix merged, 32 rebutted, 22 fix open, 28 open">
@@ -2337,7 +2350,10 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         <p>Every session records the agent runtime it runs on when it is created: the deployment's default (opencode unless the
         deployment names pi), or another an administrator chose (decision 51). It records it again on each turn beside the model,
         and never changes it while the session runs. The rail and the sessions list show the session's own record, so it is
-        never "not reported": an older session reads as the runtime it actually ran on.</p></div>
+        never "not reported": an older session reads as the runtime it actually ran on. Each turn of the timeline carries one
+        quiet line saying what ran it: runtime and version, model, effort, a part left out when the turn named none. A turn
+        dispatched before turns recorded their runtime reads "runtime not recorded", never a runtime guessed for it, and a turn
+        that never ran shows no line: its failure card already says why.</p></div>
     </div>
 
     <h2>Code review</h2>
@@ -2553,10 +2569,11 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
       <div class="dcard"><div class="dh"><span class="mk">25</span><b>False failures as a first-class metric</b></div>
         <p>"Watchdog kills later proven alive" must stay at zero — the health KPI of the new liveness model.
         Left unmeasured, this share of "failures" is invisible and significant.</p></div>
-      <div class="dcard"><div class="dh"><span class="mk">26</span><b>Cost, by model and by session</b></div>
+      <div class="dcard"><div class="dh"><span class="mk">26</span><b>Cost, by model, by runtime and by session</b></div>
         <p>A schema bug once showed $0 cost across the entire platform for days. Cost becomes a dashboard
-        again: per model and per session (the median, with its sample size), platform-wide over the last 30 days. A rollup
-        that could not be computed reads "not available yet", never a false zero.</p></div>
+        again: per model, per runtime and per session (the median, with its sample size), platform-wide over the last 30 days. A rollup
+        that could not be computed reads "not available yet", never a false zero. Turns dispatched before their runtime was
+        recorded stay in the runtime chart as "not recorded", never attributed to one, so its bars still sum to the cost tile.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">27</span><b>Review quality is measured</b></div>
         <p>Per repository, findings are counted by status (fix merged, rebutted, fix open, open), and the counter-review additions
         the server could not check are counted apart. The rebutted share drives the tuning of the precision-first review.
