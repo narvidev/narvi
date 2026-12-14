@@ -1,0 +1,44 @@
+-- Technical plan §45.2 and §26.4 (docs/DECISIONS.md, decision 19): what the
+-- gen that posted a verdict was told of its counter-reviewer, copied from
+-- the sandbox's record (000195) when that record is the posting gen's own:
+--
+--   - counter_review_pin: 'opposed' or 'same_family', as
+--     sandboxes.counter_review_pin records them.
+--   - counter_reviewer_model: the "provider/model" the counter-reviewer was
+--     pinned to, NULL when none was.
+--
+-- NULL is "not recorded": a verdict posted before this file, by a gen
+-- spawned before 000195 or by a previous binary, by a gen whose record is
+-- not its own, or for a pull request with no known authoring model. The
+-- record is never recomputed when the verdict is posted: the credentials
+-- read then are not the ones the sandbox was configured with. Nullable, no
+-- default, no backfill, no CHECK (Go writes the values).
+--
+-- A file of its own, after 000195: the control plane locks sandboxes and
+-- review_verdicts in both orders, so no one file may hold ACCESS EXCLUSIVE
+-- on one of them while it waits for the other (000195's "Locks").
+--
+-- # Locks
+--
+-- The first ADD COLUMN takes ACCESS EXCLUSIVE on review_verdicts for the
+-- file's one implicit transaction; the second runs under it. Each is a
+-- nullable column with no default, a catalog change that rewrites and reads
+-- no row: an instant once granted. It waits behind any open transaction
+-- that has read or written review_verdicts (a verdict post holds its insert
+-- until it commits), and every new read and insert of the table queues
+-- behind it. It names no other table.
+--
+-- # Rolling deploy
+--
+-- The previous binary names its columns in every statement it sends to
+-- review_verdicts, so the columns change nothing for it: the verdicts it
+-- inserts carry no pin, "not recorded", and their comments say nothing
+-- about the counter-review's family, as before.
+--
+-- # Rolling back
+--
+-- With the control plane scaled to zero, either `migrate force 194` (the
+-- previous binary works with every column there; this file runs again and
+-- keeps the columns and their values), or this file's down, then 000195's.
+ALTER TABLE review_verdicts ADD COLUMN IF NOT EXISTS counter_review_pin TEXT;
+ALTER TABLE review_verdicts ADD COLUMN IF NOT EXISTS counter_reviewer_model TEXT;

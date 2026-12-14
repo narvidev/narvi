@@ -174,7 +174,19 @@ import (
 // the line stays literal text, since nothing the server appends after it
 // contains a backtick to close it. A description with no line break
 // renders byte for byte as before.
-func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment, findings FindingsView, digest Digest, summary, botHandle, syncedLabel string) string {
+//
+// # (§45.2): a counter-review that was not cross-family
+//
+// counterReview carries what the posting gen recorded of its
+// counter-reviewer. A deep review whose reviewer reported the
+// counter-review done, on a gen whose record says no model of another
+// family was runnable there (CounterReviewFamily.NotCrossFamily), says so
+// in one server-written line, after "Risks to the stack" and before
+// "Contested points", the counter-review's own section: the review never
+// passes a same-family counter-review off as an opposed one. Every other
+// verdict -- the counter-review skipped, the light path, an opposed pin,
+// nothing recorded -- renders byte for byte as before.
+func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment, findings FindingsView, digest Digest, summary, botHandle, syncedLabel string, counterReview CounterReviewFamily) string {
 	var b strings.Builder
 
 	// --- 1. Header (§26.1 item 1, §26.2 item 1) -- risk badge, why-line,
@@ -237,6 +249,10 @@ func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment
 		b.WriteString("_No stack risks reported for this review._\n")
 	}
 	b.WriteString("\n")
+
+	// --- (§45.2): the counter-review's family, when it was not opposed
+	// to the authoring model's -- see renderNotCrossFamily.
+	b.WriteString(renderNotCrossFamily(counterReview))
 
 	// --- (§26.4): "Contested points" -- rendered only when the
 	// deep path's counter-review synthesis actually produced one; see

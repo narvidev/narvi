@@ -2336,6 +2336,8 @@ type ReviewVerdict struct {
 	AdditionsFactCheckKilled  *int32             `json:"additions_fact_check_killed"`
 	AdditionsCheck            *string            `json:"additions_check"`
 	ReportedRiskLevel         *string            `json:"reported_risk_level"`
+	CounterReviewPin          *string            `json:"counter_review_pin"`
+	CounterReviewerModel      *string            `json:"counter_reviewer_model"`
 }
 
 type ReviewVerdictAcceptance struct {
@@ -2418,6 +2420,9 @@ type Sandbox struct {
 	SnapshotRuntimeNameRecordedID  *string              `json:"snapshot_runtime_name_recorded_id"`
 	ReadyRuntimeName               *string              `json:"ready_runtime_name"`
 	ReadyRuntimeNameGen            *int32               `json:"ready_runtime_name_gen"`
+	CounterReviewPin               *string              `json:"counter_review_pin"`
+	CounterReviewerModel           *string              `json:"counter_reviewer_model"`
+	CounterReviewPinGen            *int32               `json:"counter_review_pin_gen"`
 }
 
 type SandboxHistory struct {

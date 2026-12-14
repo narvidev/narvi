@@ -50,7 +50,7 @@ func TestAssembleSessionConfig_AgentRuntime(t *testing.T) {
 			a := &Actor{publicBaseURL: "https://narvi.example.com", runtimeOffer: testRuntimeOffer(t, agentruntime.OpenCode, model)}
 			sessionRow := sessionRowWithRepos(t, `[{"name":"widgets","url":"https://github.com/acme/widgets","branch":null}]`)
 			sessionRow.AgentRuntime = tc.runtime
-			cfg, err := a.assembleSessionConfig(context.Background(), nil, sessionRow, 1, "plaintext-token", uuid.NewString(), sessionconfig.SessionConfigBootModeFresh)
+			cfg, _, err := a.assembleSessionConfig(context.Background(), nil, sessionRow, 1, "plaintext-token", uuid.NewString(), sessionconfig.SessionConfigBootModeFresh)
 			if err != nil {
 				t.Fatalf("assembleSessionConfig() error = %v", err)
 			}

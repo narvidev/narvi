@@ -25,7 +25,7 @@ type SessionOrigin struct {
 // §29.4). Both readers of that resolution call it, through
 // internal/app/credentialscope: the sandbox's credential delivery
 // (httpapi.ProviderCredentialsDelivery) and the counter-reviewer's choice
-// of an opposing model (sessionactor's reviewCredentialedProviders); so
+// of an opposing model (sessionactor's CounterReviewResolution); so
 // does the dispatch gate that refuses a turn only a withheld link could
 // run (sessionactor's credentialgate.go).
 //

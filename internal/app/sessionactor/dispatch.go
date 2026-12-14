@@ -2214,7 +2214,7 @@ func (a *Actor) planFreshSpawn(
 		return nil, err
 	}
 
-	cfg, err := a.assembleSessionConfig(ctx, tx, sessionRow, int(row.Gen), token, row.ID.String(), sessionconfig.SessionConfigBootModeFresh)
+	cfg, counterReview, err := a.assembleSessionConfig(ctx, tx, sessionRow, int(row.Gen), token, row.ID.String(), sessionconfig.SessionConfigBootModeFresh)
 	if err != nil {
 		return nil, fmt.Errorf("sessionactor: assemble session config: %w", err)
 	}
@@ -2222,6 +2222,11 @@ func (a *Actor) planFreshSpawn(
 	// repository's hooks, recorded with the gen (repohooksgate.go).
 	if err := a.stores.sandbox.WithTx(tx).RecordRepoHooksTold(ctx, a.sessionID, row.Gen, cfg.SkipRepoHooks); err != nil {
 		return nil, fmt.Errorf("sessionactor: record what the gen is told of the repository's hooks: %w", err)
+	}
+	// Technical plan §45.2, §26.4: what this gen is told of its
+	// counter-reviewer, recorded with the gen, for the verdicts it posts.
+	if err := a.recordCounterReviewPin(ctx, tx, row.Gen, counterReview); err != nil {
+		return nil, err
 	}
 
 	// Docker/EgressPolicy are threaded from cfg's own just-assembled
@@ -2307,13 +2312,16 @@ func (a *Actor) planRestore(
 		return nil, err
 	}
 
-	cfg, err := a.assembleSessionConfig(ctx, tx, sessionRow, int(row.Gen), token, row.ID.String(), sessionconfig.SessionConfigBootModeSnapshotRestore)
+	cfg, counterReview, err := a.assembleSessionConfig(ctx, tx, sessionRow, int(row.Gen), token, row.ID.String(), sessionconfig.SessionConfigBootModeSnapshotRestore)
 	if err != nil {
 		return nil, fmt.Errorf("sessionactor: assemble session config: %w", err)
 	}
-	// Technical plan §6.4, §27.1: as planFreshSpawn's.
+	// Technical plan §6.4, §27.1, §45.2: as planFreshSpawn's.
 	if err := a.stores.sandbox.WithTx(tx).RecordRepoHooksTold(ctx, a.sessionID, row.Gen, cfg.SkipRepoHooks); err != nil {
 		return nil, fmt.Errorf("sessionactor: record what the gen is told of the repository's hooks: %w", err)
+	}
+	if err := a.recordCounterReviewPin(ctx, tx, row.Gen, counterReview); err != nil {
+		return nil, err
 	}
 
 	// Docker/EgressPolicy are threaded from cfg's own just-assembled
@@ -2430,6 +2438,10 @@ func (a *Actor) planResume(
 	// was told of the repository's hooks (repohooksgate.go).
 	if err := a.stores.sandbox.WithTx(tx).CarryRepoHooksTold(ctx, a.sessionID, sandboxRow.Gen, row.Gen); err != nil {
 		return nil, fmt.Errorf("sessionactor: carry what the gen was told of the repository's hooks: %w", err)
+	}
+	// Technical plan §45.2, §26.4: and of its counter-reviewer.
+	if err := a.stores.sandbox.WithTx(tx).CarryCounterReviewPin(ctx, a.sessionID, sandboxRow.Gen, row.Gen); err != nil {
+		return nil, fmt.Errorf("sessionactor: carry what the gen was told of its counter-reviewer: %w", err)
 	}
 
 	// Same reasoning as planFreshSpawn/planRestore's own identical call: a

@@ -180,16 +180,15 @@ type storeBundle struct {
 	falsePositivePattern *postgres.FalsePositivePatternStore
 
 	// providerCredential is a B2 fix (adversarial review of §26.4)
-	// own addition: sessionconfig.go's own reviewCredentialedProviders
-	// (called from reviewCounterReviewerModel) reads it to learn which of
-	// counterReviewerProviderPreference's fixed 3 providers this SESSION
-	// actually has a resolvable credential for, before ever pinning the
-	// counter-reviewer sub-task to one -- "prefer no pin over guessing when
-	// the opposing provider is not known-credentialed" (existence only,
-	// via ListForResolution + providercredential.Resolve; this package
-	// never decrypts anything, mirroring httpapi.ProviderCredentialsDelivery's
-	// own identical grouping one step earlier than that handler's own
-	// decrypt call).
+	// own addition: sessionconfig.go's own counterReviewResolution
+	// (called from reviewCounterReviewer) reads it to learn, for each
+	// provider, the kind of the credential this SESSION resolves to,
+	// before ever pinning the counter-reviewer sub-task to one its runtime
+	// runs with that credential -- "prefer no pin over guessing when the
+	// opposing provider is not known-credentialed" (technical plan §45.2:
+	// the winner httpapi.ProviderCredentialsDelivery picks, through
+	// credentialscope.Scope.Providers; this package never decrypts
+	// anything). The dispatch gate reads it too (credentialgate.go).
 	providerCredential *postgres.ProviderCredentialStore
 
 	// falseFailure is §12.2 item 6's own platform-wide-analytics-rollup

@@ -17,8 +17,8 @@ import (
 )
 
 // This file proves B2's own fix (adversarial review of §26.4)
-// against a REAL Postgres instance: reviewCounterReviewerModel's own new
-// credential-gating step (reviewCredentialedProviders, sessionconfig.go)
+// against a REAL Postgres instance: reviewCounterReviewer's own
+// credential-gating step (counterReviewResolution, sessionconfig.go)
 // genuinely reaches provider_credentials, not merely the pure ranking
 // logic countermodel_test.go already covers in isolation. Mirrors
 // sessionconfig_pathscope_integration_test.go's own

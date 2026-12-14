@@ -980,3 +980,30 @@ UPDATE sandboxes
 SET skip_repo_hooks_told_gen = CASE WHEN skip_repo_hooks_told_gen = sqlc.arg('from_gen')::integer THEN gen ELSE NULL END,
     updated_at = now()
 WHERE session_id = sqlc.arg('session_id') AND gen = sqlc.arg('gen')::integer;
+
+-- name: RecordSandboxCounterReviewPin :exec
+-- Technical plan §45.2, §26.4 (migrations/000195_sandbox_counter_review_pin.up.sql):
+-- records what the SESSION_CONFIG the session actor just assembled for gen
+-- $gen told it of its counter-reviewer -- the outcome ('opposed',
+-- 'same_family', or NULL for nothing recorded) and the model pinned (NULL
+-- for none) -- with the gen they describe, in the transaction that spawns
+-- or restores that gen, right after the upsert that bumped it and beside
+-- RecordSandboxRepoHooksTold. Guarded on gen, as that query is.
+UPDATE sandboxes
+SET counter_review_pin = sqlc.narg('pin'),
+    counter_reviewer_model = sqlc.narg('model'),
+    counter_review_pin_gen = gen,
+    updated_at = now()
+WHERE session_id = sqlc.arg('session_id') AND gen = sqlc.arg('gen')::integer;
+
+-- name: CarrySandboxCounterReviewPin :exec
+-- Technical plan §45.2, §26.4: a resume boots nothing and delivers no
+-- SESSION_CONFIG, so the resumed gen $gen was told of its counter-reviewer
+-- what the gen it resumes, $from_gen, was told: the record moves to $gen
+-- when it was $from_gen's, and counts for no gen otherwise. Run in the
+-- resume's claim, after the upsert that bumped the gen, beside
+-- CarrySandboxRepoHooksTold; guarded on the gen.
+UPDATE sandboxes
+SET counter_review_pin_gen = CASE WHEN counter_review_pin_gen = sqlc.arg('from_gen')::integer THEN gen ELSE NULL END,
+    updated_at = now()
+WHERE session_id = sqlc.arg('session_id') AND gen = sqlc.arg('gen')::integer;
