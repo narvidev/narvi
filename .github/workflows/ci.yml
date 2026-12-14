@@ -925,11 +925,14 @@ jobs:
           # not just where the job's own sources live.
           # This workflow file is here for the same reason: a change to the
           # filter must be able to run the job it filters.
-          if git diff --name-only "$BASE" "$HEAD" -- web/ contracts/ .github/workflows/ci.yml | grep -q .; then
+          # docs/design/brand/ is here because web/public/ copies it and the
+          # web tests compare the two byte for byte: a brand change that
+          # skipped this job would leave the shipped favicons stale, green.
+          if git diff --name-only "$BASE" "$HEAD" -- web/ contracts/ docs/design/brand/ .github/workflows/ci.yml | grep -q .; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"
-            echo "No changes under web/ or contracts/ -- skipping typecheck/lint/build."
+            echo "No changes under web/, contracts/ or docs/design/brand/ -- skipping typecheck/lint/build."
           fi
 
       - name: Set up Node

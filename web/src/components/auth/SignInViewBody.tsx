@@ -33,6 +33,7 @@ import type { Member } from '@narvi/contracts/rest-dtos'
 
 import { isSignedOut } from '../../auth/session'
 import { githubLoginHref, oidcLoginHref } from '../../auth/loginLinks'
+import { NarviLogo } from '../brand/NarviLogo'
 import { IdentityStatusPanel } from './IdentityStatusPanel'
 import { DeniedNotice } from './DeniedNotice'
 import { SignedInGreeting } from './SignedInGreeting'
@@ -80,13 +81,9 @@ export function SignInViewBody({ search, meQuery, oidcConfigured, onContinue, lo
     <div className="signin">
       <div className="authcard">
         <span className="logo">
-          <svg width="20" height="20" viewBox="0 0 18 18" fill="none" aria-hidden="true">
-            <circle cx="9" cy="9" r="7.2" stroke="var(--accent)" strokeWidth="2.1" />
-            <circle cx="9" cy="9" r="2.6" fill="var(--accent)" />
-          </svg>
-          narvi
+          <NarviLogo height={36} />
         </span>
-        <p>Background coding agents for your team</p>
+        <p>Autonomous coding agents for your team</p>
 
         {search.denied && <DeniedNotice />}
 

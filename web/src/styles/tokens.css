@@ -1,15 +1,18 @@
 /*
  * Design tokens (§12.1: "light/dark via CSS custom properties,
  * prefers-color-scheme + explicit toggle"). Every color/shadow/font value
- * below is copied VERBATIM from docs/design/mockups.html's own `:root`,
+ * below is copied value for value from docs/design/mockups.html's own `:root`,
  * `@media (prefers-color-scheme: dark)`, `:root[data-theme="light"]`, and
- * `:root[data-theme="dark"]` blocks (that file's <style>, lines 3-52 at the
- * time this was extracted) -- never invented independently of the visual
- * spec (§12's own "resolve against the mockups" rule extends to tokens, not
- * just layout). Verified by a byte-for-byte diff of the four blocks below
- * against the mockup's own four blocks -- run that comparison again after
- * any future mockups.html edit, since nothing here re-derives these values
- * automatically.
+ * `:root[data-theme="dark"]` blocks (that file's <style>, lines 3-50 at the
+ * last resync, the v2 brand palette of its decision 42, `--spark` included)
+ * -- never invented independently of the visual spec (§12's own "resolve
+ * against the mockups" rule extends to tokens, not just layout). Only the
+ * formatting differs (lowercase hex, one declaration per line, spaced
+ * rgba() arguments): verified by extracting every declaration of the
+ * four blocks below and of the mockup's own four blocks and comparing them
+ * in order, block by block, with case, whitespace and leading zeros
+ * normalized -- run that comparison again after any future mockups.html
+ * edit, since nothing here re-derives these values automatically.
  *
  * The mockups define the SAME four values twice on purpose: once keyed by
  * `prefers-color-scheme` (the system default) and once again, identically,
@@ -21,26 +24,27 @@
  */
 
 :root {
-  --ground: #f2f6f5;
+  --ground: #f8fafc;
   --surface: #ffffff;
-  --surface-2: #eaf0ee;
-  --ink: #17221f;
-  --muted: #5c6b67;
-  --faint: #8ca09a;
-  --line: #dce5e2;
-  --line-strong: #c4d2cd;
-  --accent: #0e7c6b;
-  --accent-soft: #e0efec;
-  --accent-ink: #0a5a4e;
-  --ok: #2e7d5b;
+  --surface-2: #f1f5f9;
+  --ink: #0b0f17;
+  --muted: #475569;
+  --faint: #7c8ba1;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+  --accent: #0369a1;
+  --accent-soft: #e0f2fe;
+  --accent-ink: #075985;
+  --spark: #0284c7;
+  --ok: #2c7757;
   --ok-soft: #e1f0e8;
-  --warn: #9a6b12;
+  --warn: #8d6211;
   --warn-soft: #f5ebd6;
   --crit: #b0402f;
   --crit-soft: #f6e3df;
-  --neutral: #5f6f6b;
-  --neutral-soft: #e7ecea;
-  --shadow: 0 1px 2px rgba(23, 34, 31, 0.05), 0 8px 28px rgba(23, 34, 31, 0.08);
+  --neutral: #606f85;
+  --neutral-soft: #eef2f6;
+  --shadow: 0 1px 2px rgba(11, 15, 23, 0.05), 0 8px 28px rgba(11, 15, 23, 0.08);
   --mono: 'SF Mono', ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Menlo, monospace;
   --sans: 'Avenir Next', Seravek, 'Segoe UI', system-ui, sans-serif;
 }
@@ -50,25 +54,26 @@
    data-theme attribute on <html>"). */
 @media (prefers-color-scheme: dark) {
   :root {
-    --ground: #0d1413;
-    --surface: #151e1c;
-    --surface-2: #1b2624;
-    --ink: #e3ece9;
-    --muted: #93a5a0;
-    --faint: #667873;
-    --line: #243230;
-    --line-strong: #32423f;
-    --accent: #3fb89f;
-    --accent-soft: #173129;
-    --accent-ink: #7dd8c3;
+    --ground: #0b0f17;
+    --surface: #121926;
+    --surface-2: #182131;
+    --ink: #e2e8f0;
+    --muted: #94a3b8;
+    --faint: #66768c;
+    --line: #1e293b;
+    --line-strong: #2c3a4f;
+    --accent: #38bdf8;
+    --accent-soft: #0c2a3d;
+    --accent-ink: #7dd3fc;
+    --spark: #38bdf8;
     --ok: #46b380;
     --ok-soft: #14291f;
     --warn: #d9a544;
     --warn-soft: #2e2412;
     --crit: #e06a5e;
     --crit-soft: #331813;
-    --neutral: #8fa09b;
-    --neutral-soft: #1f2a28;
+    --neutral: #8b9bb0;
+    --neutral-soft: #1c2534;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 32px rgba(0, 0, 0, 0.4);
   }
 }
@@ -77,48 +82,50 @@
    directions (§12.1), e.g. --theme="light" still applies even on a
    dark-mode OS. */
 :root[data-theme='light'] {
-  --ground: #f2f6f5;
+  --ground: #f8fafc;
   --surface: #ffffff;
-  --surface-2: #eaf0ee;
-  --ink: #17221f;
-  --muted: #5c6b67;
-  --faint: #8ca09a;
-  --line: #dce5e2;
-  --line-strong: #c4d2cd;
-  --accent: #0e7c6b;
-  --accent-soft: #e0efec;
-  --accent-ink: #0a5a4e;
-  --ok: #2e7d5b;
+  --surface-2: #f1f5f9;
+  --ink: #0b0f17;
+  --muted: #475569;
+  --faint: #7c8ba1;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+  --accent: #0369a1;
+  --accent-soft: #e0f2fe;
+  --accent-ink: #075985;
+  --spark: #0284c7;
+  --ok: #2c7757;
   --ok-soft: #e1f0e8;
-  --warn: #9a6b12;
+  --warn: #8d6211;
   --warn-soft: #f5ebd6;
   --crit: #b0402f;
   --crit-soft: #f6e3df;
-  --neutral: #5f6f6b;
-  --neutral-soft: #e7ecea;
-  --shadow: 0 1px 2px rgba(23, 34, 31, 0.05), 0 8px 28px rgba(23, 34, 31, 0.08);
+  --neutral: #606f85;
+  --neutral-soft: #eef2f6;
+  --shadow: 0 1px 2px rgba(11, 15, 23, 0.05), 0 8px 28px rgba(11, 15, 23, 0.08);
 }
 
 :root[data-theme='dark'] {
-  --ground: #0d1413;
-  --surface: #151e1c;
-  --surface-2: #1b2624;
-  --ink: #e3ece9;
-  --muted: #93a5a0;
-  --faint: #667873;
-  --line: #243230;
-  --line-strong: #32423f;
-  --accent: #3fb89f;
-  --accent-soft: #173129;
-  --accent-ink: #7dd8c3;
+  --ground: #0b0f17;
+  --surface: #121926;
+  --surface-2: #182131;
+  --ink: #e2e8f0;
+  --muted: #94a3b8;
+  --faint: #66768c;
+  --line: #1e293b;
+  --line-strong: #2c3a4f;
+  --accent: #38bdf8;
+  --accent-soft: #0c2a3d;
+  --accent-ink: #7dd3fc;
+  --spark: #38bdf8;
   --ok: #46b380;
   --ok-soft: #14291f;
   --warn: #d9a544;
   --warn-soft: #2e2412;
   --crit: #e06a5e;
   --crit-soft: #331813;
-  --neutral: #8fa09b;
-  --neutral-soft: #1f2a28;
+  --neutral: #8b9bb0;
+  --neutral-soft: #1c2534;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 32px rgba(0, 0, 0, 0.4);
 }
 

@@ -1298,19 +1298,22 @@
   flex-direction: column;
   gap: 7px;
 }
-.run {
+/* Scoped to a row of .runs: a bare .run also matched every .chip.run (a
+   running status chip), turning each into a full-width flex row with the
+   row's own gap and font size. Same fix as the mockups' .runs>.run. */
+.runs > .run {
   display: flex;
   align-items: center;
   gap: var(--space-5);
   font-size: var(--text-sm-alt);
 }
-.run .target {
+.runs > .run .target {
   font-family: var(--mono);
   font-size: var(--text-sm);
   color: var(--muted);
   min-width: 180px;
 }
-.run .sum {
+.runs > .run .sum {
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
