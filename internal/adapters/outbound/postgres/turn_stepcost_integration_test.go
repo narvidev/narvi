@@ -267,3 +267,95 @@ func TestTurnStore_RecordStepCostUSD_NoProcessingTurn_ZeroRowsAffected(t *testin
 		t.Errorf("affected = %d, want 0 (no turn currently processing for this session)", affected)
 	}
 }
+
+// TestRecordUnpricedStep_NoTurnProcessingRecordsNothing: with no turn
+// processing for the session -- none at all, then only an ended one -- an
+// unpriced step returns 0, never an error, and writes no step row and no
+// count.
+func TestRecordUnpricedStep_NoTurnProcessingRecordsNothing(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	sessionID := createTestSession(ctx, t, pool)
+	turnStore := narvipg.NewTurnStore(pool)
+
+	if n, err := turnStore.RecordUnpricedStep(ctx, sessionID, "step-1"); err != nil || n != 0 {
+		t.Fatalf("RecordUnpricedStep with no turn at all = %d, %v; want 0, nil", n, err)
+	}
+	ended, err := turnStore.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionID, Status: sqlcgen.TurnStatusCompleted})
+	if err != nil {
+		t.Fatalf("create an ended turn: %v", err)
+	}
+	if n, err := turnStore.RecordUnpricedStep(ctx, sessionID, "step-2"); err != nil || n != 0 {
+		t.Fatalf("RecordUnpricedStep with only an ended turn = %d, %v; want 0, nil", n, err)
+	}
+
+	var rows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM turn_step_costs WHERE session_id = $1`, sessionID).Scan(&rows); err != nil {
+		t.Fatalf("count turn_step_costs: %v", err)
+	}
+	got, err := turnStore.Get(ctx, ended.ID)
+	if err != nil {
+		t.Fatalf("get the ended turn: %v", err)
+	}
+	if rows != 0 || got.UnpricedSteps != 0 || got.CostUsd.Valid {
+		t.Fatalf("%d step rows, the ended turn's unpriced_steps %d and cost valid %v; want nothing written", rows, got.UnpricedSteps, got.CostUsd.Valid)
+	}
+}
+
+// TestTurnStore_RecordUnpricedStep_ConcurrentSameTurn_CountsEachStepOnce:
+// unpriced steps of one turn landing together each count once -- the
+// increment is computed in SQL over the turn's locked row, so none is
+// lost -- and the same step delivered twice at once counts once, since
+// only the delivery that claimed the row moves the count. A step a priced
+// step_finish already claimed is not counted: one key, one record. The
+// turn's cost_usd is never touched.
+func TestTurnStore_RecordUnpricedStep_ConcurrentSameTurn_CountsEachStepOnce(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	sessionID := createTestSession(ctx, t, pool)
+	turnStore := narvipg.NewTurnStore(pool)
+	turn, err := turnStore.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionID, Status: sqlcgen.TurnStatusProcessing})
+	if err != nil {
+		t.Fatalf("create processing turn: %v", err)
+	}
+
+	const n = 20
+	start := make(chan struct{})
+	var g errgroup.Group
+	for i := 0; i < n; i++ {
+		for range 2 { // each step delivered twice, concurrently
+			g.Go(func() error {
+				<-start
+				_, err := turnStore.RecordUnpricedStep(ctx, sessionID, stepID(i))
+				return err
+			})
+		}
+	}
+	close(start)
+	if err := g.Wait(); err != nil {
+		t.Fatalf("concurrent RecordUnpricedStep: %v", err)
+	}
+
+	if _, err := turnStore.RecordStepCostUSD(ctx, sessionID, "priced-first", 0.25); err != nil {
+		t.Fatalf("RecordStepCostUSD: %v", err)
+	}
+	if got, err := turnStore.RecordUnpricedStep(ctx, sessionID, "priced-first"); err != nil || got != 0 {
+		t.Fatalf("RecordUnpricedStep on a step already recorded priced = %d, %v; want 0, nil", got, err)
+	}
+	if got, err := turnStore.RecordUnpricedStep(ctx, sessionID, "one-more"); err != nil || got != n+1 {
+		t.Fatalf("RecordUnpricedStep after %d unpriced steps = %d, %v; want %d", n, got, err, n+1)
+	}
+
+	var nullRows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM turn_step_costs WHERE turn_id = $1 AND cost_usd IS NULL`, turn.ID).Scan(&nullRows); err != nil {
+		t.Fatalf("count unpriced step rows: %v", err)
+	}
+	got, err := turnStore.Get(ctx, turn.ID)
+	if err != nil {
+		t.Fatalf("get turn: %v", err)
+	}
+	cost, ok := appreviewtriage.NumericToFloat64(got.CostUsd)
+	if nullRows != n+1 || got.UnpricedSteps != n+1 || !ok || cost != 0.25 {
+		t.Fatalf("%d NULL step rows, unpriced_steps %d, cost_usd %v (valid %v); want %d, %d and the priced step's 0.25 alone", nullRows, got.UnpricedSteps, cost, ok, n+1, n+1)
+	}
+}

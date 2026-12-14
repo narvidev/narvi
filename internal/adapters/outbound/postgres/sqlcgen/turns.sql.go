@@ -15,7 +15,7 @@ const createTurn = `-- name: CreateTurn :one
 
 INSERT INTO turns (session_id, status, prompt, model_id, plan_mode, effort, review_head_sha, answer_only, review_depth, review_depth_decision, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, is_review_attempt, request_trigger, requested_by, request_text, context_moves, reminder_of)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
-RETURNING id, session_id, status, conversation_id, created_at, dispatched_at, completed_at, prompt, model_id, plan_mode, dispatched_sandbox_gen, progress_notified_at, effort, epistemic_outcome, review_head_sha, answer_only, review_depth, review_depth_decision, dispatched_event_id, cost_usd, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, dispatched_message_id, is_review_attempt, stop_requested_at, receipt_requested_message_id, receipt_requested_at, receipt_checked_ready_seq, receipt_resend_count, end_reason, context_unconfirmed_at, request_trigger, requested_by, request_text, context_moves, checkout_message_id, checkout_gen, checkout_requested_at, checkout_sent_at, checkout_sent_ready_seq, checkout_sends, checkout_failures, checkout_retired_gen, checked_out_sha, reenqueued_sandbox_gen, continuity_recap, continuity_recap_gen, interrupted_gen, interrupted_at, interruption_reason, reminder_of, missing_artifact, verdict_posted_at, runtime_name, runtime_version
+RETURNING id, session_id, status, conversation_id, created_at, dispatched_at, completed_at, prompt, model_id, plan_mode, dispatched_sandbox_gen, progress_notified_at, effort, epistemic_outcome, review_head_sha, answer_only, review_depth, review_depth_decision, dispatched_event_id, cost_usd, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, dispatched_message_id, is_review_attempt, stop_requested_at, receipt_requested_message_id, receipt_requested_at, receipt_checked_ready_seq, receipt_resend_count, end_reason, context_unconfirmed_at, request_trigger, requested_by, request_text, context_moves, checkout_message_id, checkout_gen, checkout_requested_at, checkout_sent_at, checkout_sent_ready_seq, checkout_sends, checkout_failures, checkout_retired_gen, checked_out_sha, reenqueued_sandbox_gen, continuity_recap, continuity_recap_gen, interrupted_gen, interrupted_at, interruption_reason, reminder_of, missing_artifact, verdict_posted_at, runtime_name, runtime_version, unpriced_steps
 `
 
 type CreateTurnParams struct {
@@ -227,6 +227,7 @@ func (q *Queries) CreateTurn(ctx context.Context, arg CreateTurnParams) (Turn, e
 		&i.VerdictPostedAt,
 		&i.RuntimeName,
 		&i.RuntimeVersion,
+		&i.UnpricedSteps,
 	)
 	return i, err
 }
@@ -474,7 +475,7 @@ func (q *Queries) GetPlatformCostSummaryInWindow(ctx context.Context, createdAt 
 }
 
 const getProcessingTurnForSession = `-- name: GetProcessingTurnForSession :one
-SELECT id, session_id, status, conversation_id, created_at, dispatched_at, completed_at, prompt, model_id, plan_mode, dispatched_sandbox_gen, progress_notified_at, effort, epistemic_outcome, review_head_sha, answer_only, review_depth, review_depth_decision, dispatched_event_id, cost_usd, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, dispatched_message_id, is_review_attempt, stop_requested_at, receipt_requested_message_id, receipt_requested_at, receipt_checked_ready_seq, receipt_resend_count, end_reason, context_unconfirmed_at, request_trigger, requested_by, request_text, context_moves, checkout_message_id, checkout_gen, checkout_requested_at, checkout_sent_at, checkout_sent_ready_seq, checkout_sends, checkout_failures, checkout_retired_gen, checked_out_sha, reenqueued_sandbox_gen, continuity_recap, continuity_recap_gen, interrupted_gen, interrupted_at, interruption_reason, reminder_of, missing_artifact, verdict_posted_at, runtime_name, runtime_version FROM turns
+SELECT id, session_id, status, conversation_id, created_at, dispatched_at, completed_at, prompt, model_id, plan_mode, dispatched_sandbox_gen, progress_notified_at, effort, epistemic_outcome, review_head_sha, answer_only, review_depth, review_depth_decision, dispatched_event_id, cost_usd, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, dispatched_message_id, is_review_attempt, stop_requested_at, receipt_requested_message_id, receipt_requested_at, receipt_checked_ready_seq, receipt_resend_count, end_reason, context_unconfirmed_at, request_trigger, requested_by, request_text, context_moves, checkout_message_id, checkout_gen, checkout_requested_at, checkout_sent_at, checkout_sent_ready_seq, checkout_sends, checkout_failures, checkout_retired_gen, checked_out_sha, reenqueued_sandbox_gen, continuity_recap, continuity_recap_gen, interrupted_gen, interrupted_at, interruption_reason, reminder_of, missing_artifact, verdict_posted_at, runtime_name, runtime_version, unpriced_steps FROM turns
 WHERE session_id = $1 AND status = 'processing'
 `
 
@@ -548,6 +549,7 @@ func (q *Queries) GetProcessingTurnForSession(ctx context.Context, sessionID pgt
 		&i.VerdictPostedAt,
 		&i.RuntimeName,
 		&i.RuntimeVersion,
+		&i.UnpricedSteps,
 	)
 	return i, err
 }
@@ -643,7 +645,7 @@ func (q *Queries) GetReviewAttemptToCheck(ctx context.Context, sessionID pgtype.
 }
 
 const getTurn = `-- name: GetTurn :one
-SELECT id, session_id, status, conversation_id, created_at, dispatched_at, completed_at, prompt, model_id, plan_mode, dispatched_sandbox_gen, progress_notified_at, effort, epistemic_outcome, review_head_sha, answer_only, review_depth, review_depth_decision, dispatched_event_id, cost_usd, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, dispatched_message_id, is_review_attempt, stop_requested_at, receipt_requested_message_id, receipt_requested_at, receipt_checked_ready_seq, receipt_resend_count, end_reason, context_unconfirmed_at, request_trigger, requested_by, request_text, context_moves, checkout_message_id, checkout_gen, checkout_requested_at, checkout_sent_at, checkout_sent_ready_seq, checkout_sends, checkout_failures, checkout_retired_gen, checked_out_sha, reenqueued_sandbox_gen, continuity_recap, continuity_recap_gen, interrupted_gen, interrupted_at, interruption_reason, reminder_of, missing_artifact, verdict_posted_at, runtime_name, runtime_version FROM turns
+SELECT id, session_id, status, conversation_id, created_at, dispatched_at, completed_at, prompt, model_id, plan_mode, dispatched_sandbox_gen, progress_notified_at, effort, epistemic_outcome, review_head_sha, answer_only, review_depth, review_depth_decision, dispatched_event_id, cost_usd, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, dispatched_message_id, is_review_attempt, stop_requested_at, receipt_requested_message_id, receipt_requested_at, receipt_checked_ready_seq, receipt_resend_count, end_reason, context_unconfirmed_at, request_trigger, requested_by, request_text, context_moves, checkout_message_id, checkout_gen, checkout_requested_at, checkout_sent_at, checkout_sent_ready_seq, checkout_sends, checkout_failures, checkout_retired_gen, checked_out_sha, reenqueued_sandbox_gen, continuity_recap, continuity_recap_gen, interrupted_gen, interrupted_at, interruption_reason, reminder_of, missing_artifact, verdict_posted_at, runtime_name, runtime_version, unpriced_steps FROM turns
 WHERE id = $1
 `
 
@@ -708,12 +710,13 @@ func (q *Queries) GetTurn(ctx context.Context, id pgtype.UUID) (Turn, error) {
 		&i.VerdictPostedAt,
 		&i.RuntimeName,
 		&i.RuntimeVersion,
+		&i.UnpricedSteps,
 	)
 	return i, err
 }
 
 const getTurnByDispatchedMessageID = `-- name: GetTurnByDispatchedMessageID :one
-SELECT id, session_id, status, conversation_id, created_at, dispatched_at, completed_at, prompt, model_id, plan_mode, dispatched_sandbox_gen, progress_notified_at, effort, epistemic_outcome, review_head_sha, answer_only, review_depth, review_depth_decision, dispatched_event_id, cost_usd, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, dispatched_message_id, is_review_attempt, stop_requested_at, receipt_requested_message_id, receipt_requested_at, receipt_checked_ready_seq, receipt_resend_count, end_reason, context_unconfirmed_at, request_trigger, requested_by, request_text, context_moves, checkout_message_id, checkout_gen, checkout_requested_at, checkout_sent_at, checkout_sent_ready_seq, checkout_sends, checkout_failures, checkout_retired_gen, checked_out_sha, reenqueued_sandbox_gen, continuity_recap, continuity_recap_gen, interrupted_gen, interrupted_at, interruption_reason, reminder_of, missing_artifact, verdict_posted_at, runtime_name, runtime_version FROM turns
+SELECT id, session_id, status, conversation_id, created_at, dispatched_at, completed_at, prompt, model_id, plan_mode, dispatched_sandbox_gen, progress_notified_at, effort, epistemic_outcome, review_head_sha, answer_only, review_depth, review_depth_decision, dispatched_event_id, cost_usd, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, dispatched_message_id, is_review_attempt, stop_requested_at, receipt_requested_message_id, receipt_requested_at, receipt_checked_ready_seq, receipt_resend_count, end_reason, context_unconfirmed_at, request_trigger, requested_by, request_text, context_moves, checkout_message_id, checkout_gen, checkout_requested_at, checkout_sent_at, checkout_sent_ready_seq, checkout_sends, checkout_failures, checkout_retired_gen, checked_out_sha, reenqueued_sandbox_gen, continuity_recap, continuity_recap_gen, interrupted_gen, interrupted_at, interruption_reason, reminder_of, missing_artifact, verdict_posted_at, runtime_name, runtime_version, unpriced_steps FROM turns
 WHERE session_id = $1 AND dispatched_message_id = $2
 `
 
@@ -813,6 +816,7 @@ func (q *Queries) GetTurnByDispatchedMessageID(ctx context.Context, arg GetTurnB
 		&i.VerdictPostedAt,
 		&i.RuntimeName,
 		&i.RuntimeVersion,
+		&i.UnpricedSteps,
 	)
 	return i, err
 }
@@ -879,7 +883,7 @@ func (q *Queries) GetTurnCheckoutState(ctx context.Context, id pgtype.UUID) (Get
 }
 
 const getTurnForNoKeyUpdate = `-- name: GetTurnForNoKeyUpdate :one
-SELECT id, session_id, status, conversation_id, created_at, dispatched_at, completed_at, prompt, model_id, plan_mode, dispatched_sandbox_gen, progress_notified_at, effort, epistemic_outcome, review_head_sha, answer_only, review_depth, review_depth_decision, dispatched_event_id, cost_usd, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, dispatched_message_id, is_review_attempt, stop_requested_at, receipt_requested_message_id, receipt_requested_at, receipt_checked_ready_seq, receipt_resend_count, end_reason, context_unconfirmed_at, request_trigger, requested_by, request_text, context_moves, checkout_message_id, checkout_gen, checkout_requested_at, checkout_sent_at, checkout_sent_ready_seq, checkout_sends, checkout_failures, checkout_retired_gen, checked_out_sha, reenqueued_sandbox_gen, continuity_recap, continuity_recap_gen, interrupted_gen, interrupted_at, interruption_reason, reminder_of, missing_artifact, verdict_posted_at, runtime_name, runtime_version FROM turns
+SELECT id, session_id, status, conversation_id, created_at, dispatched_at, completed_at, prompt, model_id, plan_mode, dispatched_sandbox_gen, progress_notified_at, effort, epistemic_outcome, review_head_sha, answer_only, review_depth, review_depth_decision, dispatched_event_id, cost_usd, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, dispatched_message_id, is_review_attempt, stop_requested_at, receipt_requested_message_id, receipt_requested_at, receipt_checked_ready_seq, receipt_resend_count, end_reason, context_unconfirmed_at, request_trigger, requested_by, request_text, context_moves, checkout_message_id, checkout_gen, checkout_requested_at, checkout_sent_at, checkout_sent_ready_seq, checkout_sends, checkout_failures, checkout_retired_gen, checked_out_sha, reenqueued_sandbox_gen, continuity_recap, continuity_recap_gen, interrupted_gen, interrupted_at, interruption_reason, reminder_of, missing_artifact, verdict_posted_at, runtime_name, runtime_version, unpriced_steps FROM turns
 WHERE id = $1
 FOR NO KEY UPDATE
 `
@@ -953,6 +957,7 @@ func (q *Queries) GetTurnForNoKeyUpdate(ctx context.Context, id pgtype.UUID) (Tu
 		&i.VerdictPostedAt,
 		&i.RuntimeName,
 		&i.RuntimeVersion,
+		&i.UnpricedSteps,
 	)
 	return i, err
 }
@@ -1332,7 +1337,7 @@ func (q *Queries) ListStopRequestedOpenTurns(ctx context.Context, arg ListStopRe
 }
 
 const listTurnsForSession = `-- name: ListTurnsForSession :many
-SELECT id, session_id, status, conversation_id, created_at, dispatched_at, completed_at, prompt, model_id, plan_mode, dispatched_sandbox_gen, progress_notified_at, effort, epistemic_outcome, review_head_sha, answer_only, review_depth, review_depth_decision, dispatched_event_id, cost_usd, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, dispatched_message_id, is_review_attempt, stop_requested_at, receipt_requested_message_id, receipt_requested_at, receipt_checked_ready_seq, receipt_resend_count, end_reason, context_unconfirmed_at, request_trigger, requested_by, request_text, context_moves, checkout_message_id, checkout_gen, checkout_requested_at, checkout_sent_at, checkout_sent_ready_seq, checkout_sends, checkout_failures, checkout_retired_gen, checked_out_sha, reenqueued_sandbox_gen, continuity_recap, continuity_recap_gen, interrupted_gen, interrupted_at, interruption_reason, reminder_of, missing_artifact, verdict_posted_at, runtime_name, runtime_version FROM turns
+SELECT id, session_id, status, conversation_id, created_at, dispatched_at, completed_at, prompt, model_id, plan_mode, dispatched_sandbox_gen, progress_notified_at, effort, epistemic_outcome, review_head_sha, answer_only, review_depth, review_depth_decision, dispatched_event_id, cost_usd, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, dispatched_message_id, is_review_attempt, stop_requested_at, receipt_requested_message_id, receipt_requested_at, receipt_checked_ready_seq, receipt_resend_count, end_reason, context_unconfirmed_at, request_trigger, requested_by, request_text, context_moves, checkout_message_id, checkout_gen, checkout_requested_at, checkout_sent_at, checkout_sent_ready_seq, checkout_sends, checkout_failures, checkout_retired_gen, checked_out_sha, reenqueued_sandbox_gen, continuity_recap, continuity_recap_gen, interrupted_gen, interrupted_at, interruption_reason, reminder_of, missing_artifact, verdict_posted_at, runtime_name, runtime_version, unpriced_steps FROM turns
 WHERE session_id = $1
 ORDER BY created_at ASC, id ASC
 `
@@ -1411,6 +1416,7 @@ func (q *Queries) ListTurnsForSession(ctx context.Context, sessionID pgtype.UUID
 			&i.VerdictPostedAt,
 			&i.RuntimeName,
 			&i.RuntimeVersion,
+			&i.UnpricedSteps,
 		); err != nil {
 			return nil, err
 		}
@@ -1664,6 +1670,56 @@ func (q *Queries) RecordTurnStepCost(ctx context.Context, arg RecordTurnStepCost
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const recordTurnUnpricedStep = `-- name: RecordTurnUnpricedStep :one
+WITH target AS (
+    SELECT t.id FROM turns AS t WHERE t.session_id = $1 AND t.status = 'processing'
+), claimed AS (
+    INSERT INTO turn_step_costs (session_id, turn_id, step_id, cost_usd)
+    SELECT $1, target.id, $2, NULL FROM target
+    ON CONFLICT (session_id, step_id) DO NOTHING
+    RETURNING turn_id
+)
+UPDATE turns
+SET unpriced_steps = turns.unpriced_steps + 1
+FROM claimed
+WHERE turns.id = claimed.turn_id
+RETURNING turns.unpriced_steps
+`
+
+type RecordTurnUnpricedStepParams struct {
+	SessionID pgtype.UUID `json:"session_id"`
+	StepID    string      `json:"step_id"`
+}
+
+// §25.15's record of an unpriced step: a step_finish with input or output
+// tokens and a cost of zero or none (turn.ClassifyStepCost), which is what
+// a model with no price here reports. It is recorded as unpriced, never as
+// $0: a turn_step_costs row with a NULL cost (migration 000197: a NULL
+// cost on a step row means unpriced, never "not yet"), and one more on its
+// turn's unpriced_steps. turns.cost_usd is never touched, so a turn whose
+// every step was unpriced keeps it NULL, and the priced sum the session
+// guard reads (GetSessionGuardFacts) holds priced spend alone.
+//
+// RecordTurnStepCost's statement, one column over, and for the same
+// reasons: the turn is the one processing when the event lands; the row
+// claims (session_id, step_id) or conflicts away to nothing, so a replay
+// -- even one landing after the turn boundary, under another processing
+// turn -- counts nothing again; and the count moves only over the row the
+// INSERT produced, computed in SQL over the turn's locked row, so two
+// unpriced steps of one turn always add up. A step a priced step_finish
+// already claimed is not counted either: one key, one record.
+//
+// Returns the turn's unpriced_steps after the increment: 1 is that turn's
+// first unpriced step. No row (pgx.ErrNoRows) means a replay or no turn
+// processing for the session; TurnStore.RecordUnpricedStep returns 0 for
+// both, which the caller only logs.
+func (q *Queries) RecordTurnUnpricedStep(ctx context.Context, arg RecordTurnUnpricedStepParams) (int32, error) {
+	row := q.db.QueryRow(ctx, recordTurnUnpricedStep, arg.SessionID, arg.StepID)
+	var unpriced_steps int32
+	err := row.Scan(&unpriced_steps)
+	return unpriced_steps, err
 }
 
 const requestStopOpenTurns = `-- name: RequestStopOpenTurns :many
@@ -1956,7 +2012,7 @@ SET status = $2,
     runtime_name = COALESCE(runtime_name, $10),
     runtime_version = CASE WHEN runtime_name IS NULL THEN $11 ELSE runtime_version END
 WHERE id = $1
-RETURNING id, session_id, status, conversation_id, created_at, dispatched_at, completed_at, prompt, model_id, plan_mode, dispatched_sandbox_gen, progress_notified_at, effort, epistemic_outcome, review_head_sha, answer_only, review_depth, review_depth_decision, dispatched_event_id, cost_usd, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, dispatched_message_id, is_review_attempt, stop_requested_at, receipt_requested_message_id, receipt_requested_at, receipt_checked_ready_seq, receipt_resend_count, end_reason, context_unconfirmed_at, request_trigger, requested_by, request_text, context_moves, checkout_message_id, checkout_gen, checkout_requested_at, checkout_sent_at, checkout_sent_ready_seq, checkout_sends, checkout_failures, checkout_retired_gen, checked_out_sha, reenqueued_sandbox_gen, continuity_recap, continuity_recap_gen, interrupted_gen, interrupted_at, interruption_reason, reminder_of, missing_artifact, verdict_posted_at, runtime_name, runtime_version
+RETURNING id, session_id, status, conversation_id, created_at, dispatched_at, completed_at, prompt, model_id, plan_mode, dispatched_sandbox_gen, progress_notified_at, effort, epistemic_outcome, review_head_sha, answer_only, review_depth, review_depth_decision, dispatched_event_id, cost_usd, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, dispatched_message_id, is_review_attempt, stop_requested_at, receipt_requested_message_id, receipt_requested_at, receipt_checked_ready_seq, receipt_resend_count, end_reason, context_unconfirmed_at, request_trigger, requested_by, request_text, context_moves, checkout_message_id, checkout_gen, checkout_requested_at, checkout_sent_at, checkout_sent_ready_seq, checkout_sends, checkout_failures, checkout_retired_gen, checked_out_sha, reenqueued_sandbox_gen, continuity_recap, continuity_recap_gen, interrupted_gen, interrupted_at, interruption_reason, reminder_of, missing_artifact, verdict_posted_at, runtime_name, runtime_version, unpriced_steps
 `
 
 type UpdateTurnStatusParams struct {
@@ -2104,6 +2160,7 @@ func (q *Queries) UpdateTurnStatus(ctx context.Context, arg UpdateTurnStatusPara
 		&i.VerdictPostedAt,
 		&i.RuntimeName,
 		&i.RuntimeVersion,
+		&i.UnpricedSteps,
 	)
 	return i, err
 }

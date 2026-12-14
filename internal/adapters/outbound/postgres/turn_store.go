@@ -397,6 +397,29 @@ func (s *TurnStore) RecordStepCostUSD(ctx context.Context, sessionID pgtype.UUID
 	})
 }
 
+// RecordUnpricedStep records one unpriced step (turn.ClassifyStepCost) on
+// sessionID's currently processing turn, exactly once per stepID
+// (§25.15): a step row with a NULL cost and one more on the turn's
+// unpriced_steps, never anything on turns.cost_usd. See
+// RecordTurnUnpricedStep's own generated doc comment (sqlcgen/turns.sql.go,
+// sourced from queries/turns.sql).
+//
+// Returns the turn's unpriced_steps after the increment, so 1 is the
+// turn's first unpriced step. 0 means EITHER this stepID was already
+// recorded, priced or not (a redelivery), OR sessionID has no turn
+// currently processing: as with RecordStepCostUSD, the two are not told
+// apart, because the answer to both is to record nothing more.
+func (s *TurnStore) RecordUnpricedStep(ctx context.Context, sessionID pgtype.UUID, stepID string) (int32, error) {
+	n, err := s.q.RecordTurnUnpricedStep(ctx, sqlcgen.RecordTurnUnpricedStepParams{
+		SessionID: sessionID,
+		StepID:    stepID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return n, err
+}
+
 // GetPlatformCostSummaryInWindow returns sinceTime's own platform-wide
 // cost summary (total + median-per-session, sample size) -- §12.2 item
 // 6's own "Cost" KPI tile. See GetPlatformCostSummaryInWindow's own generated

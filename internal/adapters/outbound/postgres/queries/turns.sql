@@ -809,6 +809,43 @@ SET cost_usd = COALESCE(turns.cost_usd, 0) + claimed.cost_usd
 FROM claimed
 WHERE turns.id = claimed.turn_id;
 
+-- name: RecordTurnUnpricedStep :one
+-- §25.15's record of an unpriced step: a step_finish with input or output
+-- tokens and a cost of zero or none (turn.ClassifyStepCost), which is what
+-- a model with no price here reports. It is recorded as unpriced, never as
+-- $0: a turn_step_costs row with a NULL cost (migration 000197: a NULL
+-- cost on a step row means unpriced, never "not yet"), and one more on its
+-- turn's unpriced_steps. turns.cost_usd is never touched, so a turn whose
+-- every step was unpriced keeps it NULL, and the priced sum the session
+-- guard reads (GetSessionGuardFacts) holds priced spend alone.
+--
+-- RecordTurnStepCost's statement, one column over, and for the same
+-- reasons: the turn is the one processing when the event lands; the row
+-- claims (session_id, step_id) or conflicts away to nothing, so a replay
+-- -- even one landing after the turn boundary, under another processing
+-- turn -- counts nothing again; and the count moves only over the row the
+-- INSERT produced, computed in SQL over the turn's locked row, so two
+-- unpriced steps of one turn always add up. A step a priced step_finish
+-- already claimed is not counted either: one key, one record.
+--
+-- Returns the turn's unpriced_steps after the increment: 1 is that turn's
+-- first unpriced step. No row (pgx.ErrNoRows) means a replay or no turn
+-- processing for the session; TurnStore.RecordUnpricedStep returns 0 for
+-- both, which the caller only logs.
+WITH target AS (
+    SELECT t.id FROM turns AS t WHERE t.session_id = $1 AND t.status = 'processing'
+), claimed AS (
+    INSERT INTO turn_step_costs (session_id, turn_id, step_id, cost_usd)
+    SELECT $1, target.id, $2, NULL FROM target
+    ON CONFLICT (session_id, step_id) DO NOTHING
+    RETURNING turn_id
+)
+UPDATE turns
+SET unpriced_steps = turns.unpriced_steps + 1
+FROM claimed
+WHERE turns.id = claimed.turn_id
+RETURNING turns.unpriced_steps;
+
 
 -- name: ListSessionCostTotalsWithRepos :many
 -- The shadow-operator surface's own LLM-spend line (§30.1: "surfaced, not suppressed" --
