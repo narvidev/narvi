@@ -439,9 +439,10 @@ func TestStartTurn_SentinelFixRunsInItsMode(t *testing.T) {
 	}
 }
 
-// TestStartTurn_RefusedBeforeAnythingIsSent: a model pi refuses, a prompt
-// queued or handled, each end the turn failed naming why; a turn naming no
-// model starts no process.
+// TestStartTurn_RefusedBeforeAnythingIsSent: a conversation id pi does
+// not accept, a model pi refuses, a prompt queued or handled, each end the
+// turn failed naming why and the prompt it ends; a turn naming no model or
+// such a conversation id starts no process.
 func TestStartTurn_RefusedBeforeAnythingIsSent(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -449,11 +450,14 @@ func TestStartTurn_RefusedBeforeAnythingIsSent(t *testing.T) {
 		edit   func(*fakeProc)
 		reason string
 		spawns int
+		// conversation, when set, is the conversation id the prompt names.
+		conversation string
 	}{
-		{"no model", func(c *Config) { c.DefaultModel = "" }, nil, "names no provider/model", 0},
-		{"a refused model", nil, func(f *fakeProc) { f.setModelErr = errors.New("Model not found") }, "model anthropic/claude-haiku-4-5 at effort \"\" was refused", 1},
-		{"a queued prompt", nil, func(f *fakeProc) { f.disposition = "queued" }, reasonQueued, 1},
-		{"a handled prompt", nil, func(f *fakeProc) { f.disposition = "handled" }, reasonHandled, 1},
+		{"a refused conversation id", nil, nil, "is not a session id pi accepts", 0, "not a session id"},
+		{"no model", func(c *Config) { c.DefaultModel = "" }, nil, "names no provider/model", 0, ""},
+		{"a refused model", nil, func(f *fakeProc) { f.setModelErr = errors.New("Model not found") }, "model anthropic/claude-haiku-4-5 at effort \"\" was refused", 1, ""},
+		{"a queued prompt", nil, func(f *fakeProc) { f.disposition = "queued" }, reasonQueued, 1, ""},
+		{"a handled prompt", nil, func(f *fakeProc) { f.disposition = "handled" }, reasonHandled, 1, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -463,7 +467,11 @@ func TestStartTurn_RefusedBeforeAnythingIsSent(t *testing.T) {
 			}
 			r := newFakeRig(t, okScript, opts...)
 			r.edit = tc.edit
-			events, _, err := r.run(context.Background(), t, turnCmd(nil))
+			cmd := turnCmd(nil)
+			if tc.conversation != "" {
+				cmd = turnCmd(&tc.conversation)
+			}
+			events, _, err := r.run(context.Background(), t, cmd)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -754,9 +762,11 @@ func TestStartTurn_StopBeforeTheRun(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if ec := lastComplete(t, events); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCancelled || ec.Interruption != nil {
+			ec := lastComplete(t, events)
+			if ec.Outcome != sandboxws.ExecutionCompleteOutcomeCancelled || ec.Interruption != nil {
 				t.Errorf("execution_complete = %+v, want cancelled", ec)
 			}
+			assertEndNamesPrompt(t, ec, testCmd().MessageId)
 			if took := time.Since(started); took > 5*time.Second {
 				t.Errorf("the turn took %s to end", took)
 			}
