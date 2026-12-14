@@ -8716,20 +8716,29 @@ long-lived review session at once. Exactly three writers move it, each a fact th
 itself, and a source scan (`TestProgressMarkWritersAreTheAllowedThree`) allows no fourth:
 
 - `pr_created`: the session actor's `recordPRArtifact`, when it inserts a new `pr` artifact for a
-  pull request the code host confirmed, in the same transaction. Never for a shadow-suppressed
-  synthetic ref (`shadowscm.IsSyntheticPRRef`), whose row is the trace of a pull request never
-  opened, nor for one `CreatePR` recovers on a later turn, whose row already exists.
+  pull request the code host opened on that very call (`ports.PRRef.Created`, GitHub's 201), in the
+  same transaction. Never for a pull request `CreatePR` finds already open on the branch (the code
+  host's 422, then its listing), opened by a person or by another session: its row is recorded,
+  and it marks nothing. Never for a shadow-suppressed synthetic ref (`shadowscm.IsSyntheticPRRef`,
+  never `Created`), whose row is the trace of a pull request never opened, nor for one `CreatePR`
+  recovers on a later turn, whose row already exists.
 - `pr_merged`: the HMAC-verified `pull_request` webhook, action `closed` with `merged: true`, at the
   code host's own `closed_at`, for the build sessions whose `pr` artifact has the pull request's
   `html_url` and the review sessions claiming it (`MarkSessionsProgressForMergedPR`, which locks
   them in id order); best effort and logged. A redelivery writes the same `closed_at` and moves
-  nothing; a close without a merge marks nothing. There is no inbound GitLab webhook, so a GitLab
-  session's window opens again on its merge request's creation and on a person's act only.
+  nothing; a close without a merge marks nothing. A merge Narvi made itself (the auto-merge, the
+  sentinel gate) counts too: the code host reports it merged like any other, and the signal is a
+  merge as the source-control provider itself reports it, whoever pressed the button. No GitLab
+  adapter opens a merge request or reports its merge today (`gitlabapi` holds none), so a GitLab
+  session's window opens again on a person's act only; an adapter that lands later brings its
+  writers through the same two queries and the source scan's allowlist.
 - `person_resumed`: the session guard (`turnguard`), when it admits a person's act (`OriginPerson`):
   a prompt, a reply on the chat surface or the issue tracker, a mention on the code host, the
   review button, a plan approval, a workflow decision, each through a human surface and not
   through an MCP grant. It is written in the act's own transaction, so a refused act marks nothing
-  and a rolled-back one rolls its mark back. A turn an MCP client drives is never a resumption (the
+  and a rolled-back one rolls its mark back; a plan approval that decides nothing (the plan was
+  superseded or already decided) commits nothing, on the REST route as on the chat surface and the
+  issue tracker (`DecidePlan`), so it marks nothing either. A turn an MCP client drives is never a resumption (the
   owner, 2026-12-14), nor is an automatic producer's turn or a queued turn's dispatch. A session the
   chat surface creates opens its window this way too, since its first turn is a person's act the
   guard admits after the bare session is created.
