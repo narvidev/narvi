@@ -471,6 +471,7 @@ func TestStartTurn_RefusedBeforeAnythingIsSent(t *testing.T) {
 			if ec.Outcome != sandboxws.ExecutionCompleteOutcomeFailed || ec.Reason == nil || !strings.Contains(*ec.Reason, tc.reason) {
 				t.Errorf("execution_complete = %+v (%v), want failed naming %q", ec, ec.Reason, tc.reason)
 			}
+			assertEndNamesPrompt(t, ec, testCmd().MessageId)
 			if got := len(r.procs()); got != tc.spawns {
 				t.Errorf("%d processes, want %d", got, tc.spawns)
 			}
@@ -502,9 +503,11 @@ func TestStartTurn_Stop(t *testing.T) {
 			if err != nil || g.Wait() != nil {
 				t.Fatal(err)
 			}
-			if ec := lastComplete(t, events); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCancelled || ec.Interruption != nil {
+			ec := lastComplete(t, events)
+			if ec.Outcome != sandboxws.ExecutionCompleteOutcomeCancelled || ec.Interruption != nil {
 				t.Errorf("execution_complete = %+v, want cancelled with no interruption", ec)
 			}
+			assertEndNamesPrompt(t, ec, testCmd().MessageId)
 		})
 	}
 }
@@ -537,6 +540,7 @@ func TestStartTurn_Shutdown(t *testing.T) {
 	if ec.Outcome != sandboxws.ExecutionCompleteOutcomeCancelled || ec.Interruption == nil || *ec.Interruption != sandboxws.ExecutionCompleteInterruptionSandboxStopping {
 		t.Errorf("execution_complete = %+v, want cancelled with interruption sandbox_stopping", ec)
 	}
+	assertEndNamesPrompt(t, ec, testCmd().MessageId)
 	sf, ok := events[len(events)-2].(sandboxws.StepFinish)
 	if !ok || sf.Cost.Tokens.Input != 40 || sf.Cost.Usd != nil {
 		t.Errorf("before execution_complete: %#v, want the unended message's usage, unpriced", events[len(events)-2])
@@ -566,9 +570,11 @@ func TestStartTurn_ProcessDies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ec := lastComplete(t, events); ec.Outcome != sandboxws.ExecutionCompleteOutcomeFailed || ec.Reason == nil || *ec.Reason != reasonExited {
+	ec := lastComplete(t, events)
+	if ec.Outcome != sandboxws.ExecutionCompleteOutcomeFailed || ec.Reason == nil || *ec.Reason != reasonExited {
 		t.Errorf("execution_complete = %+v, want failed: %s", ec, reasonExited)
 	}
+	assertEndNamesPrompt(t, ec, testCmd().MessageId)
 	r.script = okScript
 	events, _, err = r.run(context.Background(), t, turnCmd(nil))
 	if err != nil {

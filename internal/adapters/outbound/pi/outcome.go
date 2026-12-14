@@ -136,10 +136,13 @@ func (ts *turnState) finalize(out outcome) bool {
 		close(ts.done)
 		return true
 	}
+	// The end names the prompt it ends (contracts 1.42.0): its own id is
+	// minted here, so nothing else in it says which turn it ends.
 	messageID := uuid.NewString()
 	ec := sandboxws.ExecutionComplete{
 		Type: "execution_complete", MessageId: messageID, SessionId: ts.cmd.SessionId, Gen: ts.cmd.Gen,
 		AckId: "execution_complete:" + messageID, Outcome: out.result, Diagnostic: out.diagnostic,
+		PromptMessageId: nonEmpty(ts.cmd.MessageId),
 	}
 	if out.reason != "" {
 		reason := out.reason

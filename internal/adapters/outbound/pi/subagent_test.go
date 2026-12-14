@@ -320,9 +320,11 @@ func TestSubAgent_FansOutWithinTheTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ec := lastComplete(t, events); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+	ec := lastComplete(t, events)
+	if ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
 		t.Fatalf("outcome %+v", ec)
 	}
+	assertEndNamesPrompt(t, ec, cmd.MessageId)
 	subs := r.subs()
 	if len(subs) != 1 {
 		t.Fatalf("%d sub-agents spawned, want 1", len(subs))
