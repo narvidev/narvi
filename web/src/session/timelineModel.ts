@@ -103,6 +103,7 @@ import {
 } from './eventPayloads'
 import { asSandboxStatusChange, endsBootPhase } from './sandboxSnapshot'
 import { type CutFrame, type FrameCut, partText } from './tokenCut'
+import type { TurnRef } from './turnRuntime'
 
 export interface SubTaskNode {
   subTaskId: string
@@ -164,6 +165,18 @@ export interface TurnNode {
   outcome: TurnOutcome | null
   /** True while this turn has no outcome yet AND is the last turn in the log -- the ".stream" card. */
   live: boolean
+  /**
+   * The key GET /api/sessions/:id/turns names this turn by (technical plan
+   * §45.3), which no other turn-scoped event carries. An ended turn's comes
+   * from its end alone: the turn id of the control plane's synthetic end,
+   * or the promptMessageId of the agent's -- the prompt the agent ran, its
+   * dispatched_message_id. Null for an agent end that carries none (an
+   * agent built before it): never a key guessed from the turn's receipts
+   * or its rank. The live turn's is the promptMessageId of the last prompt
+   * receipt folded into it, so a resent turn joins on its last prompt, not
+   * its first; null until one arrives.
+   */
+  turnRef: TurnRef | null
 }
 
 export interface TimelineNotice {
@@ -222,6 +235,9 @@ export function buildTimelineModel(events: readonly EventEnvelope[]): TimelineMo
   let sawAgentReady = false
 
   let currentTurn: TurnNode | null = null
+  // The promptMessageId of a prompt receipt that arrived while no turn was
+  // open: the prompt of the turn the next turn-scoped event opens.
+  let pendingPromptMessageId: string | null = null
   // The turn the control plane's own synthetic execution_complete ended,
   // while nothing since shows a later turn under way. Its agent may still
   // be running (turn_deadline does not stop it): its own end of the turn
@@ -257,12 +273,22 @@ export function buildTimelineModel(events: readonly EventEnvelope[]): TimelineMo
 
   function ensureTurn(firstEventId: number): TurnNode {
     if (currentTurn === null) {
-      currentTurn = { firstEventId, steps: [], subTasks: [], outcome: null, live: true }
+      const turnRef = pendingPromptMessageId === null ? null : { messageId: pendingPromptMessageId }
+      pendingPromptMessageId = null
+      currentTurn = { firstEventId, steps: [], subTasks: [], outcome: null, live: true, turnRef }
       turns.push(currentTurn)
       resetTurnState()
       endedByControlPlane = null
     }
     return currentTurn
+  }
+
+  // A prompt receipt names the prompt of the open turn -- the last receipt
+  // wins, so a re-send to another sandbox replaces the first send's -- or,
+  // with no turn open, of the turn the next turn-scoped event opens.
+  function notePromptReceipt(promptMessageId: string): void {
+    if (currentTurn !== null) currentTurn.turnRef = { messageId: promptMessageId }
+    else pendingPromptMessageId = promptMessageId
   }
 
   // A sub-task waiting for its call ends as a lane of the turn itself: at
@@ -379,8 +405,14 @@ export function buildTimelineModel(events: readonly EventEnvelope[]): TimelineMo
     // re-send the deadline overtook. The end that follows is that later
     // turn's, which may send nothing else before it: a prompt the runtime
     // refuses ends at once.
-    if (asPromptReceived(event) !== null) {
+    //
+    // The receipt also names the live turn's prompt (TurnNode.turnRef): the
+    // open turn's, a re-send to another sandbox replacing the first send's;
+    // with no turn open, the next turn's. The turn's end replaces it.
+    const receipt = asPromptReceived(event)
+    if (receipt !== null) {
       endedByControlPlane = null
+      notePromptReceipt(receipt.promptMessageId)
       continue
     }
     const statusChange = asSandboxStatusChange(event)
@@ -590,13 +622,24 @@ export function buildTimelineModel(events: readonly EventEnvelope[]): TimelineMo
       // A turn open on the page holds events the server stored in this
       // turn's window, and this end closes it.
       if (!turnEnd.delivered && currentTurn === null) {
-        turns.push({ firstEventId: event.id, steps: [], subTasks: [], outcome: { outcome: turnEnd.outcome, reason: turnEnd.reason }, live: false })
+        turns.push({
+          firstEventId: event.id,
+          steps: [],
+          subTasks: [],
+          outcome: { outcome: turnEnd.outcome, reason: turnEnd.reason },
+          live: false,
+          turnRef: turnEnd.turnId === null ? null : { turnId: turnEnd.turnId },
+        })
         continue
       }
       const turn = ensureTurn(event.id)
       if (turnEnd.subTaskId) continue
       turn.outcome = { outcome: turnEnd.outcome, reason: turnEnd.reason }
       turn.live = false
+      // An ended turn's key is its end's: the synthetic end's turn id, or the
+      // prompt the agent's end closes; none when the agent's names none.
+      turn.turnRef =
+        turnEnd.turnId !== null ? { turnId: turnEnd.turnId } : turnEnd.promptMessageId !== null ? { messageId: turnEnd.promptMessageId } : null
       for (const step of turn.steps) step.live = false
       settleUnattachedSubTasks(turn)
       currentTurn = null // the NEXT turn-scoped event (if any) starts fresh

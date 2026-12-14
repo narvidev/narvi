@@ -58,6 +58,7 @@ import type {
   ListMCPClientsResponse,
   ListMembersResponse,
   ListPlansResponse,
+  ListSessionTurnsResponse,
   ListPromptTemplatesResponse,
   ListProviderCredentialsResponse,
   ListSandboxSecretsResponse,
@@ -336,6 +337,17 @@ export function listFalsePositivePatterns(owner: string, repo: string, signal?: 
 /** retireFalsePositivePattern calls POST /api/repos/:owner/:repo/false-positive-patterns/:patternId/retire (§22.4) -- maintainer+ only server-side. */
 export function retireFalsePositivePattern(owner: string, repo: string, patternId: string, signal?: AbortSignal): Promise<FalsePositivePattern> {
   return request<FalsePositivePattern>(`/api/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/false-positive-patterns/${encodeURIComponent(patternId)}/retire`, { method: 'POST', signal })
+}
+
+/**
+ * listSessionTurns calls GET /api/sessions/:id/turns (technical plan
+ * §45.3): every turn of the session, oldest first, each with the model,
+ * effort and runtime it was dispatched with -- a null runtime is "not
+ * recorded", never reconstructed. Bounded server-side (platform.MaxTurnsListed);
+ * past the bound the newest turns, with truncated set.
+ */
+export function listSessionTurns(sessionId: string, signal?: AbortSignal): Promise<ListSessionTurnsResponse> {
+  return request<ListSessionTurnsResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/turns`, { signal })
 }
 
 // -- plan mode (§8.1/§12.2 item 3). --

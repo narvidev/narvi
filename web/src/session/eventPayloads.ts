@@ -167,6 +167,19 @@ export interface TurnEnd {
    * never ran.
    */
   delivered: boolean
+  /**
+   * The turn the control plane's synthetic end names (its `turn_id`), null
+   * on the agent's end, which names none: one of the two keys the timeline
+   * joins the turn's runtime line on (turnRuntime.ts).
+   */
+  turnId: string | null
+  /**
+   * The messageId of the prompt the agent's end closes (its
+   * `promptMessageId`, the turn's dispatched_message_id), null on a
+   * synthetic end and on the end of an agent built before the property:
+   * the other key the timeline joins the runtime line on.
+   */
+  promptMessageId: string | null
 }
 
 /**
@@ -186,12 +199,24 @@ export interface TurnEnd {
  * refused spawn -- never dispatched and has no event in the log, and ending
  * the page's turn on its end ended another turn, the one still running. So
  * does a synthetic end stored before the stamp existed: it reads as it did
- * before the page read synthetic ends at all, as no end. The page cannot
- * match an end to its turn by `turn_id`, which no other event names.
+ * before the page read synthetic ends at all, as no end. No other event
+ * names a turn by `turn_id`; the page reads it only to join the turn's
+ * runtime line to GET /api/sessions/:id/turns (turnRuntime.ts).
  */
 export function asTurnEnd(env: EventEnvelope): TurnEnd | null {
   const agent = asExecutionComplete(env)
-  if (agent !== null) return { outcome: agent.outcome, reason: agent.reason, subTaskId: agent.subTaskId ?? null, synthetic: false, delivered: true }
+  if (agent !== null) {
+    const promptMessageId = (env.payload as Record<string, unknown>).promptMessageId
+    return {
+      outcome: agent.outcome,
+      reason: agent.reason,
+      subTaskId: agent.subTaskId ?? null,
+      synthetic: false,
+      delivered: true,
+      turnId: null,
+      promptMessageId: isString(promptMessageId) ? promptMessageId : null,
+    }
+  }
   if (env.type !== 'execution_complete' || !isPlainObject(env.payload)) return null
   const p = env.payload
   if (p.synthetic !== true || p.dispatched !== true || !isString(p.reason)) return null
@@ -201,6 +226,8 @@ export function asTurnEnd(env: EventEnvelope): TurnEnd | null {
     subTaskId: null,
     synthetic: true,
     delivered: p.delivered !== false,
+    turnId: isString(p.turn_id) ? p.turn_id : null,
+    promptMessageId: null,
   }
 }
 

@@ -14,6 +14,10 @@
 // number below is computable from THIS deployment's own sessions/turns/
 // events/false_failures rows alone.
 //
+// Cost by runtime (technical plan §45.3) sits beside Cost by model, built
+// the same way from the same read, its turns with no recorded runtime
+// labelled "not recorded".
+//
 // A few definitions were genuinely ambiguous and had to be picked rather
 // than found -- stated here so a hostile reading has somewhere to check:
 //
@@ -391,6 +395,7 @@ function PlatformAnalyticsSection() {
 // -- see analyticsRendering.test.tsx.
 export function PlatformAnalyticsBody({ data }: { data: PlatformAnalytics }) {
   const maxModelCost = data.costByModelComputed && data.costByModel && data.costByModel.length > 0 ? Math.max(...data.costByModel.map((m) => m.totalUsd), 0.01) : 1
+  const maxRuntimeCost = data.costByRuntimeComputed && data.costByRuntime && data.costByRuntime.length > 0 ? Math.max(...data.costByRuntime.map((r) => r.totalUsd), 0.01) : 1
   const maxDayTotal =
     data.sessionsPerDayComputed && data.sessionsPerDay
       ? Math.max(1, ...data.sessionsPerDay.map((b) => b.completedCount + b.failedCount + b.cancelledCount + b.activeCount + b.createdCount))
@@ -513,6 +518,30 @@ export function PlatformAnalyticsBody({ data }: { data: PlatformAnalytics }) {
                     <span className="fill" style={{ width: `${(m.totalUsd / maxModelCost) * 100}%` }} />
                   </span>
                   <span className="hv">${m.totalUsd.toFixed(2)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Technical plan §45.3: costByModel's twin, grouped by the runtime
+            each turn was dispatched to. The turns whose runtime was never
+            recorded (dispatched before it was) come as one null-named
+            entry, labelled "not recorded", so the bars sum to the Cost
+            tile. */}
+        <div className="chart">
+          <h4>Cost by runtime</h4>
+          <p className="ch">{lookbackDaysLabel(data.windowDays)}</p>
+          {!data.costByRuntimeComputed && <p className="notavailable">Not available yet -- no costed turns in this window.</p>}
+          {data.costByRuntimeComputed && data.costByRuntime && data.costByRuntime.length > 0 && (
+            <div className="hbars">
+              {data.costByRuntime.map((r) => (
+                <div className="hbar" key={r.runtimeName ?? ''}>
+                  <span className="hl">{r.runtimeName ?? 'not recorded'}</span>
+                  <span className="track">
+                    <span className="fill" style={{ width: `${(r.totalUsd / maxRuntimeCost) * 100}%` }} />
+                  </span>
+                  <span className="hv">${r.totalUsd.toFixed(2)}</span>
                 </div>
               ))}
             </div>

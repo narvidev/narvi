@@ -14,14 +14,15 @@
 // dangerouslySetInnerHTML, and no event-sourced string is ever built into
 // a URL (artifact links live in the rail -- this file renders no
 // href from event content at all).
-import { useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatUsd } from './money'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { createTurn } from '../api/endpoints'
+import { createTurn, listSessionTurns } from '../api/endpoints'
 import { sessionListQueryKeys, sessionQueryKeys } from '../api/queryKeys'
 import { safeJsonPreview } from './textSafety'
 import type { StepNode, SubTaskNode, ToolCallNode, TurnNode } from './timelineModel'
+import { indexSessionTurns, turnRuntimeLine, turnsRefreshKey } from './turnRuntime'
 
 // The composer is what lets a person type their own follow-up; the
 // "one-click Resume" here (decision 3) has no text box to draw
@@ -187,6 +188,14 @@ const OUTCOME_HEADLINE: Record<string, string> = {
   never_started: 'This turn never started',
 }
 
+// TurnRuntimeLine is a turn's one quiet line -- "pi 1.8.0 · P/m · high"
+// (turnRuntime.ts) -- shown on every turn the read holds, nothing for a
+// turn it does not hold or one never dispatched.
+function TurnRuntimeLine({ line }: { line: string | null }) {
+  if (line === null) return null
+  return <div className="turn-runtime">{line}</div>
+}
+
 function FailureCard({ sessionId, turn }: { sessionId: string; turn: TurnNode }) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
@@ -225,7 +234,37 @@ function FailureCard({ sessionId, turn }: { sessionId: string; turn: TurnNode })
   )
 }
 
+// useSessionTurns reads GET /api/sessions/:id/turns (technical plan §45.3)
+// for the timeline's per-turn runtime line: one request for the whole
+// session, never one per turn. While the session runs, it reads again --
+// one request -- whenever a turn card gains the key it joins on or ends,
+// which is when a turn the last read did not hold, or held as still
+// running, can have been dispatched: so the live turn's line appears
+// without a reload. The first read is the query's own; a refresh
+// invalidates it, and the lines already shown stay while it runs.
+function useSessionTurns(sessionId: string, turns: TurnNode[]): (turn: TurnNode) => string | null {
+  const queryClient = useQueryClient()
+  const query = useQuery({
+    queryKey: sessionQueryKeys.turns(sessionId),
+    queryFn: ({ signal }) => listSessionTurns(sessionId, signal),
+    retry: false,
+  })
+  const refreshKey = turnsRefreshKey(turns)
+  const lastRefreshKey = useRef(refreshKey)
+  useEffect(() => {
+    if (lastRefreshKey.current === refreshKey) return
+    lastRefreshKey.current = refreshKey
+    void queryClient.invalidateQueries({ queryKey: sessionQueryKeys.turns(sessionId), exact: true })
+  }, [queryClient, refreshKey, sessionId])
+  const lookup = useMemo(() => indexSessionTurns(query.data?.turns ?? []), [query.data])
+  return (turn) => {
+    const read = lookup(turn.turnRef)
+    return read === null ? null : turnRuntimeLine(read)
+  }
+}
+
 export function Timeline({ sessionId, turns }: { sessionId: string; turns: TurnNode[] }) {
+  const runtimeLine = useSessionTurns(sessionId, turns)
   const shown = turns.slice(-MAX_RENDERED_TURNS)
   const hiddenCount = turns.length - shown.length
   return (
@@ -233,6 +272,7 @@ export function Timeline({ sessionId, turns }: { sessionId: string; turns: TurnN
       {hiddenCount > 0 && <div className="resumed-note">{hiddenCount} earlier turns not shown in this view</div>}
       {shown.map((turn) => (
         <div key={turn.firstEventId} className="turn-block">
+          <TurnRuntimeLine line={runtimeLine(turn)} />
           {turn.steps.map((step, i) => (
             <StepCard key={step.stepId} step={step} live={turn.live && i === turn.steps.length - 1} turnLive={turn.live} />
           ))}
