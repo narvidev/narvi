@@ -10,6 +10,54 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.42.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §45.3 and §46.4, Step 211): `SessionTurn`, one
+  turn of a session as the new route `GET /api/sessions/{sessionID}/turns`
+  reads it: `id`, `status` (Postgres `turn_status`, like
+  `CreateTurnResponse.status`, an OPEN enum), `createdAt`, `dispatchedAt`,
+  `dispatchedMessageId`, `modelId`, `effort`, `planMode`, `runtimeName` and
+  `runtimeVersion`. Names and nullability are `TurnFacts`', and so are the
+  patterns of `runtimeName` and `runtimeVersion`, which the platform alone
+  writes. `modelId` and `effort` carry no pattern: the turn records them as
+  the request typed them, and no request validates them against one. A
+  runtime recorded as NULL stays null: a turn dispatched before migration
+  000190, or never dispatched (refused at dispatch, cancelled or abandoned
+  while pending), is "not recorded", never reconstructed. A definition
+  added grades MINOR (COMPATIBILITY.md, row 32).
+- Added: `ListSessionTurnsResponse` (`turns`, oldest first, and
+  `truncated`), the body of `GET /api/sessions/{sessionID}/turns`, behind
+  the same gate as `GET /api/sessions/{sessionID}`. It holds at most
+  `platform.MaxTurnsListed` turns: past that bound, the newest ones, still
+  oldest first, with `truncated` true. A definition added grades MINOR
+  (row 32).
+- Added: `PlatformAnalytics.costByRuntimeComputed` and
+  `PlatformAnalytics.costByRuntime`, both required, mirroring
+  `costByModelComputed` and `costByModel` (`GET /api/analytics`): the
+  window's costed turns grouped by `turns.runtime_name`, spend descending,
+  over the same window, cost source and filters as `costByModel`. Turns
+  whose runtime was never recorded are kept in one entry with a null
+  `runtimeName` ("not recorded"), so the entries sum to `costTotalUsd`. A
+  required property added to a platform-to-client definition grades MINOR
+  (row 3).
+- Added: `PlatformAnalyticsRuntimeCost` (`runtimeName`, `string` or
+  `null` with `TurnFacts.runtimeName`'s pattern, and `totalUsd`), the
+  per-runtime row of `costByRuntime`. A definition added grades MINOR
+  (row 32).
+- No MCP tool changed: no tool lists a session's turns or reads the
+  platform analytics (decision 17), and `tools.golden.json` is unchanged.
+
+### manifest.json
+
+- `openEnums` gains `SessionTurn/properties/status`.
+
+### controlplane/testdata/routes.golden
+
+- Added `GET /api/sessions/{sessionID}/turns`. A route added grades MINOR
+  (row 41).
+
 ## [1.41.0]
 
 ### rest/v1/dtos.schema.json

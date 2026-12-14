@@ -1668,3 +1668,48 @@ func TestAutomationRuntimeRoundTrip(t *testing.T) {
 		roundTrip(t, runSchema, run(nil))
 	})
 }
+
+// TestSessionTurnsRoundTrip (technical plan §45.3, contracts 1.42.0): a
+// turn dispatched on pi, a turn never dispatched (every dispatch column
+// null), the list carrying both and its truncation flag, and the cost of a
+// runtime and of the unrecorded bucket, each through the schema and back;
+// and the runtime patterns TurnFacts gives these properties refuse a name
+// no runtime has.
+func TestSessionTurnsRoundTrip(t *testing.T) {
+	createdAt := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	dispatchedAt := createdAt.Add(time.Second)
+	name, version, model, effort, messageID := "pi", "1.8.0", "anthropic/claude-haiku-4-5", "high", "0f8d6f3e-2a52-4c1e-9d0f-3b8a1c2d4e5f"
+	dispatched := restdtos.SessionTurn{
+		Id: testSessionID, Status: restdtos.SessionTurnStatusCompleted, CreatedAt: createdAt, DispatchedAt: &dispatchedAt,
+		DispatchedMessageId: &messageID, ModelId: &model, Effort: &effort, PlanMode: true, RuntimeName: &name, RuntimeVersion: &version,
+	}
+	neverDispatched := restdtos.SessionTurn{Id: testSandboxID, Status: restdtos.SessionTurnStatusFailed, CreatedAt: createdAt}
+	turnSchema := compileSchema(t, restDTOsSchemaPath, "#/$defs/SessionTurn")
+	t.Run("dispatched", func(t *testing.T) { roundTrip(t, turnSchema, dispatched) })
+	t.Run("never_dispatched", func(t *testing.T) { roundTrip(t, turnSchema, neverDispatched) })
+	t.Run("ListSessionTurnsResponse", func(t *testing.T) {
+		sch := compileSchema(t, restDTOsSchemaPath, "#/$defs/ListSessionTurnsResponse")
+		roundTrip(t, sch, restdtos.ListSessionTurnsResponse{Turns: []restdtos.SessionTurn{neverDispatched, dispatched}, Truncated: true})
+		roundTrip(t, sch, restdtos.ListSessionTurnsResponse{Turns: []restdtos.SessionTurn{}})
+	})
+	costSchema := compileSchema(t, restDTOsSchemaPath, "#/$defs/PlatformAnalyticsRuntimeCost")
+	t.Run("runtime_cost", func(t *testing.T) {
+		roundTrip(t, costSchema, restdtos.PlatformAnalyticsRuntimeCost{RuntimeName: &name, TotalUsd: 4.5})
+		roundTrip(t, costSchema, restdtos.PlatformAnalyticsRuntimeCost{TotalUsd: 2})
+	})
+	for _, tc := range []struct {
+		name   string
+		schema string
+		body   string
+	}{
+		{"turn runtime name", "SessionTurn", `{"id":"` + testSessionID + `","status":"completed","createdAt":"2026-12-14T09:00:00Z","dispatchedAt":null,"dispatchedMessageId":null,"modelId":null,"effort":null,"planMode":false,"runtimeName":"Pi Agent","runtimeVersion":null}`},
+		{"turn runtime version", "SessionTurn", `{"id":"` + testSessionID + `","status":"completed","createdAt":"2026-12-14T09:00:00Z","dispatchedAt":null,"dispatchedMessageId":null,"modelId":null,"effort":null,"planMode":false,"runtimeName":"pi","runtimeVersion":"1.8 beta"}`},
+		{"cost runtime name", "PlatformAnalyticsRuntimeCost", `{"runtimeName":"","totalUsd":1}`},
+	} {
+		t.Run("refuses "+tc.name, func(t *testing.T) {
+			if err := validateJSON(t, compileSchema(t, restDTOsSchemaPath, "#/$defs/"+tc.schema), []byte(tc.body)); err == nil {
+				t.Fatalf("%s accepted %s", tc.schema, tc.body)
+			}
+		})
+	}
+}

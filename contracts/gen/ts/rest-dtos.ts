@@ -229,6 +229,67 @@ export interface CreateTurnResponse {
   status: 'pending' | 'dispatched' | 'processing' | 'completed' | 'failed' | 'cancelled';
 }
 /**
+ * Technical plan §45.3, §46.4: one turn of a session, as GET /api/sessions/{sessionID}/turns reads it -- what the turn was dispatched with (its model, effort and plan mode) and what ran it (its runtime and that runtime's version), each written once, at dispatch, and never reconstructed afterwards. Property names and nullability are TurnFacts', and so are the patterns of the two runtime properties, which the platform alone writes. It carries no content: never a prompt, a response or a step.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "SessionTurn".
+ */
+export interface SessionTurn {
+  /**
+   * The turn (turns.id). The control plane's synthetic execution_complete names a turn by this id, as its turn_id.
+   */
+  id: string;
+  /**
+   * Matches Postgres turn_status exactly (migrations/000005_turns.up.sql), like CreateTurnResponse.status. An OPEN enum (manifest.json's openEnums).
+   */
+  status: 'pending' | 'dispatched' | 'processing' | 'completed' | 'failed' | 'cancelled';
+  /**
+   * When the turn was created: the order the turns are listed in.
+   */
+  createdAt: string;
+  /**
+   * When the turn was first dispatched to a sandbox; a re-send keeps it. Null while the turn has not been dispatched, and for a turn that ended without ever being dispatched (refused at dispatch, cancelled or abandoned while pending).
+   */
+  dispatchedAt: string | null;
+  /**
+   * The messageId of the prompt the turn was last sent with (turns.dispatched_message_id, migration 000131): a re-send to another sandbox mints a new one and replaces it. The agent's prompt_received receipt names it as its promptMessageId. Null while the turn has not been dispatched, for a turn that ended without ever being dispatched, and for a turn dispatched before migration 000131.
+   */
+  dispatchedMessageId: string | null;
+  /**
+   * The model the turn was dispatched with, as the turn records it (turns.model_id): the id the request named, as typed, which no request validates against a pattern, so this property carries none. Null when the turn named none.
+   */
+  modelId: string | null;
+  /**
+   * The reasoning effort the turn was dispatched with, as the turn records it (turns.effort); its values are the model's, not this schema's. Null when none was named.
+   */
+  effort: string | null;
+  /**
+   * True for a plan-mode turn (turns.plan_mode).
+   */
+  planMode: boolean;
+  /**
+   * The agent runtime the turn was dispatched to, recorded at dispatch (turns.runtime_name, migration 000190), TurnFacts.runtimeName's pattern. Null when the turn has not been dispatched or ended without being dispatched, or was dispatched before migration 000190, or by a control plane that predates it (during a rolling deploy, or after a rollback that keeps the columns): not recorded, never reconstructed.
+   */
+  runtimeName: string | null;
+  /**
+   * That runtime's version as the control plane pinned it at dispatch (turns.runtime_version, §45.3), never a version the sandbox reports, TurnFacts.runtimeVersion's pattern. Null whenever runtimeName is, and when no version was pinned for the runtime.
+   */
+  runtimeVersion: string | null;
+}
+/**
+ * GET /api/sessions/{sessionID}/turns (technical plan §45.3): the session's turns, oldest first (created_at, then id), behind the same gate as GET /api/sessions/{sessionID}. Bounded by platform.MaxTurnsListed: past it the response holds the newest MaxTurnsListed turns, still oldest first, and truncated is true.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ListSessionTurnsResponse".
+ */
+export interface ListSessionTurnsResponse {
+  turns: SessionTurn[];
+  /**
+   * True when the session has more turns than platform.MaxTurnsListed, and the oldest are left out.
+   */
+  truncated: boolean;
+}
+/**
  * §6.2: per-participant, hashed at rest, short-lived (expiresAt states when; mint one right before each connection), minted via POST /api/sessions/:id/ws-token.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
@@ -1592,6 +1653,14 @@ export interface PlatformAnalytics {
    */
   costByModel: PlatformAnalyticsModelCost[] | null;
   /**
+   * Technical plan §45.3: false iff costComputed is false (the same underlying 'has any cost data arrived' fact, read the same way costByModelComputed reads it) -- costByRuntime is then null.
+   */
+  costByRuntimeComputed: boolean;
+  /**
+   * Technical plan §45.3: the window's costed turns grouped by the agent runtime each was dispatched to (turns.runtime_name), spend descending -- the same window, cost source and filters as costByModel. A turn whose runtime was never recorded (dispatched before migration 000190, or by a control plane that predates it) is kept in its own entry with a null runtimeName, 'not recorded', never attributed to a runtime and never dropped, so these entries always sum to exactly costTotalUsd. Null iff costByRuntimeComputed is false.
+   */
+  costByRuntime: PlatformAnalyticsRuntimeCost[] | null;
+  /**
    * False when bootP95SampleSize is below the minimum sample count a 95th-percentile estimate is considered trustworthy over (platformanalytics.BootP95MinSamples, 20) -- INCLUDING when it is exactly 0 (no boot_timing data at all). bootP95Seconds is only meaningful when this is true.
    */
   bootP95Computed: boolean;
@@ -1640,6 +1709,19 @@ export interface PlatformAnalyticsModelCost {
    * The dispatched model id (turns.model_id), or the literal 'unknown' for a turn that never recorded one.
    */
   modelId: string;
+  totalUsd: number;
+}
+/**
+ * Technical plan §45.3: one agent runtime's own spend across the window -- PlatformAnalytics.costByRuntime's own per-runtime row.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "PlatformAnalyticsRuntimeCost".
+ */
+export interface PlatformAnalyticsRuntimeCost {
+  /**
+   * The runtime the turns were dispatched to (turns.runtime_name), TurnFacts.runtimeName's pattern; null for the turns whose runtime was never recorded ('not recorded').
+   */
+  runtimeName: string | null;
   totalUsd: number;
 }
 /**
