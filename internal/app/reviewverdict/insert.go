@@ -144,7 +144,12 @@ import (
 // (migrations/000154) and never folded into factCheck/factCheckKilled,
 // which stay the first run's. Its zero value persists three NULLs --
 // nothing to record.
-func Insert(ctx context.Context, store *postgres.ReviewVerdictStore, repoSettings *postgres.RepoSettingsStore, platformShadow bool, repoFullName string, prNumber int32, headSHA string, sessionID pgtype.UUID, verdict review.Verdict, digest reviewpost.Digest, reviewPath reviewtriage.ReviewDepth, counterReview review.CounterReviewStatus, factCheck reviewpost.FactCheckStatus, factCheckKilled int, secondFactCheck reviewpost.SecondFactCheck, archDecisionTags, archDecisionRoots []string, knowledgeMode string, knowledgeInfluenced bool, verdictContext reviewverdict.Context, attemptID pgtype.UUID) (reviewverdict.Record, error) {
+//
+// counterReviewRecord (§45.2, §26.4) is the posting gen's own record of
+// its counter-reviewer, CounterReviewRecordForGen's result, persisted
+// verbatim onto counter_review_pin/counter_reviewer_model (migrations/
+// 000196); its zero value persists two NULLs, "not recorded".
+func Insert(ctx context.Context, store *postgres.ReviewVerdictStore, repoSettings *postgres.RepoSettingsStore, platformShadow bool, repoFullName string, prNumber int32, headSHA string, sessionID pgtype.UUID, verdict review.Verdict, digest reviewpost.Digest, reviewPath reviewtriage.ReviewDepth, counterReview review.CounterReviewStatus, factCheck reviewpost.FactCheckStatus, factCheckKilled int, secondFactCheck reviewpost.SecondFactCheck, archDecisionTags, archDecisionRoots []string, knowledgeMode string, knowledgeInfluenced bool, verdictContext reviewverdict.Context, attemptID pgtype.UUID, counterReviewRecord reviewverdict.CounterReviewRecord) (reviewverdict.Record, error) {
 	if headSHA == "" {
 		return reviewverdict.Record{}, fmt.Errorf("reviewverdict: insert: refusing to persist a verdict with no known head sha for %s#%d", repoFullName, prNumber)
 	}
@@ -245,6 +250,10 @@ func Insert(ctx context.Context, store *postgres.ReviewVerdictStore, repoSetting
 		// Verdict built without it stores NULL, which reads back as
 		// risk_level (reportedRiskLevelFromRow).
 		ReportedRiskLevel: nonEmptyStringPtr(string(verdict.ReportedRiskLevel)),
+		// §45.2: the posting gen's record of its counter-reviewer, NULL
+		// for "not recorded" (CounterReviewRecordForGen).
+		CounterReviewPin:     nonEmptyStringPtr(string(counterReviewRecord.Pin)),
+		CounterReviewerModel: nonEmptyStringPtr(counterReviewRecord.Model),
 	})
 	if err != nil {
 		return reviewverdict.Record{}, err
@@ -293,4 +302,24 @@ func additionsFactCheckKilledPtr(c reviewpost.SecondFactCheck) *int32 {
 	}
 	v := int32(c.ReportedKilled)
 	return &v
+}
+
+// CounterReviewRecordForGen is what sandbox records of its counter-reviewer
+// (technical plan §45.2, migrations/000195) when that record is gen's own:
+// gen is the gen that posts the verdict, the one its bearer token was
+// checked against. A record of another gen -- an earlier gen's, left by a
+// spawn of a binary that records nothing, or none at all -- is "not
+// recorded", the zero value, never another gen's answer.
+func CounterReviewRecordForGen(sandbox sqlcgen.Sandbox, gen int32) reviewverdict.CounterReviewRecord {
+	if sandbox.CounterReviewPinGen == nil || *sandbox.CounterReviewPinGen != gen {
+		return reviewverdict.CounterReviewRecord{}
+	}
+	var record reviewverdict.CounterReviewRecord
+	if sandbox.CounterReviewPin != nil {
+		record.Pin = review.CounterReviewPin(*sandbox.CounterReviewPin)
+	}
+	if sandbox.CounterReviewerModel != nil {
+		record.Model = *sandbox.CounterReviewerModel
+	}
+	return record
 }

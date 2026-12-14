@@ -27,7 +27,7 @@ import (
 // (providercredential.UserScopeTarget): the dispatch gate that refuses a
 // turn whose model only a withheld personal link could run
 // (credentialgate.go), and the counter-reviewer's choice of an opposing
-// model (sessionconfig.go's reviewCredentialedProviders).
+// model (sessionconfig.go's counterReviewResolution).
 
 const credentialGateRepos = `[{"name":"widgets","url":"https://github.com/acme/widgets","branch":null}]`
 

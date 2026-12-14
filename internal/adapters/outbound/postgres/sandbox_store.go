@@ -147,6 +147,26 @@ func (s *SandboxStore) CarryRepoHooksTold(ctx context.Context, sessionID pgtype.
 	})
 }
 
+// RecordCounterReviewPin records what the SESSION_CONFIG assembled for gen
+// told it of its counter-reviewer (technical plan §45.2, §26.4): the
+// outcome pin ("" for nothing recorded) and the model pinned ("" for
+// none), when gen is still the sandbox's live gen -- see
+// RecordSandboxCounterReviewPin's own generated doc comment.
+func (s *SandboxStore) RecordCounterReviewPin(ctx context.Context, sessionID pgtype.UUID, gen int32, pin, model string) error {
+	return s.q.RecordSandboxCounterReviewPin(ctx, sqlcgen.RecordSandboxCounterReviewPinParams{
+		Pin: nullIfEmpty(pin), Model: nullIfEmpty(model), SessionID: sessionID, Gen: gen,
+	})
+}
+
+// CarryCounterReviewPin gives gen, a resume of fromGen, what fromGen was
+// told of its counter-reviewer (technical plan §45.2, §26.4) -- see
+// CarrySandboxCounterReviewPin's own generated doc comment.
+func (s *SandboxStore) CarryCounterReviewPin(ctx context.Context, sessionID pgtype.UUID, fromGen, gen int32) error {
+	return s.q.CarrySandboxCounterReviewPin(ctx, sqlcgen.CarrySandboxCounterReviewPinParams{
+		FromGen: fromGen, SessionID: sessionID, Gen: gen,
+	})
+}
+
 // ClearSnapshot forgets the session's sandbox snapshot snapshotID, with
 // the provenance recorded for it, so the next gen boots fresh rather than
 // restoring it, and reports the rows it wrote: 0 when the sandbox holds no
@@ -413,4 +433,13 @@ func (s *SandboxStore) ClearDemotionTerminationRequested(ctx context.Context, se
 // UpdateSandboxImageDecision's own generated doc comment.
 func (s *SandboxStore) UpdateImageDecision(ctx context.Context, arg sqlcgen.UpdateSandboxImageDecisionParams) (sqlcgen.Sandbox, error) {
 	return s.q.UpdateSandboxImageDecision(ctx, arg)
+}
+
+// nullIfEmpty is s as a nullable column: NULL for "", never the empty
+// string.
+func nullIfEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }

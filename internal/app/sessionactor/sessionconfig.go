@@ -22,7 +22,9 @@ import (
 	appreviewtriage "github.com/narvidev/narvi/internal/app/reviewtriage"
 	"github.com/narvidev/narvi/internal/domain/environment"
 	"github.com/narvidev/narvi/internal/domain/provenance"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 	"github.com/narvidev/narvi/internal/domain/reposource"
+	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -170,35 +172,66 @@ func (a *Actor) allowlistFloorHosts(ctx context.Context, repos []sessionconfig.S
 	return floor
 }
 
-// reviewCounterReviewerModel resolves §26.4's own §26.4 opposing-model-
-// family override for THIS session, when one applies -- nil (no override
-// at all, sessionconfig.SessionConfig.ReviewCounterReviewerModel's own
-// documented "no override" zero value) for every session that is not a
-// GitHub PR review session at all (pgx.ErrNoRows from GetBySessionID, the
-// overwhelming common case: most sessions are ordinary build sessions with
-// no github_pr_sessions row), OR that IS a review session but has no
-// resolvable authoring-model provenance (a human-authored PR -- see
-// reviewtriage.ResolveCounterReviewerModel's own doc comment for why this
-// is the common case even among review sessions, not a degraded one), OR
-// (B2 fix) has a resolvable authoring model but no OTHER catalog provider
-// this session actually has a usable credential for -- see
-// reviewCredentialedProviders' own doc comment. Best-effort, NEVER errors
-// (mirrors reviewtriage.ResolveProvenance's own "the review depth decision
-// this signal rides alongside must never be delayed or blocked by a
-// degraded authorship lookup" contract, applied here to session boot
-// instead) -- a failed lookup degrades to no override, never a blocked
-// spawn (§10-P2: "never block a spawn"). Logs the resolved decision either
-// way (B2 fix: "no observability on the counter-reviewer pin") -- the ONE
-// place this decision is made, so an operator investigating "why did the
-// counter-reviewer run under model X" (or "why didn't it get an opposing
-// pin at all") has a single log line to search for, keyed by repo/PR.
+// counterReviewRecord is what a gen's SESSION_CONFIG tells it of its
+// counter-reviewer (technical plan §45.2, §26.4): the model pinned ("" for
+// none) and the pin's outcome ("" for nothing recorded). The spawn or
+// restore that assembles it records it with the gen
+// (SandboxStore.RecordCounterReviewPin), and the verdict that gen posts
+// carries it.
+type counterReviewRecord struct {
+	model string
+	pin   review.CounterReviewPin
+}
+
+// sessionConfigModel is the record's model as SESSION_CONFIG's
+// reviewCounterReviewerModel carries it: nil for none.
+func (r counterReviewRecord) sessionConfigModel() sessionconfig.SessionConfigReviewCounterReviewerModel {
+	if r.model == "" {
+		return nil
+	}
+	model := r.model
+	return &model
+}
+
+// reviewCounterReviewer resolves §26.4's opposing-model-family override for
+// THIS session, and what came of it (docs/DECISIONS.md decision 19):
+//
+//   - nothing, for a session that is not a GitHub PR review session at all
+//     (prSession nil, the overwhelming common case), or is one with no
+//     resolvable authoring-model provenance (a human-authored PR -- see
+//     reviewtriage.ResolveCounterReviewerModel's own doc comment for why
+//     this is the common case even among review sessions, not a
+//     degradation): nothing to oppose, nothing recorded;
+//   - an opposing model and opposed, when the session's runtime runs a
+//     model of another family with the credential the session resolves
+//     for its provider, from the runtime's own catalogue
+//     (reviewtriage.NewCounterCandidates);
+//   - no model and same_family, when it runs none: the counter-reviewer
+//     runs on the review's own model, and the posted deep review says so.
+//
+// The candidates are filtered on the session's runtime (its declared
+// providers and the credential kinds it accepts) and on the resolution the
+// sandbox's credential delivery makes -- each provider's winner and its
+// kind (counterReviewResolution, decision 4) -- read here, in the spawn's
+// transaction, from the session row as this gen is configured with it:
+// after the move onto the pull request's base repository
+// (reviewbaserepository.go), which can change what the resolution is keyed
+// on, so the dispatch gate's read earlier in the round is not reused.
+//
+// Best-effort, NEVER errors (mirrors reviewtriage.ResolveProvenance's own
+// "never delayed or blocked by a degraded lookup" contract): a failed
+// credential read pins nothing and records nothing -- never a guess, and
+// never a blocked spawn (§10-P2) -- though a Postgres error aborts tx, the
+// spawn's transaction, as any read made in it would. Logs the resolved
+// decision either way, the ONE place this decision is made, keyed by
+// repo/PR.
 //
 // prSession is the session's pull request claim, read once by reviewClaim
 // for this and the pull request ref alike; nil for every session that has
 // none.
-func (a *Actor) reviewCounterReviewerModel(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session, prSession *sqlcgen.GithubPrSession) *string {
+func (a *Actor) reviewCounterReviewer(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session, prSession *sqlcgen.GithubPrSession) counterReviewRecord {
 	if prSession == nil {
-		return nil
+		return counterReviewRecord{}
 	}
 
 	triageDeps := appreviewtriage.Deps{Artifacts: a.stores.artifact, Sessions: a.stores.session}
@@ -208,28 +241,47 @@ func (a *Actor) reviewCounterReviewerModel(ctx context.Context, tx pgx.Tx, sessi
 		// authored one with no recorded build_model_id) -- nothing to
 		// oppose, so skip the credential lookup below entirely rather than
 		// paying for a query whose answer could never change this outcome.
-		return nil
+		return counterReviewRecord{}
 	}
 
-	credentialedProviders := a.reviewCredentialedProviders(ctx, tx, sessionRow)
-	model := appreviewtriage.ResolveCounterReviewerModel(prov.AuthoringModel, credentialedProviders)
 	logger := platform.Logger(ctx)
+	runtime := sessionAgentRuntime(sessionRow)
+	resolved, ok := a.counterReviewResolution(ctx, tx, sessionRow)
+	if !ok {
+		logger.Info("sessionactor: review counter-reviewer: credential resolution unread, nothing pinned or recorded",
+			"repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber, "authoring_model", prov.AuthoringModel, "runtime", string(runtime))
+		return counterReviewRecord{}
+	}
+	candidates := appreviewtriage.NewCounterCandidates(appreviewtriage.RuntimeCatalogue(runtime), a.runtimeCapabilities(runtime), resolved)
+	model, pin := appreviewtriage.ResolveCounterReviewerModel(prov.AuthoringModel, candidates)
 	if model == "" {
 		logger.Info("sessionactor: review counter-reviewer: no opposing-model override resolved",
 			"repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber,
-			"authoring_model", prov.AuthoringModel, "credentialed_providers", credentialedProviders)
-		return nil
+			"authoring_model", prov.AuthoringModel, "runtime", string(runtime), "resolved", resolved, "pin", string(pin))
+		return counterReviewRecord{pin: pin}
 	}
 	logger.Info("sessionactor: review counter-reviewer: pinned opposing model",
 		"repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber,
-		"authoring_model", prov.AuthoringModel, "counter_reviewer_model", model)
-	return &model
+		"authoring_model", prov.AuthoringModel, "runtime", string(runtime), "counter_reviewer_model", model)
+	return counterReviewRecord{model: model, pin: pin}
+}
+
+// recordCounterReviewPin records counterReview, what gen's SESSION_CONFIG
+// tells it of its counter-reviewer, with gen (technical plan §45.2,
+// SandboxStore.RecordCounterReviewPin), in tx: the transaction that spawns
+// or restores gen, beside the repository-hooks record, so a gen never
+// exists without the record of what it was configured with.
+func (a *Actor) recordCounterReviewPin(ctx context.Context, tx pgx.Tx, gen int32, counterReview counterReviewRecord) error {
+	if err := a.stores.sandbox.WithTx(tx).RecordCounterReviewPin(ctx, a.sessionID, gen, string(counterReview.pin), counterReview.model); err != nil {
+		return fmt.Errorf("sessionactor: record what the gen is told of its counter-reviewer: %w", err)
+	}
+	return nil
 }
 
 // reviewClaim reads sessionRow's pull request claim (github_pr_sessions),
 // the one read assembleSessionConfig makes for the pull request ref
 // (pullRequestRef), the counter-reviewer override
-// (reviewCounterReviewerModel) and skipRepoHooks (repohooksgate.go). nil
+// (reviewCounterReviewer) and skipRepoHooks (repohooksgate.go). nil
 // for a session that is not a pull request's review session
 // (pgx.ErrNoRows, the overwhelming common case), and nil, logged, with
 // readFailed true, on any other failure: the ref and the override are
@@ -279,56 +331,44 @@ func pullRequestRef(prSession *sqlcgen.GithubPrSession, repo sessionconfig.Sessi
 	return &ref
 }
 
-// reviewCredentialedProviders resolves the set of counterReviewerProviderPreference
-// providers (internal/app/reviewtriage) that sessionRow actually has a
-// usable credential for -- B2 fix (adversarial review of §26.4): "prefer
-// no pin over guessing when the opposing provider is not
-// known-credentialed". A thin wrapper over CounterReviewCredentialedProviders
-// (below) on this actor's own stores and transaction.
-//
-// nil (a.stores.providerCredential/githubPRSession == nil, or any
-// read/parse failure) is the SAME safe degradation this file's own
-// reviewCounterReviewerModel already established for every other
-// best-effort lookup: a nil map read is always false in Go, so
-// ResolveCounterReviewerModel's own credential gate treats "we could not
-// determine this" identically to "nothing is credentialed" -- never a
-// guess, and never a blocked spawn either (§10-P2).
-func (a *Actor) reviewCredentialedProviders(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session) map[string]bool {
+// counterReviewResolution is what sessionRow's credential resolution
+// reaches, for the counter-reviewer: for each provider, the kind of the
+// credential it resolves to -- the winner the sandbox's credential
+// delivery picks, keyed on what it keys it on (CounterReviewResolution).
+// ok is false when the actor holds no store to read it with (tests only)
+// or a read failed, logged: the caller then pins and records nothing.
+func (a *Actor) counterReviewResolution(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session) (map[providercredential.Provider]providercredential.Kind, bool) {
 	if a.stores.providerCredential == nil || a.stores.githubPRSession == nil {
-		return nil
+		return nil, false
 	}
-	return CounterReviewCredentialedProviders(ctx, a.stores.githubPRSession.WithTx(tx), a.stores.providerCredential.WithTx(tx), sessionRow)
+	resolved, err := CounterReviewResolution(ctx, a.stores.githubPRSession.WithTx(tx), a.stores.providerCredential(tx), sessionRow)
+	if err != nil {
+		platform.Logger(ctx).Warn("sessionactor: review counter-reviewer: read the session's credential resolution failed", "error", err)
+		return nil, false
+	}
+	return resolved, true
 }
 
-// CounterReviewCredentialedProviders is the counter-reviewer's credential
-// read: the providers sessionRow's own resolution reaches, keyed on
+// CounterReviewResolution is the counter-reviewer's credential read: for
+// each provider sessionRow's own resolution reaches, the kind of the
+// credential it resolves to (credentialscope.Scope.Providers), keyed on
 // exactly what httpapi.ProviderCredentialsDelivery keys it on -- both load
-// the session's credentialscope.Scope and list its candidates through it,
-// so the user scope is read by the one rule (providercredential.
-// UserScopeTarget) and a pull request's review session never counts its
-// requester's personal link as a credentialed provider: its opposing model
-// is chosen among the deployment's credentials only, and with none, no
-// override is pinned (ResolveCounterReviewerModel's own fallback). It
-// stops at EXISTENCE (reviewtriage.CredentialedProviders): nothing is
-// decrypted, and ValueEncrypted is never read.
+// the session's credentialscope.Scope and pick each provider's winner
+// through Scope.Winners, so the user scope is read by the one rule
+// (providercredential.UserScopeTarget) and a pull request's review session
+// never counts its requester's personal link: its opposing model is chosen
+// among the deployment's credentials only. It stops at the kind: nothing
+// is decrypted, and ValueEncrypted is never read.
 //
 // Exported so httpapi's integration tests can run this function and the
 // delivery endpoint over the same sessions and pin that the two agree.
-// nil on any read or parse failure, logged: never a guess, never a blocked
-// spawn (§10-P2).
-func CounterReviewCredentialedProviders(ctx context.Context, prSessions credentialscope.PRSessionReader, credentials credentialscope.CandidateLister, sessionRow sqlcgen.Session) map[string]bool {
-	logger := platform.Logger(ctx)
+func CounterReviewResolution(ctx context.Context, prSessions credentialscope.PRSessionReader, credentials credentialscope.CandidateLister, sessionRow sqlcgen.Session) (map[providercredential.Provider]providercredential.Kind, error) {
 	scope, err := credentialscope.Load(ctx, prSessions, sessionRow)
 	if err != nil {
-		logger.Warn("sessionactor: review counter-reviewer: load credential scope for opposing-model gating failed", "error", err)
-		return nil
+		return nil, err
 	}
-	rows, err := scope.Candidates(ctx, credentials)
-	if err != nil {
-		logger.Warn("sessionactor: review counter-reviewer: list provider credentials for opposing-model gating failed", "error", err)
-		return nil
-	}
-	return appreviewtriage.CredentialedProviders(rows)
+	resolved, _, err := scope.Providers(ctx, credentials)
+	return resolved, err
 }
 
 // assembleSessionConfig builds the real SESSION_CONFIG document (§6.4) a
@@ -391,10 +431,15 @@ func CounterReviewCredentialedProviders(ctx context.Context, prSessions credenti
 //     handshake (§6.1), instead of always defaulting to "".
 //   - SandboxToken: the freshly minted PLAINTEXT token (never logged).
 //   - SessionId: the session's own id string.
+//
+// It also returns what the document tells the gen of its counter-reviewer
+// (reviewCounterReviewer, technical plan §45.2), which the caller records
+// with the gen in the same transaction: the very decision the document
+// carries, never recomputed.
 func (a *Actor) assembleSessionConfig(
 	ctx context.Context, tx pgx.Tx,
 	sessionRow sqlcgen.Session, gen int, plaintextToken, sandboxID string, bootMode sessionconfig.SessionConfigBootMode,
-) (sessionconfig.SessionConfig, error) {
+) (sessionconfig.SessionConfig, counterReviewRecord, error) {
 	prSession, claimReadFailed := a.reviewClaim(ctx, tx, sessionRow)
 	return a.assembleSessionConfigWithClaim(ctx, tx, sessionRow, gen, plaintextToken, sandboxID, bootMode, prSession, claimReadFailed)
 }
@@ -407,15 +452,15 @@ func (a *Actor) assembleSessionConfigWithClaim(
 	ctx context.Context, tx pgx.Tx,
 	sessionRow sqlcgen.Session, gen int, plaintextToken, sandboxID string, bootMode sessionconfig.SessionConfigBootMode,
 	prSession *sqlcgen.GithubPrSession, claimReadFailed bool,
-) (sessionconfig.SessionConfig, error) {
+) (sessionconfig.SessionConfig, counterReviewRecord, error) {
 	wsBase, err := publicWsBaseURL(a.publicBaseURL)
 	if err != nil {
-		return sessionconfig.SessionConfig{}, err
+		return sessionconfig.SessionConfig{}, counterReviewRecord{}, err
 	}
 
 	repos, err := reposFromJSON(sessionRow.Repos)
 	if err != nil {
-		return sessionconfig.SessionConfig{}, err
+		return sessionconfig.SessionConfig{}, counterReviewRecord{}, err
 	}
 
 	if len(repos) > 0 {
@@ -424,7 +469,7 @@ func (a *Actor) assembleSessionConfigWithClaim(
 
 	pathScope, dockerRequired, egressPolicy, err := a.environmentSubstrate(ctx, tx, sessionRow.EnvironmentID)
 	if err != nil {
-		return sessionconfig.SessionConfig{}, err
+		return sessionconfig.SessionConfig{}, counterReviewRecord{}, err
 	}
 	var pathScopeField *sessionconfig.SessionConfigPathScope
 	if len(pathScope) > 0 {
@@ -464,6 +509,7 @@ func (a *Actor) assembleSessionConfigWithClaim(
 
 	sessionID := sessionRow.ID.String()
 	controlPlaneWsURL := strings.TrimSuffix(wsBase, "/") + "/sessions/" + sessionID + "/ws?type=sandbox"
+	counterReview := a.reviewCounterReviewer(ctx, tx, sessionRow, prSession)
 
 	return sessionconfig.SessionConfig{
 		// AgentRuntime (technical plan §45.3, runtimegate.go): the
@@ -490,13 +536,13 @@ func (a *Actor) assembleSessionConfigWithClaim(
 		// config into the workspace before ever spawning `opencode serve`
 		// for this ONE kind of session.
 		CapabilityRestricted: provenance.IsSentinelAutoFix(sessionRow.ProvenanceTag),
-		// ReviewCounterReviewerModel (§26.4): nil for every
+		// ReviewCounterReviewerModel (§26.4, §45.2): nil for every
 		// session that either is not a GitHub PR review session at all, or
 		// is one but has no resolvable authoring-model provenance to
-		// oppose -- see reviewCounterReviewerModel's own doc comment,
-		// above, for the full "why nil is the common case, not a
-		// degradation".
-		ReviewCounterReviewerModel: sessionconfig.SessionConfigReviewCounterReviewerModel(a.reviewCounterReviewerModel(ctx, tx, sessionRow, prSession)),
+		// oppose, or whose runtime runs no model of another family with
+		// the credentials it resolves -- see reviewCounterReviewer's own
+		// doc comment, above.
+		ReviewCounterReviewerModel: counterReview.sessionConfigModel(),
 		// SkipRepoHooks (technical plan §6.4, §27.1, §30.4): a pull
 		// request's review session whose head is not in its base
 		// repository boots without the repository's hooks, so code the
@@ -505,5 +551,5 @@ func (a *Actor) assembleSessionConfigWithClaim(
 		// that could not be read is not known to be in the base: fail
 		// closed.
 		SkipRepoHooks: claimReadFailed || sessionSkipsRepoHooks(prSession, sessionRow.Repos),
-	}, nil
+	}, counterReview, nil
 }

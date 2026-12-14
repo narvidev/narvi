@@ -170,7 +170,7 @@ func TestAssembleSessionConfig(t *testing.T) {
 			// check short-circuits before ever touching tx, so a nil tx is
 			// safe here (no Postgres needed, matching this test's own doc
 			// comment above).
-			cfg, err := a.assembleSessionConfig(context.Background(), nil, sessionRow, 3, "plaintext-token", sandboxID, tc.bootMode)
+			cfg, _, err := a.assembleSessionConfig(context.Background(), nil, sessionRow, 3, "plaintext-token", sandboxID, tc.bootMode)
 			if err != nil {
 				t.Fatalf("assembleSessionConfig() error = %v, want nil", err)
 			}
@@ -244,7 +244,7 @@ func TestAssembleSessionConfig_CapabilityRestricted(t *testing.T) {
 				sessionRow = sessionRowWithRepos(t, `[{"name":"widgets","url":"https://github.com/acme/widgets","branch":null}]`)
 			}
 
-			cfg, err := a.assembleSessionConfig(context.Background(), nil, sessionRow, 1, "plaintext-token", uuid.NewString(), sessionconfig.SessionConfigBootModeFresh)
+			cfg, _, err := a.assembleSessionConfig(context.Background(), nil, sessionRow, 1, "plaintext-token", uuid.NewString(), sessionconfig.SessionConfigBootModeFresh)
 			if err != nil {
 				t.Fatalf("assembleSessionConfig() error = %v, want nil", err)
 			}
@@ -260,9 +260,9 @@ func TestAssembleSessionConfig_CapabilityRestricted(t *testing.T) {
 // githubPRSession store wired at all (the zero-value *Actor this file's
 // own TestAssembleSessionConfig/TestAssembleSessionConfig_CapabilityRestricted
 // already construct, and every non-review-session production Actor in
-// practice too) must never attempt a nil-store lookup -- reviewCounterReviewerModel's
-// own doc comment: "nil ... for every session that is not a GitHub PR
-// review session at all". Never touches tx (passed nil here, exactly like
+// practice too) must never attempt a nil-store lookup -- reviewCounterReviewer's
+// own doc comment: nothing "for a session that is not a GitHub PR review
+// session at all". Never touches tx (passed nil here, exactly like
 // every other test in this file) at all in this path.
 func TestAssembleSessionConfig_ReviewCounterReviewerModel_NilWithoutPRSessionStore(t *testing.T) {
 	t.Parallel()
@@ -270,7 +270,7 @@ func TestAssembleSessionConfig_ReviewCounterReviewerModel_NilWithoutPRSessionSto
 	a := &Actor{publicBaseURL: "https://narvi.example.com"}
 	sessionRow := sessionRowWithRepos(t, `[{"name":"widgets","url":"https://github.com/acme/widgets","branch":null}]`)
 
-	cfg, err := a.assembleSessionConfig(context.Background(), nil, sessionRow, 1, "plaintext-token", uuid.NewString(), sessionconfig.SessionConfigBootModeFresh)
+	cfg, _, err := a.assembleSessionConfig(context.Background(), nil, sessionRow, 1, "plaintext-token", uuid.NewString(), sessionconfig.SessionConfigBootModeFresh)
 	if err != nil {
 		t.Fatalf("assembleSessionConfig() error = %v, want nil", err)
 	}
@@ -346,7 +346,7 @@ func TestAssembleSessionConfig_SkipRepoHooksFailsClosedOnAClaimReadFailure(t *te
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			a := &Actor{publicBaseURL: "https://narvi.example.com"}
-			cfg, err := a.assembleSessionConfigWithClaim(context.Background(), nil, sameRepo, 1, "plaintext-token", uuid.NewString(),
+			cfg, _, err := a.assembleSessionConfigWithClaim(context.Background(), nil, sameRepo, 1, "plaintext-token", uuid.NewString(),
 				sessionconfig.SessionConfigBootModeFresh, tc.claim, tc.readFailed)
 			if err != nil {
 				t.Fatalf("assembleSessionConfigWithClaim() error = %v, want nil", err)

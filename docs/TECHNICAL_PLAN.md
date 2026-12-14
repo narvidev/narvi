@@ -2863,6 +2863,21 @@ N× boot cost with no real independence gain — each sub-agent already has a cl
   injectable (Step 53) and the model-catalog work (Step 59), it can be pinned to an opposing model
   family via the engine's own per-sub-agent model selection — family opposed to the PR's authoring
   model, tier from depth (§26.3).
+  **Amended (Step 211, §45.2):** the opposing model is chosen among the models the session's
+  runtime runs with the credentials the session resolves: the runtime's own catalogue, for the
+  providers it declares whose resolved credential (the winner the sandbox's credential delivery
+  picks, §29.4) is of a kind it accepts; a model its catalogue prices as null ranks below any priced
+  one (`reviewtriage.NewCounterCandidates`, `ResolveCounterReviewerModel`). The spawn or restore that
+  configures a gen records with that gen the outcome, `opposed` or `same_family` (the authoring
+  model is known, but no model of another family is runnable there, so nothing is pinned), and the
+  model pinned (`sandboxes.counter_review_pin`, migration `000195`); a resume carries the record of
+  the gen it resumes. The verdict a gen posts copies the record when it is that gen's own
+  (`review_verdicts.counter_review_pin`, `000196`), never recomputed when the verdict is posted;
+  another gen's record, or none, is "not recorded". A deep review whose reviewer reported the
+  counter-review done on a `same_family` gen says so in its posted comment, between "Risks to the
+  stack" and "Contested points": "_The counter-review was not cross-family: this session's runtime
+  `R` runs no model of another family with the credentials it resolves._" Nothing is said when the
+  counter-review was skipped, on the light path, when it was opposed, or when nothing was recorded.
 - **Synthesis**: only findings surviving counter-review are published. Inter-agent disagreements
   surface in the digest as a **"Contested points"** section — agent disagreement is precisely the
   signal that a human must decide.
@@ -4412,7 +4427,8 @@ review of that pull request, the automatic lane's and other maintainers' include
 diff to that one person's seat (§45.1); a child is started by the platform, not run by a person,
 and §45.1 already keeps every selection from passing to a child. The counter-reviewer therefore
 picks its opposing model among the deployment's credentials only, and with none opposing pins
-nothing, as it always has. A turn whose model only a withheld link could run — its provider has no
+nothing, as it always has; since Step 211 that gen records that its counter-review ran on the
+review's own family, and the posted deep review says so (§26.4, §45.2). A turn whose model only a withheld link could run — its provider has no
 credential this session resolves, and its creator's link carries it — is refused before anything
 is spawned or sent for it: it fails `never_started` (the existing reason for a turn given up on
 before it started); its terminal reason and a session warning open with `personal_link_only` and
@@ -11700,6 +11716,18 @@ CI, which no mock stands in for.
 **Amendment (§46.2):** the capabilities a runtime declares include `skills`. A session that would
 load a skill on a runtime that does not declare it is refused at dispatch with the capability named;
 OpenCode never declares it.
+
+**Amendment (Step 211): the counter-reviewer.** A runtime's declaration also bounds the
+counter-reviewer's opposing model (§26.4): it is pinned only to a model of the runtime's own
+catalogue, of a provider the runtime declares, whose credential the session resolves of a kind the
+runtime accepts (pi takes API keys only, so a provider whose winner is an OAuth credential is no
+candidate on it). When the authoring model is known and no other family is runnable, nothing is
+pinned; that is not silent: the gen records `same_family`, the verdict it posts carries the record,
+and the posted deep review says the counter-review was not cross-family, naming the runtime. On
+OpenCode the same inputs pin the same model as before for every credential kind its table accepts
+(`TestResolveCounterReviewerModel_OpenCodeUnchanged`): an API key, and OAuth for openai alone. An
+OAuth winner for anthropic or google, which the schema allows though only the ChatGPT link writes
+an OAuth credential today, is no candidate any more.
 
 ### 45.3 The choice is recorded
 
