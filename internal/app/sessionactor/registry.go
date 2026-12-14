@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/app/autonomy"
+	"github.com/narvidev/narvi/internal/app/credentialscope"
 	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
@@ -188,8 +190,11 @@ type storeBundle struct {
 	// opposing provider is not known-credentialed" (technical plan §45.2:
 	// the winner httpapi.ProviderCredentialsDelivery picks, through
 	// credentialscope.Scope.Providers; this package never decrypts
-	// anything). The dispatch gate reads it too (credentialgate.go).
-	providerCredential *postgres.ProviderCredentialStore
+	// anything). The dispatch gate reads it too (credentialgate.go). It is
+	// the one read either makes of provider_credentials, bound to the
+	// round's transaction: postgres.ProviderCredentialStore's, which a test
+	// replaces with a read that fails.
+	providerCredential func(tx pgx.Tx) credentialscope.CandidateLister
 
 	// falseFailure is §12.2 item 6's own platform-wide-analytics-rollup
 	// addition -- pushpr.go's own
@@ -213,6 +218,12 @@ type storeBundle struct {
 	// transaction with the actor's own event appender, so a warning it
 	// records is broadcast on commit like every other event.
 	sessionGuard *turnguard.Guard
+}
+
+// providerCredentialLister is storeBundle.providerCredential over store:
+// its read, bound to the transaction it is given.
+func providerCredentialLister(store *postgres.ProviderCredentialStore) func(tx pgx.Tx) credentialscope.CandidateLister {
+	return func(tx pgx.Tx) credentialscope.CandidateLister { return store.WithTx(tx) }
 }
 
 func newStoreBundle(pool *pgxpool.Pool, platformShadow bool) storeBundle {
@@ -242,7 +253,7 @@ func newStoreBundle(pool *pgxpool.Pool, platformShadow bool) storeBundle {
 		repoSettings:         postgres.NewRepoSettingsStore(pool),
 		reviewVerdict:        postgres.NewReviewVerdictStore(pool),
 		falsePositivePattern: postgres.NewFalsePositivePatternStore(pool),
-		providerCredential:   postgres.NewProviderCredentialStore(pool),
+		providerCredential:   providerCredentialLister(postgres.NewProviderCredentialStore(pool)),
 		falseFailure:         postgres.NewFalseFailureStore(pool),
 		owedReviewRequest:    postgres.NewOwedReviewRequestStore(pool),
 		sessionGuard:         turnguard.New(pool, nil, platformShadow),

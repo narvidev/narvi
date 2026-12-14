@@ -221,8 +221,10 @@ func (r counterReviewRecord) sessionConfigModel() sessionconfig.SessionConfigRev
 // Best-effort, NEVER errors (mirrors reviewtriage.ResolveProvenance's own
 // "never delayed or blocked by a degraded lookup" contract): a failed
 // credential read pins nothing and records nothing -- never a guess, and
-// never a blocked spawn (§10-P2). Logs the resolved decision either way, the
-// ONE place this decision is made, keyed by repo/PR.
+// never a blocked spawn (§10-P2) -- though a Postgres error aborts tx, the
+// spawn's transaction, as any read made in it would. Logs the resolved
+// decision either way, the ONE place this decision is made, keyed by
+// repo/PR.
 //
 // prSession is the session's pull request claim, read once by reviewClaim
 // for this and the pull request ref alike; nil for every session that has
@@ -339,7 +341,7 @@ func (a *Actor) counterReviewResolution(ctx context.Context, tx pgx.Tx, sessionR
 	if a.stores.providerCredential == nil || a.stores.githubPRSession == nil {
 		return nil, false
 	}
-	resolved, err := CounterReviewResolution(ctx, a.stores.githubPRSession.WithTx(tx), a.stores.providerCredential.WithTx(tx), sessionRow)
+	resolved, err := CounterReviewResolution(ctx, a.stores.githubPRSession.WithTx(tx), a.stores.providerCredential(tx), sessionRow)
 	if err != nil {
 		platform.Logger(ctx).Warn("sessionactor: review counter-reviewer: read the session's credential resolution failed", "error", err)
 		return nil, false

@@ -139,6 +139,7 @@ func TestResolveCounterReviewerModel_RuntimeFilter(t *testing.T) {
 		providercredential.ProviderAnthropic: {providercredential.KindAPIKey},
 	}}
 	pi, _ := agentruntime.Declared(agentruntime.Pi)
+	openCode, _ := agentruntime.Declared(agentruntime.OpenCode)
 	everyKey := apiKeys(providercredential.AllProviders...)
 	oauthOpenAI := apiKeys(providercredential.ProviderAnthropic, providercredential.ProviderGoogle)
 	oauthOpenAI[providercredential.ProviderOpenAI] = providercredential.KindOAuth
@@ -187,6 +188,26 @@ func TestResolveCounterReviewerModel_RuntimeFilter(t *testing.T) {
 			catalogue: reviewtriage.RuntimeCatalogue(agentruntime.Pi),
 			have:      pi,
 			resolved:  map[providercredential.Provider]providercredential.Kind{providercredential.ProviderOpenAI: providercredential.KindOAuth},
+			wantPin:   review.CounterReviewPinSameFamily,
+		},
+		{
+			// OpenCode's table accepts OAuth for openai alone: an OAuth
+			// winner for google, which the schema allows, is no
+			// candidate, where the resolver before the runtime was read
+			// pinned it.
+			name:      "opencode/oauth_google",
+			authoring: "openai/gpt-5.4",
+			catalogue: reviewtriage.RuntimeCatalogue(agentruntime.OpenCode),
+			have:      openCode,
+			resolved:  map[providercredential.Provider]providercredential.Kind{providercredential.ProviderGoogle: providercredential.KindOAuth},
+			wantPin:   review.CounterReviewPinSameFamily,
+		},
+		{
+			name:      "opencode/oauth_anthropic",
+			authoring: "openai/gpt-5.4",
+			catalogue: reviewtriage.RuntimeCatalogue(agentruntime.OpenCode),
+			have:      openCode,
+			resolved:  map[providercredential.Provider]providercredential.Kind{providercredential.ProviderAnthropic: providercredential.KindOAuth},
 			wantPin:   review.CounterReviewPinSameFamily,
 		},
 		{
@@ -321,11 +342,14 @@ func legacyOpenCodePin(authoringModel string, credentialedProviders map[string]b
 // TestResolveCounterReviewerModel_OpenCodeUnchanged proves OpenCode's
 // counter-reviewer pin did not change where it was reachable: for every
 // authoring model shape and every set of providers the session resolves a
-// credential for, of every kind Narvi stores for them (an API key, and the
-// one OAuth credential, the openai link), the new resolver over OpenCode's
-// declaration and catalogue pins what the resolver before it pinned, and
-// says opposed exactly when it pins, same_family exactly when a known
-// authoring model got none.
+// credential for, of every kind OpenCode's table accepts for them (an API
+// key, and OAuth for openai alone, the ChatGPT link), the new resolver
+// over OpenCode's declaration and catalogue pins what the resolver before
+// it pinned, and says opposed exactly when it pins, same_family exactly
+// when a known authoring model got none. The parity holds over those
+// kinds only: an OAuth winner for anthropic or google, which the table
+// refuses, is no candidate any more
+// (TestResolveCounterReviewerModel_RuntimeFilter's opencode/oauth cases).
 func TestResolveCounterReviewerModel_OpenCodeUnchanged(t *testing.T) {
 	authoring := []string{"", "bogus-no-slash", "/no-provider", "anthropic/claude-opus-4-5", "openai/gpt-5.4", "google/gemini-2.5-flash", "Anthropic/claude-opus-4-5", " openai /gpt-5.4", "unknown-provider/some-model"}
 	providers := providercredential.AllProviders

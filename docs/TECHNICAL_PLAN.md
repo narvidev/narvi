@@ -11724,7 +11724,10 @@ runtime accepts (pi takes API keys only, so a provider whose winner is an OAuth 
 candidate on it). When the authoring model is known and no other family is runnable, nothing is
 pinned; that is not silent: the gen records `same_family`, the verdict it posts carries the record,
 and the posted deep review says the counter-review was not cross-family, naming the runtime. On
-OpenCode the same inputs pin the same model as before (`TestResolveCounterReviewerModel_OpenCodeUnchanged`).
+OpenCode the same inputs pin the same model as before for every credential kind its table accepts
+(`TestResolveCounterReviewerModel_OpenCodeUnchanged`): an API key, and OAuth for openai alone. An
+OAuth winner for anthropic or google, which the schema allows though only the ChatGPT link writes
+an OAuth credential today, is no candidate any more.
 
 ### 45.3 The choice is recorded
 

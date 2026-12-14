@@ -66,12 +66,16 @@ func RuntimeCatalogue(name agentruntime.Name) map[providercredential.Provider][]
 // of a kind it accepts for that provider. A provider with no resolved
 // credential is dropped, never guessed at: §25.1's injection is
 // configured per session, and a pin the sandbox cannot authenticate to
-// fails late and opaquely. On OpenCode this keeps exactly the providers
-// the session resolves any credential for, as before the runtime was read:
-// OpenCode accepts every kind Narvi resolves for each of its providers. On
-// pi, a provider whose winner is an OAuth credential is dropped, since pi
-// is handed API keys only (cmd/sandbox-agent/piruntime.go), even when a
-// key exists below the winner.
+// fails late and opaquely. On OpenCode this keeps the providers the
+// session resolves a credential for, as before the runtime was read, for
+// every kind its table accepts: an API key for each provider, OAuth for
+// openai alone (the ChatGPT link, agentruntime.Declared). An OAuth winner
+// for anthropic or google, which the schema allows (migrations/000062)
+// though only the ChatGPT link writes an OAuth credential today, for
+// openai, is dropped where the resolver before it pinned it. On pi, a
+// provider whose winner is an OAuth credential is dropped, since pi is
+// handed API keys only (cmd/sandbox-agent/piruntime.go), even when a key
+// exists below the winner.
 func NewCounterCandidates(catalogue map[providercredential.Provider][]Candidate, have agentruntime.Capabilities, resolved map[providercredential.Provider]providercredential.Kind) CounterCandidates {
 	out := CounterCandidates{}
 	for provider, models := range catalogue {

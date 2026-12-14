@@ -4,15 +4,18 @@ package sessionactor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/app/credentialscope"
 	"github.com/narvidev/narvi/internal/app/ports"
 )
 
@@ -84,6 +87,37 @@ func TestCounterReviewPin_RecordedWithTheGen(t *testing.T) {
 					t.Fatalf("recorded %+v with SESSION_CONFIG naming %s; want %+v, the model the gen was sent", row, sentModel, want)
 				}
 			})
+		}
+	})
+
+	// A credential read that fails pins nothing and records no outcome --
+	// not even same_family, which the read was never made to support --
+	// yet the gen is still spawned and recorded as told nothing. An openai
+	// key exists, so a read that succeeded would have pinned it.
+	t.Run("credential_read_fails", func(t *testing.T) {
+		ctx := context.Background()
+		pool := newTestPool(t)
+		f := newReviewCounterReviewerFixture(ctx, t, pool, "anthropic/claude-opus-4-5")
+		globalProviderCredential(ctx, t, pool, sqlcgen.ProviderCredentialProviderOpenai)
+		createPendingTurn(ctx, t, narvipg.NewTurnStore(pool), f.reviewSessionID, "review this PR")
+
+		provider := &fakeSpawnProvider{nextRef: ports.SandboxRef{ProviderID: "spawned-counter-review-unread"}}
+		r := newDispatchTestRegistry(t, ctx, pool, provider, nil)
+		t.Cleanup(func() { _ = r.Shutdown() })
+		r.stores.providerCredential = func(pgx.Tx) credentialscope.CandidateLister { return failingCandidateLister{} }
+		a, err := r.GetOrSpawn(ctx, f.reviewSessionID)
+		if err != nil {
+			t.Fatalf("GetOrSpawn: %v", err)
+		}
+		sendEnsureDispatched(ctx, t, a)
+		waitUntil(t, 5*time.Second, func() bool { return provider.callCount() == 1 })
+		if sent := provider.lastSpec().SessionConfig.ReviewCounterReviewerModel; sent != nil {
+			t.Fatalf("the SESSION_CONFIG names %s, want no counter-reviewer model", *sent)
+		}
+		row := readCounterReviewPinRow(ctx, t, pool, f.reviewSessionID)
+		want := counterReviewPinRow{gen: row.gen, pin: "NULL", model: "NULL", pinGen: fmt.Sprint(row.gen)}
+		if row != want {
+			t.Fatalf("recorded %+v, want %+v", row, want)
 		}
 	})
 
@@ -164,6 +198,13 @@ func TestCounterReviewPin_RecordedWithTheGen(t *testing.T) {
 			})
 		}
 	})
+}
+
+// failingCandidateLister is a provider_credentials read that fails.
+type failingCandidateLister struct{}
+
+func (failingCandidateLister) ListForResolution(context.Context, []string, *string, *string) ([]sqlcgen.ProviderCredential, error) {
+	return nil, errors.New("provider_credentials read failed")
 }
 
 // sessionSkipsRepoHooksForTest is what the session's spawn decides of the
