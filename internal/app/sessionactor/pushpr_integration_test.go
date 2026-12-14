@@ -22,6 +22,7 @@ import (
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/domain/shadowsentinel"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -2087,12 +2088,15 @@ func TestHandleSandboxEvent_PushComplete_UnsupportedRepoHost_SkipsPRCreation(t *
 
 // SuppressCreatePR makes this fake satisfy sessionactor's own
 // stampedSuppressor, so a cycle whose persisted decision is shadow
-// reaches a recording path here exactly as it does in production.
+// reaches a recording path here exactly as it does in production. It
+// returns the ref the shadow decorator returns (shadowscm's
+// syntheticPRRef: the synthetic number and URL scheme), so
+// shadowscm.IsSyntheticPRRef holds for it as it does in production.
 func (f *fakeSourceControl) SuppressCreatePR(_ context.Context, spec ports.CreatePRSpec) (ports.PRRef, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.suppressCalls = append(f.suppressCalls, spec)
-	return ports.PRRef{Number: 0, URL: "narvi-shadow://" + spec.Owner + "/" + spec.Repo}, nil
+	return ports.PRRef{Number: shadowsentinel.PRNumber, URL: shadowsentinel.URLScheme + spec.Owner + "/" + spec.Repo + "/pull/not-created"}, nil
 }
 
 // suppressCallCount is the companion to callCount: how many PR creations

@@ -21,6 +21,11 @@
 // it -- §40.1's inversion of §24.6: a person's prompt, a plan approval and
 // the review button are refused like every automatic producer, and the
 // human's remedy is the audited raise of the cap, never a bypass.
+//
+// Admitting a person's act is also one of the three signals of observable
+// progress (technical plan §40.3's amendment): the guard records it on the
+// session, in the act's own transaction, as the start of the session's
+// no-progress window (Guard.Admit).
 package turnguard
 
 import (
@@ -168,9 +173,17 @@ var ErrNoGuard = errors.New("turnguard: no session guard is configured")
 // is returned as an error, never as a refusal and never as an admission.
 // pgx.ErrNoRows when the session is gone.
 //
-// It writes nothing: a session with unpriced spend is told so by
-// Bound.Admit, which every turn passes at its dispatch, and by the step that
-// records a turn's first unpriced step (Bound.NoteUnpricedSpend).
+// It writes one thing: when it admits a person's act (OriginPerson,
+// sessionguard.MarksProgress), it records the session's resumption by a
+// person (sessionguard.ProgressPersonResumed) in tx, so the session's
+// no-progress window opens again (technical plan §40.3's amendment). A
+// refused act marks nothing, and a caller that rolls tx back rolls the
+// mark back with it. An automatic producer, a turn an MCP client drives and
+// a queued turn's dispatch never mark (the owner, 2026-12-14). A mark that
+// failed is an error, as a read that failed is. A session with unpriced
+// spend is told so by Bound.Admit, which every turn passes at its dispatch,
+// and by the step that records a turn's first unpriced step
+// (Bound.NoteUnpricedSpend).
 func (g *Guard) Admit(ctx context.Context, tx pgx.Tx, sessionID pgtype.UUID, origin sessionguard.Origin, stage Stage) (sessionguard.Admission, *sessionguard.Refusal, error) {
 	_, _, admission, refusal, err := g.admit(ctx, tx, sessionID, origin, stage)
 	return admission, refusal, err
@@ -206,6 +219,12 @@ func (g *Guard) admit(ctx context.Context, tx pgx.Tx, sessionID pgtype.UUID, ori
 			"session_id", sessionID.String(), "reason", string(refusal.Reason), "stage", string(stage), "origin", origin.String(),
 			"spent_usd", refusal.Spent.String(), "cap_usd", refusal.Cap.String(),
 			"cap_source", refusal.Source.Kind, "cap_source_name", refusal.Source.Name, "unpriced", refusal.Unpriced)
+		return sessionRow, facts, admission, refusal, nil
+	}
+	if sessionguard.MarksProgress(origin) {
+		if err := g.sessions.WithTx(tx).MarkSessionProgress(ctx, sessionID, sessionguard.ProgressPersonResumed); err != nil {
+			return sqlcgen.Session{}, sessionguard.Facts{}, sessionguard.Admission{}, nil, fmt.Errorf("turnguard: record a person's resumption of the session: %w", err)
+		}
 	}
 	return sessionRow, facts, admission, refusal, nil
 }
