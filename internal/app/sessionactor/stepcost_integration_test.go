@@ -760,3 +760,23 @@ func TestRecordStepFinishCost_NoTokensAtZeroIsAPricedZero(t *testing.T) {
 		t.Fatalf("after a cache-only step at $0: %v; want cost_usd 0, unpriced_steps 0, one row at 0", rec)
 	}
 }
+
+// TestRecordStepFinishCost_EmptyStepIDRecordsNothing: a step_finish with
+// no stepId is malformed (§6.1 requires one) and has no key to be
+// idempotent on, so nothing of it is recorded, priced or not -- counting
+// what a reconnect could count again is the worse error. Two unpriced
+// steps (tokens at zero, then at no cost) and a priced one, each without a
+// stepId, leave no step row, no unpriced step and cost_usd NULL.
+func TestRecordStepFinishCost_EmptyStepIDRecordsNothing(t *testing.T) {
+	ctx := context.Background()
+	r := newUnpricedStepRig(ctx, t)
+
+	r.send(ctx, t, stepFinishShape{stepID: "", input: 10, output: 20, usd: costUSDf64(0)})
+	r.send(ctx, t, stepFinishShape{stepID: "", input: 10, output: 20, usd: nil})
+	r.send(ctx, t, stepFinishShape{stepID: "", input: 10, output: 20, usd: costUSDf64(0.5)})
+
+	rec := readTurnCostRecord(ctx, t, r.pool, r.turns, r.turn.ID)
+	if rec.costUSD != nil || rec.unpricedSteps != 0 || len(rec.steps) != 0 {
+		t.Fatalf("after three step_finish without a stepId: %v; want nothing recorded", rec)
+	}
+}
