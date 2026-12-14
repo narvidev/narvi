@@ -913,6 +913,52 @@ WHERE cost_usd IS NOT NULL AND created_at >= $1
 GROUP BY COALESCE(model_id, 'unknown')
 ORDER BY total_cost_usd DESC;
 
+-- name: ListCostByRuntimeInWindow :many
+-- Technical plan §45.3: PlatformAnalytics.costByRuntime, the twin of
+-- ListCostByModelInWindow just above -- the same window, the same cost
+-- source (turns.cost_usd) and the same filter, grouped by the runtime the
+-- turn was dispatched to instead of its model. A turn whose runtime_name
+-- was never recorded (dispatched before migration 000190, or by a control
+-- plane that predates it) stays NULL: GROUP BY keeps the NULLs together as
+-- one bucket, read as "not recorded", never attributed to a runtime and
+-- never dropped, so the buckets sum to exactly the "Cost" KPI tile's own
+-- total_cost_usd. Spend descending, as ListCostByModelInWindow; the name
+-- breaks a tie, the NULL bucket last, so the order is the same on every
+-- read.
+--
+-- Bounded by turns_cost_created_at_idx, the SAME partial index
+-- GetPlatformCostSummaryInWindow and ListCostByModelInWindow use; the
+-- result set is bounded by the number of runtimes ever recorded, plus one.
+SELECT
+    runtime_name,
+    SUM(cost_usd)::numeric(14, 6) AS total_cost_usd
+FROM turns
+WHERE cost_usd IS NOT NULL AND created_at >= $1
+GROUP BY runtime_name
+ORDER BY total_cost_usd DESC, runtime_name ASC NULLS LAST;
+
+-- name: ListSessionTurns :many
+-- Technical plan §45.3: GET /api/sessions/{sessionID}/turns, what each of
+-- the session's turns was dispatched with and what ran it -- the columns
+-- the dispatch write stamps (UpdateTurnStatus above: dispatched_at,
+-- dispatched_message_id, runtime_name, runtime_version) beside the ones the
+-- turn was created with (model_id, effort, plan_mode), read as they are:
+-- a NULL runtime stays NULL, never reconstructed. The newest max_turns of
+-- the session's turns, returned oldest first (created_at, then id, the
+-- order ListTurnsForSession reads): the caller asks for one more than it
+-- serves to learn whether any was left out. The session's turns are found
+-- through turns_session_id_dispatched_message_id_idx's leading session_id,
+-- as ListTurnsForSession finds them on every round of the session's actor.
+SELECT id, status, created_at, dispatched_at, dispatched_message_id, model_id, effort, plan_mode, runtime_name, runtime_version
+FROM (
+    SELECT id, status, created_at, dispatched_at, dispatched_message_id, model_id, effort, plan_mode, runtime_name, runtime_version
+    FROM turns
+    WHERE session_id = sqlc.arg('session_id')
+    ORDER BY created_at DESC, id DESC
+    LIMIT sqlc.arg('max_turns')
+) AS newest
+ORDER BY created_at ASC, id ASC;
+
 -- name: RequestStopOpenTurns :many
 -- A person's stop request (technical plan §3.3, migrations/000151): flags
 -- every turn of the session open at this instant, in the transaction that

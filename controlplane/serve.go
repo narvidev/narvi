@@ -2411,6 +2411,11 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		// ?waitSeconds= it is the bounded wait, narvi_wait_for_session's
 		// twin, on the replica's one sessionWaiter.
 		r.Get("/{sessionID}/status", httpapi.GetSessionStatus(sessionStore, sessionWaiter, cfg.Timeouts))
+		// turns (technical plan §45.3): each turn's model, effort, plan mode
+		// and the runtime it was dispatched to, as the turn recorded them,
+		// bounded by platform.MaxTurnsListed -- GetSession's own gate, the
+		// web timeline's per-turn runtime line its reader.
+		r.Get("/{sessionID}/turns", httpapi.ListSessionTurns(sessionStore, turnStore))
 		// result (technical plan §43.20, row 182's result): the last run and
 		// its bounded summary, the pull requests the session opened or
 		// reviews, and each one's verdict with its freshness or its absence

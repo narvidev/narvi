@@ -115,6 +115,35 @@ func CostByModelInWindow(ctx context.Context, deps Deps, now time.Time) (costs [
 	return costs, true, nil
 }
 
+// RuntimeCost is one agent runtime's own spend across the window --
+// CostByRuntimeInWindow's own per-runtime output row. RuntimeName is nil
+// for the turns whose runtime was never recorded (technical plan §45.3).
+type RuntimeCost struct {
+	RuntimeName *string
+	TotalUSD    float64
+}
+
+// CostByRuntimeInWindow fetches and converts PlatformAnalytics.costByRuntime
+// (technical plan §45.3), CostByModelInWindow's twin: spend descending
+// (ListCostByRuntimeInWindow's own SQL-side ORDER BY), the unrecorded
+// runtimes kept as one nil-named bucket, and ok=false on the same sentinel
+// -- no turn anywhere in the window recorded a cost figure.
+func CostByRuntimeInWindow(ctx context.Context, deps Deps, now time.Time) (costs []RuntimeCost, ok bool, err error) {
+	rows, err := deps.Turns.ListCostByRuntimeInWindow(ctx, windowStart(deps, now))
+	if err != nil {
+		return nil, false, err
+	}
+	if len(rows) == 0 {
+		return nil, false, nil
+	}
+	costs = make([]RuntimeCost, len(rows))
+	for i, row := range rows {
+		usd, _ := reviewtriage.NumericToFloat64(row.TotalCostUsd)
+		costs[i] = RuntimeCost{RuntimeName: row.RuntimeName, TotalUSD: usd}
+	}
+	return costs, true, nil
+}
+
 // BootP95 is §12.2 item 6's own "Boot p95" KPI tile's already-reduced result.
 // Computed reports whether SampleSize meets platformanalytics.
 // BootP95MinSamples; Seconds is only meaningful when it is true.

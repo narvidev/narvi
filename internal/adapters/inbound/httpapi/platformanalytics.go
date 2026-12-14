@@ -2,8 +2,9 @@
 // §34.6.1's own boundary) read-only analytics surface: GET /api/analytics, the
 // platform-wide sibling of reviewanalytics.go's own repo-scoped GET
 // /api/repos/{owner}/{repo}/review-analytics -- five KPI tiles (sessions,
-// success rate, false failures, cost, boot p95) and three charts
-// (sessions per day by outcome, cost by model, top failure reasons), each
+// success rate, false failures, cost, boot p95) and four charts
+// (sessions per day by outcome, cost by model, cost by runtime, top
+// failure reasons), each
 // bounded to platform.Timeouts.PlatformAnalyticsWindow and carrying its
 // own independent "not yet computed" sentinel -- see internal/app/
 // platformanalytics and internal/domain/platformanalytics for the full
@@ -144,6 +145,19 @@ func GetPlatformAnalytics(deps apppa.Deps) http.HandlerFunc {
 				items[i] = restdtos.PlatformAnalyticsModelCost{ModelId: c.ModelID, TotalUsd: c.TotalUSD}
 			}
 			resp.CostByModel = &items
+		}
+
+		// costByRuntime (technical plan §45.3): costByModel's twin, the
+		// turns whose runtime was never recorded kept under a null name.
+		if costs, computed, err := apppa.CostByRuntimeInWindow(ctx, deps, now); err != nil {
+			logger.Error("httpapi: fetch cost by runtime failed", "error", err)
+		} else if computed {
+			resp.CostByRuntimeComputed = true
+			items := make(restdtos.PlatformAnalyticsCostByRuntime, len(costs))
+			for i, c := range costs {
+				items[i] = restdtos.PlatformAnalyticsRuntimeCost{RuntimeName: c.RuntimeName, TotalUsd: c.TotalUSD}
+			}
+			resp.CostByRuntime = &items
 		}
 
 		if boot, err := apppa.BootP95InWindow(ctx, deps, now); err != nil {
