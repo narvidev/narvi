@@ -1011,8 +1011,12 @@ func TestGetSessionStatus_EscalationNeverObservedAsFinished_Race(t *testing.T) {
 			}); err != nil {
 				return fmt.Errorf("fail the turn + escalate its run: %w", err)
 			}
+			// The follow-up is the person's own turn, as the escalation's
+			// notice asks for: sixty automatic turns in one window would be
+			// refused at the no-progress budget's fortieth (technical plan
+			// §40.3), which this race is not about.
 			created, wasCreated, cerr := httpapi.CreateTurnCore(ctx, rig.pool, rig.sessions, rig.turns, rig.plans, nil, rig.auditLog, rig.registry,
-				turnguard.New(rig.pool, nil, false), sess.ID, "carry on", nil, false, false, pgtype.UUID{}, httpapi.RejectIfOpen)
+				turnguard.New(rig.pool, nil, false), sess.ID, "carry on", nil, false, false, user.ID, httpapi.RejectIfOpen)
 			if cerr != nil || !wasCreated {
 				return fmt.Errorf("follow-up through CreateTurnCore: created %v, %v", wasCreated, cerr)
 			}

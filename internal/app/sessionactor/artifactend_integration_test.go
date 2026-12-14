@@ -649,6 +649,9 @@ func TestArtifactEnd_FollowUpEndedBeforeDispatchReleasesTheAttempt(t *testing.T)
 			setRepoCap(ctx, t, rig.pool, artifactRigRepo, "0.30")
 		}, sqlcgen.TurnStatusFailed, "spend_cap", reviewcheck.NotAssessedSpendCap},
 		{"the no-progress budget ends it at dispatch", func(ctx context.Context, t *testing.T, rig *artifactRig, _ sqlcgen.Turn) {
+			// Under its cap, past its budget: $50 of priced spend since the
+			// session started.
+			setRepoCap(ctx, t, rig.pool, artifactRigRepo, "100.00")
 			if _, err := rig.pool.Exec(ctx, `UPDATE turns SET cost_usd = 50 WHERE id = $1`, rig.turnID); err != nil {
 				t.Fatal(err)
 			}
