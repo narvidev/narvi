@@ -2,8 +2,8 @@
   "name": "Narvi",
   "short_name": "Narvi",
   "description": "Autonomous coding agents, in isolated sandboxes.",
-  "theme_color": "#0B0F17",
-  "background_color": "#0B0F17",
+  "theme_color": "#0C0F16",
+  "background_color": "#0C0F16",
   "display": "standalone",
   "icons": [
     {

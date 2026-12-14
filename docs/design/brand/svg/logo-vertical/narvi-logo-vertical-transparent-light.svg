@@ -1,13 +1,55 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
-  <g transform="translate(83.2, 24.6) scale(1.35)">
-    <path d="M 64 212 L 64 108 A 64.0 64.0 0 0 1 192 108 L 192 212 L 170.5 212 L 170.5 108 L 161.32 81.56 L 142.92 65.5 L 113.08 65.5 L 94.68 81.56 L 85.5 108 L 85.5 212 Z" fill="#0B0F17"/>
-    <path d="M 128 85 Q 132.39 103.61 151 108 Q 132.39 112.39 128 131 Q 123.61 112.39 105 108 Q 123.61 103.61 128 85 Z" fill="#0284C7"/>
-  </g>
-  <g transform="translate(123.875, 368) scale(1.25)" fill="#0B0F17">
-    <path d="M 0 36 L 0 0 L 5.4 0 L 22.6 26.8 L 22.6 0 L 28 0 L 28 36 L 22.6 36 L 5.4 9.2 L 5.4 36 Z" fill-rule="evenodd"/>
-    <path d="M 66 0 L 82 36 L 76.1 36 L 72.3 27.2 L 59.7 27.2 L 55.9 36 L 50 36 L 66 0 Z M 66 7.8 L 61.7 22.2 L 70.3 22.2 Z" fill-rule="evenodd"/>
-    <path d="M 104 0 L 119.5 0 C 126.8 0 131.5 4.2 131.5 10.6 C 131.5 15.8 128.3 19.6 123.1 20.8 L 132.2 36 L 125.9 36 L 117.4 21.4 L 109.4 21.4 L 109.4 36 L 104 36 Z M 109.4 5 L 109.4 16.5 L 119.1 16.5 C 123.5 16.5 126 14.2 126 10.7 C 126 7.2 123.5 5 119.1 5 Z" fill-rule="evenodd"/>
-    <path d="M 152 0 L 158 0 L 168 28.4 L 178 0 L 184 0 L 170.7 36 L 165.3 36 Z" fill-rule="evenodd"/>
-    <path d="M 206 0 L 211.4 0 L 211.4 36 L 206 36 Z" fill-rule="evenodd"/>
+  <defs>
+    <linearGradient id="vlogo-tlight-outL" x1="256.0" y1="91.85" x2="151.39" y2="325.13" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="48%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="vlogo-tlight-outR" x1="256.0" y1="91.85" x2="360.62" y2="325.13" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="52%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#0B0F17"/>
+    </linearGradient>
+    <linearGradient id="vlogo-tlight-inL" x1="256.0" y1="121.16" x2="181.89" y2="299.82" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#64748B"/>
+      <stop offset="50%" stop-color="#475569"/>
+      <stop offset="100%" stop-color="#334155"/>
+    </linearGradient>
+    <linearGradient id="vlogo-tlight-inR" x1="256.0" y1="121.16" x2="330.12" y2="299.82" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#94A3B8"/>
+      <stop offset="55%" stop-color="#64748B"/>
+      <stop offset="100%" stop-color="#475569"/>
+    </linearGradient>
+    <linearGradient id="vlogo-tlight-footL" x1="185.55" y1="289.75" x2="151.39" y2="325.13" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#475569"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="vlogo-tlight-footR" x1="326.46" y1="289.75" x2="360.62" y2="325.13" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#64748B"/>
+      <stop offset="100%" stop-color="#0B0F17"/>
+    </linearGradient>
+    <linearGradient id="vlogo-tlight-star" x1="256.0" y1="183.92" x2="256.0" y2="285.18" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="vlogo-tlight-wm" x1="0" y1="0" x2="0" y2="51" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0B0F17"/>
+    </linearGradient>
+  </defs>
+  <path d="M 256.0 91.85 L 190.58 137.13 A 90.95 90.95 0 0 0 151.39 211.92 L 151.39 325.13 L 175.48 289.75 L 175.48 211.92 A 66.86 66.86 0 0 1 204.29 156.94 L 256.0 121.16 Z" fill="url(#vlogo-tlight-outL)"/>
+  <path d="M 256.0 91.85 L 321.42 137.13 A 90.95 90.95 0 0 1 360.62 211.92 L 360.62 325.13 L 336.52 289.75 L 336.52 211.92 A 66.86 66.86 0 0 0 307.71 156.94 L 256.0 121.16 Z" fill="url(#vlogo-tlight-outR)"/>
+  <path d="M 256.0 121.16 L 204.29 156.94 A 66.86 66.86 0 0 0 175.48 211.92 L 175.48 289.75 L 195.0 299.82 L 195.0 211.92 A 47.34 47.34 0 0 1 215.4 172.99 L 256.0 144.89 Z" fill="url(#vlogo-tlight-inL)"/>
+  <path d="M 256.0 121.16 L 307.71 156.94 A 66.86 66.86 0 0 1 336.52 211.92 L 336.52 289.75 L 317.0 299.82 L 317.0 211.92 A 47.34 47.34 0 0 0 296.6 172.99 L 256.0 144.89 Z" fill="url(#vlogo-tlight-inR)"/>
+  <path d="M 151.39 325.13 L 175.48 289.75 L 195.0 299.82 Z" fill="url(#vlogo-tlight-footL)"/>
+  <path d="M 360.62 325.13 L 336.52 289.75 L 317.0 299.82 Z" fill="url(#vlogo-tlight-footR)"/>
+  <path d="M 256.0 183.92 Q 263.85 226.2 300.83 234.55 Q 263.85 242.9 256.0 285.18 Q 248.15 242.9 211.16 234.55 Q 248.15 226.2 256.0 183.92 Z" fill="url(#vlogo-tlight-star)"/>
+  <path d="M 256.0 209.54 Q 260.48 230.3 277.35 234.55 Q 260.48 238.8 256.0 259.56 Q 251.52 238.8 234.65 234.55 Q 251.52 230.3 256.0 209.54 Z" fill="#BAE6FD"/>
+  <g transform="translate(113.41, 357.8) scale(1.22)" fill="url(#vlogo-tlight-wm)">
+    <path d="M 0 51 L 0 0 L 12 0 L 35.25 31.25 L 35.25 0 L 46.5 0 L 46.5 51 L 35 51 L 11.25 19.25 L 11.25 51 Z" fill-rule="evenodd"/>
+    <path d="M 74 0 L 87 0 L 108 51 L 95.5 51 L 91.2 40.25 L 69.8 40.25 L 65.5 51 L 53 51 Z M 80.5 12.25 L 73.2 32.25 L 87.8 32.25 Z" fill-rule="evenodd"/>
+    <path d="M 114.75 0 L 137.5 0 C 149.8 0 157.0 6.5 157.0 16.8 C 157.0 24.8 152.3 30.8 144.4 33.0 L 158.5 51 L 144.8 51 L 132.5 34.8 L 126.0 34.8 L 126.0 51 L 114.75 51 Z M 126.0 9.75 L 126.0 26.25 L 136.8 26.25 C 142.4 26.25 145.6 22.8 145.6 18.0 C 145.6 13.2 142.4 9.75 136.8 9.75 Z" fill-rule="evenodd"/>
+    <path d="M 162.25 0 L 174.8 0 L 188.6 37.25 L 202.4 0 L 215.0 0 L 195.25 51 L 182.0 51 Z" fill-rule="evenodd"/>
+    <path d="M 222.25 0 L 233.75 0 L 233.75 51 L 222.25 51 Z" fill-rule="evenodd"/>
   </g>
 </svg>
