@@ -92,6 +92,13 @@ type Facts struct {
 	// when the session is admitted a turn -- it names the crossing a
 	// refusal belongs to (WarningKey).
 	Turns int64
+	// HasUnpricedSteps is whether at least one step of the session was
+	// recorded unpriced: its tokens arrived without a cost above zero, as a
+	// step's do on a model with no price here, or when it ends before its
+	// cost is known (technical plan §25.15). Such a step is in no sum, so
+	// SpentUSD never includes it, as anything: the cap cannot see it, and
+	// the guard only says so (UnpricedSpendUnseen), never refuses for it.
+	HasUnpricedSteps bool
 }
 
 // EffectiveCap is the cap the session is held to, and where it was set:
@@ -123,6 +130,10 @@ type Refusal struct {
 	Source CapSource
 	// Turns is Facts.Turns at the refusal: the crossing it belongs to.
 	Turns int64
+	// Unpriced is Facts.HasUnpricedSteps at the refusal: part of the
+	// session's spend was recorded without a price and is not in Spent.
+	// Text says so; WarningKey ignores it, so it never makes a crossing.
+	Unpriced bool
 }
 
 // Error is the refusal's text: what every surface tells a person (Text).
@@ -175,9 +186,30 @@ func Decide(f Facts, origin Origin) (Admission, *Refusal) {
 			Spent:     f.SpentUSD,
 			Source:    source,
 			Turns:     f.Turns,
+			Unpriced:  f.HasUnpricedSteps,
 		}
 	}
 	return Admission{sessionID: f.SessionID, ok: true}, nil
+}
+
+// UnpricedSpendUnseen reports whether part of f's session's spend is
+// outside its cap: an effective cap, and at least one unpriced step. It
+// decides nothing about admission -- an unpriced step is never a refusal
+// (the owner, 2026-12-08) -- only whether the session is told so, once
+// (UnpricedWarningKey, UnpricedText). A session with no cap is never told:
+// nothing it spends is held to one.
+func UnpricedSpendUnseen(f Facts) bool {
+	limit, _ := f.EffectiveCap()
+	return limit != nil && f.HasUnpricedSteps
+}
+
+// UnpricedWarningKey is the stable name of the one warning that tells a
+// capped session its unpriced spend is outside its cap: the session alone,
+// so the warning is stored once, ever, however many unpriced steps, turns,
+// admissions or caps follow. Its text names no amount and no cap value, so
+// it stays true through all of them.
+func UnpricedWarningKey(sessionID [16]byte) string {
+	return "urn:narvi:session-guard:unpriced:" + formatSessionID(sessionID)
 }
 
 // AdmitNewSession admits the first turn of sessionID, a session created in

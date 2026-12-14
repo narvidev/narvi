@@ -1,0 +1,18 @@
+-- Reverses 000198_turn_step_costs_unpriced_idx.up.sql. Without the index
+-- the session guard's read of whether a session has unpriced spend
+-- (GetSessionGuardFacts' has_unpriced_steps) walks the session's step rows
+-- through turn_step_costs' primary key instead of one probe of its
+-- unpriced ones; nothing a binary without 000198 runs needs it, and no
+-- statement's result changes.
+--
+-- Drops the index without blocking step-cost writes. A single statement, so
+-- golang-migrate sends it on its own, outside any transaction block, which
+-- CONCURRENTLY requires. Unlike a concurrent build (see the up migration),
+-- a concurrent drop waits only for transactions holding a lock on
+-- turn_step_costs, never for older snapshots, so a second migrator waiting
+-- on golang-migrate's advisory lock cannot deadlock it. Pods of a binary
+-- that carries 000198 keep working meanwhile -- their statements name no
+-- index, only the guard read's plan changes -- but one that restarts
+-- applies 000198 again at boot, so scale them away before deploying the
+-- older binary. The warnings already written stay.
+DROP INDEX CONCURRENTLY IF EXISTS turn_step_costs_unpriced_session_idx;

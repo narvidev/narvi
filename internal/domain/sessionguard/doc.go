@@ -39,7 +39,13 @@
 // spend can pass the cap by up to that one turn's own cost; a step's cost
 // that lands after its turn ended is counted nowhere, so the recorded spend
 // is a lower bound (§25.15); a child session spawned during that turn has a
-// cap of its own; and sandbox compute is not in cost_usd at all.
+// cap of its own; sandbox compute is not in cost_usd at all; and a step
+// whose tokens arrived without a cost above zero -- on a model with no price
+// here, or one that ended before its cost was known -- is recorded as
+// unpriced and is in no sum. A capped session with such spend is told once,
+// by a persisted warning (UnpricedSpendUnseen, UnpricedWarningKey,
+// UnpricedText), and its cap refusal says part of its spend is not in the
+// figure; it is never refused for it (the owner, 2026-12-08).
 //
 // The package is pure: no I/O, no clock, no randomness. Facts carries the
 // database's own instant of the read.

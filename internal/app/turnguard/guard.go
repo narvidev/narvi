@@ -167,17 +167,37 @@ var ErrNoGuard = errors.New("turnguard: no session guard is configured")
 // sessionguard.Decide. A refusal is counted under stage; a read that failed
 // is returned as an error, never as a refusal and never as an admission.
 // pgx.ErrNoRows when the session is gone.
+//
+// It writes nothing: a session with unpriced spend is told so by
+// Bound.Admit, which every turn passes at its dispatch, and by the step that
+// records a turn's first unpriced step (Bound.NoteUnpricedSpend).
 func (g *Guard) Admit(ctx context.Context, tx pgx.Tx, sessionID pgtype.UUID, origin sessionguard.Origin, stage Stage) (sessionguard.Admission, *sessionguard.Refusal, error) {
-	if g == nil {
-		return sessionguard.Admission{}, nil, ErrNoGuard
-	}
+	_, _, admission, refusal, err := g.admit(ctx, tx, sessionID, origin, stage)
+	return admission, refusal, err
+}
+
+// readFacts reads sessionID's row and the guard's facts about it in tx.
+func (g *Guard) readFacts(ctx context.Context, tx pgx.Tx, sessionID pgtype.UUID) (sqlcgen.Session, sessionguard.Facts, error) {
 	sessionRow, err := g.sessions.WithTx(tx).Get(ctx, sessionID)
 	if err != nil {
-		return sessionguard.Admission{}, nil, fmt.Errorf("turnguard: read the session: %w", err)
+		return sqlcgen.Session{}, sessionguard.Facts{}, fmt.Errorf("turnguard: read the session: %w", err)
 	}
 	facts, err := g.facts.WithTx(tx).Facts(ctx, sessionID, RepoFullNames(ctx, sessionRow))
 	if err != nil {
-		return sessionguard.Admission{}, nil, fmt.Errorf("turnguard: read the session's spend and caps: %w", err)
+		return sqlcgen.Session{}, sessionguard.Facts{}, fmt.Errorf("turnguard: read the session's spend and caps: %w", err)
+	}
+	return sessionRow, facts, nil
+}
+
+// admit is Admit, returning also the session row and the facts it decided
+// on, for Bound.Admit's warning.
+func (g *Guard) admit(ctx context.Context, tx pgx.Tx, sessionID pgtype.UUID, origin sessionguard.Origin, stage Stage) (sqlcgen.Session, sessionguard.Facts, sessionguard.Admission, *sessionguard.Refusal, error) {
+	if g == nil {
+		return sqlcgen.Session{}, sessionguard.Facts{}, sessionguard.Admission{}, nil, ErrNoGuard
+	}
+	sessionRow, facts, err := g.readFacts(ctx, tx, sessionID)
+	if err != nil {
+		return sqlcgen.Session{}, sessionguard.Facts{}, sessionguard.Admission{}, nil, err
 	}
 	admission, refusal := sessionguard.Decide(facts, origin)
 	if refusal != nil {
@@ -185,9 +205,9 @@ func (g *Guard) Admit(ctx context.Context, tx pgx.Tx, sessionID pgtype.UUID, ori
 		platform.Logger(ctx).Info("turnguard: a turn was refused: the session has reached its spend cap",
 			"session_id", sessionID.String(), "reason", string(refusal.Reason), "stage", string(stage), "origin", origin.String(),
 			"spent_usd", refusal.Spent.String(), "cap_usd", refusal.Cap.String(),
-			"cap_source", refusal.Source.Kind, "cap_source_name", refusal.Source.Name)
+			"cap_source", refusal.Source.Kind, "cap_source_name", refusal.Source.Name, "unpriced", refusal.Unpriced)
 	}
-	return admission, refusal, nil
+	return sessionRow, facts, admission, refusal, nil
 }
 
 // Admitter is the admission postgres.LockedTurnCreator.CreateLockedTurn

@@ -15,14 +15,23 @@ import "fmt"
 // which the guard never makes it -- a workflow step it stops is the step's
 // own record, never the session's; claims nothing about a sandbox the
 // session may not have; and gives the remedy.
+//
+// A refusal of a session with unpriced spend (Refusal.Unpriced) says, after
+// the figure, that part of the spend is not in it, since the refusal also
+// travels to surfaces where the session's unpriced warning is not seen.
 func Text(r Refusal) string {
 	switch r.Reason {
 	case ReasonSpendCap:
+		unpriced := ""
+		if r.Unpriced {
+			unpriced = unpricedRefusalSentence + " "
+		}
 		return fmt.Sprintf("This session has stopped taking new turns: it has spent %s, at or past its spend cap of %s, set on %s. "+
+			"%s"+
 			"A turn already running when a session reaches its cap is left to finish and its cost is counted, so the spend shown can be past the cap, "+
 			"and the recorded figure is a lower bound of the bill. The session itself has not failed. "+
 			"An administrator can raise the cap to let it take turns again.",
-			r.Spent, r.Cap, capSourceText(r.Source))
+			r.Spent, r.Cap, capSourceText(r.Source), unpriced)
 	default:
 		return fmt.Sprintf("This session has stopped taking new turns (%s).", r.Reason)
 	}
@@ -38,4 +47,26 @@ func capSourceText(s CapSource) string {
 	default:
 		return "this session"
 	}
+}
+
+// unpricedRefusalSentence is what a spend-cap refusal adds for a session
+// with unpriced spend: true whatever made a step unpriced -- a model with no
+// price here, or a step that ended before its cost was known -- since it
+// says only that the step was recorded without a price.
+const unpricedRefusalSentence = "Part of its spend was recorded without a price and is not in that figure."
+
+// UnpricedText is the one warning a capped session with unpriced spend is
+// given (UnpricedSpendUnseen, at UnpricedWarningKey). Every sentence holds
+// whatever made a step unpriced -- a model with no price here, or a step
+// that ended before its cost was known, which a model with a price can do
+// too -- so it never says the session's model has no price; it names no
+// amount and no cap value, so it stays true after a raise, a clear or more
+// unpriced steps; it says the session has not failed, which nothing here
+// makes it; and it names no refusal, since there is none.
+func UnpricedText() string {
+	return "Part of this session's spend is not seen by its spend cap: at least one of its steps reported tokens without a cost above zero, " +
+		"as a step does on a model with no price here, or when it ends before its cost is known. " +
+		"Such a step is recorded as unpriced, never as $0, and the cap compares only priced spend, " +
+		"so the session can spend past its cap without being refused for it. The session has not failed. " +
+		"A step on a model with a price that runs to its end is priced, and counted against the cap."
 }
