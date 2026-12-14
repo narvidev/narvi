@@ -3,6 +3,7 @@ package piproc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,6 +26,12 @@ func fakeVersionNode(t *testing.T, nodeOut, piOut string) string {
 	return path
 }
 
+// endedRunGuard bounds each version run in TestCheckVersions, whose runs
+// all end: a guard against a run that hangs, far past what a fork and exec
+// take on a loaded machine, so a case is decided by what its runs print
+// and how they exit, never by how long they took.
+const endedRunGuard = time.Minute
+
 func TestCheckVersions(t *testing.T) {
 	pin := piruntime.Pinned{NodeVersion: "24.23.0", PiVersion: "1.8.0"}
 	tests := []struct {
@@ -42,17 +49,11 @@ func TestCheckVersions(t *testing.T) {
 		{"Node without its v", "echo 24.23.0", "echo 1.8.0", "node", "24.23.0", ""},
 		{"no output", "true", "echo 1.8.0", "node", "", ""},
 		{"a failing run", "exit 3", "echo 1.8.0", "", "", "exit code 3"},
-		{"a run that never ends", "echo v24.23.0", "sleep 30", "", "", "no exit within"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			layout := piruntime.Layout{NodePath: fakeVersionNode(t, tt.nodeOut, tt.piOut), CLIPath: "/fake/cli.js"}
-			sup := supervisor.New()
-			started := time.Now()
-			err := checkVersions(context.Background(), sup, layout, []string{"PATH=/usr/bin:/bin"}, nil, pin, 500*time.Millisecond)
-			if took := time.Since(started); took > 10*time.Second {
-				t.Errorf("checkVersions took %s, past its bound", took)
-			}
+			err := checkVersions(context.Background(), supervisor.New(), layout, []string{"PATH=/usr/bin:/bin"}, nil, pin, endedRunGuard)
 			var mismatch *RuntimeVersionMismatchError
 			switch {
 			case tt.wantComponent != "":
@@ -67,6 +68,30 @@ func TestCheckVersions(t *testing.T) {
 				t.Errorf("checkVersions = %v, want nil", err)
 			}
 		})
+	}
+}
+
+// TestCheckVersions_StopsARunAtItsBound: a version run still going at its
+// bound is stopped and reported, and checkVersions returns then, not when
+// the run would have ended on its own. The run is node's, the first of the
+// two, so no run has to end within the short bound, and it sleeps for
+// runLength, so nothing but the bound can end it first: the outcome does
+// not depend on how fast the machine spawns it.
+func TestCheckVersions_StopsARunAtItsBound(t *testing.T) {
+	const (
+		runLength = 30 * time.Second
+		bound     = 500 * time.Millisecond
+	)
+	pin := piruntime.Pinned{NodeVersion: "24.23.0", PiVersion: "1.8.0"}
+	nodeOut := fmt.Sprintf("sleep %d", int(runLength/time.Second))
+	layout := piruntime.Layout{NodePath: fakeVersionNode(t, nodeOut, "echo 1.8.0"), CLIPath: "/fake/cli.js"}
+	started := time.Now()
+	err := checkVersions(context.Background(), supervisor.New(), layout, []string{"PATH=/usr/bin:/bin"}, nil, pin, bound)
+	if took := time.Since(started); took >= runLength {
+		t.Errorf("checkVersions took %s: it waited for the run to end instead of stopping it at its %s bound", took, bound)
+	}
+	if want := "node version: no exit within " + bound.String(); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("checkVersions = %v, want an error naming %q", err, want)
 	}
 }
 
