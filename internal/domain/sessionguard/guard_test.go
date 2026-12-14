@@ -165,11 +165,13 @@ func TestWarningKey(t *testing.T) {
 
 // TestText_SpendCap: the refusal's text names the spend, the cap and where
 // it was set, the overshoot a running turn can add, the lower bound, that
-// the session has not failed, and the remedy -- and makes no claim that is
-// false on some path that emits it: none that a turn reached the cap, which
-// a cap set below the recorded spend never has, none that nothing failed,
-// which a workflow step the guard stops contradicts, and none about a
-// sandbox, which a session may not have.
+// the guard fails no session and cancels no turn, and the remedy -- and
+// makes no claim that is false on some path that emits it: none that a turn
+// reached the cap, which a cap set below the recorded spend never has, none
+// that nothing failed, which a workflow step the guard stops contradicts,
+// none that the session has not failed, which a review attempt failed for
+// its missing verdict after a refused reminder contradicts, and none about
+// a sandbox, which a session may not have.
 func TestText_SpendCap(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -190,14 +192,14 @@ func TestText_SpendCap(t *testing.T) {
 				tc.want,
 				"A turn already running when a session reaches its cap is left to finish and its cost is counted, so the spend shown can be past the cap",
 				"lower bound of the bill",
-				"The session itself has not failed",
+				"The guard fails no session and cancels no turn.",
 				"An administrator can raise the cap",
 			} {
 				if !strings.Contains(text, want) {
 					t.Errorf("text %q does not contain %q", text, want)
 				}
 			}
-			for _, claim := range []string{"The turn that reached the cap", "Nothing has failed", "sandbox", "by up to"} {
+			for _, claim := range []string{"The turn that reached the cap", "Nothing has failed", "has not failed", "sandbox", "by up to"} {
 				if strings.Contains(text, claim) {
 					t.Errorf("text %q claims %q, which is false on some path that emits it", text, claim)
 				}

@@ -8390,7 +8390,7 @@ past its no-progress budget, with `end_reason = no_progress`, §40.3). Without i
 the turns queued behind the one in flight (a bot's mention, the review button, the composition review)
 would each dispatch after the crossing.
 
-**What a refusal does, by site.** The session is **not** failed and **not** cancelled. A person's or a
+**What a refusal does, by site.** The guard fails **no** session and cancels **no** turn. A person's or a
 bot's prompt inserts nothing. REST answers 409 with `{"error": <text>, "reason": "spend_cap"}`; MCP,
 per §43.8, returns the same text as an `isError` tool result, with no `reason` key. The chat surface and
 the issue tracker reply honestly, and the code host acknowledges 200, keeps the delivery claim and
@@ -8409,7 +8409,9 @@ composition review is declined for the cycle. The broken-contract reminder (§36
 review attempt failed for the missing verdict at once, as when the reminder misses. The session keeps
 whatever sandbox it has under §2's
 ordinary idle rules. §3.1's taxonomy is preserved: a capped session is a session waiting on a human, not
-a failed one.
+a failed one -- except where a turn failed for a cause of its own, as the review attempt the backstop
+fails for its missing verdict once its reminder is refused, which the session then reads as its last
+outcome.
 
 **The raise that re-admits.** An administrator raises, lowers or clears a cap through
 `PUT /api/repos/{owner}/{repo}/session-spend-cap` or `PUT /api/automations/{automationID}/session-spend-cap`
@@ -8435,7 +8437,8 @@ refusal of one crossing writes one warning, and a crossing after the session too
 a new one, even at a cap value it crossed before. A cap moved away and back with no turn taken in
 between is the same crossing. The text is true on every path that emits it: it names the spend and the
 cap, says a turn already running is left to finish and counted (so the spend shown can be past the
-cap) and that the figure is a lower bound, and that the session has not failed. The first time a
+cap) and that the figure is a lower bound, and that the guard fails no session and cancels no turn --
+never that the session has not failed, which the refused reminder's path contradicts. The first time a
 crossing's warning is written, its channel is told once:
 - When the refused request came in on the session's own channel — a reply in its chat thread, a
   prompt or verdict on its issue-tracker agent session, a mention on its pull request — the caller
@@ -8793,12 +8796,16 @@ same text); a queued turn is ended on the abandon edge with `end_reason = no_pro
 and every reader of attempts ignore; a workflow advance escalates its run to `needs_review`; the
 automatic re-review drops its firing, spending none of §24.6's budget and keeping the pushed head; an
 owed review request is dropped and its requester told; the composition review is declined for the
-cycle; the broken-contract reminder is dropped and its attempt failed for the missing verdict. The
-session is never failed and never cancelled, and the turn in flight when the budget is crossed is never
-touched: it runs to its end under `turn_deadline` or a person's stop, and its re-sends are the same
-turn, never asked about. Four texts name the reason: the guard's own (`sessionguard.Text`: what opened
+cycle; the broken-contract reminder is dropped. The guard fails no session and cancels no turn: a
+refused turn was never inserted, or ended before it ran with an end reason the session's status
+ignores. On the reminder's path the review attempt whose mandated verdict is missing is failed by
+§36.2's backstop, as under the cap, and the session reads that failed turn as its last outcome; the
+guard's text therefore never says the session has not failed. The turn in flight when the budget is
+crossed is never touched: it runs to its end under `turn_deadline` or a person's stop, and its re-sends
+are the same turn, never asked about. Four texts name the reason: the guard's own (`sessionguard.Text`: what opened
 the window and when, the three quantities, each budget reached, what observable progress is, that a
-running turn is left to finish, that the session has not failed, and the remedy, a person's prompt,
+running turn is left to finish, that the guard fails no session and cancels no turn, and the remedy, a
+person's prompt,
 plan approval or workflow decision), the workflow escalation notice ("send the session a new turn to
 go on", never a raise), the owed request's drop message ("Ask for the review again to resume it."),
 and the review check's not-assessed summary (`reviewcheck.NotAssessedNoProgress`).

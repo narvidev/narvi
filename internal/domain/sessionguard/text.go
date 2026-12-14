@@ -11,10 +11,12 @@ import "fmt"
 // session reaches its cap is left to finish and counted, so the spend shown
 // can be past the cap, and that the recorded figure is a lower bound of the
 // bill -- without claiming a turn reached the cap, which a cap set below
-// the spend already recorded never has; says the session has not failed,
-// which the guard never makes it -- a workflow step it stops is the step's
-// own record, never the session's; claims nothing about a sandbox the
-// session may not have; and gives the remedy.
+// the spend already recorded never has; says the guard fails no session and
+// cancels no turn -- never that the session has not failed, which a path
+// that emits the text can make it for another cause: a review attempt the
+// guard refused a reminder for is failed by §36.2's backstop for its missing
+// verdict, and the session reads that turn; claims nothing about a sandbox
+// the session may not have; and gives the remedy.
 //
 // A refusal of a session with unpriced spend (Refusal.Unpriced) says, after
 // the figure, that part of the spend is not in it, since the refusal also
@@ -34,7 +36,7 @@ func Text(r Refusal) string {
 		return fmt.Sprintf("This session has stopped taking new turns: it has spent %s, at or past its spend cap of %s, set on %s. "+
 			"%s"+
 			"A turn already running when a session reaches its cap is left to finish and its cost is counted, so the spend shown can be past the cap, "+
-			"and the recorded figure is a lower bound of the bill. The session itself has not failed. "+
+			"and the recorded figure is a lower bound of the bill. The guard fails no session and cancels no turn. "+
 			"An administrator can raise the cap to let it take turns again.",
 			r.Spent, r.Cap, capSourceText(r.Source), unpriced)
 	default:

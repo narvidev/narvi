@@ -117,8 +117,10 @@ func noProgressKey(r Refusal) string {
 // escalated: it names when and why the window opened, the three quantities
 // and each budget reached; says what counts as observable progress, and that
 // nothing the agent reports about itself does; says a turn already running
-// is left to finish, without claiming one was; says the session has not
-// failed; and gives the remedy, a person's own act.
+// is left to finish, without claiming one was; says the guard fails no
+// session and cancels no turn -- never that the session has not failed,
+// which the refused reminder's path can make it (Text's doc comment); and
+// gives the remedy, a person's own act.
 func noProgressText(r Refusal) string {
 	reached := make([]string, 0, len(r.Exceeded))
 	for _, q := range r.Exceeded {
@@ -138,7 +140,7 @@ func noProgressText(r Refusal) string {
 	return fmt.Sprintf("This session now takes new turns only from a person's own act: since %s at %s, it has run %s, %s of agent time and %s of priced spend "+
 		"with no observable progress, at or past this deployment's %s of %s. "+
 		"Observable progress is a pull request opened or merged, as the code host reports it, or a person's own act; nothing the agent reports about itself counts. "+
-		"A turn already running when the budget is reached is left to finish. The session itself has not failed. "+
+		"A turn already running when the budget is reached is left to finish. The guard fails no session and cancels no turn. "+
 		"Send it a prompt, approve its plan or decide its workflow step to resume it.",
 		windowKindText(r.Window.Kind), r.Window.Start.UTC().Format("2006-01-02 15:04:05 UTC"),
 		turnsText(r.Window.Turns), agentTimeText(r.Window.Active), r.Window.Spent,

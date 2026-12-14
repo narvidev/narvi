@@ -136,8 +136,10 @@ func noProgressRefusal(kind sessionguard.ProgressKind, exceeded ...sessionguard.
 // TestText_NoProgress: the refusal's text names what opened the window and
 // when, the three quantities, each budget reached and only those, what
 // observable progress is, that a running turn is left to finish without
-// claiming one ran, that the session has not failed, and the remedy -- a
-// person's own act, never a raise of the cap.
+// claiming one ran, that the guard fails no session and cancels no turn --
+// never that the session has not failed, which a review attempt failed for
+// its missing verdict after a refused reminder contradicts -- and the
+// remedy, a person's own act, never a raise of the cap.
 func TestText_NoProgress(t *testing.T) {
 	t.Parallel()
 	kinds := map[sessionguard.ProgressKind]string{
@@ -158,14 +160,14 @@ func TestText_NoProgress(t *testing.T) {
 				"at or past this deployment's budget of 40 turns.",
 				"Observable progress is a pull request opened or merged, as the code host reports it, or a person's own act; nothing the agent reports about itself counts.",
 				"A turn already running when the budget is reached is left to finish.",
-				"The session itself has not failed.",
+				"The guard fails no session and cancels no turn.",
 				"Send it a prompt, approve its plan or decide its workflow step to resume it.",
 			} {
 				if !strings.Contains(text, w) {
 					t.Errorf("text %q does not contain %q", text, w)
 				}
 			}
-			for _, claim := range []string{"spend cap", "administrator", "raise", "sandbox", "was left to finish"} {
+			for _, claim := range []string{"spend cap", "administrator", "raise", "sandbox", "was left to finish", "has not failed"} {
 				if strings.Contains(text, claim) {
 					t.Errorf("text %q claims %q, which is false or beside the point on some path that emits it", text, claim)
 				}

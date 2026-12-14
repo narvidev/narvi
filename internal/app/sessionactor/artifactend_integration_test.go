@@ -408,6 +408,9 @@ func TestArtifactEnd_ReminderDropped(t *testing.T) {
 			if n := rig.warnings(ctx, t, "without posting the review verdict"); n != 1 {
 				t.Errorf("missing-verdict warnings = %d, want 1", n)
 			}
+			if tc.name == "the session guard refuses" {
+				assertGuardTextTrueOfTheSession(ctx, t, rig, sqlcgen.SessionStatusFailed)
+			}
 		})
 	}
 }
@@ -438,6 +441,57 @@ func TestArtifactReminder_NoProgress_Dropped(t *testing.T) {
 	}
 	if n := rig.warnings(ctx, t, "This session now takes new turns only from a person's own act"); n != 1 {
 		t.Errorf("no-progress warnings = %d, want the crossing's one", n)
+	}
+	assertGuardTextTrueOfTheSession(ctx, t, rig, sqlcgen.SessionStatusFailed)
+}
+
+// assertGuardTextTrueOfTheSession reads rig's session status -- wantStatus,
+// here the failed attempt's, since §36.2's backstop failed it for its
+// missing verdict once the guard refused its reminder -- and every guard
+// text published for the session, its warning and its notice on the pull
+// request, and fails if one says the session has not failed, which that
+// status contradicts, or does not say what is true on every path: the guard
+// fails no session and cancels no turn.
+func assertGuardTextTrueOfTheSession(ctx context.Context, t *testing.T, rig *artifactRig, wantStatus sqlcgen.SessionStatus) {
+	t.Helper()
+	row, err := narvipg.NewSessionStore(rig.pool).Get(ctx, rig.sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != wantStatus {
+		t.Fatalf("session status %s, want %s", row.Status, wantStatus)
+	}
+	rows, err := rig.pool.Query(ctx, `
+		SELECT payload->>'message' FROM events
+		WHERE session_id = $1 AND type = 'warning' AND message_id <> '' AND payload->>'message' LIKE 'This session %new turns%'
+		UNION ALL
+		SELECT payload::text FROM outbox WHERE session_id = $1 AND kind = $2`, rig.sessionID, string(ports.NotificationKindGitHubSessionGuard))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			rows.Close()
+			t.Fatal(err)
+		}
+		texts = append(texts, text)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(texts) < 2 {
+		t.Fatalf("guard texts published = %d, want the crossing's warning and its notice", len(texts))
+	}
+	for _, text := range texts {
+		if strings.Contains(text, "has not failed") {
+			t.Errorf("session %s, but a guard text published for it says it has not failed: %q", row.Status, text)
+		}
+		if !strings.Contains(text, "The guard fails no session and cancels no turn.") {
+			t.Errorf("guard text %q does not say the guard fails no session and cancels no turn", text)
+		}
 	}
 }
 
