@@ -11,13 +11,17 @@
 -- "sandboxSettings honored on automation sessions"; env_vars back
 -- §8.4's own "per-automation env vars" (plain config, never a secret --
 -- see internal/domain/automation/doc.go's own deferral writeup).
+-- agent_runtime (technical plan §45.3, migrations/000193) is the runtime
+-- every run launches on, already resolved by the caller through the
+-- deployment's offer -- the request's, else the deployment's default --
+-- and never resolved again at launch.
 INSERT INTO automations (
     name, prompt, repos, created_by,
     trigger_type, trigger_config, webhook_token_hash,
     sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path,
-    env_vars
+    env_vars, agent_runtime
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 RETURNING *;
 
 -- name: GetAutomation :one
@@ -170,7 +174,9 @@ RETURNING *;
 -- statement of a session spend cap write (httpapi's
 -- PutAutomationSessionSpendCap): the cap it reads is the
 -- session_spend_cap.set audit row's previous value, and of two writes at
--- once the second waits and reads the first one's cap.
+-- once the second waits and reads the first one's cap. And the first
+-- statement of a runtime write (httpapi's PutAutomationRuntime), whose
+-- automation_runtime.set audit row names the runtime it replaces.
 SELECT * FROM automations
 WHERE id = $1
 FOR UPDATE;
@@ -187,6 +193,21 @@ FOR UPDATE;
 -- constraint behind it. pgx.ErrNoRows when the automation does not exist.
 UPDATE automations
 SET session_spend_cap_usd = $2,
+    updated_at = now()
+WHERE id = $1
+RETURNING *;
+
+-- name: UpdateAutomationAgentRuntime :one
+-- Technical plan §45.3 (docs/DECISIONS.md, decision 14): the runtime an
+-- automation's runs launch on, from its next launch -- a session already
+-- created keeps the runtime it recorded, which nothing changes. Written
+-- only by PUT /api/automations/{automationID}/runtime, under
+-- LockAutomationForUpdate's lock, in the same transaction as its
+-- automation_runtime.set audit row, after the runtime was resolved through
+-- the deployment's offer. Touches no other column but updated_at.
+-- pgx.ErrNoRows when the automation does not exist.
+UPDATE automations
+SET agent_runtime = $2,
     updated_at = now()
 WHERE id = $1
 RETURNING *;

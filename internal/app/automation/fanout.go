@@ -206,7 +206,10 @@ func (e *Engine) fanOut(ctx context.Context, inv sqlcgen.AutomationInvocation) {
 // (httpapi.ResolveRepoEntitlement), BEFORE e.pool.Begin below -- Defect-1
 // audit fix, see that function's own doc comment (repoentitlementgate.go)
 // for why this must run with NO transaction open, mirroring
-// httpapi.CreateSessionCore's own identical sequencing.
+// httpapi.CreateSessionCore's own identical sequencing. Before that, req
+// names the automation's own runtime (technical plan §45.3), and the
+// launch check (launchcheck.go) runs on it, so a run its runtime cannot
+// serve fails with its reason before anything is opened or created.
 func (e *Engine) createRunAndSession(ctx context.Context, logger *slog.Logger, inv sqlcgen.AutomationInvocation, automationRow sqlcgen.Automation, target domainautomation.Target) {
 	req := restdtos.CreateSessionRequest{
 		// Judgment call: session_spawn_source (migrations/000004_sessions.
@@ -252,6 +255,32 @@ func (e *Engine) createRunAndSession(ctx context.Context, logger *slog.Logger, i
 	title := fmt.Sprintf("Automation: %s", automationRow.Name)
 	req.Title = &title
 
+	// Technical plan §45.3 (decision 13): the session runs on the runtime
+	// the automation pinned, resolved when it was set and never again
+	// here. Passed to CreateSessionOnTx directly, so the interactive role
+	// check (POST /api/sessions' authorizeRuntimeChoice) never runs: the
+	// pin was authorised when it was set, and a run launches on it
+	// whoever created the automation.
+	runtime := automationRow.AgentRuntime
+	req.Runtime = &runtime
+
+	// The launch check (launchcheck.go), on req as built: before any
+	// session or sandbox, before the entitlement below opens anything. A
+	// refusal is a failed run carrying its reason, through createFailedRun
+	// like every other failure here, so the close-out counts the strike.
+	refusal, refused, lerr := e.checkLaunch(ctx, automationRow, req)
+	if lerr != nil {
+		logger.Error("automation: launch check failed; recording a failed run", "error", lerr, "target", target.Name)
+		e.createFailedRun(ctx, logger, inv, target, "")
+		return
+	}
+	if refused {
+		logger.Warn("automation: run refused by its launch check before any session existed",
+			"target", target.Name, "runtime", runtime, "reason", string(refusal.reason), "refusal", refusal.message)
+		e.createFailedRun(ctx, logger, inv, target, refusal.reason)
+		return
+	}
+
 	// §31.4 (Defect-1 audit fix): resolved against the now-fully-built req,
 	// with NO transaction open -- see httpapi.ResolveRepoEntitlement's own
 	// doc comment (repoentitlementgate.go) for why this must run strictly
@@ -262,14 +291,14 @@ func (e *Engine) createRunAndSession(ctx context.Context, logger *slog.Logger, i
 	entitlement, everr := httpapi.ResolveRepoEntitlement(ctx, e.prSessions, e.auditLog, pgtype.UUID{}, req)
 	if everr != nil {
 		logger.Warn("automation: resolve repo entitlement for target failed", "error", everr, "target", target.Name)
-		e.createFailedRun(ctx, logger, inv, target)
+		e.createFailedRun(ctx, logger, inv, target, "")
 		return
 	}
 
 	tx, err := e.pool.Begin(ctx)
 	if err != nil {
 		logger.Error("automation: begin fan-out tx failed", "error", err, "target", target.Name)
-		e.createFailedRun(ctx, logger, inv, target)
+		e.createFailedRun(ctx, logger, inv, target, "")
 		return
 	}
 	committed := false
@@ -288,7 +317,7 @@ func (e *Engine) createRunAndSession(ctx context.Context, logger *slog.Logger, i
 	session, hasPrompt, cerr := httpapi.CreateSessionOnTx(ctx, tx, e.sessions, e.turns, e.environments, e.auditLog, req, pgtype.UUID{}, e.epistemicCheckDefault, e.rolloutMode, e.repoSettings, entitlement)
 	if cerr != nil {
 		logger.Warn("automation: create session for target failed", "error", cerr, "target", target.Name)
-		e.createFailedRun(ctx, logger, inv, target)
+		e.createFailedRun(ctx, logger, inv, target, "")
 		return
 	}
 
@@ -307,7 +336,7 @@ func (e *Engine) createRunAndSession(ctx context.Context, logger *slog.Logger, i
 		// here: falling through to createFailedRun's own pool-backed insert
 		// (outside this now-dead tx) is correct and complete, exactly like
 		// the pool.Begin/CreateSessionOnTx failure branches above.
-		e.createFailedRun(ctx, logger, inv, target)
+		e.createFailedRun(ctx, logger, inv, target, "")
 		return
 	}
 
@@ -330,7 +359,7 @@ func (e *Engine) createRunAndSession(ctx context.Context, logger *slog.Logger, i
 		// this insert is a silent no-op (the real 'starting' row already
 		// exists); if it didn't, this insert lands for real as the target's
 		// only row, a RunStatusFailed one.
-		e.createFailedRun(ctx, logger, inv, target)
+		e.createFailedRun(ctx, logger, inv, target, "")
 		return
 	}
 	committed = true
@@ -356,7 +385,7 @@ func (e *Engine) createRunAndSession(ctx context.Context, logger *slog.Logger, i
 // directly -- there is nothing left to make atomic with.
 //
 // Idempotent, deliberately: three of createRunAndSession's own five
-// failure branches reach here, and for TWO of them (pool.Begin,
+// failure branches after the launch check reach here, and for TWO of them (pool.Begin,
 // CreateSessionOnTx) no row for this target could possibly exist yet, so
 // the ON CONFLICT clause is simply never exercised -- but for the THIRD
 // (tx.Commit, an ambiguous Postgres outcome -- the earlier transaction may
@@ -377,13 +406,22 @@ func (e *Engine) createRunAndSession(ctx context.Context, logger *slog.Logger, i
 // When a row is genuinely and newly created here (the common case), it
 // cascades to closeout.go's own maybeCloseInvocation exactly like a normal
 // terminalization does.
-func (e *Engine) createFailedRun(ctx context.Context, logger *slog.Logger, inv sqlcgen.AutomationInvocation, target domainautomation.Target) {
+//
+// reason is the launch check's refusal (launchcheck.go), recorded as the
+// run's failure_reason; "" for every other failure, which records none.
+func (e *Engine) createFailedRun(ctx context.Context, logger *slog.Logger, inv sqlcgen.AutomationInvocation, target domainautomation.Target, reason domainautomation.LaunchRefusal) {
+	var failureReason *string
+	if reason != "" {
+		r := string(reason)
+		failureReason = &r
+	}
 	run, err := e.runs.CreateIfAbsent(ctx, sqlcgen.CreateAutomationRunParams{
-		InvocationID: inv.ID,
-		AutomationID: inv.AutomationID,
-		Target:       mustMarshalOneTarget(target),
-		SessionID:    pgtype.UUID{},
-		Status:       sqlcgen.AutomationRunStatusFailed,
+		InvocationID:  inv.ID,
+		AutomationID:  inv.AutomationID,
+		Target:        mustMarshalOneTarget(target),
+		SessionID:     pgtype.UUID{},
+		Status:        sqlcgen.AutomationRunStatusFailed,
+		FailureReason: failureReason,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

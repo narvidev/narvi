@@ -695,17 +695,24 @@ const (
 	// ActionViewSessions, so any role can see why a surface is quiet.
 	ActionManagePlatformSwitches Action = "manage_platform_switches"
 
-	// ActionChooseAgentRuntime gates naming, when a session is created, an
-	// agent runtime other than the deployment's default (technical plan
-	// §45.3 and §13.3, docs/DECISIONS.md, the owner's answer): POST
-	// /api/sessions and MCP narvi_create_session, which reaches that
-	// route. Admin only, with no own/joined carve-out: the choice is the
-	// deployment's, not the session's, and once pi is the default the
-	// same rule makes choosing OpenCode the admin's act with no change
-	// here. Naming the default, or naming none, is NOT
-	// this action: it needs no more than ActionCreateSession. The route
-	// checks it before it reads which runtimes the deployment offers, so
-	// another role learns nothing about them from the refusal.
+	// ActionChooseAgentRuntime gates naming an agent runtime other than
+	// the deployment's default (technical plan §45.3 and §13.3,
+	// docs/DECISIONS.md, the owner's answer): when a session is created
+	// (POST /api/sessions, and MCP narvi_create_session, which reaches
+	// that route), when an automation is created (POST /api/automations)
+	// and when an automation's runtime is set (PUT
+	// /api/automations/{automationID}/runtime). Admin only, with no
+	// own/joined carve-out: the choice is the deployment's, not the
+	// session's, and once pi is the default the same rule makes choosing
+	// OpenCode the admin's act with no change here. Naming the default,
+	// or naming none, is NOT this action: it needs no more than the
+	// route's own permission (ActionCreateSession,
+	// ActionManageAutomations). Each route checks it before it reads which
+	// runtimes the deployment offers, so another role learns nothing about
+	// them from the refusal; GET /api/agent-runtimes reads it to tell an
+	// administrator every offered runtime and anyone else the default
+	// alone. An automation's runs launch on its runtime with no role
+	// checked: the choice was authorised when it was made.
 	ActionChooseAgentRuntime Action = "choose_agent_runtime"
 )
 

@@ -31,7 +31,10 @@
 //
 // An eighth, PUT /api/automations/{automationID}/session-spend-cap, is
 // sessionspendcap.go's: the automation's session spend cap (§40.1), admin
-// only and audited, which CreateAutomation deliberately does not take.
+// only and audited, which CreateAutomation deliberately does not take. A
+// ninth, PUT /api/automations/{automationID}/runtime, is
+// automationruntime.go's: the runtime the automation's runs launch on
+// (§45.3), which CreateAutomation may also name.
 //
 // Create/Pause/Resume/RotateAutomationWebhookToken/
 // RevokeAutomationWebhookToken are gated by authz.ActionManageAutomations
@@ -192,6 +195,9 @@ func automationToDTO(a sqlcgen.Automation, runHealth *restdtos.AutomationRunHeal
 		// §40.1: written by PutAutomationSessionSpendCap alone
 		// (sessionspendcap.go), never at creation.
 		SessionSpendCapUsd: sessionSpendCapUSD(a.SessionSpendCapUsd),
+		// §45.3: resolved at creation, set by PutAutomationRuntime
+		// (automationruntime.go), never resolved at launch.
+		Runtime: a.AgentRuntime,
 	}
 }
 
@@ -244,8 +250,12 @@ func lookupRunHealthBatch(ctx context.Context, runs *postgres.AutomationRunStore
 
 // CreateAutomation backs POST /api/automations (§8.4). 403 if the
 // caller fails authz.ActionManageAutomations; 400 for a malformed request
-// body or any validation failure (repos, trigger config, sandbox
-// settings, env vars); 201 with restdtos.CreateAutomationResponse
+// body; 403 naming the runtime when the request names one other than the
+// deployment's default and the caller is not an administrator (§45.3,
+// automationruntime.go); 400 for any validation failure (repos, trigger
+// config, sandbox settings, env vars); 422 for a runtime that is unknown,
+// not offered, or cannot serve the automation's runs; 201 with
+// restdtos.CreateAutomationResponse
 // otherwise -- carrying the plaintext webhook token exactly once, iff
 // triggerType is "webhook" (mirrors MintWSToken's own identical
 // "hashed at rest, plaintext returned exactly once" convention).
@@ -266,6 +276,17 @@ func CreateAutomation(automations *postgres.AutomationStore) http.HandlerFunc {
 		var req restdtos.CreateAutomationRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body")
+			return
+		}
+
+		// Technical plan §45.3 and §13.3 (the owner's answer to decision
+		// 15): naming a runtime other than the deployment's default is an
+		// administrator's act, on top of ActionManageAutomations -- the one
+		// rule (authorizeRuntimeChoice), run before anything else about the
+		// runtime is read, so a maintainer learns nothing about the offer.
+		// Nothing is written on a refusal.
+		offer := automations.RuntimeOffer()
+		if !authorizeRuntimeChoice(w, r, offer, requestedAutomationRuntime(req), runtimeChoiceRemedyOmit) {
 			return
 		}
 
@@ -363,6 +384,17 @@ func CreateAutomation(automations *postgres.AutomationStore) http.HandlerFunc {
 			promptCol = req.Prompt
 		}
 
+		// Technical plan §45.3 (decision 13): the runtime every run launches
+		// on, the request's or the deployment's default as it is now,
+		// resolved here and stored -- a 422 naming the runtime when it is
+		// unknown, not offered, or cannot serve the automation's runs
+		// (checkAutomationRuntime), before anything is written.
+		runtime, rmsg := checkAutomationRuntime(offer, requestedAutomationRuntime(req))
+		if rmsg != "" {
+			writeError(w, http.StatusUnprocessableEntity, rmsg)
+			return
+		}
+
 		created, err := automations.Create(ctx, sqlcgen.CreateAutomationParams{
 			Name:                  req.Name,
 			Prompt:                promptCol,
@@ -375,8 +407,13 @@ func CreateAutomation(automations *postgres.AutomationStore) http.HandlerFunc {
 			SandboxMockConfigured: settings.MockConfigured,
 			SandboxContractsPath:  sandboxContractsPath,
 			EnvVars:               envVarsJSON,
+			AgentRuntime:          string(runtime),
 		})
 		if err != nil {
+			if isRuntimeResolveError(err) {
+				writeError(w, http.StatusUnprocessableEntity, "runtime: "+runtimeResolveMessage(runtime, err))
+				return
+			}
 			logger.Error("httpapi: create automation failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return

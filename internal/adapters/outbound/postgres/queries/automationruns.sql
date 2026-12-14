@@ -8,9 +8,10 @@
 -- run is still created either way, RunStatusStarting or RunStatusFailed
 -- respectively -- every target names exactly one row, regardless of
 -- outcome, so total_runs on the parent invocation always matches the real
--- row count).
-INSERT INTO automation_runs (invocation_id, automation_id, target, session_id, status)
-VALUES ($1, $2, $3, sqlc.narg('session_id'), $4)
+-- row count). failure_reason (migrations/000194) is NULL on every run but
+-- one the launch check refused (CreateAutomationRunIfAbsent's, below).
+INSERT INTO automation_runs (invocation_id, automation_id, target, session_id, status, failure_reason)
+VALUES ($1, $2, $3, sqlc.narg('session_id'), $4, sqlc.narg('failure_reason'))
 RETURNING *;
 
 -- name: CreateAutomationRunIfAbsent :one
@@ -26,9 +27,12 @@ RETURNING *;
 -- caller as pgx.ErrNoRows, the SAME "lost the race, harmless no-op" idiom
 -- every other CAS-guarded write in this package already treats
 -- identically (this file's own ListInFlightRuns/TerminalizeAutomationRun
--- doc comments).
-INSERT INTO automation_runs (invocation_id, automation_id, target, session_id, status)
-VALUES ($1, $2, $3, sqlc.narg('session_id'), $4)
+-- doc comments). failure_reason (technical plan §3.5, migrations/000194)
+-- is why the run failed before any session existed, when the control
+-- plane knows: the automation's launch check refusing its runtime
+-- (domainautomation.LaunchRefusal); NULL for every other failure.
+INSERT INTO automation_runs (invocation_id, automation_id, target, session_id, status, failure_reason)
+VALUES ($1, $2, $3, sqlc.narg('session_id'), $4, sqlc.narg('failure_reason'))
 ON CONFLICT (invocation_id, (target::text)) DO NOTHING
 RETURNING *;
 

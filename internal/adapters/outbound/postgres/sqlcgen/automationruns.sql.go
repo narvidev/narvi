@@ -37,17 +37,18 @@ func (q *Queries) CountTerminalRunsForInvocation(ctx context.Context, invocation
 
 const createAutomationRun = `-- name: CreateAutomationRun :one
 
-INSERT INTO automation_runs (invocation_id, automation_id, target, session_id, status)
-VALUES ($1, $2, $3, $5, $4)
-RETURNING id, invocation_id, automation_id, target, session_id, status, started_at, running_at, completed_at, created_at
+INSERT INTO automation_runs (invocation_id, automation_id, target, session_id, status, failure_reason)
+VALUES ($1, $2, $3, $5, $4, $6)
+RETURNING id, invocation_id, automation_id, target, session_id, status, started_at, running_at, completed_at, created_at, failure_reason
 `
 
 type CreateAutomationRunParams struct {
-	InvocationID pgtype.UUID         `json:"invocation_id"`
-	AutomationID pgtype.UUID         `json:"automation_id"`
-	Target       []byte              `json:"target"`
-	Status       AutomationRunStatus `json:"status"`
-	SessionID    pgtype.UUID         `json:"session_id"`
+	InvocationID  pgtype.UUID         `json:"invocation_id"`
+	AutomationID  pgtype.UUID         `json:"automation_id"`
+	Target        []byte              `json:"target"`
+	Status        AutomationRunStatus `json:"status"`
+	SessionID     pgtype.UUID         `json:"session_id"`
+	FailureReason *string             `json:"failure_reason"`
 }
 
 // Queries backing AutomationRunStore ("automations: engine",
@@ -58,7 +59,8 @@ type CreateAutomationRunParams struct {
 // run is still created either way, RunStatusStarting or RunStatusFailed
 // respectively -- every target names exactly one row, regardless of
 // outcome, so total_runs on the parent invocation always matches the real
-// row count).
+// row count). failure_reason (migrations/000194) is NULL on every run but
+// one the launch check refused (CreateAutomationRunIfAbsent's, below).
 func (q *Queries) CreateAutomationRun(ctx context.Context, arg CreateAutomationRunParams) (AutomationRun, error) {
 	row := q.db.QueryRow(ctx, createAutomationRun,
 		arg.InvocationID,
@@ -66,6 +68,7 @@ func (q *Queries) CreateAutomationRun(ctx context.Context, arg CreateAutomationR
 		arg.Target,
 		arg.Status,
 		arg.SessionID,
+		arg.FailureReason,
 	)
 	var i AutomationRun
 	err := row.Scan(
@@ -79,23 +82,25 @@ func (q *Queries) CreateAutomationRun(ctx context.Context, arg CreateAutomationR
 		&i.RunningAt,
 		&i.CompletedAt,
 		&i.CreatedAt,
+		&i.FailureReason,
 	)
 	return i, err
 }
 
 const createAutomationRunIfAbsent = `-- name: CreateAutomationRunIfAbsent :one
-INSERT INTO automation_runs (invocation_id, automation_id, target, session_id, status)
-VALUES ($1, $2, $3, $5, $4)
+INSERT INTO automation_runs (invocation_id, automation_id, target, session_id, status, failure_reason)
+VALUES ($1, $2, $3, $5, $4, $6)
 ON CONFLICT (invocation_id, (target::text)) DO NOTHING
-RETURNING id, invocation_id, automation_id, target, session_id, status, started_at, running_at, completed_at, created_at
+RETURNING id, invocation_id, automation_id, target, session_id, status, started_at, running_at, completed_at, created_at, failure_reason
 `
 
 type CreateAutomationRunIfAbsentParams struct {
-	InvocationID pgtype.UUID         `json:"invocation_id"`
-	AutomationID pgtype.UUID         `json:"automation_id"`
-	Target       []byte              `json:"target"`
-	Status       AutomationRunStatus `json:"status"`
-	SessionID    pgtype.UUID         `json:"session_id"`
+	InvocationID  pgtype.UUID         `json:"invocation_id"`
+	AutomationID  pgtype.UUID         `json:"automation_id"`
+	Target        []byte              `json:"target"`
+	Status        AutomationRunStatus `json:"status"`
+	SessionID     pgtype.UUID         `json:"session_id"`
+	FailureReason *string             `json:"failure_reason"`
 }
 
 // The IDEMPOTENT counterpart to CreateAutomationRun immediately above --
@@ -110,7 +115,10 @@ type CreateAutomationRunIfAbsentParams struct {
 // caller as pgx.ErrNoRows, the SAME "lost the race, harmless no-op" idiom
 // every other CAS-guarded write in this package already treats
 // identically (this file's own ListInFlightRuns/TerminalizeAutomationRun
-// doc comments).
+// doc comments). failure_reason (technical plan §3.5, migrations/000194)
+// is why the run failed before any session existed, when the control
+// plane knows: the automation's launch check refusing its runtime
+// (domainautomation.LaunchRefusal); NULL for every other failure.
 func (q *Queries) CreateAutomationRunIfAbsent(ctx context.Context, arg CreateAutomationRunIfAbsentParams) (AutomationRun, error) {
 	row := q.db.QueryRow(ctx, createAutomationRunIfAbsent,
 		arg.InvocationID,
@@ -118,6 +126,7 @@ func (q *Queries) CreateAutomationRunIfAbsent(ctx context.Context, arg CreateAut
 		arg.Target,
 		arg.Status,
 		arg.SessionID,
+		arg.FailureReason,
 	)
 	var i AutomationRun
 	err := row.Scan(
@@ -131,6 +140,7 @@ func (q *Queries) CreateAutomationRunIfAbsent(ctx context.Context, arg CreateAut
 		&i.RunningAt,
 		&i.CompletedAt,
 		&i.CreatedAt,
+		&i.FailureReason,
 	)
 	return i, err
 }
@@ -171,7 +181,7 @@ func (q *Queries) GetAutomationEnvVarsForSession(ctx context.Context, sessionID 
 }
 
 const getAutomationRun = `-- name: GetAutomationRun :one
-SELECT id, invocation_id, automation_id, target, session_id, status, started_at, running_at, completed_at, created_at FROM automation_runs
+SELECT id, invocation_id, automation_id, target, session_id, status, started_at, running_at, completed_at, created_at, failure_reason FROM automation_runs
 WHERE id = $1
 `
 
@@ -189,12 +199,13 @@ func (q *Queries) GetAutomationRun(ctx context.Context, id pgtype.UUID) (Automat
 		&i.RunningAt,
 		&i.CompletedAt,
 		&i.CreatedAt,
+		&i.FailureReason,
 	)
 	return i, err
 }
 
 const listInFlightRuns = `-- name: ListInFlightRuns :many
-SELECT id, invocation_id, automation_id, target, session_id, status, started_at, running_at, completed_at, created_at FROM automation_runs
+SELECT id, invocation_id, automation_id, target, session_id, status, started_at, running_at, completed_at, created_at, failure_reason FROM automation_runs
 WHERE status IN ('starting', 'running')
 ORDER BY created_at
 LIMIT $1
@@ -229,6 +240,7 @@ func (q *Queries) ListInFlightRuns(ctx context.Context, limit int32) ([]Automati
 			&i.RunningAt,
 			&i.CompletedAt,
 			&i.CreatedAt,
+			&i.FailureReason,
 		); err != nil {
 			return nil, err
 		}
@@ -241,7 +253,7 @@ func (q *Queries) ListInFlightRuns(ctx context.Context, limit int32) ([]Automati
 }
 
 const listOrphanedRunningRuns = `-- name: ListOrphanedRunningRuns :many
-SELECT id, invocation_id, automation_id, target, session_id, status, started_at, running_at, completed_at, created_at FROM automation_runs
+SELECT id, invocation_id, automation_id, target, session_id, status, started_at, running_at, completed_at, created_at, failure_reason FROM automation_runs
 WHERE status = 'running' AND running_at < $1
 ORDER BY running_at
 LIMIT $2
@@ -275,6 +287,7 @@ func (q *Queries) ListOrphanedRunningRuns(ctx context.Context, arg ListOrphanedR
 			&i.RunningAt,
 			&i.CompletedAt,
 			&i.CreatedAt,
+			&i.FailureReason,
 		); err != nil {
 			return nil, err
 		}
@@ -287,7 +300,7 @@ func (q *Queries) ListOrphanedRunningRuns(ctx context.Context, arg ListOrphanedR
 }
 
 const listOrphanedStartingRuns = `-- name: ListOrphanedStartingRuns :many
-SELECT id, invocation_id, automation_id, target, session_id, status, started_at, running_at, completed_at, created_at FROM automation_runs
+SELECT id, invocation_id, automation_id, target, session_id, status, started_at, running_at, completed_at, created_at, failure_reason FROM automation_runs
 WHERE status = 'starting' AND started_at < $1
 ORDER BY started_at
 LIMIT $2
@@ -323,6 +336,7 @@ func (q *Queries) ListOrphanedStartingRuns(ctx context.Context, arg ListOrphaned
 			&i.RunningAt,
 			&i.CompletedAt,
 			&i.CreatedAt,
+			&i.FailureReason,
 		); err != nil {
 			return nil, err
 		}
@@ -394,7 +408,7 @@ func (q *Queries) ListRunHealthForAutomations(ctx context.Context, automationIds
 }
 
 const listRunsForInvocation = `-- name: ListRunsForInvocation :many
-SELECT id, invocation_id, automation_id, target, session_id, status, started_at, running_at, completed_at, created_at FROM automation_runs
+SELECT id, invocation_id, automation_id, target, session_id, status, started_at, running_at, completed_at, created_at, failure_reason FROM automation_runs
 WHERE invocation_id = $1
 ORDER BY created_at
 `
@@ -425,6 +439,7 @@ func (q *Queries) ListRunsForInvocation(ctx context.Context, invocationID pgtype
 			&i.RunningAt,
 			&i.CompletedAt,
 			&i.CreatedAt,
+			&i.FailureReason,
 		); err != nil {
 			return nil, err
 		}
@@ -441,7 +456,7 @@ UPDATE automation_runs
 SET status = 'running',
     running_at = now()
 WHERE id = $1 AND status = 'starting'
-RETURNING id, invocation_id, automation_id, target, session_id, status, started_at, running_at, completed_at, created_at
+RETURNING id, invocation_id, automation_id, target, session_id, status, started_at, running_at, completed_at, created_at, failure_reason
 `
 
 // automation.RunTriggerProcessing: Starting -> Running. Guarded by "AND
@@ -462,6 +477,7 @@ func (q *Queries) PromoteAutomationRunToRunning(ctx context.Context, id pgtype.U
 		&i.RunningAt,
 		&i.CompletedAt,
 		&i.CreatedAt,
+		&i.FailureReason,
 	)
 	return i, err
 }
@@ -471,7 +487,7 @@ UPDATE automation_runs
 SET status = $2,
     completed_at = now()
 WHERE id = $1 AND status IN ('starting', 'running')
-RETURNING id, invocation_id, automation_id, target, session_id, status, started_at, running_at, completed_at, created_at
+RETURNING id, invocation_id, automation_id, target, session_id, status, started_at, running_at, completed_at, created_at, failure_reason
 `
 
 type TerminalizeAutomationRunParams struct {
@@ -504,6 +520,7 @@ func (q *Queries) TerminalizeAutomationRun(ctx context.Context, arg TerminalizeA
 		&i.RunningAt,
 		&i.CompletedAt,
 		&i.CreatedAt,
+		&i.FailureReason,
 	)
 	return i, err
 }

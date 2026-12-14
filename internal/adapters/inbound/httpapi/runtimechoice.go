@@ -15,6 +15,12 @@
 // credential read) is refused with 422 before anything is written. The
 // session store records the resolved runtime and nothing changes it.
 //
+// An automation's runtime is chosen by the same rule
+// (automationruntime.go): POST /api/automations and PUT
+// /api/automations/{automationID}/runtime run authorizeRuntimeChoice
+// before anything else about the runtime, then resolve it through the
+// same offer.
+//
 // These are early refusals, at the interactive entry points: session
 // create, a turn's create (REST and its MCP twins narvi_send_prompt and
 // narvi_request_plan_revision, on the model and plan mode the turn will
@@ -50,25 +56,37 @@ func requestedRuntime(req restdtos.CreateSessionRequest) agentruntime.Name {
 	return agentruntime.Name(*req.Runtime)
 }
 
-// choosesRuntime reports whether req names a runtime other than offer's
-// default: the choice only an administrator may make. Naming the default
-// is no choice.
-func choosesRuntime(offer agentruntime.Offer, req restdtos.CreateSessionRequest) bool {
-	requested := requestedRuntime(req)
+// choosesRuntime reports whether requested names a runtime other than
+// offer's default: the choice only an administrator may make. Naming the
+// default, or naming none (""), is no choice.
+func choosesRuntime(offer agentruntime.Offer, requested agentruntime.Name) bool {
 	return requested != "" && requested != offer.Default()
 }
 
-// authorizeRuntimeChoice runs the role check on req's runtime for the
-// request's caller: nothing to check when req names no runtime or the
-// deployment's default; otherwise authz.ActionChooseAgentRuntime, and a
-// 403 naming the runtime when the caller is not an administrator. It
+// The remedy a runtime choice's 403 ends with: what the caller may do
+// instead, on a create that may omit its runtime, and on PUT
+// /api/automations/{automationID}/runtime, which must name one.
+const (
+	runtimeChoiceRemedyOmit        = "omit runtime to use the default"
+	runtimeChoiceRemedyNameDefault = "name the default to use it"
+)
+
+// authorizeRuntimeChoice runs the role check on requested, the runtime a
+// request names ("" for none), for the request's caller -- the one rule
+// for every route that takes a runtime (technical plan §13.3, the owner's
+// answer): POST /api/sessions (and MCP narvi_create_session through it),
+// POST /api/automations and PUT /api/automations/{automationID}/runtime.
+// Nothing to check when requested is "" or the deployment's default;
+// otherwise authz.ActionChooseAgentRuntime, and a 403 naming the runtime
+// and ending with remedy when the caller is not an administrator. It
 // reads the offer's default alone, never which runtimes it offers, so a
 // refused caller learns nothing about them: a runtime the deployment does
 // not offer, or one this release does not know, is refused the same way.
-// It reports whether the request may go on, having written the response
-// when it may not.
-func authorizeRuntimeChoice(w http.ResponseWriter, r *http.Request, offer agentruntime.Offer, req restdtos.CreateSessionRequest) bool {
-	if !choosesRuntime(offer, req) {
+// Each route runs it before anything else about the runtime. It reports
+// whether the request may go on, having written the response when it may
+// not.
+func authorizeRuntimeChoice(w http.ResponseWriter, r *http.Request, offer agentruntime.Offer, requested agentruntime.Name, remedy string) bool {
+	if !choosesRuntime(offer, requested) {
 		return true
 	}
 	ctx := r.Context()
@@ -83,7 +101,7 @@ func authorizeRuntimeChoice(w http.ResponseWriter, r *http.Request, offer agentr
 	case err == nil:
 		return true
 	case errors.Is(err, authz.ErrForbidden):
-		writeError(w, http.StatusForbidden, runtimeChoiceForbiddenMessage(requestedRuntime(req)))
+		writeError(w, http.StatusForbidden, runtimeChoiceForbiddenMessage(requested, remedy))
 		return false
 	default:
 		platform.Logger(ctx).Error("httpapi: authz.Authorize failed", "error", err, "action", string(authz.ActionChooseAgentRuntime))
@@ -93,9 +111,9 @@ func authorizeRuntimeChoice(w http.ResponseWriter, r *http.Request, offer agentr
 }
 
 // runtimeChoiceForbiddenMessage is the 403 a caller who is not an
-// administrator gets for naming requested.
-func runtimeChoiceForbiddenMessage(requested agentruntime.Name) string {
-	return fmt.Sprintf("runtime `%s`: only an admin may choose a runtime other than the deployment's default; omit runtime to use the default", requested)
+// administrator gets for naming requested, ending with remedy.
+func runtimeChoiceForbiddenMessage(requested agentruntime.Name, remedy string) string {
+	return fmt.Sprintf("runtime `%s`: only an admin may choose a runtime other than the deployment's default; %s", requested, remedy)
 }
 
 // runtimeResolveMessage is the 422 for requested, which the offer refused

@@ -43,6 +43,7 @@ function baseAutomation(overrides: Partial<Automation> = {}): Automation {
     artifactSummary: null,
     creatorUnauthorizedSince: null,
     sessionSpendCapUsd: null,
+    runtime: 'opencode',
     ...overrides,
   }
 }

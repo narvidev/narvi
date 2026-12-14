@@ -36,6 +36,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/seed"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/seedmanifest"
 	"github.com/narvidev/narvi/internal/platform"
 	"github.com/narvidev/narvi/migrations"
@@ -132,7 +133,18 @@ func newTestPool(t *testing.T) *pgxpool.Pool {
 func newTestDeps(t *testing.T, initialAdminEmails []string) seed.Deps {
 	t.Helper()
 	pool := newTestPool(t)
-	return seed.NewDeps(pool, testTokenEncryptionKey, initialAdminEmails)
+	return seed.NewDeps(pool, testTokenEncryptionKey, initialAdminEmails, testRuntimeOffer(t))
+}
+
+// testRuntimeOffer is the runtime offer of a deployment that configures
+// none: OpenCode alone, its default.
+func testRuntimeOffer(t *testing.T) agentruntime.Offer {
+	t.Helper()
+	offer, err := platform.Config{}.RuntimeOffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return offer
 }
 
 func requireNoItemErrors(t *testing.T, report *seed.Report) {
@@ -240,7 +252,7 @@ func TestRun_ParticipantAlreadyLinked_RoleNeverTouched(t *testing.T) {
 	// The other direction: a member whose email NOW matches
 	// InitialAdminEmails must NOT be silently escalated to admin on
 	// re-run either.
-	deps2 := seed.NewDeps(deps.Pool, testTokenEncryptionKey, []string{"member-now-admin-listed@example.test"})
+	deps2 := seed.NewDeps(deps.Pool, testTokenEncryptionKey, []string{"member-now-admin-listed@example.test"}, testRuntimeOffer(t))
 	memberUser, err := deps2.Users.Create(ctx, sqlcgen.CreateUserParams{
 		PrimaryEmail: "member-now-admin-listed@example.test", DisplayName: "Member Person", Role: sqlcgen.UserRoleMember,
 	})

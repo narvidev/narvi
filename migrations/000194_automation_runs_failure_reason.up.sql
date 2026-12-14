@@ -1,0 +1,35 @@
+-- Technical plan §3.5 and §45.3 (docs/DECISIONS.md, decision 13): why a
+-- run failed before any session existed for it, when the control plane
+-- knows -- today the automation's launch check refusing its pinned runtime:
+-- runtime_unknown, runtime_unconfigured, runtime_capability or
+-- runtime_model. NULL is every other run: one that succeeded, one whose
+-- session failed (the session tells why), and a launch failure no reason
+-- is recorded for yet. Nullable, no default, no backfill: a run before
+-- this file has no reason, and none can be reconstructed. No CHECK on the
+-- value: the reasons are an open list (contracts' AutomationRun.
+-- failureReason) that later releases add to, and Go writes them.
+--
+-- A file of its own, after 000193: the two tables are locked in both
+-- orders by the control plane, so no one file may hold ACCESS EXCLUSIVE
+-- on one of them while it waits for the other (000193's "Locks").
+--
+-- # Locks
+--
+-- One statement: ACCESS EXCLUSIVE on automation_runs for the file's one
+-- implicit transaction, an instant once granted, since adding a nullable
+-- column with no default rewrites nothing. It waits behind any open
+-- transaction that has read or written automation_runs, and every new read
+-- and write of it queues behind it. It names no other table.
+--
+-- # Rolling deploy
+--
+-- The previous binary names its columns in every statement it sends to
+-- automation_runs, so the column changes nothing for it: its runs record no
+-- reason, which is what it knows.
+--
+-- # Rolling back
+--
+-- With the control plane scaled to zero, either `migrate force 192` (the
+-- previous binary works with both columns there; this file runs again and
+-- keeps the column and its values), or this file's down, then 000193's.
+ALTER TABLE automation_runs ADD COLUMN IF NOT EXISTS failure_reason TEXT;

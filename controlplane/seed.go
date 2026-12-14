@@ -84,7 +84,14 @@ func runSeedCommand(args []string) error {
 		return fmt.Errorf("apply migrations: %w", err)
 	}
 
-	deps := seed.NewDeps(pool, cfg.TokenEncryptionKey, cfg.InitialAdminEmails)
+	// The deployment's runtime offer (technical plan §45.3), as serve()
+	// builds it: a seeded automation records the configured default
+	// runtime, never the built-in one.
+	runtimeOffer, err := cfg.RuntimeOffer()
+	if err != nil {
+		return err
+	}
+	deps := seed.NewDeps(pool, cfg.TokenEncryptionKey, cfg.InitialAdminEmails, runtimeOffer)
 
 	report, runErr := seed.Run(ctx, deps, manifest, *dryRun)
 	if report != nil {

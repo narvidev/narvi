@@ -1,0 +1,83 @@
+-- Technical plan §45.3 and §3.5 (docs/DECISIONS.md, decisions 13 and 14):
+-- every automation records the agent runtime its runs launch on, resolved
+-- once when it is created (or set later through PUT /api/automations/
+-- {automationID}/runtime) and never resolved again at launch.
+--
+-- It adds automations.agent_runtime, writes 'opencode' into every
+-- automation already there -- the runtime each of their runs has launched
+-- on, since no release before this one offered another -- gives the column
+-- the default 'opencode', which means "an insert that names no runtime
+-- came from a binary older than this file, which launches on the
+-- deployment's default", and makes it NOT NULL. The default stays when the
+-- deployment's default runtime becomes pi (that flip is configuration),
+-- and goes with OpenCode's removal. No CHECK on the value: Go validates a
+-- runtime name (agentruntime.Known), as 000190 decided for sessions.
+--
+-- automation_runs.failure_reason is 000194's, a file of its own: see
+-- "Locks" below.
+--
+-- # Locks
+--
+-- golang-migrate sends this file as one batch, one implicit transaction,
+-- and every statement in it names automations alone.
+--   - The ADD COLUMN comes first and takes ACCESS EXCLUSIVE on
+--     automations, held until the file ends. ALTER TABLE takes it before
+--     it looks at the column, so a run of this file over a column that is
+--     already there (after `migrate force 192`, "Rolling back") takes it
+--     first too, and only then skips the add. Like every ALTER, it waits
+--     behind any open transaction that has read or written automations,
+--     and every new read and write of automations queues behind it;
+--     controlplane/migrate.go sets no lock_timeout.
+--   - The UPDATE, SET DEFAULT and SET NOT NULL then run under that lock:
+--     a rewrite of every automation and a scan, an instant on a table that
+--     holds one row per configured automation. Once the lock is granted no
+--     other transaction holds a lock on automations or on any of its rows,
+--     so none of them waits for anything, and the lock is never upgraded.
+--     An UPDATE first would hold row locks while an ALTER waited for
+--     ACCESS EXCLUSIVE, and a transaction that holds a lock on automations
+--     and waits for one of those rows -- the strike accounting's
+--     LockAutomationForUpdate, closeout.go -- would close a cycle
+--     (SQLSTATE 40P01), leaving the version dirty at 193: the lesson of
+--     000191.
+--   - One table per file. automation_runs' column is 000194's because the
+--     control plane locks the two tables in both orders: a
+--     session-guard read and the sandbox's automation env vars read lock
+--     automation_runs, then automations, in one statement
+--     (queries/sessionguard.sql, GetAutomationEnvVarsForSession), while
+--     the spend-cap and runtime writes lock an automation row and then
+--     read automation_runs for its run health. A file holding ACCESS
+--     EXCLUSIVE on either table while it waits for the other closes a
+--     cycle with one of them, whichever order it takes them in.
+--     migration000193_000194_integration_test.go runs both.
+--
+-- # Rolling deploy
+--
+--   - The previous binary names no agent_runtime: every statement it sends
+--     to automations names its columns (sqlc writes each SELECT * and
+--     RETURNING * out as a column list), and its one INSERT gets the
+--     default, 'opencode'. Its fan-out does not read the column, so a run
+--     it launches -- of any automation, one pinned to pi included -- takes
+--     the deployment's default, as every run did before this release. That
+--     differs from the pin only while replicas are mixed, and only for an
+--     automation pinned to a runtime other than the default.
+--   - An automation an older binary's insert has open when this file
+--     starts commits before the ADD COLUMN's lock is granted, so the
+--     UPDATE, which scans after, writes 'opencode' into it too: this file
+--     leaves no automation NULL.
+-- migration000193_000194_integration_test.go runs the previous binary's own
+-- statements against this file and 000194.
+--
+-- # Rolling back
+--
+-- golang-migrate refuses a database whose version it has no file for, so
+-- the previous binary cannot boot on this version. With the control plane
+-- scaled to zero, either:
+--   - `migrate force 192`: the previous binary boots and works with the
+--     column there, as above; this file runs again when this release is
+--     deployed again, and leaves the column and its values as they are; or
+--   - run this file's down (goto 192) with this release's migrations,
+--     after 000194's. It drops the column, and every pin with it.
+ALTER TABLE automations ADD COLUMN IF NOT EXISTS agent_runtime TEXT;
+UPDATE automations SET agent_runtime = 'opencode' WHERE agent_runtime IS NULL;
+ALTER TABLE automations ALTER COLUMN agent_runtime SET DEFAULT 'opencode';
+ALTER TABLE automations ALTER COLUMN agent_runtime SET NOT NULL;

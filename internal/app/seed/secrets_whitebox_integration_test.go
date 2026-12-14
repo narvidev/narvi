@@ -29,6 +29,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/narvidev/narvi/internal/domain/seedmanifest"
+	"github.com/narvidev/narvi/internal/platform"
 	"github.com/narvidev/narvi/migrations"
 )
 
@@ -132,7 +133,11 @@ func TestSeedSecret_RevalidatesNameImmediatelyBeforeWrite(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := newWhiteBoxTestPool(t)
-	deps := NewDeps(pool, testWhiteBoxTokenEncryptionKey, nil)
+	offer, err := platform.Config{}.RuntimeOffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := NewDeps(pool, testWhiteBoxTokenEncryptionKey, nil, offer)
 
 	// NARVI_ is a reserved namespace (sandboxsecret.ValidateName) --
 	// seedmanifest.Validate would already reject this manifest at load

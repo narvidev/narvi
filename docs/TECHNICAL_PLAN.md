@@ -146,6 +146,8 @@ Stated limits of the stop:
 
 `automation → invocation → run(s)` (one run per target, fan-out ≤10). At-most-one failure strike per invocation via CAS (`UPDATE ... WHERE failure_counted_at IS NULL`). Auto-pause after 3 consecutive failed invocations. Recovery sweeps: orphaned `starting` runs >5 min, `running` >90 min. Failed image builds retry with exponential backoff (not fixed 30 min) and alert on streaks.
 
+**Launch check (Step 211, §45.3).** Each run's session is created on the runtime its automation pinned (`automations.agent_runtime`, resolved when the automation was created or its runtime last set, never at launch), with no role checked at launch. Before the run's repository entitlement is resolved and before any session or sandbox exists, the fan-out checks that runtime: one this release knows, one the deployment offers, one declaring what the run's turn needs, and one that can run the model that turn runs on (the request's, else the runtime's default model) through every arm of `agentruntime.CheckModel`, the credential kind read from what the run's target repository resolves. A refusal is a failed run with no session that records why (`automation_runs.failure_reason`: `runtime_unknown`, `runtime_unconfigured`, `runtime_capability`, `runtime_model`, an open list), recorded like every other run that could not create its session, so its invocation fails and the CAS above counts one strike; three in a row auto-pause the automation. Steps 272 and 273 add launch refusals that are not strikes.
+
 ## 4. Ports (interfaces in `/internal/app/ports`)
 
 ### 4.1 SandboxProvider (complete — no out-of-interface operations)
@@ -875,7 +877,7 @@ Turning a platform switch off at runtime and clearing it (§40.2's amendment) ar
 
 Setting, raising, lowering and clearing a session spend cap (§40.1) are one admin-only action (`set_session_spend_cap`), for a repository's cap (`PUT /api/repos/{owner}/{repo}/session-spend-cap`) and an automation's (`PUT /api/automations/{automationID}/session-spend-cap`) alike, each write audited as `session_spend_cap.set`, naming the cap it replaced, in its own transaction. The automation's cap is stricter than the automation's other writes, which a maintainer may make: it takes precedence over its repositories' caps, so a maintainer who could set it could lift a cap an administrator set.
 
-Choosing, when a session is created, an agent runtime other than the deployment's default (§45.3) is one admin-only action (`choose_agent_runtime`, the owner's decision 15 of Step 211), checked by `POST /api/sessions` and so by MCP `narvi_create_session`, which reaches that route as the user who approved the client. Naming no runtime, or naming the default, needs nothing beyond the right to create a session. Any other role is refused with `403` naming the runtime, before the runtime is resolved against what the deployment offers and before an idempotency key is looked up, so the refusal says nothing about which runtimes are offered and writes nothing.
+Choosing an agent runtime other than the deployment's default (§45.3) is one admin-only action (`choose_agent_runtime`, the owner's decision 15 of Step 211), checked when a session is created, by `POST /api/sessions` and so by MCP `narvi_create_session`, which reaches that route as the user who approved the client, and when an automation is created (`POST /api/automations`) or its runtime set (`PUT /api/automations/{automationID}/runtime`, audited as `automation_runtime.set`, naming the runtime it replaced, in its own transaction). Naming no runtime, or naming the default, needs nothing beyond the route's own permission (creating a session; managing automations). Any other role is refused with `403` naming the runtime, before the runtime is resolved against what the deployment offers and, on a session create, before an idempotency key is looked up, so the refusal says nothing about which runtimes are offered and writes nothing. An automation's runs launch on its runtime with no role checked: the choice was authorised when it was made. `GET /api/agent-runtimes` tells an administrator every offered runtime, and anyone else the default alone.
 
 Stopping on own/joined sessions is owner decision O1 (default taken 2026-09-29, open to revision): a member can already start and prompt that work, and a stop only ever reduces what runs. Stopping a session also stops every session it started (§3.3), authorized by the one check on the session named. Resuming stays admin/maintainer only; in practice a person resumes a stopped session by prompting it, approving its plan, or approving or revising a workflow step awaiting their decision, each under its own permission (§3.3).
 
@@ -11852,7 +11854,7 @@ store holds the whole offer, records the runtime it is given, the default only w
 and refuses one the offer does not hold; no query changes `sessions.agent_runtime`, which a source
 test over the queries pins. Every other ingress creates its session on the deployment's default: a
 review session the GitHub coalescer creates, a sentinel fix child (a child never takes its parent's
-runtime, decision 12), an automation's run until Step 211's fourth pull request. The same intrinsic
+runtime, decision 12), and, until Step 211's fourth pull request, an automation's run. The same intrinsic
 check refuses early at `POST /api/sessions/{sessionID}/turns` and its MCP twins `narvi_send_prompt`
 and `narvi_request_plan_revision`, with `422` naming the session's runtime and the capability or the
 model, on the plan mode and the model the turn will run with (a workflow step's model where one
@@ -11865,6 +11867,39 @@ fingerprint counts `runtime`, left out when absent, so a request without it comp
 retry naming another runtime is refused `409`. A twin's `422` reaches an MCP client as a tool error
 carrying REST's text, never `-32603` (§43.8, amended the same day, the owner's decision). No
 migration: a revert rolls it back.
+
+**Amendment (2026-12-13, Step 211's fourth pull request, docs/DECISIONS.md decisions 13 to 16): an
+automation pins its runtime, checked before launch.** `automations.agent_runtime` is `NOT NULL`, with
+the default `opencode` (migration 000193: the column added, every automation backfilled `opencode`,
+the runtime its runs launched on, then the default and `NOT NULL`, all under the lock the ADD COLUMN
+takes first, so no row lock is held while a lock is awaited). `automation_runs.failure_reason` is a
+file of its own (000194), nullable: the control plane locks `automation_runs` and `automations` in
+both orders (a session-guard read and the sandbox's automation env vars read lock the runs first; the
+spend-cap and runtime writes lock the automation first), so one file holding `ACCESS EXCLUSIVE` on
+either while it waits for the other would close a deadlock with one of them. An automation's runtime
+is the one `POST /api/automations` names (`CreateAutomationRequest.runtime`, optional, the session's
+pattern) or else the deployment's default at creation, resolved and stored, never resolved again at
+launch; it changes only through `PUT /api/automations/{automationID}/runtime`
+(`UpdateAutomationRuntimeRequest`; managing automations, audited, from the next launch; a session
+already created keeps its own; the owner's decision 14). An automation the seed command creates
+records the deployment's default the same way: every automation store a non-test file builds holds
+the deployment's offer, and no non-test file inserts an automation around the store (the sqlc query,
+raw SQL, a copy), which a source test over the module pins. Naming another runtime than the default, at
+either route, is the administrator's act of §13.3 (the owner's decision 15), checked first, with
+`403`; then an unknown runtime, one not offered, one lacking the baseline every turn needs, or one
+unable to run its own default model through `CheckModel`'s intrinsic arms, is refused with `422`;
+nothing is written on either. `Automation.runtime` is served on every automation (contracts 1.41.0).
+The fan-out passes the automation's runtime to the session it creates, through
+`CreateSessionOnTx`, which runs no role check; its launch check (§3.5) refuses a run its runtime
+cannot serve before anything is created, as a failed run carrying its reason
+(`AutomationRun.failureReason`, an open enum) and one strike. The check reads the model the run's
+turn will run on: the request's, which `CreateSessionOnTx` inserts as it is (it resolves no workflow
+step for the session's first turn), else the runtime's default; every later turn of the session meets
+the dispatch gate. The web (decision 16) shows each automation's runtime as a chip, a refused run's
+reason in its row, and a runtime select in the new-automation form fed by `GET /api/agent-runtimes`,
+read-only at the default for anyone but an administrator. During a rolling deploy a replica without
+000193 launches every run on the deployment's default, a pinned automation's included; a binary
+older than 000193 inserting an automation gets `opencode`.
 
 ### 45.4 Phasing
 

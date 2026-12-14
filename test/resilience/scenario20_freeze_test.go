@@ -677,7 +677,7 @@ func TestResilience_Scenario20_Freeze_NothingAutomaticStarts(t *testing.T) {
 	invocations := narvipg.NewAutomationInvocationStore(h.Pool)
 	engine, err := automation.NewEngine(narvipg.NewAutomationStore(h.Pool), invocations, narvipg.NewAutomationRunStore(h.Pool), h.Sessions, h.Turns,
 		narvipg.NewEnvironmentStore(h.Pool), s.auditLog, h.Pool, s.registry, h.Timeouts, false, platform.RolloutModeOpen,
-		narvipg.NewRepoSettingsStore(h.Pool), narvipg.NewGitHubPRSessionStore(h.Pool))
+		narvipg.NewRepoSettingsStore(h.Pool), narvipg.NewGitHubPRSessionStore(h.Pool), narvipg.NewProviderCredentialStore(h.Pool))
 	if err != nil {
 		t.Fatalf("automation.NewEngine: %v", err)
 	}

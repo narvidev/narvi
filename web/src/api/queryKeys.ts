@@ -100,6 +100,8 @@ export const planQueryKeys = {
 // view's own list (parameterized by the SAME creator/status filter shape
 // listAutomations accepts) and per-automation detail/invocations queries.
 export const automationQueryKeys = {
+  /** GET /api/agent-runtimes (technical plan §45.3): the runtimes this caller may name, and the default. */
+  agentRuntimes: () => ['agent-runtimes'] as const,
   list: (filter: { createdBy?: string; status?: string }) => ['automations', 'list', filter.createdBy ?? null, filter.status ?? null] as const,
   detail: (automationId: string) => ['automations', automationId, 'detail'] as const,
   invocations: (automationId: string) => ['automations', automationId, 'invocations'] as const,

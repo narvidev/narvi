@@ -1,5 +1,5 @@
 {
-  "version": "1.40.0",
+  "version": "1.41.0",
   "surfaces": [
     {
       "path": "rest/v1/dtos.schema.json",
@@ -40,6 +40,7 @@
     "rest/v1/dtos.schema.json#/$defs/ShadowComparisonTurn/properties/status",
     "rest/v1/dtos.schema.json#/$defs/Automation/properties/status",
     "rest/v1/dtos.schema.json#/$defs/AutomationRun/properties/status",
+    "rest/v1/dtos.schema.json#/$defs/AutomationRun/properties/failureReason",
     "rest/v1/dtos.schema.json#/$defs/AutomationInvocation/properties/status",
     "rest/v1/dtos.schema.json#/$defs/WorkflowRun/properties/status",
     "rest/v1/dtos.schema.json#/$defs/WorkflowStepRun/properties/status",
