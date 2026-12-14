@@ -1,0 +1,290 @@
+// The demo's sessions: who started them, from where, on which repository,
+// what already happened in them (a history script laid down in the past
+// when the demo starts) and what happens live (scripts the backend plays
+// on a timer: one at start, the others in answer to an action). Fictional
+// `acme` repositories; every link points at github.example, a reserved
+// domain that never resolves.
+import type { Session } from '@narvi/contracts/rest-dtos'
+
+import { PERSONAS } from './personas'
+import { ScriptBuilder, type StepCostSpec } from './script'
+
+export const SESSION_IDS = {
+  live: 'e1a7c3f0-5b2d-4c8e-9f10-2a3b4c5d6e11',
+  failed: 'f2b8d4a1-6c3e-4d9f-8a21-3b4c5d6e7f22',
+  plan: 'a3c9e5b2-7d4f-4e1a-9b32-4c5d6e7f8a33',
+  review: 'b4d0f6c3-8e5a-4f2b-8c43-5d6e7f8a9b44',
+  done: 'c5e1a7d4-9f6b-4a3c-9d54-6e7f8a9b0c55',
+  release: 'd6f2b8e5-0a7c-4b4d-8e65-7f8a9b0c1d66',
+  cancelled: 'e7a3c9f6-1b8d-4c5e-9f76-8a9b0c1d2e77',
+  mcp: 'f8b4d0a7-2c9e-4d6f-8a87-9b0c1d2e3f88',
+} as const
+
+export const PLAN_ID = 'a9e5c1f7-3d0b-4e8a-8b98-0c1d2e3f4a99'
+export const FAILED_TURN_ID = 'b0f6d2a8-4e1c-4f9b-9ca9-1d2e3f4a5b10'
+const CANCELLED_TURN_ID = 'c1a7e3b9-5f2d-4a0c-8dba-2e3f4a5b6c21'
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+
+function repo(name: string): Session['repos'][number] {
+  return { name, url: `https://github.example/${name}`, branch: null }
+}
+
+const COST_SMALL: StepCostSpec = { input: 9_400, output: 520, cached: 6_100, usd: 0.0384 }
+const COST_MEDIUM: StepCostSpec = { input: 21_800, output: 1_460, cached: 15_200, usd: 0.1026 }
+const COST_LARGE: StepCostSpec = { input: 34_600, output: 2_910, cached: 24_800, usd: 0.1873 }
+
+const BOOT = [
+  { phase: 'cloning the repository', ms: 1_600 },
+  { phase: 'restoring the dependency cache', ms: 1_300 },
+  { phase: 'running the repository setup hook', ms: 1_900 },
+] as const
+
+export interface DemoSessionSeed {
+  session: Omit<Session, 'updatedAt' | 'sandboxStatus'>
+  /** How long before the demo starts the history script began. */
+  startedAgoMs: number
+  history: (b: ScriptBuilder) => void
+  /** The id of the newest turn's request, as the subscribe reply names it. */
+  correlationId: string | null
+}
+
+function base(id: string, title: string | null, repoName: string, createdBy: string, spawnSource: Session['spawnSource'], status: Session['status']): DemoSessionSeed['session'] {
+  return {
+    id,
+    title,
+    status,
+    failureReason: null,
+    archived: false,
+    spawnSource,
+    createdBy,
+    createdAt: '',
+    repos: [repo(repoName)],
+    buildModelId: null,
+    buildEffort: null,
+    runtime: 'opencode',
+  }
+}
+
+/** The session that runs live from the moment the demo opens: a boot, three steps of tool calls with a sub-agent lane, a pull request. */
+export function liveSessionScript(b: ScriptBuilder): void {
+  b.wait(1_500).boot(BOOT)
+  b.message().stepStart()
+  b.say("I'll start with the export handler and the middleware it sits behind, then put a per-tenant token bucket in front of it.")
+  b.tool('read', { filePath: 'internal/export/handler.go' }, 'package export\n\n// Handler streams one tenant\'s payroll export as CSV.\nfunc (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {', { ms: 700 })
+  b.tool('grep', { pattern: 'Limiter|TokenBucket', path: 'internal/' }, 'internal/httpx/limiter.go:14: type Limiter interface {\ninternal/httpx/limiter.go:31: func NewTokenBucket(rate float64, burst int) Limiter {', { ms: 900 })
+  b.tool('read', { filePath: 'internal/httpx/limiter.go' }, 'package httpx\n\n// Limiter decides whether one more request may pass now.\ntype Limiter interface {\n\tAllow(key string) bool\n}', { ms: 600 })
+  b.stepFinish(COST_MEDIUM)
+  b.title('Add per-tenant rate limiting to the export API')
+  b.stepStart()
+  b.say('There is already a token bucket in internal/httpx, but it is keyed globally. I will key it by tenant, cap the export route at 30 requests a minute per tenant, and answer 429 with a Retry-After header past that.')
+  b.tool('edit', { filePath: 'internal/httpx/limiter.go', change: 'key buckets by tenant ID' }, 'Applied 1 edit (+38 -6)', { ms: 1_100 })
+  b.tool('edit', { filePath: 'internal/export/routes.go', change: 'wrap the export route' }, 'Applied 1 edit (+9 -1)', { ms: 800 })
+  b.tool('task', { description: 'Write table-driven tests for the per-tenant limiter', subagent_type: 'general' }, 'Added 6 cases to internal/httpx/limiter_test.go; all pass.', {
+    ms: 6_500,
+    subTask: { label: 'Write table-driven tests for the per-tenant limiter', agentType: 'general', outcome: 'completed' },
+  })
+  b.tool('bash', { command: 'go test ./internal/httpx/... ./internal/export/...' }, 'ok  \tacme/payroll-api/internal/httpx\t0.412s\nok  \tacme/payroll-api/internal/export\t1.087s', { ms: 4_200 })
+  b.stepFinish(COST_LARGE)
+  b.stepStart()
+  b.say('Tests pass. Pushing the branch and opening a pull request.', { everyMs: 300 })
+  b.tool('bash', { command: 'git push -u origin narvi/per-tenant-export-limit' }, "branch 'narvi/per-tenant-export-limit' set up to track 'origin/narvi/per-tenant-export-limit'.", { ms: 1_800 })
+  b.pullRequest('acme/payroll-api', 1217, 'narvi/per-tenant-export-limit', '3f9c2a71d4e8b05c6a2f9e13d7b4c8a05e1f2d36')
+  b.say('Opened acme/payroll-api#1217: the export route now allows 30 requests a minute per tenant and answers 429 with Retry-After past that. The new tests cover a burst, the refill, and two tenants that share nothing.')
+  b.stepFinish(COST_SMALL)
+  b.end('completed')
+}
+
+/** The failed session's resume: a fresh sandbox (the next generation) boots, and the turn finishes the work the deadline cut short. */
+export function resumeFailedScript(b: ScriptBuilder): void {
+  b.nextGeneration()
+  b.session({ status: 'active', failureReason: null })
+  b.wait(600).boot([
+    { phase: 'cloning the repository', ms: 1_400 },
+    { phase: 'checking out narvi/new-pdf-renderer', ms: 900 },
+    { phase: 'running the repository setup hook', ms: 1_600 },
+  ])
+  b.message().stepStart()
+  b.say('Picking up where the previous turn stopped. The full-year backfill render ran past the turn deadline, so this time I will compare the two renderers on a sample of 200 invoices.')
+  b.tool('bash', { command: 'python scripts/render_backfill.py --sample 200 --compare' }, 'rendered 200 invoices with both renderers\npage counts match on 200/200, totals match on 200/200', { ms: 5_200 })
+  b.tool('edit', { filePath: 'jobs/invoice_pdf.py', change: 'switch to the new renderer' }, 'Applied 1 edit (+14 -22)', { ms: 900 })
+  b.tool('bash', { command: 'python -m pytest tests/invoice -q' }, '14 passed in 5.8s', { ms: 3_600 })
+  b.stepFinish(COST_LARGE)
+  b.stepStart()
+  b.pullRequest('acme/billing-worker', 342, 'narvi/new-pdf-renderer', '8b1e4d7a2c9f60e3b5d8a1c4f7e2b9d06a3c5e18')
+  b.say('Opened acme/billing-worker#342. The invoice job renders with the new renderer; the 200-invoice comparison and the invoice tests are green.')
+  b.stepFinish(COST_SMALL)
+  b.end('completed')
+}
+
+/** The build that starts once the plan is approved. */
+export function approvedPlanBuildScript(b: ScriptBuilder): void {
+  b.wait(800).message().stepStart()
+  b.say('Building the approved plan: secrets move from the repository scope to a scope per automation, with a one-time copy for the automations that exist today.')
+  b.tool('edit', { filePath: 'internal/secrets/scope.go', change: 'add the automation scope' }, 'Applied 1 edit (+46 -3)', { ms: 1_200 })
+  b.tool('edit', { filePath: 'migrations/000213_automation_secret_scope.up.sql', change: 'new migration' }, 'Created file (+28)', { ms: 900 })
+  b.tool('bash', { command: 'go test ./internal/secrets/...' }, 'ok  \tacme/payroll-api/internal/secrets\t2.341s', { ms: 4_000 })
+  b.stepFinish(COST_LARGE)
+  b.stepStart()
+  b.pullRequest('acme/payroll-api', 1219, 'narvi/per-automation-secrets', '5d2a8f1c7e4b09d3a6c1f8e5b2d7a40c9e6f3b81')
+  b.say('Opened acme/payroll-api#1219 with the new scope, the migration and its tests.')
+  b.stepFinish(COST_SMALL)
+  b.end('completed')
+}
+
+/** A follow-up turn sent from the composer: on a sandbox that is gone, a fresh one boots first. */
+export function followUpScript(b: ScriptBuilder, prompt: string, planMode: boolean, needsSandbox: boolean): void {
+  if (needsSandbox) {
+    b.nextGeneration()
+    b.wait(500).boot(BOOT)
+  } else {
+    b.wait(700)
+  }
+  const excerpt = prompt.length > 80 ? `${prompt.slice(0, 77)}...` : prompt
+  b.message().stepStart()
+  if (planMode) {
+    b.say(`Plan for "${excerpt}": 1. read the code this touches; 2. make the change behind a flag; 3. add tests; 4. open a pull request. (This is the demo: the reply is scripted, and no repository changes.)`)
+    b.stepFinish(COST_SMALL)
+    b.end('completed')
+    return
+  }
+  b.say(`Looking into "${excerpt}".`, { everyMs: 300 })
+  b.tool('read', { filePath: 'README.md' }, '# acme service\n\nRun `make test` before opening a pull request.', { ms: 700 })
+  b.tool('bash', { command: 'make test' }, 'ok   all packages passed', { ms: 3_000 })
+  b.stepFinish(COST_MEDIUM)
+  b.stepStart()
+  b.say('Done. This is the demo: the reply is scripted, and no repository changes.')
+  b.stepFinish(COST_SMALL)
+  b.end('completed')
+}
+
+export const SESSION_SEEDS: readonly DemoSessionSeed[] = [
+  {
+    // Starts live (liveSessionScript): nothing has happened yet.
+    session: base(SESSION_IDS.live, null, 'acme/payroll-api', PERSONAS.member.id, 'web', 'active'),
+    startedAgoMs: 20_000,
+    history: () => {},
+    correlationId: '0cf82cfcff5cfb88e056839c7a3bf184',
+  },
+  {
+    session: { ...base(SESSION_IDS.failed, 'Migrate invoice PDFs to the new renderer', 'acme/billing-worker', PERSONAS.maintainer.id, 'linear', 'active') },
+    startedAgoMs: 52 * MINUTE,
+    correlationId: '8d48808981e6b136613e7b08aa4c8b3b',
+    history: (b) => {
+      b.boot(BOOT)
+      b.message().stepStart()
+      b.say('Switching the invoice job to the new PDF renderer. First, the current template pipeline and its tests.')
+      b.tool('read', { filePath: 'jobs/invoice_pdf.py' }, 'def render_invoice(invoice):\n    html = TEMPLATE.render(invoice=invoice)\n    return legacy_renderer.to_pdf(html)', { ms: 800 })
+      b.tool('bash', { command: 'python -m pytest tests/invoice -q' }, '14 passed in 6.2s', { ms: 7_000 })
+      b.stepFinish(COST_MEDIUM)
+      b.stepStart()
+      b.say('Rendering the whole year with both renderers to compare page counts before switching.')
+      b.hangingTool('bash', { command: 'python scripts/render_backfill.py --since 2026-01-01 --compare' })
+      b.wait(9 * MINUTE).sandbox('suspect')
+      b.wait(21 * MINUTE).endedByControlPlane(FAILED_TURN_ID, 'timeout')
+      b.sandbox('failed')
+      b.session({ status: 'failed', failureReason: 'timeout' })
+    },
+  },
+  {
+    session: base(SESSION_IDS.plan, 'Move secrets to per-automation scope', 'acme/payroll-api', PERSONAS.member.id, 'web', 'active'),
+    startedAgoMs: 3 * HOUR,
+    correlationId: 'acdbaeca1767fd412d458a2f95be19a3',
+    history: (b) => {
+      b.boot(BOOT)
+      b.message().stepStart()
+      b.tool('read', { filePath: 'internal/secrets/store.go' }, 'type Scope string\n\nconst (\n\tScopeRepo Scope = "repo"\n\tScopeGlobal Scope = "global"\n)', { ms: 700 })
+      b.tool('grep', { pattern: 'ScopeRepo', path: 'internal/' }, '14 matches in 6 files', { ms: 600 })
+      b.say(
+        'Plan v2, after your note on v1: 1. add an automation scope next to repo and global, resolved before both; 2. copy each automation\'s secrets once, in a migration that can run twice; 3. read automation secrets from the new scope only, behind a flag; 4. tests for the resolution order and the copy; 5. remove the flag once a week of runs is clean. Nothing is deleted from the repository scope.',
+      )
+      b.stepFinish(COST_MEDIUM)
+      b.end('completed')
+    },
+  },
+  {
+    session: base(SESSION_IDS.review, 'Review acme/storefront-web#1187', 'acme/storefront-web', PERSONAS.maintainer.id, 'github', 'completed'),
+    startedAgoMs: 26 * HOUR,
+    correlationId: 'fbaa96eb9cfe3dfed9318c3e50a4e5fb',
+    history: (b) => {
+      b.boot([{ phase: 'checking out the pull request head', ms: 1_200 }])
+      b.message().stepStart()
+      b.say('Reviewing the webhook signature change: the verification code, its tests, and every caller.')
+      b.tool('read', { filePath: 'src/webhooks/verify.ts' }, 'export function verify(sig: string, body: string, secret: string) {\n  return sig === hmac(body, secret)\n}', { ms: 600 })
+      b.tool('grep', { pattern: 'verify\\(', path: 'src/' }, '3 matches in 2 files', { ms: 500 })
+      b.tool('bash', { command: 'npm test -- webhooks' }, 'Tests: 11 passed, 11 total', { ms: 4_800 })
+      b.say('Two findings, posted on the pull request: the signature comparison is not constant-time, and the timestamp tolerance accepts a replay up to 24 hours old.')
+      b.stepFinish(COST_LARGE)
+      b.end('completed')
+      b.wait(10 * MINUTE).sandbox('stopped')
+    },
+  },
+  {
+    session: base(SESSION_IDS.done, 'Bump pgx to v5.6 across services', 'acme/payroll-api', PERSONAS.admin.id, 'slack', 'completed'),
+    startedAgoMs: 5 * HOUR,
+    correlationId: '0a4a5bd7845a6d82625049c86504087e',
+    history: (b) => {
+      b.boot(BOOT)
+      b.message().stepStart()
+      b.say('Bumping pgx to v5.6 in the three services that use it, then running each suite.')
+      b.tool('edit', { filePath: 'go.mod', change: 'github.com/jackc/pgx/v5 v5.6.0' }, 'Applied 1 edit (+1 -1)', { ms: 500 })
+      b.tool('bash', { command: 'go mod tidy && go test ./...' }, 'ok  \tacme/payroll-api/...\t38.204s', { ms: 9_000 })
+      b.stepFinish(COST_MEDIUM)
+      b.stepStart()
+      b.pullRequest('acme/payroll-api', 1198, 'narvi/bump-pgx-5-6', 'c4e7a1d9b2f5083e6a9c2d5f8b1e4a7d0c3f6e92')
+      b.say('Opened acme/payroll-api#1198. Every suite passes on pgx v5.6.')
+      b.stepFinish(COST_SMALL)
+      b.end('completed')
+      b.wait(10 * MINUTE).sandbox('stopped')
+    },
+  },
+  {
+    session: base(SESSION_IDS.release, 'Release review: release/2026.12.15', 'acme/payroll-api', PERSONAS.admin.id, 'github', 'completed'),
+    startedAgoMs: 7 * HOUR,
+    correlationId: '2c85e7beec4c384b0af48d4b9b14556e',
+    history: (b) => {
+      b.boot([{ phase: 'checking out release/2026.12.15', ms: 1_000 }])
+      b.message().stepStart()
+      b.say('Checking release/2026.12.15 against the nine pull requests it carries.')
+      b.tool('bash', { command: 'git log --merges release/2026.12.01..release/2026.12.15' }, '9 merge commits', { ms: 900 })
+      b.say('One pull request was merged with a red check by an administrator override; the composition review of the nine together is waiting on a decision.')
+      b.stepFinish(COST_MEDIUM)
+      b.end('completed')
+      b.wait(10 * MINUTE).sandbox('stopped')
+    },
+  },
+  {
+    session: base(SESSION_IDS.cancelled, 'Try a lighter storefront hero', 'acme/storefront-web', PERSONAS.member.id, 'web', 'cancelled'),
+    startedAgoMs: 9 * HOUR,
+    correlationId: 'e3231af9130e162c1243770040bf87d0',
+    history: (b) => {
+      b.boot(BOOT)
+      b.message().stepStart()
+      b.say('Trying a lighter hero: a single image, no carousel.')
+      b.tool('read', { filePath: 'src/home/Hero.tsx' }, 'export function Hero() {\n  return <Carousel slides={SLIDES} />\n}', { ms: 700 })
+      b.wait(40_000).endedByControlPlane(CANCELLED_TURN_ID, 'stopped')
+      b.sandbox('stopped')
+      b.session({ status: 'cancelled' })
+    },
+  },
+  {
+    session: base(SESSION_IDS.mcp, 'Add end-to-end coverage for plan mode', 'acme/web-console', PERSONAS.maintainer.id, 'mcp', 'completed'),
+    startedAgoMs: 30 * HOUR,
+    correlationId: '49a0a07482fca6dcc52764e5cc523759',
+    history: (b) => {
+      b.boot(BOOT)
+      b.message().stepStart()
+      b.say('Adding an end-to-end test that turns plan mode on, approves the plan, and checks the build starts.')
+      b.tool('edit', { filePath: 'e2e/plan-mode.spec.ts', change: 'new test' }, 'Created file (+64)', { ms: 900 })
+      b.tool('bash', { command: 'npm run e2e -- plan-mode' }, '1 passed (14.2s)', { ms: 15_000 })
+      b.stepFinish(COST_MEDIUM)
+      b.stepStart()
+      b.pullRequest('acme/web-console', 486, 'narvi/e2e-plan-mode', 'e9b3f6a2d5c8014b7e0a3d6f9c2b5e8a1d4f7c30')
+      b.say('Opened acme/web-console#486.')
+      b.stepFinish(COST_SMALL)
+      b.end('completed')
+      b.wait(10 * MINUTE).sandbox('stopped')
+    },
+  },
+]

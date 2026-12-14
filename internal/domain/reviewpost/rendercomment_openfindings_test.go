@@ -16,7 +16,7 @@ func renderBuilt(in reviewpost.VerdictInput, stored []reviewpost.StoredFinding) 
 	view := reviewpost.BuildFindingsView(reviewpost.BuildFindings(in), stored)
 	in.OpenFindings = view.Tally.Open
 	verdict, assessment := reviewpost.BuildVerdict(in)
-	body := reviewpost.RenderVerdictComment(verdict, assessment, view, in.Digest, in.Summary, "narvi-bot", reviewpost.RiskLabel(verdict.RiskLevel))
+	body := reviewpost.RenderVerdictComment(verdict, assessment, view, in.Digest, in.Summary, "narvi-bot", reviewpost.RiskLabel(verdict.RiskLevel), reviewpost.CounterReviewFamily{})
 	return verdict, assessment, body
 }
 
@@ -230,7 +230,7 @@ func TestRenderVerdictComment_LiveDeliveryWithholdsShadowOnlyText(t *testing.T) 
 	in.OpenFindings = view.Tally.Open
 	verdict, assessment := reviewpost.BuildVerdict(in)
 
-	live := reviewpost.RenderVerdictComment(verdict, assessment, view.ForLiveDelivery(), in.Digest, in.Summary, "narvi-bot", reviewpost.RiskLabel(verdict.RiskLevel))
+	live := reviewpost.RenderVerdictComment(verdict, assessment, view.ForLiveDelivery(), in.Digest, in.Summary, "narvi-bot", reviewpost.RiskLabel(verdict.RiskLevel), reviewpost.CounterReviewFamily{})
 	if strings.Contains(live, shadowText) {
 		t.Errorf("the live comment quotes a finding no live verdict reported:\n%s", live)
 	}
@@ -242,7 +242,7 @@ func TestRenderVerdictComment_LiveDeliveryWithholdsShadowOnlyText(t *testing.T) 
 			t.Errorf("the live comment is missing %q:\n%s", want, live)
 		}
 	}
-	if shadow := reviewpost.RenderVerdictComment(verdict, assessment, view, in.Digest, in.Summary, "narvi-bot", reviewpost.RiskLabel(verdict.RiskLevel)); !strings.Contains(shadow, shadowText) {
+	if shadow := reviewpost.RenderVerdictComment(verdict, assessment, view, in.Digest, in.Summary, "narvi-bot", reviewpost.RiskLabel(verdict.RiskLevel), reviewpost.CounterReviewFamily{}); !strings.Contains(shadow, shadowText) {
 		t.Errorf("the shadow comment does not quote the finding:\n%s", shadow)
 	}
 }

@@ -92,7 +92,7 @@ func (a *Actor) roundResolution(ctx context.Context, tx pgx.Tx, sessionRow sqlcg
 		return nil, nil, err
 	}
 	if !reads.listed {
-		resolved, personal, err := scope.Providers(ctx, a.stores.providerCredential.WithTx(tx))
+		resolved, personal, err := scope.Providers(ctx, a.stores.providerCredential(tx))
 		if err != nil {
 			return nil, nil, fmt.Errorf("sessionactor: dispatch gate: %w", err)
 		}

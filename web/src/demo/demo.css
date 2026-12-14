@@ -1,0 +1,69 @@
+/* The demo bar (DemoBar.tsx): fixed above the app, in the warning tones
+   of both themes, and the body padded by its height so it never covers a
+   screen. Loaded by the demo entry only. */
+:root {
+  --narvi-demo-bar-height: 32px;
+}
+
+body {
+  padding-top: var(--narvi-demo-bar-height);
+}
+
+.narvi-demo-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1000;
+  height: var(--narvi-demo-bar-height);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-bottom: 1px solid var(--warn);
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.narvi-demo-badge {
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: var(--warn);
+  color: var(--surface);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.narvi-demo-text {
+  font-weight: 600;
+}
+
+.narvi-demo-spacer {
+  flex: 1;
+}
+
+.narvi-demo-persona {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.narvi-demo-persona select,
+.narvi-demo-restart {
+  font: inherit;
+  font-weight: 500;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  padding: 3px 6px;
+}
+
+.narvi-demo-restart {
+  cursor: pointer;
+}

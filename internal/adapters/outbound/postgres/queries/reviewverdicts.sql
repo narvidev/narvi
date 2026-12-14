@@ -84,6 +84,12 @@
 -- derived risk (the reported one raised by the open findings, never
 -- lowered). NULL only on a row a binary before 000187 wrote, where the two
 -- were the same value.
+--
+-- counter_review_pin/counter_reviewer_model (§45.2, §26.4, migrations/
+-- 000196_review_verdicts_counter_review_pin.up.sql) are the posting gen's
+-- own record of its counter-reviewer (sandboxes.counter_review_pin and
+-- counter_reviewer_model, 000195), copied by the caller when the record's
+-- gen is the posting sandbox's gen; NULL, "not recorded", otherwise.
 INSERT INTO review_verdicts (
     repo_full_name, pr_number, head_sha,
     risk_level, premise, blast_radius, files_changed, tests_coverage, docs_drift,
@@ -97,9 +103,11 @@ INSERT INTO review_verdicts (
     knowledge_mode, knowledge_influenced,
     base_ref, base_sha, ancestor_chain, policy_version, attempt_id,
     additions_fact_check, additions_fact_check_killed, additions_check,
-    reported_risk_level
+    reported_risk_level,
+    counter_review_pin, counter_reviewer_model
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, sqlc.narg('reported_risk_level'))
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, sqlc.narg('reported_risk_level'),
+    sqlc.narg('counter_review_pin'), sqlc.narg('counter_reviewer_model'))
 RETURNING *;
 
 -- name: LockReviewVerdictPullRequest :exec

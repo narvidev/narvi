@@ -635,6 +635,26 @@ func PostReviewVerdict(
 			return
 		}
 
+		// Technical plan §45.2, §26.4: what the posting gen was told of its
+		// counter-reviewer, recorded with that gen when it was configured
+		// (sessionactor's spawn, migrations/000195), read from the sandbox
+		// row the bearer token was checked against above: sandboxRow.Gen is
+		// the gen this request presented. A record of another gen is "not
+		// recorded" (CounterReviewRecordForGen), and nothing is recomputed
+		// here. The verdict stores it, and a deep review whose
+		// counter-review ran same_family says so in its comment, naming the
+		// session's runtime -- read only then.
+		counterReviewRecord := appreviewverdict.CounterReviewRecordForGen(sandboxRow, sandboxRow.Gen)
+		counterReviewFamily := reviewpost.CounterReviewFamily{Path: reviewDepth, Reported: input.CounterReview, Pin: counterReviewRecord.Pin}
+		if counterReviewFamily.NotCrossFamily() {
+			if sessionRow, sessErr := sessions.Get(ctx, sessionID); sessErr != nil {
+				logger.Warn("httpapi: review-verdict: read the session's runtime for the counter-review line failed, the line names no runtime",
+					"error", sessErr, "repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
+			} else {
+				counterReviewFamily.Runtime = sessionRow.AgentRuntime
+			}
+		}
+
 		// The verdict itself is built inside the transaction below, after
 		// this verdict's findings are upserted and the pull request's open
 		// findings are read back (§26.1, §26.2): its class, risk, label and
@@ -899,7 +919,7 @@ func PostReviewVerdict(
 		if !deliveredShadow {
 			rendered = findingsView.ForLiveDelivery()
 		}
-		body := reviewpost.RenderVerdictComment(verdict, shippable, rendered, input.Digest, req.Summary, botHandle, syncedLabel)
+		body := reviewpost.RenderVerdictComment(verdict, shippable, rendered, input.Digest, req.Summary, botHandle, syncedLabel, counterReviewFamily)
 
 		payload, err := json.Marshal(githubapi.VerdictPayload{
 			Owner:     owner,
@@ -950,7 +970,7 @@ func PostReviewVerdict(
 		// an unpersisted verdict.
 		if verdictHeadSHA == "" {
 			logger.Warn("httpapi: review-verdict: no review head sha on record, skipping review_verdicts insert", "repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
-		} else if _, insertErr := appreviewverdict.Insert(ctx, reviewVerdicts.WithTx(tx), repoSettings.WithTx(tx), platformShadow, prSession.RepoFullName, prSession.PrNumber, verdictHeadSHA, sessionID, verdict, input.Digest, reviewDepth, input.CounterReview, input.FactCheck, input.FactCheckKilled, secondFactCheck, archDecisionTags, archDecisionRoots, knowledgeMode, knowledgeInfluenced, verdictContext, attemptID); insertErr != nil {
+		} else if _, insertErr := appreviewverdict.Insert(ctx, reviewVerdicts.WithTx(tx), repoSettings.WithTx(tx), platformShadow, prSession.RepoFullName, prSession.PrNumber, verdictHeadSHA, sessionID, verdict, input.Digest, reviewDepth, input.CounterReview, input.FactCheck, input.FactCheckKilled, secondFactCheck, archDecisionTags, archDecisionRoots, knowledgeMode, knowledgeInfluenced, verdictContext, attemptID, counterReviewRecord); insertErr != nil {
 			logger.Error("httpapi: review-verdict: insert review_verdicts row failed", "error", insertErr)
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return

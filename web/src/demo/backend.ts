@@ -1,0 +1,362 @@
+// backend.ts is the demo's whole server-side state, in memory: the signed-in
+// persona, the sessions with their event logs and sandboxes, the decision
+// inbox, and the scripts that unfold live. It holds what the control plane
+// holds and changes it the way the control plane does (an event appended to
+// a session's log, its sandbox row moved, a broadcast to every subscriber),
+// so the real SPA's own pipeline (ws/sessionStream.ts) reads it exactly as
+// it reads a deployment. Nothing persists: a reload starts over.
+import type { Automation, DecisionInboxItem, ListDecisionInboxResponse, Member, Session } from '@narvi/contracts/rest-dtos'
+import type { FetchHistoryResponse, SubscribedPayload } from '@narvi/contracts/client-ws'
+
+import type { ParsedArtifact } from '../session/artifactPayloads'
+import type { Participant } from '../session/participants'
+import type { SandboxSnapshot } from '../session/sandboxSnapshot'
+import type { EventEnvelope } from '../ws/types'
+import { seedAutomation, seedInbox, type DemoInboxRow } from './inbox'
+import { PERSONAS, type DemoRole } from './personas'
+import type { DemoScheduler } from './scheduler'
+import { ScriptBuilder, type DemoAppend, type ScriptedEmission } from './script'
+import { SESSION_IDS, SESSION_SEEDS, approvedPlanBuildScript, followUpScript, liveSessionScript, resumeFailedScript } from './sessions'
+
+/** What the subscribe reply and fetch_history replay at most per frame (wshub/client.go's initialReplayLimit; fetch_history's default page). */
+const REPLAY_LIMIT = 200
+const WS_TOKEN_TTL_MS = 5 * 60_000
+const STALE_AFTER_SECONDS = 48 * 3600
+
+type WireRow = { [k: string]: unknown }
+
+/** A script waiting for its session's running one to end: written when it starts, so it reads the sandbox as it is then. */
+type QueuedScript = (b: ScriptBuilder, rec: SessionRecord) => void
+
+interface SessionRecord {
+  session: Session
+  events: EventEnvelope[]
+  sandbox: SandboxSnapshot | null
+  artifacts: ParsedArtifact[]
+  correlationId: string | null
+  /** Scripts written for this session so far: salts the ids of the next one. */
+  scripts: number
+  playing: boolean
+  queue: QueuedScript[]
+}
+
+export type BroadcastListener = (frame: unknown) => void
+
+export interface UploadRecord {
+  sessionId: string
+  filename: string
+  contentType: string
+  sizeBytes: number
+  stored: boolean
+}
+
+function stamp(append: DemoAppend, iso: string): DemoAppend {
+  if (append.kind !== 'agent') return append
+  const event = append.event
+  if (event.type === 'ready' || event.type === 'boot_progress' || event.type === 'heartbeat') return { kind: 'agent', event: { ...event, timestamp: iso } }
+  return append
+}
+
+function toWire(row: object): WireRow {
+  return Object.fromEntries(Object.entries(row))
+}
+
+export class DemoBackend {
+  readonly scheduler: DemoScheduler
+  me: Member | null
+  readonly automations = new Map<string, Automation>()
+  readonly uploads = new Map<string, UploadRecord>()
+  private readonly records = new Map<string, SessionRecord>()
+  private readonly listeners = new Map<string, Set<BroadcastListener>>()
+  private readonly wsTokens = new Map<string, { sessionId: string; expiresAtMs: number }>()
+  private readonly startedAtMs: number
+  private inbox: DemoInboxRow[]
+  private nextEventId = 1
+  private seq = 0
+
+  constructor(options: { scheduler: DemoScheduler; persona: DemoRole; startLive: boolean }) {
+    this.scheduler = options.scheduler
+    this.me = PERSONAS[options.persona]
+    this.startedAtMs = options.scheduler.now()
+    this.inbox = seedInbox()
+    const automation = seedAutomation(this.startedAtMs)
+    this.automations.set(automation.id, automation)
+
+    for (const seed of SESSION_SEEDS) {
+      const startMs = this.startedAtMs - seed.startedAgoMs
+      const created = new Date(startMs).toISOString()
+      const rec: SessionRecord = {
+        session: { ...seed.session, createdAt: created, updatedAt: created, sandboxStatus: null },
+        events: [],
+        sandbox: null,
+        artifacts: [],
+        correlationId: seed.correlationId,
+        scripts: 0,
+        playing: false,
+        queue: [],
+      }
+      this.records.set(rec.session.id, rec)
+      this.layHistory(rec, seed.history, startMs)
+    }
+    if (options.startLive) this.enqueue(SESSION_IDS.live, (b) => liveSessionScript(b))
+  }
+
+  // -- ids --------------------------------------------------------------
+
+  /** nextId returns a fresh UUID-shaped id, distinct within this backend. */
+  nextId(): string {
+    this.seq += 1
+    return `f0d1e2c3-b4a5-4697-8a8b-${String(this.seq).padStart(12, '0')}`
+  }
+
+  private iso(ms = this.scheduler.now()): string {
+    return new Date(ms).toISOString()
+  }
+
+  // -- sessions ---------------------------------------------------------
+
+  session(sessionId: string): Session | null {
+    return this.records.get(sessionId)?.session ?? null
+  }
+
+  /** ownsOrJoined is the authz.Resource{OwnedOrJoined} the server computes: the caller created the session (the demo has no joins). */
+  ownsOrJoined(sessionId: string): boolean {
+    return this.me !== null && this.records.get(sessionId)?.session.createdBy === this.me.id
+  }
+
+  /** listSessions is GET /api/sessions: unarchived, newest update first, `mine` narrowed to the caller's own. */
+  listSessions(filter: 'mine' | 'all'): Session[] {
+    const rows = [...this.records.values()].map((r) => r.session).filter((s) => !s.archived && (filter === 'all' || s.createdBy === this.me?.id))
+    rows.sort((a, b) => (a.updatedAt === b.updatedAt ? (a.id < b.id ? 1 : -1) : a.updatedAt < b.updatedAt ? 1 : -1))
+    return rows.map((s) => ({ ...s, repos: s.repos.map((r) => ({ ...r })) }))
+  }
+
+  artifacts(sessionId: string): WireRow[] {
+    return (this.records.get(sessionId)?.artifacts ?? []).map(toWire)
+  }
+
+  /** eventsPage is one fetch_history (or GET .../events) page: the events after cursor, oldest first, and a cursor while more remain. */
+  eventsPage(sessionId: string, cursor: string | null, limit: number | null): { events: WireRow[]; nextCursor: string | null } {
+    const events = this.records.get(sessionId)?.events ?? []
+    const afterId = cursor === null ? 0 : Number(cursor)
+    const pageSize = Math.min(Math.max(limit ?? REPLAY_LIMIT, 1), REPLAY_LIMIT)
+    const after = events.filter((e) => e.id > (Number.isFinite(afterId) ? afterId : 0))
+    const page = after.slice(0, pageSize)
+    const last = page[page.length - 1]
+    return { events: page.map(toWire), nextCursor: after.length > page.length && last ? String(last.id) : null }
+  }
+
+  // -- the client WebSocket ----------------------------------------------
+
+  mintWsToken(sessionId: string): { token: string; expiresAt: string } {
+    const expiresAtMs = this.scheduler.now() + WS_TOKEN_TTL_MS
+    const token = `demo-ws-${this.nextId()}`
+    this.wsTokens.set(token, { sessionId, expiresAtMs })
+    return { token, expiresAt: this.iso(expiresAtMs) }
+  }
+
+  /** subscribe checks token (single session, unexpired, as the server's own check) and registers listener for the session's live broadcasts; null for a token the server would refuse. */
+  subscribe(sessionId: string, token: string, listener: BroadcastListener): { payload: SubscribedPayload; unsubscribe: () => void } | null {
+    const grant = this.wsTokens.get(token)
+    const rec = this.records.get(sessionId)
+    if (!grant || !rec || grant.sessionId !== sessionId || grant.expiresAtMs < this.scheduler.now()) return null
+    let set = this.listeners.get(sessionId)
+    if (!set) {
+      set = new Set()
+      this.listeners.set(sessionId, set)
+    }
+    set.add(listener)
+    const page = rec.events.slice(0, REPLAY_LIMIT)
+    const payload: SubscribedPayload = {
+      sessionId,
+      state: { sandbox: rec.sandbox === null ? null : toWire(rec.sandbox), correlationId: rec.correlationId },
+      events: page.map(toWire),
+      eventsTruncated: rec.events.length > page.length,
+      artifacts: rec.artifacts.map(toWire),
+      participants: this.participants(rec).map(toWire),
+    }
+    return { payload, unsubscribe: () => set.delete(listener) }
+  }
+
+  fetchHistory(sessionId: string, cursor: string | null, limit: number | null): FetchHistoryResponse {
+    const rec = this.records.get(sessionId)
+    const page = this.eventsPage(sessionId, cursor, limit)
+    return { ...page, sandbox: rec?.sandbox ? toWire(rec.sandbox) : null }
+  }
+
+  /** Who is looking at the session now: the caller, and the creator of a session still at work. */
+  private participants(rec: SessionRecord): Participant[] {
+    const people: Participant[] = []
+    const creator = Object.values(PERSONAS).find((p) => p.id === rec.session.createdBy)
+    if (creator && rec.session.status === 'active') people.push({ userId: creator.id, displayName: creator.displayName })
+    if (this.me && !people.some((p) => p.userId === this.me?.id)) people.push({ userId: this.me.id, displayName: this.me.displayName })
+    return people
+  }
+
+  // -- scripts ------------------------------------------------------------
+
+  private layHistory(rec: SessionRecord, write: (b: ScriptBuilder) => void, startMs: number): void {
+    rec.scripts += 1
+    const b = new ScriptBuilder(rec.session.id, 1, rec.scripts)
+    write(b)
+    for (const emission of b.build()) this.apply(rec, emission.append, this.iso(startMs + emission.at))
+  }
+
+  /** enqueue plays write's script on the session now, or after the script already playing there ends (the server's own pending turn). */
+  enqueue(sessionId: string, write: QueuedScript): void {
+    const rec = this.records.get(sessionId)
+    if (!rec) return
+    rec.queue.push(write)
+    if (!rec.playing) this.playNext(rec)
+  }
+
+  /** busy reports whether a script is playing or waiting on sessionId: a turn in flight. */
+  busy(sessionId: string): boolean {
+    const rec = this.records.get(sessionId)
+    return rec !== undefined && (rec.playing || rec.queue.length > 0)
+  }
+
+  private playNext(rec: SessionRecord): void {
+    const write = rec.queue.shift()
+    if (!write) {
+      rec.playing = false
+      return
+    }
+    rec.playing = true
+    rec.scripts += 1
+    const b = new ScriptBuilder(rec.session.id, rec.sandbox?.gen ?? 1, rec.scripts)
+    write(b, rec)
+    this.play(rec, b.build(), () => this.playNext(rec))
+  }
+
+  private play(rec: SessionRecord, emissions: readonly ScriptedEmission[], done: () => void): void {
+    const start = this.scheduler.now()
+    let next = 0
+    const step = (): void => {
+      const elapsed = this.scheduler.now() - start
+      while (next < emissions.length && (emissions[next]?.at ?? 0) <= elapsed) {
+        const emission = emissions[next]
+        next += 1
+        if (emission) this.apply(rec, emission.append, this.iso())
+      }
+      const upcoming = emissions[next]
+      if (!upcoming) {
+        done()
+        return
+      }
+      this.scheduler.later(upcoming.at - elapsed, step)
+    }
+    step()
+  }
+
+  private apply(rec: SessionRecord, raw: DemoAppend, iso: string): void {
+    const append = stamp(raw, iso)
+    switch (append.kind) {
+      case 'agent': {
+        const event = append.event
+        if (rec.sandbox !== null) {
+          rec.sandbox = {
+            ...rec.sandbox,
+            lastSeenAt: iso,
+            ...(event.type === 'ready' ? { agentVersion: event.agentVersion, imageDigest: event.imageDigest } : {}),
+          }
+        }
+        this.store(rec, event.type, event, iso)
+        return
+      }
+      case 'sandbox_status': {
+        const { gen, status } = append
+        rec.sandbox =
+          rec.sandbox === null || rec.sandbox.gen !== gen
+            ? { id: `${rec.session.id.slice(0, 24)}${String(gen).padStart(12, '0')}`, gen, status, lastSeenAt: null, createdAt: iso, updatedAt: iso, agentVersion: null, imageDigest: null }
+            : { ...rec.sandbox, status, updatedAt: iso }
+        rec.session = { ...rec.session, sandboxStatus: status, updatedAt: iso }
+        this.store(rec, 'sandbox_status', { sandbox: { gen, status } }, iso)
+        return
+      }
+      case 'turn_end_by_control_plane':
+        this.store(rec, 'execution_complete', append.payload, iso)
+        return
+      case 'session':
+        rec.session = { ...rec.session, ...append.patch, updatedAt: iso }
+        return
+      case 'artifact_row':
+        rec.artifacts.push({ ...append.row, createdAt: iso })
+        return
+    }
+  }
+
+  /** store appends one event to the session's log and broadcasts its payload, as stored, to every subscriber (internal/app/ports/eventbroadcaster.go: no wrapper envelope). */
+  private store(rec: SessionRecord, type: string, payload: object, iso: string): void {
+    rec.events.push({ id: this.nextEventId, type, payload, createdAt: iso })
+    this.nextEventId += 1
+    for (const listener of this.listeners.get(rec.session.id) ?? []) listener(payload)
+  }
+
+  // -- the decision inbox ---------------------------------------------------
+
+  private visible(row: DemoInboxRow, me: Member): boolean {
+    const item = row.item
+    if (item.kind === 'needs_attention') return me.role === 'admin'
+    if (item.planId !== null && item.sessionId !== null) return me.role !== 'viewer' && (me.role !== 'member' || this.ownsOrJoined(item.sessionId))
+    return true
+  }
+
+  listInbox(me: Member): ListDecisionInboxResponse {
+    const now = this.scheduler.now()
+    const items: DecisionInboxItem[] = this.inbox
+      .filter((row) => this.visible(row, me))
+      .map((row) => {
+        const entered = this.startedAtMs - row.enteredAgoMs
+        const ageSeconds = Math.max(0, Math.round((now - entered) / 1000))
+        return { ...row.item, enteredQueueAt: this.iso(entered), ageSeconds, stale: ageSeconds > STALE_AFTER_SECONDS }
+      })
+    return {
+      items,
+      autonomyFreeze: { frozen: false, frozenAt: null, frozenByUserId: null, frozenByDisplayName: null, reason: null },
+      autonomyFreezeUnread: false,
+      heldWorkflowAdvances: [],
+      heldWorkflowAdvancesTotal: 0,
+      scmAsOf: this.iso(now - 90_000),
+      scmFetchFailed: false,
+      requiredChecksNotRead: false,
+      decisionLatencyMedianSeconds: 5_400,
+      decisionLatencySampleSize: 37,
+      decisionLatencyComputed: true,
+    }
+  }
+
+  /** findInboxRow returns the queued row match accepts, or null. */
+  findInboxRow(match: (item: DemoInboxRow['item']) => boolean): DemoInboxRow['item'] | null {
+    return this.inbox.find((row) => match(row.item))?.item ?? null
+  }
+
+  removeInboxRows(match: (item: DemoInboxRow['item']) => boolean): void {
+    this.inbox = this.inbox.filter((row) => !match(row.item))
+  }
+
+  // -- actions ----------------------------------------------------------
+
+  /** startTurn queues a turn on sessionId: the failed session's resume on a fresh sandbox, or a scripted follow-up (on a fresh sandbox when its own is gone). */
+  startTurn(sessionId: string, prompt: string, planMode: boolean): string {
+    const turnId = this.nextId()
+    const rec = this.records.get(sessionId)
+    if (rec?.session.status === 'failed') this.removeInboxRows((item) => item.kind === 'needs_attention' && item.sessionId === sessionId)
+    this.enqueue(sessionId, (b, current) => {
+      if (current.session.id === SESSION_IDS.failed && current.session.status === 'failed') {
+        resumeFailedScript(b)
+        return
+      }
+      const sandboxGone = current.sandbox === null || current.sandbox.status === 'stopped' || current.sandbox.status === 'failed'
+      if (current.session.status !== 'active') b.session({ status: 'active', failureReason: null })
+      followUpScript(b, prompt, planMode, sandboxGone)
+    })
+    return turnId
+  }
+
+  /** startApprovedBuild queues the build an approved plan starts. */
+  startApprovedBuild(sessionId: string): string {
+    this.enqueue(sessionId, (b) => approvedPlanBuildScript(b))
+    return this.nextId()
+  }
+}

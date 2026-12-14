@@ -16,6 +16,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/sessionactor"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 )
 
 // This file proves, on real Postgres, that a pull request's review session
@@ -216,10 +217,17 @@ func TestProviderCredentialResolution_SitesAgree(t *testing.T) {
 			}
 			sort.Strings(deliverySet)
 
+			resolution, err := sessionactor.CounterReviewResolution(ctx, rig.prSessions, rig.providerCredentials, session)
+			if err != nil {
+				t.Fatalf("the counter-reviewer's resolution: %v", err)
+			}
 			var counterSet []string
-			for provider, ok := range sessionactor.CounterReviewCredentialedProviders(ctx, rig.prSessions, rig.providerCredentials, session) {
-				if ok {
-					counterSet = append(counterSet, provider)
+			for provider, kind := range resolution {
+				counterSet = append(counterSet, string(provider))
+				// The kind the counter-reviewer filters on is the kind
+				// of the credential delivery hands the sandbox.
+				if delivered.Credentials[string(provider)].Type == "oauth" != (kind == providercredential.KindOAuth) {
+					t.Errorf("the counter-reviewer reads %s for %s, delivery serves type %q", kind, provider, delivered.Credentials[string(provider)].Type)
 				}
 			}
 			sort.Strings(counterSet)
