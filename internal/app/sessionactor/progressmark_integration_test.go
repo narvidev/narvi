@@ -5,6 +5,9 @@ package sessionactor
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
+	"github.com/narvidev/narvi/internal/adapters/outbound/githubapi"
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
@@ -336,4 +340,79 @@ func TestProgressMark_TheGuardMarksOnlyAnAdmittedPersonsAct(t *testing.T) {
 			}
 		})
 	}
+}
+
+// openPRCodeHost is the session actor's fake code host, except for
+// CreatePR, which the real GitHub adapter answers against a local server
+// where a pull request is already open on the branch: GitHub's 422 "already
+// exists", then the open pull request listed.
+type openPRCodeHost struct {
+	*fakeSourceControl
+	adapter *githubapi.Adapter
+}
+
+func (h *openPRCodeHost) CreatePR(ctx context.Context, spec ports.CreatePRSpec) (ports.PRRef, error) {
+	return h.adapter.CreatePR(ctx, spec)
+}
+
+// TestProgressMark_AnAlreadyOpenPullRequestDoesNot: a pull request already
+// open on the session's branch -- opened by a person, or by another session
+// -- is found by CreatePR (the code host's 422, then its listing), recorded
+// as the session's 'pr' artifact, and marks nothing: the code host opened
+// nothing on this call (ports.PRRef.Created false). The real GitHub adapter
+// answers, against a local server.
+func TestProgressMark_AnAlreadyOpenPullRequestDoesNot(t *testing.T) {
+	ctx := context.Background()
+	const url = "https://github.com/acme/progress-existing/pull/7"
+	var creates, lists int
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/progress-existing/pulls":
+			creates++
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"message":"Validation Failed: A pull request already exists for acme:feature-x."}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/progress-existing/pulls":
+			lists++
+			_, _ = w.Write([]byte(`[{"number":7,"html_url":"` + url + `"}]`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	host := &openPRCodeHost{fakeSourceControl: &fakeSourceControl{}, adapter: githubapi.New(srv.Client(), srv.URL)}
+
+	pool := newTestPool(t)
+	user, _ := createUserWithGitHubIdentity(ctx, t, pool)
+	sessionID := createTestSessionWithRepos(ctx, t, pool, user.ID, "repo1", "https://github.com/acme/progress-existing.git", "feature-x")
+	if _, err := narvipg.NewSandboxStore(pool).Create(ctx, sessionID); err != nil {
+		t.Fatalf("create sandbox: %v", err)
+	}
+	r, err := NewRegistry(ctx, pool, platform.DefaultTimeouts(), nil, nil, nil, "", host, testTokenEncryptionKey, "", nil, false)
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown() })
+	a, err := r.GetOrSpawn(ctx, sessionID)
+	if err != nil {
+		t.Fatalf("GetOrSpawn: %v", err)
+	}
+	barrier(ctx, t, a)
+	rewindProgressMark(ctx, t, pool, sessionID)
+	rig := progressPRRig{pool: pool, sessionID: sessionID, actor: a}
+
+	rig.push(ctx, t, "ddd444")
+	mu.Lock()
+	gotCreates, gotLists := creates, lists
+	mu.Unlock()
+	if gotCreates != 1 || gotLists != 1 {
+		t.Fatalf("the code host saw %d creates and %d listings, want the 422 and its lookup", gotCreates, gotLists)
+	}
+	if urls, _ := rig.prArtifacts(ctx, t); len(urls) != 1 || urls[0] != url {
+		t.Fatalf("pr artifacts = %q, want the open pull request recorded", urls)
+	}
+	assertProgressUnmoved(ctx, t, pool, sessionID, "a pull request found already open")
 }

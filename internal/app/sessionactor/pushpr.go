@@ -1711,14 +1711,16 @@ func (a *Actor) createSentinelFixPRBestEffort(ctx context.Context, evt sandboxws
 // paths elsewhere in this codebase already use, and cheap: this list is
 // expected to stay small (ArtifactStore.ListForSession's own doc comment).
 //
-// A new row for a pull request the code host confirmed is also the
-// session's observable progress (technical plan §40.3's amendment): in the
-// same transaction, the session's no-progress window opens again
-// (sessionguard.ProgressPRCreated). Not for a shadow-suppressed synthetic
-// ref (shadowscm.IsSyntheticPRRef), whose row is recorded as the trace of a
-// pull request that was never opened, and not for a pull request CreatePR
-// recovered on a later turn, whose row already exists: neither is a pull
-// request the code host just opened.
+// A new row for a pull request the code host opened on this call
+// (ref.Created) is also the session's observable progress (technical plan
+// §40.3's amendment): in the same transaction, the session's no-progress
+// window opens again (sessionguard.ProgressPRCreated). Not for a pull
+// request CreatePR found already open on the branch (ref.Created false),
+// whose row is recorded all the same; not for a shadow-suppressed
+// synthetic ref (shadowscm.IsSyntheticPRRef), recorded as the trace of a
+// pull request that was never opened; and not for one recovered on a later
+// turn, whose row already exists: none is a pull request the code host
+// just opened.
 func (a *Actor) recordPRArtifact(ctx context.Context, repoName string, ref ports.PRRef) error {
 	metadata, err := json.Marshal(map[string]any{"repo": repoName, "number": ref.Number})
 	if err != nil {
@@ -1744,7 +1746,7 @@ func (a *Actor) recordPRArtifact(ctx context.Context, repoName string, ref ports
 		}); err != nil {
 			return fmt.Errorf("sessionactor: insert pr artifact: %w", err)
 		}
-		if shadowscm.IsSyntheticPRRef(ref) {
+		if !ref.Created || shadowscm.IsSyntheticPRRef(ref) {
 			return nil
 		}
 		if err := a.stores.session.WithTx(tx).MarkSessionProgress(ctx, a.sessionID, sessionguard.ProgressPRCreated); err != nil {

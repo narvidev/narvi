@@ -179,6 +179,32 @@ func TestProgressMark_ARefusedActMarksNothing(t *testing.T) {
 		assertProgressUnmoved(ctx, t, rig.pool, session.ID, "a refused workflow decision")
 	})
 
+	// The chat surface (a plan button, a verdict typed in the thread) and
+	// the issue tracker (a verdict on the agent session) approve a plan
+	// through DecidePlan. Approving a plan that a revision superseded
+	// decides nothing: the guard admits the person's act, the guarded
+	// update touches no row, and the transaction must not commit.
+	t.Run("a chat or issue-tracker approval of a superseded plan", func(t *testing.T) {
+		rig := newTestRig(t)
+		owner, _ := rig.createAuthenticatedUser(ctx, t)
+		session := createSessionForUser(ctx, t, rig, owner.ID, nil)
+		plan := seedAwaitingApprovalPlan(ctx, t, rig, session.ID, 1)
+		if _, err := rig.pool.Exec(ctx, `UPDATE plans SET status = 'superseded' WHERE id = $1`, plan.ID); err != nil {
+			t.Fatal(err)
+		}
+		rewindProgressMark(ctx, t, rig.pool, session.ID)
+		turnsBefore := countSessionTurns(ctx, t, rig.pool, session.ID)
+		outcome, err := httpapi.DecidePlan(ctx, rig.pool, rig.sessions, rig.turns, rig.plans, rig.events, rig.planDocuments, rig.outbox, rig.linearAgentSessions, rig.auditLog, rig.registry,
+			turnguard.New(rig.pool, nil, false), session.ID, plan.ID, httpapi.PlanVerdictApprove, owner.ID, false)
+		if err != nil || outcome.Won {
+			t.Fatalf("DecidePlan = %+v, %v; want nothing decided, no error", outcome, err)
+		}
+		if n := countSessionTurns(ctx, t, rig.pool, session.ID); n != turnsBefore {
+			t.Fatalf("turns = %d, want the %d it had", n, turnsBefore)
+		}
+		assertProgressUnmoved(ctx, t, rig.pool, session.ID, "an approval that decided nothing")
+	})
+
 	t.Run("an admitted prompt rolled back", func(t *testing.T) {
 		rig := newTestRig(t)
 		owner, token := rig.createAuthenticatedUser(ctx, t)

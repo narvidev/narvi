@@ -110,6 +110,9 @@ func TestDecorator_SyntheticResultsAreUnmistakable(t *testing.T) {
 	if strings.HasPrefix(ref.URL, "https://") {
 		t.Errorf("synthetic PR URL %q looks like a real link someone could click through", ref.URL)
 	}
+	if ref.Created {
+		t.Error("the synthetic PR ref says Created: a suppressed pull request was opened by nobody")
+	}
 	sha, err := d.UpdateFileContent(context.Background(), ports.UpdateFileContentSpec{
 		Owner: "acme", Repo: "widgets", Path: "a.txt", Token: "ghp_secret",
 	})
@@ -223,5 +226,32 @@ func TestDecorator_SuppressCreatePR_LedgerFailureFailsTheCall(t *testing.T) {
 		Owner: "acme", Repo: "widgets", Head: "feature-x", Base: "main",
 	}); err == nil {
 		t.Fatal("SuppressCreatePR reported success when its ledger insert failed")
+	}
+}
+
+// liveCreator is a live adapter whose CreatePR answers with ref.
+type liveCreator struct {
+	ports.SourceControl
+	ref ports.PRRef
+}
+
+func (l *liveCreator) CreatePR(context.Context, ports.CreatePRSpec) (ports.PRRef, error) {
+	return l.ref, nil
+}
+
+// TestDecorator_LiveCreatePRKeepsCreated: in live mode the decorator returns
+// the live adapter's ref as it is, so whether the code host opened the pull
+// request on this call (ports.PRRef.Created) reaches the caller, both ways.
+func TestDecorator_LiveCreatePRKeepsCreated(t *testing.T) {
+	for _, created := range []bool{true, false} {
+		want := ports.PRRef{Number: 7, URL: "https://github.com/acme/widgets/pull/7", Created: created}
+		d, err := New(&liveCreator{ref: want}, &fakeStore{}, func(context.Context, string) bool { return true })
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		got, err := d.CreatePR(context.Background(), ports.CreatePRSpec{Owner: "acme", Repo: "widgets", Head: "fix/x", Base: "main"})
+		if err != nil || got != want {
+			t.Fatalf("live CreatePR = %+v, %v; want %+v as the adapter answered", got, err, want)
+		}
 	}
 }

@@ -729,6 +729,18 @@ func DecidePlan(
 		return DecidePlanOutcome{}, err
 	}
 
+	// A decision that decided nothing (Won=false: the plan was superseded,
+	// already decided, or the id is stale) commits nothing, as the REST
+	// approve answers 409 without committing: DecidePlanOnTx wrote nothing
+	// else on that path, but the session guard, admitting the approval,
+	// recorded a person's resumption of the session (technical plan §40.3's
+	// amendment), which an act that did nothing must not leave behind.
+	if !outcome.Won {
+		_ = tx.Rollback(ctx)
+		logger.Info("httpapi: plan decision decided nothing", "plan_id", planID.String(), "session_id", sessionID.String(), "verdict", string(verdict), "final_status", outcome.FinalStatus)
+		return outcome, nil
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return DecidePlanOutcome{}, fmt.Errorf("httpapi: commit decide-plan tx: %w", err)
 	}

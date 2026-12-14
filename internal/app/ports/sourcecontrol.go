@@ -86,11 +86,20 @@ type CreatePRSpec struct {
 	Token string
 }
 
-// PRRef is what CreatePR returns on success: the created PR's own number
-// and URL.
+// PRRef is what CreatePR returns on success: the pull request's own number
+// and URL, and whether this call opened it.
 type PRRef struct {
 	Number int
 	URL    string
+	// Created is true only when the code host opened the pull request on
+	// this very call (GitHub answers 201). It is false when the call found
+	// a pull request already open for the same head and base and returned
+	// it instead, and for a shadow-suppressed synthetic ref, which opened
+	// nothing. Only a pull request the code host just opened is a session's
+	// observable progress (technical plan §40.3's amendment), so every
+	// implementation of the port, test doubles included, sets it for what
+	// it actually did.
+	Created bool
 }
 
 // ResolveBranchSHASpec is what SourceControl.ResolveBranchSHA (§8.5,

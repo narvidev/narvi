@@ -63,6 +63,9 @@ type fakeSourceControl struct {
 	calls   []ports.CreatePRSpec
 	nextRef ports.PRRef
 	nextErr error
+	// alreadyOpen makes CreatePR find nextRef already open rather than
+	// open it (ports.PRRef.Created false), as the code host's 422 path does.
+	alreadyOpen bool
 
 	// suppressCalls records SuppressCreatePR, the shadow decorator's own
 	// suppress-and-record entry point (internal/app/shadowscm). Kept
@@ -130,11 +133,16 @@ type fakeSourceControl struct {
 
 var _ ports.SourceControl = (*fakeSourceControl)(nil)
 
+// CreatePR answers as the code host does: nextRef, opened by this call
+// (Created) unless alreadyOpen says the pull request was already open on
+// the branch and is only found.
 func (f *fakeSourceControl) CreatePR(_ context.Context, spec ports.CreatePRSpec) (ports.PRRef, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, spec)
-	return f.nextRef, f.nextErr
+	ref := f.nextRef
+	ref.Created = f.nextErr == nil && !f.alreadyOpen
+	return ref, f.nextErr
 }
 
 func (f *fakeSourceControl) callCount() int {

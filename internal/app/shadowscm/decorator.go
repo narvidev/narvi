@@ -69,7 +69,9 @@ func (d *Decorator) record(ctx context.Context, e shadowledger.Entry) error {
 	return shadowledger.Record(ctx, d.ledger, e)
 }
 
-// CreatePR opens a pull request, or records that it would have.
+// CreatePR opens a pull request, or records that it would have. The live
+// adapter's ref is returned as it is, its Created included; the synthetic
+// one is never Created.
 func (d *Decorator) CreatePR(ctx context.Context, spec ports.CreatePRSpec) (ports.PRRef, error) {
 	if d.isLive(ctx, repoName(spec.Owner, spec.Repo)) {
 		return d.live.CreatePR(ctx, spec)
