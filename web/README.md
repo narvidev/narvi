@@ -15,6 +15,7 @@ that follow, built to the same mockups.
 ```
 web/
   index.html                        entry HTML; inline pre-paint theme script (see below)
+  demo.html                         the demo's entry: index.html booting src/demo/main.tsx (see "Demo mode"); never built
   public/                           favicons + site.webmanifest, byte-for-byte copies of docs/design/brand (Vite copies them to the bundle root)
   vite.config.ts                    build config -- outDir points at the Go embed target, not web/dist
   vitest.config.ts                  test runner config for src/**/__tests__ (separate from vite.config.ts)
@@ -28,6 +29,7 @@ web/
     lib/                            non-component modules (e.g. theme.ts)
     api/                            typed REST client (http.ts, endpoints.ts, queryKeys.ts) -- see "Data layer"
     ws/                             WS transport -> event log -> reducer -> query invalidation -- see "Data layer"
+    demo/                           the local demo's fake backend, fixtures and demo bar (see "Demo mode"); never in the production bundle
     styles/
       tokens.css                    design tokens copied from docs/design/mockups.html (same values, one declaration per line)
       base.css                      resets + the small set of generic primitives this bootstrap needs
@@ -45,6 +47,7 @@ of that mechanically; see its own top comment for what it checks and why.
 ```
 npm ci                  # install (also required before any command below)
 npm run dev              # vite dev server
+npm run demo             # the local demo: the real app on a fake backend (see "Demo mode")
 npm run generate-routes  # regenerate src/routeTree.gen.ts from src/routes/**
 npm run typecheck        # tsc -b (regenerates routes first)
 npm run lint              # oxlint
@@ -58,6 +61,58 @@ Or, from the repo root: `make web-typecheck`, `make web-lint`,
 `make web-check-dto-types`, `make web-test`, `make web-build`, `make
 web-check` (all five, local convenience only — CI runs the npm scripts
 directly as separate steps).
+
+## Demo mode
+
+`npm run demo` (after `npm ci`) serves the real SPA with a fake backend in
+the browser, fictional data and sessions that unfold live: open
+http://localhost:5173/. Nothing is published or deployed, no request
+leaves the browser, and a reload starts everything over.
+
+How it works, without forking the app:
+
+- `demo.html` is `index.html` with another entry script,
+  `src/demo/main.tsx`. That script replaces the global `fetch` (every REST
+  call goes through `api/http.ts`'s `request<T>`, which calls it) and the
+  global `WebSocket` (the session view's `ws/transport.ts` constructs it,
+  since `session/useSessionStream.ts` passes no `wsFactory`), mounts the
+  demo bar, then imports `src/main.tsx`, which boots as in production.
+  Only the client session socket is faked; Vite's own socket stays real,
+  and a request to any other origin is refused.
+- `vite --mode demo` (`vite.config.ts`) proxies nothing, serves
+  `demo.html` for every page navigation, and sends the GitHub and SSO
+  sign-in links straight back signed in.
+- `src/demo/backend.ts` holds the state in memory and plays the scripts
+  in `src/demo/sessions.ts` on a timer: boot phases, tool calls with their
+  durations, a sub-agent lane, streamed text, a pull request, a turn that
+  fails on its deadline and resumes on a fresh sandbox, a plan whose
+  approval starts its build. `src/demo/server.ts` answers REST,
+  `src/demo/fakeWebSocket.ts` the client WebSocket protocol (subscribe,
+  `fetch_history`, broadcasts), so the real session pipeline reads them as
+  it reads a deployment.
+- The demo bar says the data is fictional and switches persona (admin,
+  maintainer, member, viewer); `/?persona=viewer` does the same from a
+  link. Actions are authorized by role as the server authorizes them
+  (`src/demo/authz.ts` copies the server's rows; a test compares them with
+  `internal/domain/authz/authorize.go`): a refusal answers 403 "not
+  authorized to perform this action", which the screens show.
+
+What keeps it honest:
+
+- Typed against the contracts: every fake reply is typed as the
+  `endpoints.ts` function it answers resolves, and every agent event as
+  the contract's `SandboxEvent`; a contract change breaks `npm run
+  typecheck`. The events the control plane writes itself (a sandbox
+  status, a synthetic turn end), which no contract types, are checked by
+  `src/demo/__tests__/demoScripts.test.ts` through the app's own readers.
+- Coverage: `src/demo/__tests__/endpointCoverage.test.ts` calls every
+  function `endpoints.ts` exports against the demo; each must be answered
+  by a route or listed in `src/demo/notFakedYet.ts` with its reason. An
+  unlisted call answers 501 with the server's error body, which the
+  screens render as a failed request, never as an empty success.
+- Never in production: `npm run build` fails if `demo.html` or any module
+  under `src/demo/` reaches the bundle (`demoStaysOutOfTheBuild` in
+  `vite.config.ts`), and its output is the same with or without the demo.
 
 ## Theming
 
