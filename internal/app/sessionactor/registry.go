@@ -665,6 +665,10 @@ func NewRegistry(
 		lifecycleCtx:            lifecycleCtx,
 		cancel:                  cancel,
 	}
+	// The actors' session guard compares a session's no-progress window
+	// against the deployment's budget (technical plan §40.3's amendment),
+	// as the control plane's own guard does.
+	r.stores.sessionGuard.WithNoProgressBudget(timeouts.NoProgressBudget())
 	r.locks = newLockHolder(lifecycleCtx, pool, timeouts, r.onLockLost)
 	return r, nil
 }

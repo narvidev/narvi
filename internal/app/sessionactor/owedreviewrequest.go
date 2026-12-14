@@ -110,7 +110,20 @@ const (
 	// owedRequestDropSessionGuard: the session has reached its spend cap
 	// (technical plan §40.1), so its re-run would be refused.
 	owedRequestDropSessionGuard
+	// owedRequestDropNoProgress: the session has run its budget of work
+	// with no observable progress (technical plan §40.3's amendment), so its
+	// re-run, an automatic turn, would be refused.
+	owedRequestDropNoProgress
 )
+
+// owedRequestDropForRefusal is the drop a session guard's refusal of the
+// re-run makes: the cap's, or the no-progress budget's.
+func owedRequestDropForRefusal(r *sessionguard.Refusal) owedRequestDrop {
+	if r.Reason == sessionguard.ReasonNoProgress {
+		return owedRequestDropNoProgress
+	}
+	return owedRequestDropSessionGuard
+}
 
 func (d owedRequestDrop) String() string {
 	switch d {
@@ -120,6 +133,8 @@ func (d owedRequestDrop) String() string {
 		return "context_moved_bound"
 	case owedRequestDropSessionGuard:
 		return "session_guard"
+	case owedRequestDropNoProgress:
+		return "no_progress"
 	default:
 		return fmt.Sprintf("owedRequestDrop(%d)", int(d))
 	}
@@ -210,7 +225,7 @@ func (a *Actor) handleOwedReviewRequestTimer(ctx context.Context) error {
 			return err
 		}
 		if refusal != nil {
-			if err := a.dropOwedReviewRequest(ctx, tx, served, owed.repoFullName, owed.prNumber, owedRequestDropSessionGuard); err != nil {
+			if err := a.dropOwedReviewRequest(ctx, tx, served, owed.repoFullName, owed.prNumber, owedRequestDropForRefusal(refusal)); err != nil {
 				return err
 			}
 			return a.rearmOrDeleteOwedReviewRequestTimer(ctx, tx)
@@ -303,7 +318,7 @@ func (a *Actor) readOwedReviewRequest(ctx context.Context) (*owedRequest, error)
 			if _, err := requests.Delete(ctx, row.ID); err != nil {
 				return fmt.Errorf("sessionactor: delete the owed review request: %w", err)
 			}
-			if err := a.dropOwedReviewRequest(ctx, tx, row, prSession.RepoFullName, prSession.PrNumber, owedRequestDropSessionGuard); err != nil {
+			if err := a.dropOwedReviewRequest(ctx, tx, row, prSession.RepoFullName, prSession.PrNumber, owedRequestDropForRefusal(refusal)); err != nil {
 				return err
 			}
 			return a.rearmOrDeleteOwedReviewRequestTimer(ctx, tx)
@@ -491,6 +506,9 @@ func owedRequestDropMessage(trigger string, why owedRequestDrop, moves int32) st
 	}
 	if why == owedRequestDropSessionGuard {
 		return fmt.Sprintf("A review requested through %s was not run: the pull request changed while it waited, and this session has since reached its spend cap, so it takes no new turn until an administrator raises the cap. Ask for the review again once it is raised.", lane)
+	}
+	if why == owedRequestDropNoProgress {
+		return fmt.Sprintf("A review requested through %s was not run: the pull request changed while it waited, and this session has since run its budget of work with no observable progress, so it takes new turns only from a person's own act. Ask for the review again to resume it.", lane)
 	}
 	return fmt.Sprintf("A review requested through %s was not run: the pull request changed while it waited, and the person who asked can no longer request reviews here, so it was not run again for the new head.", lane)
 }

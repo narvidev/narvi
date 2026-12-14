@@ -36,7 +36,7 @@ var stepRefPins = []stepRefPin{
 	{"deploy/sandbox-image/Dockerfile", "13", "sandbox-agent: supervisor"},
 	{"deploy/sandbox-image/Dockerfile", "74", "sandbox substrate: docker, egress policy, toolchain"},
 	{"deploy/seed/example.yaml", "75", "config/data seeding"},
-	{"docs/DECISIONS.md", "148", "the spend cap (PRs 1 and 2 of 3 shipped: the turn-admission guard and the absolute cap; the audited raise)"},
+	{"docs/DECISIONS.md", "148", "the spend cap (shipped: PRs 1 to 3 and the unpriced lot -- the turn-admission guard and the absolute cap; the audited raise; the unpriced record and its warning; the no-progress budget, its mark and its enforcement)"},
 	{"docs/DECISIONS.md", "175", "the pinned agent runtime, its stream, its catalogue and its image drift apart (closed 2026-12-02 by D-14)"},
 	{"docs/DECISIONS.md", "271", "pi is pinned once, starts closed and offline, and its catalogue is generated (PRs 1-4 of 4 shipped: pi 1.8.0, its Node, rg and fd are pinned once and installed in the sandbox image, and the image fingerprint takes the pin; pi's catalogue is generated from the pinned pi-ai package, and CI fails on any difference; pi starts closed, offline and version-checked, from an allowlisted environment, sandbox secrets reaching only the commands it runs; a snapshot's provenance records the runtime's name, as the agent reports it) (shipped)"},
 	{"docs/DECISIONS.md", "272", "OpenCode is removed once pi holds parity"},

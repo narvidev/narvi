@@ -99,6 +99,10 @@ type Facts struct {
 	// SpentUSD never includes it, as anything: the cap cannot see it, and
 	// the guard only says so (UnpricedSpendUnseen), never refuses for it.
 	HasUnpricedSteps bool
+	// Window is the session's current no-progress window: its start, what
+	// opened it, and the turns, agent time and priced spend since
+	// (technical plan §40.3's amendment), read in the same statement.
+	Window Window
 }
 
 // EffectiveCap is the cap the session is held to, and where it was set:
@@ -116,14 +120,14 @@ func (f Facts) EffectiveCap() (*MicroUSD, CapSource) {
 }
 
 // Refusal is the guard's answer for a turn the session may not take. It is
-// an error, and unwraps to the sentinel of its reason (ErrSpendCapReached),
-// so it travels through every caller's error chain and is recognized there
-// with errors.Is, or read whole with AsRefusal.
+// an error, and unwraps to the sentinel of its reason (ErrSpendCapReached,
+// ErrNoProgress), so it travels through every caller's error chain and is
+// recognized there with errors.Is, or read whole with AsRefusal.
 type Refusal struct {
 	Reason    Reason
 	SessionID [16]byte
 	// Cap and Spent are the effective cap and the recorded spend the
-	// decision compared.
+	// decision compared: a ReasonSpendCap refusal's.
 	Cap   MicroUSD
 	Spent MicroUSD
 	// Source is where Cap was set.
@@ -134,6 +138,13 @@ type Refusal struct {
 	// session's spend was recorded without a price and is not in Spent.
 	// Text says so; WarningKey ignores it, so it never makes a crossing.
 	Unpriced bool
+	// Window, Budget and Exceeded are a ReasonNoProgress refusal's: the
+	// session's window as read, the budget it was compared against, and
+	// every quantity at or past its budget (Window.Exceeded), never empty
+	// for that reason.
+	Window   Window
+	Budget   NoProgressBudget
+	Exceeded []Quantity
 }
 
 // Error is the refusal's text: what every surface tells a person (Text).
@@ -144,6 +155,8 @@ func (r *Refusal) Unwrap() error {
 	switch r.Reason {
 	case ReasonSpendCap:
 		return ErrSpendCapReached
+	case ReasonNoProgress:
+		return ErrNoProgress
 	default:
 		return nil
 	}
@@ -173,11 +186,15 @@ func (a Admission) Admits(sessionID [16]byte) bool {
 }
 
 // Decide is the guard's decision for one turn of f's session. The cap is
-// checked for every origin: a session whose recorded spend is at or past
-// its effective cap is refused, compared in micro-dollars. Otherwise the
-// turn is admitted.
-func Decide(f Facts, origin Origin) (Admission, *Refusal) {
-	_ = origin // the cap binds every origin; see the package doc.
+// checked first, for every origin: a session whose recorded spend is at or
+// past its effective cap is refused (ReasonSpendCap), compared in
+// micro-dollars. Then, for a turn the no-progress budget binds -- an
+// automatic producer, a turn an MCP client or a bot-attributed caller asked
+// for, a queued turn's dispatch (BoundByNoProgress) -- a session whose
+// window holds any quantity at or past its budget is refused
+// (ReasonNoProgress), naming each one reached. A person's own act is never
+// refused by the budget. Otherwise the turn is admitted.
+func Decide(f Facts, origin Origin, budget NoProgressBudget) (Admission, *Refusal) {
 	if limit, source := f.EffectiveCap(); limit != nil && f.SpentUSD >= *limit {
 		return Admission{}, &Refusal{
 			Reason:    ReasonSpendCap,
@@ -187,6 +204,22 @@ func Decide(f Facts, origin Origin) (Admission, *Refusal) {
 			Source:    source,
 			Turns:     f.Turns,
 			Unpriced:  f.HasUnpricedSteps,
+		}
+	}
+	// The absolute session bounds (technical plan §40.3's
+	// MaxTurnsPerSession and SessionWallClock), when they land, are checked
+	// here: after the cap, before the no-progress budget.
+	if BoundByNoProgress(origin) {
+		if exceeded := f.Window.Exceeded(budget); len(exceeded) > 0 {
+			return Admission{}, &Refusal{
+				Reason:    ReasonNoProgress,
+				SessionID: f.SessionID,
+				Turns:     f.Turns,
+				Unpriced:  f.HasUnpricedSteps,
+				Window:    f.Window,
+				Budget:    budget,
+				Exceeded:  exceeded,
+			}
 		}
 	}
 	return Admission{sessionID: f.SessionID, ok: true}, nil
@@ -223,7 +256,8 @@ func AdmitNewSession(sessionID [16]byte) Admission {
 
 // WarningKey is the stable name of one crossing of the guard: the session,
 // the reason, what the decision compared against -- for the cap, its value
-// and where it was set -- and the session's turn count (Refusal.Turns).
+// and where it was set; for the no-progress budget, the window's start --
+// and the session's turn count (Refusal.Turns).
 //
 // A crossing is the session refused after it was last admitted a turn,
 // under one cap. Every refusal of the same crossing has the same key, so
@@ -238,7 +272,17 @@ func AdmitNewSession(sessionID [16]byte) Admission {
 // value or source is a new crossing at once. A cap moved away and back with
 // no turn admitted in between is the same crossing: the session took
 // nothing in between, and its warning still says what it spent.
+//
+// A no-progress crossing is the same rule under one window: refused after
+// the session was last admitted a turn, since the same observable progress.
+// A new window -- a pull request opened or merged, a person's act -- is a
+// new crossing even with no turn admitted, and so is a turn admitted since.
+// The cap's key is unchanged by the budget, byte for byte, so every stored
+// warning keeps its id.
 func WarningKey(r Refusal) string {
+	if r.Reason == ReasonNoProgress {
+		return noProgressKey(r)
+	}
 	return fmt.Sprintf("urn:narvi:session-guard:%s:%s:%d:%s:%s:%d",
 		r.Reason, formatSessionID(r.SessionID), int64(r.Cap), r.Source.Kind, r.Source.ID, r.Turns)
 }

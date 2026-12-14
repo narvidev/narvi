@@ -144,11 +144,13 @@ func (f *fakeCompositionTurnInserter) CreateLockedTurn(ctx context.Context, arg 
 type fakeCompositionGuard struct {
 	refusal  *sessionguard.Refusal
 	stages   []turnguard.Stage
+	origins  []sessionguard.Origin
 	recorded []*sessionguard.Refusal
 }
 
-func (g *fakeCompositionGuard) Admitter(sessionID pgtype.UUID, _ sessionguard.Origin, stage turnguard.Stage) narvipg.TurnAdmit {
+func (g *fakeCompositionGuard) Admitter(sessionID pgtype.UUID, origin sessionguard.Origin, stage turnguard.Stage) narvipg.TurnAdmit {
 	g.stages = append(g.stages, stage)
+	g.origins = append(g.origins, origin)
 	return func(context.Context, pgx.Tx) (sessionguard.Admission, error) {
 		if g.refusal != nil {
 			return sessionguard.Admission{}, g.refusal
@@ -927,5 +929,54 @@ func TestCompositionReview_AtSpendCap_Declined(t *testing.T) {
 				t.Errorf("composition anchor written %d times for a declined pass, want 0", checks.anchorCalls)
 			}
 		})
+	}
+}
+
+// TestCompositionReview_NoProgress_Declined: the composition pass is an
+// automatic producer -- the guard is asked for it as one, so the
+// no-progress budget binds it (technical plan §40.3's amendment) -- and a
+// review session past its budget declines this cycle's pass as it does at
+// its cap: no turn dispatched, nothing anchored, the refusal recorded once,
+// the manifest check's own comment still enqueued.
+func TestCompositionReview_NoProgress_Declined(t *testing.T) {
+	t.Parallel()
+	refusal := &sessionguard.Refusal{Reason: sessionguard.ReasonNoProgress, Turns: 41,
+		Window:   sessionguard.Window{Turns: 40},
+		Budget:   sessionguard.NoProgressBudget{Turns: 40},
+		Exceeded: []sessionguard.Quantity{sessionguard.QuantityTurns}}
+	lister := &fakeMergedPRLister{merged: []ports.MergedPR{
+		{Number: 1, Title: "a", HasApprovingReview: true, Labels: []string{reviewpost.LabelHighRisk}},
+	}}
+	outbox := &fakeOutboxEnqueuer{}
+	templates := &fakeCompositionTemplateFetcher{template: "t"}
+	diffFetcher := &fakeCompositionDiffFetcher{pr: githubapi.PullRequest{HeadSHA: "deadbeef", BaseRef: "main"}, diff: "diff"}
+	turns := &fakeCompositionTurnInserter{}
+	dispatch := &fakeCompositionDispatcher{}
+	checks := &fakeReleaseManifestCheckStore{}
+	guard := &fakeCompositionGuard{refusal: refusal}
+	deps := fullCompositionDeps(lister, outbox, templates, diffFetcher, turns, dispatch)
+	deps.CompositionGuard = guard
+	deps.ReleaseManifestChecks = checks
+	deps.CompositionAnchor = checks
+
+	releasereview.Run(context.Background(), discardLogger(), deps, releasereview.Input{
+		SessionID: testSessionID(t),
+		Owner:     "acme", Repo: "widgets", PRNumber: 1, BaseRef: "main", HeadRef: "release/1.0", Token: "t",
+	})
+
+	if len(guard.origins) != 1 || guard.origins[0] != sessionguard.OriginAutomatic || !sessionguard.BoundByNoProgress(guard.origins[0]) {
+		t.Errorf("guard asked for %v, want once for an automatic turn, which the budget binds", guard.origins)
+	}
+	if dispatch.calls != 0 {
+		t.Errorf("EnsureDispatched calls = %d, want 0 past the budget", dispatch.calls)
+	}
+	if len(guard.recorded) != 1 || guard.recorded[0] != refusal {
+		t.Errorf("recorded refusals = %v, want the one refusal", guard.recorded)
+	}
+	if checks.anchorCalls != 0 {
+		t.Errorf("composition anchor written %d times for a declined pass, want 0", checks.anchorCalls)
+	}
+	if outbox.calls != 1 {
+		t.Errorf("Outbox.Create calls = %d, want 1: the manifest check's comment is enqueued either way", outbox.calls)
 	}
 }

@@ -18,6 +18,7 @@ import (
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/domain/sessionguard"
+	"github.com/narvidev/narvi/internal/platform"
 )
 
 // This file is the session guard's store on a real database (technical
@@ -212,7 +213,7 @@ func TestSessionGuardFacts_AtTheCapToTheMicroDollar(t *testing.T) {
 			if facts.SpentUSD != micro(t, tc.wantSpent) {
 				t.Fatalf("spent = %s, want %s", facts.SpentUSD, tc.wantSpent)
 			}
-			_, refusal := sessionguard.Decide(facts, sessionguard.OriginPerson)
+			_, refusal := sessionguard.Decide(facts, sessionguard.OriginPerson, platform.DefaultTimeouts().NoProgressBudget())
 			if (refusal != nil) != tc.wantRefuse {
 				t.Fatalf("spent %s against a cap of $%s: refused = %v, want %v", tc.wantSpent, tc.limit, refusal != nil, tc.wantRefuse)
 			}

@@ -3,8 +3,9 @@
 // before it is dispatched (technical plan §40.1): may this session take
 // another turn?
 //
-// The decision has one reason today, the absolute spend cap (ReasonSpendCap):
-// a session whose recorded spend is at or past its cap takes no new turn.
+// The decision has two reasons. The first is the absolute spend cap
+// (ReasonSpendCap): a session whose recorded spend is at or past its cap
+// takes no new turn.
 // The cap is the automation's own, for a session an automation created, when
 // that automation sets one; the strictest cap among the session's
 // repositories otherwise (Facts.EffectiveCap). The spend is SUM(cost_usd)
@@ -23,6 +24,18 @@
 // raise of the cap, never a bypass. Origin is therefore carried for the
 // record and for the controls that do distinguish who asked, never consulted
 // by the cap.
+//
+// The second reason reads it: the no-progress budget (ReasonNoProgress,
+// technical plan §40.3's amendment). A session whose turns dispatched since
+// its last observable progress -- a pull request the code host reports
+// opened or merged, or a person's own act (ProgressKind) -- have reached
+// this deployment's budget of turns, agent time or priced spend
+// (NoProgressBudget, Window) takes new turns only from a person: an
+// automatic producer, a turn an MCP client or a bot-attributed caller asks
+// for, and a queued turn's dispatch are refused (BoundByNoProgress), while a
+// person's act is admitted and opens a new window. Nothing the agent reports
+// about itself opens one. Decide checks the cap first, so a session past
+// both is refused for its cap, whose remedy a person's act does not give.
 //
 // An Admission can be minted in exactly two ways: Decide, which only the
 // application's guard (internal/app/turnguard) calls, and AdmitNewSession,

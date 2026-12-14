@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/narvidev/narvi/internal/domain/sandbox"
+	"github.com/narvidev/narvi/internal/domain/sessionguard"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -4450,6 +4451,101 @@ func TestValidate_SessionGuardNoticeHold(t *testing.T) {
 			}
 			if !found {
 				t.Fatalf("Validate() = %v, want the broken link %q among its errors", err, tc.wantChain)
+			}
+		})
+	}
+}
+
+// TestDefaultTimeouts_NoProgressBudgetIsTheOwners pins the no-progress
+// budget's defaults (technical plan §40.3's amendment, the owner,
+// 2026-12-08): four hours of agent time, 40 turns, $50, converted to the
+// guard's budget exactly -- fifty dollars is fifty million micro-dollars.
+func TestDefaultTimeouts_NoProgressBudgetIsTheOwners(t *testing.T) {
+	t.Parallel()
+
+	defaults := platform.DefaultTimeouts()
+	if defaults.NoProgressActiveTime != 4*time.Hour || defaults.NoProgressMaxTurns != 40 || defaults.NoProgressSpendCents != 5000 {
+		t.Fatalf("defaults = %v, %d turns, %d cents; want 4h0m0s, 40, 5000", defaults.NoProgressActiveTime, defaults.NoProgressMaxTurns, defaults.NoProgressSpendCents)
+	}
+	want := sessionguard.NoProgressBudget{ActiveTime: 4 * time.Hour, Turns: 40, Spend: 50_000_000}
+	if got := defaults.NoProgressBudget(); got != want {
+		t.Fatalf("NoProgressBudget() = %+v, want %+v", got, want)
+	}
+	odd := defaults
+	odd.NoProgressSpendCents = 1
+	if got := odd.NoProgressBudget().Spend; got != 10_000 {
+		t.Fatalf("one cent = %d micro-dollars, want 10000", got)
+	}
+}
+
+// TestValidate_NoProgress pins the no-progress budget's Validate links: the
+// agent time above TurnDeadline by MinTimeoutMargin, so one whole turn fits
+// in a fresh window, accepted at exactly the margin; at least two turns, so
+// a person's turn and one automatic follow-up fit; and a spend above zero.
+func TestValidate_NoProgress(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		mutate func(*platform.Timeouts)
+		check  func(err error) bool // nil: valid
+	}{
+		{name: "ActiveTimeNotAboveTurnDeadline", mutate: func(to *platform.Timeouts) {
+			to.NoProgressActiveTime = to.TurnDeadline
+		}, check: func(err error) bool {
+			var inv *platform.TimeoutInvariantError
+			return errors.As(err, &inv) && inv.Chain == "NoProgressActiveTime > TurnDeadline"
+		}},
+		{name: "ActiveTimeExactlyTheMarginAboveTurnDeadline", mutate: func(to *platform.Timeouts) {
+			to.NoProgressActiveTime = to.TurnDeadline + platform.MinTimeoutMargin
+		}},
+		{name: "TurnsBelowTwo", mutate: func(to *platform.Timeouts) {
+			to.NoProgressMaxTurns = 1
+		}, check: func(err error) bool {
+			var inv *platform.CountInvariantError
+			return errors.As(err, &inv) && inv.Chain == "NoProgressMaxTurns >= 2"
+		}},
+		{name: "ZeroTurns", mutate: func(to *platform.Timeouts) {
+			to.NoProgressMaxTurns = 0
+		}, check: func(err error) bool {
+			var pos *platform.CountMustBePositiveError
+			return errors.As(err, &pos) && pos.Field == "NoProgressMaxTurns"
+		}},
+		{name: "TwoTurns", mutate: func(to *platform.Timeouts) {
+			to.NoProgressMaxTurns = 2
+		}},
+		{name: "ZeroCents", mutate: func(to *platform.Timeouts) {
+			to.NoProgressSpendCents = 0
+		}, check: func(err error) bool {
+			var pos *platform.CountMustBePositiveError
+			return errors.As(err, &pos) && pos.Field == "NoProgressSpendCents"
+		}},
+		{name: "OneCent", mutate: func(to *platform.Timeouts) {
+			to.NoProgressSpendCents = 1
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			to := platform.DefaultTimeouts()
+			tc.mutate(&to)
+			err := to.Validate()
+			if tc.check == nil {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			found := false
+			if joined, ok := err.(interface{ Unwrap() []error }); ok {
+				for _, e := range joined.Unwrap() {
+					if tc.check(e) {
+						found = true
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("Validate() = %v, want this case's error among its errors", err)
 			}
 		})
 	}
