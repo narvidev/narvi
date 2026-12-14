@@ -11,6 +11,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
+	"github.com/narvidev/narvi/internal/domain/sessionguard"
 )
 
 // SessionStore is a thin, pass-through wrapper around the sqlc-generated
@@ -234,6 +235,20 @@ func (s *SessionStore) RequestStop(ctx context.Context, id pgtype.UUID) (pgtype.
 func (s *SessionStore) ClearStopRequest(ctx context.Context, id pgtype.UUID) (bool, error) {
 	n, err := s.q.ClearSessionStopRequest(ctx, id)
 	return n > 0, err
+}
+
+// MarkSessionProgress records that the session made observable progress
+// of kind now (technical plan §40.3's amendment, migrations/000199): its
+// no-progress window opens again at the transaction's now(), never moved
+// back (MarkSessionProgress's own comment). Meaningful on a store built via
+// WithTx, in a transaction that holds the session's row lock. Exactly two
+// callers, each with its own kind: the session guard's admission of a
+// person's act (sessionguard.ProgressPersonResumed) and the session actor's
+// record of a confirmed new pull request (sessionguard.ProgressPRCreated);
+// TestProgressMarkWritersAreTheAllowedThree allows no other.
+func (s *SessionStore) MarkSessionProgress(ctx context.Context, id pgtype.UUID, kind sessionguard.ProgressKind) error {
+	_, err := s.q.MarkSessionProgress(ctx, sqlcgen.MarkSessionProgressParams{Kind: string(kind), SessionID: id})
+	return err
 }
 
 // StopRequestedAtForShare reads the session's stop request under FOR SHARE

@@ -1,0 +1,85 @@
+-- Technical plan §40.3's amendment: a session's budget of work is measured
+-- since its last OBSERVABLE progress, never since it began. This records
+-- that instant on the session row, and why the window opened then.
+--
+--   - sessions.progress_observed_at is the start of the session's current
+--     window: an instant, not a counter, moved forward only (every writer
+--     takes GREATEST of what it holds and its own instant), so a late or
+--     replayed signal never moves the window back.
+--   - sessions.progress_observed_kind names the signal that opened it
+--     (sessionguard.ProgressKind): 'session_started' for a session created
+--     after this file ran, NULL for one that existed before it -- its
+--     window opened when this budget began to be measured.
+--
+-- Exactly three writers move the mark, each a fact the server verifies
+-- itself (a source scan, TestProgressMarkWritersAreTheAllowedThree, allows
+-- no fourth):
+--   - 'pr_created': the session actor's recordPRArtifact, when it inserts
+--     a new 'pr' artifact for a pull request the code host confirmed
+--     (CreatePR returned it, and it is not a shadow-suppressed synthetic
+--     ref), in the same transaction as the artifact.
+--   - 'pr_merged': the HMAC-verified `pull_request` webhook, action
+--     "closed" with merged true, at the code host's own closed_at, for the
+--     build sessions whose 'pr' artifact has that pull request's URL and
+--     the review sessions claiming it (MarkSessionsProgressForMergedPR).
+--   - 'person_resumed': the session guard (turnguard), when it admits a
+--     person's act -- a prompt, a plan approval, a workflow decision,
+--     through a human surface and not through an MCP grant -- in the act's
+--     own transaction, so a refused or rolled-back act marks nothing.
+-- None is an agent's report. The whole failure the budget bounds is an
+-- agent that believes it is advancing, so nothing the agent says about
+-- itself -- a step outcome, a verdict, a completion, a push of commits, a
+-- tool call announcing success -- moves the mark, and neither does a turn
+-- an MCP client drives (the owner, 2026-12-14).
+--
+-- No index: the mark is read with the session row, by id. No CHECK on the
+-- kind: validating one would scan sessions, and Go writes it from
+-- sessionguard.ProgressKind (end reasons have none either, 000159).
+-- Nothing reads the mark yet; the budget that does lands after it.
+--
+-- # Fast defaults
+--
+-- now() is stable, not volatile, so the ADD COLUMN's default is evaluated
+-- once, at this statement, and stored in the catalog (Postgres 11 and
+-- later; the floor is 16): no rewrite, no scan, and every session that
+-- exists when this runs reads this migration's instant as the start of its
+-- window. A default of created_at would open a long-lived review session's
+-- window at its creation, months back, and refuse it at once. The kind is
+-- added with no default, so those sessions read NULL, and only then given
+-- its default, a catalog change too: every session inserted afterwards
+-- reads 'session_started' and its own transaction's now(), the instant of
+-- its created_at.
+--
+-- # Locks
+--
+-- golang-migrate sends this file as one batch, one implicit transaction.
+-- Each statement is a catalog change that rewrites and scans nothing, and
+-- takes ACCESS EXCLUSIVE on sessions until the file ends -- an instant once
+-- granted. The first waits behind every open transaction that has read or
+-- written sessions (every session actor's transaction holds its row lock),
+-- and while it waits every new read and write of sessions queues behind
+-- it; controlplane/migrate.go sets no lock_timeout. Only sessions is
+-- touched.
+--
+-- # Rolling deploy
+--
+-- The previous binary works with both columns in place:
+--   - Every statement it sends names its columns (sqlc writes each
+--     SELECT * and RETURNING * out as a column list), so it neither reads
+--     nor writes them, and a session it creates takes both defaults.
+--   - It writes no mark: a person's act served by one of its pods during
+--     the overlap does not open a new window, nor does a pull request it
+--     opens or a merge it receives. Nothing reads the mark before the
+--     budget lands, so nothing is refused for it.
+--
+-- # Rolling back
+--
+-- The previous binary cannot boot on this version ("no migration found for
+-- version N"). With the control plane scaled to zero, either keep the
+-- marks (`migrate force 198`: the previous binary works with both columns,
+-- as above; this file, run again, adds nothing and keeps every mark), or
+-- run the down, which drops both columns and every mark with them: an up
+-- run after it opens every session's window at that up's instant again.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS progress_observed_at TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS progress_observed_kind TEXT;
+ALTER TABLE sessions ALTER COLUMN progress_observed_kind SET DEFAULT 'session_started';

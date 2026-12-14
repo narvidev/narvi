@@ -561,6 +561,58 @@ UPDATE sessions
 SET stop_requested_at = NULL
 WHERE id = $1 AND stop_requested_at IS NOT NULL;
 
+-- name: MarkSessionProgress :execrows
+-- Technical plan §40.3's amendment, migrations/000199: the session made
+-- observable progress now -- a pull request the code host confirmed was
+-- created ('pr_created'), or the session guard admitted a person's act
+-- ('person_resumed') -- so its no-progress window opens again at this
+-- transaction's now(). GREATEST, never a plain now(): a writer whose
+-- transaction began before a mark another one committed never moves the
+-- window back. Every SET expression reads the row as it was, so the kind
+-- changes only when the instant does, and always names the signal that
+-- opened the window. Run by exactly two callers, each in a transaction
+-- that already holds the session's row lock (a source scan,
+-- TestProgressMarkWritersAreTheAllowedThree, allows no other).
+UPDATE sessions
+SET progress_observed_kind = CASE WHEN now() > progress_observed_at
+                                  THEN sqlc.arg('kind')::text ELSE progress_observed_kind END,
+    progress_observed_at = GREATEST(progress_observed_at, now())
+WHERE id = sqlc.arg('session_id');
+
+-- name: MarkSessionsProgressForMergedPR :execrows
+-- Technical plan §40.3's amendment, migrations/000199: a pull request
+-- merged, as the code host reports it (the HMAC-verified `pull_request`
+-- webhook, action "closed" with merged true), is observable progress for
+-- every session it belongs to -- the build sessions that opened it (a 'pr'
+-- artifact with its URL, artifacts_pr_url_idx) and the review sessions
+-- claiming it (github_pr_sessions' primary key) -- so their windows open
+-- again at the code host's own closed_at, never at the delivery's instant.
+-- GREATEST, so a redelivery writes nothing new and a late delivery never
+-- moves a later mark back; the kind follows the instant, as in
+-- MarkSessionProgress. The sessions are locked in id order before any is
+-- written, so two deliveries touching overlapping sets wait for each other
+-- rather than deadlock. An empty URL matches no artifact.
+WITH targets AS (
+    SELECT s.id FROM sessions AS s
+    WHERE s.id IN (
+        SELECT a.session_id FROM artifacts AS a
+        WHERE a.type = 'pr' AND a.url = sqlc.arg('html_url')::text AND sqlc.arg('html_url')::text <> ''
+        UNION
+        SELECT g.session_id FROM github_pr_sessions AS g
+        WHERE g.repo_full_name = sqlc.arg('repo_full_name')::text
+          AND g.pr_number = sqlc.arg('pr_number')::integer
+          AND g.session_id IS NOT NULL
+    )
+    ORDER BY s.id
+    FOR UPDATE OF s
+)
+UPDATE sessions AS s
+SET progress_observed_kind = CASE WHEN sqlc.arg('closed_at')::timestamptz > s.progress_observed_at
+                                  THEN 'pr_merged' ELSE s.progress_observed_kind END,
+    progress_observed_at = GREATEST(s.progress_observed_at, sqlc.arg('closed_at')::timestamptz)
+FROM targets
+WHERE s.id = targets.id;
+
 -- name: GetSessionStopRequestedAtForShare :one
 -- Read by httpapi.CreateSessionOnTx before it inserts a child session of
 -- this one. FOR SHARE, not the foreign key's own KEY SHARE: KEY SHARE does

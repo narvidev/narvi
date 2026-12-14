@@ -249,6 +249,24 @@ func (s *GitHubPRSessionStore) RecordMergeOutcome(ctx context.Context, repoFullN
 	})
 }
 
+// MarkSessionsProgressForMergedPR records a pull request's merge, as the
+// code host reported it, as observable progress for every session it
+// belongs to (technical plan §40.3's amendment, migrations/000199): the
+// build sessions whose 'pr' artifact has htmlURL and the review sessions
+// claiming repoFullName#prNumber. Each one's no-progress window opens again
+// at closedAt, the code host's own instant, never moved back, so a
+// redelivery changes nothing. Returns how many sessions it matched. Its
+// one caller is the GitHub ingress's merge capture;
+// TestProgressMarkWritersAreTheAllowedThree allows no other.
+func (s *GitHubPRSessionStore) MarkSessionsProgressForMergedPR(ctx context.Context, repoFullName string, prNumber int32, htmlURL string, closedAt time.Time) (int64, error) {
+	return s.q.MarkSessionsProgressForMergedPR(ctx, sqlcgen.MarkSessionsProgressForMergedPRParams{
+		HtmlUrl:      htmlURL,
+		RepoFullName: repoFullName,
+		PrNumber:     prNumber,
+		ClosedAt:     pgtype.Timestamptz{Time: closedAt, Valid: true},
+	})
+}
+
 // RepoEntitlementFacts is a repository's eligibility for session creation
 // as one statement read it (§31.4): Known, a github_pr_sessions row names
 // it (fix/repo-scoped-authorization's own entitlement signal -- see
