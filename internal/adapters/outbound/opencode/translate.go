@@ -348,9 +348,14 @@ func translateSubTaskFinish(cmd sandboxws.Prompt, subTaskID string, outcome sand
 // execution_complete is, by definition, always the MAIN lane's own
 // terminal event; a sub-task's own terminus is sub_task_finish, never a
 // second execution_complete.
+//
+// The turn's own end names the prompt it ends in PromptMessageId (contracts
+// 1.42.0): its own MessageId is minted here, so nothing else in it says
+// which turn it ends. Every end of a turn passes through here, whatever its
+// outcome; a sub-task's end never carries the key.
 func translateExecutionComplete(cmd sandboxws.Prompt, out turnOutcome, subTaskID string) sandboxws.ExecutionComplete {
 	messageID := newEventID()
-	return sandboxws.ExecutionComplete{
+	end := sandboxws.ExecutionComplete{
 		Type:       "execution_complete",
 		MessageId:  messageID,
 		SessionId:  cmd.SessionId,
@@ -361,6 +366,10 @@ func translateExecutionComplete(cmd sandboxws.Prompt, out turnOutcome, subTaskID
 		SubTaskId:  sandboxws.ExecutionCompleteSubTaskId(subTaskIDPtr(subTaskID)),
 		Diagnostic: diagnosticToWire(out.Diagnostic),
 	}
+	if subTaskID == "" {
+		end.PromptMessageId = emptyStringToNilPtr(cmd.MessageId)
+	}
+	return end
 }
 
 // diagnosticToWire converts §7.3's own internal, allowlisted

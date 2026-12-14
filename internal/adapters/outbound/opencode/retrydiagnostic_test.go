@@ -85,7 +85,8 @@ func TestFinalizeOrRecoverFromOverflow_AlreadyAttempted_CarriesDiagnosticForward
 
 	a := &Adapter{}
 	collector := &eventCollector{}
-	ts := newTurnState(sandboxws.Prompt{SessionId: testSessionID, Gen: 1}, collector.sink)
+	cmd := sandboxws.Prompt{MessageId: "prompt-retried", SessionId: testSessionID, Gen: 1}
+	ts := newTurnState(cmd, collector.sink)
 	// Simulate "a recovery retry was already fully attempted for this
 	// turn" directly on ts -- the exact precondition
 	// resolveOverflowAction's own overflowActionAlreadyAttempted branch
@@ -104,6 +105,7 @@ func TestFinalizeOrRecoverFromOverflow_AlreadyAttempted_CarriesDiagnosticForward
 	a.finalizeOrRecoverFromOverflow(testSessionID, ts, outcome, err, time.Now())
 
 	final := lastExecutionComplete(t, collector.snapshot())
+	assertEndNamesPrompt(t, final, cmd.MessageId)
 	if final.Outcome != sandboxws.ExecutionCompleteOutcomeFailed {
 		t.Errorf("Outcome = %q, want %q", final.Outcome, sandboxws.ExecutionCompleteOutcomeFailed)
 	}
@@ -129,7 +131,8 @@ func TestAttemptCompactionRetry_ForceCompactionFails_CarriesDiagnosticForward(t 
 	t.Cleanup(a.Close)
 
 	collector := &eventCollector{}
-	ts := newTurnState(sandboxws.Prompt{SessionId: testSessionID, Gen: 1}, collector.sink)
+	cmd := sandboxws.Prompt{MessageId: "prompt-retried", SessionId: testSessionID, Gen: 1}
+	ts := newTurnState(cmd, collector.sink)
 
 	reason := "opencode: ContextOverflowError"
 	originalOutcome := turnOutcome{
@@ -141,6 +144,7 @@ func TestAttemptCompactionRetry_ForceCompactionFails_CarriesDiagnosticForward(t 
 	a.attemptCompactionRetry(context.Background(), testSessionID, ts, originalOutcome)
 
 	final := lastExecutionComplete(t, collector.snapshot())
+	assertEndNamesPrompt(t, final, cmd.MessageId)
 	if final.Outcome != sandboxws.ExecutionCompleteOutcomeFailed {
 		t.Errorf("Outcome = %q, want %q", final.Outcome, sandboxws.ExecutionCompleteOutcomeFailed)
 	}
@@ -163,7 +167,8 @@ func TestAttemptTransientRetry_BackoffInterrupted_CarriesDiagnosticForward(t *te
 	t.Cleanup(a.Close)
 
 	collector := &eventCollector{}
-	ts := newTurnState(sandboxws.Prompt{SessionId: testSessionID, Gen: 1}, collector.sink)
+	cmd := sandboxws.Prompt{MessageId: "prompt-retried", SessionId: testSessionID, Gen: 1}
+	ts := newTurnState(cmd, collector.sink)
 
 	reason := "opencode: APIError"
 	originalOutcome := turnOutcome{
@@ -180,6 +185,7 @@ func TestAttemptTransientRetry_BackoffInterrupted_CarriesDiagnosticForward(t *te
 	a.attemptTransientRetry(ctx, testSessionID, ts, originalOutcome)
 
 	final := lastExecutionComplete(t, collector.snapshot())
+	assertEndNamesPrompt(t, final, cmd.MessageId)
 	if final.Outcome != sandboxws.ExecutionCompleteOutcomeFailed {
 		t.Errorf("Outcome = %q, want %q", final.Outcome, sandboxws.ExecutionCompleteOutcomeFailed)
 	}

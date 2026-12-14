@@ -55,6 +55,7 @@ func TestStartTurn_ResolveSessionGenuineFailureEmitsFailedTerminalEvent(t *testi
 		t.Errorf("execution_complete.Outcome = %q, want %q (a genuine failure, not a cancellation)",
 			final.Outcome, sandboxws.ExecutionCompleteOutcomeFailed)
 	}
+	assertEndNamesPrompt(t, final, cmd.MessageId)
 }
 
 // TestStartTurn_PostPromptAsyncGenuineFailureEmitsFailedTerminalEvent:
@@ -111,6 +112,7 @@ func TestStartTurn_PostPromptAsyncGenuineFailureEmitsFailedTerminalEvent(t *test
 		t.Errorf("execution_complete.Outcome = %q, want %q (a genuine failure, not a cancellation)",
 			final.Outcome, sandboxws.ExecutionCompleteOutcomeFailed)
 	}
+	assertEndNamesPrompt(t, final, cmd.MessageId)
 }
 
 // TestStartTurn_NilModelOmitsWireModelField pins §7.3/A1: a request that

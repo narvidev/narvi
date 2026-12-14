@@ -113,7 +113,9 @@ type AgentRuntime interface {
 	// agent engine could never be reached at all (§3.3: "Stop/failure
 	// paths emit a synthetic execution_complete event so clients always
 	// see one terminal event per turn") — so the caller never needs its
-	// own separate synthetic-failure path. A non-nil returned error means
+	// own separate synthetic-failure path. That event names the prompt it
+	// ends, cmd.MessageId, in PromptMessageId (contracts 1.42.0), whatever
+	// its outcome; its own MessageId is a fresh id. A non-nil returned error means
 	// ctx was canceled before that could happen (an ordinary shutdown, not
 	// a wire-reportable failure); the caller may log it, but owes sink
 	// nothing further.

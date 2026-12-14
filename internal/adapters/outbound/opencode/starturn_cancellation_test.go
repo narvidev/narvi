@@ -43,6 +43,7 @@ func TestStartTurn_ResolveSessionCanceledEmitsCancelledTerminalEvent(t *testing.
 	}
 
 	assertSingleCancelledExecutionComplete(t, events())
+	assertEndNamesPrompt(t, lastExecutionComplete(t, events()), cmd.MessageId)
 }
 
 // TestStartTurn_PostPromptAsyncCanceledEmitsCancelledTerminalEvent covers
@@ -74,6 +75,7 @@ func TestStartTurn_PostPromptAsyncCanceledEmitsCancelledTerminalEvent(t *testing
 	}
 
 	assertSingleCancelledExecutionComplete(t, events())
+	assertEndNamesPrompt(t, lastExecutionComplete(t, events()), cmd.MessageId)
 }
 
 // TestStartTurn_WaitForTurnCtxDoneEmitsCancelledTerminalEvent covers path
@@ -133,6 +135,7 @@ func TestStartTurn_WaitForTurnCtxDoneEmitsCancelledTerminalEvent(t *testing.T) {
 	}
 
 	assertSingleCancelledExecutionComplete(t, collector.snapshot())
+	assertEndNamesPrompt(t, lastExecutionComplete(t, collector.snapshot()), cmd.MessageId)
 }
 
 // assertSingleCancelledExecutionComplete asserts events contains EXACTLY

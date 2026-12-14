@@ -94,7 +94,7 @@ func TestFinalizeByFallback_FetchFailureAlsoFinalizesAsFailed(t *testing.T) {
 	a := newDispatchTestAdapter(t)
 	sink, events := spyEventSink(t)
 
-	cmd := sandboxws.Prompt{SessionId: "sess-1", Gen: 1}
+	cmd := sandboxws.Prompt{MessageId: "prompt-silent-engine", SessionId: "sess-1", Gen: 1}
 	ts := newTurnState(cmd, sink)
 
 	// newDispatchTestAdapter points at an unreachable address
@@ -110,6 +110,7 @@ func TestFinalizeByFallback_FetchFailureAlsoFinalizesAsFailed(t *testing.T) {
 	if !ok {
 		t.Fatalf("events[0].Payload = %T, want sandboxws.ExecutionComplete", got[0].Payload)
 	}
+	assertEndNamesPrompt(t, final, cmd.MessageId)
 	if final.Outcome != sandboxws.ExecutionCompleteOutcomeFailed {
 		t.Errorf("execution_complete.Outcome = %q, want %q", final.Outcome, sandboxws.ExecutionCompleteOutcomeFailed)
 	}
