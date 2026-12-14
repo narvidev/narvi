@@ -34,7 +34,7 @@ func (f *testFixture) secondEngine(t *testing.T) *automation.Engine {
 	}
 	t.Cleanup(func() { _ = registry.Shutdown() })
 	engine, err := automation.NewEngine(f.automations, f.invocations, f.runs, f.sessions, f.turns, f.environments, narvipg.NewAuditLogStore(f.pool), f.pool, registry,
-		platform.DefaultTimeouts(), false, platform.RolloutModeOpen, narvipg.NewRepoSettingsStore(f.pool), narvipg.NewGitHubPRSessionStore(f.pool))
+		platform.DefaultTimeouts(), false, platform.RolloutModeOpen, narvipg.NewRepoSettingsStore(f.pool), narvipg.NewGitHubPRSessionStore(f.pool), narvipg.NewProviderCredentialStore(f.pool))
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
 	}

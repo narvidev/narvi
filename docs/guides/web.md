@@ -656,6 +656,42 @@ a maintainer gets `403` on those specifically, not a degraded response.
 {"name": "Revoke an automation's inbound webhook token", "route": "DELETE /api/automations/{automationID}/webhook-token"}
 ```
 
+Every run of an automation launches its session on the automation's
+runtime (technical plan §45.3), shown as a chip on its row and as
+`runtime` on every automation the API serves. A create may name it
+(`"runtime": "pi"`); naming none, or the deployment's default, stores the
+default as it is at creation, and a later change of the deployment's
+default moves no automation. The new-automation form offers the runtimes
+you may name, the default selected; anyone but an admin sees the default
+alone, read-only.
+
+```json narvi-command
+{"name": "List the runtimes you may name", "route": "GET /api/agent-runtimes"}
+```
+
+```json narvi-command
+{"name": "Set an automation's runtime", "route": "PUT /api/automations/{automationID}/runtime"}
+```
+
+The body is `{"runtime": "pi"}`. The change applies from the automation's
+next launch; a session already created, running or not, keeps its own.
+Each change is audited as `automation_runtime.set`, naming the runtime it
+replaced.
+
+**Negative: choosing a runtime, and a run its runtime cannot serve.**
+Naming a runtime other than the deployment's default, at creation or on
+the runtime route, is an admin's act: a maintainer gets `403` naming the
+runtime, before anything else about it is checked, and nothing is
+written. An unknown runtime, one this deployment does not offer (pi while
+`NARVI_PI_DEFAULT_MODEL` is unset), or one that cannot serve the
+automation's runs is refused with `422`. Before each run's session is
+created, its launch is checked against the automation's runtime and the
+credentials the target repository resolves; a run its runtime cannot
+serve fails with no session and its reason in the runs panel
+(`runtime_unknown`, `runtime_unconfigured`, `runtime_capability` or
+`runtime_model`), and the failure counts toward auto-pause like any
+other. A run launches on its automation's runtime whoever created it.
+
 **Intent classifier templates**
 
 ```json narvi-command

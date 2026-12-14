@@ -885,7 +885,11 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// Constructed here, alongside every other core store, so the engine
 	// below (and any future §8.4 trigger-evaluation caller) can share
 	// them rather than each constructing its own copy.
-	automationStore := postgres.NewAutomationStore(pool)
+	// WithRuntimeOffer (technical plan §45.3): the SAME offer the session
+	// store resolves sessions' runtimes through -- an automation's runtime
+	// is resolved against it when the automation is created or its runtime
+	// set, and every run's session is created on it.
+	automationStore := postgres.NewAutomationStore(pool).WithRuntimeOffer(runtimeOffer)
 	automationInvocationStore := postgres.NewAutomationInvocationStore(pool)
 	automationRunStore := postgres.NewAutomationRunStore(pool)
 
@@ -1290,6 +1294,10 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		sessionStore, turnStore, environmentStore, auditLogStore,
 		pool, registry, cfg.Timeouts, cfg.EpistemicCheckDefault,
 		cfg.RolloutMode, repoSettingsStore, githubPRSessionStore,
+		// providerCredentialStore (technical plan §45.3): what a run's
+		// launch check reads its target repository's credential kinds
+		// through, as delivery and the dispatch gate read them.
+		providerCredentialStore,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("construct automation engine: %w", err)
@@ -2917,6 +2925,25 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		// ActionManageAutomations above), audited as session_spend_cap.set in
 		// the write's own transaction; see httpapi/sessionspendcap.go.
 		r.Put("/{automationID}/session-spend-cap", httpapi.PutAutomationSessionSpendCap(pool, automationStore, automationRunStore, auditLogStore))
+		// runtime (technical plan §45.3, decision 14): the runtime the
+		// automation's runs launch on, from its next launch --
+		// ActionManageAutomations, plus ActionChooseAgentRuntime (admin
+		// only) to name one other than the deployment's default, audited
+		// as automation_runtime.set in the write's own transaction; see
+		// httpapi/automationruntime.go.
+		r.Put("/{automationID}/runtime", httpapi.PutAutomationRuntime(pool, automationStore, automationRunStore, auditLogStore))
+	})
+
+	// /api/agent-runtimes (technical plan §45.3, decision 16): the
+	// runtimes the signed-in caller may name when creating an automation
+	// or a session, and the deployment's default -- every offered runtime
+	// for an administrator, the default alone for anyone else -- read by
+	// the web's new-automation form. Behind auth.Middleware only, like
+	// GET /api/automations; runtimeOffer is the SAME offer the session and
+	// automation stores resolve through.
+	router.Route("/api/agent-runtimes", func(r chi.Router) {
+		r.Use(auth.Middleware(userSessionStore, userStore))
+		r.Get("/", httpapi.GetAgentRuntimes(runtimeOffer))
 	})
 
 	// /webhooks/automations/{automationID} (§8.4's own "webhook-

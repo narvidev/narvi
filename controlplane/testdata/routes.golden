@@ -21,6 +21,7 @@ GET /.well-known/oauth-authorization-server/oauth
 GET /.well-known/oauth-protected-resource/mcp
 GET /.well-known/openid-configuration
 GET /api/admin/shadow-compare
+GET /api/agent-runtimes
 GET /api/analytics
 GET /api/audit-log
 GET /api/automations
@@ -161,6 +162,7 @@ POST /webhooks/github
 POST /webhooks/linear
 POST /webhooks/slack
 POST /webhooks/slack/interactive
+PUT /api/automations/{automationID}/runtime
 PUT /api/automations/{automationID}/session-spend-cap
 PUT /api/cloud-identity-bindings/{bindingID}
 PUT /api/environments/{environmentID}/cloud-identity-bindings/{bindingID}

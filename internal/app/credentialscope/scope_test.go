@@ -2,7 +2,9 @@ package credentialscope
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -218,6 +220,42 @@ func TestLoad_EnvironmentAndMalformedRepos(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+// TestForUnattendedSession_ReadsAsLoadReadsTheRow: the scope an
+// automation's launch check reads before its run's session exists is the
+// one Load reads from the row the fan-out then inserts -- the repositories
+// in order, a URL that does not parse skipped, no environment, no creator,
+// neither child nor review -- so the kind the check reads is the kind
+// delivery later gives the sandbox.
+func TestForUnattendedSession_ReadsAsLoadReadsTheRow(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		urls []string
+	}{
+		{"one repository", []string{"https://github.com/acme/widgets"}},
+		{"primary first, a malformed URL skipped", []string{"https://github.com/acme/second", "not a url", "https://github.com/acme/first.git"}},
+		{"none", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repos := make([]map[string]any, len(tc.urls))
+			for i, u := range tc.urls {
+				repos[i] = map[string]any{"name": fmt.Sprint("r", i), "url": u, "branch": nil}
+			}
+			raw, err := json.Marshal(repos)
+			if err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := Load(context.Background(), &fakePRSessions{err: pgx.ErrNoRows}, sqlcgen.Session{Repos: raw})
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			got := ForUnattendedSession(tc.urls...)
+			if fmt.Sprint(got.RepoFullNames) != fmt.Sprint(loaded.RepoFullNames) || got.EnvironmentID != nil || got.Origin != loaded.Origin || got.UserID() != nil {
+				t.Fatalf("ForUnattendedSession = %+v, want what Load reads of the row: %+v", got, loaded)
+			}
+		})
+	}
+}
 
 // TestScope_CandidatesAndProviders runs one deployment (a global anthropic
 // key) and one creator's personal openai link through each kind: the

@@ -398,7 +398,7 @@ func CreateSession(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns *p
 		// choose learns nothing about the offer, and a key is never a way
 		// round the check; an MCP call reaches this same line, as the user
 		// who approved its client. Nothing is written on a refusal.
-		if !authorizeRuntimeChoice(w, r, sessions.RuntimeOffer(), req) {
+		if !authorizeRuntimeChoice(w, r, sessions.RuntimeOffer(), requestedRuntime(req), runtimeChoiceRemedyOmit) {
 			return
 		}
 

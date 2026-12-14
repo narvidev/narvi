@@ -10,6 +10,78 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.41.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §45.3 and §3.5, Step 211): `Automation.runtime`, a
+  required string with `Session.runtime`'s pattern
+  `^[a-z0-9](-?[a-z0-9]){0,31}$`: the agent runtime every run of the
+  automation launches its session on (`automations.agent_runtime`),
+  resolved when the automation is created and stored, never resolved
+  again at launch. Every `Automation` the platform serves carries it:
+  `POST /api/automations` (inside `CreateAutomationResponse`),
+  `GET /api/automations`, `GET /api/automations/{automationID}`,
+  `POST /api/automations/{automationID}/pause` and `/resume`,
+  `POST` and `DELETE /api/automations/{automationID}/webhook-token`
+  (inside `RotateAutomationWebhookTokenResponse` for the `POST`),
+  `PUT /api/automations/{automationID}/session-spend-cap`, and the new
+  `PUT /api/automations/{automationID}/runtime`. An automation created
+  before migration 000193 reads as `opencode`, the runtime its runs
+  launched on. A required property added to a platform-to-client
+  definition grades MINOR (COMPATIBILITY.md, row 3).
+- Added: `CreateAutomationRequest.runtime`, an optional string with the
+  same pattern (`POST /api/automations`). Absent means the deployment's
+  default as it is at creation; naming the default is the same. Naming
+  another runtime is an administrator's act: any other role (a
+  maintainer, who may otherwise create automations) is refused with 403
+  naming the runtime, before anything is written. An unknown runtime,
+  one the deployment does not offer (pi while `NARVI_PI_DEFAULT_MODEL` is
+  unset), or one that does not declare what every run needs or cannot run
+  its own default model is refused with 422, writing nothing. An optional
+  property added to a client-to-platform definition grades MINOR (row 2).
+- Added: `AutomationRun.failureReason`, optional, `string` or `null`, an
+  enum of `runtime_unknown`, `runtime_unconfigured`, `runtime_capability`
+  and `runtime_model` (`GET /api/automations/{automationID}/invocations`):
+  why a run failed before any session existed for it -- its automation's
+  launch check refused the runtime -- recorded on
+  `automation_runs.failure_reason` (migration 000194). Null or absent for
+  every other run. An OPEN enum, listed in `manifest.json`'s `openEnums`,
+  so later Steps add reasons as MINOR. An optional property added grades
+  MINOR (row 2).
+- Added: `UpdateAutomationRuntimeRequest` (`{"runtime": <name>}`, required,
+  the same pattern), the body of the new route
+  `PUT /api/automations/{automationID}/runtime`, which answers
+  `Automation`: the runtime the automation's runs launch on from its next
+  launch, a session already created keeping its own. Gated by
+  `authz.ActionManageAutomations`, and naming a runtime other than the
+  default is an administrator's act on top of it (403, before the runtime
+  is resolved); 422 as for creation; audited as `automation_runtime.set`
+  with the previous and the new runtime. A definition added grades MINOR
+  (row 32).
+- Added: `AgentRuntimesResponse` (`defaultRuntime`, and `runtimes`, the
+  runtimes the caller may name, sorted), the body of the new route
+  `GET /api/agent-runtimes`, readable by every signed-in role: an
+  administrator is told every runtime the deployment offers, anyone else
+  the default alone. The web's new-automation form reads it. A definition
+  added grades MINOR (row 32).
+- Changed (descriptions only): `CreateSessionRequest.runtime` now says an
+  automation creates its sessions on its own runtime, and
+  `AutomationRun`'s description no longer says a run carries no failure
+  reason.
+- No MCP tool changed: no tool reaches the automation routes, and
+  `tools.golden.json` is unchanged.
+
+### manifest.json
+
+- `openEnums` gains `AutomationRun/properties/failureReason`.
+
+### controlplane/testdata/routes.golden
+
+- Added `GET /api/agent-runtimes` and
+  `PUT /api/automations/{automationID}/runtime`. A route added grades
+  MINOR (row 41).
+
 ## [1.40.0]
 
 ### rest/v1/dtos.schema.json

@@ -1747,6 +1747,7 @@ type Automation struct {
 	ArtifactSummary          *string                     `json:"artifact_summary"`
 	CreatorUnauthorizedSince pgtype.Timestamptz          `json:"creator_unauthorized_since"`
 	SessionSpendCapUsd       pgtype.Numeric              `json:"session_spend_cap_usd"`
+	AgentRuntime             string                      `json:"agent_runtime"`
 }
 
 type AutomationInvocation struct {
@@ -1764,16 +1765,17 @@ type AutomationInvocation struct {
 }
 
 type AutomationRun struct {
-	ID           pgtype.UUID         `json:"id"`
-	InvocationID pgtype.UUID         `json:"invocation_id"`
-	AutomationID pgtype.UUID         `json:"automation_id"`
-	Target       []byte              `json:"target"`
-	SessionID    pgtype.UUID         `json:"session_id"`
-	Status       AutomationRunStatus `json:"status"`
-	StartedAt    pgtype.Timestamptz  `json:"started_at"`
-	RunningAt    pgtype.Timestamptz  `json:"running_at"`
-	CompletedAt  pgtype.Timestamptz  `json:"completed_at"`
-	CreatedAt    pgtype.Timestamptz  `json:"created_at"`
+	ID            pgtype.UUID         `json:"id"`
+	InvocationID  pgtype.UUID         `json:"invocation_id"`
+	AutomationID  pgtype.UUID         `json:"automation_id"`
+	Target        []byte              `json:"target"`
+	SessionID     pgtype.UUID         `json:"session_id"`
+	Status        AutomationRunStatus `json:"status"`
+	StartedAt     pgtype.Timestamptz  `json:"started_at"`
+	RunningAt     pgtype.Timestamptz  `json:"running_at"`
+	CompletedAt   pgtype.Timestamptz  `json:"completed_at"`
+	CreatedAt     pgtype.Timestamptz  `json:"created_at"`
+	FailureReason *string             `json:"failure_reason"`
 }
 
 type ChatgptLinkAttempt struct {

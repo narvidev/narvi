@@ -65,6 +65,52 @@ func (j *AcceptReviewVerdictRequest) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// GET /api/agent-runtimes's own response body (technical plan §45.3): the agent
+// runtimes the signed-in caller may name when creating an automation
+// (CreateAutomationRequest.runtime) or a session, and the deployment's default, so
+// a form can offer the choice. Readable by every signed-in role. An administrator
+// (authz.ActionChooseAgentRuntime) is told every runtime the deployment offers;
+// anyone else is told the default alone, since only an administrator may name
+// another -- a non-administrator learns nothing more about the offer here than a
+// refused create would tell them.
+type AgentRuntimesResponse struct {
+	// The runtime a session or automation naming none runs on
+	// (NARVI_AGENT_RUNTIME_DEFAULT).
+	DefaultRuntime string `json:"defaultRuntime" yaml:"defaultRuntime" mapstructure:"defaultRuntime"`
+
+	// The runtimes this caller may name, sorted by name, the default among them: for
+	// an administrator every runtime the deployment offers (pi only while
+	// NARVI_PI_DEFAULT_MODEL is set), for anyone else the default alone.
+	Runtimes []string `json:"runtimes" yaml:"runtimes" mapstructure:"runtimes"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *AgentRuntimesResponse) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["defaultRuntime"]; raw != nil && !ok {
+		return fmt.Errorf("field defaultRuntime in AgentRuntimesResponse: required")
+	}
+	if _, ok := raw["runtimes"]; raw != nil && !ok {
+		return fmt.Errorf("field runtimes in AgentRuntimesResponse: required")
+	}
+	type Plain AgentRuntimesResponse
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9](-?[a-z0-9]){0,31}$`, string(plain.DefaultRuntime)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "DefaultRuntime", `^[a-z0-9](-?[a-z0-9]){0,31}$`)
+	}
+	if plain.Runtimes != nil && len(plain.Runtimes) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "runtimes", 1)
+	}
+	*j = AgentRuntimesResponse(plain)
+	return nil
+}
+
 // 200 response body for POST
 // /api/sessions/:id/review/findings/:identityHash/apply-suggestion (§12.2 item 2).
 // On a repository whose outgoing changes are currently suppressed (platform shadow
@@ -413,6 +459,25 @@ type Automation struct {
 	// (succeeded/failed) run -- an honest "no runs yet", never a fabricated 0/0.
 	RunHealth *AutomationRunHealth `json:"runHealth,omitempty,omitzero" yaml:"runHealth,omitempty" mapstructure:"runHealth,omitempty"`
 
+	// The agent runtime every run of this automation launches its session on
+	// (technical plan §45.3 and §3.5, automations.agent_runtime): the runtime POST
+	// /api/automations named (CreateAutomationRequest.runtime, an administrator's
+	// choice when it is not the default), and otherwise the deployment's default
+	// runtime (NARVI_AGENT_RUNTIME_DEFAULT) at creation -- resolved then and stored,
+	// never resolved again at launch, so a later change of the deployment's default
+	// moves no automation. Changed only through PUT
+	// /api/automations/{automationID}/runtime (UpdateAutomationRuntimeRequest), from
+	// the next launch; a session already created keeps the runtime it recorded
+	// (Session.runtime). Before each run's session is created, its launch checks the
+	// runtime is one this release knows and this deployment offers, that it declares
+	// what the run needs, and that it can run the model the run will use with the
+	// credentials its target repository resolves; a refusal is a failed run with no
+	// session (AutomationRun.failureReason), counted as one strike. An automation
+	// created before migration 000193 reads as opencode, the runtime its runs
+	// launched on. A pattern, not an enum, as Session.runtime; this release's
+	// runtimes are opencode and pi.
+	Runtime string `json:"runtime" yaml:"runtime" mapstructure:"runtime"`
+
 	// Meaningful only when sandboxMockConfigured is true; null means the default
 	// "contracts/api".
 	SandboxContractsPath AutomationSandboxContractsPath `json:"sandboxContractsPath" yaml:"sandboxContractsPath" mapstructure:"sandboxContractsPath"`
@@ -719,17 +784,36 @@ func (j *AutomationReposElem) UnmarshalJSON(value []byte) error {
 // 'expandable invocation → runs rows'). target is a snapshot of
 // automation_invocations.targets' own per-run element, taken at invocation-fan-out
 // time (never re-derived from the parent automation's own, possibly since-changed,
-// repos list). Deliberately carries no failure-reason/artifact-summary text of its
-// own -- automation_runs has no such column (only automations.artifact_summary
-// does, one per CLOSED INVOCATION, already on the Automation DTO above); sessionId
-// is this row's own honest path to the real story (the linked session's
-// timeline/review view already renders it), never a fabricated one-line narrative.
+// repos list). Carries no artifact-summary text of its own (only
+// automations.artifact_summary does, one per CLOSED INVOCATION, already on the
+// Automation DTO above); sessionId is this row's own honest path to the real story
+// (the linked session's timeline/review view already renders it), never a
+// fabricated one-line narrative. A run that failed before any session existed
+// carries failureReason when the platform knows why.
 type AutomationRun struct {
 	// AutomationId corresponds to the JSON schema field "automationId".
 	AutomationId string `json:"automationId" yaml:"automationId" mapstructure:"automationId"`
 
 	// Null while status is starting/running.
 	CompletedAt AutomationRunCompletedAt `json:"completedAt" yaml:"completedAt" mapstructure:"completedAt"`
+
+	// Why this run failed before any session was created for it, when the platform
+	// knows (technical plan §3.5 and §45.3, automation_runs.failure_reason): its
+	// automation's launch check refused the automation's runtime (Automation.runtime)
+	// before any session or sandbox existed. runtime_unknown: not a runtime this
+	// release knows. runtime_unconfigured: a runtime this deployment does not offer
+	// (pi while NARVI_PI_DEFAULT_MODEL is unset). runtime_capability: the runtime
+	// does not declare what every run needs. runtime_model: the runtime cannot run
+	// the model the run would use -- its catalogue does not list it, it does not run
+	// its provider, or the credential the target repository resolves for that
+	// provider is of a kind it does not accept. Each such run is failed, its
+	// invocation fails, and the failure counts as one strike toward auto-pause. Null
+	// or absent for every other run: one that started a session (the session says
+	// what happened), and a launch failure no reason is recorded for (a run recorded
+	// before migration 000194 included). An OPEN enum (manifest.json's openEnums):
+	// later releases add reasons, and a consumer MUST tolerate a value it does not
+	// recognise.
+	FailureReason *AutomationRunFailureReason `json:"failureReason,omitempty,omitzero" yaml:"failureReason,omitempty" mapstructure:"failureReason,omitempty"`
 
 	// Id corresponds to the JSON schema field "id".
 	Id string `json:"id" yaml:"id" mapstructure:"id"`
@@ -759,6 +843,45 @@ type AutomationRun struct {
 
 // Null while status is starting/running.
 type AutomationRunCompletedAt = *time.Time
+
+type AutomationRunFailureReason struct {
+	Value interface{}
+}
+
+// MarshalJSON implements json.Marshaler.
+func (j *AutomationRunFailureReason) MarshalJSON() ([]byte, error) {
+	return json.Marshal(j.Value)
+}
+
+var enumValues_AutomationRunFailureReason = []interface{}{
+	"runtime_unknown",
+	"runtime_unconfigured",
+	"runtime_capability",
+	"runtime_model",
+	nil,
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *AutomationRunFailureReason) UnmarshalJSON(value []byte) error {
+	var v struct {
+		Value interface{}
+	}
+	if err := json.Unmarshal(value, &v.Value); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_AutomationRunFailureReason {
+		if reflect.DeepEqual(v.Value, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_AutomationRunFailureReason, v.Value)
+	}
+	*j = AutomationRunFailureReason(v)
+	return nil
+}
 
 // §12.2 item 4's own health-column success ratio ("12/12 ok", "47/48 ok") -- an
 // ALL-TIME count over automation_runs (postgres.AutomationRunStore.ListRunHealth),
@@ -1018,6 +1141,9 @@ func (j *Automation) UnmarshalJSON(value []byte) error {
 	if _, ok := raw["repos"]; raw != nil && !ok {
 		return fmt.Errorf("field repos in Automation: required")
 	}
+	if _, ok := raw["runtime"]; raw != nil && !ok {
+		return fmt.Errorf("field runtime in Automation: required")
+	}
 	if _, ok := raw["sandboxContractsPath"]; raw != nil && !ok {
 		return fmt.Errorf("field sandboxContractsPath in Automation: required")
 	}
@@ -1052,6 +1178,9 @@ func (j *Automation) UnmarshalJSON(value []byte) error {
 	}
 	if plain.Repos != nil && len(plain.Repos) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "repos", 1)
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9](-?[a-z0-9]){0,31}$`, string(plain.Runtime)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Runtime", `^[a-z0-9](-?[a-z0-9]){0,31}$`)
 	}
 	*j = Automation(plain)
 	return nil
@@ -2156,6 +2285,21 @@ type CreateAutomationRequest struct {
 	// Repos corresponds to the JSON schema field "repos".
 	Repos []AutomationReposElem `json:"repos" yaml:"repos" mapstructure:"repos"`
 
+	// Optional (technical plan §45.3). The agent runtime every run of the automation
+	// launches its session on, resolved here and stored (Automation.runtime). Absent
+	// means the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT) as it is
+	// now; naming the default is the same choice, and either needs no more than
+	// creating the automation does. Naming any other runtime is an administrator's
+	// act: any other role is refused with 403 naming the runtime, before anything is
+	// written and whether or not this deployment offers that runtime. A runtime this
+	// release does not know, or one this deployment does not offer (pi while
+	// NARVI_PI_DEFAULT_MODEL is unset), is refused with 422, as is one that does not
+	// declare what every run needs or cannot run the runtime's default model (its
+	// catalogue does not list it, or it does not run its provider). Nothing is
+	// written on any refusal. A pattern, not an enum, as Session.runtime; this
+	// release's runtimes are opencode and pi.
+	Runtime *string `json:"runtime,omitempty,omitzero" yaml:"runtime,omitempty" mapstructure:"runtime,omitempty"`
+
 	// Optional, like CreateSessionRequest.mockConfig -- presence (even as {}) means
 	// mock_configured=true for every run this automation fans out.
 	SandboxMockConfig *CreateAutomationRequestSandboxMockConfig `json:"sandboxMockConfig,omitempty,omitzero" yaml:"sandboxMockConfig,omitempty" mapstructure:"sandboxMockConfig,omitempty"`
@@ -2249,6 +2393,11 @@ func (j *CreateAutomationRequest) UnmarshalJSON(value []byte) error {
 	}
 	if plain.Repos != nil && len(plain.Repos) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "repos", 1)
+	}
+	if plain.Runtime != nil {
+		if matched, _ := regexp.MatchString(`^[a-z0-9](-?[a-z0-9]){0,31}$`, string(*plain.Runtime)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Runtime", `^[a-z0-9](-?[a-z0-9]){0,31}$`)
+		}
 	}
 	*j = CreateAutomationRequest(plain)
 	return nil
@@ -2701,9 +2850,10 @@ type CreateSessionRequest struct {
 	// run (its catalogue does not list it, or it does not run its provider); a
 	// plan-mode session naming no buildModelId has the runtime's default model
 	// checked in its place. Nothing is written on any refusal. Every other ingress
-	// surface (Slack, Linear, GitHub, automations, a sentinel fix) creates its
-	// sessions on the deployment's default. A pattern, not an enum, as
-	// Session.runtime; this release's runtimes are opencode and pi.
+	// surface (Slack, Linear, GitHub, a sentinel fix) creates its sessions on the
+	// deployment's default, and an automation on its own runtime
+	// (Automation.runtime). A pattern, not an enum, as Session.runtime; this
+	// release's runtimes are opencode and pi.
 	Runtime *string `json:"runtime,omitempty,omitzero" yaml:"runtime,omitempty" mapstructure:"runtime,omitempty"`
 
 	// A closed subset of Postgres session_spawn_source: the sources an ingress
@@ -16480,6 +16630,47 @@ func (j *UpdateAutoRetriggerReviewToggleRequest) UnmarshalJSON(value []byte) err
 		return err
 	}
 	*j = UpdateAutoRetriggerReviewToggleRequest(plain)
+	return nil
+}
+
+// Request body for PUT /api/automations/{automationID}/runtime (technical plan
+// §45.3, decision 14): sets the agent runtime an automation's runs launch their
+// sessions on, from its next launch; a session already created, running or not,
+// keeps the runtime it recorded. Gated by authz.ActionManageAutomations (admin or
+// maintainer), and naming a runtime other than the deployment's default is an
+// administrator's act on top of it (authz.ActionChooseAgentRuntime): any other
+// role is refused with 403 naming the runtime, before the runtime is resolved. A
+// runtime this release does not know, one this deployment does not offer, or one
+// that does not declare what every run needs or cannot run its default model is
+// refused with 422. Nothing is written on any refusal; otherwise the change and
+// its automation_runtime.set audit row, naming the previous and the new runtime,
+// commit together, and the route answers the automation (Automation).
+type UpdateAutomationRuntimeRequest struct {
+	// The runtime to launch on, required: naming the deployment's default is how an
+	// automation returns to it, and needs no more than authz.ActionManageAutomations.
+	// A pattern, not an enum, as Automation.runtime; this release's runtimes are
+	// opencode and pi.
+	Runtime string `json:"runtime" yaml:"runtime" mapstructure:"runtime"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *UpdateAutomationRuntimeRequest) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["runtime"]; raw != nil && !ok {
+		return fmt.Errorf("field runtime in UpdateAutomationRuntimeRequest: required")
+	}
+	type Plain UpdateAutomationRuntimeRequest
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9](-?[a-z0-9]){0,31}$`, string(plain.Runtime)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Runtime", `^[a-z0-9](-?[a-z0-9]){0,31}$`)
+	}
+	*j = UpdateAutomationRuntimeRequest(plain)
 	return nil
 }
 

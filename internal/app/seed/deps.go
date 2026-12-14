@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 )
 
 // Deps bundles every store/config value Run needs. Built once by
@@ -59,13 +60,20 @@ type Deps struct {
 // literal purely so cmd/control-plane/seed.go reads as one call, mirroring
 // this codebase's own NewXStore constructor convention throughout
 // internal/adapters/outbound/postgres.
-func NewDeps(pool *pgxpool.Pool, tokenEncryptionKey []byte, initialAdminEmails []string) Deps {
+//
+// runtimeOffer is platform.Config.RuntimeOffer, the deployment's agent
+// runtimes and default (technical plan §45.3): a seeded automation records
+// the deployment's default runtime as it is when it is seeded, exactly as
+// one created through POST /api/automations naming none does, never the
+// built-in default over a configured one. Required, so no seed can build
+// its automation store without it.
+func NewDeps(pool *pgxpool.Pool, tokenEncryptionKey []byte, initialAdminEmails []string, runtimeOffer agentruntime.Offer) Deps {
 	return Deps{
 		Pool:               pool,
 		Users:              postgres.NewUserStore(pool),
 		Identities:         postgres.NewIdentityStore(pool),
 		Secrets:            postgres.NewSandboxSecretStore(pool),
-		Automations:        postgres.NewAutomationStore(pool),
+		Automations:        postgres.NewAutomationStore(pool).WithRuntimeOffer(runtimeOffer),
 		RepoSettings:       postgres.NewRepoSettingsStore(pool),
 		AuditLog:           postgres.NewAuditLogStore(pool),
 		Sandboxes:          postgres.NewSandboxStore(pool),

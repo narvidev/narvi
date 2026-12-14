@@ -186,7 +186,7 @@ export interface CreateSessionRequest {
     allowlist: string[];
   } | null;
   /**
-   * Optional (technical plan §45.3). The agent runtime the session runs on, resolved once here and never changed (Session.runtime). Absent means the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT); naming the default is the same choice, and either needs no more than creating the session does. Naming any other runtime is an administrator's act: POST /api/sessions refuses it to any other role with 403, before anything is written and whether or not this deployment offers that runtime. A runtime this release does not know, or one this deployment does not offer (pi while NARVI_PI_DEFAULT_MODEL is unset), is refused with 422, as is a request the runtime cannot serve: plan mode on a runtime that does not declare plan_mode, or a modelId or buildModelId it cannot run (its catalogue does not list it, or it does not run its provider); a plan-mode session naming no buildModelId has the runtime's default model checked in its place. Nothing is written on any refusal. Every other ingress surface (Slack, Linear, GitHub, automations, a sentinel fix) creates its sessions on the deployment's default. A pattern, not an enum, as Session.runtime; this release's runtimes are opencode and pi.
+   * Optional (technical plan §45.3). The agent runtime the session runs on, resolved once here and never changed (Session.runtime). Absent means the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT); naming the default is the same choice, and either needs no more than creating the session does. Naming any other runtime is an administrator's act: POST /api/sessions refuses it to any other role with 403, before anything is written and whether or not this deployment offers that runtime. A runtime this release does not know, or one this deployment does not offer (pi while NARVI_PI_DEFAULT_MODEL is unset), is refused with 422, as is a request the runtime cannot serve: plan mode on a runtime that does not declare plan_mode, or a modelId or buildModelId it cannot run (its catalogue does not list it, or it does not run its provider); a plan-mode session naming no buildModelId has the runtime's default model checked in its place. Nothing is written on any refusal. Every other ingress surface (Slack, Linear, GitHub, a sentinel fix) creates its sessions on the deployment's default, and an automation on its own runtime (Automation.runtime). A pattern, not an enum, as Session.runtime; this release's runtimes are opencode and pi.
    */
   runtime?: string;
 }
@@ -1385,6 +1385,36 @@ export interface UpdateSessionSpendCapRequest {
   capUsd: number | null;
 }
 /**
+ * Request body for PUT /api/automations/{automationID}/runtime (technical plan §45.3, decision 14): sets the agent runtime an automation's runs launch their sessions on, from its next launch; a session already created, running or not, keeps the runtime it recorded. Gated by authz.ActionManageAutomations (admin or maintainer), and naming a runtime other than the deployment's default is an administrator's act on top of it (authz.ActionChooseAgentRuntime): any other role is refused with 403 naming the runtime, before the runtime is resolved. A runtime this release does not know, one this deployment does not offer, or one that does not declare what every run needs or cannot run its default model is refused with 422. Nothing is written on any refusal; otherwise the change and its automation_runtime.set audit row, naming the previous and the new runtime, commit together, and the route answers the automation (Automation).
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "UpdateAutomationRuntimeRequest".
+ */
+export interface UpdateAutomationRuntimeRequest {
+  /**
+   * The runtime to launch on, required: naming the deployment's default is how an automation returns to it, and needs no more than authz.ActionManageAutomations. A pattern, not an enum, as Automation.runtime; this release's runtimes are opencode and pi.
+   */
+  runtime: string;
+}
+/**
+ * GET /api/agent-runtimes's own response body (technical plan §45.3): the agent runtimes the signed-in caller may name when creating an automation (CreateAutomationRequest.runtime) or a session, and the deployment's default, so a form can offer the choice. Readable by every signed-in role. An administrator (authz.ActionChooseAgentRuntime) is told every runtime the deployment offers; anyone else is told the default alone, since only an administrator may name another -- a non-administrator learns nothing more about the offer here than a refused create would tell them.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "AgentRuntimesResponse".
+ */
+export interface AgentRuntimesResponse {
+  /**
+   * The runtime a session or automation naming none runs on (NARVI_AGENT_RUNTIME_DEFAULT).
+   */
+  defaultRuntime: string;
+  /**
+   * The runtimes this caller may name, sorted by name, the default among them: for an administrator every runtime the deployment offers (pi only while NARVI_PI_DEFAULT_MODEL is set), for anyone else the default alone.
+   *
+   * @minItems 1
+   */
+  runtimes: [string, ...string[]];
+}
+/**
  * GET /api/repos/{owner}/{repo}/review-analytics response body (§21.1) -- the three analytics rollups named in that section's own scope, each bounded to platform.Timeouts.ReviewVerdictAnalyticsWindow (never an unbounded scan) and carrying its OWN independent 'not yet computed' sentinel: 'a repo with a real 0% dismiss rate and a repo with no data yet must never render identically' (§21.1). §26.4, §26.5 adds a fourth rollup, digestContestationRatePercent -- the 'digest precision (contestation rate)' KPI that section names, the SAME 'own independent not-yet-computed sentinel' discipline as the original three. Gated by the existing authz.ActionViewAnalytics (§13.3 row 1) -- every role including viewer.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
@@ -1706,6 +1736,10 @@ export interface Automation {
    */
   sessionSpendCapUsd: number | null;
   /**
+   * The agent runtime every run of this automation launches its session on (technical plan §45.3 and §3.5, automations.agent_runtime): the runtime POST /api/automations named (CreateAutomationRequest.runtime, an administrator's choice when it is not the default), and otherwise the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT) at creation -- resolved then and stored, never resolved again at launch, so a later change of the deployment's default moves no automation. Changed only through PUT /api/automations/{automationID}/runtime (UpdateAutomationRuntimeRequest), from the next launch; a session already created keeps the runtime it recorded (Session.runtime). Before each run's session is created, its launch checks the runtime is one this release knows and this deployment offers, that it declares what the run needs, and that it can run the model the run will use with the credentials its target repository resolves; a refusal is a failed run with no session (AutomationRun.failureReason), counted as one strike. An automation created before migration 000193 reads as opencode, the runtime its runs launched on. A pattern, not an enum, as Session.runtime; this release's runtimes are opencode and pi.
+   */
+  runtime: string;
+  /**
    * §12.2 item 4's own health-column success ratio ("12/12 ok", "47/48 ok") -- an ALL-TIME count over automation_runs (postgres.AutomationRunStore.ListRunHealth), computed fresh on every read, never a persisted counter. Null when this automation has never had a terminal (succeeded/failed) run -- an honest "no runs yet", never a fabricated 0/0.
    */
   runHealth?: {
@@ -1753,6 +1787,10 @@ export interface CreateAutomationRequest {
    * Optional -- absent/empty means no per-automation env vars.
    */
   envVars?: AutomationEnvVarElem[];
+  /**
+   * Optional (technical plan §45.3). The agent runtime every run of the automation launches its session on, resolved here and stored (Automation.runtime). Absent means the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT) as it is now; naming the default is the same choice, and either needs no more than creating the automation does. Naming any other runtime is an administrator's act: any other role is refused with 403 naming the runtime, before anything is written and whether or not this deployment offers that runtime. A runtime this release does not know, or one this deployment does not offer (pi while NARVI_PI_DEFAULT_MODEL is unset), is refused with 422, as is one that does not declare what every run needs or cannot run the runtime's default model (its catalogue does not list it, or it does not run its provider). Nothing is written on any refusal. A pattern, not an enum, as Session.runtime; this release's runtimes are opencode and pi.
+   */
+  runtime?: string;
 }
 /**
  * 201 response body for POST /api/automations.
@@ -1790,7 +1828,7 @@ export interface ListAutomationsResponse {
   automations: Automation[];
 }
 /**
- * One automation_runs row's own REST wire shape (migrations/000053_automation_runs.up.sql, §3.5/§8.4). Returned nested under AutomationInvocation.runs by GET /api/automations/{automationID}/invocations (the automations UI, §12.2 item 4, mockups.html's own Automations view: 'expandable invocation → runs rows'). target is a snapshot of automation_invocations.targets' own per-run element, taken at invocation-fan-out time (never re-derived from the parent automation's own, possibly since-changed, repos list). Deliberately carries no failure-reason/artifact-summary text of its own -- automation_runs has no such column (only automations.artifact_summary does, one per CLOSED INVOCATION, already on the Automation DTO above); sessionId is this row's own honest path to the real story (the linked session's timeline/review view already renders it), never a fabricated one-line narrative.
+ * One automation_runs row's own REST wire shape (migrations/000053_automation_runs.up.sql, §3.5/§8.4). Returned nested under AutomationInvocation.runs by GET /api/automations/{automationID}/invocations (the automations UI, §12.2 item 4, mockups.html's own Automations view: 'expandable invocation → runs rows'). target is a snapshot of automation_invocations.targets' own per-run element, taken at invocation-fan-out time (never re-derived from the parent automation's own, possibly since-changed, repos list). Carries no artifact-summary text of its own (only automations.artifact_summary does, one per CLOSED INVOCATION, already on the Automation DTO above); sessionId is this row's own honest path to the real story (the linked session's timeline/review view already renders it), never a fabricated one-line narrative. A run that failed before any session existed carries failureReason when the platform knows why.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "AutomationRun".
@@ -1817,6 +1855,10 @@ export interface AutomationRun {
    * Null while status is starting/running.
    */
   completedAt: string | null;
+  /**
+   * Why this run failed before any session was created for it, when the platform knows (technical plan §3.5 and §45.3, automation_runs.failure_reason): its automation's launch check refused the automation's runtime (Automation.runtime) before any session or sandbox existed. runtime_unknown: not a runtime this release knows. runtime_unconfigured: a runtime this deployment does not offer (pi while NARVI_PI_DEFAULT_MODEL is unset). runtime_capability: the runtime does not declare what every run needs. runtime_model: the runtime cannot run the model the run would use -- its catalogue does not list it, it does not run its provider, or the credential the target repository resolves for that provider is of a kind it does not accept. Each such run is failed, its invocation fails, and the failure counts as one strike toward auto-pause. Null or absent for every other run: one that started a session (the session says what happened), and a launch failure no reason is recorded for (a run recorded before migration 000194 included). An OPEN enum (manifest.json's openEnums): later releases add reasons, and a consumer MUST tolerate a value it does not recognise.
+   */
+  failureReason?: 'runtime_unknown' | 'runtime_unconfigured' | 'runtime_capability' | 'runtime_model' | null;
 }
 /**
  * One automation_invocations row's own REST wire shape (migrations/000052_automation_invocations.up.sql, §3.5/§8.4), WITH its own runs nested (see AutomationRun above) -- returned by GET /api/automations/{automationID}/invocations, newest first, bounded (ListInvocationsForAutomation's own LIMIT, mirroring ListPlansResponse's own 'a session's own plan history is expected to stay small' precedent one level up: an automation's own MOST RECENT invocation history, not an unbounded full archive).
