@@ -156,24 +156,46 @@ func TestCheckPricedStep(t *testing.T) {
 }
 
 // TestCatalogPriced reads the pinned catalogue as checkPricedStep's caller
-// does: a model with an input or an output price above zero is priced; one
-// listed at zero for both, one under another provider, and one not listed
-// are not.
+// does: a model with an input or an output price above zero is priced --
+// an input price alone is enough -- and one listed at zero for both, one
+// asked for under a provider that does not list it, and one not listed
+// are not. The cases are drawn from the catalogue itself, so the test
+// names no model and holds as the snapshot is refreshed, as long as it
+// keeps one model of each kind.
 func TestCatalogPriced(t *testing.T) {
 	t.Parallel()
+	type ref struct{ provider, model string }
+	var both, inputOnly, none *ref
+	for _, p := range modelcatalog.Catalog() {
+		for _, m := range p.Models {
+			r := &ref{p.ID, m.ID}
+			switch {
+			case both == nil && m.Cost.Input > 0 && m.Cost.Output > 0:
+				both = r
+			case inputOnly == nil && m.Cost.Input > 0 && m.Cost.Output <= 0:
+				inputOnly = r
+			case none == nil && m.Cost.Input <= 0 && m.Cost.Output <= 0:
+				none = r
+			}
+		}
+	}
+	if both == nil || inputOnly == nil || none == nil {
+		t.Fatalf("the pinned catalogue lacks a model priced on both sides (%v), on its input alone (%v) or on neither (%v): the cases below need one of each", both, inputOnly, none)
+	}
 	cases := []struct {
+		name            string
 		provider, model string
 		want            bool
 	}{
-		{"openai", "gpt-5.4", true},
-		{"google", "gemini-embedding-001", true}, // an input price alone
-		{"google", "gemma-4-31b-it", false},      // listed at zero for both
-		{"openai", "gemma-4-31b-it", false},      // another provider's model
-		{"openai", "no-such-model", false},       // not listed
+		{"priced on both sides", both.provider, both.model, true},
+		{"priced on its input alone", inputOnly.provider, inputOnly.model, true},
+		{"listed at zero for both", none.provider, none.model, false},
+		{"a priced model under a provider that does not list it", "no-such-provider", both.model, false},
+		{"not listed", both.provider, "no-such-model", false},
 	}
 	for _, tc := range cases {
 		if got := catalogPriced(tc.provider, tc.model); got != tc.want {
-			t.Errorf("catalogPriced(%q, %q) = %v, want %v", tc.provider, tc.model, got, tc.want)
+			t.Errorf("%s: catalogPriced(%q, %q) = %v, want %v", tc.name, tc.provider, tc.model, got, tc.want)
 		}
 	}
 }
