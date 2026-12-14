@@ -799,6 +799,7 @@ func TestCompactionRetry_RetryAlsoOverflowsFinalizesFailedExactlyOnce(t *testing
 	}
 
 	final := lastExecutionComplete(t, collector.snapshot())
+	assertEndNamesPrompt(t, final, cmd.MessageId)
 	if final.Outcome != sandboxws.ExecutionCompleteOutcomeFailed {
 		t.Errorf("execution_complete.Outcome = %q, want %q", final.Outcome, sandboxws.ExecutionCompleteOutcomeFailed)
 	}
@@ -874,6 +875,7 @@ func TestCompactionRetry_ForceCompactionFails(t *testing.T) {
 	}
 
 	final := lastExecutionComplete(t, collector.snapshot())
+	assertEndNamesPrompt(t, final, cmd.MessageId)
 	if final.Outcome != sandboxws.ExecutionCompleteOutcomeFailed {
 		t.Errorf("execution_complete.Outcome = %q, want %q", final.Outcome, sandboxws.ExecutionCompleteOutcomeFailed)
 	}
@@ -1563,6 +1565,7 @@ func TestCompactionRetry_FallbackAbandonsWhenRetryFullyCompletesDuringFetch(t *t
 	}
 
 	final := lastExecutionComplete(t, collector.snapshot())
+	assertEndNamesPrompt(t, final, cmd.MessageId)
 	if final.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
 		reason := "<nil>"
 		if final.Reason != nil {
@@ -1937,6 +1940,7 @@ func TestCompactionRetry_StopDuringCompactionAbortsRetry(t *testing.T) {
 	}
 
 	final := lastExecutionComplete(t, collector.snapshot())
+	assertEndNamesPrompt(t, final, cmd.MessageId)
 	if final.Outcome != sandboxws.ExecutionCompleteOutcomeCancelled {
 		reason := "<nil>"
 		if final.Reason != nil {
@@ -2044,6 +2048,7 @@ func TestCompactionRetry_StopDuringRetryDispatchAbortsRedispatchedPrompt(t *test
 	}
 
 	final := lastExecutionComplete(t, collector.snapshot())
+	assertEndNamesPrompt(t, final, cmd.MessageId)
 	if final.Outcome != sandboxws.ExecutionCompleteOutcomeCancelled {
 		reason := "<nil>"
 		if final.Reason != nil {
@@ -2142,6 +2147,7 @@ func TestCompactionRetry_RetryPostPromptAsyncFails(t *testing.T) {
 	}
 
 	final := lastExecutionComplete(t, collector.snapshot())
+	assertEndNamesPrompt(t, final, cmd.MessageId)
 	if final.Outcome != sandboxws.ExecutionCompleteOutcomeFailed {
 		t.Errorf("execution_complete.Outcome = %q, want %q", final.Outcome, sandboxws.ExecutionCompleteOutcomeFailed)
 	}
@@ -2860,6 +2866,7 @@ func TestCompactionRetry_SilentRetryStillFinalizesViaFallback(t *testing.T) {
 	elapsed := time.Since(started)
 
 	final := lastExecutionComplete(t, collector.snapshot())
+	assertEndNamesPrompt(t, final, cmd.MessageId)
 	reason := "<nil>"
 	if final.Reason != nil {
 		reason = *final.Reason

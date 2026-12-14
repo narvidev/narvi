@@ -57,6 +57,45 @@ func TestDecodeExecutionComplete_AnyInterruptionValueKeepsTheFrame(t *testing.T)
 	}
 }
 
+// TestDecodeExecutionComplete_KeepsPromptMessageId pins that the control
+// plane's own decode of an end strips only its interruption: the prompt the
+// end names (contracts 1.42.0, technical plan §6.1) comes through it, an
+// interrupted end's included, and an end from an agent built before that
+// release, which lacks the key, still decodes, with no prompt named.
+func TestDecodeExecutionComplete_KeepsPromptMessageId(t *testing.T) {
+	t.Parallel()
+	const base = `"type":"execution_complete","messageId":"m1","sessionId":"s","gen":2,"ackId":"execution_complete:m1","outcome":"cancelled","reason":"opencode: turn context canceled before completion"`
+	const promptID = "6f0c2a8e-3d5b-4c1e-9a7f-2b8d4e6a1c3f"
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want *string
+	}{
+		{name: "named", raw: `{` + base + `,"promptMessageId":"` + promptID + `"}`, want: strPtr(promptID)},
+		{name: "named, beside an interruption", raw: `{` + base + `,"interruption":"sandbox_stopping","promptMessageId":"` + promptID + `"}`, want: strPtr(promptID)},
+		{name: "named, beside an interruption this release does not know", raw: `{` + base + `,"promptMessageId":"` + promptID + `","interruption":"sandbox_lifetime"}`, want: strPtr(promptID)},
+		{name: "absent, an agent built before 1.42.0", raw: `{` + base + `}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := decodeExecutionComplete(json.RawMessage(tc.raw))
+			if err != nil {
+				t.Fatalf("decodeExecutionComplete(%s): %v, want the frame decoded", tc.raw, err)
+			}
+			if !reflect.DeepEqual(got.PromptMessageId, tc.want) {
+				t.Errorf("decodeExecutionComplete(%s).PromptMessageId = %v, want %v", tc.raw, derefOr(got.PromptMessageId), derefOr(tc.want))
+			}
+		})
+	}
+}
+
+func derefOr(p *string) string {
+	if p == nil {
+		return "<nil>"
+	}
+	return *p
+}
+
 // TestReportedInterruption pins how the control plane reads an
 // execution_complete's interruption (technical plan §35.4): on its own,
 // leniently, any non-empty string counting -- a value a later release

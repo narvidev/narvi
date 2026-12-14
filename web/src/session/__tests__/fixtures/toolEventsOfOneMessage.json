@@ -159,6 +159,7 @@
       "gen": 1,
       "messageId": "execution_complete-1",
       "outcome": "completed",
+      "promptMessageId": "prompt-1",
       "reason": null,
       "sessionId": "00000000-0000-4000-8000-000000000001",
       "type": "execution_complete"
