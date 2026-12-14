@@ -69,6 +69,22 @@ func TestCostByRuntime_SumsToTheCostTile(t *testing.T) {
 			want:   []cost{{"", 5}},
 			wantOK: true,
 		},
+		// Equal spend: the order is the same on every read, a runtime's
+		// name breaking the tie and the unrecorded bucket last. Seeded
+		// against that order. MUTATION TEST: make the query's tie-break
+		// "runtime_name ASC NULLS FIRST", or drop it, and re-run.
+		{
+			name:   "a runtime and the unrecorded bucket at equal spend",
+			turns:  []cost{{"", 4}, {"pi", 4}},
+			want:   []cost{{"pi", 4}, {"", 4}},
+			wantOK: true,
+		},
+		{
+			name:   "two runtimes at equal spend",
+			turns:  []cost{{"pi", 4}, {"opencode", 4}},
+			want:   []cost{{"opencode", 4}, {"pi", 4}},
+			wantOK: true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newTestRig(t)

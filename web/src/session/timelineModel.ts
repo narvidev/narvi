@@ -174,7 +174,10 @@ export interface TurnNode {
    * agent built before it): never a key guessed from the turn's receipts
    * or its rank. The live turn's is the promptMessageId of the last prompt
    * receipt folded into it, so a resent turn joins on its last prompt, not
-   * its first; null until one arrives.
+   * its first; null until one arrives. Null too, until its end, for a card
+   * opened after the control plane ended a turn its agent had received, on
+   * the same generation: that agent may still be running, its late events
+   * in this card, and the receipt in it the next turn's.
    */
   turnRef: TurnRef | null
 }
@@ -246,6 +249,16 @@ export function buildTimelineModel(events: readonly EventEnvelope[]): TimelineMo
   // later prompt under way: the agent's receipt of a prompt, and the `ready`
   // of a new generation.
   let endedByControlPlane: TurnNode | null = null
+  // True once the control plane ended a turn its agent had received (a
+  // synthetic end not marked `"delivered": false`), until a new generation's
+  // `ready`. That agent may still be running (turn_deadline does not stop it,
+  // and the next turn goes to the same sandbox), so its late events open a
+  // card while the next turn's receipt arrives: no receipt then names a card
+  // for certain. A card takes its key from its own end alone, and a receipt
+  // names none -- the line absent while the turn runs, never another turn's.
+  // The gen fence drops every later event of the old agent, so a new
+  // generation ends it.
+  let receiptsNameNoCard = false
   // The highest generation a `ready` in the log has named so far.
   let latestReadyGen: number | null = null
   // Per-turn correlation state -- reset every time a new turn opens
@@ -285,8 +298,11 @@ export function buildTimelineModel(events: readonly EventEnvelope[]): TimelineMo
 
   // A prompt receipt names the prompt of the open turn -- the last receipt
   // wins, so a re-send to another sandbox replaces the first send's -- or,
-  // with no turn open, of the turn the next turn-scoped event opens.
+  // with no turn open, of the turn the next turn-scoped event opens; none
+  // while an agent the control plane cut may still be running
+  // (receiptsNameNoCard).
   function notePromptReceipt(promptMessageId: string): void {
+    if (receiptsNameNoCard) return
     if (currentTurn !== null) currentTurn.turnRef = { messageId: promptMessageId }
     else pendingPromptMessageId = promptMessageId
   }
@@ -395,6 +411,7 @@ export function buildTimelineModel(events: readonly EventEnvelope[]): TimelineMo
       if (gen !== null && (latestReadyGen === null || gen > latestReadyGen)) {
         latestReadyGen = gen
         endedByControlPlane = null
+        receiptsNameNoCard = false
       }
       continue
     }
@@ -408,7 +425,9 @@ export function buildTimelineModel(events: readonly EventEnvelope[]): TimelineMo
     //
     // The receipt also names the live turn's prompt (TurnNode.turnRef): the
     // open turn's, a re-send to another sandbox replacing the first send's;
-    // with no turn open, the next turn's. The turn's end replaces it.
+    // with no turn open, the next turn's; none while an agent the control
+    // plane cut may still be running (receiptsNameNoCard). The turn's end
+    // replaces it.
     const receipt = asPromptReceived(event)
     if (receipt !== null) {
       endedByControlPlane = null
@@ -644,6 +663,7 @@ export function buildTimelineModel(events: readonly EventEnvelope[]): TimelineMo
       settleUnattachedSubTasks(turn)
       currentTurn = null // the NEXT turn-scoped event (if any) starts fresh
       endedByControlPlane = turnEnd.synthetic ? turn : null
+      if (turnEnd.synthetic && turnEnd.delivered) receiptsNameNoCard = true
       continue
     }
     // Every other recognized/unrecognized type (heartbeat, git_sync,

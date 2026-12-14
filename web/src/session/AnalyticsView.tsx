@@ -124,6 +124,23 @@ function NotAvailableTile({ label, detail }: { label: string; detail?: string })
 }
 
 /**
+ * costBreakdownMissing is what a cost breakdown (by model, by runtime) says
+ * when it has no bars, naming a reason only when it is known. The breakdowns
+ * and the Cost tile read the same costed turns in the same window, so they
+ * find turns together: a breakdown absent from the answer comes from a
+ * control plane that predates it; one not computed beside a Cost tile that
+ * is, failed its own read; one not computed beside a tile that is not
+ * either says what the tile says. Neither read tells a failure from an
+ * empty window: when every cost read fails at once, the tile and the
+ * breakdowns all say no costed turns.
+ */
+function costBreakdownMissing(computed: boolean | undefined, costComputed: boolean): string {
+  if (computed === undefined) return 'Not available -- this control plane does not report it.'
+  if (costComputed) return "Not available -- couldn't load this breakdown."
+  return 'Not available yet -- no costed turns in this window.'
+}
+
+/**
  * FindingOutcomesChart is the "Review finding outcomes" KPI tile, pure and
  * presentational so it renders from a ReviewAnalytics value alone. §26.6's
  * amendment: findingOutcomes leaves out the counter-review additions the
@@ -508,7 +525,7 @@ export function PlatformAnalyticsBody({ data }: { data: PlatformAnalytics }) {
         <div className="chart">
           <h4>Cost by model</h4>
           <p className="ch">{lookbackDaysLabel(data.windowDays)}</p>
-          {!data.costByModelComputed && <p className="notavailable">Not available yet -- no costed turns in this window.</p>}
+          {!data.costByModelComputed && <p className="notavailable">{costBreakdownMissing(data.costByModelComputed, data.costComputed)}</p>}
           {data.costByModelComputed && data.costByModel && data.costByModel.length > 0 && (
             <div className="hbars">
               {data.costByModel.map((m) => (
@@ -532,12 +549,18 @@ export function PlatformAnalyticsBody({ data }: { data: PlatformAnalytics }) {
         <div className="chart">
           <h4>Cost by runtime</h4>
           <p className="ch">{lookbackDaysLabel(data.windowDays)}</p>
-          {!data.costByRuntimeComputed && <p className="notavailable">Not available yet -- no costed turns in this window.</p>}
+          {!data.costByRuntimeComputed && <p className="notavailable">{costBreakdownMissing(data.costByRuntimeComputed, data.costComputed)}</p>}
           {data.costByRuntimeComputed && data.costByRuntime && data.costByRuntime.length > 0 && (
             <div className="hbars">
               {data.costByRuntime.map((r) => (
                 <div className="hbar" key={r.runtimeName ?? ''}>
-                  <span className="hl">{r.runtimeName ?? 'not recorded'}</span>
+                  {r.runtimeName === null ? (
+                    <span className="hl" style={{ color: 'var(--faint)' }}>
+                      not recorded
+                    </span>
+                  ) : (
+                    <span className="hl">{r.runtimeName}</span>
+                  )}
                   <span className="track">
                     <span className="fill" style={{ width: `${(r.totalUsd / maxRuntimeCost) * 100}%` }} />
                   </span>

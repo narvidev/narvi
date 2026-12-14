@@ -10,9 +10,11 @@
 package controlplane
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -87,6 +89,50 @@ func turnsReadOffer(t *testing.T, model string) agentruntime.Offer {
 	return offer
 }
 
+// newestTurnIDs is the ids of sessionID's newest n turns, oldest first: by
+// created_at, a tie broken by id, compared as Postgres compares a uuid
+// (its 16 bytes in order). Read whole and ordered here, apart from the
+// query under test.
+func newestTurnIDs(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID, n int) []string {
+	t.Helper()
+	rows, err := pool.Query(ctx, `SELECT id, created_at FROM turns WHERE session_id = $1`, sessionID)
+	if err != nil {
+		t.Fatalf("read turns: %v", err)
+	}
+	defer rows.Close()
+	type key struct {
+		id pgtype.UUID
+		at time.Time
+	}
+	var all []key
+	for rows.Next() {
+		var k key
+		var at pgtype.Timestamptz
+		if err := rows.Scan(&k.id, &at); err != nil {
+			t.Fatalf("scan turn: %v", err)
+		}
+		k.at = at.Time
+		all = append(all, k)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read turns: %v", err)
+	}
+	slices.SortFunc(all, func(a, b key) int {
+		if c := a.at.Compare(b.at); c != 0 {
+			return c
+		}
+		return bytes.Compare(a.id.Bytes[:], b.id.Bytes[:])
+	})
+	if len(all) > n {
+		all = all[len(all)-n:]
+	}
+	ids := make([]string, len(all))
+	for i, k := range all {
+		ids[i] = k.id.String()
+	}
+	return ids
+}
+
 // TestListSessionTurns_RuntimeReadableAfterTheFact is the runtime choice's
 // exit E3 (technical plan §45.3): in a pi session since ended, a turn
 // dispatched on pi reads pi and its pinned version, a turn refused at
@@ -156,36 +202,56 @@ func TestListSessionTurns_RuntimeReadableAfterTheFact(t *testing.T) {
 	})
 
 	// The bound: past MaxTurnsListed the newest turns are served, oldest
-	// first, and truncated says some were left out.
+	// first, and truncated says some were left out; a session of exactly
+	// MaxTurnsListed turns is served whole. Turns one transaction creates
+	// share its now(), so "newest" breaks a tie on created_at by id: the
+	// oldest turns here share one created_at, and the cut falls among them.
+	// MUTATION TEST: order the query's inner subquery ascending, drop its
+	// "id DESC" tie-break, or compute truncated as len(rows) >= limit, and
+	// re-run -- the served turns, or truncated, are wrong.
 	t.Run("bound", func(t *testing.T) {
-		long := createTurnsReadSession(ctx, t, pool, offer, agentruntime.Pi, admin.ID)
-		base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-		if _, err := pool.Exec(ctx, `INSERT INTO turns (session_id, status, created_at)
-			SELECT $1, 'completed', $2::timestamptz + make_interval(secs => i) FROM generate_series(0, $3::int) AS i`,
-			long, base, platform.MaxTurnsListed); err != nil {
-			t.Fatalf("insert %d turns: %v", platform.MaxTurnsListed+1, err)
-		}
-		status, got := serveJSON(t, app.Router, http.MethodGet, "/api/sessions/"+long.String()+"/turns", "", adminCookie)
-		if status != http.StatusOK {
-			t.Fatalf("status %d, want 200", status)
-		}
-		listed, _ := got["turns"].([]any)
-		if len(listed) != platform.MaxTurnsListed || got["truncated"] != true {
-			t.Fatalf("%d turns, truncated %v; want %d, truncated", len(listed), got["truncated"], platform.MaxTurnsListed)
-		}
-		createdAt := func(i int) time.Time {
-			turn, _ := listed[i].(map[string]any)
-			raw, _ := turn["createdAt"].(string)
-			at, err := time.Parse(time.RFC3339Nano, raw)
-			if err != nil {
-				t.Fatalf("turn %d createdAt %q: %v", i, raw, err)
-			}
-			return at
-		}
-		wantFirst := base.Add(time.Second)
-		wantLast := base.Add(time.Duration(platform.MaxTurnsListed) * time.Second)
-		if !createdAt(0).Equal(wantFirst) || !createdAt(len(listed)-1).Equal(wantLast) {
-			t.Fatalf("served %v to %v, want %s to %s: the newest, oldest first", createdAt(0), createdAt(len(listed)-1), wantFirst, wantLast)
+		for _, tc := range []struct {
+			name          string
+			total, tied   int
+			wantTruncated bool
+		}{
+			{name: "past_the_bound", total: platform.MaxTurnsListed + 10, tied: 20, wantTruncated: true},
+			{name: "at_the_bound", total: platform.MaxTurnsListed, tied: 20, wantTruncated: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				long := createTurnsReadSession(ctx, t, pool, offer, agentruntime.Pi, admin.ID)
+				base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+				// The first `tied` turns at base, the rest one second apart after it.
+				if _, err := pool.Exec(ctx, `INSERT INTO turns (session_id, status, created_at)
+					SELECT $1, 'completed', $2::timestamptz + make_interval(secs => CASE WHEN i < $3::int THEN 0 ELSE i END)
+					FROM generate_series(0, $4::int - 1) AS i`,
+					long, base, tc.tied, tc.total); err != nil {
+					t.Fatalf("insert %d turns: %v", tc.total, err)
+				}
+				want := newestTurnIDs(ctx, t, pool, long, platform.MaxTurnsListed)
+
+				status, got := serveJSON(t, app.Router, http.MethodGet, "/api/sessions/"+long.String()+"/turns", "", adminCookie)
+				if status != http.StatusOK {
+					t.Fatalf("status %d, want 200", status)
+				}
+				listed, _ := got["turns"].([]any)
+				served := make([]string, len(listed))
+				for i, raw := range listed {
+					turn, _ := raw.(map[string]any)
+					served[i], _ = turn["id"].(string)
+				}
+				if got["truncated"] != tc.wantTruncated {
+					t.Fatalf("truncated %v, want %v", got["truncated"], tc.wantTruncated)
+				}
+				if len(served) != len(want) {
+					t.Fatalf("%d turns served, want %d", len(served), len(want))
+				}
+				for i := range want {
+					if served[i] != want[i] {
+						t.Fatalf("turn %d served is %s, want %s: the newest %d by created_at then id, oldest first", i, served[i], want[i], len(want))
+					}
+				}
+			})
 		}
 	})
 

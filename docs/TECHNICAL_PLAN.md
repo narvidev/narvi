@@ -11916,7 +11916,11 @@ end or the `promptMessageId` the agent's `execution_complete` names (sandbox-ws,
 ran, which is the turn's `dispatched_message_id`); the live turn by the `promptMessageId` of the last
 prompt receipt folded into it, so a resent turn joins on its last prompt. Neither a turn's rank nor its
 receipts stand in for its end: an agent built before its end named the prompt leaves that turn without
-a line. Each card shows one quiet line, "pi 1.8.0 · P/m · high" (runtime and version, model, effort,
+a line. Once the control plane has ended a turn its agent received (a synthetic end not marked
+`"delivered": false`), that agent may still be running (`turn_deadline` does not stop it) while the next
+turn goes to the same sandbox: its late events open a card as the next turn's receipt arrives, so until
+a new generation's `ready` fences it off, no receipt keys a card and each card takes its key from its
+own end. A line is absent while such a turn runs, never another turn's. Each card shows one quiet line, "pi 1.8.0 · P/m · high" (runtime and version, model, effort,
 a null part left out), "runtime not recorded" for a turn dispatched with none, and nothing for a turn
 never dispatched. The timeline refreshes the read, one request, whenever a card gains or changes its
 key or the live turn ends. `PlatformAnalytics.costByRuntime` groups the

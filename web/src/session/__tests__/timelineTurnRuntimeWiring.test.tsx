@@ -42,9 +42,12 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
 
 // The log the stream holds: turn 1 sent once and ended by its agent,
 // naming its prompt; turn 2 sent twice, to two sandboxes, and ended by the
-// agent that ran the second; turn 3 ended by the control plane; turn 4
-// ended by an agent built before its end named the prompt; turn 5, live,
-// sent twice, its second receipt in.
+// agent that ran the second; turn 3 ended by the control plane; turn 4, on
+// another runtime and so a new generation's sandbox, ended by an agent built
+// before its end named the prompt; turn 5, live, sent twice, its second
+// receipt in. Without the new generation, turn 3's agent could still be
+// running and no receipt would key a card (timelineModel.ts,
+// receiptsNameNoCard).
 const LOG = vi.hoisted(() => {
   let id = 0
   const env = (type: string, payload: unknown) => ({ id: ++id, type, payload, createdAt: '2026-12-14T09:00:00Z' })
@@ -61,6 +64,7 @@ const LOG = vi.hoisted(() => {
     env('execution_complete', { messageId: 'end-2', outcome: 'completed', reason: null, promptMessageId: 'p2b' }),
     call('c4'),
     env('execution_complete', { turn_id: 't3', synthetic: true, dispatched: true, reason: 'timeout' }),
+    env('ready', { messageId: 'ready-2', gen: 2 }),
     receipt('p4'),
     call('c5'),
     env('execution_complete', { messageId: 'end-4', outcome: 'completed', reason: null }),

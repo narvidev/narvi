@@ -21,6 +21,9 @@ const call = (callId: string) => env('tool_call', { messageId: `m-${callId}`, ca
 const agentEnd = (promptMessageId?: string) =>
   env('execution_complete', { messageId: `end-${nextId}`, outcome: 'completed', reason: null, ...(promptMessageId === undefined ? {} : { promptMessageId }) })
 const syntheticEnd = (turnId: string) => env('execution_complete', { turn_id: turnId, synthetic: true, dispatched: true, reason: 'timeout' })
+const undeliveredEnd = (turnId: string) =>
+  env('execution_complete', { turn_id: turnId, synthetic: true, dispatched: true, delivered: false, reason: 'prompt not delivered' })
+const ready = (gen: number) => env('ready', { messageId: `ready-${nextId}`, gen })
 
 function sessionTurn(over: Partial<SessionTurn>): SessionTurn {
   return {
@@ -83,11 +86,82 @@ describe('TurnNode.turnRef -- the key a turn card joins the turns read on', () =
     },
     {
       name: 'a prompt that never reached the sandbox: its card carries the synthetic end\'s turn id',
-      events: [env('execution_complete', { turn_id: 't9', synthetic: true, dispatched: true, delivered: false, reason: 'prompt not delivered' })],
+      events: [undeliveredEnd('t9')],
       refs: [{ turnId: 't9' }],
+    },
+    {
+      // MUTATION TEST: leave pendingPromptMessageId set when a card takes it
+      // and re-run -- the second card, opened with no receipt of its own,
+      // carries the first turn's key.
+      name: 'a receipt keys one card: a card opened with no receipt of its own has no key',
+      events: [receipt('p1'), call('c1'), agentEnd('p1'), call('c2')],
+      refs: [{ messageId: 'p1' }, null],
+    },
+    {
+      name: 'cut agent: a receipt after the control plane ended a received turn keys no card, the late call\'s first',
+      events: [receipt('pA'), call('a1'), syntheticEnd('tA'), receipt('pB'), call('a2')],
+      refs: [{ turnId: 'tA' }, null],
+    },
+    {
+      // MUTATION TEST: let notePromptReceipt write onto the open card while
+      // receiptsNameNoCard is set and re-run -- the card holding a2 carries pB.
+      name: 'cut agent: a receipt arriving inside the card the late call opened names it not',
+      events: [receipt('pA'), call('a1'), syntheticEnd('tA'), call('a2'), receipt('pB'), call('b1')],
+      refs: [{ turnId: 'tA' }, null],
+    },
+    {
+      name: 'cut agent: a card keeps the key its own end gives it',
+      events: [receipt('pA'), call('a1'), syntheticEnd('tA'), receipt('pB'), call('a2'), agentEnd('pA'), call('b1'), agentEnd('pB')],
+      refs: [{ turnId: 'tA' }, { messageId: 'pA' }, { messageId: 'pB' }],
+    },
+    {
+      // MUTATION TEST: drop the reset at a new generation's `ready` and
+      // re-run -- the next turn's card stays without a key while it runs.
+      name: 'cut agent: a new generation fences the old agent off, and its receipts key cards again',
+      events: [receipt('pA'), call('a1'), syntheticEnd('tA'), ready(2), receipt('pB'), call('b1')],
+      refs: [{ turnId: 'tA' }, { messageId: 'pB' }],
+    },
+    {
+      name: 'cut agent: a reconnect of the same generation fences nothing off',
+      events: [ready(1), receipt('pA'), call('a1'), syntheticEnd('tA'), ready(1), receipt('pB'), call('b1')],
+      refs: [{ turnId: 'tA' }, null],
+    },
+    {
+      // MUTATION TEST: set receiptsNameNoCard on every synthetic end and
+      // re-run -- the next turn's card stays without a key, though the
+      // ended turn's agent never ran.
+      name: 'a turn that never reached its agent leaves no agent running: the next receipt keys its card',
+      events: [receipt('pA'), call('a1'), undeliveredEnd('tA'), receipt('pB'), call('b1')],
+      refs: [{ turnId: 'tA' }, { messageId: 'pB' }],
     },
   ])('$name', ({ events, refs }) => {
     expect(buildTimelineModel(events).turns.map((turn) => turn.turnRef)).toEqual(refs)
+  })
+
+  // A turn_deadline ends turn A while its agent keeps running; B is
+  // dispatched to the same sandbox and acknowledged, A's agent sends a late
+  // call, then its own end, then B runs. At every point of the log, a card
+  // with a line shows the line of the turn whose events it holds (a1, a2:
+  // A; b1: B), or none: never another turn's.
+  it.each([
+    { name: 'the agent end names its prompt', aEnd: () => agentEnd('pA') },
+    { name: 'an agent built before the end named its prompt', aEnd: () => agentEnd() },
+  ])('cut agent, $name: no card ever shows another turn\'s line', ({ aEnd }) => {
+    const deadlineEnd = env('execution_complete', { turn_id: 'tA', synthetic: true, dispatched: true, reason: 'turn_deadline' })
+    const log = [receipt('pA'), call('a1'), deadlineEnd, receipt('pB'), call('a2'), aEnd(), call('b1'), agentEnd('pB')]
+    const lookup = indexSessionTurns([
+      sessionTurn({ id: 'tA', dispatchedMessageId: 'pA', modelId: 'model-a', effort: 'high' }),
+      sessionTurn({ id: 'tB', dispatchedMessageId: 'pB', modelId: 'model-b', effort: 'low' }),
+    ])
+    const ownerOf = { a: 'tA', b: 'tB' } as const
+    for (let n = 1; n <= log.length; n++) {
+      for (const card of buildTimelineModel(log.slice(0, n)).turns) {
+        const owners = new Set(card.steps.flatMap((step) => step.toolCalls.map((c) => ownerOf[c.callId[0] as 'a' | 'b'])))
+        const shown = lookup(card.turnRef)
+        if (shown === null) continue
+        expect({ prefix: n, owners: [...owners] }).toEqual({ prefix: n, owners: [shown.id] })
+      }
+    }
   })
 })
 

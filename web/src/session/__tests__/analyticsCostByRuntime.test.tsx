@@ -54,17 +54,23 @@ function renderRoute(data: PlatformAnalytics): string {
   )
 }
 
-// The block's own markup: from its heading to the next chart.
-function costByRuntimeBlock(html: string): string {
-  const start = html.indexOf('<h4>Cost by runtime</h4>')
+// A chart's own markup: from its heading to the next chart.
+function chartBlock(html: string, heading: string): string {
+  const start = html.indexOf(`<h4>${heading}</h4>`)
   expect(start).toBeGreaterThan(-1)
   const end = html.indexOf('<div class="chart">', start)
   return html.slice(start, end === -1 ? undefined : end)
 }
+const costByRuntimeBlock = (html: string) => chartBlock(html, 'Cost by runtime')
 
 // Each bar's label and amount, in order.
 function bars(block: string): string[] {
-  return [...block.matchAll(/<span class="hl">([^<]*)<\/span>.*?<span class="hv">([^<]*)<\/span>/g)].map((m) => `${m[1]} ${m[2]}`)
+  return [...block.matchAll(/<span class="hl"[^>]*>([^<]*)<\/span>.*?<span class="hv">([^<]*)<\/span>/g)].map((m) => `${m[1]} ${m[2]}`)
+}
+
+// What a chart says in place of its bars.
+function missing(block: string): string | null {
+  return /<p class="notavailable">([^<]*)<\/p>/.exec(block)?.[1] ?? null
 }
 
 describe('the analytics route -- Cost by runtime', () => {
@@ -84,12 +90,52 @@ describe('the analytics route -- Cost by runtime', () => {
     expect(html.slice(model, runtime)).toContain('anthropic/claude-sonnet-5')
   })
 
-  // MUTATION TEST: read costByModelComputed instead of costByRuntimeComputed
-  // and re-run -- the block draws nothing instead of saying why.
-  it('says "not available yet" when no turn was costed in the window', () => {
-    const data = { ...(JSON.parse(RESPONSE) as PlatformAnalytics), costByRuntimeComputed: false, costByRuntime: null }
-    const block = costByRuntimeBlock(renderRoute(data))
-    expect(block).toContain('Not available yet -- no costed turns in this window.')
-    expect(bars(block)).toEqual([])
+  it('draws the "not recorded" label faint, as the mockup does, and a runtime\'s in the label colour', () => {
+    const block = costByRuntimeBlock(renderRoute(JSON.parse(RESPONSE) as PlatformAnalytics))
+    expect(block).toContain('<span class="hl" style="color:var(--faint)">not recorded</span>')
+    expect(block).toContain('<span class="hl">opencode</span>')
+  })
+
+  // The three cost reads find costed turns together (same window, same
+  // filter), so a breakdown's missing bars are explained by the Cost tile
+  // beside it. MUTATION TEST: say "no costed turns" whenever a breakdown is
+  // not computed and re-run -- a failed read, or an older control plane,
+  // claims an empty window beside a Cost tile of $16.00.
+  const NO_COST = { costComputed: false, costTotalUsd: null, costMedianPerSessionUsd: null, costSampleSize: 0 }
+  it.each([
+    {
+      name: 'nothing costed in the window: both breakdowns say so, as the Cost tile does',
+      over: { ...NO_COST, costByModelComputed: false, costByModel: null, costByRuntimeComputed: false, costByRuntime: null },
+      model: 'Not available yet -- no costed turns in this window.',
+      runtime: 'Not available yet -- no costed turns in this window.',
+    },
+    {
+      name: 'the runtime read failed beside a costed window: no reason it cannot vouch for',
+      over: { costByRuntimeComputed: false, costByRuntime: null },
+      model: null,
+      runtime: "Not available -- couldn&#x27;t load this breakdown.",
+    },
+    {
+      name: 'the model read failed beside a costed window: the same',
+      over: { costByModelComputed: false, costByModel: null },
+      model: "Not available -- couldn&#x27;t load this breakdown.",
+      runtime: null,
+    },
+    {
+      name: 'a control plane that predates costByRuntime: the field is absent',
+      over: { costByRuntimeComputed: undefined, costByRuntime: undefined },
+      model: null,
+      runtime: 'Not available -- this control plane does not report it.',
+    },
+  ])('$name', ({ over, model, runtime }) => {
+    const served = JSON.parse(RESPONSE) as Record<string, unknown>
+    for (const [key, value] of Object.entries(over)) {
+      if (value === undefined) delete served[key]
+      else served[key] = value
+    }
+    const html = renderRoute(served as unknown as PlatformAnalytics)
+    expect(missing(chartBlock(html, 'Cost by model'))).toBe(model)
+    expect(missing(costByRuntimeBlock(html))).toBe(runtime)
+    if (runtime !== null) expect(bars(costByRuntimeBlock(html))).toEqual([])
   })
 })

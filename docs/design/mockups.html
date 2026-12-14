@@ -2828,7 +2828,9 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         never "not reported": an older session reads as the runtime it actually ran on. Each turn of the timeline carries one
         quiet line saying what ran it: runtime and version, model, effort, a part left out when the turn named none. A turn
         dispatched before turns recorded their runtime reads "runtime not recorded", never a runtime guessed for it, and a turn
-        that never ran shows no line: its failure card already says why.</p></div>
+        never dispatched shows no line: its failure card already says why. A turn dispatched whose prompt never reached its
+        sandbox keeps its line, what its dispatch chose. A line is never another turn's: after a turn ended past its deadline,
+        whose agent may still be running, the next turns on that sandbox show theirs once they end.</p></div>
     </div>
 
     <h2>Session sharing</h2>

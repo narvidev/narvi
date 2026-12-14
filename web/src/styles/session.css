@@ -413,7 +413,7 @@
   font-family: var(--mono);
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
-  padding: 0 var(--space-2) var(--space-3);
+  padding: 0 var(--space-1) var(--space-3);
 }
 .fold {
   color: var(--accent);
