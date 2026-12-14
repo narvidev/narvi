@@ -24,6 +24,10 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   step with no input or output tokens records. `SessionOutcome.lastRun.costUsd`
   says the same of a run, and `ShadowLedgerSummary.llmSpendComputed` says
   a turn whose every step was unpriced is not a priced turn.
+- `narvi_get_session_result` publishes `SessionOutcome` in its output
+  schema, bundled from this `$def`, so `lastRun.costUsd`'s description
+  changes there too (`internal/adapters/inbound/mcp/testdata/
+  tools.golden.json`); no other tool changed.
 - No field, type, enum value or requiredness changed. A description
   grades PATCH (row 35).
 
