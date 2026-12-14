@@ -1,5 +1,49 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <defs>
+    <linearGradient id="mark-light-outL" x1="128.0" y1="32.39" x2="42.25" y2="223.6" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="48%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="mark-light-outR" x1="128.0" y1="32.39" x2="213.75" y2="223.6" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="52%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#0B0F17"/>
+    </linearGradient>
+    <linearGradient id="mark-light-inL" x1="128.0" y1="56.41" x2="67.25" y2="202.85" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#64748B"/>
+      <stop offset="50%" stop-color="#475569"/>
+      <stop offset="100%" stop-color="#334155"/>
+    </linearGradient>
+    <linearGradient id="mark-light-inR" x1="128.0" y1="56.41" x2="188.75" y2="202.85" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#94A3B8"/>
+      <stop offset="55%" stop-color="#64748B"/>
+      <stop offset="100%" stop-color="#475569"/>
+    </linearGradient>
+    <linearGradient id="mark-light-footL" x1="70.25" y1="194.6" x2="42.25" y2="223.6" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#475569"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="mark-light-footR" x1="185.75" y1="194.6" x2="213.75" y2="223.6" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#64748B"/>
+      <stop offset="100%" stop-color="#0B0F17"/>
+    </linearGradient>
+    <linearGradient id="mark-light-star" x1="128.0" y1="107.85" x2="128.0" y2="190.85" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="mark-light-wm" x1="0" y1="0" x2="0" y2="51" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0B0F17"/>
+    </linearGradient>
+  </defs>
   <rect width="256" height="256" fill="#F8FAFC"/>
-  <path d="M 64 212 L 64 108 A 64.0 64.0 0 0 1 192 108 L 192 212 L 170.5 212 L 170.5 108 L 161.32 81.56 L 142.92 65.5 L 113.08 65.5 L 94.68 81.56 L 85.5 108 L 85.5 212 Z" fill="#0B0F17"/>
-  <path d="M 128 85 Q 132.39 103.61 151 108 Q 132.39 112.39 128 131 Q 123.61 112.39 105 108 Q 123.61 103.61 128 85 Z" fill="#0284C7"/>
+  <path d="M 128.0 32.39 L 74.38 69.5 A 74.55 74.55 0 0 0 42.25 130.8 L 42.25 223.6 L 62.0 194.6 L 62.0 130.8 A 54.8 54.8 0 0 1 85.62 85.74 L 128.0 56.41 Z" fill="url(#mark-light-outL)"/>
+  <path d="M 128.0 32.39 L 181.62 69.5 A 74.55 74.55 0 0 1 213.75 130.8 L 213.75 223.6 L 194.0 194.6 L 194.0 130.8 A 54.8 54.8 0 0 0 170.38 85.74 L 128.0 56.41 Z" fill="url(#mark-light-outR)"/>
+  <path d="M 128.0 56.41 L 85.62 85.74 A 54.8 54.8 0 0 0 62.0 130.8 L 62.0 194.6 L 78.0 202.85 L 78.0 130.8 A 38.8 38.8 0 0 1 94.72 98.89 L 128.0 75.86 Z" fill="url(#mark-light-inL)"/>
+  <path d="M 128.0 56.41 L 170.38 85.74 A 54.8 54.8 0 0 1 194.0 130.8 L 194.0 194.6 L 178.0 202.85 L 178.0 130.8 A 38.8 38.8 0 0 0 161.28 98.89 L 128.0 75.86 Z" fill="url(#mark-light-inR)"/>
+  <path d="M 42.25 223.6 L 62.0 194.6 L 78.0 202.85 Z" fill="url(#mark-light-footL)"/>
+  <path d="M 213.75 223.6 L 194.0 194.6 L 178.0 202.85 Z" fill="url(#mark-light-footR)"/>
+  <path d="M 128.0 107.85 Q 134.43 142.5 164.75 149.35 Q 134.43 156.2 128.0 190.85 Q 121.57 156.2 91.25 149.35 Q 121.57 142.5 128.0 107.85 Z" fill="url(#mark-light-star)"/>
+  <path d="M 128.0 128.85 Q 131.67 145.86 145.5 149.35 Q 131.67 152.84 128.0 169.85 Q 124.33 152.84 110.5 149.35 Q 124.33 145.86 128.0 128.85 Z" fill="#BAE6FD"/>
 </svg>

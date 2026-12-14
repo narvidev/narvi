@@ -91,12 +91,39 @@ body {
   background: var(--surface);
 }
 
-/* The v2 logo (components/brand/NarviLogo.tsx), here and on the sign-in
+/* The logo (components/brand/NarviLogo.tsx), here and on the sign-in
    card: a block box, so an inline svg's baseline gap never shifts it off
    its flex row's center, and never shrunk by its row. */
 .narvi-logo {
   display: block;
   flex: none;
+}
+
+/* The logo carries the brand kit's two drawings; exactly one shows, keyed
+   on the same four states as tokens.css: light by default, dark under a
+   dark OS, and an explicit data-theme winning in both directions. */
+.narvi-logo-dark {
+  display: none;
+}
+@media (prefers-color-scheme: dark) {
+  .narvi-logo-light {
+    display: none;
+  }
+  .narvi-logo-dark {
+    display: inline;
+  }
+}
+:root[data-theme='light'] .narvi-logo-light {
+  display: inline;
+}
+:root[data-theme='light'] .narvi-logo-dark {
+  display: none;
+}
+:root[data-theme='dark'] .narvi-logo-light {
+  display: none;
+}
+:root[data-theme='dark'] .narvi-logo-dark {
+  display: inline;
 }
 
 /* header-nav-link (Step 85): the shell's own minimal, honest placeholder
