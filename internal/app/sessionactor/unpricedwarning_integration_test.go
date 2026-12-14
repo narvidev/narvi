@@ -18,6 +18,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/turnguard"
 	"github.com/narvidev/narvi/internal/domain/sessionguard"
+	"github.com/narvidev/narvi/internal/platform"
 )
 
 // This file is technical plan §40.1's fourth item as the session actor
@@ -34,11 +35,29 @@ import (
 // ends without a verdict is followed by an automatic reminder turn (§36.2),
 // which would take prompts this file counts.
 type unpricedWarningRig struct {
-	pool       *pgxpool.Pool
-	sessionID  pgtype.UUID
-	automation pgtype.UUID
-	commander  *fakeSendCommander
-	actor      *Actor
+	pool        *pgxpool.Pool
+	sessionID   pgtype.UUID
+	automation  pgtype.UUID
+	commander   *fakeSendCommander
+	broadcaster *lockedBroadcaster
+	actor       *Actor
+}
+
+// countMessageID counts the payloads b recorded (sandboxstatus_integration_test.go's
+// lockedBroadcaster) whose messageId is id.
+func (b *lockedBroadcaster) countMessageID(id string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := 0
+	for _, p := range b.payloads {
+		var env struct {
+			MessageID string `json:"messageId"`
+		}
+		if json.Unmarshal([]byte(p), &env) == nil && env.MessageID == id {
+			n++
+		}
+	}
+	return n
 }
 
 // newUnpricedWarningRig builds the rig, the automation's cap at limit (""
@@ -59,13 +78,17 @@ func newUnpricedWarningRig(ctx context.Context, t *testing.T, limit string) unpr
 	}
 	seedReadySandbox(ctx, t, pool, sessionID)
 	commander := &fakeSendCommander{}
-	r := newDispatchTestRegistry(t, ctx, pool, nil, commander)
+	broadcaster := &lockedBroadcaster{}
+	r, err := NewRegistry(ctx, pool, platform.DefaultTimeouts(), broadcaster, commander, nil, "http://localhost:8080", nil, nil, "", nil, false)
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
 	t.Cleanup(func() { _ = r.Shutdown() })
 	a, err := r.GetOrSpawn(ctx, sessionID)
 	if err != nil {
 		t.Fatalf("GetOrSpawn: %v", err)
 	}
-	rig := unpricedWarningRig{pool: pool, sessionID: sessionID, automation: automationID, commander: commander, actor: a}
+	rig := unpricedWarningRig{pool: pool, sessionID: sessionID, automation: automationID, commander: commander, broadcaster: broadcaster, actor: a}
 	if limit != "" {
 		rig.setCap(ctx, t, limit)
 	}
@@ -175,6 +198,19 @@ func (r unpricedWarningRig) warnings(ctx context.Context, t *testing.T) (atID, a
 	return atID, all, outbox
 }
 
+// warningRowVersion is the unpriced warning's row id and xmin: an upsert
+// of the row, even one that changes nothing, writes a new version with a
+// new xmin.
+func (r unpricedWarningRig) warningRowVersion(ctx context.Context, t *testing.T) string {
+	t.Helper()
+	var version string
+	if err := r.pool.QueryRow(ctx, `SELECT id::text || '/' || xmin::text FROM events WHERE session_id = $1 AND message_id = $2`,
+		r.sessionID, turnguard.UnpricedWarningMessageID(r.sessionID.Bytes)).Scan(&version); err != nil {
+		t.Fatalf("read the unpriced warning's row: %v", err)
+	}
+	return version
+}
+
 // unpricedSteps counts the session's unpriced step rows.
 func (r unpricedWarningRig) unpricedSteps(ctx context.Context, t *testing.T) int {
 	t.Helper()
@@ -185,7 +221,9 @@ func (r unpricedWarningRig) unpricedSteps(ctx context.Context, t *testing.T) int
 // record unpriced steps -- OpenCode's shape and pi's, two turns' worth --
 // across three dispatches, its cap raised before the third, is told once:
 // one warning, at the per-session id, written by the first turn's first
-// unpriced step, with the text that
+// unpriced step and broadcast to the session's live subscribers then, and
+// never again; its row is never written again either -- each later
+// admission and unpriced step finds it and writes nothing -- with the text that
 // holds whatever made a step unpriced; no notice; and every turn
 // dispatched, none refused or ended.
 func TestUnpricedSpend_CappedSessionWarnedOnce(t *testing.T) {
@@ -200,6 +238,9 @@ func TestUnpricedSpend_CappedSessionWarnedOnce(t *testing.T) {
 	if atID, _, _ := r.warnings(ctx, t); atID != 1 {
 		t.Fatalf("after the first turn's first unpriced step: %d warnings at the unpriced id, want 1 (the step tells it)", atID)
 	}
+	unpricedID := turnguard.UnpricedWarningMessageID(r.sessionID.Bytes)
+	waitUntil(t, 5*time.Second, func() bool { return r.broadcaster.countMessageID(unpricedID) == 1 })
+	written := r.warningRowVersion(ctx, t)
 	r.unpricedStep(ctx, t, "t1-s2", nil)
 	r.complete(ctx, t, first.ID)
 
@@ -227,6 +268,12 @@ func TestUnpricedSpend_CappedSessionWarnedOnce(t *testing.T) {
 	}
 	if payload.Message != sessionguard.UnpricedText() || payload.SessionId != r.sessionID.String() || payload.Gen != 1 || payload.Type != "warning" {
 		t.Fatalf("warning = %+v, want the unpriced text for this session at gen 1", payload)
+	}
+	if n := r.broadcaster.countMessageID(unpricedID); n != 1 {
+		t.Fatalf("the unpriced warning was broadcast %d times, want once, when the step wrote it", n)
+	}
+	if now := r.warningRowVersion(ctx, t); now != written {
+		t.Fatalf("the unpriced warning's row is %s after three dispatches, %s when the step wrote it: a later admission or step wrote it again", now, written)
 	}
 	for _, tr := range []sqlcgen.Turn{first, second, third} {
 		got, err := narvipg.NewTurnStore(r.pool).Get(ctx, tr.ID)

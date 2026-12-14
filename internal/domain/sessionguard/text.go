@@ -62,11 +62,13 @@ const unpricedRefusalSentence = "Part of its spend was recorded without a price 
 // too -- so it never says the session's model has no price; it names no
 // amount and no cap value, so it stays true after a raise, a clear or more
 // unpriced steps; it says the session has not failed, which nothing here
-// makes it; and it names no refusal, since there is none.
+// makes it; and it names no refusal, since there is none. Its last sentence
+// claims a priced step is counted only while its turn runs: a priced
+// step_finish that lands after its turn ended is counted nowhere (§25.15).
 func UnpricedText() string {
 	return "Part of this session's spend is not seen by its spend cap: at least one of its steps reported tokens without a cost above zero, " +
 		"as a step does on a model with no price here, or when it ends before its cost is known. " +
 		"Such a step is recorded as unpriced, never as $0, and the cap compares only priced spend, " +
 		"so the session can spend past its cap without being refused for it. The session has not failed. " +
-		"A step on a model with a price that runs to its end is priced, and counted against the cap."
+		"A step that reports a cost above zero while its turn runs is priced, and counted against the cap."
 }

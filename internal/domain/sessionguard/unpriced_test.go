@@ -140,9 +140,11 @@ func TestText_SpendCapWithUnpricedSpendSaysSo(t *testing.T) {
 // TestUnpricedText: the one warning names both things that leave a step
 // unpriced and never says the session's model has no price (a model with a
 // price leaves a step unpriced when it ends before its cost is known); it
-// says the session has not failed and that it is not refused for it; and
-// it names no amount and no cap value, so it stays true after a raise, a
-// clear or more unpriced steps.
+// says the session has not failed and that it is not refused for it; it
+// names no amount and no cap value, so it stays true after a raise, a clear
+// or more unpriced steps; and it says a priced step is counted only while
+// its turn runs, since a priced step_finish that lands after its turn ended
+// is counted nowhere (§25.15).
 func TestUnpricedText(t *testing.T) {
 	t.Parallel()
 	text := sessionguard.UnpricedText()
@@ -155,12 +157,13 @@ func TestUnpricedText(t *testing.T) {
 		"the cap compares only priced spend",
 		"without being refused for it",
 		"The session has not failed.",
+		"A step that reports a cost above zero while its turn runs is priced, and counted against the cap.",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text %q does not say %q", text, want)
 		}
 	}
-	for _, claim := range []string{"its model has no price", "the session's model", "has spend its", "a cost of zero or none", "estimate"} {
+	for _, claim := range []string{"its model has no price", "the session's model", "has spend its", "a cost of zero or none", "estimate", "runs to its end"} {
 		if strings.Contains(text, claim) {
 			t.Errorf("text %q claims %q", text, claim)
 		}
