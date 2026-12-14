@@ -57,7 +57,8 @@ func OnTurnRefused(ctx context.Context, deps Deps, sessionRow sqlcgen.Session, t
 // session guard ended at dispatch (technical plan §40.1): the run escalates
 // the same way, and its one notice is the guard's own escalation notice
 // (sessionGuardNoticeText), the one an advance the guard refused sends too,
-// so a run the cap stopped is told the same whichever check stopped it.
+// so a run the cap or the no-progress budget stopped is told the same
+// whichever check stopped it.
 func OnTurnRefusedBySessionGuard(ctx context.Context, deps Deps, sessionRow sqlcgen.Session, turnID pgtype.UUID, refusal sessionguard.Refusal) (notified bool) {
 	return onTurnRefused(ctx, deps, sessionRow, turnID, func(runID pgtype.UUID) string { return sessionGuardNoticeText(runID, refusal) })
 }
@@ -129,12 +130,19 @@ func refusalNoticeText(runID pgtype.UUID, reason string) string {
 // session guard stopped (technical plan §40.1) -- an advance it refused, or
 // a queued attempt it ended at dispatch -- server-rendered, never re-parsed
 // (§5.2). Like every other escalation notice it names the run and says it
-// now needs review; it says why -- the session reached its spend cap, the
-// guard's own text -- and that the run will not resume on its own: a run in
-// needs_review never runs again, so raising the cap re-admits the session's
-// next turn but does not restart the run, and a person sends the turn that
-// goes on.
+// now needs review; it says why, by the refusal's reason, followed by the
+// guard's own text, and that the run will not resume on its own: a run in
+// needs_review never runs again, so a person sends the turn that goes on --
+// once an administrator raised the cap, for a session at its cap, which
+// re-admits the session's next turn but does not restart the run; at once,
+// for a session that ran its budget of work with no observable progress
+// (§40.3's amendment), since that person's turn is what resumes it.
 func sessionGuardNoticeText(runID pgtype.UUID, r sessionguard.Refusal) string {
+	if r.Reason == sessionguard.ReasonNoProgress {
+		return fmt.Sprintf("This workflow run (%s) now needs your review: the session ran its budget of work with no observable progress, so the run's next step was not started. "+
+			"The run will not resume on its own: send the session a new turn to go on. %s",
+			runID.String(), sessionguard.Text(r))
+	}
 	return fmt.Sprintf("This workflow run (%s) now needs your review: the session reached its spend cap, so the run's next step was not started. "+
 		"The run will not resume on its own, even once the cap is raised: after an administrator raises the cap, send the session a new turn to go on. %s",
 		runID.String(), sessionguard.Text(r))

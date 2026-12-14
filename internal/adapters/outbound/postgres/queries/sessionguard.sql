@@ -34,6 +34,28 @@
 -- anything: the guard only tells a capped session once that part of its
 -- spend is outside its cap (sessionguard.UnpricedSpendUnseen).
 --
+-- window_*: the session's no-progress window (technical plan §40.3's
+-- amendment): its start, the session's last observable progress
+-- (sessions.progress_observed_at, migrations/000199), what opened it ('' for
+-- a window measured since that migration, whose kind is NULL), and three
+-- quantities over the session's turns the server dispatched since its start,
+-- read as one range of turns_session_dispatched_idx (000166),
+-- (session_id, dispatched_at) from the start on:
+--   window_turns, how many: a turn counts once, at its dispatch -- a re-send
+--   to a new gen or after an interruption keeps its dispatched_at (000184) --
+--   and a turn never dispatched, pending or ended at dispatch, counts none;
+--   window_spent_usd, their priced spend, scale 6 as spent_usd's: a step
+--   recorded unpriced is in no sum;
+--   window_active_us, their agent time in microseconds: each turn from its
+--   dispatch to its completion, or to the read's own now() while it is
+--   dispatched or processing, so time the session waits on a person is never
+--   counted; a turn ended with no completion recorded counts none rather than
+--   running forever, which is why its status is read, from the heap.
+-- The range is bounded by the window, not by the session's length: every
+-- person's act opens a new window, and every automatic turn past the budget
+-- is refused (sessionguard.Decide), so a window holds at most the budget's
+-- turns and the turns queued ahead when it opened.
+--
 -- automation_*: the automation that created the session, read through its
 -- earliest automation_runs row (automation_runs_session_id_idx, 000165),
 -- then by its own key, and its cap; NULL for a session no automation
@@ -70,12 +92,29 @@ SELECT
     (SELECT COUNT(*) FROM turns c WHERE c.session_id = s.id)::bigint AS turn_count,
     EXISTS (SELECT 1 FROM turn_step_costs u
             WHERE u.session_id = s.id AND u.cost_usd IS NULL) AS has_unpriced_steps,
+    s.progress_observed_at AS window_start,
+    COALESCE(s.progress_observed_kind, '')::text AS window_kind,
+    w.window_turns,
+    w.window_spent_usd,
+    w.window_active_us,
     ac.automation_id::uuid AS automation_id,
     COALESCE(ac.automation_name, '')::text AS automation_name,
     COALESCE(ac.automation_cap_usd::text, '')::text AS automation_cap_usd,
     COALESCE(rc.cap_repo_full_name, '')::text AS cap_repo_full_name,
     COALESCE(rc.repo_cap_usd::text, '')::text AS repo_cap_usd
 FROM sessions s
+CROSS JOIN LATERAL (
+    SELECT COUNT(*)::bigint AS window_turns,
+           COALESCE(SUM(t.cost_usd), 0)::numeric(20, 6)::text AS window_spent_usd,
+           COALESCE(SUM(GREATEST(0, (EXTRACT(EPOCH FROM (
+               CASE WHEN t.completed_at IS NOT NULL THEN t.completed_at
+                    WHEN t.status IN ('dispatched', 'processing') THEN now()
+                    ELSE t.dispatched_at END - t.dispatched_at)) * 1000000)::bigint)), 0)::bigint AS window_active_us
+    FROM turns t
+    WHERE t.session_id = s.id
+      AND t.dispatched_at IS NOT NULL
+      AND t.dispatched_at >= s.progress_observed_at
+) w
 LEFT JOIN LATERAL (
     SELECT r.automation_id
     FROM automation_runs r

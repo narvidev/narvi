@@ -95,6 +95,14 @@ const (
 	// (technical plan §36.2, §40.1). The same name as the session guard's
 	// refusal reason, sessionguard.ReasonSpendCap.
 	NotAssessedSpendCap = NotAssessedReason(sessionguard.ReasonSpendCap)
+
+	// NotAssessedNoProgress means the review completed without posting its
+	// verdict, and the one follow-up that would have asked for it was ended
+	// before it ran, because the session had run its budget of work with no
+	// observable progress (technical plan §36.2, §40.3's amendment). The
+	// same name as the session guard's refusal reason,
+	// sessionguard.ReasonNoProgress.
+	NotAssessedNoProgress = NotAssessedReason(sessionguard.ReasonNoProgress)
 )
 
 // notAssessedExplanations is the sentence each named reason adds to a
@@ -132,6 +140,8 @@ var notAssessedExplanations = map[NotAssessedReason]string{
 		"Requesting the review again runs it anew.",
 	NotAssessedSpendCap: "The review ran but ended without posting its verdict, and this session has reached its spend cap, " +
 		"so the verdict was not asked for again. An administrator can raise the cap, then request the review again.",
+	NotAssessedNoProgress: "The review ran but ended without posting its verdict, and this session has run its budget of work " +
+		"with no observable progress, so the verdict was not asked for again. Requesting the review again resumes it.",
 }
 
 // ComputeOutputWithReason is ComputeOutput, with a not-assessed check's

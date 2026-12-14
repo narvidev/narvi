@@ -45,14 +45,14 @@ func TestDecide_UnpricedSpendIsNeverARefusal(t *testing.T) {
 		t.Run(origin.String(), func(t *testing.T) {
 			t.Parallel()
 			under := sessionguard.Facts{SessionID: sessionA, SpentUSD: *usd(t, "4.99"), RepoCap: usd(t, "5.00"), RepoSource: repoSrc, Turns: 3, HasUnpricedSteps: true}
-			admission, refusal := sessionguard.Decide(under, origin)
+			admission, refusal := sessionguard.Decide(under, origin, roomyBudget)
 			if refusal != nil || !admission.Admits(sessionA) {
 				t.Fatalf("under its cap with an unpriced step: refusal %v; want admitted", refusal)
 			}
 
 			at := under
 			at.SpentUSD = *usd(t, "5.00")
-			_, refusal = sessionguard.Decide(at, origin)
+			_, refusal = sessionguard.Decide(at, origin, roomyBudget)
 			if refusal == nil {
 				t.Fatal("at its cap with an unpriced step: admitted; want the cap's refusal")
 			}
@@ -62,7 +62,7 @@ func TestDecide_UnpricedSpendIsNeverARefusal(t *testing.T) {
 
 			priced := at
 			priced.HasUnpricedSteps = false
-			if _, refusal := sessionguard.Decide(priced, origin); refusal == nil || refusal.Unpriced {
+			if _, refusal := sessionguard.Decide(priced, origin, roomyBudget); refusal == nil || refusal.Unpriced {
 				t.Fatalf("at its cap with no unpriced step: refusal %v; want one with Unpriced unset", refusal)
 			}
 		})

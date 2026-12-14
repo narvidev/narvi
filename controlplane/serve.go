@@ -837,8 +837,13 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// actors hold a guard of their own, built by the registry on the same
 	// pool, whose warnings ride their own commit-then-broadcast. A
 	// refusal's notice is held for the deployment's notice hold while its
-	// caller replies on the session's own channel (AnsweredOnChannel).
-	sessionGuard := turnguard.New(pool, hub, cfg.ShadowMode).WithNoticeHold(cfg.Timeouts.SessionGuardNoticeHold)
+	// caller replies on the session's own channel (AnsweredOnChannel), and a
+	// session's no-progress window is compared against the deployment's
+	// budget (technical plan §40.3's amendment), as the actors' guard
+	// compares it (sessionactor.NewRegistry).
+	sessionGuard := turnguard.New(pool, hub, cfg.ShadowMode).
+		WithNoticeHold(cfg.Timeouts.SessionGuardNoticeHold).
+		WithNoProgressBudget(cfg.Timeouts.NoProgressBudget())
 
 	// The one session store every creation path inserts through
 	// (httpapi.CreateSessionOnTx, from the API, an automation, a review, a

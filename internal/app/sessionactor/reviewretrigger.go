@@ -577,21 +577,25 @@ func (a *Actor) readReviewRetriggerState(ctx context.Context) (*reviewRetriggerD
 				return a.freezeReviewRetrigger(ctx, tx, prSession.RepoFullName, prSession.PrNumber)
 			}
 			// Technical plan §40.1: a session that has spent its cap gets
-			// no automatic re-review. Read here, once the firing would
+			// no automatic re-review, nor does one that has run its budget
+			// of work with no observable progress (§40.3's amendment: the
+			// re-review is inside the budget, and a person's mention of the
+			// bot or the review button resumes the session, the owner,
+			// 2026-12-14). Read here, once the firing would
 			// review -- after the freeze, which skips the site consuming
 			// nothing (§40.2) -- and before the GitHub fetch, the turn
 			// insert and the budget increment of phase 3: the firing is
 			// dropped, spending none of the pull request's budget, and
 			// pending_retrigger_head_sha is kept as the target, so the
-			// next push after a raise re-arms the debounce and reviews
-			// normally. The refusal records the crossing's warning, and
-			// its one notice when the crossing is new
-			// (admitAutomaticTurn).
+			// next push after a raise -- or after a person's act opened a
+			// new window -- re-arms the debounce and reviews normally. The
+			// refusal records the crossing's warning, and its one notice
+			// when the crossing is new (admitAutomaticTurn).
 			if _, refusal, err := a.admitAutomaticTurn(ctx, tx, turnguard.StageAutoRetrigger); err != nil {
 				return err
 			} else if refusal != nil {
-				a.logger.Info("sessionactor: review_retrigger_debounce: the session has reached its spend cap, dropping this firing without a re-review; the pushed head stays pending",
-					"repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
+				a.logger.Info("sessionactor: review_retrigger_debounce: "+turnguard.RefusalSummary(refusal)+", dropping this firing without a re-review; the pushed head stays pending",
+					"repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber, "reason", string(refusal.Reason))
 				return a.deleteTimer(ctx, tx, TimerReviewRetriggerDebounce)
 			}
 			// §24.9: an automatic review waits for every open turn of the
@@ -848,8 +852,8 @@ func (a *Actor) finishReviewRetrigger(ctx context.Context, decision *reviewRetri
 					return err
 				}
 				if refusal != nil {
-					a.logger.Info("sessionactor: review_retrigger_debounce: the session has reached its spend cap, dropping this firing without a re-review; the pushed head stays pending",
-						"repo_full_name", decision.repoFullName, "pr_number", decision.prNumber)
+					a.logger.Info("sessionactor: review_retrigger_debounce: "+turnguard.RefusalSummary(refusal)+", dropping this firing without a re-review; the pushed head stays pending",
+						"repo_full_name", decision.repoFullName, "pr_number", decision.prNumber, "reason", string(refusal.Reason))
 					return a.deleteTimer(ctx, tx, TimerReviewRetriggerDebounce)
 				}
 			}

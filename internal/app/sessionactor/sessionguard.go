@@ -1,6 +1,8 @@
 // This file (sessionguard.go) is the session actor's half of the session
 // guard (technical plan §40.1, internal/app/turnguard): a session that has
-// spent its cap takes no new turn, and no queued turn of it is dispatched.
+// spent its cap takes no new turn, and no queued turn of it is dispatched;
+// nor does one that has run its budget of work with no observable progress
+// (§40.3's amendment), except a person's own act, which resumes it.
 //
 // Every turn this package inserts is admitted by the guard first, in the
 // inserting transaction, under the session-row lock transact takes: the
@@ -103,6 +105,8 @@ func endReasonForRefusal(r *sessionguard.Refusal) (string, error) {
 	switch r.Reason {
 	case sessionguard.ReasonSpendCap:
 		return turn.EndReasonSpendCap, nil
+	case sessionguard.ReasonNoProgress:
+		return turn.EndReasonNoProgress, nil
 	default:
 		return "", fmt.Errorf("sessionactor: no end reason for the session guard's reason %q", r.Reason)
 	}
@@ -118,7 +122,8 @@ func endReasonForRefusal(r *sessionguard.Refusal) (string, error) {
 //
 //   - each pending turn, oldest first, takes the machine's abandon edge,
 //     pending to failed, written through the recorder with the guard's end
-//     reason (EndReasonSpendCap), so a held re-review debounce wakes as on
+//     reason (EndReasonSpendCap, EndReasonNoProgress), so a held re-review
+//     debounce wakes as on
 //     any turn's end, and the session's status derivation and every reader
 //     of attempts skip it; with a synthetic execution_complete marked
 //     "delivered": false -- no prompt was sent;
@@ -201,8 +206,10 @@ func (a *Actor) endPendingTurnsIfGuardClosed(ctx context.Context, tx pgx.Tx, ses
 	if _, err := guard.Record(ctx, sessionRow, refusal, !escalationNotified); err != nil {
 		return false, fmt.Errorf("sessionactor: record the session guard's refusal: %w", err)
 	}
-	a.logger.Warn("sessionactor: queued turns ended before dispatch: the session has reached its spend cap; the session waits on a person",
+	a.logger.Warn("sessionactor: queued turns ended before dispatch: "+turnguard.RefusalSummary(refusal)+"; the session waits on a person",
 		"session_id", a.sessionID.String(), "ended", ended, "reason", string(refusal.Reason),
-		"spent_usd", refusal.Spent.String(), "cap_usd", refusal.Cap.String())
+		"spent_usd", refusal.Spent.String(), "cap_usd", refusal.Cap.String(),
+		"window_turns", refusal.Window.Turns, "window_active", refusal.Window.Active.String(), "window_spent_usd", refusal.Window.Spent.String(),
+		"exceeded", fmt.Sprint(refusal.Exceeded))
 	return true, nil
 }

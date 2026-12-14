@@ -10,12 +10,13 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/domain/sessionguard"
+	"github.com/narvidev/narvi/internal/platform"
 )
 
 // SessionGuardStore reads what the session guard decides on
 // (internal/domain/sessionguard, technical plan §40.1): a session's
-// recorded spend, its turn count, whether it has unpriced spend and the
-// caps that apply to it. A thin
+// recorded spend, its turn count, whether it has unpriced spend, the caps
+// that apply to it, and its no-progress window (§40.3's amendment). A thin
 // wrapper around GetSessionGuardFacts; the decision is the domain's.
 type SessionGuardStore struct {
 	q *sqlcgen.Queries
@@ -32,7 +33,8 @@ func (s *SessionGuardStore) WithTx(tx pgx.Tx) *SessionGuardStore {
 	return &SessionGuardStore{q: s.q.WithTx(tx)}
 }
 
-// Facts reads sessionID's spend, turn count, unpriced steps and caps (GetSessionGuardFacts's
+// Facts reads sessionID's spend, turn count, unpriced steps, caps and
+// no-progress window (GetSessionGuardFacts's
 // doc comment says what each is and why the read is exact under the session's
 // row lock). repoFullNames are the owner/name of the repositories the
 // session's clone URLs name; the session's pull-request claims are read
@@ -54,6 +56,10 @@ func (s *SessionGuardStore) Facts(ctx context.Context, sessionID pgtype.UUID, re
 	if err != nil {
 		return sessionguard.Facts{}, fmt.Errorf("postgres: session guard facts: spent: %w", err)
 	}
+	windowSpent, err := sessionguard.ParseMicroUSD(row.WindowSpentUsd)
+	if err != nil {
+		return sessionguard.Facts{}, fmt.Errorf("postgres: session guard facts: window spend: %w", err)
+	}
 	facts := sessionguard.Facts{
 		SessionID:  row.SessionID.Bytes,
 		ObservedAt: row.ObservedAt.Time,
@@ -61,6 +67,13 @@ func (s *SessionGuardStore) Facts(ctx context.Context, sessionID pgtype.UUID, re
 		Turns:      row.TurnCount,
 		// Read beside the spend, never folded into it.
 		HasUnpricedSteps: row.HasUnpricedSteps,
+		Window: sessionguard.Window{
+			Start:  row.WindowStart.Time,
+			Kind:   sessionguard.ProgressKind(row.WindowKind),
+			Turns:  row.WindowTurns,
+			Spent:  windowSpent,
+			Active: platform.MicrosecondsToDuration(row.WindowActiveUs),
+		},
 	}
 	if row.AutomationCapUsd != "" {
 		limit, err := sessionguard.ParseMicroUSD(row.AutomationCapUsd)

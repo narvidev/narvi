@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/narvidev/narvi/internal/domain/sandbox"
+	"github.com/narvidev/narvi/internal/domain/sessionguard"
 )
 
 // MinTimeoutMargin is the minimum gap Validate requires between every
@@ -3528,6 +3529,41 @@ type Timeouts struct {
 	// minutes: a failed reply is made good within about two minutes.
 	SessionGuardNoticeHold time.Duration
 
+	// The no-progress budget (technical plan §40.3's amendment): how much
+	// work a session may do with no observable progress before it takes
+	// new turns only from a person's own act. Observable progress is a pull
+	// request the code host reports opened or merged, or a person's act;
+	// nothing an agent reports about itself counts. The session's window
+	// opens at its last such progress (sessions.progress_observed_at,
+	// migrations/000199), and the session guard
+	// (internal/domain/sessionguard's ReasonNoProgress) refuses an automatic
+	// producer, a turn an MCP client drives, and a queued turn's dispatch
+	// once any one of the three quantities since then is at or past its
+	// budget below. A person's act is never refused by it and opens a new
+	// window, so these bind automatic and MCP-driven work alone. The spend
+	// cap (§40.1) is separate and checked first. One budget for every
+	// session of the deployment, converted once (NoProgressBudget).
+
+	// NoProgressActiveTime is the agent time the window's turns may take
+	// together: each turn from its dispatch to its completion, or to the
+	// guard's read while it still runs, so time the session waits on a
+	// person is not counted. Validate keeps it above TurnDeadline, so one
+	// whole turn always fits in a fresh window. The owner's default,
+	// 2026-12-08: four hours.
+	NoProgressActiveTime time.Duration
+
+	// NoProgressMaxTurns is how many turns the server may dispatch in the
+	// window: a turn counts once, at its dispatch, whatever its re-sends.
+	// Validate keeps it at two or more, so a person's turn and one
+	// automatic follow-up always fit. The owner's default, 2026-12-08: 40.
+	NoProgressMaxTurns int
+
+	// NoProgressSpendCents is the priced spend the window's turns may cost
+	// together, in US cents, so this struct holds no float: a step recorded
+	// unpriced is in no sum (§25.15). Validate keeps it above zero. The
+	// owner's default, 2026-12-08: 5000, fifty dollars.
+	NoProgressSpendCents int
+
 	// ReviewContextMoveMaxConsecutive is how many automatic review attempts
 	// of one pull request in a row may meet a moved context at dispatch
 	// and still ask again (technical plan §24.9): an attempt that waited
@@ -4755,6 +4791,23 @@ func (t Timeouts) ActorLockServerReapTime() time.Duration {
 	return t.ActorLockServerKeepaliveIdle + t.ActorLockServerKeepaliveInterval*time.Duration(t.ActorLockServerKeepaliveCount)
 }
 
+// NoProgressBudget is the no-progress budget NoProgressActiveTime,
+// NoProgressMaxTurns and NoProgressSpendCents set, as the session guard
+// compares it (technical plan §40.3's amendment): the spend converted from
+// cents to micro-dollars, exactly. internal/app/turnguard's New reads it
+// from DefaultTimeouts, and a deployment's Timeouts through
+// Guard.WithNoProgressBudget.
+func (t Timeouts) NoProgressBudget() sessionguard.NoProgressBudget {
+	return sessionguard.NoProgressBudget{
+		ActiveTime: t.NoProgressActiveTime,
+		Turns:      int64(t.NoProgressMaxTurns),
+		Spend:      sessionguard.MicroUSD(int64(t.NoProgressSpendCents) * microUSDPerCent),
+	}
+}
+
+// microUSDPerCent is how many micro-dollars one US cent is.
+const microUSDPerCent = 10_000
+
 // SlackInteractivityDecisionTimeout is the decision's share of
 // SlackInteractivityAckTimeout for a click on a plan's Approve or Reject
 // button: the identity resolution, the authorization check and DecidePlan
@@ -5048,6 +5101,10 @@ func DefaultTimeouts() Timeouts {
 
 		SessionGuardReplyTimeout: 10 * time.Second, // §40.1; not specified, chosen -- GitHubGetPRTimeout's figure for a single REST call, see field doc comment
 		SessionGuardNoticeHold:   2 * time.Minute,  // §40.1; not specified, chosen -- above every refusal reply's own bound, see field doc comment
+
+		NoProgressActiveTime: 4 * time.Hour, // §40.3's amendment; the owner's default, 2026-12-08
+		NoProgressMaxTurns:   40,            // §40.3's amendment; the owner's default, 2026-12-08
+		NoProgressSpendCents: 5000,          // §40.3's amendment; the owner's default, 2026-12-08 -- fifty dollars
 
 		ReviewContextMoveMaxConsecutive: 3, // §24.9; not specified, chosen -- a count of automatic attempts in a row that met a moved context, see field doc comment
 
@@ -5495,6 +5552,11 @@ func (t Timeouts) Validate() error {
 		"SessionGuardNoticeHold", t.SessionGuardNoticeHold, "LinearOutboundActivityTimeout", t.LinearOutboundActivityTimeout)
 	mustBePositive("SessionGuardReplyTimeout", t.SessionGuardReplyTimeout)
 
+	// §40.3's amendment, the no-progress budget: one whole turn always fits
+	// in a fresh window. See NoProgressActiveTime's doc comment.
+	check("NoProgressActiveTime > TurnDeadline",
+		"NoProgressActiveTime", t.NoProgressActiveTime, "TurnDeadline", t.TurnDeadline)
+
 	// §3.3's stop, after the named session's commit: a zero walk bound
 	// reaches no session it started, and one at or past
 	// ShutdownGracePeriod outlasts a draining server. See
@@ -5532,6 +5594,22 @@ func (t Timeouts) Validate() error {
 	// re-review at its first moved context. See
 	// ReviewContextMoveMaxConsecutive's own doc comment.
 	countMustBePositive("ReviewContextMoveMaxConsecutive", t.ReviewContextMoveMaxConsecutive)
+
+	// §40.3's amendment, the no-progress budget: a budget of zero turns or
+	// cents is reached at once, refusing every automatic turn, and a budget
+	// of one turn leaves no automatic follow-up to a person's turn. See
+	// NoProgressMaxTurns's and NoProgressSpendCents's doc comments.
+	countMustBePositive("NoProgressMaxTurns", t.NoProgressMaxTurns)
+	if t.NoProgressMaxTurns == 1 {
+		errs = append(errs, &CountInvariantError{
+			Chain:        "NoProgressMaxTurns >= 2",
+			LesserField:  "2 (a person's turn and one automatic follow-up)",
+			LesserValue:  2,
+			GreaterField: "NoProgressMaxTurns",
+			GreaterValue: t.NoProgressMaxTurns,
+		})
+	}
+	countMustBePositive("NoProgressSpendCents", t.NoProgressSpendCents)
 
 	// §21.1's review checkout: a slow but working sandbox is never refused
 	// for slowness; a command lost with a replica that died after its
@@ -6142,6 +6220,15 @@ func (e *CountInvariantError) Error() string {
 // notimeliteral (§5.4/§11) forbids everywhere but here and _test.go files.
 func SecondsToDuration[T ~int | ~int32 | ~int64](seconds T) time.Duration {
 	return time.Duration(seconds) * time.Second
+}
+
+// MicrosecondsToDuration converts a raw count of microseconds -- the
+// database's own precision, as the session guard's read sums a window's
+// agent time (GetSessionGuardFacts' window_active_us) -- into a
+// time.Duration, so its caller never spells out time.Microsecond, which
+// notimeliteral forbids outside this file.
+func MicrosecondsToDuration(microseconds int64) time.Duration {
+	return time.Duration(microseconds) * time.Microsecond
 }
 
 // DurationToSeconds is SecondsToDuration's own inverse, truncating toward

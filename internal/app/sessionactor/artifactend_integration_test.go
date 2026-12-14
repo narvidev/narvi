@@ -412,6 +412,35 @@ func TestArtifactEnd_ReminderDropped(t *testing.T) {
 	}
 }
 
+// TestArtifactReminder_NoProgress_Dropped: a review that completed without
+// its verdict in a session past its no-progress budget gets no reminder --
+// the follow-up is an automatic turn, refused -- and is failed for its
+// missing verdict at once, its check not assessed, with the crossing's own
+// warning beside the missing verdict's.
+func TestArtifactReminder_NoProgress_Dropped(t *testing.T) {
+	ctx := context.Background()
+	rig := newArtifactRig(ctx, t, artifactRigOptions{})
+	if _, err := rig.pool.Exec(ctx, `UPDATE turns SET cost_usd = 50, dispatched_at = now() WHERE id = $1`, rig.turnID); err != nil {
+		t.Fatal(err)
+	}
+	rig.end(ctx, t, sandboxws.ExecutionCompleteOutcomeCompleted)
+
+	got := rig.turn(ctx, t, rig.turnID)
+	if got.Status != sqlcgen.TurnStatusFailed || missingOf(got) != "verdict" {
+		t.Errorf("attempt %s missing %q, want failed missing verdict", got.Status, missingOf(got))
+	}
+	if f := rig.followUps(ctx, t); len(f) != 0 {
+		t.Errorf("follow-ups = %d, want none past the budget", len(f))
+	}
+	assertNotAssessed(t, rig.reviewChecks(ctx, t), rig.turnID, reviewcheck.NotAssessedNoVerdict)
+	if n := rig.warnings(ctx, t, "without posting the review verdict"); n != 1 {
+		t.Errorf("missing-verdict warnings = %d, want 1", n)
+	}
+	if n := rig.warnings(ctx, t, "This session now takes new turns only from a person's own act"); n != 1 {
+		t.Errorf("no-progress warnings = %d, want the crossing's one", n)
+	}
+}
+
 // TestArtifactEnd_FailedEnd_NoReminder: a review that failed is never
 // reminded or recorded as missing anything; its check goes out at once.
 func TestArtifactEnd_FailedEnd_NoReminder(t *testing.T) {
@@ -619,6 +648,11 @@ func TestArtifactEnd_FollowUpEndedBeforeDispatchReleasesTheAttempt(t *testing.T)
 		{"the session guard ends it at dispatch", func(ctx context.Context, t *testing.T, rig *artifactRig, _ sqlcgen.Turn) {
 			setRepoCap(ctx, t, rig.pool, artifactRigRepo, "0.30")
 		}, sqlcgen.TurnStatusFailed, "spend_cap", reviewcheck.NotAssessedSpendCap},
+		{"the no-progress budget ends it at dispatch", func(ctx context.Context, t *testing.T, rig *artifactRig, _ sqlcgen.Turn) {
+			if _, err := rig.pool.Exec(ctx, `UPDATE turns SET cost_usd = 50 WHERE id = $1`, rig.turnID); err != nil {
+				t.Fatal(err)
+			}
+		}, sqlcgen.TurnStatusFailed, "no_progress", reviewcheck.NotAssessedNoProgress},
 		{"a person's stop cancels it", func(ctx context.Context, t *testing.T, rig *artifactRig, followUp sqlcgen.Turn) {
 			if _, err := rig.pool.Exec(ctx, `UPDATE turns SET stop_requested_at = now() WHERE id = $1`, followUp.ID); err != nil {
 				t.Fatal(err)

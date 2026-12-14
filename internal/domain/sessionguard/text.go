@@ -19,8 +19,13 @@ import "fmt"
 // A refusal of a session with unpriced spend (Refusal.Unpriced) says, after
 // the figure, that part of the spend is not in it, since the refusal also
 // travels to surfaces where the session's unpriced warning is not seen.
+//
+// A ReasonNoProgress refusal's text (noProgressText) names the window and
+// its quantities instead, and its remedy is a person's own act, not a raise.
 func Text(r Refusal) string {
 	switch r.Reason {
+	case ReasonNoProgress:
+		return noProgressText(r)
 	case ReasonSpendCap:
 		unpriced := ""
 		if r.Unpriced {

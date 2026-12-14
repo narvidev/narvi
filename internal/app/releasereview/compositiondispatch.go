@@ -138,9 +138,11 @@ func dispatchCompositionReview(ctx context.Context, logger *slog.Logger, deps De
 	//
 	// The session guard (technical plan §40.1) admits the turn inside
 	// CreateLockedTurn's transaction, after the session's row lock: a
-	// session that has spent its cap declines this cycle's pass, as the two
-	// decline branches above do, and records the crossing's warning and,
-	// when it is new, its one notice. composition_reviewed_at stays NULL.
+	// session that has spent its cap, or run its budget of work with no
+	// observable progress (§40.3's amendment: the pass is automatic),
+	// declines this cycle's pass, as the two decline branches above do, and
+	// records the crossing's warning and, when it is new, its one notice.
+	// composition_reviewed_at stays NULL.
 	created, err := deps.CompositionTurns.CreateLockedTurn(ctx, sqlcgen.CreateTurnParams{
 		SessionID:     in.SessionID,
 		Status:        sqlcgen.TurnStatusPending,
@@ -149,7 +151,7 @@ func dispatchCompositionReview(ctx context.Context, logger *slog.Logger, deps De
 		CorrelationID: in.CorrelationID,
 	}, deps.CompositionGuard.Admitter(in.SessionID, sessionguard.OriginAutomatic, turnguard.StageComposition))
 	if refusal, ok := sessionguard.AsRefusal(err); ok {
-		logger.Info("releasereview: the review session has reached its spend cap, declining to dispatch the composition pass this cycle",
+		logger.Info("releasereview: the review session guard refused the composition pass ("+turnguard.RefusalSummary(refusal)+"), declining to dispatch it this cycle",
 			"owner", in.Owner, "repo", in.Repo, "pr_number", in.PRNumber, "reason", string(refusal.Reason))
 		deps.CompositionGuard.RecordRefusal(ctx, in.SessionID, refusal)
 		return

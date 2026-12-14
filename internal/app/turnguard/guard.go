@@ -22,6 +22,14 @@
 // the review button are refused like every automatic producer, and the
 // human's remedy is the audited raise of the cap, never a bypass.
 //
+// The no-progress budget (technical plan §40.3's amendment) is the guard's
+// second reason, and it does read who asked: a session whose turns since its
+// last observable progress reached the deployment's budget of turns, agent
+// time or priced spend (platform.Timeouts.NoProgressBudget) is refused every
+// automatic producer, every turn an MCP client drives and every queued
+// turn's dispatch, and admits a person's act, which opens a new window. A
+// refusal for it takes every path a cap refusal takes, with its own text.
+//
 // Admitting a person's act is also one of the three signals of observable
 // progress (technical plan §40.3's amendment): the guard records it on the
 // session, in the act's own transaction, as the start of the session's
@@ -87,7 +95,7 @@ const meterName = "narvi/turnguard"
 var refusedTotal = sync.OnceValue(func() metric.Int64Counter {
 	c, err := otel.Meter(meterName).Int64Counter(
 		"session_guard_refused_total",
-		metric.WithDescription("Count of every turn the session guard refused (technical plan §40.1): a new turn not created, or a queued turn ended before its dispatch, because the session reached its spend cap. Tagged by reason (\"spend_cap\"), by stage -- \"create\" (a person's or bot's new turn, createTurnLocked), \"plan_approval\", \"workflow_advance\", \"auto_retrigger\", \"owed_request\", \"composition\" (the release composition review), \"artifact_reminder\" (the follow-up reminding a turn that completed without its mandated artifact, the backstop then applying) and \"dispatch\" (a queued turn ended as it was about to be dispatched, counted once a dispatch evaluation however many queued turns it ended) -- and by the session's spawn_source. Every refusal of one crossing is counted, while the session records one warning and sends one notice for it. A guard read that failed is never counted: it is not a refusal."),
+		metric.WithDescription("Count of every turn the session guard refused (technical plan §40.1): a new turn not created, or a queued turn ended before its dispatch, because the session reached its spend cap, or ran its budget of work with no observable progress (§40.3's amendment). Tagged by reason (\"spend_cap\", \"no_progress\"), by stage -- \"create\" (a person's or bot's new turn, createTurnLocked), \"plan_approval\", \"workflow_advance\", \"auto_retrigger\", \"owed_request\", \"composition\" (the release composition review), \"artifact_reminder\" (the follow-up reminding a turn that completed without its mandated artifact, the backstop then applying) and \"dispatch\" (a queued turn ended as it was about to be dispatched, counted once a dispatch evaluation however many queued turns it ended) -- and by the session's spawn_source. Every refusal of one crossing is counted, while the session records one warning and sends one notice for it. A guard read that failed is never counted: it is not a refusal."),
 		metric.WithUnit("{refusal}"),
 	)
 	if err != nil {
@@ -125,6 +133,9 @@ type Guard struct {
 	// noticeHold is how long a refusal's notice is held for the caller's
 	// own reply on the session's channel (AnsweredOnChannel).
 	noticeHold time.Duration
+	// budget is the no-progress budget Decide compares a session's window
+	// against (platform.Timeouts.NoProgressBudget).
+	budget sessionguard.NoProgressBudget
 }
 
 // New builds a Guard on pool. broadcaster delivers the warning
@@ -145,6 +156,7 @@ func New(pool *pgxpool.Pool, broadcaster ports.EventBroadcaster, platformShadow 
 		outbox:      postgres.NewOutboxStore(pool, platformShadow),
 		broadcaster: broadcaster,
 		noticeHold:  platform.DefaultTimeouts().SessionGuardNoticeHold,
+		budget:      platform.DefaultTimeouts().NoProgressBudget(),
 	}
 }
 
@@ -159,6 +171,16 @@ func (g *Guard) WithNoticeHold(hold time.Duration) *Guard {
 	return g
 }
 
+// WithNoProgressBudget sets the no-progress budget g compares a session's
+// window against -- the deployment's platform.Timeouts.NoProgressBudget --
+// and returns g. A Guard built by New compares against the default.
+func (g *Guard) WithNoProgressBudget(budget sessionguard.NoProgressBudget) *Guard {
+	if g != nil {
+		g.budget = budget
+	}
+	return g
+}
+
 // ErrNoGuard is the answer of a nil Guard: no admission without a guard.
 var ErrNoGuard = errors.New("turnguard: no session guard is configured")
 
@@ -169,7 +191,8 @@ var ErrNoGuard = errors.New("turnguard: no session guard is configured")
 // step cost committed before the lock is read here and one written after it
 // waits. It reads the session row, resolves the repositories its clone
 // URLs name, reads the facts (postgres.SessionGuardStore.Facts) and asks
-// sessionguard.Decide. A refusal is counted under stage; a read that failed
+// sessionguard.Decide, with g's no-progress budget, which binds every origin
+// but a person's act. A refusal is counted under stage; a read that failed
 // is returned as an error, never as a refusal and never as an admission.
 // pgx.ErrNoRows when the session is gone.
 //
@@ -212,13 +235,11 @@ func (g *Guard) admit(ctx context.Context, tx pgx.Tx, sessionID pgtype.UUID, ori
 	if err != nil {
 		return sqlcgen.Session{}, sessionguard.Facts{}, sessionguard.Admission{}, nil, err
 	}
-	admission, refusal := sessionguard.Decide(facts, origin)
+	admission, refusal := sessionguard.Decide(facts, origin, g.budget)
 	if refusal != nil {
 		countRefusal(ctx, refusal, stage, string(sessionRow.SpawnSource))
-		platform.Logger(ctx).Info("turnguard: a turn was refused: the session has reached its spend cap",
-			"session_id", sessionID.String(), "reason", string(refusal.Reason), "stage", string(stage), "origin", origin.String(),
-			"spent_usd", refusal.Spent.String(), "cap_usd", refusal.Cap.String(),
-			"cap_source", refusal.Source.Kind, "cap_source_name", refusal.Source.Name, "unpriced", refusal.Unpriced)
+		logRefusal(ctx, "turnguard: a turn was refused", sessionID, refusal,
+			"stage", string(stage), "origin", origin.String())
 		return sessionRow, facts, admission, refusal, nil
 	}
 	if sessionguard.MarksProgress(origin) {
@@ -227,6 +248,37 @@ func (g *Guard) admit(ctx context.Context, tx pgx.Tx, sessionID pgtype.UUID, ori
 		}
 	}
 	return sessionRow, facts, admission, refusal, nil
+}
+
+// logRefusal logs r under msg, naming its reason and what it compared: the
+// spend and the cap for the cap, the window and the quantities reached for
+// the no-progress budget. attrs are the caller's own.
+func logRefusal(ctx context.Context, msg string, sessionID pgtype.UUID, r *sessionguard.Refusal, attrs ...any) {
+	attrs = append([]any{"session_id", sessionID.String(), "reason", string(r.Reason)}, attrs...)
+	switch r.Reason {
+	case sessionguard.ReasonNoProgress:
+		attrs = append(attrs, "window_start", r.Window.Start, "window_kind", string(r.Window.Kind),
+			"window_turns", r.Window.Turns, "window_active", r.Window.Active.String(), "window_spent_usd", r.Window.Spent.String(),
+			"exceeded", fmt.Sprint(r.Exceeded))
+	default:
+		attrs = append(attrs, "spent_usd", r.Spent.String(), "cap_usd", r.Cap.String(),
+			"cap_source", r.Source.Kind, "cap_source_name", r.Source.Name, "unpriced", r.Unpriced)
+	}
+	platform.Logger(ctx).Info(msg+": "+RefusalSummary(r), attrs...)
+}
+
+// RefusalSummary is a short clause naming why r refused, for a log line:
+// "the session has reached its spend cap" or "the session has run its
+// budget of work with no observable progress".
+func RefusalSummary(r *sessionguard.Refusal) string {
+	switch r.Reason {
+	case sessionguard.ReasonSpendCap:
+		return "the session has reached its spend cap"
+	case sessionguard.ReasonNoProgress:
+		return "the session has run its budget of work with no observable progress"
+	default:
+		return "the session guard refused it (" + string(r.Reason) + ")"
+	}
 }
 
 // Admitter is the admission postgres.LockedTurnCreator.CreateLockedTurn

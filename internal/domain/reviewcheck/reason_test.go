@@ -7,7 +7,7 @@ import (
 
 func TestComputeOutputWithReason(t *testing.T) {
 	phases := []Phase{PhaseQueued, PhaseRunning, PhaseStale, PhaseTerminalAssessed, PhaseTerminalNotAssessed, Phase("bogus")}
-	reasons := []NotAssessedReason{"", NotAssessedPersonalLinkOnly, NotAssessedRolloutNotEnrolled, NotAssessedSubstrateUnsupported, NotAssessedPromptNotDelivered, NotAssessedRepoEntitlementRevoked, NotAssessedReviewCheckoutUnsupported, NotAssessedReviewCheckoutFailed, NotAssessedRuntimeCapability, NotAssessedRuntimeModel, NotAssessedNoVerdict, NotAssessedSpendCap, NotAssessedReason("a_reason_this_binary_does_not_know")}
+	reasons := []NotAssessedReason{"", NotAssessedPersonalLinkOnly, NotAssessedRolloutNotEnrolled, NotAssessedSubstrateUnsupported, NotAssessedPromptNotDelivered, NotAssessedRepoEntitlementRevoked, NotAssessedReviewCheckoutUnsupported, NotAssessedReviewCheckoutFailed, NotAssessedRuntimeCapability, NotAssessedRuntimeModel, NotAssessedNoVerdict, NotAssessedSpendCap, NotAssessedNoProgress, NotAssessedReason("a_reason_this_binary_does_not_know")}
 	for _, p := range phases {
 		for _, r := range reasons {
 			t.Run(string(p)+"/"+string(r), func(t *testing.T) {
@@ -22,7 +22,7 @@ func TestComputeOutputWithReason(t *testing.T) {
 				extended := got.Summary != base.Summary
 				named := r == NotAssessedPersonalLinkOnly || r == NotAssessedRolloutNotEnrolled || r == NotAssessedSubstrateUnsupported || r == NotAssessedPromptNotDelivered || r == NotAssessedRepoEntitlementRevoked ||
 					r == NotAssessedReviewCheckoutUnsupported || r == NotAssessedReviewCheckoutFailed || r == NotAssessedRuntimeCapability || r == NotAssessedRuntimeModel ||
-					r == NotAssessedNoVerdict || r == NotAssessedSpendCap
+					r == NotAssessedNoVerdict || r == NotAssessedSpendCap || r == NotAssessedNoProgress
 				wantExtended := p == PhaseTerminalNotAssessed && named
 				if extended != wantExtended {
 					t.Errorf("summary extended = %v, want %v (summary %q)", extended, wantExtended, got.Summary)
@@ -131,5 +131,38 @@ func TestReasonExplanation_RuntimeModel(t *testing.T) {
 	}
 	if NotAssessedRuntimeModel != "runtime_model" || NotAssessedRuntimeModel == NotAssessedRuntimeCapability {
 		t.Errorf("NotAssessedRuntimeModel = %q, want runtime_model, a reason of its own", NotAssessedRuntimeModel)
+	}
+}
+
+// TestReasonExplanation_SessionGuard pins the sentences a review check adds
+// when the follow-up that would have asked for its verdict was ended by the
+// session guard (technical plan §36.2): each names its own reason and its
+// own remedy -- a raise of the cap, or a person's request, which resumes a
+// session that ran its budget of work with no observable progress (§40.3's
+// amendment) -- and each is the guard's reason's own name.
+func TestReasonExplanation_SessionGuard(t *testing.T) {
+	for _, tc := range []struct {
+		reason NotAssessedReason
+		name   string
+		want   []string
+		absent []string
+	}{
+		{NotAssessedSpendCap, "spend_cap", []string{"reached its spend cap", "An administrator can raise the cap"}, []string{"no observable progress"}},
+		{NotAssessedNoProgress, "no_progress", []string{"run its budget of work with no observable progress", "Requesting the review again resumes it"}, []string{"spend cap", "administrator"}},
+	} {
+		if string(tc.reason) != tc.name {
+			t.Errorf("reason = %q, want %q, the guard's own name", tc.reason, tc.name)
+		}
+		got := ComputeOutputWithReason(PhaseTerminalNotAssessed, tc.reason)
+		for _, want := range tc.want {
+			if !strings.Contains(got.Summary, want) {
+				t.Errorf("%s: summary = %q, want it to contain %q", tc.reason, got.Summary, want)
+			}
+		}
+		for _, a := range tc.absent {
+			if strings.Contains(got.Summary, a) {
+				t.Errorf("%s: summary = %q, must not say %q", tc.reason, got.Summary, a)
+			}
+		}
 	}
 }
