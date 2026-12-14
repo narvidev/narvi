@@ -860,9 +860,10 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 				}
 			}
 		case "step_finish":
-			// §25.15: sum this step's own cost.usd (when present) onto
-			// whichever turn is currently processing for this session --
-			// see stepcost.go's own top comment for the full design and
+			// §25.15: record this step's cost on whichever turn is
+			// currently processing for this session, priced or unpriced
+			// as turn.ClassifyStepCost reads it -- see stepcost.go's own
+			// top comment for the full design and
 			// why this is independent of internal/adapters/outbound/
 			// opencode's own turnState.spentUSD accumulator.
 			if err := a.recordStepFinishCost(ctx, tx, cmd.Raw); err != nil {

@@ -14,15 +14,20 @@ package sessionactor
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
+	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	appreviewtriage "github.com/narvidev/narvi/internal/app/reviewtriage"
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -517,5 +522,241 @@ func TestStepCost_PiTurnStoredRowsAddUpToTheTurnCost(t *testing.T) {
 	}
 	if broadcast != finishes {
 		t.Fatalf("%d step_finish broadcast, want all %d on the live page", broadcast, finishes)
+	}
+}
+
+// unpricedStepRig is one session with a sandbox and a processing turn, and
+// its live actor: what each unpriced-step test below drives through the
+// real handleSandboxEvent path.
+type unpricedStepRig struct {
+	pool      *pgxpool.Pool
+	sessionID pgtype.UUID
+	turns     *narvipg.TurnStore
+	turn      sqlcgen.Turn
+	actor     *Actor
+}
+
+func newUnpricedStepRig(ctx context.Context, t *testing.T) unpricedStepRig {
+	t.Helper()
+	pool := newTestPool(t)
+	sessionID := createTestSession(ctx, t, pool)
+	if _, err := narvipg.NewSandboxStore(pool).Create(ctx, sessionID); err != nil {
+		t.Fatalf("create sandbox: %v", err)
+	}
+	turnStore := narvipg.NewTurnStore(pool)
+	turn := createProcessingTurn(ctx, t, turnStore, sessionID)
+	r, err := NewRegistry(ctx, pool, platform.DefaultTimeouts(), nil, nil, nil, "", nil, nil, "", nil, false)
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	t.Cleanup(func() { _ = r.Shutdown() })
+	a, err := r.GetOrSpawn(ctx, sessionID)
+	if err != nil {
+		t.Fatalf("GetOrSpawn: %v", err)
+	}
+	return unpricedStepRig{pool: pool, sessionID: sessionID, turns: turnStore, turn: turn, actor: a}
+}
+
+// stepFinishShape is one step_finish's cost as a runtime reports it.
+type stepFinishShape struct {
+	stepID        string
+	input, output int
+	cached        int
+	usd           *float64
+	subTaskID     string
+}
+
+// send drives one step_finish of shape s through handleSandboxEvent, under
+// a fresh message id: the key is the step id, so a replay needs only the
+// same shape.
+func (r unpricedStepRig) send(ctx context.Context, t *testing.T, s stepFinishShape) {
+	t.Helper()
+	messageID := uuid.NewString()
+	cached := s.cached
+	evt := sandboxws.StepFinish{
+		Type: "step_finish", MessageId: messageID, SessionId: r.sessionID.String(), Gen: 1, StepId: s.stepID,
+		Cost: sandboxws.StepFinishCost{
+			Tokens: sandboxws.StepFinishCostTokens{Input: s.input, Output: s.output, Cached: &cached},
+			Usd:    sandboxws.StepFinishCostUsd(s.usd),
+		},
+	}
+	if s.subTaskID != "" {
+		sub := s.subTaskID
+		evt.SubTaskId = &sub
+	}
+	raw, err := json.Marshal(evt)
+	if err != nil {
+		t.Fatalf("marshal step_finish: %v", err)
+	}
+	if outcome := sendSandboxEventForTest(ctx, t, r.actor, SandboxEvent{Type: "step_finish", Gen: 1, MessageID: messageID, Raw: raw}); !outcome.Persisted {
+		t.Fatalf("step_finish %s: outcome %+v, want Persisted", s.stepID, outcome)
+	}
+}
+
+// turnCostRecord is what a turn's row and its step rows say of its cost.
+type turnCostRecord struct {
+	costUSD       *float64 // nil: NULL
+	unpricedSteps int32
+	steps         map[string]string // step id -> its cost as a number, "NULL" for a NULL cost
+}
+
+func readTurnCostRecord(ctx context.Context, t *testing.T, pool *pgxpool.Pool, turns *narvipg.TurnStore, turnID pgtype.UUID) turnCostRecord {
+	t.Helper()
+	got, err := turns.Get(ctx, turnID)
+	if err != nil {
+		t.Fatalf("get turn: %v", err)
+	}
+	rec := turnCostRecord{unpricedSteps: got.UnpricedSteps, steps: map[string]string{}}
+	if v, ok := appreviewtriage.NumericToFloat64(got.CostUsd); ok {
+		rec.costUSD = &v
+	}
+	rows, err := pool.Query(ctx, `SELECT step_id, cost_usd FROM turn_step_costs WHERE turn_id = $1`, turnID)
+	if err != nil {
+		t.Fatalf("read turn_step_costs: %v", err)
+	}
+	type stepRow struct {
+		id   string
+		cost pgtype.Numeric
+	}
+	var read []stepRow
+	var scanErr error
+	for rows.Next() {
+		var row stepRow
+		if scanErr = rows.Scan(&row.id, &row.cost); scanErr != nil {
+			break
+		}
+		read = append(read, row)
+	}
+	rows.Close()
+	if scanErr != nil {
+		t.Fatalf("scan turn_step_costs: %v", scanErr)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate turn_step_costs: %v", err)
+	}
+	// Compared as a number, never as the text Postgres renders at the
+	// column's scale.
+	for _, row := range read {
+		rec.steps[row.id] = "NULL"
+		if v, ok := appreviewtriage.NumericToFloat64(row.cost); ok {
+			rec.steps[row.id] = strconv.FormatFloat(v, 'f', -1, 64)
+		}
+	}
+	return rec
+}
+
+func (rec turnCostRecord) String() string {
+	cost := "NULL"
+	if rec.costUSD != nil {
+		cost = fmt.Sprint(*rec.costUSD)
+	}
+	return fmt.Sprintf("cost_usd %s, unpriced_steps %d, step rows %v", cost, rec.unpricedSteps, rec.steps)
+}
+
+// TestRecordStepFinishCost_ZeroCostWithTokensIsUnpriced: OpenCode's shape
+// for a model with no price -- tokens at an explicit cost of zero -- is
+// recorded as unpriced, never as $0: a step row with a NULL cost, one
+// unpriced step on the turn, and turns.cost_usd still NULL. A sub-task's
+// step of the same shape takes the same path (§25.15).
+func TestRecordStepFinishCost_ZeroCostWithTokensIsUnpriced(t *testing.T) {
+	ctx := context.Background()
+	r := newUnpricedStepRig(ctx, t)
+
+	r.send(ctx, t, stepFinishShape{stepID: "step-main", input: 10, output: 20, usd: costUSDf64(0)})
+	r.send(ctx, t, stepFinishShape{stepID: "step-sub", input: 0, output: 5, usd: costUSDf64(0), subTaskID: "sub-1"})
+
+	rec := readTurnCostRecord(ctx, t, r.pool, r.turns, r.turn.ID)
+	if rec.costUSD != nil || rec.unpricedSteps != 2 || len(rec.steps) != 2 || rec.steps["step-main"] != "NULL" || rec.steps["step-sub"] != "NULL" {
+		t.Fatalf("after two unpriced steps at $0 with tokens (main lane and a sub-task): %v; want cost_usd NULL, unpriced_steps 2, both step rows NULL", rec)
+	}
+}
+
+// TestRecordStepFinishCost_NullCostWithTokensIsUnpriced: pi's shape for a
+// model with no price -- tokens and no cost at all -- is recorded the
+// same way. Before, it recorded nothing.
+func TestRecordStepFinishCost_NullCostWithTokensIsUnpriced(t *testing.T) {
+	ctx := context.Background()
+	r := newUnpricedStepRig(ctx, t)
+
+	r.send(ctx, t, stepFinishShape{stepID: "m1.s", input: 100, output: 7, cached: 40, usd: nil})
+
+	rec := readTurnCostRecord(ctx, t, r.pool, r.turns, r.turn.ID)
+	if rec.costUSD != nil || rec.unpricedSteps != 1 || len(rec.steps) != 1 || rec.steps["m1.s"] != "NULL" {
+		t.Fatalf("after one step with tokens and no cost: %v; want cost_usd NULL, unpriced_steps 1, one NULL step row", rec)
+	}
+}
+
+// TestRecordStepFinishCost_PricedAndUnpricedOnOneTurn: a priced step after
+// an unpriced one adds only its own cost -- never the unpriced step's $0
+// first, from a NULL turned to zero -- and the turn says both: its priced
+// sum and its one unpriced step.
+func TestRecordStepFinishCost_PricedAndUnpricedOnOneTurn(t *testing.T) {
+	ctx := context.Background()
+	r := newUnpricedStepRig(ctx, t)
+
+	r.send(ctx, t, stepFinishShape{stepID: "step-unpriced", input: 10, output: 20, usd: costUSDf64(0)})
+	if rec := readTurnCostRecord(ctx, t, r.pool, r.turns, r.turn.ID); rec.costUSD != nil {
+		t.Fatalf("after the unpriced step alone: %v; want cost_usd still NULL", rec)
+	}
+	r.send(ctx, t, stepFinishShape{stepID: "step-priced", input: 10, output: 20, usd: costUSDf64(0.40)})
+
+	rec := readTurnCostRecord(ctx, t, r.pool, r.turns, r.turn.ID)
+	if rec.costUSD == nil || *rec.costUSD != 0.40 || rec.unpricedSteps != 1 || rec.steps["step-unpriced"] != "NULL" || rec.steps["step-priced"] != "0.4" {
+		t.Fatalf("after an unpriced then a $0.40 step: %v; want cost_usd 0.4, unpriced_steps 1, rows NULL and 0.4", rec)
+	}
+}
+
+// TestRecordStepFinishCost_UnpricedReplayCountsOnce: the same unpriced step
+// delivered twice is one row and one count; delivered again after its turn
+// ended -- with no turn processing, then under the session's next turn --
+// it records nothing at all: the key is the session's, not the turn's. A
+// fresh unpriced step with no turn processing records nothing either.
+func TestRecordStepFinishCost_UnpricedReplayCountsOnce(t *testing.T) {
+	ctx := context.Background()
+	r := newUnpricedStepRig(ctx, t)
+
+	step := stepFinishShape{stepID: "step-replayed", input: 10, output: 20, usd: costUSDf64(0)}
+	r.send(ctx, t, step)
+	r.send(ctx, t, step)
+	if rec := readTurnCostRecord(ctx, t, r.pool, r.turns, r.turn.ID); rec.unpricedSteps != 1 || len(rec.steps) != 1 {
+		t.Fatalf("after the same unpriced step twice: %v; want one row and unpriced_steps 1", rec)
+	}
+
+	if _, err := r.turns.UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{ID: r.turn.ID, Status: sqlcgen.TurnStatusCompleted}); err != nil {
+		t.Fatalf("end the turn: %v", err)
+	}
+	r.send(ctx, t, step)
+	r.send(ctx, t, stepFinishShape{stepID: "step-no-turn", input: 3, output: 4, usd: nil})
+	var rows int
+	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM turn_step_costs WHERE session_id = $1`, r.sessionID).Scan(&rows); err != nil {
+		t.Fatalf("count turn_step_costs: %v", err)
+	}
+	if rows != 1 {
+		t.Fatalf("%d step rows after a replay and a fresh unpriced step with no turn processing, want still 1", rows)
+	}
+
+	next := createProcessingTurn(ctx, t, r.turns, r.sessionID)
+	r.send(ctx, t, step)
+	if rec := readTurnCostRecord(ctx, t, r.pool, r.turns, r.turn.ID); rec.unpricedSteps != 1 || len(rec.steps) != 1 {
+		t.Fatalf("the ended turn after its step was replayed under the next: %v; want unpriced_steps 1, one row", rec)
+	}
+	if rec := readTurnCostRecord(ctx, t, r.pool, r.turns, next.ID); rec.unpricedSteps != 0 || len(rec.steps) != 0 || rec.costUSD != nil {
+		t.Fatalf("the next turn after an earlier turn's unpriced step was replayed under it: %v; want nothing recorded", rec)
+	}
+}
+
+// TestRecordStepFinishCost_NoTokensAtZeroIsAPricedZero: a step that
+// counted no input or output tokens -- cache reads alone -- at a cost of
+// zero spent nothing, and stays a priced $0, as before: cost_usd 0 and no
+// unpriced step. Cached tokens are not tokens to the rule.
+func TestRecordStepFinishCost_NoTokensAtZeroIsAPricedZero(t *testing.T) {
+	ctx := context.Background()
+	r := newUnpricedStepRig(ctx, t)
+
+	r.send(ctx, t, stepFinishShape{stepID: "step-free", input: 0, output: 0, cached: 5000, usd: costUSDf64(0)})
+
+	rec := readTurnCostRecord(ctx, t, r.pool, r.turns, r.turn.ID)
+	if rec.costUSD == nil || *rec.costUSD != 0 || rec.unpricedSteps != 0 || rec.steps["step-free"] != "0" {
+		t.Fatalf("after a cache-only step at $0: %v; want cost_usd 0, unpriced_steps 0, one row at 0", rec)
 	}
 }
