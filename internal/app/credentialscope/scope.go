@@ -2,7 +2,7 @@
 // resolution is keyed on (technical plan §29.4), for the two places that
 // resolve it: the sandbox's credential delivery
 // (httpapi.ProviderCredentialsDelivery) and the counter-reviewer's choice
-// of an opposing model (sessionactor's reviewCredentialedProviders), plus
+// of an opposing model (sessionactor's CounterReviewResolution), plus
 // the dispatch gate, which refuses a turn whose model only a withheld
 // personal link could run, or whose model's resolved credential is of a
 // kind its runtime does not accept. Each of them loads a Scope here and

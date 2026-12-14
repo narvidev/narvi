@@ -417,7 +417,7 @@ func renderFindingsAppendix(findings []reviewpost.Finding) string {
 		Shippable:         review.ShippableAuto,
 	}
 	digest := reviewpost.Digest{Summary: "s", DescriptionAdequacy: review.DescriptionAdequacyOK, AdequacyExplanation: "ok"}
-	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: findings}, digest, "why", "narvi-bot", reviewpost.LabelLowRisk)
+	got := reviewpost.RenderVerdictComment(v, assessmentOf(v), reviewpost.FindingsView{Reported: findings}, digest, "why", "narvi-bot", reviewpost.LabelLowRisk, reviewpost.CounterReviewFamily{})
 	start := strings.Index(got, "<details>")
 	end := strings.Index(got, "</details>")
 	return got[start:end]

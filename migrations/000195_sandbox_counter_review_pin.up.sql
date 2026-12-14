@@ -1,0 +1,76 @@
+-- Technical plan §45.2 and §26.4 (docs/DECISIONS.md, decision 19): what a
+-- review sandbox's gen was told of its counter-reviewer, recorded with the
+-- gen, so the verdict that gen posts can say whether its counter-review
+-- was cross-family. The session actor records it in the transaction that
+-- spawns or restores the gen, beside skip_repo_hooks_told_gen (000175),
+-- from the very SESSION_CONFIG it assembles for that gen; a resume, which
+-- delivers no SESSION_CONFIG, carries the record of the gen it resumes.
+--
+--   - counter_review_pin: 'opposed' (the counter-reviewer was pinned to a
+--     model of a family other than the pull request's authoring model) or
+--     'same_family' (the authoring model is known, but the session's
+--     runtime runs no model of another family with the credentials the
+--     session resolves); NULL when nothing was recorded: no authoring
+--     model to oppose, or not a review session. No CHECK: Go writes the
+--     two values (review.CounterReviewPin), as it does every review enum.
+--   - counter_reviewer_model: the "provider/model" pinned, NULL when none.
+--   - counter_review_pin_gen: the gen the two describe. A record counts
+--     only for this gen: the verdict handler copies it onto the verdict
+--     when it equals the posting sandbox's gen, and a gen spawned by a
+--     binary before this file, which records nothing, leaves an earlier
+--     gen's number here, so its verdicts carry nothing.
+--
+-- Nullable, no default, no backfill: a gen before this file was told
+-- something nobody recorded, and nothing can reconstruct it (the
+-- credentials it was configured with may have changed since).
+--
+-- review_verdicts' two columns are 000196's, a file of its own: see
+-- "Locks" below.
+--
+-- # Locks
+--
+-- golang-migrate sends this file as one batch, one implicit transaction,
+-- and every statement in it names sandboxes alone.
+--   - The first ADD COLUMN takes ACCESS EXCLUSIVE on sandboxes, held until
+--     the file ends; the two after it run under that lock. Each is a
+--     nullable column with no default, a catalog change that rewrites and
+--     reads no row: an instant once granted. It waits behind any open
+--     transaction that has read or written sandboxes, and every new read
+--     and write of sandboxes queues behind it; controlplane/migrate.go sets
+--     no lock_timeout. The file takes no row lock, so a transaction that
+--     holds sandbox rows (a session actor's round) only makes it wait.
+--   - One table per file. The control plane locks sandboxes and
+--     review_verdicts in both orders: a turn's completion reads the
+--     sandbox row, then whether a verdict exists for the attempt
+--     (ExistsReviewVerdictForAttempt), then writes the sandbox
+--     (completeProcessingTurn, pushpr.go); a turn's deadline reads that
+--     verdict first, then the sandbox row (handleTurnDeadlineTimer,
+--     timerfired.go). A file holding ACCESS EXCLUSIVE on either table
+--     while it waits for the other closes a cycle with one of them
+--     (SQLSTATE 40P01), whichever order it takes them in.
+--     migration000195_000196_integration_test.go runs both orders.
+--
+-- # Rolling deploy
+--
+-- The previous binary works with the columns present: every statement it
+-- sends names its columns (sqlc writes each SELECT * and RETURNING * out as
+-- a column list), so it neither reads nor writes them. A gen it spawns or
+-- restores records nothing, so the columns keep an earlier gen's record,
+-- whose gen is not the new one's: a verdict that gen posts through this
+-- release's handler carries no pin, "not recorded", and its comment says
+-- nothing about the counter-review's family.
+--
+-- # Rolling back
+--
+-- golang-migrate refuses a database whose version it has no file for, so
+-- the previous binary cannot boot on this version. With the control plane
+-- scaled to zero, either:
+--   - `migrate force 194`: the previous binary boots and works with the
+--     columns there, as above; this file runs again when this release is
+--     deployed again, and keeps the columns and their values (a record
+--     whose gen is not the live one counts for nothing); or
+--   - run this file's down (goto 194) with this release's migrations,
+--     after 000196's. It drops the columns, and every record with them.
+ALTER TABLE sandboxes ADD COLUMN IF NOT EXISTS counter_review_pin TEXT;
+ALTER TABLE sandboxes ADD COLUMN IF NOT EXISTS counter_reviewer_model TEXT;
+ALTER TABLE sandboxes ADD COLUMN IF NOT EXISTS counter_review_pin_gen INTEGER;
