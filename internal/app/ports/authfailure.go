@@ -52,3 +52,16 @@ var ErrAuthenticationFailed = errors.New("sourcecontrol: authentication failed -
 // hammering forever" bug this sentinel and ErrAuthenticationFailed above
 // exist to close (docs/TECHNICAL_PLAN.md §17).
 var ErrPermissionDenied = errors.New("sourcecontrol: permission denied for this repository")
+
+// ErrRateLimited is the port-level signal that the code host declined to
+// answer a credential for now because that credential reached its rate
+// limit or abuse-detection threshold (GitHub: a 403 that
+// githubapi.isRateLimitedResponse recognizes). It is neither
+// ErrAuthenticationFailed nor ErrPermissionDenied: the credential still
+// works and the repository may well be readable with it once the limit
+// resets, so a caller must treat it as "no answer", never as a denial.
+// It is also a fact about one credential, not about the code host as a
+// whole: internal/app/repoaccess does not count it toward its
+// process-wide circuit breaker, which only an unreachable or failing code
+// host may open. SourceControl.RepoPermissions surfaces it.
+var ErrRateLimited = errors.New("sourcecontrol: the code host rate-limited this credential")

@@ -409,6 +409,12 @@ func (f *fakeAutoMergeSourceControl) ResolveContractsFingerprint(context.Context
 func (f *fakeAutoMergeSourceControl) CheckRepoAccess(context.Context, ports.CheckRepoAccessSpec) (bool, error) {
 	return false, errors.New("not implemented")
 }
+
+// RepoPermissions answers as this fake's CheckRepoAccess does, Pull only.
+func (f *fakeAutoMergeSourceControl) RepoPermissions(ctx context.Context, spec ports.CheckRepoAccessSpec) (ports.RepoPermissions, error) {
+	pull, err := f.CheckRepoAccess(ctx, spec)
+	return ports.RepoPermissions{Pull: pull}, err
+}
 func (f *fakeAutoMergeSourceControl) GetFileContent(context.Context, ports.GetFileContentSpec) (string, string, bool, error) {
 	return "", "", false, errors.New("not implemented")
 }

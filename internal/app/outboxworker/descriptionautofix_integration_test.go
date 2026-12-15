@@ -117,6 +117,12 @@ func (f *fakeDescriptionAutofixSourceControl) ResolveContractsFingerprint(contex
 func (f *fakeDescriptionAutofixSourceControl) CheckRepoAccess(context.Context, ports.CheckRepoAccessSpec) (bool, error) {
 	return false, errors.New("fakeDescriptionAutofixSourceControl: CheckRepoAccess not implemented")
 }
+
+// RepoPermissions answers as this fake's CheckRepoAccess does, Pull only.
+func (f *fakeDescriptionAutofixSourceControl) RepoPermissions(ctx context.Context, spec ports.CheckRepoAccessSpec) (ports.RepoPermissions, error) {
+	pull, err := f.CheckRepoAccess(ctx, spec)
+	return ports.RepoPermissions{Pull: pull}, err
+}
 func (f *fakeDescriptionAutofixSourceControl) GetFileContent(context.Context, ports.GetFileContentSpec) (string, string, bool, error) {
 	return "", "", false, errors.New("fakeDescriptionAutofixSourceControl: GetFileContent not implemented")
 }

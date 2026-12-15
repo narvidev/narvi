@@ -153,6 +153,12 @@ func (c *scenario20CodeHost) CheckRepoAccess(context.Context, ports.CheckRepoAcc
 	return false, c.refuse("CheckRepoAccess")
 }
 
+// RepoPermissions answers as this fake's CheckRepoAccess does, Pull only.
+func (c *scenario20CodeHost) RepoPermissions(ctx context.Context, spec ports.CheckRepoAccessSpec) (ports.RepoPermissions, error) {
+	pull, err := c.CheckRepoAccess(ctx, spec)
+	return ports.RepoPermissions{Pull: pull}, err
+}
+
 func (c *scenario20CodeHost) GetFileContent(context.Context, ports.GetFileContentSpec) (string, string, bool, error) {
 	return "", "", false, c.refuse("GetFileContent")
 }

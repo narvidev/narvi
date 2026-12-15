@@ -186,7 +186,8 @@ type ResolveContractsFingerprintSpec struct {
 // can spec.Token read spec.Owner/spec.Repo AT ALL, independent of any
 // branch or commit. Owner/Repo/Token are the same generic source-control
 // concepts CreatePRSpec/ResolveBranchSHASpec already use, not GitHub-
-// specific field names.
+// specific field names. SourceControl.RepoPermissions takes the same
+// spec: the same question, answered with the push permission too.
 type CheckRepoAccessSpec struct {
 	// Owner is the repo owner/organization.
 	Owner string
@@ -196,6 +197,18 @@ type CheckRepoAccessSpec struct {
 	// CreatePRSpec.Token/ResolveBranchSHASpec.Token already use. Never
 	// logged by any caller or implementation of this port.
 	Token string
+}
+
+// RepoPermissions is what one code-host account may do on one repository,
+// as SourceControl.RepoPermissions reads it from a single answer of the
+// code host. The zero value grants nothing.
+type RepoPermissions struct {
+	// Pull is true when the code host answered the repository to the
+	// account: the account can read it, its code included.
+	Pull bool
+	// Push is true when that same answer says the account may push
+	// branches to the repository. False whenever Pull is false.
+	Push bool
 }
 
 // GetFileContentSpec is what SourceControl.GetFileContent (
@@ -1073,7 +1086,35 @@ type SourceControl interface {
 	// genuine "cannot read this repo" and "could not determine access
 	// right now" must never collapse into the same on-disk consequence
 	// for every session in the fleet.
+	//
+	// It is RepoPermissions' Pull, read from the same one answer: (false,
+	// err) whenever RepoPermissions returns an error, a token the code host
+	// refused included.
 	CheckRepoAccess(ctx context.Context, spec CheckRepoAccessSpec) (bool, error)
+
+	// RepoPermissions reports what spec.Token's account may do on
+	// spec.Owner/spec.Repo, read from one answer of the code host about
+	// the repository (GitHub: GET /repos/{owner}/{repo} and its
+	// permissions object). internal/app/repoaccess is its caller, for the
+	// warm-boot image gate and for session creation alike.
+	//
+	//   - (RepoPermissions{Pull: true, Push: p}, nil): the code host
+	//     answered the repository to this token; p is that answer's own
+	//     push permission.
+	//   - (RepoPermissions{}, nil): definitively unreadable with this token
+	//     (a 404, or a 403 that is not a rate limit) -- an answer, not a
+	//     failure.
+	//   - an error whose chain holds ErrAuthenticationFailed: the code
+	//     host refused the token itself (a 401). An answer about the
+	//     token, never about the repository.
+	//   - an error whose chain holds ErrRateLimited: the code host
+	//     declined to answer this token for now. Not an answer.
+	//   - any other error: the question could not be answered (network,
+	//     timeout, 5xx). Not an answer.
+	//
+	// A caller must never read an error as "unreadable": only the second
+	// shape above is.
+	RepoPermissions(ctx context.Context, spec CheckRepoAccessSpec) (RepoPermissions, error)
 
 	// GetFileContent reads spec.Path's own content at spec.Ref (
 	// §12.2 item 2). exists=false, err=nil means the file does not exist

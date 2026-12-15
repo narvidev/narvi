@@ -59,6 +59,12 @@ func (f *deliverySourceControl) CheckRepoAccess(context.Context, ports.CheckRepo
 	return true, nil
 }
 
+// RepoPermissions answers as this fake's CheckRepoAccess does, Pull only.
+func (f *deliverySourceControl) RepoPermissions(ctx context.Context, spec ports.CheckRepoAccessSpec) (ports.RepoPermissions, error) {
+	pull, err := f.CheckRepoAccess(ctx, spec)
+	return ports.RepoPermissions{Pull: pull}, err
+}
+
 func (f *deliverySourceControl) ResolveContractsFingerprint(context.Context, ports.ResolveContractsFingerprintSpec) (string, bool, error) {
 	return "", false, nil
 }
