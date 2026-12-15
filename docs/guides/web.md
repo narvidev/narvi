@@ -109,27 +109,36 @@ account, and one this deployment knows and has not revoked. Your account
 is what pushes the session's branch and opens its pull request, so a
 session it cannot read could not deliver. Reading is enough: push access
 is not required (GitHub itself refuses a push your account may not make).
-The repositories are checked in order and the first refusal answers; no
-session is created:
+This is checked when the session is created, not again when you send it
+a turn. No refusal creates a session. In the order the server checks:
 
-- `403` `starting a session on a repository needs a GitHub account linked
-  to you; sign in with GitHub to link one, then retry` -- no GitHub account
-  with a usable token is linked to you;
-- `403` `GitHub refused your authorization; sign in with GitHub again` --
-  GitHub refused your stored token;
-- `403` `repository not available to you: owner/repo` -- your GitHub
-  account cannot read it, whether this deployment knows the repository or
-  not;
-- `503` `could not check your access to owner/repo on GitHub; nothing was
-  created` -- GitHub did not answer in time, or limited your requests;
-  retry later;
-- then, for a repository you can read, `403` `repository not entitled:
-  owner/repo` when this deployment does not know it yet (it knows a
-  repository once the bot has been mentioned on one of its pull requests),
-  or `403` `repository entitlement revoked by an administrator:
-  owner/repo`;
-- `400` `repos[j].name: duplicates repos[i].name` -- two repositories
-  with the same checkout `name`.
+1. The request's shape, before GitHub is asked anything: `400` naming the
+   field for a malformed name, URL or branch; `400` `repos[j].name:
+   duplicates repos[i].name` for two repositories with the same checkout
+   `name`.
+2. Each repository in request order, the first refusal answering (a
+   repository named twice is asked about once):
+   - a URL that names no repository on `github.com` is not asked about:
+     it is refused with `403` `repository not entitled: <url>` (step 3),
+     and the repositories after it are not checked here;
+   - `403` `starting a session on a repository needs a GitHub account
+     linked to you; sign in with GitHub to link one, then retry` -- no
+     GitHub account with a usable token is linked to you;
+   - `403` `GitHub refused your authorization; sign in with GitHub
+     again` -- GitHub refused your stored token;
+   - `403` `repository not available to you: owner/repo` -- your GitHub
+     account cannot read it, whether this deployment knows the repository
+     or not;
+   - `503` `could not check your access to owner/repo on GitHub; nothing
+     was created` -- GitHub did not answer in time, limited your
+     requests, or answered something that says nothing about the
+     repository, or checking every repository took longer than 45
+     seconds; retry later.
+3. Then, for the repositories you can read: `403` `repository not
+   entitled: owner/repo` when this deployment does not know one yet (it
+   knows a repository once the bot has been mentioned on one of its pull
+   requests), or `403` `repository entitlement revoked by an
+   administrator: owner/repo`.
 
 GitHub's answer about your access to a repository is kept for up to 10
 minutes, so access you have just been given or lost on GitHub can take
