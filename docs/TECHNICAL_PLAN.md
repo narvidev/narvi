@@ -12432,9 +12432,10 @@ no finished turn cannot be shared.
 
 - the session's title, its status and failure reason in §3.1's taxonomy, and the time of the cut;
 - each turn's request, as §49.1 records it at ingress, for a turn whose origin is a person lane, and
-  its system line otherwise, never the stored prompt (amended on 2026-12-15 by the owner's decision,
-  §49.8: a stored prompt can hold a review's pre-fetched diff, a Linear issue's context or an
-  automation's env vars); and the agent's text (the newest frame of each `token` part);
+  its system line for every other turn, an automation run's included, whose configured prompt is not
+  published; never the stored prompt (amended on 2026-12-15 by the owner's decision, §49.8: a stored
+  prompt can hold a review's pre-fetched diff, a Linear issue's context or an automation's env vars);
+  and the agent's text (the newest frame of each `token` part);
 - each tool call as its tool name, its duration and its outcome (ran, failed, or no result, as the
   timeline marks it, §12.2 item 1), and each sub-task lane as its label and outcome (§7.1);
 - the links of pull requests the session opened, which the code host's own access control still
@@ -12936,6 +12937,9 @@ What exists today, read in the code:
   leaves as it is.
 - **No backfill** (a default taken, §49.8): a turn written before Step 300 shows "request not
   recorded".
+- **The recap follows.** The §35.5 recap already quotes `turns.request_text` when a turn has one
+  (`recapRequest`, `internal/app/sessionactor/continuity.go`), so once a lane records its request, a
+  recap quotes those words rather than the stored prompt read through `continuity.PersonsRequest`.
 - **The domain.** `internal/domain/turn` gains `Origin`, `Origin.IsPersonLane()` and
   `RequestView(origin, requestTrigger, requestText, requestedBy)`, pure and table-driven: the one place
   that says what a turn's request card shows. A person lane shows its author and its words, or, for a
@@ -13029,7 +13033,8 @@ Precedents it follows:
 - **A human gate on a session**: `SessionActivity.awaiting` (`plan`, `workflow_step`,
   `workflow_escalation`), built by `awaitingDTO` (`internal/adapters/inbound/httpapi/sessionstatus.go`)
   from `GetSessionActivityFacts`. `workflow_escalation` is reported until a turn is created on the
-  session after it, the answer rule this section reuses.
+  session after it, by any turn; this section narrows that rule, since only a person's own words
+  answer a question.
 - **A plan awaiting approval stays §23's**: a reply to it is classified amend or answer in
   `createTurnLocked`. A question is no plan version and needs no classification.
 
@@ -13134,7 +13139,11 @@ open     --SessionStopped----------------------------------> withdrawn
   flag shows before that.
 - **On the channels.** On Slack and Linear, a turn that leaves an open question ends with the
   question's text and its options as text, rendered as §49.4 renders the agent's reply, never raw,
-  the Slack message closing "Reply in this thread to answer"; on Linear it is an `elicitation`
+  the Slack message closing "Reply in this thread to answer"; a question that opens while a turn
+  queued before it is still pending is not announced as awaiting an answer (no question, no
+  invitation to reply, no `elicitation`), since that turn's start will supersede it, and if that turn
+  is cancelled before it runs the question shows on the Session view, the inbox and MCP only; on
+  Linear it is an `elicitation`
   activity, which the client cannot send today (`CreateThoughtActivity`, `CreateResponseActivity` and
   `CreateErrorActivity`, `internal/adapters/outbound/linearapi/activity.go`). A thread reply and a
   Linear follow-up are already turns, so they answer it. Over MCP, `narvi_wait_for_session` settles
@@ -13190,7 +13199,7 @@ no session). Automation chaining (§38) and the PR train (§39) are not built an
 
 - **A read model, not a table** (§16.2's precedent): one query, `ListSessionLinks`, the union of `fix`
   (on the review session) and `fix_of` (on the child), from `sentinel_fixes` and
-  `sessions.parent_session_id`, with the pull request and the count of findings; and `review` (on the
+  `sessions.parent_session_id`, with the pull request; and `review` (on the
   session that opened the pull request) and `reviews_work_of` (on the review session), from
   `artifacts` joined to `github_pr_sessions` through the pull request's URL, built as
   `ResolveProvenance` builds it. A link kind with no column yet (§38, §39) adds its column with its
@@ -13268,7 +13277,11 @@ the special mentions `mrkdwn_outbound.go`'s own comment names. The plan's text i
 (`internal/adapters/outbound/slackapi/mrkdwn_outbound.go`) escapes `&`, `<` and `>` first
 (`escapeMrkdwnEntities`), then converts a small Markdown subset, and the plan message bounds it
 (`truncateForSection`, `blockkit.go`). The reply and the question are rendered by that same
-function, never posted raw. On Linear, the client sends an activity's body verbatim
+function, never posted raw, with one difference: `MarkdownToMrkdwn` turns `[label](https://…)` into
+`<https://…|label>`, a label that hides where the link goes, which is the risk named above. A link the
+agent wrote keeps its URL visible: it arrives as `label (url)`, as `MarkdownToMrkdwn` already renders
+a target it does not allow, never as `<url|label>`. The plan's text keeps its conversion; changing
+it is not this section's. On Linear, the client sends an activity's body verbatim
 (`internal/adapters/outbound/linearapi/activity.go`), as it already does a plan's text, and what an
 activity body interprets (Markdown, mentions, links) is not established here (§49.7): the Step that
 first posts the agent's text to Linear establishes it from Linear's documentation and neutralises
@@ -13303,8 +13316,8 @@ Each is a test named in the exit of the Step given.
 - Only a turn carrying a person's own words, created after the question opened, answers it; a
   system turn, the automation lane, a click with no words, an owed re-run and a NULL origin never do
   (Step 303).
-- An option never sends (Step 311), and the agent's text reaches Slack only through
-  `MarkdownToMrkdwn` (Steps 306 and 307).
+- An option never sends (Step 311), and the agent's text reaches Slack only escaped, every link it
+  wrote with its URL visible (Steps 306 and 307).
 - A link's other session is shown only to a caller who may read it, a check that fails returns no
   list, and a cut list says so (Step 308).
 
@@ -13329,15 +13342,18 @@ Each is a test named in the exit of the Step given.
 - What a Linear activity body interprets (Markdown, mentions, links): the client sends it verbatim.
   Step 307 establishes it before it posts the agent's text, and neutralises what would notify or link.
 - How long a reply each channel takes in one message: Step 307 decides each bound.
-- Whether the §35.5 recap should quote `request_text` once it is recorded: it quotes
-  `continuity.PersonsRequest(prompt)` today, and switching is a follow-up, not a requirement here.
+- Nothing further on the §35.5 recap: it already quotes `turns.request_text` when a turn has one,
+  and the stored prompt read through `continuity.PersonsRequest` otherwise (`recapRequest`,
+  `internal/app/sessionactor/continuity.go`), so Step 300 changes what it quotes for every lane that
+  starts recording its request, which that Step's exit pins.
 - None of the routes or transactions cited here was run for this section: they were read on `main`.
 
 ### 49.8 Decisions and defaults
 
 - **Decided by the owner on 2026-12-15: §47's outside link shows a turn's request as recorded at
   ingress for a person lane, and the system line otherwise** (§47.2, amended), never the stored
-  prompt. **Rejected: no request at all on the outside link.**
+  prompt. An automation run's turn is not a person lane (§49.1), so it shows its system line there,
+  never its configured prompt. **Rejected: no request at all on the outside link.**
 - **Decided by the owner on 2026-12-15: a fifth inbox kind, `awaiting_answer`, ranked right after
   `ready_to_merge`** (§49.2).
 - **Decided by the owner on 2026-12-15: the row is listed for the session's creator and its joined
@@ -13357,8 +13373,9 @@ Each is a test named in the exit of the Step given.
 ### 49.9 Phasing
 
 Phase 27, Steps 299-312. Step 299 first and alone. The request (Steps 300, 301) comes first; the
-question (302 to 306) starts after Step 300, which it needs to tell an answer from a superseding
-turn; the reply on Slack and Linear (307) and the links (308) depend on neither. Step 309's drawing
+question's Steps 303 to 306 start after Step 300, which they need to tell an answer from a
+superseding turn, while Step 302, which opens two enums and nothing else, lands any time; the reply
+on Slack and Linear (307) and the links (308) depend on neither. Step 309's drawing
 comes before the three web rows (310 to 312). The question lands dark behind
 `NARVI_SESSION_QUESTIONS_ENABLED`, and Step 311 turns it on only after Steps 304 to 306, so every
 surface that reports it does so from the first open question.
