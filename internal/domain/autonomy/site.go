@@ -66,6 +66,12 @@ const (
 	// turn's terminal transaction: dropped while frozen, the backstop
 	// applying instead.
 	SiteArtifactReminder Site = "artifact_reminder"
+	// SiteAddedModelReprobe is the automatic re-probe of a model added in
+	// Settings (§45.3): after a pin bump, and after an inconclusive probe.
+	// Its runner leaves such a probe queued while frozen; an
+	// administrator's add, edit or "Probe again" is a person's act and is
+	// never held.
+	SiteAddedModelReprobe Site = "added_model_reprobe"
 )
 
 // The sites whose actions are specified but not built. Each consults the
@@ -91,6 +97,7 @@ var AllSites = []Site{
 	SiteAutomationFanOut,
 	SiteWorkflowAdvance,
 	SiteArtifactReminder,
+	SiteAddedModelReprobe,
 }
 
 // Reserved is every site whose action is not built yet.

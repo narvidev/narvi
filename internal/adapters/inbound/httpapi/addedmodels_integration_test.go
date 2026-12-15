@@ -30,17 +30,31 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/platform"
+	"github.com/narvidev/narvi/piruntime"
 )
 
 // addedModelsDeps is the rig's wiring of the routes, as
-// controlplane/serve.go wires them: this binary's generated catalogue.
+// controlplane/serve.go wires them: this binary's generated catalogue and
+// pi pin, the default retry cap.
 func (r testRig) addedModelsDeps() httpapi.AddedModelsDeps {
 	return httpapi.AddedModelsDeps{
-		Pool:      r.pool,
-		Store:     narvipg.NewAddedModelStore(r.pool),
-		AuditLog:  r.auditLog,
-		Generated: modelcatalog.PiFloor(),
+		Pool:            r.pool,
+		Store:           narvipg.NewAddedModelStore(r.pool),
+		AuditLog:        r.auditLog,
+		Probes:          narvipg.NewAddedModelProbeStore(r.pool),
+		Generated:       modelcatalog.PiFloor(),
+		Pin:             thisPin(),
+		MaxInconclusive: platform.DefaultTimeouts().AddedModelProbeMaxInconclusive,
 	}
+}
+
+// thisPin is the pi version this binary pins.
+func thisPin() string {
+	pin, err := piruntime.Pin()
+	if err != nil {
+		panic(err)
+	}
+	return pin.PiVersion
 }
 
 // Prices against anthropic's band on the generated catalogue (input 0.01
@@ -448,13 +462,15 @@ func TestAddedModelWrites_EachIsOneAuditRow(t *testing.T) {
 		detail                     map[string]any
 	}{
 		{"added_model.confirm_prices", http.MethodPost, base + "/confirm-prices", `{"revision":1}`, secondToken, second.ID, http.StatusOK, 1,
-			map[string]any{"prices_set_by": first.ID.String(), "inactive_reason": "probe_pending"}},
+			map[string]any{"prices_set_by": first.ID.String(), "inactive_reason": "probe_pending", "probe_queued": true}},
 		{"added_model.update", http.MethodPut, base, string(updateBody(1, "Claude Next 2", outOfBandPrices)), token, first.ID, http.StatusOK, 2,
-			map[string]any{"previous_revision": float64(1), "name": "Claude Next 2", "prices_changed": false}},
+			map[string]any{"previous_revision": float64(1), "name": "Claude Next 2", "prices_changed": false, "probe_queued": true}},
 		{"added_model.set_default", http.MethodPost, base + "/default", `{"revision":2,"defaultEffort":"high"}`, token, first.ID, http.StatusOK, 3,
 			map[string]any{"default_effort": "high", "previous_default_effort": "medium"}},
 		{"added_model.probe", http.MethodPost, base + "/probe", "", token, first.ID, http.StatusAccepted, 3,
-			map[string]any{"queued": false}},
+			// The default's edit queued this revision's probe at this pin:
+			// "Probe again" queues none beside it.
+			map[string]any{"probe_queued": false}},
 		{"added_model.retire", http.MethodPost, base + "/retire", "", token, first.ID, http.StatusOK, 3,
 			map[string]any{"inactive_reason": "retired"}},
 		{"added_model.restore", http.MethodPost, base + "/restore", "", token, first.ID, http.StatusOK, 4,

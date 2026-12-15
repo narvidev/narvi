@@ -1294,8 +1294,12 @@ func (a *Actor) tryPlanReenqueue(
 	// Technical plan §35.4: a turn its sandbox's stop interrupted carries
 	// the interrupted-turn context, dropped only when the frame would not
 	// fit the gen's bound with it and would without (resendPromptPayload).
+	models, err := a.probeModels(ctx, tx, sessionRow, sandboxRow, target)
+	if err != nil {
+		return nil, err
+	}
 	build := func(t sqlcgen.Turn) (json.RawMessage, error) {
-		payload, err := a.resendPromptPayload(sessionRow, sandboxRow, t, messageID, receiptRequested)
+		payload, err := a.resendPromptPayload(sessionRow, sandboxRow, t, messageID, receiptRequested, models)
 		if err != nil {
 			return nil, fmt.Errorf("sessionactor: build prompt payload (reenqueue): %w", err)
 		}
@@ -2880,8 +2884,14 @@ func (a *Actor) tryPlanDispatch(
 		return nil, err
 	}
 
+	// Technical plan §45.3: a probe turn declares its probed model to pi
+	// (probegate.go); every other prompt declares none.
+	models, err := a.probeModels(ctx, tx, sessionRow, sandboxRow, target)
+	if err != nil {
+		return nil, err
+	}
 	build := func(t sqlcgen.Turn) (json.RawMessage, error) {
-		payload, err := BuildPromptPayload(a.sessionID.String(), sessionRow, sandboxRow, t, messageID, receiptRequested)
+		payload, err := buildPromptPayload(a.sessionID.String(), sessionRow, sandboxRow, t, messageID, receiptRequested, models)
 		if err != nil {
 			return nil, fmt.Errorf("sessionactor: build prompt payload: %w", err)
 		}
@@ -3411,6 +3421,14 @@ const syntheticUndeliveredKey = "delivered"
 // row, carries the same text. A turn never interrupted and owed no recap
 // sends its request byte for byte.
 func BuildPromptPayload(sessionID string, sessionRow sqlcgen.Session, sandboxRow sqlcgen.Sandbox, target sqlcgen.Turn, messageID string, receiptRequested bool) (json.RawMessage, error) {
+	return buildPromptPayload(sessionID, sessionRow, sandboxRow, target, messageID, receiptRequested, nil)
+}
+
+// buildPromptPayload is BuildPromptPayload with the models the prompt
+// declares (Prompt.models, technical plan §45.3): a probe turn's probed
+// model (probeModels, probegate.go), nil for every other prompt, which
+// then omits the key and is byte for byte what it was before.
+func buildPromptPayload(sessionID string, sessionRow sqlcgen.Session, sandboxRow sqlcgen.Sandbox, target sqlcgen.Turn, messageID string, receiptRequested bool, models []sandboxws.ModelsFileEntry) (json.RawMessage, error) {
 	prompt := sandboxws.Prompt{
 		Type:      "prompt",
 		MessageId: messageID,
@@ -3435,6 +3453,9 @@ func BuildPromptPayload(sessionID string, sessionRow sqlcgen.Session, sandboxRow
 	}
 	if receiptRequested {
 		prompt.ReceiptRequested = &receiptRequested
+	}
+	if len(models) > 0 {
+		prompt.Models = models
 	}
 	return json.Marshal(prompt)
 }

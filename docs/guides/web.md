@@ -574,10 +574,17 @@ that names a revision answers `409` once the row moved past it. A price
 outside the band (per provider and kind, from one tenth of the lowest to ten
 times the highest price of that kind among the provider's priced models in
 the generated catalogue; a cache price of 0 is always in) waits for a second
-administrator's confirmation, and a price edit voids it. Nothing serves an
-added model yet: each reads inactive, `awaiting_confirmation` or
-`probe_pending`, and asking for a probe answers `202` with nothing queued
-until the probe lands.
+administrator's confirmation, and a price edit voids it, and the model is
+never probed meanwhile. Every other write queues a probe at the new revision:
+a session with no creator, on pi, in the probe repository, with the
+deployment's credentials only, running one short turn per declared effort.
+The model reads active once a probe at its revision passed at the answering
+replica's pin and kept its default effort; otherwise inactive with its
+reason (`probe_pending`, `probe_running`, `runtime_changed`, `probe_failed`,
+`probe_inconclusive`, `default_removed`, ...), and `lastProbe` shows the
+latest probe, its kept and removed efforts and why it failed. Asking for a
+probe answers `202` and queues one unless one is already queued or running.
+Nothing outside a probe session runs an added model yet.
 
 ```json narvi-command
 {"name": "List the models added in Settings", "route": "GET /api/models/added"}

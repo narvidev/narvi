@@ -368,3 +368,22 @@ func wakeStop(ctx context.Context, registry *sessionactor.Registry, sessionID pg
 			"session_id", sessionID.String(), "error", err)
 	}
 }
+
+// RequestSystemStop writes a stop request to one session the control plane
+// itself ends -- a probe of a model added in Settings once its verdict is
+// written (internal/app/modelprobe) -- through the same path as a person's
+// stop (requestSessionStop: its open turns flagged, its stop timer due at
+// once, one session.stop audit row), with no actor and detail as the audit
+// row's detail, then wakes the session's actor (wakeStop). It walks no
+// descendant: such a session starts none. A session already gone is not
+// an error.
+func RequestSystemStop(ctx context.Context, deps StopSessionDeps, sessionID pgtype.UUID, detail map[string]any) error {
+	if _, _, err := requestSessionStop(ctx, deps, sessionID, pgtype.UUID{}, detail); err != nil {
+		if errors.Is(err, errStopSessionNotFound) {
+			return nil
+		}
+		return err
+	}
+	wakeStop(ctx, deps.Registry, sessionID)
+	return nil
+}

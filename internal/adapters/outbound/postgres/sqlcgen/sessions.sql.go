@@ -77,7 +77,7 @@ const createSession = `-- name: CreateSession :one
 
 INSERT INTO sessions (title, spawn_source, created_by, repos, environment_id, provenance_tag, build_model_id, build_effort, parent_session_id, spawn_depth, epistemic_check_enabled, create_idempotency_key, create_request_sha256, agent_runtime)
 VALUES ($1, $2, $3, COALESCE($4, '[]'::jsonb), $5, $6, $7, $8, $9, COALESCE($10, 0), $11, $12, $13, $14)
-RETURNING id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime, progress_observed_at, progress_observed_kind
+RETURNING id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime, progress_observed_at, progress_observed_kind, added_model_probe_id
 `
 
 type CreateSessionParams struct {
@@ -201,12 +201,13 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 		&i.AgentRuntime,
 		&i.ProgressObservedAt,
 		&i.ProgressObservedKind,
+		&i.AddedModelProbeID,
 	)
 	return i, err
 }
 
 const getSession = `-- name: GetSession :one
-SELECT id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime, progress_observed_at, progress_observed_kind FROM sessions
+SELECT id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime, progress_observed_at, progress_observed_kind, added_model_probe_id FROM sessions
 WHERE id = $1
 `
 
@@ -240,6 +241,7 @@ func (q *Queries) GetSession(ctx context.Context, id pgtype.UUID) (Session, erro
 		&i.AgentRuntime,
 		&i.ProgressObservedAt,
 		&i.ProgressObservedKind,
+		&i.AddedModelProbeID,
 	)
 	return i, err
 }
@@ -609,7 +611,7 @@ func (q *Queries) GetSessionActorEpochForUpdate(ctx context.Context, id pgtype.U
 }
 
 const getSessionByCreateIdempotencyKey = `-- name: GetSessionByCreateIdempotencyKey :one
-SELECT id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime, progress_observed_at, progress_observed_kind FROM sessions
+SELECT id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime, progress_observed_at, progress_observed_kind, added_model_probe_id FROM sessions
 WHERE created_by = $1 AND create_idempotency_key = $2
 `
 
@@ -653,6 +655,7 @@ func (q *Queries) GetSessionByCreateIdempotencyKey(ctx context.Context, arg GetS
 		&i.AgentRuntime,
 		&i.ProgressObservedAt,
 		&i.ProgressObservedKind,
+		&i.AddedModelProbeID,
 	)
 	return i, err
 }
@@ -707,7 +710,7 @@ func (q *Queries) ListChildSessionIDs(ctx context.Context, parentSessionID pgtyp
 }
 
 const listFailedSessions = `-- name: ListFailedSessions :many
-SELECT id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime, progress_observed_at, progress_observed_kind FROM sessions
+SELECT id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime, progress_observed_at, progress_observed_kind, added_model_probe_id FROM sessions
 WHERE status = 'failed' AND NOT archived
 ORDER BY updated_at DESC
 LIMIT $1
@@ -765,6 +768,7 @@ func (q *Queries) ListFailedSessions(ctx context.Context, limit int32) ([]Sessio
 			&i.AgentRuntime,
 			&i.ProgressObservedAt,
 			&i.ProgressObservedKind,
+			&i.AddedModelProbeID,
 		); err != nil {
 			return nil, err
 		}
@@ -854,7 +858,7 @@ func (q *Queries) ListSessionOutcomeCountsInWindow(ctx context.Context, createdA
 }
 
 const listSessions = `-- name: ListSessions :many
-SELECT s.id, s.title, s.status, s.failure_reason, s.archived, s.spawn_source, s.created_by, s.created_at, s.updated_at, s.actor_epoch, s.repos, s.opencode_conversation_id, s.environment_id, s.provenance_tag, s.intent_decision, s.build_model_id, s.parent_session_id, s.spawn_depth, s.build_effort, s.epistemic_check_enabled, s.create_idempotency_key, s.create_request_sha256, s.stop_requested_at, s.agent_runtime, s.progress_observed_at, s.progress_observed_kind, sb.status AS sandbox_status FROM sessions s
+SELECT s.id, s.title, s.status, s.failure_reason, s.archived, s.spawn_source, s.created_by, s.created_at, s.updated_at, s.actor_epoch, s.repos, s.opencode_conversation_id, s.environment_id, s.provenance_tag, s.intent_decision, s.build_model_id, s.parent_session_id, s.spawn_depth, s.build_effort, s.epistemic_check_enabled, s.create_idempotency_key, s.create_request_sha256, s.stop_requested_at, s.agent_runtime, s.progress_observed_at, s.progress_observed_kind, s.added_model_probe_id, sb.status AS sandbox_status FROM sessions s
 LEFT JOIN sandboxes sb ON sb.session_id = s.id
 WHERE NOT s.archived
   AND (
@@ -933,6 +937,7 @@ func (q *Queries) ListSessions(ctx context.Context, arg ListSessionsParams) ([]L
 			&i.Session.AgentRuntime,
 			&i.Session.ProgressObservedAt,
 			&i.Session.ProgressObservedKind,
+			&i.Session.AddedModelProbeID,
 			&i.SandboxStatus,
 		); err != nil {
 			return nil, err
@@ -1193,11 +1198,32 @@ func (q *Queries) SetReviewSessionHeadBranch(ctx context.Context, arg SetReviewS
 	return result.RowsAffected(), nil
 }
 
+const setSessionAddedModelProbe = `-- name: SetSessionAddedModelProbe :execrows
+UPDATE sessions SET added_model_probe_id = $1 WHERE id = $2
+`
+
+type SetSessionAddedModelProbeParams struct {
+	AddedModelProbeID pgtype.UUID `json:"added_model_probe_id"`
+	ID                pgtype.UUID `json:"id"`
+}
+
+// Marks a session as the one a probe of a model added in Settings runs in
+// (sessions.added_model_probe_id, migrations/000201), in the transaction
+// that creates it (internal/app/modelprobe): the dispatch gate admits its
+// turns on the probed model while the probe runs.
+func (q *Queries) SetSessionAddedModelProbe(ctx context.Context, arg SetSessionAddedModelProbeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setSessionAddedModelProbe, arg.AddedModelProbeID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateSessionConversationID = `-- name: UpdateSessionConversationID :one
 UPDATE sessions
 SET opencode_conversation_id = $2, updated_at = now()
 WHERE id = $1
-RETURNING id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime, progress_observed_at, progress_observed_kind
+RETURNING id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime, progress_observed_at, progress_observed_kind, added_model_probe_id
 `
 
 type UpdateSessionConversationIDParams struct {
@@ -1241,6 +1267,7 @@ func (q *Queries) UpdateSessionConversationID(ctx context.Context, arg UpdateSes
 		&i.AgentRuntime,
 		&i.ProgressObservedAt,
 		&i.ProgressObservedKind,
+		&i.AddedModelProbeID,
 	)
 	return i, err
 }
@@ -1278,7 +1305,7 @@ const updateSessionStatus = `-- name: UpdateSessionStatus :one
 UPDATE sessions
 SET status = $2, failure_reason = $3, updated_at = now()
 WHERE id = $1
-RETURNING id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime, progress_observed_at, progress_observed_kind
+RETURNING id, title, status, failure_reason, archived, spawn_source, created_by, created_at, updated_at, actor_epoch, repos, opencode_conversation_id, environment_id, provenance_tag, intent_decision, build_model_id, parent_session_id, spawn_depth, build_effort, epistemic_check_enabled, create_idempotency_key, create_request_sha256, stop_requested_at, agent_runtime, progress_observed_at, progress_observed_kind, added_model_probe_id
 `
 
 type UpdateSessionStatusParams struct {
@@ -1321,6 +1348,7 @@ func (q *Queries) UpdateSessionStatus(ctx context.Context, arg UpdateSessionStat
 		&i.AgentRuntime,
 		&i.ProgressObservedAt,
 		&i.ProgressObservedKind,
+		&i.AddedModelProbeID,
 	)
 	return i, err
 }

@@ -582,3 +582,10 @@ func (s *TurnStore) MarkPromptReconnectAnswered(ctx context.Context, id pgtype.U
 		ResendCount:     resendCount,
 	})
 }
+
+// CountPricedSteps returns how many of a turn's steps were priced above 0
+// (turn_step_costs): what a probe's verdict reads beside
+// turns.unpriced_steps (technical plan §45.3).
+func (s *TurnStore) CountPricedSteps(ctx context.Context, turnID pgtype.UUID) (int32, error) {
+	return s.q.CountTurnPricedSteps(ctx, turnID)
+}

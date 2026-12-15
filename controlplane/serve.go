@@ -83,6 +83,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/imagebuild"
 	"github.com/narvidev/narvi/internal/app/intentclassifier"
 	"github.com/narvidev/narvi/internal/app/modelcatalog"
+	"github.com/narvidev/narvi/internal/app/modelprobe"
 	"github.com/narvidev/narvi/internal/app/outboxworker"
 	apppa "github.com/narvidev/narvi/internal/app/platformanalytics"
 	"github.com/narvidev/narvi/internal/app/platformswitch"
@@ -99,12 +100,14 @@ import (
 	"github.com/narvidev/narvi/internal/app/turnguard"
 	"github.com/narvidev/narvi/internal/app/uploadsweep"
 	"github.com/narvidev/narvi/internal/app/workflowengine"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/integrations"
 	"github.com/narvidev/narvi/internal/domain/mcpclient"
 	"github.com/narvidev/narvi/internal/domain/mcpscope"
 	domainplatformswitch "github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/platform"
+	"github.com/narvidev/narvi/piruntime"
 )
 
 // linearAPIBaseURL is Linear's own real API base (its GraphQL endpoint and
@@ -179,6 +182,7 @@ type App struct {
 	automationEngine        *automation.Engine
 	automergeWorker         *automerge.Worker
 	heldAdvanceReleaser     *workflowengine.HeldAdvanceReleaser
+	modelProbeRunner        *modelprobe.Runner
 	digestPump              *digest.Pump
 	uploadSweeper           *uploadsweep.Sweeper
 	providerCredentialStore *postgres.ProviderCredentialStore
@@ -2212,12 +2216,22 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// verdict: every role reads them (authz.ActionViewAnalytics); every
 	// write is admin only (authz.ActionManageAddedModels), audited in its
 	// own transaction. Generated is this binary's generated catalogue,
-	// the floor and the band's source. Nothing serves an added model yet.
+	// the floor and the band's source; Pin the pi version it pins, the pin
+	// a model's status is read at and a write queues its probe for
+	// (modelProbeRunner, below, runs them). Nothing outside a probe
+	// session runs an added model yet.
+	piPin, err := piruntime.Pin()
+	if err != nil {
+		return nil, fmt.Errorf("read pi's pinned version: %w", err)
+	}
 	addedModelsDeps := httpapi.AddedModelsDeps{
-		Pool:      pool,
-		Store:     postgres.NewAddedModelStore(pool),
-		AuditLog:  auditLogStore,
-		Generated: modelcatalog.PiFloor(),
+		Pool:            pool,
+		Store:           postgres.NewAddedModelStore(pool),
+		AuditLog:        auditLogStore,
+		Probes:          postgres.NewAddedModelProbeStore(pool),
+		Generated:       modelcatalog.PiFloor(),
+		Pin:             piPin.PiVersion,
+		MaxInconclusive: cfg.Timeouts.AddedModelProbeMaxInconclusive,
 	}
 	router.Route("/api/models/added", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
@@ -2337,6 +2351,48 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	heldAdvanceReleaser, err := workflowengine.NewHeldAdvanceReleaser(pool, sessionGuard, cfg.Timeouts, cfg.ShadowMode, cfg.EpistemicCheckDefault)
 	if err != nil {
 		return nil, fmt.Errorf("construct the held workflow advance releaser: %w", err)
+	}
+
+	// modelProbeRunner (technical plan §45.3) runs the probes of the models
+	// added in Settings at this binary's pin: it queues the automatic ones
+	// (held by the autonomy freeze), starts each queued probe's session
+	// with no creator -- deployment credentials only -- through the same
+	// CreateSessionOnTx core every session goes through, writes each
+	// verdict with its audit row and stops the session. Started below,
+	// through the same errgroup as every other background loop. See
+	// internal/app/modelprobe's own doc comment.
+	probeAutonomy, err := autonomy.NewGate(pool)
+	if err != nil {
+		return nil, fmt.Errorf("construct the model probe's autonomy gate: %w", err)
+	}
+	piDeclared, _ := agentruntime.Declared(agentruntime.Pi)
+	modelProbeRunner, err := modelprobe.New(modelprobe.Deps{
+		Pool:                pool,
+		Models:              addedModelsDeps.Store,
+		Probes:              addedModelsDeps.Probes,
+		Sessions:            sessionStore,
+		Turns:               turnStore,
+		Events:              eventStore,
+		Environments:        environmentStore,
+		AuditLog:            auditLogStore,
+		RepoSettings:        repoSettingsStore,
+		PRSessions:          githubPRSessionStore,
+		ProviderCredentials: providerCredentialStore,
+		Autonomy:            probeAutonomy,
+		Guard:               sessionGuard,
+		Stop: httpapi.StopSessionDeps{
+			Pool: pool, Sessions: sessionStore, Turns: turnStore, Timers: timerStore, Participants: participantStore,
+			AuditLog: auditLogStore, GitHubPRSessions: githubPRSessionStore, Registry: registry, Timeouts: cfg.Timeouts,
+		},
+		Dispatch:       func(ctx context.Context, sessionID pgtype.UUID) { httpapi.TriggerDispatch(ctx, registry, sessionID) },
+		Generated:      addedModelsDeps.Generated,
+		Pin:            addedModelsDeps.Pin,
+		PiCapabilities: piDeclared,
+		Timeouts:       cfg.Timeouts,
+		RolloutMode:    cfg.RolloutMode,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("construct the model probe runner: %w", err)
 	}
 
 	// digestPump (§21.3): started below, alongside every other background
@@ -3519,6 +3575,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		automationEngine:        automationEngine,
 		automergeWorker:         automergeWorker,
 		heldAdvanceReleaser:     heldAdvanceReleaser,
+		modelProbeRunner:        modelProbeRunner,
 		digestPump:              digestPump,
 		uploadSweeper:           uploadSweeper,
 		providerCredentialStore: providerCredentialStore,
@@ -3549,6 +3606,7 @@ func (a *App) Run(ctx context.Context, addr string) error {
 	automationEngine := a.automationEngine
 	automergeWorker := a.automergeWorker
 	heldAdvanceReleaser := a.heldAdvanceReleaser
+	modelProbeRunner := a.modelProbeRunner
 	digestPump := a.digestPump
 	uploadSweeper := a.uploadSweeper
 	providerCredentialStore := a.providerCredentialStore
@@ -3696,6 +3754,17 @@ func (a *App) Run(ctx context.Context, addr string) error {
 	group.Go(func() error {
 		if err := heldAdvanceReleaser.Run(groupCtx); err != nil && !errors.Is(err, context.Canceled) {
 			return fmt.Errorf("held workflow advance releaser: %w", err)
+		}
+		return nil
+	})
+
+	// (§45.3): the probe runner of the models added in Settings, always
+	// built -- it reads an empty table until an administrator adds one --
+	// and started/shut down through this SAME errgroup, no naked goroutine
+	// (§11), with the same context.Canceled carve-out.
+	group.Go(func() error {
+		if err := modelProbeRunner.Run(groupCtx); err != nil && !errors.Is(err, context.Canceled) {
+			return fmt.Errorf("model probe runner: %w", err)
 		}
 		return nil
 	})

@@ -570,3 +570,17 @@ WHERE type = 'boot_timing'
   AND payload->>'metric' = 'boot_duration'
   AND created_at >= $1
   AND (payload->>'failed' IS NULL OR payload->>'failed' = 'false');
+
+-- name: ListProbeTurnEvents :many
+-- The tool calls, tool results and turn ends of one session's events
+-- after after_id and, when upto_id is set, at or below it, oldest first:
+-- one probe turn's window, from its dispatch watermark
+-- (turns.dispatched_event_id) to the next turn's
+-- (GetNextTurnDispatchedEventID). A probe's verdict reads them
+-- (internal/app/modelprobe), never their text.
+SELECT id, type, payload FROM events
+WHERE session_id = @session_id
+  AND type IN ('tool_call', 'tool_result', 'execution_complete')
+  AND id > @after_id::bigint
+  AND (sqlc.narg('upto_id')::bigint IS NULL OR id <= sqlc.narg('upto_id')::bigint)
+ORDER BY id ASC;

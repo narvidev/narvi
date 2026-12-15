@@ -2945,6 +2945,35 @@ type Timeouts struct {
 	// per-field override to independently verify).
 	AutomationDispatchThrottleWindow time.Duration
 
+	// The probe of a model added in Settings (technical plan §45.3,
+	// internal/app/modelprobe): a session the control plane creates with
+	// one turn per declared effort, whose verdict makes the model active
+	// at the pin its turns ran on.
+	//
+	// AddedModelProbePumpInterval is how often each replica's runner
+	// queues the automatic probes (a pin bump's re-probe, an inconclusive
+	// probe's retry), starts the queued probes of its pin, and reads its
+	// running probes for a verdict. Validate keeps it positive.
+	AddedModelProbePumpInterval time.Duration
+	// AddedModelProbeDeadline bounds a running probe: past it, from the
+	// probe's start, its verdict is inconclusive (deadline) whatever its
+	// turns did, and its session is stopped, so a probe never stays
+	// running. Validate keeps it at least MinTimeoutMargin above
+	// FirstConnectBudget plus TurnDeadline: a probe's first turn may wait
+	// for its sandbox's first connection and then run to its own deadline,
+	// which ends the turn first, so a slow first turn is read as the
+	// turn's own outcome, not the probe's deadline.
+	AddedModelProbeDeadline time.Duration
+	// AddedModelProbeInconclusiveBackoff is how long after an inconclusive
+	// probe its automatic retry waits (added_model_probes.not_before).
+	// Validate keeps it positive.
+	AddedModelProbeInconclusiveBackoff time.Duration
+	// AddedModelProbeMaxInconclusive is how many inconclusive probes in a
+	// row, at one revision and pin, stop the retries: the model then reads
+	// probe_inconclusive until an administrator asks for a probe again.
+	// Validate keeps it at least 1.
+	AddedModelProbeMaxInconclusive int
+
 	// --- §4.1 standalone additions ("RWX provider + previews", §4.1.1):
 	// RWXCLIExecTimeout has no ordering relationship with either invariant
 	// chain above (or with any prior standalone addition), so — per those
@@ -5056,6 +5085,11 @@ func DefaultTimeouts() Timeouts {
 
 		AutomationDispatchThrottleWindow: 5 * time.Minute, // D8 audit fix; mirrors CircuitBreakerWindow's own identical value -- U2 audit fix: now Validate()-required to be > 0, see that field's own doc comment
 
+		AddedModelProbePumpInterval:        30 * time.Second, // §45.3; chosen: a probe starts within half a minute of its write
+		AddedModelProbeDeadline:            90 * time.Minute, // §45.3; chosen above FirstConnectBudget + TurnDeadline (64m) with margin -- see field doc comment
+		AddedModelProbeInconclusiveBackoff: 10 * time.Minute, // §45.3; chosen
+		AddedModelProbeMaxInconclusive:     3,                // §45.3; chosen
+
 		RWXCLIExecTimeout:           2 * time.Minute,  // §4.1.1; not specified (RWX publishes no p99), chosen generously -- see field doc comment
 		RWXSandboxInactivityTimeout: 45 * time.Minute, // §4.1.1; not specified, chosen with margin above ActorIdleTTL (30min) -- see field doc comment
 
@@ -5585,6 +5619,17 @@ func (t Timeouts) Validate() error {
 		}
 	}
 	countMustBePositive("MCPRegisterRateBurst", t.MCPRegisterRateBurst)
+
+	// §45.3, the probe of a model added in Settings: a zero interval would
+	// spin the runner, a zero backoff would retry an inconclusive probe at
+	// once, and a cap below one would never retry; its deadline outlasts a
+	// first turn's boot and own deadline (AddedModelProbeDeadline's doc
+	// comment).
+	mustBePositive("AddedModelProbePumpInterval", t.AddedModelProbePumpInterval)
+	mustBePositive("AddedModelProbeInconclusiveBackoff", t.AddedModelProbeInconclusiveBackoff)
+	countMustBePositive("AddedModelProbeMaxInconclusive", t.AddedModelProbeMaxInconclusive)
+	check("AddedModelProbeDeadline > FirstConnectBudget + TurnDeadline",
+		"AddedModelProbeDeadline", t.AddedModelProbeDeadline, "FirstConnectBudget+TurnDeadline", t.FirstConnectBudget+t.TurnDeadline)
 
 	// §3.3's prompt receipts: a cap of zero would never re-send a lost
 	// prompt at all. See PromptResendMaxPerTurn's own doc comment.

@@ -10,6 +10,36 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.46.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §45.3): `AddedModelProbe`, one probe of a model
+  added in Settings: `status` (queued, running, passed, failed,
+  inconclusive; an OPEN enum), `trigger` (added, edited, requested,
+  runtime_changed, retry; an OPEN enum), `revision`, `reason` (nullable,
+  an open list, described), `runtimeName` and `runtimeVersion` (nullable:
+  the runtime and pin its turns ran on), `keptEfforts` and
+  `removedEfforts` (a passed probe's, absent otherwise), `sessionId`
+  (nullable), `queuedAt`, `finishedAt` (nullable). A definition added
+  grades MINOR (COMPATIBILITY.md, row 32).
+- Added: `AddedModel.lastProbe`, optional, the latest probe of the
+  model's current revision that was not superseded; absent when none was
+  queued. A property added, not required, grades MINOR (row 2).
+- Changed descriptions only: `AddedModel.status` can now read active (a
+  probe at the current revision passed at the answering replica's pin and
+  kept the default effort), and `AddedModel.inactiveReason` lists the
+  probe's reasons: probe_running, runtime_changed, probe_failed,
+  probe_inconclusive, default_removed. `POST /api/models/added/{id}/probe`
+  now queues a probe (its route is unchanged). A description change grades
+  PATCH; the release is MINOR for the additions above.
+- No MCP tool changed, and `tools.golden.json` is unchanged.
+
+### manifest.json
+
+- `openEnums` gains `AddedModelProbe/properties/status` and
+  `AddedModelProbe/properties/trigger`.
+
 ## [1.45.0]
 
 ### rest/v1/dtos.schema.json

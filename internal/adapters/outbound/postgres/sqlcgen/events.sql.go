@@ -585,6 +585,53 @@ func (q *Queries) ListEventsForSessionByIDs(ctx context.Context, arg ListEventsF
 	return items, nil
 }
 
+const listProbeTurnEvents = `-- name: ListProbeTurnEvents :many
+SELECT id, type, payload FROM events
+WHERE session_id = $1
+  AND type IN ('tool_call', 'tool_result', 'execution_complete')
+  AND id > $2::bigint
+  AND ($3::bigint IS NULL OR id <= $3::bigint)
+ORDER BY id ASC
+`
+
+type ListProbeTurnEventsParams struct {
+	SessionID pgtype.UUID `json:"session_id"`
+	AfterID   int64       `json:"after_id"`
+	UptoID    *int64      `json:"upto_id"`
+}
+
+type ListProbeTurnEventsRow struct {
+	ID      int64  `json:"id"`
+	Type    string `json:"type"`
+	Payload []byte `json:"payload"`
+}
+
+// The tool calls, tool results and turn ends of one session's events
+// after after_id and, when upto_id is set, at or below it, oldest first:
+// one probe turn's window, from its dispatch watermark
+// (turns.dispatched_event_id) to the next turn's
+// (GetNextTurnDispatchedEventID). A probe's verdict reads them
+// (internal/app/modelprobe), never their text.
+func (q *Queries) ListProbeTurnEvents(ctx context.Context, arg ListProbeTurnEventsParams) ([]ListProbeTurnEventsRow, error) {
+	rows, err := q.db.Query(ctx, listProbeTurnEvents, arg.SessionID, arg.AfterID, arg.UptoID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProbeTurnEventsRow
+	for rows.Next() {
+		var i ListProbeTurnEventsRow
+		if err := rows.Scan(&i.ID, &i.Type, &i.Payload); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRecentEventsForSession = `-- name: ListRecentEventsForSession :many
 SELECT id, session_id, type, payload, created_at, message_id FROM events
 WHERE session_id = $1

@@ -11,6 +11,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countTurnPricedSteps = `-- name: CountTurnPricedSteps :one
+SELECT count(*) FILTER (WHERE cost_usd > 0)::integer AS priced
+FROM turn_step_costs
+WHERE turn_id = $1
+`
+
+// How many of a turn's steps were priced above 0 (turn_step_costs,
+// migrations/000099 and 000197): what a probe's verdict reads, beside
+// turns.unpriced_steps, to tell a priced turn from an unpriced one.
+func (q *Queries) CountTurnPricedSteps(ctx context.Context, turnID pgtype.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, countTurnPricedSteps, turnID)
+	var priced int32
+	err := row.Scan(&priced)
+	return priced, err
+}
+
 const createTurn = `-- name: CreateTurn :one
 
 INSERT INTO turns (session_id, status, prompt, model_id, plan_mode, effort, review_head_sha, answer_only, review_depth, review_depth_decision, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, is_review_attempt, request_trigger, requested_by, request_text, context_moves, reminder_of)

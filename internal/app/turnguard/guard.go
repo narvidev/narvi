@@ -84,6 +84,9 @@ const (
 	// StageArtifactReminder: the follow-up that reminds a turn which
 	// completed without its mandated artifact (technical plan §36.2).
 	StageArtifactReminder Stage = "artifact_reminder"
+	// StageModelProbe: a probe session's turns beyond its first, created
+	// with it (technical plan §45.3, internal/app/modelprobe).
+	StageModelProbe Stage = "model_probe"
 )
 
 // meterName is this package's OTel meter.
@@ -95,7 +98,7 @@ const meterName = "narvi/turnguard"
 var refusedTotal = sync.OnceValue(func() metric.Int64Counter {
 	c, err := otel.Meter(meterName).Int64Counter(
 		"session_guard_refused_total",
-		metric.WithDescription("Count of every turn the session guard refused (technical plan §40.1): a new turn not created, or a queued turn ended before its dispatch, because the session reached its spend cap, or ran its budget of work with no observable progress (§40.3's amendment). Tagged by reason (\"spend_cap\", \"no_progress\"), by stage -- \"create\" (a person's or bot's new turn, createTurnLocked), \"plan_approval\", \"workflow_advance\", \"auto_retrigger\", \"owed_request\", \"composition\" (the release composition review), \"artifact_reminder\" (the follow-up reminding a turn that completed without its mandated artifact, the backstop then applying) and \"dispatch\" (a queued turn ended as it was about to be dispatched, counted once a dispatch evaluation however many queued turns it ended) -- and by the session's spawn_source. Every refusal of one crossing is counted, while the session records one warning and sends one notice for it. A guard read that failed is never counted: it is not a refusal."),
+		metric.WithDescription("Count of every turn the session guard refused (technical plan §40.1): a new turn not created, or a queued turn ended before its dispatch, because the session reached its spend cap, or ran its budget of work with no observable progress (§40.3's amendment). Tagged by reason (\"spend_cap\", \"no_progress\"), by stage -- \"create\" (a person's or bot's new turn, createTurnLocked), \"plan_approval\", \"workflow_advance\", \"auto_retrigger\", \"owed_request\", \"composition\" (the release composition review), \"artifact_reminder\" (the follow-up reminding a turn that completed without its mandated artifact, the backstop then applying), \"model_probe\" (a probe session's turns beyond its first, created with it) and \"dispatch\" (a queued turn ended as it was about to be dispatched, counted once a dispatch evaluation however many queued turns it ended) -- and by the session's spawn_source. Every refusal of one crossing is counted, while the session records one warning and sends one notice for it. A guard read that failed is never counted: it is not a refusal."),
 		metric.WithUnit("{refusal}"),
 	)
 	if err != nil {

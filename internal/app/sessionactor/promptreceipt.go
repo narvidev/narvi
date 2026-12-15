@@ -333,7 +333,11 @@ func (a *Actor) tryPlanReceiptResend(
 	if outcome == turn.PromptResendSend {
 		// Built as tryPlanReenqueue built it, so an interrupted turn's
 		// context is kept or dropped exactly as there (technical plan §35.4).
-		if payload, err = a.resendPromptPayload(sessionRow, sandboxRow, target, messageID, true); err != nil {
+		models, err := a.probeModels(ctx, tx, sessionRow, sandboxRow, target)
+		if err != nil {
+			return nil, err
+		}
+		if payload, err = a.resendPromptPayload(sessionRow, sandboxRow, target, messageID, true, models); err != nil {
 			return nil, fmt.Errorf("sessionactor: build prompt payload (receipt re-send): %w", err)
 		}
 	}
