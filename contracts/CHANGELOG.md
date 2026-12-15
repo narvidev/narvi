@@ -10,6 +10,25 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.47.1]
+
+### rest/v1/dtos.schema.json
+
+- Changed (descriptions only, annotation-only PATCH):
+  `CreateSessionToolRequest.repos` now says each repository must be
+  readable with the user's own GitHub account as well as known to this
+  deployment (technical plan §31.4): `POST /api/sessions`, which
+  `narvi_create_session` reaches, refuses a repository that account cannot
+  read, with the same answer whether the deployment knows it or not, and
+  starts nothing.
+- `narvi_create_session` publishes `CreateSessionToolRequest` as its input
+  schema, bundled from this `$def`, so `repos`' description changes there
+  too, beside the tool's own description and instruction
+  (`internal/adapters/inbound/mcp/testdata/tools.golden.json`); no other
+  tool changed.
+- No field, type, enum value or requiredness changed. A description
+  grades PATCH (row 35).
+
 ## [1.47.0]
 
 ### rest/v1/dtos.schema.json

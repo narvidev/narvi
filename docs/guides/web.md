@@ -104,6 +104,38 @@ app's `narvi_create_session` call, which reaches this same route (see
 [mcp.md](mcp.md)); the server decides that from how the request was
 authorized, never from the body.
 
+Every repository in `repos` must be readable with your own GitHub
+account, and one this deployment knows and has not revoked. Your account
+is what pushes the session's branch and opens its pull request, so a
+session it cannot read could not deliver. Reading is enough: push access
+is not required (GitHub itself refuses a push your account may not make).
+The repositories are checked in order and the first refusal answers; no
+session is created:
+
+- `403` `starting a session on a repository needs a GitHub account linked
+  to you; sign in with GitHub to link one, then retry` -- no GitHub account
+  with a usable token is linked to you;
+- `403` `GitHub refused your authorization; sign in with GitHub again` --
+  GitHub refused your stored token;
+- `403` `repository not available to you: owner/repo` -- your GitHub
+  account cannot read it, whether this deployment knows the repository or
+  not;
+- `503` `could not check your access to owner/repo on GitHub; nothing was
+  created` -- GitHub did not answer in time, or limited your requests;
+  retry later;
+- then, for a repository you can read, `403` `repository not entitled:
+  owner/repo` when this deployment does not know it yet (it knows a
+  repository once the bot has been mentioned on one of its pull requests),
+  or `403` `repository entitlement revoked by an administrator:
+  owner/repo`;
+- `400` `repos[j].name: duplicates repos[i].name` -- two repositories
+  with the same checkout `name`.
+
+GitHub's answer about your access to a repository is kept for up to 10
+minutes, so access you have just been given or lost on GitHub can take
+that long to show here. A retry with an `idempotencyKey` you already used
+answers from the session it created, without checking again.
+
 An optional `runtime` names the agent runtime the session runs on, for
 good (`opencode` or `pi`). Leaving it out, or naming the deployment's
 default, uses the default. Naming another runtime is an admin's act: any

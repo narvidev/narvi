@@ -880,6 +880,8 @@ Setting, raising, lowering and clearing a session spend cap (§40.1) are one adm
 
 Choosing an agent runtime other than the deployment's default (§45.3) is one admin-only action (`choose_agent_runtime`, the owner's decision 15 of Step 211), checked when a session is created, by `POST /api/sessions` and so by MCP `narvi_create_session`, which reaches that route as the user who approved the client, and when an automation is created (`POST /api/automations`) or its runtime set (`PUT /api/automations/{automationID}/runtime`, audited as `automation_runtime.set`, naming the runtime it replaced, in its own transaction). Naming no runtime, or naming the default, needs nothing beyond the route's own permission (creating a session; managing automations). Any other role is refused with `403` naming the runtime, before the runtime is resolved against what the deployment offers and, on a session create, before an idempotency key is looked up, so the refusal says nothing about which runtimes are offered and writes nothing. An automation's runs launch on its runtime with no role checked: the choice was authorised when it was made. `GET /api/agent-runtimes` tells an administrator every offered runtime, and anyone else the default alone.
 
+Creating a session on a repository also needs the creator's own GitHub account to read it: `POST /api/sessions`, and so MCP `narvi_create_session`, refuses a repository the caller's account cannot read, for every role that may create a session, because the session's branch is pushed and its pull request opened with that account (§31.4). It is not a role of the matrix: a caller with no GitHub account linked is refused with the remedy, whatever their role.
+
 Stopping on own/joined sessions is owner decision O1 (default taken 2026-09-29, open to revision): a member can already start and prompt that work, and a stop only ever reduces what runs. Stopping a session also stops every session it started (§3.3), authorized by the one check on the session named. Resuming stays admin/maintainer only; in practice a person resumes a stopped session by prompting it, approving its plan, or approving or revising a workflow step awaiting their decision, each under its own permission (§3.3).
 
 O1 does not reach a pull request's review session — a session a `github_pr_sessions` row points at (decided 2026-09-29, review of Step 217). That session is shared: every review attempt on the pull request runs in it, a maintainer's label re-trigger and the automatic re-review included, and the sentinel auto-fix sessions it starts are its descendants. Its creator is only whoever first mentioned the bot on the pull request. A stop would let that member end work they could not have started, so stopping a review session needs admin or maintainer, as before O1, whoever created or joined it.
@@ -6197,6 +6199,61 @@ expiry leaves a revoked repository eligible until its deadline.
   deploy old pods still admit, and after a rollback -- forced back with the rows kept, or the down,
   which drops them -- every revoked repository is eligible again until this release is redeployed
   (and, after the down, each is revoked again).
+
+**The caller's own GitHub access (`POST /api/sessions`).** A repository a person names when
+creating a session must be readable with that person's own GitHub account. The session's branch
+is pushed and its pull request opened with that account (§30.4's push endpoint, `gitpush.go`;
+`pushpr.go`), so a session that account cannot read could not deliver. Reading suffices: push is
+not required, since a plan, a question or an investigation pushes nothing, and GitHub refuses a
+push the account may not make. The rule binds every role that may create a session (§13.3).
+
+- **Where.** `authorizeCallerRepos` (`internal/adapters/inbound/httpapi/callerrepoaccess.go`), in
+  `CreateSession` only -- the one route where a person names the repositories, reached by the web
+  and by MCP `narvi_create_session`, which calls the same handler -- after the runtime choice and
+  the idempotency replay, before `CreateSessionCore`, with no transaction open. A replay is
+  answered from the session its key created, without a new check (the key is the creating user's
+  alone). Sessions from Slack, Linear, a GitHub mention, an automation or a parent session take
+  their repositories from an operator's configuration, a verified payload or a saved definition,
+  and do not pass here.
+- **Order.** For each repository, in request order, stopping at the first refusal: a URL that
+  names no trusted repository is left to the entitlement gate, which refuses it as before, and no
+  later repository is checked; the caller's GitHub token is read (none, none stored, one that does
+  not decrypt, or an empty one: refused); the caller's access is read (below); a checkout `name`
+  another repository of the request already took is refused. The known and revoked checks above
+  run afterwards, unchanged. The owner and repository asked about on GitHub, the name the known
+  and revoked checks read, and the URL the sandbox clones all come from one parse of the request's
+  `url` (`resolveTrustedOwnerRepo`), never from `name`.
+- **Refusals.** None writes a session or a turn.
+
+  | Case | Status | Body |
+  |---|---|---|
+  | No GitHub identity, no stored token, one that does not decrypt, or an empty one | 403 | `starting a session on a repository needs a GitHub account linked to you; sign in with GitHub to link one, then retry` |
+  | GitHub refused the caller's token (401) | 403 | `GitHub refused your authorization; sign in with GitHub again` |
+  | The caller's account cannot read the repository (404, or a 403 that is not a rate limit), known to this deployment or not | 403 | `repository not available to you: <owner>/<repo>` |
+  | No answer: `RepoAccessCheckTimeout` passed, a 5xx, a rate limit, the breaker open, a store failure | 503 | `could not check your access to <owner>/<repo> on GitHub; nothing was created` |
+  | Two repositories with one checkout name | 400 | `repos[j].name: duplicates repos[i].name` |
+
+  Because the access is read before "known", a caller learns nothing from a refusal about a
+  repository their account cannot read: the same status, body and audit row whether the
+  deployment knows it or not. Each 403 is counted on `session_repo_entitlement_denied_total` with
+  reason `not_readable`, `no_github_identity` or `token_refused` (stage `create`) and audited as
+  one `session.repo_entitlement_denied` row; a 503 is neither, being no fact about the caller or
+  the repository.
+- **The reader.** `internal/app/repoaccess.Reader` asks `SourceControl.RepoPermissions` (one
+  `GET /repos/{owner}/{repo}` with the person's token: `Pull` is the answer itself, `Push` its
+  `permissions.push`; a 401 is `ErrAuthenticationFailed`, a rate-limited 403 `ErrRateLimited`).
+  It is the warm-boot image gate's reader too (§19), one instance per process, so both share one
+  cache and one circuit breaker. A definitive answer is cached per (user id, repository full
+  name without regard to case) for `RepoAccessCacheTTL`: one user's answer never serves another,
+  and an access removed on GitHub reaches the next create at most one TTL later. A refused token,
+  a rate limit and every failure to answer are never cached. The breaker counts only the code
+  host's own failures while the caller still waits, and opens after three within
+  `RepoAccessCheckBreakerWindow`: a rate limit, a refused token or a caller that gave up never
+  counts, so no person's token opens it for everyone. A renamed repository's 301 is followed on
+  the same host, and the answer is the renamed repository's, which is also what a clone of the
+  old URL reaches.
+- **No flag.** The check ships on; an old binary in a rolling deploy creates as before until it
+  stops.
 
 ### 31.5 The index and the ports
 

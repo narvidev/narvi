@@ -263,6 +263,15 @@ type testRig struct {
 	// with a meaningful non-zero default.
 	rolloutMode platform.RolloutMode
 
+	// callerRepoAccess (§31.4) backs this rig's own CreateSession route
+	// below: what the caller's own GitHub account may do on each
+	// repository a create names. Defaults to httpapi.EveryRepoReadable,
+	// so every test that creates a session for another reason keeps its
+	// own subject; callerrepoaccess_integration_test.go overrides it,
+	// through newTestRig's own mutate func, with the production
+	// httpapi.NewCallerRepoAccess over a fake code host.
+	callerRepoAccess httpapi.CallerRepoAccess
+
 	// reviewFindings/sentinelFixes ("sentinels + suggestions",
 	// §17/§22.1) back this rig's own findings-upsert/rebut/apply-
 	// suggestion routes (reviewfindings_integration_test.go) and the
@@ -487,6 +496,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 		shadowLedger:          narvipg.NewShadowSCMWriteStore(pool),
 		readOnlyMinter:        newFakeReadOnlyMinter(),
 		rolloutMode:           platform.RolloutModeOpen,
+		callerRepoAccess:      httpapi.EveryRepoReadable{},
 		reviewFindings:        narvipg.NewReviewFindingStore(pool),
 		sentinelFixes:         narvipg.NewSentinelFixStore(pool),
 		handoffSentinelRuns:   narvipg.NewHandoffSentinelStore(pool),
@@ -618,7 +628,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 
 	router.Route("/api/sessions", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
-		r.Post("/", httpapi.CreateSession(rig.pool, rig.sessions, rig.turns, rig.environments, rig.auditLog, rig.registry, nil, false, rig.rolloutMode, rig.repoSettings, rig.prSessions))
+		r.Post("/", httpapi.CreateSession(rig.pool, rig.sessions, rig.turns, rig.environments, rig.auditLog, rig.registry, nil, false, rig.rolloutMode, rig.repoSettings, rig.prSessions, rig.callerRepoAccess))
 		r.Get("/{sessionID}", httpapi.GetSession(rig.sessions))
 		r.Get("/{sessionID}/status", httpapi.GetSessionStatus(rig.sessions, sessionactivity.NewWaiter(sessionactivity.ConfigFrom(platform.DefaultTimeouts())), platform.DefaultTimeouts()))
 		r.Get("/{sessionID}/result", httpapi.GetSessionResult(httpapi.SessionResultDeps{

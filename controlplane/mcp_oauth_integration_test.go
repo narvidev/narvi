@@ -104,6 +104,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/cimdfetch"
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/domain/authz"
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -129,6 +130,16 @@ func createRouterUser(ctx context.Context, t *testing.T, pool *pgxpool.Pool, rol
 	}); err != nil {
 		t.Fatalf("create identity: %v", err)
 	}
+	// A GitHub sign-in stores the person's token: the create route reads
+	// it to ask the code host (routerCodeHost) whether they can read each
+	// repository a session names (§31.4).
+	githubToken, err := platform.EncryptToken(routerTokenEncryptionKey, []byte("gho-"+externalID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE identities SET access_token_encrypted = $2 WHERE user_id = $1 AND provider = 'github'`, user.ID, githubToken); err != nil {
+		t.Fatalf("store github token: %v", err)
+	}
 	token, err := platform.GenerateToken()
 	if err != nil {
 		t.Fatal(err)
@@ -141,6 +152,21 @@ func createRouterUser(ctx context.Context, t *testing.T, pool *pgxpool.Pool, rol
 		t.Fatalf("create session: %v", err)
 	}
 	return user, token
+}
+
+// routerTokenEncryptionKey is setRequiredEnv's NARVI_TOKEN_ENCRYPTION_KEY,
+// decoded: the key Build decrypts a person's GitHub token with.
+var routerTokenEncryptionKey = []byte("01234567890123456789012345678901")
+
+// routerCodeHost is the code host newOAuthRouterRigWith's Build asks what
+// a person's own GitHub account may do on a repository (repoAccessCodeHost):
+// every repository is readable and pushable by every token, so a create on
+// a router answers as production does for a person who can read the
+// repository, without leaving the machine.
+type routerCodeHost struct{ ports.SourceControl }
+
+func (routerCodeHost) RepoPermissions(context.Context, ports.CheckRepoAccessSpec) (ports.RepoPermissions, error) {
+	return ports.RepoPermissions{Pull: true, Push: true}, nil
 }
 
 // serveRouter serves one request through h in process and returns the
@@ -230,8 +256,10 @@ func newOAuthRouterRigWith(t *testing.T, pool *pgxpool.Pool, env map[string]stri
 		}
 	}
 	cimdFetchGuard = guard
+	repoAccessCodeHost = routerCodeHost{}
 	app, err := Build(context.Background(), cfg, pool)
 	cimdFetchGuard = cimdfetch.GuardConfig{}
+	repoAccessCodeHost = nil
 	if err != nil {
 		server.Close()
 		t.Fatalf("Build: %v", err)

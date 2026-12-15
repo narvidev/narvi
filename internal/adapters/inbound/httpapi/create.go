@@ -330,7 +330,15 @@ const defaultContractsPath = "contracts/api"
 // intentSvc is nil-safe (see recordExplicitIntentDecision's own doc
 // comment) so every existing call site that doesn't care about §8.3
 // can keep passing nil unchanged.
-func CreateSession(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns *postgres.TurnStore, environments *postgres.EnvironmentStore, auditLog *postgres.AuditLogStore, registry *sessionactor.Registry, intentSvc *intentclassifier.Service, epistemicCheckDefault bool, rolloutMode platform.RolloutMode, repoSettings *postgres.RepoSettingsStore, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
+//
+// repoAccess (§31.4) answers what the caller's own GitHub account may do
+// on each repository the request names; authorizeCallerRepos
+// (callerrepoaccess.go) refuses the request unless that account can read
+// every one of them. It is a required parameter, not an option -- an
+// omittable gate parameter is an omitted gate -- and a nil value refuses
+// every create with 503 rather than admitting one. Production passes
+// NewCallerRepoAccess over the process-wide repoaccess.Reader.
+func CreateSession(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns *postgres.TurnStore, environments *postgres.EnvironmentStore, auditLog *postgres.AuditLogStore, registry *sessionactor.Registry, intentSvc *intentclassifier.Service, epistemicCheckDefault bool, rolloutMode platform.RolloutMode, repoSettings *postgres.RepoSettingsStore, prSessions *postgres.GitHubPRSessionStore, repoAccess CallerRepoAccess) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 
@@ -429,6 +437,21 @@ func CreateSession(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns *p
 			if replayCreate(w, r, sessions, createdBy, key, source, requestSHA256) {
 				return
 			}
+		}
+
+		// §31.4: every repository the request names must be readable with
+		// the caller's own GitHub account -- the session's branch is
+		// pushed and its pull request opened with that account, so a
+		// session it cannot read could not deliver (callerrepoaccess.go).
+		// Checked here: after the replay above, which answers a session
+		// this caller already created without checking again, and before
+		// CreateSessionCore, so with no transaction open and before the
+		// known and revoked checks -- a repository the caller cannot read
+		// is refused the same way whether this deployment knows it or not.
+		// repoAccess is a required parameter: a nil one refuses (503).
+		if cerr := authorizeCallerRepos(ctx, repoAccess, auditLog, createdBy, string(source), req.Repos); cerr != nil {
+			writeError(w, cerr.Status, cerr.Message)
+			return
 		}
 
 		// rolloutMode/repoSettings (§32): a 403 with an explicit
