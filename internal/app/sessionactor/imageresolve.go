@@ -113,23 +113,24 @@
 // warm-hitting a row someone else's session caused to be built) are closed
 // by construction, with one check, not two.
 //
-// # Where this gate lives, and why not session-creation instead
+// # Where this gate lives, beside the check at session creation
 //
-// The gate lives here -- re-run on EVERY spawn/restore, not just once at
-// session creation -- because resolveAndSetImage itself runs on every
-// spawn AND restore of an already-existing sandbox (handleEnsureDispatched,
-// dispatch.go), which can happen long after creation (a respawn, a resume
-// after Stopped). A session-creation-only check would leave a user whose
-// repo access was revoked AFTER creating a session still served the baked
-// private clone on every later respawn -- the exact staleness class
-// CheckCreatorGuard (githubtoken.go) already exists to close for every
-// other creator-token consumer in this codebase. Session creation
-// (httpapi.CreateSession) is also a synchronous, Postgres-only path by
-// design (this file's own "why this runs where it runs" comment above, and
-// that handler's own doc comment) -- shared directly by Slack/Linear/
-// GitHub webhook ingress under their own ack-time budgets -- so a
-// synchronous outbound GitHub call has no safe home there; this hook point
-// is the one place in this actor a network-bound check can safely live.
+// POST /api/sessions -- the web's and the MCP tool's create -- refuses at
+// creation a repository its caller's own GitHub account cannot read
+// (internal/adapters/inbound/httpapi's authorizeCallerRepos), asking the
+// same repoaccess.Reader this gate asks. This gate still runs here, on
+// EVERY spawn and restore, for what a check at creation cannot cover:
+// resolveAndSetImage runs on every spawn AND restore of an
+// already-existing sandbox (handleEnsureDispatched, dispatch.go), which can
+// happen long after creation (a respawn, a resume after Stopped), so a
+// creator whose access was revoked after creating a session must not be
+// served the baked clone on a later respawn -- the staleness class
+// CheckCreatorGuard (githubtoken.go) closes for every other creator-token
+// consumer. And sessions from every other source (Slack, Linear, a GitHub
+// mention, an automation, a child session) are created without that check
+// at all, on their ingress' own synchronous, Postgres-only path, which
+// has no place for an outbound GitHub call; this hook point is where it
+// runs for them.
 //
 // # Fail-closed vs. fail-open -- which way this gate fails, and why
 //
@@ -141,7 +142,7 @@
 //   - no created_by user at all (an automation/bot-created session):
 //     denied. A NULL creator has no token to check access with in the
 //     first place -- this is unavoidable, not a design choice: there is
-//     no per-user credential to run CheckRepoAccess under. Audit-fix
+//     no per-user credential to ask the code host under. Audit-fix
 //     correction (correctness-availability, finding #6): an EARLIER
 //     version of this comment characterized every NULL-creator session as
 //     targeting "a platform-configured default repo, never attacker-
@@ -164,21 +165,24 @@
 //     batch).
 //   - a real creator now Disabled or role==viewer (CheckCreatorGuard), or
 //     no linked GitHub identity/no stored token/a decrypt failure
-//     (decryptCreatorGitHubToken): denied, exactly like every other
-//     "nothing usable to check with" case.
-//   - a real, enabled, non-viewer creator whose token genuinely cannot
-//     read the repo (CheckRepoAccess returns false, nil): denied -- the
-//     actual attack case this batch exists to close. This degrades to
-//     exactly the pre-existing property: cold boot on the base image, and
-//     that same user's own credentials still fail naturally at CloneAll
-//     (fatal boot for the primary repo) if they try anyway.
-//   - CheckRepoAccess itself fails to even answer the question (network
-//     timeout, GitHub 5xx, any transport error): ALSO denied for this one
-//     spawn -- but this is the one outcome ports.SourceControl.
-//     CheckRepoAccess's own doc comment is explicit callers must not treat
-//     as a definitive, cacheable "no" (see repoAccessAllowedForSpawn's own
-//     handling below): it is logged as an indeterminate SCM-check failure,
-//     distinct from an explicit denial (an operator must be able to tell
+//     (decryptCreatorGitHubToken), or a token GitHub refuses (a 401):
+//     denied, exactly like every other "nothing usable to check with"
+//     case, as ReasonRepoAccessNoToken for the last two.
+//   - a real, enabled, non-viewer creator whose token cannot read the repo
+//     (the reader's answer has Pull false): denied, as ReasonRepoAccessDenied
+//     (ReasonRepoAccessCachedDeny when the answer came from the reader's
+//     cache), and the spawn boots the base image. Whether the creator may
+//     work on the repository at all is decided at creation: POST
+//     /api/sessions checks it for a session the web or the MCP tool
+//     creates (this file's "# Where this gate lives" above), and every
+//     other source names its repositories itself.
+//   - the code host fails to answer the question at all (network timeout,
+//     GitHub 5xx, a rate limit, any transport error), or the reader's
+//     breaker is open: ALSO denied for this one spawn -- but this is the
+//     outcome ports.SourceControl.RepoPermissions' own doc comment says a
+//     caller must never treat as a definitive, cacheable "no" (see
+//     repoAccessAllowedForSpawn's own handling below): it is logged as an
+//     indeterminate SCM-check failure, distinct from an explicit denial (an operator must be able to tell
 //     "this user was denied access to this repo" apart from "the SCM API
 //     was down" -- they are different failures), and NEVER cached, so the
 //     very next spawn attempt re-checks live rather than freezing a
@@ -191,14 +195,15 @@
 //
 // # Caching
 //
-// See repoaccesscache.go's own top comment for the full design: a genuine
-// (non-error) verdict, positive or negative, is cached per (session
-// creator, normalized repo URL) for platform.Timeouts.RepoAccessCacheTTL,
-// shared across every Actor via the Registry (like a.stores/a.sourceControl
-// already are) -- after the first check per (user, repo), this reduces to
-// zero network calls for the life of the TTL, preserving §19.1/§19.2's own
-// "zero network calls on the steady-state hot path" property for the
-// common case of a user who DOES have access.
+// See internal/app/repoaccess's own doc comment for the full design: a
+// definitive answer, positive or negative, is cached per (session creator,
+// repository full name, without regard to case) for
+// platform.Timeouts.RepoAccessCacheTTL, in the one reader every Actor
+// shares through the Registry and POST /api/sessions asks too -- after the
+// first check per (user, repo), this reduces to zero network calls for the
+// life of the TTL, preserving §19.1/§19.2's own "zero network calls on the
+// steady-state hot path" property for the common case of a user who DOES
+// have access.
 
 // # Persisted decision provenance
 //
@@ -297,13 +302,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/app/repoaccess"
 	"github.com/narvidev/narvi/internal/domain/imagebuild"
 	"github.com/narvidev/narvi/internal/domain/imagedecision"
 	"github.com/narvidev/narvi/internal/domain/reposource"
@@ -656,6 +661,12 @@ func participantVisibleReason(reason imagedecision.Reason) imagedecision.Reason 
 // ports.GitHubSourceControlHost directly, so the two allowlists can no
 // longer drift apart independently -- see that function's own doc comment.
 
+// errSpawnNoCreatorToken is what repoAccessAllowedForSpawn's token
+// function returns when the session's creator has no usable GitHub token
+// (no identity, no stored token, or one that does not decrypt), so the
+// reader's error names it.
+var errSpawnNoCreatorToken = errors.New("sessionactor: session creator has no usable github token")
+
 // repoAccessAllowedForSpawn implements this file's own "# Repo-access
 // gate" design (see this file's own top comment for the complete
 // rationale): true only when plan's own session creator can, RIGHT NOW,
@@ -674,10 +685,10 @@ func participantVisibleReason(reason imagedecision.Reason) imagedecision.Reason 
 //
 // repoURLs is resolveAndSetImage's own already-normalized map (repo name
 // -> imagebuild.NormalizeRepoURL(r.Url)) -- reused here rather than
-// re-deriving it, and also what this function's own cache keys off of, so
-// a differently-spelled-but-equivalent URL shares one cache entry (and one
-// CheckRepoAccess call) with whatever spelling was checked first, exactly
-// like Fingerprint already treats them as the same repo.
+// re-deriving it. The owner/repo parsed from each is what the reader's
+// cache keys on (with the creator, without regard to case), so two
+// spellings of one repository share one cache entry and one code-host
+// question.
 func (a *Actor) repoAccessAllowedForSpawn(ctx context.Context, plan *spawnPlan, repoURLs map[string]string) (bool, imagedecision.Reason) {
 	// createdBy.Valid is checked HERE, before ever calling CheckCreatorGuard
 	// -- CheckCreatorGuard's own Allowed:true for an invalid createdBy means
@@ -692,10 +703,10 @@ func (a *Actor) repoAccessAllowedForSpawn(ctx context.Context, plan *spawnPlan, 
 	}
 
 	// CheckCreatorGuard ALWAYS runs here, unconditionally, on EVERY spawn
-	// regardless of what repoAccessCache below already knows -- this is
-	// the one recheck (audit-remediation finding #7) that must never be
-	// skipped just because every repo happens to be cache-hit:
-	// repoAccessCache only ever remembers a REPO-read verdict, never the
+	// regardless of what the repo-access reader below already knows --
+	// this is the one recheck (audit-remediation finding #7) that must
+	// never be skipped just because every repo happens to be cache-hit:
+	// the reader only ever remembers a REPO-read answer, never the
 	// creator's own current enabled/role status, so a creator disabled or
 	// demoted to viewer AFTER their repo access was cached must still be
 	// caught here, on this very next spawn (§13.3 viewer-guard parity --
@@ -730,34 +741,33 @@ func (a *Actor) repoAccessAllowedForSpawn(ctx context.Context, plan *spawnPlan, 
 		return false, imagedecision.ReasonRepoAccessCreatorGuardUnknown
 	}
 
-	// Audit-remediation fix (correctness-availability, finding #7): unlike
-	// CheckCreatorGuard above, the creator's own GitHub token is decrypted
-	// LAZILY, on first actual need, NOT unconditionally here -- getToken
-	// (below) resolves it (one identity-store Postgres read plus one AES
-	// decrypt) at most once per call to this function, and only if at
-	// least one repo below turns out to be a genuine cache MISS. On a
-	// spawn/restore whose every repo already has a cached verdict, this
-	// means neither the identity lookup nor the decrypt ever happens at
-	// all -- the decrypted token would never have been used anyway (every
-	// repo already answered from repoAccessCache) -- restoring the "zero
-	// network calls, minimal Postgres reads" property of the all-cache-hit
-	// hot path §19.1/§19.2 built this gate to sit in front of, without
-	// weakening CheckCreatorGuard's own always-fresh recheck above.
+	// Unlike CheckCreatorGuard above, the creator's own GitHub token is
+	// decrypted LAZILY: repoaccess.Reader calls this function only on a
+	// cache MISS, and getToken resolves it (one identity-store Postgres
+	// read plus one AES decrypt) at most once per call to this function.
+	// On a spawn/restore whose every repo already has a cached answer,
+	// neither the identity lookup nor the decrypt happens at all --
+	// keeping the "zero network calls, minimal Postgres reads" property of
+	// the all-cache-hit hot path §19.1/§19.2 built this gate to sit in
+	// front of, without weakening CheckCreatorGuard's own always-fresh
+	// recheck above.
 	var (
 		token        string
 		tokenOK      bool
 		tokenChecked bool
 	)
-	getToken := func() (string, bool) {
+	getToken := func() (string, error) {
 		if !tokenChecked {
 			token, tokenOK = a.decryptCreatorGitHubToken(ctx, plan.createdBy)
 			tokenChecked = true
 		}
-		return token, tokenOK
+		if !tokenOK {
+			return "", errSpawnNoCreatorToken
+		}
+		return token, nil
 	}
 
 	userID := plan.createdBy.String()
-	now := time.Now()
 
 	for name, repoURL := range repoURLs {
 		// Audit hardening (security-adversarial, finding #2): checked
@@ -778,79 +788,58 @@ func (a *Actor) repoAccessAllowedForSpawn(ctx context.Context, plan *spawnPlan, 
 		}
 		repoLabel := owner + "/" + repoName
 
-		if a.repoAccessCache != nil {
-			if allowed, cached := a.repoAccessCache.get(userID, repoURL, now); cached {
-				if !allowed {
-					a.logger.Warn("sessionactor: resolve image: repo-access gate: cached verdict is deny; denying warm-boot",
-						"user_id", userID, "repo", repoLabel)
-					return false, imagedecision.ReasonRepoAccessCachedDeny
-				}
-				continue
-			}
-
-			// Cache MISS, about to (maybe) make a real network call --
-			// audit-remediation addition (correctness-availability, finding
-			// #5): if CheckRepoAccess has failed indeterminately
-			// repeatedly enough, recently enough, skip the network call
-			// entirely and deny THIS repo (and therefore this spawn)
-			// straight away -- still fail-closed, identical outcome to an
-			// individual indeterminate failure below, just without paying
-			// for the round trip again during a sustained outage. See
-			// repoAccessCache's own breakerOpen/"# Circuit breaker" doc
-			// comment for the full design.
-			if a.repoAccessCache.breakerOpen(now, a.timeouts.RepoAccessCheckBreakerWindow) {
-				a.logger.Warn("sessionactor: resolve image: repo-access gate: CheckRepoAccess circuit breaker open (repeated indeterminate SCM failures); denying warm-boot without a network call this spawn",
-					"user_id", userID, "repo", repoLabel)
-				return false, imagedecision.ReasonRepoAccessCircuitBreakerOpen
-			}
-		}
-
-		tok, ok := getToken()
-		if !ok {
-			// Already logged (Warn or Error, as appropriate) by
-			// decryptCreatorGitHubToken itself.
-			return false, imagedecision.ReasonRepoAccessNoToken
-		}
-
-		if a.sourceControl == nil {
-			// Defensive: mirrors resolveAndSetImage's/checkContractDrift's
-			// own nil-provider guard exactly -- some tests, and any future
-			// caller genuinely without one, must not panic here.
-			a.logger.Warn("sessionactor: resolve image: repo-access gate: no SourceControl configured; denying warm-boot")
+		if a.repoAccess == nil {
+			// Defensive: an Actor built by hand in a test, with no reader.
+			a.logger.Warn("sessionactor: resolve image: repo-access gate: no repo-access reader configured; denying warm-boot")
 			return false, imagedecision.ReasonRepoAccessNoSourceControl
 		}
 
-		checkCtx, cancel := context.WithTimeout(ctx, a.timeouts.RepoAccessCheckTimeout)
-		allowed, err := a.sourceControl.CheckRepoAccess(checkCtx, ports.CheckRepoAccessSpec{
-			Owner: owner, Repo: repoName, Token: tok,
-		})
-		cancel()
+		// The reader answers from its cache when it can (a definitive
+		// answer, positive or negative, per (creator, repository) for
+		// RepoAccessCacheTTL), refuses without a network call while its
+		// breaker is open, and otherwise asks the code host within
+		// RepoAccessCheckTimeout (internal/app/repoaccess's own doc comment).
+		answer, err := a.repoAccess.Permissions(ctx, userID, owner, repoName, getToken)
 		if err != nil {
-			// Indeterminate: the SCM check itself failed (network/timeout/
-			// 5xx, or a rate-limited 403 -- see githubapi.
-			// isRateLimitedResponse), never a definitive "no" (ports.
-			// SourceControl.CheckRepoAccess's own doc comment). Logged
-			// distinctly from an explicit denial below -- an operator must
-			// be able to tell "this user was denied access to this repo"
-			// apart from "the SCM API was down" -- and deliberately NEVER
-			// cached (this file's own top comment): the next spawn attempt
-			// re-checks live rather than freezing this transient outage
-			// into a stale deny for RepoAccessCacheTTL.
-			if a.repoAccessCache != nil {
-				a.repoAccessCache.recordCheckFailure(now)
+			switch {
+			case errors.Is(err, repoaccess.ErrBreakerOpen):
+				a.logger.Warn("sessionactor: resolve image: repo-access gate: repo-access circuit breaker open (repeated code-host failures); denying warm-boot without a network call this spawn",
+					"user_id", userID, "repo", repoLabel)
+				return false, imagedecision.ReasonRepoAccessCircuitBreakerOpen
+			case errors.Is(err, errSpawnNoCreatorToken), errors.Is(err, repoaccess.ErrEmptyToken):
+				// Already logged by decryptCreatorGitHubToken for a missing
+				// or undecryptable token.
+				return false, imagedecision.ReasonRepoAccessNoToken
+			case errors.Is(err, ports.ErrAuthenticationFailed):
+				// GitHub refused the creator's token itself: as unusable as
+				// no token at all. An answer about the token, so neither
+				// cached nor counted toward the breaker.
+				a.logger.Warn("sessionactor: resolve image: repo-access gate: GitHub refused the session creator's token; denying warm-boot",
+					"user_id", userID, "repo", repoLabel)
+				return false, imagedecision.ReasonRepoAccessNoToken
+			case errors.Is(err, repoaccess.ErrNoCodeHost):
+				a.logger.Warn("sessionactor: resolve image: repo-access gate: no SourceControl configured; denying warm-boot")
+				return false, imagedecision.ReasonRepoAccessNoSourceControl
 			}
-			a.logger.Error("sessionactor: resolve image: repo-access gate: CheckRepoAccess call failed; SCM check indeterminate, denying only THIS spawn's warm-boot (not cached, not a permanent deny)",
+			// Indeterminate: the code host did not answer (network/timeout/
+			// 5xx, or a rate-limited 403), never a definitive "no". Logged
+			// distinctly from an explicit denial below -- an operator must be
+			// able to tell "this user was denied access to this repo" apart
+			// from "the SCM API was down" -- and never cached by the reader:
+			// the next spawn attempt re-checks live rather than freezing a
+			// transient outage into a stale deny for RepoAccessCacheTTL.
+			a.logger.Error("sessionactor: resolve image: repo-access gate: repo-access check failed; SCM check indeterminate, denying only THIS spawn's warm-boot (not cached, not a permanent deny)",
 				"user_id", userID, "repo", repoLabel, "error", err)
 			return false, imagedecision.ReasonRepoAccessCheckIndeterminate
 		}
 
-		if a.repoAccessCache != nil {
-			a.repoAccessCache.recordCheckSuccess()
-			a.repoAccessCache.set(userID, repoURL, allowed, now, a.timeouts.RepoAccessCacheTTL)
-		}
-
-		if !allowed {
-			a.logger.Warn("sessionactor: resolve image: repo-access gate: session creator cannot read this repo; denying warm-boot (audit fix: warm-boot image access control)",
+		if !answer.Permissions.Pull {
+			if answer.Cached {
+				a.logger.Warn("sessionactor: resolve image: repo-access gate: cached verdict is deny; denying warm-boot",
+					"user_id", userID, "repo", repoLabel)
+				return false, imagedecision.ReasonRepoAccessCachedDeny
+			}
+			a.logger.Warn("sessionactor: resolve image: repo-access gate: session creator cannot read this repo; denying warm-boot",
 				"user_id", userID, "repo", repoLabel)
 			return false, imagedecision.ReasonRepoAccessDenied
 		}

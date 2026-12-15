@@ -17,6 +17,7 @@ import (
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/app/repoaccess"
 	domainimagebuild "github.com/narvidev/narvi/internal/domain/imagebuild"
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -159,7 +160,7 @@ func TestRepoAccessGate_NoAccess_CannotMintPendingRowNorWarmHit(t *testing.T) {
 // read the repo (CheckRepoAccess allows it) still gets a real warm boot
 // off an already-'ready' row, and a SECOND spawn for the same (user,
 // repo) does not pay for a second CheckRepoAccess call -- the cache
-// (repoaccesscache.go) keeps the steady-state hot path network-free after
+// (internal/app/repoaccess) keeps the steady-state hot path network-free after
 // the first check, exactly like §19.1/§19.2's own "zero network calls on
 // warm hit" property, just amortized over one check per (user, repo) per
 // RepoAccessCacheTTL instead of zero forever.
@@ -206,7 +207,7 @@ func TestRepoAccessGate_LegitimateAccess_WarmBootAndCachedOnRepeat(t *testing.T)
 	}
 
 	// Second spawn: SAME creator, SAME repo, but through the SAME Registry
-	// (and therefore the SAME shared *repoAccessCache, registry.go's own
+	// (and therefore the SAME shared *repoaccess.Reader, registry.go's own
 	// "shared across every Actor" design) -- must reuse the cached verdict
 	// rather than calling CheckRepoAccess again.
 	session2 := createTestSessionWithRepos(ctx, t, pool, creator,
@@ -215,7 +216,7 @@ func TestRepoAccessGate_LegitimateAccess_WarmBootAndCachedOnRepeat(t *testing.T)
 
 	provider2 := &fakeSpawnProvider{nextRef: ports.SandboxRef{ProviderID: "provider-legit-2"}}
 	// Deliberately reuse r1 (not a fresh Registry) so this session's own
-	// Actor shares r1's own repoAccessCache -- a fresh Registry would
+	// Actor shares r1's own repo-access reader -- a fresh Registry would
 	// construct a brand-new, empty cache and defeat the very thing this
 	// test proves. Swap the provider only, via a second GetOrSpawn against
 	// the SAME Registry for a DIFFERENT session id.
@@ -722,7 +723,7 @@ func TestRepoAccessGate_IndeterminateSCMError_DeniesThisSpawnButNeverCaches(t *t
 // TestRepoAccessGate_RepeatedIndeterminateFailures_CircuitBreakerSkipsFurtherNetworkCalls
 // is correctness-availability audit fix (finding #5)'s own regression
 // test: once CheckRepoAccess has failed indeterminately
-// repoAccessCheckBreakerThreshold times in a row, within
+// repoaccess.BreakerThreshold times in a row, within
 // RepoAccessCheckBreakerWindow, the breaker OPENS and every further
 // spawn attempt during that window must deny WITHOUT calling
 // CheckRepoAccess again -- damping the "up to len(repos) * timeout of
@@ -742,13 +743,13 @@ func TestRepoAccessGate_RepeatedIndeterminateFailures_CircuitBreakerSkipsFurther
 
 	turnStore := narvipg.NewTurnStore(pool)
 
-	// Drive repoAccessCheckBreakerThreshold-plus-a-few spawns, each for a
+	// Drive repoaccess.BreakerThreshold-plus-a-few spawns, each for a
 	// DIFFERENT session (same creator/repo, so each is its own genuine
 	// cache miss -- see TestRepoAccessGate_IndeterminateSCMError above for
 	// why an indeterminate failure is never cached on its own). Once the
 	// breaker trips, accessCallCount must stop increasing even though more
 	// spawns keep happening.
-	const attempts = repoAccessCheckBreakerThreshold + 3
+	const attempts = repoaccess.BreakerThreshold + 3
 	var lastCallCount int
 	for i := 0; i < attempts; i++ {
 		sessionID := createTestSessionWithRepos(ctx, t, pool, creator, "repo1", repoURL, "main")
@@ -774,9 +775,9 @@ func TestRepoAccessGate_RepeatedIndeterminateFailures_CircuitBreakerSkipsFurther
 		t.Errorf("CheckRepoAccess call count after %d attempts = %d, want fewer than %d (the circuit breaker must have opened and skipped at least one live call)",
 			attempts, lastCallCount, attempts)
 	}
-	if lastCallCount < repoAccessCheckBreakerThreshold {
+	if lastCallCount < repoaccess.BreakerThreshold {
 		t.Errorf("CheckRepoAccess call count = %d, want at least %d (the breaker must not trip BEFORE the threshold is reached)",
-			lastCallCount, repoAccessCheckBreakerThreshold)
+			lastCallCount, repoaccess.BreakerThreshold)
 	}
 }
 
@@ -966,7 +967,7 @@ func TestRepoAccessGate_AllCacheHit_SkipsIdentityLookupAndDecrypt(t *testing.T) 
 // the essential companion/guard-rail for the lazy-decrypt optimization
 // above (correctness-availability audit fix, finding #7): CheckCreatorGuard
 // itself must NEVER be skipped on a cache hit, even though the token
-// decrypt now is -- repoAccessCache only ever remembers a REPO-read
+// decrypt now is -- the repo-access reader only ever remembers a REPO-read
 // verdict, never the creator's own current enabled/role status, so a
 // creator disabled AFTER their repo access was cached must still be
 // caught on the very next spawn. Without this test, an over-eager future

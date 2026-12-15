@@ -17,6 +17,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/autonomy"
 	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/app/repoaccess"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/platform"
@@ -196,15 +197,14 @@ type Actor struct {
 	// for the full gap this closes and each instrument's own call site.
 	opsMetrics opsMetrics
 
-	// repoAccessCache is the audit fix's ("warm-boot image access control",
-	// HIGH) own addition: the SAME *repoAccessCache instance every Actor
-	// this Registry hydrates shares (registry.go's own field doc comment)
-	// -- used only by imageresolve.go's own repo-access gate, immediately
-	// before resolveAndSetImage will otherwise mint a pending image_builds
-	// row or warm-hit an already-ready one. May be nil in a test that
-	// never exercises the image-resolution path; the gate treats a nil
-	// cache as "always miss, always check live" (see imageresolve.go).
-	repoAccessCache *repoAccessCache
+	// repoAccess is the SAME *repoaccess.Reader every Actor this Registry
+	// hydrates shares (registry.go's own field doc comment), and the one
+	// session creation asks too -- used here only by imageresolve.go's own
+	// repo-access gate, immediately before resolveAndSetImage will otherwise
+	// mint a pending image_builds row or warm-hit an already-ready one. A
+	// nil reader (a test that builds an Actor by hand) denies the warm boot
+	// as ReasonRepoAccessNoSourceControl, never admits it.
+	repoAccess *repoaccess.Reader
 
 	// epistemicCheckDefault (F6, adversarial review) is the SAME
 	// platform.Config.EpistemicCheckDefault value every Actor this

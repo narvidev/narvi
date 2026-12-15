@@ -1703,6 +1703,21 @@ func TestValidate_RequiresPositiveFields(t *testing.T) {
 			wantField: "RepoAccessCheckBreakerWindow",
 		},
 		{
+			name:      "RepoAccessCheckTimeout == 0",
+			mutate:    func(to *platform.Timeouts) { to.RepoAccessCheckTimeout = 0 },
+			wantField: "RepoAccessCheckTimeout",
+		},
+		{
+			name:      "RepoAccessCacheTTL == 0",
+			mutate:    func(to *platform.Timeouts) { to.RepoAccessCacheTTL = 0 },
+			wantField: "RepoAccessCacheTTL",
+		},
+		{
+			name:      "RepoAccessCacheTTL < 0",
+			mutate:    func(to *platform.Timeouts) { to.RepoAccessCacheTTL = -time.Second },
+			wantField: "RepoAccessCacheTTL",
+		},
+		{
 			name:      "DecisionInboxRequiredChecksTimeout == 0",
 			mutate:    func(to *platform.Timeouts) { to.DecisionInboxRequiredChecksTimeout = 0 },
 			wantField: "DecisionInboxRequiredChecksTimeout",
