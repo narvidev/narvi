@@ -15,6 +15,7 @@ package sessionactor
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -467,5 +468,53 @@ func TestDispatch_ReSentAddedModelTurnIsRebuiltForItsNewGen(t *testing.T) {
 				t.Fatalf("re-sent prompt gen %d effort %v models %+v, want gen 2 at medium declaring claude-next-1 at medium and high", p.Gen, p.Effort, p.Models)
 			}
 		})
+	}
+}
+
+// servedReady is a ready of gen from a current pi agent that sends prompt
+// receipts, advertising the models file when modelsFile.
+func servedReady(gen int, modelsFile bool) SandboxEvent {
+	id := "ready-" + uuid.NewString()
+	agentVersion, imageDigest := "dev", "unknown"
+	return SandboxEvent{Type: "ready", Gen: gen, MessageID: id, AgentVersion: &agentVersion, ImageDigest: &imageDigest,
+		Raw: json.RawMessage(fmt.Sprintf(`{"type":"ready","messageId":%q,"sessionId":"s","gen":%d,"timestamp":"2026-10-01T12:00:00Z","agentVersion":"dev","imageDigest":"unknown","runtimeName":"pi","capabilities":{"promptReceipt":true,"reviewCheckout":true,"skipRepoHooks":true,"controlPlanePush":true,"modelsFile":%t}}`, id, gen, modelsFile))}
+}
+
+// TestDispatch_ReceiptResendDeclaresTheModelOnlyToAGenThatStillCanTakeIt:
+// a prompt re-sent on the same gen for want of a receipt is rebuilt from
+// the rows and the gen's latest ready: the same entry while that ready
+// advertises the models file, none once a reconnect's ready no longer does
+// -- an entry never goes to an agent that does not declare it.
+func TestDispatch_ReceiptResendDeclaresTheModelOnlyToAGenThatStillCanTakeIt(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	addProbe(ctx, t, pool, addAddedModel(ctx, t, pool, addedModelOpts{}), thisPin(t), "passed", "medium")
+	sessionID := modelGateSession(ctx, t, pool, agentruntime.Pi, "web", pgtype.UUID{})
+	target := servedTurn(ctx, t, pool, sessionID, servedModelName, "medium", false)
+	rig := newRuntimeRigWithOffer(ctx, t, pool, sessionID, modelGateOffer(t, runtimeTestPiModel, nil))
+
+	sendSandboxEvent(ctx, t, rig.actor, servedReady(1, true))
+	settle(ctx, t, rig.actor)
+	waitUntil(t, 5*time.Second, func() bool { return len(sentPromptsOf(t, rig.commander)) >= 1 })
+	if got, err := narvipg.NewTurnStore(pool).Get(ctx, target.ID); err != nil || got.Status != sqlcgen.TurnStatusProcessing {
+		t.Fatalf("turn %v %v, want dispatched", got.Status, err)
+	}
+
+	for i, tc := range []struct {
+		modelsFile bool
+		wantModels int
+	}{
+		{modelsFile: true, wantModels: 1},
+		{modelsFile: false, wantModels: 0},
+	} {
+		sendSandboxEvent(ctx, t, rig.actor, servedReady(1, tc.modelsFile))
+		settle(ctx, t, rig.actor)
+		waitUntil(t, 5*time.Second, func() bool { return len(sentPromptsOf(t, rig.commander)) >= i+2 })
+		prompts := sentPromptsOf(t, rig.commander)
+		p := prompts[i+1]
+		if p.MessageId != prompts[0].MessageId || len(p.Models) != tc.wantModels {
+			t.Fatalf("re-send %d (ready advertising the models file: %v): messageId %q models %+v; want the original's, %d declared",
+				i+1, tc.modelsFile, p.MessageId, p.Models, tc.wantModels)
+		}
 	}
 }
