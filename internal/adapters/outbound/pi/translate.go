@@ -127,6 +127,9 @@ type turnState struct {
 	// priced on; effort is the turn's, empty for the catalogue's default
 	// level. A sub-agent runs on all three.
 	provider, model, effort string
+	// models are the turn's declared models (Prompt.models), what a step
+	// on a model the generated catalogue does not list is priced from.
+	models []piruntime.ModelEntry
 	// lane is the turn's lane in every minted id: "p", the primary's, or
 	// "s<n>", its n-th sub-agent's.
 	lane string
@@ -193,7 +196,7 @@ func newTurnState(cmd sandboxws.Prompt, sink ports.EventSink, provider, model st
 // newLane is the translation of the turn's n-th sub-agent, subTaskID.
 func (ts *turnState) newLane(n int, subTaskID string) *turnState {
 	return &turnState{
-		cmd: ts.cmd, provider: ts.provider, model: ts.model, effort: ts.effort,
+		cmd: ts.cmd, provider: ts.provider, model: ts.model, effort: ts.effort, models: ts.models,
 		lane: "s" + strconv.Itoa(n), parent: ts, subTaskID: subTaskID, done: make(chan struct{}),
 	}
 }
@@ -447,7 +450,7 @@ func (ts *turnState) messageEnd(rec record) {
 		if m.Usage != nil {
 			u = *m.Usage
 		}
-		cost := stepCost(u, m.Provider, m.Model, endedWithoutUsage(m.StopReason, u))
+		cost := stepCost(u, m.Provider, m.Model, endedWithoutUsage(m.StopReason, u), ts.models)
 		ts.spend(cost)
 		if len(calls) > 0 {
 			ts.held = &heldFinish{id: ts.cur.id, cost: cost, open: calls}
@@ -468,7 +471,7 @@ func (ts *turnState) messageEnd(rec record) {
 			return
 		}
 		ts.toolUsages++
-		ts.addExtraStep(ts.prefix()+"r"+strconv.Itoa(ts.toolUsages), stepCost(*m.Usage, ts.provider, ts.model, false))
+		ts.addExtraStep(ts.prefix()+"r"+strconv.Itoa(ts.toolUsages), stepCost(*m.Usage, ts.provider, ts.model, false, ts.models))
 	}
 }
 
@@ -543,7 +546,7 @@ func (ts *turnState) compactionEnd(rec record) {
 		if result.Usage != nil {
 			u = *result.Usage
 		}
-		ts.addExtraStep(ts.prefix()+"c"+strconv.Itoa(ts.compactions), stepCost(u, ts.provider, ts.model, false))
+		ts.addExtraStep(ts.prefix()+"c"+strconv.Itoa(ts.compactions), stepCost(u, ts.provider, ts.model, false, ts.models))
 		if rec.Reason == "overflow" {
 			ts.warning(overflowWarning)
 		}
@@ -560,7 +563,7 @@ func (ts *turnState) entryAppended(rec record) {
 		return
 	}
 	ts.usageEntries++
-	ts.addExtraStep(ts.prefix()+"u"+strconv.Itoa(ts.usageEntries), stepCost(*e.Usage, e.Provider, e.Model, false))
+	ts.addExtraStep(ts.prefix()+"u"+strconv.Itoa(ts.usageEntries), stepCost(*e.Usage, e.Provider, e.Model, false, ts.models))
 }
 
 // usageEntryOf returns rec's usage entry, when it is an entry_appended of

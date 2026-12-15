@@ -127,6 +127,59 @@ func TestReady_AdvertisesControlPlanePushOnlyWhenTold(t *testing.T) {
 	}
 }
 
+// TestReady_AdvertisesModelsFile: a Bridge told its agent declares a
+// prompt's models to pi advertises capabilities.modelsFile on its ready
+// (technical plan §45.3); one never told omits the key, as an
+// agent that predates it, or runs OpenCode, does.
+func TestReady_AdvertisesModelsFile(t *testing.T) {
+	t.Parallel()
+	for _, advertise := range []bool{true, false} {
+		t.Run(map[bool]string{true: "told", false: "never told"}[advertise], func(t *testing.T) {
+			t.Parallel()
+			ready := make(chan []byte, 1)
+			script := func(conn *websocket.Conn) {
+				frame, err := serverRead(conn, testWait)
+				if err != nil {
+					t.Errorf("read ready: %v", err)
+					return
+				}
+				ready <- frame
+				absorbForever(conn)
+			}
+			server := httptest.NewServer(&stepServer{steps: []func(*websocket.Conn){script}})
+			t.Cleanup(server.Close)
+
+			bridge := wsbridge.New(testSessionConfig(server.URL), "sbx-1", "test-agent-version", "test-image-digest", &spyHandler{},
+				testDialTimeout, testLongHeartbeat, testMinBackoff, testMaxBackoff)
+			if advertise {
+				bridge.AdvertiseModelsFile()
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			wait := runInBackground(ctx, bridge)
+
+			var r struct {
+				Capabilities struct {
+					ModelsFile *bool `json:"modelsFile"`
+				} `json:"capabilities"`
+			}
+			if err := json.Unmarshal(waitChan(t, ready, testWait), &r); err != nil {
+				t.Fatalf("decode ready: %v", err)
+			}
+			got := r.Capabilities.ModelsFile
+			switch {
+			case advertise && (got == nil || !*got):
+				t.Errorf("ready capabilities.modelsFile = %v, want true", got)
+			case !advertise && got != nil:
+				t.Errorf("ready capabilities.modelsFile = %v, want it absent", *got)
+			}
+			cancel()
+			if err := wait(); err != nil {
+				t.Errorf("Run() error = %v, want nil after ctx cancellation", err)
+			}
+		})
+	}
+}
+
 // TestReady_StatesTheRuntimeName: a Bridge told the runtime its agent
 // built an adapter for states it on every ready (technical plan §45.3);
 // one never told omits the key, as an agent that predates it does.

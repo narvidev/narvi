@@ -10,10 +10,8 @@ import (
 	"reflect"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
-	"github.com/narvidev/narvi/piruntime"
 )
 
 // TestCatalog_HasExpectedProviders proves the embedded snapshot parses and
@@ -201,28 +199,6 @@ func emptyVariantsAsNil(ps []Provider) []Provider {
 		}
 	}
 	return ps
-}
-
-// TestPiCatalog_SourceIsThePinnedPiAI: the catalogue names the pi-ai
-// package and version the lockfile pins; a pi bump that does not
-// regenerate it fails here as well as in CI's drift step.
-func TestPiCatalog_SourceIsThePinnedPiAI(t *testing.T) {
-	t.Parallel()
-
-	pin, err := piruntime.Pin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := PiCatalog().Source
-	if src.Package != piruntime.PiAIPackage {
-		t.Errorf("source package = %q, want %q", src.Package, piruntime.PiAIPackage)
-	}
-	if src.Version != pin.PiAIVersion {
-		t.Errorf("source version = %q, want the lockfile's pi-ai %q", src.Version, pin.PiAIVersion)
-	}
-	if _, err := time.Parse(time.RFC3339Nano, src.DataGeneratedAt); err != nil {
-		t.Errorf("source dataGeneratedAt = %q: %v", src.DataGeneratedAt, err)
-	}
 }
 
 // piLevels is pi's thinking levels, lowest first: the order pi-ai's
@@ -424,6 +400,37 @@ func piModelIn(c *PiCatalogue, id string) *PiModel {
 		}
 	}
 	panic("no model " + id)
+}
+
+// TestPiCatalog_EveryProviderNamesOneChatAPI: every provider of the
+// generated catalogue records the one API pi serves its chat models
+// through (the generator fails on a provider using two), which a
+// models-file entry for a model added in Settings names (technical plan §45.3);
+// PiProviderAPI reads it, and knows no other provider.
+func TestPiCatalog_EveryProviderNamesOneChatAPI(t *testing.T) {
+	t.Parallel()
+
+	want := map[string]string{
+		"anthropic": "anthropic-messages",
+		"google":    "google-generative-ai",
+		"openai":    "openai-responses",
+	}
+	got := map[string]string{}
+	for _, p := range PiCatalog().Providers {
+		got[p.ID] = p.API
+		api, ok := PiProviderAPI(p.ID)
+		if !ok || api != p.API {
+			t.Errorf("PiProviderAPI(%s) = %q, %v; want %q, true", p.ID, api, ok, p.API)
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the providers' chat APIs are %v, want %v", got, want)
+	}
+	for _, provider := range []string{"", "otherlab", "Anthropic"} {
+		if api, ok := PiProviderAPI(provider); ok {
+			t.Errorf("PiProviderAPI(%q) = %q, true; want no API", provider, api)
+		}
+	}
 }
 
 // TestLists: pi's catalogue is closed, read from its generated snapshot;

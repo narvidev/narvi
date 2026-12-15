@@ -122,6 +122,23 @@ func TestSandboxEventsRoundTrip(t *testing.T) {
 		}
 	})
 
+	t.Run("Ready_Capabilities_ModelsFile", func(t *testing.T) {
+		// Technical plan §45.3: an agent whose runtime is pi says
+		// on every ready that it declares a prompt's models to pi.
+		modelsFile := true
+		maxFrameBytes := 32 << 20
+		roundTrip(t, sch, sandboxws.Ready{
+			Type:         "ready",
+			MessageId:    "e1m",
+			SessionId:    testSessionID,
+			Gen:          1,
+			Timestamp:    testTimestamp,
+			AgentVersion: "v1.4.2",
+			ImageDigest:  "sha256:9f31c00abcdef",
+			Capabilities: &sandboxws.ReadyCapabilities{MaxFrameBytes: &maxFrameBytes, ModelsFile: &modelsFile},
+		})
+	})
+
 	t.Run("Ready_Capabilities_ReviewCheckout", func(t *testing.T) {
 		// Technical plan §21.1, §30.4: an agent that runs the checkout
 		// command says so on every ready, beside its other capabilities.
@@ -480,6 +497,52 @@ func TestSandboxEventsRoundTrip(t *testing.T) {
 					t.Fatalf("execution_complete marshals as %s: interruption key present = %v, want %v", data, got, want)
 				}
 			})
+		}
+	})
+
+	// Technical plan §45.3: refusal is optional. An end without
+	// it carries no key; an end whose model or effort the runtime refused
+	// carries one of the two values beside its failed outcome.
+	t.Run("ExecutionComplete_Refusal", func(t *testing.T) {
+		reason := "pi: model anthropic/claude-next at effort \"max\" was refused"
+		for _, tc := range []struct {
+			name    string
+			refusal *sandboxws.ExecutionCompleteRefusal
+		}{
+			{name: "Absent"},
+			{name: "ModelRefused", refusal: new(sandboxws.ExecutionCompleteRefusalModelRefused)},
+			{name: "EffortNotApplied", refusal: new(sandboxws.ExecutionCompleteRefusalEffortNotApplied)},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				end := sandboxws.ExecutionComplete{
+					Type:      "execution_complete",
+					MessageId: "e11r",
+					SessionId: testSessionID,
+					Gen:       2,
+					AckId:     "execution_complete:e11r",
+					Outcome:   sandboxws.ExecutionCompleteOutcomeFailed,
+					Reason:    &reason,
+					Refusal:   tc.refusal,
+				}
+				roundTrip(t, sch, end)
+				data, err := json.Marshal(end)
+				if err != nil {
+					t.Fatalf("marshal: %v", err)
+				}
+				if got, want := bytes.Contains(data, []byte(`"refusal"`)), tc.refusal != nil; got != want {
+					t.Fatalf("execution_complete marshals as %s: refusal key present = %v, want %v", data, got, want)
+				}
+			})
+		}
+		// A value this release does not know, or null, fails validation:
+		// the control plane decodes an end without the key (sessionactor's
+		// decodeExecutionComplete).
+		for _, value := range []string{`"provider_refused"`, `""`, `null`} {
+			payload := []byte(`{"type":"execution_complete","messageId":"e11r","sessionId":"` + testSessionID +
+				`","gen":2,"ackId":"execution_complete:e11r","outcome":"failed","reason":null,"refusal":` + value + `}`)
+			if err := validateJSON(t, sch, payload); err == nil {
+				t.Errorf("expected refusal %s to fail validation, got nil error", value)
+			}
 		}
 	})
 

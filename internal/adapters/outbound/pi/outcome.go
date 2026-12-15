@@ -33,6 +33,8 @@ type outcome struct {
 	reason       string
 	interruption bool
 	diagnostic   *sandboxws.ExecutionCompleteDiagnostic
+	// refusal is pi's refusal of the turn's model or effort (technical plan §45.3).
+	refusal *sandboxws.ExecutionCompleteRefusal
 }
 
 // settleOutcome is a settled turn's outcome (decision 11): aborted is
@@ -114,7 +116,7 @@ func (ts *turnState) finalize(out outcome) bool {
 	ts.releaseHeld()
 	if ts.cur != nil {
 		if ts.cur.lastUsage != nil {
-			cost := stepCost(*ts.cur.lastUsage, ts.provider, ts.model, true)
+			cost := stepCost(*ts.cur.lastUsage, ts.provider, ts.model, true, ts.models)
 			ts.spend(cost)
 			ts.stepFinish(ts.cur.id, ts.cur.id+".s", cost)
 		} else {
@@ -142,7 +144,7 @@ func (ts *turnState) finalize(out outcome) bool {
 	ec := sandboxws.ExecutionComplete{
 		Type: "execution_complete", MessageId: messageID, SessionId: ts.cmd.SessionId, Gen: ts.cmd.Gen,
 		AckId: "execution_complete:" + messageID, Outcome: out.result, Diagnostic: out.diagnostic,
-		PromptMessageId: nonEmpty(ts.cmd.MessageId),
+		PromptMessageId: nonEmpty(ts.cmd.MessageId), Refusal: out.refusal,
 	}
 	if out.reason != "" {
 		reason := out.reason

@@ -57,6 +57,43 @@ func TestDecodeExecutionComplete_AnyInterruptionValueKeepsTheFrame(t *testing.T)
 	}
 }
 
+// TestDecodeExecutionComplete_AnyRefusalValueKeepsTheFrame pins that an
+// execution_complete's refusal (contracts 1.44.0) can never cost the turn
+// its end either: whatever the key holds, in any case, beside an
+// interruption or not, the frame decodes field for field as the same
+// frame without it does. The generated decode itself refuses every value
+// but the two this release knows.
+func TestDecodeExecutionComplete_AnyRefusalValueKeepsTheFrame(t *testing.T) {
+	t.Parallel()
+	const base = `"type":"execution_complete","messageId":"m1","sessionId":"s","gen":2,"ackId":"execution_complete:m1","outcome":"failed","reason":"pi: model anthropic/claude-next at effort \"max\" was refused"`
+	var want sandboxws.ExecutionComplete
+	if err := json.Unmarshal([]byte(`{`+base+`}`), &want); err != nil {
+		t.Fatalf("decode the frame without the key: %v", err)
+	}
+	values := []string{`"model_refused"`, `"effort_not_applied"`, `"provider_refused"`, `""`, `null`, `1`, `true`, `{}`, `[]`}
+	for _, key := range []string{"refusal", "Refusal", "REFUSAL"} {
+		for _, value := range values {
+			for _, beside := range []string{"", `,"interruption":"sandbox_lifetime"`} {
+				raw := json.RawMessage(`{` + base + `,"` + key + `":` + value + beside + `}`)
+				t.Run(string(raw), func(t *testing.T) {
+					t.Parallel()
+					got, err := decodeExecutionComplete(raw)
+					if err != nil {
+						t.Fatalf("decodeExecutionComplete(%s): %v, want the frame decoded", raw, err)
+					}
+					if !reflect.DeepEqual(got, want) {
+						t.Errorf("decodeExecutionComplete(%s) = %+v, want %+v: what the frame decodes to without the key", raw, got, want)
+					}
+				})
+			}
+		}
+	}
+	var generated sandboxws.ExecutionComplete
+	if err := json.Unmarshal([]byte(`{`+base+`,"refusal":"provider_refused"}`), &generated); err == nil {
+		t.Error("the generated decode accepts a refusal it does not know; this test no longer shows why the key is stripped")
+	}
+}
+
 // TestDecodeExecutionComplete_KeepsPromptMessageId pins that the control
 // plane's own decode of an end strips only its interruption: the prompt the
 // end names (contracts 1.42.0, technical plan §6.1) comes through it, an

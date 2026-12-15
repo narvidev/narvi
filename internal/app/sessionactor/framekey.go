@@ -32,6 +32,13 @@ const (
 	// decode refuses any value a later agent sends, and the whole frame
 	// with it; decodeExecutionComplete decodes without it.
 	interruptionKey = "interruption"
+	// refusalKey is execution_complete's refusal (contracts 1.44.0,
+	// technical plan §45.3). The generated type names it as a
+	// closed enum, so a generated decode refuses a value a later agent
+	// adds, and the whole frame with it; decodeExecutionComplete decodes
+	// without it. Nothing reads it yet: the probe of a model added in
+	// Settings will, on its own and leniently.
+	refusalKey = "refusal"
 	// runtimeNameKey is ready's runtimeName (contracts 1.38.0, technical
 	// plan §45.3), read by reportedRuntimeName. The generated
 	// type binds it to a pattern, so a generated decode refuses a value
@@ -138,14 +145,15 @@ func reportedRuntimeName(raw json.RawMessage) (string, bool) {
 }
 
 // decodeExecutionComplete decodes an execution_complete event through the
-// generated type, without its interruption: reportedInterruption reads
-// that on its own, and no value an agent reports there -- one a later
-// release adds, or one of the wrong type -- may cost the turn its end, as
-// none could before the generated type named the key (technical plan
-// §35.4). Every other field decodes as it always has.
+// generated type, without its interruption or its refusal:
+// reportedInterruption reads the first on its own, and no value an agent
+// reports in either -- one a later release adds, or one of the wrong type
+// -- may cost the turn its end, as none could before the generated type
+// named the key (technical plan §35.4, §45.3). Every other field decodes
+// as it always has.
 func decodeExecutionComplete(raw json.RawMessage) (sandboxws.ExecutionComplete, error) {
 	var evt sandboxws.ExecutionComplete
-	err := json.Unmarshal(frameWithout(raw, interruptionKey), &evt)
+	err := json.Unmarshal(frameWithout(frameWithout(raw, interruptionKey), refusalKey), &evt)
 	return evt, err
 }
 

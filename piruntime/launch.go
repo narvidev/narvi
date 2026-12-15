@@ -44,7 +44,9 @@ const (
 //
 //	<dir>/        root, 0755
 //	  agent/      root, 0555: bin/rg and bin/fd, symlinks to ToolsDir's,
-//	              and auth.json, a symlink to AuthPath
+//	              auth.json, a symlink to AuthPath, and, when the spawn
+//	              declares models added in Settings, models.json (root,
+//	              0444, ModelsFile's bytes)
 //	  auth/       the runtime's user, 0700, holding auth.json ({}) only
 //	  home/       root, 0555, empty: pi's own HOME
 //	  tmp/        the runtime's user, 0700: pi's own TMPDIR

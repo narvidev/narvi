@@ -1393,8 +1393,27 @@ func newSessionCommands(ctx context.Context, logger *slog.Logger, cfg boot.Confi
 	if adapter != nil {
 		bridge.AdvertiseRuntimeName(adapter.RuntimeName())
 	}
+	// A runtime adapter that declares a prompt's models to its runtime
+	// (pi's, technical plan §45.3) says so on every ready, so the control plane sends
+	// models to no other.
+	if declaresModelsFile(adapter) {
+		bridge.AdvertiseModelsFile()
+	}
 	stateSandboxDeadline(logger, bridge, cfg)
 	return handler, bridge
+}
+
+// modelsFileDeclarer is a runtime adapter that declares a prompt's models
+// to its runtime through a models file (pi.Adapter, technical plan §45.3).
+type modelsFileDeclarer interface {
+	DeclaresModelsFile() bool
+}
+
+// declaresModelsFile reports whether adapter declares a prompt's models to
+// its runtime: what capabilities.modelsFile advertises.
+func declaresModelsFile(adapter runtimeAdapter) bool {
+	d, ok := adapter.(modelsFileDeclarer)
+	return ok && d.DeclaresModelsFile()
 }
 
 // stateSandboxDeadline hands bridge the deadline the sandbox's provider

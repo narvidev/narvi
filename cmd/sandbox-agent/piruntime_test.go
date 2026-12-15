@@ -142,3 +142,29 @@ func TestPiRuntimeConfig_CapabilityRestricted(t *testing.T) {
 		})
 	}
 }
+
+// TestDeclaresModelsFile: pi's adapter declares a prompt's models through
+// its models file, so a sandbox agent running it advertises
+// capabilities.modelsFile on every ready (technical plan §45.3);
+// OpenCode's does not, and no adapter is none.
+func TestDeclaresModelsFile(t *testing.T) {
+	timeouts := platform.DefaultTimeouts()
+	piAdapter := pi.New(piRuntimeConfig(supervisor.New(), boot.Config{WorkspaceDir: "/workspace", SessionConfig: &sessionconfig.SessionConfig{}},
+		timeouts, nil, piruntime.Pinned{}, "anthropic/claude-haiku-4-5"))
+	t.Cleanup(piAdapter.Close)
+	ocAdapter := opencode.New("http://127.0.0.1:1", timeouts.SSEInactivityTimeout, timeouts.OpenCodeSSEReconnectInterval,
+		timeouts.OpenCodeRequestTimeout, timeouts.OpenCodeSummarizeTimeout, timeouts.OpenCodeTransientRetryBackoff, "1.0.0", "sbx", false)
+	for _, tc := range []struct {
+		name    string
+		adapter runtimeAdapter
+		want    bool
+	}{
+		{"pi", piAdapter, true},
+		{"opencode", ocAdapter, false},
+		{"none", nil, false},
+	} {
+		if got := declaresModelsFile(tc.adapter); got != tc.want {
+			t.Errorf("declaresModelsFile(%s) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
