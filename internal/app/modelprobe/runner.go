@@ -262,32 +262,38 @@ func (r *Runner) reconcile(ctx context.Context) error {
 // claim returns the queued probes of this pin, past their not_before, that
 // this tick starts: read under FOR UPDATE SKIP LOCKED, with the autonomy
 // freeze read in the same transaction when one of them is automatic
-// (technical plan §40.2, decision 24). Frozen -- or the freeze unreadable
-// -- every automatic probe stays queued, its skip recorded; a person's
-// probe starts whatever the freeze. Writes nothing: each start is its own
-// transaction, a compare-and-swap on the probe's status.
+// (technical plan §40.2, decision 24), read first: frozen -- or the
+// freeze unreadable -- a person's probes are claimed ahead of every
+// automatic one, so held probes never fill the batch ahead of them, and
+// every automatic probe claimed stays queued, its skip recorded; a
+// person's probe starts whatever the freeze. Writes nothing: each start is
+// its own transaction, a compare-and-swap on the probe's status, which
+// reads the freeze again for an automatic probe (start).
 func (r *Runner) claim(ctx context.Context) ([]sqlcgen.AddedModelProbe, error) {
 	tx, err := r.d.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	claimed, err := r.d.Probes.WithTx(tx).Claim(ctx, r.d.Pin, claimBatch)
-	if err != nil {
-		return nil, fmt.Errorf("claim queued probes: %w", err)
-	}
-	if !slices.ContainsFunc(claimed, isAutomatic) {
-		return claimed, nil
-	}
 	reason := domainautonomy.SkipReason("")
 	frozen, ferr := r.gate.FrozenTx(ctx, tx)
 	switch {
 	case ferr != nil:
 		reason = domainautonomy.SkipFreezeUnreadable
 		platform.Logger(ctx).Warn("modelprobe: the autonomy freeze could not be read; no automatic probe starts this tick", "error", ferr)
+		// The failed read aborted tx: the claim reads in a fresh one.
+		_ = tx.Rollback(ctx)
+		if tx, err = r.d.Pool.Begin(ctx); err != nil {
+			return nil, fmt.Errorf("begin: %w", err)
+		}
 	case frozen:
 		reason = domainautonomy.SkipFrozen
-	default:
+	}
+	claimed, err := r.d.Probes.WithTx(tx).Claim(ctx, r.d.Pin, claimBatch, reason != "")
+	if err != nil {
+		return nil, fmt.Errorf("claim queued probes: %w", err)
+	}
+	if reason == "" || !slices.ContainsFunc(claimed, isAutomatic) {
 		return claimed, nil
 	}
 	start := make([]sqlcgen.AddedModelProbe, 0, len(claimed))
@@ -396,6 +402,25 @@ func (r *Runner) start(ctx context.Context, p sqlcgen.AddedModelProbe) error {
 	current, ok, err := probes.LockSkipLocked(ctx, p.ID)
 	if err != nil || !ok || addedmodel.ProbeState(current.Status) != addedmodel.ProbeQueued {
 		return err
+	}
+	// Technical plan §40.2: an automatic probe reads the freeze again in
+	// the transaction that would start it, since a freeze can commit after
+	// the claim read it -- while this probe's credentials and repository
+	// resolve, or while the batch's earlier probes start. Frozen or
+	// unreadable, it is left queued, nothing written.
+	if isAutomatic(current) {
+		frozen, ferr := r.gate.FrozenTx(ctx, tx)
+		if ferr != nil || frozen {
+			reason := domainautonomy.SkipFrozen
+			if ferr != nil {
+				reason = domainautonomy.SkipFreezeUnreadable
+				logger.Warn("modelprobe: the autonomy freeze could not be read; the automatic probe stays queued", "error", ferr)
+			}
+			r.gate.RecordSkip(ctx, domainautonomy.SiteAddedModelReprobe, reason, "probe_id", current.ID.String(), "added_model_id", current.AddedModelID.String())
+			logger.Info("modelprobe: automatic probe held by the autonomy freeze at its start; it stays queued and starts once the freeze lifts",
+				"outcome", domainautonomy.OutcomeSkipped, "reason", string(reason), "trigger", current.Trigger)
+			return nil
+		}
 	}
 	if ok, err := r.probeable(locked, current); err != nil || !ok {
 		if err != nil {

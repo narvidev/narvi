@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,6 +34,7 @@ import (
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/autonomy"
+	"github.com/narvidev/narvi/internal/app/credentialscope"
 	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/app/modelprobe"
 	"github.com/narvidev/narvi/internal/app/turnguard"
@@ -785,6 +787,119 @@ func TestModelProbe_AdministratorsProbeNotHeld(t *testing.T) {
 	}
 	if p := runProbe(ctx, t, rig, r, m.Id, allPassed()); p.Status != "passed" || p.Trigger != "requested" {
 		t.Fatalf("probe again while frozen: %s (%s), want it run", p.Status, p.Trigger)
+	}
+}
+
+// freezeOnFirstList commits the autonomy freeze the first time a probe's
+// credentials are read: after the claim read the freeze, before the
+// transaction that would start the probe.
+type freezeOnFirstList struct {
+	credentialscope.CandidateLister
+	once   sync.Once
+	freeze func()
+}
+
+func (f *freezeOnFirstList) ListForResolution(ctx context.Context, repos []string, environmentID, userID *string) ([]sqlcgen.ProviderCredential, error) {
+	f.once.Do(f.freeze)
+	return f.CandidateLister.ListForResolution(ctx, repos, environmentID, userID)
+}
+
+// TestModelProbe_AutomaticReprobeHeldByAFreezeCommittedAfterTheClaim: a
+// freeze that commits between the claim and the start of an automatic
+// re-probe holds it: the start reads the freeze again in its own
+// transaction, so the probe stays queued with no session, and starts once
+// the freeze lifts.
+func TestModelProbe_AutomaticReprobeHeldByAFreezeCommittedAfterTheClaim(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	_, token := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleAdmin)
+	serveProbeRepo(ctx, t, rig, false)
+	m := addModel(t, rig, token, "claude-next-1", inBandPrices)
+	passedAtOldPin(ctx, t, rig, m.Id)
+	settings := narvipg.NewPlatformSettingsStore(rig.pool)
+	froze := false
+	r := newProbeRunner(t, rig, func(d *modelprobe.Deps) {
+		d.ProviderCredentials = &freezeOnFirstList{CandidateLister: d.ProviderCredentials, freeze: func() {
+			if _, err := settings.Freeze(ctx, pgtype.UUID{}, "incident"); err != nil {
+				t.Errorf("freeze: %v", err)
+			}
+			froze = true
+		}}
+	})
+	pump(ctx, t, r)
+	if !froze {
+		t.Fatal("the probe's credentials were never read: the freeze landed nowhere")
+	}
+	if p := lastProbe(ctx, t, rig, m.Id); p.Status != "queued" || p.Trigger != "runtime_changed" || p.SessionID.Valid {
+		t.Fatalf("frozen after the claim: %s %s session %v, want the re-probe held queued", p.Status, p.Trigger, p.SessionID.Valid)
+	}
+	if n := countRows(ctx, t, rig, `SELECT count(*) FROM sessions WHERE added_model_probe_id IS NOT NULL`); n != 0 {
+		t.Fatalf("%d probe sessions, want none while frozen", n)
+	}
+	if _, err := settings.Unfreeze(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pump(ctx, t, r)
+	if p := lastProbe(ctx, t, rig, m.Id); p.Status != "running" || !p.SessionID.Valid {
+		t.Fatalf("after the freeze: %s, want the re-probe started", p.Status)
+	}
+}
+
+// TestModelProbe_AdministratorsProbeNotStarvedByHeldReprobes: while
+// frozen, ten automatic re-probes the freeze holds never fill the claim's
+// batch ahead of an administrator's probe queued after them.
+func TestModelProbe_AdministratorsProbeNotStarvedByHeldReprobes(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	_, token := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleAdmin)
+	serveProbeRepo(ctx, t, rig, false)
+	for i := range 10 {
+		passedAtOldPin(ctx, t, rig, addModel(t, rig, token, fmt.Sprintf("claude-next-%d", i), inBandPrices).Id)
+	}
+	if _, err := narvipg.NewPlatformSettingsStore(rig.pool).Freeze(ctx, pgtype.UUID{}, "incident"); err != nil {
+		t.Fatal(err)
+	}
+	r := newProbeRunner(t, rig)
+	pump(ctx, t, r)
+	if n := countRows(ctx, t, rig, `SELECT count(*) FROM added_model_probes WHERE trigger = 'runtime_changed' AND status = 'queued'`); n != 10 {
+		t.Fatalf("%d re-probes held queued, want ten", n)
+	}
+	m := addModel(t, rig, token, "claude-next-admin", inBandPrices)
+	pump(ctx, t, r)
+	if p := lastProbe(ctx, t, rig, m.Id); p.Status != "running" || p.Trigger != "added" {
+		t.Fatalf("the administrator's probe behind ten held re-probes: %s %s, want it started", p.Status, p.Trigger)
+	}
+	if n := countRows(ctx, t, rig, `SELECT count(*) FROM added_model_probes WHERE trigger = 'runtime_changed' AND status = 'queued'`); n != 10 {
+		t.Fatalf("%d re-probes still queued, want the ten held", n)
+	}
+}
+
+// TestModelProbe_PassAtOneRevisionNeverActivatesTheNext: a revision is
+// active only from a probe of that revision. A row whose revision moves
+// with no probe queued -- a previous binary's edit during a rolling
+// deploy -- reads probe_pending, in the list and to the reconciler, never
+// active from the older revision's pass.
+func TestModelProbe_PassAtOneRevisionNeverActivatesTheNext(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	_, token := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleAdmin)
+	serveProbeRepo(ctx, t, rig, false)
+	r := newProbeRunner(t, rig)
+	m := addModel(t, rig, token, "claude-next-1", inBandPrices)
+	if p := runProbe(ctx, t, rig, r, m.Id, allPassed()); p.Status != "passed" {
+		t.Fatalf("revision 1's probe %s, want passed", p.Status)
+	}
+	if got := readModel(t, rig, token, m.Id); got.Status != "active" {
+		t.Fatalf("revision 1: %+v, want active", got)
+	}
+	if _, err := rig.pool.Exec(ctx, `UPDATE added_models SET revision = 2, price_output = 20, updated_at = now() WHERE id = $1`, m.Id); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if got := readModel(t, rig, token, m.Id); got.Status != "inactive" || addedModelReason(got) != "probe_pending" || got.LastProbe != nil {
+			t.Fatalf("revision 2 with no probe: %s %q, last probe %v; want inactive probe_pending with none", got.Status, addedModelReason(got), got.LastProbe)
+		}
+		pump(ctx, t, r)
 	}
 }
 

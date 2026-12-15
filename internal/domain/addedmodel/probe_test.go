@@ -261,6 +261,10 @@ func TestStatus_Probes(t *testing.T) {
 		{"awaiting confirmation over a passed probe", outOfBand(), []addedmodel.Probe{passedAt("p1", "medium")}, addedmodel.ReasonAwaitingConfirmation},
 		{"retired over a passed probe", func() addedmodel.Row { r := inBand(); r.Retired = true; return r }(), []addedmodel.Probe{passedAt("p1", "medium")}, addedmodel.ReasonRetired},
 		{"a superseded probe is never read", inBand(), []addedmodel.Probe{{State: addedmodel.ProbeSuperseded, QueuedFor: "p1"}}, addedmodel.ReasonProbePending},
+		// A finished probe is at the pin its turns ran on, not the one that
+		// queued it: queued at p1, run at p0, it serves p0 alone.
+		{"queued at this pin, run at another: runtime changed", inBand(), []addedmodel.Probe{{State: addedmodel.ProbePassed, QueuedFor: "p1", RuntimeVersion: "p0", Kept: []string{"medium"}}}, addedmodel.ReasonRuntimeChanged},
+		{"queued at another pin, run at this one: active", inBand(), []addedmodel.Probe{{State: addedmodel.ProbePassed, QueuedFor: "p0", RuntimeVersion: "p1", Kept: []string{"medium"}}}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

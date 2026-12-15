@@ -108,6 +108,10 @@ var AutonomyFreezeChecks = []AutonomyFreezeCheck{
 		Reason: "the probe runner reads the freeze in its claim transaction and leaves every automatic re-probe queued while frozen, starting only an administrator's probes",
 	},
 	{
+		Site: "SiteAddedModelReprobe", File: "internal/app/modelprobe/runner.go", Function: "start", Reads: 1,
+		Reason: "an automatic re-probe reads the freeze again in the transaction that would start its session, since a freeze can commit after the claim read it",
+	},
+	{
 		Site: "SiteWorkflowAdvance", File: "internal/app/workflowengine/release.go", Function: "releaseHold", Reads: 1,
 		Reason: "the releaser reads the freeze again inside each held advance's own transaction, under the session's lock, before it deletes the hold and applies the advance",
 	},

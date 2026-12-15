@@ -14,21 +14,26 @@ import (
 const claimQueuedAddedModelProbes = `-- name: ClaimQueuedAddedModelProbes :many
 SELECT id, added_model_id, revision, runtime_name, runtime_version, queued_for_version, trigger, requested_by, status, reason, kept_efforts, removed_efforts, session_id, not_before, started_at, finished_at, created_at FROM added_model_probes
 WHERE status = 'queued' AND queued_for_version = $1 AND not_before <= now()
-ORDER BY created_at, id
-LIMIT $2
+ORDER BY CASE WHEN $2::boolean AND trigger IN ('runtime_changed', 'retry') THEN 1 ELSE 0 END,
+    created_at, id
+LIMIT $3
 FOR UPDATE SKIP LOCKED
 `
 
 type ClaimQueuedAddedModelProbesParams struct {
-	Pin       string `json:"pin"`
-	MaxProbes int32  `json:"max_probes"`
+	Pin          string `json:"pin"`
+	PersonsFirst bool   `json:"persons_first"`
+	MaxProbes    int32  `json:"max_probes"`
 }
 
 // Queued probes the binary pinned at pin runs, past their not_before,
-// oldest first, locked and skipped by every other replica's claim until
-// the caller's transaction ends.
+// oldest first -- when persons_first, a person's (added, edited,
+// requested) before every automatic one (runtime_changed, retry), so
+// automatic probes the autonomy freeze holds never fill the batch ahead
+// of a person's -- locked and skipped by every other replica's claim
+// until the caller's transaction ends.
 func (q *Queries) ClaimQueuedAddedModelProbes(ctx context.Context, arg ClaimQueuedAddedModelProbesParams) ([]AddedModelProbe, error) {
-	rows, err := q.db.Query(ctx, claimQueuedAddedModelProbes, arg.Pin, arg.MaxProbes)
+	rows, err := q.db.Query(ctx, claimQueuedAddedModelProbes, arg.Pin, arg.PersonsFirst, arg.MaxProbes)
 	if err != nil {
 		return nil, err
 	}

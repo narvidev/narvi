@@ -46,11 +46,15 @@ FOR UPDATE;
 
 -- name: ClaimQueuedAddedModelProbes :many
 -- Queued probes the binary pinned at pin runs, past their not_before,
--- oldest first, locked and skipped by every other replica's claim until
--- the caller's transaction ends.
+-- oldest first -- when persons_first, a person's (added, edited,
+-- requested) before every automatic one (runtime_changed, retry), so
+-- automatic probes the autonomy freeze holds never fill the batch ahead
+-- of a person's -- locked and skipped by every other replica's claim
+-- until the caller's transaction ends.
 SELECT * FROM added_model_probes
 WHERE status = 'queued' AND queued_for_version = @pin AND not_before <= now()
-ORDER BY created_at, id
+ORDER BY CASE WHEN sqlc.arg('persons_first')::boolean AND trigger IN ('runtime_changed', 'retry') THEN 1 ELSE 0 END,
+    created_at, id
 LIMIT @max_probes
 FOR UPDATE SKIP LOCKED;
 

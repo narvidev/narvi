@@ -65,9 +65,10 @@ func (s *AddedModelProbeStore) ListOpenForUpdate(ctx context.Context, addedModel
 }
 
 // Claim returns up to maxProbes queued probes of pin past their
-// not_before, locked, every other replica's claim skipping them.
-func (s *AddedModelProbeStore) Claim(ctx context.Context, pin string, maxProbes int32) ([]sqlcgen.AddedModelProbe, error) {
-	return s.q.ClaimQueuedAddedModelProbes(ctx, sqlcgen.ClaimQueuedAddedModelProbesParams{Pin: pin, MaxProbes: maxProbes})
+// not_before, oldest first -- a person's before any automatic one when
+// personsFirst -- locked, every other replica's claim skipping them.
+func (s *AddedModelProbeStore) Claim(ctx context.Context, pin string, maxProbes int32, personsFirst bool) ([]sqlcgen.AddedModelProbe, error) {
+	return s.q.ClaimQueuedAddedModelProbes(ctx, sqlcgen.ClaimQueuedAddedModelProbesParams{Pin: pin, MaxProbes: maxProbes, PersonsFirst: personsFirst})
 }
 
 // ListRunningIDs returns every running probe, oldest first.
