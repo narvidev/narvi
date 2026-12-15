@@ -90,6 +90,12 @@ How it works, without forking the app:
   `src/demo/fakeWebSocket.ts` the client WebSocket protocol (subscribe,
   `fetch_history`, broadcasts), so the real session pipeline reads them as
   it reads a deployment.
+- The automations screen and Settings → Models are answered too:
+  `src/demo/models.ts` holds one model added in Settings per state the
+  Models tab draws, with the server's rules for every row action; a probe
+  the demo queues passes on its clock; and an automation whose model
+  awaits a second administrator is held, with its decision-inbox row,
+  until that model is active.
 - The demo bar says the data is fictional and switches persona (admin,
   maintainer, member, viewer); `/?persona=viewer` does the same from a
   link. Actions are authorized by role as the server authorizes them

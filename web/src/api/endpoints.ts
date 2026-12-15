@@ -19,6 +19,8 @@
 // through the same request<T> plus a generated type from rest-dtos.ts,
 // and nothing here declares an interface of its own.
 import type {
+  AddedModel,
+  AddedModelList,
   AgentRuntimesResponse,
   ApplySuggestionResponse,
   Automation,
@@ -29,8 +31,10 @@ import type {
   CapabilitiesResponse,
   ChatGPTLinkStatus,
   CloudIdentityBinding,
+  ConfirmAddedModelPricesRequest,
   ClusterBinding,
   ConfirmUploadResponse,
+  CreateAddedModelRequest,
   CreateAutomationRequest,
   CreateMCPClientRequest,
   CreateAutomationResponse,
@@ -97,9 +101,12 @@ import type {
   RotateCloudIdentitySigningKeyResponse,
   SandboxSecret,
   Session,
+  SetAddedModelDefaultRequest,
+  SetAutomationModelRequest,
   SessionActivity,
   ShadowLedgerSummary,
   TurnPlatformSwitchOffRequest,
+  UpdateAddedModelRequest,
   UpdateAutoApprovalSettingsRequest,
   UpdateAutoMergeToggleRequest,
   UpdateAutoRetriggerReviewToggleRequest,
@@ -277,6 +284,53 @@ export function getModelCatalog(signal?: AbortSignal): Promise<ModelCatalog> {
   return request<ModelCatalog>('/api/models', { signal })
 }
 
+// -- models added in Settings (technical plan §45.3). --
+
+/** listAddedModels calls GET /api/models/added -- every model an administrator added beside pi's generated catalogue, retired ones included, each with its status at the answering replica's pin. Readable by every signed-in role (authz.ActionViewAnalytics, as GET /api/models): prices are not secret. */
+export function listAddedModels(signal?: AbortSignal): Promise<AddedModelList> {
+  return request<AddedModelList>('/api/models/added', { signal })
+}
+
+/** createAddedModel calls POST /api/models/added -- admin only server-side (authz.ActionManageAddedModels); 422 naming the field a draft breaks, 409 for an id the generated catalogue lists or one already added. */
+export function createAddedModel(body: CreateAddedModelRequest, signal?: AbortSignal): Promise<AddedModel> {
+  return request<AddedModel>('/api/models/added', { method: 'POST', body, signal })
+}
+
+function addedModelPath(addedModelId: string, action?: string): string {
+  const base = `/api/models/added/${encodeURIComponent(addedModelId)}`
+  return action === undefined ? base : `${base}/${action}`
+}
+
+/** updateAddedModel calls PUT /api/models/added/:id -- a new revision, probed again before it serves; 409 when the revision read is stale. Admin only server-side. */
+export function updateAddedModel(addedModelId: string, body: UpdateAddedModelRequest, signal?: AbortSignal): Promise<AddedModel> {
+  return request<AddedModel>(addedModelPath(addedModelId), { method: 'PUT', body, signal })
+}
+
+/** confirmAddedModelPrices calls POST /api/models/added/:id/confirm-prices -- a second administrator confirms the prices outside the band of the revision they read; 403 for the administrator who set them. */
+export function confirmAddedModelPrices(addedModelId: string, body: ConfirmAddedModelPricesRequest, signal?: AbortSignal): Promise<AddedModel> {
+  return request<AddedModel>(addedModelPath(addedModelId, 'confirm-prices'), { method: 'POST', body, signal })
+}
+
+/** setAddedModelDefault calls POST /api/models/added/:id/default -- picks the default effort as a new revision (after the probe removed the default). Admin only server-side. */
+export function setAddedModelDefault(addedModelId: string, body: SetAddedModelDefaultRequest, signal?: AbortSignal): Promise<AddedModel> {
+  return request<AddedModel>(addedModelPath(addedModelId, 'default'), { method: 'POST', body, signal })
+}
+
+/** probeAddedModel calls POST /api/models/added/:id/probe -- "Probe again": queues a probe at the row's revision and this replica's pin (202), none when one is already open there. Admin only server-side. */
+export function probeAddedModel(addedModelId: string, signal?: AbortSignal): Promise<AddedModel> {
+  return request<AddedModel>(addedModelPath(addedModelId, 'probe'), { method: 'POST', signal })
+}
+
+/** retireAddedModel calls POST /api/models/added/:id/retire -- the row is kept, since turns keep naming it, and never serves. Admin only server-side. */
+export function retireAddedModel(addedModelId: string, signal?: AbortSignal): Promise<AddedModel> {
+  return request<AddedModel>(addedModelPath(addedModelId, 'retire'), { method: 'POST', signal })
+}
+
+/** restoreAddedModel calls POST /api/models/added/:id/restore -- a new revision, probed before it serves. Admin only server-side. */
+export function restoreAddedModel(addedModelId: string, signal?: AbortSignal): Promise<AddedModel> {
+  return request<AddedModel>(addedModelPath(addedModelId, 'restore'), { method: 'POST', signal })
+}
+
 /** mintUpload calls POST /api/sessions/:id/uploads (§28.4/§28.5) -- the browser-facing mint variant (attachments.ts's own runUpload calls this as step 1 of mint -> PUT -> confirm). */
 export function mintUpload(sessionId: string, body: MintUploadRequest, signal?: AbortSignal): Promise<MintUploadResponse> {
   return request<MintUploadResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/uploads`, { method: 'POST', body, signal })
@@ -408,6 +462,11 @@ export function pauseAutomation(automationId: string, signal?: AbortSignal): Pro
 /** resumeAutomation calls POST /api/automations/:id/resume -- same server-side gate as pauseAutomation above; this is the mockup's own "auto-paused chip + Resume" action. */
 export function resumeAutomation(automationId: string, signal?: AbortSignal): Promise<Automation> {
   return request<Automation>(`/api/automations/${encodeURIComponent(automationId)}/resume`, { method: 'POST', signal })
+}
+
+/** setAutomationModel calls PUT /api/automations/:id/model (technical plan §45.3) -- the model every run names on its first turn, null for the runtime's default, from the next launch; 422 naming why when the automation's runtime cannot run it (a model added in Settings that is not active included). Gated like every automation write (authz.ActionManageAutomations). */
+export function setAutomationModel(automationId: string, body: SetAutomationModelRequest, signal?: AbortSignal): Promise<Automation> {
+  return request<Automation>(`/api/automations/${encodeURIComponent(automationId)}/model`, { method: 'PUT', body, signal })
 }
 
 /** getAgentRuntimes calls GET /api/agent-runtimes (technical plan §45.3) -- the deployment's default runtime, and the runtimes this caller may name when creating an automation: every offered runtime for an admin, the default alone for anyone else. Readable by every signed-in role. The new-automation form's runtime select reads it. */

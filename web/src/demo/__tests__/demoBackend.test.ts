@@ -14,7 +14,7 @@ import { buildClientWsUrl } from '../../ws/url'
 import { SessionStream } from '../../ws/sessionStream'
 import { FORBIDDEN_MESSAGE } from '../authz'
 import { demoWebSocketConstructor } from '../fakeWebSocket'
-import { AUTOMATION_ID } from '../inbox'
+import { AUTOMATION_ID, HELD_AUTOMATION_ID } from '../inbox'
 import type { DemoRole } from '../personas'
 import { PLAN_ID, SESSION_IDS } from '../sessions'
 import { ORIGIN, startDemo, type DemoHarness } from './harness'
@@ -77,9 +77,11 @@ describe('the decision inbox', () => {
     return items
   }
 
-  it('shows needs-attention rows to an administrator alone', async () => {
-    expect((await visible('admin')).filter((i) => i.kind === 'needs_attention')).toHaveLength(3)
-    for (const persona of ['maintainer', 'member', 'viewer'] as const) {
+  it('shows needs-attention rows to an administrator, and a held automation to its creator too', async () => {
+    expect((await visible('admin')).filter((i) => i.kind === 'needs_attention')).toHaveLength(4)
+    // The held automation's creator is the maintainer persona: they see its row, and no other needs-attention row.
+    expect((await visible('maintainer')).filter((i) => i.kind === 'needs_attention').map((i) => [i.automationId, i.heldModelId])).toEqual([[HELD_AUTOMATION_ID, 'anthropic/claude-next-2']])
+    for (const persona of ['member', 'viewer'] as const) {
       expect((await visible(persona)).filter((i) => i.kind === 'needs_attention')).toEqual([])
     }
   })
@@ -99,6 +101,39 @@ describe('the decision inbox', () => {
     expect(items.some((i) => i.prNumber === 1204)).toBe(false)
     expect(items.some((i) => i.planId === PLAN_ID)).toBe(false)
     await expect(endpoints.approvePlan(SESSION_IDS.plan, PLAN_ID)).rejects.toMatchObject({ status: 409 })
+  })
+
+  it('releases a held automation once its model is confirmed and probed: its row leaves, its Health clears, and its model is offered', async () => {
+    const harness = open('admin')
+    const heldBefore = (await endpoints.listAutomations()).automations.find((a) => a.id === HELD_AUTOMATION_ID)
+    expect([heldBefore?.heldModelId, heldBefore?.heldReason]).toEqual(['anthropic/claude-next-2', 'awaiting_confirmation'])
+    const model = (await endpoints.listAddedModels()).models.find((m) => m.modelId === 'claude-next-2')
+    if (!model) throw new Error('the seeded model awaiting confirmation is missing')
+    const confirmed = await endpoints.confirmAddedModelPrices(model.id, { revision: model.revision })
+    expect([confirmed.status, confirmed.inactiveReason, confirmed.lastProbe?.status]).toEqual(['inactive', 'probe_pending', 'queued'])
+    expect((await endpoints.listAutomations()).automations.find((a) => a.id === HELD_AUTOMATION_ID)?.heldReason).toBe('probe_pending')
+    await harness.scheduler.advance(10_000)
+    expect((await endpoints.listAddedModels()).models.find((m) => m.id === model.id)?.status).toBe('active')
+    const released = (await endpoints.listAutomations()).automations.find((a) => a.id === HELD_AUTOMATION_ID)
+    expect([released?.heldModelId, released?.heldReason]).toEqual([null, null])
+    expect((await endpoints.listDecisionInbox()).items.some((i) => i.automationId === HELD_AUTOMATION_ID)).toBe(false)
+    expect((await endpoints.getModelCatalog()).settingsModels.map((m) => m.id)).toContain('claude-next-2')
+  })
+
+  it('refuses the confirmation to the administrator who set the prices, as the server does', async () => {
+    open('admin')
+    const created = await endpoints.createAddedModel({ provider: 'anthropic', modelId: 'claude-next-9', name: null, declaredEfforts: ['medium'], defaultEffort: 'medium', contextWindow: 200_000, prices: { input: 9000, output: 15, cacheRead: 0, cacheWrite: 0 }, probeRepoUrl: 'https://github.example/acme/narvi' })
+    expect([created.inactiveReason, created.pricesOutsideBand.map((p) => p.kind)]).toEqual(['awaiting_confirmation', ['input']])
+    await expect(endpoints.confirmAddedModelPrices(created.id, { revision: 1 })).rejects.toMatchObject({ status: 403 })
+    await expect(endpoints.probeAddedModel(created.id)).rejects.toMatchObject({ status: 409 })
+  })
+
+  it('refuses an automation a model added in Settings that is not active, naming why', async () => {
+    open('admin')
+    await expect(endpoints.createAutomation({ name: 'x', prompt: null, repos: [{ name: 'acme/narvi', url: 'https://github.example/acme/narvi', branch: null }], triggerType: 'manual', runtime: 'pi', modelId: 'google/gemini-next-flash' })).rejects.toMatchObject({
+      status: 422,
+      message: "modelId: the automation's runtime `pi` cannot run the model `google/gemini-next-flash`: it was added in Settings and is not active: probe_failed",
+    })
   })
 
   it('resumes the auto-paused automation once, then refuses as the server does', async () => {

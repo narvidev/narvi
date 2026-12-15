@@ -18,6 +18,8 @@ export const DEMO_AUTHZ_MATRIX = {
   upload_to_session: { allow: ['admin', 'maintainer'], allowIfOwned: ['member'] },
   merge_pr: { allow: ['admin', 'maintainer'], allowIfOwned: ['member'] },
   manage_automations: { allow: ['admin', 'maintainer'], allowIfOwned: [] },
+  manage_members: { allow: ['admin'], allowIfOwned: [] },
+  manage_added_models: { allow: ['admin'], allowIfOwned: [] },
 } as const satisfies Record<string, MatrixRow>
 
 export type DemoAction = keyof typeof DEMO_AUTHZ_MATRIX

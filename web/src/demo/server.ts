@@ -9,10 +9,11 @@
 // its reason, and __tests__/endpointCoverage.test.ts holds the two lists
 // to every function endpoints.ts exports.
 import type * as endpoints from '../api/endpoints'
-import type { CreateTurnRequest, MergePullRequestRequest, MintUploadRequest, ModelCatalog, Member } from '@narvi/contracts/rest-dtos'
+import type { Automation, ConfirmAddedModelPricesRequest, CreateAddedModelRequest, CreateAutomationRequest, CreateTurnRequest, MergePullRequestRequest, MintUploadRequest, ModelCatalog, Member, SetAddedModelDefaultRequest, SetAutomationModelRequest, UpdateAddedModelRequest } from '@narvi/contracts/rest-dtos'
 
 import { demoAuthorize, FORBIDDEN_MESSAGE, type DemoAction } from './authz'
 import type { DemoBackend } from './backend'
+import { checkDraft, demoMembers, pricesOutsideBand, statusOf, type StoredModel } from './models'
 
 type EndpointModule = typeof endpoints
 
@@ -88,7 +89,7 @@ function body<T>(ctx: RouteContext): Partial<T> {
 
 const SESSION_NOT_FOUND = 'session not found'
 
-const MODEL_CATALOG: ModelCatalog = {
+const MODEL_CATALOG: Omit<ModelCatalog, 'settingsModels'> = {
   providers: [
     {
       id: 'anthropic',
@@ -99,10 +100,47 @@ const MODEL_CATALOG: ModelCatalog = {
       ],
     },
   ],
-  // A model an administrator added in Settings, active at this pin (pi only).
-  settingsModels: [
-    { runtime: 'pi', provider: 'anthropic', id: 'claude-next-1', name: 'Claude Next', contextWindow: 200_000, variants: ['low', 'medium', 'high'], defaultEffort: 'medium', cost: { input: 2.5, output: 10, cacheRead: 0.25, cacheWrite: 3 } },
-  ],
+}
+
+/** The runtimes this demo deployment offers, opencode its default (GET /api/agent-runtimes). */
+const RUNTIMES = ['opencode', 'pi'] as const
+
+const AUTOMATION_NOT_FOUND = 'automation not found'
+const ADDED_MODEL_NOT_FOUND = 'added model not found'
+const REVISION_CONFLICT = 'this model changed since you read it: read it again'
+
+/**
+ * modelRefusal is the 422 an automation's model gets on runtime, worded as
+ * httpapi's automationModelRefusal words it, or null when the runtime can
+ * run it: OpenCode's catalogue is open; pi's is, in this demo, the
+ * catalogue above, beside the models added in Settings that are active.
+ */
+function modelRefusal(backend: DemoBackend, runtime: string, modelId: string | null): string | null {
+  if (modelId === null || runtime !== 'pi') return null
+  const refuse = (why: string) => `modelId: the automation's runtime \`${runtime}\` cannot run the model \`${modelId}\`: ${why}`
+  const [provider, ...rest] = modelId.split('/')
+  if (MODEL_CATALOG.providers.some((p) => p.id === provider && p.models.some((m) => m.id === rest.join('/')))) return null
+  const added = backend.addedModelByName(modelId)
+  if (added === null) return refuse('its catalogue does not list it')
+  const { inactiveReason } = statusOf(added)
+  return inactiveReason === null ? null : refuse(`it was added in Settings and is not active: ${inactiveReason}`)
+}
+
+/** addedModelWrite runs one administrator's write to an added model: 403 for any other role, 404 for an unknown id, then write's own answer. */
+function addedModelWrite(ctx: RouteContext, write: (m: StoredModel, me: Member) => Reply<ReturnType<DemoBackend['writeModel']>>): Reply<ReturnType<DemoBackend['writeModel']>> {
+  const refused = forbidden(ctx, 'manage_added_models', false)
+  if (refused) return refused
+  const m = ctx.backend.addedModels.get(ctx.params.addedModelId ?? '')
+  if (!m) return fail(404, ADDED_MODEL_NOT_FOUND)
+  return write(m, caller(ctx))
+}
+
+/** revisionRefusal is a write's revision check: 409 when it is not the row's, or the model is retired. */
+function revisionRefusal(m: StoredModel, revision: unknown): Reply<never> | null {
+  if (typeof revision !== 'number') return fail(422, 'revision: is required')
+  if (revision !== m.revision) return fail(409, REVISION_CONFLICT)
+  if (m.retiredAt !== null) return fail(409, 'this model is retired: restore it first')
+  return null
 }
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024
@@ -202,7 +240,186 @@ export const DEMO_ROUTES: readonly DemoRoute[] = [
     const sessionId = ctx.params.sessionId ?? ''
     return ctx.backend.session(sessionId) === null ? fail(404, SESSION_NOT_FOUND) : ok({ artifacts: ctx.backend.artifacts(sessionId) })
   }),
-  route('getModelCatalog', 'GET', '/api/models', () => ok(MODEL_CATALOG)),
+  route('getModelCatalog', 'GET', '/api/models', (ctx) => ok({ ...MODEL_CATALOG, settingsModels: ctx.backend.settingsModels() })),
+
+  // -- models added in Settings (technical plan §45.3) ----------------------
+  route('listAddedModels', 'GET', '/api/models/added', (ctx) => ok(ctx.backend.listAddedModels())),
+  route('createAddedModel', 'POST', '/api/models/added', (ctx) => {
+    const refused = forbidden(ctx, 'manage_added_models', false)
+    if (refused) return refused
+    const req = body<CreateAddedModelRequest>(ctx)
+    const problem = checkDraft(req, { forEdit: false })
+    if (problem !== null) return fail(422, problem)
+    if (MODEL_CATALOG.providers.some((p) => p.id === req.provider && p.models.some((m) => m.id === req.modelId))) return fail(409, "the generated catalogue already lists this model: it serves as generated, and is never added")
+    if (ctx.backend.addedModelByName(`${req.provider}/${req.modelId}`) !== null) return fail(409, 'this model is already added: edit it, or restore it if it is retired')
+    const me = caller(ctx)
+    const now = new Date(ctx.backend.scheduler.now()).toISOString()
+    const m: StoredModel = {
+      id: ctx.backend.nextId(),
+      runtime: 'pi',
+      provider: req.provider as StoredModel['provider'],
+      modelId: req.modelId ?? '',
+      name: req.name === undefined || req.name === '' ? null : req.name,
+      declaredEfforts: (req.declaredEfforts ?? []) as StoredModel['declaredEfforts'],
+      defaultEffort: req.defaultEffort as StoredModel['defaultEffort'],
+      contextWindow: req.contextWindow ?? 0,
+      prices: req.prices ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      probeRepoUrl: req.probeRepoUrl ?? '',
+      revision: 1,
+      pricesSetByUserId: me.id,
+      priceConfirmedByUserId: null,
+      retiredAt: null,
+      createdByUserId: me.id,
+      createdAt: now,
+      updatedAt: now,
+    }
+    return ok(ctx.backend.writeModel(m, 'added'), 201)
+  }),
+  route('updateAddedModel', 'PUT', '/api/models/added/:addedModelId', (ctx) =>
+    addedModelWrite(ctx, (m, me) => {
+      const req = body<UpdateAddedModelRequest>(ctx)
+      const stale = revisionRefusal(m, req.revision)
+      if (stale) return stale
+      const problem = checkDraft({ ...req, provider: m.provider, modelId: m.modelId }, { forEdit: true })
+      if (problem !== null) return fail(422, problem)
+      const prices = req.prices ?? m.prices
+      const priceChanged = (['input', 'output', 'cacheRead', 'cacheWrite'] as const).some((k) => prices[k] !== m.prices[k])
+      return ok(
+        ctx.backend.writeModel(
+          {
+            ...m,
+            name: req.name === undefined || req.name === '' ? null : req.name,
+            declaredEfforts: (req.declaredEfforts ?? m.declaredEfforts) as StoredModel['declaredEfforts'],
+            defaultEffort: (req.defaultEffort ?? m.defaultEffort) as StoredModel['defaultEffort'],
+            contextWindow: req.contextWindow ?? m.contextWindow,
+            prices,
+            probeRepoUrl: req.probeRepoUrl ?? m.probeRepoUrl,
+            revision: m.revision + 1,
+            pricesSetByUserId: priceChanged ? me.id : m.pricesSetByUserId,
+            priceConfirmedByUserId: priceChanged ? null : m.priceConfirmedByUserId,
+            lastProbe: undefined,
+          },
+          'edited',
+        ),
+      )
+    }),
+  ),
+  route('confirmAddedModelPrices', 'POST', '/api/models/added/:addedModelId/confirm-prices', (ctx) =>
+    addedModelWrite(ctx, (m, me) => {
+      const stale = revisionRefusal(m, body<ConfirmAddedModelPricesRequest>(ctx).revision)
+      if (stale) return stale
+      if (m.priceConfirmedByUserId !== null) return fail(409, 'these prices are already confirmed')
+      if (m.pricesSetByUserId === me.id) return fail(403, 'you set these prices: another administrator must confirm them')
+      if (pricesOutsideBand(m.provider, m.prices).length === 0) return fail(422, 'every price is in band: there is nothing to confirm')
+      return ok(ctx.backend.writeModel({ ...m, priceConfirmedByUserId: me.id }, 'edited'))
+    }),
+  ),
+  route('setAddedModelDefault', 'POST', '/api/models/added/:addedModelId/default', (ctx) =>
+    addedModelWrite(ctx, (m) => {
+      const req = body<SetAddedModelDefaultRequest>(ctx)
+      const stale = revisionRefusal(m, req.revision)
+      if (stale) return stale
+      if (typeof req.defaultEffort !== 'string' || !(m.declaredEfforts as string[]).includes(req.defaultEffort)) return fail(422, 'defaultEffort: must be one of the declared efforts')
+      return ok(ctx.backend.writeModel({ ...m, defaultEffort: req.defaultEffort as StoredModel['defaultEffort'], revision: m.revision + 1, lastProbe: undefined }, 'edited'))
+    }),
+  ),
+  route('probeAddedModel', 'POST', '/api/models/added/:addedModelId/probe', (ctx) =>
+    addedModelWrite(ctx, (m) => {
+      const reason = statusOf(m).inactiveReason
+      if (reason === 'retired') return fail(409, 'this model is retired: restore it first')
+      if (reason === 'awaiting_confirmation') return fail(409, 'another administrator must confirm these prices before the model is probed')
+      if (reason === 'probe_running' || (reason === 'probe_pending' && m.lastProbe?.status === 'queued')) return ok(ctx.backend.writeModel(m, null), 202)
+      return ok(ctx.backend.writeModel(m, 'requested'), 202)
+    }),
+  ),
+  route('retireAddedModel', 'POST', '/api/models/added/:addedModelId/retire', (ctx) =>
+    addedModelWrite(ctx, (m) => {
+      if (m.retiredAt !== null) return fail(409, 'this model is already retired')
+      const lastProbe = m.lastProbe && (m.lastProbe.status === 'queued' || m.lastProbe.status === 'running') ? undefined : m.lastProbe
+      return ok(ctx.backend.writeModel({ ...m, retiredAt: new Date(ctx.backend.scheduler.now()).toISOString(), lastProbe }, null))
+    }),
+  ),
+  route('restoreAddedModel', 'POST', '/api/models/added/:addedModelId/restore', (ctx) =>
+    addedModelWrite(ctx, (m) => {
+      if (m.retiredAt === null) return fail(409, 'this model is not retired')
+      return ok(ctx.backend.writeModel({ ...m, retiredAt: null, revision: m.revision + 1, lastProbe: undefined }, 'edited'))
+    }),
+  ),
+  route('listMembers', 'GET', '/api/members', (ctx) => {
+    const refused = forbidden(ctx, 'manage_members', false)
+    if (refused) return refused
+    return ok({ members: demoMembers(), pendingLinkPrompts: [] })
+  }),
+
+  // -- automations ---------------------------------------------------------
+  route('listAutomations', 'GET', '/api/automations', (ctx) => {
+    const createdBy = ctx.query.get('createdBy')
+    const status = ctx.query.get('status')
+    const me = caller(ctx)
+    const automations = [...ctx.backend.automations.values()].filter((a) => (createdBy === null || a.createdBy === (createdBy === 'me' ? me.id : createdBy)) && (status === null || a.status === status))
+    return ok({ automations })
+  }),
+  route('listAutomationInvocations', 'GET', '/api/automations/:automationId/invocations', (ctx) => {
+    const id = ctx.params.automationId ?? ''
+    return ctx.backend.automations.has(id) ? ok({ invocations: ctx.backend.invocations(id) }) : fail(404, AUTOMATION_NOT_FOUND)
+  }),
+  route('getAgentRuntimes', 'GET', '/api/agent-runtimes', (ctx) => ok({ defaultRuntime: 'opencode', runtimes: caller(ctx).role === 'admin' ? [...RUNTIMES] : ['opencode'] })),
+  route('createAutomation', 'POST', '/api/automations', (ctx) => {
+    const refused = forbidden(ctx, 'manage_automations', false)
+    if (refused) return refused
+    const req = body<CreateAutomationRequest>(ctx)
+    if (typeof req.name !== 'string' || req.name.trim() === '' || !Array.isArray(req.repos) || req.repos.length === 0) return fail(400, 'name and repos are required')
+    const runtime = req.runtime ?? 'opencode'
+    if (runtime !== 'opencode' && caller(ctx).role !== 'admin') return fail(403, `only an administrator may name the runtime \`${runtime}\``)
+    if (!(RUNTIMES as readonly string[]).includes(runtime)) return fail(422, `runtime \`${runtime}\` is not offered by this deployment`)
+    const problem = modelRefusal(ctx.backend, runtime, req.modelId ?? null)
+    if (problem !== null) return fail(422, problem)
+    const now = new Date(ctx.backend.scheduler.now()).toISOString()
+    const automation: Automation = {
+      id: ctx.backend.nextId(),
+      name: req.name,
+      prompt: req.prompt ?? null,
+      repos: req.repos,
+      status: 'active',
+      consecutiveFailures: 0,
+      createdBy: caller(ctx).id,
+      createdAt: now,
+      updatedAt: now,
+      triggerType: req.triggerType ?? 'manual',
+      triggerConfig: {},
+      sandboxPathScope: null,
+      sandboxMockConfigured: false,
+      sandboxContractsPath: null,
+      envVars: [],
+      lastRunAt: null,
+      lastRunStatus: null,
+      artifactSummary: null,
+      creatorUnauthorizedSince: null,
+      sessionSpendCapUsd: null,
+      runtime,
+      modelId: req.modelId ?? null,
+      heldModelId: null,
+      heldReason: null,
+      runHealth: null,
+    }
+    ctx.backend.automations.set(automation.id, automation)
+    ctx.backend.refreshHolds()
+    return ok({ automation: ctx.backend.automations.get(automation.id) ?? automation, webhookToken: null }, 201)
+  }),
+  route('setAutomationModel', 'PUT', '/api/automations/:automationId/model', (ctx) => {
+    const refused = forbidden(ctx, 'manage_automations', false)
+    if (refused) return refused
+    const id = ctx.params.automationId ?? ''
+    const automation = ctx.backend.automations.get(id)
+    if (!automation) return fail(404, AUTOMATION_NOT_FOUND)
+    const { modelId } = body<SetAutomationModelRequest>(ctx)
+    if (modelId === undefined) return fail(400, 'modelId is required: null returns to the runtime default')
+    const problem = modelRefusal(ctx.backend, automation.runtime, modelId)
+    if (problem !== null) return fail(422, problem)
+    ctx.backend.automations.set(id, { ...automation, modelId, updatedAt: new Date(ctx.backend.scheduler.now()).toISOString() })
+    ctx.backend.refreshHolds()
+    return ok(ctx.backend.automations.get(id) ?? automation)
+  }),
   route('mintUpload', 'POST', '/api/sessions/:sessionId/uploads', (ctx) => {
     const sessionId = ctx.params.sessionId ?? ''
     if (ctx.backend.session(sessionId) === null) return fail(404, SESSION_NOT_FOUND)

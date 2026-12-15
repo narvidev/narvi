@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import * as endpoints from '../../api/endpoints'
 import { ApiError } from '../../api/http'
-import { AUTOMATION_ID } from '../inbox'
+import { ADDED_MODEL_AUTOMATION_ID, AUTOMATION_ID } from '../inbox'
 import { NOT_FAKED_YET } from '../notFakedYet'
 import { DEMO_ROUTES, NOT_FAKED_STATUS, type EndpointName } from '../server'
 import { PLAN_ID, SESSION_IDS } from '../sessions'
@@ -41,6 +41,30 @@ const CALLS: Record<EndpointName, () => Promise<unknown>> = {
   getModelCatalog: () => endpoints.getModelCatalog(),
   mintUpload: () => endpoints.mintUpload(S, { filename: 'notes.txt', contentType: 'text/plain', sizeBytes: 12 }),
   confirmUpload: async () => endpoints.confirmUpload(S, (await endpoints.mintUpload(S, { filename: 'notes.txt', contentType: 'text/plain', sizeBytes: 12 })).uploadId),
+  listAutomations: () => endpoints.listAutomations(),
+  createAutomation: () => endpoints.createAutomation({ name: 'Docs sweep', prompt: null, repos: [{ name: 'acme/narvi', url: 'https://github.example/acme/narvi', branch: null }], triggerType: 'manual', runtime: 'pi', modelId: 'anthropic/claude-next-1' }),
+  listAutomationInvocations: () => endpoints.listAutomationInvocations(AUTOMATION_ID),
+  getAgentRuntimes: () => endpoints.getAgentRuntimes(),
+  setAutomationModel: () => endpoints.setAutomationModel(ADDED_MODEL_AUTOMATION_ID, { modelId: null }),
+  listMembers: () => endpoints.listMembers(),
+  listAddedModels: () => endpoints.listAddedModels(),
+  createAddedModel: () =>
+    endpoints.createAddedModel({ provider: 'openai', modelId: 'gpt-next-nano', name: null, declaredEfforts: ['low', 'medium'], defaultEffort: 'medium', contextWindow: 400_000, prices: { input: 0.1, output: 0.4, cacheRead: 0, cacheWrite: 0 }, probeRepoUrl: 'https://github.example/acme/narvi' }),
+  updateAddedModel: async () => {
+    const model = (await endpoints.listAddedModels()).models.find((m) => m.modelId === 'gemini-next-flash')
+    return endpoints.updateAddedModel(model?.id ?? '', { revision: model?.revision ?? 0, name: 'Gemini Next Flash', declaredEfforts: ['low', 'medium'], defaultEffort: 'medium', contextWindow: 1_000_000, prices: { input: 0.3, output: 2.5, cacheRead: 0.03, cacheWrite: 0 }, probeRepoUrl: 'https://github.example/acme/narvi' })
+  },
+  confirmAddedModelPrices: async () => {
+    const model = (await endpoints.listAddedModels()).models.find((m) => m.inactiveReason === 'awaiting_confirmation')
+    return endpoints.confirmAddedModelPrices(model?.id ?? '', { revision: model?.revision ?? 0 })
+  },
+  setAddedModelDefault: async () => {
+    const model = (await endpoints.listAddedModels()).models.find((m) => m.inactiveReason === 'default_removed')
+    return endpoints.setAddedModelDefault(model?.id ?? '', { revision: model?.revision ?? 0, defaultEffort: 'high' })
+  },
+  probeAddedModel: async () => endpoints.probeAddedModel((await endpoints.listAddedModels()).models.find((m) => m.inactiveReason === 'probe_failed')?.id ?? ''),
+  retireAddedModel: async () => endpoints.retireAddedModel((await endpoints.listAddedModels()).models.find((m) => m.status === 'active')?.id ?? ''),
+  restoreAddedModel: async () => endpoints.restoreAddedModel((await endpoints.listAddedModels()).models.find((m) => m.inactiveReason === 'retired')?.id ?? ''),
   // not faked yet
   createSession: () => endpoints.createSession(unread),
   getSessionActivity: () => endpoints.getSessionActivity(S),
@@ -62,13 +86,8 @@ const CALLS: Record<EndpointName, () => Promise<unknown>> = {
   retireFalsePositivePattern: () => endpoints.retireFalsePositivePattern('acme', 'payroll-api', 'p1'),
   listPlans: () => endpoints.listPlans(S),
   rejectPlan: () => endpoints.rejectPlan(SESSION_IDS.plan, PLAN_ID),
-  listAutomations: () => endpoints.listAutomations(),
-  createAutomation: () => endpoints.createAutomation(unread),
   getAutomation: () => endpoints.getAutomation(AUTOMATION_ID),
-  listAutomationInvocations: () => endpoints.listAutomationInvocations(AUTOMATION_ID),
   pauseAutomation: () => endpoints.pauseAutomation(AUTOMATION_ID),
-  getAgentRuntimes: () => endpoints.getAgentRuntimes(),
-  listMembers: () => endpoints.listMembers(),
   updateMemberRole: () => endpoints.updateMemberRole('u1', unread),
   linkMemberIdentity: () => endpoints.linkMemberIdentity('u1', unread),
   unlinkMemberIdentity: () => endpoints.unlinkMemberIdentity('u1', 'i1'),

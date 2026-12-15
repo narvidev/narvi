@@ -33,25 +33,29 @@
 // level work (§8 item 7 lists "warm-on-type... must not create orphan
 // sessions" as its own standalone exit-criterion clause, not a detail of
 // this UI Step) -- named here, not silently built as a fake network call.
+//
+// # Models added in Settings (technical plan §45.3, decision 62)
+//
+// GET /api/models lists, beside the catalogue, the models an administrator
+// added in Settings that are active at the answering replica's pin
+// (settingsModels). They run on pi alone, so the model select offers them
+// on a pi session only, after the catalogue, each marked "added in
+// Settings", and the effort select offers the efforts its probe kept;
+// never on an OpenCode session, where a turn naming one would be refused.
 import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-
-import type { ModelCatalogModel } from '@narvi/contracts/rest-dtos'
 
 import { confirmUpload, createTurn, getModelCatalog, mintUpload } from '../api/endpoints'
 import { modelCatalogQueryKeys, sessionListQueryKeys, sessionQueryKeys } from '../api/queryKeys'
 import type { Attachment } from './attachments'
 import { isAttachmentInFlight, putFileToStorage, readyAttachmentIds, runUpload } from './attachments'
 import { canSubmitComposer, shouldSubmitOnKeyDown } from './canSubmit'
+import { modelWireId, selectableModel, settingsModelsFor } from './composerModels'
 
 let attachmentSeq = 0
 function nextLocalId(): string {
   attachmentSeq += 1
   return `att-${attachmentSeq}`
-}
-
-function modelWireId(providerId: string, modelId: string): string {
-  return `${providerId}/${modelId}`
 }
 
 const ATTACHMENT_STATUS_LABEL: Record<Attachment['status'], string> = {
@@ -83,7 +87,7 @@ function warmIndicator(sandboxStatus: string | null): { label: string; tone: 'ok
   return { label: `sandbox ${sandboxStatus}`, tone: 'neutral' }
 }
 
-export function Composer({ sessionId, sandboxStatus, hasOpenTurn }: { sessionId: string; sandboxStatus: string | null; hasOpenTurn: boolean }) {
+export function Composer({ sessionId, sessionRuntime, sandboxStatus, hasOpenTurn }: { sessionId: string; sessionRuntime: string; sandboxStatus: string | null; hasOpenTurn: boolean }) {
   const queryClient = useQueryClient()
   const [promptText, setPromptText] = useState('')
   const [modelId, setModelId] = useState<string | null>(null)
@@ -95,14 +99,9 @@ export function Composer({ sessionId, sandboxStatus, hasOpenTurn }: { sessionId:
 
   const catalogQuery = useQuery({ queryKey: modelCatalogQueryKeys.all(), queryFn: ({ signal }) => getModelCatalog(signal) })
 
-  const selectedModel: ModelCatalogModel | undefined = useMemo(() => {
-    if (modelId === null || !catalogQuery.data) return undefined
-    for (const provider of catalogQuery.data.providers) {
-      const found = provider.models.find((m) => modelWireId(provider.id, m.id) === modelId)
-      if (found) return found
-    }
-    return undefined
-  }, [modelId, catalogQuery.data])
+  const selectedModel = useMemo(() => selectableModel(catalogQuery.data, sessionRuntime, modelId), [modelId, catalogQuery.data, sessionRuntime])
+  const addedModels = settingsModelsFor(catalogQuery.data, sessionRuntime)
+  const addedWireIds = new Set(addedModels.map((m) => modelWireId(m.provider, m.id)))
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -201,11 +200,22 @@ export function Composer({ sessionId, sandboxStatus, hasOpenTurn }: { sessionId:
         <select className="sel-select" aria-label="Model" value={modelId ?? ''} onChange={(e) => { setModelId(e.target.value === '' ? null : e.target.value); setEffort(null) }}>
           <option value="">Default model</option>
           {catalogQuery.data?.providers.map((provider) =>
-            provider.models.map((model) => (
-              <option key={modelWireId(provider.id, model.id)} value={modelWireId(provider.id, model.id)}>
-                {model.name}
-              </option>
-            )),
+            provider.models
+              .filter((model) => !addedWireIds.has(modelWireId(provider.id, model.id)))
+              .map((model) => (
+                <option key={modelWireId(provider.id, model.id)} value={modelWireId(provider.id, model.id)}>
+                  {model.name}
+                </option>
+              )),
+          )}
+          {addedModels.length > 0 && (
+            <optgroup label="Added in Settings">
+              {addedModels.map((model) => (
+                <option key={`added:${modelWireId(model.provider, model.id)}`} value={modelWireId(model.provider, model.id)}>
+                  {`${model.name} (added in Settings)`}
+                </option>
+              ))}
+            </optgroup>
           )}
         </select>
         <select
@@ -215,7 +225,7 @@ export function Composer({ sessionId, sandboxStatus, hasOpenTurn }: { sessionId:
           disabled={!selectedModel?.reasoning}
           onChange={(e) => setEffort(e.target.value === '' ? null : e.target.value)}
         >
-          <option value="">{selectedModel?.reasoning ? 'Default effort' : 'Effort · default'}</option>
+          <option value="">{selectedModel?.reasoning ? (selectedModel.defaultEffort !== null ? `Default effort (${selectedModel.defaultEffort})` : 'Default effort') : 'Effort · default'}</option>
           {selectedModel?.variants.map((v) => (
             <option key={v} value={v}>
               {v}

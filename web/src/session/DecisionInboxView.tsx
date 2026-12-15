@@ -104,6 +104,8 @@ import {
   formatAgeSeconds,
   formatDecisionLatencySeconds,
   hasAcceptedOverride,
+  heldInboxText,
+  isHeldAutomation,
   prChipData,
   provenanceText,
   releaseChipData,
@@ -375,6 +377,7 @@ function ResumeAutomationButton({ automationId }: { automationId: string }) {
 export function DecisionInboxRow({ item, canMerge }: { item: DecisionInboxItem; canMerge: boolean }) {
   const kind = rowKind(item)
   const why = provenanceText(item)
+  const held = isHeldAutomation(item)
 
   return (
     <div className="qrow">
@@ -397,10 +400,16 @@ export function DecisionInboxRow({ item, canMerge }: { item: DecisionInboxItem; 
           {item.failureReason ? <T text={`failed · ${item.failureReason}`} /> : 'failed'}
         </span>
       )}
-      {kind === 'automation' && (
+      {kind === 'automation' && !held && (
         <span className="chip neutral">
           <span className="dot" />
           auto-paused
+        </span>
+      )}
+      {held && (
+        <span className="chip warn">
+          <span className="dot" />
+          held · model not active
         </span>
       )}
       {kind === 'outbox' && (
@@ -546,7 +555,12 @@ export function DecisionInboxRow({ item, canMerge }: { item: DecisionInboxItem; 
           <ApprovePlanButton sessionId={item.sessionId} planId={item.planId} />
         ))}
       {kind === 'session' && item.sessionId !== null && <ResumeSessionButton sessionId={item.sessionId} />}
-      {kind === 'automation' && item.automationId !== null && <ResumeAutomationButton automationId={item.automationId} />}
+      {kind === 'automation' && !held && item.automationId !== null && <ResumeAutomationButton automationId={item.automationId} />}
+      {held && (
+        <Link to="/settings" search={{ tab: 'models' }} className="btn" style={{ textDecoration: 'none' }}>
+          Settings › Models →
+        </Link>
+      )}
 
       {/*
         Through T like every other untrusted string on this row, not a bare
@@ -642,7 +656,12 @@ export function DecisionInboxRow({ item, canMerge }: { item: DecisionInboxItem; 
           Conversation and branch are intact -- resuming replays the same conversation on a fresh sandbox.
         </span>
       )}
-      {kind === 'automation' && (
+      {held && (
+        <span className="qwhy">
+          <T text={heldInboxText(item)} />
+        </span>
+      )}
+      {kind === 'automation' && !held && (
         <span className="qwhy">
           Auto-paused after {AUTO_PAUSE_THRESHOLD} consecutive failed invocations.{item.artifactSummary && ' '}
           {item.artifactSummary && <T text={item.artifactSummary} />}

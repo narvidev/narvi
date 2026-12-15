@@ -76,6 +76,15 @@ export const modelCatalogQueryKeys = {
   all: () => ['models'] as const,
 }
 
+// addedModelQueryKeys (technical plan §45.3) -- Settings → Models, GET
+// /api/models/added: one key, no params. It sits under modelCatalogQueryKeys'
+// prefix on purpose: a write to an added model changes which ones GET
+// /api/models lists as settingsModels too, so invalidating the catalogue's
+// key refreshes both.
+export const addedModelQueryKeys = {
+  list: () => ['models', 'added'] as const,
+}
+
 // reviewQueryKeys (§26.1/§12.2 item 2, §15.2/§15.3/§12.2 item 9) -- the
 // code-review and release-review views' own data sources, both scoped by
 // session id like sessionQueryKeys above.
