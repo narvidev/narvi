@@ -2586,14 +2586,14 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
                   <td><span class="chip ok"><span class="dot"></span>active</span></td>
                   <td class="num"><div style="white-space:nowrap">passed · pi 1.8.0</div><div style="white-space:nowrap">2 h ago · <a href="#" onclick="return false" style="color:var(--accent);font-weight:600;text-decoration:none">session →</a></div></td></tr>
               <tr><td style="white-space:nowrap">anthropic/claude-next-2<div class="idline">200,000 tokens · revision 1</div>
-                    <div class="btnrow" style="margin-top:6px;gap:4px"><button class="btn" style="padding:2px 9px;font-size:11px">Edit</button> <button class="btn primary" style="padding:2px 9px;font-size:11px">Confirm prices</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Retire</button></div></td>
+                    <div class="btnrow" style="margin-top:6px;gap:4px"><button class="btn primary" style="padding:2px 9px;font-size:11px">Confirm prices</button> <button class="btn" style="padding:2px 9px;font-size:11px">Edit</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Retire</button></div></td>
                   <td class="num">low · <b>medium</b> · high · max</td>
                   <td class="num"><div style="white-space:nowrap"><span style="color:var(--warn)">in $3,000.00</span> · out $15.00</div><div style="white-space:nowrap">cache read $0.30</div><div style="white-space:nowrap">cache write $3.75</div></td>
                   <td><span class="chip warn"><span class="dot"></span>awaiting confirmation</span>
                     <div class="idline">input $3,000.00 is outside $0.01 to $100.00. Another administrator must confirm these prices before the model is probed.</div></td>
                   <td class="num">none at this revision</td></tr>
               <tr><td style="white-space:nowrap">openai/gpt-next-mini<div class="idline">400,000 tokens · revision 1</div>
-                    <div class="btnrow" style="margin-top:6px;gap:4px"><span style="display:flex;gap:4px"><span class="sel">high ▾</span><button class="btn primary" style="padding:2px 9px;font-size:11px">Pick default</button></span> <button class="btn" style="padding:2px 9px;font-size:11px">Edit</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Retire</button></div></td>
+                    <div class="btnrow" style="margin-top:6px;gap:4px"><span style="display:flex;gap:4px"><span class="sel">high ▾</span><button class="btn primary" style="padding:2px 9px;font-size:11px">Pick default</button></span> <button class="btn" style="padding:2px 9px;font-size:11px">Edit</button> <button class="btn" style="padding:2px 9px;font-size:11px">Probe again</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Retire</button></div></td>
                   <td class="num">low · medium · high · <s>xhigh</s><div style="color:var(--warn)">xhigh removed: refused</div></td>
                   <td class="num"><div style="white-space:nowrap">in $0.40 · out $1.60</div><div style="white-space:nowrap">cache read $0.10</div><div style="white-space:nowrap">cache write $0.00</div></td>
                   <td><span class="chip warn"><span class="dot"></span>default removed</span>
@@ -3415,8 +3415,8 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         tool call and a priced step, on a deployment credential; any edit is a new revision, probed again. The chip says what
         would bring it back: <code>warn</code> while it waits (a second administrator's confirmation, a probe pending or running, a
         runtime change, a default to pick), <code>err</code> when its probe failed or stayed inconclusive, neutral when superseded
-        or retired. A price outside the band waits for an administrator other than the one who set it, and a deployment with one
-        administrator is told it cannot activate one. Every other role reads the table. A pi session's composer offers the active
+        or retired. A price outside the band waits for an administrator other than the one who set it, and an administrator who
+        set one while alone on the deployment is told it cannot be activated. Every other role reads the table. A pi session's composer offers the active
         ones, marked "added in Settings", at the efforts the probe kept, and an OpenCode session's never does; an automation names
         its model beside its runtime, and while that model is inactive its launches are held, never struck, its Health and an
         inbox row naming the model and why, until the probe passes. A price wrong by a factor of a million still reads positive,

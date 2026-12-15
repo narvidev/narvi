@@ -12151,8 +12151,8 @@ per provider and price kind, from one tenth of the lowest to ten times the highe
 kind among the provider's priced models in the running binary's generated catalogue, a cache price
 of 0 always in band. A price outside it is never probed until an administrator other than the one
 who set this revision's prices confirms them, a confirmation bound to the revision and voided by any
-later price edit; a deployment with one administrator cannot activate such a model, and its Settings
-screen says so. **Activeness is derived, never stored**: `addedmodel.Status` reads the row, the
+later price edit; on a deployment with one administrator, such a model cannot be activated while
+that administrator is the one who set its prices, and the Settings screen tells them so. **Activeness is derived, never stored**: `addedmodel.Status` reads the row, the
 probes of its current revision recorded at this binary's pin and the band, in this precedence:
 `retired`, `superseded` (the generated catalogue now lists the id, which then serves as generated),
 `unpriced`, `awaiting_confirmation`, `probe_pending`, `probe_running`, `runtime_changed` (a probe
@@ -12162,10 +12162,15 @@ flip. **The probe** (`internal/app/modelprobe`, a pump): a session the control p
 creator, on pi, in the probe repository, resolving the provider's credential as an automation run
 does, so a deployment credential and never a personal one (none: `no_deployment_credential`, no
 session); one short turn per declared effort, the default-effort turn also asked for one read-only
-tool call, each naming the model and its effort. It passes when that tool call succeeded and its
-turns completed with a step priced above 0, keeping the efforts whose turn passed (a removed one
-returns at the next passing probe, which tests every declared effort again); a refused or unpriced
-default-effort turn, or a missing tool call, fails it; a turn ending in no verdict makes it
+tool call, each naming the model and its effort. A turn passes when it completed with a step priced
+above 0 (the default-effort turn also with its tool call succeeded). The probe fails, with the
+default-effort turn's verdict, when that turn was refused as a model (`model_refused`) or when no
+turn passed, and fails `no_tool_call` when that turn was priced with no successful tool call;
+otherwise it passes, keeping the efforts whose turn passed (a removed one returns at the next
+passing probe, which tests every declared effort again). So a default-effort turn refused otherwise
+(`effort_not_applied`, a provider's error) or unpriced, while another effort passed, removes the
+default, and the model reads `default_removed` until an administrator picks a kept one. A turn with
+no runtime version fails the probe; two runtime versions, or a turn ending in no verdict, make it
 inconclusive, retried after `AddedModelProbeInconclusiveBackoff` up to
 `AddedModelProbeMaxInconclusive`; `AddedModelProbeDeadline` bounds it. The verdict is one audit row
 with no actor. The automatic re-probe (after a pin bump or an inconclusive probe) is a freeze site
