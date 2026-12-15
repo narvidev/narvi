@@ -12843,33 +12843,41 @@ Words used in this section:
 
 What exists today, read in the code:
 
-- **The stored prompt wraps the request in up to seven layers.** (1) The epistemic preamble
-  (`turn.MaybeInjectEpistemicPreamble`, §20). (2) The structured-plan instruction on a plan-mode turn
-  (`plan.MaybeInjectStructureInstruction`). (3) A workflow step's template around the person's words
-  when a workflow binds the session (`workflowengine.ResolveStepForNewTurn`, §25). (4) The attachment
-  block and the upload-tool note (`upload.RenderAttachmentBlock`, `upload.RenderUploadToolNote`,
-  §28.5). (5) A review's pre-fetched diff and stack, folded in by `review.RenderTurnPrompt`, "up to
-  several MB" in the GitHub coalescer's own comment (`internal/adapters/inbound/github/coalesce.go`).
-  (6) A Linear issue's title, description and comments, quoted in a `linear_issue_context` block
-  after the delegator's words (`delegationPrompt`, `internal/adapters/inbound/linear/prompt.go`). (7)
-  An automation's env vars, written as `NAME=VALUE` lines before its configured prompt
-  (`buildRunPrompt`, `internal/app/automation/settings.go`). `continuity.PersonsRequest`
-  (`internal/domain/continuity/recap.go`) takes off layers 1 and 2 only, and no function can take off
-  a layer appended or interleaved after the words.
-- **Two lanes record the request apart, and no lane records where a turn came in.** The review label
-  and the review button write `turns.request_text` and `turns.requested_by` (migration `000160`)
-  beside `turns.request_trigger` (`000159`; `turn.RequestTriggerAuto`, `RequestTriggerLabel`,
-  `RequestTriggerButton`), through `CreateTurnOptions.RequestText`
+- **The stored prompt wraps the request in layers the control plane adds.** (1) The epistemic
+  preamble (`turn.MaybeInjectEpistemicPreamble`, §20). (2) The structured-plan instruction on a
+  plan-mode turn (`plan.MaybeInjectStructureInstruction`). (3) A workflow step's template around the
+  person's words when a workflow binds the session (`workflowengine.ResolveStepForNewTurn`, §25), or
+  around a revision's feedback (`workflowengine.DispatchSameStepRevision`). (4) The attachment block
+  and the upload-tool note (`upload.RenderAttachmentBlock`, `upload.RenderUploadToolNote`, §28.5). (5)
+  On a review turn, the blocks put before the words (`reviewcontext.PrependReviewBlocks`,
+  `internal/app/reviewcontext/prompt.go`: already-answered facts, prior architecture decisions, the
+  learned false-positive advisory). (6) On a review turn, what `review.RenderTurnPrompt` appends: the
+  pre-fetched diff and stack, "up to several MB" in the GitHub coalescer's own comment
+  (`internal/adapters/inbound/github/coalesce.go`), the pull request's title and body, and the verdict
+  tool's instructions. (7) On a Linear delegation, a fixed instruction (`requestContextLead` or
+  `workIssueInstruction`) and the issue's title, description and comments, quoted in a
+  `linear_issue_context` block after the delegator's words (`delegationPrompt`,
+  `internal/adapters/inbound/linear/prompt.go`). (8) An automation's env vars, written as `NAME=VALUE`
+  lines before its configured prompt (`buildRunPrompt`, `internal/app/automation/settings.go`).
+  `continuity.PersonsRequest` (`internal/domain/continuity/recap.go`) takes off layers 1 and 2 only;
+  no stripping can recover the words from a layer around or after them, since the words themselves
+  may hold anything.
+- **Two lanes record the request apart, and only the review lanes record a trigger.** The review
+  label and the review button write `turns.request_text` and `turns.requested_by` (migration
+  `000160`) beside `turns.request_trigger` (`000159`), which holds `auto`, `label` or `button`
+  (`turn.RequestTriggerAuto`, `RequestTriggerLabel`, `RequestTriggerButton`) for those lanes alone,
+  through `CreateTurnOptions.RequestText`
   (`internal/adapters/inbound/httpapi/turn.go`) and `ChildSessionOptions.RequestText`
   (`internal/adapters/inbound/httpapi/create.go`), and an owed re-run carries both
   (`internal/app/sessionactor/owedreviewrequest.go`). For every other turn the author is in
   `audit_log` alone (`turn.create`, written by `createTurnLocked`; `session.create`, by
-  `CreateSessionOnTx`). `sessions.spawn_source` names the session's first lane, so a web prompt sent
-  to a Slack session reads as Slack's.
+  `CreateSessionOnTx`). No other turn records where it came in: `sessions.spawn_source` names the
+  session's first lane, so a web prompt sent to a Slack session reads as Slack's.
 - **The client socket ships every turn's stored prompt.** `buildSubscribedPayload`
   (`internal/adapters/inbound/wshub/client.go`) reads `ListTurnsForSession` (`SELECT *`, unbounded)
   and clears `ContinuityRecap` alone; `TestClientHandler_SubscribedTurnsCarryNoContinuityRecap`
-  (`internal/adapters/inbound/wshub/client_test.go`) asserts the prompt is present. A review session re-reviewed N times sends N
+  (`internal/adapters/inbound/wshub/client_test.go`) asserts the prompt is present. A review session
+  re-reviewed N times sends N
   pre-fetched diffs on every subscribe and reconnect. The web reads only `state.sandbox` and
   `state.correlationId` from that reply (`web/src/ws/sessionStream.ts`), and `state` is free-form in
   the contract (`contracts/client-ws/v1/protocol.schema.json`).
@@ -12888,13 +12896,14 @@ What exists today, read in the code:
 |---|---|---|---|---|
 | Web composer, MCP `narvi_send_prompt` | `createTurnLocked` through `CreateTurn` and `CreateTurnCore` (`httpapi/turn.go`) | the caller's `prompt` inside layers 1 to 4 | `web`, or `mcp` when `platform.MCPGrantFromContext` holds a grant | the caller's `prompt` as received; the actor |
 | The review button, `POST /api/sessions/{sessionID}/review/retrigger` | `CreateTurnCore` (`httpapi/reviewretrigger.go`) | a rendered review prompt | `web` | as today: trigger `button`, `manualRetriggerPromptText`, the actor |
-| Slack thread reply; a plan's requested changes from Slack | `CreateTurnCore` (`slack/turn.go`, `slack/interactive.go`) | `normalizeMrkdwn` of the message, or the feedback, inside layers 1 to 4 | `slack` | that text; the linked actor |
+| A Slack message, the first of a thread or a reply; a plan's requested changes from Slack | `CreateTurnCore` (`slack/turn.go`, `slack/interactive.go`); a new thread's session is created bare by `CreateSessionCore` (`slack/handler.go`), its first turn added the same way | `normalizeMrkdwn` of the message, or the feedback, inside layers 1 to 4 | `slack` | that text; the linked actor |
 | Linear follow-up; a plan's requested changes from Linear | `handlePrompted`, then `CreateTurnCore` (`linear/webhook.go`) | the activity's body, or the feedback, inside layers 1 to 4 | `linear` | that text; the linked actor |
-| GitHub mention or label on an existing review session | `CreateTurnForBot` (`httpapi/bot.go`), from the coalescer | the comment with its pre-fetched diff (layer 5) | `github` | `classifyText`, the comment as written; the actor (the label lane already records both) |
-| A session's first turn: `POST /api/sessions` and `narvi_create_session`, Slack, Linear, the GitHub coalescer's winner path | `CreateSessionOnTx` (`httpapi/create.go`) | `req.Prompt` inside layers 1 and 2; Linear's is `delegationPrompt` (layer 6), GitHub's carries layer 5 | the session's lane | as its lane above; for Linear, the delegator's words when `delegatorRequest` trusts them, none otherwise |
-| An automation run's first turn | `CreateSessionOnTx` from `internal/app/automation/fanout.go` | `buildRunPrompt`'s output (layer 7) inside layers 1 and 2 | `automation` | the automation's configured prompt (`automations.prompt`), authored by the automation, never its env vars |
+| GitHub mention or label on an existing review session | `CreateTurnForBot` (`httpapi/bot.go`), from the coalescer | the comment inside layers 5 and 6 | `github` | `classifyText`, the comment as written; the actor (the label lane already records both) |
+| A session's first turn: `POST /api/sessions` and `narvi_create_session`, Linear, the GitHub coalescer's winner path | `CreateSessionOnTx` (`httpapi/create.go`) | `req.Prompt` inside layers 1 and 2; Linear's is `delegationPrompt` (layer 7), GitHub's carries layers 5 and 6 | the session's lane | as its lane above; for Linear, the delegator's words when `delegatorRequest` trusts them, none otherwise |
+| An automation run's first turn | `CreateSessionOnTx` from `internal/app/automation/fanout.go` | `buildRunPrompt`'s output (layer 8) inside layers 1 and 2 | `automation` | the automation's configured prompt (`automations.prompt`), never its env vars; no author, the automation named through `automation_runs` |
 | Plan approval's build turn | `internal/adapters/inbound/httpapi/decideplan.go` | the fixed `implementPlanPrompt` (`httpapi/planapprove.go`) inside layer 1 | `plan_approval` | no text; the approver |
-| A workflow's next step | `internal/app/workflowengine/advance.go` | the step's rendered template | `workflow_step` | none |
+| A workflow step decided by a person, `POST /api/workflow-runs/{runId}/steps/{stepRunId}/decide` | `DecideWorkflowStep` (`httpapi/decideworkflowstep.go`): approve through `workflowengine.ApplyStepOutcome`, revise through `workflowengine.DispatchSameStepRevision`, both inserting in `dispatchNextAttempt` (`internal/app/workflowengine/advance.go`) | the next step's template, or the same step's around the feedback (layer 3), inside layer 1 | `workflow_decision` | revise: the feedback as written; approve: no text; the decider |
+| A workflow's next step after its turn's end or a freeze's release | `workflowengine.ApplyStepOutcome` from `completion.go` and `release.go`, then `dispatchNextAttempt` (`internal/app/workflowengine/`) | the step's rendered template | `workflow_step` | none |
 | Automatic re-review after a push | `internal/app/sessionactor/reviewretrigger.go` | a rendered review prompt | `review_auto` | none |
 | An owed re-run of a label or button request | `internal/app/sessionactor/owedreviewrequest.go` | recomposed from the carried `request_text` | the owed request's own origin, carried beside its text | carried, as today |
 | Reminder after a missing artifact (§36.2) | `internal/app/sessionactor/artifactend.go` | `artifactReminderPrompt` | `reminder` | none |
@@ -12908,19 +12917,31 @@ What exists today, read in the code:
   `turns.request_text` and its author in `turns.requested_by` (existing columns, gaining writers) in
   the insert's own transaction, before any layer is added. `createTurnLocked` defaults `request_text`
   to its `prompt` argument when its caller passes none, so a new lane that sends a person's words
-  records them by default; the GitHub and Linear callers pass theirs explicitly, since their `prompt`
-  already carries layer 5 or 6. **Rejected: stripping the stored prompt at read time**, which cannot
-  remove an appended or interleaved layer, and leaks every later layer until the stripper learns it.
+  records them by default. The GitHub caller passes its own explicitly, since its `prompt` already
+  carries layers 5 and 6, and so does Linear's first turn, whose `prompt` is layer 7, through
+  `ChildSessionOptions.RequestText`. **Rejected: stripping the stored prompt at read time**, which
+  cannot remove a layer around or after the words, and leaks every later layer until the stripper
+  learns it.
 - **Every turn records its origin.** A migration adds a Postgres enum `turn_origin`, with the values of
   the table above, and a nullable `turns.origin`, NULL meaning "written before this column". Every
   producer sets it; `request_trigger` stays as it is. The owed-request row gains the origin of the
   request it owes, so a re-run writes the lane it was asked on.
+- **Three classes of origin.** A person lane: `web`, `mcp`, `slack`, `linear`, `github`,
+  `plan_approval` and `workflow_decision`, whose author is a user in `requested_by`. The automation
+  lane: `automation`, whose request is its configured prompt and whose author is no user: the card
+  names the automation, found through `automation_runs.session_id`, and `requested_by` stays NULL.
+  System origins: every other value, whose card is a fixed line. `mcp` is a person lane because an
+  MCP grant acts as the person who granted it, under that person's rights (§43.7); the no-progress
+  budget counts an MCP act as automatic for spending (§40.3), a different question that this one
+  leaves as it is.
 - **No backfill** (a default taken, §49.8): a turn written before Step 300 shows "request not
   recorded".
 - **The domain.** `internal/domain/turn` gains `Origin`, `Origin.IsPersonLane()` and
-  `RequestView(origin, requestText, requestedBy)`, pure and table-driven: the one place that says what
-  a turn's request card shows. A system turn never shows text: its card is a fixed line built from its
-  origin.
+  `RequestView(origin, requestTrigger, requestText, requestedBy)`, pure and table-driven: the one place
+  that says what a turn's request card shows. A person lane shows its author and its words, or, for a
+  click with no words, a line naming the act (an approved plan or step, a re-review asked for); the
+  automation lane shows its configured prompt and names the automation; a system turn never shows
+  text, only a fixed line built from its origin.
 - **The routes.** One MINOR `/contracts` change (`contracts/COMPATIBILITY.md` rows 32 and 41):
 
 ```
@@ -12934,6 +12955,7 @@ TurnRequest {
   createdAt: date-time
   origin:    string | null   // open enum from the PR that adds it; null: not recorded
   author:    { userId: uuid, displayName: string } | null
+  automation: { id: uuid, name: string } | null   // set for the automation lane alone
   text:      string | null   // null for a system origin, an unrecorded turn, or a lane with no words
   textBytes: integer         // the whole text's size; 0 when text is null
   truncated: boolean         // true when the list cut the text
@@ -12967,13 +12989,17 @@ Rights and the security lens:
   and `web/src/session/textSafety.ts` bounds what is drawn.
 - **Secrets.** An automation's env vars are never a request. The epistemic tool's URL, bearer and gen
   are placeholders the sandbox agent substitutes (`EpistemicOutcomeToolURLPlaceholder` and its two
-  siblings, `internal/domain/turn/epistemicpreamble.go`; `cmd/sandbox-agent/epistemicoutcometoolprompt.go`),
+  siblings, `internal/domain/turn/epistemicpreamble.go`;
+  `cmd/sandbox-agent/epistemicoutcometoolprompt.go`),
   so no sandbox token is stored in a prompt; §49.2's tool follows the same scheme.
 - **Zero values.** `origin` NULL shows "request not recorded", never as a person's words; a person
   origin with `requested_by` NULL shows "unknown author"; a `linear` origin with `request_text` NULL
   (a delegation whose words `delegatorRequest` does not trust) shows "delegated without a message";
-  `plan_approval`, which carries no text, shows "approved the plan" with its approver; `truncated` is
-  false when nothing was cut; an `origin` the reader does not know shows the system line "other".
+  `plan_approval`, which carries no text, shows "approved the plan" with its approver; an
+  `automation` turn whose run row is gone (deleting an automation deletes its runs,
+  `automation_runs.automation_id` `ON DELETE CASCADE`) shows its text with "automation not found";
+  `truncated` is false when nothing was cut; an `origin` the reader does not know shows the system
+  line "other".
 
 What consumes it: the Session view's timeline, one request card per mounted turn with the author, the
 time and the text, a lane chip when the origin is not `web`, the system line for a system turn,
@@ -13026,9 +13052,10 @@ tool can later sit in front of the same route.
   meaning off until Step 311). **Rejected: detecting a question in the agent's text.**
 - **Eligible turns.** A turn whose origin is `web`, `mcp`, `slack`, `linear`, `plan_approval` or
   `automation`, that is not a review attempt (`turns.is_review_attempt`), owes no workflow step
-  outcome (§25) and is not a reminder (§36.2). Every other turn has its own typed outcome (a verdict, a
-  step outcome) or no person in its conversation, and one turn must not open two gates. A plan-mode
-  turn that ends with a plan awaiting approval supersedes its own question.
+  outcome (§25) and is not a reminder (§36.2), whatever the session's own lane: a prompt sent from the
+  web or MCP to a GitHub-origin review session is eligible. Every other turn has its own typed outcome
+  (a verdict, a step outcome) or no person in its conversation, and one turn must not open two gates.
+  A plan-mode turn that ends with a plan awaiting approval supersedes its own question.
 - **Its own table and machine.** `session_questions(id, session_id REFERENCES sessions ON DELETE
   CASCADE, turn_id, state question_state, text, options JSONB, declared_at, opened_at, closed_at,
   closed_by_turn_id)`, with a partial unique index allowing one row per session in `declared` or
@@ -13036,45 +13063,57 @@ tool can later sit in front of the same route.
   events and one transition table, with no clock (the caller passes `now`):
 
 ```
-declared --TurnCompleted, no turn queued----------> open
-declared --TurnCompleted, a turn already queued---> superseded
-declared --PlanSavedAwaitingApproval--------------> superseded
-declared --any other end of the turn--------------> void
-open     --PersonTurnCreated----------------------> answered   (turns.answers_question_id set)
-open     --SystemTurnCreated----------------------> superseded
-open     --Expired (QuestionOpenTTL)--------------> expired
-open     --SessionStopped-------------------------> withdrawn
+declared --TurnCompleted-----------------------------------> open
+declared --PlanSavedAwaitingApproval-----------------------> superseded
+declared --any other end of the turn-----------------------> void
+open     --AnswerCreated (a person's words, created after)--> answered   (turns.answers_question_id set)
+open     --OtherTurnCreated (any other turn, created after)-> superseded
+open     --EarlierTurnDispatched---------------------------> superseded
+open     --Expired (QuestionOpenTTL)-----------------------> expired
+open     --SessionStopped----------------------------------> withdrawn
 ```
+
+  `EarlierTurnDispatched` is a turn queued before the question opened starting to run: the agent moves
+  on with a request written before it asked, so the question no longer reflects the conversation. A
+  queued turn that is cancelled before it runs leaves the question open.
 
   **Rejected: a column on `turns` or on `sessions`**: a question outlives the turn that asked it, and
   a session column loses its history.
 - **Where each transition runs.** `declared` ends in the turn-end transaction, where
-  `enqueueOutboxNotification` runs; `answered` and `superseded` in the transaction that inserts the
-  next turn, inside `CreateAndArmDispatch`, keyed on that turn's `origin`, so no producer can skip it;
-  `withdrawn` in the stop's transaction (`internal/adapters/inbound/httpapi/stop.go`); `expired` by a
+  `enqueueOutboxNotification` runs; `answered` and `superseded` by a new turn in the transaction that
+  inserts it, inside `CreateAndArmDispatch`, keyed on its `origin`, `request_trigger` and
+  `request_text`, so no producer can skip it; `superseded` by an earlier turn in the transaction that
+  moves it to `processing` (`TurnStore.UpdateStatus`); `withdrawn` in the stop's transaction
+  (`internal/adapters/inbound/httpapi/stop.go`); `expired` by a
   sweep every `QuestionSweepInterval`, both it and `QuestionOpenTTL` in `internal/platform/timeouts.go`.
   No route archives a session today (§47.6); the route that adds archiving adds its transition.
-- **The answer is the next turn a person creates**, by any lane, recorded as
-  `turns.answers_question_id`; a system turn created while the question is open supersedes it.
-  **Rejected: a separate answer route**, a second way to send a prompt whose rights would have to stay
-  equal to the first.
+- **The answer is the next turn that carries a person's own words**, by any lane, recorded as
+  `turns.answers_question_id`: a person-lane origin (`web`, `mcp`, `slack`, `linear`, `github`,
+  `workflow_decision`), no `request_trigger`, and a `request_text`. Every other turn created while the
+  question is open supersedes it: a system turn, the automation lane, a click with no words (a plan
+  approval, a workflow approve, the review button, a GitHub label) and an owed re-run, which carries
+  its trigger. **Rejected: a separate answer route**, a second way to send a prompt whose rights
+  would have to stay equal to the first.
 - **The activity read.** `SessionActivity.awaiting.kind` gains `question` after Step 302 opens the
   enum, and `awaiting` gains an optional `question { text, options }` (row 2, MINOR);
   `ActivityInput` gains `QuestionOpen`, and the precedence becomes plan, workflow step, escalation,
   then question. `activity` reads `awaiting_approval`, `settled` true, and `Session.status` does not
   change. **Rejected: a new `Session.status` value**, which every reader of `completed` would need
   reviewing for, **and a new `activity` value.**
-- **The event.** A control-plane event `question { questionId, state, text, options }` is appended to
-  the session's log when the question opens and when it closes, so the timeline places and replays
-  its card: a new discriminated variant in `contracts/sandbox-ws/v1/events.schema.json` (row 28,
-  MINOR), written as the control plane writes its synthetic `execution_complete` (§3.3). It joins
-  `serverEventTypes` (`internal/app/sessionactor/sandboxstatus.go`), so `refusedSandboxFrame`
-  (`internal/app/sessionactor/sandboxevent.go`) drops one a sandbox sends.
+- **The event.** A control-plane event of type `question`, payload
+  `{"question": {questionId, state, text, options}}`, is stored and broadcast when the question opens
+  and when it closes, so the timeline places and replays its card. It follows the precedent of
+  `sandbox_status`, recorded in `contracts/CHANGELOG.md`: the sandbox-ws contract defines none of the
+  control plane's own event types, a stored event's payload is outside the compatibility policy, and
+  its values sit under one key, never at the top level, so no schema changes and the changelog
+  records it. It joins `serverEventTypes` (`internal/app/sessionactor/sandboxstatus.go`), so
+  `refusedSandboxFrame` (`internal/app/sessionactor/sandboxevent.go`) drops one a sandbox sends.
 - **The decision inbox gains a fifth kind, `awaiting_answer`, ranked right after `ready_to_merge`**
   (the owner's decision, §49.8): an answer is usually a sentence, cheaper than reading a diff or a
   plan, and it blocks an agent. `AllKinds` (`internal/domain/decisioninbox/kind.go`) takes the new
   kind and `decisionCost` is renumbered so that it ranks second; `DecisionInboxItem.kind` gains it
-  after Step 302 opens the enum. **Rejected: a sub-case of `awaiting_approval`** told apart by a
+  after Step 302 opens the enum (row 11, MINOR once open). **Rejected: a sub-case of
+  `awaiting_approval`** told apart by a
   field, which shows "approve" and "answer" as one row type.
 - **Whose inbox lists the row** (the owner's decision, §49.8): the session's creator
   (`sessions.created_by`) and its joined participants (`participants`); for an automation run's
@@ -13094,13 +13133,15 @@ open     --SessionStopped-------------------------> withdrawn
   leaves `awaiting` and the inbox, and the session reads as it would without it; §16.1's 48 h stale
   flag shows before that.
 - **On the channels.** On Slack and Linear, a turn that leaves an open question ends with the
-  question's text and its options as text, the Slack message closing "Reply in this thread to answer";
-  on Linear it is an `elicitation` activity, which the client cannot send today
-  (`CreateThoughtActivity`, `CreateResponseActivity` and `CreateErrorActivity`,
-  `internal/adapters/outbound/linearapi/activity.go`). A thread reply and a Linear follow-up are
-  already turns, so they answer it. Over MCP, `narvi_wait_for_session` settles on it, since
-  `awaiting_approval` is settled (`Activity.Settled`), and `narvi_get_session_status` names it, so an
-  orchestrating agent answers with `narvi_send_prompt`. A GitHub-origin session holds no eligible turn.
+  question's text and its options as text, rendered as §49.4 renders the agent's reply, never raw,
+  the Slack message closing "Reply in this thread to answer"; on Linear it is an `elicitation`
+  activity, which the client cannot send today (`CreateThoughtActivity`, `CreateResponseActivity` and
+  `CreateErrorActivity`, `internal/adapters/outbound/linearapi/activity.go`). A thread reply and a
+  Linear follow-up are already turns, so they answer it. Over MCP, `narvi_wait_for_session` settles
+  on it, since `awaiting_approval` is settled (`Activity.Settled`), and `narvi_get_session_status`
+  names it, so an orchestrating agent answers with `narvi_send_prompt`. On a GitHub-origin session
+  the question shows on the Session view, the inbox and MCP only: the GitHub lane posts verdicts and
+  checks, never a turn's end.
 - **No backstop for an undeclared question.** §36.2 stays limited to mandated artifacts: a question
   asked only in prose leaves an ordinary completed turn. Declarations are counted per runtime and
   model, so how often an agent declares is measured, not assumed.
@@ -13159,7 +13200,7 @@ no session). Automation chaining (§38) and the PR train (§39) are not built an
 
 ```
 GET /api/sessions/{sessionID}/links
-  200 ListSessionLinksResponse { links: SessionLink[] }
+  200 ListSessionLinksResponse { links: SessionLink[], truncated: boolean }
 
 SessionLink {
   kind:      string     // open enum from the PR that adds it: fix, fix_of, review, reviews_work_of
@@ -13169,8 +13210,10 @@ SessionLink {
 }
 ```
 
-  Ordered by `createdAt`, bounded by `platform.MaxSessionLinksListed` (50). **Rejected: a field of
-  `Session`**, which is read many at a time and would carry one kind with no check on its other end.
+  Ordered by `createdAt`, bounded by `platform.MaxSessionLinksListed` (50); `truncated` is true when
+  readable links past the bound were left out, so a cut list never reads as a whole one. **Rejected:
+  a field of `Session`**, which is read many at a time and would carry one kind with no check on its
+  other end.
 
 Rights and the security lens:
 
@@ -13215,10 +13258,27 @@ URL (`{NARVI_PUBLIC_BASE_URL}/session/{id}`); a turn with no text found keeps th
 Routing stays by `spawn_source`, so a turn sent from the web to a Slack session replies in its thread,
 where its outcome line goes today. With a question open (§49.2), the question follows the reply.
 
+**Rendered, never raw.** The agent's text is model output and may quote anything it read. On Slack,
+the plain `slack` kind posts its `Text` as it is (`Client.Deliver`,
+`internal/adapters/outbound/slackapi/client.go`), in a request that carries the channel, the thread
+and the text and turns none of Slack's formatting off, so a `<!channel>`, `<!here>`, `<@U…>`,
+`<#C…>` or `<url|label>` in the agent's text would notify, mention or link as if Narvi meant it,
+the special mentions `mrkdwn_outbound.go`'s own comment names. The plan's text is rendered instead:
+`MarkdownToMrkdwn`
+(`internal/adapters/outbound/slackapi/mrkdwn_outbound.go`) escapes `&`, `<` and `>` first
+(`escapeMrkdwnEntities`), then converts a small Markdown subset, and the plan message bounds it
+(`truncateForSection`, `blockkit.go`). The reply and the question are rendered by that same
+function, never posted raw. On Linear, the client sends an activity's body verbatim
+(`internal/adapters/outbound/linearapi/activity.go`), as it already does a plan's text, and what an
+activity body interprets (Markdown, mentions, links) is not established here (§49.7): the Step that
+first posts the agent's text to Linear establishes it from Linear's documentation and neutralises
+every construct that would notify a person or reach beyond the text.
+
 Rights and the security lens: the reply goes where a plan's text already goes, the session's own Slack
-thread or Linear agent session, and nowhere else; that audience may include people with no account
-here, as it already does for plans. The message is enqueued in the turn-end transaction, as today, so
-its delivery is retried and never lost (§5.1).
+thread or Linear agent session, and nowhere else, rendered as the plan's text is on Slack and as
+established above on Linear; that audience may include people with no account here, as it already
+does for plans. The message is enqueued in the turn-end transaction, as today, so its delivery is
+retried and never lost (§5.1).
 
 What could not be ruled out: a path not read that posts the agent's text to either channel. The
 reading covered every kind in `internal/app/ports/notifier.go`, each site that enqueues a Slack or
@@ -13231,19 +13291,22 @@ activities Narvi posts was not read.
 Each is a test named in the exit of the Step given.
 
 - The request a turn shows is the one recorded at ingress, never derived from the stored prompt at
-  read time (Step 300: per producer, `request_text` holds none of the seven layers; Step 301: the
-  routes read no `turns.prompt`).
+  read time (Step 300: every person lane records its words and its author, and `request_text` holds
+  none of §49.1's layers; Step 301: the routes read no `turns.prompt`).
 - Every turn insert records an origin (Step 300: a test walks every `CreateTurnParams` value built
   outside tests, as `TestEveryTurnInsertArmsTheDispatchTimer` does, and fails on one with no origin).
-- A system turn never shows text (Step 301).
+- A system turn never shows text, and the automation lane shows only its configured prompt
+  (Step 301).
 - `subscribed` carries no turn content column (Step 299).
 - A question changes state only through `internal/domain/question`'s table, and at most one is live
   per session (Step 303).
-- Only a turn a person created after the question opened answers it; a system turn or a NULL origin
-  never does (Step 303).
-- An option never sends (Step 311).
-- A link's other session is shown only to a caller who may read it, and a check that fails returns no
-  list (Step 308).
+- Only a turn carrying a person's own words, created after the question opened, answers it; a
+  system turn, the automation lane, a click with no words, an owed re-run and a NULL origin never do
+  (Step 303).
+- An option never sends (Step 311), and the agent's text reaches Slack only through
+  `MarkdownToMrkdwn` (Steps 306 and 307).
+- A link's other session is shown only to a caller who may read it, a check that fails returns no
+  list, and a cut list says so (Step 308).
 
 ### 49.6 What this does not do
 
@@ -13263,6 +13326,8 @@ Each is a test named in the exit of the Step given.
   entry says what left.
 - Linear's `elicitation` payload: only a comment in `internal/adapters/outbound/linearapi/activity.go`
   names the type, and Linear's documentation was not read. Step 306 establishes it before sending one.
+- What a Linear activity body interprets (Markdown, mentions, links): the client sends it verbatim.
+  Step 307 establishes it before it posts the agent's text, and neutralises what would notify or link.
 - How long a reply each channel takes in one message: Step 307 decides each bound.
 - Whether the §35.5 recap should quote `request_text` once it is recorded: it quotes
   `continuity.PersonsRequest(prompt)` today, and switching is a follow-up, not a requirement here.
@@ -13291,7 +13356,9 @@ Each is a test named in the exit of the Step given.
 
 ### 49.9 Phasing
 
-Phase 27, Steps 299-312. Step 299 first and alone. The request (Steps 300, 301), the question (302
-to 307) and the links (308) are three tracks that share nothing but Step 309's drawing, which comes
-before the three web rows (310 to 312). The question lands dark behind
-`NARVI_SESSION_QUESTIONS_ENABLED`, and Step 311 turns it on.
+Phase 27, Steps 299-312. Step 299 first and alone. The request (Steps 300, 301) comes first; the
+question (302 to 306) starts after Step 300, which it needs to tell an answer from a superseding
+turn; the reply on Slack and Linear (307) and the links (308) depend on neither. Step 309's drawing
+comes before the three web rows (310 to 312). The question lands dark behind
+`NARVI_SESSION_QUESTIONS_ENABLED`, and Step 311 turns it on only after Steps 304 to 306, so every
+surface that reports it does so from the first open question.
