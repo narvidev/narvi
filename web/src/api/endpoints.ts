@@ -132,7 +132,7 @@ import { request } from './http'
 
 // -- decision inbox / home view (§16.2/§16.3, decisions 32-34). --
 
-/** listDecisionInbox calls GET /api/decision-inbox -- the home view's own read model: every pending decision addressed to the signed-in caller (ready_to_merge/needs_review/awaiting_approval, plus needs_attention for an admin caller -- enforced server-side, decisioninbox.Build itself, never a client-side filter), already ranked by decision cost then age (§16.1) -- a caller renders this order as-is, never re-sorts. */
+/** listDecisionInbox calls GET /api/decision-inbox -- the home view's own read model: every pending decision addressed to the signed-in caller (ready_to_merge/needs_review/awaiting_approval, plus needs_attention: every row for an admin caller, and for any other caller the held automations they created, technical plan §45.3 -- enforced server-side, decisioninbox.Build itself, never a client-side filter), already ranked by decision cost then age (§16.1) -- a caller renders this order as-is, never re-sorts. */
 export function listDecisionInbox(signal?: AbortSignal): Promise<ListDecisionInboxResponse> {
   return request<ListDecisionInboxResponse>('/api/decision-inbox', { signal })
 }

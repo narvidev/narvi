@@ -22,12 +22,15 @@
 //     "as of N ago".
 //   - decisionLatencyComputed==false means "no data in the window", never
 //     rendered identically to a real, computed zero-second median.
-//   - needs_attention is admin-only, enforced inside decisioninbox.Build
-//     itself -- this view does not re-filter it (there is nothing to
-//     filter: a non-admin's own response simply never contains one), and
-//     deliberately never renders an empty "Needs attention · 0" section
+//   - needs_attention is decided inside decisioninbox.Build itself: an
+//     administrator gets every row, and anyone else only the held
+//     automations they created (technical plan §45.3, heldModelId) -- this
+//     view does not re-filter it. The section shows for an administrator
+//     always, and for anyone else as soon as the server sent it a row: a
+//     member whose automation is held must see why it no longer launches.
+//     It deliberately never renders an empty "Needs attention · 0" section
 //     for a non-admin, which would misleadingly imply "nothing needs
-//     attention" for a category that viewer cannot see at all.
+//     attention" for a category that caller sees only in part.
 //
 // # Rendering safety
 //
@@ -643,11 +646,12 @@ export function DecisionInboxRow({ item, canMerge }: { item: DecisionInboxItem; 
       {kind === 'session' && (
         <span className="qwhy">
           {/*
-            Not "your conversation". This section is admin-only and the rows
-            behind it are system-wide: buildAttentionItems calls
-            SessionStore.ListFailed, whose query carries no per-user filter at
-            all ("an admin's own ops-triage view is system-wide, not narrowed
-            to sessions they personally created"). The wire row has no owner
+            Not "your conversation". A failed session's row reaches an
+            administrator alone, and those rows are system-wide:
+            buildAttentionItems calls SessionStore.ListFailed, whose query
+            carries no per-user filter at all ("an admin's own ops-triage
+            view is system-wide, not narrowed to sessions they personally
+            created"). The wire row has no owner
             field, so the client cannot know whose session this is -- and the
             usual reader of this string is an admin looking at someone else's.
             The resume semantics below are true regardless of owner, which is
@@ -911,7 +915,7 @@ export function DecisionInboxView() {
         {inboxQuery.isSuccess && (
           <div className="inbox">
             <HeldWorkflowAdvancesSection held={inboxQuery.data.heldWorkflowAdvances ?? EMPTY_HELD} total={inboxQuery.data.heldWorkflowAdvancesTotal} />
-            {SECTION_ORDER.filter((kind) => kind !== 'needs_attention' || isAdmin).map((kind) => (
+            {SECTION_ORDER.filter((kind) => kind !== 'needs_attention' || isAdmin || items.some((it) => it.kind === 'needs_attention')).map((kind) => (
               <Section key={kind} kind={kind} items={visibleItems.filter((it) => it.kind === kind)} canMerge={canMerge} />
             ))}
           </div>

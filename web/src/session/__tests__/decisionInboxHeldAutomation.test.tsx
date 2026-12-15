@@ -77,6 +77,32 @@ const PAUSED = item({ artifactSummary: 'Failed: 1/1 target failed (narvi); 0 suc
 const HELD = item({ heldModelId: 'anthropic/claude-next-2', heldReason: 'awaiting_confirmation' })
 
 const ADMIN: Member = { id: 'a3f1c2d4-1b2c-4d3e-8f40-5a6b7c8d9e01', email: 'maya@acme.example', displayName: 'Maya', role: 'admin', disabled: false, createdAt: '2026-01-01T00:00:00Z', identities: [] }
+const MEMBER: Member = { ...ADMIN, id: 'c5f3e4d6-3d4e-4f5a-8b62-7c8d9e0f1a03', email: 'priya@acme.example', displayName: 'Priya', role: 'member' }
+
+/** renderQueue renders the whole home view for me over a queue holding items, as GET /api/decision-inbox answered it. */
+function renderQueue(me: Member, items: DecisionInboxItem[]): string {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(authQueryKeys.me(), me)
+  const response: ListDecisionInboxResponse = {
+    items,
+    autonomyFreeze: { frozen: false, frozenAt: null, frozenByUserId: null, frozenByDisplayName: null, reason: null },
+    autonomyFreezeUnread: false,
+    heldWorkflowAdvances: [],
+    heldWorkflowAdvancesTotal: 0,
+    scmAsOf: '2026-12-15T11:58:00Z',
+    scmFetchFailed: false,
+    requiredChecksNotRead: false,
+    decisionLatencyMedianSeconds: null,
+    decisionLatencySampleSize: 0,
+    decisionLatencyComputed: false,
+  }
+  client.setQueryData(decisionInboxQueryKeys.list(), response)
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <DecisionInboxView />
+    </QueryClientProvider>,
+  )
+}
 
 function renderRow(row: DecisionInboxItem): string {
   return renderToStaticMarkup(
@@ -118,31 +144,34 @@ describe('a held automation row', () => {
 
 describe('both rows of one automation, together in the queue', () => {
   it('lists the auto-paused row and the held row, each as itself', () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    client.setQueryData(authQueryKeys.me(), ADMIN)
-    const response: ListDecisionInboxResponse = {
-      items: [PAUSED, HELD],
-      autonomyFreeze: { frozen: false, frozenAt: null, frozenByUserId: null, frozenByDisplayName: null, reason: null },
-      autonomyFreezeUnread: false,
-      heldWorkflowAdvances: [],
-      heldWorkflowAdvancesTotal: 0,
-      scmAsOf: '2026-12-15T11:58:00Z',
-      scmFetchFailed: false,
-      requiredChecksNotRead: false,
-      decisionLatencyMedianSeconds: null,
-      decisionLatencySampleSize: 0,
-      decisionLatencyComputed: false,
-    }
-    client.setQueryData(decisionInboxQueryKeys.list(), response)
-    const html = renderToStaticMarkup(
-      <QueryClientProvider client={client}>
-        <DecisionInboxView />
-      </QueryClientProvider>,
-    )
+    const html = renderQueue(ADMIN, [PAUSED, HELD])
     expect(html.split('Nightly flaky-test sweep').length - 1).toBe(2)
     expect(html.split('>Resume</button>').length - 1).toBe(1)
     expect(html).toContain('Auto-paused after 3 consecutive failed invocations.')
     expect(html).toContain('until anthropic/claude-next-2 is active: awaiting confirmation')
     expect(html.indexOf('Auto-paused after')).toBeLessThan(html.indexOf('until anthropic/claude-next-2 is active'))
+  })
+})
+
+// The server shows a held automation's row to its creator whatever their
+// role (decisioninbox.Build): the section must show it to them too, and
+// never an empty section to a member with nothing in it.
+describe('Needs attention for a member', () => {
+  it('shows the section and the held row to the member who created the automation, with no Resume', () => {
+    const html = renderQueue(MEMBER, [HELD])
+    expect(html).toContain('Needs attention')
+    expect(html).toContain('until anthropic/claude-next-2 is active: awaiting confirmation')
+    expect(html).toContain('Settings › Models')
+    expect(html).not.toContain('>Resume</button>')
+  })
+
+  it('shows a member with no such row no Needs attention section at all', () => {
+    const html = renderQueue(MEMBER, [])
+    expect(html).toContain('Ready to merge')
+    expect(html).not.toContain('Needs attention')
+  })
+
+  it('shows an administrator the section even when it is empty', () => {
+    expect(renderQueue(ADMIN, [])).toContain('Needs attention')
   })
 })
