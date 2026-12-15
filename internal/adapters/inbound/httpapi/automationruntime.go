@@ -23,10 +23,16 @@
 // before anything else about it is read, writing nothing. Then the runtime
 // is resolved through the deployment's offer (the automation store's, the
 // session store's) and checked for what every run needs of it: a runtime
-// this release does not know, one the deployment does not offer, one that
-// does not declare the baseline every turn needs, or one that cannot run
-// its own default model through CheckModel's intrinsic arms, is a 422,
-// writing nothing. The credential arm is the launch check's
+// this release does not know, one the deployment does not offer, or one
+// that does not declare the baseline every turn needs is a 422, writing
+// nothing; and so is one that cannot run the automation's model -- its
+// own (automations.model_id, automationmodel.go), or the runtime's
+// default model when it names none -- through CheckModel's intrinsic
+// arms, read through the session store's model resolver, so a model added
+// in Settings that is not active is refused too. On the runtime route that
+// last check reads the automation's stored model, so it runs once the
+// automation is found and locked: an absent automation answers 404 before
+// it. The credential arm is the launch check's
 // (app/automation's launchcheck.go), which reads the credentials each
 // run's target repository resolves when the run launches; no role is
 // checked there -- an automation an administrator pinned launches whoever
@@ -35,6 +41,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,7 +53,6 @@ import (
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/app/auditlog"
-	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/authz"
 	"github.com/narvidev/narvi/internal/platform"
@@ -65,13 +71,11 @@ func requestedAutomationRuntime(req restdtos.CreateAutomationRequest) agentrunti
 	return agentruntime.Name(*req.Runtime)
 }
 
-// checkAutomationRuntime resolves requested ("" for the deployment's
-// default) through offer and checks it can serve every run of an
-// automation: the baseline every turn needs, then the runtime's own
-// default model -- the model a run's turn, which names none, runs on --
-// through CheckModel's intrinsic arms, with no credential read. It returns
-// the resolved runtime, or the 422's message naming the runtime.
-func checkAutomationRuntime(offer agentruntime.Offer, requested agentruntime.Name) (agentruntime.Name, string) {
+// resolveAutomationRuntime resolves requested ("" for the deployment's
+// default) through offer and checks it declares the baseline every turn
+// of a run needs. It returns the resolved runtime, or the 422's message
+// naming the runtime.
+func resolveAutomationRuntime(offer agentruntime.Offer, requested agentruntime.Name) (agentruntime.Name, string) {
 	name, err := offer.Resolve(requested)
 	if err != nil {
 		return "", "runtime: " + runtimeResolveMessage(requested, err)
@@ -80,11 +84,70 @@ func checkAutomationRuntime(offer agentruntime.Offer, requested agentruntime.Nam
 	if missing := agentruntime.Missing(agentruntime.Needs(agentruntime.TurnFacts{}), have); len(missing) > 0 {
 		return "", "runtime: " + agentruntime.RefusalMessage(name, missing)
 	}
-	model := offer.EffectiveModel(name, "")
-	if refusal, refused := agentruntime.CheckModel(have, agentruntime.ModelFacts{Model: model, Listed: modelcatalog.Lists(name, model)}); refused {
-		return "", fmt.Sprintf("runtime: `%s` cannot run its default model `%s`, which every run of an automation uses: %s", name, model, refusal.Why(name, have))
-	}
 	return name, ""
+}
+
+// automationModelChange names which of an automation's two settings a
+// write changes, so automationModelRefusal's message names the field the
+// caller sent: the runtime (POST /api/automations and the runtime route)
+// or the model (the model route, and a create naming one).
+type automationModelChange int
+
+const (
+	changingRuntime automationModelChange = iota
+	changingModel
+)
+
+// automationModelRefusal is CheckModel's verdict, through its intrinsic
+// arms with no credential read, on the model every run of an automation on
+// runtime naming model ("" for the runtime's default) runs on, read
+// through facts -- the session store's model resolver, so a model added in
+// Settings that is not active at this binary's pin is refused, naming why.
+// It returns the 422's message, "" when every run can run it; a read that
+// fails is returned. changing picks the field the message names.
+func automationModelRefusal(ctx context.Context, offer agentruntime.Offer, facts modelFactsFunc, runtime agentruntime.Name, model string, changing automationModelChange) (string, error) {
+	have := runtimeCapabilitiesIn(offer, runtime)
+	effective := offer.EffectiveModel(runtime, model)
+	f, err := facts(ctx, runtime, effective)
+	if err != nil {
+		return "", err
+	}
+	refusal, refused := agentruntime.CheckModel(have, f)
+	if !refused {
+		return "", nil
+	}
+	why := refusal.Why(runtime, have)
+	switch {
+	case model == "":
+		return fmt.Sprintf("runtime: `%s` cannot run its default model `%s`, which every run of an automation naming no model uses: %s", runtime, effective, why), nil
+	case changing == changingRuntime:
+		return fmt.Sprintf("runtime: `%s` cannot run the automation's model `%s`: %s", runtime, model, why), nil
+	default:
+		return fmt.Sprintf("modelId: the automation's runtime `%s` cannot run the model `%s`: %s", runtime, model, why), nil
+	}
+}
+
+// checkAutomationRuntime is POST /api/automations' check of what every
+// run of the new automation needs: requested ("" for the deployment's
+// default) resolved through offer and declaring the baseline
+// (resolveAutomationRuntime), then the model its runs name -- model, ""
+// for the runtime's default -- through automationModelRefusal. It returns
+// the resolved runtime, or the 422's message; a read that fails is
+// returned.
+func checkAutomationRuntime(ctx context.Context, offer agentruntime.Offer, facts modelFactsFunc, requested agentruntime.Name, model string) (agentruntime.Name, string, error) {
+	name, msg := resolveAutomationRuntime(offer, requested)
+	if msg != "" {
+		return "", msg, nil
+	}
+	changing := changingRuntime
+	if model != "" {
+		changing = changingModel
+	}
+	msg, err := automationModelRefusal(ctx, offer, facts, name, model, changing)
+	if err != nil || msg != "" {
+		return "", msg, err
+	}
+	return name, "", nil
 }
 
 // automationRuntimeAuditDetail is the automation_runtime.set row's detail:
@@ -113,15 +176,18 @@ func decodeAutomationRuntime(w http.ResponseWriter, r *http.Request) (agentrunti
 // automation id or body; 403 naming the runtime when it is not the
 // deployment's default and the caller is not an administrator
 // (authorizeRuntimeChoice); 422 when the runtime is unknown, not offered,
-// or cannot serve the automation's runs (checkAutomationRuntime); 404 when
-// the automation does not exist. Otherwise the runtime and its
+// or lacks the baseline every run needs (resolveAutomationRuntime); 404
+// when the automation does not exist; 422 when the runtime cannot run the
+// automation's model -- its own, or the runtime's default when it names
+// none -- read through sessions' model resolver in the write's
+// transaction (automationModelRefusal). Otherwise the runtime and its
 // automation_runtime.set audit row, naming the previous runtime and the new
 // one, commit together, and 200 answers the automation. The write locks the
 // row first and reads the runtime it replaces, so of two writes at once the
 // second audits the first one's runtime as its previous value. A run
 // launches on the new runtime from the next invocation's fan-out; a
 // session already created keeps its own.
-func PutAutomationRuntime(pool *pgxpool.Pool, automations *postgres.AutomationStore, runs *postgres.AutomationRunStore, auditLog *postgres.AuditLogStore) http.HandlerFunc {
+func PutAutomationRuntime(pool *pgxpool.Pool, automations *postgres.AutomationStore, sessions *postgres.SessionStore, runs *postgres.AutomationRunStore, auditLog *postgres.AuditLogStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		logger := platform.Logger(ctx)
@@ -145,7 +211,7 @@ func PutAutomationRuntime(pool *pgxpool.Pool, automations *postgres.AutomationSt
 		if !authorizeRuntimeChoice(w, r, offer, requested, runtimeChoiceRemedyNameDefault) {
 			return
 		}
-		runtime, msg := checkAutomationRuntime(offer, requested)
+		runtime, msg := resolveAutomationRuntime(offer, requested)
 		if msg != "" {
 			writeError(w, http.StatusUnprocessableEntity, msg)
 			return
@@ -170,6 +236,18 @@ func PutAutomationRuntime(pool *pgxpool.Pool, automations *postgres.AutomationSt
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
+		// The automation's model on the new runtime (technical plan
+		// §45.3): its own, or the runtime's default when it names none.
+		msg, err = automationModelRefusal(ctx, offer, sessions.WithTx(tx).ModelFacts, runtime, derefString(existing.ModelID), changingRuntime)
+		if err != nil {
+			logger.Error("httpapi: set automation runtime: read the automation's model failed", "error", err, "automation_id", id.String())
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		if msg != "" {
+			writeError(w, http.StatusUnprocessableEntity, msg)
+			return
+		}
 		updated, err := txAutomations.UpdateAgentRuntime(ctx, id, runtime)
 		if err != nil {
 			if isRuntimeResolveError(err) {
@@ -192,6 +270,12 @@ func PutAutomationRuntime(pool *pgxpool.Pool, automations *postgres.AutomationSt
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
+		hold, err := lookupModelHold(ctx, txAutomations, id)
+		if err != nil {
+			logger.Error("httpapi: set automation runtime: lookup model hold failed", "error", err, "automation_id", id.String())
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
 		if err := tx.Commit(ctx); err != nil {
 			logger.Error("httpapi: set automation runtime: commit failed", "error", err, "automation_id", id.String())
 			writeError(w, http.StatusInternalServerError, "internal error")
@@ -200,7 +284,7 @@ func PutAutomationRuntime(pool *pgxpool.Pool, automations *postgres.AutomationSt
 
 		logger.Info("httpapi: automation runtime set", "automation_id", id.String(), "actor_user_id", actorUserID.String(),
 			"previous_runtime", existing.AgentRuntime, "runtime", updated.AgentRuntime)
-		writeJSON(w, http.StatusOK, automationToDTO(updated, health))
+		writeJSON(w, http.StatusOK, automationToDTO(updated, health, hold))
 	}
 }
 

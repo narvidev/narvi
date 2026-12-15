@@ -44,6 +44,9 @@ function baseAutomation(overrides: Partial<Automation> = {}): Automation {
     creatorUnauthorizedSince: null,
     sessionSpendCapUsd: null,
     runtime: 'opencode',
+    modelId: null,
+    heldModelId: null,
+    heldReason: null,
     ...overrides,
   }
 }

@@ -262,6 +262,12 @@ func PutAutomationSessionSpendCap(pool *pgxpool.Pool, automations *postgres.Auto
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
+		hold, err := lookupModelHold(ctx, automations.WithTx(tx), id)
+		if err != nil {
+			logger.Error("httpapi: lookup automation model hold failed", "error", err, "automation_id", id.String())
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
 		if err := tx.Commit(ctx); err != nil {
 			logger.Error("httpapi: set automation session spend cap: commit failed", "error", err, "automation_id", id.String())
 			writeError(w, http.StatusInternalServerError, "internal error")
@@ -269,6 +275,6 @@ func PutAutomationSessionSpendCap(pool *pgxpool.Pool, automations *postgres.Auto
 		}
 
 		logger.Info("httpapi: automation session spend cap set", "automation_id", id.String(), "actor_user_id", actorUserID.String())
-		writeJSON(w, http.StatusOK, automationToDTO(updated, health))
+		writeJSON(w, http.StatusOK, automationToDTO(updated, health, hold))
 	}
 }
