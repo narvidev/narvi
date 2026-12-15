@@ -54,6 +54,7 @@ import {
   outsideKinds,
   removedEfforts,
   rowActions,
+  submitUnlessRefused,
   toggleEffort,
   wireModelId,
 } from './modelsFormat'
@@ -75,8 +76,8 @@ function ServerError({ error }: { error: unknown }) {
 
 const small = { padding: '2px 9px', fontSize: 11 } as const
 
-/** useModelWrite runs one write to an added model; a success or a 409 (the row moved meanwhile) refreshes the list and the catalogue's settingsModels. */
-function useModelWrite<T>(write: (arg: T) => Promise<AddedModel>, onSuccess?: () => void) {
+/** useModelWrite runs one write to an added model; a success or a 409 (the row moved meanwhile) refreshes the list and the catalogue's settingsModels, and a 409 is told to onConflict. */
+function useModelWrite<T>(write: (arg: T) => Promise<AddedModel>, onSuccess?: () => void, onConflict?: () => void) {
   const queryClient = useQueryClient()
   const refresh = () => void queryClient.invalidateQueries({ queryKey: modelCatalogQueryKeys.all() })
   return useMutation({
@@ -86,7 +87,10 @@ function useModelWrite<T>(write: (arg: T) => Promise<AddedModel>, onSuccess?: ()
       onSuccess?.()
     },
     onError: (error) => {
-      if (error instanceof ApiError && error.status === 409) refresh()
+      if (error instanceof ApiError && error.status === 409) {
+        refresh()
+        onConflict?.()
+      }
     },
   })
 }
@@ -101,6 +105,12 @@ function useModelWrite<T>(write: (arg: T) => Promise<AddedModel>, onSuccess?: ()
  * What only the server can judge (the band, an id pi's catalogue lists, a
  * stale revision) comes back as the server's own text. Exported for
  * render tests; a test's initialDraft starts with every problem shown.
+ *
+ * An edit is sent at the revision its draft was read at, never the row's
+ * latest: a row another administrator changed meanwhile, which a refetch
+ * may already show above the open form, answers 409 instead of being
+ * overwritten with the older figures. After a 409 the draft is read again
+ * from the row once its fresh revision arrives, beside the server's text.
  */
 export function ModelForm({ model, adminCount, onDone, initialDraft }: { model?: AddedModel; adminCount: number | null; onDone: () => void; initialDraft?: AddedModelDraft }) {
   const forEdit = model !== undefined
@@ -108,6 +118,15 @@ export function ModelForm({ model, adminCount, onDone, initialDraft }: { model?:
   const [draft, setDraft] = useState<AddedModelDraft>(start)
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set())
   const [showAll, setShowAll] = useState(initialDraft !== undefined)
+  const [readRevision, setReadRevision] = useState(model?.revision)
+  const [rereadOnFreshRevision, setRereadOnFreshRevision] = useState(false)
+  if (rereadOnFreshRevision && model !== undefined && model.revision !== readRevision) {
+    setRereadOnFreshRevision(false)
+    setReadRevision(model.revision)
+    setDraft(draftFromModel(model))
+    setTouched(new Set())
+    setShowAll(false)
+  }
   const errors = draftErrors(draft, { forEdit })
   const shown = showAll ? errors : errors.filter((e) => touched.has(e.field))
   const reset = () => {
@@ -116,11 +135,12 @@ export function ModelForm({ model, adminCount, onDone, initialDraft }: { model?:
     setShowAll(false)
   }
   const save = useModelWrite(
-    (d: AddedModelDraft) => (model ? updateAddedModel(model.id, draftToUpdateRequest(d, model.revision)) : createAddedModel(draftToCreateRequest(d))),
+    (d: AddedModelDraft) => (model ? updateAddedModel(model.id, draftToUpdateRequest(d, readRevision ?? model.revision)) : createAddedModel(draftToCreateRequest(d))),
     () => {
       reset()
       onDone()
     },
+    () => setRereadOnFreshRevision(true),
   )
   const touch = (...fields: string[]) => setTouched((t) => new Set([...t, ...fields]))
   const set = (field: string, patch: Partial<AddedModelDraft>) => {
@@ -131,13 +151,12 @@ export function ModelForm({ model, adminCount, onDone, initialDraft }: { model?:
     touch(`prices.${kind}`)
     setDraft((d) => ({ ...d, prices: { ...d.prices, [kind]: value } }))
   }
-  const submit = () => {
-    if (errors.length > 0) {
-      setShowAll(true)
-      return
-    }
-    save.mutate(draft)
-  }
+  const submit = () =>
+    submitUnlessRefused(
+      errors,
+      () => save.mutate(draft),
+      () => setShowAll(true),
+    )
   const idPrefix = model ? `added-model-${model.id}` : 'added-model-new'
 
   return (
@@ -297,7 +316,7 @@ function RowButton({ label, pending, tone, write }: { label: string; pending: st
 export function AddedModelRow({ model, isAdmin, userId, adminCount, nowMs }: { model: AddedModel; isAdmin: boolean; userId: string | undefined; adminCount: number | null; nowMs?: number }) {
   const [editing, setEditing] = useState(false)
   const chip = addedModelChip(model)
-  const reason = addedModelReasonText(model, { adminCount })
+  const reason = addedModelReasonText(model, { adminCount, userId })
   const actions = rowActions(model, { isAdmin, userId })
   const outside = outsideKinds(model)
   const removed = removedEfforts(model.lastProbe)

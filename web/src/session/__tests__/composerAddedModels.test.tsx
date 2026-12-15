@@ -67,5 +67,8 @@ describe('Composer -- models added in Settings', () => {
     )
     expect(html.split('value="anthropic/claude-next-1"').length - 1).toBe(1)
     expect(html).toContain('Claude Next (added in Settings)')
+    // The effort select offers what the probe kept, never the catalogue entry's variants.
+    expect(selectableModel(both, 'pi', 'anthropic/claude-next-1')).toEqual({ reasoning: true, variants: ['medium', 'high'], defaultEffort: 'medium' })
+    expect(selectableModel(both, 'opencode', 'anthropic/claude-next-1')).toEqual({ reasoning: true, variants: ['low', 'medium', 'high'], defaultEffort: null })
   })
 })

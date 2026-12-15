@@ -63,7 +63,8 @@
 // is not active, its launches are held: no run, no failed run, no strike
 // (Automation.heldModelId). Health then shows a held chip naming the model
 // and why, with a link to Settings → Models, ahead of the strike count it
-// leaves untouched; an automation held and auto-paused at once shows both.
+// leaves untouched; an automation held and auto-paused at once, or held
+// while its creator is no longer authorized, shows both.
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -287,10 +288,13 @@ export function AutomationRow({ automation, canManage }: { automation: Automatio
             // trigger, regardless of what its own status/consecutiveFailures
             // columns say. See automationFormat.ts's own creatorUnauthorizedLabel
             // doc comment.
-            <span className="chip crit" title="This automation's own creator is not a linked, authorized account -- machine-origin triggers cannot fire until it is re-attributed.">
-              <span className="dot" />
-              {creatorUnauthorizedLabel(automation.creatorUnauthorizedSince)}
-            </span>
+            <>
+              <span className="chip crit" title="This automation's own creator is not a linked, authorized account -- machine-origin triggers cannot fire until it is re-attributed.">
+                <span className="dot" />
+                {creatorUnauthorizedLabel(automation.creatorUnauthorizedSince)}
+              </span>
+              {automation.heldModelId !== null && <HeldHealth automation={automation} />}
+            </>
           ) : automation.heldModelId !== null && automation.status !== 'paused' ? (
             <HeldHealth automation={automation} />
           ) : automation.status === 'paused' ? (

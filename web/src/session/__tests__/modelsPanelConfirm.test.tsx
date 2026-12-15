@@ -15,7 +15,7 @@ import type { AddedModel } from '@narvi/contracts/rest-dtos'
 
 import { memberQueryKeys, addedModelQueryKeys } from '../../api/queryKeys'
 import { AddedModelRow, ModelsPanel } from '../ModelsPanel'
-import { ONE_ADMIN_NOTICE, adminCountOf, rowActions } from '../modelsFormat'
+import { CONFIRM_NEEDED_NOTICE, ONE_ADMIN_NOTICE, adminCountOf, rowActions } from '../modelsFormat'
 import { ADMIN_ID, NOW_MS, OTHER_ADMIN_ID, addedModel, awaitingConfirmation, passedProbe } from './fixtures/addedModel'
 
 // A probe's session link is a TanStack Router <Link>, which a static render
@@ -58,10 +58,17 @@ describe('Confirm prices -- an administrator other than the price setter', () =>
     expect(renderRow(addedModel({ status: 'inactive', inactiveReason: 'probe_pending', lastProbe: undefined }), ADMIN_ID)).not.toContain(CONFIRM)
   })
 
-  it('tells a deployment with one administrator that these prices can never be confirmed', () => {
+  it('tells the administrator who set these prices, alone on the deployment, that they can never be confirmed', () => {
     const html = renderRow(awaitingConfirmation(ADMIN_ID), ADMIN_ID, 1)
     expect(html).toContain(ONE_ADMIN_NOTICE)
     expect(renderRow(awaitingConfirmation(ADMIN_ID), ADMIN_ID, 2)).not.toContain(ONE_ADMIN_NOTICE)
+  })
+
+  it('offers the sole administrator who did not set the prices Confirm prices, never the notice that nobody can', () => {
+    const html = renderRow(awaitingConfirmation(OTHER_ADMIN_ID), ADMIN_ID, 1)
+    expect(html).toContain(CONFIRM)
+    expect(html).toContain(CONFIRM_NEEDED_NOTICE)
+    expect(html).not.toContain(ONE_ADMIN_NOTICE)
   })
 
   it('counts the enabled administrators only', () => {

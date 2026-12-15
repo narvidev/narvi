@@ -454,11 +454,14 @@ export class DemoBackend {
   }
 
   /**
-   * refreshHolds re-reads each automation's model as the fan-out would: an
-   * automation on pi naming a model added in Settings that is not active is
-   * held (its needs_attention row opened once, for the spell), and one whose
-   * model is active again is released (its row dropped). A spell opened
-   * here opened spellAgeMs ago.
+   * refreshHolds re-reads each automation's model, on every change to an
+   * added model or an automation: an automation on pi naming a model added
+   * in Settings that is not active is held (its needs_attention row opened
+   * once, for the spell), and one whose model is active again is released
+   * (its row dropped). A simplification: the demo has no fan-out, so it
+   * holds at once, where a deployment opens a hold only when an invocation
+   * of the automation reaches its fan-out (internal/app/automation's
+   * modelhold.go). A spell opened here opened spellAgeMs ago.
    */
   refreshHolds(spellAgeMs = 0): void {
     for (const automation of this.automations.values()) {

@@ -8,7 +8,10 @@
 // the demo applies the input band to the cache prices, a simplification
 // no screen can tell apart. A probe the demo queues runs on the demo's
 // clock and passes, keeping every declared effort; the demo has no probe
-// session to link, so its probes name none.
+// session to link, so its probes name none. One simplification of the
+// holds: the demo has no fan-out, so an automation whose model is inactive
+// reads held at once (./backend.ts's refreshHolds), where a deployment
+// holds it only when an invocation of it reaches the fan-out.
 import type { AddedModel, AddedModelPriceOutsideBand, AddedModelPrices, AddedModelProbe, Member, ModelCatalogSettingsModel } from '@narvi/contracts/rest-dtos'
 
 import { draftErrors } from '../session/modelsFormat'

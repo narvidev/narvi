@@ -128,6 +128,32 @@ describe('the decision inbox', () => {
     await expect(endpoints.probeAddedModel(created.id)).rejects.toMatchObject({ status: 409 })
   })
 
+  it('refuses a confirmation at a stale revision, as the server does', async () => {
+    open('admin')
+    const model = (await endpoints.listAddedModels()).models.find((m) => m.modelId === 'claude-next-2')
+    if (!model) throw new Error('the seeded model awaiting confirmation is missing')
+    await expect(endpoints.confirmAddedModelPrices(model.id, { revision: model.revision - 1 })).rejects.toMatchObject({ status: 409 })
+    expect((await endpoints.listAddedModels()).models.find((m) => m.id === model.id)?.priceConfirmedByUserId).toBeNull()
+  })
+
+  it('voids a confirmation when a price changes, so the model awaits a second administrator again', async () => {
+    open('admin')
+    const model = (await endpoints.listAddedModels()).models.find((m) => m.modelId === 'claude-next-2')
+    if (!model) throw new Error('the seeded model awaiting confirmation is missing')
+    const confirmed = await endpoints.confirmAddedModelPrices(model.id, { revision: model.revision })
+    expect(confirmed.priceConfirmedByUserId).not.toBeNull()
+    const edited = await endpoints.updateAddedModel(model.id, {
+      revision: confirmed.revision,
+      name: null,
+      declaredEfforts: confirmed.declaredEfforts,
+      defaultEffort: confirmed.defaultEffort,
+      contextWindow: confirmed.contextWindow,
+      prices: { ...confirmed.prices, input: 4000 },
+      probeRepoUrl: confirmed.probeRepoUrl,
+    })
+    expect([edited.priceConfirmedByUserId, edited.inactiveReason, edited.revision]).toEqual([null, 'awaiting_confirmation', confirmed.revision + 1])
+  })
+
   it('refuses an automation a model added in Settings that is not active, naming why', async () => {
     open('admin')
     await expect(endpoints.createAutomation({ name: 'x', prompt: null, repos: [{ name: 'acme/narvi', url: 'https://github.example/acme/narvi', branch: null }], triggerType: 'manual', runtime: 'pi', modelId: 'google/gemini-next-flash' })).rejects.toMatchObject({

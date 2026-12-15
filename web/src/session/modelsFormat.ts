@@ -128,7 +128,7 @@ export function outsideBandText(p: AddedModelPriceOutsideBand): string {
  * means and what brings it back (technical plan §45.3's reasons, the table
  * of the spec's 2.3). Null for an active model.
  */
-export function addedModelReasonText(model: AddedModel, opts: { adminCount: number | null } = { adminCount: null }): string | null {
+export function addedModelReasonText(model: AddedModel, opts: { adminCount: number | null; userId?: string } = { adminCount: null }): string | null {
   if (model.status === 'active') return null
   const probe = model.lastProbe
   switch (model.inactiveReason) {
@@ -140,7 +140,11 @@ export function addedModelReasonText(model: AddedModel, opts: { adminCount: numb
       return 'An input or output price is not above 0, so it is never probed or served.'
     case 'awaiting_confirmation': {
       const prices = model.pricesOutsideBand.map(outsideBandText).join('; ')
-      const who = oneAdministrator(opts.adminCount) ? ONE_ADMIN_NOTICE : CONFIRM_NEEDED_NOTICE
+      // Alone on the deployment, the administrator who set these prices can
+      // never see them confirmed; any other administrator, alone or not, can
+      // confirm them (addedmodel.CanConfirm compares the price setter only).
+      const setByCaller = opts.userId !== undefined && opts.userId === model.pricesSetByUserId
+      const who = oneAdministrator(opts.adminCount) && setByCaller ? ONE_ADMIN_NOTICE : CONFIRM_NEEDED_NOTICE
       return prices === '' ? who : `${prices}. ${who}`
     }
     case 'probe_pending':
@@ -302,6 +306,15 @@ export function toggleEffort(draft: AddedModelDraft, level: string): AddedModelD
 export interface DraftError {
   field: string
   message: string
+}
+
+/** submitUnlessRefused sends a draft nothing in which the server would refuse; otherwise it sends nothing and shows every problem. */
+export function submitUnlessRefused(errors: readonly DraftError[], send: () => void, showProblems: () => void): void {
+  if (errors.length > 0) {
+    showProblems()
+    return
+  }
+  send()
 }
 
 const PRICE_FIELDS = [

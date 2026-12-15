@@ -145,6 +145,11 @@ describe("an existing automation's model -- PUT /api/automations/{id}/model", ()
     expect(html).toContain('it was added in Settings and is not active: awaiting_confirmation')
   })
 
+  it("offers the models of the automation's own runtime: those added in Settings on pi, never on OpenCode", () => {
+    expect(render(<AutomationModelEditor automation={automation({ runtime: 'opencode', modelId: null })} />)).not.toContain('added in Settings')
+    expect(render(<AutomationModelEditor automation={automation({ runtime: 'pi', modelId: null })} />)).toContain('Claude Next (added in Settings)')
+  })
+
   it("is offered in a manager's expanded row only, the model named as a chip beside the runtime", () => {
     const html = renderRow(automation())
     expect(html).toContain('title="The model every run of this automation names on its first turn">anthropic/claude-next-2</span>')
@@ -160,6 +165,12 @@ describe('Health -- a held automation', () => {
     expect(html).toContain('data-to="/settings" data-search="{&quot;tab&quot;:&quot;models&quot;}"')
     expect(html).not.toContain('strikes before auto-pause')
     expect(nextRunSummary(held())).toBe('held')
+  })
+
+  it("shows the hold beside the creator's lost authorization when an automation is both", () => {
+    const html = renderRow(held({ creatorUnauthorizedSince: '2026-12-14T09:00:00Z' }))
+    expect(html).toContain('creator unauthorized')
+    expect(html).toContain('anthropic/claude-next-2 · awaiting confirmation · no run, no strike')
   })
 
   it('shows the hold beside the auto-pause and its Resume when an automation is both', () => {

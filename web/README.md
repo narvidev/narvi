@@ -95,7 +95,9 @@ How it works, without forking the app:
   Models tab draws, with the server's rules for every row action; a probe
   the demo queues passes on its clock; and an automation whose model
   awaits a second administrator is held, with its decision-inbox row,
-  until that model is active.
+  until that model is active. One simplification: the demo has no
+  fan-out, so an automation reads held as soon as its model is inactive,
+  where a deployment holds it only when one of its invocations launches.
 - The demo bar says the data is fictional and switches persona (admin,
   maintainer, member, viewer); `/?persona=viewer` does the same from a
   link. Actions are authorized by role as the server authorizes them
