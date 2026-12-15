@@ -549,3 +549,184 @@ func TestFanOut_HeldInvocationsDoNotStarveOthers(t *testing.T) {
 		f.assertHeldInvocation(t, h.ID)
 	}
 }
+
+// ownModelHeldOnPi is the production shape of a held automation: pi's
+// default model is a generated, listed one (the platform refuses any
+// other as NARVI_PI_DEFAULT_MODEL), and the automation, pinned to pi with
+// numTargets targets, names its own model, launchTestAddedModel, added in
+// Settings with no probe -- not active.
+func ownModelHeldOnPi(t *testing.T, name string, numTargets int) (*testFixture, sqlcgen.Automation, []domainautomation.Target) {
+	t.Helper()
+	f := newFixtureOffering(t, launchTestOffer(t, launchTestPiModel, nil))
+	auto, targets := f.createAutomation(t, fmt.Sprintf("%s %d", name, time.Now().UnixNano()), numTargets)
+	f.pinAutomation(t, auto.ID, "pi", pgtype.UUID{})
+	f.addLaunchTestModel(t, false)
+	model := launchTestAddedModel
+	f.setAutomationModel(t, auto.ID, &model)
+	return f, auto, targets
+}
+
+// TestFanOut_OwnInactiveModelHoldsWithAListedDefault: the hold reads the
+// automation's own model, not the runtime's default. With pi's default a
+// listed model and the automation naming a model added in Settings that
+// is not active, an invocation of two targets is held: no run, no strike,
+// one open hold on the automation's model. Once that model is active, both
+// runs launch, each first turn naming it.
+func TestFanOut_OwnInactiveModelHoldsWithAListedDefault(t *testing.T) {
+	f, auto, targets := ownModelHeldOnPi(t, "own model held", 2)
+	inv := f.createInvocation(t, auto.ID, targets)
+
+	f.pump(t)
+	f.assertHeldInvocation(t, inv.ID)
+	f.assertNothingCounted(t, auto.ID)
+	holds := f.holdRows(t, auto.ID)
+	if len(holds) != 1 || holds[0].model != launchTestAddedModel || holds[0].reason != "probe_pending" || holds[0].resolved {
+		t.Fatalf("holds = %+v, want one open hold on the automation's own model %s", holds, launchTestAddedModel)
+	}
+
+	f.activateLaunchTestModel(t)
+	f.pump(t)
+	runs := f.listRunsForInvocation(t, inv.ID)
+	if len(runs) != 2 {
+		t.Fatalf("runs once the model is active = %d, want 2", len(runs))
+	}
+	for i, run := range runs {
+		if run.Status != sqlcgen.AutomationRunStatusStarting {
+			t.Fatalf("run %d status %s reason %v, want starting", i, run.Status, run.FailureReason)
+		}
+		turns, err := f.turns.ListForSession(context.Background(), run.SessionID)
+		if err != nil || len(turns) != 1 || derefModel(turns[0].ModelID) != launchTestAddedModel {
+			t.Fatalf("run %d: turns %+v (%v), want one naming %s", i, turns, err, launchTestAddedModel)
+		}
+	}
+	if holds := f.holdRows(t, auto.ID); len(holds) != 1 || !holds[0].resolved {
+		t.Fatalf("holds = %+v, want the one hold, resolved", holds)
+	}
+	f.assertNoStrike(t, auto.ID)
+}
+
+// assertNoStrike checks the automation is active with no strike.
+func (f *testFixture) assertNoStrike(t *testing.T, id pgtype.UUID) {
+	t.Helper()
+	auto, err := f.automations.Get(context.Background(), id)
+	if err != nil {
+		t.Fatalf("get automation: %v", err)
+	}
+	if auto.Status != sqlcgen.AutomationStatusActive || auto.ConsecutiveFailures != 0 {
+		t.Fatalf("automation status %s, strikes %d; want active with none", auto.Status, auto.ConsecutiveFailures)
+	}
+}
+
+// breakModelReads makes every read of a model added in Settings fail --
+// the resolver reads its probes -- until the returned restore runs (also
+// at cleanup, before the shared database's reset).
+func (f *testFixture) breakModelReads(t *testing.T) (restore func()) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := f.pool.Exec(ctx, `ALTER TABLE added_model_probes RENAME TO added_model_probes_unreadable`); err != nil {
+		t.Fatalf("break the model reads: %v", err)
+	}
+	restored := false
+	restore = func() {
+		if restored {
+			return
+		}
+		restored = true
+		if _, err := f.pool.Exec(context.Background(), `ALTER TABLE added_model_probes_unreadable RENAME TO added_model_probes`); err != nil {
+			t.Errorf("restore the model reads: %v", err)
+		}
+	}
+	t.Cleanup(restore)
+	return restore
+}
+
+// TestHold_AModelReadThatFailsGivesTheClaimBack: when the hold cannot read
+// the automation's model, the invocation's claim is given back -- pending
+// and unclaimed, so the next tick reads it again -- with no run, no strike
+// and no hold: a failed read is never a verdict. Once the read works, the
+// next tick holds it.
+func TestHold_AModelReadThatFailsGivesTheClaimBack(t *testing.T) {
+	f, auto, targets := ownModelHeldOnPi(t, "model unreadable", 1)
+	restore := f.breakModelReads(t)
+	inv := f.createInvocation(t, auto.ID, targets)
+
+	f.pump(t)
+	f.assertHeldInvocation(t, inv.ID)
+	f.assertNothingCounted(t, auto.ID)
+	if holds := f.holdRows(t, auto.ID); len(holds) != 0 {
+		t.Fatalf("holds after a failed read = %+v, want none", holds)
+	}
+
+	restore()
+	f.pump(t)
+	f.assertHeldInvocation(t, inv.ID)
+	if holds := f.holdRows(t, auto.ID); len(holds) != 1 || holds[0].resolved {
+		t.Fatalf("holds once the read works = %+v, want one open", holds)
+	}
+}
+
+// TestHold_AHoldWriteThatFailsGivesTheClaimBack: when the hold row cannot
+// be written, the invocation's claim is given back alone -- pending and
+// unclaimed -- with no run and no strike. Once the write works, the next
+// tick holds it.
+func TestHold_AHoldWriteThatFailsGivesTheClaimBack(t *testing.T) {
+	f, auto, targets := ownModelHeldOnPi(t, "hold unwritable", 1)
+	ctx := context.Background()
+	for _, stmt := range []string{
+		`CREATE FUNCTION refuse_automation_model_hold() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'automation_model_holds is unwritable'; END $$`,
+		`CREATE TRIGGER refuse_automation_model_hold BEFORE INSERT ON automation_model_holds FOR EACH ROW EXECUTE FUNCTION refuse_automation_model_hold()`,
+	} {
+		if _, err := f.pool.Exec(ctx, stmt); err != nil {
+			t.Fatalf("make the hold unwritable: %v", err)
+		}
+	}
+	allow := func() {
+		_, _ = f.pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS refuse_automation_model_hold ON automation_model_holds`)
+		_, _ = f.pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS refuse_automation_model_hold()`)
+	}
+	t.Cleanup(allow)
+	inv := f.createInvocation(t, auto.ID, targets)
+
+	f.pump(t)
+	f.assertHeldInvocation(t, inv.ID)
+	f.assertNothingCounted(t, auto.ID)
+	if holds := f.holdRows(t, auto.ID); len(holds) != 0 {
+		t.Fatalf("holds after a failed write = %+v, want none", holds)
+	}
+
+	allow()
+	f.pump(t)
+	f.assertHeldInvocation(t, inv.ID)
+	if holds := f.holdRows(t, auto.ID); len(holds) != 1 || holds[0].resolved {
+		t.Fatalf("holds once the write works = %+v, want one open", holds)
+	}
+}
+
+// TestHold_AReadThatFailsDuringASpellKeepsItsRow: a release pass that
+// cannot read a held automation's model leaves its hold open -- the same
+// row, so the spell is told once -- and nothing of the automation fans
+// out; once the read works and the model is still not active, it is still
+// that one row.
+func TestHold_AReadThatFailsDuringASpellKeepsItsRow(t *testing.T) {
+	f, auto, targets := ownModelHeldOnPi(t, "unreadable mid-spell", 1)
+	inv := f.createInvocation(t, auto.ID, targets)
+	f.pump(t)
+	if holds := f.holdRows(t, auto.ID); len(holds) != 1 || holds[0].resolved {
+		t.Fatalf("holds = %+v, want one open", holds)
+	}
+
+	restore := f.breakModelReads(t)
+	f.pump(t)
+	f.assertHeldInvocation(t, inv.ID)
+	if holds := f.holdRows(t, auto.ID); len(holds) != 1 || holds[0].resolved {
+		t.Fatalf("holds after a release pass that could not read the model = %+v, want the same one, still open", holds)
+	}
+
+	restore()
+	f.pump(t)
+	f.assertHeldInvocation(t, inv.ID)
+	f.assertNothingCounted(t, auto.ID)
+	if holds := f.holdRows(t, auto.ID); len(holds) != 1 || holds[0].resolved {
+		t.Fatalf("holds once the read works = %+v, want the same one, still open: one spell, one row", holds)
+	}
+}

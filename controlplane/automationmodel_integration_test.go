@@ -15,6 +15,7 @@ package controlplane
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -277,13 +278,46 @@ func TestSetAutomationModel_AuditedAndAuthorised(t *testing.T) {
 		}
 	})
 
-	// An automation's held launches on its read routes: the open hold's
-	// model and reason, null once it resolves.
+	// An automation's held launches on every route that answers it: the
+	// open hold's model and reason, null once it resolves.
 	t.Run("health names the hold", func(t *testing.T) {
 		var holdID pgtype.UUID
 		if err := pool.QueryRow(ctx, `INSERT INTO automation_model_holds (automation_id, model_id, reason, pin) VALUES ($1, $2, 'probe_failed', 'test-pin') RETURNING id`,
 			id, activeAddedModel).Scan(&holdID); err != nil {
 			t.Fatal(err)
+		}
+		// A webhook-triggered automation, held too, for the token routes.
+		webhookBody := strings.Replace(createAutomationBody("put model, webhook", ""), `"triggerType":"manual"`, `"triggerType":"webhook"`, 1)
+		status, created := serveJSON(t, app.Router, http.MethodPost, "/api/automations", webhookBody, adminCookie)
+		if status != http.StatusCreated {
+			t.Fatalf("create a webhook automation: status %d body %v", status, created)
+		}
+		webhookID, _ := created["automation"].(map[string]any)["id"].(string)
+		if _, err := pool.Exec(ctx, `INSERT INTO automation_model_holds (automation_id, model_id, reason, pin) VALUES ($1, $2, 'probe_failed', 'test-pin')`,
+			webhookID, activeAddedModel); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name, method, path, body string
+			// nested is the key the automation sits under, "" for the body itself.
+			nested string
+		}{
+			{"pause", http.MethodPost, "/api/automations/" + id + "/pause", "", ""},
+			{"resume", http.MethodPost, "/api/automations/" + id + "/resume", "", ""},
+			{"session spend cap", http.MethodPut, "/api/automations/" + id + "/session-spend-cap", `{"capUsd": 5}`, ""},
+			{"runtime", http.MethodPut, "/api/automations/" + id + "/runtime", `{"runtime":"pi"}`, ""},
+			{"model", http.MethodPut, "/api/automations/" + id + "/model", `{"modelId":"` + activeAddedModel + `"}`, ""},
+			{"rotate the webhook token", http.MethodPost, "/api/automations/" + webhookID + "/webhook-token", "", "automation"},
+			{"revoke the webhook token", http.MethodDelete, "/api/automations/" + webhookID + "/webhook-token", "", ""},
+		} {
+			status, got := serveJSON(t, app.Router, tc.method, tc.path, tc.body, adminCookie)
+			answered := got
+			if tc.nested != "" {
+				answered, _ = got[tc.nested].(map[string]any)
+			}
+			if status != http.StatusOK || answered["heldModelId"] != activeAddedModel || answered["heldReason"] != "probe_failed" {
+				t.Fatalf("%s: status %d held %v %v, want 200 naming %s probe_failed (body %v)", tc.name, status, answered["heldModelId"], answered["heldReason"], activeAddedModel, got)
+			}
 		}
 		status, got := serveJSON(t, app.Router, http.MethodGet, "/api/automations/"+id, "", maintainerCookie)
 		if status != http.StatusOK || got["heldModelId"] != activeAddedModel || got["heldReason"] != "probe_failed" {
