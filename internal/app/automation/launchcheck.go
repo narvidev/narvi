@@ -21,9 +21,16 @@
 // are -- that insert resolves no workflow step, so nothing replaces its
 // model -- and its model is, when it names none, the runtime's default
 // model the control plane knows (Offer.EffectiveModel), as the dispatch
-// gate reads it. Automations carry no model today, so a run's turn names
-// none. Every later turn of the session meets the dispatch gate, the
-// check's authority.
+// gate reads it. A run's turn names the automation's model
+// (automations.model_id), or none when the automation names none. Every
+// later turn of the session meets the dispatch gate, the check's
+// authority.
+//
+// The check runs per target, after the hold (modelhold.go) read the same
+// model once for the invocation: a model added in Settings that is not
+// active is held there, before any target, and never reaches this check
+// as a refusal -- unless it turned inactive between the two reads, the
+// hold's residual, when it is refused here like any model.
 //
 // A refusal is a failed run with no session, recorded through
 // createFailedRun with its reason (automation_runs.failure_reason), so the

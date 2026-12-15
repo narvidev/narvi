@@ -34,7 +34,10 @@
 // only and audited, which CreateAutomation deliberately does not take. A
 // ninth, PUT /api/automations/{automationID}/runtime, is
 // automationruntime.go's: the runtime the automation's runs launch on
-// (§45.3), which CreateAutomation may also name.
+// (§45.3), which CreateAutomation may also name. A tenth, PUT
+// /api/automations/{automationID}/model, is automationmodel.go's: the
+// model the automation's runs name (§45.3), which CreateAutomation may
+// also name.
 //
 // Create/Pause/Resume/RotateAutomationWebhookToken/
 // RevokeAutomationWebhookToken are gated by authz.ActionManageAutomations
@@ -108,8 +111,11 @@ func parseAutomationID(w http.ResponseWriter, r *http.Request) (pgtype.UUID, boo
 // single batched ListRunHealthForAutomations query rather than one query
 // per row) and passed through verbatim -- nil means this automation has
 // never had a terminal run (§12.2 item 4's own gap, an honest "no runs
-// yet" rather than a fabricated 0/0).
-func automationToDTO(a sqlcgen.Automation, runHealth *restdtos.AutomationRunHealth) restdtos.Automation {
+// yet" rather than a fabricated 0/0). hold is the automation's open model
+// hold (technical plan §45.3, automationmodel.go's lookupModelHold), nil
+// when its launches are not held: heldModelId and heldReason, which the
+// Automations list's Health names.
+func automationToDTO(a sqlcgen.Automation, runHealth *restdtos.AutomationRunHealth, hold *sqlcgen.AutomationModelHold) restdtos.Automation {
 	var prompt *string
 	if a.Prompt != nil {
 		prompt = a.Prompt
@@ -171,6 +177,12 @@ func automationToDTO(a sqlcgen.Automation, runHealth *restdtos.AutomationRunHeal
 		creatorUnauthorizedSince = restdtos.AutomationCreatorUnauthorizedSince(&t)
 	}
 
+	var heldModelID, heldReason *string
+	if hold != nil {
+		model, reason := hold.ModelID, hold.Reason
+		heldModelID, heldReason = &model, &reason
+	}
+
 	return restdtos.Automation{
 		Id:                       a.ID.String(),
 		Name:                     a.Name,
@@ -198,6 +210,11 @@ func automationToDTO(a sqlcgen.Automation, runHealth *restdtos.AutomationRunHeal
 		// §45.3: resolved at creation, set by PutAutomationRuntime
 		// (automationruntime.go), never resolved at launch.
 		Runtime: a.AgentRuntime,
+		// §45.3: named at creation or set by PutAutomationModel
+		// (automationmodel.go); nil for the runtime's default model.
+		ModelId:     restdtos.AutomationModelId(a.ModelID),
+		HeldModelId: restdtos.AutomationHeldModelId(heldModelID),
+		HeldReason:  restdtos.AutomationHeldReason(heldReason),
 	}
 }
 
@@ -254,12 +271,14 @@ func lookupRunHealthBatch(ctx context.Context, runs *postgres.AutomationRunStore
 // deployment's default and the caller is not an administrator (§45.3,
 // automationruntime.go); 400 for any validation failure (repos, trigger
 // config, sandbox settings, env vars); 422 for a runtime that is unknown,
-// not offered, or cannot serve the automation's runs; 201 with
-// restdtos.CreateAutomationResponse
+// not offered, or cannot serve the automation's runs -- the model they
+// name (modelId, or the runtime's default when absent) read through
+// sessions' model resolver, so a model added in Settings that is not
+// active is refused; 201 with restdtos.CreateAutomationResponse
 // otherwise -- carrying the plaintext webhook token exactly once, iff
 // triggerType is "webhook" (mirrors MintWSToken's own identical
 // "hashed at rest, plaintext returned exactly once" convention).
-func CreateAutomation(automations *postgres.AutomationStore) http.HandlerFunc {
+func CreateAutomation(automations *postgres.AutomationStore, sessions *postgres.SessionStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		logger := platform.Logger(ctx)
@@ -388,8 +407,16 @@ func CreateAutomation(automations *postgres.AutomationStore) http.HandlerFunc {
 		// on, the request's or the deployment's default as it is now,
 		// resolved here and stored -- a 422 naming the runtime when it is
 		// unknown, not offered, or cannot serve the automation's runs
-		// (checkAutomationRuntime), before anything is written.
-		runtime, rmsg := checkAutomationRuntime(offer, requestedAutomationRuntime(req))
+		// (checkAutomationRuntime), before anything is written; and the
+		// model every run names (automationmodel.go), the request's or
+		// none for the runtime's default, checked on that runtime
+		// through the model resolver.
+		runtime, rmsg, rerr := checkAutomationRuntime(ctx, offer, sessions.ModelFacts, requestedAutomationRuntime(req), derefString(req.ModelId))
+		if rerr != nil {
+			logger.Error("httpapi: create automation: read the automation's model failed", "error", rerr)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
 		if rmsg != "" {
 			writeError(w, http.StatusUnprocessableEntity, rmsg)
 			return
@@ -408,6 +435,7 @@ func CreateAutomation(automations *postgres.AutomationStore) http.HandlerFunc {
 			SandboxContractsPath:  sandboxContractsPath,
 			EnvVars:               envVarsJSON,
 			AgentRuntime:          string(runtime),
+			ModelID:               req.ModelId,
 		})
 		if err != nil {
 			if isRuntimeResolveError(err) {
@@ -422,7 +450,7 @@ func CreateAutomation(automations *postgres.AutomationStore) http.HandlerFunc {
 		writeJSON(w, http.StatusCreated, restdtos.CreateAutomationResponse{
 			// runHealth is nil directly, no query: a row this handler just
 			// inserted moments ago cannot have any automation_runs yet.
-			Automation:   automationToDTO(created, nil),
+			Automation:   automationToDTO(created, nil, nil),
 			WebhookToken: webhookToken,
 		})
 	}
@@ -598,8 +626,14 @@ func GetAutomation(automations *postgres.AutomationStore, runs *postgres.Automat
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
+		hold, err := lookupModelHold(ctx, automations, id)
+		if err != nil {
+			logger.Error("httpapi: lookup automation model hold failed", "error", err, "automation_id", id.String())
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
 
-		writeJSON(w, http.StatusOK, automationToDTO(a, health))
+		writeJSON(w, http.StatusOK, automationToDTO(a, health, hold))
 	}
 }
 
@@ -661,9 +695,20 @@ func ListAutomations(automations *postgres.AutomationStore, runs *postgres.Autom
 			return
 		}
 
+		holds, err := automations.OpenModelHolds(ctx, ids)
+		if err != nil {
+			logger.Error("httpapi: batch lookup automation model holds failed", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+
 		wire := make([]restdtos.Automation, len(rows))
 		for i, row := range rows {
-			wire[i] = automationToDTO(row, health[row.ID.String()])
+			var hold *sqlcgen.AutomationModelHold
+			if h, ok := holds[row.ID.String()]; ok {
+				hold = &h
+			}
+			wire[i] = automationToDTO(row, health[row.ID.String()], hold)
 		}
 		writeJSON(w, http.StatusOK, restdtos.ListAutomationsResponse{Automations: wire})
 	}
@@ -718,8 +763,14 @@ func PauseAutomation(automations *postgres.AutomationStore, runs *postgres.Autom
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
+		hold, err := lookupModelHold(ctx, automations, id)
+		if err != nil {
+			logger.Error("httpapi: lookup automation model hold failed", "error", err, "automation_id", id.String())
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
 
-		writeJSON(w, http.StatusOK, automationToDTO(a, health))
+		writeJSON(w, http.StatusOK, automationToDTO(a, health, hold))
 	}
 }
 
@@ -766,8 +817,14 @@ func ResumeAutomation(automations *postgres.AutomationStore, runs *postgres.Auto
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
+		hold, err := lookupModelHold(ctx, automations, id)
+		if err != nil {
+			logger.Error("httpapi: lookup automation model hold failed", "error", err, "automation_id", id.String())
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
 
-		writeJSON(w, http.StatusOK, automationToDTO(a, health))
+		writeJSON(w, http.StatusOK, automationToDTO(a, health, hold))
 	}
 }
 
@@ -845,9 +902,15 @@ func RotateAutomationWebhookToken(automations *postgres.AutomationStore, runs *p
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
+		hold, err := lookupModelHold(ctx, automations, id)
+		if err != nil {
+			logger.Error("httpapi: lookup automation model hold failed", "error", err, "automation_id", id.String())
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
 
 		writeJSON(w, http.StatusOK, restdtos.RotateAutomationWebhookTokenResponse{
-			Automation:   automationToDTO(a, health),
+			Automation:   automationToDTO(a, health, hold),
 			WebhookToken: token,
 		})
 	}
@@ -899,7 +962,13 @@ func RevokeAutomationWebhookToken(automations *postgres.AutomationStore, runs *p
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
+		hold, err := lookupModelHold(ctx, automations, id)
+		if err != nil {
+			logger.Error("httpapi: lookup automation model hold failed", "error", err, "automation_id", id.String())
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
 
-		writeJSON(w, http.StatusOK, automationToDTO(a, health))
+		writeJSON(w, http.StatusOK, automationToDTO(a, health, hold))
 	}
 }

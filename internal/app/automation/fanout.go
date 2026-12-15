@@ -30,6 +30,12 @@ import (
 // the rest of the batch, exactly like app/imagebuild.Builder.PumpOnce's
 // own per-row isolation.
 //
+// Before its claim, each tick resolves the model holds whose model is
+// active again (releaseModelHolds, modelhold.go), and each claimed
+// invocation whose automation's model is not active is held instead of
+// fanned out: its claim given back, its automation's hold opened, no run
+// and no strike (holdIfModelInactive, from fanOut).
+//
 // An invocation's fan-out is where an automation run starts without a
 // person asking for it right then, so it consults the autonomy freeze
 // (§40.2): claimBatch claims nothing while frozen, and each claimed
@@ -46,6 +52,14 @@ func (e *Engine) PumpOnce(ctx context.Context) error {
 // claim has committed and before any invocation fans out -- where a test
 // commits a freeze that lands after the claim (export_test.go).
 func (e *Engine) pumpOnce(ctx context.Context, afterClaim func()) error {
+	// The release pass first (modelhold.go): a hold whose model now reads
+	// active is resolved, so this tick's claim lists its held invocations
+	// again, oldest first. A list that fails is logged and the tick goes
+	// on: every held automation stays skipped by the claim's own query.
+	if err := e.releaseModelHolds(ctx); err != nil {
+		platform.Logger(ctx).Error("automation: list the open model holds failed; none is released this tick", "error", err)
+	}
+
 	claimed, err := e.claimBatch(ctx)
 	if err != nil {
 		return fmt.Errorf("automation: claim batch: %w", err)
@@ -187,6 +201,14 @@ func (e *Engine) fanOut(ctx context.Context, inv sqlcgen.AutomationInvocation) {
 		return
 	}
 
+	// Technical plan §45.3 and §3.5: the automation's model, read once,
+	// before any target -- the model is the automation's, not a target's.
+	// One not active holds the whole invocation (modelhold.go): no run, no
+	// strike.
+	if e.holdIfModelInactive(ctx, logger, inv, automationRow) {
+		return
+	}
+
 	for _, target := range targets {
 		e.createRunAndSession(ctx, logger, inv, automationRow, target)
 	}
@@ -263,6 +285,12 @@ func (e *Engine) createRunAndSession(ctx context.Context, logger *slog.Logger, i
 	// whoever created the automation.
 	runtime := automationRow.AgentRuntime
 	req.Runtime = &runtime
+	// Technical plan §45.3: the model the automation names
+	// (automations.model_id), its first turn's model; none leaves the
+	// runtime's default, as before automations carried one. Checked when
+	// it was set, read again by the hold above and by the launch check
+	// below, and by the dispatch gate, the check's authority.
+	req.ModelId = restdtos.CreateSessionRequestModelId(automationRow.ModelID)
 
 	// The launch check (launchcheck.go), on req as built: before any
 	// session or sandbox, before the entitlement below opens anything. A

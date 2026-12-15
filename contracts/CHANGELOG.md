@@ -10,6 +10,45 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.48.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §45.3): `Automation.modelId`, required, nullable:
+  the model every run of the automation names on its first turn, null for
+  the runtime's default model, as every automation created before it
+  reads. A required property added to a platform-produced shape grades
+  MINOR (COMPATIBILITY.md, row 3).
+- Added: `Automation.heldModelId` and `heldReason`, required, nullable:
+  set while the automation's launches are held because its model is a
+  model added in Settings that is not active (no run, no strike, its cron
+  trigger fires nothing), null otherwise. Row 3, MINOR.
+- Added: `CreateAutomationRequest.modelId`, optional, checked against the
+  automation's runtime with no credential read; a refusal is a 422 naming
+  why. An optional property added grades MINOR (row 2).
+- Added: `SetAutomationModelRequest`, the body of the new route below:
+  `modelId`, required, a model or null for the runtime's default. A
+  definition added grades MINOR (row 32).
+- Added: `DecisionInboxItem.heldModelId` and `heldReason`, required,
+  nullable: set on the needs_attention row of a held automation, shown to
+  its creator and to administrators once per spell of holding, null on
+  every other row. Row 3, MINOR.
+- Changed descriptions only: `Automation.runtime`,
+  `CreateAutomationRequest.runtime`, `UpdateAutomationRuntimeRequest`,
+  `DecisionInboxItem.kind` (needs_attention reaches a caller who is not an
+  administrator for a held automation they created) and
+  `DecisionInboxItem.automationId`. A description change grades PATCH;
+  the release is MINOR for the additions above.
+
+### controlplane/testdata/routes.golden
+
+- Added: `PUT /api/automations/{automationID}/model`, gated by the
+  automation write authorisation and audited as `automation_model.set`. A
+  route added grades MINOR (row 41).
+
+No MCP tool's schema changed: none embeds `Automation`,
+`CreateAutomationRequest` or `DecisionInboxItem`.
+
 ## [1.47.0]
 
 ### rest/v1/dtos.schema.json

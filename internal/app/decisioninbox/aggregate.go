@@ -361,6 +361,7 @@ func Build(ctx context.Context, deps Deps, actorUserID pgtype.UUID, actorRole au
 	if actorRole == authz.RoleAdmin {
 		items = append(items, buildAttentionItems(ctx, deps, now, logger)...)
 	}
+	items = append(items, buildHeldAutomationItems(ctx, deps, actorUserID, actorRole, now, logger)...)
 
 	markHeldByFreeze(ctx, deps, items, freeze.AutonomyFrozen)
 	heldAdvances, heldAdvancesTotal := buildHeldWorkflowAdvances(ctx, deps, actorUserID, actorRole, logger)
@@ -2002,6 +2003,49 @@ func buildPlanItems(ctx context.Context, deps Deps, actorUserID pgtype.UUID, act
 	}
 
 	return items, nil
+}
+
+// buildHeldAutomationItems returns the needs_attention rows of the
+// automations whose launches are held because their model is not active
+// (technical plan §45.3; app/automation's modelhold.go): one per open
+// automation_model_holds row, which is the spell, so the row shows once
+// for as long as the spell lasts and a later spell is a new row. An
+// administrator sees every held automation; anyone else sees the ones
+// they created, the automation's owner told why its schedule stopped.
+// Best-effort like buildAttentionItems: a failed read is logged and adds
+// no rows. Its age runs from the spell's opening.
+func buildHeldAutomationItems(ctx context.Context, deps Deps, actorUserID pgtype.UUID, actorRole authz.Role, now time.Time, logger *slog.Logger) []Item {
+	if deps.Automations == nil {
+		return nil
+	}
+	createdBy := actorUserID
+	if actorRole == authz.RoleAdmin {
+		createdBy = pgtype.UUID{}
+	} else if !createdBy.Valid {
+		return nil
+	}
+	holds, err := deps.Automations.ListOpenModelHoldsForInbox(ctx, createdBy, maxAttentionRowsPerSource)
+	if err != nil {
+		logger.Error("decisioninbox: list held automations failed", "error", err)
+		return nil
+	}
+	items := make([]Item, 0, len(holds))
+	for _, h := range holds {
+		item := Item{
+			Kind:         decisioninbox.KindNeedsAttention,
+			Title:        h.AutomationName,
+			AutomationID: h.AutomationID.String(),
+			HeldModelID:  h.ModelID,
+			HeldReason:   h.Reason,
+		}
+		if h.OpenedAt.Valid {
+			item.EnteredQueueAt = h.OpenedAt.Time
+		}
+		item.AgeSeconds = int64(decisioninbox.Age(item.EnteredQueueAt, now).Seconds())
+		item.Stale = decisioninbox.IsStale(item.EnteredQueueAt, now, deps.Timeouts.DecisionInboxStaleAfter)
+		items = append(items, item)
+	}
+	return items
 }
 
 // readPlanCut reads the cut report of the plan planID, produced by turnID

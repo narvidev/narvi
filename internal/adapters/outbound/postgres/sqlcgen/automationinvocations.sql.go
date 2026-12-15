@@ -243,6 +243,7 @@ const listDueForFanOut = `-- name: ListDueForFanOut :many
 SELECT ai.id, ai.automation_id, ai.status, ai.targets, ai.total_runs, ai.fanned_out_at, ai.failure_counted_at, ai.closed_at, ai.created_at, ai.source_provider, ai.source_delivery_id FROM automation_invocations ai
 JOIN automations a ON a.id = ai.automation_id
 WHERE ai.fanned_out_at IS NULL AND a.status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM automation_model_holds h WHERE h.automation_id = ai.automation_id AND h.resolved_at IS NULL)
 ORDER BY ai.created_at
 LIMIT $1
 FOR UPDATE OF ai SKIP LOCKED
@@ -268,6 +269,11 @@ FOR UPDATE OF ai SKIP LOCKED
 // before ever calling CreateInvocation in the first place; this is the
 // SECOND, independent layer, for an invocation already queued before that
 // decision landed.
+//
+// The NOT EXISTS skips, the same way, every invocation of an automation
+// with an open model hold (automation_model_holds, migrations/000202): its
+// model is not active, so the engine gave its claim back and opened the
+// hold, and it is listed again, oldest first, once the hold resolves.
 func (q *Queries) ListDueForFanOut(ctx context.Context, limit int32) ([]AutomationInvocation, error) {
 	rows, err := q.db.Query(ctx, listDueForFanOut, limit)
 	if err != nil {

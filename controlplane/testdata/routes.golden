@@ -170,6 +170,7 @@ POST /webhooks/github
 POST /webhooks/linear
 POST /webhooks/slack
 POST /webhooks/slack/interactive
+PUT /api/automations/{automationID}/model
 PUT /api/automations/{automationID}/runtime
 PUT /api/automations/{automationID}/session-spend-cap
 PUT /api/cloud-identity-bindings/{bindingID}
