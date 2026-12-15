@@ -435,6 +435,18 @@ func TestAuthorize_ExhaustiveMatrix(t *testing.T) {
 		{"member cannot choose an agent runtime even if ownedOrJoined", authz.RoleMember, authz.ActionChooseAgentRuntime, true, false},
 		{"viewer cannot choose an agent runtime", authz.RoleViewer, authz.ActionChooseAgentRuntime, false, false},
 		{"viewer cannot choose an agent runtime even if ownedOrJoined", authz.RoleViewer, authz.ActionChooseAgentRuntime, true, false},
+
+		// Row 8 (§13.3's admin row, §45.3, as the owner answered it):
+		// adding and changing a model added in Settings -- admin only,
+		// never widened by ownership.
+		{"admin manages added models", authz.RoleAdmin, authz.ActionManageAddedModels, false, true},
+		{"admin manages added models if ownedOrJoined", authz.RoleAdmin, authz.ActionManageAddedModels, true, true},
+		{"maintainer cannot manage added models", authz.RoleMaintainer, authz.ActionManageAddedModels, false, false},
+		{"maintainer cannot manage added models even if ownedOrJoined", authz.RoleMaintainer, authz.ActionManageAddedModels, true, false},
+		{"member cannot manage added models", authz.RoleMember, authz.ActionManageAddedModels, false, false},
+		{"member cannot manage added models even if ownedOrJoined", authz.RoleMember, authz.ActionManageAddedModels, true, false},
+		{"viewer cannot manage added models", authz.RoleViewer, authz.ActionManageAddedModels, false, false},
+		{"viewer cannot manage added models even if ownedOrJoined", authz.RoleViewer, authz.ActionManageAddedModels, true, false},
 	}
 
 	for _, tc := range tests {

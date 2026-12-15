@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/narvidev/narvi/internal/domain/addedmodel"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/piruntime"
 )
@@ -459,5 +460,58 @@ func TestLists(t *testing.T) {
 		if got := Lists(tc.runtime, tc.model); got != tc.want {
 			t.Errorf("Lists(%s, %q) = %v, want %v", tc.runtime, tc.model, got, tc.want)
 		}
+	}
+}
+
+// TestPiFloor: the floor lists every model of the generated catalogue,
+// each priced model at its exact base prices in micro-dollars and each
+// unpriced one with none; and the band the owner chose (2026-12-15) reads,
+// on the pinned snapshot, the input and output bounds technical plan §45.3
+// quotes.
+func TestPiFloor(t *testing.T) {
+	t.Parallel()
+	floor := PiFloor()
+	n := 0
+	for _, p := range PiCatalog().Providers {
+		for _, m := range p.Models {
+			n++
+			if !floor.Lists(p.ID, m.ID) {
+				t.Errorf("PiFloor() does not list %s/%s", p.ID, m.ID)
+			}
+		}
+	}
+	if len(floor) != n {
+		t.Fatalf("PiFloor() holds %d models, want the catalogue's %d", len(floor), n)
+	}
+	for _, m := range floor {
+		pm, _ := piModel(m.Provider, m.ID)
+		if (pm.Cost == nil) != (m.Prices == nil) {
+			t.Fatalf("%s/%s: floor prices %+v for catalogue cost %s", m.Provider, m.ID, m.Prices, costString(pm.Cost))
+		}
+	}
+	gpt54 := addedmodel.Prices{Input: 2_500_000, Output: 15_000_000, CacheRead: 250_000, CacheWrite: 0}
+	for _, m := range floor {
+		if m.Provider == "openai" && m.ID == "gpt-5.4" && (m.Prices == nil || *m.Prices != gpt54) {
+			t.Fatalf("openai/gpt-5.4 floor prices = %+v, want its base prices %+v (tiers left out)", m.Prices, gpt54)
+		}
+	}
+
+	for _, tc := range []struct {
+		provider                     string
+		inMin, inMax, outMin, outMax float64
+	}{
+		{"anthropic", 0.01, 100, 0.05, 500},
+		{"google", 0.01, 40, 0.04, 200},
+		{"openai", 0.005, 300, 0.04, 1800},
+	} {
+		b := addedmodel.Band(tc.provider, floor)
+		in, out := b[addedmodel.PriceInput], b[addedmodel.PriceOutput]
+		if in.MinUSD() != tc.inMin || in.MaxUSD() != tc.inMax || out.MinUSD() != tc.outMin || out.MaxUSD() != tc.outMax {
+			t.Errorf("%s band: input %v to %v, output %v to %v; want %v to %v and %v to %v", tc.provider,
+				in.MinUSD(), in.MaxUSD(), out.MinUSD(), out.MaxUSD(), tc.inMin, tc.inMax, tc.outMin, tc.outMax)
+		}
+	}
+	if _, ok := addedmodel.Band("google", floor)[addedmodel.PriceCacheWrite]; ok {
+		t.Error("google has a cache-write band, but every priced google model leaves cache write at 0")
 	}
 }

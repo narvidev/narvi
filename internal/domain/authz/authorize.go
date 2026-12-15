@@ -293,6 +293,12 @@ var matrix = map[Action]actionRule{
 	// at a session's creation, a runtime other than the deployment's
 	// default -- admin only, no own/joined carve-out.
 	ActionChooseAgentRuntime: {allow: roles(RoleAdmin)},
+
+	// Row 8 (§13.3's admin row, §45.3, the owner's answer of 2026-12-15):
+	// adding and changing a model added in Settings -- admin only, no
+	// own/joined carve-out (a deployment's model is not a session anyone
+	// owns).
+	ActionManageAddedModels: {allow: roles(RoleAdmin)},
 }
 
 // Authorize renders the §13.3 verdict for actor attempting action against

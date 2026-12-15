@@ -5,8 +5,10 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
+	"github.com/narvidev/narvi/internal/domain/addedmodel"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 )
 
@@ -204,6 +206,38 @@ func PiCatalog() PiCatalogue {
 		}
 	}
 	return out
+}
+
+// PiFloor is pi's generated catalogue as internal/domain/addedmodel reads
+// it: every model, with its base prices in micro-dollars, nil for an
+// unpriced one. It is the floor a model added in Settings never shadows
+// (addedmodel.Validate, Status) and the source of the band its prices are
+// held to (addedmodel.Band). Read once per process: it changes only with
+// the binary.
+func PiFloor() addedmodel.Catalogue {
+	var out addedmodel.Catalogue
+	for _, p := range piParsed.Providers {
+		for _, m := range p.Models {
+			entry := addedmodel.CatalogueModel{Provider: p.ID, ID: m.ID}
+			if m.Cost != nil {
+				entry.Prices = &addedmodel.Prices{
+					Input:      usdMicros(m.Cost.Input),
+					Output:     usdMicros(m.Cost.Output),
+					CacheRead:  usdMicros(m.Cost.CacheRead),
+					CacheWrite: usdMicros(m.Cost.CacheWrite),
+				}
+			}
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+// usdMicros is a snapshot price in micro-dollars. pi-ai's prices carry at
+// most six decimals, so rounding the float to the nearest micro-dollar is
+// exact.
+func usdMicros(v float64) addedmodel.Micros {
+	return addedmodel.Micros(math.Round(v * 1e6))
 }
 
 func copyPiModel(m PiModel) PiModel {

@@ -714,6 +714,24 @@ const (
 	// alone. An automation's runs launch on its runtime with no role
 	// checked: the choice was authorised when it was made.
 	ActionChooseAgentRuntime Action = "choose_agent_runtime"
+
+	// ActionManageAddedModels gates every write of a model added in
+	// Settings beside pi's generated catalogue (technical plan §45.3, the
+	// owner's answer of 2026-12-15): adding one (POST /api/models/added),
+	// editing it (PUT /api/models/added/{addedModelID}), confirming its
+	// prices as the second administrator (POST .../confirm-prices),
+	// picking its default effort (POST .../default), asking for its probe
+	// (POST .../probe), retiring it and restoring it (POST .../retire,
+	// POST .../restore). One action for one lifecycle, on
+	// ActionManageRepoEntitlement's precedent. Admin only, on
+	// ActionChooseAgentRuntime's: a model's prices feed every session's
+	// spend cap and the analytics of the whole deployment, so one wrong
+	// row misprices every session that names it. Confirming prices outside
+	// the band takes a second administrator, which no role can grant: the
+	// domain (addedmodel.CanConfirm) refuses the one who set them. Reading
+	// the models is NOT this action: GET /api/models/added is gated by
+	// ActionViewAnalytics, as GET /api/models is; prices are not secret.
+	ActionManageAddedModels Action = "manage_added_models"
 )
 
 // AllActions is every recognized Action, in this file's own declaration
@@ -773,4 +791,5 @@ var AllActions = []Action{
 	ActionManageAutonomyFreeze,
 	ActionManagePlatformSwitches,
 	ActionChooseAgentRuntime,
+	ActionManageAddedModels,
 }
