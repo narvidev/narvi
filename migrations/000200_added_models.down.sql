@@ -1,0 +1,27 @@
+-- Reverses this migration's up file. Its rows go with the table: EVERY
+-- MODEL ADDED IN SETTINGS IS LOST, with its prices, its revision and its
+-- second administrator's confirmation; a binary that carries this
+-- migration starts again with none once it runs again. Record them first:
+--   SELECT * FROM added_models ORDER BY provider, model_id;
+-- Their history stays in audit_log (added_model.*).
+--
+-- RUN IT WITH THE CONTROL PLANE SCALED TO ZERO, then deploy a binary
+-- without this migration. Do not run it against live pods of a binary that
+-- carries it, for two reasons:
+--   - Every /api/models/added route of that binary reads or writes this
+--     table. After this down each fails (SQLSTATE 42P01, relation does not
+--     exist) and answers 500 until the older binary replaces the pod. No
+--     turn depends on it: this release serves no added model.
+--   - A pod that carries this migration and restarts before the older
+--     binary replaces it applies it again at boot, which locks the older
+--     binary out again ("no migration found for version N", N being this
+--     file's own number).
+-- Guarded: IF EXISTS, so it also runs on a database a rollback already
+-- brought back to the version before this one with the table kept
+-- (`migrate force`, the up file's "Rolling back") and then forced up again.
+-- Locks: dropping the table drops its foreign keys' triggers on users, so
+-- the drop takes ACCESS EXCLUSIVE on users -- reads included -- for the
+-- file's one implicit transaction, an instant once granted, waiting behind
+-- any open transaction that touched users. With the control plane scaled
+-- to zero, as above, nothing is waiting.
+DROP TABLE IF EXISTS added_models;

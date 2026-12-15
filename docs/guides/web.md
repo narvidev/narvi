@@ -564,6 +564,66 @@ resurrect an abandoned upload, only to mint a new one.
 {"name": "Get the model catalog", "route": "GET /api/models"}
 ```
 
+**Models added in Settings.** An administrator adds a pi model beside the
+generated catalogue, never inside it: the provider (anthropic, google or
+openai), the provider's model id, an optional name, the thinking levels it
+declares (pi's, in pi's order) and its default, its context window, its four
+base prices in USD per million tokens, and the repository its probe will run
+in. Every edit, default change and restore is a new revision, and a write
+that names a revision answers `409` once the row moved past it. A price
+outside the band (per provider and kind, from one tenth of the lowest to ten
+times the highest price of that kind among the provider's priced models in
+the generated catalogue; a cache price of 0 is always in) waits for a second
+administrator's confirmation, and a price edit voids it. Nothing serves an
+added model yet: each reads inactive, `awaiting_confirmation` or
+`probe_pending`, and asking for a probe answers `202` with nothing queued
+until the probe lands.
+
+```json narvi-command
+{"name": "List the models added in Settings", "route": "GET /api/models/added"}
+```
+
+```json narvi-command
+{"name": "Add a model in Settings", "route": "POST /api/models/added"}
+```
+
+```json narvi-command
+{"name": "Edit a model added in Settings", "route": "PUT /api/models/added/{addedModelID}"}
+```
+
+```json narvi-command
+{"name": "Confirm an added model's prices as the second administrator", "route": "POST /api/models/added/{addedModelID}/confirm-prices"}
+```
+
+```json narvi-command
+{"name": "Pick an added model's default effort", "route": "POST /api/models/added/{addedModelID}/default"}
+```
+
+```json narvi-command
+{"name": "Ask for an added model's probe", "route": "POST /api/models/added/{addedModelID}/probe"}
+```
+
+```json narvi-command
+{"name": "Retire an added model", "route": "POST /api/models/added/{addedModelID}/retire"}
+```
+
+```json narvi-command
+{"name": "Restore a retired added model", "route": "POST /api/models/added/{addedModelID}/restore"}
+```
+
+**Negative.** Every write is **admin-only** (`manage_added_models`,
+§13.3): a maintainer, member or viewer gets `403`; reading the list is open
+to every signed-in role. A field the draft breaks answers `422` naming it (a
+missing or non-positive input or output price, a negative cache price, an
+effort outside pi's levels or out of order, a default not declared, a
+context window outside 1,024 to 10,000,000, a price with more than six
+decimals). An id the generated catalogue lists, or one already added under
+that provider, answers `409`. The administrator who set the prices cannot
+confirm them (`403`), and confirming prices that are all in band answers
+`422`. A retired model refuses every write but restore (`409`). Each write
+is audited (`added_model.create`, `.update`, `.confirm_prices`,
+`.set_default`, `.probe`, `.retire`, `.restore`) in its own transaction.
+
 ## Members, identities, and audit log
 
 ```json narvi-command

@@ -1687,6 +1687,30 @@ func (ns NullWorkflowStepRunStatus) Value() (driver.Value, error) {
 	return string(ns.WorkflowStepRunStatus), nil
 }
 
+type AddedModel struct {
+	ID                     pgtype.UUID        `json:"id"`
+	Runtime                string             `json:"runtime"`
+	Provider               string             `json:"provider"`
+	ModelID                string             `json:"model_id"`
+	Name                   *string            `json:"name"`
+	DeclaredEfforts        []string           `json:"declared_efforts"`
+	DefaultEffort          string             `json:"default_effort"`
+	ContextWindow          int32              `json:"context_window"`
+	PriceInput             pgtype.Numeric     `json:"price_input"`
+	PriceOutput            pgtype.Numeric     `json:"price_output"`
+	PriceCacheRead         pgtype.Numeric     `json:"price_cache_read"`
+	PriceCacheWrite        pgtype.Numeric     `json:"price_cache_write"`
+	ProbeRepoUrl           string             `json:"probe_repo_url"`
+	Revision               int32              `json:"revision"`
+	PricesSetBy            pgtype.UUID        `json:"prices_set_by"`
+	PriceConfirmedBy       pgtype.UUID        `json:"price_confirmed_by"`
+	PriceConfirmedRevision *int32             `json:"price_confirmed_revision"`
+	RetiredAt              pgtype.Timestamptz `json:"retired_at"`
+	CreatedBy              pgtype.UUID        `json:"created_by"`
+	CreatedAt              pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt              pgtype.Timestamptz `json:"updated_at"`
+}
+
 type Artifact struct {
 	ID            pgtype.UUID            `json:"id"`
 	SessionID     pgtype.UUID            `json:"session_id"`

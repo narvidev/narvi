@@ -2558,6 +2558,242 @@ export interface ModelCatalogCost {
   cacheWrite?: number | null;
 }
 /**
+ * One model an administrator added in Settings beside pi's generated catalogue (technical plan §45.3): GET /api/models/added lists them (AddedModelList), and every write under /api/models/added answers the model it wrote. Readable by every signed-in role (authz.ActionViewAnalytics, as GET /api/models): prices are not secret. Every write is admin only (authz.ActionManageAddedModels) and is one audit_log row (added_model.create, .update, .confirm_prices, .set_default, .probe, .retire, .restore) in the write's own transaction. The generated catalogue is never edited: an id it lists is refused (409), and a row whose id it lists after a pin bump reads superseded. Whether a model serves is derived on every read, never stored (status, inactiveReason). Nothing serves an added model in this release: every one reads inactive, probe_pending at best, until the probe and the dispatch's read of it land.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "AddedModel".
+ */
+export interface AddedModel {
+  id: string;
+  /**
+   * The runtime the model is added to: "pi" alone today, since OpenCode's catalogue is open.
+   */
+  runtime: string;
+  /**
+   * The provider pi reaches the model through, with the deployment's key for it. An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise.
+   */
+  provider: 'anthropic' | 'google' | 'openai';
+  /**
+   * The provider's id of the model, with no provider prefix: a turn names it "<provider>/<modelId>".
+   */
+  modelId: string;
+  /**
+   * The display name the administrator gave it, or null for none.
+   */
+  name: string | null;
+  /**
+   * The thinking levels the administrator declared, unique, in pi's order (off, minimal, low, medium, high, xhigh, max). The probe tests each; this list is never edited by a probe.
+   *
+   * @minItems 1
+   */
+  declaredEfforts: [
+    'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max',
+    ...('off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max')[]
+  ];
+  /**
+   * The level a turn runs at when it names none: one of declaredEfforts.
+   */
+  defaultEffort: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+  /**
+   * The context window, in tokens: from 1,024 to 10,000,000.
+   */
+  contextWindow: number;
+  prices: AddedModelPrices;
+  /**
+   * The https clone URL of the repository the model's probe session runs in, with the deployment's credentials only.
+   */
+  probeRepoUrl: string;
+  /**
+   * The row's revision, from 1: every edit, default change and restore is a new one, and the model is inactive until a probe at the new revision passes. A write that names a revision (UpdateAddedModelRequest, ConfirmAddedModelPricesRequest, SetAddedModelDefaultRequest) is refused 409 when the row moved past it.
+   */
+  revision: number;
+  /**
+   * Whether a turn may run on the model at the pin of the replica that answered. Inactive in this release for every model. An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise.
+   */
+  status: 'active' | 'inactive';
+  /**
+   * Why the model is inactive, null when active. An open list: a consumer MUST tolerate a value it does not recognise. In precedence: "retired" (an administrator retired it; restore it), "superseded" (the generated catalogue now lists its id, so the generated model serves), "unpriced" (its input or output price is not above 0, which no write accepts), "awaiting_confirmation" (a price is outside the band and no second administrator confirmed this revision's prices: see pricesOutsideBand), "probe_pending" (no probe passed at this revision and pin). The probe adds its own reasons after this release.
+   */
+  inactiveReason: string | null;
+  /**
+   * Each price outside the band, in the order input, output, cacheRead, cacheWrite; empty when every price is in band. The band is computed by the replica that answered, from its generated catalogue: per provider and kind, from one tenth of the lowest to ten times the highest price of that kind among the provider's priced models; a cache price of 0 is always in band; a kind with no price above 0 there has no band. While a price is outside and unconfirmed for this revision, the model reads awaiting_confirmation and is never probed.
+   */
+  pricesOutsideBand: AddedModelPriceOutsideBand[];
+  /**
+   * The administrator who set the current prices: the one who added the model, or the last to change a price. That administrator cannot confirm them.
+   */
+  pricesSetByUserId: string;
+  /**
+   * The second administrator who confirmed the current prices, or null. A price edit voids a confirmation; any other edit keeps it.
+   */
+  priceConfirmedByUserId: string | null;
+  /**
+   * When an administrator retired the model, or null. A retired model is kept, since turns keep naming it; restoring it clears this as a new revision.
+   */
+  retiredAt: string | null;
+  /**
+   * The administrator who added the model.
+   */
+  createdByUserId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+/**
+ * A model's four base prices, in US dollars per million tokens, with at most six decimals: no tiers. input and output must be above 0, cacheRead and cacheWrite 0 or more, each at most 999999.999999; a write breaking one is refused 422 naming the price ("prices.input: must be above 0").
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "AddedModelPrices".
+ */
+export interface AddedModelPrices {
+  /**
+   * USD per million input tokens, above 0.
+   */
+  input: number;
+  /**
+   * USD per million output tokens, above 0.
+   */
+  output: number;
+  /**
+   * USD per million cache-read tokens, 0 or more.
+   */
+  cacheRead: number;
+  /**
+   * USD per million cache-write tokens, 0 or more.
+   */
+  cacheWrite: number;
+}
+/**
+ * One price of an AddedModel outside the band (AddedModel.pricesOutsideBand): the figure and the band it is outside of.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "AddedModelPriceOutsideBand".
+ */
+export interface AddedModelPriceOutsideBand {
+  /**
+   * Which price.
+   */
+  kind: 'input' | 'output' | 'cacheRead' | 'cacheWrite';
+  /**
+   * The price, in USD per million tokens.
+   */
+  price: number;
+  /**
+   * The band's lower bound, in USD per million tokens: one tenth of the lowest price of this kind among the provider's priced models in the generated catalogue. Null when that catalogue has no price of this kind above 0 for the provider, so any price above 0 needs a second administrator.
+   */
+  bandMin: number | null;
+  /**
+   * The band's upper bound: ten times the highest such price. Null whenever bandMin is.
+   */
+  bandMax: number | null;
+}
+/**
+ * GET /api/models/added response body: every model added in Settings, retired ones included, sorted by provider then model id. Readable by every signed-in role (authz.ActionViewAnalytics).
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "AddedModelList".
+ */
+export interface AddedModelList {
+  models: AddedModel[];
+}
+/**
+ * POST /api/models/added's request body: adds a model to pi beside its generated catalogue, at revision 1, its prices set by the caller (admin only, authz.ActionManageAddedModels). A field it breaks is refused 422 naming the field ("declaredEfforts: ..."); an id the generated catalogue lists, or one already added under this provider, is refused 409. Answers 201 with the AddedModel, inactive: awaiting_confirmation when a price is outside the band, probe_pending otherwise.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "CreateAddedModelRequest".
+ */
+export interface CreateAddedModelRequest {
+  /**
+   * anthropic, google or openai.
+   */
+  provider: string;
+  /**
+   * The provider's id of the model: 1 to 128 characters of a-z, 0-9, '.', '_', ':' or '-', starting with a letter or digit; no provider prefix.
+   */
+  modelId: string;
+  /**
+   * An optional display name: at most 200 characters, no leading or trailing space, no control character. Null or empty for none.
+   */
+  name?: string | null;
+  /**
+   * At least one of pi's levels, unique, in pi's order: off, minimal, low, medium, high, xhigh, max.
+   */
+  declaredEfforts: string[];
+  /**
+   * One of declaredEfforts.
+   */
+  defaultEffort: string;
+  /**
+   * From 1,024 to 10,000,000 tokens.
+   */
+  contextWindow: number;
+  prices: AddedModelPrices;
+  /**
+   * The https clone URL of the repository the probe session runs in.
+   */
+  probeRepoUrl: string;
+}
+/**
+ * PUT /api/models/added/{addedModelID}'s request body: replaces every field but the provider and the model id, as a new revision (admin only, authz.ActionManageAddedModels). Refused 409 when revision is not the row's (someone changed it since you read it: read it again) or when the model is retired; 422 naming a field it breaks, as CreateAddedModelRequest; 409 when the generated catalogue now lists the model. A changed price makes the caller the prices' setter and voids a second administrator's confirmation; any other change keeps it. Answers 200 with the AddedModel.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "UpdateAddedModelRequest".
+ */
+export interface UpdateAddedModelRequest {
+  /**
+   * The revision the caller read (AddedModel.revision).
+   */
+  revision: number;
+  /**
+   * As CreateAddedModelRequest.name: absent, null or empty clears it.
+   */
+  name?: string | null;
+  /**
+   * As CreateAddedModelRequest.declaredEfforts.
+   */
+  declaredEfforts: string[];
+  /**
+   * One of declaredEfforts.
+   */
+  defaultEffort: string;
+  /**
+   * From 1,024 to 10,000,000 tokens.
+   */
+  contextWindow: number;
+  prices: AddedModelPrices;
+  /**
+   * The https clone URL of the repository the probe session runs in.
+   */
+  probeRepoUrl: string;
+}
+/**
+ * POST /api/models/added/{addedModelID}/confirm-prices's request body: a second administrator confirms the prices of the revision they read, outside the band (admin only, authz.ActionManageAddedModels). Refused 409 when revision is not the row's, when the model is retired, or when these prices are already confirmed; 403 when the caller set these prices; 422 when every price is in band (nothing to confirm). A deployment with one administrator cannot confirm a price outside the band. Answers 200 with the AddedModel.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ConfirmAddedModelPricesRequest".
+ */
+export interface ConfirmAddedModelPricesRequest {
+  /**
+   * The revision whose prices the caller read and confirms (AddedModel.revision).
+   */
+  revision: number;
+}
+/**
+ * POST /api/models/added/{addedModelID}/default's request body: picks the level a turn runs at when it names none, as a new revision (admin only, authz.ActionManageAddedModels). Refused 409 when revision is not the row's or when the model is retired; 422 when defaultEffort is not one of the declared efforts. Answers 200 with the AddedModel.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "SetAddedModelDefaultRequest".
+ */
+export interface SetAddedModelDefaultRequest {
+  /**
+   * The revision the caller read (AddedModel.revision).
+   */
+  revision: number;
+  /**
+   * One of the model's declared efforts.
+   */
+  defaultEffort: string;
+}
+/**
  * Response body for GET /api/admin/shadow-compare ('s own 'shadow-comparison tooling for review' deliverable, reusing §9.4/§18.5's shadow-mode discipline: 'the same mechanism is used again for every future model swap'). §29 has no dedicated design subsection for this piece -- this is a deliberately minimal, from-scratch interpretation, named as such: a READ-ONLY, side-effect-free comparison of two ALREADY-COMPLETED turns (e.g. the same PR/prompt dispatched once on the active model and once on a shadow/candidate model or effort, or a session's own two differently-configured re-runs), never a re-execution orchestrator -- 'shadow' here means 'never affects either compared turn or its session', the same never-act-only-observe posture §18.5 requires stay permanent, applied to model/effort evaluation rather than classifier routing. Cost is deliberately NOT included: no per-turn cost column exists anywhere in this schema today (§7.1's own named, unclosed debt -- 'per-model cost attribution ... is not designed here'), and inventing one for this endpoint alone would be exactly the kind of shape invention this Step's own hard constraints forbid.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema

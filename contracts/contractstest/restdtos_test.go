@@ -2,6 +2,7 @@ package contractstest
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -1709,6 +1710,76 @@ func TestSessionTurnsRoundTrip(t *testing.T) {
 		t.Run("refuses "+tc.name, func(t *testing.T) {
 			if err := validateJSON(t, compileSchema(t, restDTOsSchemaPath, "#/$defs/"+tc.schema), []byte(tc.body)); err == nil {
 				t.Fatalf("%s accepted %s", tc.schema, tc.body)
+			}
+		})
+	}
+}
+
+// TestAddedModelRoundTrip (technical plan §45.3, contracts 1.45.0): a
+// model added in Settings awaiting a second administrator, one confirmed
+// and retired, the list carrying both, and every write's request body,
+// each through the schema and back; and the schema refuses an id with a
+// provider prefix, a revision of 0 and an effort outside pi's levels.
+func TestAddedModelRoundTrip(t *testing.T) {
+	at := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	name, reason, lo, hi, confirmer := "Claude Next", "awaiting_confirmation", 0.01, 100.0, testSandboxID
+	prices := restdtos.AddedModelPrices{Input: 2500, Output: 10, CacheRead: 0.25, CacheWrite: 0}
+	awaiting := restdtos.AddedModel{
+		Id: testSessionID, Runtime: "pi", Provider: "anthropic", ModelId: "claude-next-1", Name: &name,
+		DeclaredEfforts: []restdtos.AddedModelDeclaredEffortsElem{"low", "medium", "xhigh"}, DefaultEffort: "medium",
+		ContextWindow: 200000, Prices: prices, ProbeRepoUrl: "https://github.com/acme/widgets", Revision: 1,
+		Status: "inactive", InactiveReason: &reason,
+		PricesOutsideBand: []restdtos.AddedModelPriceOutsideBand{{Kind: "input", Price: 2500, BandMin: &lo, BandMax: &hi}},
+		PricesSetByUserId: testSessionID, CreatedByUserId: testSessionID, CreatedAt: at, UpdatedAt: at,
+	}
+	retiredReason := "retired"
+	retired := awaiting
+	retired.Id, retired.ModelId, retired.Name, retired.Provider, retired.Revision = testSandboxID, "gpt-next", nil, "openai", 4
+	retired.InactiveReason, retired.PriceConfirmedByUserId, retired.RetiredAt = &retiredReason, &confirmer, &at
+	retired.PricesOutsideBand = []restdtos.AddedModelPriceOutsideBand{{Kind: "cacheWrite", Price: 1}}
+
+	modelSchema := compileSchema(t, restDTOsSchemaPath, "#/$defs/AddedModel")
+	t.Run("awaiting", func(t *testing.T) { roundTrip(t, modelSchema, awaiting) })
+	t.Run("retired", func(t *testing.T) { roundTrip(t, modelSchema, retired) })
+	t.Run("AddedModelList", func(t *testing.T) {
+		sch := compileSchema(t, restDTOsSchemaPath, "#/$defs/AddedModelList")
+		roundTrip(t, sch, restdtos.AddedModelList{Models: []restdtos.AddedModel{awaiting, retired}})
+		roundTrip(t, sch, restdtos.AddedModelList{Models: []restdtos.AddedModel{}})
+	})
+	t.Run("CreateAddedModelRequest", func(t *testing.T) {
+		roundTrip(t, compileSchema(t, restDTOsSchemaPath, "#/$defs/CreateAddedModelRequest"), restdtos.CreateAddedModelRequest{
+			Provider: "anthropic", ModelId: "claude-next-1", Name: &name, DeclaredEfforts: []string{"low", "medium"}, DefaultEffort: "medium",
+			ContextWindow: 200000, Prices: prices, ProbeRepoUrl: "https://github.com/acme/widgets",
+		})
+	})
+	t.Run("UpdateAddedModelRequest", func(t *testing.T) {
+		roundTrip(t, compileSchema(t, restDTOsSchemaPath, "#/$defs/UpdateAddedModelRequest"), restdtos.UpdateAddedModelRequest{
+			Revision: 3, DeclaredEfforts: []string{"high"}, DefaultEffort: "high", ContextWindow: 1024, Prices: prices, ProbeRepoUrl: "https://github.com/acme/widgets",
+		})
+	})
+	t.Run("ConfirmAddedModelPricesRequest", func(t *testing.T) {
+		roundTrip(t, compileSchema(t, restDTOsSchemaPath, "#/$defs/ConfirmAddedModelPricesRequest"), restdtos.ConfirmAddedModelPricesRequest{Revision: 2})
+	})
+	t.Run("SetAddedModelDefaultRequest", func(t *testing.T) {
+		roundTrip(t, compileSchema(t, restDTOsSchemaPath, "#/$defs/SetAddedModelDefaultRequest"), restdtos.SetAddedModelDefaultRequest{Revision: 2, DefaultEffort: "low"})
+	})
+
+	good, err := json.Marshal(awaiting)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	for _, tc := range []struct{ name, from, to string }{
+		{"a provider prefix on the id", `"modelId":"claude-next-1"`, `"modelId":"anthropic/claude-next-1"`},
+		{"a revision of 0", `"revision":1`, `"revision":0`},
+		{"an effort outside pi's levels", `"medium","xhigh"`, `"medium","extreme"`},
+	} {
+		t.Run("refuses "+tc.name, func(t *testing.T) {
+			bad := strings.Replace(string(good), tc.from, tc.to, 1)
+			if bad == string(good) {
+				t.Fatalf("%q not found in %s", tc.from, good)
+			}
+			if err := validateJSON(t, modelSchema, []byte(bad)); err == nil {
+				t.Fatalf("AddedModel accepted %s", bad)
 			}
 		})
 	}

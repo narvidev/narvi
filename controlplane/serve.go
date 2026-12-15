@@ -82,6 +82,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/identitylink"
 	"github.com/narvidev/narvi/internal/app/imagebuild"
 	"github.com/narvidev/narvi/internal/app/intentclassifier"
+	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/app/outboxworker"
 	apppa "github.com/narvidev/narvi/internal/app/platformanalytics"
 	"github.com/narvidev/narvi/internal/app/platformswitch"
@@ -2201,6 +2202,33 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	router.Route("/api/models", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
 		r.Get("/", httpapi.GetModelCatalog())
+	})
+
+	// /api/models/added[/{addedModelID}[/confirm-prices|/default|/probe|
+	// /retire|/restore]] (technical plan §45.3): the models an
+	// administrator adds in Settings beside pi's generated catalogue --
+	// see httpapi/addedmodels.go's own doc comment. Gated like /api/models
+	// above, behind auth.Middleware, each handler rendering its own
+	// verdict: every role reads them (authz.ActionViewAnalytics); every
+	// write is admin only (authz.ActionManageAddedModels), audited in its
+	// own transaction. Generated is this binary's generated catalogue,
+	// the floor and the band's source. Nothing serves an added model yet.
+	addedModelsDeps := httpapi.AddedModelsDeps{
+		Pool:      pool,
+		Store:     postgres.NewAddedModelStore(pool),
+		AuditLog:  auditLogStore,
+		Generated: modelcatalog.PiFloor(),
+	}
+	router.Route("/api/models/added", func(r chi.Router) {
+		r.Use(auth.Middleware(userSessionStore, userStore))
+		r.Get("/", httpapi.ListAddedModels(addedModelsDeps))
+		r.Post("/", httpapi.CreateAddedModel(addedModelsDeps))
+		r.Put("/{addedModelID}", httpapi.UpdateAddedModel(addedModelsDeps))
+		r.Post("/{addedModelID}/confirm-prices", httpapi.ConfirmAddedModelPrices(addedModelsDeps))
+		r.Post("/{addedModelID}/default", httpapi.SetAddedModelDefault(addedModelsDeps))
+		r.Post("/{addedModelID}/probe", httpapi.ProbeAddedModel(addedModelsDeps))
+		r.Post("/{addedModelID}/retire", httpapi.RetireAddedModel(addedModelsDeps))
+		r.Post("/{addedModelID}/restore", httpapi.RestoreAddedModel(addedModelsDeps))
 	})
 
 	// /api/admin/shadow-compare ("shadow-comparison tooling for

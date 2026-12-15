@@ -10,6 +10,57 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.45.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §45.3): `AddedModel`, one model an administrator
+  added in Settings beside pi's generated catalogue: `id`, `runtime`
+  ("pi"), `provider` (anthropic, google, openai; an OPEN enum), `modelId`
+  (the provider's id, pattern `^[a-z0-9][a-z0-9._:-]{0,127}$`, no
+  provider prefix), `name` (nullable), `declaredEfforts` (pi's levels, an
+  OPEN enum on the items) and `defaultEffort` (the same OPEN enum),
+  `contextWindow`, `prices`, `probeRepoUrl`, `revision` (minimum 1),
+  `status` (active or inactive, an OPEN enum), `inactiveReason` (a
+  nullable string whose values are an open list, described: retired,
+  superseded, unpriced, awaiting_confirmation, probe_pending; the probe
+  adds its own later), `pricesOutsideBand`, `pricesSetByUserId`,
+  `priceConfirmedByUserId` (nullable), `retiredAt` (nullable),
+  `createdByUserId`, `createdAt`, `updatedAt`. Every model reads inactive
+  in this release: nothing serves an added model yet. A definition added
+  grades MINOR (COMPATIBILITY.md, row 32).
+- Added: `AddedModelPrices` (`input`, `output`, `cacheRead`,
+  `cacheWrite`, USD per million tokens, at most six decimals; input and
+  output above 0, cache prices 0 or more, each at most 999999.999999),
+  `AddedModelPriceOutsideBand` (`kind`, `price`, `bandMin` and `bandMax`,
+  null when the generated catalogue has no price of that kind above 0 for
+  the provider) and `AddedModelList` (`models`, by provider then model
+  id), the body of `GET /api/models/added`. Definitions added grade MINOR
+  (row 32).
+- Added: the request bodies `CreateAddedModelRequest`,
+  `UpdateAddedModelRequest` (with the `revision` the caller read),
+  `ConfirmAddedModelPricesRequest` (`revision`) and
+  `SetAddedModelDefaultRequest` (`revision`, `defaultEffort`). A
+  definition added grades MINOR (row 32).
+- No MCP tool changed: no tool reads or writes added models, and
+  `tools.golden.json` is unchanged.
+
+### manifest.json
+
+- `openEnums` gains `AddedModel/properties/provider`,
+  `AddedModel/properties/declaredEfforts/items`,
+  `AddedModel/properties/defaultEffort` and `AddedModel/properties/status`.
+
+### controlplane/testdata/routes.golden
+
+- Added `GET /api/models/added`, `POST /api/models/added`,
+  `PUT /api/models/added/{addedModelID}`, and
+  `POST /api/models/added/{addedModelID}/confirm-prices`, `/default`,
+  `/probe`, `/retire` and `/restore`. Every write is admin only
+  (`manage_added_models`) and one audit row; `/probe` answers 202 with
+  nothing queued until the probe lands. A route added grades MINOR
+  (row 41).
+
 ## [1.44.0]
 
 ### sandbox-ws/v1/commands.schema.json
