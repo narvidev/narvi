@@ -51,6 +51,61 @@ export interface Prompt {
    * Technical plan §3.3, prompt receipts: true asks the agent to answer this prompt, and every later copy of it, with a prompt_received event whose messageId is 'prompt_received:{this messageId}', and never to run a copy twice. Sent only to a gen whose ready advertised capabilities.promptReceipt. Absent or false: no receipt is asked.
    */
   receiptRequested?: boolean;
+  /**
+   * Technical plan §45.3, contracts 1.44.0: the models added in Settings that this turn's pi may select beside its generated catalogue, each declared to pi as an entry of the models file the agent writes, root-owned and read-only, into the agent directory of every pi process it starts for the turn, its sub-agents' included. The set is the turn's whole set, never a change to an earlier one: a turn carrying another set, or none, restarts pi on the same session before it runs, as a key rotation does, and a step on one of these models is priced at its entry's prices. Sent only to a gen whose ready advertised capabilities.modelsFile, and only on a session whose runtime is pi. Absent: no model is declared, pi selects only what its generated catalogue lists, and the agent writes no models file. Never empty when present. A turn whose set the agent cannot declare ends failed before pi is asked anything.
+   *
+   * @minItems 1
+   */
+  models?: [ModelsFileEntry, ...ModelsFileEntry[]];
+}
+/**
+ * Technical plan §45.3, contracts 1.44.0: one model added in Settings, as the agent declares it to pi. The closed set of facts its models-file entry is built from: the agent derives the entry's chat API from its own generated catalogue's provider, hides every level not in efforts, and writes nothing else, so no key, header, base URL or command can reach pi through it. An entry whose id the agent's generated catalogue lists for the provider is left out, never declared, since a models-file entry with a built-in id would replace that model: the catalogue's model serves a turn naming it, at the catalogue's prices. The agent refuses (the turn ends failed before pi is asked anything) input and output not above 0, contextWindow above 10000000, and a set whose models file would exceed 4 MiB.
+ */
+export interface ModelsFileEntry {
+  /**
+   * The built-in provider pi adds the model to, keeping that provider's own endpoint and authentication.
+   */
+  provider: 'anthropic' | 'google' | 'openai';
+  /**
+   * The model's id at the provider, the one a turn names after 'provider/'. One the agent's generated catalogue lists for the provider leaves the entry out, the catalogue's model serving instead.
+   */
+  id: string;
+  /**
+   * The model's display name. Empty: the agent declares its id as its name.
+   */
+  name: string;
+  /**
+   * The thinking levels pi offers the model at, in pi's order (off, minimal, low, medium, high, xhigh, max), each once. Every other level is hidden from pi; xhigh and max, when listed, are declared under their own name. ['off'] alone declares a model without reasoning.
+   *
+   * @minItems 1
+   */
+  efforts: [
+    'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max',
+    ...('off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max')[]
+  ];
+  /**
+   * The level a turn on this model runs at when it names no effort: one of efforts.
+   */
+  defaultLevel: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+  /**
+   * The model's context window in tokens, from 1024 to 10000000.
+   */
+  contextWindow: number;
+  /**
+   * The model's base prices, in USD per million tokens, from which pi computes the cost of every step on it. No tiers.
+   */
+  cost: {
+    /**
+     * Above 0.
+     */
+    input: number;
+    /**
+     * Above 0.
+     */
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+  };
 }
 /**
  * Cancel the in-flight turn. No fields beyond the common envelope.

@@ -74,6 +74,10 @@ export interface Ready {
      * True when the agent pushes a repo through the control plane's push endpoint when a push command sets viaControlPlane, authenticating with its sandbox credential, and asks scm-credentials only for a read-only credential scoped to one repository (technical plan §30.4). The control plane records it against the gen and keeps it for the gen once recorded, whatever a later ready of the gen says. Absent: the agent predates it, and pushes to the repository's own remote.
      */
     controlPlanePush?: boolean;
+    /**
+     * True when the agent declares a prompt's models (Prompt.models) to pi through the models file of each pi process it starts for the turn, prices their steps from it, and sets execution_complete's refusal when pi refuses the turn's model or does not apply its effort (technical plan §45.3, contracts 1.44.0). Advertised only by an agent whose runtime is pi. Absent: the agent predates it or runs another runtime, and a prompt's models would be ignored, so the control plane sends this gen none.
+     */
+    modelsFile?: boolean;
   };
   /**
    * Whole seconds, counted when this event was written, that the sandbox's provider will still let this sandbox run, as the provider stated it to the sandbox. Never negative. Absent when the provider stated nothing. The control plane keeps the earlier of now plus this and its own estimate (technical plan §35.2).
@@ -330,6 +334,10 @@ export interface ExecutionComplete {
    * §6.1/§7.1 sub-task fan-out: OPTIONAL — absent or null means this event belongs to the turn's main lane; a non-null value is the subTaskId (same id sub_task_start/sub_task_finish carry) of the sub-task lane this event belongs to.
    */
   subTaskId?: string | null;
+  /**
+   * Technical plan §45.3, contracts 1.44.0: present only when the turn ended before its prompt was sent because the runtime would not run it on the model and effort it names: model_refused, the runtime refused the model or holds another one after selecting it (a model it does not know, a models-file entry it did not take); effort_not_applied, the runtime took the model but refused the effort or holds another one after setting it (a level the model does not offer, which pi moves to one it does). Set only on the turn's own end (subTaskId absent or null); outcome is then failed, and reason is the agent's own text. Absent: no such refusal, whatever the outcome. An OPEN enum (manifest.json's openEnums): a control plane never refuses a frame over a value it does not know, and reads one as no refusal it can name. A plain string, never null: absence is its one spelling of no value.
+   */
+  refusal?: 'model_refused' | 'effort_not_applied';
   /**
    * Technical plan §6.1, contracts 1.42.0: the messageId of the prompt command whose turn this event ends, as prompt_received's promptMessageId names the prompt it answers -- the key a reader joins this end to its turn by (turns.dispatched_message_id). An agent sets it on the turn's own end (subTaskId absent or null) whatever the outcome, an interrupted end included, and never on a sub-task's. Absent from an agent built before this version: a control plane never refuses a frame that lacks it, and a reader treats an end without it as one it cannot join. A plain string, never null: absence is its one spelling of no value.
    */

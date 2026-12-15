@@ -14,8 +14,9 @@
 // pi's data records no default and set_model otherwise keeps the session's
 // current level. A model whose input or output price is not strictly
 // positive is unpriced, `cost: null`, never 0, so it never reads as free.
-// The output is stable: providers and models sorted by id, object keys
-// sorted, the `source` header first.
+// Each provider records `api`, the one API its chat models are served
+// through. The output is stable: providers and models sorted by id, object
+// keys sorted, the `source` header first.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
@@ -116,9 +117,23 @@ function entry(provider, model) {
   };
 }
 
+// chatAPI is the one API every chat model of a provider is served through:
+// the `api` a models-file entry Narvi writes for a model added in Settings
+// names (technical plan §45.3), since pi otherwise takes the provider's first chat
+// model's, or openai-completions. A provider whose chat models use two
+// APIs fails: which one an added model speaks would be a guess.
+function chatAPI(id, models) {
+  const apis = [...new Set(models.map((m) => m.api))];
+  if (apis.length !== 1 || typeof apis[0] !== "string" || apis[0] === "") {
+    fail(`${id}'s chat models use ${apis.length === 0 ? "no API" : `the APIs ${apis.join(", ")}`}, want exactly one`);
+  }
+  return apis[0];
+}
+
 function providers() {
   return PROVIDERS.map((id) => {
-    const models = getBuiltinModels(id).map((m) => entry(id, m));
+    const builtin = getBuiltinModels(id);
+    const models = builtin.map((m) => entry(id, m));
     if (models.length === 0) {
       fail(`${id} has no chat model`);
     }
@@ -128,7 +143,7 @@ function providers() {
         fail(`${id}/${models[i].id} is listed twice`);
       }
     }
-    return { id, models };
+    return { id, api: chatAPI(id, builtin), models };
   });
 }
 

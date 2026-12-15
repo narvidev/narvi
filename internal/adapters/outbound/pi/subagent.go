@@ -346,6 +346,7 @@ func (a *Adapter) spawnSubAgent(sa *subAgent) (*live, error) {
 	}
 	l := &live{
 		mode: sa.primary.mode, session: sa.id, keys: sa.primary.keys, sub: sa,
+		models: sa.primary.models, entries: sa.primary.entries,
 		events: make(chan queued, eventQueue), consumed: make(chan struct{}),
 	}
 	p, err := a.spawn(sa.ctx, piproc.Config{
@@ -363,6 +364,7 @@ func (a *Adapter) spawnSubAgent(sa *subAgent) (*live, error) {
 		Slots:       a.cfg.Slots,
 		ToolsDir:    a.cfg.ToolsDir,
 		Ownership:   a.cfg.Ownership,
+		Models:      sa.primary.entries,
 		Credential:  a.cfg.Credential,
 		Timeouts:    a.cfg.Timeouts,
 		OnEvent:     func(raw json.RawMessage) { l.events <- queued{raw: raw} },

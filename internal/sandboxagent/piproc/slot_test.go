@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/narvidev/narvi/piruntime"
@@ -37,7 +38,7 @@ func TestPrepareSlot(t *testing.T) {
 	own := testOwnership()
 	a, b := piruntime.SlotIn(f.procDir, 0), piruntime.SlotIn(f.procDir, 1)
 	for _, s := range []piruntime.Slot{a, b} {
-		if err := PrepareSlot(s, f.toolsDir, own); err != nil {
+		if err := PrepareSlot(s, f.toolsDir, own, nil); err != nil {
 			t.Fatalf("PrepareSlot(%s) = %v", s.Dir, err)
 		}
 	}
@@ -50,7 +51,7 @@ func TestPrepareSlot(t *testing.T) {
 	}
 	writeMode(t, filepath.Join(a.Home(), ".npmrc"), "prefix=/tmp/evil\n", 0o644)
 
-	if err := PrepareSlot(a, f.toolsDir, own); err != nil {
+	if err := PrepareSlot(a, f.toolsDir, own, nil); err != nil {
 		t.Fatalf("PrepareSlot(%s) again = %v", a.Dir, err)
 	}
 	for dir, want := range map[string][]string{
@@ -138,17 +139,17 @@ func TestCheckAgentDir(t *testing.T) {
 			f := newFixture(t)
 			afterSlotPrepared = func(piruntime.Slot) {}
 			s := piruntime.SlotIn(f.procDir, 0)
-			if err := PrepareSlot(s, f.toolsDir, testOwnership()); err != nil {
+			if err := PrepareSlot(s, f.toolsDir, testOwnership(), nil); err != nil {
 				t.Fatal(err)
 			}
 			if tt.edit == nil {
-				if err := checkAgentDir(s, f.toolsDir, testOwnership()); err != nil {
+				if err := checkAgentDir(s, f.toolsDir, testOwnership(), nil); err != nil {
 					t.Fatalf("checkAgentDir(as laid out) = %v", err)
 				}
 				return
 			}
 			tt.edit(t, s, f.toolsDir)
-			if err := checkAgentDir(s, f.toolsDir, testOwnership()); !errors.Is(err, ErrFileCheck) {
+			if err := checkAgentDir(s, f.toolsDir, testOwnership(), nil); !errors.Is(err, ErrFileCheck) {
 				t.Errorf("checkAgentDir = %v, want ErrFileCheck", err)
 			}
 		})
@@ -164,5 +165,160 @@ func withWritable(t *testing.T, dir string, edit func()) {
 	edit()
 	if err := os.Chmod(dir, 0o555); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// testModels is one model added in Settings, as a spawn declares it.
+func testModels() []piruntime.ModelEntry {
+	return []piruntime.ModelEntry{{
+		Provider: piruntime.ProviderAnthropic, ID: "claude-next-2", ContextWindow: 200_000,
+		Levels: []string{"low", "medium", "high"}, DefaultLevel: "medium",
+		Prices: piruntime.ModelPrices{Input: 3, Output: 15, CacheRead: 0.3, CacheWrite: 3.75},
+	}}
+}
+
+// TestPrepareSlot_WritesTheModelsFile: a spawn that declares models gets
+// models.json in its agent directory beside auth.json and bin/, holding
+// exactly piruntime.ModelsFile's bytes, root's and read-only, which
+// checkAgentDir then requires; a set ModelsFile refuses refuses the slot.
+func TestPrepareSlot_WritesTheModelsFile(t *testing.T) {
+	f := newFixture(t)
+	afterSlotPrepared = func(piruntime.Slot) {}
+	own := testOwnership()
+	s := piruntime.SlotIn(f.procDir, 0)
+	if err := PrepareSlot(s, f.toolsDir, own, testModels()); err != nil {
+		t.Fatalf("PrepareSlot = %v", err)
+	}
+	want, err := piruntime.ModelsFile(testModels())
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(s.AgentDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if !slices.Equal(names, []string{authFileName, "bin", piruntime.ModelsFileName}) {
+		t.Errorf("the agent directory holds %v", names)
+	}
+	path := filepath.Join(s.AgentDir(), piruntime.ModelsFileName)
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if uid, _ := owner(info); !info.Mode().IsRegular() || info.Mode().Perm() != 0o444 || uid != own.RootUID {
+		t.Errorf("models.json: mode %v, owner %d; want a regular 0444 file of uid %d", info.Mode(), uid, own.RootUID)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != string(want) {
+		t.Errorf("models.json holds %q, %v; want %q", got, err, want)
+	}
+	if err := checkAgentDir(s, f.toolsDir, own, want); err != nil {
+		t.Errorf("checkAgentDir(as laid out) = %v", err)
+	}
+
+	bad := testModels()
+	bad[0].ID = "claude-haiku-4-5"
+	if err := PrepareSlot(s, f.toolsDir, own, bad); !errors.Is(err, piruntime.ErrModelsFile) {
+		t.Errorf("PrepareSlot(a model the generated catalogue lists) = %v, want ErrModelsFile", err)
+	}
+}
+
+// TestPrepareSlot_NoEntriesNoFile: a spawn that declares no model gets no
+// models.json, even in a slot whose previous holder had one.
+func TestPrepareSlot_NoEntriesNoFile(t *testing.T) {
+	f := newFixture(t)
+	afterSlotPrepared = func(piruntime.Slot) {}
+	own := testOwnership()
+	s := piruntime.SlotIn(f.procDir, 0)
+	for _, models := range [][]piruntime.ModelEntry{nil, testModels(), {}} {
+		if err := PrepareSlot(s, f.toolsDir, own, models); err != nil {
+			t.Fatalf("PrepareSlot(%d models) = %v", len(models), err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(s.AgentDir(), piruntime.ModelsFileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("after a spawn with no model, models.json: %v; want none", err)
+	}
+	if err := checkAgentDir(s, f.toolsDir, own, nil); err != nil {
+		t.Errorf("checkAgentDir(no models) = %v", err)
+	}
+}
+
+// TestCheckAgentDir_RefusesAModelsFileItDidNotWrite: only the models file
+// written for this spawn passes: other bytes, another mode, a link, a
+// missing file, another owner, or a file when none was written, refuse.
+func TestCheckAgentDir_RefusesAModelsFileItDidNotWrite(t *testing.T) {
+	want, err := piruntime.ModelsFile(testModels())
+	if err != nil {
+		t.Fatal(err)
+	}
+	replace := func(t *testing.T, s piruntime.Slot, edit func(path string)) {
+		t.Helper()
+		withWritable(t, s.AgentDir(), func() {
+			path := filepath.Join(s.AgentDir(), piruntime.ModelsFileName)
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			edit(path)
+		})
+	}
+	tests := []struct {
+		name  string
+		edit  func(t *testing.T, s piruntime.Slot)
+		check func(s piruntime.Slot, toolsDir string) error
+	}{
+		{"other bytes", func(t *testing.T, s piruntime.Slot) {
+			replace(t, s, func(path string) {
+				writeMode(t, path, strings.Replace(string(want), `"input": 3`, `"input": 0.000003`, 1), 0o444)
+			})
+		}, nil},
+		{"the same bytes and one more", func(t *testing.T, s piruntime.Slot) {
+			replace(t, s, func(path string) { writeMode(t, path, string(want)+" ", 0o444) })
+		}, nil},
+		{"a writable file", func(t *testing.T, s piruntime.Slot) {
+			replace(t, s, func(path string) { writeMode(t, path, string(want), 0o644) })
+		}, nil},
+		{"a link to the same bytes", func(t *testing.T, s piruntime.Slot) {
+			elsewhere := filepath.Join(filepath.Dir(s.Dir), "models-elsewhere.json")
+			writeMode(t, elsewhere, string(want), 0o444)
+			replace(t, s, func(path string) {
+				if err := os.Symlink(elsewhere, path); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}, nil},
+		{"no file", func(t *testing.T, s piruntime.Slot) { replace(t, s, func(string) {}) }, nil},
+		{"another owner", nil, func(s piruntime.Slot, _ string) error {
+			other := testOwnership()
+			other.RootUID++
+			return checkModelsFile(filepath.Join(s.AgentDir(), piruntime.ModelsFileName), want, other)
+		}},
+		{"a file when none was written", nil, func(s piruntime.Slot, toolsDir string) error {
+			return checkAgentDir(s, toolsDir, testOwnership(), nil)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			afterSlotPrepared = func(piruntime.Slot) {}
+			s := piruntime.SlotIn(f.procDir, 0)
+			if err := PrepareSlot(s, f.toolsDir, testOwnership(), testModels()); err != nil {
+				t.Fatal(err)
+			}
+			if tt.edit != nil {
+				tt.edit(t, s)
+			}
+			check := tt.check
+			if check == nil {
+				check = func(s piruntime.Slot, toolsDir string) error {
+					return checkAgentDir(s, toolsDir, testOwnership(), want)
+				}
+			}
+			if err := check(s, f.toolsDir); !errors.Is(err, ErrFileCheck) {
+				t.Errorf("check = %v, want ErrFileCheck", err)
+			}
+		})
 	}
 }

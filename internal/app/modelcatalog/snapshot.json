@@ -6,6 +6,7 @@
   },
   "providers": [
     {
+      "api": "anthropic-messages",
       "id": "anthropic",
       "models": [
         {
@@ -370,6 +371,7 @@
       ]
     },
     {
+      "api": "google-generative-ai",
       "id": "google",
       "models": [
         {
@@ -884,6 +886,7 @@
       ]
     },
     {
+      "api": "openai-responses",
       "id": "openai",
       "models": [
         {

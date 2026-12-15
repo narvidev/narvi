@@ -1715,7 +1715,7 @@ func TestSessionTurnsRoundTrip(t *testing.T) {
 	}
 }
 
-// TestAddedModelRoundTrip (technical plan §45.3, contracts 1.44.0): a
+// TestAddedModelRoundTrip (technical plan §45.3, contracts 1.45.0): a
 // model added in Settings awaiting a second administrator, one confirmed
 // and retired, the list carrying both, and every write's request body,
 // each through the schema and back; and the schema refuses an id with a

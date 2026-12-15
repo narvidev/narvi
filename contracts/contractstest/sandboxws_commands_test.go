@@ -2,6 +2,7 @@ package contractstest
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
@@ -178,6 +179,79 @@ func TestSandboxCommandsRoundTrip(t *testing.T) {
 			t.Fatal("expected a checkout naming no repo to fail validation, got nil error")
 		}
 	})
+}
+
+// TestPrompt_ModelsRoundTrip: a prompt carrying the models added in
+// Settings (technical plan §45.3) round-trips, two providers and
+// every key; a prompt without them carries no key, byte for byte what an
+// older control plane sends; the schema refuses an empty set, a provider
+// outside the three, a level pi does not have, a missing key, and any key
+// beyond the closed entry, a key, header or base URL among them.
+func TestPrompt_ModelsRoundTrip(t *testing.T) {
+	sch := compileSchema(t, "sandbox-ws/v1/commands.schema.json", "")
+	model, effort := "anthropic/claude-next-2", "high"
+	cmd := sandboxws.Prompt{
+		Type:      "prompt",
+		MessageId: "m1m",
+		SessionId: testSessionID,
+		Gen:       3,
+		Text:      "fix the failing test",
+		Model:     &model,
+		Effort:    &effort,
+		ScmName:   "Ada Lovelace",
+		ScmEmail:  "ada@example.com",
+		Models: []sandboxws.ModelsFileEntry{
+			{
+				Provider: sandboxws.ModelsFileEntryProviderAnthropic, Id: "claude-next-2", Name: "Claude Next 2",
+				Efforts: []sandboxws.ModelsFileEntryEffortsElem{
+					sandboxws.ModelsFileEntryEffortsElemLow, sandboxws.ModelsFileEntryEffortsElemHigh, sandboxws.ModelsFileEntryEffortsElemXhigh,
+				},
+				DefaultLevel:  sandboxws.ModelsFileEntryDefaultLevelHigh,
+				ContextWindow: 1_000_000,
+				Cost:          sandboxws.ModelsFileEntryCost{Input: 3, Output: 15, CacheRead: 0.3, CacheWrite: 3.75},
+			},
+			{
+				Provider: sandboxws.ModelsFileEntryProviderOpenai, Id: "gpt-next-mini", Name: "",
+				Efforts:       []sandboxws.ModelsFileEntryEffortsElem{sandboxws.ModelsFileEntryEffortsElemOff},
+				DefaultLevel:  sandboxws.ModelsFileEntryDefaultLevelOff,
+				ContextWindow: 400_000,
+				Cost:          sandboxws.ModelsFileEntryCost{Input: 0.25, Output: 2},
+			},
+		},
+	}
+	roundTrip(t, sch, cmd)
+
+	without := cmd
+	without.Models = nil
+	data, err := json.Marshal(without)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), `"models"`) {
+		t.Errorf("a prompt with no models marshals as %s, want no models key", data)
+	}
+
+	entry := `{"provider":"anthropic","id":"claude-next-2","name":"","efforts":["high"],"defaultLevel":"high","contextWindow":200000,"cost":{"input":3,"output":15,"cacheRead":0,"cacheWrite":0}}`
+	for _, tc := range []struct{ name, models string }{
+		{"an empty set", `[]`},
+		{"a provider outside the three", strings.Replace(`[`+entry+`]`, `"anthropic"`, `"otherlab"`, 1)},
+		{"a level pi does not have", strings.Replace(`[`+entry+`]`, `"efforts":["high"]`, `"efforts":["ultra"]`, 1)},
+		{"no level", strings.Replace(`[`+entry+`]`, `"efforts":["high"]`, `"efforts":[]`, 1)},
+		{"an id with a slash", strings.Replace(`[`+entry+`]`, `"claude-next-2"`, `"claude/next"`, 1)},
+		{"a context window below 1024", strings.Replace(`[`+entry+`]`, `200000`, `1000`, 1)},
+		{"a negative price", strings.Replace(`[`+entry+`]`, `"cacheRead":0`, `"cacheRead":-1`, 1)},
+		{"no cost", strings.Replace(`[`+entry+`]`, `,"cost":{"input":3,"output":15,"cacheRead":0,"cacheWrite":0}`, ``, 1)},
+		{"an apiKey", strings.Replace(`[`+entry+`]`, `"name":""`, `"name":"","apiKey":"!cat /etc/passwd"`, 1)},
+		{"headers", strings.Replace(`[`+entry+`]`, `"name":""`, `"name":"","headers":{"x-key":"$SECRET"}`, 1)},
+		{"a base URL", strings.Replace(`[`+entry+`]`, `"name":""`, `"name":"","baseUrl":"https://example.com"`, 1)},
+		{"an api", strings.Replace(`[`+entry+`]`, `"name":""`, `"name":"","api":"openai-completions"`, 1)},
+		{"a tier", strings.Replace(`[`+entry+`]`, `"cacheWrite":0}`, `"cacheWrite":0,"tiers":[]}`, 1)},
+	} {
+		payload := []byte(`{"type":"prompt","messageId":"m1n","sessionId":"` + testSessionID + `","gen":3,"text":"t","model":null,"effort":null,"scmName":"A","scmEmail":"a@example.com","models":` + tc.models + `}`)
+		if err := validateJSON(t, sch, payload); err == nil {
+			t.Errorf("%s: the schema accepts %s", tc.name, payload)
+		}
+	}
 }
 
 func TestSandboxCommandsRejectUnknownType(t *testing.T) {

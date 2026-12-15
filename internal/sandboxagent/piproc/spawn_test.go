@@ -202,12 +202,24 @@ func TestHelperFakePi(t *testing.T) {
 			}
 			resp["data"] = data
 		case "set_model":
-			if cmd["modelId"] == "no-such-model" {
+			switch cmd["modelId"] {
+			case "no-such-model":
 				resp["success"], resp["error"] = false, "Model not found: no-such-model"
-				break
+				reply(resp)
+				continue
+			case "unanswered-model":
+				// pi never answers: the command's timeout ends the wait.
+				continue
+			case "dying-model":
+				// pi dies mid-command: its stream ends.
+				os.Exit(0)
 			}
 			provider, _ = cmd["provider"].(string)
 			model, _ = cmd["modelId"].(string)
+			if model == "elsewhere-model" {
+				// pi reports success and holds another model.
+				model = "claude-haiku-4-5"
+			}
 			resp["data"] = map[string]any{"provider": provider, "id": model}
 		case "set_thinking_level":
 			level, _ = cmd["level"].(string)
@@ -391,17 +403,26 @@ func TestSpawn_NotReady(t *testing.T) {
 
 // TestSetModel: a model change holds only when get_state reads back the
 // provider, model and level asked for; set_thinking_level's success alone
-// is not trusted.
+// is not trusted. A refusal wraps ErrModelRefused when pi refuses or does
+// not hold the model, ErrEffortNotApplied when only the level differs; a
+// failure that is no refusal of pi's (its stream ends, a command goes
+// unanswered) wraps neither.
 func TestSetModel(t *testing.T) {
 	tests := []struct {
 		name, provider, model, level string
 		want                         string
+		// refusal is the refusal the error wraps, nil for a failure that
+		// is no refusal of pi's.
+		refusal error
 	}{
-		{"held", "anthropic", "claude-haiku-4-5", "high", ""},
-		{"the catalogue's default level", "anthropic", "claude-haiku-4-5", "", ""},
-		{"a level the model lacks", "anthropic", "claude-haiku-4-5", "max", "holds anthropic/claude-haiku-4-5@high"},
-		{"a model pi does not know", "anthropic", "no-such-model", "high", "Model not found"},
-		{"no level for a model outside the catalogue", "anthropic", "no-such-model", "", "not in pi's catalogue"},
+		{"held", "anthropic", "claude-haiku-4-5", "high", "", nil},
+		{"the catalogue's default level", "anthropic", "claude-haiku-4-5", "", "", nil},
+		{"a level the model lacks", "anthropic", "claude-haiku-4-5", "max", "holds anthropic/claude-haiku-4-5@high", ErrEffortNotApplied},
+		{"a model pi does not know", "anthropic", "no-such-model", "high", "Model not found", ErrModelRefused},
+		{"no level for a model outside the catalogue", "anthropic", "no-such-model", "", "not in pi's catalogue", ErrModelRefused},
+		{"another model held after set_model", "anthropic", "elsewhere-model", "high", "holds anthropic/claude-haiku-4-5@high", ErrModelRefused},
+		{"pi's stream ending during set_model", "anthropic", "dying-model", "high", "RPC stream ended", nil},
+		{"set_model unanswered", "anthropic", "unanswered-model", "high", "no answer", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -409,6 +430,11 @@ func TestSetModel(t *testing.T) {
 			p, _, _, err := spawnFake(t, f, "", nil)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tt.model == "unanswered-model" {
+				// A command pi never answers ends at the RPC command
+				// timeout, shortened once pi is up.
+				p.timeouts.RPCCommand = 300 * time.Millisecond
 			}
 			err = p.SetModel(context.Background(), tt.provider, tt.model, tt.level)
 			if tt.want == "" {
@@ -426,6 +452,11 @@ func TestSetModel(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("SetModel = %v, want an error naming %q", err, tt.want)
+			}
+			for _, refusal := range []error{ErrModelRefused, ErrEffortNotApplied} {
+				if errors.Is(err, refusal) != (refusal == tt.refusal) {
+					t.Errorf("SetModel = %v: errors.Is(%v) = %v, want it to wrap %v alone", err, refusal, errors.Is(err, refusal), tt.refusal)
+				}
 			}
 		})
 	}

@@ -45,7 +45,7 @@ func TestPiLive_AdapterPlanAndBuildTurns(t *testing.T) {
 			if model == "" {
 				model = c.defaultModel
 			}
-			if !priced(c.provider, model) {
+			if !priced(c.provider, model, nil) {
 				t.Fatalf("%s/%s is not a priced model in pi's generated catalogue", c.provider, model)
 			}
 			a, work := liveAdapter(t, c.provider+"/"+model, piruntime.APIKey{Provider: c.provider, Key: key})

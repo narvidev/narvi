@@ -138,9 +138,13 @@ type PiSource struct {
 	DataGeneratedAt string `json:"dataGeneratedAt"`
 }
 
-// PiProvider is one provider and its models, sorted by id.
+// PiProvider is one provider and its models, sorted by id. API is the one
+// API pi serves every chat model of the provider through
+// ("anthropic-messages", "google-generative-ai", "openai-responses"): the
+// api a models-file entry for a model added in Settings names (technical plan §45.3).
 type PiProvider struct {
 	ID     string    `json:"id"`
+	API    string    `json:"api"`
 	Models []PiModel `json:"models"`
 }
 
@@ -200,7 +204,7 @@ func mustParsePiSnapshot() PiCatalogue {
 func PiCatalog() PiCatalogue {
 	out := PiCatalogue{Source: piParsed.Source, Providers: make([]PiProvider, len(piParsed.Providers))}
 	for i, p := range piParsed.Providers {
-		out.Providers[i] = PiProvider{ID: p.ID, Models: make([]PiModel, len(p.Models))}
+		out.Providers[i] = PiProvider{ID: p.ID, API: p.API, Models: make([]PiModel, len(p.Models))}
 		for j, m := range p.Models {
 			out.Providers[i].Models[j] = copyPiModel(m)
 		}
@@ -264,6 +268,18 @@ func PiDefaultLevel(provider, id string) (level string, ok bool) {
 			if m.ID == id {
 				return m.DefaultLevel, true
 			}
+		}
+	}
+	return "", false
+}
+
+// PiProviderAPI returns the API pi serves provider's chat models through,
+// as the generated catalogue records it; ok is false for a provider it
+// does not hold.
+func PiProviderAPI(provider string) (api string, ok bool) {
+	for _, p := range piParsed.Providers {
+		if p.ID == provider {
+			return p.API, true
 		}
 	}
 	return "", false
