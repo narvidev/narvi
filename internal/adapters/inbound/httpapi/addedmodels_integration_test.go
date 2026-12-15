@@ -15,10 +15,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/inbound/httpapi"
@@ -614,5 +618,142 @@ func TestAddedModels_Lifecycle(t *testing.T) {
 	}
 	if status, _, _ := doAddedModel(t, rig, http.MethodPost, path+"/restore", "", token); status != http.StatusConflict {
 		t.Fatalf("restoring a model that is not retired: %d, want 409", status)
+	}
+}
+
+// sendAddedModel is doAddedModel for a goroutine other than the test's: it
+// returns the status, or the error, and never fails the test itself.
+func sendAddedModel(rig testRig, method, path, body, token string) (int, error) {
+	req, err := http.NewRequest(method, rig.server.URL+path, strings.NewReader(body))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(&http.Cookie{Name: platform.AuthSessionCookieName, Value: token})
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode, nil
+}
+
+// TestAddedModelWrites_ConcurrentWritesAtOneRevision: two writes naming the
+// same revision race for one row. The row lock each write takes before it
+// reads the row serialises them: the first commits, and the second reads
+// the revision the first left and is refused 409 -- never two successes
+// with one write lost and both audited. A third transaction holds the
+// row's lock until both requests wait on a lock over the table
+// (pg_stat_activity), so the race is forced every time, with no sleep.
+func TestAddedModelWrites_ConcurrentWritesAtOneRevision(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		prices string // the model's prices when added
+		action string
+		method string
+		path   string // after /api/models/added/<id>
+		bodies [2]string
+	}{
+		{
+			name: "two edits", prices: inBandPrices, action: "added_model.update", method: http.MethodPut,
+			bodies: [2]string{
+				string(updateBody(1, "Claude Next", `{"input":3,"output":10,"cacheRead":0.25,"cacheWrite":3}`)),
+				string(updateBody(1, "Claude Next", `{"input":4,"output":10,"cacheRead":0.25,"cacheWrite":3}`)),
+			},
+		},
+		{
+			name: "two confirmations", prices: outOfBandPrices, action: "added_model.confirm_prices", method: http.MethodPost, path: "/confirm-prices",
+			bodies: [2]string{`{"revision":1}`, `{"revision":1}`},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newTestRig(t)
+			ctx := context.Background()
+			_, ownerToken := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleAdmin)
+			var admins [2]sqlcgen.User
+			var tokens [2]string
+			for i := range admins {
+				admins[i], tokens[i] = createUserWithRole(ctx, t, rig, sqlcgen.UserRoleAdmin)
+			}
+			m := addModel(t, rig, ownerToken, "claude-next-1", tc.prices)
+
+			_, connStr := httpapi.IntegrationTestPoolAndConnStr(t)
+			cfg, err := pgxpool.ParseConfig(connStr)
+			if err != nil {
+				t.Fatalf("parse pool config: %v", err)
+			}
+			cfg.MaxConns = 2
+			side, err := pgxpool.NewWithConfig(ctx, cfg)
+			if err != nil {
+				t.Fatalf("open the side pool: %v", err)
+			}
+			t.Cleanup(side.Close)
+
+			lock, err := side.Begin(ctx)
+			if err != nil {
+				t.Fatalf("begin the lock holder: %v", err)
+			}
+			defer func() { _ = lock.Rollback(context.Background()) }()
+			var blocker int32
+			if err := lock.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&blocker); err != nil {
+				t.Fatalf("read the lock holder's pid: %v", err)
+			}
+			if _, err := lock.Exec(ctx, `SELECT 1 FROM added_models WHERE id = $1 FOR UPDATE`, m.Id); err != nil {
+				t.Fatalf("hold the row's lock: %v", err)
+			}
+
+			var statuses [2]int
+			var g errgroup.Group
+			for i := range statuses {
+				g.Go(func() error {
+					status, err := sendAddedModel(rig, tc.method, "/api/models/added/"+m.Id+tc.path, tc.bodies[i], tokens[i])
+					statuses[i] = status
+					return err
+				})
+			}
+
+			waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			for waiting := 0; waiting < 2; {
+				// The first write waits on the holder's transaction, the
+				// second on the row's tuple lock the first one took, so
+				// pg_blocking_pids names the holder for the first alone:
+				// count every backend waiting on a lock over this table.
+				if err := side.QueryRow(waitCtx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> $1 AND wait_event_type = 'Lock' AND query ILIKE '%added_models%'`, blocker).Scan(&waiting); err != nil {
+					_ = lock.Rollback(ctx)
+					_ = g.Wait()
+					t.Fatalf("wait for both writes to queue behind the lock: %v (statuses %v)", err, statuses)
+				}
+			}
+			if err := lock.Rollback(ctx); err != nil {
+				t.Fatalf("release the lock: %v", err)
+			}
+			if err := g.Wait(); err != nil {
+				t.Fatalf("send the writes: %v", err)
+			}
+
+			winner := slices.Index(statuses[:], http.StatusOK)
+			if winner < 0 || statuses[1-winner] != http.StatusConflict {
+				t.Fatalf("statuses %v, want one 200 and one 409", statuses)
+			}
+			var list restdtos.AddedModelList
+			rig.doJSON(t, http.MethodGet, "/api/models/added", nil, &list, ownerToken)
+			got := list.Models[0]
+			switch tc.action {
+			case "added_model.update":
+				if want := []float64{3, 4}[winner]; got.Revision != 2 || got.Prices.Input != want || got.PricesSetByUserId != admins[winner].ID.String() {
+					t.Fatalf("after the race: %+v, want revision 2 with the winner's input %v, set by the winner", got, want)
+				}
+			default:
+				if got.Revision != 1 || strOf(got.PriceConfirmedByUserId) != admins[winner].ID.String() {
+					t.Fatalf("after the race: %+v, want revision 1 confirmed by the winner", got)
+				}
+			}
+			details, actors := addedModelAuditRows(ctx, t, rig, tc.action, m.Id)
+			if len(details) != 1 || actors[0] != admins[winner].ID {
+				t.Fatalf("%s rows = %v by %v, want the winner's alone", tc.action, details, actors)
+			}
+		})
 	}
 }
