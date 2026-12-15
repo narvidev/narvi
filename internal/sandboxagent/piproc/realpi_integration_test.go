@@ -800,21 +800,28 @@ func TestRealPi_SecretsReachCommandsOnly(t *testing.T) {
 }
 
 // TestRealPi_EffortIsConfirmed: a level the model lacks, which pi moves to
-// another and reports as set, is refused; a level it has holds.
+// another and reports as set, is refused as an effort not applied; a level
+// it has holds; a model pi does not know is refused as a model, by pi or,
+// with no level named, before anything is sent.
 func TestRealPi_EffortIsConfirmed(t *testing.T) {
 	fake := pitest.NewAnthropic(t, nil)
 	_, cfg := realSetup(t, fake, "sk-ant-effort")
 	p := spawnReal(t, cfg, newEventLog())
 	var mismatch *ModelMismatchError
-	if err := p.SetModel(context.Background(), "anthropic", pitest.RealModel, "max"); !errors.As(err, &mismatch) {
-		t.Errorf("SetModel(max on %s) = %v, want a *ModelMismatchError", pitest.RealModel, err)
+	err := p.SetModel(context.Background(), "anthropic", pitest.RealModel, "max")
+	if !errors.As(err, &mismatch) || !errors.Is(err, ErrEffortNotApplied) || errors.Is(err, ErrModelRefused) {
+		t.Errorf("SetModel(max on %s) = %v, want a *ModelMismatchError wrapping ErrEffortNotApplied alone", pitest.RealModel, err)
 	}
 	if err := p.SetModel(context.Background(), "anthropic", pitest.RealModel, "high"); err != nil {
 		t.Errorf("SetModel(high on %s) = %v", pitest.RealModel, err)
 	}
 	var rpcErr *RPCError
-	if err := p.SetModel(context.Background(), "anthropic", "claude-no-such-model", "high"); !errors.As(err, &rpcErr) {
-		t.Errorf("SetModel(an unknown model) = %v, want pi's refusal", err)
+	err = p.SetModel(context.Background(), "anthropic", "claude-no-such-model", "high")
+	if !errors.As(err, &rpcErr) || !errors.Is(err, ErrModelRefused) || errors.Is(err, ErrEffortNotApplied) {
+		t.Errorf("SetModel(an unknown model) = %v, want pi's refusal wrapping ErrModelRefused alone", err)
+	}
+	if err := p.SetModel(context.Background(), "anthropic", "claude-no-such-model", ""); !errors.Is(err, ErrModelRefused) {
+		t.Errorf("SetModel(an unknown model, no level) = %v, want ErrModelRefused", err)
 	}
 }
 

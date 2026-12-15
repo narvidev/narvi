@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -82,6 +83,11 @@ type Config struct {
 	ToolsDir string
 	// Ownership is who owns the files pi depends on.
 	Ownership Ownership
+	// Models are the models added in Settings declared to pi through the
+	// models file of its slot's agent directory (technical plan §45.3), which PrepareSlot
+	// writes when there is one at least; SetModel reads a declared model's
+	// default level from its entry.
+	Models []piruntime.ModelEntry
 	// Credential is the runtime's uid and gid (§30.5); nil runs pi as the
 	// sandbox agent's own user, as only a test does. pi's reaper runs as
 	// the sandbox agent's user and drops to it for pi alone.
@@ -137,6 +143,8 @@ type Process struct {
 	timeouts Timeouts
 	mode     piruntime.Mode
 	slot     piruntime.Slot
+	// models are the models its models file declares.
+	models []piruntime.ModelEntry
 
 	reportMu sync.Mutex
 	report   reaperReport
@@ -196,7 +204,7 @@ func spawnIn(ctx context.Context, sup *supervisor.Supervisor, cfg Config, slot p
 	if err := prepareSessionDir(cfg.Profile.SessionDir, own); err != nil {
 		return nil, err
 	}
-	if err := PrepareSlot(slot, cfg.ToolsDir, own); err != nil {
+	if err := PrepareSlot(slot, cfg.ToolsDir, own, cfg.Models); err != nil {
 		return nil, err
 	}
 	afterSpawnReset(cfg)
@@ -209,6 +217,7 @@ func spawnIn(ctx context.Context, sup *supervisor.Supervisor, cfg Config, slot p
 		return nil, err
 	}
 	p.slot = slot
+	p.models = slices.Clone(cfg.Models)
 	readyCtx, cancel := context.WithTimeout(ctx, cfg.Timeouts.Readiness)
 	defer cancel()
 	state, err := p.state(readyCtx)
@@ -407,48 +416,101 @@ func (p *Process) state(ctx context.Context) (State, error) {
 	return s, nil
 }
 
+// The two refusals SetModel's errors wrap, so a caller tells a model pi
+// refused from an effort it did not apply without reading a message, and
+// either from a failure that is no refusal of pi's (its stream ended, the
+// context, a command's timeout), which wraps neither.
+var (
+	// ErrModelRefused: pi refused set_model, or holds another model after
+	// it, or the model is in neither pi's catalogue nor the process's
+	// models file and no level was named.
+	ErrModelRefused = errors.New("piproc: pi refused the model")
+	// ErrEffortNotApplied: pi took the model but refused
+	// set_thinking_level, or holds another level after it (pi moves a
+	// level the model does not offer to one it does, and reports success).
+	ErrEffortNotApplied = errors.New("piproc: pi did not apply the effort")
+)
+
 // ModelMismatchError is a model or effort change pi accepted but does not
 // hold: set_thinking_level moves an unsupported level to a supported one
-// and still reports success.
+// and still reports success. It wraps ErrModelRefused when pi holds
+// another model, ErrEffortNotApplied when only the level differs.
 type ModelMismatchError struct {
 	// Want and Got are "provider/model@level".
 	Want, Got string
+	// refusal is the refusal it wraps.
+	refusal error
 }
 
 func (e *ModelMismatchError) Error() string {
 	return fmt.Sprintf("piproc: pi holds %s after selecting %s", e.Got, e.Want)
 }
 
+// Unwrap returns ErrModelRefused or ErrEffortNotApplied.
+func (e *ModelMismatchError) Unwrap() error { return e.refusal }
+
 // SetModel selects provider/modelID at level: set_model, then
 // set_thinking_level, then get_state, refusing on any refusal or on any
 // difference between what was asked and what pi holds. An empty level is
-// the model's default level in pi's catalogue; a model not in it then is
-// refused before anything is sent.
+// the model's default level: pi's catalogue's, or, for a model the
+// process's models file declares, its entry's; a model in neither is then
+// refused before anything is sent. Every refusal wraps ErrModelRefused or
+// ErrEffortNotApplied.
 func (p *Process) SetModel(ctx context.Context, provider, modelID, level string) error {
 	if level == "" {
-		l, ok := modelcatalog.PiDefaultLevel(provider, modelID)
+		l, ok := p.defaultLevel(provider, modelID)
 		if !ok {
-			return fmt.Errorf("piproc: %s/%s is not in pi's catalogue and no level was named", provider, modelID)
+			return fmt.Errorf("%w: %s/%s is not in pi's catalogue or in its models file, and no level was named", ErrModelRefused, provider, modelID)
 		}
 		level = l
 	}
 	if _, err := p.Call(ctx, map[string]any{"type": "set_model", "provider": provider, "modelId": modelID}); err != nil {
-		return err
+		return refusedAs(ErrModelRefused, err)
 	}
 	if _, err := p.Call(ctx, map[string]any{"type": "set_thinking_level", "level": level}); err != nil {
-		return err
+		return refusedAs(ErrEffortNotApplied, err)
 	}
 	s, err := p.State(ctx)
 	if err != nil {
 		return err
 	}
 	if s.Provider != provider || s.ModelID != modelID || s.ThinkingLevel != level {
+		refusal := ErrEffortNotApplied
+		if s.Provider != provider || s.ModelID != modelID {
+			refusal = ErrModelRefused
+		}
 		return &ModelMismatchError{
-			Want: provider + "/" + modelID + "@" + level,
-			Got:  s.Provider + "/" + s.ModelID + "@" + s.ThinkingLevel,
+			Want:    provider + "/" + modelID + "@" + level,
+			Got:     s.Provider + "/" + s.ModelID + "@" + s.ThinkingLevel,
+			refusal: refusal,
 		}
 	}
 	return nil
+}
+
+// refusedAs wraps err in refusal when it is pi's own refusal of the
+// command, an *RPCError, and returns it unchanged otherwise.
+func refusedAs(refusal, err error) error {
+	var rpcErr *RPCError
+	if errors.As(err, &rpcErr) {
+		return fmt.Errorf("%w: %w", refusal, err)
+	}
+	return err
+}
+
+// defaultLevel is the level provider/modelID runs at when a turn names
+// none: pi's catalogue's for a model it lists, the models file's entry's
+// for one the process declares.
+func (p *Process) defaultLevel(provider, modelID string) (string, bool) {
+	if l, ok := modelcatalog.PiDefaultLevel(provider, modelID); ok {
+		return l, true
+	}
+	for _, m := range p.models {
+		if m.Provider == provider && m.ID == modelID {
+			return m.DefaultLevel, true
+		}
+	}
+	return "", false
 }
 
 // Stop ends pi through its reaper and returns once the reaper has exited,

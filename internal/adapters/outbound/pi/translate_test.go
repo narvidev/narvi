@@ -254,7 +254,7 @@ func TestStepFinish_UnpricedRules(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			unreported := tc.unreported || endedWithoutUsage(tc.stop, tc.u)
-			got := stepCost(tc.u, tc.provider, tc.model, unreported)
+			got := stepCost(tc.u, tc.provider, tc.model, unreported, nil)
 			switch {
 			case tc.want == nil && got.Usd != nil:
 				t.Errorf("usd = %v, want null", *got.Usd)

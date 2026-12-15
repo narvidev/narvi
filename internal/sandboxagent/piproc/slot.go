@@ -1,13 +1,16 @@
 package piproc
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
 
 	"github.com/narvidev/narvi/piruntime"
 )
@@ -56,32 +59,62 @@ const (
 	// agentDirMode is the agent directory and its bin/: anyone may read
 	// and enter them, nobody may write them.
 	agentDirMode fs.FileMode = 0o555
+	// modelsFileMode is the models file: anyone may read it, nobody may
+	// write it.
+	modelsFileMode fs.FileMode = 0o444
 )
 
-// The entries of a slot's agent directory, and of its bin/.
+// The entries of a slot's agent directory, and of its bin/. The agent
+// directory also holds piruntime.ModelsFileName when the spawn declares
+// models (agentDirEntriesFor).
 var (
 	agentDirEntries = []string{authFileName, "bin"}
 	agentBinEntries = []string{"fd", "rg"}
 )
 
+// maxModelsFileBytes bounds what checkAgentDir reads of a models file: far
+// above any file ModelsFile writes for the models one deployment adds.
+const maxModelsFileBytes = 4 << 20
+
+// agentDirEntriesFor is what the agent directory holds, sorted: models.json
+// beside auth.json and bin/ exactly when a models file was written.
+func agentDirEntriesFor(modelsFile []byte) []string {
+	if modelsFile == nil {
+		return agentDirEntries
+	}
+	entries := append(slices.Clone(agentDirEntries), piruntime.ModelsFileName)
+	slices.Sort(entries)
+	return entries
+}
+
 // afterSlotPrepared runs once PrepareSlot has laid out and checked a slot,
-// before anything starts in it. A test replaces it to add the models.json
-// that names its fake provider, or to plant what a command could have left
-// there; it does nothing otherwise.
+// before anything starts in it. A test replaces it to point the providers
+// of the models.json at its fake, or to plant what a command could have
+// left there; it does nothing otherwise.
 var afterSlotPrepared = func(piruntime.Slot) {}
 
 // PrepareSlot lays slot out afresh for a spawn (piruntime.Slot's doc): the
 // slot directory recreated root's, its agent directory holding exactly
-// bin/rg and bin/fd, symlinks to toolsDir's, and auth.json, a symlink to
-// the slot's auth file, reset to {} in a directory the runtime's user
-// owns; pi's own HOME empty, root's and read-only; its TMPDIR empty and
-// the runtime user's. Nothing a previous process in the slot, or a
-// command it ran, left there survives. The slot's parent is created
-// root's if missing, and must then be a directory only root can write,
-// whose own parent is too.
-func PrepareSlot(slot piruntime.Slot, toolsDir string, own Ownership) error {
+// bin/rg and bin/fd, symlinks to toolsDir's, auth.json, a symlink to the
+// slot's auth file, reset to {} in a directory the runtime's user owns,
+// and, when models is not empty, models.json, piruntime.ModelsFile's
+// bytes for them, root's and read-only (technical plan §45.3); pi's own HOME empty,
+// root's and read-only; its TMPDIR empty and the runtime user's. Nothing a
+// previous process in the slot, or a command it ran, left there survives.
+// The slot's parent is created root's if missing, and must then be a
+// directory only root can write, whose own parent is too. A set of models
+// ModelsFile refuses refuses the slot before anything is laid out.
+func PrepareSlot(slot piruntime.Slot, toolsDir string, own Ownership, models []piruntime.ModelEntry) error {
 	if !filepath.IsAbs(toolsDir) || filepath.Clean(toolsDir) != toolsDir {
 		return fmt.Errorf("%w: the tools directory %q is not a clean absolute path", ErrFileCheck, toolsDir)
+	}
+	var modelsFile []byte
+	if len(models) > 0 {
+		data, err := piruntime.ModelsFile(models)
+		if err != nil {
+			return fmt.Errorf("piproc: prepare slot %s: %w", slot.Dir, err)
+		}
+		modelsFile = data
 	}
 	if err := ensureRootDir(filepath.Dir(slot.Dir), own); err != nil {
 		return err
@@ -101,7 +134,7 @@ func PrepareSlot(slot piruntime.Slot, toolsDir string, own Ownership) error {
 	if err != nil {
 		return fmt.Errorf("piproc: prepare slot %s: %w", slot.Dir, err)
 	}
-	if err := layAgentDir(slot, toolsDir, own); err != nil {
+	if err := layAgentDir(slot, toolsDir, own, modelsFile); err != nil {
 		return err
 	}
 	if err := resetAuth(slot.AuthDir(), own); err != nil {
@@ -113,7 +146,7 @@ func PrepareSlot(slot piruntime.Slot, toolsDir string, own Ownership) error {
 	if err := resetPiTmp(slot.Tmp(), own); err != nil {
 		return err
 	}
-	if err := checkAgentDir(slot, toolsDir, own); err != nil {
+	if err := checkAgentDir(slot, toolsDir, own, modelsFile); err != nil {
 		return err
 	}
 	afterSlotPrepared(slot)
@@ -172,9 +205,10 @@ func ensureRootDir(dir string, own Ownership) error {
 
 // layAgentDir makes slot's agent directory, which recreateRootDir's caller
 // has just emptied the slot of: bin/rg and bin/fd linking to toolsDir's,
-// auth.json linking to the slot's auth file, everything root's, the two
-// directories read-only once filled.
-func layAgentDir(slot piruntime.Slot, toolsDir string, own Ownership) error {
+// auth.json linking to the slot's auth file, models.json holding
+// modelsFile when it is not nil, everything root's, the two directories
+// and the file read-only once filled.
+func layAgentDir(slot piruntime.Slot, toolsDir string, own Ownership, modelsFile []byte) error {
 	agent := slot.AgentDir()
 	bin := filepath.Join(agent, "bin")
 	steps := []func() error{
@@ -183,6 +217,11 @@ func layAgentDir(slot piruntime.Slot, toolsDir string, own Ownership) error {
 		func() error { return os.Symlink(filepath.Join(toolsDir, "rg"), filepath.Join(bin, "rg")) },
 		func() error { return os.Symlink(filepath.Join(toolsDir, "fd"), filepath.Join(bin, "fd")) },
 		func() error { return os.Symlink(slot.AuthPath(), filepath.Join(agent, authFileName)) },
+	}
+	if modelsFile != nil {
+		steps = append(steps, func() error {
+			return writeModelsFile(filepath.Join(agent, piruntime.ModelsFileName), modelsFile, own)
+		})
 	}
 	for _, link := range []string{filepath.Join(bin, "rg"), filepath.Join(bin, "fd"), filepath.Join(agent, authFileName)} {
 		steps = append(steps, func() error { return os.Lchown(link, own.RootUID, own.RuntimeGID) })
@@ -200,20 +239,42 @@ func layAgentDir(slot piruntime.Slot, toolsDir string, own Ownership) error {
 	return nil
 }
 
+// writeModelsFile writes data at path, a file that must not exist yet in
+// the agent directory being laid out: root's, read-only for everyone.
+func writeModelsFile(path string, data []byte, own Ownership) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Chown(own.RootUID, own.RuntimeGID)
+	}
+	if err == nil {
+		err = f.Chmod(modelsFileMode)
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}
+
 // checkAgentDir checks slot's agent directory is exactly what layAgentDir
 // makes: a root-owned 0555 directory holding auth.json, a root-owned
-// symlink to the slot's auth file, and bin/, a root-owned 0555 directory
-// holding rg and fd, root-owned symlinks to toolsDir's. Anything else in
-// either directory, another owner, mode or target, refuses: pi reads every
-// file its agent directory holds (settings.json, models.json, a skill)
-// as configuration.
-func checkAgentDir(slot piruntime.Slot, toolsDir string, own Ownership) error {
+// symlink to the slot's auth file, bin/, a root-owned 0555 directory
+// holding rg and fd, root-owned symlinks to toolsDir's, and, exactly when
+// modelsFile is not nil, models.json, a root-owned 0444 regular file
+// holding modelsFile byte for byte. Anything else in either directory,
+// another owner, mode, target or content, refuses: pi reads every file its
+// agent directory holds (settings.json, models.json, a skill) as
+// configuration.
+func checkAgentDir(slot piruntime.Slot, toolsDir string, own Ownership, modelsFile []byte) error {
 	agent := slot.AgentDir()
 	bin := filepath.Join(agent, "bin")
 	for _, dir := range []struct {
 		path    string
 		entries []string
-	}{{agent, agentDirEntries}, {bin, agentBinEntries}} {
+	}{{agent, agentDirEntriesFor(modelsFile)}, {bin, agentBinEntries}} {
 		info, err := os.Lstat(dir.path)
 		if err != nil {
 			return fmt.Errorf("%w: agent directory: %w", ErrFileCheck, err)
@@ -256,6 +317,40 @@ func checkAgentDir(slot piruntime.Slot, toolsDir string, own Ownership) error {
 		if err != nil || got != link.target {
 			return fmt.Errorf("%w: %s links to %q, want %s", ErrFileCheck, link.path, got, link.target)
 		}
+	}
+	if modelsFile != nil {
+		return checkModelsFile(filepath.Join(agent, piruntime.ModelsFileName), modelsFile, own)
+	}
+	return nil
+}
+
+// checkModelsFile checks path is a regular file, not a link, owned by root,
+// mode 0444, holding exactly want.
+func checkModelsFile(path string, want []byte, own Ownership) error {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrFileCheck, path, err)
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrFileCheck, path, err)
+	}
+	uid, _ := owner(info)
+	switch {
+	case !info.Mode().IsRegular():
+		return fmt.Errorf("%w: %s is not a regular file", ErrFileCheck, path)
+	case uid != own.RootUID:
+		return fmt.Errorf("%w: %s is owned by uid %d, want %d", ErrFileCheck, path, uid, own.RootUID)
+	case info.Mode().Perm() != modelsFileMode:
+		return fmt.Errorf("%w: %s has mode %o, want %o", ErrFileCheck, path, info.Mode().Perm(), modelsFileMode)
+	}
+	got, err := io.ReadAll(io.LimitReader(f, maxModelsFileBytes+1))
+	if err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrFileCheck, path, err)
+	}
+	if !bytes.Equal(got, want) {
+		return fmt.Errorf("%w: %s does not hold the models file written for this spawn", ErrFileCheck, path)
 	}
 	return nil
 }

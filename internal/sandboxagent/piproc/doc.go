@@ -21,6 +21,11 @@
 //   - The auth.json pi locks is reset to {} in a directory the runtime's
 //     user owns, before every spawn: never a credential, and nothing a
 //     previous process or command left there.
+//   - The agent directory holds exactly what PrepareSlot laid there: when
+//     the spawn declares models added in Settings (Config.Models), a
+//     models.json holding piruntime.ModelsFile's bytes for them, root's
+//     and read-only, which pi reads at start (technical plan §45.3), and nothing else
+//     pi would read as configuration.
 //   - pi's own HOME is recreated empty, root-owned and read-only: Node
 //     loads modules pi requires by bare name from ~/.node_modules, so pi
 //     never runs with the runtime's home, which the commands get back from

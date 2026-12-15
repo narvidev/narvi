@@ -396,12 +396,14 @@ func TestSetModel(t *testing.T) {
 	tests := []struct {
 		name, provider, model, level string
 		want                         string
+		// refusal is the refusal the error wraps.
+		refusal error
 	}{
-		{"held", "anthropic", "claude-haiku-4-5", "high", ""},
-		{"the catalogue's default level", "anthropic", "claude-haiku-4-5", "", ""},
-		{"a level the model lacks", "anthropic", "claude-haiku-4-5", "max", "holds anthropic/claude-haiku-4-5@high"},
-		{"a model pi does not know", "anthropic", "no-such-model", "high", "Model not found"},
-		{"no level for a model outside the catalogue", "anthropic", "no-such-model", "", "not in pi's catalogue"},
+		{"held", "anthropic", "claude-haiku-4-5", "high", "", nil},
+		{"the catalogue's default level", "anthropic", "claude-haiku-4-5", "", "", nil},
+		{"a level the model lacks", "anthropic", "claude-haiku-4-5", "max", "holds anthropic/claude-haiku-4-5@high", ErrEffortNotApplied},
+		{"a model pi does not know", "anthropic", "no-such-model", "high", "Model not found", ErrModelRefused},
+		{"no level for a model outside the catalogue", "anthropic", "no-such-model", "", "not in pi's catalogue", ErrModelRefused},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -426,6 +428,11 @@ func TestSetModel(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("SetModel = %v, want an error naming %q", err, tt.want)
+			}
+			for _, refusal := range []error{ErrModelRefused, ErrEffortNotApplied} {
+				if errors.Is(err, refusal) != (refusal == tt.refusal) {
+					t.Errorf("SetModel = %v: errors.Is(%v) = %v, want it to wrap %v alone", err, refusal, errors.Is(err, refusal), tt.refusal)
+				}
 			}
 		})
 	}

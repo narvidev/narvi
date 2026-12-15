@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
+	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/sandboxagent/piproc"
@@ -110,9 +111,13 @@ type live struct {
 	mode    piruntime.Mode
 	session string
 	keys    string
-	// apiKeys are the keys a primary was started with, which its
-	// sub-agents are started with too.
+	// models identifies the models its models file declares (modelsDigest),
+	// "" for none.
+	models string
+	// apiKeys are the keys a primary was started with, and entries the
+	// models it declares, which its sub-agents are started with too.
 	apiKeys  []piruntime.APIKey
+	entries  []piruntime.ModelEntry
 	sub      *subAgent
 	events   chan queued
 	consumed chan struct{}
@@ -166,6 +171,12 @@ func (a *Adapter) RuntimeName() string { return RuntimeName }
 
 // RuntimeVersion is the pinned pi version the preflight confirmed.
 func (a *Adapter) RuntimeVersion() string { return a.cfg.Pin.PiVersion }
+
+// DeclaresModelsFile reports that this adapter declares a prompt's models
+// to pi through its models file, prices their steps from them and sets
+// execution_complete's refusal (technical plan §45.3): what every ready of a sandbox
+// agent running it advertises as capabilities.modelsFile.
+func (a *Adapter) DeclaresModelsFile() bool { return true }
 
 // Capabilities implements ports.AgentRuntime: pi's row of the capability
 // table (internal/domain/agentruntime).
@@ -252,8 +263,9 @@ func (a *Adapter) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink port
 	id, idOK := conversationID((*string)(cmd.ConversationId))
 	named := cmd.ConversationId != nil && *cmd.ConversationId != ""
 	provider, model, effort, modelErr := a.turnModel(cmd)
+	entries := a.declaredModels(cmd)
 	ts := newTurnState(cmd, sink, provider, model)
-	ts.effort, ts.bounds, ts.drain = effort, a.cfg.SubAgents, a.drainSubAgents
+	ts.effort, ts.bounds, ts.drain, ts.models = effort, a.cfg.SubAgents, a.drainSubAgents, entries
 	if !idOK {
 		ts.finalize(failed(fmt.Sprintf("pi: the conversation id %q is not a session id pi accepts", id)))
 		return "", nil
@@ -286,13 +298,18 @@ func (a *Adapter) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink port
 		ts.finalize(failed(modelErr.Error()))
 		return id, nil
 	}
+	models, err := modelsDigest(entries)
+	if err != nil {
+		ts.finalize(failed(fmt.Sprintf("pi: the turn's models cannot be declared to pi: %v", err)))
+		return id, nil
+	}
 	mode := a.modeFor(cmd)
 
 	keys, err := a.cfg.APIKeys(ctx)
 	if err != nil {
 		return id, a.endEarly(ctx, ts, fmt.Sprintf("pi: the session's API keys could not be fetched: %v", err))
 	}
-	l, resolution, err := a.ensure(ctx, mode, id, keys, named)
+	l, resolution, err := a.ensure(ctx, mode, id, keys, entries, models, named)
 	if err != nil {
 		a.log.Warn("pi: could not start pi for the turn", "messageId", cmd.MessageId, "error", err)
 		return id, a.endEarly(ctx, ts, "pi: the agent process could not start; see the sandbox log")
@@ -307,7 +324,7 @@ func (a *Adapter) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink port
 		return id, nil
 	}
 	if err := l.p.SetModel(ctx, provider, model, effort); err != nil {
-		return id, a.endEarly(ctx, ts, fmt.Sprintf("pi: model %s/%s at effort %q was refused: %v", provider, model, effort, err))
+		return id, a.endRefused(ctx, ts, fmt.Sprintf("pi: model %s/%s at effort %q was refused: %v", provider, model, effort, err), refusalOf(err))
 	}
 	// A Stop during SetModel aborted an idle pi, which does nothing: it is
 	// honoured here, before the prompt is sent.
@@ -389,6 +406,78 @@ func (a *Adapter) endEarly(ctx context.Context, ts *turnState, reason string) er
 	return nil
 }
 
+// endRefused is endEarly for a turn whose model or effort pi refused:
+// failed with reason and, when pi's refusal is one the wire names,
+// refusal (technical plan §45.3), or cancelled as endEarly when ctx was cancelled
+// meanwhile.
+func (a *Adapter) endRefused(ctx context.Context, ts *turnState, reason string, refusal *sandboxws.ExecutionCompleteRefusal) error {
+	if refusal == nil || ctx.Err() != nil {
+		return a.endEarly(ctx, ts, reason)
+	}
+	out := failed(reason)
+	out.refusal = refusal
+	ts.finalize(out)
+	return nil
+}
+
+// refusalOf is the refusal a SetModel error names on the wire:
+// model_refused when pi refused the model or holds another one,
+// effort_not_applied when it took the model and not the effort, nil for a
+// failure that is no refusal of pi's (its stream ended, a timeout).
+func refusalOf(err error) *sandboxws.ExecutionCompleteRefusal {
+	var r sandboxws.ExecutionCompleteRefusal
+	switch {
+	case errors.Is(err, piproc.ErrModelRefused):
+		r = sandboxws.ExecutionCompleteRefusalModelRefused
+	case errors.Is(err, piproc.ErrEffortNotApplied):
+		r = sandboxws.ExecutionCompleteRefusalEffortNotApplied
+	default:
+		return nil
+	}
+	return &r
+}
+
+// declaredModels is the turn's models (Prompt.models) as the models file
+// declares them, nil for none. An entry the generated catalogue lists for
+// its provider is left out, the catalogue's model serving instead: a
+// control plane on another pin can send one this agent's catalogue now
+// lists, and a models-file entry must never replace a built-in model.
+func (a *Adapter) declaredModels(cmd sandboxws.Prompt) []piruntime.ModelEntry {
+	var out []piruntime.ModelEntry
+	for _, m := range cmd.Models {
+		if _, listed := modelcatalog.PiDefaultLevel(string(m.Provider), m.Id); listed {
+			a.log.Warn("pi: a declared model is in pi's generated catalogue, which serves it instead",
+				"messageId", cmd.MessageId, "model", string(m.Provider)+"/"+m.Id)
+			continue
+		}
+		levels := make([]string, len(m.Efforts))
+		for i, e := range m.Efforts {
+			levels[i] = string(e)
+		}
+		out = append(out, piruntime.ModelEntry{
+			Provider: string(m.Provider), ID: m.Id, Name: m.Name,
+			Levels: levels, DefaultLevel: string(m.DefaultLevel), ContextWindow: m.ContextWindow,
+			Prices: piruntime.ModelPrices{Input: m.Cost.Input, Output: m.Cost.Output, CacheRead: m.Cost.CacheRead, CacheWrite: m.Cost.CacheWrite},
+		})
+	}
+	return out
+}
+
+// modelsDigest identifies a set of declared models without holding them:
+// the digest of the models file they make, the same for the same set in
+// any order, "" for none. It fails for a set ModelsFile refuses.
+func modelsDigest(entries []piruntime.ModelEntry) (string, error) {
+	if len(entries) == 0 {
+		return "", nil
+	}
+	data, err := piruntime.ModelsFile(entries)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
+}
+
 // shutdownTurn ends a turn the sandbox agent's own shutdown interrupts:
 // pi is asked to abort, bounded, and the turn ends cancelled with the
 // sandbox_stopping interruption (decision 20), its unreported spend
@@ -412,10 +501,12 @@ func keysDigest(keys []piruntime.APIKey) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ensure returns a process in mode on session with keys: the live one
-// when it matches and still runs, a new one otherwise, the previous one
-// stopped, its exit confirmed, first.
-func (a *Adapter) ensure(ctx context.Context, mode piruntime.Mode, session string, keys []piruntime.APIKey, named bool) (*live, Resolution, error) {
+// ensure returns a process in mode on session with keys, declaring
+// entries (models, their digest): the live one when it matches and still
+// runs, a new one otherwise, the previous one stopped, its exit confirmed,
+// first. A changed set of models restarts pi on the same session, as new
+// keys do, so the models file pi read at start is the turn's.
+func (a *Adapter) ensure(ctx context.Context, mode piruntime.Mode, session string, keys []piruntime.APIKey, entries []piruntime.ModelEntry, models string, named bool) (*live, Resolution, error) {
 	digest := keysDigest(keys)
 	a.mu.Lock()
 	cur := a.cur
@@ -427,17 +518,19 @@ func (a *Adapter) ensure(ctx context.Context, mode piruntime.Mode, session strin
 			alive = false
 		default:
 		}
-		if alive && cur.mode == mode && cur.session == session && cur.keys == digest {
+		if alive && cur.mode == mode && cur.session == session && cur.keys == digest && cur.models == models {
 			return cur, Live, nil
 		}
 		a.log.Info("pi: replacing the agent process", "alive", alive,
-			"modeChanged", cur.mode != mode, "sessionChanged", cur.session != session, "keysChanged", cur.keys != digest)
+			"modeChanged", cur.mode != mode, "sessionChanged", cur.session != session, "keysChanged", cur.keys != digest,
+			"modelsChanged", cur.models != models)
 		a.retire(ctx, cur)
 	}
 
 	tools, _ := piruntime.ToolsFor(mode)
 	l := &live{
 		mode: mode, session: session, keys: digest, apiKeys: slices.Clone(keys),
+		models: models, entries: slices.Clone(entries),
 		events: make(chan queued, eventQueue), consumed: make(chan struct{}),
 	}
 	p, err := a.spawn(ctx, piproc.Config{
@@ -455,6 +548,7 @@ func (a *Adapter) ensure(ctx context.Context, mode piruntime.Mode, session strin
 		Slots:       a.cfg.Slots,
 		ToolsDir:    a.cfg.ToolsDir,
 		Ownership:   a.cfg.Ownership,
+		Models:      entries,
 		Credential:  a.cfg.Credential,
 		Timeouts:    a.cfg.Timeouts,
 		OnEvent:     func(raw json.RawMessage) { l.events <- queued{raw: raw} },

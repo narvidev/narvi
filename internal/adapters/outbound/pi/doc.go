@@ -12,15 +12,18 @@
 //     anything is sent, a turn needing a capability this runtime does not
 //     declare (a backstop to the dispatch refusal);
 //  3. fetches the session's API keys again, and starts a new pi process on
-//     the same session when there is none, or its mode, session or keys
-//     differ: the previous one is stopped, its exit confirmed, first. A
+//     the same session when there is none, or its mode, session, keys or
+//     declared models (the prompt's models, written to its models file,
+//     technical plan §45.3) differ: the previous one is stopped, its exit confirmed,
+//     first. A
 //     fresh process's get_state tells whether the session was resumed,
 //     new, or named but not held (pi creates a missing one silently); the
 //     resolution is logged and counted;
 //  4. selects its model and effort through set_model and
 //     set_thinking_level, confirmed by get_state (the session's default
-//     model when the turn names none, the catalogue's default level when
-//     it names no effort);
+//     model when the turn names none, the catalogue's default level, or a
+//     declared model's own, when it names no effort); a refusal ends the
+//     turn failed, its refusal model_refused or effort_not_applied;
 //  5. sends its prompt, and translates pi's events until agent_settled,
 //     never agent_end, which retries and compaction follow;
 //  6. emits every step_finish of the turn, then its one
@@ -32,7 +35,8 @@
 // message (one step_finish per assistant message_end, per successful
 // compaction, per usage entry inside a turn), never a cumulative session
 // total, so nothing is re-anchored after a resume or a replacement; an
-// unpriced or unlisted model reports usd null, never 0. Prompt-cache
+// unpriced model, or one neither the catalogue lists nor the turn
+// declares, reports usd null, never 0. Prompt-cache
 // warming is stopped by Narvi's extension; a usage entry outside a turn is
 // a breach, the process stopped, warned about and counted. pi's own
 // retries and overflow compaction stand; this adapter retries nothing, and
