@@ -1,91 +1,29 @@
-// server.ts answers the SPA's REST calls from the demo backend. Each route
-// names the endpoints.ts function whose request it answers, and its reply
-// is typed as that function's own resolved type, so a field renamed in
-// /contracts (and therefore in endpoints.ts's generated types) breaks this
-// file's typecheck rather than drifting. A request no route answers gets
-// 501 with the error body the server writes ({"error": ...}), which every
-// screen already renders as a failed request: an unfaked call is never a
-// silent empty success. ./notFakedYet.ts lists those endpoints, each with
-// its reason, and __tests__/endpointCoverage.test.ts holds the two lists
-// to every function endpoints.ts exports.
-import type * as endpoints from '../api/endpoints'
-import type { Automation, ConfirmAddedModelPricesRequest, CreateAddedModelRequest, CreateAutomationRequest, CreateTurnRequest, MergePullRequestRequest, MintUploadRequest, ModelCatalog, Member, SetAddedModelDefaultRequest, SetAutomationModelRequest, UpdateAddedModelRequest } from '@narvi/contracts/rest-dtos'
+// server.ts answers the SPA's REST calls from the demo backend: the routes
+// of sign-in, the decision inbox, sessions, models and automations here,
+// and every other screen's from its own file, all built with ./routing.ts,
+// which types each reply as its endpoints.ts function's own resolved type,
+// so a field renamed in /contracts breaks the demo's typecheck rather than
+// drifting. A request no route answers gets 501 with the error body the
+// server writes ({"error": ...}), which every screen already renders as a
+// failed request: an unfaked call is never a silent empty success.
+// ./notFakedYet.ts lists those endpoints, each with its reason, and
+// __tests__/endpointCoverage.test.ts holds the two lists to every function
+// endpoints.ts exports.
+import type { Automation, ConfirmAddedModelPricesRequest, CreateAddedModelRequest, CreateAutomationRequest, CreateSessionRequest, CreateTurnRequest, MergePullRequestRequest, MintUploadRequest, ModelCatalog, Member, SetAddedModelDefaultRequest, SetAutomationModelRequest, UpdateAddedModelRequest } from '@narvi/contracts/rest-dtos'
 
-import { demoAuthorize, FORBIDDEN_MESSAGE, type DemoAction } from './authz'
 import type { DemoBackend } from './backend'
-import { checkDraft, demoMembers, pricesOutsideBand, statusOf, type StoredModel } from './models'
+import { ACCESS_ROUTES } from './access'
+import { ANALYTICS_ROUTES } from './analytics'
+import { checkDraft, pricesOutsideBand, statusOf, type StoredModel } from './models'
+import { PLAN_ROUTES } from './plans'
+import { PLATFORM_ROUTES } from './platform'
+import { REPO_ROUTES } from './repos'
+import { REVIEW_ROUTES } from './review'
+import { SECRETS_ROUTES } from './secrets'
+import { WORKFLOW_ROUTES } from './workflows'
+import { body, caller, fail, forbidden, noContent, NOT_FAKED_STATUS, ok, route, type DemoRequest, type DemoRoute, type Reply, type RouteContext } from './routing'
 
-type EndpointModule = typeof endpoints
-
-/** EndpointName is every function endpoints.ts exports: the calls the SPA can make. */
-export type EndpointName = {
-  [K in keyof EndpointModule]: EndpointModule[K] extends (...args: never[]) => Promise<unknown> ? K : never
-}[keyof EndpointModule]
-
-type ResponseOf<E extends EndpointName> = Awaited<ReturnType<EndpointModule[E]>>
-
-export type Reply<T> = { kind: 'json'; status: number; body: T } | { kind: 'empty' } | { kind: 'error'; status: number; message: string }
-
-function ok<T>(body: T, status = 200): Reply<T> {
-  return { kind: 'json', status, body }
-}
-function noContent(): Reply<undefined> {
-  return { kind: 'empty' }
-}
-function fail(status: number, message: string): Reply<never> {
-  return { kind: 'error', status, message }
-}
-
-/** The reply to a request no route answers: what a route the server does not implement amounts to here. */
-export const NOT_FAKED_STATUS = 501
-
-export interface DemoRequest {
-  method: string
-  path: string
-  query: URLSearchParams
-  body: unknown
-}
-
-interface RouteContext {
-  backend: DemoBackend
-  /** The signed-in caller; null only on a public route. */
-  me: Member | null
-  params: Record<string, string>
-  query: URLSearchParams
-  body: unknown
-}
-
-interface DemoRoute {
-  endpoint: EndpointName
-  method: string
-  pattern: RegExp
-  isPublic: boolean
-  handle: (ctx: RouteContext) => Reply<unknown>
-}
-
-function compile(path: string): RegExp {
-  const source = path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/:([A-Za-z]+)/g, '(?<$1>[^/]+)')
-  return new RegExp(`^${source}$`)
-}
-
-function route<E extends EndpointName>(endpoint: E, method: string, path: string, handle: (ctx: RouteContext) => Reply<ResponseOf<E>>, isPublic = false): DemoRoute {
-  return { endpoint, method, pattern: compile(path), isPublic, handle }
-}
-
-/** caller is the signed-in member a non-public route runs for (dispatch answers 401 before a route runs without one). */
-function caller(ctx: RouteContext): Member {
-  if (ctx.me === null) throw new Error('demo server: a non-public route ran signed out')
-  return ctx.me
-}
-
-function forbidden(ctx: RouteContext, action: DemoAction, ownedOrJoined: boolean): Reply<never> | null {
-  return demoAuthorize(caller(ctx).role, action, ownedOrJoined) ? null : fail(403, FORBIDDEN_MESSAGE)
-}
-
-/** body reads a JSON request body as T: the boundary where the server, too, decodes untyped JSON into its request type. */
-function body<T>(ctx: RouteContext): Partial<T> {
-  return typeof ctx.body === 'object' && ctx.body !== null ? (ctx.body as Partial<T>) : {}
-}
+export { NOT_FAKED_STATUS, type DemoRequest, type EndpointName, type Reply } from './routing'
 
 const SESSION_NOT_FOUND = 'session not found'
 
@@ -145,7 +83,7 @@ function revisionRefusal(m: StoredModel, revision: unknown): Reply<never> | null
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
-export const DEMO_ROUTES: readonly DemoRoute[] = [
+const CORE_ROUTES: readonly DemoRoute[] = [
   // -- sign-in ---------------------------------------------------------
   route('getMe', 'GET', '/api/me', (ctx) => ok(caller(ctx))),
   route(
@@ -176,17 +114,6 @@ export const DEMO_ROUTES: readonly DemoRoute[] = [
     ctx.backend.removeInboxRows((item) => item === row)
     return ok({ merged: true, mergeCommitSha: ctx.backend.nextId().replace(/-/g, '').padEnd(40, '0'), message: 'Pull Request successfully merged' })
   }),
-  route('approvePlan', 'POST', '/api/sessions/:sessionId/plans/:planId/approve', (ctx) => {
-    const { sessionId = '', planId = '' } = ctx.params
-    if (ctx.backend.session(sessionId) === null) return fail(404, SESSION_NOT_FOUND)
-    const refused = forbidden(ctx, 'approve_plan', ctx.backend.ownsOrJoined(sessionId))
-    if (refused) return refused
-    const row = ctx.backend.findInboxRow((item) => item.planId === planId && item.sessionId === sessionId)
-    if (row === null) return fail(409, 'plan is not awaiting approval (already decided, or a stale id)')
-    if (ctx.backend.busy(sessionId)) return fail(409, 'a turn is already pending, dispatched, or processing for this session')
-    ctx.backend.removeInboxRows((item) => item === row)
-    return ok({ planId, status: 'approved', turnId: ctx.backend.startApprovedBuild(sessionId) })
-  }),
   route('resumeAutomation', 'POST', '/api/automations/:automationId/resume', (ctx) => {
     const refused = forbidden(ctx, 'manage_automations', false)
     if (refused) return refused
@@ -205,6 +132,25 @@ export const DEMO_ROUTES: readonly DemoRoute[] = [
     const filter = ctx.query.get('filter') ?? 'mine'
     if (filter !== 'mine' && filter !== 'all') return fail(400, 'filter must be "mine" or "all"')
     return ok({ sessions: ctx.backend.listSessions(filter) })
+  }),
+  route('createSession', 'POST', '/api/sessions', (ctx) => {
+    const refused = forbidden(ctx, 'create_session')
+    if (refused) return refused
+    const req = body<CreateSessionRequest>(ctx)
+    const spawnSource = req.spawnSource ?? 'web'
+    if (!Array.isArray(req.repos) || req.repos.length === 0) return fail(400, 'repos is required and must be non-empty')
+    const [first, ...rest] = req.repos
+    if (!first || typeof first.name !== 'string' || typeof first.url !== 'string') return fail(400, 'each repo needs a name and a url')
+    const runtime = req.runtime ?? 'opencode'
+    if (runtime !== 'opencode' && caller(ctx).role !== 'admin') return fail(403, `only an administrator may name the runtime \`${runtime}\``)
+    if (!(RUNTIMES as readonly string[]).includes(runtime)) return fail(422, `runtime \`${runtime}\` is not offered by this deployment`)
+    const repo = ctx.backend.repos.entitlements.get(first.name)
+    if (repo?.revoked) return fail(403, `repository entitlement revoked by an administrator: ${first.name}`)
+    const session = ctx.backend.createSession(
+      { spawnSource, title: req.title ?? null, prompt: typeof req.prompt === 'string' && req.prompt.trim() !== '' ? req.prompt.trim() : null, repos: [first, ...rest], modelId: req.modelId ?? null, effort: req.effort ?? null, planMode: req.planMode === true, runtime },
+      caller(ctx).id,
+    )
+    return ok(session, 201)
   }),
   route('getSession', 'GET', '/api/sessions/:sessionId', (ctx) => {
     const session = ctx.backend.session(ctx.params.sessionId ?? '')
@@ -345,11 +291,6 @@ export const DEMO_ROUTES: readonly DemoRoute[] = [
       return ok(ctx.backend.writeModel({ ...m, retiredAt: null, revision: m.revision + 1, lastProbe: undefined }, 'edited'))
     }),
   ),
-  route('listMembers', 'GET', '/api/members', (ctx) => {
-    const refused = forbidden(ctx, 'manage_members', false)
-    if (refused) return refused
-    return ok({ members: demoMembers(), pendingLinkPrompts: [] })
-  }),
 
   // -- automations ---------------------------------------------------------
   route('listAutomations', 'GET', '/api/automations', (ctx) => {
@@ -362,6 +303,21 @@ export const DEMO_ROUTES: readonly DemoRoute[] = [
   route('listAutomationInvocations', 'GET', '/api/automations/:automationId/invocations', (ctx) => {
     const id = ctx.params.automationId ?? ''
     return ctx.backend.automations.has(id) ? ok({ invocations: ctx.backend.invocations(id) }) : fail(404, AUTOMATION_NOT_FOUND)
+  }),
+  route('getAutomation', 'GET', '/api/automations/:automationId', (ctx) => {
+    const automation = ctx.backend.automations.get(ctx.params.automationId ?? '')
+    return automation ? ok({ ...automation }) : fail(404, AUTOMATION_NOT_FOUND)
+  }),
+  route('pauseAutomation', 'POST', '/api/automations/:automationId/pause', (ctx) => {
+    const refused = forbidden(ctx, 'manage_automations')
+    if (refused) return refused
+    const id = ctx.params.automationId ?? ''
+    const automation = ctx.backend.automations.get(id)
+    if (!automation) return fail(404, AUTOMATION_NOT_FOUND)
+    if (automation.status !== 'active') return fail(409, 'automation is not active')
+    const paused = { ...automation, status: 'paused' as const, updatedAt: new Date(ctx.backend.scheduler.now()).toISOString() }
+    ctx.backend.automations.set(id, paused)
+    return ok(paused)
   }),
   route('getAgentRuntimes', 'GET', '/api/agent-runtimes', (ctx) => ok({ defaultRuntime: 'opencode', runtimes: caller(ctx).role === 'admin' ? [...RUNTIMES] : ['opencode'] })),
   route('createAutomation', 'POST', '/api/automations', (ctx) => {
@@ -439,6 +395,9 @@ export const DEMO_ROUTES: readonly DemoRoute[] = [
     return ok(upload.stored ? { status: 'ready', failureReason: null } : { status: 'failed', failureReason: 'verification_failed' })
   }),
 ]
+
+/** Every route the demo answers: the core ones above, then each other screen's, from its own file. */
+export const DEMO_ROUTES: readonly DemoRoute[] = [...CORE_ROUTES, ...REVIEW_ROUTES, ...PLAN_ROUTES, ...WORKFLOW_ROUTES, ...PLATFORM_ROUTES, ...ACCESS_ROUTES, ...SECRETS_ROUTES, ...REPO_ROUTES, ...ANALYTICS_ROUTES]
 
 /** Where the demo's presigned upload URLs point: the bytes are accepted and dropped, never stored. */
 export const DEMO_STORAGE_PREFIX = '/demo-storage/'

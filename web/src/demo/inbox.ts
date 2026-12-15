@@ -131,7 +131,7 @@ export function seedInbox(): DemoInboxRow[] {
         provenancePattern: 'release/**',
         riskLabel: null,
         isRelease: true,
-        manifestFindingsCount: 1,
+        manifestFindingsCount: 2,
         manifestCoveragePartial: false,
         aggregateReviewTriggered: true,
         compositionReviewed: true,

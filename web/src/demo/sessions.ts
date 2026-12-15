@@ -18,11 +18,23 @@ export const SESSION_IDS = {
   release: 'd6f2b8e5-0a7c-4b4d-8e65-7f8a9b0c1d66',
   cancelled: 'e7a3c9f6-1b8d-4c5e-9f76-8a9b0c1d2e77',
   mcp: 'f8b4d0a7-2c9e-4d6f-8a87-9b0c1d2e3f88',
+  workflow: 'a9c5e1b8-3d0f-4e7a-9b98-0c1d2e3f4a99',
 } as const
 
 export const PLAN_ID = 'a9e5c1f7-3d0b-4e8a-8b98-0c1d2e3f4a99'
 export const FAILED_TURN_ID = 'b0f6d2a8-4e1c-4f9b-9ca9-1d2e3f4a5b10'
 const CANCELLED_TURN_ID = 'c1a7e3b9-5f2d-4a0c-8dba-2e3f4a5b6c21'
+
+/** The turns the workflow session's history ran, one per step attempt of its run (./workflows.ts), so each attempt's turnId names a turn the session lists. */
+export const WORKFLOW_TURNS = {
+  implement: '9f5c3a7e-0001-4d4b-9e0f-3a4b5c6d7e01',
+  audit1: '9f5c3a7e-0002-4d4b-9e0f-3a4b5c6d7e02',
+  fix: '9f5c3a7e-0003-4d4b-9e0f-3a4b5c6d7e03',
+  audit2: '9f5c3a7e-0004-4d4b-9e0f-3a4b5c6d7e04',
+} as const
+
+/** How long before the demo starts the workflow session began: its run's attempts are dated from then. */
+export const WORKFLOW_STARTED_AGO_MS = 2 * 60 * 60_000
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -141,19 +153,40 @@ export function approvedPlanBuildScript(b: ScriptBuilder, t: DemoTurn): void {
   b.end('completed')
 }
 
-/** A follow-up turn (t) sent from the composer: on a sandbox that is gone, a fresh one boots first. */
-export function followUpScript(b: ScriptBuilder, prompt: string, t: DemoTurn, needsSandbox: boolean): void {
-  if (needsSandbox) {
-    b.nextGeneration()
-    b.wait(500).boot(BOOT)
-  } else {
+/** What a turn about to run finds: no sandbox yet (a new session), one that is gone (stopped or failed), or a warm one. */
+export type SandboxState = 'none' | 'gone' | 'warm'
+
+/** bootFor boots the sandbox a turn needs: the session's first, or a fresh generation after the last one went. */
+function bootFor(b: ScriptBuilder, sandbox: SandboxState): void {
+  if (sandbox === 'warm') {
     b.wait(700)
+    return
   }
+  if (sandbox === 'gone') b.nextGeneration()
+  b.wait(500).boot(BOOT)
+}
+
+/** planSteps is the plan a scripted plan-mode turn proposes for prompt: its text, and the steps the plan screen numbers. */
+export function planSteps(prompt: string): { content: string; steps: { title: string; description: string; fileRefs: string[] }[] } {
+  const excerpt = prompt.length > 80 ? `${prompt.slice(0, 77)}...` : prompt
+  const steps = [
+    { title: 'Read the code this touches', description: `Find every caller and test around "${excerpt}".`, fileRefs: [] },
+    { title: 'Make the change behind a flag', description: 'The change lands dark, so it can ship before it is turned on.', fileRefs: [] },
+    { title: 'Add tests', description: 'Table-driven, one case per behaviour the change adds.', fileRefs: [] },
+    { title: 'Open a pull request', description: 'With the flag and how to turn it on in its description.', fileRefs: [] },
+  ]
+  const content = `Plan for "${excerpt}": ${steps.map((s, i) => `${i + 1}. ${s.title.toLowerCase()}`).join('; ')}. (This is the demo: the plan is scripted, and no repository changes.)`
+  return { content, steps }
+}
+
+/** A follow-up turn (t) sent from the composer: the sandbox it needs boots first. A plan-mode turn writes a plan (planSteps), which the backend records as the session's next plan version when the turn ends. */
+export function followUpScript(b: ScriptBuilder, prompt: string, t: DemoTurn, sandbox: SandboxState): void {
+  bootFor(b, sandbox)
   b.dispatch(t)
   const excerpt = prompt.length > 80 ? `${prompt.slice(0, 77)}...` : prompt
   b.message().stepStart()
   if (t.planMode) {
-    b.say(`Plan for "${excerpt}": 1. read the code this touches; 2. make the change behind a flag; 3. add tests; 4. open a pull request. (This is the demo: the reply is scripted, and no repository changes.)`)
+    b.say(planSteps(prompt).content)
     b.stepFinish(COST_SMALL)
     b.end('completed')
     return
@@ -165,6 +198,22 @@ export function followUpScript(b: ScriptBuilder, prompt: string, t: DemoTurn, ne
   b.stepStart()
   b.say('Done. This is the demo: the reply is scripted, and no repository changes.')
   b.stepFinish(COST_SMALL)
+  b.end('completed')
+}
+
+/** A re-run of the session's review (t, the turn Re-run review queued): it reads the pull request again and posts its verdict, which the backend records when the turn ends. */
+export function reviewRerunScript(b: ScriptBuilder, t: DemoTurn, sandbox: SandboxState): void {
+  if (sandbox === 'warm') b.wait(700)
+  else {
+    if (sandbox === 'gone') b.nextGeneration()
+    b.wait(500).boot([{ phase: 'checking out the pull request head', ms: 1_200 }])
+  }
+  b.dispatch(t)
+  b.message().stepStart()
+  b.say('Re-running the review on the pull request\'s current head: the diff, the open findings, and the tests.')
+  b.tool('bash', { command: 'npm test -- webhooks' }, 'Tests: 11 passed, 11 total', { ms: 3_800 })
+  b.say('Posted the verdict again: the findings still open are unchanged. (This is the demo: the review is scripted.)')
+  b.stepFinish(COST_MEDIUM)
   b.end('completed')
 }
 
@@ -302,6 +351,42 @@ export const SESSION_SEEDS: readonly DemoSessionSeed[] = [
       b.stepFinish(COST_SMALL)
       b.end('completed')
       b.wait(10 * MINUTE).sandbox('stopped')
+    },
+  },
+  {
+    // Runs the custom workflow bound to acme/payroll-api (./workflows.ts): implement, audit (needs fix), fix, audit again, then its gate waits on a person.
+    session: base(SESSION_IDS.workflow, 'Make payout retries idempotent', 'acme/payroll-api', PERSONAS.maintainer.id, 'linear', 'active'),
+    startedAgoMs: WORKFLOW_STARTED_AGO_MS,
+    correlationId: '5b8e2f0c7a4d19e63c0b8f5a2d7e4c19',
+    history: (b) => {
+      b.boot(BOOT)
+      b.dispatch(turn('claude-sonnet-5', 'high', { turnId: WORKFLOW_TURNS.implement }))
+      b.message().stepStart()
+      b.say('Step 1 of the workflow, implement: payout retries need an idempotency key so a retried call never pays twice.')
+      b.tool('read', { filePath: 'internal/payout/retry.go' }, 'func (r *Retrier) Do(ctx context.Context, p Payout) error {\n\tfor attempt := 0; attempt < r.max; attempt++ {', { ms: 700 })
+      b.tool('edit', { filePath: 'internal/payout/retry.go', change: 'send an Idempotency-Key header' }, 'Applied 1 edit (+21 -4)', { ms: 1_100 })
+      b.tool('bash', { command: 'go test ./internal/payout/...' }, 'ok  \tacme/payroll-api/internal/payout\t1.512s', { ms: 3_400 })
+      b.stepFinish(COST_LARGE)
+      b.end('completed')
+      b.wait(8_000).dispatch(turn('claude-opus-5', 'high', { turnId: WORKFLOW_TURNS.audit1 }))
+      b.message().stepStart()
+      b.say('Step 2, audit, in a fresh conversation: reading the change against the request.')
+      b.tool('read', { filePath: 'internal/payout/retry.go' }, 'key := fmt.Sprintf("%s-%d", p.ID, attempt)', { ms: 800 })
+      b.say('needs_fix: the key is per attempt, so a retry after a provider timeout sends a new key and can pay twice. It must be per payout.')
+      b.stepFinish(COST_MEDIUM)
+      b.end('completed')
+      b.wait(23 * MINUTE).dispatch(turn('claude-sonnet-5', 'high', { turnId: WORKFLOW_TURNS.fix }))
+      b.message().stepStart()
+      b.say('Step 3, fix: keying by payout id, and testing a timed-out first call.')
+      b.tool('edit', { filePath: 'internal/payout/retry.go', change: 'one key per payout' }, 'Applied 1 edit (+3 -3)', { ms: 900 })
+      b.tool('bash', { command: 'go test ./internal/payout/...' }, 'ok  \tacme/payroll-api/internal/payout\t1.904s', { ms: 3_200 })
+      b.stepFinish(COST_MEDIUM)
+      b.end('completed')
+      b.wait(6_000).dispatch(turn('claude-opus-5', 'high', { turnId: WORKFLOW_TURNS.audit2 }))
+      b.message().stepStart()
+      b.say('Step 2 again, audit: keys are per payout and reused on every retry; the timeout case is tested. ok. The workflow waits on a person before the pull request opens.')
+      b.stepFinish(COST_MEDIUM)
+      b.end('completed')
     },
   },
 ]

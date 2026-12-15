@@ -34,11 +34,6 @@ export const SECOND_ADMIN: Member = {
   identities: [],
 }
 
-/** Every member GET /api/members lists in the demo: the four personas and the second administrator. */
-export function demoMembers(): Member[] {
-  return [...Object.values(PERSONAS), SECOND_ADMIN]
-}
-
 /**
  * checkDraft is the demo's addedmodel.Validate: the first field a create's
  * or an edit's body breaks, in the server's words, or null. It reads the

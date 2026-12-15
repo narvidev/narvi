@@ -10,6 +10,7 @@ import type { Session } from '@narvi/contracts/rest-dtos'
 import type { SandboxEvent, StepFinish } from '@narvi/contracts/sandbox-ws-events'
 
 import type { ParsedArtifact } from '../session/artifactPayloads'
+import type { DemoBackend } from './backend'
 
 export type SandboxRowStatus = NonNullable<Session['sandboxStatus']>
 
@@ -46,6 +47,8 @@ export type DemoAppend =
   | { kind: 'turn_end_by_control_plane'; payload: ControlPlaneTurnEnd }
   | { kind: 'session'; patch: SessionPatch }
   | { kind: 'artifact_row'; row: Omit<ParsedArtifact, 'createdAt'> }
+  /** A change the turn makes outside the session's own rows (a workflow attempt's outcome, a plan version, a posted verdict), applied when the script reaches it, with that moment's time. */
+  | { kind: 'effect'; run: (backend: DemoBackend, iso: string) => void }
 
 export interface ScriptedEmission {
   /** Milliseconds from the start of the script. */
@@ -280,6 +283,12 @@ export class ScriptBuilder {
     const messageId = this.messageId || this.nextId('msg')
     const prompt = this.promptMessageId === '' ? {} : { promptMessageId: this.promptMessageId }
     return this.agent({ type: 'execution_complete', ...this.envelope(messageId), ackId: `execution_complete:${messageId}`, outcome, reason, ...prompt })
+  }
+
+  /** effect runs run on the backend when the script reaches this point: what the turn changes beside the session's events. */
+  effect(run: (backend: DemoBackend, iso: string) => void): this {
+    this.push({ kind: 'effect', run })
+    return this
   }
 
   /** The control plane's own end of a dispatched turn, for reason (`timeout` when the turn deadline passes). */
