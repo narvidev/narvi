@@ -14,14 +14,16 @@
 -- agent_runtime (technical plan §45.3, migrations/000193) is the runtime
 -- every run launches on, already resolved by the caller through the
 -- deployment's offer -- the request's, else the deployment's default --
--- and never resolved again at launch.
+-- and never resolved again at launch. model_id (migrations/000202) is the
+-- model every run's first turn names, NULL for the runtime's default,
+-- already checked by the caller through the model resolver.
 INSERT INTO automations (
     name, prompt, repos, created_by,
     trigger_type, trigger_config, webhook_token_hash,
     sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path,
-    env_vars, agent_runtime
+    env_vars, agent_runtime, model_id
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 RETURNING *;
 
 -- name: GetAutomation :one
@@ -60,9 +62,16 @@ ORDER BY created_at DESC;
 -- fired at all is always evaluated before one that has, on a tie, though
 -- in practice each row is evaluated every tick regardless of this
 -- ordering -- this just keeps output deterministic for tests).
-SELECT * FROM automations
-WHERE trigger_type = 'cron' AND status = 'active'
-ORDER BY last_cron_fired_at ASC NULLS FIRST;
+--
+-- An automation with an open model hold (automation_model_holds,
+-- migrations/000202: its model is not active) is skipped as a paused one
+-- is: none of its fires is claimed, so last_cron_fired_at stays where it
+-- was, and once the hold resolves the catch-up window fires a missed
+-- occurrence at most once (technical plan §40.2's rule, as for a freeze).
+SELECT * FROM automations a
+WHERE a.trigger_type = 'cron' AND a.status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM automation_model_holds h WHERE h.automation_id = a.id AND h.resolved_at IS NULL)
+ORDER BY a.last_cron_fired_at ASC NULLS FIRST;
 
 -- name: ListActiveGitHubAutomations :many
 -- Backs the live GitHub webhook dispatch path (§8.4, app/automation's
@@ -210,6 +219,21 @@ UPDATE automations
 SET agent_runtime = $2,
     updated_at = now()
 WHERE id = $1
+RETURNING *;
+
+-- name: UpdateAutomationModel :one
+-- Technical plan §45.3: the model every run of an automation names on its
+-- first turn, from its next launch (NULL: the runtime's default model) --
+-- a session already created keeps the model its turns recorded. Written
+-- only by PUT /api/automations/{automationID}/model, under
+-- LockAutomationForUpdate's lock, in the same transaction as its
+-- automation_model.set audit row, after the model was checked through the
+-- model resolver on the automation's runtime. Touches no other column but
+-- updated_at. pgx.ErrNoRows when the automation does not exist.
+UPDATE automations
+SET model_id = sqlc.narg('model_id'),
+    updated_at = now()
+WHERE id = sqlc.arg('id')
 RETURNING *;
 
 -- name: ApplyFailureStrike :one

@@ -209,11 +209,11 @@ func TestAutomationLaunch_RefusedBeforeAnySandbox(t *testing.T) {
 		// credentialKind, when set, is the kind of the openai credential
 		// the target repository resolves.
 		credentialKind string
-		// added, when set, adds the offer's pi default model in Settings:
-		// "inactive" with no probe, "active" with a probe passed at this
-		// binary's pin -- a seam, since a configured default model is
-		// always a generated one, standing for the model a run's turn will
-		// name once automations carry one.
+		// added, when set, adds the offer's pi default model in Settings,
+		// "active" with a probe passed at this binary's pin -- a seam,
+		// since a configured default model is always a generated one. One
+		// that is not active holds the launch rather than refusing it
+		// (modelhold_integration_test.go).
 		added string
 		// want is the refusal; "" launches the run.
 		want domainautomation.LaunchRefusal
@@ -223,7 +223,6 @@ func TestAutomationLaunch_RefusedBeforeAnySandbox(t *testing.T) {
 		{name: "capability", offer: launchTestOffer(t, launchTestPiModel, noCompaction), pin: "pi", want: domainautomation.LaunchRuntimeCapability},
 		{name: "model, an oauth credential pi does not take", offer: launchTestOffer(t, launchTestOpenAIModel, nil), pin: "pi", credentialKind: "oauth", want: domainautomation.LaunchRuntimeModel},
 		{name: "control, the same model on an api key", offer: launchTestOffer(t, launchTestOpenAIModel, nil), pin: "pi", credentialKind: "api_key"},
-		{name: "model, added in Settings and not active", offer: launchTestOffer(t, launchTestAddedModel, nil), pin: "pi", added: "inactive", want: domainautomation.LaunchRuntimeModel},
 		{name: "control, added in Settings and active", offer: launchTestOffer(t, launchTestAddedModel, nil), pin: "pi", added: "active"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

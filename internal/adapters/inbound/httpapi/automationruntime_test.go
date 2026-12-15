@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/authz"
 	domainautomation "github.com/narvidev/narvi/internal/domain/automation"
@@ -42,14 +44,29 @@ func automationTestOffer(t *testing.T, def agentruntime.Name, offered []agentrun
 	return offer
 }
 
+// automationTestFacts reads a model as the resolver would with no model
+// added in Settings but inactive, the one model added in Settings and not
+// active (probe_failed).
+func automationTestFacts(inactive string) modelFactsFunc {
+	return func(_ context.Context, runtime agentruntime.Name, model string) (agentruntime.ModelFacts, error) {
+		f := agentruntime.ModelFacts{Model: model, Listed: modelcatalog.Lists(runtime, model)}
+		if runtime == agentruntime.Pi && model == inactive {
+			f.Added = &agentruntime.AddedFacts{Inactive: "probe_failed"}
+		}
+		return f, nil
+	}
+}
+
 // TestCheckAutomationRuntime: an automation's runtime is the request's,
 // else the deployment's default, resolved through the offer; an unknown
 // runtime, one not offered, one lacking the baseline every turn needs, or
-// one that cannot run its own default model -- the model every run's turn
-// runs on -- is refused with a message naming the runtime.
+// one that cannot run the automation's model -- its own when it names one,
+// else the runtime's default model, the model every run's turn runs on --
+// is refused with a message naming the runtime or the model, a model
+// added in Settings that is not active included.
 func TestCheckAutomationRuntime(t *testing.T) {
 	t.Parallel()
-	const listed, unlisted = "anthropic/claude-haiku-4-5", "anthropic/claude-nonexistent-9"
+	const listed, unlisted, inactive = "anthropic/claude-haiku-4-5", "anthropic/claude-nonexistent-9", "anthropic/claude-next-1"
 	both := []agentruntime.Name{agentruntime.OpenCode, agentruntime.Pi}
 	noCompaction := func(c *agentruntime.Capabilities) {
 		c.Allow = slices.DeleteFunc(c.Allow, func(have agentruntime.Capability) bool { return have == agentruntime.Compaction })
@@ -58,6 +75,7 @@ func TestCheckAutomationRuntime(t *testing.T) {
 		name      string
 		offer     agentruntime.Offer
 		requested agentruntime.Name
+		model     string
 		want      agentruntime.Name
 		wantError []string
 	}{
@@ -72,10 +90,22 @@ func TestCheckAutomationRuntime(t *testing.T) {
 			wantError: []string{"runtime: ", "`pi`", "`compaction`"}},
 		{name: "pi unable to run its default model", offer: automationTestOffer(t, agentruntime.OpenCode, both, unlisted, nil), requested: agentruntime.Pi,
 			wantError: []string{"runtime: `pi` cannot run its default model `" + unlisted + "`", "its catalogue does not list it"}},
+		{name: "pi with a model it lists", offer: automationTestOffer(t, agentruntime.OpenCode, both, listed, nil), requested: agentruntime.Pi, model: listed, want: agentruntime.Pi},
+		{name: "pi with a model it lists, its default unlisted", offer: automationTestOffer(t, agentruntime.OpenCode, both, unlisted, nil), requested: agentruntime.Pi, model: listed, want: agentruntime.Pi},
+		{name: "pi with a model it does not list", offer: automationTestOffer(t, agentruntime.OpenCode, both, listed, nil), requested: agentruntime.Pi, model: unlisted,
+			wantError: []string{"modelId: the automation's runtime `pi` cannot run the model `" + unlisted + "`", "its catalogue does not list it"}},
+		{name: "pi with a model added in Settings and not active", offer: automationTestOffer(t, agentruntime.OpenCode, both, listed, nil), requested: agentruntime.Pi, model: inactive,
+			wantError: []string{"modelId: the automation's runtime `pi` cannot run the model `" + inactive + "`", "added in Settings and is not active: probe_failed"}},
+		{name: "a pi default model added in Settings and not active", offer: automationTestOffer(t, agentruntime.OpenCode, both, inactive, nil), requested: agentruntime.Pi,
+			wantError: []string{"runtime: `pi` cannot run its default model `" + inactive + "`", "not active: probe_failed"}},
+		{name: "opencode with a model pi does not list", offer: automationTestOffer(t, agentruntime.OpenCode, both, listed, nil), model: unlisted, want: agentruntime.OpenCode},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, msg := checkAutomationRuntime(tc.offer, tc.requested)
+			got, msg, err := checkAutomationRuntime(context.Background(), tc.offer, automationTestFacts(inactive), tc.requested, tc.model)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if len(tc.wantError) == 0 {
 				if msg != "" || got != tc.want {
 					t.Fatalf("checkAutomationRuntime(%q) = %q, %q; want %q and no refusal", tc.requested, got, msg, tc.want)
@@ -141,10 +171,51 @@ func TestGetAgentRuntimes_EveryRole(t *testing.T) {
 func TestAutomationToDTO_Runtime(t *testing.T) {
 	t.Parallel()
 	for _, runtime := range []string{"pi", "opencode"} {
-		got := automationToDTO(sqlcgen.Automation{Repos: []byte("[]"), AgentRuntime: runtime}, nil)
+		got := automationToDTO(sqlcgen.Automation{Repos: []byte("[]"), AgentRuntime: runtime}, nil, nil)
 		if got.Runtime != runtime {
 			t.Fatalf("runtime %q, want %q", got.Runtime, runtime)
 		}
+	}
+}
+
+// TestAutomationToDTO_ModelAndHold: an automation's model reaches the
+// wire as stored, null for the runtime's default, and its open model hold
+// as heldModelId and heldReason, both null when nothing is held; the body
+// decodes through the contract.
+func TestAutomationToDTO_ModelAndHold(t *testing.T) {
+	t.Parallel()
+	model := "anthropic/claude-next-1"
+	for _, tc := range []struct {
+		name       string
+		model      *string
+		hold       *sqlcgen.AutomationModelHold
+		wantModel  string
+		wantHeld   string
+		wantReason string
+	}{
+		{name: "the runtime's default, not held"},
+		{name: "a model, not held", model: &model, wantModel: model},
+		{name: "a model, held", model: &model, hold: &sqlcgen.AutomationModelHold{ModelID: model, Reason: "runtime_changed"}, wantModel: model, wantHeld: model, wantReason: "runtime_changed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			body, err := json.Marshal(automationToDTO(sqlcgen.Automation{Repos: []byte(`[{"name":"w","url":"https://github.com/acme/w"}]`), Status: sqlcgen.AutomationStatusActive, TriggerType: sqlcgen.AutomationTriggerTypeManual, AgentRuntime: "pi", ModelID: tc.model}, nil, tc.hold))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got restdtos.Automation
+			if err := json.Unmarshal(body, &got); err != nil {
+				t.Fatalf("the contract refuses %s: %v", body, err)
+			}
+			if derefString(got.ModelId) != tc.wantModel || derefString(got.HeldModelId) != tc.wantHeld || derefString(got.HeldReason) != tc.wantReason {
+				t.Fatalf("modelId %v heldModelId %v heldReason %v in %s; want %q %q %q", got.ModelId, got.HeldModelId, got.HeldReason, body, tc.wantModel, tc.wantHeld, tc.wantReason)
+			}
+			for _, key := range []string{`"modelId":`, `"heldModelId":`, `"heldReason":`} {
+				if !strings.Contains(string(body), key) {
+					t.Fatalf("%s lacks %s: the contract requires it, null or not", body, key)
+				}
+			}
+		})
 	}
 }
 

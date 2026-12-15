@@ -314,9 +314,16 @@ type Item struct {
 	// Session fields (KindNeedsAttention: a failed, resumable session).
 	FailureReason string
 
-	// Automation fields (KindNeedsAttention: an auto-paused automation).
+	// Automation fields (KindNeedsAttention: an auto-paused automation, or
+	// one whose launches are held).
 	AutomationID    string
 	ArtifactSummary string
+	// HeldModelID and HeldReason are set on a held automation's row
+	// (buildHeldAutomationItems): the model that is not active at this
+	// binary's pin, and why, from its open automation_model_holds row.
+	// Empty on every other row.
+	HeldModelID string
+	HeldReason  string
 
 	// Outbox fields (KindNeedsAttention: a dead-lettered delivery).
 	OutboxID   string
