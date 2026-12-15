@@ -5137,3 +5137,64 @@ export interface BenchStamp1 {
    */
   policyVersion: string;
 }
+/**
+ * §21.5, §46.6: the live run that produced a review bench's recorded set, the `live` block of its set.json: required when the set's source is live, refused on a seed. Every case of the bench the run ran on is in the set's runs or in notMeasured, never both, each once; a case not measured leaves no run, so the bench's report reads it not_run (BenchCaseResult.outcome).
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "BenchLiveRun".
+ */
+export interface BenchLiveRun {
+  /**
+   * The workflow run's id.
+   */
+  runId: number;
+  /**
+   * The workflow run's attempt.
+   */
+  runAttempt: number;
+  /**
+   * The workflow the run id belongs to.
+   */
+  workflow: 'eval-live';
+  /**
+   * The commit the run checked out and measured.
+   */
+  headSha: string;
+  /**
+   * The spend ceiling the run was given, in US dollars with six decimals: above zero, at most the maximum docs/DECISIONS.md records (25).
+   */
+  ceilingUSD: string;
+  /**
+   * What the run's model steps cost up to its stop, the step that stopped it included, in US dollars with six decimals. A priced step's cost is rounded up to the micro-dollar.
+   */
+  spentUSD: string;
+  /**
+   * What the steps already in flight when the run stopped cost after the stop, counted apart, in US dollars with six decimals; 0.000000 when the run did not stop on its spend.
+   */
+  spentAfterStopUSD: string;
+  /**
+   * Why the run stopped before its last case: ceiling (a step brought the spend to the ceiling or above), unpriced (a step spent tokens with no price, so the ceiling could no longer be proven to hold), run_deadline (the run's own deadline passed); empty when it did not stop.
+   */
+  stopped: '' | 'ceiling' | 'unpriced' | 'run_deadline';
+  /**
+   * Every case the run did not measure, with the reason, sorted by case id.
+   */
+  notMeasured: {
+    /**
+     * The case.
+     */
+    caseId: string;
+    /**
+     * Why the run did not measure it: ceiling or unpriced (in flight when the run stopped for that reason), not_reached (the run had stopped before it), not_selected (the run's case filter left it out), run_deadline (the run's deadline passed before or while it ran), executor_failed (the executor failed before its first model step), runtime_config (its head holds the runtime's own configuration), credential (an output held a credential, so all of its outputs were dropped).
+     */
+    reason:
+      | 'ceiling'
+      | 'unpriced'
+      | 'not_reached'
+      | 'not_selected'
+      | 'run_deadline'
+      | 'executor_failed'
+      | 'runtime_config'
+      | 'credential';
+  }[];
+}

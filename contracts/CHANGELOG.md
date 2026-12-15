@@ -10,6 +10,26 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.49.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §21.5, §46.6): `BenchLiveRun`, the `live` block
+  of the review bench's recorded set, `evals/recorded/set.json`: which
+  workflow run produced the set (`runId`, `runAttempt`, `workflow`, the
+  commit it measured, `headSha`), the spend ceiling it was given, what it
+  spent up to its stop and after it (`ceilingUSD`, `spentUSD`,
+  `spentAfterStopUSD`, US dollars with six decimals), why it stopped
+  (`stopped`: empty, `ceiling`, `unpriced` or `run_deadline`), and every
+  case it did not measure with the reason (`notMeasured`). Required when
+  the set's source is `live`, refused on a seed; `internal/evalbench`
+  reads and writes it, and its tests validate the block a live run writes
+  against this definition. `BenchReport` is unchanged: a case a live run
+  did not measure leaves no run and reads `not_run`. A definition added
+  grades MINOR (COMPATIBILITY.md, row 32).
+
+No route changed, and no MCP tool's schema embeds a bench definition.
+
 ## [1.48.0]
 
 ### rest/v1/dtos.schema.json

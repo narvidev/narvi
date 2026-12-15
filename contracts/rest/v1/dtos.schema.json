@@ -8482,6 +8482,104 @@
           "description": "The findings the matching kept, one per defect found; 0 when the case is not measured."
         }
       }
+    },
+    "BenchLiveRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "§21.5, §46.6: the live run that produced a review bench's recorded set, the `live` block of its set.json: required when the set's source is live, refused on a seed. Every case of the bench the run ran on is in the set's runs or in notMeasured, never both, each once; a case not measured leaves no run, so the bench's report reads it not_run (BenchCaseResult.outcome).",
+      "required": [
+        "runId",
+        "runAttempt",
+        "workflow",
+        "headSha",
+        "ceilingUSD",
+        "spentUSD",
+        "spentAfterStopUSD",
+        "stopped",
+        "notMeasured"
+      ],
+      "properties": {
+        "runId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The workflow run's id."
+        },
+        "runAttempt": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The workflow run's attempt."
+        },
+        "workflow": {
+          "type": "string",
+          "enum": [
+            "eval-live"
+          ],
+          "description": "The workflow the run id belongs to."
+        },
+        "headSha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$",
+          "description": "The commit the run checked out and measured."
+        },
+        "ceilingUSD": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]{6}$",
+          "description": "The spend ceiling the run was given, in US dollars with six decimals: above zero, at most the maximum docs/DECISIONS.md records (25)."
+        },
+        "spentUSD": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]{6}$",
+          "description": "What the run's model steps cost up to its stop, the step that stopped it included, in US dollars with six decimals. A priced step's cost is rounded up to the micro-dollar."
+        },
+        "spentAfterStopUSD": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]{6}$",
+          "description": "What the steps already in flight when the run stopped cost after the stop, counted apart, in US dollars with six decimals; 0.000000 when the run did not stop on its spend."
+        },
+        "stopped": {
+          "type": "string",
+          "enum": [
+            "",
+            "ceiling",
+            "unpriced",
+            "run_deadline"
+          ],
+          "description": "Why the run stopped before its last case: ceiling (a step brought the spend to the ceiling or above), unpriced (a step spent tokens with no price, so the ceiling could no longer be proven to hold), run_deadline (the run's own deadline passed); empty when it did not stop."
+        },
+        "notMeasured": {
+          "type": "array",
+          "description": "Every case the run did not measure, with the reason, sorted by case id.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "caseId",
+              "reason"
+            ],
+            "properties": {
+              "caseId": {
+                "type": "string",
+                "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+                "description": "The case."
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "ceiling",
+                  "unpriced",
+                  "not_reached",
+                  "not_selected",
+                  "run_deadline",
+                  "executor_failed",
+                  "runtime_config",
+                  "credential"
+                ],
+                "description": "Why the run did not measure it: ceiling or unpriced (in flight when the run stopped for that reason), not_reached (the run had stopped before it), not_selected (the run's case filter left it out), run_deadline (the run's deadline passed before or while it ran), executor_failed (the executor failed before its first model step), runtime_config (its head holds the runtime's own configuration), credential (an output held a credential, so all of its outputs were dropped)."
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

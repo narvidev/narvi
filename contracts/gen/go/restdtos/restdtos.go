@@ -2274,6 +2274,250 @@ func (j *BenchCaseResult) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// §21.5, §46.6: the live run that produced a review bench's recorded set, the
+// `live` block of its set.json: required when the set's source is live, refused on
+// a seed. Every case of the bench the run ran on is in the set's runs or in
+// notMeasured, never both, each once; a case not measured leaves no run, so the
+// bench's report reads it not_run (BenchCaseResult.outcome).
+type BenchLiveRun struct {
+	// The spend ceiling the run was given, in US dollars with six decimals: above
+	// zero, at most the maximum docs/DECISIONS.md records (25).
+	CeilingUSD string `json:"ceilingUSD" yaml:"ceilingUSD" mapstructure:"ceilingUSD"`
+
+	// The commit the run checked out and measured.
+	HeadSha string `json:"headSha" yaml:"headSha" mapstructure:"headSha"`
+
+	// Every case the run did not measure, with the reason, sorted by case id.
+	NotMeasured []BenchLiveRunNotMeasuredElem `json:"notMeasured" yaml:"notMeasured" mapstructure:"notMeasured"`
+
+	// The workflow run's attempt.
+	RunAttempt int `json:"runAttempt" yaml:"runAttempt" mapstructure:"runAttempt"`
+
+	// The workflow run's id.
+	RunId int `json:"runId" yaml:"runId" mapstructure:"runId"`
+
+	// What the steps already in flight when the run stopped cost after the stop,
+	// counted apart, in US dollars with six decimals; 0.000000 when the run did not
+	// stop on its spend.
+	SpentAfterStopUSD string `json:"spentAfterStopUSD" yaml:"spentAfterStopUSD" mapstructure:"spentAfterStopUSD"`
+
+	// What the run's model steps cost up to its stop, the step that stopped it
+	// included, in US dollars with six decimals. A priced step's cost is rounded up
+	// to the micro-dollar.
+	SpentUSD string `json:"spentUSD" yaml:"spentUSD" mapstructure:"spentUSD"`
+
+	// Why the run stopped before its last case: ceiling (a step brought the spend to
+	// the ceiling or above), unpriced (a step spent tokens with no price, so the
+	// ceiling could no longer be proven to hold), run_deadline (the run's own
+	// deadline passed); empty when it did not stop.
+	Stopped BenchLiveRunStopped `json:"stopped" yaml:"stopped" mapstructure:"stopped"`
+
+	// The workflow the run id belongs to.
+	Workflow BenchLiveRunWorkflow `json:"workflow" yaml:"workflow" mapstructure:"workflow"`
+}
+
+type BenchLiveRunNotMeasuredElem struct {
+	// The case.
+	CaseId string `json:"caseId" yaml:"caseId" mapstructure:"caseId"`
+
+	// Why the run did not measure it: ceiling or unpriced (in flight when the run
+	// stopped for that reason), not_reached (the run had stopped before it),
+	// not_selected (the run's case filter left it out), run_deadline (the run's
+	// deadline passed before or while it ran), executor_failed (the executor failed
+	// before its first model step), runtime_config (its head holds the runtime's own
+	// configuration), credential (an output held a credential, so all of its outputs
+	// were dropped).
+	Reason BenchLiveRunNotMeasuredElemReason `json:"reason" yaml:"reason" mapstructure:"reason"`
+}
+
+type BenchLiveRunNotMeasuredElemReason string
+
+const BenchLiveRunNotMeasuredElemReasonCeiling BenchLiveRunNotMeasuredElemReason = "ceiling"
+const BenchLiveRunNotMeasuredElemReasonCredential BenchLiveRunNotMeasuredElemReason = "credential"
+const BenchLiveRunNotMeasuredElemReasonExecutorFailed BenchLiveRunNotMeasuredElemReason = "executor_failed"
+const BenchLiveRunNotMeasuredElemReasonNotReached BenchLiveRunNotMeasuredElemReason = "not_reached"
+const BenchLiveRunNotMeasuredElemReasonNotSelected BenchLiveRunNotMeasuredElemReason = "not_selected"
+const BenchLiveRunNotMeasuredElemReasonRunDeadline BenchLiveRunNotMeasuredElemReason = "run_deadline"
+const BenchLiveRunNotMeasuredElemReasonRuntimeConfig BenchLiveRunNotMeasuredElemReason = "runtime_config"
+const BenchLiveRunNotMeasuredElemReasonUnpriced BenchLiveRunNotMeasuredElemReason = "unpriced"
+
+var enumValues_BenchLiveRunNotMeasuredElemReason = []interface{}{
+	"ceiling",
+	"unpriced",
+	"not_reached",
+	"not_selected",
+	"run_deadline",
+	"executor_failed",
+	"runtime_config",
+	"credential",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BenchLiveRunNotMeasuredElemReason) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_BenchLiveRunNotMeasuredElemReason {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_BenchLiveRunNotMeasuredElemReason, v)
+	}
+	*j = BenchLiveRunNotMeasuredElemReason(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BenchLiveRunNotMeasuredElem) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["caseId"]; raw != nil && !ok {
+		return fmt.Errorf("field caseId in BenchLiveRunNotMeasuredElem: required")
+	}
+	if _, ok := raw["reason"]; raw != nil && !ok {
+		return fmt.Errorf("field reason in BenchLiveRunNotMeasuredElem: required")
+	}
+	type Plain BenchLiveRunNotMeasuredElem
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9]+(-[a-z0-9]+)*$`, string(plain.CaseId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "CaseId", `^[a-z0-9]+(-[a-z0-9]+)*$`)
+	}
+	*j = BenchLiveRunNotMeasuredElem(plain)
+	return nil
+}
+
+type BenchLiveRunStopped string
+
+const BenchLiveRunStoppedBlank BenchLiveRunStopped = ""
+const BenchLiveRunStoppedCeiling BenchLiveRunStopped = "ceiling"
+const BenchLiveRunStoppedRunDeadline BenchLiveRunStopped = "run_deadline"
+const BenchLiveRunStoppedUnpriced BenchLiveRunStopped = "unpriced"
+
+var enumValues_BenchLiveRunStopped = []interface{}{
+	"",
+	"ceiling",
+	"unpriced",
+	"run_deadline",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BenchLiveRunStopped) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_BenchLiveRunStopped {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_BenchLiveRunStopped, v)
+	}
+	*j = BenchLiveRunStopped(v)
+	return nil
+}
+
+type BenchLiveRunWorkflow string
+
+const BenchLiveRunWorkflowEvalLive BenchLiveRunWorkflow = "eval-live"
+
+var enumValues_BenchLiveRunWorkflow = []interface{}{
+	"eval-live",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BenchLiveRunWorkflow) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_BenchLiveRunWorkflow {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_BenchLiveRunWorkflow, v)
+	}
+	*j = BenchLiveRunWorkflow(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BenchLiveRun) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["ceilingUSD"]; raw != nil && !ok {
+		return fmt.Errorf("field ceilingUSD in BenchLiveRun: required")
+	}
+	if _, ok := raw["headSha"]; raw != nil && !ok {
+		return fmt.Errorf("field headSha in BenchLiveRun: required")
+	}
+	if _, ok := raw["notMeasured"]; raw != nil && !ok {
+		return fmt.Errorf("field notMeasured in BenchLiveRun: required")
+	}
+	if _, ok := raw["runAttempt"]; raw != nil && !ok {
+		return fmt.Errorf("field runAttempt in BenchLiveRun: required")
+	}
+	if _, ok := raw["runId"]; raw != nil && !ok {
+		return fmt.Errorf("field runId in BenchLiveRun: required")
+	}
+	if _, ok := raw["spentAfterStopUSD"]; raw != nil && !ok {
+		return fmt.Errorf("field spentAfterStopUSD in BenchLiveRun: required")
+	}
+	if _, ok := raw["spentUSD"]; raw != nil && !ok {
+		return fmt.Errorf("field spentUSD in BenchLiveRun: required")
+	}
+	if _, ok := raw["stopped"]; raw != nil && !ok {
+		return fmt.Errorf("field stopped in BenchLiveRun: required")
+	}
+	if _, ok := raw["workflow"]; raw != nil && !ok {
+		return fmt.Errorf("field workflow in BenchLiveRun: required")
+	}
+	type Plain BenchLiveRun
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[0-9]+\.[0-9]{6}$`, string(plain.CeilingUSD)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "CeilingUSD", `^[0-9]+\.[0-9]{6}$`)
+	}
+	if matched, _ := regexp.MatchString(`^[0-9a-f]{40}$`, string(plain.HeadSha)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "HeadSha", `^[0-9a-f]{40}$`)
+	}
+	if 1 > plain.RunAttempt {
+		return fmt.Errorf("field %s: must be >= %v", "runAttempt", 1)
+	}
+	if 1 > plain.RunId {
+		return fmt.Errorf("field %s: must be >= %v", "runId", 1)
+	}
+	if matched, _ := regexp.MatchString(`^[0-9]+\.[0-9]{6}$`, string(plain.SpentAfterStopUSD)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "SpentAfterStopUSD", `^[0-9]+\.[0-9]{6}$`)
+	}
+	if matched, _ := regexp.MatchString(`^[0-9]+\.[0-9]{6}$`, string(plain.SpentUSD)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "SpentUSD", `^[0-9]+\.[0-9]{6}$`)
+	}
+	*j = BenchLiveRun(plain)
+	return nil
+}
+
 // §46.6, §46.9: the review bench's report, published in the format it already had:
 // the file `narvi-eval recorded -write-baseline` writes and evals/baselines/
 // stores, which a later run is compared with case by case. A case not run, run
@@ -19991,6 +20235,8 @@ type WorkflowStepRunStatus string
 
 const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
 const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
+const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
+const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
 const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
 
 var enumValues_WorkflowStepRunStatus = []interface{}{
@@ -20020,20 +20266,6 @@ func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
 	*j = WorkflowStepRunStatus(v)
 	return nil
 }
-
-type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
-
-const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
-const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
-
-type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
-
-type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
-
-// The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
-// sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
-// exists before any turn does.
-type WorkflowStepRunTurnId *string
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
@@ -20091,3 +20323,14 @@ func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 	*j = WorkflowStepRun(plain)
 	return nil
 }
+
+type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
+
+// The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
+// sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
+// exists before any turn does.
+type WorkflowStepRunTurnId *string
+
+type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
+
+type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict

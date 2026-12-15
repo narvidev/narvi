@@ -118,6 +118,75 @@ func TestBenchReportRoundTrip(t *testing.T) {
 	}
 }
 
+// TestBenchLiveRunRoundTrip: a live set's live block (§21.5, §46.6)
+// round-trips, a run that did not stop included, and the schema refuses
+// an amount not written with six decimals, a run id below one, another
+// workflow, a short head, an unknown stop or reason, a case listed with
+// no reason, and a field it does not define.
+func TestBenchLiveRunRoundTrip(t *testing.T) {
+	sch := compileSchema(t, restDTOsSchemaPath, "#/$defs/BenchLiveRun")
+	block := restdtos.BenchLiveRun{
+		RunId: 12345678901, RunAttempt: 2, Workflow: restdtos.BenchLiveRunWorkflowEvalLive, HeadSha: strings.Repeat("ab", 20),
+		CeilingUSD: "10.000000", SpentUSD: "10.400000", SpentAfterStopUSD: "0.400000", Stopped: restdtos.BenchLiveRunStoppedCeiling,
+		NotMeasured: []restdtos.BenchLiveRunNotMeasuredElem{
+			{CaseId: "events-first-frame-wins", Reason: restdtos.BenchLiveRunNotMeasuredElemReasonCeiling},
+			{CaseId: "plan-schema-gap", Reason: restdtos.BenchLiveRunNotMeasuredElemReasonNotReached},
+		},
+	}
+	roundTrip(t, sch, block)
+	notStopped := block
+	notStopped.Stopped, notStopped.SpentUSD, notStopped.SpentAfterStopUSD = restdtos.BenchLiveRunStoppedBlank, "3.250000", "0.000000"
+	notStopped.NotMeasured = []restdtos.BenchLiveRunNotMeasuredElem{}
+	roundTrip(t, sch, notStopped)
+
+	edited := func(field string, value any) []byte {
+		raw, err := json.Marshal(block)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		if value == nil {
+			delete(m, field)
+		} else {
+			m[field] = value
+		}
+		out, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name  string
+		field string
+		value any
+	}{
+		{"an amount with two decimals", "spentUSD", "10.40"},
+		{"a negative amount", "spentAfterStopUSD", "-0.400000"},
+		{"an amount as a number", "ceilingUSD", 10},
+		{"run id zero", "runId", 0},
+		{"attempt zero", "runAttempt", 0},
+		{"another workflow", "workflow", "ci"},
+		{"a short head", "headSha", "abc123"},
+		{"an unknown stop", "stopped", "budget"},
+		{"a reason outside the enum", "notMeasured", []any{map[string]any{"caseId": "a", "reason": "skipped"}}},
+		{"a case with no reason", "notMeasured", []any{map[string]any{"caseId": "a"}}},
+		{"a case id with a space", "notMeasured", []any{map[string]any{"caseId": "a case", "reason": "ceiling"}}},
+		{"another field", "costUSD", "1.000000"},
+		{"no stopped", "stopped", nil},
+		{"no notMeasured", "notMeasured", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if data := edited(c.field, c.value); validateJSON(t, sch, data) == nil {
+				t.Errorf("schema validation accepted %s", data)
+			}
+		})
+	}
+}
+
 // benchStampRequired is BenchStamp's required list, as published.
 func benchStampRequired(t *testing.T) []string {
 	t.Helper()
