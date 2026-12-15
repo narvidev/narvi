@@ -1713,6 +1713,11 @@ func TestValidate_RequiresPositiveFields(t *testing.T) {
 			wantField: "RepoAccessCacheTTL",
 		},
 		{
+			name:      "SessionCreateRepoAccessDeadline == 0",
+			mutate:    func(to *platform.Timeouts) { to.SessionCreateRepoAccessDeadline = 0 },
+			wantField: "SessionCreateRepoAccessDeadline",
+		},
+		{
 			name:      "RepoAccessCacheTTL < 0",
 			mutate:    func(to *platform.Timeouts) { to.RepoAccessCacheTTL = -time.Second },
 			wantField: "RepoAccessCacheTTL",
@@ -4866,5 +4871,38 @@ func TestValidate_AddedModelProbe(t *testing.T) {
 		defaults.AddedModelProbeInconclusiveBackoff != 10*time.Minute || defaults.AddedModelProbeMaxInconclusive != 3 {
 		t.Fatalf("defaults %v, %v, %v, %d; want 30s, 1h30m, 10m, 3", defaults.AddedModelProbePumpInterval, defaults.AddedModelProbeDeadline,
 			defaults.AddedModelProbeInconclusiveBackoff, defaults.AddedModelProbeMaxInconclusive)
+	}
+}
+
+// TestValidate_SessionCreateRepoAccessDeadlineOutlastsOneQuestion pins
+// SessionCreateRepoAccessDeadline's chain link: the shipped value is 45s,
+// and a deadline that does not outlast one RepoAccessCheckTimeout question
+// by MinTimeoutMargin is refused, naming both fields.
+func TestValidate_SessionCreateRepoAccessDeadlineOutlastsOneQuestion(t *testing.T) {
+	t.Parallel()
+
+	if got := platform.DefaultTimeouts().SessionCreateRepoAccessDeadline; got != 45*time.Second {
+		t.Fatalf("SessionCreateRepoAccessDeadline = %v, want 45s", got)
+	}
+	for _, tc := range []struct {
+		name     string
+		deadline func(platform.Timeouts) time.Duration
+		wantErr  bool
+	}{
+		{name: "shipped", deadline: func(to platform.Timeouts) time.Duration { return to.SessionCreateRepoAccessDeadline }},
+		{name: "equal to one question", deadline: func(to platform.Timeouts) time.Duration { return to.RepoAccessCheckTimeout }, wantErr: true},
+		{name: "shorter than one question", deadline: func(to platform.Timeouts) time.Duration { return to.RepoAccessCheckTimeout / 2 }, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			to := platform.DefaultTimeouts()
+			to.SessionCreateRepoAccessDeadline = tc.deadline(to)
+			err := to.Validate()
+			var inv *platform.TimeoutInvariantError
+			gotErr := errors.As(err, &inv) && inv.GreaterField == "SessionCreateRepoAccessDeadline" && inv.LesserField == "RepoAccessCheckTimeout"
+			if gotErr != tc.wantErr {
+				t.Fatalf("Validate() = %v, want the SessionCreateRepoAccessDeadline > RepoAccessCheckTimeout invariant error: %v", err, tc.wantErr)
+			}
+		})
 	}
 }

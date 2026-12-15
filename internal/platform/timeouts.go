@@ -2405,12 +2405,29 @@ type Timeouts struct {
 	// nothing would ever be cached.
 	RepoAccessCacheTTL time.Duration
 
+	// SessionCreateRepoAccessDeadline bounds the whole check POST
+	// /api/sessions makes that the caller's own GitHub account can read
+	// every repository a new session names (httpapi's
+	// authorizeCallerRepos): one question per distinct repository, in
+	// series, each within RepoAccessCheckTimeout, all within this. A check
+	// that has not finished by then answers 503 for the repository it had
+	// reached, and nothing is written. The request's own size (the 1 MiB
+	// body) is the only bound on how many repositories one create names, so
+	// this is what bounds the time one create can spend asking GitHub. Not
+	// specified in the plan; chosen as 45s: one question's worst wait
+	// (RepoAccessCheckTimeout) plus Validate's MinTimeoutMargin, far above
+	// what a create naming a handful of repositories takes. Validate
+	// requires it positive and longer than RepoAccessCheckTimeout by that
+	// margin, so one question can always finish within it.
+	SessionCreateRepoAccessDeadline time.Duration
+
 	// RepoAccessCheckBreakerWindow bounds the sliding window
 	// internal/app/repoaccess's Reader's own small in-memory circuit
-	// breaker counts consecutive failures of the code host within (network,
-	// timeout, 5xx -- never a rate limit or a refused token, which are
-	// facts about one person's token, and never a caller that stopped
-	// waiting), before it trips and short-circuits every further
+	// breaker counts consecutive failures of the code host within -- only
+	// the code host's own failures count: unreachable, a transport
+	// failure, RepoAccessCheckTimeout passing while the caller still waits,
+	// a 5xx; never a rate limit, a refused token, another 4xx, or a caller
+	// that stopped waiting -- before it trips and short-circuits every further
 	// repo-access question that misses the cache straight to "no answer"
 	// -- WITHOUT calling GitHub again -- for the rest of this window: the
 	// warm boot falls back to the base image, and a session create answers
@@ -5057,10 +5074,11 @@ func DefaultTimeouts() Timeouts {
 
 		ImageRefreshCheckInterval: 10 * time.Minute, // §19.2, explicit ("propose 10 min")
 
-		RepoAccessCheckTimeout:       10 * time.Second, // not specified; chosen, matches RepoSHAResolutionTimeout/ContractsFingerprintResolutionTimeout's own "lightweight call" reasoning
-		RepoAccessCacheTTL:           10 * time.Minute, // not specified; chosen, matches ImageRefreshCheckInterval's own "acceptable staleness" reasoning
-		RepoAccessCheckBreakerWindow: 2 * time.Minute,  // not specified (fix postdates the plan); chosen, short enough to retry a resolved outage promptly
-		ImageRefreshClaimStaleAfter:  30 * time.Minute, // audit-remediation batch B2; not specified, chosen -- matches ImageBuildBackoffMax's own exact value/reasoning (see field doc comment)
+		RepoAccessCheckTimeout:          10 * time.Second, // not specified; chosen, matches RepoSHAResolutionTimeout/ContractsFingerprintResolutionTimeout's own "lightweight call" reasoning
+		RepoAccessCacheTTL:              10 * time.Minute, // not specified; chosen, matches ImageRefreshCheckInterval's own "acceptable staleness" reasoning
+		SessionCreateRepoAccessDeadline: 45 * time.Second, // not specified; chosen, RepoAccessCheckTimeout plus MinTimeoutMargin, see the field's doc comment
+		RepoAccessCheckBreakerWindow:    2 * time.Minute,  // not specified (fix postdates the plan); chosen, short enough to retry a resolved outage promptly
+		ImageRefreshClaimStaleAfter:     30 * time.Minute, // audit-remediation batch B2; not specified, chosen -- matches ImageBuildBackoffMax's own exact value/reasoning (see field doc comment)
 
 		OTelShutdownTimeout: 10 * time.Second, // audit-remediation batch B7; not specified, chosen -- matches ShutdownGracePeriod/ProcessStopGracePeriod's own precedent
 
@@ -5503,6 +5521,12 @@ func (t Timeouts) Validate() error {
 	// comment.
 	mustBePositive("RepoAccessCheckTimeout", t.RepoAccessCheckTimeout)
 	mustBePositive("RepoAccessCacheTTL", t.RepoAccessCacheTTL)
+	// The whole check of one create: a zero deadline would answer every
+	// create 503, one no longer than a single question could cut the first
+	// question short. See SessionCreateRepoAccessDeadline's own doc comment.
+	mustBePositive("SessionCreateRepoAccessDeadline", t.SessionCreateRepoAccessDeadline)
+	check("SessionCreateRepoAccessDeadline > RepoAccessCheckTimeout",
+		"SessionCreateRepoAccessDeadline", t.SessionCreateRepoAccessDeadline, "RepoAccessCheckTimeout", t.RepoAccessCheckTimeout)
 
 	// §3.3's stop: a zero grace cancels every stopped turn in flight at the
 	// stop timer's first fire, before the sandbox has heard of the stop,

@@ -1342,7 +1342,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// POST /api/sessions' check that the caller's own GitHub account can
 	// read every repository a new session names (§31.4), mounted on the
 	// REST route and on the MCP tool narvi_create_session alike.
-	callerRepoAccess := httpapi.NewCallerRepoAccess(repoAccessReader, identityStore, cfg.TokenEncryptionKey)
+	callerRepoAccess := httpapi.NewCallerRepoAccess(repoAccessReader, identityStore, cfg.TokenEncryptionKey, cfg.Timeouts.SessionCreateRepoAccessDeadline)
 	userSessionStore := postgres.NewUserSessionStore(pool)
 
 	// identityLinkPromptStore/appIdentityLinkDeps are §13.2's own

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -23,9 +24,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
+	"github.com/narvidev/narvi/internal/adapters/outbound/githubapi"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/repoaccess"
+	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -96,7 +99,7 @@ func (h *personCodeHost) questions() []string {
 // repoaccess.Reader of host, and timeouts.
 func (r *createSourceRig) accessRoute(host ports.SourceControl, timeouts platform.Timeouts) http.HandlerFunc {
 	reader := repoaccess.New(host, timeouts, nil)
-	return r.handlerWithAccess(NewCallerRepoAccess(reader, r.identities, callerAccessTestKey))
+	return r.handlerWithAccess(NewCallerRepoAccess(reader, r.identities, callerAccessTestKey, timeouts.SessionCreateRepoAccessDeadline))
 }
 
 // setGitHubToken stores ciphertext as userID's GitHub access token.
@@ -355,7 +358,7 @@ func TestCreateSession_CallerAccessZeroValues(t *testing.T) {
 		{
 			name: "a 5xx: 503, nothing written, not cached",
 			setup: func(t *testing.T, host *personCodeHost) (sqlcgen.User, principal) {
-				host.fail("t-5xx", "acme/widgets", errors.New("githubapi: http 502: Bad Gateway"))
+				host.fail("t-5xx", "acme/widgets", fmt.Errorf("githubapi: http 502: Bad Gateway: %w", ports.ErrCodeHostUnavailable))
 				return rig.personWithToken(ctx, t, sqlcgen.UserRoleMember, "t-5xx")
 			},
 			body: reposBody("", widgets), wantStatus: http.StatusServiceUnavailable, wantBody: unchecked,
@@ -434,7 +437,44 @@ func TestCreateSession_CallerAccessZeroValues(t *testing.T) {
 				return rig.personWithToken(ctx, t, sqlcgen.UserRoleMember, "t-dup")
 			},
 			body: reposBody("", widgets, "widgets=https://github.com/acme/gadgets"), wantStatus: http.StatusBadRequest,
-			wantBody: "repos[1].name: duplicates repos[0].name", wantAsked: 2, attempts: 1,
+			wantBody: "repos[1].name: duplicates repos[0].name", wantAsked: 0, attempts: 1,
+		},
+		{
+			name: "a malformed URL: today's 400 from validation, before GitHub is asked",
+			setup: func(t *testing.T, host *personCodeHost) (sqlcgen.User, principal) {
+				host.grant("t-shape", "acme/widgets", ports.RepoPermissions{Pull: true})
+				return rig.personWithToken(ctx, t, sqlcgen.UserRoleMember, "t-shape")
+			},
+			body: reposBody("", widgets, "gadgets=http://github.com/acme/gadgets"), wantStatus: http.StatusBadRequest,
+			wantBody: "repos[1].url: " + reposource.ValidateRepoURL("http://github.com/acme/gadgets").Error(), wantAsked: 0, attempts: 1,
+		},
+		{
+			name: "a malformed URL, for a caller with no GitHub identity: the same 400",
+			setup: func(t *testing.T, _ *personCodeHost) (sqlcgen.User, principal) {
+				user, auth, _ := rig.newUser(ctx, t, sqlcgen.UserRoleMember)
+				return user, principal{user: &auth}
+			},
+			body: reposBody("", "gadgets=http://github.com/acme/gadgets"), wantStatus: http.StatusBadRequest,
+			wantBody: "repos[0].url: " + reposource.ValidateRepoURL("http://github.com/acme/gadgets").Error(), wantAsked: 0, attempts: 1,
+		},
+		{
+			name: "one repository named twice under two names: asked about once, admitted",
+			setup: func(t *testing.T, host *personCodeHost) (sqlcgen.User, principal) {
+				host.grant("t-twice", "acme/widgets", ports.RepoPermissions{Pull: true})
+				return rig.personWithToken(ctx, t, sqlcgen.UserRoleMember, "t-twice")
+			},
+			body: reposBody("", widgets, "copy=https://github.com/acme/widgets"), wantStatus: http.StatusCreated,
+			wantBody: "", want: written{sessions: 1, created: 1}, wantAsked: 1, attempts: 1,
+		},
+		{
+			name: "the check's deadline passes during a question: 503, nothing written",
+			setup: func(t *testing.T, host *personCodeHost) (sqlcgen.User, principal) {
+				host.block = true
+				return rig.personWithToken(ctx, t, sqlcgen.UserRoleMember, "t-deadline")
+			},
+			timeouts: func(tm *platform.Timeouts) { tm.SessionCreateRepoAccessDeadline = 50 * time.Millisecond },
+			body:     reposBody("", widgets, "gadgets=https://github.com/acme/gadgets"), wantStatus: http.StatusServiceUnavailable, wantBody: unchecked,
+			wantAsked: 1, attempts: 2,
 		},
 	}
 	for _, tc := range tests {
@@ -481,7 +521,7 @@ func TestCreateSession_BreakerOpenRefuses503(t *testing.T) {
 	host := newPersonCodeHost()
 	route := rig.accessRoute(host, platform.DefaultTimeouts())
 	failing, p := rig.personWithToken(ctx, t, sqlcgen.UserRoleMember, "t-outage")
-	host.fail("t-outage", "acme/widgets", errors.New("githubapi: http 503"))
+	host.fail("t-outage", "acme/widgets", fmt.Errorf("githubapi: http 503: %w", ports.ErrCodeHostUnavailable))
 	for i := 0; i < repoaccess.BreakerThreshold; i++ {
 		if rec := rig.postTo(t, route, p, reposBody("", "widgets=https://github.com/acme/widgets")); rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("failure %d: %d %s, want 503", i, rec.Code, rec.Body.String())
@@ -501,6 +541,98 @@ func TestCreateSession_BreakerOpenRefuses503(t *testing.T) {
 		if got := rig.writtenFor(ctx, t, id); got != (written{}) {
 			t.Fatalf("written = %+v, want nothing", got)
 		}
+	}
+}
+
+// TestCreateSession_OnlyTheCodeHostsOwnFailuresOpenTheBreaker drives the
+// route through the production GitHub adapter, against a local server
+// that answers per repository, and one reader shared as production shares
+// it with the warm-boot image gate. A member naming, as often as they
+// like, repositories GitHub answers 429, 414, 422 or a rate-limited 403
+// for (each a 503, nothing written) or 451 for (a definitive refusal)
+// never opens the breaker: another member's create is admitted, and the
+// reader still asks the code host for a third person, as the image gate
+// would. Only the code host's own failures count: the same member naming a
+// repository GitHub answers 503 for opens it, which the same measurements
+// then see.
+func TestCreateSession_OnlyTheCodeHostsOwnFailuresOpenTheBreaker(t *testing.T) {
+	ctx := context.Background()
+	rig := newCreateSourceRig(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/repos/acme/widgets":
+			_, _ = w.Write([]byte(`{"full_name":"acme/widgets","permissions":{"pull":true,"push":true}}`))
+		case "/repos/acme/answers-429":
+			w.WriteHeader(http.StatusTooManyRequests)
+		case "/repos/acme/answers-414":
+			w.WriteHeader(http.StatusRequestURITooLong)
+		case "/repos/acme/answers-422":
+			w.WriteHeader(http.StatusUnprocessableEntity)
+		case "/repos/acme/answers-rate-limited":
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"API rate limit exceeded"}`))
+		case "/repos/acme/answers-451":
+			w.WriteHeader(http.StatusUnavailableForLegalReasons)
+		case "/repos/acme/down":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	reader := repoaccess.New(githubapi.New(server.Client(), server.URL), platform.DefaultTimeouts(), nil)
+	route := rig.handlerWithAccess(NewCallerRepoAccess(reader, rig.identities, callerAccessTestKey, platform.DefaultTimeouts().SessionCreateRepoAccessDeadline))
+	unchecked := func(repo string) string {
+		return "could not check your access to acme/" + repo + " on GitHub; nothing was created"
+	}
+	// A fresh person each time, so no answer of theirs is cached.
+	breakerOpenFor := func(user string) bool {
+		_, err := reader.Permissions(ctx, user, "acme", "gadgets", func() (string, error) { return "their-token", nil })
+		return errors.Is(err, repoaccess.ErrBreakerOpen)
+	}
+
+	_, member := rig.personWithToken(ctx, t, sqlcgen.UserRoleMember, "member-token")
+	for _, tc := range []struct {
+		repo       string
+		wantStatus int
+		wantBody   string
+	}{
+		{"answers-429", http.StatusServiceUnavailable, unchecked("answers-429")},
+		{"answers-414", http.StatusServiceUnavailable, unchecked("answers-414")},
+		{"answers-422", http.StatusServiceUnavailable, unchecked("answers-422")},
+		{"answers-rate-limited", http.StatusServiceUnavailable, unchecked("answers-rate-limited")},
+		{"answers-451", http.StatusForbidden, "repository not available to you: acme/answers-451"},
+	} {
+		for i := 0; i < 3*repoaccess.BreakerThreshold; i++ {
+			rec := rig.postTo(t, route, member, reposBody("", "r=https://github.com/acme/"+tc.repo))
+			if rec.Code != tc.wantStatus || errorBody(t, rec.Body.Bytes()) != tc.wantBody {
+				t.Fatalf("%s, attempt %d: %d %s, want %d %q", tc.repo, i, rec.Code, rec.Body.String(), tc.wantStatus, tc.wantBody)
+			}
+		}
+	}
+	_, other := rig.personWithToken(ctx, t, sqlcgen.UserRoleMember, "other-token")
+	if rec := rig.postTo(t, route, other, reposBody("", "widgets=https://github.com/acme/widgets")); rec.Code != http.StatusCreated {
+		t.Fatalf("another member's create after those answers: %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	if breakerOpenFor("someone-else") {
+		t.Fatal("those answers opened the breaker the image gate shares")
+	}
+
+	// The code host's own failures do open it, and the measurements above
+	// see it.
+	for i := 0; i < repoaccess.BreakerThreshold; i++ {
+		if rec := rig.postTo(t, route, member, reposBody("", "r=https://github.com/acme/down")); rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("down, attempt %d: %d %s, want 503", i, rec.Code, rec.Body.String())
+		}
+	}
+	_, third := rig.personWithToken(ctx, t, sqlcgen.UserRoleMember, "third-token")
+	if rec := rig.postTo(t, route, third, reposBody("", "widgets=https://github.com/acme/widgets")); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a create while the code host fails: %d %s, want 503", rec.Code, rec.Body.String())
+	}
+	if !breakerOpenFor("yet-someone-else") {
+		t.Fatal("the code host's own failures did not open the breaker")
 	}
 }
 
@@ -585,8 +717,8 @@ func TestCreateSession_ReplayNotRechecked(t *testing.T) {
 
 // TestCreateSession_OtherSourcesUnchanged pins that every creation source
 // other than POST /api/sessions -- Slack, Linear, a GitHub mention, an
-// automation (no creator), a child session -- creates through
-// CreateSessionCore as before: none of them passes the access check, so a
+// automation (no creator), a child session, a model probe -- creates
+// through CreateSessionCore or CreateSessionOnTx as before: none of them passes the access check, so a
 // creator with no GitHub identity at all still creates there.
 func TestCreateSession_OtherSourcesUnchanged(t *testing.T) {
 	ctx := context.Background()
@@ -615,6 +747,28 @@ func TestCreateSession_OtherSourcesUnchanged(t *testing.T) {
 		{name: "an automation", source: restdtos.CreateSessionRequestSpawnSourceWeb, createdBy: pgtype.UUID{}},
 		{name: "a child session", source: restdtos.CreateSessionRequestSpawnSourceGithub, createdBy: creator.ID, opts: []ChildSessionOptions{{ParentSessionID: parent.ID, SpawnDepth: 1}}},
 	}
+	// A model probe's session, as internal/app/modelprobe's runner creates
+	// it: the probe repository an administrator named in Settings, no
+	// creator, the entitlement resolved, then CreateSessionOnTx.
+	t.Run("a model probe", func(t *testing.T) {
+		req := restdtos.CreateSessionRequest{SpawnSource: restdtos.CreateSessionRequestSpawnSourceWeb, Repos: repos}
+		entitlement, cerr := ResolveRepoEntitlement(ctx, rig.prSessions, rig.auditLog, pgtype.UUID{}, req)
+		if cerr != nil {
+			t.Fatalf("ResolveRepoEntitlement = %d %q", cerr.Status, cerr.Message)
+		}
+		tx, err := rig.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		created, _, cerr := CreateSessionOnTx(ctx, tx, rig.sessions, rig.turns, rig.environments, rig.auditLog, req, pgtype.UUID{}, false, platform.RolloutModeOpen, rig.repoSettings, entitlement)
+		if cerr != nil {
+			t.Fatalf("CreateSessionOnTx = %d %q, want a session", cerr.Status, cerr.Message)
+		}
+		if err := tx.Commit(ctx); err != nil || !created.ID.Valid {
+			t.Fatalf("commit: %v, session %v", err, created.ID)
+		}
+	})
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			created, cerr := CreateSessionCore(ctx, rig.pool, rig.sessions, rig.turns, rig.environments, rig.auditLog, rig.registry,

@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/repoaccess"
+	"github.com/narvidev/narvi/internal/platform"
 )
 
 // EveryRepoReadable is a CallerRepoAccess that answers every repository
@@ -28,16 +30,35 @@ func (EveryRepoReadable) CallerRepoPermissions(context.Context, pgtype.UUID, str
 	return ports.RepoPermissions{Pull: true, Push: true}, nil
 }
 
-// scriptedRepoAccess answers per "owner/repo" and records every question.
-type scriptedRepoAccess struct {
-	answers map[string]ports.RepoPermissions
-	errs    map[string]error
-	asked   []string
+// CheckDeadline is the shipped SessionCreateRepoAccessDeadline.
+func (EveryRepoReadable) CheckDeadline() time.Duration {
+	return platform.DefaultTimeouts().SessionCreateRepoAccessDeadline
 }
 
-func (s *scriptedRepoAccess) CallerRepoPermissions(_ context.Context, _ pgtype.UUID, owner, repo string) (ports.RepoPermissions, error) {
+// scriptedRepoAccess answers per "owner/repo" and records every question.
+// deadline, when not zero, replaces the shipped check deadline.
+type scriptedRepoAccess struct {
+	answers  map[string]ports.RepoPermissions
+	errs     map[string]error
+	asked    []string
+	deadline time.Duration
+	blockOn  map[string]bool // wait for the question's context to end, then answer its error
+}
+
+func (s *scriptedRepoAccess) CheckDeadline() time.Duration {
+	if s.deadline != 0 {
+		return s.deadline
+	}
+	return platform.DefaultTimeouts().SessionCreateRepoAccessDeadline
+}
+
+func (s *scriptedRepoAccess) CallerRepoPermissions(ctx context.Context, _ pgtype.UUID, owner, repo string) (ports.RepoPermissions, error) {
 	key := owner + "/" + repo
 	s.asked = append(s.asked, key)
+	if s.blockOn[key] {
+		<-ctx.Done()
+		return ports.RepoPermissions{}, ctx.Err()
+	}
 	if err, ok := s.errs[key]; ok {
 		return ports.RepoPermissions{}, err
 	}
@@ -95,18 +116,34 @@ func TestAuthorizeCallerRepos_WithoutADenial(t *testing.T) {
 			wantAsked: []string{"acme/widgets"},
 		},
 		{
-			name:       "two repositories with one checkout name",
+			name:       "two repositories with one checkout name: refused before any question",
 			access:     &scriptedRepoAccess{answers: map[string]ports.RepoPermissions{"acme/widgets": readable, "acme/gadgets": readable, "acme/tools": readable}},
 			repos:      []restdtos.CreateSessionRequestReposElem{repoElem("widgets", "https://github.com/acme/widgets"), repoElem("tools", "https://github.com/acme/tools"), repoElem("widgets", "https://github.com/acme/gadgets")},
 			wantStatus: http.StatusBadRequest,
 			wantBody:   "repos[2].name: duplicates repos[0].name",
-			wantAsked:  []string{"acme/widgets", "acme/tools", "acme/gadgets"},
+			wantAsked:  nil,
 		},
 		{
-			name:      "one repository listed twice under two names is not a duplicate name",
+			name:      "one repository named twice, in two spellings, under two names: asked about once",
 			access:    &scriptedRepoAccess{answers: map[string]ports.RepoPermissions{"acme/widgets": readable}},
-			repos:     []restdtos.CreateSessionRequestReposElem{repoElem("a", "https://github.com/acme/widgets"), repoElem("b", "https://github.com/acme/widgets")},
-			wantAsked: []string{"acme/widgets", "acme/widgets"},
+			repos:     []restdtos.CreateSessionRequestReposElem{repoElem("a", "https://github.com/acme/widgets"), repoElem("b", "https://github.com/ACME/Widgets.git")},
+			wantAsked: []string{"acme/widgets"},
+		},
+		{
+			name:       "the check's deadline passed before the first question",
+			access:     &scriptedRepoAccess{deadline: -time.Second},
+			repos:      []restdtos.CreateSessionRequestReposElem{repoElem("widgets", "https://github.com/acme/widgets")},
+			wantStatus: http.StatusServiceUnavailable,
+			wantBody:   "could not check your access to acme/widgets on GitHub; nothing was created",
+			wantAsked:  nil,
+		},
+		{
+			name:       "the check's deadline passed during a question",
+			access:     &scriptedRepoAccess{deadline: 50 * time.Millisecond, blockOn: map[string]bool{"acme/widgets": true}},
+			repos:      []restdtos.CreateSessionRequestReposElem{repoElem("widgets", "https://github.com/acme/widgets"), repoElem("gadgets", "https://github.com/acme/gadgets")},
+			wantStatus: http.StatusServiceUnavailable,
+			wantBody:   "could not check your access to acme/widgets on GitHub; nothing was created",
+			wantAsked:  []string{"acme/widgets"},
 		},
 		{
 			name:       "the code host did not answer",
@@ -172,8 +209,8 @@ func TestAuthorizeCallerRepos_WithoutADenial(t *testing.T) {
 
 // TestCreateSession_CallsAuthorizeCallerReposBetweenReplayAndCore scans
 // create.go: the POST /api/sessions handler calls authorizeCallerRepos
-// exactly once, after the idempotency replay and before CreateSessionCore,
-// and returns on its refusal -- so neither a later edit that drops the
+// exactly once, after the idempotency replay and the request's shape
+// validation and before CreateSessionCore, and returns on its refusal -- so neither a later edit that drops the
 // call nor one that moves it after the known check (or after the session
 // is written) compiles past this test.
 func TestCreateSession_CallsAuthorizeCallerReposBetweenReplayAndCore(t *testing.T) {
@@ -227,7 +264,7 @@ func TestCreateSession_CallsAuthorizeCallerReposBetweenReplayAndCore(t *testing.
 	if !guardReturns {
 		t.Fatal("CreateSession does not return from the block that handles authorizeCallerRepos' refusal")
 	}
-	for _, before := range []string{"authorizeRuntimeChoice", "replayCreate"} {
+	for _, before := range []string{"authorizeRuntimeChoice", "replayCreate", "validateCreateSessionRequest"} {
 		if firstCall[before] == token.NoPos || firstCall[before] > firstCall["authorizeCallerRepos"] {
 			t.Errorf("%s must run before authorizeCallerRepos in CreateSession", before)
 		}

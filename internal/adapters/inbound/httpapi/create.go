@@ -444,11 +444,18 @@ func CreateSession(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns *p
 		// pushed and its pull request opened with that account, so a
 		// session it cannot read could not deliver (callerrepoaccess.go).
 		// Checked here: after the replay above, which answers a session
-		// this caller already created without checking again, and before
-		// CreateSessionCore, so with no transaction open and before the
-		// known and revoked checks -- a repository the caller cannot read
-		// is refused the same way whether this deployment knows it or not.
-		// repoAccess is a required parameter: a nil one refuses (503).
+		// this caller already created without checking again; after the
+		// request's shape is validated, so a malformed request is refused
+		// before GitHub is asked anything (CreateSessionCore validates it
+		// again, harmlessly); and before CreateSessionCore, so with no
+		// transaction open and before the known and revoked checks -- a
+		// repository the caller cannot read is refused the same way
+		// whether this deployment knows it or not. repoAccess is a
+		// required parameter: a nil one refuses (503).
+		if _, verr := validateCreateSessionRequest(req); verr != nil {
+			writeError(w, verr.Status, verr.Message)
+			return
+		}
 		if cerr := authorizeCallerRepos(ctx, repoAccess, auditLog, createdBy, string(source), req.Repos); cerr != nil {
 			writeError(w, cerr.Status, cerr.Message)
 			return

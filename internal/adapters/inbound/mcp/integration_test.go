@@ -173,7 +173,7 @@ func newMCPTestRig(t *testing.T) *mcpTestRig {
 	// The production access check over the one reader production shares
 	// (§31.4): the default configuration, as controlplane wires it, with
 	// parityCodeHost answering for GitHub.
-	callerRepoAccess := httpapi.NewCallerRepoAccess(repoaccess.New(parityCodeHost{}, platform.DefaultTimeouts(), nil), rig.identities, rigTokenKey)
+	callerRepoAccess := httpapi.NewCallerRepoAccess(repoaccess.New(parityCodeHost{}, platform.DefaultTimeouts(), nil), rig.identities, rigTokenKey, platform.DefaultTimeouts().SessionCreateRepoAccessDeadline)
 	createSession := httpapi.CreateSession(pool, rig.sessions, rig.turns, narvipg.NewEnvironmentStore(pool), narvipg.NewAuditLogStore(pool), registry, nil, false, platform.RolloutModeOpen, narvipg.NewRepoSettingsStore(pool), rig.prSessions, callerRepoAccess)
 	// One handler per plan and turn route for the REST route and the MCP
 	// twin alike, as controlplane wires them (technical plan §43.21).
