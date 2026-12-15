@@ -2,6 +2,7 @@
 // lints Agent Skills (§46.3).
 //
 //	narvi-eval recorded [-root DIR] [-baseline FILE] [-write-baseline FILE]
+//	narvi-eval live -ceiling-usd N -out DIR [-cases ID,ID] [-run-id N -run-attempt N -head SHA] [-root DIR] [-baseline FILE]
 //	narvi-eval triage -diffs DIR [-root DIR] [-update]
 //	narvi-eval skills lint [-config FILE] [-format text|json|sarif] PATH [PATH ...]
 //
@@ -11,6 +12,21 @@
 // stdout. It needs no key and no network. It exits non-zero only when the
 // bench's own files cannot be read; a refused payload or a stamp that
 // differs is reported, not an error.
+//
+// live runs every case (or those -cases names) live on the runtime
+// evals/target.json names, one at a time in case-id order, under the
+// spend ceiling -ceiling-usd gives in US dollars, which has no default
+// and is refused when absent, zero, above evallive.MaxCeilingUSD or not
+// plain digits with at most six decimals. Every refusal comes before any
+// model call and before DIR exists: the ceiling, the rest of the request,
+// a case -cases names that the bench does not hold, a target naming a
+// null model or effort, a runtime this build has no executor for, the
+// executor's preflight. -run-id, -run-attempt and -head name the workflow
+// run, all three or none: with them it writes the set into DIR/recorded,
+// without them the report only. The report goes to DIR/report.md and
+// stdout. It exits non-zero when it refuses the run, when the run fails,
+// and when an output held a credential, after writing what it wrote. No
+// executor is built yet, so every runtime is refused.
 //
 // triage recomputes every case's triage signals from its full diff, read
 // from DIR/<case id>.diff (make eval-triage writes them with git, which
@@ -45,25 +61,48 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"strings"
+	"syscall"
 
 	"github.com/narvidev/narvi/internal/evalbench"
+	"github.com/narvidev/narvi/internal/platform"
 )
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, "narvi-eval:", err)
-		os.Exit(1)
-	}
+	os.Exit(mainCode())
 }
 
-const usage = "usage: narvi-eval recorded [-root DIR] [-baseline FILE] [-write-baseline FILE] | narvi-eval triage -diffs DIR [-root DIR] [-update] | narvi-eval skills lint [-config FILE] [-format text|json|sarif] PATH [PATH ...]"
+// mainCode runs the command and returns its exit code, so the signal
+// handler's deferred stop runs before the process exits.
+func mainCode() int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := runContext(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "narvi-eval:", err)
+		return 1
+	}
+	return 0
+}
+
+const usage = "usage: narvi-eval recorded [-root DIR] [-baseline FILE] [-write-baseline FILE] | narvi-eval live -ceiling-usd N -out DIR [-cases ID,ID] [-run-id N -run-attempt N -head SHA] [-root DIR] [-baseline FILE] | narvi-eval triage -diffs DIR [-root DIR] [-update] | narvi-eval skills lint [-config FILE] [-format text|json|sarif] PATH [PATH ...]"
 
 func run(args []string, stdout, stderr io.Writer) error {
+	return runContext(context.Background(), args, stdout, stderr)
+}
+
+// runContext runs the command; ctx ends when the process is interrupted,
+// which stops a live run without writing a set.
+func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "live" {
+		return runLive(ctx, args[1:], stdout, stderr, liveExecutors())
+	}
 	if len(args) > 0 && args[0] == "triage" {
 		return runTriage(args[1:], stdout, stderr)
 	}
@@ -136,4 +175,65 @@ func runTriage(args []string, stdout, stderr io.Writer) error {
 	}
 	_, err = fmt.Fprintf(stdout, "triage signals of %d cases match their diffs\n", len(cases))
 	return err
+}
+
+// liveExecutors are the live executors this build holds: none yet, so
+// `narvi-eval live` refuses every runtime after validating the request.
+func liveExecutors() []evalbench.Executor { return nil }
+
+func runLive(ctx context.Context, args []string, stdout, stderr io.Writer, executors []evalbench.Executor) error {
+	fs := flag.NewFlagSet("live", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	ceiling := fs.String("ceiling-usd", "", "spend ceiling in US dollars, required, at most 25")
+	out := fs.String("out", "", "directory to write, which must not exist: DIR/recorded (the set) and DIR/report.md")
+	cases := fs.String("cases", "", "comma-separated case ids to run (default: every case)")
+	runID := fs.Int64("run-id", 0, "the workflow run's id")
+	runAttempt := fs.Int64("run-attempt", 0, "the workflow run's attempt")
+	head := fs.String("head", "", "the commit the workflow run checked out")
+	root := fs.String("root", ".", "repository root holding evals/")
+	baseline := fs.String("baseline", "", "baseline to compare with (default: evals/baselines/baseline.json when it exists)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return errors.New(usage)
+	}
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if !given["ceiling-usd"] {
+		return errors.New("live: -ceiling-usd is required: a live run spends money and has no default ceiling")
+	}
+	opts := evalbench.LiveOptions{
+		Layout:       evalbench.Layout{Root: *root},
+		CeilingUSD:   *ceiling,
+		Out:          *out,
+		Baseline:     *baseline,
+		Executors:    executors,
+		RunDeadline:  platform.DefaultTimeouts().EvalLiveRunDeadline,
+		CaseDeadline: platform.DefaultTimeouts().TurnDeadline,
+	}
+	switch n := btoi(given["run-id"]) + btoi(given["run-attempt"]) + btoi(given["head"]); n {
+	case 0:
+	case 3:
+		opts.Run = &evalbench.LiveRunID{ID: *runID, Attempt: *runAttempt, HeadSHA: *head}
+	default:
+		return errors.New("live: -run-id, -run-attempt and -head name the workflow run together: give all three or none")
+	}
+	if *cases != "" {
+		opts.Cases = strings.Split(*cases, ",")
+	}
+	res, err := evalbench.RunLive(ctx, opts)
+	if res.Report != "" {
+		if _, werr := io.WriteString(stdout, res.Report); werr != nil {
+			return errors.Join(err, werr)
+		}
+	}
+	return err
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

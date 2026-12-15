@@ -2,6 +2,7 @@ package evalbench_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"go/ast"
 	"go/parser"
@@ -16,6 +17,7 @@ import (
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/narvidev/narvi/contracts"
+	"github.com/narvidev/narvi/internal/domain/evallive"
 	"github.com/narvidev/narvi/internal/domain/evalscore"
 	"github.com/narvidev/narvi/internal/evalbench"
 )
@@ -23,6 +25,13 @@ import (
 // benchReportSchema compiles the bench's report as /contracts publishes it
 // (technical plan §46.9), from the copy the binary embeds.
 func benchReportSchema(t *testing.T) *jsonschema.Schema {
+	t.Helper()
+	return publishedDef(t, "BenchReport")
+}
+
+// publishedDef compiles one definition of /contracts' REST DTOs, from the
+// copy the binary embeds.
+func publishedDef(t *testing.T, name string) *jsonschema.Schema {
 	t.Helper()
 	const path = "rest/v1/dtos.schema.json"
 	raw, err := contracts.FS.ReadFile(path)
@@ -44,7 +53,7 @@ func benchReportSchema(t *testing.T) *jsonschema.Schema {
 	if err := c.AddResource(probe.ID, doc); err != nil {
 		t.Fatal(err)
 	}
-	sch, err := c.Compile(probe.ID + "#/$defs/BenchReport")
+	sch, err := c.Compile(probe.ID + "#/$defs/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,4 +233,125 @@ func publishedOutcomes(t *testing.T) []string {
 		t.Fatal(err)
 	}
 	return doc.Defs.BenchCaseResult.Properties.Outcome.Enum
+}
+
+// TestBenchLiveRunMatchesPublishedSchema holds a live set's live block to
+// BenchLiveRun as /contracts publishes it: the block a live run writes
+// validates, a block carrying every reason and every stop validates, and
+// the published enums are the bench's reasons and stops.
+func TestBenchLiveRunMatchesPublishedSchema(t *testing.T) {
+	sch := publishedDef(t, "BenchLiveRun")
+	validate := func(t *testing.T, block any) {
+		t.Helper()
+		raw, err := json.Marshal(block)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sch.Validate(inst); err != nil {
+			t.Errorf("the live block does not match the published BenchLiveRun: %v\n%s", err, raw)
+		}
+	}
+
+	t.Run("written by a live run", func(t *testing.T) {
+		l, out := liveBench(t, "", "a1-case", "a2-case", "a3-case")
+		ex := &fakeExecutor{runtime: "opencode", cases: map[string]fakeCase{
+			"a1-case": {steps: []step{priced(0.6)}, verdict: validPayload(trueFinding)},
+			"a2-case": {steps: []step{priced(0.6)}, waitForEnd: true, afterEnd: []step{priced(0.1)}},
+		}}
+		if _, err := evalbench.RunLive(context.Background(), liveOptions(l, out, "1", ex)); err != nil {
+			t.Fatal(err)
+		}
+		validate(t, readSetJSON(t, out)["live"])
+	})
+
+	t.Run("every reason and every stop", func(t *testing.T) {
+		for _, stop := range []evallive.Reason{"", evallive.ReasonCeiling, evallive.ReasonUnpriced, evallive.ReasonRunDeadline} {
+			block := liveBlock()
+			block.Stopped = stop
+			switch stop {
+			case evallive.ReasonCeiling:
+				block.Spent, block.SpentAfterStop = block.Ceiling, 1
+			case evallive.ReasonUnpriced:
+				block.SpentAfterStop = 2
+			}
+			for i, r := range evallive.Reasons() {
+				block.NotMeasured = append(block.NotMeasured, evalbench.NotMeasuredCase{CaseID: "case-" + strconv.Itoa(i), Reason: r})
+			}
+			dir := filepath.Join(t.TempDir(), "set")
+			set := evalbench.RecordedSet{Source: evalbench.SourceLive, Stamp: currentValues.Stamp, Live: block}
+			if err := evalbench.WriteRecordedSet(dir, set); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, "set.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc map[string]any
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				t.Fatal(err)
+			}
+			validate(t, doc["live"])
+		}
+	})
+
+	t.Run("the published enums are the bench's", func(t *testing.T) {
+		raw, err := contracts.FS.ReadFile("rest/v1/dtos.schema.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Defs struct {
+				BenchLiveRun struct {
+					Properties struct {
+						Workflow struct {
+							Enum []string `json:"enum"`
+						} `json:"workflow"`
+						Stopped struct {
+							Enum []string `json:"enum"`
+						} `json:"stopped"`
+						NotMeasured struct {
+							Items struct {
+								Properties struct {
+									Reason struct {
+										Enum []string `json:"enum"`
+									} `json:"reason"`
+								} `json:"properties"`
+							} `json:"items"`
+						} `json:"notMeasured"`
+					} `json:"properties"`
+				} `json:"BenchLiveRun"`
+			} `json:"$defs"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		props := doc.Defs.BenchLiveRun.Properties
+		var reasons, stops []string
+		stops = append(stops, "")
+		for _, r := range evallive.Reasons() {
+			reasons = append(reasons, string(r))
+			if r.Stops() {
+				stops = append(stops, string(r))
+			}
+		}
+		for _, c := range []struct {
+			name      string
+			got, want []string
+		}{
+			{"notMeasured[].reason", props.NotMeasured.Items.Properties.Reason.Enum, reasons},
+			{"stopped", props.Stopped.Enum, stops},
+			{"workflow", props.Workflow.Enum, []string{evalbench.LiveWorkflow}},
+		} {
+			got, want := slices.Clone(c.got), slices.Clone(c.want)
+			slices.Sort(got)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("BenchLiveRun.%s's enum is %v, the bench's are %v", c.name, c.got, c.want)
+			}
+		}
+	})
 }

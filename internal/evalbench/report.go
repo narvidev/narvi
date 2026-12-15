@@ -2,8 +2,10 @@ package evalbench
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
+	"github.com/narvidev/narvi/internal/domain/evallive"
 	"github.com/narvidev/narvi/internal/domain/evalscore"
 )
 
@@ -13,8 +15,20 @@ func (r Result) Markdown() string {
 	var b strings.Builder
 	s := r.Summary
 
-	b.WriteString("# Review bench: recorded run\n\n")
-	fmt.Fprintf(&b, "Recorded set `%s` (source: %s), replayed through the verdict endpoint's own parsing path. No model was called.\n\n", r.SetDir, r.SetSource)
+	switch {
+	case r.Executed && r.SetDir != "":
+		b.WriteString("# Review bench: live run\n\n")
+		fmt.Fprintf(&b, "Each case ran live, one at a time in case-id order, under a spend ceiling. The set the run wrote, `%s`, is replayed below through the verdict endpoint's own parsing path.\n\n", r.SetDir)
+	case r.Executed:
+		b.WriteString("# Review bench: live run\n\n")
+		b.WriteString("Each case ran live, one at a time in case-id order, under a spend ceiling. No workflow run was named, so no set was written: a local run produces nothing a person could commit as live. Its outputs are replayed below through the verdict endpoint's own parsing path.\n\n")
+	default:
+		b.WriteString("# Review bench: recorded run\n\n")
+		fmt.Fprintf(&b, "Recorded set `%s` (source: %s), replayed through the verdict endpoint's own parsing path. No model was called.\n\n", r.SetDir, r.SetSource)
+	}
+	if r.Live != nil {
+		writeLiveSection(&b, *r.Live, r.Executed, r.LiveNotes)
+	}
 
 	b.WriteString("## Stamp\n\n")
 	b.WriteString("| Field | Recorded set | Current |\n|---|---|---|\n")
@@ -110,6 +124,92 @@ func (r Result) Markdown() string {
 		fmt.Fprintf(&b, "| `%s` | %s |\n", c.CaseID, comparisonText(c))
 	}
 	return b.String()
+}
+
+// writeLiveSection renders the run that produced a live set: its
+// ceiling, what it spent before and after its stop, why it stopped, and
+// every case it did not measure, with the reason.
+func writeLiveSection(b *strings.Builder, l LiveRun, executed bool, notes map[string]string) {
+	heading := "## The live run that produced the set"
+	if executed {
+		heading = "## This live run"
+	}
+	b.WriteString(heading + "\n\n| | |\n|---|---|\n")
+	if l.RunID > 0 {
+		fmt.Fprintf(b, "| Run | `%s` run %d, attempt %d, at `%s` |\n", l.Workflow, l.RunID, l.RunAttempt, l.HeadSHA)
+	} else {
+		b.WriteString("| Run | local, no workflow run named |\n")
+	}
+	fmt.Fprintf(b, "| Ceiling | %s USD |\n", evallive.FormatUSD(l.Ceiling))
+	if l.Stopped == evallive.ReasonCeiling || l.Stopped == evallive.ReasonUnpriced {
+		fmt.Fprintf(b, "| Spent | %s USD, up to the stop, the step that stopped the run included |\n", evallive.FormatUSD(l.Spent))
+		fmt.Fprintf(b, "| Spent after the stop | %s USD, by steps already in flight when the run stopped, counted apart |\n", evallive.FormatUSD(l.SpentAfterStop))
+	} else {
+		fmt.Fprintf(b, "| Spent | %s USD |\n", evallive.FormatUSD(l.Spent))
+	}
+	fmt.Fprintf(b, "| Stopped | %s |\n\n", stoppedText(l.Stopped))
+	if len(l.NotMeasured) == 0 {
+		b.WriteString("The run measured every case of the bench.\n\n")
+	} else {
+		b.WriteString("Cases the run did not measure; each reads \"not run\" below:\n\n| Case | Reason |\n|---|---|\n")
+		for _, nm := range l.NotMeasured {
+			fmt.Fprintf(b, "| `%s` | %s |\n", nm.CaseID, reasonText(nm.Reason))
+		}
+		b.WriteString("\n")
+	}
+	if len(notes) > 0 {
+		ids := make([]string, 0, len(notes))
+		for id := range notes {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		b.WriteString("Notes on the run's cases:\n\n")
+		for _, id := range ids {
+			fmt.Fprintf(b, "- `%s`: %s\n", id, oneLine(notes[id]))
+		}
+		b.WriteString("\n")
+	}
+	if executed {
+		b.WriteString("A live run measures one sample per case; a difference from the baseline below may be noise. This report never fails a run on a regression.\n\n")
+	}
+}
+
+func stoppedText(r evallive.Reason) string {
+	switch r {
+	case "":
+		return "no"
+	case evallive.ReasonCeiling:
+		return "at its ceiling"
+	case evallive.ReasonUnpriced:
+		return "on an unpriced step: the meter could no longer prove the ceiling held"
+	case evallive.ReasonRunDeadline:
+		return "at the run's deadline"
+	default:
+		return string(r)
+	}
+}
+
+func reasonText(r evallive.Reason) string {
+	switch r {
+	case evallive.ReasonCeiling:
+		return "ceiling: in flight when the run reached its ceiling"
+	case evallive.ReasonUnpriced:
+		return "unpriced: a step of it spent tokens with no price, which stopped the run"
+	case evallive.ReasonNotReached:
+		return "not reached: the run had stopped"
+	case evallive.ReasonNotSelected:
+		return "not selected by the run's case filter"
+	case evallive.ReasonRunDeadline:
+		return "run deadline: the run's deadline passed before it ended"
+	case evallive.ReasonExecutorFailed:
+		return "executor failed before the first model step"
+	case evallive.ReasonRuntimeConfig:
+		return "runtime configuration: its head holds the runtime's own configuration"
+	case evallive.ReasonCredential:
+		return "credential: an output held a credential, so its outputs were dropped"
+	default:
+		return string(r)
+	}
 }
 
 type stampField struct{ name, set, cur string }
