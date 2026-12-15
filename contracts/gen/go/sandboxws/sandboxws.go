@@ -801,6 +801,20 @@ type ExecutionComplete struct {
 	// Reason corresponds to the JSON schema field "reason".
 	Reason ExecutionCompleteReason `json:"reason" yaml:"reason" mapstructure:"reason"`
 
+	// Technical plan §45.3, contracts 1.44.0: present only when the turn ended before
+	// its prompt was sent because the runtime would not run it on the model and
+	// effort it names: model_refused, the runtime refused the model or holds another
+	// one after selecting it (a model it does not know, a models-file entry it did
+	// not take); effort_not_applied, the runtime took the model but refused the
+	// effort or holds another one after setting it (a level the model does not offer,
+	// which pi moves to one it does). Set only on the turn's own end (subTaskId
+	// absent or null); outcome is then failed, and reason is the agent's own text.
+	// Absent: no such refusal, whatever the outcome. An OPEN enum (manifest.json's
+	// openEnums): a control plane never refuses a frame over a value it does not
+	// know, and reads one as no refusal it can name. A plain string, never null:
+	// absence is its one spelling of no value.
+	Refusal *ExecutionCompleteRefusal `json:"refusal,omitempty,omitzero" yaml:"refusal,omitempty" mapstructure:"refusal,omitempty"`
+
 	// SessionId corresponds to the JSON schema field "sessionId".
 	SessionId string `json:"sessionId" yaml:"sessionId" mapstructure:"sessionId"`
 
@@ -922,6 +936,36 @@ func (j *ExecutionCompleteOutcome) UnmarshalJSON(value []byte) error {
 }
 
 type ExecutionCompleteReason *string
+
+type ExecutionCompleteRefusal string
+
+const ExecutionCompleteRefusalEffortNotApplied ExecutionCompleteRefusal = "effort_not_applied"
+const ExecutionCompleteRefusalModelRefused ExecutionCompleteRefusal = "model_refused"
+
+var enumValues_ExecutionCompleteRefusal = []interface{}{
+	"model_refused",
+	"effort_not_applied",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ExecutionCompleteRefusal) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ExecutionCompleteRefusal {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ExecutionCompleteRefusal, v)
+	}
+	*j = ExecutionCompleteRefusal(v)
+	return nil
+}
 
 // §6.1/§7.1 sub-task fan-out: OPTIONAL — absent or null means this event belongs
 // to the turn's main lane; a non-null value is the subTaskId (same id
@@ -1198,6 +1242,255 @@ func (j *Heartbeat) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// Technical plan §45.3, contracts 1.44.0: one model added in Settings, as the
+// agent declares it to pi. The closed set of facts its models-file entry is built
+// from: the agent derives the entry's chat API from its own generated catalogue's
+// provider, hides every level not in efforts, and writes nothing else, so no key,
+// header, base URL or command can reach pi through it. The agent refuses (the turn
+// ends failed) an id its generated catalogue lists for the provider, since a
+// models-file entry with a built-in id replaces that model; input and output not
+// above 0; and contextWindow above 10000000.
+type ModelsFileEntry struct {
+	// The model's context window in tokens, from 1024 to 10000000.
+	ContextWindow int `json:"contextWindow" yaml:"contextWindow" mapstructure:"contextWindow"`
+
+	// The model's base prices, in USD per million tokens, from which pi computes the
+	// cost of every step on it. No tiers.
+	Cost ModelsFileEntryCost `json:"cost" yaml:"cost" mapstructure:"cost"`
+
+	// The level a turn on this model runs at when it names no effort: one of efforts.
+	DefaultLevel ModelsFileEntryDefaultLevel `json:"defaultLevel" yaml:"defaultLevel" mapstructure:"defaultLevel"`
+
+	// The thinking levels pi offers the model at, in pi's order (off, minimal, low,
+	// medium, high, xhigh, max), each once. Every other level is hidden from pi;
+	// xhigh and max, when listed, are declared under their own name. ['off'] alone
+	// declares a model without reasoning.
+	Efforts []ModelsFileEntryEffortsElem `json:"efforts" yaml:"efforts" mapstructure:"efforts"`
+
+	// The model's id at the provider, the one a turn names after 'provider/'. Never
+	// one the agent's generated catalogue lists for the provider.
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// The model's display name. Empty: the agent declares its id as its name.
+	Name string `json:"name" yaml:"name" mapstructure:"name"`
+
+	// The built-in provider pi adds the model to, keeping that provider's own
+	// endpoint and authentication.
+	Provider ModelsFileEntryProvider `json:"provider" yaml:"provider" mapstructure:"provider"`
+}
+
+// The model's base prices, in USD per million tokens, from which pi computes the
+// cost of every step on it. No tiers.
+type ModelsFileEntryCost struct {
+	// CacheRead corresponds to the JSON schema field "cacheRead".
+	CacheRead float64 `json:"cacheRead" yaml:"cacheRead" mapstructure:"cacheRead"`
+
+	// CacheWrite corresponds to the JSON schema field "cacheWrite".
+	CacheWrite float64 `json:"cacheWrite" yaml:"cacheWrite" mapstructure:"cacheWrite"`
+
+	// Above 0.
+	Input float64 `json:"input" yaml:"input" mapstructure:"input"`
+
+	// Above 0.
+	Output float64 `json:"output" yaml:"output" mapstructure:"output"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ModelsFileEntryCost) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["cacheRead"]; raw != nil && !ok {
+		return fmt.Errorf("field cacheRead in ModelsFileEntryCost: required")
+	}
+	if _, ok := raw["cacheWrite"]; raw != nil && !ok {
+		return fmt.Errorf("field cacheWrite in ModelsFileEntryCost: required")
+	}
+	if _, ok := raw["input"]; raw != nil && !ok {
+		return fmt.Errorf("field input in ModelsFileEntryCost: required")
+	}
+	if _, ok := raw["output"]; raw != nil && !ok {
+		return fmt.Errorf("field output in ModelsFileEntryCost: required")
+	}
+	type Plain ModelsFileEntryCost
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 0 > plain.CacheRead {
+		return fmt.Errorf("field %s: must be >= %v", "cacheRead", 0)
+	}
+	if 0 > plain.CacheWrite {
+		return fmt.Errorf("field %s: must be >= %v", "cacheWrite", 0)
+	}
+	if 0 > plain.Input {
+		return fmt.Errorf("field %s: must be >= %v", "input", 0)
+	}
+	if 0 > plain.Output {
+		return fmt.Errorf("field %s: must be >= %v", "output", 0)
+	}
+	*j = ModelsFileEntryCost(plain)
+	return nil
+}
+
+type ModelsFileEntryDefaultLevel string
+
+const ModelsFileEntryDefaultLevelHigh ModelsFileEntryDefaultLevel = "high"
+const ModelsFileEntryDefaultLevelLow ModelsFileEntryDefaultLevel = "low"
+const ModelsFileEntryDefaultLevelMax ModelsFileEntryDefaultLevel = "max"
+const ModelsFileEntryDefaultLevelMedium ModelsFileEntryDefaultLevel = "medium"
+const ModelsFileEntryDefaultLevelMinimal ModelsFileEntryDefaultLevel = "minimal"
+const ModelsFileEntryDefaultLevelOff ModelsFileEntryDefaultLevel = "off"
+const ModelsFileEntryDefaultLevelXhigh ModelsFileEntryDefaultLevel = "xhigh"
+
+var enumValues_ModelsFileEntryDefaultLevel = []interface{}{
+	"off",
+	"minimal",
+	"low",
+	"medium",
+	"high",
+	"xhigh",
+	"max",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ModelsFileEntryDefaultLevel) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ModelsFileEntryDefaultLevel {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ModelsFileEntryDefaultLevel, v)
+	}
+	*j = ModelsFileEntryDefaultLevel(v)
+	return nil
+}
+
+type ModelsFileEntryEffortsElem string
+
+const ModelsFileEntryEffortsElemHigh ModelsFileEntryEffortsElem = "high"
+const ModelsFileEntryEffortsElemLow ModelsFileEntryEffortsElem = "low"
+const ModelsFileEntryEffortsElemMax ModelsFileEntryEffortsElem = "max"
+const ModelsFileEntryEffortsElemMedium ModelsFileEntryEffortsElem = "medium"
+const ModelsFileEntryEffortsElemMinimal ModelsFileEntryEffortsElem = "minimal"
+const ModelsFileEntryEffortsElemOff ModelsFileEntryEffortsElem = "off"
+const ModelsFileEntryEffortsElemXhigh ModelsFileEntryEffortsElem = "xhigh"
+
+var enumValues_ModelsFileEntryEffortsElem = []interface{}{
+	"off",
+	"minimal",
+	"low",
+	"medium",
+	"high",
+	"xhigh",
+	"max",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ModelsFileEntryEffortsElem) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ModelsFileEntryEffortsElem {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ModelsFileEntryEffortsElem, v)
+	}
+	*j = ModelsFileEntryEffortsElem(v)
+	return nil
+}
+
+type ModelsFileEntryProvider string
+
+const ModelsFileEntryProviderAnthropic ModelsFileEntryProvider = "anthropic"
+const ModelsFileEntryProviderGoogle ModelsFileEntryProvider = "google"
+const ModelsFileEntryProviderOpenai ModelsFileEntryProvider = "openai"
+
+var enumValues_ModelsFileEntryProvider = []interface{}{
+	"anthropic",
+	"google",
+	"openai",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ModelsFileEntryProvider) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ModelsFileEntryProvider {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ModelsFileEntryProvider, v)
+	}
+	*j = ModelsFileEntryProvider(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ModelsFileEntry) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["contextWindow"]; raw != nil && !ok {
+		return fmt.Errorf("field contextWindow in ModelsFileEntry: required")
+	}
+	if _, ok := raw["cost"]; raw != nil && !ok {
+		return fmt.Errorf("field cost in ModelsFileEntry: required")
+	}
+	if _, ok := raw["defaultLevel"]; raw != nil && !ok {
+		return fmt.Errorf("field defaultLevel in ModelsFileEntry: required")
+	}
+	if _, ok := raw["efforts"]; raw != nil && !ok {
+		return fmt.Errorf("field efforts in ModelsFileEntry: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in ModelsFileEntry: required")
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in ModelsFileEntry: required")
+	}
+	if _, ok := raw["provider"]; raw != nil && !ok {
+		return fmt.Errorf("field provider in ModelsFileEntry: required")
+	}
+	type Plain ModelsFileEntry
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 1024 > plain.ContextWindow {
+		return fmt.Errorf("field %s: must be >= %v", "contextWindow", 1024)
+	}
+	if plain.Efforts != nil && len(plain.Efforts) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "efforts", 1)
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9][a-z0-9._:-]{0,127}$`, string(plain.Id)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Id", `^[a-z0-9][a-z0-9._:-]{0,127}$`)
+	}
+	*j = ModelsFileEntry(plain)
+	return nil
+}
+
 // Dispatch a turn. Carries author identity (scmName/scmEmail) for git commit
 // attribution (§6.1) and the plan-mode toggle (§8.1).
 type Prompt struct {
@@ -1217,6 +1510,20 @@ type Prompt struct {
 
 	// Model override for this turn; null means use the session/plan default.
 	Model PromptModel `json:"model" yaml:"model" mapstructure:"model"`
+
+	// Technical plan §45.3, contracts 1.44.0: the models added in Settings that this
+	// turn's pi may select beside its generated catalogue, each declared to pi as an
+	// entry of the models file the agent writes, root-owned and read-only, into the
+	// agent directory of every pi process it starts for the turn, its sub-agents'
+	// included. The set is the turn's whole set, never a change to an earlier one: a
+	// turn carrying another set, or none, restarts pi on the same session before it
+	// runs, as a key rotation does, and a step on one of these models is priced at
+	// its entry's prices. Sent only to a gen whose ready advertised
+	// capabilities.modelsFile, and only on a session whose runtime is pi. Absent: no
+	// model is declared, pi selects only what its generated catalogue lists, and the
+	// agent writes no models file. Never empty when present. A turn whose set the
+	// agent cannot declare ends failed before pi is asked anything.
+	Models []ModelsFileEntry `json:"models,omitempty,omitzero" yaml:"models,omitempty" mapstructure:"models,omitempty"`
 
 	// §8.1: dispatch into plan mode instead of direct execution.
 	PlanMode bool `json:"planMode,omitempty,omitzero" yaml:"planMode,omitempty" mapstructure:"planMode,omitempty"`
@@ -1358,6 +1665,9 @@ func (j *Prompt) UnmarshalJSON(value []byte) error {
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
+	}
+	if plain.Models != nil && len(plain.Models) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "models", 1)
 	}
 	if v, ok := raw["planMode"]; !ok || v == nil {
 		plain.PlanMode = false
@@ -1699,6 +2009,15 @@ type ReadyCapabilities struct {
 	// and otherwise to the WebSocket library's default read limit, 32768 bytes
 	// (technical plan §3.3, §6.1).
 	MaxFrameBytes *int `json:"maxFrameBytes,omitempty,omitzero" yaml:"maxFrameBytes,omitempty" mapstructure:"maxFrameBytes,omitempty"`
+
+	// True when the agent declares a prompt's models (Prompt.models) to pi through
+	// the models file of each pi process it starts for the turn, prices their steps
+	// from it, and sets execution_complete's refusal when pi refuses the turn's model
+	// or does not apply its effort (technical plan §45.3, contracts 1.44.0).
+	// Advertised only by an agent whose runtime is pi. Absent: the agent predates it
+	// or runs another runtime, and a prompt's models would be ignored, so the control
+	// plane sends this gen none.
+	ModelsFile *bool `json:"modelsFile,omitempty,omitzero" yaml:"modelsFile,omitempty" mapstructure:"modelsFile,omitempty"`
 
 	// True when the agent answers every prompt that sets receiptRequested with a
 	// prompt_received event, a duplicate included, and runs a prompt messageId at

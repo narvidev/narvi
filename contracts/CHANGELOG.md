@@ -10,6 +10,55 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.44.0]
+
+### sandbox-ws/v1/commands.schema.json
+
+- Added (technical plan §45.3, Step 273): `Prompt.models`, optional, an
+  array of at least one `ModelsFileEntry`: the models added in Settings
+  that the turn's pi may select beside its generated catalogue, which the
+  agent declares to pi through the models file of each pi process it
+  starts for the turn, sub-agents included. A turn carrying another set,
+  or none, restarts pi on the same session before it runs. Sent only to a
+  gen whose `ready` advertised `capabilities.modelsFile`; absent, the
+  agent writes no models file. A property added, not required, grades
+  MINOR (COMPATIBILITY.md, row 2). No control plane sends it yet.
+- Added: `ModelsFileEntry` (`provider`, an enum of `anthropic`, `google`
+  and `openai`; `id`, with the pattern `^[a-z0-9][a-z0-9._:-]{0,127}$`;
+  `name`; `efforts`, at least one of pi's seven levels; `defaultLevel`;
+  `contextWindow`, at least 1024; `cost`, the four base prices in USD per
+  million tokens, each at least 0), every key required. The closed set of
+  facts the agent builds a models-file entry from: the chat API comes
+  from the agent's own generated catalogue, every level not listed is
+  hidden, and nothing else is written, so no key, header, base URL or
+  command reaches pi through it. What the schema's keywords cannot say
+  (input and output above 0, a context window up to 10,000,000, an id the
+  agent's generated catalogue does not list, the default among the
+  efforts, the efforts in pi's order) the agent refuses, the turn ending
+  failed. A definition added grades MINOR (row 32).
+
+### sandbox-ws/v1/events.schema.json
+
+- Added: `Ready.capabilities.modelsFile`, optional boolean: the agent
+  declares a prompt's `models` to pi, prices their steps from them and
+  sets `execution_complete.refusal`. Advertised only by an agent whose
+  runtime is pi. A property added, not required, grades MINOR (row 2).
+- Added: `ExecutionComplete.refusal`, optional, an enum of
+  `model_refused` and `effort_not_applied`: the turn ended before its
+  prompt was sent because the runtime refused its model, or took the
+  model and did not apply its effort. Set on the turn's own end only,
+  with outcome `failed`. A plain string, never null, absence its one
+  spelling of no value, as `interruption` and `promptMessageId`. A
+  property added, not required, grades MINOR (row 2).
+- The control plane's own decode of an `execution_complete` strips
+  `refusal` before the generated type sees it, as it strips
+  `interruption`, so a value a later agent adds never costs a turn its
+  end.
+
+### manifest.json
+
+- `openEnums` gains `ExecutionComplete/properties/refusal`.
+
 ## [1.43.1]
 
 ### rest/v1/dtos.schema.json
