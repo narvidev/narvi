@@ -1,9 +1,13 @@
 package addedmodel
 
-import "errors"
+import (
+	"errors"
+	"slices"
+	"time"
+)
 
 // Reason is why an added model is not active at this binary's pin. The
-// list is open: the probe adds its own reasons after it.
+// list is open: a consumer tolerates a value it does not know.
 type Reason string
 
 const (
@@ -20,8 +24,31 @@ const (
 	// second administrator confirmed this revision's prices. It is never
 	// probed meanwhile.
 	ReasonAwaitingConfirmation Reason = "awaiting_confirmation"
-	// ReasonProbePending means no probe passed at this revision and pin.
+	// ReasonProbePending means no probe at this revision and pin has
+	// answered yet: none was queued, one is queued, or the last was
+	// inconclusive and a retry is due. The probe the write queued, or the
+	// retry, brings it on.
 	ReasonProbePending Reason = "probe_pending"
+	// ReasonProbeRunning means its probe at this revision and pin is
+	// running.
+	ReasonProbeRunning Reason = "probe_running"
+	// ReasonRuntimeChanged means a probe of this revision passed at
+	// another pin, and none at this one has answered: this binary pins
+	// another runtime version than the probe ran on. The runner's
+	// automatic re-probe brings it back.
+	ReasonRuntimeChanged Reason = "runtime_changed"
+	// ReasonProbeFailed means the last probe at this revision and pin
+	// failed; the probe's reason says why. An edit, or "Probe again",
+	// brings it back.
+	ReasonProbeFailed Reason = "probe_failed"
+	// ReasonProbeInconclusive means the last MaxInconclusive probes at
+	// this revision and pin were inconclusive: no retry is queued until an
+	// administrator asks again.
+	ReasonProbeInconclusive Reason = "probe_inconclusive"
+	// ReasonDefaultRemoved means the last probe passed without keeping the
+	// default effort: an administrator picks a kept one, a new revision
+	// whose probe repeats everything.
+	ReasonDefaultRemoved Reason = "default_removed"
 )
 
 // Row is what Status, CanConfirm and Revise read of a stored row. The user
@@ -35,6 +62,9 @@ type Row struct {
 	PriceConfirmedBy       string
 	PriceConfirmedRevision int32
 	Retired                bool
+	// DefaultEffort is the row's default effort: a passed probe that did
+	// not keep it leaves the row inactive.
+	DefaultEffort string
 }
 
 // Confirmed reports whether a second administrator confirmed the prices
@@ -43,18 +73,32 @@ func (r Row) Confirmed() bool {
 	return r.PriceConfirmedBy != "" && r.PriceConfirmedRevision == r.Revision
 }
 
-// StatusInput is what Status reads: the row and the running binary's
-// generated catalogue, the band's source and the floor.
+// StatusInput is what Status reads: the row, the running binary's
+// generated catalogue (the band's source and the floor), the binary's pin
+// and the probes of the row's current revision.
 type StatusInput struct {
 	Row       Row
 	Generated Catalogue
+	// Pin is the pi version this binary pins (piruntime.Pin), the pin
+	// Status answers for.
+	Pin string
+	// Probes are the row's current revision's probes that were not
+	// superseded, at every pin, oldest first.
+	Probes []Probe
+	// MaxInconclusive is AddedModelProbeMaxInconclusive: how many
+	// inconclusive probes in a row, at one revision and pin, stop the
+	// retries. Below 1 reads as 1.
+	MaxInconclusive int
 }
 
-// Status reports whether the row may serve at this binary's pin and, when
-// it may not, why, in this precedence: retired, superseded, unpriced,
-// awaiting confirmation, then the probe. Until the probe lands no probe
-// ever passed, so a row that clears every other reason reads probe
-// pending: no added model is active yet.
+// Status reports whether the row may serve at in.Pin and, when it may
+// not, why, in this precedence: retired, superseded, unpriced, awaiting
+// confirmation; then, from its revision's probes at this pin -- none, and
+// one passed at another pin: runtime changed; none: probe pending; the
+// latest queued: probe pending; running: probe running; failed: probe
+// failed; inconclusive: probe inconclusive once MaxInconclusive in a row
+// were, probe pending (a retry is due) before; passed without the default
+// effort: default removed; passed: active.
 func Status(in StatusInput) (active bool, reason Reason) {
 	r := in.Row
 	switch {
@@ -66,9 +110,77 @@ func Status(in StatusInput) (active bool, reason Reason) {
 		return false, ReasonUnpriced
 	case len(Band(r.Provider, in.Generated).Outside(r.Prices)) > 0 && !r.Confirmed():
 		return false, ReasonAwaitingConfirmation
+	}
+	at := probesAt(in.Probes, in.Pin)
+	if len(at) == 0 {
+		if slices.ContainsFunc(in.Probes, func(p Probe) bool { return p.State == ProbePassed }) {
+			return false, ReasonRuntimeChanged
+		}
+		return false, ReasonProbePending
+	}
+	switch latest := at[len(at)-1]; latest.State {
+	case ProbeRunning:
+		return false, ReasonProbeRunning
+	case ProbeFailed:
+		return false, ReasonProbeFailed
+	case ProbeInconclusive:
+		if inconclusiveRun(at) >= max(in.MaxInconclusive, 1) {
+			return false, ReasonProbeInconclusive
+		}
+		return false, ReasonProbePending
+	case ProbePassed:
+		if !slices.Contains(latest.Kept, r.DefaultEffort) {
+			return false, ReasonDefaultRemoved
+		}
+		return true, ""
 	default:
 		return false, ReasonProbePending
 	}
+}
+
+// probesAt is probes at pin, in their order.
+func probesAt(probes []Probe, pin string) []Probe {
+	var out []Probe
+	for _, p := range probes {
+		if p.State != ProbeSuperseded && p.At(pin) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// inconclusiveRun is how many of at's last probes in a row were
+// inconclusive.
+func inconclusiveRun(at []Probe) int {
+	n := 0
+	for i := len(at) - 1; i >= 0 && at[i].State == ProbeInconclusive; i-- {
+		n++
+	}
+	return n
+}
+
+// AutomaticProbe reports whether the runner queues a probe of in's row on
+// its own (technical plan §45.3, decision 24's automatic re-probe), and
+// why: runtime_changed when the row reads runtime changed; retry when its
+// latest probe at this pin was inconclusive and fewer than
+// MaxInconclusive in a row were, not before after -- that probe's end --
+// plus the backoff the caller adds. Nothing for any other row: one that
+// awaits a person, has a probe pending or running, or answered.
+func AutomaticProbe(in StatusInput) (cause ProbeCause, after time.Time, ok bool) {
+	_, reason := Status(in)
+	switch reason {
+	case ReasonRuntimeChanged:
+		return CauseRuntimeChanged, time.Time{}, true
+	case ReasonProbePending:
+		at := probesAt(in.Probes, in.Pin)
+		if len(at) == 0 {
+			return "", time.Time{}, false
+		}
+		if latest := at[len(at)-1]; latest.State == ProbeInconclusive {
+			return CauseRetry, latest.FinishedAt, true
+		}
+	}
+	return "", time.Time{}, false
 }
 
 // The refusals of a confirmation, in CanConfirm's order.

@@ -13,6 +13,7 @@ func inBand() addedmodel.Row {
 	return addedmodel.Row{
 		Provider: "anthropic", ModelID: "claude-next-1",
 		Prices: *prices(2, 10, 0.2, 2.5), Revision: 3, PricesSetBy: "a1",
+		DefaultEffort: "medium",
 	}
 }
 
@@ -66,8 +67,9 @@ func TestStatus(t *testing.T) {
 // TestStatus_NonPositivePriceIsNeverActive: the third defence of the
 // exit "a model without an input or output price, or with a negative one,
 // cannot be activated": whatever else the row says, Status reads it
-// unpriced. Each row is confirmed at its revision, so no other arm but the
-// probe's could answer for it; the probe's input lands with the probe.
+// unpriced. Each row is confirmed at its revision and has a probe that
+// passed at this pin keeping its default, so without the unpriced arm it
+// would read active.
 func TestStatus_NonPositivePriceIsNeverActive(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -82,8 +84,13 @@ func TestStatus_NonPositivePriceIsNeverActive(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			row := confirmedAt(inBand(), 3)
+			passed := addedmodel.StatusInput{Row: confirmedAt(inBand(), 3), Generated: fixture, Pin: "p1", Probes: []addedmodel.Probe{passedAt("p1", "medium")}}
+			if active, _ := addedmodel.Status(passed); !active {
+				t.Fatal("the priced row with a passed probe reads inactive: the case proves nothing")
+			}
 			tc.edit(&row.Prices)
-			if active, reason := addedmodel.Status(addedmodel.StatusInput{Row: row, Generated: fixture}); active || reason != addedmodel.ReasonUnpriced {
+			passed.Row = row
+			if active, reason := addedmodel.Status(passed); active || reason != addedmodel.ReasonUnpriced {
 				t.Fatalf("Status = (%v, %s), want (false, unpriced)", active, reason)
 			}
 		})
