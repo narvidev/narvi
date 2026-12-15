@@ -13285,8 +13285,9 @@ Each is a test named in the exit of the Step given.
 - **A default, taken as recommended and open to the owner's revision: an open question expires after
   `QuestionOpenTTL`, 7 days.** The alternative, no expiry, keeps a forgotten question's session
   "awaiting" in every list and every MCP wait.
-- **Filed with this section, on the owner's instruction: the Slack and Linear end-of-turn message
-  carries the agent's reply** (§49.4).
+- **Filed with this section, on the owner's instruction: the finding that a non-plan turn's end on
+  Slack and Linear posts a fixed outcome line and never the agent's reply.** The owner decided to
+  file it; what the message carries instead is this section's design (§49.4).
 
 ### 49.9 Phasing
 

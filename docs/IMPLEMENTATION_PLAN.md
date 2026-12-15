@@ -1325,7 +1325,7 @@ prevents (§49). Step 299 stops the client socket from sending every turn's stor
 and 301 record the request behind a turn where it comes in, and serve it. Steps 302 to 306 let an
 agent declare a question and report it in the session's activity, the decision inbox, Slack, Linear
 and MCP, landing dark behind a flag. Step 307 files the gap found on the way: on Slack and Linear, a
-turn's end carries the agent's reply. Step 308 serves the sessions a session is linked to. Step 309
+turn's end posts a fixed outcome line and never the agent's reply. Step 308 serves the sessions a session is linked to. Step 309
 draws what the mockups lack, and Steps 310 to 312 build the Session view's part and turn the
 question on. None amends a Step not yet shipped; §6.2, §16.1 and §47.2 are amended.
 
