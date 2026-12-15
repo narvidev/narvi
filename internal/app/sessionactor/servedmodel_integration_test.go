@@ -410,7 +410,10 @@ func TestDispatch_GeneratedModelReadsNoAddedRow(t *testing.T) {
 			ctx := context.Background()
 			pool := newTestPool(t)
 			sessionID := modelGateSession(ctx, t, pool, tc.runtime, "web", pgtype.UUID{})
-			declareModelsFile(ctx, t, pool, sessionID)
+			if tc.runtime == agentruntime.Pi {
+				// An OpenCode agent never advertises the models file.
+				declareModelsFile(ctx, t, pool, sessionID)
+			}
 			target := servedTurn(ctx, t, pool, sessionID, tc.model, "", false)
 			if _, err := pool.Exec(ctx, `ALTER TABLE added_model_probes RENAME TO added_model_probes_away; ALTER TABLE added_models RENAME TO added_models_away`); err != nil {
 				t.Fatal(err)
