@@ -766,7 +766,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	// mounted exactly like cmd/control-plane/main.go's own wiring.
 	router.Route("/api/models", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
-		r.Get("/", httpapi.GetModelCatalog())
+		r.Get("/", httpapi.GetModelCatalog(httpapi.ModelCatalogDeps{Added: narvipg.NewAddedModelStore(rig.pool), Resolver: rig.sessions.ModelResolver()}))
 	})
 	// /api/admin/shadow-compare ("shadow-comparison tooling for
 	// review", §9.4/§18.5) -- mounted exactly like cmd/control-plane/
@@ -845,9 +845,9 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	router.Route("/api/workflow-definitions", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
 		r.Get("/", httpapi.ListWorkflowDefinitions(rig.workflows))
-		r.Post("/", httpapi.CreateWorkflowDefinition(rig.pool, rig.workflows, rig.sessions.RuntimeOffer()))
+		r.Post("/", httpapi.CreateWorkflowDefinition(rig.pool, rig.workflows, rig.sessions))
 		r.Get("/{id}", httpapi.GetWorkflowDefinition(rig.workflows))
-		r.Put("/{id}", httpapi.PutWorkflowDefinition(rig.pool, rig.workflows, rig.sessions.RuntimeOffer()))
+		r.Put("/{id}", httpapi.PutWorkflowDefinition(rig.pool, rig.workflows, rig.sessions))
 		r.Delete("/{id}", httpapi.DeleteWorkflowDefinition(rig.pool, rig.workflows))
 	})
 	router.Route("/api/workflow-bindings", func(r chi.Router) {

@@ -855,8 +855,19 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// sentinel fix, a child): it resolves every session's agent runtime
 	// through the runtime offer, recording the runtime a create names (an
 	// administrator's choice, POST /api/sessions) or else the deployment's
-	// default (technical plan §45.3).
-	sessionStore := postgres.NewSessionStore(pool).WithRuntimeOffer(runtimeOffer)
+	// default (technical plan §45.3). Its model resolver is the one the
+	// creation routes and the automation launch check read a model
+	// through, a model added in Settings included: this binary's
+	// generated catalogue at its pi pin.
+	resolverPin, err := piruntime.Pin()
+	if err != nil {
+		return nil, fmt.Errorf("read pi's pinned version: %w", err)
+	}
+	sessionStore := postgres.NewSessionStore(pool).WithRuntimeOffer(runtimeOffer).
+		WithModelResolver(modelcatalog.NewResolver(resolverPin.PiVersion, cfg.Timeouts.AddedModelProbeMaxInconclusive))
+	// GET /api/models and MCP narvi_list_models list the models added in
+	// Settings that are active at this pin, judged by the same resolver.
+	modelCatalogDeps := httpapi.ModelCatalogDeps{Added: postgres.NewAddedModelStore(pool), Resolver: sessionStore.ModelResolver()}
 	turnStore := postgres.NewTurnStore(pool)
 	sandboxStore := postgres.NewSandboxStore(pool)
 	eventStore := postgres.NewEventStore(pool)
@@ -2205,7 +2216,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// authz.ActionViewAnalytics verdict (everyone including viewer).
 	router.Route("/api/models", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
-		r.Get("/", httpapi.GetModelCatalog())
+		r.Get("/", httpapi.GetModelCatalog(modelCatalogDeps))
 	})
 
 	// /api/models/added[/{addedModelID}[/confirm-prices|/default|/probe|
@@ -2218,8 +2229,8 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// own transaction. Generated is this binary's generated catalogue,
 	// the floor and the band's source; Pin the pi version it pins, the pin
 	// a model's status is read at and a write queues its probe for
-	// (modelProbeRunner, below, runs them). Nothing outside a probe
-	// session runs an added model yet.
+	// (modelProbeRunner, below, runs them). An active one serves pi
+	// turns, read through the session store's resolver.
 	piPin, err := piruntime.Pin()
 	if err != nil {
 		return nil, fmt.Errorf("read pi's pinned version: %w", err)
@@ -2639,9 +2650,9 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	router.Route("/api/workflow-definitions", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
 		r.Get("/", httpapi.ListWorkflowDefinitions(workflowStore))
-		r.Post("/", httpapi.CreateWorkflowDefinition(pool, workflowStore, runtimeOffer))
+		r.Post("/", httpapi.CreateWorkflowDefinition(pool, workflowStore, sessionStore))
 		r.Get("/{id}", httpapi.GetWorkflowDefinition(workflowStore))
-		r.Put("/{id}", httpapi.PutWorkflowDefinition(pool, workflowStore, runtimeOffer))
+		r.Put("/{id}", httpapi.PutWorkflowDefinition(pool, workflowStore, sessionStore))
 		r.Delete("/{id}", httpapi.DeleteWorkflowDefinition(pool, workflowStore))
 	})
 	router.Route("/api/workflow-bindings", func(r chi.Router) {
@@ -3335,7 +3346,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		PublicBaseURL: cfg.PublicBaseURL,
 		CreateBrake:   mcpauth.NewRateLimiter(cfg.Timeouts.MCPCreateSessionRateInterval, cfg.Timeouts.MCPCreateSessionRateBurst),
 	}, mcpadapter.Twins{
-		ListModels:       httpapi.GetModelCatalog(),
+		ListModels:       httpapi.GetModelCatalog(modelCatalogDeps),
 		ListSessions:     httpapi.ListSessions(sessionStore),
 		GetSession:       httpapi.GetSession(sessionStore),
 		GetSessionStatus: httpapi.GetSessionStatus(sessionStore, sessionWaiter, cfg.Timeouts),

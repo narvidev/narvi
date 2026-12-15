@@ -1339,7 +1339,7 @@ func CreateSessionCore(ctx context.Context, pool *pgxpool.Pool, sessions *postgr
 	// refused here: CreateSessionOnTx's other callers -- a review session,
 	// a sentinel fix, an automation, a child -- never are, since their
 	// turns meet the dispatch gate, the check's authority.
-	if verr := checkRuntimeUpFront(sessions.RuntimeOffer(), req); verr != nil {
+	if verr := checkRuntimeUpFront(ctx, sessions.RuntimeOffer(), sessions.ModelFacts, req); verr != nil {
 		return sqlcgen.Session{}, verr
 	}
 

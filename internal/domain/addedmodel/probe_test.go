@@ -337,3 +337,34 @@ func TestAutomaticProbe(t *testing.T) {
 		})
 	}
 }
+
+// TestServing: an active row serves the efforts its latest probe at the
+// pin kept, in pi's order, bounded by its declared efforts; an inactive
+// one serves none and says why.
+func TestServing(t *testing.T) {
+	t.Parallel()
+	declared := []string{"low", "medium", "high", "xhigh"}
+	for _, tc := range []struct {
+		name        string
+		row         addedmodel.Row
+		probes      []addedmodel.Probe
+		wantEfforts []string
+		wantReason  addedmodel.Reason
+	}{
+		{"active: the kept efforts in pi's order", inBand(), []addedmodel.Probe{passedAt("p1", "xhigh", "medium", "low")}, []string{"low", "medium", "xhigh"}, ""},
+		{"active: a kept effort no longer declared is not served", inBand(), []addedmodel.Probe{passedAt("p1", "medium", "max")}, []string{"medium"}, ""},
+		{"active: the latest pass at this pin, not an earlier one", inBand(), []addedmodel.Probe{passedAt("p1", "low", "medium", "high"), passedAt("p1", "medium")}, []string{"medium"}, ""},
+		{"active: a pass at another pin is not read", inBand(), []addedmodel.Probe{passedAt("p0", "low", "medium"), passedAt("p1", "medium", "high")}, []string{"medium", "high"}, ""},
+		{"runtime changed: nothing served", inBand(), []addedmodel.Probe{passedAt("p0", "medium")}, nil, addedmodel.ReasonRuntimeChanged},
+		{"default removed: nothing served", inBand(), []addedmodel.Probe{passedAt("p1", "low")}, nil, addedmodel.ReasonDefaultRemoved},
+		{"awaiting confirmation: nothing served", outOfBand(), []addedmodel.Probe{passedAt("p1", "medium")}, nil, addedmodel.ReasonAwaitingConfirmation},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			efforts, active, reason := addedmodel.Serving(addedmodel.StatusInput{Row: tc.row, Generated: fixture, Pin: "p1", Probes: tc.probes, MaxInconclusive: 3}, declared)
+			if active != (tc.wantReason == "") || reason != tc.wantReason || !slices.Equal(efforts, tc.wantEfforts) {
+				t.Fatalf("Serving = %v, %v, %q; want %v, %q", efforts, active, reason, tc.wantEfforts, tc.wantReason)
+			}
+		})
+	}
+}

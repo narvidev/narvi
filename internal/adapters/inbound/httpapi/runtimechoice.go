@@ -12,7 +12,9 @@
 // (agentruntime.Offer, held by the session store): an unknown runtime, one
 // the deployment does not offer, plan mode it does not declare, or a model
 // it cannot run (the intrinsic arms of agentruntime.CheckModel, with no
-// credential read) is refused with 422 before anything is written. The
+// credential read; a model added in Settings is read through
+// modelcatalog.Resolver, and one not active at this binary's pin is
+// refused naming why) is refused with 422 before anything is written. The
 // session store records the resolved runtime and nothing changes it.
 //
 // An automation's runtime is chosen by the same rule
@@ -36,13 +38,13 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
-	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/authz"
 	"github.com/narvidev/narvi/internal/platform"
@@ -147,21 +149,34 @@ func runtimeCapabilitiesIn(offer agentruntime.Offer, name agentruntime.Name) age
 	return have
 }
 
+// modelFactsFunc reads what agentruntime.CheckModel reads of a model on a
+// runtime, a model added in Settings included (technical plan §45.3):
+// postgres.SessionStore.ModelFacts, through modelcatalog.Resolver, on the
+// pool or on the request's own transaction where one is open. Its answer
+// is an early refusal's; the dispatch gate, which reads in its own
+// transaction, stays the check's authority.
+type modelFactsFunc func(ctx context.Context, runtime agentruntime.Name, model string) (agentruntime.ModelFacts, error)
+
 // intrinsicModelRefusal is CheckModel's verdict on model, run on the
 // session runtime name whose declaration is have, with no credential read:
 // the arms a request can be refused on before anything is written (no
-// model known passes; a closed catalogue not listing it; a provider the
+// model known passes; a closed catalogue not listing it, or listing it
+// only as a model added in Settings that is not active; a provider the
 // runtime does not run). The model checked is model, or the runtime's
 // default model the control plane knows when model is "" (Offer.
-// EffectiveModel), as the dispatch gate checks it. The message names the
-// runtime and the model.
-func intrinsicModelRefusal(offer agentruntime.Offer, name agentruntime.Name, have agentruntime.Capabilities, model string) (string, bool) {
-	effective := offer.EffectiveModel(name, model)
-	refusal, refused := agentruntime.CheckModel(have, agentruntime.ModelFacts{Model: effective, Listed: modelcatalog.Lists(name, effective)})
-	if !refused {
-		return "", false
+// EffectiveModel), as the dispatch gate checks it, read through facts.
+// The message names the runtime and the model. A read that fails is
+// returned, never taken as a verdict.
+func intrinsicModelRefusal(ctx context.Context, facts modelFactsFunc, offer agentruntime.Offer, name agentruntime.Name, have agentruntime.Capabilities, model string) (string, bool, error) {
+	f, err := facts(ctx, name, offer.EffectiveModel(name, model))
+	if err != nil {
+		return "", false, err
 	}
-	return refusal.Message(name, have), true
+	refusal, refused := agentruntime.CheckModel(have, f)
+	if !refused {
+		return "", false, nil
+	}
+	return refusal.Message(name, have), true, nil
 }
 
 // checkRuntimeUpFront is the runtime's half of POST /api/sessions'
@@ -169,14 +184,16 @@ func intrinsicModelRefusal(offer agentruntime.Offer, name agentruntime.Name, hav
 // through offer (the deployment's default when it names none), then what
 // the session's first turn needs of it -- the baseline, and plan_mode for
 // a plan-mode session -- then its modelId and its buildModelId, each run
-// through CheckModel's intrinsic arms. Each refusal is a 422 naming the
-// runtime and the capability or the model. A buildModelId is checked
-// whenever it is named, plan mode or not: a plan-mode turn sent later
-// gives the session a plan, and its approval queues the build turn on the
-// stored build model (decideplan.go). A plan-mode session naming none has
-// the runtime's default model checked in its place, the model its build
-// turn runs on; a plan-less session naming none checks nothing more.
-func checkRuntimeUpFront(offer agentruntime.Offer, req restdtos.CreateSessionRequest) *CreateSessionError {
+// through CheckModel's intrinsic arms, read through facts (a model added
+// in Settings and not active is refused). Each refusal is a 422 naming the
+// runtime and the capability or the model; a read that fails is a 500.
+// A buildModelId is checked whenever it is named, plan mode or not: a
+// plan-mode turn sent later gives the session a plan, and its approval
+// queues the build turn on the stored build model (decideplan.go). A
+// plan-mode session naming none has the runtime's default model checked in
+// its place, the model its build turn runs on; a plan-less session naming
+// none checks nothing more.
+func checkRuntimeUpFront(ctx context.Context, offer agentruntime.Offer, facts modelFactsFunc, req restdtos.CreateSessionRequest) *CreateSessionError {
 	requested := requestedRuntime(req)
 	name, err := offer.Resolve(requested)
 	if err != nil {
@@ -186,12 +203,25 @@ func checkRuntimeUpFront(offer agentruntime.Offer, req restdtos.CreateSessionReq
 	if missing := agentruntime.Missing(agentruntime.Needs(agentruntime.TurnFacts{PlanMode: req.PlanMode}), have); len(missing) > 0 {
 		return &CreateSessionError{Status: http.StatusUnprocessableEntity, Message: agentruntime.RefusalMessage(name, missing)}
 	}
-	if msg, refused := intrinsicModelRefusal(offer, name, have, derefString((*string)(req.ModelId))); refused {
-		return &CreateSessionError{Status: http.StatusUnprocessableEntity, Message: "modelId: " + msg}
+	fields := []struct {
+		field string
+		model *string
+		check bool
+	}{
+		{"modelId", (*string)(req.ModelId), true},
+		{"buildModelId", (*string)(req.BuildModelId), req.PlanMode || req.BuildModelId != nil},
 	}
-	if req.PlanMode || req.BuildModelId != nil {
-		if msg, refused := intrinsicModelRefusal(offer, name, have, derefString((*string)(req.BuildModelId))); refused {
-			return &CreateSessionError{Status: http.StatusUnprocessableEntity, Message: "buildModelId: " + msg}
+	for _, f := range fields {
+		if !f.check {
+			continue
+		}
+		msg, refused, err := intrinsicModelRefusal(ctx, facts, offer, name, have, derefString(f.model))
+		if err != nil {
+			platform.Logger(ctx).Error("httpapi: read the session's model facts failed", "error", err, "field", f.field)
+			return &CreateSessionError{Status: http.StatusInternalServerError, Message: "internal error"}
+		}
+		if refused {
+			return &CreateSessionError{Status: http.StatusUnprocessableEntity, Message: f.field + ": " + msg}
 		}
 	}
 	return nil
@@ -202,42 +232,49 @@ func checkRuntimeUpFront(offer agentruntime.Offer, req restdtos.CreateSessionReq
 // turn as it would be stored (CreateTurnOptions.CheckSessionRuntime): what
 // the turn needs of its session's runtime -- the baseline, and plan_mode
 // for a plan-mode turn -- then the model it will run on through
-// CheckModel's intrinsic arms, the refusal naming that model as
-// modelField ("modelId", or the workflow step's model that replaced it);
-// "" when the turn may be queued. The session's runtime is never
-// re-resolved: it was resolved when the session was created, and a runtime
-// the deployment no longer offers is the dispatch gate's to refuse.
-func turnRuntimeRefusal(offer agentruntime.Offer, runtime agentruntime.Name, modelID *string, planMode bool, modelField string) string {
+// CheckModel's intrinsic arms, read through facts, the refusal naming that
+// model as modelField ("modelId", or the workflow step's model that
+// replaced it); "" when the turn may be queued. A read that fails is
+// returned. The session's runtime is never re-resolved: it was resolved
+// when the session was created, and a runtime the deployment no longer
+// offers is the dispatch gate's to refuse.
+func turnRuntimeRefusal(ctx context.Context, offer agentruntime.Offer, facts modelFactsFunc, runtime agentruntime.Name, modelID *string, planMode bool, modelField string) (string, error) {
 	have := runtimeCapabilitiesIn(offer, runtime)
 	if missing := agentruntime.Missing(agentruntime.Needs(agentruntime.TurnFacts{PlanMode: planMode}), have); len(missing) > 0 {
-		return agentruntime.RefusalMessage(runtime, missing)
+		return agentruntime.RefusalMessage(runtime, missing), nil
 	}
-	if msg, refused := intrinsicModelRefusal(offer, runtime, have, derefString(modelID)); refused {
-		return modelField + ": " + msg
+	msg, refused, err := intrinsicModelRefusal(ctx, facts, offer, runtime, have, derefString(modelID))
+	if err != nil || !refused {
+		return "", err
 	}
-	return ""
+	return modelField + ": " + msg, nil
 }
 
 // stepModelRefusal is a workflow step's model checked when its definition
 // is saved: a definition is bound to no runtime (a lane binds per
 // repository), so the model passes when any runtime offer offers can run
-// it through CheckModel's intrinsic arms, and a step naming none passes.
-// When none can, the reason names each runtime and why; "" otherwise.
-func stepModelRefusal(offer agentruntime.Offer, model string) string {
+// it through CheckModel's intrinsic arms, read through facts, and a step
+// naming none passes. When none can, the reason names each runtime and
+// why; "" otherwise. A read that fails is returned.
+func stepModelRefusal(ctx context.Context, facts modelFactsFunc, offer agentruntime.Offer, model string) (string, error) {
 	if model == "" {
-		return ""
+		return "", nil
 	}
 	offered := offer.Offered()
 	reasons := make([]string, 0, len(offered))
 	for _, name := range offered {
 		have := runtimeCapabilitiesIn(offer, name)
-		refusal, refused := agentruntime.CheckModel(have, agentruntime.ModelFacts{Model: model, Listed: modelcatalog.Lists(name, model)})
+		f, err := facts(ctx, name, model)
+		if err != nil {
+			return "", err
+		}
+		refusal, refused := agentruntime.CheckModel(have, f)
 		if !refused {
-			return ""
+			return "", nil
 		}
 		reasons = append(reasons, "`"+string(name)+"`: "+refusal.Why(name, have))
 	}
-	return fmt.Sprintf("no runtime this deployment offers can run the model `%s` (%s)", model, strings.Join(reasons, "; "))
+	return fmt.Sprintf("no runtime this deployment offers can run the model `%s` (%s)", model, strings.Join(reasons, "; ")), nil
 }
 
 // derefString is *s, "" for nil.

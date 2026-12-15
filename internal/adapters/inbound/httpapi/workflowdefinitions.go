@@ -411,15 +411,16 @@ func stepRequiresOutcome(s restdtos.WorkflowStepDefinition) bool {
 // ValidateDefinition itself, never restating its rules here. Last, each
 // step's model is checked against offer (technical plan §45.3,
 // docs/DECISIONS.md): a definition is bound to no runtime, so a step whose model
-// no runtime the deployment offers can run is refused, naming the step,
-// the model and each runtime's reason (stepModelRefusal). Returns a
-// caller-facing message naming which rule broke, or "" when steps is
-// executable.
-func validateStepsForWrite(lane workflow.Lane, steps []restdtos.WorkflowStepDefinition, offer agentruntime.Offer) string {
+// no runtime the deployment offers can run -- a model added in Settings
+// read through facts, refused when it is not active -- is refused, naming
+// the step, the model and each runtime's reason (stepModelRefusal).
+// Returns a caller-facing message naming which rule broke, or "" when
+// steps is executable; a read that fails is returned.
+func validateStepsForWrite(ctx context.Context, lane workflow.Lane, steps []restdtos.WorkflowStepDefinition, offer agentruntime.Offer, facts modelFactsFunc) (string, error) {
 	for _, s := range steps {
 		var u pgtype.UUID
 		if err := u.Scan(s.Id); err != nil {
-			return fmt.Sprintf("step id %q is not a valid uuid", s.Id)
+			return fmt.Sprintf("step id %q is not a valid uuid", s.Id), nil
 		}
 		// order is an int on the wire and an int32 in the column, and the
 		// conversion at the write site is a silent truncation. Without this
@@ -429,7 +430,7 @@ func validateStepsForWrite(lane workflow.Lane, steps []restdtos.WorkflowStepDefi
 		// never authored. The domain validator cannot catch it: it works on
 		// int, where the value is genuinely fine.
 		if s.Order < 1 || s.Order > math.MaxInt32 {
-			return fmt.Sprintf("step order %d is out of range (must be between 1 and %d)", s.Order, math.MaxInt32)
+			return fmt.Sprintf("step order %d is out of range (must be between 1 and %d)", s.Order, math.MaxInt32), nil
 		}
 	}
 	candidate := workflow.Definition{
@@ -441,17 +442,21 @@ func validateStepsForWrite(lane workflow.Lane, steps []restdtos.WorkflowStepDefi
 		Steps:     stepDefinitionsToDomain(steps),
 	}
 	if err := workflow.ValidateDefinition(candidate); err != nil {
-		return err.Error()
+		return err.Error(), nil
 	}
 	for _, s := range steps {
 		if s.ModelId == nil {
 			continue
 		}
-		if msg := stepModelRefusal(offer, *s.ModelId); msg != "" {
-			return fmt.Sprintf("step %q (order %d): %s", s.Id, s.Order, msg)
+		msg, err := stepModelRefusal(ctx, facts, offer, *s.ModelId)
+		if err != nil {
+			return "", err
+		}
+		if msg != "" {
+			return fmt.Sprintf("step %q (order %d): %s", s.Id, s.Order, msg), nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // writeStepsAndEdges inserts every step in steps (each carrying a
@@ -574,7 +579,7 @@ func duplicateDefinition(ctx context.Context, workflows *postgres.WorkflowStore,
 // req.Steps required) OR a duplicate of an existing definition
 // (req.SourceDefinitionId non-nil; req.Lane/req.Steps ignored). 201 with
 // the resulting whole document on success.
-func CreateWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore, offer agentruntime.Offer) http.HandlerFunc {
+func CreateWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore, sessions *postgres.SessionStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		logger := platform.Logger(ctx)
@@ -635,7 +640,13 @@ func CreateWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowSt
 				return
 			}
 			lane := workflow.Lane(*req.Lane)
-			if msg := validateStepsForWrite(lane, req.Steps, offer); msg != "" {
+			msg, err := validateStepsForWrite(ctx, lane, req.Steps, sessions.RuntimeOffer(), sessions.WithTx(tx).ModelFacts)
+			if err != nil {
+				logger.Error("httpapi: read a workflow step's model facts failed", "error", err)
+				writeError(w, http.StatusInternalServerError, "internal error")
+				return
+			}
+			if msg != "" {
 				writeError(w, http.StatusBadRequest, "invalid workflow definition: "+msg)
 				return
 			}
@@ -719,7 +730,7 @@ func refusalReasonForMutation(ctx context.Context, workflows *postgres.WorkflowS
 // workflow_step_definitions/workflow_edges cascade-delete from the
 // definition and are re-inserted from the body, never hand-diffed
 // (§25.10). Bumps version by exactly 1 on success.
-func PutWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore, offer agentruntime.Offer) http.HandlerFunc {
+func PutWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore, sessions *postgres.SessionStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		logger := platform.Logger(ctx)
@@ -792,7 +803,13 @@ func PutWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore
 		// the EXISTING row's own lane, never a value the caller could
 		// influence.
 		lane := workflow.Lane(existing.Lane)
-		if msg := validateStepsForWrite(lane, req.Steps, offer); msg != "" {
+		msg, err := validateStepsForWrite(ctx, lane, req.Steps, sessions.RuntimeOffer(), sessions.WithTx(tx).ModelFacts)
+		if err != nil {
+			logger.Error("httpapi: read a workflow step's model facts failed", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		if msg != "" {
 			writeError(w, http.StatusBadRequest, "invalid workflow definition: "+msg)
 			return
 		}

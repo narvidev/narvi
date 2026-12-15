@@ -1019,7 +1019,12 @@ func createTurnLocked(ctx context.Context, pool *pgxpool.Pool, sessions *postgre
 			if effectiveModelID != nil && (modelID == nil || *effectiveModelID != *modelID) {
 				modelField = "the workflow step's model"
 			}
-			if msg := turnRuntimeRefusal(sessions.RuntimeOffer(), agentruntime.Name(sessionRow.AgentRuntime), effectiveModelID, planMode, modelField); msg != "" {
+			msg, err := turnRuntimeRefusal(ctx, sessions.RuntimeOffer(), sessions.WithTx(tx).ModelFacts, agentruntime.Name(sessionRow.AgentRuntime), effectiveModelID, planMode, modelField)
+			if err != nil {
+				logger.Error("httpapi: read the turn's model facts failed", "error", err)
+				return sqlcgen.Turn{}, false, &CreateTurnError{Status: http.StatusInternalServerError, Message: "internal error"}
+			}
+			if msg != "" {
 				return sqlcgen.Turn{}, false, &CreateTurnError{Status: http.StatusUnprocessableEntity, Message: msg}
 			}
 		}

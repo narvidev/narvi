@@ -106,6 +106,16 @@ func TestToolOutputSchemas_ValidateRealBodies(t *testing.T) {
 				"variants": ["low", "high"],
 				"cost": {"input": 1.5, "output": 3.0, "cacheRead": null, "cacheWrite": null}
 			}]
+		}],
+		"settingsModels": [{
+			"runtime": "pi",
+			"provider": "anthropic",
+			"id": "claude-next-1",
+			"name": "Claude Next",
+			"contextWindow": 200000,
+			"variants": ["low", "medium"],
+			"defaultEffort": "medium",
+			"cost": {"input": 2.5, "output": 10, "cacheRead": 0.25, "cacheWrite": 3}
 		}]
 	}`
 
@@ -159,7 +169,8 @@ func TestToolOutputSchemas_ValidateRealBodies(t *testing.T) {
 // TestBundleOutputSchema_TransitiveClosure pins the bundler's own
 // transitive-closure guarantee explicitly: bundling "ModelCatalog" pulls
 // in ModelCatalogProvider, ModelCatalogModel, AND ModelCatalogCost (a
-// three-hop chain), not merely its own direct $ref.
+// three-hop chain), and ModelCatalogSettingsModel with AddedModelPrices
+// (settingsModels' two hops), not merely its own direct $refs.
 func TestBundleOutputSchema_TransitiveClosure(t *testing.T) {
 	bundled, err := bundleOutputSchema("ModelCatalog")
 	if err != nil {
@@ -169,13 +180,13 @@ func TestBundleOutputSchema_TransitiveClosure(t *testing.T) {
 	if !ok {
 		t.Fatalf("bundled[$defs] = %#v, want a map", bundled["$defs"])
 	}
-	for _, want := range []string{"ModelCatalog", "ModelCatalogProvider", "ModelCatalogModel", "ModelCatalogCost"} {
+	for _, want := range []string{"ModelCatalog", "ModelCatalogProvider", "ModelCatalogModel", "ModelCatalogCost", "ModelCatalogSettingsModel", "AddedModelPrices"} {
 		if _, ok := defs[want]; !ok {
 			t.Errorf("bundled $defs missing %q; got keys %v", want, defKeys(defs))
 		}
 	}
-	if len(defs) != 4 {
-		t.Errorf("bundled $defs has %d entries (%v), want exactly 4", len(defs), defKeys(defs))
+	if len(defs) != 6 {
+		t.Errorf("bundled $defs has %d entries (%v), want exactly 6", len(defs), defKeys(defs))
 	}
 }
 
@@ -208,7 +219,7 @@ func TestListModelsOutputSchema_ValidatesRealCatalogBody(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/models", nil)
 	req = req.WithContext(platform.WithUser(req.Context(), testUser))
 	rec := httptest.NewRecorder()
-	httpapi.GetModelCatalog()(rec, req)
+	httpapi.GetModelCatalog(httpapi.ModelCatalogDeps{})(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("httpapi.GetModelCatalog(): status = %d, body = %s, want 200", rec.Code, rec.Body.String())
 	}

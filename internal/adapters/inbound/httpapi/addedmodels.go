@@ -35,9 +35,9 @@
 // administrator's confirmation, is retired, or the generated catalogue
 // lists it; a write that moves the revision, or retires the model,
 // supersedes its older open probes in the same transaction.
-// internal/app/modelprobe runs them. Nothing outside a probe session runs
-// an active model yet: the dispatch's read of the rows lands after this
-// release.
+// internal/app/modelprobe runs them. A model active at a pin serves pi
+// turns on that pin (internal/app/modelcatalog.Resolver, read by the
+// dispatch gate, the entry checks and GET /api/models).
 
 package httpapi
 

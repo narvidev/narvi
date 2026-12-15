@@ -99,6 +99,10 @@ const MODEL_CATALOG: ModelCatalog = {
       ],
     },
   ],
+  // A model an administrator added in Settings, active at this pin (pi only).
+  settingsModels: [
+    { runtime: 'pi', provider: 'anthropic', id: 'claude-next-1', name: 'Claude Next', contextWindow: 200_000, variants: ['low', 'medium', 'high'], defaultEffort: 'medium', cost: { input: 2.5, output: 10, cacheRead: 0.25, cacheWrite: 3 } },
+  ],
 }
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024

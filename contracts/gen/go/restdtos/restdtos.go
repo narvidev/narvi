@@ -76,9 +76,13 @@ func (j *AcceptReviewVerdictRequest) UnmarshalJSON(value []byte) error {
 // it lists after a pin bump reads superseded. Whether a model serves is derived on
 // every read, never stored (status, inactiveReason), from the row and its current
 // revision's probes at the answering replica's pin (lastProbe is the latest of
-// them). A write that needs a probe queues one in its own transaction. Nothing
-// outside a probe session runs an added model in this release, active or not: the
-// dispatch's read of it lands after it.
+// them). A write that needs a probe queues one in its own transaction. A turn on a
+// pi session runs the model while it is active, declared to pi at the efforts its
+// last probe kept and at an explicit effort, the default when the turn names none;
+// a turn naming it while it is not active is refused at dispatch, naming why, and
+// earlier where a model is named: a session's create and a turn's with 422, a
+// workflow definition's save with 400. GET /api/models lists the active ones
+// (ModelCatalog.settingsModels).
 type AddedModel struct {
 	// The context window, in tokens: from 1,024 to 10,000,000.
 	ContextWindow int `json:"contextWindow" yaml:"contextWindow" mapstructure:"contextWindow"`
@@ -7497,7 +7501,9 @@ func (j *MintUploadResponse) UnmarshalJSON(value []byte) error {
 // control plane's ONLY source rather than a fallback of last resort -- OpenCode's
 // snapshot is kept by hand until its removal and serves this endpoint; pi's
 // catalogue is generated from the pinned runtime's model data and checked in CI,
-// and serves no endpoint yet. Scope: the 3 providers §25.1 already wires
+// and serves no endpoint yet; settingsModels lists beside it the models an
+// administrator added in Settings for pi that are active at the answering
+// replica's pin (technical plan §45.3). Scope: the 3 providers §25.1 already wires
 // credential injection for (google/anthropic/openai) -- every model id is the
 // exact catalog id OpenCode itself recognizes, usable verbatim as the
 // '<providerId>/<modelId>' string modelId/buildModelId/effort/buildEffort already
@@ -7507,6 +7513,15 @@ func (j *MintUploadResponse) UnmarshalJSON(value []byte) error {
 type ModelCatalog struct {
 	// Providers corresponds to the JSON schema field "providers".
 	Providers []ModelCatalogProvider `json:"providers" yaml:"providers" mapstructure:"providers"`
+
+	// The models an administrator added in Settings (GET /api/models/added) that are
+	// active at the pin of the replica that answered, by provider then model id,
+	// possibly none (technical plan §45.3): the ones a turn on a pi session may name,
+	// as "<provider>/<id>", beside pi's generated catalogue. A model that is not
+	// active (AddedModel.inactiveReason) is not listed; a turn naming it is refused.
+	// Never chosen for a review's counter-reviewer, which picks among generated
+	// models only; a person may name one.
+	SettingsModels []ModelCatalogSettingsModel `json:"settingsModels" yaml:"settingsModels" mapstructure:"settingsModels"`
 }
 
 type ModelCatalogCost struct {
@@ -7654,6 +7669,82 @@ func (j *ModelCatalogProvider) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// One model added in Settings and active at the answering replica's pin (technical
+// plan §45.3), as a turn may name it: on pi only, at the efforts its last probe
+// kept, priced at the row's prices.
+type ModelCatalogSettingsModel struct {
+	// Total context window, in tokens, as the administrator declared it.
+	ContextWindow int `json:"contextWindow" yaml:"contextWindow" mapstructure:"contextWindow"`
+
+	// Cost corresponds to the JSON schema field "cost".
+	Cost AddedModelPrices `json:"cost" yaml:"cost" mapstructure:"cost"`
+
+	// The effort a turn on it runs at when it names none, one of variants: the
+	// control plane sends it explicitly.
+	DefaultEffort string `json:"defaultEffort" yaml:"defaultEffort" mapstructure:"defaultEffort"`
+
+	// The provider's id of the model, with no provider prefix: a turn names it
+	// "<provider>/<id>".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// The display name the administrator gave it, or its id when none.
+	Name string `json:"name" yaml:"name" mapstructure:"name"`
+
+	// The provider pi reaches the model through, e.g. "anthropic": the "<provider>/"
+	// prefix of the name a turn gives it.
+	Provider string `json:"provider" yaml:"provider" mapstructure:"provider"`
+
+	// The runtime the model runs on: "pi" alone today.
+	Runtime string `json:"runtime" yaml:"runtime" mapstructure:"runtime"`
+
+	// The efforts a turn on it may name, in pi's order (off, minimal, low, medium,
+	// high, xhigh, max): the declared efforts its last probe at this pin kept. Never
+	// empty.
+	Variants []string `json:"variants" yaml:"variants" mapstructure:"variants"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ModelCatalogSettingsModel) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["contextWindow"]; raw != nil && !ok {
+		return fmt.Errorf("field contextWindow in ModelCatalogSettingsModel: required")
+	}
+	if _, ok := raw["cost"]; raw != nil && !ok {
+		return fmt.Errorf("field cost in ModelCatalogSettingsModel: required")
+	}
+	if _, ok := raw["defaultEffort"]; raw != nil && !ok {
+		return fmt.Errorf("field defaultEffort in ModelCatalogSettingsModel: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in ModelCatalogSettingsModel: required")
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in ModelCatalogSettingsModel: required")
+	}
+	if _, ok := raw["provider"]; raw != nil && !ok {
+		return fmt.Errorf("field provider in ModelCatalogSettingsModel: required")
+	}
+	if _, ok := raw["runtime"]; raw != nil && !ok {
+		return fmt.Errorf("field runtime in ModelCatalogSettingsModel: required")
+	}
+	if _, ok := raw["variants"]; raw != nil && !ok {
+		return fmt.Errorf("field variants in ModelCatalogSettingsModel: required")
+	}
+	type Plain ModelCatalogSettingsModel
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if plain.Variants != nil && len(plain.Variants) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "variants", 1)
+	}
+	*j = ModelCatalogSettingsModel(plain)
+	return nil
+}
+
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *ModelCatalog) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
@@ -7662,6 +7753,9 @@ func (j *ModelCatalog) UnmarshalJSON(value []byte) error {
 	}
 	if _, ok := raw["providers"]; raw != nil && !ok {
 		return fmt.Errorf("field providers in ModelCatalog: required")
+	}
+	if _, ok := raw["settingsModels"]; raw != nil && !ok {
+		return fmt.Errorf("field settingsModels in ModelCatalog: required")
 	}
 	type Plain ModelCatalog
 	var plain Plain

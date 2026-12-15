@@ -6,7 +6,8 @@ package sessionactor
 // probe of a model added in Settings (probegate.go, technical plan §45.3):
 // a probe session's turn on its probed model, at a declared effort, is
 // admitted while its probe runs and its prompt declares the model to pi;
-// every other turn the catalogue does not list is refused as before; and
+// every other turn the catalogue does not list is refused, the probed
+// model as a model added in Settings that is not active; and
 // the probe turn goes only to a gen whose ready advertised the models file.
 
 import (
@@ -138,22 +139,27 @@ func TestDispatch_ProbeTurnOnItsModelAdmitted(t *testing.T) {
 // TestDispatch_ProbeSessionOtherModelRefused: in a probe session, a turn
 // the catalogue does not list is admitted only on the probed model, at a
 // declared effort named explicitly, while the probe runs on a model not
-// retired; every other one is refused not_in_catalogue before anything
-// runs. A turn on a listed model is dispatched as in any session, with no
-// models declared.
+// retired; every other one is refused before anything runs: a model never
+// added not_in_catalogue, the probed model as a model added in Settings
+// that is not active at this binary's pin, naming why (the probes here
+// were queued at another pin). A turn on a listed model is dispatched as
+// in any session, with no models declared.
 func TestDispatch_ProbeSessionOtherModelRefused(t *testing.T) {
 	const unlisted = "this session's runtime `pi` cannot run the model `%s`: its catalogue does not list it"
+	inactive := func(why string) string {
+		return "this session's runtime `pi` cannot run the model `" + probedModelName + "`: it was added in Settings and is not active: " + why
+	}
 	for _, tc := range []struct {
 		name, status, model, effort string
 		retired                     bool
 		refused                     string
 	}{
 		{name: "another model", status: "running", model: "anthropic/claude-other-9", effort: "medium", refused: fmt.Sprintf(unlisted, "anthropic/claude-other-9")},
-		{name: "an effort not declared", status: "running", model: probedModelName, effort: "xhigh", refused: fmt.Sprintf(unlisted, probedModelName)},
-		{name: "no effort", status: "running", model: probedModelName, refused: fmt.Sprintf(unlisted, probedModelName)},
-		{name: "its probe passed", status: "passed", model: probedModelName, effort: "medium", refused: fmt.Sprintf(unlisted, probedModelName)},
-		{name: "its probe was superseded", status: "superseded", model: probedModelName, effort: "medium", refused: fmt.Sprintf(unlisted, probedModelName)},
-		{name: "its model retired", status: "running", retired: true, model: probedModelName, effort: "medium", refused: fmt.Sprintf(unlisted, probedModelName)},
+		{name: "an effort not declared", status: "running", model: probedModelName, effort: "xhigh", refused: inactive("probe_pending")},
+		{name: "no effort", status: "running", model: probedModelName, refused: inactive("probe_pending")},
+		{name: "its probe passed", status: "passed", model: probedModelName, effort: "medium", refused: inactive("runtime_changed")},
+		{name: "its probe was superseded", status: "superseded", model: probedModelName, effort: "medium", refused: inactive("probe_pending")},
+		{name: "its model retired", status: "running", retired: true, model: probedModelName, effort: "medium", refused: inactive("retired")},
 		{name: "a listed model", status: "running", model: runtimeTestPiModel, effort: "medium"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

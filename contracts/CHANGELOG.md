@@ -10,6 +10,36 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.47.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §45.3): `ModelCatalogSettingsModel`, one model
+  added in Settings and active at the answering replica's pin, as a turn
+  on pi may name it: `runtime` ("pi"), `provider`, `id` (no provider
+  prefix), `name` (the display name, or the id when none),
+  `contextWindow`, `variants` (the efforts its last probe at this pin
+  kept, in pi's order, never empty), `defaultEffort` and `cost`
+  (`AddedModelPrices`). A definition added grades MINOR (COMPATIBILITY.md,
+  row 32).
+- Added: `ModelCatalog.settingsModels`, required, possibly empty: the
+  models added in Settings that are active at the answering replica's pin,
+  by provider then model id; a model that is not active is not listed. A
+  required property added to a platform-produced shape grades MINOR
+  (row 3). `providers` is unchanged, OpenCode's snapshot byte for byte.
+- Changed descriptions only: `ModelCatalog` names `settingsModels`;
+  `AddedModel` no longer says nothing outside a probe session runs an
+  added model: a turn on pi runs one while it is active, at an explicit
+  effort, and a turn naming one that is not active is refused at
+  dispatch, naming why, and earlier at a session's create, a turn's and a
+  workflow definition's save. A description change grades PATCH; the
+  release is MINOR for the additions above.
+- `narvi_list_models` publishes `ModelCatalog` as its output schema,
+  bundled from this `$def`, so its output schema gains `settingsModels`
+  with `ModelCatalogSettingsModel` and `AddedModelPrices`
+  (`internal/adapters/inbound/mcp/testdata/tools.golden.json`); no other
+  tool changed.
+
 ## [1.46.0]
 
 ### rest/v1/dtos.schema.json

@@ -2,6 +2,7 @@ package contractstest
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -379,7 +380,37 @@ func TestModelCatalogRoundTrip(t *testing.T) {
 				},
 			},
 		},
+		// A model added in Settings and active at this pin (contracts
+		// 1.47.0): pi only, the efforts its probe kept, the row's prices.
+		SettingsModels: []restdtos.ModelCatalogSettingsModel{{
+			Runtime: "pi", Provider: "anthropic", Id: "claude-next-1", Name: "Claude Next", ContextWindow: 200000,
+			Variants: []string{"low", "medium"}, DefaultEffort: "medium",
+			Cost: restdtos.AddedModelPrices{Input: 2.5, Output: 10, CacheRead: 0.25, CacheWrite: 0},
+		}},
 	})
+}
+
+// TestModelCatalog_SettingsModelsRequired: settingsModels is required and
+// an array, possibly empty, of entries that each declare at least one
+// effort (contracts 1.47.0).
+func TestModelCatalog_SettingsModelsRequired(t *testing.T) {
+	sch := compileSchema(t, restDTOsSchemaPath, "#/$defs/ModelCatalog")
+	roundTrip(t, sch, restdtos.ModelCatalog{Providers: []restdtos.ModelCatalogProvider{}, SettingsModels: []restdtos.ModelCatalogSettingsModel{}})
+	entry := `{"runtime":"pi","provider":"anthropic","id":"claude-next-1","name":"Claude Next","contextWindow":200000,"variants":%s,"defaultEffort":"medium","cost":{"input":2.5,"output":10,"cacheRead":0,"cacheWrite":0}}`
+	for _, tc := range []struct {
+		name, body string
+	}{
+		{"settingsModels absent", `{"providers":[]}`},
+		{"settingsModels null", `{"providers":[],"settingsModels":null}`},
+		{"no effort", `{"providers":[],"settingsModels":[` + fmt.Sprintf(entry, `[]`) + `]}`},
+		{"an unknown key", `{"providers":[],"settingsModels":[` + strings.TrimSuffix(fmt.Sprintf(entry, `["medium"]`), "}") + `,"baseUrl":"https://example.com"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := validateJSON(t, sch, []byte(tc.body)); err == nil {
+				t.Fatalf("%s validates, want it refused", tc.body)
+			}
+		})
+	}
 }
 
 // TestShadowComparisonReportRoundTrip (§8.8's own "shadow-comparison
