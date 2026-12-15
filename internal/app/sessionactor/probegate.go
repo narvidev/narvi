@@ -224,16 +224,20 @@ func (a *Actor) servedModels(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.
 }
 
 // probeModels is the models a prompt of target to sandboxRow's gen
-// carries: the probed model's entry alone, for a probe session's turn on
-// its probed model at the probe's revision, to a gen that advertised the
-// models file; nil for every other prompt, which is then byte for byte
-// what it was before.
+// carries: the probed model's entry alone, at every declared effort, for
+// a probe session's turn the probe admits (probeAdmits: on its probed
+// model, at a declared effort named explicitly, while the probe runs at
+// the model's current revision), to a gen that advertised the models
+// file; nil for every other prompt. A turn on the probed model the probe
+// does not admit -- once the probe passed, say -- is served, if at all,
+// as any turn on an active model is (servedModels): at the efforts the
+// probe kept, never at every declared one.
 func (a *Actor) probeModels(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session, sandboxRow sqlcgen.Sandbox, target sqlcgen.Turn) ([]sandboxws.ModelsFileEntry, error) {
 	if !sessionRow.AddedModelProbeID.Valid || !modelsFileCapable(sandboxRow) {
 		return nil, nil
 	}
 	p, ok, err := a.readProbedModel(ctx, tx, sessionRow)
-	if err != nil || !ok || !p.onProbedModel(target) {
+	if err != nil || !ok || !probeAdmits(p, target) {
 		return nil, err
 	}
 	entry, err := probeEntry(p)

@@ -262,3 +262,48 @@ func TestDispatch_ProbeTurnNeedsAGenThatDeclaresModels(t *testing.T) {
 		t.Fatalf("second probe turn %s, %d prompts; want dispatched declaring the model", got.Status, len(prompts))
 	}
 }
+
+// TestDispatch_ProbeSessionAfterItsProbePassedServesTheKeptEfforts: once
+// a probe passed at this binary's pin, keeping medium alone of low,
+// medium and high, a turn posted in its probe session on the probed model
+// is no probe turn: it is served as any turn on an active model is,
+// declaring the efforts the probe kept, never every declared one, with an
+// explicit effort -- the turn's, or the default when it names none.
+func TestDispatch_ProbeSessionAfterItsProbePassedServesTheKeptEfforts(t *testing.T) {
+	for _, tc := range []struct {
+		name, effort, wantEffort string
+	}{
+		{name: "an effort the probe removed, named", effort: "high", wantEffort: "high"},
+		{name: "no effort named: the default, sent", wantEffort: "medium"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			pool := newTestPool(t)
+			sessionID, probeID := probeSession(ctx, t, pool, "passed", false, true)
+			if _, err := pool.Exec(ctx, `UPDATE added_model_probes SET runtime_name = 'pi', runtime_version = $2, queued_for_version = $2,
+				kept_efforts = ARRAY['medium'], finished_at = now() WHERE id = $1`, probeID, thisPin(t)); err != nil {
+				t.Fatal(err)
+			}
+			target := probeGateTurn(ctx, t, pool, sessionID, probedModelName, tc.effort)
+			rig := newRuntimeRigWithOffer(ctx, t, pool, sessionID, modelGateOffer(t, runtimeTestPiModel, nil))
+			settle(ctx, t, rig.actor)
+
+			got, err := narvipg.NewTurnStore(pool).Get(ctx, target.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != sqlcgen.TurnStatusProcessing {
+				t.Fatalf("turn %s, want dispatched: its model is active", got.Status)
+			}
+			waitUntil(t, 5*time.Second, func() bool { return rig.commander.callCount() >= 1 })
+			prompts := sentPromptsOf(t, rig.commander)
+			if len(prompts) != 1 {
+				t.Fatalf("%d prompts, want the turn's", len(prompts))
+			}
+			p := prompts[0]
+			if p.Effort == nil || *p.Effort != tc.wantEffort || len(p.Models) != 1 || !slices.Equal(entryEfforts(p.Models[0]), []string{"medium"}) {
+				t.Fatalf("prompt effort %v models %+v, want %s declaring the probed model at medium alone", p.Effort, p.Models, tc.wantEffort)
+			}
+		})
+	}
+}

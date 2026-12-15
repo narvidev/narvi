@@ -99,6 +99,16 @@ func addProbe(ctx context.Context, t *testing.T, pool *pgxpool.Pool, modelID pgt
 	}
 }
 
+// editAddedModel moves modelID to revision 2 with another input price,
+// as an administrator's edit does: a probe of revision 1 proves nothing of
+// it.
+func editAddedModel(ctx context.Context, t *testing.T, pool *pgxpool.Pool, modelID pgtype.UUID) {
+	t.Helper()
+	if _, err := pool.Exec(ctx, `UPDATE added_models SET revision = 2, price_input = 3 WHERE id = $1`, modelID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // declareModelsFile records that sessionID's live gen advertised the
 // models file in its latest ready.
 func declareModelsFile(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID) {
@@ -182,6 +192,11 @@ func TestDispatch_InactiveAddedModelRefusedNamingWhy(t *testing.T) {
 		{name: "awaiting a second administrator", kind: "web", model: servedModelName, setup: func(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
 			addProbe(ctx, t, pool, addAddedModel(ctx, t, pool, addedModelOpts{priceInput: 2500}), thisPin(t), "passed", "medium")
 		}, reason: inactiveReason("awaiting_confirmation")},
+		{name: "edited since its probe", kind: "web", model: servedModelName, setup: func(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
+			modelID := addAddedModel(ctx, t, pool, addedModelOpts{})
+			addProbe(ctx, t, pool, modelID, thisPin(t), "passed", "medium")
+			editAddedModel(ctx, t, pool, modelID)
+		}, reason: inactiveReason("probe_pending")},
 		{name: "retired", kind: "web", model: servedModelName, setup: func(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
 			addProbe(ctx, t, pool, addAddedModel(ctx, t, pool, addedModelOpts{retired: true}), thisPin(t), "passed", "medium")
 		}, reason: inactiveReason("retired")},
@@ -378,36 +393,47 @@ func TestDispatch_GenWithoutModelsFileRefusesAnAddedModel(t *testing.T) {
 }
 
 // TestDispatch_GeneratedModelReadsNoAddedRow: a turn on a model pi's
-// generated catalogue lists is dispatched without reading the models added
-// in Settings. Both tables are renamed away for the test, so any read of
-// them fails the dispatch; the turn is dispatched all the same, declaring
-// no model.
+// generated catalogue lists, and a turn on an OpenCode session whatever
+// its model, is dispatched without reading the models added in Settings.
+// Both tables are renamed away for the test, so any read of them fails the
+// dispatch; the turn is dispatched all the same, declaring no model.
 func TestDispatch_GeneratedModelReadsNoAddedRow(t *testing.T) {
-	ctx := context.Background()
-	pool := newTestPool(t)
-	sessionID := modelGateSession(ctx, t, pool, agentruntime.Pi, "web", pgtype.UUID{})
-	declareModelsFile(ctx, t, pool, sessionID)
-	target := servedTurn(ctx, t, pool, sessionID, runtimeTestPiModel, "", false)
-	if _, err := pool.Exec(ctx, `ALTER TABLE added_model_probes RENAME TO added_model_probes_away; ALTER TABLE added_models RENAME TO added_models_away`); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := pool.Exec(context.Background(), `ALTER TABLE added_models_away RENAME TO added_models; ALTER TABLE added_model_probes_away RENAME TO added_model_probes`); err != nil {
-			t.Errorf("rename the added-model tables back: %v", err)
-		}
-	})
-	rig := newRuntimeRigWithOffer(ctx, t, pool, sessionID, modelGateOffer(t, runtimeTestPiModel, nil))
-	settle(ctx, t, rig.actor)
-	got, err := narvipg.NewTurnStore(pool).Get(ctx, target.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Status != sqlcgen.TurnStatusProcessing {
-		t.Fatalf("turn on a generated model %s, want dispatched with no added row readable", got.Status)
-	}
-	waitUntil(t, 5*time.Second, func() bool { return rig.commander.callCount() >= 1 })
-	if prompts := sentPromptsOf(t, rig.commander); len(prompts) != 1 || prompts[0].Models != nil {
-		t.Fatalf("prompts %+v, want one declaring no model", prompts)
+	for _, tc := range []struct {
+		name    string
+		runtime agentruntime.Name
+		model   string
+	}{
+		{name: "pi, a generated model", runtime: agentruntime.Pi, model: runtimeTestPiModel},
+		{name: "OpenCode, a model pi does not list", runtime: agentruntime.OpenCode, model: servedModelName},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			pool := newTestPool(t)
+			sessionID := modelGateSession(ctx, t, pool, tc.runtime, "web", pgtype.UUID{})
+			declareModelsFile(ctx, t, pool, sessionID)
+			target := servedTurn(ctx, t, pool, sessionID, tc.model, "", false)
+			if _, err := pool.Exec(ctx, `ALTER TABLE added_model_probes RENAME TO added_model_probes_away; ALTER TABLE added_models RENAME TO added_models_away`); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if _, err := pool.Exec(context.Background(), `ALTER TABLE added_models_away RENAME TO added_models; ALTER TABLE added_model_probes_away RENAME TO added_model_probes`); err != nil {
+					t.Errorf("rename the added-model tables back: %v", err)
+				}
+			})
+			rig := newRuntimeRigWithOffer(ctx, t, pool, sessionID, modelGateOffer(t, runtimeTestPiModel, nil))
+			settle(ctx, t, rig.actor)
+			got, err := narvipg.NewTurnStore(pool).Get(ctx, target.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != sqlcgen.TurnStatusProcessing {
+				t.Fatalf("turn %s, want dispatched with no added row readable", got.Status)
+			}
+			waitUntil(t, 5*time.Second, func() bool { return rig.commander.callCount() >= 1 })
+			if prompts := sentPromptsOf(t, rig.commander); len(prompts) != 1 || prompts[0].Models != nil {
+				t.Fatalf("prompts %+v, want one declaring no model", prompts)
+			}
+		})
 	}
 }
 
@@ -421,14 +447,20 @@ func TestDispatch_ReSentAddedModelTurnIsRebuiltForItsNewGen(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		modelsFile bool
+		// retired retires the model between the turn's dispatch and its
+		// re-send: no longer active, it is re-sent declaring nothing and
+		// naming no effort it did not name, and pi refuses the model.
+		retired bool
 	}{
 		{name: "a new gen that declares models", modelsFile: true},
 		{name: "a new gen that does not", modelsFile: false},
+		{name: "the model retired since its dispatch", modelsFile: true, retired: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			pool := newTestPool(t)
-			addProbe(ctx, t, pool, addAddedModel(ctx, t, pool, addedModelOpts{}), thisPin(t), "passed", "medium", "high")
+			modelID := addAddedModel(ctx, t, pool, addedModelOpts{})
+			addProbe(ctx, t, pool, modelID, thisPin(t), "passed", "medium", "high")
 			sessionID := modelGateSession(ctx, t, pool, agentruntime.Pi, "web", pgtype.UUID{})
 			turns := narvipg.NewTurnStore(pool)
 			processing := servedTurn(ctx, t, pool, sessionID, servedModelName, "", false)
@@ -442,6 +474,11 @@ func TestDispatch_ReSentAddedModelTurnIsRebuiltForItsNewGen(t *testing.T) {
 			}
 			if _, err := pool.Exec(ctx, `UPDATE sandboxes SET gen = 2, models_file_gen = NULL WHERE session_id = $1`, sessionID); err != nil {
 				t.Fatal(err)
+			}
+			if tc.retired {
+				if _, err := pool.Exec(ctx, `UPDATE added_models SET retired_at = now() WHERE id = $1`, modelID); err != nil {
+					t.Fatal(err)
+				}
 			}
 			rig := newRuntimeRigWithOffer(ctx, t, pool, sessionID, modelGateOffer(t, runtimeTestPiModel, nil))
 			sendSandboxEvent(ctx, t, rig.actor, probeReady(2, tc.modelsFile))
@@ -463,6 +500,12 @@ func TestDispatch_ReSentAddedModelTurnIsRebuiltForItsNewGen(t *testing.T) {
 				t.Fatalf("%d prompts, want the re-sent turn's", len(prompts))
 			}
 			p := prompts[0]
+			if tc.retired {
+				if p.Gen != 2 || p.Effort != nil || p.Models != nil {
+					t.Fatalf("re-sent prompt gen %d effort %v models %+v, want gen 2 declaring nothing and naming no effort", p.Gen, p.Effort, p.Models)
+				}
+				return
+			}
 			if p.Gen != 2 || p.Effort == nil || *p.Effort != "medium" || len(p.Models) != 1 || p.Models[0].Id != "claude-next-1" ||
 				!slices.Equal(entryEfforts(p.Models[0]), []string{"medium", "high"}) {
 				t.Fatalf("re-sent prompt gen %d effort %v models %+v, want gen 2 at medium declaring claude-next-1 at medium and high", p.Gen, p.Effort, p.Models)

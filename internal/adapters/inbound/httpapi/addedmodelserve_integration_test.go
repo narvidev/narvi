@@ -39,8 +39,9 @@ const (
 
 // seedServeTestModels adds serveTestInactive, serveTestActive, a model
 // whose probe passed at another pin (claude-old-1), a retired one whose
-// probe passed here (claude-gone-1) and one awaiting a second
-// administrator whose probe passed here (claude-dear-1).
+// probe passed here (claude-gone-1), one awaiting a second administrator
+// whose probe passed here (claude-dear-1) and one edited since its probe
+// passed here (claude-edit-1, at revision 2 with another input price).
 func seedServeTestModels(ctx context.Context, t *testing.T, rig testRig) {
 	t.Helper()
 	pin, err := piruntime.Pin()
@@ -52,12 +53,14 @@ func seedServeTestModels(ctx context.Context, t *testing.T, rig testRig) {
 		id, probePin string
 		retired      bool
 		input        float64
+		edited       bool
 	}{
 		{id: "claude-next-1"},
 		{id: "claude-live-1", probePin: pin.PiVersion},
 		{id: "claude-old-1", probePin: "0.0.1-previous"},
 		{id: "claude-gone-1", probePin: pin.PiVersion, retired: true},
 		{id: "claude-dear-1", probePin: pin.PiVersion, input: 2500},
+		{id: "claude-edit-1", probePin: pin.PiVersion, edited: true},
 	} {
 		input := m.input
 		if input == 0 {
@@ -78,6 +81,11 @@ func seedServeTestModels(ctx context.Context, t *testing.T, rig testRig) {
 			trigger, status, kept_efforts, started_at, finished_at)
 			VALUES ($1, 1, 'pi', $2, $2, 'added', 'passed', ARRAY['medium','low'], now(), now())`, modelID, m.probePin); err != nil {
 			t.Fatal(err)
+		}
+		if m.edited {
+			if _, err := rig.pool.Exec(ctx, `UPDATE added_models SET revision = 2, price_input = 3 WHERE id = $1`, modelID); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }
@@ -209,7 +217,7 @@ func TestEntrySites_InactiveAddedModelRefusedEarly(t *testing.T) {
 // at this pin -- the efforts the probe kept, in pi's order, the default,
 // the prices, the display name or the id -- and none that is not: no probe
 // yet, a probe passed at another pin only, retired, awaiting a second
-// administrator. Every role reads it.
+// administrator, edited since its probe passed. Every role reads it.
 func TestModelCatalog_SettingsModelsListsActiveOnly(t *testing.T) {
 	ctx := context.Background()
 	rig := newTestRig(t)
