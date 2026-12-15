@@ -9,11 +9,11 @@ import { PLAN_ID, SESSION_IDS } from './sessions'
 
 const HOUR = 3_600_000
 
-export const AUTOMATION_ID = 'c2b8f4d0-6a3e-4b1f-9eba-3f4a5b6c7d32'
+export const AUTOMATION_ID = 'c2b8f432-6a3e-4b1f-9eba-3f4a5b6c7d32'
 /** The automation whose model, added in Settings, awaits a second administrator: its launches are held (technical plan §45.3). */
-export const HELD_AUTOMATION_ID = 'c2b8f4d0-6a3e-4b1f-9eba-3f4a5b6c7d33'
+export const HELD_AUTOMATION_ID = 'c2b8f433-6a3e-4b1f-9eba-3f4a5b6c7d33'
 /** An automation on an active model added in Settings. */
-export const ADDED_MODEL_AUTOMATION_ID = 'c2b8f4d0-6a3e-4b1f-9eba-3f4a5b6c7d34'
+export const ADDED_MODEL_AUTOMATION_ID = 'c2b8f434-6a3e-4b1f-9eba-3f4a5b6c7d34'
 const OUTBOX_ID = 'd3c9a5e1-7b4f-4c2a-8fcb-4a5b6c7d8e43'
 
 /** A queued row, with what the demo needs to keep it current: when it entered the queue, relative to the demo's start. */
@@ -89,7 +89,7 @@ function prRow(kind: DecisionInboxItem['kind'], repo: string, number: number, ti
     isHandoff: false,
     hasApprovingReview: false,
     hasChangesRequested: false,
-    verdictId: `e4d0b6f2-8c5a-4d3b-9adc-${String(number).padStart(12, '0')}`,
+    verdictId: `e4d0${String(number).padStart(4, '0')}-8c5a-4d3b-9adc-b6f2e4d0b6f2`,
     mergeableIfRequiredChecksPass: false,
     isRelease: false,
     ...fields,

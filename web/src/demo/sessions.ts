@@ -21,16 +21,16 @@ export const SESSION_IDS = {
   workflow: 'a9c5e1b8-3d0f-4e7a-9b98-0c1d2e3f4a99',
 } as const
 
-export const PLAN_ID = 'a9e5c1f7-3d0b-4e8a-8b98-0c1d2e3f4a99'
+export const PLAN_ID = 'a9e5c199-3d0b-4e8a-8b98-0c1d2e3f4a99'
 export const FAILED_TURN_ID = 'b0f6d2a8-4e1c-4f9b-9ca9-1d2e3f4a5b10'
 const CANCELLED_TURN_ID = 'c1a7e3b9-5f2d-4a0c-8dba-2e3f4a5b6c21'
 
 /** The turns the workflow session's history ran, one per step attempt of its run (./workflows.ts), so each attempt's turnId names a turn the session lists. */
 export const WORKFLOW_TURNS = {
-  implement: '9f5c3a7e-0001-4d4b-9e0f-3a4b5c6d7e01',
-  audit1: '9f5c3a7e-0002-4d4b-9e0f-3a4b5c6d7e02',
-  fix: '9f5c3a7e-0003-4d4b-9e0f-3a4b5c6d7e03',
-  audit2: '9f5c3a7e-0004-4d4b-9e0f-3a4b5c6d7e04',
+  implement: '9f5c3a01-0001-4d4b-9e0f-3a4b5c6d7e01',
+  audit1: '9f5c3a02-0002-4d4b-9e0f-3a4b5c6d7e02',
+  fix: '9f5c3a03-0003-4d4b-9e0f-3a4b5c6d7e03',
+  audit2: '9f5c3a04-0004-4d4b-9e0f-3a4b5c6d7e04',
 } as const
 
 /** How long before the demo starts the workflow session began: its run's attempts are dated from then. */

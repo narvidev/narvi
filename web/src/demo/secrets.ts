@@ -18,8 +18,8 @@ const DAY = 24 * HOUR
 const MASKED = '••••••••'
 
 export const ENVIRONMENT_IDS = {
-  storefront: '3b1d7f5a-0001-4a2c-8e6f-9d0b4c7e2a01',
-  payments: '3b1d7f5a-0002-4a2c-8e6f-9d0b4c7e2a02',
+  storefront: '3b1d7f01-0001-4a2c-8e6f-9d0b4c7e2a01',
+  payments: '3b1d7f02-0002-4a2c-8e6f-9d0b4c7e2a02',
 } as const
 
 type Scope = { kind: 'repo'; target: string } | { kind: 'environment'; target: string } | { kind: 'global'; target: null }
@@ -53,7 +53,7 @@ export class SecretsState {
       { id: ENVIRONMENT_IDS.payments, pathScope: null, mockConfigured: false, contractsPath: null, dockerRequired: true, egressPolicyMode: 'allowlist', egressPolicyAllowlist: ['proxy.golang.org', 'sum.golang.org', 'api.payments.example'], createdAt: iso(12 * DAY) },
       { id: ENVIRONMENT_IDS.storefront, pathScope: ['apps/storefront', 'packages/ui'], mockConfigured: true, contractsPath: 'contracts/api', dockerRequired: false, egressPolicyMode: 'open', egressPolicyAllowlist: null, createdAt: iso(45 * DAY) },
     ]
-    const secret = (n: number, scope: Scope, name: string, agoMs: number): SandboxSecret => ({ id: `2a0c6e4f-000${n}-4b1d-9f5a-8c3e1d7b9f0${n}`, scope: scope.kind, scopeTarget: scope.target, name, maskedValue: MASKED, createdAt: iso(agoMs), updatedAt: iso(agoMs / 2) })
+    const secret = (n: number, scope: Scope, name: string, agoMs: number): SandboxSecret => ({ id: `2a0c6e0${n}-000${n}-4b1d-9f5a-8c3e1d7b9f0${n}`, scope: scope.kind, scopeTarget: scope.target, name, maskedValue: MASKED, createdAt: iso(agoMs), updatedAt: iso(agoMs / 2) })
     this.sandboxSecrets = [
       secret(1, { kind: 'global', target: null }, 'NPM_TOKEN', 60 * DAY),
       secret(2, { kind: 'global', target: null }, 'SENTRY_DSN', 30 * DAY),
@@ -61,15 +61,15 @@ export class SecretsState {
       secret(4, { kind: 'repo', target: 'acme/payroll-api' }, 'DATABASE_URL', 20 * DAY),
       secret(5, { kind: 'repo', target: 'acme/storefront-web' }, 'CMS_PREVIEW_TOKEN', 8 * DAY),
     ]
-    const credential = (n: number, scope: Scope, provider: ProviderCredential['provider'], agoMs: number): ProviderCredential => ({ id: `1f9b5d3e-000${n}-4a0c-8e4f-7b2d0c6a8e0${n}`, scope: scope.kind, scopeTarget: scope.target, provider, maskedValue: MASKED, createdAt: iso(agoMs), updatedAt: iso(agoMs) })
+    const credential = (n: number, scope: Scope, provider: ProviderCredential['provider'], agoMs: number): ProviderCredential => ({ id: `1f9b5d0${n}-000${n}-4a0c-8e4f-7b2d0c6a8e0${n}`, scope: scope.kind, scopeTarget: scope.target, provider, maskedValue: MASKED, createdAt: iso(agoMs), updatedAt: iso(agoMs) })
     this.providerCredentials = [
       credential(1, { kind: 'global', target: null }, 'anthropic', 90 * DAY),
       credential(2, { kind: 'global', target: null }, 'openai', 25 * DAY),
       credential(3, { kind: 'environment', target: ENVIRONMENT_IDS.payments }, 'anthropic', 12 * DAY),
     ]
     this.cloudBindings = [
-      { id: '0e8a4c2d-0001-4f9b-8d3e-6a1c9f5b7d01', scope: 'global', scopeTarget: null, kind: 'aws', audience: 'sts.amazonaws.com', params: { roleArn: 'arn:aws:iam::000000000000:role/narvi-sandbox-read' }, sub: 'narvi:global', createdAt: iso(50 * DAY), updatedAt: iso(50 * DAY) },
-      { id: '0e8a4c2d-0002-4f9b-8d3e-6a1c9f5b7d02', scope: 'environment', scopeTarget: ENVIRONMENT_IDS.payments, kind: 'gcp', audience: '//iam.googleapis.com/projects/000000000000/locations/global/workloadIdentityPools/narvi/providers/sandbox', params: { serviceAccount: 'payments-sandbox@acme-demo.iam.gserviceaccount.example' }, sub: `narvi:environment:${ENVIRONMENT_IDS.payments}`, createdAt: iso(11 * DAY), updatedAt: iso(11 * DAY) },
+      { id: '0e8a4c01-0001-4f9b-8d3e-6a1c9f5b7d01', scope: 'global', scopeTarget: null, kind: 'aws', audience: 'sts.amazonaws.com', params: { roleArn: 'arn:aws:iam::000000000000:role/narvi-sandbox-read' }, sub: 'narvi:global', createdAt: iso(50 * DAY), updatedAt: iso(50 * DAY) },
+      { id: '0e8a4c02-0002-4f9b-8d3e-6a1c9f5b7d02', scope: 'environment', scopeTarget: ENVIRONMENT_IDS.payments, kind: 'gcp', audience: '//iam.googleapis.com/projects/000000000000/locations/global/workloadIdentityPools/narvi/providers/sandbox', params: { serviceAccount: 'payments-sandbox@acme-demo.iam.gserviceaccount.example' }, sub: `narvi:environment:${ENVIRONMENT_IDS.payments}`, createdAt: iso(11 * DAY), updatedAt: iso(11 * DAY) },
     ]
     this.clusterBindings.set(ENVIRONMENT_IDS.payments, { environmentId: ENVIRONMENT_IDS.payments, name: 'payments-staging', serverUrl: 'https://k8s.payments.example', caBundle: null, authKind: 'cloud', params: { cluster: 'payments-staging' }, createdAt: iso(10 * DAY), updatedAt: iso(10 * DAY) })
     this.openCodeConfigs.set('global', { scope: 'global', scopeTarget: null, document: { $schema: 'https://opencode.ai/config.json', permission: { edit: 'allow', bash: 'allow' }, autoupdate: false }, createdAt: iso(70 * DAY), updatedAt: iso(9 * DAY) })

@@ -227,10 +227,10 @@ function seedRelease(startMs: number): StoredRelease {
 function seedPatterns(startMs: number): FalsePositivePattern[] {
   const iso = (agoMs: number) => new Date(startMs - agoMs).toISOString()
   return [
-    { id: '6b2e9d1a-0001-4c3f-8a7e-5d1c9b3f2a01', repoFullName: 'acme/storefront-web', reason: 'Provider test secrets in *.test.ts fixtures are documented sandbox values, never live ones.', createdAt: iso(12 * DAY), hitCount: 7, lastHitAt: iso(25 * HOUR), retiredAt: null },
-    { id: '6b2e9d1a-0002-4c3f-8a7e-5d1c9b3f2a02', repoFullName: 'acme/storefront-web', reason: 'Generated GraphQL types under src/gql/ are never edited by hand.', createdAt: iso(30 * DAY), hitCount: 3, lastHitAt: iso(9 * DAY), retiredAt: null },
-    { id: '6b2e9d1a-0003-4c3f-8a7e-5d1c9b3f2a03', repoFullName: 'acme/storefront-web', reason: 'console.debug in src/dev/ only runs in local builds.', createdAt: iso(60 * DAY), hitCount: 1, lastHitAt: iso(50 * DAY), retiredAt: iso(20 * DAY) },
-    { id: '6b2e9d1a-0004-4c3f-8a7e-5d1c9b3f2a04', repoFullName: 'acme/payroll-api', reason: 'SQL built in internal/report/ is assembled from constants only.', createdAt: iso(45 * DAY), hitCount: 11, lastHitAt: iso(3 * DAY), retiredAt: null },
+    { id: '6b2e9d01-0001-4c3f-8a7e-5d1c9b3f2a01', repoFullName: 'acme/storefront-web', reason: 'Provider test secrets in *.test.ts fixtures are documented sandbox values, never live ones.', createdAt: iso(12 * DAY), hitCount: 7, lastHitAt: iso(25 * HOUR), retiredAt: null },
+    { id: '6b2e9d02-0002-4c3f-8a7e-5d1c9b3f2a02', repoFullName: 'acme/storefront-web', reason: 'Generated GraphQL types under src/gql/ are never edited by hand.', createdAt: iso(30 * DAY), hitCount: 3, lastHitAt: iso(9 * DAY), retiredAt: null },
+    { id: '6b2e9d03-0003-4c3f-8a7e-5d1c9b3f2a03', repoFullName: 'acme/storefront-web', reason: 'console.debug in src/dev/ only runs in local builds.', createdAt: iso(60 * DAY), hitCount: 1, lastHitAt: iso(50 * DAY), retiredAt: iso(20 * DAY) },
+    { id: '6b2e9d04-0004-4c3f-8a7e-5d1c9b3f2a04', repoFullName: 'acme/payroll-api', reason: 'SQL built in internal/report/ is assembled from constants only.', createdAt: iso(45 * DAY), hitCount: 11, lastHitAt: iso(3 * DAY), retiredAt: null },
   ]
 }
 

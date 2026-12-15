@@ -25,7 +25,7 @@ function seedPlans(startMs: number): Plan[] {
   const iso = (agoMs: number) => new Date(startMs - agoMs).toISOString()
   return [
     {
-      id: 'a9e5c1f7-3d0b-4e8a-8b98-0c1d2e3f4a98',
+      id: 'a9e5c198-3d0b-4e8a-8b98-0c1d2e3f4a98',
       sessionId: SESSION_IDS.plan,
       version: 1,
       status: 'superseded',

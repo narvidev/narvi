@@ -591,7 +591,9 @@ export class DemoBackend {
     const a = this.automations.get(automationId)
     const at = a?.lastRunAt ?? null
     if (!a || at === null || a.lastRunStatus === null) return []
-    const id = `${automationId.slice(0, 24)}000000000001`
+    // The invocations screen shows an invocation by its first eight characters: they swap the automation's two halves, so two automations' invocations never read alike.
+    const prefix = `${automationId.slice(4, 8)}${automationId.slice(0, 4)}`
+    const id = `${prefix}${automationId.slice(8, 24)}000000000001`
     const status = a.lastRunStatus === 'failed' ? 'failed' : 'succeeded'
     return [
       {
@@ -601,7 +603,7 @@ export class DemoBackend {
         totalRuns: a.repos.length,
         closedAt: at,
         createdAt: at,
-        runs: a.repos.map((target, i) => ({ id: `${automationId.slice(0, 24)}00000000010${i}`, invocationId: id, automationId, target, sessionId: null, status, startedAt: at, runningAt: at, completedAt: at })),
+        runs: a.repos.map((target, i) => ({ id: `${prefix}${automationId.slice(8, 24)}00000000010${i}`, invocationId: id, automationId, target, sessionId: null, status, startedAt: at, runningAt: at, completedAt: at })),
       },
     ]
   }

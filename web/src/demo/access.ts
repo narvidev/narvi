@@ -31,26 +31,26 @@ export class AccessState {
 
   constructor(startMs: number) {
     const iso = (agoMs: number) => new Date(startMs - agoMs).toISOString()
-    const withIdentity = (m: Member, provider: Member['identities'][number]['provider'], externalId: string, agoMs: number): Member => ({
+    const withIdentity = (m: Member, id: string, provider: Member['identities'][number]['provider'], externalId: string, agoMs: number): Member => ({
       ...m,
-      identities: [...m.identities, { id: `${m.id.slice(0, 8)}-0000-4000-8000-0000000000${provider === 'slack' ? 'b1' : 'c1'}`, provider, externalId, linkedVia: provider === 'slack' ? 'auto_email' : 'admin', createdAt: iso(agoMs) }],
+      identities: [...m.identities, { id, provider, externalId, linkedVia: provider === 'slack' ? 'auto_email' : 'admin', createdAt: iso(agoMs) }],
     })
     this.members = [
-      withIdentity(PERSONAS.admin, 'slack', 'U04MAYAOK', 80 * DAY),
-      withIdentity(PERSONAS.maintainer, 'linear', 'tomas-reyes', 40 * DAY),
-      withIdentity(PERSONAS.member, 'slack', 'U07PRIYAN', 20 * DAY),
+      withIdentity(PERSONAS.admin, '1d0a0011-0000-4000-8000-0000000000b1', 'slack', 'U04MAYAOK', 80 * DAY),
+      withIdentity(PERSONAS.maintainer, '1d0a0012-0000-4000-8000-0000000000c1', 'linear', 'tomas-reyes', 40 * DAY),
+      withIdentity(PERSONAS.member, '1d0a0013-0000-4000-8000-0000000000b1', 'slack', 'U07PRIYAN', 20 * DAY),
       PERSONAS.viewer,
       SECOND_ADMIN,
       { id: 'f8c6b7a9-6a7b-4c8d-9e95-0f1a2b3c4d06', email: 'sam-kowalski@acme.example', displayName: 'Sam Kowalski', role: 'member', disabled: true, createdAt: iso(200 * DAY), identities: [] },
     ]
     this.pendingLinkPrompts = [{ provider: 'linear', externalId: 'jonas-berg', expiresAt: new Date(startMs + 5 * DAY).toISOString(), createdAt: iso(2 * DAY) }]
     this.clients = [
-      { id: '4c2e8a6f-0001-4d3b-9a7c-1e5f2b8d4a01', clientId: 'narvi-acme-cli', clientName: 'Acme CLI', kind: 'preregistered', redirectUris: ['http://127.0.0.1:33418/callback'], clientUri: null, createdAt: iso(90 * DAY), disabledAt: null },
-      { id: '4c2e8a6f-0002-4d3b-9a7c-1e5f2b8d4a02', clientId: 'dcr-7f3a91c2', clientName: 'Workbench desktop', kind: 'dynamic', redirectUris: ['http://localhost:7777/oauth/callback'], clientUri: null, createdAt: iso(12 * DAY), disabledAt: null },
-      { id: '4c2e8a6f-0003-4d3b-9a7c-1e5f2b8d4a03', clientId: 'https://notebook.example/client.json', clientName: 'Notebook agent', kind: 'metadata_document', redirectUris: ['https://notebook.example/oauth/callback'], clientUri: 'https://notebook.example', createdAt: iso(30 * DAY), disabledAt: iso(4 * DAY) },
+      { id: '4c2e8a01-0001-4d3b-9a7c-1e5f2b8d4a01', clientId: 'narvi-acme-cli', clientName: 'Acme CLI', kind: 'preregistered', redirectUris: ['http://127.0.0.1:33418/callback'], clientUri: null, createdAt: iso(90 * DAY), disabledAt: null },
+      { id: '4c2e8a02-0002-4d3b-9a7c-1e5f2b8d4a02', clientId: 'dcr-7f3a91c2', clientName: 'Workbench desktop', kind: 'dynamic', redirectUris: ['http://localhost:7777/oauth/callback'], clientUri: null, createdAt: iso(12 * DAY), disabledAt: null },
+      { id: '4c2e8a03-0003-4d3b-9a7c-1e5f2b8d4a03', clientId: 'https://notebook.example/client.json', clientName: 'Notebook agent', kind: 'metadata_document', redirectUris: ['https://notebook.example/oauth/callback'], clientUri: 'https://notebook.example', createdAt: iso(30 * DAY), disabledAt: iso(4 * DAY) },
     ]
     const grant = (n: number, userId: string, client: MCPClient, createdAgo: number, usedAgo: number | null, scopes: string[]): MCPAuthorization & { userId: string } => ({
-      id: `5d3f9b7a-000${n}-4e4c-8b8d-2f6a3c9e5b0${n}`,
+      id: `5d3f9b0${n}-000${n}-4e4c-8b8d-2f6a3c9e5b0${n}`,
       userId,
       clientId: client.clientId,
       clientName: client.clientName,
@@ -74,9 +74,9 @@ export class AccessState {
     seed(20 * DAY, PERSONAS.admin.id, 'member.disabled', 'member', 'f8c6b7a9-6a7b-4c8d-9e95-0f1a2b3c4d06', {})
     seed(6 * DAY, SECOND_ADMIN.id, 'autonomy.frozen', 'autonomy', 'platform', { reason: 'Provider outage: hold every automatic merge until it is over.' })
     seed(6 * DAY - 2 * HOUR, SECOND_ADMIN.id, 'autonomy.unfrozen', 'autonomy', 'platform', {})
-    seed(4 * DAY, PERSONAS.admin.id, 'mcp_client.disabled', 'mcp_client', '4c2e8a6f-0003-4d3b-9a7c-1e5f2b8d4a03', {})
+    seed(4 * DAY, PERSONAS.admin.id, 'mcp_client.disabled', 'mcp_client', '4c2e8a03-0003-4d3b-9a7c-1e5f2b8d4a03', {})
     seed(3 * DAY, PERSONAS.admin.id, 'platform_switch.turned_off', 'platform_switch', 'ingress_linear', { reason: 'Linear redelivers every webhook of the last day after their incident: off until the queue drains.' })
-    seed(2 * DAY, PERSONAS.maintainer.id, 'mcp_authorization.revoked', 'mcp_authorization', '5d3f9b7a-0006-4e4c-8b8d-2f6a3c9e5b06', { reason: 'self' })
+    seed(2 * DAY, PERSONAS.maintainer.id, 'mcp_authorization.revoked', 'mcp_authorization', '5d3f9b06-0006-4e4c-8b8d-2f6a3c9e5b06', { reason: 'self' })
     seed(26 * HOUR, PERSONAS.admin.id, 'repo_entitlement.revoked', 'repo', 'acme/legacy-billing', { reason: 'Archived: no new sessions on it.' })
   }
 
@@ -87,7 +87,7 @@ export class AccessState {
   /** record appends one audit_log row; the log answers newest first. */
   record(at: string, actorUserId: string | null, action: string, resourceType: string, resourceId: string, detail: Record<string, unknown>): void {
     this.auditSeq += 1
-    this.auditLog.push({ id: `6e4a0c8b-${String(this.auditSeq).padStart(4, '0')}-4f5d-9c9e-3a7b4d0f6c1e`, actorUserId, action, resourceType, resourceId, detail, correlationId: null, createdAt: at })
+    this.auditLog.push({ id: `6e4a${String(this.auditSeq).padStart(4, '0')}-0c8b-4f5d-9c9e-3a7b4d0f6c1e`, actorUserId, action, resourceType, resourceId, detail, correlationId: null, createdAt: at })
   }
 
   authorizationsOf(userId: string): MCPAuthorization[] {

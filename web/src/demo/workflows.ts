@@ -21,20 +21,20 @@ type Lane = WorkflowDefinition['lane']
 type StoredDefinition = Omit<WorkflowDefinition, 'editRefusal'>
 
 const BUILT_IN = {
-  review: '00000000-0000-4000-8000-000000000001',
-  request: '00000000-0000-4000-8000-000000000002',
-  plan: '00000000-0000-4000-8000-000000000003',
+  review: '00000001-0000-4000-8000-000000000001',
+  request: '00000002-0000-4000-8000-000000000002',
+  plan: '00000003-0000-4000-8000-000000000003',
 } as const
 
-export const CUSTOM_DEFINITION_ID = '7d3a1e5c-0001-4b2f-9c8d-1e2f3a4b5c01'
-const DRAFT_DEFINITION_ID = '7d3a1e5c-0002-4b2f-9c8d-1e2f3a4b5c02'
+export const CUSTOM_DEFINITION_ID = '7d3a1e01-0001-4b2f-9c8d-1e2f3a4b5c01'
+const DRAFT_DEFINITION_ID = '7d3a1e02-0002-4b2f-9c8d-1e2f3a4b5c02'
 
 /** The custom definition's steps, by role in the loop. */
 export const STEP = {
-  implement: '7d3a1e5c-1001-4b2f-9c8d-1e2f3a4b5c11',
-  audit: '7d3a1e5c-1002-4b2f-9c8d-1e2f3a4b5c12',
-  fix: '7d3a1e5c-1003-4b2f-9c8d-1e2f3a4b5c13',
-  openPr: '7d3a1e5c-1004-4b2f-9c8d-1e2f3a4b5c14',
+  implement: '7d3a1e11-1001-4b2f-9c8d-1e2f3a4b5c11',
+  audit: '7d3a1e12-1002-4b2f-9c8d-1e2f3a4b5c12',
+  fix: '7d3a1e13-1003-4b2f-9c8d-1e2f3a4b5c13',
+  openPr: '7d3a1e14-1004-4b2f-9c8d-1e2f3a4b5c14',
 } as const
 
 export const WORKFLOW_RUN_ID = '8e4b2f6d-0001-4c3a-8d9e-2f3a4b5c6d01'
@@ -65,9 +65,9 @@ function seedDefinitions(startMs: number): StoredDefinition[] {
     updatedAt: seeded,
   })
   return [
-    builtIn('review', BUILT_IN.review, '00000000-0000-4000-8000-000000000011'),
-    builtIn('request', BUILT_IN.request, '00000000-0000-4000-8000-000000000021'),
-    builtIn('plan', BUILT_IN.plan, '00000000-0000-4000-8000-000000000031'),
+    builtIn('review', BUILT_IN.review, '00000011-0000-4000-8000-000000000011'),
+    builtIn('request', BUILT_IN.request, '00000021-0000-4000-8000-000000000021'),
+    builtIn('plan', BUILT_IN.plan, '00000031-0000-4000-8000-000000000031'),
     {
       id: CUSTOM_DEFINITION_ID,
       lane: 'request',
@@ -101,8 +101,8 @@ function seedDefinitions(startMs: number): StoredDefinition[] {
       isBuiltIn: false,
       version: 1,
       steps: [
-        agentStep('7d3a1e5c-1101-4b2f-9c8d-1e2f3a4b5c21', 1, '{{prompt}}', { canvasPosition: { x: 0, y: 0 } }),
-        agentStep('7d3a1e5c-1102-4b2f-9c8d-1e2f3a4b5c22', 2, 'Challenge every finding of the first pass: keep only those the diff proves.', {
+        agentStep('7d3a1e21-1101-4b2f-9c8d-1e2f3a4b5c21', 1, '{{prompt}}', { canvasPosition: { x: 0, y: 0 } }),
+        agentStep('7d3a1e22-1102-4b2f-9c8d-1e2f3a4b5c22', 2, 'Challenge every finding of the first pass: keep only those the diff proves.', {
           modelId: 'anthropic/claude-opus-5',
           effort: 'max',
           conversationContinuity: 'fresh',
@@ -119,10 +119,10 @@ function seedBindings(): WorkflowBinding[] {
   const seeded = '2026-03-02T09:00:00Z'
   const global = (lane: Lane, id: string): WorkflowBinding => ({ id, lane, repoFullName: null, workflowDefinitionId: BUILT_IN[lane], definitionVersion: 1, createdAt: seeded, updatedAt: seeded })
   return [
-    global('review', '00000000-0000-4000-8000-000000000051'),
-    global('request', '00000000-0000-4000-8000-000000000052'),
-    global('plan', '00000000-0000-4000-8000-000000000053'),
-    { id: '7d3a1e5c-2001-4b2f-9c8d-1e2f3a4b5c31', lane: 'request', repoFullName: 'acme/payroll-api', workflowDefinitionId: CUSTOM_DEFINITION_ID, definitionVersion: 3, createdAt: '2026-12-09T10:12:00Z', updatedAt: '2026-12-09T10:12:00Z' },
+    global('review', '00000051-0000-4000-8000-000000000051'),
+    global('request', '00000052-0000-4000-8000-000000000052'),
+    global('plan', '00000053-0000-4000-8000-000000000053'),
+    { id: '7d3a1e31-2001-4b2f-9c8d-1e2f3a4b5c31', lane: 'request', repoFullName: 'acme/payroll-api', workflowDefinitionId: CUSTOM_DEFINITION_ID, definitionVersion: 3, createdAt: '2026-12-09T10:12:00Z', updatedAt: '2026-12-09T10:12:00Z' },
   ]
 }
 
@@ -132,7 +132,7 @@ function seedRun(startMs: number): { run: WorkflowRun; stepRuns: WorkflowStepRun
   const t = ATTEMPT_TIMES
   const tomas = 'b4e2d3c5-2c3d-4e4f-9a51-6b7c8d9e0f02'
   const attempt = (n: number, stepDefinitionId: string, turnId: string, [start, end]: readonly [number, number], fields: Partial<WorkflowStepRun>): WorkflowStepRun => ({
-    id: `8e4b2f6d-01${String(n).padStart(2, '0')}-4c3a-8d9e-2f3a4b5c6d01`,
+    id: `8e4b20${String(n).padStart(2, '0')}-01${String(n).padStart(2, '0')}-4c3a-8d9e-2f3a4b5c6d01`,
     workflowRunId: WORKFLOW_RUN_ID,
     stepDefinitionId,
     turnId,

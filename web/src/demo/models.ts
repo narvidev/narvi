@@ -151,7 +151,7 @@ export function seedAddedModels(nowMs: number): StoredModel[] {
     probe({ status: 'passed', revision, queuedAt: iso(agoMs + 10 * 60_000), runtimeName: 'pi', runtimeVersion: version, finishedAt: iso(agoMs), keptEfforts: kept, ...(removed ? { removedEfforts: removed } : {}) })
   return [
     row({
-      id: '5a1b2c3d-0001-4e5f-8a6b-7c8d9e0f1a01',
+      id: '5a1b2c01-0001-4e5f-8a6b-7c8d9e0f1a01',
       provider: 'anthropic',
       modelId: 'claude-next-1',
       name: 'Claude Next',
@@ -163,7 +163,7 @@ export function seedAddedModels(nowMs: number): StoredModel[] {
       lastProbe: passed(2, ['low', 'medium', 'high'], 2 * HOUR),
     }),
     row({
-      id: '5a1b2c3d-0002-4e5f-8a6b-7c8d9e0f1a02',
+      id: '5a1b2c02-0002-4e5f-8a6b-7c8d9e0f1a02',
       provider: 'anthropic',
       modelId: 'claude-next-2',
       declaredEfforts: ['low', 'medium', 'high', 'max'],
@@ -175,7 +175,7 @@ export function seedAddedModels(nowMs: number): StoredModel[] {
       updatedAt: iso(2 * HOUR),
     }),
     row({
-      id: '5a1b2c3d-0003-4e5f-8a6b-7c8d9e0f1a03',
+      id: '5a1b2c03-0003-4e5f-8a6b-7c8d9e0f1a03',
       provider: 'openai',
       modelId: 'gpt-next-mini',
       declaredEfforts: ['low', 'medium', 'high', 'xhigh'],
@@ -185,7 +185,7 @@ export function seedAddedModels(nowMs: number): StoredModel[] {
       lastProbe: passed(1, ['low', 'medium', 'high'], 5 * HOUR, DEMO_PI_PIN, { xhigh: 'refused' }),
     }),
     row({
-      id: '5a1b2c3d-0004-4e5f-8a6b-7c8d9e0f1a04',
+      id: '5a1b2c04-0004-4e5f-8a6b-7c8d9e0f1a04',
       provider: 'openai',
       modelId: 'gpt-next',
       declaredEfforts: ['low', 'medium', 'high', 'xhigh'],
@@ -196,7 +196,7 @@ export function seedAddedModels(nowMs: number): StoredModel[] {
       lastProbe: probe({ status: 'running', trigger: 'edited', revision: 3, queuedAt: iso(3 * 60_000) }),
     }),
     row({
-      id: '5a1b2c3d-0005-4e5f-8a6b-7c8d9e0f1a05',
+      id: '5a1b2c05-0005-4e5f-8a6b-7c8d9e0f1a05',
       provider: 'google',
       modelId: 'gemini-next-flash',
       declaredEfforts: ['off', 'low', 'medium', 'high'],
@@ -206,7 +206,7 @@ export function seedAddedModels(nowMs: number): StoredModel[] {
       lastProbe: probe({ status: 'failed', revision: 1, reason: 'refused', queuedAt: iso(DAY + 10 * 60_000), runtimeName: 'pi', runtimeVersion: DEMO_PI_PIN, finishedAt: iso(DAY) }),
     }),
     row({
-      id: '5a1b2c3d-0006-4e5f-8a6b-7c8d9e0f1a06',
+      id: '5a1b2c06-0006-4e5f-8a6b-7c8d9e0f1a06',
       provider: 'anthropic',
       modelId: 'claude-next-0',
       declaredEfforts: ['low', 'medium', 'high'],
