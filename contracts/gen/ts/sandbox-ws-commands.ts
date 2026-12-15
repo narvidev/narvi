@@ -59,7 +59,7 @@ export interface Prompt {
   models?: [ModelsFileEntry, ...ModelsFileEntry[]];
 }
 /**
- * Technical plan §45.3, contracts 1.44.0: one model added in Settings, as the agent declares it to pi. The closed set of facts its models-file entry is built from: the agent derives the entry's chat API from its own generated catalogue's provider, hides every level not in efforts, and writes nothing else, so no key, header, base URL or command can reach pi through it. The agent refuses (the turn ends failed) an id its generated catalogue lists for the provider, since a models-file entry with a built-in id replaces that model; input and output not above 0; and contextWindow above 10000000.
+ * Technical plan §45.3, contracts 1.44.0: one model added in Settings, as the agent declares it to pi. The closed set of facts its models-file entry is built from: the agent derives the entry's chat API from its own generated catalogue's provider, hides every level not in efforts, and writes nothing else, so no key, header, base URL or command can reach pi through it. An entry whose id the agent's generated catalogue lists for the provider is left out, never declared, since a models-file entry with a built-in id would replace that model: the catalogue's model serves a turn naming it, at the catalogue's prices. The agent refuses (the turn ends failed before pi is asked anything) input and output not above 0, contextWindow above 10000000, and a set whose models file would exceed 4 MiB.
  */
 export interface ModelsFileEntry {
   /**
@@ -67,7 +67,7 @@ export interface ModelsFileEntry {
    */
   provider: 'anthropic' | 'google' | 'openai';
   /**
-   * The model's id at the provider, the one a turn names after 'provider/'. Never one the agent's generated catalogue lists for the provider.
+   * The model's id at the provider, the one a turn names after 'provider/'. One the agent's generated catalogue lists for the provider leaves the entry out, the catalogue's model serving instead.
    */
   id: string;
   /**

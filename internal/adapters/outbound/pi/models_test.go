@@ -109,21 +109,28 @@ func TestStartTurn_DeclaredModelIsPriced(t *testing.T) {
 func TestStartTurn_ModelsItCannotDeclare(t *testing.T) {
 	r := newFakeRig(t, okScript)
 	cmd := testCmd()
-	cmd.Models = []sandboxws.ModelsFileEntry{addedModel("claude-next-2", 0)}
-	events, _, err := r.run(context.Background(), t, cmd)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ec := lastComplete(t, events)
-	if ec.Outcome != sandboxws.ExecutionCompleteOutcomeFailed || ec.Reason == nil || !strings.Contains(*ec.Reason, "cannot be declared") || ec.Refusal != nil {
-		t.Errorf("a turn with an unpriced model ends %+v, want failed naming the models, no refusal", ec)
-	}
-	if n := len(r.procs()); n != 0 {
-		t.Errorf("%d processes started for it", n)
+	huge := addedModel("claude-next-2", 3)
+	huge.Name = strings.Repeat("n", piruntime.MaxModelsFileBytes)
+	for name, models := range map[string][]sandboxws.ModelsFileEntry{
+		"an unpriced model":            {addedModel("claude-next-2", 0)},
+		"a name too long for the file": {huge},
+	} {
+		cmd.Models = models
+		events, _, err := r.run(context.Background(), t, cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ec := lastComplete(t, events)
+		if ec.Outcome != sandboxws.ExecutionCompleteOutcomeFailed || ec.Reason == nil || !strings.Contains(*ec.Reason, "cannot be declared") || ec.Refusal != nil {
+			t.Errorf("a turn with %s ends %+v, want failed naming the models, no refusal", name, ec)
+		}
+		if n := len(r.procs()); n != 0 {
+			t.Errorf("%d processes started for a turn with %s", n, name)
+		}
 	}
 
 	cmd.Models = []sandboxws.ModelsFileEntry{addedModel("claude-haiku-4-5", 3), addedModel("claude-next-2", 3)}
-	events, _, err = r.run(context.Background(), t, cmd)
+	events, _, err := r.run(context.Background(), t, cmd)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,17 +148,25 @@ func TestStartTurn_ModelsItCannotDeclare(t *testing.T) {
 func TestStartTurn_ModelsChangeRestartsPi(t *testing.T) {
 	r := newFakeRig(t, okScript)
 	a, b := addedModel("claude-next-2", 3), addedModel("claude-next-3", 1)
+	// aLow is a with only its default level changed: the models file is
+	// the same bytes, the level a turn naming no effort runs at is not.
+	aLow := a
+	aLow.DefaultLevel = sandboxws.ModelsFileEntryDefaultLevelLow
 	steps := []struct {
 		name   string
 		models []sandboxws.ModelsFileEntry
 		procs  int
+		// defaultLevel is the last process's default level for a.
+		defaultLevel string
 	}{
-		{"two models", []sandboxws.ModelsFileEntry{a, b}, 1},
-		{"the same two in another order", []sandboxws.ModelsFileEntry{b, a}, 1},
-		{"a price changed", []sandboxws.ModelsFileEntry{a, addedModel("claude-next-3", 2)}, 2},
-		{"one model", []sandboxws.ModelsFileEntry{a}, 3},
-		{"none", nil, 4},
-		{"none again", nil, 4},
+		{"two models", []sandboxws.ModelsFileEntry{a, b}, 1, "high"},
+		{"the same two in another order", []sandboxws.ModelsFileEntry{b, a}, 1, "high"},
+		{"a price changed", []sandboxws.ModelsFileEntry{a, addedModel("claude-next-3", 2)}, 2, "high"},
+		{"one model", []sandboxws.ModelsFileEntry{a}, 3, "high"},
+		{"only its default level changed", []sandboxws.ModelsFileEntry{aLow}, 4, "low"},
+		{"the same again", []sandboxws.ModelsFileEntry{aLow}, 4, "low"},
+		{"none", nil, 5, ""},
+		{"none again", nil, 5, ""},
 	}
 	conv := "conv-models"
 	for _, s := range steps {
@@ -174,6 +189,11 @@ func TestStartTurn_ModelsChangeRestartsPi(t *testing.T) {
 		}
 		if len(last.cfg.Models) != len(s.models) {
 			t.Errorf("%s: the process declares %d models, want %d", s.name, len(last.cfg.Models), len(s.models))
+		}
+		for _, m := range last.cfg.Models {
+			if m.ID == a.Id && m.DefaultLevel != s.defaultLevel {
+				t.Errorf("%s: the process runs %s at default level %q, want %q", s.name, m.ID, m.DefaultLevel, s.defaultLevel)
+			}
 		}
 		for _, p := range procs[:len(procs)-1] {
 			if !p.isStopped() {

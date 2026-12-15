@@ -142,6 +142,7 @@ func TestModelsFile_Refuses(t *testing.T) {
 		{"an id with a slash", func(e *ModelEntry) { e.ID = "claude/next" }},
 		{"an id in capitals", func(e *ModelEntry) { e.ID = "Claude-Next" }},
 		{"an empty id", func(e *ModelEntry) { e.ID = "" }},
+		{"a name that makes the file too large", func(e *ModelEntry) { e.Name = strings.Repeat("n", MaxModelsFileBytes) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

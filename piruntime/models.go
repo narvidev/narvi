@@ -18,6 +18,11 @@ import (
 // ones (technical plan §45.3).
 const ModelsFileName = "models.json"
 
+// MaxModelsFileBytes bounds a models file: ModelsFile refuses a set whose
+// file is larger, and the sandbox agent reads no more of one it checks.
+// It is far above the file of the models one deployment adds.
+const MaxModelsFileBytes = 4 << 20
+
 // thinkingLevels is pi's thinking levels, lowest first: pi-ai's own order,
 // the one getSupportedThinkingLevels returns them in.
 var thinkingLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
@@ -116,8 +121,8 @@ type (
 // built-in id replaces that model, at the entry's prices), an id outside
 // its pattern or declared twice, levels that are empty, unknown or out of
 // pi's order, a default level not among them, a context window outside
-// its bounds, and an input or output price not above zero or a cache
-// price below zero.
+// its bounds, an input or output price not above zero or a cache price
+// below zero, and a set whose file would exceed MaxModelsFileBytes.
 func ModelsFile(entries []ModelEntry) ([]byte, error) {
 	if len(entries) == 0 {
 		return nil, fmt.Errorf("%w: no model to declare", ErrModelsFile)
@@ -148,6 +153,9 @@ func ModelsFile(entries []ModelEntry) ([]byte, error) {
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(doc); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrModelsFile, err)
+	}
+	if buf.Len() > MaxModelsFileBytes {
+		return nil, fmt.Errorf("%w: the models file would be %d bytes, above %d", ErrModelsFile, buf.Len(), MaxModelsFileBytes)
 	}
 	return buf.Bytes(), nil
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -140,6 +141,44 @@ func TestRealPi_HiddenLevelIsRefused(t *testing.T) {
 			}
 			t.Logf("pi, asked for hidden level %s: %s (%s)", tc.effort, how, derefString(ec.Reason))
 		})
+	}
+}
+
+// TestRealPi_DefaultLevelChangeApplies: a turn naming no effort runs at
+// the default level its own models declare. A set that changes only an
+// entry's default level makes the same models file, yet restarts pi, so
+// the second turn reaches the provider at the new default: the same
+// thinking a turn naming that level sends, not the first turn's.
+func TestRealPi_DefaultLevelChangeApplies(t *testing.T) {
+	r := newRig(t, nil)
+	levels := []string{"low", "high"}
+	var thinking []any
+	var conv *string
+	for _, step := range []struct {
+		name, effort, def string
+	}{
+		{"default high, no effort", "", "high"},
+		{"default low, no effort", "", "low"},
+		{"default low, low named", "low", "low"},
+	} {
+		res := r.turn(context.Background(), onAdded(prompt(step.name, conv), step.effort, declared(levels, step.def, 3, 15)))
+		if res.err != nil {
+			t.Fatal(res.err)
+		}
+		if conv == nil {
+			conv = &res.conversationID
+		}
+		if ec := res.complete(t); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+			t.Fatalf("%s: outcome %s (%v), refusal %v", step.name, ec.Outcome, derefString(ec.Reason), deref(ec.Refusal))
+		}
+		reqs := r.fake.Requests()
+		thinking = append(thinking, reqs[len(reqs)-1].Body["thinking"])
+	}
+	if got := r.adapter.Stats().Spawns; got != 2 {
+		t.Errorf("%d processes, want 2: a changed default level needs a new pi, a named level the same one", got)
+	}
+	if thinking[0] == nil || reflect.DeepEqual(thinking[0], thinking[1]) || !reflect.DeepEqual(thinking[1], thinking[2]) {
+		t.Errorf("thinking sent %v, %v, %v; want the second turn at low as the third, not at high as the first", thinking[0], thinking[1], thinking[2])
 	}
 }
 

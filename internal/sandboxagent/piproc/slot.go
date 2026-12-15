@@ -72,10 +72,6 @@ var (
 	agentBinEntries = []string{"fd", "rg"}
 )
 
-// maxModelsFileBytes bounds what checkAgentDir reads of a models file: far
-// above any file ModelsFile writes for the models one deployment adds.
-const maxModelsFileBytes = 4 << 20
-
 // agentDirEntriesFor is what the agent directory holds, sorted: models.json
 // beside auth.json and bin/ exactly when a models file was written.
 func agentDirEntriesFor(modelsFile []byte) []string {
@@ -345,7 +341,7 @@ func checkModelsFile(path string, want []byte, own Ownership) error {
 	case info.Mode().Perm() != modelsFileMode:
 		return fmt.Errorf("%w: %s has mode %o, want %o", ErrFileCheck, path, info.Mode().Perm(), modelsFileMode)
 	}
-	got, err := io.ReadAll(io.LimitReader(f, maxModelsFileBytes+1))
+	got, err := io.ReadAll(io.LimitReader(f, piruntime.MaxModelsFileBytes+1))
 	if err != nil {
 		return fmt.Errorf("%w: %s: %w", ErrFileCheck, path, err)
 	}

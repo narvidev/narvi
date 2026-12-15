@@ -464,8 +464,10 @@ func (a *Adapter) declaredModels(cmd sandboxws.Prompt) []piruntime.ModelEntry {
 }
 
 // modelsDigest identifies a set of declared models without holding them:
-// the digest of the models file they make, the same for the same set in
-// any order, "" for none. It fails for a set ModelsFile refuses.
+// the digest of the models file they make and of each entry's default
+// level, which the file does not hold but the process resolves a turn
+// naming no effort with, the same for the same set in any order, "" for
+// none. It fails for a set ModelsFile refuses.
 func modelsDigest(entries []piruntime.ModelEntry) (string, error) {
 	if len(entries) == 0 {
 		return "", nil
@@ -474,8 +476,17 @@ func modelsDigest(entries []piruntime.ModelEntry) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]), nil
+	defaults := make([]string, len(entries))
+	for i, e := range entries {
+		defaults[i] = e.Provider + "/" + e.ID + "@" + e.DefaultLevel
+	}
+	slices.Sort(defaults)
+	h := sha256.New()
+	h.Write(data)
+	for _, d := range defaults {
+		h.Write([]byte("\n" + d))
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // shutdownTurn ends a turn the sandbox agent's own shutdown interrupts:

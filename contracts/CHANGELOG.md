@@ -32,10 +32,11 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   from the agent's own generated catalogue, every level not listed is
   hidden, and nothing else is written, so no key, header, base URL or
   command reaches pi through it. What the schema's keywords cannot say
-  (input and output above 0, a context window up to 10,000,000, an id the
-  agent's generated catalogue does not list, the default among the
-  efforts, the efforts in pi's order) the agent refuses, the turn ending
-  failed. A definition added grades MINOR (row 32).
+  (input and output above 0, a context window up to 10,000,000, the
+  default among the efforts, the efforts in pi's order, a models file of
+  at most 4 MiB) the agent refuses, the turn ending failed. An entry whose
+  id the agent's generated catalogue lists is left out, the catalogue's
+  model serving instead. A definition added grades MINOR (row 32).
 
 ### sandbox-ws/v1/events.schema.json
 
