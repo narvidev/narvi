@@ -148,6 +148,8 @@ Stated limits of the stop:
 
 **Launch check (Step 211, §45.3).** Each run's session is created on the runtime its automation pinned (`automations.agent_runtime`, resolved when the automation was created or its runtime last set, never at launch), with no role checked at launch. Before the run's repository entitlement is resolved and before any session or sandbox exists, the fan-out checks that runtime: one this release knows, one the deployment offers, one declaring what the run's turn needs, and one that can run the model that turn runs on (the request's, else the runtime's default model) through every arm of `agentruntime.CheckModel`, the credential kind read from what the run's target repository resolves. A refusal is a failed run with no session that records why (`automation_runs.failure_reason`: `runtime_unknown`, `runtime_unconfigured`, `runtime_capability`, `runtime_model`, an open list), recorded like every other run that could not create its session, so its invocation fails and the CAS above counts one strike; three in a row auto-pause the automation. Steps 272 and 273 add launch refusals that are not strikes.
 
+**The hold (Step 273, §45.3).** An automation names the model every run's first turn runs on (`automations.model_id`, NULL for the runtime's default). Once per invocation, before any target, the fan-out reads that model (or the runtime's default) through the model resolver at this binary's pin; a model added in Settings that is not active gives the invocation's claim back and opens the automation's hold (`automation_model_holds`, at most one open row per automation: the spell), in one transaction, with no run and no failed run, so no strike. While a hold is open, `ListDueForFanOut` lists none of the automation's invocations and the cron trigger claims none of its fires. Each fan-out tick first runs the release pass: a hold whose model now reads active at this pin is resolved and the held invocations fan out oldest first, a cron occurrence missed meanwhile firing at most once within the catch-up window, as after a freeze (§40.2); one still inactive keeps its row, its model and reason kept current. The spell is told once: a `needs_attention` row of the decision inbox, for the automation's creator whatever their role and for administrators, and the automation's Health, each naming the model and why, until it resolves; a later spell is a new row. Only an inactive added model holds: any other launch refusal (a model no catalogue lists, a runtime the deployment does not offer) stays a failed run and a strike, and a model read that fails gives the claim back with no row and no strike. Residual: a model that turns inactive between the hold's read and the run's first dispatch is refused at the dispatch gate, a failed run and a strike; the window is one fan-out.
+
 ## 4. Ports (interfaces in `/internal/app/ports`)
 
 ### 4.1 SandboxProvider (complete — no out-of-interface operations)
@@ -412,7 +414,7 @@ verifying nothing about the half that carries the risk.
 5. **Enterprise sandbox glue** (full design in §27): cloud credentials via OIDC (provider-agnostic), kubeconfig injection for the target cluster, Docker-in-sandbox, egress proxy, repo/environment/global secrets, OpenCode config storage + injection, toolchain in images (Playwright+Chromium, ripgrep, typescript-language-server).
 6. **Files** (detailed design — see §28): uploads to object storage (S3-compatible) + `download_file` tool in sandbox; failed-upload UX signal.
 7. **Recovery UX**: relaunch-and-resume (conversation id replay on a restored sandbox; a fresh one gets a recap instead, §35.5), resume-in-place on live sandbox, Slack/Linear retry buttons, warm-on-type (composer keystrokes pre-warm a sandbox; must not create orphan sessions).
-8. **Models**: Anthropic + OpenAI/Codex (ChatGPT-account OAuth — native in the pinned OpenCode binary, no plugin and no new `AgentRuntime` adapter, but NOT env-var-shaped either; full design in §29) + Gemini (via OpenCode's own already-present `google`/`google-vertex` providers, no new `AgentRuntime` adapter — §25.2) + reasoning-effort plumbing (per-session and per-message overrides — §29.8).
+8. **Models**: Anthropic + OpenAI/Codex (ChatGPT-account OAuth — native in the pinned OpenCode binary, no plugin and no new `AgentRuntime` adapter, but NOT env-var-shaped either; full design in §29) + Gemini (via OpenCode's own already-present `google`/`google-vertex` providers, no new `AgentRuntime` adapter — §25.2) + reasoning-effort plumbing (per-session and per-message overrides — §29.8). On pi, the catalogue is generated from the pinned runtime (Step 271), and an administrator adds a model it does not list yet in Settings → Models, beside it and never inside it: the model serves pi sessions only once a probe turn ran on it with a price, at the runtime version that serves it (§45.3, Step 273).
 9. **RWX previews**: PR preview links dispatched at latest PR commit (detailed design — adapter §4.1.1, preview-link mechanism §4.1.2).
 10. **Slack/Linear fidelity**: mrkdwn contract both directions; Linear progressive AgentActivity updates; thread↔session mapping.
 11. **Multiplayer**: participants, presence, per-user PR attribution (viewer ≠ reviewer): the push credential and the PR token are the *session creator's* GitHub OAuth token (no bot fallback: without the creator's usable GitHub token nothing is pushed and no PR is opened, §41.3; whether a bounded App credential may push instead is an open decision, §44.4). **Multiplayer push attribution**: a follow-up prompted by anyone other than the creator (a member who joined it, or an admin or maintainer, whom `authz.ActionPromptSession` lets prompt any session) pushes and opens its PR as the creator. Accepted v1; pushing and opening as whoever prompted the turn is deferred in `docs/DECISIONS.md`, with what reopens it.
@@ -603,7 +605,7 @@ agent's build and the image it booted.
 
 ## 12. Web UI (phase 7)
 
-Design mockups of twenty-one views exist (app shell, decision inbox/home, sessions list, session workspace, its share dialog and the public share page, workflow runs, code review, release review, plan mode, automations, workflow editor, settings with its general, integrations and repository scopes, analytics, sign-in, and the self-host first run: home before the first session and the setup checklist as an admin and as a member) and are the visual spec; the five views of session sharing (§47) and the first run (§48) are drawn ahead of the code; ask the requester for the artifact if not provided. The mockups do not necessarily cover every individual screen or state phase 7 will need (an empty state, an error state, a secondary modal not explicitly drawn) — any such screen must be derived from the same visual design system the mockups establish (tokens, typography, layout, component patterns), never designed independently of it; §11's own resolve-ambiguity-against-the-mockups rule extends to this.
+Design mockups of twenty-two views exist (app shell, decision inbox/home, sessions list, session workspace, its share dialog and the public share page, workflow runs, code review, release review, plan mode, automations, workflow editor, settings with its general, integrations, models and repository scopes, analytics, sign-in, and the self-host first run: home before the first session and the setup checklist as an admin and as a member) and are the visual spec; the five views of session sharing (§47) and the first run (§48) are drawn ahead of the code; ask the requester for the artifact if not provided. The mockups do not necessarily cover every individual screen or state phase 7 will need (an empty state, an error state, a secondary modal not explicitly drawn) — any such screen must be derived from the same visual design system the mockups establish (tokens, typography, layout, component patterns), never designed independently of it; §11's own resolve-ambiguity-against-the-mockups rule extends to this.
 
 ### 12.1 Architecture
 - **SPA, no SSR, no BFF.** Vite + React + TanStack Query/Router. Static build embedded in the control-plane binary via `go:embed`; `narvi serve` serves API + WS + UI on one port. Self-host story: one binary + Postgres.
@@ -4567,7 +4569,11 @@ max` → adaptive-`thinking` effort. So effort is the same class of generic pass
 for model, with the identical no-Narvi-side-allowlist discipline: valid values are per-model facts
 owned by OpenCode's catalog (which the composer's already-mocked model/effort selector, §12.2 item
 1, reads); Narvi validates nothing but nullability, and inventing a Narvi enum would drift exactly
-the way a model allowlist would.
+the way a model allowlist would. On pi (§45.3), a model's efforts are the generated catalogue's
+(Step 271), and a model added in Settings runs at the efforts its last probe kept, always with an
+explicit effort, its default when the turn names none; `GET /api/models` lists those models as
+`settingsModels`, with their kept efforts as `variants`, and the composer offers them on a pi
+session alone (Step 273).
 
 Data-model threading, mirroring `model_id`'s own established pair (the same precedent style Step
 61 cites for `plan_mode`):
@@ -8531,10 +8537,13 @@ automation fan-out where an invocation starts (§3.5); the workflow engine's aut
 once a step's turn ends and its next step would advance, before the session guard (40.1) is asked;
 the broken-contract reminder (§36.2), in the terminal transaction of the turn it would remind,
 dropped while frozen so the backstop applies at once, never held;
+the automatic re-probe of a model added in Settings (§45.3, `added_model_reprobe`), queued after a
+pin bump or an inconclusive probe, at its claim and again at its start, left queued while frozen;
 and,
 when Phase 14 ships, the chain enqueue (§38.3) and the train's verdict-gated advance (§39.3). **Never**
 consulted by a human command: a prompt, a plan approval, a manual merge click, a manual re-trigger, a
-workflow step decision, a stop or a resume, a manual automation run (which has no entry point yet) —
+workflow step decision, a stop or a resume, a manual automation run (which has no entry point yet),
+an administrator's add, edit or "Probe again" of a model added in Settings (§45.3) —
 nor by the consumer of a person's owed review request (§24.9), which re-runs that person's request on
 the person's path, nor by the dispatch of a turn already enqueued, which would hold every person's
 prompt queued behind it. This is §24.6's asymmetry applied to the freeze — the freeze stops what runs
@@ -12124,6 +12133,72 @@ cost figure there, the tile, `costByModel` and `costByRuntime`, is priced spend 
 step was unpriced has no `cost_usd` and is outside the costed sample, and a turn with both kinds counts
 its priced part (§25.15, §40.1's fourth item; owner, 2026-12-14). No MCP tool changes (decision 17), and
 no migration.
+
+**Amendment (2026-12-15, Step 273's six pull requests, docs/DECISIONS.md): a model enters pi's
+catalogue from Settings only once a turn has run on it with a price.** The generated catalogue
+(Step 271) stays the floor and is never edited; beside it, `added_models` holds the models an
+administrator added (`ActionManageAddedModels`, admin only, the owner's decision): runtime `pi`
+alone, a provider among the three Narvi delivers keys for, the provider's model id (no prefix, and
+never one the generated catalogue lists, 409), an optional name, the declared efforts (a non-empty
+subset of pi's seven levels, in pi's order) and a default among them, a context window from 1,024 to
+10,000,000 tokens, four base prices per million tokens (input and output above 0, cache prices 0 or
+more, exact to the micro-dollar, no tiers), and the probe repository. Nothing else reaches pi: no
+base URL, key, header or compatibility option, since a models-file key or header can run a command.
+Every role reads the rows (`GET /api/models/added`); every write is one audit row in its transaction
+(`added_model.create`, `.update`, `.confirm_prices`, `.set_default`, `.probe`, `.retire`,
+`.restore`), and every edit, default pick and restore is a new revision. **The band** (the owner's):
+per provider and price kind, from one tenth of the lowest to ten times the highest price of that
+kind among the provider's priced models in the running binary's generated catalogue, a cache price
+of 0 always in band. A price outside it is never probed until an administrator other than the one
+who set this revision's prices confirms them, a confirmation bound to the revision and voided by any
+later price edit; a deployment with one administrator cannot activate such a model, and its Settings
+screen says so. **Activeness is derived, never stored**: `addedmodel.Status` reads the row, the
+probes of its current revision recorded at this binary's pin and the band, in this precedence:
+`retired`, `superseded` (the generated catalogue now lists the id, which then serves as generated),
+`unpriced`, `awaiting_confirmation`, `probe_pending`, `probe_running`, `runtime_changed` (a probe
+passed at another pin only), `probe_failed`, `probe_inconclusive`, `default_removed`, then active.
+So a pin bump re-probes every added model before it serves, per binary, and a rolling deploy needs no
+flip. **The probe** (`internal/app/modelprobe`, a pump): a session the control plane creates with no
+creator, on pi, in the probe repository, resolving the provider's credential as an automation run
+does, so a deployment credential and never a personal one (none: `no_deployment_credential`, no
+session); one short turn per declared effort, the default-effort turn also asked for one read-only
+tool call, each naming the model and its effort. It passes when that tool call succeeded and its
+turns completed with a step priced above 0, keeping the efforts whose turn passed (a removed one
+returns at the next passing probe, which tests every declared effort again); a refused or unpriced
+default-effort turn, or a missing tool call, fails it; a turn ending in no verdict makes it
+inconclusive, retried after `AddedModelProbeInconclusiveBackoff` up to
+`AddedModelProbeMaxInconclusive`; `AddedModelProbeDeadline` bounds it. The verdict is one audit row
+with no actor. The automatic re-probe (after a pin bump or an inconclusive probe) is a freeze site
+(§40.2); an administrator's add, edit or "Probe again" is a person's act and is never held. **How pi
+learns the model**: pi's own models file, written root-owned and read-only into each slot's agent
+directory by the sandbox agent and checked byte for byte, built from a closed struct (the provider's
+chat API from the generated catalogue, the prices, every level not kept hidden), delivered with the
+prompt (`Prompt.models`, sandbox-ws) only to a sandbox whose `ready` advertised
+`capabilities.modelsFile`. A prompt declares the turn's own model alone, never every active one, so
+an activation elsewhere restarts no other pi session; a changed set restarts pi on the same session,
+keeping its history, as a key rotation does. A turn on an added model is always sent an explicit
+effort, the default when it names none. **Dispatch**: `CheckModel`'s closed-catalogue arm refuses an
+added model that is not active, `model_inactive`, naming the reason ("it was added in Settings and is
+not active: probe_pending"), at the dispatch gate and earlier at every entry site that names a model;
+a turn on a generated model reads no added row, and the counter-reviewer never picks an added model.
+`GET /api/models` and `narvi_list_models` list the active ones as `settingsModels`, with the efforts
+their probe kept. **Automations** carry a model (`automations.model_id`, set at creation or through
+`PUT /api/automations/{automationID}/model`, audited as `automation_model.set`, checked as a
+session's model is), and a launch whose model is inactive is held, never struck (§3.5). **The web**:
+Settings → Models (mockups decision 62) lists the rows with a status chip and the reason under it,
+and offers an administrator the form and the row actions the server accepts in each state; a pi
+session's composer offers the active ones, marked "added in Settings", at their kept efforts, never
+an OpenCode session's; the automation form offers a model beside its runtime, and a held
+automation's Health and its decision-inbox row name the model and why. **Not checked**: the
+provider's own billed cost. None of the three providers reports one to pi-ai 1.8.0, which reads one
+only from a provider Narvi delivers no key for, and `StepFinish` has no field for it, so the probe
+records none; comparing it with the computed cost is filed for the day such a provider is added.
+**Known limits**: activation is proven on the probe repository's deployment credential, and a
+session in another repository may resolve another; an id the provider resolves as an alias of
+another model runs at the row's prices, undetected; base prices undercount a model priced higher
+above a prompt size; a provider's transient final error removes an effort until the next passing
+probe; a sandbox whose agent predates the models file refuses turns on added models until the
+session's next sandbox; an added model takes text input only.
 
 ### 45.4 Phasing
 

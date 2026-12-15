@@ -3,7 +3,7 @@
 ## Context
 
 Narvi's technical specification (autonomous coding agents in sandboxes) is in
-[docs/TECHNICAL_PLAN.md](TECHNICAL_PLAN.md) (§0-§48), and the twenty-one-view UI design spec is in
+[docs/TECHNICAL_PLAN.md](TECHNICAL_PLAN.md) (§0-§48), and the twenty-two-view UI design spec is in
 [docs/design/mockups.html](design/mockups.html). This plan breaks 27 phases (0-26) into **298 Steps**, counted from the tables below.
 238 of them are scheduled work in this repository (Steps 108-110 were routed out to a separate
 repository when the extension boundary was drawn, and keep their numbers as pointers so every
