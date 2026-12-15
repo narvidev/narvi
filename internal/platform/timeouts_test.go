@@ -4788,3 +4788,68 @@ func TestValidate_PiTimeouts(t *testing.T) {
 		})
 	}
 }
+
+// TestValidate_AddedModelProbe pins the probe's bounds (technical plan
+// §45.3): its deadline outlasts a first turn's boot and own deadline by
+// MinTimeoutMargin, its retry cap is at least one, its pump interval and
+// backoff are positive, and the defaults hold.
+func TestValidate_AddedModelProbe(t *testing.T) {
+	t.Parallel()
+
+	const chain = "AddedModelProbeDeadline > FirstConnectBudget + TurnDeadline"
+	for _, tc := range []struct {
+		name      string
+		edit      func(*platform.Timeouts)
+		wantField string
+		wantCount string
+		wantChain string
+	}{
+		{name: "the default", edit: func(*platform.Timeouts) {}},
+		{name: "DeadlineExactlyTheMarginAboveBootAndTurn", edit: func(to *platform.Timeouts) {
+			to.AddedModelProbeDeadline = to.FirstConnectBudget + to.TurnDeadline + platform.MinTimeoutMargin
+		}},
+		{name: "DeadlineNotAboveBootAndTurn", edit: func(to *platform.Timeouts) {
+			to.AddedModelProbeDeadline = to.FirstConnectBudget + to.TurnDeadline
+		}, wantChain: chain},
+		{name: "DeadlineBelowTurnDeadline", edit: func(to *platform.Timeouts) {
+			to.AddedModelProbeDeadline = 45 * time.Minute
+		}, wantChain: chain},
+		{name: "MaxInconclusiveZero", edit: func(to *platform.Timeouts) { to.AddedModelProbeMaxInconclusive = 0 }, wantCount: "AddedModelProbeMaxInconclusive"},
+		{name: "MaxInconclusiveOne", edit: func(to *platform.Timeouts) { to.AddedModelProbeMaxInconclusive = 1 }},
+		{name: "NoPumpInterval", edit: func(to *platform.Timeouts) { to.AddedModelProbePumpInterval = 0 }, wantField: "AddedModelProbePumpInterval"},
+		{name: "NoBackoff", edit: func(to *platform.Timeouts) { to.AddedModelProbeInconclusiveBackoff = 0 }, wantField: "AddedModelProbeInconclusiveBackoff"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			to := platform.DefaultTimeouts()
+			tc.edit(&to)
+			err := to.Validate()
+			switch {
+			case tc.wantField != "":
+				var pos *platform.TimeoutMustBePositiveError
+				if !errors.As(err, &pos) || pos.Field != tc.wantField {
+					t.Fatalf("Validate() = %v, want %s refused as non-positive", err, tc.wantField)
+				}
+			case tc.wantCount != "":
+				var pos *platform.CountMustBePositiveError
+				if !errors.As(err, &pos) || pos.Field != tc.wantCount {
+					t.Fatalf("Validate() = %v, want %s refused below one", err, tc.wantCount)
+				}
+			case tc.wantChain != "":
+				var inv *platform.TimeoutInvariantError
+				if !errors.As(err, &inv) || inv.Chain != tc.wantChain {
+					t.Fatalf("Validate() = %v, want the broken link %q", err, tc.wantChain)
+				}
+			case err != nil:
+				t.Fatalf("Validate() = %v, want nil", err)
+			}
+		})
+	}
+
+	defaults := platform.DefaultTimeouts()
+	if defaults.AddedModelProbePumpInterval != 30*time.Second || defaults.AddedModelProbeDeadline != 90*time.Minute ||
+		defaults.AddedModelProbeInconclusiveBackoff != 10*time.Minute || defaults.AddedModelProbeMaxInconclusive != 3 {
+		t.Fatalf("defaults %v, %v, %v, %d; want 30s, 1h30m, 10m, 3", defaults.AddedModelProbePumpInterval, defaults.AddedModelProbeDeadline,
+			defaults.AddedModelProbeInconclusiveBackoff, defaults.AddedModelProbeMaxInconclusive)
+	}
+}

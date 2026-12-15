@@ -11,6 +11,41 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getAddedModel = `-- name: GetAddedModel :one
+SELECT id, runtime, provider, model_id, name, declared_efforts, default_effort, context_window, price_input, price_output, price_cache_read, price_cache_write, probe_repo_url, revision, prices_set_by, price_confirmed_by, price_confirmed_revision, retired_at, created_by, created_at, updated_at FROM added_models WHERE id = $1
+`
+
+// One row, unlocked: what the dispatch gate and the probe runner read of
+// the model a probe is of. pgx.ErrNoRows when there is none.
+func (q *Queries) GetAddedModel(ctx context.Context, id pgtype.UUID) (AddedModel, error) {
+	row := q.db.QueryRow(ctx, getAddedModel, id)
+	var i AddedModel
+	err := row.Scan(
+		&i.ID,
+		&i.Runtime,
+		&i.Provider,
+		&i.ModelID,
+		&i.Name,
+		&i.DeclaredEfforts,
+		&i.DefaultEffort,
+		&i.ContextWindow,
+		&i.PriceInput,
+		&i.PriceOutput,
+		&i.PriceCacheRead,
+		&i.PriceCacheWrite,
+		&i.ProbeRepoUrl,
+		&i.Revision,
+		&i.PricesSetBy,
+		&i.PriceConfirmedBy,
+		&i.PriceConfirmedRevision,
+		&i.RetiredAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getAddedModelForUpdate = `-- name: GetAddedModelForUpdate :one
 SELECT id, runtime, provider, model_id, name, declared_efforts, default_effort, context_window, price_input, price_output, price_cache_read, price_cache_write, probe_repo_url, revision, prices_set_by, price_confirmed_by, price_confirmed_revision, retired_at, created_by, created_at, updated_at FROM added_models WHERE id = $1 FOR UPDATE
 `

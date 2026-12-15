@@ -304,3 +304,11 @@ func (s *SessionStore) MoveReviewSessionToBaseRepository(ctx context.Context, id
 	}
 	return repos, true, nil
 }
+
+// SetAddedModelProbe marks session id as the one probe runs in
+// (sessions.added_model_probe_id, technical plan §45.3), in the
+// transaction that creates it; false when no such session exists.
+func (s *SessionStore) SetAddedModelProbe(ctx context.Context, id, probe pgtype.UUID) (bool, error) {
+	n, err := s.q.SetSessionAddedModelProbe(ctx, sqlcgen.SetSessionAddedModelProbeParams{AddedModelProbeID: probe, ID: id})
+	return n == 1, err
+}

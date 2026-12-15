@@ -27,16 +27,25 @@
 // confirmation) and Status. The generated catalogue is this binary's
 // (modelcatalog.PiFloor), read once at wiring.
 //
-// Nothing serves an added model yet: no turn reads these rows, and every
-// model reads inactive, probe_pending at best. "Probe again" records its
-// audit row and answers 202 with nothing queued: the probe that would run
-// lands after this file.
+// Whether a model is active is Status's answer at this binary's pin, from
+// the row and its current revision's probes (added_model_probes,
+// migrations/000201): a write that needs a probe -- an add, an edit, a
+// default picked, a restore, a confirmation, "Probe again" -- queues one
+// in its own transaction, unless the model awaits a second
+// administrator's confirmation, is retired, or the generated catalogue
+// lists it; a write that moves the revision, or retires the model,
+// supersedes its older open probes in the same transaction.
+// internal/app/modelprobe runs them. Nothing outside a probe session runs
+// an active model yet: the dispatch's read of the rows lands after this
+// release.
 
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -74,10 +83,18 @@ type AddedModelsDeps struct {
 	Pool     *pgxpool.Pool
 	Store    *postgres.AddedModelStore
 	AuditLog *postgres.AuditLogStore
+	// Probes is the models' probes: read for Status and lastProbe, queued
+	// and superseded by the writes.
+	Probes *postgres.AddedModelProbeStore
 	// Generated is this binary's generated catalogue
 	// (modelcatalog.PiFloor): the floor no added id may shadow and the
 	// source of the band.
 	Generated addedmodel.Catalogue
+	// Pin is the pi version this binary pins (piruntime.Pin): the pin
+	// Status answers for, and the one a write queues its probe for.
+	Pin string
+	// MaxInconclusive is platform.Timeouts.AddedModelProbeMaxInconclusive.
+	MaxInconclusive int
 }
 
 // ListAddedModels backs GET /api/models/added: 403 unless the caller
@@ -95,9 +112,19 @@ func ListAddedModels(deps AddedModelsDeps) http.HandlerFunc {
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
+		probes, err := deps.Probes.ListCurrent(ctx)
+		if err != nil {
+			platform.Logger(ctx).Error("httpapi: list added models: read their probes failed", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		byModel := make(map[pgtype.UUID][]sqlcgen.AddedModelProbe, len(rows))
+		for _, p := range probes {
+			byModel[p.AddedModelID] = append(byModel[p.AddedModelID], p)
+		}
 		out := restdtos.AddedModelList{Models: make([]restdtos.AddedModel, 0, len(rows))}
 		for _, row := range rows {
-			dto, err := addedModelDTO(row, deps.Generated)
+			dto, err := addedModelDTO(row, byModel[row.ID], deps)
 			if err != nil {
 				platform.Logger(ctx).Error("httpapi: list added models: read a row failed", "error", err)
 				writeError(w, http.StatusInternalServerError, "internal error")
@@ -398,13 +425,26 @@ func lockedAddedModelWrite(
 	}
 }
 
-// finishAddedModelWrite records the write's audit row in tx, with the
+// finishAddedModelWrite settles the model's probes in tx
+// (settleAddedModelProbes), records the write's audit row in tx, with the
 // model's provider, id, revision and status beside detail, commits, and
 // answers the model at status.
 func finishAddedModelWrite(w http.ResponseWriter, r *http.Request, deps AddedModelsDeps, tx pgx.Tx, actor pgtype.UUID, action string, written sqlcgen.AddedModel, detail map[string]any, status int) {
 	ctx := r.Context()
 	logger := platform.Logger(ctx)
-	dto, err := addedModelDTO(written, deps.Generated)
+	settled, err := settleAddedModelProbes(ctx, deps, tx, actor, action, written)
+	if err != nil {
+		logger.Error("httpapi: added model write: settle its probes failed", "action", action, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	probes, err := deps.Probes.WithTx(tx).ListAtRevision(ctx, written.ID, written.Revision)
+	if err != nil {
+		logger.Error("httpapi: added model write: read its probes failed", "action", action, "error", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	dto, err := addedModelDTO(written, probes, deps)
 	if err != nil {
 		logger.Error("httpapi: added model write: read the written row failed", "action", action, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -424,6 +464,16 @@ func finishAddedModelWrite(w http.ResponseWriter, r *http.Request, deps AddedMod
 	}
 	for k, v := range detail {
 		full[k] = v
+	}
+	if action != auditActionAddedModelRetire {
+		full["probe_queued"] = settled.queued != nil
+		if settled.queued != nil {
+			full["probe_id"] = settled.queued.ID.String()
+			full["probe_trigger"] = settled.queued.Trigger
+		}
+	}
+	if len(settled.superseded) > 0 {
+		full["probes_superseded"] = settled.superseded
 	}
 	if err := auditlog.Record(ctx, deps.AuditLog.WithTx(tx), actor, action, auditResourceTypeAddedModel, written.ID.String(), full); err != nil {
 		logger.Error("httpapi: added model write: record audit log failed", "action", action, "error", err)
@@ -639,9 +689,12 @@ func SetAddedModelDefault(deps AddedModelsDeps) http.HandlerFunc {
 // screen's "Probe again" (no body). lockedAddedModelWrite's refusals; 409
 // for a model that is retired, superseded by the generated catalogue, or
 // awaiting a second administrator's confirmation (never probed
-// meanwhile); otherwise its added_model.probe audit row commits and 202
-// answers the model. Nothing is queued in this release: the probe that
-// would run, and what it records, land after it; the row is unchanged.
+// meanwhile); otherwise a probe is queued at the row's revision for this
+// binary's pin, requested by the caller -- none when one is already queued
+// or running there, which then answers for it -- its added_model.probe
+// audit row commits with it (probe_queued), and 202 answers the model. The
+// row is unchanged. A person's probe is never held by the autonomy
+// freeze.
 func ProbeAddedModel(deps AddedModelsDeps) http.HandlerFunc {
 	return lockedAddedModelWrite(deps, auditActionAddedModelProbe, http.StatusAccepted, nil,
 		func(_ sqlcgen.AddedModel, row addedmodel.Row, _ pgtype.UUID) (*sqlcgen.UpdateAddedModelParams, map[string]any, *addedModelRefusal) {
@@ -655,7 +708,7 @@ func ProbeAddedModel(deps AddedModelsDeps) http.HandlerFunc {
 			case addedmodel.ReasonAwaitingConfirmation:
 				return nil, nil, refuse(http.StatusConflict, "another administrator must confirm these prices before the model is probed")
 			}
-			return nil, map[string]any{"queued": false}, nil
+			return nil, nil, nil
 		})
 }
 
@@ -694,40 +747,19 @@ func RestoreAddedModel(deps AddedModelsDeps) http.HandlerFunc {
 }
 
 // domainRow is what internal/domain/addedmodel reads of m.
-func domainRow(m sqlcgen.AddedModel) (addedmodel.Row, error) {
-	row := addedmodel.Row{
-		Provider: m.Provider, ModelID: m.ModelID, Revision: m.Revision,
-		PricesSetBy: m.PricesSetBy.String(), Retired: m.RetiredAt.Valid,
-	}
-	if m.PriceConfirmedBy.Valid && m.PriceConfirmedRevision != nil {
-		row.PriceConfirmedBy, row.PriceConfirmedRevision = m.PriceConfirmedBy.String(), *m.PriceConfirmedRevision
-	}
-	for _, p := range []struct {
-		n   pgtype.Numeric
-		out *addedmodel.Micros
-	}{
-		{m.PriceInput, &row.Prices.Input},
-		{m.PriceOutput, &row.Prices.Output},
-		{m.PriceCacheRead, &row.Prices.CacheRead},
-		{m.PriceCacheWrite, &row.Prices.CacheWrite},
-	} {
-		v, err := postgres.NumericMicros(p.n)
-		if err != nil {
-			return addedmodel.Row{}, err
-		}
-		*p.out = v
-	}
-	return row, nil
-}
+func domainRow(m sqlcgen.AddedModel) (addedmodel.Row, error) { return postgres.AddedModelRow(m) }
 
-// addedModelDTO maps a row onto restdtos.AddedModel, its status and the
-// prices outside the band computed from generated.
-func addedModelDTO(m sqlcgen.AddedModel, generated addedmodel.Catalogue) (restdtos.AddedModel, error) {
+// addedModelDTO maps a row onto restdtos.AddedModel: its status at
+// deps.Pin from probes -- its current revision's, not superseded, oldest
+// first -- its last probe, and the prices outside the band computed from
+// deps.Generated.
+func addedModelDTO(m sqlcgen.AddedModel, probes []sqlcgen.AddedModelProbe, deps AddedModelsDeps) (restdtos.AddedModel, error) {
+	generated := deps.Generated
 	row, err := domainRow(m)
 	if err != nil {
 		return restdtos.AddedModel{}, err
 	}
-	active, reason := addedmodel.Status(addedmodel.StatusInput{Row: row, Generated: generated})
+	active, reason := addedmodel.Status(addedModelStatusInput(row, probes, deps))
 	dto := restdtos.AddedModel{
 		Id:              m.ID.String(),
 		Runtime:         m.Runtime,
@@ -776,5 +808,120 @@ func addedModelDTO(m sqlcgen.AddedModel, generated addedmodel.Catalogue) (restdt
 		at := m.RetiredAt.Time
 		dto.RetiredAt = &at
 	}
+	if len(probes) > 0 {
+		last, err := addedModelProbeDTO(probes[len(probes)-1])
+		if err != nil {
+			return restdtos.AddedModel{}, err
+		}
+		dto.LastProbe = &last
+	}
 	return dto, nil
+}
+
+// addedModelStatusInput is what Status reads of row at deps.Pin, probes
+// being its current revision's, not superseded, oldest first.
+func addedModelStatusInput(row addedmodel.Row, probes []sqlcgen.AddedModelProbe, deps AddedModelsDeps) addedmodel.StatusInput {
+	in := addedmodel.StatusInput{Row: row, Generated: deps.Generated, Pin: deps.Pin, MaxInconclusive: deps.MaxInconclusive}
+	for _, p := range probes {
+		in.Probes = append(in.Probes, postgres.ProbeOf(p))
+	}
+	return in
+}
+
+// addedModelProbeDTO maps a probe onto restdtos.AddedModelProbe.
+func addedModelProbeDTO(p sqlcgen.AddedModelProbe) (restdtos.AddedModelProbe, error) {
+	out := restdtos.AddedModelProbe{
+		Status:         restdtos.AddedModelProbeStatus(p.Status),
+		Trigger:        restdtos.AddedModelProbeTrigger(p.Trigger),
+		Revision:       int(p.Revision),
+		Reason:         p.Reason,
+		RuntimeName:    p.RuntimeName,
+		RuntimeVersion: p.RuntimeVersion,
+		KeptEfforts:    p.KeptEfforts,
+		QueuedAt:       p.CreatedAt.Time,
+	}
+	if len(p.RemovedEfforts) > 0 {
+		removed := map[string]string{}
+		if err := json.Unmarshal(p.RemovedEfforts, &removed); err != nil {
+			return restdtos.AddedModelProbe{}, err
+		}
+		out.RemovedEfforts = removed
+	}
+	if p.SessionID.Valid {
+		id := p.SessionID.String()
+		out.SessionId = &id
+	}
+	if p.FinishedAt.Valid {
+		at := p.FinishedAt.Time
+		out.FinishedAt = &at
+	}
+	return out, nil
+}
+
+// settledProbes is what settleAddedModelProbes did: the probe it queued,
+// nil for none, and the ids of the open probes it superseded.
+type settledProbes struct {
+	queued     *sqlcgen.AddedModelProbe
+	superseded []string
+}
+
+// settleAddedModelProbes brings written's probes in line with the write
+// action just made of it, in tx, under the row's lock the write holds:
+// every queued or running probe of an older revision -- all of them when
+// the model is retired -- is superseded (the probe machine's supersede
+// edge); then a probe is queued at the row's revision for deps.Pin when
+// the write needs one and the model may be probed -- not retired, not
+// listed by the generated catalogue, priced, its prices in band or
+// confirmed -- requested by actor, caused by "Probe again" (requested) or
+// by the revision (added or edited) for every other write. A retire
+// queues none. The probe's credentials are never actor's: its session has
+// no creator.
+// A probe already queued or running at the revision and pin stands, and
+// none is queued beside it.
+func settleAddedModelProbes(ctx context.Context, deps AddedModelsDeps, tx pgx.Tx, actor pgtype.UUID, action string, written sqlcgen.AddedModel) (settledProbes, error) {
+	var out settledProbes
+	store := deps.Probes.WithTx(tx)
+	open, err := store.ListOpenForUpdate(ctx, written.ID)
+	if err != nil {
+		return out, fmt.Errorf("lock the open probes: %w", err)
+	}
+	for _, p := range open {
+		if !written.RetiredAt.Valid && p.Revision == written.Revision {
+			continue
+		}
+		from := addedmodel.ProbeState(p.Status)
+		to, err := addedmodel.ProbeTransition(from, addedmodel.ProbeSupersede)
+		if err != nil {
+			return out, err
+		}
+		if _, err := store.Finish(ctx, sqlcgen.FinishAddedModelProbeParams{ID: p.ID, FromStatus: string(from), Status: string(to), Reason: p.Reason}); err != nil {
+			return out, fmt.Errorf("supersede probe %s: %w", p.ID.String(), err)
+		}
+		out.superseded = append(out.superseded, p.ID.String())
+	}
+	if action == auditActionAddedModelRetire {
+		return out, nil
+	}
+	row, err := domainRow(written)
+	if err != nil {
+		return out, err
+	}
+	if _, reason := addedmodel.Status(addedmodel.StatusInput{Row: row, Generated: deps.Generated}); reason != addedmodel.ReasonProbePending {
+		return out, nil
+	}
+	cause := addedmodel.CauseForRevision(written.Revision)
+	if action == auditActionAddedModelProbe {
+		cause = addedmodel.CauseRequested
+	}
+	queued, ok, err := store.Queue(ctx, sqlcgen.InsertAddedModelProbeParams{
+		AddedModelID: written.ID, Revision: written.Revision, QueuedForVersion: deps.Pin,
+		Trigger: string(cause), RequestedBy: actor,
+	})
+	if err != nil {
+		return out, fmt.Errorf("queue a probe: %w", err)
+	}
+	if ok {
+		out.queued = &queued
+	}
+	return out, nil
 }

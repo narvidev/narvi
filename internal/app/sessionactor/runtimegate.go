@@ -179,7 +179,9 @@ func (a *Actor) applyRuntimeGate(ctx context.Context, tx pgx.Tx, sessionRow sqlc
 	action := turn.DecideRuntimeGate(facts)
 	switch action {
 	case turn.RuntimeProceed:
-		return reviewCheckoutResult{decision: reviewCheckoutNotNeeded}, nil
+		// A probe turn of a model added in Settings goes only to a gen that
+		// declares it to pi through the models file (probegate.go).
+		return a.applyModelsFileGate(ctx, tx, sessionRow, sandboxRow, turns, target, now)
 
 	case turn.RuntimeWait:
 		if err := a.stores.timer.WithTx(tx).ArmDispatchAfter(ctx, a.sessionID, a.timeouts.ControlPlanePushReadyRecheckInterval); err != nil {

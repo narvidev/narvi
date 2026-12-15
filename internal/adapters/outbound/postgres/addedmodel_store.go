@@ -85,3 +85,38 @@ func NumericMicros(n pgtype.Numeric) (addedmodel.Micros, error) {
 	}
 	return addedmodel.Micros(v.Int64()), nil
 }
+
+// Get returns one row, unlocked. pgx.ErrNoRows when there is none.
+func (s *AddedModelStore) Get(ctx context.Context, id pgtype.UUID) (sqlcgen.AddedModel, error) {
+	return s.q.GetAddedModel(ctx, id)
+}
+
+// AddedModelRow is what internal/domain/addedmodel reads of m: its
+// provider, id, prices (exact), revision, default effort, who set and who
+// confirmed its prices, and whether it is retired.
+func AddedModelRow(m sqlcgen.AddedModel) (addedmodel.Row, error) {
+	row := addedmodel.Row{
+		Provider: m.Provider, ModelID: m.ModelID, Revision: m.Revision,
+		PricesSetBy: m.PricesSetBy.String(), Retired: m.RetiredAt.Valid,
+		DefaultEffort: m.DefaultEffort,
+	}
+	if m.PriceConfirmedBy.Valid && m.PriceConfirmedRevision != nil {
+		row.PriceConfirmedBy, row.PriceConfirmedRevision = m.PriceConfirmedBy.String(), *m.PriceConfirmedRevision
+	}
+	for _, p := range []struct {
+		n   pgtype.Numeric
+		out *addedmodel.Micros
+	}{
+		{m.PriceInput, &row.Prices.Input},
+		{m.PriceOutput, &row.Prices.Output},
+		{m.PriceCacheRead, &row.Prices.CacheRead},
+		{m.PriceCacheWrite, &row.Prices.CacheWrite},
+	} {
+		v, err := NumericMicros(p.n)
+		if err != nil {
+			return addedmodel.Row{}, err
+		}
+		*p.out = v
+	}
+	return row, nil
+}

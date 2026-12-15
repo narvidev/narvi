@@ -53,6 +53,16 @@ func (a *Actor) modelRefusal(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.
 	}
 	facts := agentruntime.ModelFacts{Model: a.runtimeOffer.EffectiveModel(runtime, turnModel)}
 	facts.Listed = modelcatalog.Lists(runtime, facts.Model)
+	if !facts.Listed && runtime == agentruntime.Pi && sessionRow.AddedModelProbeID.Valid {
+		// A probe session's turn on its probed model, while its probe runs
+		// (probegate.go): the one turn a model the catalogue does not list
+		// is admitted for. Every other arm still applies.
+		probed, ok, err := a.readProbedModel(ctx, tx, sessionRow)
+		if err != nil {
+			return dispatchRefusal{}, false, err
+		}
+		facts.Listed = ok && probeAdmits(probed, target)
+	}
 	refusal, refused := agentruntime.CheckModel(have, facts)
 	if !refused && agentruntime.KindsMatter(have, facts.Model) {
 		resolved, _, err := a.roundResolution(ctx, tx, sessionRow, reads)

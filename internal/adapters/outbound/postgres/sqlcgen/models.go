@@ -1711,6 +1711,26 @@ type AddedModel struct {
 	UpdatedAt              pgtype.Timestamptz `json:"updated_at"`
 }
 
+type AddedModelProbe struct {
+	ID               pgtype.UUID        `json:"id"`
+	AddedModelID     pgtype.UUID        `json:"added_model_id"`
+	Revision         int32              `json:"revision"`
+	RuntimeName      *string            `json:"runtime_name"`
+	RuntimeVersion   *string            `json:"runtime_version"`
+	QueuedForVersion string             `json:"queued_for_version"`
+	Trigger          string             `json:"trigger"`
+	RequestedBy      pgtype.UUID        `json:"requested_by"`
+	Status           string             `json:"status"`
+	Reason           *string            `json:"reason"`
+	KeptEfforts      []string           `json:"kept_efforts"`
+	RemovedEfforts   []byte             `json:"removed_efforts"`
+	SessionID        pgtype.UUID        `json:"session_id"`
+	NotBefore        pgtype.Timestamptz `json:"not_before"`
+	StartedAt        pgtype.Timestamptz `json:"started_at"`
+	FinishedAt       pgtype.Timestamptz `json:"finished_at"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+}
+
 type Artifact struct {
 	ID            pgtype.UUID            `json:"id"`
 	SessionID     pgtype.UUID            `json:"session_id"`
@@ -2447,6 +2467,7 @@ type Sandbox struct {
 	CounterReviewPin               *string              `json:"counter_review_pin"`
 	CounterReviewerModel           *string              `json:"counter_reviewer_model"`
 	CounterReviewPinGen            *int32               `json:"counter_review_pin_gen"`
+	ModelsFileGen                  *int32               `json:"models_file_gen"`
 }
 
 type SandboxHistory struct {
@@ -2511,6 +2532,7 @@ type Session struct {
 	AgentRuntime           string                `json:"agent_runtime"`
 	ProgressObservedAt     pgtype.Timestamptz    `json:"progress_observed_at"`
 	ProgressObservedKind   *string               `json:"progress_observed_kind"`
+	AddedModelProbeID      pgtype.UUID           `json:"added_model_probe_id"`
 }
 
 type SessionTimer struct {

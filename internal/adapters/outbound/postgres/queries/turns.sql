@@ -1029,3 +1029,11 @@ WHERE session_id = sqlc.arg('session_id')
   AND stop_requested_at IS NOT NULL
   AND status IN ('pending', 'dispatched', 'processing')
 ORDER BY created_at ASC, id ASC;
+
+-- name: CountTurnPricedSteps :one
+-- How many of a turn's steps were priced above 0 (turn_step_costs,
+-- migrations/000099 and 000197): what a probe's verdict reads, beside
+-- turns.unpriced_steps, to tell a priced turn from an unpriced one.
+SELECT count(*) FILTER (WHERE cost_usd > 0)::integer AS priced
+FROM turn_step_costs
+WHERE turn_id = @turn_id;

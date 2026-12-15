@@ -57,6 +57,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/domain/sandbox"
 	"github.com/narvidev/narvi/internal/domain/turn"
@@ -302,8 +303,8 @@ func (a *Actor) recordTurnSandboxLost(ctx context.Context, deadline string) {
 // turn is sent without it, logged at WARN. Both re-sends decide against
 // the same bound from the same row, so a receipt re-send rebuilds the same
 // bytes.
-func (a *Actor) resendPromptPayload(sessionRow sqlcgen.Session, sandboxRow sqlcgen.Sandbox, target sqlcgen.Turn, messageID string, receiptRequested bool) (json.RawMessage, error) {
-	payload, err := BuildPromptPayload(a.sessionID.String(), sessionRow, sandboxRow, target, messageID, receiptRequested)
+func (a *Actor) resendPromptPayload(sessionRow sqlcgen.Session, sandboxRow sqlcgen.Sandbox, target sqlcgen.Turn, messageID string, receiptRequested bool, models []sandboxws.ModelsFileEntry) (json.RawMessage, error) {
+	payload, err := buildPromptPayload(a.sessionID.String(), sessionRow, sandboxRow, target, messageID, receiptRequested, models)
 	if err != nil || target.InterruptedGen == nil {
 		return payload, err
 	}
@@ -313,7 +314,7 @@ func (a *Actor) resendPromptPayload(sessionRow sqlcgen.Session, sandboxRow sqlcg
 	}
 	without := target
 	without.InterruptedGen = nil
-	smaller, err := BuildPromptPayload(a.sessionID.String(), sessionRow, sandboxRow, without, messageID, receiptRequested)
+	smaller, err := buildPromptPayload(a.sessionID.String(), sessionRow, sandboxRow, without, messageID, receiptRequested, models)
 	if err != nil || len(smaller) > bound {
 		return payload, err
 	}

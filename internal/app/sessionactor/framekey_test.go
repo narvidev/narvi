@@ -237,3 +237,24 @@ func TestReportedRuntimeName(t *testing.T) {
 		t.Error("a frame that is not an object reported a runtime")
 	}
 }
+
+// TestReadyAdvertisesModelsFile: a ready advertises the models file only
+// with capabilities.modelsFile true; a ready that fails its decode counts
+// as not advertising it.
+func TestReadyAdvertisesModelsFile(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{
+		{`{"type":"ready","messageId":"m","sessionId":"s","gen":1,"timestamp":"2026-10-01T12:00:00Z","agentVersion":"dev","imageDigest":"unknown","capabilities":{"modelsFile":true}}`, true},
+		{`{"type":"ready","messageId":"m","sessionId":"s","gen":1,"timestamp":"2026-10-01T12:00:00Z","agentVersion":"dev","imageDigest":"unknown","capabilities":{"modelsFile":false}}`, false},
+		{`{"type":"ready","messageId":"m","sessionId":"s","gen":1,"timestamp":"2026-10-01T12:00:00Z","agentVersion":"dev","imageDigest":"unknown","capabilities":{}}`, false},
+		{`{"type":"ready","messageId":"m","sessionId":"s","gen":1,"timestamp":"2026-10-01T12:00:00Z","agentVersion":"dev","imageDigest":"unknown"}`, false},
+		{`{"type":"ready","gen":"one","capabilities":{"modelsFile":true}}`, false},
+	} {
+		if got := readyAdvertisesModelsFile(json.RawMessage(tc.raw)); got != tc.want {
+			t.Errorf("readyAdvertisesModelsFile(%s) = %v, want %v", tc.raw, got, tc.want)
+		}
+	}
+}

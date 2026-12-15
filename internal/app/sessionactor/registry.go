@@ -218,6 +218,12 @@ type storeBundle struct {
 	// transaction with the actor's own event appender, so a warning it
 	// records is broadcast on commit like every other event.
 	sessionGuard *turnguard.Guard
+
+	// addedModel and addedModelProbe are the models added in Settings and
+	// their probes (technical plan §45.3): read by a probe session's
+	// dispatch gate and prompt (probegate.go).
+	addedModel      *postgres.AddedModelStore
+	addedModelProbe *postgres.AddedModelProbeStore
 }
 
 // providerCredentialLister is storeBundle.providerCredential over store:
@@ -257,6 +263,8 @@ func newStoreBundle(pool *pgxpool.Pool, platformShadow bool) storeBundle {
 		falseFailure:         postgres.NewFalseFailureStore(pool),
 		owedReviewRequest:    postgres.NewOwedReviewRequestStore(pool),
 		sessionGuard:         turnguard.New(pool, nil, platformShadow),
+		addedModel:           postgres.NewAddedModelStore(pool),
+		addedModelProbe:      postgres.NewAddedModelProbeStore(pool),
 	}
 }
 

@@ -2558,7 +2558,7 @@ export interface ModelCatalogCost {
   cacheWrite?: number | null;
 }
 /**
- * One model an administrator added in Settings beside pi's generated catalogue (technical plan §45.3): GET /api/models/added lists them (AddedModelList), and every write under /api/models/added answers the model it wrote. Readable by every signed-in role (authz.ActionViewAnalytics, as GET /api/models): prices are not secret. Every write is admin only (authz.ActionManageAddedModels) and is one audit_log row (added_model.create, .update, .confirm_prices, .set_default, .probe, .retire, .restore) in the write's own transaction. The generated catalogue is never edited: an id it lists is refused (409), and a row whose id it lists after a pin bump reads superseded. Whether a model serves is derived on every read, never stored (status, inactiveReason). Nothing serves an added model in this release: every one reads inactive, probe_pending at best, until the probe and the dispatch's read of it land.
+ * One model an administrator added in Settings beside pi's generated catalogue (technical plan §45.3): GET /api/models/added lists them (AddedModelList), and every write under /api/models/added answers the model it wrote. Readable by every signed-in role (authz.ActionViewAnalytics, as GET /api/models): prices are not secret. Every write is admin only (authz.ActionManageAddedModels) and is one audit_log row (added_model.create, .update, .confirm_prices, .set_default, .probe, .retire, .restore) in the write's own transaction. The generated catalogue is never edited: an id it lists is refused (409), and a row whose id it lists after a pin bump reads superseded. Whether a model serves is derived on every read, never stored (status, inactiveReason), from the row and its current revision's probes at the answering replica's pin (lastProbe is the latest of them). A write that needs a probe queues one in its own transaction. Nothing outside a probe session runs an added model in this release, active or not: the dispatch's read of it lands after it.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "AddedModel".
@@ -2608,11 +2608,11 @@ export interface AddedModel {
    */
   revision: number;
   /**
-   * Whether a turn may run on the model at the pin of the replica that answered. Inactive in this release for every model. An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise.
+   * Whether a turn may run on the model at the pin of the replica that answered: active once a probe at its current revision, run at that pin, passed and kept its default effort. An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise.
    */
   status: 'active' | 'inactive';
   /**
-   * Why the model is inactive, null when active. An open list: a consumer MUST tolerate a value it does not recognise. In precedence: "retired" (an administrator retired it; restore it), "superseded" (the generated catalogue now lists its id, so the generated model serves), "unpriced" (its input or output price is not above 0, which no write accepts), "awaiting_confirmation" (a price is outside the band and no second administrator confirmed this revision's prices: see pricesOutsideBand), "probe_pending" (no probe passed at this revision and pin). The probe adds its own reasons after this release.
+   * Why the model is inactive, null when active. An open list: a consumer MUST tolerate a value it does not recognise. In precedence: "retired" (an administrator retired it; restore it), "superseded" (the generated catalogue now lists its id, so the generated model serves), "unpriced" (its input or output price is not above 0, which no write accepts), "awaiting_confirmation" (a price is outside the band and no second administrator confirmed this revision's prices: see pricesOutsideBand), "probe_pending" (no probe at this revision and pin has answered: none was queued, one is queued, or the last was inconclusive and its retry is due), "probe_running" (its probe at this revision and pin is running), "runtime_changed" (a probe passed at another pin and none at this one has answered yet: the automatic re-probe brings it back), "probe_failed" (the last probe at this revision and pin failed: lastProbe.reason says why; an edit or POST .../probe brings it back), "probe_inconclusive" (the last probes at this revision and pin were inconclusive up to the retry cap: POST .../probe brings it back), "default_removed" (the last probe passed without keeping the default effort: pick one of lastProbe.keptEfforts, a new revision probed again).
    */
   inactiveReason: string | null;
   /**
@@ -2635,6 +2635,7 @@ export interface AddedModel {
    * The administrator who added the model.
    */
   createdByUserId: string;
+  lastProbe?: AddedModelProbe;
   createdAt: string;
   updatedAt: string;
 }
@@ -2685,6 +2686,105 @@ export interface AddedModelPriceOutsideBand {
    * The band's upper bound: ten times the highest such price. Null whenever bandMin is.
    */
   bandMax: number | null;
+}
+/**
+ * The latest probe of the model's current revision, at any pin, that a newer revision or a retire did not supersede. Absent when no probe was queued at this revision.
+ */
+export interface AddedModelProbe {
+  /**
+   * queued (waiting for a replica at its pin), running (its session runs its turns), passed, failed (reason says why) or inconclusive (retried after a backoff, up to a cap). An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise.
+   */
+  status: 'queued' | 'running' | 'passed' | 'failed' | 'inconclusive';
+  /**
+   * Why it was queued: added or edited (an administrator's write, or the confirmation of its prices), requested (POST .../probe), runtime_changed (a replica pinning another runtime version re-probes the model) or retry (after an inconclusive probe). The last two start without a person asking and wait while autonomy is frozen. An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise.
+   */
+  trigger: 'added' | 'edited' | 'requested' | 'runtime_changed' | 'retry';
+  /**
+   * The model's revision the probe tested.
+   */
+  revision: number;
+  /**
+   * Why a failed probe failed, or why an inconclusive one was; null otherwise. An open list: a consumer MUST tolerate a value it does not recognise. Failed: "refused" (the provider or pi refused the model), "unpriced" (its turns completed with no priced step), "no_tool_call" (the first turn made no tool call that succeeded), "no_runtime_version" (a turn recorded no runtime version), "no_deployment_credential" (the probe repository resolves no deployment credential of a kind pi accepts for the provider; no session was created), "repository_refused" (this deployment does not serve the probe repository; no session was created). Inconclusive: "turn_inconclusive", "mixed_runtime_versions", "deadline", "session_not_created".
+   */
+  reason: string | null;
+  /**
+   * The runtime its turns ran on, null until its verdict and when they recorded none.
+   */
+  runtimeName: string | null;
+  /**
+   * The runtime version (the pin) its turns ran on, null until its verdict and when they recorded none or two.
+   */
+  runtimeVersion: string | null;
+  /**
+   * A passed probe's efforts whose turn passed, in pi's order. Absent for any other probe.
+   */
+  keptEfforts?: string[];
+  /**
+   * A passed probe's declared efforts whose turn did not pass, each with its turn's verdict ("refused", "unpriced"). Absent for any other probe.
+   */
+  removedEfforts?: {
+    [k: string]: string;
+  };
+  /**
+   * The probe's session, null until it started and for a probe that failed before creating one.
+   */
+  sessionId: string | null;
+  queuedAt: string;
+  /**
+   * When its verdict was written, null while queued or running.
+   */
+  finishedAt: string | null;
+}
+/**
+ * One probe of a model added in Settings (technical plan §45.3): a session the control plane creates with no creator, on pi, in the model's probe repository, with the deployment's credentials only, running one short turn per declared effort -- the first, at the default effort, also asks for one read-only tool call -- each naming the model and its effort. The probe passes when the first turn's tool call succeeded and its turns completed with a step priced above 0, keeping the efforts whose turn did; the model is then active at the pin its turns ran on (runtimeVersion).
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "AddedModelProbe".
+ */
+export interface AddedModelProbe1 {
+  /**
+   * queued (waiting for a replica at its pin), running (its session runs its turns), passed, failed (reason says why) or inconclusive (retried after a backoff, up to a cap). An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise.
+   */
+  status: 'queued' | 'running' | 'passed' | 'failed' | 'inconclusive';
+  /**
+   * Why it was queued: added or edited (an administrator's write, or the confirmation of its prices), requested (POST .../probe), runtime_changed (a replica pinning another runtime version re-probes the model) or retry (after an inconclusive probe). The last two start without a person asking and wait while autonomy is frozen. An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise.
+   */
+  trigger: 'added' | 'edited' | 'requested' | 'runtime_changed' | 'retry';
+  /**
+   * The model's revision the probe tested.
+   */
+  revision: number;
+  /**
+   * Why a failed probe failed, or why an inconclusive one was; null otherwise. An open list: a consumer MUST tolerate a value it does not recognise. Failed: "refused" (the provider or pi refused the model), "unpriced" (its turns completed with no priced step), "no_tool_call" (the first turn made no tool call that succeeded), "no_runtime_version" (a turn recorded no runtime version), "no_deployment_credential" (the probe repository resolves no deployment credential of a kind pi accepts for the provider; no session was created), "repository_refused" (this deployment does not serve the probe repository; no session was created). Inconclusive: "turn_inconclusive", "mixed_runtime_versions", "deadline", "session_not_created".
+   */
+  reason: string | null;
+  /**
+   * The runtime its turns ran on, null until its verdict and when they recorded none.
+   */
+  runtimeName: string | null;
+  /**
+   * The runtime version (the pin) its turns ran on, null until its verdict and when they recorded none or two.
+   */
+  runtimeVersion: string | null;
+  /**
+   * A passed probe's efforts whose turn passed, in pi's order. Absent for any other probe.
+   */
+  keptEfforts?: string[];
+  /**
+   * A passed probe's declared efforts whose turn did not pass, each with its turn's verdict ("refused", "unpriced"). Absent for any other probe.
+   */
+  removedEfforts?: {
+    [k: string]: string;
+  };
+  /**
+   * The probe's session, null until it started and for a probe that failed before creating one.
+   */
+  sessionId: string | null;
+  queuedAt: string;
+  /**
+   * When its verdict was written, null while queued or running.
+   */
+  finishedAt: string | null;
 }
 /**
  * GET /api/models/added response body: every model added in Settings, retired ones included, sorted by provider then model id. Readable by every signed-in role (authz.ActionViewAnalytics).

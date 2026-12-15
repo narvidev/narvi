@@ -52,3 +52,8 @@ UPDATE added_models SET
     updated_at = now()
 WHERE id = @id
 RETURNING *;
+
+-- name: GetAddedModel :one
+-- One row, unlocked: what the dispatch gate and the probe runner read of
+-- the model a probe is of. pgx.ErrNoRows when there is none.
+SELECT * FROM added_models WHERE id = @id;

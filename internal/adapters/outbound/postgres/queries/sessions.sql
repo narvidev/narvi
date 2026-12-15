@@ -707,3 +707,10 @@ WHERE s.id = sqlc.arg('session_id')
   AND jsonb_typeof(s.repos) = 'array'
   AND s.repos->0->>'url' = sqlc.arg('url')::text
   AND coalesce(s.repos->0->>'branch', '') = '';
+
+-- name: SetSessionAddedModelProbe :execrows
+-- Marks a session as the one a probe of a model added in Settings runs in
+-- (sessions.added_model_probe_id, migrations/000201), in the transaction
+-- that creates it (internal/app/modelprobe): the dispatch gate admits its
+-- turns on the probed model while the probe runs.
+UPDATE sessions SET added_model_probe_id = @added_model_probe_id WHERE id = @id;

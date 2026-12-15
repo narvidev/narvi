@@ -74,9 +74,11 @@ func (j *AcceptReviewVerdictRequest) UnmarshalJSON(value []byte) error {
 // .probe, .retire, .restore) in the write's own transaction. The generated
 // catalogue is never edited: an id it lists is refused (409), and a row whose id
 // it lists after a pin bump reads superseded. Whether a model serves is derived on
-// every read, never stored (status, inactiveReason). Nothing serves an added model
-// in this release: every one reads inactive, probe_pending at best, until the
-// probe and the dispatch's read of it land.
+// every read, never stored (status, inactiveReason), from the row and its current
+// revision's probes at the answering replica's pin (lastProbe is the latest of
+// them). A write that needs a probe queues one in its own transaction. Nothing
+// outside a probe session runs an added model in this release, active or not: the
+// dispatch's read of it lands after it.
 type AddedModel struct {
 	// The context window, in tokens: from 1,024 to 10,000,000.
 	ContextWindow int `json:"contextWindow" yaml:"contextWindow" mapstructure:"contextWindow"`
@@ -104,9 +106,23 @@ type AddedModel struct {
 	// now lists its id, so the generated model serves), "unpriced" (its input or
 	// output price is not above 0, which no write accepts), "awaiting_confirmation"
 	// (a price is outside the band and no second administrator confirmed this
-	// revision's prices: see pricesOutsideBand), "probe_pending" (no probe passed at
-	// this revision and pin). The probe adds its own reasons after this release.
+	// revision's prices: see pricesOutsideBand), "probe_pending" (no probe at this
+	// revision and pin has answered: none was queued, one is queued, or the last was
+	// inconclusive and its retry is due), "probe_running" (its probe at this revision
+	// and pin is running), "runtime_changed" (a probe passed at another pin and none
+	// at this one has answered yet: the automatic re-probe brings it back),
+	// "probe_failed" (the last probe at this revision and pin failed:
+	// lastProbe.reason says why; an edit or POST .../probe brings it back),
+	// "probe_inconclusive" (the last probes at this revision and pin were
+	// inconclusive up to the retry cap: POST .../probe brings it back),
+	// "default_removed" (the last probe passed without keeping the default effort:
+	// pick one of lastProbe.keptEfforts, a new revision probed again).
 	InactiveReason AddedModelInactiveReason `json:"inactiveReason" yaml:"inactiveReason" mapstructure:"inactiveReason"`
+
+	// The latest probe of the model's current revision, at any pin, that a newer
+	// revision or a retire did not supersede. Absent when no probe was queued at this
+	// revision.
+	LastProbe *AddedModelProbe `json:"lastProbe,omitempty,omitzero" yaml:"lastProbe,omitempty" mapstructure:"lastProbe,omitempty"`
 
 	// The provider's id of the model, with no provider prefix: a turn names it
 	// "<provider>/<modelId>".
@@ -159,9 +175,10 @@ type AddedModel struct {
 	// is open.
 	Runtime string `json:"runtime" yaml:"runtime" mapstructure:"runtime"`
 
-	// Whether a turn may run on the model at the pin of the replica that answered.
-	// Inactive in this release for every model. An OPEN enum (manifest.json's
-	// openEnums): a consumer MUST tolerate a value it does not recognise.
+	// Whether a turn may run on the model at the pin of the replica that answered:
+	// active once a probe at its current revision, run at that pin, passed and kept
+	// its default effort. An OPEN enum (manifest.json's openEnums): a consumer MUST
+	// tolerate a value it does not recognise.
 	Status AddedModelStatus `json:"status" yaml:"status" mapstructure:"status"`
 
 	// UpdatedAt corresponds to the JSON schema field "updatedAt".
@@ -254,8 +271,16 @@ func (j *AddedModelDefaultEffort) UnmarshalJSON(value []byte) error {
 // lists its id, so the generated model serves), "unpriced" (its input or output
 // price is not above 0, which no write accepts), "awaiting_confirmation" (a price
 // is outside the band and no second administrator confirmed this revision's
-// prices: see pricesOutsideBand), "probe_pending" (no probe passed at this
-// revision and pin). The probe adds its own reasons after this release.
+// prices: see pricesOutsideBand), "probe_pending" (no probe at this revision and
+// pin has answered: none was queued, one is queued, or the last was inconclusive
+// and its retry is due), "probe_running" (its probe at this revision and pin is
+// running), "runtime_changed" (a probe passed at another pin and none at this one
+// has answered yet: the automatic re-probe brings it back), "probe_failed" (the
+// last probe at this revision and pin failed: lastProbe.reason says why; an edit
+// or POST .../probe brings it back), "probe_inconclusive" (the last probes at this
+// revision and pin were inconclusive up to the retry cap: POST .../probe brings it
+// back), "default_removed" (the last probe passed without keeping the default
+// effort: pick one of lastProbe.keptEfforts, a new revision probed again).
 type AddedModelInactiveReason *string
 
 // GET /api/models/added response body: every model added in Settings, retired ones
@@ -424,6 +449,219 @@ func (j *AddedModelPrices) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = AddedModelPrices(plain)
+	return nil
+}
+
+// One probe of a model added in Settings (technical plan §45.3): a session the
+// control plane creates with no creator, on pi, in the model's probe repository,
+// with the deployment's credentials only, running one short turn per declared
+// effort -- the first, at the default effort, also asks for one read-only tool
+// call -- each naming the model and its effort. The probe passes when the first
+// turn's tool call succeeded and its turns completed with a step priced above 0,
+// keeping the efforts whose turn did; the model is then active at the pin its
+// turns ran on (runtimeVersion).
+type AddedModelProbe struct {
+	// When its verdict was written, null while queued or running.
+	FinishedAt AddedModelProbeFinishedAt `json:"finishedAt" yaml:"finishedAt" mapstructure:"finishedAt"`
+
+	// A passed probe's efforts whose turn passed, in pi's order. Absent for any other
+	// probe.
+	KeptEfforts []string `json:"keptEfforts,omitempty,omitzero" yaml:"keptEfforts,omitempty" mapstructure:"keptEfforts,omitempty"`
+
+	// QueuedAt corresponds to the JSON schema field "queuedAt".
+	QueuedAt time.Time `json:"queuedAt" yaml:"queuedAt" mapstructure:"queuedAt"`
+
+	// Why a failed probe failed, or why an inconclusive one was; null otherwise. An
+	// open list: a consumer MUST tolerate a value it does not recognise. Failed:
+	// "refused" (the provider or pi refused the model), "unpriced" (its turns
+	// completed with no priced step), "no_tool_call" (the first turn made no tool
+	// call that succeeded), "no_runtime_version" (a turn recorded no runtime
+	// version), "no_deployment_credential" (the probe repository resolves no
+	// deployment credential of a kind pi accepts for the provider; no session was
+	// created), "repository_refused" (this deployment does not serve the probe
+	// repository; no session was created). Inconclusive: "turn_inconclusive",
+	// "mixed_runtime_versions", "deadline", "session_not_created".
+	Reason AddedModelProbeReason `json:"reason" yaml:"reason" mapstructure:"reason"`
+
+	// A passed probe's declared efforts whose turn did not pass, each with its turn's
+	// verdict ("refused", "unpriced"). Absent for any other probe.
+	RemovedEfforts AddedModelProbeRemovedEfforts `json:"removedEfforts,omitempty,omitzero" yaml:"removedEfforts,omitempty" mapstructure:"removedEfforts,omitempty"`
+
+	// The model's revision the probe tested.
+	Revision int `json:"revision" yaml:"revision" mapstructure:"revision"`
+
+	// The runtime its turns ran on, null until its verdict and when they recorded
+	// none.
+	RuntimeName AddedModelProbeRuntimeName `json:"runtimeName" yaml:"runtimeName" mapstructure:"runtimeName"`
+
+	// The runtime version (the pin) its turns ran on, null until its verdict and when
+	// they recorded none or two.
+	RuntimeVersion AddedModelProbeRuntimeVersion `json:"runtimeVersion" yaml:"runtimeVersion" mapstructure:"runtimeVersion"`
+
+	// The probe's session, null until it started and for a probe that failed before
+	// creating one.
+	SessionId AddedModelProbeSessionId `json:"sessionId" yaml:"sessionId" mapstructure:"sessionId"`
+
+	// queued (waiting for a replica at its pin), running (its session runs its
+	// turns), passed, failed (reason says why) or inconclusive (retried after a
+	// backoff, up to a cap). An OPEN enum (manifest.json's openEnums): a consumer
+	// MUST tolerate a value it does not recognise.
+	Status AddedModelProbeStatus `json:"status" yaml:"status" mapstructure:"status"`
+
+	// Why it was queued: added or edited (an administrator's write, or the
+	// confirmation of its prices), requested (POST .../probe), runtime_changed (a
+	// replica pinning another runtime version re-probes the model) or retry (after an
+	// inconclusive probe). The last two start without a person asking and wait while
+	// autonomy is frozen. An OPEN enum (manifest.json's openEnums): a consumer MUST
+	// tolerate a value it does not recognise.
+	Trigger AddedModelProbeTrigger `json:"trigger" yaml:"trigger" mapstructure:"trigger"`
+}
+
+// When its verdict was written, null while queued or running.
+type AddedModelProbeFinishedAt = *time.Time
+
+// Why a failed probe failed, or why an inconclusive one was; null otherwise. An
+// open list: a consumer MUST tolerate a value it does not recognise. Failed:
+// "refused" (the provider or pi refused the model), "unpriced" (its turns
+// completed with no priced step), "no_tool_call" (the first turn made no tool call
+// that succeeded), "no_runtime_version" (a turn recorded no runtime version),
+// "no_deployment_credential" (the probe repository resolves no deployment
+// credential of a kind pi accepts for the provider; no session was created),
+// "repository_refused" (this deployment does not serve the probe repository; no
+// session was created). Inconclusive: "turn_inconclusive",
+// "mixed_runtime_versions", "deadline", "session_not_created".
+type AddedModelProbeReason *string
+
+// A passed probe's declared efforts whose turn did not pass, each with its turn's
+// verdict ("refused", "unpriced"). Absent for any other probe.
+type AddedModelProbeRemovedEfforts map[string]string
+
+// The runtime its turns ran on, null until its verdict and when they recorded
+// none.
+type AddedModelProbeRuntimeName *string
+
+// The runtime version (the pin) its turns ran on, null until its verdict and when
+// they recorded none or two.
+type AddedModelProbeRuntimeVersion *string
+
+// The probe's session, null until it started and for a probe that failed before
+// creating one.
+type AddedModelProbeSessionId *string
+
+type AddedModelProbeStatus string
+
+const AddedModelProbeStatusFailed AddedModelProbeStatus = "failed"
+const AddedModelProbeStatusInconclusive AddedModelProbeStatus = "inconclusive"
+const AddedModelProbeStatusPassed AddedModelProbeStatus = "passed"
+const AddedModelProbeStatusQueued AddedModelProbeStatus = "queued"
+const AddedModelProbeStatusRunning AddedModelProbeStatus = "running"
+
+var enumValues_AddedModelProbeStatus = []interface{}{
+	"queued",
+	"running",
+	"passed",
+	"failed",
+	"inconclusive",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *AddedModelProbeStatus) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_AddedModelProbeStatus {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_AddedModelProbeStatus, v)
+	}
+	*j = AddedModelProbeStatus(v)
+	return nil
+}
+
+type AddedModelProbeTrigger string
+
+const AddedModelProbeTriggerAdded AddedModelProbeTrigger = "added"
+const AddedModelProbeTriggerEdited AddedModelProbeTrigger = "edited"
+const AddedModelProbeTriggerRequested AddedModelProbeTrigger = "requested"
+const AddedModelProbeTriggerRetry AddedModelProbeTrigger = "retry"
+const AddedModelProbeTriggerRuntimeChanged AddedModelProbeTrigger = "runtime_changed"
+
+var enumValues_AddedModelProbeTrigger = []interface{}{
+	"added",
+	"edited",
+	"requested",
+	"runtime_changed",
+	"retry",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *AddedModelProbeTrigger) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_AddedModelProbeTrigger {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_AddedModelProbeTrigger, v)
+	}
+	*j = AddedModelProbeTrigger(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *AddedModelProbe) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["finishedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field finishedAt in AddedModelProbe: required")
+	}
+	if _, ok := raw["queuedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field queuedAt in AddedModelProbe: required")
+	}
+	if _, ok := raw["reason"]; raw != nil && !ok {
+		return fmt.Errorf("field reason in AddedModelProbe: required")
+	}
+	if _, ok := raw["revision"]; raw != nil && !ok {
+		return fmt.Errorf("field revision in AddedModelProbe: required")
+	}
+	if _, ok := raw["runtimeName"]; raw != nil && !ok {
+		return fmt.Errorf("field runtimeName in AddedModelProbe: required")
+	}
+	if _, ok := raw["runtimeVersion"]; raw != nil && !ok {
+		return fmt.Errorf("field runtimeVersion in AddedModelProbe: required")
+	}
+	if _, ok := raw["sessionId"]; raw != nil && !ok {
+		return fmt.Errorf("field sessionId in AddedModelProbe: required")
+	}
+	if _, ok := raw["status"]; raw != nil && !ok {
+		return fmt.Errorf("field status in AddedModelProbe: required")
+	}
+	if _, ok := raw["trigger"]; raw != nil && !ok {
+		return fmt.Errorf("field trigger in AddedModelProbe: required")
+	}
+	type Plain AddedModelProbe
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 1 > plain.Revision {
+		return fmt.Errorf("field %s: must be >= %v", "revision", 1)
+	}
+	*j = AddedModelProbe(plain)
 	return nil
 }
 
@@ -19478,8 +19716,6 @@ type WorkflowStepRunStatus string
 
 const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
 const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
-const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
-const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
 const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
 
 var enumValues_WorkflowStepRunStatus = []interface{}{
@@ -19509,6 +19745,15 @@ func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
 	*j = WorkflowStepRunStatus(v)
 	return nil
 }
+
+type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
+
+const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
+const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
+
+type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
+
+type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
 
 // The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
 // sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
@@ -19571,9 +19816,3 @@ func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 	*j = WorkflowStepRun(plain)
 	return nil
 }
-
-type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
-
-type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
-
-type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict

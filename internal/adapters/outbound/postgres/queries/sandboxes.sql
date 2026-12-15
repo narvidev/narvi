@@ -1007,3 +1007,16 @@ UPDATE sandboxes
 SET counter_review_pin_gen = CASE WHEN counter_review_pin_gen = sqlc.arg('from_gen')::integer THEN gen ELSE NULL END,
     updated_at = now()
 WHERE session_id = sqlc.arg('session_id') AND gen = sqlc.arg('gen')::integer;
+
+-- name: RecordSandboxReadyModelsFile :exec
+-- Records whether gen's ready advertised capabilities.modelsFile
+-- (contracts 1.44.0; models_file_gen, migrations/000201), by
+-- RecordSandboxReady's rule: the latest ready of the gen decides, so one
+-- that does not advertise it clears it. handleSandboxEvent
+-- (sandboxevent.go) calls it beside RecordSandboxReady, in the transaction
+-- that stores the ready. A probe turn of a model added in Settings carries
+-- the model's models-file entry, and is sent only to a gen that
+-- advertised it. Guarded on gen: a ready of any other gen records nothing.
+UPDATE sandboxes
+SET models_file_gen = CASE WHEN sqlc.arg('models_file')::boolean THEN gen ELSE NULL END
+WHERE session_id = sqlc.arg('session_id') AND gen = sqlc.arg('gen')::integer;

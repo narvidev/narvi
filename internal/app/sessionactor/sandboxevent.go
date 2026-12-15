@@ -560,6 +560,12 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 				readyAdvertisesPromptReceipt(cmd.Raw), readyAdvertisesReviewCheckout(cmd.Raw), readyAdvertisesSkipRepoHooks(cmd.Raw), readyAdvertisesControlPlanePush(cmd.Raw), readyStatedMaxFrameBytes(cmd.Raw)); err != nil {
 				return fmt.Errorf("sessionactor: record the ready: %w", err)
 			}
+			// Technical plan §45.3 (probegate.go): whether the gen's agent
+			// declares models added in Settings to pi through a models
+			// file; the latest ready of the gen decides.
+			if err := a.stores.sandbox.WithTx(tx).RecordReadyModelsFile(ctx, a.sessionID, row.Gen, readyAdvertisesModelsFile(cmd.Raw)); err != nil {
+				return fmt.Errorf("sessionactor: record the ready's models file: %w", err)
+			}
 			// Technical plan §45.3 (runtimegate.go): the runtime the
 			// gen's agent built its adapter for, read leniently, recorded
 			// by the gen's first ready -- none when the agent states none,

@@ -346,3 +346,10 @@ func (s *EventStore) MaxEventIDForSession(ctx context.Context, sessionID pgtype.
 func (s *EventStore) GetBootP95InWindow(ctx context.Context, sinceTime pgtype.Timestamptz) (sqlcgen.GetBootP95InWindowRow, error) {
 	return s.q.GetBootP95InWindow(ctx, sinceTime)
 }
+
+// ListProbeTurnEvents returns sessionID's tool calls, tool results and
+// turn ends after afterID and, when uptoID is not nil, at or below it,
+// oldest first: one probe turn's window (technical plan §45.3).
+func (s *EventStore) ListProbeTurnEvents(ctx context.Context, sessionID pgtype.UUID, afterID int64, uptoID *int64) ([]sqlcgen.ListProbeTurnEventsRow, error) {
+	return s.q.ListProbeTurnEvents(ctx, sqlcgen.ListProbeTurnEventsParams{SessionID: sessionID, AfterID: afterID, UptoID: uptoID})
+}

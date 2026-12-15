@@ -1738,9 +1738,27 @@ func TestAddedModelRoundTrip(t *testing.T) {
 	retired.InactiveReason, retired.PriceConfirmedByUserId, retired.RetiredAt = &retiredReason, &confirmer, &at
 	retired.PricesOutsideBand = []restdtos.AddedModelPriceOutsideBand{{Kind: "cacheWrite", Price: 1}}
 
+	// The probe (contracts 1.46.0): a passed one with its kept and removed
+	// efforts, and a queued one with nothing yet.
+	pin, piName, sessionID, failedReason := "1.8.0", "pi", testSessionID, "no_tool_call"
+	passed := awaiting
+	passed.Status, passed.InactiveReason = "active", nil
+	passed.LastProbe = &restdtos.AddedModelProbe{
+		Status: "passed", Trigger: "runtime_changed", Revision: 1, RuntimeName: &piName, RuntimeVersion: &pin,
+		KeptEfforts: []string{"low", "medium"}, RemovedEfforts: restdtos.AddedModelProbeRemovedEfforts{"xhigh": "refused"},
+		SessionId: &sessionID, QueuedAt: at, FinishedAt: &at,
+	}
+	failed := awaiting
+	failed.LastProbe = &restdtos.AddedModelProbe{Status: "failed", Trigger: "added", Revision: 1, Reason: &failedReason, SessionId: &sessionID, QueuedAt: at, FinishedAt: &at}
+	queued := awaiting
+	queued.LastProbe = &restdtos.AddedModelProbe{Status: "queued", Trigger: "requested", Revision: 1, QueuedAt: at}
+
 	modelSchema := compileSchema(t, restDTOsSchemaPath, "#/$defs/AddedModel")
 	t.Run("awaiting", func(t *testing.T) { roundTrip(t, modelSchema, awaiting) })
 	t.Run("retired", func(t *testing.T) { roundTrip(t, modelSchema, retired) })
+	t.Run("passed probe", func(t *testing.T) { roundTrip(t, modelSchema, passed) })
+	t.Run("failed probe", func(t *testing.T) { roundTrip(t, modelSchema, failed) })
+	t.Run("queued probe", func(t *testing.T) { roundTrip(t, modelSchema, queued) })
 	t.Run("AddedModelList", func(t *testing.T) {
 		sch := compileSchema(t, restDTOsSchemaPath, "#/$defs/AddedModelList")
 		roundTrip(t, sch, restdtos.AddedModelList{Models: []restdtos.AddedModel{awaiting, retired}})
