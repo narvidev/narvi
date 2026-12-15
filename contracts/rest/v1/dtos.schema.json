@@ -4571,6 +4571,281 @@
         }
       }
     },
+    "AddedModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One model an administrator added in Settings beside pi's generated catalogue (technical plan §45.3): GET /api/models/added lists them (AddedModelList), and every write under /api/models/added answers the model it wrote. Readable by every signed-in role (authz.ActionViewAnalytics, as GET /api/models): prices are not secret. Every write is admin only (authz.ActionManageAddedModels) and is one audit_log row (added_model.create, .update, .confirm_prices, .set_default, .probe, .retire, .restore) in the write's own transaction. The generated catalogue is never edited: an id it lists is refused (409), and a row whose id it lists after a pin bump reads superseded. Whether a model serves is derived on every read, never stored (status, inactiveReason). Nothing serves an added model in this release: every one reads inactive, probe_pending at best, until the probe and the dispatch's read of it land.",
+      "required": ["id", "runtime", "provider", "modelId", "name", "declaredEfforts", "defaultEffort", "contextWindow", "prices", "probeRepoUrl", "revision", "status", "inactiveReason", "pricesOutsideBand", "pricesSetByUserId", "priceConfirmedByUserId", "retiredAt", "createdByUserId", "createdAt", "updatedAt"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "runtime": {
+          "type": "string",
+          "description": "The runtime the model is added to: \"pi\" alone today, since OpenCode's catalogue is open."
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["anthropic", "google", "openai"],
+          "description": "The provider pi reaches the model through, with the deployment's key for it. An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise."
+        },
+        "modelId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._:-]{0,127}$",
+          "description": "The provider's id of the model, with no provider prefix: a turn names it \"<provider>/<modelId>\"."
+        },
+        "name": {
+          "type": ["string", "null"],
+          "description": "The display name the administrator gave it, or null for none."
+        },
+        "declaredEfforts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+          },
+          "description": "The thinking levels the administrator declared, unique, in pi's order (off, minimal, low, medium, high, xhigh, max). The probe tests each; this list is never edited by a probe."
+        },
+        "defaultEffort": {
+          "type": "string",
+          "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+          "description": "The level a turn runs at when it names none: one of declaredEfforts."
+        },
+        "contextWindow": {
+          "type": "integer",
+          "description": "The context window, in tokens: from 1,024 to 10,000,000."
+        },
+        "prices": {
+          "$ref": "#/$defs/AddedModelPrices"
+        },
+        "probeRepoUrl": {
+          "type": "string",
+          "description": "The https clone URL of the repository the model's probe session runs in, with the deployment's credentials only."
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The row's revision, from 1: every edit, default change and restore is a new one, and the model is inactive until a probe at the new revision passes. A write that names a revision (UpdateAddedModelRequest, ConfirmAddedModelPricesRequest, SetAddedModelDefaultRequest) is refused 409 when the row moved past it."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "inactive"],
+          "description": "Whether a turn may run on the model at the pin of the replica that answered. Inactive in this release for every model. An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise."
+        },
+        "inactiveReason": {
+          "type": ["string", "null"],
+          "description": "Why the model is inactive, null when active. An open list: a consumer MUST tolerate a value it does not recognise. In precedence: \"retired\" (an administrator retired it; restore it), \"superseded\" (the generated catalogue now lists its id, so the generated model serves), \"unpriced\" (its input or output price is not above 0, which no write accepts), \"awaiting_confirmation\" (a price is outside the band and no second administrator confirmed this revision's prices: see pricesOutsideBand), \"probe_pending\" (no probe passed at this revision and pin). The probe adds its own reasons after this release."
+        },
+        "pricesOutsideBand": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AddedModelPriceOutsideBand"
+          },
+          "description": "Each price outside the band, in the order input, output, cacheRead, cacheWrite; empty when every price is in band. The band is computed by the replica that answered, from its generated catalogue: per provider and kind, from one tenth of the lowest to ten times the highest price of that kind among the provider's priced models; a cache price of 0 is always in band; a kind with no price above 0 there has no band. While a price is outside and unconfirmed for this revision, the model reads awaiting_confirmation and is never probed."
+        },
+        "pricesSetByUserId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The administrator who set the current prices: the one who added the model, or the last to change a price. That administrator cannot confirm them."
+        },
+        "priceConfirmedByUserId": {
+          "type": ["string", "null"],
+          "format": "uuid",
+          "description": "The second administrator who confirmed the current prices, or null. A price edit voids a confirmation; any other edit keeps it."
+        },
+        "retiredAt": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "description": "When an administrator retired the model, or null. A retired model is kept, since turns keep naming it; restoring it clears this as a new revision."
+        },
+        "createdByUserId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The administrator who added the model."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "AddedModelPrices": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A model's four base prices, in US dollars per million tokens, with at most six decimals: no tiers. input and output must be above 0, cacheRead and cacheWrite 0 or more, each at most 999999.999999; a write breaking one is refused 422 naming the price (\"prices.input: must be above 0\").",
+      "required": ["input", "output", "cacheRead", "cacheWrite"],
+      "properties": {
+        "input": {
+          "type": "number",
+          "description": "USD per million input tokens, above 0."
+        },
+        "output": {
+          "type": "number",
+          "description": "USD per million output tokens, above 0."
+        },
+        "cacheRead": {
+          "type": "number",
+          "description": "USD per million cache-read tokens, 0 or more."
+        },
+        "cacheWrite": {
+          "type": "number",
+          "description": "USD per million cache-write tokens, 0 or more."
+        }
+      }
+    },
+    "AddedModelPriceOutsideBand": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One price of an AddedModel outside the band (AddedModel.pricesOutsideBand): the figure and the band it is outside of.",
+      "required": ["kind", "price", "bandMin", "bandMax"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["input", "output", "cacheRead", "cacheWrite"],
+          "description": "Which price."
+        },
+        "price": {
+          "type": "number",
+          "description": "The price, in USD per million tokens."
+        },
+        "bandMin": {
+          "type": ["number", "null"],
+          "description": "The band's lower bound, in USD per million tokens: one tenth of the lowest price of this kind among the provider's priced models in the generated catalogue. Null when that catalogue has no price of this kind above 0 for the provider, so any price above 0 needs a second administrator."
+        },
+        "bandMax": {
+          "type": ["number", "null"],
+          "description": "The band's upper bound: ten times the highest such price. Null whenever bandMin is."
+        }
+      }
+    },
+    "AddedModelList": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "GET /api/models/added response body: every model added in Settings, retired ones included, sorted by provider then model id. Readable by every signed-in role (authz.ActionViewAnalytics).",
+      "required": ["models"],
+      "properties": {
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AddedModel"
+          }
+        }
+      }
+    },
+    "CreateAddedModelRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "POST /api/models/added's request body: adds a model to pi beside its generated catalogue, at revision 1, its prices set by the caller (admin only, authz.ActionManageAddedModels). A field it breaks is refused 422 naming the field (\"declaredEfforts: ...\"); an id the generated catalogue lists, or one already added under this provider, is refused 409. Answers 201 with the AddedModel, inactive: awaiting_confirmation when a price is outside the band, probe_pending otherwise.",
+      "required": ["provider", "modelId", "declaredEfforts", "defaultEffort", "contextWindow", "prices", "probeRepoUrl"],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "description": "anthropic, google or openai."
+        },
+        "modelId": {
+          "type": "string",
+          "description": "The provider's id of the model: 1 to 128 characters of a-z, 0-9, '.', '_', ':' or '-', starting with a letter or digit; no provider prefix."
+        },
+        "name": {
+          "type": ["string", "null"],
+          "description": "An optional display name: at most 200 characters, no leading or trailing space, no control character. Null or empty for none."
+        },
+        "declaredEfforts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "At least one of pi's levels, unique, in pi's order: off, minimal, low, medium, high, xhigh, max."
+        },
+        "defaultEffort": {
+          "type": "string",
+          "description": "One of declaredEfforts."
+        },
+        "contextWindow": {
+          "type": "integer",
+          "description": "From 1,024 to 10,000,000 tokens."
+        },
+        "prices": {
+          "$ref": "#/$defs/AddedModelPrices"
+        },
+        "probeRepoUrl": {
+          "type": "string",
+          "description": "The https clone URL of the repository the probe session runs in."
+        }
+      }
+    },
+    "UpdateAddedModelRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "PUT /api/models/added/{addedModelID}'s request body: replaces every field but the provider and the model id, as a new revision (admin only, authz.ActionManageAddedModels). Refused 409 when revision is not the row's (someone changed it since you read it: read it again) or when the model is retired; 422 naming a field it breaks, as CreateAddedModelRequest; 409 when the generated catalogue now lists the model. A changed price makes the caller the prices' setter and voids a second administrator's confirmation; any other change keeps it. Answers 200 with the AddedModel.",
+      "required": ["revision", "declaredEfforts", "defaultEffort", "contextWindow", "prices", "probeRepoUrl"],
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "description": "The revision the caller read (AddedModel.revision)."
+        },
+        "name": {
+          "type": ["string", "null"],
+          "description": "As CreateAddedModelRequest.name: absent, null or empty clears it."
+        },
+        "declaredEfforts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "As CreateAddedModelRequest.declaredEfforts."
+        },
+        "defaultEffort": {
+          "type": "string",
+          "description": "One of declaredEfforts."
+        },
+        "contextWindow": {
+          "type": "integer",
+          "description": "From 1,024 to 10,000,000 tokens."
+        },
+        "prices": {
+          "$ref": "#/$defs/AddedModelPrices"
+        },
+        "probeRepoUrl": {
+          "type": "string",
+          "description": "The https clone URL of the repository the probe session runs in."
+        }
+      }
+    },
+    "ConfirmAddedModelPricesRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "POST /api/models/added/{addedModelID}/confirm-prices's request body: a second administrator confirms the prices of the revision they read, outside the band (admin only, authz.ActionManageAddedModels). Refused 409 when revision is not the row's, when the model is retired, or when these prices are already confirmed; 403 when the caller set these prices; 422 when every price is in band (nothing to confirm). A deployment with one administrator cannot confirm a price outside the band. Answers 200 with the AddedModel.",
+      "required": ["revision"],
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "description": "The revision whose prices the caller read and confirms (AddedModel.revision)."
+        }
+      }
+    },
+    "SetAddedModelDefaultRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "POST /api/models/added/{addedModelID}/default's request body: picks the level a turn runs at when it names none, as a new revision (admin only, authz.ActionManageAddedModels). Refused 409 when revision is not the row's or when the model is retired; 422 when defaultEffort is not one of the declared efforts. Answers 200 with the AddedModel.",
+      "required": ["revision", "defaultEffort"],
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "description": "The revision the caller read (AddedModel.revision)."
+        },
+        "defaultEffort": {
+          "type": "string",
+          "description": "One of the model's declared efforts."
+        }
+      }
+    },
     "ShadowComparisonReport": {
       "type": "object",
       "additionalProperties": false,

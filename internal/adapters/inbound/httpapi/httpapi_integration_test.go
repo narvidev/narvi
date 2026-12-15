@@ -932,6 +932,21 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 		r.Post("/{switch}/off", httpapi.PostTurnPlatformSwitchOff(deps))
 		r.Post("/{switch}/clear", httpapi.PostClearPlatformSwitch(deps))
 	})
+	// /api/models/added[/{addedModelID}/...] (§45.3) -- mounted behind
+	// auth.Middleware, exactly like controlplane/serve.go's own wiring (see
+	// addedmodels.go's own doc comment).
+	router.Route("/api/models/added", func(r chi.Router) {
+		r.Use(auth.Middleware(rig.userSessions, rig.users))
+		deps := rig.addedModelsDeps()
+		r.Get("/", httpapi.ListAddedModels(deps))
+		r.Post("/", httpapi.CreateAddedModel(deps))
+		r.Put("/{addedModelID}", httpapi.UpdateAddedModel(deps))
+		r.Post("/{addedModelID}/confirm-prices", httpapi.ConfirmAddedModelPrices(deps))
+		r.Post("/{addedModelID}/default", httpapi.SetAddedModelDefault(deps))
+		r.Post("/{addedModelID}/probe", httpapi.ProbeAddedModel(deps))
+		r.Post("/{addedModelID}/retire", httpapi.RetireAddedModel(deps))
+		r.Post("/{addedModelID}/restore", httpapi.RestoreAddedModel(deps))
+	})
 	// /api/repos/{owner}/{repo}/false-positive-patterns (§22.4) --
 	// mounted behind auth.Middleware, exactly like cmd/control-plane/
 	// main.go's own wiring (see falsepositivepatterns.go's own doc

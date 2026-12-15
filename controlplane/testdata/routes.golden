@@ -46,6 +46,7 @@ GET /api/me/mcp-authorizations
 GET /api/members
 GET /api/members/{userID}/mcp-authorizations
 GET /api/models
+GET /api/models/added
 GET /api/opencode-config
 GET /api/platform-switches
 GET /api/provider-credentials
@@ -111,6 +112,12 @@ POST /api/mcp-clients/{clientID}/disable
 POST /api/mcp-clients/{clientID}/enable
 POST /api/me/chatgpt-link
 POST /api/members/{userID}/identities
+POST /api/models/added
+POST /api/models/added/{addedModelID}/confirm-prices
+POST /api/models/added/{addedModelID}/default
+POST /api/models/added/{addedModelID}/probe
+POST /api/models/added/{addedModelID}/restore
+POST /api/models/added/{addedModelID}/retire
 POST /api/platform-switches/{switch}/clear
 POST /api/platform-switches/{switch}/off
 POST /api/provider-credentials
@@ -171,6 +178,7 @@ PUT /api/environments/{environmentID}/cluster-binding
 PUT /api/environments/{environmentID}/opencode-config
 PUT /api/environments/{environmentID}/provider-credentials/{credentialID}
 PUT /api/environments/{environmentID}/sandbox-secrets/{secretID}
+PUT /api/models/added/{addedModelID}
 PUT /api/opencode-config
 PUT /api/provider-credentials/{credentialID}
 PUT /api/repos/{owner}/{repo}/auto-approval-settings
