@@ -14,29 +14,106 @@
 // route in this package renders a real authz.Authorize verdict rather
 // than relying on auth.Middleware alone, so this reuses that same
 // discipline instead of being the one exception.
+//
+// Beside OpenCode's snapshot (providers, byte for byte), settingsModels
+// lists the models an administrator added in Settings for pi that are
+// active at this binary's pin (technical plan §45.3), read through the
+// same resolver as the dispatch gate and the entry checks; MCP's
+// narvi_list_models is this handler, so its output follows.
 
 package httpapi
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
+	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/app/modelcatalog"
+	"github.com/narvidev/narvi/internal/domain/addedmodel"
 	"github.com/narvidev/narvi/internal/domain/authz"
+	"github.com/narvidev/narvi/internal/platform"
 )
 
-// GetModelCatalog backs GET /api/models.
-func GetModelCatalog() http.HandlerFunc {
+// ModelCatalogDeps is what GET /api/models reads beside the compiled-in
+// catalogues: the models added in Settings (technical plan §45.3) and the
+// resolver that judges them at this binary's pin.
+type ModelCatalogDeps struct {
+	// Added is the models added in Settings; nil lists none.
+	Added *postgres.AddedModelStore
+	// Resolver judges each at this binary's pin (the session store's,
+	// postgres.SessionStore.ModelResolver).
+	Resolver modelcatalog.Resolver
+}
+
+// GetModelCatalog backs GET /api/models: OpenCode's snapshot as
+// providers, byte for byte as before, and settingsModels, the models added
+// in Settings that are active at this binary's pin (settingsModels).
+func GetModelCatalog(deps ModelCatalogDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
 		if !authorize(w, r, authz.ActionViewAnalytics, authz.Resource{}) {
 			return
 		}
-		writeJSON(w, http.StatusOK, modelCatalogResponse(modelcatalog.Catalog()))
+		out := modelCatalogResponse(modelcatalog.Catalog())
+		settings, err := settingsModels(ctx, deps)
+		if err != nil {
+			platform.Logger(ctx).Error("httpapi: list the models added in Settings failed", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		out.SettingsModels = settings
+		writeJSON(w, http.StatusOK, out)
 	}
 }
 
+// settingsModels is ModelCatalog.settingsModels: every model added in
+// Settings that deps.Resolver reads active at its pin, by provider then
+// model id (ListStored's order), at the efforts its last probe kept. A
+// model that is not active -- retired, superseded, unpriced, awaiting a
+// second administrator, its probe pending, running, failed or
+// inconclusive, its runtime changed, its default removed -- is left out.
+// Never nil.
+func settingsModels(ctx context.Context, deps ModelCatalogDeps) ([]restdtos.ModelCatalogSettingsModel, error) {
+	out := []restdtos.ModelCatalogSettingsModel{}
+	if deps.Added == nil {
+		return out, nil
+	}
+	stored, err := deps.Added.ListStored(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range stored {
+		efforts, active, _ := deps.Resolver.Serving(m)
+		if !active {
+			continue
+		}
+		name := m.Name
+		if name == "" {
+			name = m.Row.ModelID
+		}
+		out = append(out, restdtos.ModelCatalogSettingsModel{
+			Runtime:       addedmodel.Runtime,
+			Provider:      m.Row.Provider,
+			Id:            m.Row.ModelID,
+			Name:          name,
+			ContextWindow: int(m.ContextWindow),
+			Variants:      efforts,
+			DefaultEffort: m.Row.DefaultEffort,
+			Cost: restdtos.AddedModelPrices{
+				Input: m.Row.Prices.Input.USD(), Output: m.Row.Prices.Output.USD(),
+				CacheRead: m.Row.Prices.CacheRead.USD(), CacheWrite: m.Row.Prices.CacheWrite.USD(),
+			},
+		})
+	}
+	return out, nil
+}
+
 func modelCatalogResponse(providers []modelcatalog.Provider) restdtos.ModelCatalog {
-	out := restdtos.ModelCatalog{Providers: make([]restdtos.ModelCatalogProvider, 0, len(providers))}
+	out := restdtos.ModelCatalog{
+		Providers:      make([]restdtos.ModelCatalogProvider, 0, len(providers)),
+		SettingsModels: []restdtos.ModelCatalogSettingsModel{},
+	}
 	for _, p := range providers {
 		models := make([]restdtos.ModelCatalogModel, 0, len(p.Models))
 		for _, m := range p.Models {

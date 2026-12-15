@@ -11,7 +11,9 @@
 //  3. that it declares what the run's first turn needs (runtime_capability);
 //  4. that it can run the model that turn will run on, through every arm of
 //     agentruntime.CheckModel, the credential kind included, read with the
-//     credentials the run's target repository resolves (runtime_model).
+//     credentials the run's target repository resolves (runtime_model); a
+//     model added in Settings is read through the session store's
+//     modelcatalog.Resolver, on the pool.
 //
 // The turn checked is the one createRunAndSession builds: its model and
 // plan mode are the request's (req.ModelId, req.PlanMode), which
@@ -40,7 +42,6 @@ import (
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/credentialscope"
-	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	domainautomation "github.com/narvidev/narvi/internal/domain/automation"
 	"github.com/narvidev/narvi/internal/domain/providercredential"
@@ -85,8 +86,10 @@ func (e *Engine) checkLaunch(ctx context.Context, automationRow sqlcgen.Automati
 	if req.ModelId != nil {
 		turnModel = string(*req.ModelId)
 	}
-	facts := agentruntime.ModelFacts{Model: offer.EffectiveModel(runtime, turnModel)}
-	facts.Listed = modelcatalog.Lists(runtime, facts.Model)
+	facts, err := e.sessions.ModelFacts(ctx, runtime, offer.EffectiveModel(runtime, turnModel))
+	if err != nil {
+		return launchRefusal{}, false, fmt.Errorf("automation: launch check: %w", err)
+	}
 	refusal, refused := agentruntime.CheckModel(have, facts)
 	if !refused && agentruntime.KindsMatter(have, facts.Model) {
 		repoURLs := make([]string, len(req.Repos))

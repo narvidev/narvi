@@ -46,6 +46,49 @@ func (q *Queries) GetAddedModel(ctx context.Context, id pgtype.UUID) (AddedModel
 	return i, err
 }
 
+const getAddedModelByName = `-- name: GetAddedModelByName :one
+SELECT id, runtime, provider, model_id, name, declared_efforts, default_effort, context_window, price_input, price_output, price_cache_read, price_cache_write, probe_repo_url, revision, prices_set_by, price_confirmed_by, price_confirmed_revision, retired_at, created_by, created_at, updated_at FROM added_models WHERE runtime = $1 AND provider = $2 AND model_id = $3
+`
+
+type GetAddedModelByNameParams struct {
+	Runtime  string `json:"runtime"`
+	Provider string `json:"provider"`
+	ModelID  string `json:"model_id"`
+}
+
+// One row by the name a turn gives it ("<provider>/<model id>"),
+// unlocked: what the model resolver (internal/app/modelcatalog.Resolver)
+// reads for a model pi's generated catalogue does not list, on the unique
+// key. pgx.ErrNoRows when there is none.
+func (q *Queries) GetAddedModelByName(ctx context.Context, arg GetAddedModelByNameParams) (AddedModel, error) {
+	row := q.db.QueryRow(ctx, getAddedModelByName, arg.Runtime, arg.Provider, arg.ModelID)
+	var i AddedModel
+	err := row.Scan(
+		&i.ID,
+		&i.Runtime,
+		&i.Provider,
+		&i.ModelID,
+		&i.Name,
+		&i.DeclaredEfforts,
+		&i.DefaultEffort,
+		&i.ContextWindow,
+		&i.PriceInput,
+		&i.PriceOutput,
+		&i.PriceCacheRead,
+		&i.PriceCacheWrite,
+		&i.ProbeRepoUrl,
+		&i.Revision,
+		&i.PricesSetBy,
+		&i.PriceConfirmedBy,
+		&i.PriceConfirmedRevision,
+		&i.RetiredAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getAddedModelForUpdate = `-- name: GetAddedModelForUpdate :one
 SELECT id, runtime, provider, model_id, name, declared_efforts, default_effort, context_window, price_input, price_output, price_cache_read, price_cache_write, probe_repo_url, revision, prices_set_by, price_confirmed_by, price_confirmed_revision, retired_at, created_by, created_at, updated_at FROM added_models WHERE id = $1 FOR UPDATE
 `

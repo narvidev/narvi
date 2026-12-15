@@ -135,7 +135,7 @@ func TestResendPromptPayload_ContextDroppedOnlyWhenItWouldNotFit(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			raw, err := a.resendPromptPayload(sqlcgen.Session{}, tc.row, tc.target, "msg-1", false, nil)
+			raw, err := a.resendPromptPayload(sqlcgen.Session{}, tc.row, tc.target, "msg-1", false, declaredModels{})
 			if err != nil {
 				t.Fatal(err)
 			}

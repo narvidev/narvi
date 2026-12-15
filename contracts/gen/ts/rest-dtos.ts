@@ -2485,13 +2485,17 @@ export interface ChatGPTLinkStatus {
   expiresAt?: string | null;
 }
 /**
- * Response body for GET /api/models -- §8.8's own 'Catalog' deliverable (§8 item 8; §29; §25.2). STRUCTURAL DECISION, named here since §29 leaves it open: sourced from a control-plane-embedded snapshot of OpenCode's own GET /provider catalog (live-verified against the pinned OpenCode 1.17.15 binary during this Step's own implementation), NOT a live per-sandbox proxy -- the control-plane image does not ship the OpenCode binary (§29.9's own identical reasoning for why the ChatGPT device-flow client is a direct CP-side adapter rather than brokered through a spawned sandbox), so there is no running OpenCode server this endpoint could query live even if it wanted to. This is the SAME 'pinned known-good set' convention §7 already established for the sandbox-side per-turn fallback (the opencode adapter's own resolveProviderModel/fallbackModel), applied here as the control plane's ONLY source rather than a fallback of last resort -- OpenCode's snapshot is kept by hand until its removal and serves this endpoint; pi's catalogue is generated from the pinned runtime's model data and checked in CI, and serves no endpoint yet. Scope: the 3 providers §25.1 already wires credential injection for (google/anthropic/openai) -- every model id is the exact catalog id OpenCode itself recognizes, usable verbatim as the '<providerId>/<modelId>' string modelId/buildModelId/effort/buildEffort already accept end to end today (§25.1's own 'no Narvi-side allowlist' passthrough, unchanged by this catalog's existence -- it is a discovery aid, never a validating allowlist).
+ * Response body for GET /api/models -- §8.8's own 'Catalog' deliverable (§8 item 8; §29; §25.2). STRUCTURAL DECISION, named here since §29 leaves it open: sourced from a control-plane-embedded snapshot of OpenCode's own GET /provider catalog (live-verified against the pinned OpenCode 1.17.15 binary during this Step's own implementation), NOT a live per-sandbox proxy -- the control-plane image does not ship the OpenCode binary (§29.9's own identical reasoning for why the ChatGPT device-flow client is a direct CP-side adapter rather than brokered through a spawned sandbox), so there is no running OpenCode server this endpoint could query live even if it wanted to. This is the SAME 'pinned known-good set' convention §7 already established for the sandbox-side per-turn fallback (the opencode adapter's own resolveProviderModel/fallbackModel), applied here as the control plane's ONLY source rather than a fallback of last resort -- OpenCode's snapshot is kept by hand until its removal and serves this endpoint; pi's catalogue is generated from the pinned runtime's model data and checked in CI, and serves no endpoint yet; settingsModels lists beside it the models an administrator added in Settings for pi that are active at the answering replica's pin (technical plan §45.3). Scope: the 3 providers §25.1 already wires credential injection for (google/anthropic/openai) -- every model id is the exact catalog id OpenCode itself recognizes, usable verbatim as the '<providerId>/<modelId>' string modelId/buildModelId/effort/buildEffort already accept end to end today (§25.1's own 'no Narvi-side allowlist' passthrough, unchanged by this catalog's existence -- it is a discovery aid, never a validating allowlist).
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "ModelCatalog".
  */
 export interface ModelCatalog {
   providers: ModelCatalogProvider[];
+  /**
+   * The models an administrator added in Settings (GET /api/models/added) that are active at the pin of the replica that answered, by provider then model id, possibly none (technical plan §45.3): the ones a turn on a pi session may name, as "<provider>/<id>", beside pi's generated catalogue. A model that is not active (AddedModel.inactiveReason) is not listed; a turn naming it is refused. Never chosen for a review's counter-reviewer, which picks among generated models only; a person may name one.
+   */
+  settingsModels: ModelCatalogSettingsModel[];
 }
 /**
  * This interface was referenced by `RestDtos`'s JSON-Schema
@@ -2558,7 +2562,70 @@ export interface ModelCatalogCost {
   cacheWrite?: number | null;
 }
 /**
- * One model an administrator added in Settings beside pi's generated catalogue (technical plan §45.3): GET /api/models/added lists them (AddedModelList), and every write under /api/models/added answers the model it wrote. Readable by every signed-in role (authz.ActionViewAnalytics, as GET /api/models): prices are not secret. Every write is admin only (authz.ActionManageAddedModels) and is one audit_log row (added_model.create, .update, .confirm_prices, .set_default, .probe, .retire, .restore) in the write's own transaction. The generated catalogue is never edited: an id it lists is refused (409), and a row whose id it lists after a pin bump reads superseded. Whether a model serves is derived on every read, never stored (status, inactiveReason), from the row and its current revision's probes at the answering replica's pin (lastProbe is the latest of them). A write that needs a probe queues one in its own transaction. Nothing outside a probe session runs an added model in this release, active or not: the dispatch's read of it lands after it.
+ * One model added in Settings and active at the answering replica's pin (technical plan §45.3), as a turn may name it: on pi only, at the efforts its last probe kept, priced at the row's prices.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelCatalogSettingsModel".
+ */
+export interface ModelCatalogSettingsModel {
+  /**
+   * The runtime the model runs on: "pi" alone today.
+   */
+  runtime: string;
+  /**
+   * The provider pi reaches the model through, e.g. "anthropic": the "<provider>/" prefix of the name a turn gives it.
+   */
+  provider: string;
+  /**
+   * The provider's id of the model, with no provider prefix: a turn names it "<provider>/<id>".
+   */
+  id: string;
+  /**
+   * The display name the administrator gave it, or its id when none.
+   */
+  name: string;
+  /**
+   * Total context window, in tokens, as the administrator declared it.
+   */
+  contextWindow: number;
+  /**
+   * The efforts a turn on it may name, in pi's order (off, minimal, low, medium, high, xhigh, max): the declared efforts its last probe at this pin kept. Never empty.
+   *
+   * @minItems 1
+   */
+  variants: [string, ...string[]];
+  /**
+   * The effort a turn on it runs at when it names none, one of variants: the control plane sends it explicitly.
+   */
+  defaultEffort: string;
+  cost: AddedModelPrices;
+}
+/**
+ * A model's four base prices, in US dollars per million tokens, with at most six decimals: no tiers. input and output must be above 0, cacheRead and cacheWrite 0 or more, each at most 999999.999999; a write breaking one is refused 422 naming the price ("prices.input: must be above 0").
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "AddedModelPrices".
+ */
+export interface AddedModelPrices {
+  /**
+   * USD per million input tokens, above 0.
+   */
+  input: number;
+  /**
+   * USD per million output tokens, above 0.
+   */
+  output: number;
+  /**
+   * USD per million cache-read tokens, 0 or more.
+   */
+  cacheRead: number;
+  /**
+   * USD per million cache-write tokens, 0 or more.
+   */
+  cacheWrite: number;
+}
+/**
+ * One model an administrator added in Settings beside pi's generated catalogue (technical plan §45.3): GET /api/models/added lists them (AddedModelList), and every write under /api/models/added answers the model it wrote. Readable by every signed-in role (authz.ActionViewAnalytics, as GET /api/models): prices are not secret. Every write is admin only (authz.ActionManageAddedModels) and is one audit_log row (added_model.create, .update, .confirm_prices, .set_default, .probe, .retire, .restore) in the write's own transaction. The generated catalogue is never edited: an id it lists is refused (409), and a row whose id it lists after a pin bump reads superseded. Whether a model serves is derived on every read, never stored (status, inactiveReason), from the row and its current revision's probes at the answering replica's pin (lastProbe is the latest of them). A write that needs a probe queues one in its own transaction. A turn on a pi session runs the model while it is active, declared to pi at the efforts its last probe kept and at an explicit effort, the default when the turn names none; a turn naming it while it is not active is refused at dispatch, naming why, and earlier where a model is named: a session's create and a turn's with 422, a workflow definition's save with 400. GET /api/models lists the active ones (ModelCatalog.settingsModels).
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "AddedModel".
@@ -2638,30 +2705,6 @@ export interface AddedModel {
   lastProbe?: AddedModelProbe;
   createdAt: string;
   updatedAt: string;
-}
-/**
- * A model's four base prices, in US dollars per million tokens, with at most six decimals: no tiers. input and output must be above 0, cacheRead and cacheWrite 0 or more, each at most 999999.999999; a write breaking one is refused 422 naming the price ("prices.input: must be above 0").
- *
- * This interface was referenced by `RestDtos`'s JSON-Schema
- * via the `definition` "AddedModelPrices".
- */
-export interface AddedModelPrices {
-  /**
-   * USD per million input tokens, above 0.
-   */
-  input: number;
-  /**
-   * USD per million output tokens, above 0.
-   */
-  output: number;
-  /**
-   * USD per million cache-read tokens, 0 or more.
-   */
-  cacheRead: number;
-  /**
-   * USD per million cache-write tokens, 0 or more.
-   */
-  cacheWrite: number;
 }
 /**
  * One price of an AddedModel outside the band (AddedModel.pricesOutsideBand): the figure and the band it is outside of.

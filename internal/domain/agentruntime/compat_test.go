@@ -30,6 +30,8 @@ func TestCheckModel(t *testing.T) {
 		facts  ModelFacts
 		want   ModelRefusalReason // "" passes
 		wantPr providercredential.Provider
+		// wantInactive is a RefusalModelInactive's Inactive.
+		wantInactive string
 	}{
 		{name: "empty model on pi", have: pi, facts: ModelFacts{}},
 		{name: "empty model on opencode", have: openCode, facts: ModelFacts{}},
@@ -50,6 +52,16 @@ func TestCheckModel(t *testing.T) {
 		// The catalogue arm comes first: an unlisted model is named as
 		// unlisted, whatever its credential.
 		{name: "unlisted and oauth on pi", have: pi, facts: ModelFacts{Model: "openai/gpt-nonexistent", ResolvedKind: oauth}, want: RefusalNotInCatalogue, wantPr: providercredential.ProviderOpenAI},
+		// A model added in Settings (technical plan §45.3): active, it goes
+		// on to the arms after the catalogue's; inactive, it is refused
+		// naming why; none is not in the catalogue.
+		{name: "added and active on pi", have: pi, facts: ModelFacts{Model: "anthropic/claude-next-1", ResolvedKind: apiKey, Added: &AddedFacts{Active: true}}},
+		{name: "added and inactive on pi", have: pi, facts: ModelFacts{Model: "anthropic/claude-next-1", ResolvedKind: apiKey, Added: &AddedFacts{Inactive: "probe_failed"}}, want: RefusalModelInactive, wantPr: providercredential.ProviderAnthropic, wantInactive: "probe_failed"},
+		{name: "added, inactive, its sandbox predates them", have: pi, facts: ModelFacts{Model: "anthropic/claude-next-1", Added: &AddedFacts{Inactive: SandboxPredatesAddedModels}}, want: RefusalModelInactive, wantPr: providercredential.ProviderAnthropic, wantInactive: SandboxPredatesAddedModels},
+		{name: "added and active with an oauth credential", have: pi, facts: ModelFacts{Model: "openai/gpt-next", ResolvedKind: oauth, Added: &AddedFacts{Active: true}}, want: RefusalCredentialKind, wantPr: providercredential.ProviderOpenAI},
+		{name: "added and active on an undeclared provider", have: anthropicOnly(), facts: ModelFacts{Model: "google/gemini-next", Added: &AddedFacts{Active: true}}, want: RefusalProviderNotRun, wantPr: providercredential.ProviderGoogle},
+		{name: "added and inactive, listed anyway", have: pi, facts: ModelFacts{Model: "anthropic/claude-haiku-4-5", Listed: true, ResolvedKind: apiKey, Added: &AddedFacts{Inactive: "retired"}}},
+		{name: "added and inactive on an open catalogue", have: openCode, facts: ModelFacts{Model: "anthropic/claude-next-1", Listed: true, Added: &AddedFacts{Inactive: "retired"}}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -73,6 +85,9 @@ func TestCheckModel(t *testing.T) {
 			}
 			if got.Kind != wantKind {
 				t.Errorf("refusal names kind %q, want %q", got.Kind, wantKind)
+			}
+			if got.Inactive != tc.wantInactive {
+				t.Errorf("refusal names why inactive %q, want %q", got.Inactive, tc.wantInactive)
 			}
 		})
 	}
@@ -120,6 +135,22 @@ func TestRuntimeModelMessage(t *testing.T) {
 			name: "not in catalogue", runtime: Pi, have: pi,
 			refusal: ModelRefusal{Reason: RefusalNotInCatalogue, Model: "anthropic/claude-nonexistent-9", Provider: providercredential.ProviderAnthropic},
 			want:    "this session's runtime `pi` cannot run the model `anthropic/claude-nonexistent-9`: its catalogue does not list it",
+		},
+		{
+			name: "added and inactive", runtime: Pi, have: pi,
+			refusal: ModelRefusal{Reason: RefusalModelInactive, Model: "anthropic/claude-next-1", Provider: providercredential.ProviderAnthropic, Inactive: "runtime_changed"},
+			want:    "this session's runtime `pi` cannot run the model `anthropic/claude-next-1`: it was added in Settings and is not active: runtime_changed",
+		},
+		{
+			name: "added, inactive, no reason", runtime: Pi, have: pi,
+			refusal: ModelRefusal{Reason: RefusalModelInactive, Model: "anthropic/claude-next-1", Provider: providercredential.ProviderAnthropic},
+			want:    "this session's runtime `pi` cannot run the model `anthropic/claude-next-1`: it was added in Settings and is not active",
+		},
+		{
+			name: "added, its sandbox predates them", runtime: Pi, have: pi,
+			refusal: ModelRefusal{Reason: RefusalModelInactive, Model: "anthropic/claude-next-1", Provider: providercredential.ProviderAnthropic, Inactive: SandboxPredatesAddedModels},
+			want: "this session's runtime `pi` cannot run the model `anthropic/claude-next-1`: it was added in Settings, " +
+				"and this session's sandbox predates models added in Settings: the session's next sandbox can run it",
 		},
 		{
 			name: "provider not run", runtime: Pi, have: anthropicOnly(),

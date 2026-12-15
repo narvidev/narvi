@@ -15,19 +15,56 @@
     "name": "narvi_list_models",
     "outputSchema": {
       "$defs": {
+        "AddedModelPrices": {
+          "additionalProperties": false,
+          "description": "A model's four base prices, in US dollars per million tokens, with at most six decimals: no tiers. input and output must be above 0, cacheRead and cacheWrite 0 or more, each at most 999999.999999; a write breaking one is refused 422 naming the price (\"prices.input: must be above 0\").",
+          "properties": {
+            "cacheRead": {
+              "description": "USD per million cache-read tokens, 0 or more.",
+              "type": "number"
+            },
+            "cacheWrite": {
+              "description": "USD per million cache-write tokens, 0 or more.",
+              "type": "number"
+            },
+            "input": {
+              "description": "USD per million input tokens, above 0.",
+              "type": "number"
+            },
+            "output": {
+              "description": "USD per million output tokens, above 0.",
+              "type": "number"
+            }
+          },
+          "required": [
+            "input",
+            "output",
+            "cacheRead",
+            "cacheWrite"
+          ],
+          "type": "object"
+        },
         "ModelCatalog": {
           "additionalProperties": false,
-          "description": "Response body for GET /api/models -- §8.8's own 'Catalog' deliverable (§8 item 8; §29; §25.2). STRUCTURAL DECISION, named here since §29 leaves it open: sourced from a control-plane-embedded snapshot of OpenCode's own GET /provider catalog (live-verified against the pinned OpenCode 1.17.15 binary during this Step's own implementation), NOT a live per-sandbox proxy -- the control-plane image does not ship the OpenCode binary (§29.9's own identical reasoning for why the ChatGPT device-flow client is a direct CP-side adapter rather than brokered through a spawned sandbox), so there is no running OpenCode server this endpoint could query live even if it wanted to. This is the SAME 'pinned known-good set' convention §7 already established for the sandbox-side per-turn fallback (the opencode adapter's own resolveProviderModel/fallbackModel), applied here as the control plane's ONLY source rather than a fallback of last resort -- OpenCode's snapshot is kept by hand until its removal and serves this endpoint; pi's catalogue is generated from the pinned runtime's model data and checked in CI, and serves no endpoint yet. Scope: the 3 providers §25.1 already wires credential injection for (google/anthropic/openai) -- every model id is the exact catalog id OpenCode itself recognizes, usable verbatim as the '\u003cproviderId\u003e/\u003cmodelId\u003e' string modelId/buildModelId/effort/buildEffort already accept end to end today (§25.1's own 'no Narvi-side allowlist' passthrough, unchanged by this catalog's existence -- it is a discovery aid, never a validating allowlist).",
+          "description": "Response body for GET /api/models -- §8.8's own 'Catalog' deliverable (§8 item 8; §29; §25.2). STRUCTURAL DECISION, named here since §29 leaves it open: sourced from a control-plane-embedded snapshot of OpenCode's own GET /provider catalog (live-verified against the pinned OpenCode 1.17.15 binary during this Step's own implementation), NOT a live per-sandbox proxy -- the control-plane image does not ship the OpenCode binary (§29.9's own identical reasoning for why the ChatGPT device-flow client is a direct CP-side adapter rather than brokered through a spawned sandbox), so there is no running OpenCode server this endpoint could query live even if it wanted to. This is the SAME 'pinned known-good set' convention §7 already established for the sandbox-side per-turn fallback (the opencode adapter's own resolveProviderModel/fallbackModel), applied here as the control plane's ONLY source rather than a fallback of last resort -- OpenCode's snapshot is kept by hand until its removal and serves this endpoint; pi's catalogue is generated from the pinned runtime's model data and checked in CI, and serves no endpoint yet; settingsModels lists beside it the models an administrator added in Settings for pi that are active at the answering replica's pin (technical plan §45.3). Scope: the 3 providers §25.1 already wires credential injection for (google/anthropic/openai) -- every model id is the exact catalog id OpenCode itself recognizes, usable verbatim as the '\u003cproviderId\u003e/\u003cmodelId\u003e' string modelId/buildModelId/effort/buildEffort already accept end to end today (§25.1's own 'no Narvi-side allowlist' passthrough, unchanged by this catalog's existence -- it is a discovery aid, never a validating allowlist).",
           "properties": {
             "providers": {
               "items": {
                 "$ref": "#/$defs/ModelCatalogProvider"
               },
               "type": "array"
+            },
+            "settingsModels": {
+              "description": "The models an administrator added in Settings (GET /api/models/added) that are active at the pin of the replica that answered, by provider then model id, possibly none (technical plan §45.3): the ones a turn on a pi session may name, as \"\u003cprovider\u003e/\u003cid\u003e\", beside pi's generated catalogue. A model that is not active (AddedModel.inactiveReason) is not listed; a turn naming it is refused. Never chosen for a review's counter-reviewer, which picks among generated models only; a person may name one.",
+              "items": {
+                "$ref": "#/$defs/ModelCatalogSettingsModel"
+              },
+              "type": "array"
             }
           },
           "required": [
-            "providers"
+            "providers",
+            "settingsModels"
           ],
           "type": "object"
         },
@@ -125,6 +162,58 @@
           "required": [
             "id",
             "models"
+          ],
+          "type": "object"
+        },
+        "ModelCatalogSettingsModel": {
+          "additionalProperties": false,
+          "description": "One model added in Settings and active at the answering replica's pin (technical plan §45.3), as a turn may name it: on pi only, at the efforts its last probe kept, priced at the row's prices.",
+          "properties": {
+            "contextWindow": {
+              "description": "Total context window, in tokens, as the administrator declared it.",
+              "type": "integer"
+            },
+            "cost": {
+              "$ref": "#/$defs/AddedModelPrices"
+            },
+            "defaultEffort": {
+              "description": "The effort a turn on it runs at when it names none, one of variants: the control plane sends it explicitly.",
+              "type": "string"
+            },
+            "id": {
+              "description": "The provider's id of the model, with no provider prefix: a turn names it \"\u003cprovider\u003e/\u003cid\u003e\".",
+              "type": "string"
+            },
+            "name": {
+              "description": "The display name the administrator gave it, or its id when none.",
+              "type": "string"
+            },
+            "provider": {
+              "description": "The provider pi reaches the model through, e.g. \"anthropic\": the \"\u003cprovider\u003e/\" prefix of the name a turn gives it.",
+              "type": "string"
+            },
+            "runtime": {
+              "description": "The runtime the model runs on: \"pi\" alone today.",
+              "type": "string"
+            },
+            "variants": {
+              "description": "The efforts a turn on it may name, in pi's order (off, minimal, low, medium, high, xhigh, max): the declared efforts its last probe at this pin kept. Never empty.",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "required": [
+            "runtime",
+            "provider",
+            "id",
+            "name",
+            "contextWindow",
+            "variants",
+            "defaultEffort",
+            "cost"
           ],
           "type": "object"
         }

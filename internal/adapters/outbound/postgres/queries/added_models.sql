@@ -57,3 +57,10 @@ RETURNING *;
 -- One row, unlocked: what the dispatch gate and the probe runner read of
 -- the model a probe is of. pgx.ErrNoRows when there is none.
 SELECT * FROM added_models WHERE id = @id;
+
+-- name: GetAddedModelByName :one
+-- One row by the name a turn gives it ("<provider>/<model id>"),
+-- unlocked: what the model resolver (internal/app/modelcatalog.Resolver)
+-- reads for a model pi's generated catalogue does not list, on the unique
+-- key. pgx.ErrNoRows when there is none.
+SELECT * FROM added_models WHERE runtime = @runtime AND provider = @provider AND model_id = @model_id;

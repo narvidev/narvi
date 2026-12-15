@@ -333,7 +333,7 @@ func (a *Actor) tryPlanReceiptResend(
 	if outcome == turn.PromptResendSend {
 		// Built as tryPlanReenqueue built it, so an interrupted turn's
 		// context is kept or dropped exactly as there (technical plan §35.4).
-		models, err := a.probeModels(ctx, tx, sessionRow, sandboxRow, target)
+		models, err := a.promptModels(ctx, tx, sessionRow, sandboxRow, target)
 		if err != nil {
 			return nil, err
 		}

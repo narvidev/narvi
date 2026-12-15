@@ -188,7 +188,7 @@ func newMCPTestRig(t *testing.T) *mcpTestRig {
 	})
 
 	mcpHandler, err := mcpadapter.NewHandler(mcpadapter.Config{PublicBaseURL: baseURL, CreateBrake: unlimitedBrake{}}, mcpadapter.Twins{
-		ListModels:       httpapi.GetModelCatalog(),
+		ListModels:       httpapi.GetModelCatalog(httpapi.ModelCatalogDeps{}),
 		ListSessions:     httpapi.ListSessions(rig.sessions),
 		GetSession:       httpapi.GetSession(rig.sessions),
 		GetSessionStatus: httpapi.GetSessionStatus(rig.sessions, rig.waiter, platform.DefaultTimeouts()),
@@ -216,7 +216,7 @@ func newMCPTestRig(t *testing.T) *mcpTestRig {
 
 	router.Route("/api/models", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
-		r.Get("/", httpapi.GetModelCatalog())
+		r.Get("/", httpapi.GetModelCatalog(httpapi.ModelCatalogDeps{}))
 	})
 	router.Route("/api/sessions", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))

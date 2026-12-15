@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/big"
 
@@ -119,4 +120,84 @@ func AddedModelRow(m sqlcgen.AddedModel) (addedmodel.Row, error) {
 		*p.out = v
 	}
 	return row, nil
+}
+
+// AddedModel returns the model added to pi as provider/modelID, with its
+// current revision's probes that were not superseded, oldest first, read
+// through the store's pool or transaction (WithTx); false when there is
+// none. It is internal/app/modelcatalog.AddedReader: what the model
+// resolver reads for a model pi's generated catalogue does not list. Two
+// statements: a probe that commits between them belongs to a revision
+// passed explicitly, so it is read or not, never mixed with another
+// revision's.
+func (s *AddedModelStore) AddedModel(ctx context.Context, provider, modelID string) (addedmodel.Stored, bool, error) {
+	m, err := s.q.GetAddedModelByName(ctx, sqlcgen.GetAddedModelByNameParams{Runtime: addedmodel.Runtime, Provider: provider, ModelID: modelID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return addedmodel.Stored{}, false, nil
+	}
+	if err != nil {
+		return addedmodel.Stored{}, false, fmt.Errorf("postgres: read the added model: %w", err)
+	}
+	probes, err := s.q.ListAddedModelProbesAtRevision(ctx, sqlcgen.ListAddedModelProbesAtRevisionParams{AddedModelID: m.ID, Revision: m.Revision})
+	if err != nil {
+		return addedmodel.Stored{}, false, fmt.Errorf("postgres: read the added model's probes: %w", err)
+	}
+	stored, err := StoredAddedModel(m, probes)
+	if err != nil {
+		return addedmodel.Stored{}, false, err
+	}
+	return stored, true, nil
+}
+
+// ListStored returns every added model, retired ones included, by
+// provider then model id, each with its current revision's probes that
+// were not superseded, oldest first: what GET /api/models reads to list
+// the ones active at this binary's pin (settingsModels).
+func (s *AddedModelStore) ListStored(ctx context.Context) ([]addedmodel.Stored, error) {
+	rows, err := s.q.ListAddedModels(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list the added models: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	probes, err := s.q.ListCurrentAddedModelProbes(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list the added models' probes: %w", err)
+	}
+	byModel := make(map[pgtype.UUID][]sqlcgen.AddedModelProbe, len(rows))
+	for _, p := range probes {
+		byModel[p.AddedModelID] = append(byModel[p.AddedModelID], p)
+	}
+	out := make([]addedmodel.Stored, 0, len(rows))
+	for _, m := range rows {
+		stored, err := StoredAddedModel(m, byModel[m.ID])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, stored)
+	}
+	return out, nil
+}
+
+// StoredAddedModel is what the dispatch and the model catalogue read of m
+// (internal/domain/addedmodel.Stored), probes being its current
+// revision's, not superseded, oldest first.
+func StoredAddedModel(m sqlcgen.AddedModel, probes []sqlcgen.AddedModelProbe) (addedmodel.Stored, error) {
+	row, err := AddedModelRow(m)
+	if err != nil {
+		return addedmodel.Stored{}, err
+	}
+	out := addedmodel.Stored{
+		Row:             row,
+		DeclaredEfforts: append([]string(nil), m.DeclaredEfforts...),
+		ContextWindow:   int64(m.ContextWindow),
+	}
+	if m.Name != nil {
+		out.Name = *m.Name
+	}
+	for _, p := range probes {
+		out.Probes = append(out.Probes, ProbeOf(p))
+	}
+	return out, nil
 }

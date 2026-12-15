@@ -29,11 +29,13 @@ package sessionactor
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/modelcatalog"
+	"github.com/narvidev/narvi/internal/domain/addedmodel"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/providercredential"
 	"github.com/narvidev/narvi/internal/domain/reviewcheck"
@@ -51,17 +53,28 @@ func (a *Actor) modelRefusal(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.
 	if target.ModelID != nil {
 		turnModel = *target.ModelID
 	}
-	facts := agentruntime.ModelFacts{Model: a.runtimeOffer.EffectiveModel(runtime, turnModel)}
-	facts.Listed = modelcatalog.Lists(runtime, facts.Model)
+	// The resolver reads a model added in Settings only when the
+	// runtime's catalogue is closed and does not list the model, in this
+	// transaction: a generated model's dispatch reads no added row.
+	resolver, err := a.modelResolver()
+	if err != nil {
+		return dispatchRefusal{}, false, err
+	}
+	facts, err := resolver.Facts(ctx, a.addedModels(tx), runtime, a.runtimeOffer.EffectiveModel(runtime, turnModel))
+	if err != nil {
+		return dispatchRefusal{}, false, fmt.Errorf("sessionactor: model gate: %w", err)
+	}
 	if !facts.Listed && runtime == agentruntime.Pi && sessionRow.AddedModelProbeID.Valid {
 		// A probe session's turn on its probed model, while its probe runs
-		// (probegate.go): the one turn a model the catalogue does not list
-		// is admitted for. Every other arm still applies.
+		// (probegate.go): admitted although its model is not active yet.
+		// Every other arm still applies.
 		probed, ok, err := a.readProbedModel(ctx, tx, sessionRow)
 		if err != nil {
 			return dispatchRefusal{}, false, err
 		}
-		facts.Listed = ok && probeAdmits(probed, target)
+		if ok && probeAdmits(probed, target) {
+			facts.Listed = true
+		}
 	}
 	refusal, refused := agentruntime.CheckModel(have, facts)
 	if !refused && agentruntime.KindsMatter(have, facts.Model) {
@@ -85,4 +98,32 @@ func (a *Actor) modelRefusal(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.
 		logAttrs: []any{"runtime", string(runtime), "model", facts.Model, "named_by_turn", turnModel != "",
 			"cause", string(refusal.Reason), "refusal", string(reviewcheck.NotAssessedRuntimeModel)},
 	}, true, nil
+}
+
+// modelResolver is the resolver the dispatch reads a turn's model
+// through: this binary's generated catalogue at its pi pin
+// (pinnedRuntimeVersion), with the configured bound on inconclusive
+// probes.
+func (a *Actor) modelResolver() (modelcatalog.Resolver, error) {
+	pin, err := a.pinnedRuntimeVersion(agentruntime.Pi)
+	if err != nil {
+		return modelcatalog.Resolver{}, err
+	}
+	return modelcatalog.NewResolver(*pin, a.timeouts.AddedModelProbeMaxInconclusive), nil
+}
+
+// addedModels is the models added in Settings as the resolver reads them,
+// in tx; none for an actor built without their store.
+func (a *Actor) addedModels(tx pgx.Tx) modelcatalog.AddedReader {
+	if a.stores.addedModel == nil {
+		return noAddedModels{}
+	}
+	return a.stores.addedModel.WithTx(tx)
+}
+
+// noAddedModels is a modelcatalog.AddedReader that finds none.
+type noAddedModels struct{}
+
+func (noAddedModels) AddedModel(context.Context, string, string) (addedmodel.Stored, bool, error) {
+	return addedmodel.Stored{}, false, nil
 }

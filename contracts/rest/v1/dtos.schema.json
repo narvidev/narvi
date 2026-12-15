@@ -4461,9 +4461,10 @@
     "ModelCatalog": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Response body for GET /api/models -- \u00a78.8's own 'Catalog' deliverable (\u00a78 item 8; \u00a729; \u00a725.2). STRUCTURAL DECISION, named here since \u00a729 leaves it open: sourced from a control-plane-embedded snapshot of OpenCode's own GET /provider catalog (live-verified against the pinned OpenCode 1.17.15 binary during this Step's own implementation), NOT a live per-sandbox proxy -- the control-plane image does not ship the OpenCode binary (\u00a729.9's own identical reasoning for why the ChatGPT device-flow client is a direct CP-side adapter rather than brokered through a spawned sandbox), so there is no running OpenCode server this endpoint could query live even if it wanted to. This is the SAME 'pinned known-good set' convention \u00a77 already established for the sandbox-side per-turn fallback (the opencode adapter's own resolveProviderModel/fallbackModel), applied here as the control plane's ONLY source rather than a fallback of last resort -- OpenCode's snapshot is kept by hand until its removal and serves this endpoint; pi's catalogue is generated from the pinned runtime's model data and checked in CI, and serves no endpoint yet. Scope: the 3 providers \u00a725.1 already wires credential injection for (google/anthropic/openai) -- every model id is the exact catalog id OpenCode itself recognizes, usable verbatim as the '<providerId>/<modelId>' string modelId/buildModelId/effort/buildEffort already accept end to end today (\u00a725.1's own 'no Narvi-side allowlist' passthrough, unchanged by this catalog's existence -- it is a discovery aid, never a validating allowlist).",
+      "description": "Response body for GET /api/models -- \u00a78.8's own 'Catalog' deliverable (\u00a78 item 8; \u00a729; \u00a725.2). STRUCTURAL DECISION, named here since \u00a729 leaves it open: sourced from a control-plane-embedded snapshot of OpenCode's own GET /provider catalog (live-verified against the pinned OpenCode 1.17.15 binary during this Step's own implementation), NOT a live per-sandbox proxy -- the control-plane image does not ship the OpenCode binary (\u00a729.9's own identical reasoning for why the ChatGPT device-flow client is a direct CP-side adapter rather than brokered through a spawned sandbox), so there is no running OpenCode server this endpoint could query live even if it wanted to. This is the SAME 'pinned known-good set' convention \u00a77 already established for the sandbox-side per-turn fallback (the opencode adapter's own resolveProviderModel/fallbackModel), applied here as the control plane's ONLY source rather than a fallback of last resort -- OpenCode's snapshot is kept by hand until its removal and serves this endpoint; pi's catalogue is generated from the pinned runtime's model data and checked in CI, and serves no endpoint yet; settingsModels lists beside it the models an administrator added in Settings for pi that are active at the answering replica's pin (technical plan \u00a745.3). Scope: the 3 providers \u00a725.1 already wires credential injection for (google/anthropic/openai) -- every model id is the exact catalog id OpenCode itself recognizes, usable verbatim as the '<providerId>/<modelId>' string modelId/buildModelId/effort/buildEffort already accept end to end today (\u00a725.1's own 'no Narvi-side allowlist' passthrough, unchanged by this catalog's existence -- it is a discovery aid, never a validating allowlist).",
       "required": [
-        "providers"
+        "providers",
+        "settingsModels"
       ],
       "properties": {
         "providers": {
@@ -4471,6 +4472,65 @@
           "items": {
             "$ref": "#/$defs/ModelCatalogProvider"
           }
+        },
+        "settingsModels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelCatalogSettingsModel"
+          },
+          "description": "The models an administrator added in Settings (GET /api/models/added) that are active at the pin of the replica that answered, by provider then model id, possibly none (technical plan \u00a745.3): the ones a turn on a pi session may name, as \"<provider>/<id>\", beside pi's generated catalogue. A model that is not active (AddedModel.inactiveReason) is not listed; a turn naming it is refused. Never chosen for a review's counter-reviewer, which picks among generated models only; a person may name one."
+        }
+      }
+    },
+    "ModelCatalogSettingsModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One model added in Settings and active at the answering replica's pin (technical plan \u00a745.3), as a turn may name it: on pi only, at the efforts its last probe kept, priced at the row's prices.",
+      "required": [
+        "runtime",
+        "provider",
+        "id",
+        "name",
+        "contextWindow",
+        "variants",
+        "defaultEffort",
+        "cost"
+      ],
+      "properties": {
+        "runtime": {
+          "type": "string",
+          "description": "The runtime the model runs on: \"pi\" alone today."
+        },
+        "provider": {
+          "type": "string",
+          "description": "The provider pi reaches the model through, e.g. \"anthropic\": the \"<provider>/\" prefix of the name a turn gives it."
+        },
+        "id": {
+          "type": "string",
+          "description": "The provider's id of the model, with no provider prefix: a turn names it \"<provider>/<id>\"."
+        },
+        "name": {
+          "type": "string",
+          "description": "The display name the administrator gave it, or its id when none."
+        },
+        "contextWindow": {
+          "type": "integer",
+          "description": "Total context window, in tokens, as the administrator declared it."
+        },
+        "variants": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "The efforts a turn on it may name, in pi's order (off, minimal, low, medium, high, xhigh, max): the declared efforts its last probe at this pin kept. Never empty."
+        },
+        "defaultEffort": {
+          "type": "string",
+          "description": "The effort a turn on it runs at when it names none, one of variants: the control plane sends it explicitly."
+        },
+        "cost": {
+          "$ref": "#/$defs/AddedModelPrices"
         }
       }
     },
@@ -4574,7 +4634,7 @@
     "AddedModel": {
       "type": "object",
       "additionalProperties": false,
-      "description": "One model an administrator added in Settings beside pi's generated catalogue (technical plan §45.3): GET /api/models/added lists them (AddedModelList), and every write under /api/models/added answers the model it wrote. Readable by every signed-in role (authz.ActionViewAnalytics, as GET /api/models): prices are not secret. Every write is admin only (authz.ActionManageAddedModels) and is one audit_log row (added_model.create, .update, .confirm_prices, .set_default, .probe, .retire, .restore) in the write's own transaction. The generated catalogue is never edited: an id it lists is refused (409), and a row whose id it lists after a pin bump reads superseded. Whether a model serves is derived on every read, never stored (status, inactiveReason), from the row and its current revision's probes at the answering replica's pin (lastProbe is the latest of them). A write that needs a probe queues one in its own transaction. Nothing outside a probe session runs an added model in this release, active or not: the dispatch's read of it lands after it.",
+      "description": "One model an administrator added in Settings beside pi's generated catalogue (technical plan §45.3): GET /api/models/added lists them (AddedModelList), and every write under /api/models/added answers the model it wrote. Readable by every signed-in role (authz.ActionViewAnalytics, as GET /api/models): prices are not secret. Every write is admin only (authz.ActionManageAddedModels) and is one audit_log row (added_model.create, .update, .confirm_prices, .set_default, .probe, .retire, .restore) in the write's own transaction. The generated catalogue is never edited: an id it lists is refused (409), and a row whose id it lists after a pin bump reads superseded. Whether a model serves is derived on every read, never stored (status, inactiveReason), from the row and its current revision's probes at the answering replica's pin (lastProbe is the latest of them). A write that needs a probe queues one in its own transaction. A turn on a pi session runs the model while it is active, declared to pi at the efforts its last probe kept and at an explicit effort, the default when the turn names none; a turn naming it while it is not active is refused at dispatch, naming why, and earlier where a model is named: a session's create and a turn's with 422, a workflow definition's save with 400. GET /api/models lists the active ones (ModelCatalog.settingsModels).",
       "required": ["id", "runtime", "provider", "modelId", "name", "declaredEfforts", "defaultEffort", "contextWindow", "prices", "probeRepoUrl", "revision", "status", "inactiveReason", "pricesOutsideBand", "pricesSetByUserId", "priceConfirmedByUserId", "retiredAt", "createdByUserId", "createdAt", "updatedAt"],
       "properties": {
         "id": {

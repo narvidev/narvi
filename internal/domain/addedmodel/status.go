@@ -138,6 +138,38 @@ func Status(in StatusInput) (active bool, reason Reason) {
 	}
 }
 
+// Stored is a stored row as the dispatch and the model catalogue read it:
+// what Status reads of it (Row), what a models-file entry declares beside
+// it, and its current revision's probes that were not superseded, at every
+// pin, oldest first. Name is "" for none.
+type Stored struct {
+	Row             Row
+	Name            string
+	DeclaredEfforts []string
+	ContextWindow   int64
+	Probes          []Probe
+}
+
+// Serving reports what in.Row serves at in.Pin: Status's answer and, when
+// active, the efforts the latest probe at in.Pin kept, in pi's order --
+// the only efforts a models-file entry of it declares. declared bounds
+// them: an effort the probe kept that the row no longer declares is never
+// served. Nil when it is not active.
+func Serving(in StatusInput, declared []string) (served []string, active bool, reason Reason) {
+	active, reason = Status(in)
+	if !active {
+		return nil, false, reason
+	}
+	at := probesAt(in.Probes, in.Pin)
+	kept := at[len(at)-1].Kept
+	for _, e := range efforts {
+		if slices.Contains(kept, e) && slices.Contains(declared, e) {
+			served = append(served, e)
+		}
+	}
+	return served, true, ""
+}
+
 // probesAt is probes at pin, in their order.
 func probesAt(probes []Probe, pin string) []Probe {
 	var out []Probe

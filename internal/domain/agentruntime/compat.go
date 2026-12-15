@@ -22,7 +22,29 @@ const (
 	// RefusalCredentialKind: the credential the session resolves for the
 	// model's provider is of a kind the runtime does not accept for it.
 	RefusalCredentialKind ModelRefusalReason = "credential_kind"
+	// RefusalModelInactive: the runtime's catalogue is closed and does not
+	// list the model, which was added in Settings and is not active, or
+	// cannot reach the sandbox that would run it (technical plan §45.3).
+	RefusalModelInactive ModelRefusalReason = "model_inactive"
 )
+
+// SandboxPredatesAddedModels is AddedFacts.Inactive for a model added in
+// Settings that is active, refused because the sandbox the turn would run
+// in runs an agent that does not declare models added in Settings to its
+// runtime (ready.capabilities.modelsFile): the session's next sandbox can
+// run it.
+const SandboxPredatesAddedModels = "sandbox_predates_added_models"
+
+// AddedFacts is what CheckModel reads of a model added in Settings, beside
+// a closed catalogue that does not list it (technical plan §45.3).
+type AddedFacts struct {
+	// Active is whether it may serve here: active at this binary's pin
+	// (addedmodel.Status), and declared to a sandbox that can run it.
+	Active bool
+	// Inactive is why it may not when Active is false: addedmodel.Status's
+	// reason, or SandboxPredatesAddedModels. An open list.
+	Inactive string
+}
 
 // ModelFacts is what CheckModel reads of a turn's effective model.
 type ModelFacts struct {
@@ -39,23 +61,31 @@ type ModelFacts struct {
 	// read because the runtime accepts every kind for that provider
 	// (KindsMatter).
 	ResolvedKind providercredential.Kind
+	// Added is Model as a model added in Settings, read only when the
+	// runtime's catalogue is closed and does not list it; nil when it was
+	// not read or no such model exists.
+	Added *AddedFacts
 }
 
 // ModelRefusal is why a runtime cannot run a model: the reason, the model,
-// its provider as the model names it, and for RefusalCredentialKind the
-// kind the session resolves.
+// its provider as the model names it, for RefusalCredentialKind the kind
+// the session resolves, and for RefusalModelInactive why the model added
+// in Settings may not serve (AddedFacts.Inactive).
 type ModelRefusal struct {
 	Reason   ModelRefusalReason
 	Model    string
 	Provider providercredential.Provider
 	Kind     providercredential.Kind
+	Inactive string
 }
 
 // CheckModel is the one check of a turn's effective model against the
 // runtime that runs it, have its declaration. Its arms, in order:
 //
 //  1. a turn with no model known here passes: the runtime picks its own;
-//  2. a closed catalogue that does not list the model refuses
+//  2. a closed catalogue that does not list the model refuses it: a model
+//     added in Settings that is not active (Added) RefusalModelInactive,
+//     naming why; one that is active goes on to the arms below; any other
 //     RefusalNotInCatalogue;
 //  3. a provider outside Narvi's credential table passes on a runtime
 //     with open providers and is refused RefusalProviderNotRun otherwise;
@@ -71,7 +101,12 @@ func CheckModel(have Capabilities, f ModelFacts) (ModelRefusal, bool) {
 	}
 	named := namedProvider(f.Model)
 	if have.ClosedCatalogue && !f.Listed {
-		return ModelRefusal{Reason: RefusalNotInCatalogue, Model: f.Model, Provider: named}, true
+		switch {
+		case f.Added == nil:
+			return ModelRefusal{Reason: RefusalNotInCatalogue, Model: f.Model, Provider: named}, true
+		case !f.Added.Active:
+			return ModelRefusal{Reason: RefusalModelInactive, Model: f.Model, Provider: named, Inactive: f.Added.Inactive}, true
+		}
 	}
 	provider, inTable := providercredential.ModelProvider(f.Model)
 	if !inTable {
@@ -132,6 +167,14 @@ func (r ModelRefusal) Why(name Name, have Capabilities) string {
 	switch r.Reason {
 	case RefusalNotInCatalogue:
 		return "its catalogue does not list it"
+	case RefusalModelInactive:
+		if r.Inactive == SandboxPredatesAddedModels {
+			return "it was added in Settings, and this session's sandbox predates models added in Settings: the session's next sandbox can run it"
+		}
+		if r.Inactive == "" {
+			return "it was added in Settings and is not active"
+		}
+		return "it was added in Settings and is not active: " + r.Inactive
 	case RefusalProviderNotRun:
 		if r.Provider == "" {
 			return "it names no provider"

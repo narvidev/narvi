@@ -10,8 +10,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/sessionguard"
+	"github.com/narvidev/narvi/internal/platform"
+	"github.com/narvidev/narvi/piruntime"
 )
 
 // SessionStore is a thin, pass-through wrapper around the sqlc-generated
@@ -25,6 +28,24 @@ type SessionStore struct {
 	// runtime or a model up front (RuntimeOffer). Set once by
 	// WithRuntimeOffer.
 	runtimeOffer agentruntime.Offer
+	// modelResolver reads a model against the runtime that runs it, a
+	// model added in Settings included (technical plan §45.3): what the
+	// creation routes and the automation launch check read through
+	// ModelFacts. Set by WithModelResolver; builtInModelResolver until.
+	modelResolver modelcatalog.Resolver
+}
+
+// builtInModelResolver is the resolver a store built by NewSessionStore
+// holds until WithModelResolver says otherwise: this binary's generated
+// catalogue at its pi pin, with the default bound on inconclusive probes.
+// A pin that does not parse, which platform.Load refuses at boot, leaves
+// it at no pin, at which no model added in Settings is active.
+func builtInModelResolver() modelcatalog.Resolver {
+	pin := ""
+	if p, err := piruntime.Pin(); err == nil {
+		pin = p.PiVersion
+	}
+	return modelcatalog.NewResolver(pin, platform.DefaultTimeouts().AddedModelProbeMaxInconclusive)
 }
 
 // builtInRuntimeOffer is the offer a store built by NewSessionStore holds
@@ -44,7 +65,7 @@ func builtInRuntimeOffer() agentruntime.Offer {
 // records OpenCode, the built-in default runtime, until WithRuntimeOffer
 // says otherwise.
 func NewSessionStore(pool *pgxpool.Pool) *SessionStore {
-	return &SessionStore{q: sqlcgen.New(pool), runtimeOffer: builtInRuntimeOffer()}
+	return &SessionStore{q: sqlcgen.New(pool), runtimeOffer: builtInRuntimeOffer(), modelResolver: builtInModelResolver()}
 }
 
 // WithRuntimeOffer returns a SessionStore whose Create resolves every
@@ -57,7 +78,28 @@ func (s *SessionStore) WithRuntimeOffer(offer agentruntime.Offer) *SessionStore 
 	if _, err := offer.Resolve(""); err != nil {
 		panic(fmt.Sprintf("postgres: SessionStore.WithRuntimeOffer: an offer with no default runtime: %v", err))
 	}
-	return &SessionStore{q: s.q, runtimeOffer: offer}
+	return &SessionStore{q: s.q, runtimeOffer: offer, modelResolver: s.modelResolver}
+}
+
+// WithModelResolver returns a SessionStore whose ModelFacts reads through
+// r: the control plane's one store gets the resolver at this binary's pin
+// and the configured bound on inconclusive probes.
+func (s *SessionStore) WithModelResolver(r modelcatalog.Resolver) *SessionStore {
+	return &SessionStore{q: s.q, runtimeOffer: s.runtimeOffer, modelResolver: r}
+}
+
+// ModelResolver is the resolver ModelFacts reads through.
+func (s *SessionStore) ModelResolver() modelcatalog.Resolver {
+	return s.modelResolver
+}
+
+// ModelFacts is what agentruntime.CheckModel reads of model on runtime
+// (modelcatalog.Resolver.Facts), a model added in Settings read through
+// the store's pool or transaction: the creation routes' early refusals and
+// the automation launch check. The dispatch gate, the check's authority,
+// reads in its own transaction.
+func (s *SessionStore) ModelFacts(ctx context.Context, runtime agentruntime.Name, model string) (agentruntime.ModelFacts, error) {
+	return s.modelResolver.Facts(ctx, &AddedModelStore{q: s.q}, runtime, model)
 }
 
 // RuntimeOffer is the offer this store resolves runtimes through: what
@@ -72,9 +114,10 @@ func (s *SessionStore) RuntimeOffer() agentruntime.Offer {
 // epoch-fenced transactional-write helper, which needs
 // GetActorEpochForUpdate and UpdateStatus to run inside the SAME
 // transaction (§2: "state transition + appended event + outbox entries
-// commit in ONE Postgres transaction"). It keeps the store's offer.
+// commit in ONE Postgres transaction"). It keeps the store's offer and
+// model resolver.
 func (s *SessionStore) WithTx(tx pgx.Tx) *SessionStore {
-	return &SessionStore{q: s.q.WithTx(tx), runtimeOffer: s.runtimeOffer}
+	return &SessionStore{q: s.q.WithTx(tx), runtimeOffer: s.runtimeOffer, modelResolver: s.modelResolver}
 }
 
 // Create inserts a new session row and returns it. It is the only insert

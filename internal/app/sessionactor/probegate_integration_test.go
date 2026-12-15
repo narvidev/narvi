@@ -6,7 +6,8 @@ package sessionactor
 // probe of a model added in Settings (probegate.go, technical plan §45.3):
 // a probe session's turn on its probed model, at a declared effort, is
 // admitted while its probe runs and its prompt declares the model to pi;
-// every other turn the catalogue does not list is refused as before; and
+// every other turn the catalogue does not list is refused, the probed
+// model as a model added in Settings that is not active; and
 // the probe turn goes only to a gen whose ready advertised the models file.
 
 import (
@@ -138,22 +139,27 @@ func TestDispatch_ProbeTurnOnItsModelAdmitted(t *testing.T) {
 // TestDispatch_ProbeSessionOtherModelRefused: in a probe session, a turn
 // the catalogue does not list is admitted only on the probed model, at a
 // declared effort named explicitly, while the probe runs on a model not
-// retired; every other one is refused not_in_catalogue before anything
-// runs. A turn on a listed model is dispatched as in any session, with no
-// models declared.
+// retired; every other one is refused before anything runs: a model never
+// added not_in_catalogue, the probed model as a model added in Settings
+// that is not active at this binary's pin, naming why (the probes here
+// were queued at another pin). A turn on a listed model is dispatched as
+// in any session, with no models declared.
 func TestDispatch_ProbeSessionOtherModelRefused(t *testing.T) {
 	const unlisted = "this session's runtime `pi` cannot run the model `%s`: its catalogue does not list it"
+	inactive := func(why string) string {
+		return "this session's runtime `pi` cannot run the model `" + probedModelName + "`: it was added in Settings and is not active: " + why
+	}
 	for _, tc := range []struct {
 		name, status, model, effort string
 		retired                     bool
 		refused                     string
 	}{
 		{name: "another model", status: "running", model: "anthropic/claude-other-9", effort: "medium", refused: fmt.Sprintf(unlisted, "anthropic/claude-other-9")},
-		{name: "an effort not declared", status: "running", model: probedModelName, effort: "xhigh", refused: fmt.Sprintf(unlisted, probedModelName)},
-		{name: "no effort", status: "running", model: probedModelName, refused: fmt.Sprintf(unlisted, probedModelName)},
-		{name: "its probe passed", status: "passed", model: probedModelName, effort: "medium", refused: fmt.Sprintf(unlisted, probedModelName)},
-		{name: "its probe was superseded", status: "superseded", model: probedModelName, effort: "medium", refused: fmt.Sprintf(unlisted, probedModelName)},
-		{name: "its model retired", status: "running", retired: true, model: probedModelName, effort: "medium", refused: fmt.Sprintf(unlisted, probedModelName)},
+		{name: "an effort not declared", status: "running", model: probedModelName, effort: "xhigh", refused: inactive("probe_pending")},
+		{name: "no effort", status: "running", model: probedModelName, refused: inactive("probe_pending")},
+		{name: "its probe passed", status: "passed", model: probedModelName, effort: "medium", refused: inactive("runtime_changed")},
+		{name: "its probe was superseded", status: "superseded", model: probedModelName, effort: "medium", refused: inactive("probe_pending")},
+		{name: "its model retired", status: "running", retired: true, model: probedModelName, effort: "medium", refused: inactive("retired")},
 		{name: "a listed model", status: "running", model: runtimeTestPiModel, effort: "medium"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -254,5 +260,50 @@ func TestDispatch_ProbeTurnNeedsAGenThatDeclaresModels(t *testing.T) {
 	prompts := sentPromptsOf(t, rig.commander)
 	if got, _ := narvipg.NewTurnStore(pool).Get(ctx, second.ID); got.Status != sqlcgen.TurnStatusProcessing || len(prompts) != 1 || len(prompts[0].Models) != 1 {
 		t.Fatalf("second probe turn %s, %d prompts; want dispatched declaring the model", got.Status, len(prompts))
+	}
+}
+
+// TestDispatch_ProbeSessionAfterItsProbePassedServesTheKeptEfforts: once
+// a probe passed at this binary's pin, keeping medium alone of low,
+// medium and high, a turn posted in its probe session on the probed model
+// is no probe turn: it is served as any turn on an active model is,
+// declaring the efforts the probe kept, never every declared one, with an
+// explicit effort -- the turn's, or the default when it names none.
+func TestDispatch_ProbeSessionAfterItsProbePassedServesTheKeptEfforts(t *testing.T) {
+	for _, tc := range []struct {
+		name, effort, wantEffort string
+	}{
+		{name: "an effort the probe removed, named", effort: "high", wantEffort: "high"},
+		{name: "no effort named: the default, sent", wantEffort: "medium"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			pool := newTestPool(t)
+			sessionID, probeID := probeSession(ctx, t, pool, "passed", false, true)
+			if _, err := pool.Exec(ctx, `UPDATE added_model_probes SET runtime_name = 'pi', runtime_version = $2, queued_for_version = $2,
+				kept_efforts = ARRAY['medium'], finished_at = now() WHERE id = $1`, probeID, thisPin(t)); err != nil {
+				t.Fatal(err)
+			}
+			target := probeGateTurn(ctx, t, pool, sessionID, probedModelName, tc.effort)
+			rig := newRuntimeRigWithOffer(ctx, t, pool, sessionID, modelGateOffer(t, runtimeTestPiModel, nil))
+			settle(ctx, t, rig.actor)
+
+			got, err := narvipg.NewTurnStore(pool).Get(ctx, target.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != sqlcgen.TurnStatusProcessing {
+				t.Fatalf("turn %s, want dispatched: its model is active", got.Status)
+			}
+			waitUntil(t, 5*time.Second, func() bool { return rig.commander.callCount() >= 1 })
+			prompts := sentPromptsOf(t, rig.commander)
+			if len(prompts) != 1 {
+				t.Fatalf("%d prompts, want the turn's", len(prompts))
+			}
+			p := prompts[0]
+			if p.Effort == nil || *p.Effort != tc.wantEffort || len(p.Models) != 1 || !slices.Equal(entryEfforts(p.Models[0]), []string{"medium"}) {
+				t.Fatalf("prompt effort %v models %+v, want %s declaring the probed model at medium alone", p.Effort, p.Models, tc.wantEffort)
+			}
+		})
 	}
 }

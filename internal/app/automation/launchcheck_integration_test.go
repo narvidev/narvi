@@ -16,6 +16,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/automation"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	domainautomation "github.com/narvidev/narvi/internal/domain/automation"
+	"github.com/narvidev/narvi/piruntime"
 )
 
 // This file proves, on real Postgres, an automation's runtime at launch
@@ -41,6 +42,41 @@ const (
 // launchTestOffer is the offer of a deployment whose default is OpenCode
 // and which offers pi beside it, with piModel as pi's default model and
 // pi's declaration edited by edit when it is not nil.
+// launchTestAddedModel is a model pi's generated catalogue does not list,
+// added in Settings by addLaunchTestModel.
+const launchTestAddedModel = "anthropic/claude-next-1"
+
+// addLaunchTestModel adds launchTestAddedModel in Settings, active at this
+// binary's pin when active (a probe passed here, keeping its default), and
+// with no probe yet otherwise.
+func (f *testFixture) addLaunchTestModel(t *testing.T, active bool) {
+	t.Helper()
+	ctx := context.Background()
+	var userID, modelID pgtype.UUID
+	if err := f.pool.QueryRow(ctx, `INSERT INTO users (primary_email, display_name, role) VALUES ($1, 'Admin', 'admin') RETURNING id`,
+		fmt.Sprintf("launch-added-%d@example.com", time.Now().UnixNano())).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.pool.QueryRow(ctx, `INSERT INTO added_models (runtime, provider, model_id, declared_efforts, default_effort, context_window,
+		price_input, price_output, price_cache_read, price_cache_write, probe_repo_url, prices_set_by, created_by)
+		VALUES ('pi', 'anthropic', 'claude-next-1', ARRAY['medium'], 'medium', 200000, 2.5, 10, 0, 0, 'https://github.com/acme/widgets', $1, $1)
+		RETURNING id`, userID).Scan(&modelID); err != nil {
+		t.Fatal(err)
+	}
+	if !active {
+		return
+	}
+	pin, err := piruntime.Pin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO added_model_probes (added_model_id, revision, runtime_name, runtime_version, queued_for_version,
+		trigger, status, kept_efforts, started_at, finished_at) VALUES ($1, 1, 'pi', $2, $2, 'added', 'passed', ARRAY['medium'], now(), now())`,
+		modelID, pin.PiVersion); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func launchTestOffer(t *testing.T, piModel string, edit func(*agentruntime.Capabilities)) *agentruntime.Offer {
 	t.Helper()
 	openCode, _ := agentruntime.Declared(agentruntime.OpenCode)
@@ -173,6 +209,12 @@ func TestAutomationLaunch_RefusedBeforeAnySandbox(t *testing.T) {
 		// credentialKind, when set, is the kind of the openai credential
 		// the target repository resolves.
 		credentialKind string
+		// added, when set, adds the offer's pi default model in Settings:
+		// "inactive" with no probe, "active" with a probe passed at this
+		// binary's pin -- a seam, since a configured default model is
+		// always a generated one, standing for the model a run's turn will
+		// name once automations carry one.
+		added string
 		// want is the refusal; "" launches the run.
 		want domainautomation.LaunchRefusal
 	}{
@@ -181,11 +223,16 @@ func TestAutomationLaunch_RefusedBeforeAnySandbox(t *testing.T) {
 		{name: "capability", offer: launchTestOffer(t, launchTestPiModel, noCompaction), pin: "pi", want: domainautomation.LaunchRuntimeCapability},
 		{name: "model, an oauth credential pi does not take", offer: launchTestOffer(t, launchTestOpenAIModel, nil), pin: "pi", credentialKind: "oauth", want: domainautomation.LaunchRuntimeModel},
 		{name: "control, the same model on an api key", offer: launchTestOffer(t, launchTestOpenAIModel, nil), pin: "pi", credentialKind: "api_key"},
+		{name: "model, added in Settings and not active", offer: launchTestOffer(t, launchTestAddedModel, nil), pin: "pi", added: "inactive", want: domainautomation.LaunchRuntimeModel},
+		{name: "control, added in Settings and active", offer: launchTestOffer(t, launchTestAddedModel, nil), pin: "pi", added: "active"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixtureOffering(t, tc.offer)
 			auto, targets := f.createAutomation(t, fmt.Sprintf("launch check %s %d", tc.name, time.Now().UnixNano()), 1)
 			f.pinAutomation(t, auto.ID, tc.pin, pgtype.UUID{})
+			if tc.added != "" {
+				f.addLaunchTestModel(t, tc.added == "active")
+			}
 			if tc.credentialKind != "" {
 				repo := "acme/repo-0"
 				if _, err := f.pool.Exec(ctx, `DELETE FROM provider_credentials WHERE scope = 'repo' AND scope_target_id = $1`, repo); err != nil {
