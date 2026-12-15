@@ -323,6 +323,14 @@ func decisionInboxItemToDTO(it decisioninbox.Item) restdtos.DecisionInboxItem {
 	if it.ArtifactSummary != "" {
 		dto.ArtifactSummary = &it.ArtifactSummary
 	}
+	// heldModelId/heldReason: a held automation's row (technical plan
+	// §45.3), null on every other.
+	if it.HeldModelID != "" {
+		dto.HeldModelId = &it.HeldModelID
+	}
+	if it.HeldReason != "" {
+		dto.HeldReason = &it.HeldReason
+	}
 	if it.OutboxID != "" {
 		dto.OutboxId = &it.OutboxID
 	}
