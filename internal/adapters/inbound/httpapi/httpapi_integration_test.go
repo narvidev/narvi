@@ -1175,7 +1175,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	// automations.go's own doc comment).
 	router.Route("/api/automations", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
-		r.Post("/", httpapi.CreateAutomation(rig.automations))
+		r.Post("/", httpapi.CreateAutomation(rig.automations, rig.sessions))
 		r.Get("/", httpapi.ListAutomations(rig.automations, rig.automationRuns))
 		r.Get("/{automationID}", httpapi.GetAutomation(rig.automations, rig.automationRuns))
 		r.Get("/{automationID}/invocations", httpapi.ListAutomationInvocations(rig.automations, rig.automationInvocations, rig.automationRuns))

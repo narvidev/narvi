@@ -805,6 +805,35 @@ serve fails with no session and its reason in the runs panel
 `runtime_model`), and the failure counts toward auto-pause like any
 other. A run launches on its automation's runtime whoever created it.
 
+An automation may also name the model its runs use on their first turn
+(technical plan §45.3), as `modelId` on every automation the API serves:
+`null`, as every older automation reads, means the runtime's default
+model. A create may name it (`"modelId": "anthropic/claude-sonnet-4-5"`).
+
+```json narvi-command
+{"name": "Set an automation's model", "route": "PUT /api/automations/{automationID}/model"}
+```
+
+The body is `{"modelId": "anthropic/claude-sonnet-4-5"}`, or
+`{"modelId": null}` to return to the runtime's default. Whoever may manage
+the automation may set it; the change applies from the next launch, and
+each change is audited as `automation_model.set`, naming the model it
+replaced. The runtime route checks the automation's model on the new
+runtime the same way.
+
+**Negative: a model the runtime cannot run, and a held launch.** A model
+the runtime's catalogue does not list, a model added in Settings that is
+not active, or one of a provider the runtime does not run is refused with
+`422` naming why, at creation and on both routes, and nothing is written.
+A model added in Settings that turns inactive later (a probe is pending
+or failed, the runtime's pin changed) does not fail the automation's
+runs: its launches are held, with no run and no strike, its cron trigger
+fires nothing, and the automation shows `heldModelId` and `heldReason`.
+Its creator and admins see it once in the decision inbox as
+`needs_attention` for as long as the hold lasts. When the model is active
+again, the held invocations launch oldest first, and a cron occurrence
+missed meanwhile fires at most once within the catch-up window.
+
 **Intent classifier templates**
 
 ```json narvi-command

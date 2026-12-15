@@ -17,7 +17,7 @@ SET consecutive_failures = $2,
     status = $3,
     updated_at = now()
 WHERE id = $1
-RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime
+RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime, model_id
 `
 
 type ApplyFailureStrikeParams struct {
@@ -56,6 +56,7 @@ func (q *Queries) ApplyFailureStrike(ctx context.Context, arg ApplyFailureStrike
 		&i.CreatorUnauthorizedSince,
 		&i.SessionSpendCapUsd,
 		&i.AgentRuntime,
+		&i.ModelID,
 	)
 	return i, err
 }
@@ -66,7 +67,7 @@ SET last_cron_fired_at = $1
 WHERE id = $2
   AND last_cron_fired_at IS NOT DISTINCT FROM $3
   AND (last_cron_fired_at IS NULL OR last_cron_fired_at < $1)
-RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime
+RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime, model_id
 `
 
 type ClaimCronFireParams struct {
@@ -114,6 +115,7 @@ func (q *Queries) ClaimCronFire(ctx context.Context, arg ClaimCronFireParams) (A
 		&i.CreatorUnauthorizedSince,
 		&i.SessionSpendCapUsd,
 		&i.AgentRuntime,
+		&i.ModelID,
 	)
 	return i, err
 }
@@ -146,10 +148,10 @@ INSERT INTO automations (
     name, prompt, repos, created_by,
     trigger_type, trigger_config, webhook_token_hash,
     sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path,
-    env_vars, agent_runtime
+    env_vars, agent_runtime, model_id
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime, model_id
 `
 
 type CreateAutomationParams struct {
@@ -165,6 +167,7 @@ type CreateAutomationParams struct {
 	SandboxContractsPath  *string               `json:"sandbox_contracts_path"`
 	EnvVars               []byte                `json:"env_vars"`
 	AgentRuntime          string                `json:"agent_runtime"`
+	ModelID               *string               `json:"model_id"`
 }
 
 // Queries backing AutomationStore ("automations: engine", §3.5;
@@ -181,7 +184,9 @@ type CreateAutomationParams struct {
 // agent_runtime (technical plan §45.3, migrations/000193) is the runtime
 // every run launches on, already resolved by the caller through the
 // deployment's offer -- the request's, else the deployment's default --
-// and never resolved again at launch.
+// and never resolved again at launch. model_id (migrations/000202) is the
+// model every run's first turn names, NULL for the runtime's default,
+// already checked by the caller through the model resolver.
 func (q *Queries) CreateAutomation(ctx context.Context, arg CreateAutomationParams) (Automation, error) {
 	row := q.db.QueryRow(ctx, createAutomation,
 		arg.Name,
@@ -196,6 +201,7 @@ func (q *Queries) CreateAutomation(ctx context.Context, arg CreateAutomationPara
 		arg.SandboxContractsPath,
 		arg.EnvVars,
 		arg.AgentRuntime,
+		arg.ModelID,
 	)
 	var i Automation
 	err := row.Scan(
@@ -222,12 +228,13 @@ func (q *Queries) CreateAutomation(ctx context.Context, arg CreateAutomationPara
 		&i.CreatorUnauthorizedSince,
 		&i.SessionSpendCapUsd,
 		&i.AgentRuntime,
+		&i.ModelID,
 	)
 	return i, err
 }
 
 const getAutomation = `-- name: GetAutomation :one
-SELECT id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime FROM automations
+SELECT id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime, model_id FROM automations
 WHERE id = $1
 `
 
@@ -258,12 +265,13 @@ func (q *Queries) GetAutomation(ctx context.Context, id pgtype.UUID) (Automation
 		&i.CreatorUnauthorizedSince,
 		&i.SessionSpendCapUsd,
 		&i.AgentRuntime,
+		&i.ModelID,
 	)
 	return i, err
 }
 
 const getAutomationByWebhookTokenHash = `-- name: GetAutomationByWebhookTokenHash :one
-SELECT id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime FROM automations
+SELECT id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime, model_id FROM automations
 WHERE webhook_token_hash = $1
 `
 
@@ -300,14 +308,16 @@ func (q *Queries) GetAutomationByWebhookTokenHash(ctx context.Context, webhookTo
 		&i.CreatorUnauthorizedSince,
 		&i.SessionSpendCapUsd,
 		&i.AgentRuntime,
+		&i.ModelID,
 	)
 	return i, err
 }
 
 const listActiveCronAutomations = `-- name: ListActiveCronAutomations :many
-SELECT id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime FROM automations
-WHERE trigger_type = 'cron' AND status = 'active'
-ORDER BY last_cron_fired_at ASC NULLS FIRST
+SELECT id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime, model_id FROM automations a
+WHERE a.trigger_type = 'cron' AND a.status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM automation_model_holds h WHERE h.automation_id = a.id AND h.resolved_at IS NULL)
+ORDER BY a.last_cron_fired_at ASC NULLS FIRST
 `
 
 // Backs the cron trigger pump's own per-tick scan (app/automation's own
@@ -316,6 +326,12 @@ ORDER BY last_cron_fired_at ASC NULLS FIRST
 // fired at all is always evaluated before one that has, on a tie, though
 // in practice each row is evaluated every tick regardless of this
 // ordering -- this just keeps output deterministic for tests).
+//
+// An automation with an open model hold (automation_model_holds,
+// migrations/000202: its model is not active) is skipped as a paused one
+// is: none of its fires is claimed, so last_cron_fired_at stays where it
+// was, and once the hold resolves the catch-up window fires a missed
+// occurrence at most once (technical plan §40.2's rule, as for a freeze).
 func (q *Queries) ListActiveCronAutomations(ctx context.Context) ([]Automation, error) {
 	rows, err := q.db.Query(ctx, listActiveCronAutomations)
 	if err != nil {
@@ -349,6 +365,7 @@ func (q *Queries) ListActiveCronAutomations(ctx context.Context) ([]Automation, 
 			&i.CreatorUnauthorizedSince,
 			&i.SessionSpendCapUsd,
 			&i.AgentRuntime,
+			&i.ModelID,
 		); err != nil {
 			return nil, err
 		}
@@ -361,7 +378,7 @@ func (q *Queries) ListActiveCronAutomations(ctx context.Context) ([]Automation, 
 }
 
 const listActiveGitHubAutomations = `-- name: ListActiveGitHubAutomations :many
-SELECT id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime FROM automations
+SELECT id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime, model_id FROM automations
 WHERE trigger_type = 'github' AND status = 'active'
 ORDER BY id ASC
 `
@@ -406,6 +423,7 @@ func (q *Queries) ListActiveGitHubAutomations(ctx context.Context) ([]Automation
 			&i.CreatorUnauthorizedSince,
 			&i.SessionSpendCapUsd,
 			&i.AgentRuntime,
+			&i.ModelID,
 		); err != nil {
 			return nil, err
 		}
@@ -418,7 +436,7 @@ func (q *Queries) ListActiveGitHubAutomations(ctx context.Context) ([]Automation
 }
 
 const listActiveLinearAutomations = `-- name: ListActiveLinearAutomations :many
-SELECT id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime FROM automations
+SELECT id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime, model_id FROM automations
 WHERE trigger_type = 'linear' AND status = 'active'
   AND trigger_config->>'organizationId' = $1::text
 ORDER BY id ASC
@@ -488,6 +506,7 @@ func (q *Queries) ListActiveLinearAutomations(ctx context.Context, organizationI
 			&i.CreatorUnauthorizedSince,
 			&i.SessionSpendCapUsd,
 			&i.AgentRuntime,
+			&i.ModelID,
 		); err != nil {
 			return nil, err
 		}
@@ -500,7 +519,7 @@ func (q *Queries) ListActiveLinearAutomations(ctx context.Context, organizationI
 }
 
 const listAutomations = `-- name: ListAutomations :many
-SELECT id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime FROM automations
+SELECT id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime, model_id FROM automations
 WHERE ($1::uuid IS NULL OR created_by = $1)
   AND ($2::automation_status IS NULL OR status = $2)
 ORDER BY created_at DESC
@@ -553,6 +572,7 @@ func (q *Queries) ListAutomations(ctx context.Context, arg ListAutomationsParams
 			&i.CreatorUnauthorizedSince,
 			&i.SessionSpendCapUsd,
 			&i.AgentRuntime,
+			&i.ModelID,
 		); err != nil {
 			return nil, err
 		}
@@ -565,7 +585,7 @@ func (q *Queries) ListAutomations(ctx context.Context, arg ListAutomationsParams
 }
 
 const lockAutomationForUpdate = `-- name: LockAutomationForUpdate :one
-SELECT id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime FROM automations
+SELECT id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime, model_id FROM automations
 WHERE id = $1
 FOR UPDATE
 `
@@ -610,6 +630,7 @@ func (q *Queries) LockAutomationForUpdate(ctx context.Context, id pgtype.UUID) (
 		&i.CreatorUnauthorizedSince,
 		&i.SessionSpendCapUsd,
 		&i.AgentRuntime,
+		&i.ModelID,
 	)
 	return i, err
 }
@@ -646,7 +667,7 @@ UPDATE automations
 SET status = 'paused',
     updated_at = now()
 WHERE id = $1 AND status = 'active'
-RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime
+RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime, model_id
 `
 
 // The manual-admin twin of ResumeAutomation below: backs internal/domain/
@@ -685,6 +706,7 @@ func (q *Queries) PauseAutomation(ctx context.Context, id pgtype.UUID) (Automati
 		&i.CreatorUnauthorizedSince,
 		&i.SessionSpendCapUsd,
 		&i.AgentRuntime,
+		&i.ModelID,
 	)
 	return i, err
 }
@@ -717,7 +739,7 @@ SET status = 'active',
     consecutive_failures = 0,
     updated_at = now()
 WHERE id = $1 AND status = 'paused'
-RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime
+RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime, model_id
 `
 
 // Backs automation.TriggerResume (internal/domain/automation) -- no HTTP
@@ -753,6 +775,7 @@ func (q *Queries) ResumeAutomation(ctx context.Context, id pgtype.UUID) (Automat
 		&i.CreatorUnauthorizedSince,
 		&i.SessionSpendCapUsd,
 		&i.AgentRuntime,
+		&i.ModelID,
 	)
 	return i, err
 }
@@ -762,7 +785,7 @@ UPDATE automations
 SET webhook_token_hash = NULL,
     updated_at = now()
 WHERE id = $1
-RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime
+RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime, model_id
 `
 
 // Review fix, same finding as RotateAutomationWebhookToken above -- backs
@@ -805,6 +828,7 @@ func (q *Queries) RevokeAutomationWebhookToken(ctx context.Context, id pgtype.UU
 		&i.CreatorUnauthorizedSince,
 		&i.SessionSpendCapUsd,
 		&i.AgentRuntime,
+		&i.ModelID,
 	)
 	return i, err
 }
@@ -814,7 +838,7 @@ UPDATE automations
 SET webhook_token_hash = $2,
     updated_at = now()
 WHERE id = $1 AND trigger_type = 'webhook'
-RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime
+RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime, model_id
 `
 
 type RotateAutomationWebhookTokenParams struct {
@@ -861,6 +885,7 @@ func (q *Queries) RotateAutomationWebhookToken(ctx context.Context, arg RotateAu
 		&i.CreatorUnauthorizedSince,
 		&i.SessionSpendCapUsd,
 		&i.AgentRuntime,
+		&i.ModelID,
 	)
 	return i, err
 }
@@ -870,7 +895,7 @@ UPDATE automations
 SET agent_runtime = $2,
     updated_at = now()
 WHERE id = $1
-RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime
+RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime, model_id
 `
 
 type UpdateAutomationAgentRuntimeParams struct {
@@ -913,6 +938,7 @@ func (q *Queries) UpdateAutomationAgentRuntime(ctx context.Context, arg UpdateAu
 		&i.CreatorUnauthorizedSince,
 		&i.SessionSpendCapUsd,
 		&i.AgentRuntime,
+		&i.ModelID,
 	)
 	return i, err
 }
@@ -924,7 +950,7 @@ SET last_run_at = $2,
     artifact_summary = $4,
     updated_at = now()
 WHERE id = $1
-RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime
+RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime, model_id
 `
 
 type UpdateAutomationLastRunParams struct {
@@ -971,6 +997,60 @@ func (q *Queries) UpdateAutomationLastRun(ctx context.Context, arg UpdateAutomat
 		&i.CreatorUnauthorizedSince,
 		&i.SessionSpendCapUsd,
 		&i.AgentRuntime,
+		&i.ModelID,
+	)
+	return i, err
+}
+
+const updateAutomationModel = `-- name: UpdateAutomationModel :one
+UPDATE automations
+SET model_id = $1,
+    updated_at = now()
+WHERE id = $2
+RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime, model_id
+`
+
+type UpdateAutomationModelParams struct {
+	ModelID *string     `json:"model_id"`
+	ID      pgtype.UUID `json:"id"`
+}
+
+// Technical plan §45.3: the model every run of an automation names on its
+// first turn, from its next launch (NULL: the runtime's default model) --
+// a session already created keeps the model its turns recorded. Written
+// only by PUT /api/automations/{automationID}/model, under
+// LockAutomationForUpdate's lock, in the same transaction as its
+// automation_model.set audit row, after the model was checked through the
+// model resolver on the automation's runtime. Touches no other column but
+// updated_at. pgx.ErrNoRows when the automation does not exist.
+func (q *Queries) UpdateAutomationModel(ctx context.Context, arg UpdateAutomationModelParams) (Automation, error) {
+	row := q.db.QueryRow(ctx, updateAutomationModel, arg.ModelID, arg.ID)
+	var i Automation
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Prompt,
+		&i.Repos,
+		&i.Status,
+		&i.ConsecutiveFailures,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.TriggerType,
+		&i.TriggerConfig,
+		&i.WebhookTokenHash,
+		&i.LastCronFiredAt,
+		&i.SandboxPathScope,
+		&i.SandboxMockConfigured,
+		&i.SandboxContractsPath,
+		&i.EnvVars,
+		&i.LastRunAt,
+		&i.LastRunStatus,
+		&i.ArtifactSummary,
+		&i.CreatorUnauthorizedSince,
+		&i.SessionSpendCapUsd,
+		&i.AgentRuntime,
+		&i.ModelID,
 	)
 	return i, err
 }
@@ -980,7 +1060,7 @@ UPDATE automations
 SET session_spend_cap_usd = $2,
     updated_at = now()
 WHERE id = $1
-RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime
+RETURNING id, name, prompt, repos, status, consecutive_failures, created_by, created_at, updated_at, trigger_type, trigger_config, webhook_token_hash, last_cron_fired_at, sandbox_path_scope, sandbox_mock_configured, sandbox_contracts_path, env_vars, last_run_at, last_run_status, artifact_summary, creator_unauthorized_since, session_spend_cap_usd, agent_runtime, model_id
 `
 
 type UpdateAutomationSessionSpendCapParams struct {
@@ -1024,6 +1104,7 @@ func (q *Queries) UpdateAutomationSessionSpendCap(ctx context.Context, arg Updat
 		&i.CreatorUnauthorizedSince,
 		&i.SessionSpendCapUsd,
 		&i.AgentRuntime,
+		&i.ModelID,
 	)
 	return i, err
 }

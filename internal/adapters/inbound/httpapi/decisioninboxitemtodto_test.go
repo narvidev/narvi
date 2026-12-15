@@ -359,3 +359,31 @@ func derefInt(p *int) string {
 	}
 	return strconv.Itoa(*p)
 }
+
+// TestDecisionInboxItemToDTO_HeldAutomation: a held automation's row
+// carries its model and why (technical plan §45.3); every other row
+// carries null for both.
+func TestDecisionInboxItemToDTO_HeldAutomation(t *testing.T) {
+	t.Parallel()
+
+	held := decisionInboxItemToDTO(decisioninbox.Item{
+		Kind:         domaindecisioninbox.KindNeedsAttention,
+		Title:        "Nightly triage",
+		AutomationID: "automation-1",
+		HeldModelID:  "anthropic/claude-next-1",
+		HeldReason:   "probe_failed",
+	})
+	if held.HeldModelId == nil || *held.HeldModelId != "anthropic/claude-next-1" || held.HeldReason == nil || *held.HeldReason != "probe_failed" {
+		t.Errorf("held row: heldModelId %v heldReason %v, want anthropic/claude-next-1 and probe_failed", held.HeldModelId, held.HeldReason)
+	}
+
+	paused := decisionInboxItemToDTO(decisioninbox.Item{
+		Kind:            domaindecisioninbox.KindNeedsAttention,
+		Title:           "Weekly digest",
+		AutomationID:    "automation-2",
+		ArtifactSummary: "three strikes",
+	})
+	if paused.HeldModelId != nil || paused.HeldReason != nil {
+		t.Errorf("auto-paused row: heldModelId %v heldReason %v, want both null", paused.HeldModelId, paused.HeldReason)
+	}
+}

@@ -1185,6 +1185,27 @@ type Automation struct {
 	// EnvVars corresponds to the JSON schema field "envVars".
 	EnvVars []AutomationEnvVarElem `json:"envVars" yaml:"envVars" mapstructure:"envVars"`
 
+	// Set while this automation's launches are held (technical plan §45.3 and §3.5):
+	// the model its runs would name -- modelId, or the runtime's default when it is
+	// null -- is a model added in Settings that is not active at the pin of the
+	// replica that read it. While held, its invocations wait unlaunched -- no run, no
+	// failed run, no strike -- and its cron trigger fires nothing; once the model is
+	// active again the held invocations launch oldest first, and a cron occurrence
+	// missed meanwhile fires at most once within the catch-up window. This is the
+	// model the hold read; null when nothing is held. One spell of holding is told
+	// once: a needs_attention row of the decision inbox, for the automation's creator
+	// and for administrators (DecisionInboxItem.heldModelId), that stays until the
+	// spell ends; a later spell is a new row.
+	HeldModelId AutomationHeldModelId `json:"heldModelId" yaml:"heldModelId" mapstructure:"heldModelId"`
+
+	// Why heldModelId is not active, set exactly when heldModelId is: the model's
+	// status reason, as AddedModel.inactiveReason names it (probe_pending,
+	// probe_running, runtime_changed, probe_failed, probe_inconclusive,
+	// default_removed, awaiting_confirmation, unpriced, superseded, retired; an open
+	// list a later release may add to), kept current while the hold lasts. Null when
+	// nothing is held.
+	HeldReason AutomationHeldReason `json:"heldReason" yaml:"heldReason" mapstructure:"heldReason"`
+
 	// Id corresponds to the JSON schema field "id".
 	Id string `json:"id" yaml:"id" mapstructure:"id"`
 
@@ -1195,6 +1216,23 @@ type Automation struct {
 	// automation_invocation_status, excluding 'pending' (a closed invocation is never
 	// pending). Null until lastRunAt is first set.
 	LastRunStatus *AutomationLastRunStatus `json:"lastRunStatus" yaml:"lastRunStatus" mapstructure:"lastRunStatus"`
+
+	// The model every run of this automation names on its first turn (technical plan
+	// §45.3, automations.model_id), "<provider>/<model id>" as a turn names it. Null
+	// means the runtime's default model (for pi, the deployment's
+	// NARVI_PI_DEFAULT_MODEL), as for every automation created before this field
+	// existed. Set at creation (CreateAutomationRequest.modelId) and changed only
+	// through PUT /api/automations/{automationID}/model (SetAutomationModelRequest),
+	// from the next launch; a session already created keeps the model its turns
+	// recorded. Each is checked against the automation's runtime as a session's model
+	// is, and so is the model when the runtime changes (PUT
+	// /api/automations/{automationID}/runtime): a model the runtime's catalogue does
+	// not list (and no model added in Settings under that name), one added in
+	// Settings that is not active at the answering replica's pin, or one of a
+	// provider the runtime does not run is refused with 422 naming why. A launch
+	// whose model is a model added in Settings that is not active is held, never
+	// failed: no run, no strike (heldModelId).
+	ModelId AutomationModelId `json:"modelId" yaml:"modelId" mapstructure:"modelId"`
 
 	// Name corresponds to the JSON schema field "name".
 	Name string `json:"name" yaml:"name" mapstructure:"name"`
@@ -1226,10 +1264,11 @@ type Automation struct {
 	// runtime is one this release knows and this deployment offers, that it declares
 	// what the run needs, and that it can run the model the run will use with the
 	// credentials its target repository resolves; a refusal is a failed run with no
-	// session (AutomationRun.failureReason), counted as one strike. An automation
-	// created before migration 000193 reads as opencode, the runtime its runs
-	// launched on. A pattern, not an enum, as Session.runtime; this release's
-	// runtimes are opencode and pi.
+	// session (AutomationRun.failureReason), counted as one strike. A model added in
+	// Settings that is not active is not refused there: the launch is held, with no
+	// run and no strike (heldModelId). An automation created before migration 000193
+	// reads as opencode, the runtime its runs launched on. A pattern, not an enum, as
+	// Session.runtime; this release's runtimes are opencode and pi.
 	Runtime string `json:"runtime" yaml:"runtime" mapstructure:"runtime"`
 
 	// Meaningful only when sandboxMockConfigured is true; null means the default
@@ -1341,6 +1380,27 @@ func (j *AutomationEnvVarElem) UnmarshalJSON(value []byte) error {
 	*j = AutomationEnvVarElem(plain)
 	return nil
 }
+
+// Set while this automation's launches are held (technical plan §45.3 and §3.5):
+// the model its runs would name -- modelId, or the runtime's default when it is
+// null -- is a model added in Settings that is not active at the pin of the
+// replica that read it. While held, its invocations wait unlaunched -- no run, no
+// failed run, no strike -- and its cron trigger fires nothing; once the model is
+// active again the held invocations launch oldest first, and a cron occurrence
+// missed meanwhile fires at most once within the catch-up window. This is the
+// model the hold read; null when nothing is held. One spell of holding is told
+// once: a needs_attention row of the decision inbox, for the automation's creator
+// and for administrators (DecisionInboxItem.heldModelId), that stays until the
+// spell ends; a later spell is a new row.
+type AutomationHeldModelId *string
+
+// Why heldModelId is not active, set exactly when heldModelId is: the model's
+// status reason, as AddedModel.inactiveReason names it (probe_pending,
+// probe_running, runtime_changed, probe_failed, probe_inconclusive,
+// default_removed, awaiting_confirmation, unpriced, superseded, retired; an open
+// list a later release may add to), kept current while the hold lasts. Null when
+// nothing is held.
+type AutomationHeldReason *string
 
 // One automation_invocations row's own REST wire shape
 // (migrations/000052_automation_invocations.up.sql, §3.5/§8.4), WITH its own runs
@@ -1486,6 +1546,23 @@ func (j *AutomationLastRunStatus) UnmarshalJSON(value []byte) error {
 	*j = AutomationLastRunStatus(v)
 	return nil
 }
+
+// The model every run of this automation names on its first turn (technical plan
+// §45.3, automations.model_id), "<provider>/<model id>" as a turn names it. Null
+// means the runtime's default model (for pi, the deployment's
+// NARVI_PI_DEFAULT_MODEL), as for every automation created before this field
+// existed. Set at creation (CreateAutomationRequest.modelId) and changed only
+// through PUT /api/automations/{automationID}/model (SetAutomationModelRequest),
+// from the next launch; a session already created keeps the model its turns
+// recorded. Each is checked against the automation's runtime as a session's model
+// is, and so is the model when the runtime changes (PUT
+// /api/automations/{automationID}/runtime): a model the runtime's catalogue does
+// not list (and no model added in Settings under that name), one added in Settings
+// that is not active at the answering replica's pin, or one of a provider the
+// runtime does not run is refused with 422 naming why. A launch whose model is a
+// model added in Settings that is not active is held, never failed: no run, no
+// strike (heldModelId).
+type AutomationModelId *string
 
 type AutomationPrompt *string
 
@@ -1877,6 +1954,12 @@ func (j *Automation) UnmarshalJSON(value []byte) error {
 	if _, ok := raw["envVars"]; raw != nil && !ok {
 		return fmt.Errorf("field envVars in Automation: required")
 	}
+	if _, ok := raw["heldModelId"]; raw != nil && !ok {
+		return fmt.Errorf("field heldModelId in Automation: required")
+	}
+	if _, ok := raw["heldReason"]; raw != nil && !ok {
+		return fmt.Errorf("field heldReason in Automation: required")
+	}
 	if _, ok := raw["id"]; raw != nil && !ok {
 		return fmt.Errorf("field id in Automation: required")
 	}
@@ -1885,6 +1968,9 @@ func (j *Automation) UnmarshalJSON(value []byte) error {
 	}
 	if _, ok := raw["lastRunStatus"]; raw != nil && !ok {
 		return fmt.Errorf("field lastRunStatus in Automation: required")
+	}
+	if _, ok := raw["modelId"]; raw != nil && !ok {
+		return fmt.Errorf("field modelId in Automation: required")
 	}
 	if _, ok := raw["name"]; raw != nil && !ok {
 		return fmt.Errorf("field name in Automation: required")
@@ -3136,6 +3222,17 @@ type CreateAutomationRequest struct {
 	// Optional -- absent/empty means no per-automation env vars.
 	EnvVars []AutomationEnvVarElem `json:"envVars,omitempty,omitzero" yaml:"envVars,omitempty" mapstructure:"envVars,omitempty"`
 
+	// Optional (technical plan §45.3): the model every run of the automation names on
+	// its first turn (Automation.modelId), "<provider>/<model id>" as a turn names
+	// it. Absent means the runtime's default model. Naming one needs no more than
+	// creating the automation does. Checked against the automation's runtime as a
+	// session's modelId is, with no credential read: a model the runtime's catalogue
+	// does not list (and no model added in Settings under that name), one added in
+	// Settings that is not active at the answering replica's pin, or one of a
+	// provider the runtime does not run is refused with 422 naming why, and nothing
+	// is written.
+	ModelId *string `json:"modelId,omitempty,omitzero" yaml:"modelId,omitempty" mapstructure:"modelId,omitempty"`
+
 	// Name corresponds to the JSON schema field "name".
 	Name string `json:"name" yaml:"name" mapstructure:"name"`
 
@@ -3154,10 +3251,11 @@ type CreateAutomationRequest struct {
 	// written and whether or not this deployment offers that runtime. A runtime this
 	// release does not know, or one this deployment does not offer (pi while
 	// NARVI_PI_DEFAULT_MODEL is unset), is refused with 422, as is one that does not
-	// declare what every run needs or cannot run the runtime's default model (its
-	// catalogue does not list it, or it does not run its provider). Nothing is
-	// written on any refusal. A pattern, not an enum, as Session.runtime; this
-	// release's runtimes are opencode and pi.
+	// declare what every run needs or cannot run the automation's model (modelId, or
+	// the runtime's default model when it is absent: its catalogue does not list it,
+	// it is a model added in Settings that is not active, or the runtime does not run
+	// its provider). Nothing is written on any refusal. A pattern, not an enum, as
+	// Session.runtime; this release's runtimes are opencode and pi.
 	Runtime *string `json:"runtime,omitempty,omitzero" yaml:"runtime,omitempty" mapstructure:"runtime,omitempty"`
 
 	// Optional, like CreateSessionRequest.mockConfig -- presence (even as {}) means
@@ -3247,6 +3345,9 @@ func (j *CreateAutomationRequest) UnmarshalJSON(value []byte) error {
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
+	}
+	if plain.ModelId != nil && utf8.RuneCountInString(string(*plain.ModelId)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "modelId", 1)
 	}
 	if utf8.RuneCountInString(string(plain.Name)) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "name", 1)
@@ -4544,7 +4645,8 @@ type DecisionInboxItem struct {
 	// The automation's own last deterministic run summary (§8.4).
 	ArtifactSummary DecisionInboxItemArtifactSummary `json:"artifactSummary" yaml:"artifactSummary" mapstructure:"artifactSummary"`
 
-	// kind=needs_attention, an auto-paused automation, only.
+	// kind=needs_attention, an auto-paused automation or a held one (heldModelId
+	// set), only.
 	AutomationId DecisionInboxItemAutomationId `json:"automationId" yaml:"automationId" mapstructure:"automationId"`
 
 	// Set for any PR-shaped row, exactly like repoFullName above (this field,
@@ -4634,6 +4736,18 @@ type DecisionInboxItem struct {
 	// read.
 	HeldByFreeze bool `json:"heldByFreeze" yaml:"heldByFreeze" mapstructure:"heldByFreeze"`
 
+	// kind=needs_attention, a held automation (automationId set), only: the model its
+	// runs would name, a model added in Settings that is not active, so its launches
+	// are held -- no run, no strike -- until the model is active again
+	// (Automation.heldModelId). Shown to the automation's creator and to
+	// administrators, once per spell of holding: the row stays while the spell lasts
+	// and leaves when it ends. Null on every other row.
+	HeldModelId DecisionInboxItemHeldModelId `json:"heldModelId" yaml:"heldModelId" mapstructure:"heldModelId"`
+
+	// Why heldModelId is not active (Automation.heldReason), set exactly when
+	// heldModelId is; null on every other row.
+	HeldReason DecisionInboxItemHeldReason `json:"heldReason" yaml:"heldReason" mapstructure:"heldReason"`
+
 	// HtmlUrl corresponds to the JSON schema field "htmlUrl".
 	HtmlUrl DecisionInboxItemHtmlUrl `json:"htmlUrl" yaml:"htmlUrl" mapstructure:"htmlUrl"`
 
@@ -4656,8 +4770,10 @@ type DecisionInboxItem struct {
 	IsRelease DecisionInboxItemIsRelease `json:"isRelease" yaml:"isRelease" mapstructure:"isRelease"`
 
 	// Matches internal/domain/decisioninbox.Kind's own four values exactly (§16.1).
-	// needs_attention is only ever present for an admin caller (§16.1's own
-	// parenthetical) -- enforced server-side, never a client-side filter.
+	// needs_attention is present for an admin caller (§16.1's own parenthetical), and
+	// for any other caller only as a held automation that caller created
+	// (heldModelId, technical plan §45.3) -- enforced server-side, never a
+	// client-side filter.
 	Kind DecisionInboxItemKind `json:"kind" yaml:"kind" mapstructure:"kind"`
 
 	// LastError corresponds to the JSON schema field "lastError".
@@ -4844,7 +4960,8 @@ type DecisionInboxItemAggregateReviewTriggered *bool
 // The automation's own last deterministic run summary (§8.4).
 type DecisionInboxItemArtifactSummary *string
 
-// kind=needs_attention, an auto-paused automation, only.
+// kind=needs_attention, an auto-paused automation or a held one (heldModelId set),
+// only.
 type DecisionInboxItemAutomationId *string
 
 // Set for any PR-shaped row, exactly like repoFullName above (this field,
@@ -4939,6 +5056,18 @@ type DecisionInboxItemHasChangesRequested *bool
 // taken -- what a Merge click must still match server-side at click time (§16.2,
 // §5.2).
 type DecisionInboxItemHeadSha *string
+
+// kind=needs_attention, a held automation (automationId set), only: the model its
+// runs would name, a model added in Settings that is not active, so its launches
+// are held -- no run, no strike -- until the model is active again
+// (Automation.heldModelId). Shown to the automation's creator and to
+// administrators, once per spell of holding: the row stays while the spell lasts
+// and leaves when it ends. Null on every other row.
+type DecisionInboxItemHeldModelId *string
+
+// Why heldModelId is not active (Automation.heldReason), set exactly when
+// heldModelId is; null on every other row.
+type DecisionInboxItemHeldReason *string
 
 type DecisionInboxItemHtmlUrl *string
 
@@ -5187,6 +5316,12 @@ func (j *DecisionInboxItem) UnmarshalJSON(value []byte) error {
 	}
 	if _, ok := raw["heldByFreeze"]; raw != nil && !ok {
 		return fmt.Errorf("field heldByFreeze in DecisionInboxItem: required")
+	}
+	if _, ok := raw["heldModelId"]; raw != nil && !ok {
+		return fmt.Errorf("field heldModelId in DecisionInboxItem: required")
+	}
+	if _, ok := raw["heldReason"]; raw != nil && !ok {
+		return fmt.Errorf("field heldReason in DecisionInboxItem: required")
 	}
 	if _, ok := raw["htmlUrl"]; raw != nil && !ok {
 		return fmt.Errorf("field htmlUrl in DecisionInboxItem: required")
@@ -16511,6 +16646,49 @@ func (j *SetAddedModelDefaultRequest) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// Request body for PUT /api/automations/{automationID}/model (technical plan
+// §45.3): sets the model every run of an automation names on its first turn, from
+// its next launch; a session already created, running or not, keeps the model its
+// turns recorded. Gated by authz.ActionManageAutomations (admin or maintainer).
+// The model is checked against the automation's runtime as a session's model is,
+// with no credential read: a model the runtime's catalogue does not list (and no
+// model added in Settings under that name), one added in Settings that is not
+// active at the answering replica's pin, or one of a provider the runtime does not
+// run is refused with 422 naming why; 404 when the automation does not exist.
+// Nothing is written on any refusal; otherwise the change and its
+// automation_model.set audit row, naming the previous and the new model (null for
+// the runtime's default), commit together, and the route answers the automation
+// (Automation).
+type SetAutomationModelRequest struct {
+	// The model, "<provider>/<model id>" as a turn names it, or null to return to the
+	// runtime's default model. Required: naming null is how an automation returns to
+	// the default.
+	ModelId SetAutomationModelRequestModelId `json:"modelId" yaml:"modelId" mapstructure:"modelId"`
+}
+
+// The model, "<provider>/<model id>" as a turn names it, or null to return to the
+// runtime's default model. Required: naming null is how an automation returns to
+// the default.
+type SetAutomationModelRequestModelId *string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SetAutomationModelRequest) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["modelId"]; raw != nil && !ok {
+		return fmt.Errorf("field modelId in SetAutomationModelRequest: required")
+	}
+	type Plain SetAutomationModelRequest
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = SetAutomationModelRequest(plain)
+	return nil
+}
+
 // Response body for GET /api/admin/shadow-compare ('s own 'shadow-comparison
 // tooling for review' deliverable, reusing §9.4/§18.5's shadow-mode discipline:
 // 'the same mechanism is used again for every future model swap'). §29 has no
@@ -17988,9 +18166,12 @@ func (j *UpdateAutoRetriggerReviewToggleRequest) UnmarshalJSON(value []byte) err
 // administrator's act on top of it (authz.ActionChooseAgentRuntime): any other
 // role is refused with 403 naming the runtime, before the runtime is resolved. A
 // runtime this release does not know, one this deployment does not offer, or one
-// that does not declare what every run needs or cannot run its default model is
-// refused with 422. Nothing is written on any refusal; otherwise the change and
-// its automation_runtime.set audit row, naming the previous and the new runtime,
+// that does not declare what every run needs is refused with 422, before the
+// automation is read; one that cannot run the automation's model
+// (Automation.modelId, or the runtime's default model when it names none) is
+// refused with 422 once the automation is found, so an absent automation answers
+// 404 first. Nothing is written on any refusal; otherwise the change and its
+// automation_runtime.set audit row, naming the previous and the new runtime,
 // commit together, and the route answers the automation (Automation).
 type UpdateAutomationRuntimeRequest struct {
 	// The runtime to launch on, required: naming the deployment's default is how an

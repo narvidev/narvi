@@ -61,6 +61,9 @@ function automation(id: string, name: string, runtime: string): Automation {
     creatorUnauthorizedSince: null,
     sessionSpendCapUsd: null,
     runtime,
+    modelId: null,
+    heldModelId: null,
+    heldReason: null,
   }
 }
 

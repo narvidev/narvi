@@ -3024,7 +3024,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// automation, exactly like pause/resume above.
 	router.Route("/api/automations", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
-		r.Post("/", httpapi.CreateAutomation(automationStore))
+		r.Post("/", httpapi.CreateAutomation(automationStore, sessionStore))
 		r.Get("/", httpapi.ListAutomations(automationStore, automationRunStore))
 		r.Get("/{automationID}", httpapi.GetAutomation(automationStore, automationRunStore))
 		// invocations ("automations health/runs table", §12.2 item 4): the
@@ -3050,7 +3050,13 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		// only) to name one other than the deployment's default, audited
 		// as automation_runtime.set in the write's own transaction; see
 		// httpapi/automationruntime.go.
-		r.Put("/{automationID}/runtime", httpapi.PutAutomationRuntime(pool, automationStore, automationRunStore, auditLogStore))
+		r.Put("/{automationID}/runtime", httpapi.PutAutomationRuntime(pool, automationStore, sessionStore, automationRunStore, auditLogStore))
+		// model (technical plan §45.3): the model the automation's runs
+		// name, from its next launch -- ActionManageAutomations, checked on
+		// the automation's runtime through the session store's model
+		// resolver, audited as automation_model.set in the write's own
+		// transaction; see httpapi/automationmodel.go.
+		r.Put("/{automationID}/model", httpapi.PutAutomationModel(pool, automationStore, sessionStore, automationRunStore, auditLogStore))
 	})
 
 	// /api/agent-runtimes (technical plan §45.3, decision 16): the

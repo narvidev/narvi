@@ -53,6 +53,8 @@ const NOT_A_PR = {
 
 const NOT_OTHER = {
   heldByFreeze: false,
+  heldModelId: null,
+  heldReason: null,
   planId: null,
   planCutKept: null,
   planCutTotal: null,
@@ -196,6 +198,9 @@ export function seedAutomation(nowMs: number): Automation {
     creatorUnauthorizedSince: null,
     sessionSpendCapUsd: 5,
     runtime: 'opencode',
+    modelId: null,
+    heldModelId: null,
+    heldReason: null,
     runHealth: { succeededRuns: 9, terminalRuns: 12 },
   }
 }

@@ -109,7 +109,7 @@ func (s *AutomationStore) Get(ctx context.Context, id pgtype.UUID) (sqlcgen.Auto
 
 // LockForUpdate reads and row-locks the automations row for id -- callers
 // MUST be inside an open transaction (WithTx) and MUST subsequently call
-// ApplyFailureStrike, UpdateSessionSpendCap, UpdateAgentRuntime, or nothing
+// ApplyFailureStrike, UpdateSessionSpendCap, UpdateAgentRuntime, UpdateModel, or nothing
 // before committing/rolling back; see LockAutomationForUpdate's own
 // generated doc comment for the races this lock closes.
 func (s *AutomationStore) LockForUpdate(ctx context.Context, id pgtype.UUID) (sqlcgen.Automation, error) {
@@ -131,6 +131,70 @@ func (s *AutomationStore) UpdateSessionSpendCap(ctx context.Context, id pgtype.U
 		ID:                 id,
 		SessionSpendCapUsd: limit,
 	})
+}
+
+// UpdateModel sets id's model to modelID, from the automation's next
+// launch (technical plan §45.3); nil clears it, so every run names the
+// runtime's default model again. Callers hold LockForUpdate's row lock in
+// the same transaction and have checked the model through the model
+// resolver on the automation's runtime. pgx.ErrNoRows when the automation
+// does not exist.
+func (s *AutomationStore) UpdateModel(ctx context.Context, id pgtype.UUID, modelID *string) (sqlcgen.Automation, error) {
+	return s.q.UpdateAutomationModel(ctx, sqlcgen.UpdateAutomationModelParams{ID: id, ModelID: modelID})
+}
+
+// OpenModelHold opens automationID's model hold (technical plan §45.3,
+// migrations/000202): modelID, not active for reason at pin. It reports
+// whether this call opened the spell; false when one was already open,
+// which it leaves as it is (OpenAutomationModelHold's ON CONFLICT DO
+// NOTHING).
+func (s *AutomationStore) OpenModelHold(ctx context.Context, automationID pgtype.UUID, modelID, reason, pin string) (bool, error) {
+	n, err := s.q.OpenAutomationModelHold(ctx, sqlcgen.OpenAutomationModelHoldParams{AutomationID: automationID, ModelID: modelID, Reason: reason, Pin: pin})
+	return n == 1, err
+}
+
+// ListOpenModelHoldsForRelease returns every open model hold with its
+// automation's runtime and model as they are now, oldest first: the
+// release pass's input.
+func (s *AutomationStore) ListOpenModelHoldsForRelease(ctx context.Context) ([]sqlcgen.ListOpenAutomationModelHoldsForReleaseRow, error) {
+	return s.q.ListOpenAutomationModelHoldsForRelease(ctx)
+}
+
+// ResolveModelHold ends the spell id, whose model now reads active. It
+// reports whether this call resolved it; false when it already was.
+func (s *AutomationStore) ResolveModelHold(ctx context.Context, id pgtype.UUID) (bool, error) {
+	n, err := s.q.ResolveAutomationModelHold(ctx, id)
+	return n == 1, err
+}
+
+// RefreshModelHold records modelID and reason on the open hold id, when
+// they changed during its spell. It reports whether anything was written.
+func (s *AutomationStore) RefreshModelHold(ctx context.Context, id pgtype.UUID, modelID, reason string) (bool, error) {
+	n, err := s.q.RefreshAutomationModelHold(ctx, sqlcgen.RefreshAutomationModelHoldParams{ID: id, ModelID: modelID, Reason: reason})
+	return n == 1, err
+}
+
+// OpenModelHolds returns the open model hold of each automation ids
+// names that has one, keyed by the automation's id (pgtype.UUID.String):
+// an automation's Health on the REST routes.
+func (s *AutomationStore) OpenModelHolds(ctx context.Context, ids []pgtype.UUID) (map[string]sqlcgen.AutomationModelHold, error) {
+	rows, err := s.q.ListOpenAutomationModelHolds(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]sqlcgen.AutomationModelHold, len(rows))
+	for _, row := range rows {
+		out[row.AutomationID.String()] = row
+	}
+	return out, nil
+}
+
+// ListOpenModelHoldsForInbox returns the decision inbox's held
+// automations, oldest spell first, at most limit: every one when
+// createdBy is invalid (an administrator's inbox), those createdBy
+// created otherwise.
+func (s *AutomationStore) ListOpenModelHoldsForInbox(ctx context.Context, createdBy pgtype.UUID, limit int32) ([]sqlcgen.ListOpenAutomationModelHoldsForInboxRow, error) {
+	return s.q.ListOpenAutomationModelHoldsForInbox(ctx, sqlcgen.ListOpenAutomationModelHoldsForInboxParams{CreatedBy: createdBy, RowLimit: limit})
 }
 
 // ApplyFailureStrike records automation.EvaluateFailureStrike's own

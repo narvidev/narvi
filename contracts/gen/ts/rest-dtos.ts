@@ -1446,7 +1446,7 @@ export interface UpdateSessionSpendCapRequest {
   capUsd: number | null;
 }
 /**
- * Request body for PUT /api/automations/{automationID}/runtime (technical plan §45.3, decision 14): sets the agent runtime an automation's runs launch their sessions on, from its next launch; a session already created, running or not, keeps the runtime it recorded. Gated by authz.ActionManageAutomations (admin or maintainer), and naming a runtime other than the deployment's default is an administrator's act on top of it (authz.ActionChooseAgentRuntime): any other role is refused with 403 naming the runtime, before the runtime is resolved. A runtime this release does not know, one this deployment does not offer, or one that does not declare what every run needs or cannot run its default model is refused with 422. Nothing is written on any refusal; otherwise the change and its automation_runtime.set audit row, naming the previous and the new runtime, commit together, and the route answers the automation (Automation).
+ * Request body for PUT /api/automations/{automationID}/runtime (technical plan §45.3, decision 14): sets the agent runtime an automation's runs launch their sessions on, from its next launch; a session already created, running or not, keeps the runtime it recorded. Gated by authz.ActionManageAutomations (admin or maintainer), and naming a runtime other than the deployment's default is an administrator's act on top of it (authz.ActionChooseAgentRuntime): any other role is refused with 403 naming the runtime, before the runtime is resolved. A runtime this release does not know, one this deployment does not offer, or one that does not declare what every run needs is refused with 422, before the automation is read; one that cannot run the automation's model (Automation.modelId, or the runtime's default model when it names none) is refused with 422 once the automation is found, so an absent automation answers 404 first. Nothing is written on any refusal; otherwise the change and its automation_runtime.set audit row, naming the previous and the new runtime, commit together, and the route answers the automation (Automation).
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "UpdateAutomationRuntimeRequest".
@@ -1456,6 +1456,18 @@ export interface UpdateAutomationRuntimeRequest {
    * The runtime to launch on, required: naming the deployment's default is how an automation returns to it, and needs no more than authz.ActionManageAutomations. A pattern, not an enum, as Automation.runtime; this release's runtimes are opencode and pi.
    */
   runtime: string;
+}
+/**
+ * Request body for PUT /api/automations/{automationID}/model (technical plan §45.3): sets the model every run of an automation names on its first turn, from its next launch; a session already created, running or not, keeps the model its turns recorded. Gated by authz.ActionManageAutomations (admin or maintainer). The model is checked against the automation's runtime as a session's model is, with no credential read: a model the runtime's catalogue does not list (and no model added in Settings under that name), one added in Settings that is not active at the answering replica's pin, or one of a provider the runtime does not run is refused with 422 naming why; 404 when the automation does not exist. Nothing is written on any refusal; otherwise the change and its automation_model.set audit row, naming the previous and the new model (null for the runtime's default), commit together, and the route answers the automation (Automation).
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "SetAutomationModelRequest".
+ */
+export interface SetAutomationModelRequest {
+  /**
+   * The model, "<provider>/<model id>" as a turn names it, or null to return to the runtime's default model. Required: naming null is how an automation returns to the default.
+   */
+  modelId: string | null;
 }
 /**
  * GET /api/agent-runtimes's own response body (technical plan §45.3): the agent runtimes the signed-in caller may name when creating an automation (CreateAutomationRequest.runtime) or a session, and the deployment's default, so a form can offer the choice. Readable by every signed-in role. An administrator (authz.ActionChooseAgentRuntime) is told every runtime the deployment offers; anyone else is told the default alone, since only an administrator may name another -- a non-administrator learns nothing more about the offer here than a refused create would tell them.
@@ -1818,9 +1830,21 @@ export interface Automation {
    */
   sessionSpendCapUsd: number | null;
   /**
-   * The agent runtime every run of this automation launches its session on (technical plan §45.3 and §3.5, automations.agent_runtime): the runtime POST /api/automations named (CreateAutomationRequest.runtime, an administrator's choice when it is not the default), and otherwise the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT) at creation -- resolved then and stored, never resolved again at launch, so a later change of the deployment's default moves no automation. Changed only through PUT /api/automations/{automationID}/runtime (UpdateAutomationRuntimeRequest), from the next launch; a session already created keeps the runtime it recorded (Session.runtime). Before each run's session is created, its launch checks the runtime is one this release knows and this deployment offers, that it declares what the run needs, and that it can run the model the run will use with the credentials its target repository resolves; a refusal is a failed run with no session (AutomationRun.failureReason), counted as one strike. An automation created before migration 000193 reads as opencode, the runtime its runs launched on. A pattern, not an enum, as Session.runtime; this release's runtimes are opencode and pi.
+   * The agent runtime every run of this automation launches its session on (technical plan §45.3 and §3.5, automations.agent_runtime): the runtime POST /api/automations named (CreateAutomationRequest.runtime, an administrator's choice when it is not the default), and otherwise the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT) at creation -- resolved then and stored, never resolved again at launch, so a later change of the deployment's default moves no automation. Changed only through PUT /api/automations/{automationID}/runtime (UpdateAutomationRuntimeRequest), from the next launch; a session already created keeps the runtime it recorded (Session.runtime). Before each run's session is created, its launch checks the runtime is one this release knows and this deployment offers, that it declares what the run needs, and that it can run the model the run will use with the credentials its target repository resolves; a refusal is a failed run with no session (AutomationRun.failureReason), counted as one strike. A model added in Settings that is not active is not refused there: the launch is held, with no run and no strike (heldModelId). An automation created before migration 000193 reads as opencode, the runtime its runs launched on. A pattern, not an enum, as Session.runtime; this release's runtimes are opencode and pi.
    */
   runtime: string;
+  /**
+   * The model every run of this automation names on its first turn (technical plan §45.3, automations.model_id), "<provider>/<model id>" as a turn names it. Null means the runtime's default model (for pi, the deployment's NARVI_PI_DEFAULT_MODEL), as for every automation created before this field existed. Set at creation (CreateAutomationRequest.modelId) and changed only through PUT /api/automations/{automationID}/model (SetAutomationModelRequest), from the next launch; a session already created keeps the model its turns recorded. Each is checked against the automation's runtime as a session's model is, and so is the model when the runtime changes (PUT /api/automations/{automationID}/runtime): a model the runtime's catalogue does not list (and no model added in Settings under that name), one added in Settings that is not active at the answering replica's pin, or one of a provider the runtime does not run is refused with 422 naming why. A launch whose model is a model added in Settings that is not active is held, never failed: no run, no strike (heldModelId).
+   */
+  modelId: string | null;
+  /**
+   * Set while this automation's launches are held (technical plan §45.3 and §3.5): the model its runs would name -- modelId, or the runtime's default when it is null -- is a model added in Settings that is not active at the pin of the replica that read it. While held, its invocations wait unlaunched -- no run, no failed run, no strike -- and its cron trigger fires nothing; once the model is active again the held invocations launch oldest first, and a cron occurrence missed meanwhile fires at most once within the catch-up window. This is the model the hold read; null when nothing is held. One spell of holding is told once: a needs_attention row of the decision inbox, for the automation's creator and for administrators (DecisionInboxItem.heldModelId), that stays until the spell ends; a later spell is a new row.
+   */
+  heldModelId: string | null;
+  /**
+   * Why heldModelId is not active, set exactly when heldModelId is: the model's status reason, as AddedModel.inactiveReason names it (probe_pending, probe_running, runtime_changed, probe_failed, probe_inconclusive, default_removed, awaiting_confirmation, unpriced, superseded, retired; an open list a later release may add to), kept current while the hold lasts. Null when nothing is held.
+   */
+  heldReason: string | null;
   /**
    * §12.2 item 4's own health-column success ratio ("12/12 ok", "47/48 ok") -- an ALL-TIME count over automation_runs (postgres.AutomationRunStore.ListRunHealth), computed fresh on every read, never a persisted counter. Null when this automation has never had a terminal (succeeded/failed) run -- an honest "no runs yet", never a fabricated 0/0.
    */
@@ -1870,9 +1894,13 @@ export interface CreateAutomationRequest {
    */
   envVars?: AutomationEnvVarElem[];
   /**
-   * Optional (technical plan §45.3). The agent runtime every run of the automation launches its session on, resolved here and stored (Automation.runtime). Absent means the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT) as it is now; naming the default is the same choice, and either needs no more than creating the automation does. Naming any other runtime is an administrator's act: any other role is refused with 403 naming the runtime, before anything is written and whether or not this deployment offers that runtime. A runtime this release does not know, or one this deployment does not offer (pi while NARVI_PI_DEFAULT_MODEL is unset), is refused with 422, as is one that does not declare what every run needs or cannot run the runtime's default model (its catalogue does not list it, or it does not run its provider). Nothing is written on any refusal. A pattern, not an enum, as Session.runtime; this release's runtimes are opencode and pi.
+   * Optional (technical plan §45.3). The agent runtime every run of the automation launches its session on, resolved here and stored (Automation.runtime). Absent means the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT) as it is now; naming the default is the same choice, and either needs no more than creating the automation does. Naming any other runtime is an administrator's act: any other role is refused with 403 naming the runtime, before anything is written and whether or not this deployment offers that runtime. A runtime this release does not know, or one this deployment does not offer (pi while NARVI_PI_DEFAULT_MODEL is unset), is refused with 422, as is one that does not declare what every run needs or cannot run the automation's model (modelId, or the runtime's default model when it is absent: its catalogue does not list it, it is a model added in Settings that is not active, or the runtime does not run its provider). Nothing is written on any refusal. A pattern, not an enum, as Session.runtime; this release's runtimes are opencode and pi.
    */
   runtime?: string;
+  /**
+   * Optional (technical plan §45.3): the model every run of the automation names on its first turn (Automation.modelId), "<provider>/<model id>" as a turn names it. Absent means the runtime's default model. Naming one needs no more than creating the automation does. Checked against the automation's runtime as a session's modelId is, with no credential read: a model the runtime's catalogue does not list (and no model added in Settings under that name), one added in Settings that is not active at the answering replica's pin, or one of a provider the runtime does not run is refused with 422 naming why, and nothing is written.
+   */
+  modelId?: string;
 }
 /**
  * 201 response body for POST /api/automations.
@@ -2983,7 +3011,7 @@ export interface ShadowComparisonTurn {
  */
 export interface DecisionInboxItem {
   /**
-   * Matches internal/domain/decisioninbox.Kind's own four values exactly (§16.1). needs_attention is only ever present for an admin caller (§16.1's own parenthetical) -- enforced server-side, never a client-side filter.
+   * Matches internal/domain/decisioninbox.Kind's own four values exactly (§16.1). needs_attention is present for an admin caller (§16.1's own parenthetical), and for any other caller only as a held automation that caller created (heldModelId, technical plan §45.3) -- enforced server-side, never a client-side filter.
    */
   kind: 'ready_to_merge' | 'needs_review' | 'awaiting_approval' | 'needs_attention';
   /**
@@ -3130,7 +3158,7 @@ export interface DecisionInboxItem {
    */
   failureReason: string | null;
   /**
-   * kind=needs_attention, an auto-paused automation, only.
+   * kind=needs_attention, an auto-paused automation or a held one (heldModelId set), only.
    */
   automationId: string | null;
   /**
@@ -3143,6 +3171,14 @@ export interface DecisionInboxItem {
   outboxId: string | null;
   outboxKind: string | null;
   lastError: string | null;
+  /**
+   * kind=needs_attention, a held automation (automationId set), only: the model its runs would name, a model added in Settings that is not active, so its launches are held -- no run, no strike -- until the model is active again (Automation.heldModelId). Shown to the automation's creator and to administrators, once per spell of holding: the row stays while the spell lasts and leaves when it ends. Null on every other row.
+   */
+  heldModelId: string | null;
+  /**
+   * Why heldModelId is not active (Automation.heldReason), set exactly when heldModelId is; null on every other row.
+   */
+  heldReason: string | null;
 }
 /**
  * GET /api/decision-inbox's own response body (§16.2/§16.3 -- Phase 5 half: read model + endpoints; the UI is Phase 7).

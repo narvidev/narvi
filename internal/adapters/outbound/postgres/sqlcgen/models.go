@@ -1792,6 +1792,7 @@ type Automation struct {
 	CreatorUnauthorizedSince pgtype.Timestamptz          `json:"creator_unauthorized_since"`
 	SessionSpendCapUsd       pgtype.Numeric              `json:"session_spend_cap_usd"`
 	AgentRuntime             string                      `json:"agent_runtime"`
+	ModelID                  *string                     `json:"model_id"`
 }
 
 type AutomationInvocation struct {
@@ -1806,6 +1807,16 @@ type AutomationInvocation struct {
 	CreatedAt        pgtype.Timestamptz         `json:"created_at"`
 	SourceProvider   *string                    `json:"source_provider"`
 	SourceDeliveryID *string                    `json:"source_delivery_id"`
+}
+
+type AutomationModelHold struct {
+	ID           pgtype.UUID        `json:"id"`
+	AutomationID pgtype.UUID        `json:"automation_id"`
+	ModelID      string             `json:"model_id"`
+	Reason       string             `json:"reason"`
+	Pin          string             `json:"pin"`
+	OpenedAt     pgtype.Timestamptz `json:"opened_at"`
+	ResolvedAt   pgtype.Timestamptz `json:"resolved_at"`
 }
 
 type AutomationRun struct {

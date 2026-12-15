@@ -1,0 +1,23 @@
+-- Reverses the automation_model_holds up: drops the automation_model_holds
+-- table and automations.model_id. EVERY SPELL AND EVERY AUTOMATION'S MODEL
+-- IS LOST: each automation runs on its runtime's default model again, and
+-- an invocation a hold kept waiting fans out at the next tick of a binary
+-- that carries no hold. The model changes stay in audit_log
+-- (automation_model.set).
+--
+-- RUN IT WITH THE CONTROL PLANE SCALED TO ZERO, then deploy a binary
+-- without this version. Do not run it against live pods of a binary that
+-- carries it: every query of that binary that returns a whole automation
+-- row names the dropped column (sqlc writes each SELECT * and RETURNING *
+-- out as a column list), so each fails with SQLSTATE 42703 and no
+-- automation is read, created or fanned out until the older binary
+-- replaces the pod; and a pod that restarts first applies this version
+-- again at boot.
+--
+-- Locks: the table's drop takes its referenced table's (automations) lock,
+-- and the column drop ACCESS EXCLUSIVE on automations, for the file's one
+-- implicit transaction: an instant once granted, no rewrite, no scan.
+--
+-- Guarded: IF EXISTS, so it also runs when they are already gone.
+DROP TABLE IF EXISTS automation_model_holds;
+ALTER TABLE automations DROP COLUMN IF EXISTS model_id;

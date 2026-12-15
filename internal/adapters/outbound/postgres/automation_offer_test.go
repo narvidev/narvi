@@ -127,11 +127,16 @@ func (s *automationInsertScan) check(fset *token.FileSet, rel string, file *ast.
 
 // callsCreateAutomationQuery reports whether call is the sqlc
 // CreateAutomation query: a method of that name called with a context and
-// its params. httpapi.CreateAutomation, the handler constructor, takes
-// one argument and is not it.
+// its params. httpapi.CreateAutomation, the handler constructor, is not
+// it: it takes the automation and session stores, two arguments too, so
+// it is told apart by its package qualifier.
 func callsCreateAutomationQuery(call *ast.CallExpr) bool {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
-	return ok && sel.Sel.Name == "CreateAutomation" && len(call.Args) == 2
+	if !ok || sel.Sel.Name != "CreateAutomation" || len(call.Args) != 2 {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	return !ok || pkg.Name != "httpapi"
 }
 
 // TestEveryAutomationInsertRecordsTheDeploymentsRuntime: no non-test file
