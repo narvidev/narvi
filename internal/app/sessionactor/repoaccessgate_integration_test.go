@@ -736,7 +736,7 @@ func TestRepoAccessGate_RepeatedIndeterminateFailures_CircuitBreakerSkipsFurther
 	creator := createTestUserWithGitHubToken(ctx, t, pool, "gh-fake-token-breaker")
 	repoURL := "https://github.com/acme/outage-repo.git"
 
-	sourceControl := &fakeSourceControl{accessErr: errors.New("simulated sustained outage")}
+	sourceControl := &fakeSourceControl{accessErr: fmt.Errorf("simulated sustained outage: %w", ports.ErrCodeHostUnavailable)}
 	provider := &fakeSpawnProvider{nextRef: ports.SandboxRef{ProviderID: "provider-breaker"}}
 	r := newImageBuildTestRegistry(t, ctx, pool, provider, sourceControl)
 	t.Cleanup(func() { _ = r.Shutdown() })

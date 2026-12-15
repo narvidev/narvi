@@ -42,6 +42,10 @@ func TestRepoPermissions(t *testing.T) {
 			want: ports.RepoPermissions{Pull: true}, wantAccess: true},
 		{name: "404", status: http.StatusNotFound,
 			body: `{"message":"Not Found"}`},
+		{name: "410", status: http.StatusGone,
+			body: `{"message":"Repository access blocked"}`},
+		{name: "451", status: http.StatusUnavailableForLegalReasons,
+			body: `{"message":"Repository access blocked"}`},
 		{name: "403 that is not a rate limit", status: http.StatusForbidden,
 			body: `{"message":"Resource protected by organization SAML enforcement."}`},
 		{name: "403 rate limited", status: http.StatusForbidden,
@@ -52,14 +56,24 @@ func TestRepoPermissions(t *testing.T) {
 			headers: map[string]string{"Retry-After": "60"},
 			body:    `{"message":"You have exceeded a secondary rate limit."}`,
 			wantErr: true, wantErrIs: ports.ErrRateLimited},
+		{name: "429", status: http.StatusTooManyRequests,
+			headers: map[string]string{"Retry-After": "30"},
+			body:    `{"message":"Too many requests"}`,
+			wantErr: true, wantErrIs: ports.ErrRateLimited},
 		{name: "401", status: http.StatusUnauthorized,
 			body:    `{"message":"Bad credentials"}`,
 			wantErr: true, wantErrIs: ports.ErrAuthenticationFailed},
 		{name: "500", status: http.StatusInternalServerError,
 			body:    `{"message":"Server Error"}`,
-			wantErr: true},
+			wantErr: true, wantErrIs: ports.ErrCodeHostUnavailable},
 		{name: "502", status: http.StatusBadGateway,
 			body:    ``,
+			wantErr: true, wantErrIs: ports.ErrCodeHostUnavailable},
+		{name: "414: an answer about the request alone", status: http.StatusRequestURITooLong,
+			body:    ``,
+			wantErr: true},
+		{name: "422: an answer about the request alone", status: http.StatusUnprocessableEntity,
+			body:    `{"message":"Validation Failed"}`,
 			wantErr: true},
 	}
 	for _, tc := range tests {
@@ -92,7 +106,7 @@ func TestRepoPermissions(t *testing.T) {
 				if tc.wantErrIs != nil && !errors.Is(err, tc.wantErrIs) {
 					t.Fatalf("RepoPermissions error = %v, want one wrapping %v", err, tc.wantErrIs)
 				}
-				for _, never := range []error{ports.ErrRateLimited, ports.ErrAuthenticationFailed, ports.ErrPermissionDenied} {
+				for _, never := range []error{ports.ErrRateLimited, ports.ErrAuthenticationFailed, ports.ErrPermissionDenied, ports.ErrCodeHostUnavailable} {
 					if never != tc.wantErrIs && errors.Is(err, never) {
 						t.Fatalf("RepoPermissions error = %v also wraps %v", err, never)
 					}
@@ -152,5 +166,27 @@ func TestRepoPermissions_FollowsARenamedRepositorysRedirect(t *testing.T) {
 	}
 	if redirectedAuth != "Bearer gho_person" {
 		t.Fatalf("redirected request carried Authorization %q, want the person's token", redirectedAuth)
+	}
+}
+
+// TestRepoPermissions_NoAnswerReadIsTheCodeHostsOwnFailure pins the one
+// error RepoPermissions reports without any answer from GitHub: a request
+// that never completed (here, a server that is gone) is
+// ports.ErrCodeHostUnavailable, and CheckRepoAccess is (false, err).
+func TestRepoPermissions_NoAnswerReadIsTheCodeHostsOwnFailure(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	url := server.URL
+	server.Close()
+	adapter := githubapi.New(&http.Client{}, url)
+	spec := ports.CheckRepoAccessSpec{Owner: "acme", Repo: "widgets", Token: "gho_person"}
+
+	got, err := adapter.RepoPermissions(context.Background(), spec)
+	if !errors.Is(err, ports.ErrCodeHostUnavailable) || got != (ports.RepoPermissions{}) {
+		t.Fatalf("RepoPermissions = %+v, %v; want the zero value and ErrCodeHostUnavailable", got, err)
+	}
+	if access, err := adapter.CheckRepoAccess(context.Background(), spec); access || err == nil {
+		t.Fatalf("CheckRepoAccess = (%v, %v), want (false, an error)", access, err)
 	}
 }

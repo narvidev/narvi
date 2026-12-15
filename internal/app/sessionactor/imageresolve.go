@@ -127,8 +127,8 @@
 // served the baked clone on a later respawn -- the staleness class
 // CheckCreatorGuard (githubtoken.go) closes for every other creator-token
 // consumer. And sessions from every other source (Slack, Linear, a GitHub
-// mention, an automation, a child session) are created without that check
-// at all, on their ingress' own synchronous, Postgres-only path, which
+// mention, an automation, a child session, a model probe) are created
+// without that check at all, on their ingress' own synchronous, Postgres-only path, which
 // has no place for an outbound GitHub call; this hook point is where it
 // runs for them.
 //
@@ -176,9 +176,9 @@
 //     /api/sessions checks it for a session the web or the MCP tool
 //     creates (this file's "# Where this gate lives" above), and every
 //     other source names its repositories itself.
-//   - the code host fails to answer the question at all (network timeout,
-//     GitHub 5xx, a rate limit, any transport error), or the reader's
-//     breaker is open: ALSO denied for this one spawn -- but this is the
+//   - the code host gives no answer about the repository (it is
+//     unreachable or times out, a 5xx, a rate limit, any other answer
+//     about the request alone), or the reader's breaker is open: ALSO denied for this one spawn -- but this is the
 //     outcome ports.SourceControl.RepoPermissions' own doc comment says a
 //     caller must never treat as a definitive, cacheable "no" (see
 //     repoAccessAllowedForSpawn's own handling below): it is logged as an
@@ -821,8 +821,9 @@ func (a *Actor) repoAccessAllowedForSpawn(ctx context.Context, plan *spawnPlan, 
 				a.logger.Warn("sessionactor: resolve image: repo-access gate: no SourceControl configured; denying warm-boot")
 				return false, imagedecision.ReasonRepoAccessNoSourceControl
 			}
-			// Indeterminate: the code host did not answer (network/timeout/
-			// 5xx, or a rate-limited 403), never a definitive "no". Logged
+			// Indeterminate: no answer about the repository (the code
+			// host's own failure, a rate limit, an answer about the request
+			// alone), never a definitive "no". Logged
 			// distinctly from an explicit denial below -- an operator must be
 			// able to tell "this user was denied access to this repo" apart
 			// from "the SCM API was down" -- and never cached by the reader:

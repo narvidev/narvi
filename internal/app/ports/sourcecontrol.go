@@ -1102,15 +1102,20 @@ type SourceControl interface {
 	//     answered the repository to this token; p is that answer's own
 	//     push permission.
 	//   - (RepoPermissions{}, nil): definitively unreadable with this token
-	//     (a 404, or a 403 that is not a rate limit) -- an answer, not a
-	//     failure.
+	//     (a 404, a 410, a 451, or a 403 that is not a rate limit) -- an
+	//     answer, not a failure.
 	//   - an error whose chain holds ErrAuthenticationFailed: the code
 	//     host refused the token itself (a 401). An answer about the
 	//     token, never about the repository.
 	//   - an error whose chain holds ErrRateLimited: the code host
-	//     declined to answer this token for now. Not an answer.
-	//   - any other error: the question could not be answered (network,
-	//     timeout, 5xx). Not an answer.
+	//     declined to answer this token for now (a 429, or a rate-limited
+	//     403). Not an answer.
+	//   - an error whose chain holds ErrCodeHostUnavailable: the code host
+	//     itself failed (unreachable, a transport failure, the call's own
+	//     deadline, a 5xx). Not an answer.
+	//   - any other error: the code host answered something about this
+	//     request alone (another 4xx, an unfollowed 3xx). Not an answer
+	//     about the repository, and no failure of the code host.
 	//
 	// A caller must never read an error as "unreadable": only the second
 	// shape above is.

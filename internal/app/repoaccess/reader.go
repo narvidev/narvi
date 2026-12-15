@@ -24,29 +24,33 @@
 // never serves another user. Only a definitive answer about the repository
 // is cached, for platform.Timeouts.RepoAccessCacheTTL: the code host
 // answered it (Pull true, with its Push), or said this token cannot read
-// it (a 404, or a 403 that is not a rate limit). A GitHub access removed
+// it (a 404, a 410, a 451, or a 403 that is not a rate limit). A GitHub access removed
 // therefore reaches both callers at most one TTL later.
 //
 // Nothing else is cached: not a token the code host refused (a 401 --
 // the remedy is signing in again, and a remembered refusal would keep
 // refusing the new token for a whole TTL), not a missing token, not a rate
-// limit, not a timeout, a 5xx or a transport failure, and not an open
-// breaker. The next question asks again.
+// limit, not a failure of the code host, not an answer about the request
+// alone, and not an open breaker. The next question asks again.
 //
 // # The circuit breaker
 //
-// A process-wide count of consecutive failures of the code host itself
-// (timeouts, 5xx, transport errors) while the asking caller still waited
-// for the answer. At BreakerThreshold such failures within
+// A process-wide count of consecutive failures of the code host itself --
+// ports.ErrCodeHostUnavailable: unreachable, a transport failure, the
+// call's own RepoAccessCheckTimeout passing while the asking caller still
+// waits, a 5xx. Only the code host's own failures count. At
+// BreakerThreshold such failures within
 // platform.Timeouts.RepoAccessCheckBreakerWindow it opens: a question
 // that misses the cache is then refused with ErrBreakerOpen without
 // calling the code host, until the window passes. Every caller treats
 // that as "no answer" (the warm boot falls back to the base image,
-// session creation answers 503): it never admits. A rate limit and a
-// refused token are facts about one person's token, and a caller that
-// gave up (its own context done) is not the code host failing: none of
-// them counts, so no person can open the breaker for everyone. Any
-// answer from the code host closes it.
+// session creation answers 503): it never admits.
+//
+// Nothing else counts, and nothing else resets the count but a definitive
+// answer about a repository: a rate limit and a refused token are facts
+// about one person's token, a caller that stopped waiting is no failure
+// of the code host, and any other answer (another 4xx) is about the
+// request that drew it. None of them is cached either.
 //
 // This is plain application state, not a port: it holds no I/O of its own
 // beyond the one ports.SourceControl call, and the clock is injected.
@@ -77,8 +81,9 @@ var (
 	// ErrBreakerOpen: the code host failed repeatedly within the breaker
 	// window, so it was not asked. Not an answer.
 	ErrBreakerOpen = errors.New("repoaccess: the code host failed repeatedly; not asked until the breaker window passes")
-	// ErrNoAnswer wraps every failure of the code host to answer (network,
-	// timeout, 5xx, a rate limit, the caller's own context done). Not an
+	// ErrNoAnswer wraps every question that drew no answer about the
+	// repository: a failure of the code host, a rate limit, an answer
+	// about the request alone, the caller's own context done. Not an
 	// answer.
 	ErrNoAnswer = errors.New("repoaccess: the code host did not answer")
 	// ErrNoCodeHost: the Reader was built with no ports.SourceControl.
@@ -162,9 +167,11 @@ func FullName(owner, repo string) string {
 //
 // An error is never an answer, and a caller must never admit on one. Its
 // chain holds ports.ErrAuthenticationFailed when the code host refused the
-// token (not cached), ErrNoAnswer (with ports.ErrRateLimited for a rate
-// limit) when it did not answer (not cached), or one of this package's
-// other errors.
+// token, ErrNoAnswer when there was no answer about the repository (with
+// the code host's own error: ports.ErrRateLimited, ports.ErrCodeHostUnavailable,
+// or neither), or one of this package's other errors. None is cached; only
+// ports.ErrCodeHostUnavailable, while ctx is still live, counts toward the
+// breaker.
 func (r *Reader) Permissions(ctx context.Context, userID, owner, repo string, token func() (string, error)) (Answer, error) {
 	if userID == "" {
 		return Answer{}, ErrNoUser
@@ -196,17 +203,19 @@ func (r *Reader) Permissions(ctx context.Context, userID, owner, repo string, to
 	if err != nil {
 		switch {
 		case errors.Is(err, ports.ErrAuthenticationFailed):
-			// The code host answered: about the token, not the repository.
-			r.recordAnswer()
+			// About the token, not the repository nor the code host:
+			// neither counted nor resetting the count.
 			return Answer{}, fmt.Errorf("repoaccess: %w", err)
-		case errors.Is(err, ports.ErrRateLimited):
-			// One token's budget, not the code host failing: not counted.
-			return Answer{}, fmt.Errorf("%w: %w", ErrNoAnswer, err)
 		case ctx.Err() != nil:
 			// The caller stopped waiting: not the code host failing.
 			return Answer{}, fmt.Errorf("%w: %w", ErrNoAnswer, err)
-		default:
+		case errors.Is(err, ports.ErrCodeHostUnavailable):
+			// The code host's own failure: the only kind that counts.
 			r.recordFailure(r.now())
+			return Answer{}, fmt.Errorf("%w: %w", ErrNoAnswer, err)
+		default:
+			// A rate limit, or an answer about this request alone: one
+			// token's or one request's fact, never counted.
 			return Answer{}, fmt.Errorf("%w: %w", ErrNoAnswer, err)
 		}
 	}

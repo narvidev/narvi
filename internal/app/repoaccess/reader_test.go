@@ -38,8 +38,9 @@ func (f *fakeCodeHost) RepoPermissions(ctx context.Context, spec ports.CheckRepo
 	answer := f.answers[key]
 	f.mu.Unlock()
 	if block {
+		// As the adapter reports a request that never completed.
 		<-ctx.Done()
-		return ports.RepoPermissions{}, ctx.Err()
+		return ports.RepoPermissions{}, fmt.Errorf("%w: %w", ports.ErrCodeHostUnavailable, ctx.Err())
 	}
 	if hasErr {
 		return ports.RepoPermissions{}, err
@@ -103,7 +104,10 @@ func TestReader_Permissions_ZeroValuesAndAnswers(t *testing.T) {
 			host:    &fakeCodeHost{errs: map[string]error{"t1 acme/widgets": rateErr}},
 			wantErr: ErrNoAnswer, wantAsked: 1},
 		{name: "a 5xx is no answer, not cached", user: "u1", token: tokenFn("t1"),
-			host:    &fakeCodeHost{errs: map[string]error{"t1 acme/widgets": errors.New("githubapi: http 502")}},
+			host:    &fakeCodeHost{errs: map[string]error{"t1 acme/widgets": fmt.Errorf("githubapi: http 502: %w", ports.ErrCodeHostUnavailable)}},
+			wantErr: ErrNoAnswer, wantAsked: 1},
+		{name: "an answer about the request alone is no answer, not cached", user: "u1", token: tokenFn("t1"),
+			host:    &fakeCodeHost{errs: map[string]error{"t1 acme/widgets": errors.New("githubapi: http 422: Unprocessable")}},
 			wantErr: ErrNoAnswer, wantAsked: 1},
 		{name: "no token: the code host is never asked", user: "u1",
 			token:   func() (string, error) { return "", errors.New("no github identity") },
@@ -230,7 +234,7 @@ func TestReader_Cache_ExpiresAfterTTLAndSweeps(t *testing.T) {
 // BreakerThreshold, refuses without asking, closes on any answer from the
 // code host and after the window.
 func TestReader_Breaker(t *testing.T) {
-	failing := fmt.Errorf("githubapi: http 503")
+	failing := fmt.Errorf("githubapi: http 503: %w", ports.ErrCodeHostUnavailable)
 	window := platform.DefaultTimeouts().RepoAccessCheckBreakerWindow
 	ctx := context.Background()
 
@@ -286,7 +290,9 @@ func TestReader_Breaker(t *testing.T) {
 		err  error
 	}{
 		{"a refused token", fmt.Errorf("401: %w", ports.ErrAuthenticationFailed)},
-		{"a rate limit", fmt.Errorf("403: %w", ports.ErrRateLimited)},
+		{"a rate limit", fmt.Errorf("429: %w", ports.ErrRateLimited)},
+		{"an answer about the request alone (another 4xx)", errors.New("githubapi: http 414: URI Too Long")},
+		{"an unclassified error", errors.New("something else")},
 	}
 	for _, nc := range notCounted {
 		t.Run(nc.name+" never opens it", func(t *testing.T) {
@@ -301,7 +307,7 @@ func TestReader_Breaker(t *testing.T) {
 		})
 	}
 
-	t.Run("a refused token closes it: the code host answered", func(t *testing.T) {
+	t.Run("a refused token neither counts nor resets the count", func(t *testing.T) {
 		host := &fakeCodeHost{errs: map[string]error{
 			"t acme/down":       failing,
 			"dead acme/widgets": fmt.Errorf("401: %w", ports.ErrAuthenticationFailed),
@@ -312,8 +318,39 @@ func TestReader_Breaker(t *testing.T) {
 		}
 		_, _ = r.Permissions(ctx, "v", "acme", "widgets", tokenFn("dead"))
 		_, _ = r.Permissions(ctx, "u", "acme", "down", tokenFn("t"))
+		if _, err := r.Permissions(ctx, "w", "acme", "elsewhere", tokenFn("t3")); !errors.Is(err, ErrBreakerOpen) {
+			t.Fatalf("after %d host failures around a refused token: %v, want ErrBreakerOpen", BreakerThreshold, err)
+		}
+	})
+
+	t.Run("a definitive answer resets the count", func(t *testing.T) {
+		host := &fakeCodeHost{
+			answers: map[string]ports.RepoPermissions{"t acme/widgets": {Pull: true}},
+			errs:    map[string]error{"t acme/down": failing},
+		}
+		r, _ := newTestReader(host)
+		for i := 0; i < BreakerThreshold-1; i++ {
+			_, _ = r.Permissions(ctx, "u", "acme", "down", tokenFn("t"))
+		}
+		_, _ = r.Permissions(ctx, "u", "acme", "widgets", tokenFn("t"))
+		_, _ = r.Permissions(ctx, "u", "acme", "down", tokenFn("t"))
 		if _, err := r.Permissions(ctx, "u", "acme", "down", tokenFn("t")); errors.Is(err, ErrBreakerOpen) {
-			t.Fatal("an answer from the code host must reset the failure count")
+			t.Fatal("a definitive answer must reset the failure count")
+		}
+	})
+
+	t.Run("the call's own deadline, while the caller waits, counts", func(t *testing.T) {
+		host := &fakeCodeHost{block: true}
+		timeouts := platform.DefaultTimeouts()
+		timeouts.RepoAccessCheckTimeout = 20 * time.Millisecond
+		r := New(host, timeouts, (&clock{now: time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)}).Now)
+		for i := 0; i < BreakerThreshold; i++ {
+			if _, err := r.Permissions(ctx, "u", "acme", "slow", tokenFn("t")); !errors.Is(err, ErrNoAnswer) {
+				t.Fatalf("timeout %d: %v, want ErrNoAnswer", i, err)
+			}
+		}
+		if _, err := r.Permissions(ctx, "w", "acme", "elsewhere", tokenFn("t2")); !errors.Is(err, ErrBreakerOpen) {
+			t.Fatalf("after %d timeouts: %v, want ErrBreakerOpen", BreakerThreshold, err)
 		}
 	})
 

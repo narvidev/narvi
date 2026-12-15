@@ -585,15 +585,17 @@ type repoPermissionsResponse struct {
 //     permissions.push; an answer without a permissions object, or one
 //     that does not decode, reads Push false and still Pull true, so a
 //     body this adapter cannot parse never turns a read into a refusal.
-//   - 404, or a 403 that isRateLimitedResponse does not recognize as a
-//     rate limit: RepoPermissions{} and no error, a definitive "cannot
-//     read".
-//   - a rate-limited 403: an error wrapping ports.ErrRateLimited (GitHub
-//     returns 403 for both a genuine denial and a rate-limited request,
-//     and a token merely rate-limited at check time has not lost access).
+//   - 404, 410 (gone), 451 (blocked for legal reasons), or a 403 that
+//     isRateLimitedResponse does not recognize as a rate limit:
+//     RepoPermissions{} and no error, a definitive "cannot read".
+//   - a 429, or a rate-limited 403: an error wrapping ports.ErrRateLimited
+//     (a token merely rate-limited at check time has not lost access).
 //   - 401: an error whose *APIError unwraps to
 //     ports.ErrAuthenticationFailed: GitHub refused the token itself.
-//   - anything else, a transport failure or a timeout included: an error.
+//   - a 5xx, or no answer read at all (a transport failure, the call's
+//     own deadline): an error wrapping ports.ErrCodeHostUnavailable.
+//   - any other status (another 4xx, a 3xx the client did not follow):
+//     an error wrapping neither -- an answer about this request alone.
 //
 // A repository GitHub has renamed answers a 301 to the repository's new
 // location on the same API host; the http.Client this adapter is built
@@ -609,15 +611,21 @@ func (a *Adapter) RepoPermissions(ctx context.Context, spec ports.CheckRepoAcces
 	body, err := a.doGet(ctx, repoPath, spec.Token)
 	if err != nil {
 		var apiErr *APIError
-		if errors.As(err, &apiErr) {
-			switch {
-			case apiErr.Status == http.StatusNotFound:
-				return ports.RepoPermissions{}, nil
-			case apiErr.Status == http.StatusForbidden && !apiErr.RateLimited:
-				return ports.RepoPermissions{}, nil
-			case apiErr.Status == http.StatusForbidden:
-				return ports.RepoPermissions{}, fmt.Errorf("githubapi: repo permissions: %w: %w", ports.ErrRateLimited, err)
-			}
+		if !errors.As(err, &apiErr) {
+			// No answer read from GitHub at all: doGet's request never
+			// completed, or its answer could not be read.
+			return ports.RepoPermissions{}, fmt.Errorf("githubapi: repo permissions: %w: %w", ports.ErrCodeHostUnavailable, err)
+		}
+		switch {
+		case apiErr.Status == http.StatusNotFound,
+			apiErr.Status == http.StatusGone,
+			apiErr.Status == http.StatusUnavailableForLegalReasons,
+			apiErr.Status == http.StatusForbidden && !apiErr.RateLimited:
+			return ports.RepoPermissions{}, nil
+		case apiErr.Status == http.StatusForbidden, apiErr.Status == http.StatusTooManyRequests:
+			return ports.RepoPermissions{}, fmt.Errorf("githubapi: repo permissions: %w: %w", ports.ErrRateLimited, err)
+		case apiErr.Status >= http.StatusInternalServerError:
+			return ports.RepoPermissions{}, fmt.Errorf("githubapi: repo permissions: %w: %w", ports.ErrCodeHostUnavailable, err)
 		}
 		return ports.RepoPermissions{}, fmt.Errorf("githubapi: repo permissions: %w", err)
 	}
@@ -627,9 +635,9 @@ func (a *Adapter) RepoPermissions(ctx context.Context, spec ports.CheckRepoAcces
 }
 
 // CheckRepoAccess implements ports.SourceControl: RepoPermissions' Pull,
-// from the same one GET. A 404 and a 403 that is not a rate limit are
-// (false, nil); every error RepoPermissions returns, a rate-limited 403
-// and a 401 included, is (false, err) -- a caller must read that as "could
+// from the same one GET. A 404, a 410, a 451 and a 403 that is not a rate
+// limit are (false, nil); every error RepoPermissions returns, a
+// rate-limited 403 and a 401 included, is (false, err) -- a caller must read that as "could
 // not determine access right now", never as a definitive deny.
 func (a *Adapter) CheckRepoAccess(ctx context.Context, spec ports.CheckRepoAccessSpec) (bool, error) {
 	permissions, err := a.RepoPermissions(ctx, spec)
