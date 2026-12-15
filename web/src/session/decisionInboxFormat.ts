@@ -6,6 +6,7 @@
 // touches the DOM.
 import type { DecisionInboxItem } from '@narvi/contracts/rest-dtos'
 
+import { inactiveReasonLabel } from './modelsFormat'
 import type { ChipTone } from './reviewFormat'
 
 // -- row "kind" tag (mockups.html's own `.qkind` column: pr/handoff/plan/
@@ -398,10 +399,28 @@ export function releaseChipData(
 // whichever field the schema's own per-kind contract guarantees is set,
 // mirroring rowKind's own dispatch order above.
 
+//
+// An automation can be auto-paused and held at once (technical plan §45.3:
+// a run refused at its first dispatch strikes it to the pause while a
+// later invocation is held), and an administrator's queue then lists two
+// needs_attention rows with the same automationId: the held one is keyed
+// apart, so neither replaces the other.
+
+/** isHeldAutomation reports whether item is a held automation's row (DecisionInboxItem.heldModelId): its launches wait on a model added in Settings, never an auto-pause. */
+export function isHeldAutomation(item: Pick<DecisionInboxItem, 'automationId' | 'heldModelId'>): boolean {
+  return item.automationId !== null && item.heldModelId !== null
+}
+
+/** heldInboxText is a held automation row's line: what is held, on which model, why, and what releases it. */
+export function heldInboxText(item: Pick<DecisionInboxItem, 'heldModelId' | 'heldReason'>): string {
+  const reason = item.heldReason === null ? 'not active' : inactiveReasonLabel(item.heldReason)
+  return `Its launches wait, with no run and no strike, until ${item.heldModelId ?? 'its model'} is active: ${reason}. They start once it is, the oldest first.`
+}
+
 export function rowKeyFor(item: DecisionInboxItem): string {
   if (item.repoFullName !== null && item.prNumber !== null) return `pr:${item.repoFullName}#${item.prNumber}`
   if (item.planId !== null) return `plan:${item.planId}`
-  if (item.automationId !== null) return `automation:${item.automationId}`
+  if (item.automationId !== null) return isHeldAutomation(item) ? `automation-held:${item.automationId}` : `automation:${item.automationId}`
   if (item.outboxId !== null) return `outbox:${item.outboxId}`
   if (item.sessionId !== null) return `session:${item.sessionId}`
   // Unreachable given DecisionInboxItem's own per-kind field-population

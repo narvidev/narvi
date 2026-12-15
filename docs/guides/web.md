@@ -584,7 +584,11 @@ reason (`probe_pending`, `probe_running`, `runtime_changed`, `probe_failed`,
 `probe_inconclusive`, `default_removed`, ...), and `lastProbe` shows the
 latest probe, its kept and removed efforts and why it failed. Asking for a
 probe answers `202` and queues one unless one is already queued or running.
-Nothing outside a probe session runs an added model yet.
+An active model serves pi sessions: `GET /api/models` lists it under
+`settingsModels`, at the efforts its probe kept, and a turn, a session or an
+automation naming one that is not active is refused, naming why (an
+automation's launch is held, never struck). Settings → Models shows every
+row to every role, and its writes to an administrator.
 
 ```json narvi-command
 {"name": "List the models added in Settings", "route": "GET /api/models/added"}

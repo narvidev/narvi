@@ -47,17 +47,35 @@
 // offered runtime; anyone else sees the default, read-only, since only an
 // admin may name another. The form names a runtime in its request only
 // when it is not the default, so a non-admin's create never names one.
+//
+// # The model (technical plan §45.3, decision 62)
+//
+// Beside the runtime, the new-automation form offers a model: the
+// runtime's default (no model named), the catalogue's models, and on pi
+// the models added in Settings and active, each marked "added in
+// Settings". An existing automation's model is changed from its expanded
+// row (PUT /api/automations/{id}/model, null for the runtime's default).
+// The server checks either against the automation's runtime and answers
+// 422 naming why, shown as written. An automation names its model, when it
+// names one, as a chip beside its runtime.
+//
+// While the model its runs would name is a model added in Settings that
+// is not active, its launches are held: no run, no failed run, no strike
+// (Automation.heldModelId). Health then shows a held chip naming the model
+// and why, with a link to Settings → Models, ahead of the strike count it
+// leaves untouched; an automation held and auto-paused at once, or held
+// while its creator is no longer authorized, shows both.
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 
-import type { AgentRuntimesResponse, Automation, AutomationInvocation, AutomationRun } from '@narvi/contracts/rest-dtos'
+import type { AgentRuntimesResponse, Automation, AutomationInvocation, AutomationRun, ModelCatalog } from '@narvi/contracts/rest-dtos'
 
-import { createAutomation, getAgentRuntimes, listAutomationInvocations, listAutomations, resumeAutomation } from '../api/endpoints'
+import { createAutomation, getAgentRuntimes, getModelCatalog, listAutomationInvocations, listAutomations, resumeAutomation, setAutomationModel } from '../api/endpoints'
 import { ApiError } from '../api/http'
-import { automationQueryKeys } from '../api/queryKeys'
+import { automationQueryKeys, modelCatalogQueryKeys } from '../api/queryKeys'
 import { meQueryOptions } from '../auth/session'
-import { AUTO_PAUSE_THRESHOLD, automationStatusTone, creatorUnauthorizedLabel, lastRunTone, newAutomationRequest, nextRunSummary, runHealthLabel, runStatusTone, targetsSummary, triggerSummary } from './automationFormat'
+import { AUTO_PAUSE_THRESHOLD, automationModelOptions, automationStatusTone, creatorUnauthorizedLabel, heldText, lastRunTone, newAutomationRequest, nextRunSummary, runHealthLabel, runStatusTone, targetsSummary, triggerSummary } from './automationFormat'
 import { formatRelativeTime } from './relativeTime'
 import { truncateForDisplay } from './textSafety'
 
@@ -77,6 +95,88 @@ function RuntimeChip({ runtime }: { runtime: string }) {
     <span className="chip neutral" title="The agent runtime every run of this automation launches on">
       {runtime}
     </span>
+  )
+}
+
+/** ModelChip is the model every run of an automation names on its first turn (Automation.modelId), when it names one -- a server-validated name, rendered as plain text. */
+function ModelChip({ modelId }: { modelId: string }) {
+  return (
+    <span className="chip neutral" title="The model every run of this automation names on its first turn">
+      <T text={modelId} />
+    </span>
+  )
+}
+
+/** HeldHealth is a held automation's Health (Automation.heldModelId): the chip, the model and why, and where the model is managed. */
+export function HeldHealth({ automation }: { automation: Pick<Automation, 'heldModelId' | 'heldReason'> }) {
+  const text = heldText(automation)
+  if (text === null) return null
+  return (
+    <>
+      <span className="chip warn" title="Its launches wait, with no run and no strike, until the model is active again">
+        <span className="dot" />
+        held
+      </span>
+      <div className="trig">
+        <T text={text} />{' '}
+        <Link to="/settings" search={{ tab: 'models' }} onClick={(e) => e.stopPropagation()} style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'none' }}>
+          Settings › Models →
+        </Link>
+      </div>
+    </>
+  )
+}
+
+/** ModelSelect offers the runtime's default and the models automationModelOptions lists for runtime; value '' is the runtime's default. */
+function ModelSelect({ catalog, runtime, value, onChange, label = 'Model' }: { catalog: ModelCatalog | undefined; runtime: string; value: string; onChange: (modelId: string) => void; label?: string }) {
+  const options = automationModelOptions(catalog, runtime)
+  const known = value === '' || [...options.catalogue, ...options.added].some((o) => o.value === value)
+  return (
+    <select className="sel" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">the runtime&rsquo;s default</option>
+      {!known && <option value={value}>{value}</option>}
+      {options.catalogue.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+      {options.added.length > 0 && (
+        <optgroup label="Added in Settings">
+          {options.added.map((o) => (
+            <option key={`added:${o.value}`} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </optgroup>
+      )}
+    </select>
+  )
+}
+
+/** AutomationModelEditor changes an existing automation's model (PUT /api/automations/{id}/model), '' sending null, the runtime's default; the server's 422 is shown as written. Exported for render tests. */
+export function AutomationModelEditor({ automation }: { automation: Automation }) {
+  const queryClient = useQueryClient()
+  const [modelId, setModelId] = useState(automation.modelId ?? '')
+  const catalogQuery = useQuery({ queryKey: modelCatalogQueryKeys.all(), queryFn: ({ signal }) => getModelCatalog(signal) })
+  const mutation = useMutation({
+    mutationFn: (next: string) => setAutomationModel(automation.id, { modelId: next === '' ? null : next }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['automations'] }),
+  })
+  const unchanged = modelId === (automation.modelId ?? '')
+  return (
+    <div className="formrow" style={{ padding: '4px 0 8px' }}>
+      <span style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-sm)', color: 'var(--faint)' }}>Model</span>
+      <ModelSelect catalog={catalogQuery.data} runtime={automation.runtime} value={modelId} onChange={setModelId} label="Automation model" />
+      <button type="button" className="btn" style={{ padding: '2px 9px', fontSize: 11 }} disabled={unchanged || mutation.isPending} onClick={() => mutation.mutate(modelId)}>
+        {mutation.isPending ? 'Saving…' : 'Save model'}
+      </button>
+      <span style={{ color: 'var(--faint)', fontSize: 'var(--text-sm-alt)' }}>from the next launch; a session already created keeps its model</span>
+      {mutation.isError && (
+        <p className="sidebar-notice" role="alert" style={{ flexBasis: '100%' }}>
+          {mutation.error instanceof ApiError ? <T text={mutation.error.message} /> : 'Saving the model failed. Try again.'}
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -157,6 +257,12 @@ export function AutomationRow({ automation, canManage }: { automation: Automatio
             <T text={automation.name} />
           </b>{' '}
           <RuntimeChip runtime={automation.runtime} />
+          {automation.modelId !== null && (
+            <>
+              {' '}
+              <ModelChip modelId={automation.modelId} />
+            </>
+          )}
           {automation.prompt && (
             <div className="trig">
               <T text={automation.prompt} />
@@ -182,12 +288,18 @@ export function AutomationRow({ automation, canManage }: { automation: Automatio
             // trigger, regardless of what its own status/consecutiveFailures
             // columns say. See automationFormat.ts's own creatorUnauthorizedLabel
             // doc comment.
-            <span className="chip crit" title="This automation's own creator is not a linked, authorized account -- machine-origin triggers cannot fire until it is re-attributed.">
-              <span className="dot" />
-              {creatorUnauthorizedLabel(automation.creatorUnauthorizedSince)}
-            </span>
+            <>
+              <span className="chip crit" title="This automation's own creator is not a linked, authorized account -- machine-origin triggers cannot fire until it is re-attributed.">
+                <span className="dot" />
+                {creatorUnauthorizedLabel(automation.creatorUnauthorizedSince)}
+              </span>
+              {automation.heldModelId !== null && <HeldHealth automation={automation} />}
+            </>
+          ) : automation.heldModelId !== null && automation.status !== 'paused' ? (
+            <HeldHealth automation={automation} />
           ) : automation.status === 'paused' ? (
             <>
+              {automation.heldModelId !== null && <HeldHealth automation={automation} />}
               <span className="chip neutral">
                 <span className="dot" />
                 auto-paused
@@ -224,6 +336,7 @@ export function AutomationRow({ automation, canManage }: { automation: Automatio
       {expanded && (
         <tr className="runrow">
           <td colSpan={6}>
+            {canManage && <AutomationModelEditor automation={automation} />}
             <RunsPanel automationId={automation.id} />
           </td>
         </tr>
@@ -264,14 +377,17 @@ export function NewAutomationForm({ onDone }: { onDone: () => void }) {
   const [repoUrl, setRepoUrl] = useState('')
   const [prompt, setPrompt] = useState('')
   const [runtime, setRuntime] = useState('')
+  const [modelId, setModelId] = useState('')
 
   const runtimesQuery = useQuery({
     queryKey: automationQueryKeys.agentRuntimes(),
     queryFn: ({ signal }) => getAgentRuntimes(signal),
   })
+  const catalogQuery = useQuery({ queryKey: modelCatalogQueryKeys.all(), queryFn: ({ signal }) => getModelCatalog(signal) })
+  const effectiveRuntime = runtime !== '' ? runtime : (runtimesQuery.data?.defaultRuntime ?? '')
 
   const createMutation = useMutation({
-    mutationFn: () => createAutomation(newAutomationRequest({ name, repoName, repoUrl, prompt, runtime }, runtimesQuery.data)),
+    mutationFn: () => createAutomation(newAutomationRequest({ name, repoName, repoUrl, prompt, runtime, modelId }, runtimesQuery.data)),
     onSuccess: () => {
       onDone()
       void queryClient.invalidateQueries({ queryKey: automationQueryKeys.list({}) })
@@ -293,7 +409,18 @@ export function NewAutomationForm({ onDone }: { onDone: () => void }) {
         <input className="btn" style={{ textAlign: 'left' }} placeholder="Repo name (e.g. acme/widgets)" value={repoName} onChange={(e) => setRepoName(e.target.value)} />
         <input className="btn" style={{ textAlign: 'left' }} placeholder="Repo URL (e.g. https://github.com/acme/widgets)" value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} />
         <textarea className="btn" style={{ resize: 'vertical', minHeight: 60, textAlign: 'left' }} placeholder="Prompt (what should this automation do?)" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
-        <RuntimeSelect runtimes={runtimesQuery.data} value={runtime} onChange={setRuntime} />
+        <RuntimeSelect
+          runtimes={runtimesQuery.data}
+          value={runtime}
+          onChange={(next) => {
+            setRuntime(next)
+            setModelId('')
+          }}
+        />
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--text-sm-alt)', color: 'var(--faint)' }}>
+          Model
+          <ModelSelect catalog={catalogQuery.data} runtime={effectiveRuntime} value={modelId} onChange={setModelId} />
+        </label>
         <div className="btnrow">
           <button type="button" className="btn primary" disabled={!canSubmit || createMutation.isPending} onClick={() => createMutation.mutate()}>
             {createMutation.isPending ? 'Creating…' : 'Create automation'}

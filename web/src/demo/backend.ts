@@ -5,14 +5,15 @@
 // a session's log, its sandbox row moved, a broadcast to every subscriber),
 // so the real SPA's own pipeline (ws/sessionStream.ts) reads it exactly as
 // it reads a deployment. Nothing persists: a reload starts over.
-import type { Automation, DecisionInboxItem, ListDecisionInboxResponse, ListSessionTurnsResponse, Member, Session, SessionTurn } from '@narvi/contracts/rest-dtos'
+import type { AddedModel, AddedModelList, AddedModelProbe, Automation, AutomationInvocation, DecisionInboxItem, ListDecisionInboxResponse, ListSessionTurnsResponse, Member, ModelCatalogSettingsModel, Session, SessionTurn } from '@narvi/contracts/rest-dtos'
 import type { FetchHistoryResponse, SubscribedPayload } from '@narvi/contracts/client-ws'
 
 import type { ParsedArtifact } from '../session/artifactPayloads'
 import type { Participant } from '../session/participants'
 import type { SandboxSnapshot } from '../session/sandboxSnapshot'
 import type { EventEnvelope } from '../ws/types'
-import { seedAutomation, seedInbox, type DemoInboxRow } from './inbox'
+import { heldRow, seedAutomations, seedInbox, type DemoInboxRow } from './inbox'
+import { answer, DEMO_PI_PIN, probe, seedAddedModels, settingsModel, statusOf, type StoredModel } from './models'
 import { PERSONAS, type DemoRole } from './personas'
 import type { DemoScheduler } from './scheduler'
 import { ScriptBuilder, type DemoAppend, type DemoTurn, type ScriptedEmission } from './script'
@@ -72,6 +73,8 @@ export class DemoBackend {
   readonly scheduler: DemoScheduler
   me: Member | null
   readonly automations = new Map<string, Automation>()
+  /** The models added in Settings, by id (./models.ts). */
+  readonly addedModels = new Map<string, StoredModel>()
   readonly uploads = new Map<string, UploadRecord>()
   private readonly records = new Map<string, SessionRecord>()
   private readonly listeners = new Map<string, Set<BroadcastListener>>()
@@ -86,8 +89,10 @@ export class DemoBackend {
     this.me = PERSONAS[options.persona]
     this.startedAtMs = options.scheduler.now()
     this.inbox = seedInbox()
-    const automation = seedAutomation(this.startedAtMs)
-    this.automations.set(automation.id, automation)
+    for (const automation of seedAutomations(this.startedAtMs)) this.automations.set(automation.id, automation)
+    for (const model of seedAddedModels(this.startedAtMs)) this.addedModels.set(model.id, model)
+    // The held automation's spell opened two hours before the demo starts.
+    this.refreshHolds(2 * 3_600_000)
 
     for (const seed of SESSION_SEEDS) {
       const startMs = this.startedAtMs - seed.startedAgoMs
@@ -366,7 +371,8 @@ export class DemoBackend {
 
   private visible(row: DemoInboxRow, me: Member): boolean {
     const item = row.item
-    if (item.kind === 'needs_attention') return me.role === 'admin'
+    // A held automation's row is its creator's too, whatever their role (decisioninbox: needs_attention is an administrator's, and a held automation's creator's).
+    if (item.kind === 'needs_attention') return me.role === 'admin' || (item.heldModelId !== null && item.automationId !== null && this.automations.get(item.automationId)?.createdBy === me.id)
     if (item.planId !== null && item.sessionId !== null) return me.role !== 'viewer' && (me.role !== 'member' || this.ownsOrJoined(item.sessionId))
     return true
   }
@@ -402,6 +408,96 @@ export class DemoBackend {
 
   removeInboxRows(match: (item: DemoInboxRow['item']) => boolean): void {
     this.inbox = this.inbox.filter((row) => !match(row.item))
+  }
+
+  // -- models added in Settings, and the holds they cause ----------------------
+
+  /** listAddedModels answers GET /api/models/added: every model, retired ones included, by provider then model id. */
+  listAddedModels(): AddedModelList {
+    const models = [...this.addedModels.values()].sort((a, b) => a.provider.localeCompare(b.provider) || a.modelId.localeCompare(b.modelId))
+    return { models: models.map(answer) }
+  }
+
+  /** settingsModels is ModelCatalog.settingsModels: every model added in Settings and active at the demo's pin. */
+  settingsModels(): ModelCatalogSettingsModel[] {
+    return [...this.addedModels.values()].filter((m) => statusOf(m).status === 'active').sort((a, b) => a.provider.localeCompare(b.provider) || a.modelId.localeCompare(b.modelId)).map(settingsModel)
+  }
+
+  /** addedModelByName finds the model a turn names "<provider>/<model id>", or null. */
+  addedModelByName(name: string): StoredModel | null {
+    return [...this.addedModels.values()].find((m) => `${m.provider}/${m.modelId}` === name) ?? null
+  }
+
+  /** writeModel stores m, queues its probe when trigger names one and it is not awaiting a confirmation, re-reads every hold, and answers it. */
+  writeModel(m: StoredModel, trigger: AddedModelProbe['trigger'] | null): AddedModel {
+    let stored: StoredModel = { ...m, updatedAt: this.iso() }
+    if (trigger !== null && statusOf({ ...stored, lastProbe: undefined }).inactiveReason !== 'awaiting_confirmation') {
+      stored = { ...stored, lastProbe: probe({ status: 'queued', trigger, revision: stored.revision, queuedAt: this.iso() }) }
+      this.runProbe(stored.id, stored.revision)
+    }
+    this.addedModels.set(stored.id, stored)
+    this.refreshHolds()
+    return answer(stored)
+  }
+
+  /** runProbe runs the queued probe of revision on the demo's clock: running after a few seconds, then passed, keeping every declared effort; a newer revision or a retire meanwhile leaves it be. */
+  private runProbe(id: string, revision: number): void {
+    const step = (status: 'running' | 'passed') => {
+      const m = this.addedModels.get(id)
+      if (!m || m.revision !== revision || m.retiredAt !== null || m.lastProbe === undefined || m.lastProbe.revision !== revision) return
+      const finished = status === 'passed' ? { runtimeName: 'pi', runtimeVersion: DEMO_PI_PIN, finishedAt: this.iso(), keptEfforts: m.declaredEfforts } : {}
+      this.addedModels.set(id, { ...m, lastProbe: { ...m.lastProbe, status, ...finished } })
+      this.refreshHolds()
+    }
+    this.scheduler.later(3_000, () => step('running'))
+    this.scheduler.later(9_000, () => step('passed'))
+  }
+
+  /**
+   * refreshHolds re-reads each automation's model, on every change to an
+   * added model or an automation: an automation on pi naming a model added
+   * in Settings that is not active is held (its needs_attention row opened
+   * once, for the spell), and one whose model is active again is released
+   * (its row dropped). A simplification: the demo has no fan-out, so it
+   * holds at once, where a deployment opens a hold only when an invocation
+   * of the automation reaches its fan-out (internal/app/automation's
+   * modelhold.go). A spell opened here opened spellAgeMs ago.
+   */
+  refreshHolds(spellAgeMs = 0): void {
+    for (const automation of this.automations.values()) {
+      const model = automation.runtime === 'pi' && automation.modelId !== null ? this.addedModelByName(automation.modelId) : null
+      const reason = model === null ? null : statusOf(model).inactiveReason
+      const updated: Automation = reason === null ? { ...automation, heldModelId: null, heldReason: null } : { ...automation, heldModelId: automation.modelId, heldReason: reason }
+      this.automations.set(automation.id, updated)
+      const open = this.inbox.find((row) => row.item.automationId === automation.id && row.item.heldModelId !== null)
+      if (reason === null) {
+        if (open) this.removeInboxRows((item) => item === open.item)
+      } else if (open) {
+        open.item = heldRow(updated)
+      } else {
+        this.inbox.push({ enteredAgoMs: this.startedAtMs - (this.scheduler.now() - spellAgeMs), item: heldRow(updated) })
+      }
+    }
+  }
+
+  /** invocations answers GET /api/automations/:id/invocations: the latest invocation, one run per target, as its last run reads. */
+  invocations(automationId: string): AutomationInvocation[] {
+    const a = this.automations.get(automationId)
+    const at = a?.lastRunAt ?? null
+    if (!a || at === null || a.lastRunStatus === null) return []
+    const id = `${automationId.slice(0, 24)}000000000001`
+    const status = a.lastRunStatus === 'failed' ? 'failed' : 'succeeded'
+    return [
+      {
+        id,
+        automationId,
+        status,
+        totalRuns: a.repos.length,
+        closedAt: at,
+        createdAt: at,
+        runs: a.repos.map((target, i) => ({ id: `${automationId.slice(0, 24)}00000000010${i}`, invocationId: id, automationId, target, sessionId: null, status, startedAt: at, runningAt: at, completedAt: at })),
+      },
+    ]
   }
 
   // -- actions ----------------------------------------------------------

@@ -11,7 +11,6 @@ const screen = (name: string) => `The ${name} is not faked yet: the demo's secon
 const REVIEW = screen('code review readout')
 const RELEASE = screen('release review screen')
 const PLAN = screen('plan mode screen')
-const AUTOMATIONS = screen('automations screen')
 const WORKFLOWS = screen('workflow editor')
 const RUNS = screen('workflow runs view')
 const SETTINGS = screen('settings screen')
@@ -40,13 +39,8 @@ export const NOT_FAKED_YET: Partial<Record<EndpointName, string>> = {
   unblockReleaseComposition: RELEASE,
   listPlans: PLAN,
   rejectPlan: PLAN,
-  listAutomations: AUTOMATIONS,
-  createAutomation: AUTOMATIONS,
   getAutomation: NO_SCREEN,
-  listAutomationInvocations: AUTOMATIONS,
   pauseAutomation: NO_SCREEN,
-  getAgentRuntimes: AUTOMATIONS,
-  listMembers: SETTINGS,
   updateMemberRole: SETTINGS,
   linkMemberIdentity: NO_SCREEN,
   unlinkMemberIdentity: NO_SCREEN,

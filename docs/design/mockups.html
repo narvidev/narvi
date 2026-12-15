@@ -1,4 +1,4 @@
-<title>UI Redesign — 21 Views</title>
+<title>UI Redesign · 22 Views</title>
 <style>
   :root{
     --ground:#F8FAFC; --surface:#FFFFFF; --surface-2:#F1F5F9;
@@ -673,11 +673,11 @@
   </defs>
 </svg>
 <div class="wrap">
-  <p class="eyebrow">UI redesign proposal · 21 views</p>
+  <p class="eyebrow">UI redesign proposal · 22 views</p>
   <h1>The new UI, screen by screen</h1>
   <p class="lede">The app shell and a decision inbox as the home screen, plus the sessions list, session, its share dialog
   and the public share page, workflow runs, code review, release review, plan mode, automations, the workflow editor,
-  settings (organization-wide, general, integrations, and one repository's own), analytics, sign-in, and the self-host
+  settings (organization-wide, general, integrations, models, and one repository's own), analytics, sign-in, and the self-host
   first run (home before the first session, and the setup checklist as an admin and as a member) — a thin SPA rendering the typed events of
   the generated contracts, embedded in the Go binary. Every numbered marker maps to a design decision justified
   by a real failure mode it prevents (details below the mockup). Light/dark theme follows your system.</p>
@@ -698,6 +698,7 @@
     <button class="tab" role="tab" aria-selected="false" data-v="v-settings">Settings</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-set-general">Settings · general</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-set-integrations">Settings · integrations</button>
+    <button class="tab" role="tab" aria-selected="false" data-v="v-set-models">Settings · models</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-set-repo">Settings · repository</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-analytics">Analytics</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-signin">Sign in</button>
@@ -883,7 +884,7 @@
 
           <div>
             <div class="qhead"><h4>Needs attention</h4>
-              <span class="qcount">2 · recoverable</span></div>
+              <span class="qcount">3 · recoverable</span></div>
             <div class="qrows">
               <div class="qrow">
                 <span class="qkind">session</span>
@@ -900,6 +901,14 @@
                 <span class="qage">3 d</span>
                 <button class="btn primary">Resume</button>
                 <span class="qwhy">Auto-paused after 3 consecutive failed invocations. Failed: 1/1 target failed (narvi); 0 succeeded.</span>
+              </div>
+              <div class="qrow">
+                <span class="qkind">automation</span>
+                <span class="qt">Nightly flaky-test sweep</span>
+                <span class="chip warn"><span class="dot"></span>held · model not active</span> <span class="mk" title="Decision 62">62</span>
+                <span class="qage">2 h</span>
+                <a href="#" onclick="return false" class="btn" style="text-decoration:none">Settings › Models →</a>
+                <span class="qwhy">Its launches wait, with no run and no strike, until anthropic/claude-next-2 is active: awaiting confirmation. They start once it is, the oldest first.</span>
               </div>
             </div>
           </div>
@@ -1088,7 +1097,7 @@
         <div class="composer">
           <textarea aria-label="Prompt" placeholder="Follow up — the sandbox is kept warm while you type…"></textarea>
           <div class="comp-row">
-            <span class="sel">Claude Sonnet 5 ▾</span>
+            <span class="sel" title="On a pi session the list adds the models added in Settings and active, each marked &quot;added in Settings&quot;, at the efforts its probe kept; never on an OpenCode session">Claude Sonnet 5 ▾</span> <span class="mk" title="Decision 62">62</span>
             <span class="sel">Effort · medium ▾</span>
             <label class="toggle"><span class="tk"></span>Plan mode <span class="mk" title="Decision 5">5</span></label>
             <button class="btn" aria-label="Attach a file">Attach</button>
@@ -1972,6 +1981,9 @@
           <div class="fieldrow"><label style="font-style:italic">as anyone else sees it</label>
             <span class="sel off">opencode (default)</span>
             <span style="color:var(--faint);font-size:11.5px;font-style:italic">and as an admin sees it on a deployment that offers one runtime</span></div>
+          <div class="fieldrow"><label>Model <span class="mk" title="Decision 62">62</span></label>
+            <span class="sel" title="the runtime's default · the catalogue's models · on pi, the models added in Settings and active">the runtime's default ▾</span>
+            <span style="color:var(--faint);font-size:11.5px">on pi, the list adds the models added in Settings and active, marked "added in Settings"</span></div>
           <div class="btnrow" style="margin-top:10px">
             <button class="btn primary">Create automation</button>
             <button class="btn">Cancel</button>
@@ -2018,6 +2030,18 @@
                     <span class="sum" style="margin-left:auto">invocation 7c1e0b42</span></div>
                 </div>
               </td>
+            </tr>
+            <tr>
+              <td><b>Nightly flaky-test sweep</b> <span class="chip neutral" title="The agent runtime every run of this automation launches on">pi</span>
+                <span class="chip neutral" title="The model every run of this automation names on its first turn">anthropic/claude-next-2</span></td>
+              <td class="trig">cron · 0 3 * * *</td>
+              <td class="num">narvi</td>
+              <td><span class="chip ok"><span class="dot"></span>succeeded</span> <span class="num">2 d ago</span>
+                <div class="trig">Succeeded: 1/1 target.</div></td>
+              <td class="num">held</td>
+              <td><span class="chip warn"><span class="dot"></span>held</span> <span class="mk" title="Decision 62">62</span>
+                <div class="trig">anthropic/claude-next-2 · awaiting confirmation · no run, no strike
+                  <a href="#" onclick="return false" style="color:var(--accent);font-weight:600;text-decoration:none">Settings › Models →</a></div></td>
             </tr>
             <tr>
               <td><b>Linear bug triage</b> <span class="chip neutral" title="The agent runtime every run of this automation launches on">opencode</span></td>
@@ -2532,6 +2556,101 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
     </div>
     </div>
 
+    <!-- ================= VIEW 6d : SETTINGS · MODELS ================= -->
+    <div class="view" id="v-set-models">
+    <div class="settings">
+      <nav class="setnav" aria-label="Settings sections">
+        <div class="scope"><span>Scope</span><span class="sel">Organization ▾</span></div>
+        <a href="#" onclick="return false">General</a>
+        <a href="#" onclick="return false">Environments</a>
+        <a href="#" onclick="return false">Secrets</a>
+        <a href="#" onclick="return false">Members &amp; access</a>
+        <a href="#" onclick="return false">Integrations</a>
+        <a href="#" onclick="return false" class="on">Models</a>
+        <a href="#" onclick="return false">Prompt templates</a>
+        <a href="#" onclick="return false">Image builds</a>
+      </nav>
+
+      <div class="setbody">
+        <div class="panel">
+          <h4>Models added in Settings <span class="mk" title="Decision 62">62</span></h4>
+          <p class="ph">pi only · audited · the generated catalogue is never edited</p>
+          <p style="margin:0 0 10px;color:var(--muted);font-size:12.5px">A model pi's catalogue does not list yet can be added here, for pi sessions only. It serves once a probe has run a turn on it with a price, on a deployment credential, at the runtime version this server pins; until then a turn naming it is refused, naming why. Every change is one audited write and a new revision, probed again before it serves.</p>
+          <table class="sectable">
+            <thead><tr><th>Model</th><th>Efforts</th><th>Prices per million tokens</th><th>Status</th><th>Last probe</th></tr></thead>
+            <tbody>
+              <tr><td style="white-space:nowrap">anthropic/claude-next-1<div class="idline">Claude Next · 200,000 tokens · revision 2</div>
+                    <div class="btnrow" style="margin-top:6px;gap:4px"><button class="btn" style="padding:2px 9px;font-size:11px">Edit</button> <button class="btn" style="padding:2px 9px;font-size:11px">Probe again</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Retire</button></div></td>
+                  <td class="num">low · <b>medium</b> · high</td>
+                  <td class="num"><div style="white-space:nowrap">in $2.50 · out $10.00</div><div style="white-space:nowrap">cache read $0.25</div><div style="white-space:nowrap">cache write $3.00</div></td>
+                  <td><span class="chip ok"><span class="dot"></span>active</span></td>
+                  <td class="num"><div style="white-space:nowrap">passed · pi 1.8.0</div><div style="white-space:nowrap">2 h ago · <a href="#" onclick="return false" style="color:var(--accent);font-weight:600;text-decoration:none">session →</a></div></td></tr>
+              <tr><td style="white-space:nowrap">anthropic/claude-next-2<div class="idline">200,000 tokens · revision 1</div>
+                    <div class="btnrow" style="margin-top:6px;gap:4px"><button class="btn primary" style="padding:2px 9px;font-size:11px">Confirm prices</button> <button class="btn" style="padding:2px 9px;font-size:11px">Edit</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Retire</button></div></td>
+                  <td class="num">low · <b>medium</b> · high · max</td>
+                  <td class="num"><div style="white-space:nowrap"><span style="color:var(--warn)">in $3,000.00</span> · out $15.00</div><div style="white-space:nowrap">cache read $0.30</div><div style="white-space:nowrap">cache write $3.75</div></td>
+                  <td><span class="chip warn"><span class="dot"></span>awaiting confirmation</span>
+                    <div class="idline">input $3,000.00 is outside $0.01 to $100.00. Another administrator must confirm these prices before the model is probed.</div></td>
+                  <td class="num">none at this revision</td></tr>
+              <tr><td style="white-space:nowrap">openai/gpt-next-mini<div class="idline">400,000 tokens · revision 1</div>
+                    <div class="btnrow" style="margin-top:6px;gap:4px"><span style="display:flex;gap:4px"><span class="sel">high ▾</span><button class="btn primary" style="padding:2px 9px;font-size:11px">Pick default</button></span> <button class="btn" style="padding:2px 9px;font-size:11px">Edit</button> <button class="btn" style="padding:2px 9px;font-size:11px">Probe again</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Retire</button></div></td>
+                  <td class="num">low · medium · high · <s>xhigh</s><div style="color:var(--warn)">xhigh removed: refused</div></td>
+                  <td class="num"><div style="white-space:nowrap">in $0.40 · out $1.60</div><div style="white-space:nowrap">cache read $0.10</div><div style="white-space:nowrap">cache write $0.00</div></td>
+                  <td><span class="chip warn"><span class="dot"></span>default removed</span>
+                    <div class="idline">The probe did not keep xhigh, the default. Pick one of low, medium, high.</div></td>
+                  <td class="num"><div style="white-space:nowrap">passed · pi 1.8.0</div><div style="white-space:nowrap">5 h ago · <a href="#" onclick="return false" style="color:var(--accent);font-weight:600;text-decoration:none">session →</a></div></td></tr>
+              <tr><td style="white-space:nowrap">openai/gpt-next<div class="idline">400,000 tokens · revision 3</div>
+                    <div class="btnrow" style="margin-top:6px;gap:4px"><button class="btn" style="padding:2px 9px;font-size:11px">Edit</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Retire</button></div></td>
+                  <td class="num">low · <b>medium</b> · high · xhigh</td>
+                  <td class="num"><div style="white-space:nowrap">in $2.00 · out $8.00</div><div style="white-space:nowrap">cache read $0.20</div><div style="white-space:nowrap">cache write $0.00</div></td>
+                  <td><span class="chip warn"><span class="dot"></span>probe running</span>
+                    <div class="idline">Its probe at this revision is running: one short turn per declared effort.</div></td>
+                  <td class="num"><div style="white-space:nowrap">running · since 3 min</div><div><a href="#" onclick="return false" style="color:var(--accent);font-weight:600;text-decoration:none">session →</a></div></td></tr>
+              <tr><td style="white-space:nowrap">google/gemini-next-flash<div class="idline">1,000,000 tokens · revision 1</div>
+                    <div class="btnrow" style="margin-top:6px;gap:4px"><button class="btn" style="padding:2px 9px;font-size:11px">Edit</button> <button class="btn" style="padding:2px 9px;font-size:11px">Probe again</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Retire</button></div></td>
+                  <td class="num">off · low · <b>medium</b> · high</td>
+                  <td class="num"><div style="white-space:nowrap">in $0.30 · out $2.50</div><div style="white-space:nowrap">cache read $0.03</div><div style="white-space:nowrap">cache write $0.00</div></td>
+                  <td><span class="chip crit"><span class="dot"></span>probe failed</span>
+                    <div class="idline">refused: the provider or pi refused the model. Edit it, or probe it again.</div></td>
+                  <td class="num"><div style="white-space:nowrap">failed · pi 1.8.0</div><div style="white-space:nowrap">1 d ago · <a href="#" onclick="return false" style="color:var(--accent);font-weight:600;text-decoration:none">session →</a></div></td></tr>
+              <tr><td style="white-space:nowrap">anthropic/claude-next-0<div class="idline">200,000 tokens · revision 4</div>
+                    <div class="btnrow" style="margin-top:6px;gap:4px"><button class="btn" style="padding:2px 9px;font-size:11px">Restore</button></div></td>
+                  <td class="num">low · <b>medium</b> · high</td>
+                  <td class="num"><div style="white-space:nowrap">in $3.00 · out $15.00</div><div style="white-space:nowrap">cache read $0.30</div><div style="white-space:nowrap">cache write $3.75</div></td>
+                  <td><span class="chip neutral"><span class="dot"></span>retired</span>
+                    <div class="idline">Retired 2026-11-30. Restoring it is a new revision, probed before it serves.</div></td>
+                  <td class="num"><div style="white-space:nowrap">passed · pi 1.7.2</div><div style="white-space:nowrap">16 d ago</div></td></tr>
+            </tbody>
+          </table>
+          <p class="ph" style="margin:10px 0 0"><i>the other chips:</i> <span class="chip warn"><span class="dot"></span>probe pending</span> <span class="chip warn"><span class="dot"></span>runtime changed</span> <span class="chip crit"><span class="dot"></span>probe inconclusive</span> <span class="chip neutral"><span class="dot"></span>superseded</span> · <i>the administrator who set the prices sees, in place of Confirm prices:</i> Another administrator must confirm these prices.</p>
+          <p class="ph" style="margin:6px 0 0"><i>any other role reads the table, and in place of the form and the row actions:</i> Admin only. Your role can see the models but not add or change them, enforced by the server, not merely hidden on this screen.</p>
+        </div>
+
+        <div class="panel">
+          <h4>Add a model</h4>
+          <p class="ph">a new row beside pi's catalogue, never inside it · base prices, no tiers</p>
+          <div class="fieldrow"><label>Provider</label><span class="sel">anthropic ▾</span></div>
+          <div class="fieldrow"><label>Model id</label><span class="inp">claude-next-2</span>
+            <span style="color:var(--faint);font-size:11.5px">the provider's id, no prefix: a turn names it anthropic/claude-next-2</span></div>
+          <div class="fieldrow"><label>Name (optional)</label><span class="inp empty">Claude Next 2</span></div>
+          <div class="fieldrow"><label>Efforts, in pi's order</label>
+            <span class="cbs"><span class="cb off"><i></i>off</span><span class="cb off"><i></i>minimal</span><span class="cb"><i class="on">✓</i>low</span><span class="cb"><i class="on">✓</i>medium</span><span class="cb"><i class="on">✓</i>high</span><span class="cb off"><i></i>xhigh</span><span class="cb"><i class="on">✓</i>max</span></span></div>
+          <div class="fieldrow"><label>Default effort</label><span class="sel">medium ▾</span></div>
+          <div class="fieldrow"><label>Context window (tokens)</label><span class="inp">200000</span>
+            <span style="color:var(--faint);font-size:11.5px">from 1,024 to 10,000,000</span></div>
+          <div class="fieldrow"><label>Prices (USD per million tokens)</label>
+            <span class="inp">input 3000</span><span class="inp">output 15</span><span class="inp">cache read 0.3</span><span class="inp">cache write 3.75</span></div>
+          <div class="fieldrow"><label>Probe repository</label><span class="inp">https://github.com/acme/narvi</span>
+            <span style="color:var(--faint);font-size:11.5px">the probe runs there, on the deployment's credentials only</span></div>
+          <p style="margin:8px 0;color:var(--muted);font-size:12.5px">Input and output must be above 0, cache prices 0 or more, at most six decimals. A price outside the band (from a tenth of the provider's lowest to ten times its highest price in pi's catalogue) waits for a second administrator's confirmation, and the model is never probed until then.</p>
+          <p class="ph" style="margin:0 0 8px"><i>on a deployment with one administrator, below it:</i> This deployment has one administrator, so a price outside the band can never be confirmed: such a model cannot be activated until a second administrator joins.</p>
+          <div class="btnrow"><button class="btn primary">Add model</button><button class="btn">Cancel</button>
+            <span style="color:var(--crit);font-size:11.5px;font-family:var(--mono)"><i style="color:var(--faint)">a refusal shows the server's text:</i> modelId: must be 1 to 128 characters of a-z, 0-9, '.', '_', ':' or '-', starting with a letter or digit</span></div>
+        </div>
+      </div>
+    </div>
+    </div>
+
     <!-- ================= VIEW 6c : SETTINGS · REPOSITORY ================= -->
     <div class="view" id="v-set-repo">
     <div class="settings">
@@ -2955,7 +3074,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
     </div>
 
     <h2>Every screen</h2>
-    <p class="sub">One rule that holds across all twenty-one views.</p>
+    <p class="sub">One rule that holds across all twenty-two views.</p>
     <div class="dgrid">
       <div class="dcard"><div class="dh"><span class="mk">43</span><b>A screen says what it cannot show</b></div>
         <p>A screen is never drawn with a number the system does not have (§12.4). Where the data will exist but does not yet, it
@@ -3289,6 +3408,19 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         link, and the MCP apps they allowed to act as them, never beyond their role and cut off from the app's next call once
         revoked. Registering MCP clients and rotating the cloud-identity signing key are an admin's, and a deployment without
         federation says there is nothing to rotate.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">62</span><b>A model added in Settings serves only once a priced turn ran on it</b></div>
+        <p>Settings → Models lists the models an administrator added beside pi's generated catalogue, which is never edited, with
+        their efforts, their base prices per million tokens, a status chip and the reason under it, and their last probe. A model
+        is active only once a probe at its current revision, run at the runtime version this server pins, completed a turn with a
+        tool call and a priced step, on a deployment credential; any edit is a new revision, probed again. The chip says what
+        would bring it back: <code>warn</code> while it waits (a second administrator's confirmation, a probe pending or running, a
+        runtime change, a default to pick), <code>err</code> when its probe failed or stayed inconclusive, neutral when superseded
+        or retired. A price outside the band waits for an administrator other than the one who set it, and an administrator who
+        set one while alone on the deployment is told it cannot be activated. Every other role reads the table. A pi session's composer offers the active
+        ones, marked "added in Settings", at the efforts the probe kept, and an OpenCode session's never does; an automation names
+        its model beside its runtime, and while that model is inactive its launches are held, never struck, its Health and an
+        inbox row naming the model and why, until the probe passes. A price wrong by a factor of a million still reads positive,
+        and it would misprice every session that names the model.</p></div>
     </div>
 
     <h2>Analytics</h2>
