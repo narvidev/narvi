@@ -217,6 +217,12 @@ to adopt, and an entry that leaves with `reject` and a reason has done its job.
 | The no-progress budget's defaults (the owner's) | **4 h of agent time, 40 turns and $50 of priced spend since the session's last observable progress, one budget for every session** (2026-12-08, the owner): `NoProgressActiveTime`, `NoProgressMaxTurns` and `NoProgressSpendCents` in `platform.Timeouts`, any one reached refusing the session's next automatic turn (§40.3, §5.4). Rejected: the earlier proposal of 2 h, 20 turns and $20; a per-repository setting, which needed an audited write and a contract nobody asked for | Step 148 |
 | Whether an MCP-driven turn is bounded by the no-progress budget (the owner's) | **Bounded like an automatic turn; an MCP call is never a resumption** (2026-12-14, the owner): a prompt, a plan revision or a plan approval made through an MCP grant is refused past the budget and never opens a new window (§40.3). Rejected: counting an MCP-driven act as a person's, which would reset the window and leave an MCP-driven loop unbounded | Step 148 |
 | Whether the automatic re-review is inside the no-progress budget (the owner's) | **Inside, like every automatic producer** (2026-12-14, the owner): past the budget a re-review firing is dropped, spending none of §24.6's budget and keeping the pushed head; a person's mention of the bot, the review button or the pull request's merge opens a new window, after which the next push reviews (§40.3). Rejected: exempting the re-review, a one-line change in `Decide`'s caller should review sessions prove too tight | Step 148 |
+| What a session's outside link shows of a turn (the owner's) | **The request as recorded at ingress for a person lane, and the system line otherwise, never the stored prompt** (2026-12-15, the owner), which can hold a review's pre-fetched diff, a Linear issue's context or an automation's env vars. Rejected: no request at all on the outside link | §47.2, §49.1, §49.8 |
+| Whether a question an agent declared reaches the decision inbox, and where it ranks (the owner's) | **A fifth kind, `awaiting_answer`, ranked right after `ready_to_merge`** (2026-12-15, the owner): an answer is usually a sentence, and it blocks an agent. Rejected: a sub-case of `awaiting_approval` told apart by a field; no inbox row | §16.1, §49.2, Step 305 |
+| Whose inbox lists an open question (the owner's) | **The session's creator and its joined participants; for an automation run's session, the automation's creator** (2026-12-15, the owner). Answering stays open to whoever may prompt the session. No production code enrols a participant today, so the row reaches the creator alone until something does. Rejected: everyone who may prompt the session, every administrator and maintainer for every question | §49.2, Step 305 |
+| Whether turns written before the request is recorded are backfilled (a default) | **No: such a turn shows "request not recorded"** (2026-12-15, a default taken as recommended, open to the owner's revision). Rejected: a backfill from the stored prompt, which would show a workflow template, a diff or an issue's context as a person's words for some rows | §49.1, §49.8, Step 300 |
+| Whether an open question expires (a default) | **After `QuestionOpenTTL`, 7 days** (2026-12-15, a default taken as recommended, open to the owner's revision). Rejected: no expiry, which keeps a forgotten question's session awaiting in every list and every MCP wait | §49.2, §49.8, Step 303 |
+| What a turn's end posts on Slack and Linear (the owner's) | **The agent's reply, then the outcome line** (2026-12-15, the owner, filed with §49); today a non-plan turn posts the fixed outcome line alone. Decided at the Step: each channel's bound | §49.4, Step 307 |
 
 ## Deferred — and what reopens each
 
@@ -750,6 +756,10 @@ its decisions would precede any action, and a "useful / not useful" signal on wh
 would measure it.
 
 **Options.** Build it on the decision inbox, in shadow first; or not.
+
+**Where a declared question meets it (2026-12-15).** §49.2's question carries at most four options as
+typed values, buttons that fill the composer and never send, so a filter, if adopted, sits between
+the declaration and its delivery and never rewrites them.
 
 ## Recording an outcome
 

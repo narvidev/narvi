@@ -301,7 +301,7 @@ These are the canonical contracts the web UI and the sandbox agent speak. Formal
 delivered skill's `SKILL.md`, recorded as it lands; pi reports no event of its own for a skill.
 
 ### 6.2 Client WS (browser ↔ control plane)
-Connect → `subscribe{token, clientId}` within 30s → single `subscribed` payload (full state + event replay + artifacts + participants) → broadcast stream. `fetch_history` cursor pagination; a page holds at most the count asked for and at most `FetchHistoryMaxReplyBytes` (2 MiB, `internal/platform`) of encoded events, always at least one, and its `nextCursor` is the last event it sent whenever it stopped at its byte budget or read its full count, so a page shorter than the count asked for may still have one after it. The budget bounds what a page reads, not only what it sends: Postgres measures each event as the page walks the log, by an upper bound on its encoded size, and the control plane reads only the events that fit, so a page holds at most 2 MiB, or one event when the first alone is larger, never 500 events of up to 1 MiB each, and paging through a log reads each event once; the `subscribed` replay reads its events the same way, under its own 16 KiB (Step 228); every reply also carries the sandbox row as the control plane holds it when the reply is assembled (`FetchHistoryResponse.sandbox`, the `subscribed` payload's `state.sandbox` shape, contracts 1.16.0). Every change of the sandbox's status or generation is a stored, broadcast `sandbox_status` event (§3.2), so the `fetch_history` its broadcast prompts brings an open page the new status without a resubscribe. The REST events route returns the same `events` and `nextCursor` without the row (§6.3). Close codes: 4001 = re-auth, 4002 = token expired. WS token: per-participant, hashed at rest, minted via REST (`/api/sessions/:id/ws-token`) right before each connection, and valid for `WSTokenTTL` (2 min, `platform/timeouts.go`), since it only has to reach its `subscribe`. **Access is re-checked on an open socket (amendment).** At `subscribe`, and every `ClientWSAccessRecheckInterval` (60 s) while the socket is open, the control plane reads again whether the token's user may read the session, with the check the mint makes (`actorauthz.AuthorizeSessionRead`: the user exists and is not disabled, its role holds `view_sessions`, the session exists). A no closes the socket 4001; a check that cannot be made closes it 1011; the client mints again and reconnects, as after any close. The re-check starts when the connection is registered, before the `subscribed` reply is written, so a client that stops reading during that write is re-checked too, and a no ends the write. The write itself has no deadline: the reply has no size bound (every turn's prompt, a review turn's whole diff included), and a client that stops reading while it still has access holds its connection until it reads again or disconnects.
+Connect → `subscribe{token, clientId}` within 30s → single `subscribed` payload (full state + event replay + artifacts + participants) → broadcast stream. `fetch_history` cursor pagination; a page holds at most the count asked for and at most `FetchHistoryMaxReplyBytes` (2 MiB, `internal/platform`) of encoded events, always at least one, and its `nextCursor` is the last event it sent whenever it stopped at its byte budget or read its full count, so a page shorter than the count asked for may still have one after it. The budget bounds what a page reads, not only what it sends: Postgres measures each event as the page walks the log, by an upper bound on its encoded size, and the control plane reads only the events that fit, so a page holds at most 2 MiB, or one event when the first alone is larger, never 500 events of up to 1 MiB each, and paging through a log reads each event once; the `subscribed` replay reads its events the same way, under its own 16 KiB (Step 228); every reply also carries the sandbox row as the control plane holds it when the reply is assembled (`FetchHistoryResponse.sandbox`, the `subscribed` payload's `state.sandbox` shape, contracts 1.16.0). Every change of the sandbox's status or generation is a stored, broadcast `sandbox_status` event (§3.2), so the `fetch_history` its broadcast prompts brings an open page the new status without a resubscribe. The REST events route returns the same `events` and `nextCursor` without the row (§6.3). Close codes: 4001 = re-auth, 4002 = token expired. WS token: per-participant, hashed at rest, minted via REST (`/api/sessions/:id/ws-token`) right before each connection, and valid for `WSTokenTTL` (2 min, `platform/timeouts.go`), since it only has to reach its `subscribe`. **Access is re-checked on an open socket (amendment).** At `subscribe`, and every `ClientWSAccessRecheckInterval` (60 s) while the socket is open, the control plane reads again whether the token's user may read the session, with the check the mint makes (`actorauthz.AuthorizeSessionRead`: the user exists and is not disabled, its role holds `view_sessions`, the session exists). A no closes the socket 4001; a check that cannot be made closes it 1011; the client mints again and reconnects, as after any close. The re-check starts when the connection is registered, before the `subscribed` reply is written, so a client that stops reading during that write is re-checked too, and a no ends the write. The write itself has no deadline: the reply has no size bound (every turn's prompt, a review turn's whole diff included), and a client that stops reading while it still has access holds its connection until it reads again or disconnects. **Specified, not built (amendment, Phase 27, Step 299):** `state.turns` is built from an allowlist of status and timing columns and carries no prompt or other content column (§49.1); a turn's request is read through its own REST route instead.
 
 ### 6.3 REST
 The BFF-facing routes: sessions CRUD/create, events, artifacts, secrets, environments, automations, uploads, ws-token. Generate TS types for the UI from `/contracts`; `/contracts` is the single source — no hand-written response types. `GET /api/sessions/:id/events` (`EventsResponse`) is `fetch_history`'s `events` and `nextCursor`, read by the same query and held to the same `FetchHistoryMaxReplyBytes` page budget (§6.2), and deliberately omits its `sandbox` row: that row is a WS concern, what keeps an open page's sandbox status current after a `sandbox_status` broadcast (§6.2), and a REST caller reads the sandbox status from `GET /api/sessions/:id/status` (`SessionActivity.sandboxStatus`).
@@ -591,6 +591,12 @@ Two gaps a comparison of the mockups with the shipped product found: the Code re
 shows the why-line and the blockers the posted comment shows, and the sandbox fingerprint names the
 agent's build and the image it booted.
 *Exit: as the implementation plan's Phase 26 milestone states.*
+
+**Phase 27: Adopted on 2026-12-15 (Steps 299-312; additive; see §49)**
+The Session view's three reads: the request behind a turn, recorded at ingress; a question an agent
+declares and a person answers, in the session's activity, the decision inbox and the channels; and
+the sessions a session is linked to. With them, the agent's reply at a turn's end on Slack and Linear.
+*Exit: as the implementation plan's Phase 27 milestone states.*
 
 ## 11. Working conventions for the implementing agent
 
@@ -988,6 +994,8 @@ Each row is a pending human decision — with one narrow, admin-toggled exceptio
 - **needs_review**: PRs where the user is requested reviewer/code owner and the verdict is ≥ medium or a formal review is gated; includes release cuts with manifest flags (§15).
 - **awaiting_approval**: plan-mode plans the user is entitled to approve (per `Authorize`, §13.3) and handoff items (§14.4) sitting in the engineering queue.
 - **needs_attention**: sessions failed-with-resume-available, auto-paused automations, dead-lettered outbox deliveries (admin only).
+
+**A fifth kind, specified and not built (amendment, Phase 27, Step 305):** `awaiting_answer`, a question an agent declared on a session and no person has answered yet, ranked right after `ready_to_merge` and listed to the session's creator and joined participants, or to the automation's creator for an automation run's session. §49.2 specifies it; until Step 305 ships, the inbox has the four kinds above.
 
 Ranking: by decision cost then age — quick confirmations (ready_to_merge) first; per-row age shown, stale items (>48h, configurable) visually flagged. Every row prints its **assignment provenance** ("yours via CODEOWNERS · internal/app/scheduler/**" vs "assigned directly" vs "requested reviewer") — a queue whose origin the user can't trust becomes a feed they ignore.
 
@@ -12423,17 +12431,21 @@ no finished turn cannot be shared.
 **Published, and nothing else:**
 
 - the session's title, its status and failure reason in §3.1's taxonomy, and the time of the cut;
-- each turn's prompt text and the agent's text (the newest frame of each `token` part);
+- each turn's request, as §49.1 records it at ingress, for a turn whose origin is a person lane, and
+  its system line otherwise, never the stored prompt (amended on 2026-12-15 by the owner's decision,
+  §49.8: a stored prompt can hold a review's pre-fetched diff, a Linear issue's context or an
+  automation's env vars); and the agent's text (the newest frame of each `token` part);
 - each tool call as its tool name, its duration and its outcome (ran, failed, or no result, as the
   timeline marks it, §12.2 item 1), and each sub-task lane as its label and outcome (§7.1);
 - the links of pull requests the session opened, which the code host's own access control still
   guards.
 
-**Always withheld:** every tool call's input and output; file contents and diffs; uploads and their
-content routes; preview URLs (a preview deployment may itself be unauthenticated); the whole sandbox
-panel (status, gen, fingerprint, image digest, correlation id, transitions, boot phases); cost; and
-every person (participants, presence, display names, linked identities): the page names no one. Plan
-documents, review readouts and release reviews are their own views and are not part of a share.
+**Always withheld:** each turn's stored prompt (§49.1); every tool call's input and output; file
+contents and diffs; uploads and their content routes; preview URLs (a preview deployment may itself
+be unauthenticated); the whole sandbox panel (status, gen, fingerprint, image digest, correlation
+id, transitions, boot phases); cost; and every person (participants, presence, display names, linked
+identities): the page names no one. Plan documents, review readouts and release reviews are their
+own views and are not part of a share.
 **Decided by the owner on 2026-12-14** (§47.9): cost, plan documents and review readouts never join
 a snapshot in this version.
 
@@ -12799,3 +12811,486 @@ optional field absent for a reader without that action.
 4. **The checklist view** and the home banner, drawn first in `docs/design/mockups.html` from this
    section.
 5. **`docs/SELF_HOST.md`.**
+
+## 49. The Session view's reads: a turn's request, a question waiting on a person, linked sessions (new capability)
+
+Problem this solves: the Session view needs three reads the server does not serve. The mockups
+(`docs/design/mockups.html`) open each turn with the words a person wrote (`card usermsg`), but no
+route returns those words, and the only turn text that leaves the control plane is the stored
+prompt, which holds them inside what the control plane added. A turn in which the agent stops to ask
+something ends like any other, so neither the person, the decision inbox (§16) nor an orchestrating
+client learns that an answer is awaited. And a session that fixes another session's findings, or that
+reviews a pull request another session opened, is linked in the database and shown nowhere. One more
+gap was found on the way and is filed here: on Slack and Linear, a turn's end posts a fixed outcome
+line and never what the agent wrote (§49.4). Adopted by the owner on 2026-12-15 (§49.8); phasing in
+§49.9. Every column, table, enum, route, DTO, event, constant, flag and test named below as new is
+**specified** here, not built.
+
+Words used in this section:
+
+- **The stored prompt**: `turns.prompt` (migration `000018`), what the agent is sent.
+- **The request**: the words a person wrote, or the control a person used, that caused a turn,
+  before the control plane added anything.
+- **A producer**: a code path that inserts a turn. Every one goes through
+  `TurnStore.CreateAndArmDispatch` or `LockedTurnCreator.CreateLockedTurn`
+  (`internal/adapters/outbound/postgres/turn_store.go`), which
+  `TestEveryTurnInsertArmsTheDispatchTimer` and `TestNoOtherSQLInsertsTurns`
+  (`internal/adapters/outbound/postgres/turn_insert_test.go`) hold as the only insert paths.
+- **A person lane**: a producer that runs because a person wrote or clicked something.
+- **A system turn**: a turn no person asked for at that moment.
+
+### 49.1 The request behind a turn
+
+What exists today, read in the code:
+
+- **The stored prompt wraps the request in up to seven layers.** (1) The epistemic preamble
+  (`turn.MaybeInjectEpistemicPreamble`, §20). (2) The structured-plan instruction on a plan-mode turn
+  (`plan.MaybeInjectStructureInstruction`). (3) A workflow step's template around the person's words
+  when a workflow binds the session (`workflowengine.ResolveStepForNewTurn`, §25). (4) The attachment
+  block and the upload-tool note (`upload.RenderAttachmentBlock`, `upload.RenderUploadToolNote`,
+  §28.5). (5) A review's pre-fetched diff and stack, folded in by `review.RenderTurnPrompt`, "up to
+  several MB" in the GitHub coalescer's own comment (`internal/adapters/inbound/github/coalesce.go`).
+  (6) A Linear issue's title, description and comments, quoted in a `linear_issue_context` block
+  after the delegator's words (`delegationPrompt`, `internal/adapters/inbound/linear/prompt.go`). (7)
+  An automation's env vars, written as `NAME=VALUE` lines before its configured prompt
+  (`buildRunPrompt`, `internal/app/automation/settings.go`). `continuity.PersonsRequest`
+  (`internal/domain/continuity/recap.go`) takes off layers 1 and 2 only, and no function can take off
+  a layer appended or interleaved after the words.
+- **Two lanes record the request apart, and no lane records where a turn came in.** The review label
+  and the review button write `turns.request_text` and `turns.requested_by` (migration `000160`)
+  beside `turns.request_trigger` (`000159`; `turn.RequestTriggerAuto`, `RequestTriggerLabel`,
+  `RequestTriggerButton`), through `CreateTurnOptions.RequestText`
+  (`internal/adapters/inbound/httpapi/turn.go`) and `ChildSessionOptions.RequestText`
+  (`internal/adapters/inbound/httpapi/create.go`), and an owed re-run carries both
+  (`internal/app/sessionactor/owedreviewrequest.go`). For every other turn the author is in
+  `audit_log` alone (`turn.create`, written by `createTurnLocked`; `session.create`, by
+  `CreateSessionOnTx`). `sessions.spawn_source` names the session's first lane, so a web prompt sent
+  to a Slack session reads as Slack's.
+- **The client socket ships every turn's stored prompt.** `buildSubscribedPayload`
+  (`internal/adapters/inbound/wshub/client.go`) reads `ListTurnsForSession` (`SELECT *`, unbounded)
+  and clears `ContinuityRecap` alone; `TestClientHandler_SubscribedTurnsCarryNoContinuityRecap`
+  (`internal/adapters/inbound/wshub/client_test.go`) asserts the prompt is present. A review session re-reviewed N times sends N
+  pre-fetched diffs on every subscribe and reconnect. The web reads only `state.sandbox` and
+  `state.correlationId` from that reply (`web/src/ws/sessionStream.ts`), and `state` is free-form in
+  the contract (`contracts/client-ws/v1/protocol.schema.json`).
+- **REST serves no request.** `GET /api/sessions/{sessionID}/turns` carries no content, by
+  `SessionTurn`'s own description (`contracts/rest/v1/dtos.schema.json`), under
+  `platform.MaxTurnsListed` (500, `internal/platform/readlimits.go`), a bound sized for metadata. The
+  timeline (`web/src/session/Timeline.tsx`) mounts the newest `MAX_RENDERED_TURNS` (30) turns and
+  shows no request.
+- The §35.5 recap is not in the stored prompt: `turns.continuity_recap` is joined at dispatch
+  (`BuildPromptPayload`, `internal/app/sessionactor/dispatch.go`).
+
+**Every producer, what it stores, and what this section records.** Paths without a root are under
+`internal/adapters/inbound/`.
+
+| Producer | Where | The stored prompt holds | `origin` | Request and author recorded |
+|---|---|---|---|---|
+| Web composer, MCP `narvi_send_prompt` | `createTurnLocked` through `CreateTurn` and `CreateTurnCore` (`httpapi/turn.go`) | the caller's `prompt` inside layers 1 to 4 | `web`, or `mcp` when `platform.MCPGrantFromContext` holds a grant | the caller's `prompt` as received; the actor |
+| The review button, `POST /api/sessions/{sessionID}/review/retrigger` | `CreateTurnCore` (`httpapi/reviewretrigger.go`) | a rendered review prompt | `web` | as today: trigger `button`, `manualRetriggerPromptText`, the actor |
+| Slack thread reply; a plan's requested changes from Slack | `CreateTurnCore` (`slack/turn.go`, `slack/interactive.go`) | `normalizeMrkdwn` of the message, or the feedback, inside layers 1 to 4 | `slack` | that text; the linked actor |
+| Linear follow-up; a plan's requested changes from Linear | `handlePrompted`, then `CreateTurnCore` (`linear/webhook.go`) | the activity's body, or the feedback, inside layers 1 to 4 | `linear` | that text; the linked actor |
+| GitHub mention or label on an existing review session | `CreateTurnForBot` (`httpapi/bot.go`), from the coalescer | the comment with its pre-fetched diff (layer 5) | `github` | `classifyText`, the comment as written; the actor (the label lane already records both) |
+| A session's first turn: `POST /api/sessions` and `narvi_create_session`, Slack, Linear, the GitHub coalescer's winner path | `CreateSessionOnTx` (`httpapi/create.go`) | `req.Prompt` inside layers 1 and 2; Linear's is `delegationPrompt` (layer 6), GitHub's carries layer 5 | the session's lane | as its lane above; for Linear, the delegator's words when `delegatorRequest` trusts them, none otherwise |
+| An automation run's first turn | `CreateSessionOnTx` from `internal/app/automation/fanout.go` | `buildRunPrompt`'s output (layer 7) inside layers 1 and 2 | `automation` | the automation's configured prompt (`automations.prompt`), authored by the automation, never its env vars |
+| Plan approval's build turn | `internal/adapters/inbound/httpapi/decideplan.go` | the fixed `implementPlanPrompt` (`httpapi/planapprove.go`) inside layer 1 | `plan_approval` | no text; the approver |
+| A workflow's next step | `internal/app/workflowengine/advance.go` | the step's rendered template | `workflow_step` | none |
+| Automatic re-review after a push | `internal/app/sessionactor/reviewretrigger.go` | a rendered review prompt | `review_auto` | none |
+| An owed re-run of a label or button request | `internal/app/sessionactor/owedreviewrequest.go` | recomposed from the carried `request_text` | the owed request's own origin, carried beside its text | carried, as today |
+| Reminder after a missing artifact (§36.2) | `internal/app/sessionactor/artifactend.go` | `artifactReminderPrompt` | `reminder` | none |
+| Release composition review (§15) | `CreateLockedTurn` from `internal/app/releasereview/compositiondispatch.go` | a rendered composition template | `composition_review` | none |
+| Added-model probe | `CreateSessionOnTx` and `CreateAndArmDispatch` in `internal/app/modelprobe/runner.go` | `FirstPrompt` or `OtherPrompt` | `model_probe` | none |
+| Sentinel auto-fix child's first turn (§17) | `CreateSessionOnTx` from `internal/app/outboxworker/sentinelautofix.go` | `sentinelAutoFixPromptText` over the findings | `sentinel_fix` | none |
+
+**The design.**
+
+- **Recorded once, at ingress, never derived at read time.** Every person lane writes the request in
+  `turns.request_text` and its author in `turns.requested_by` (existing columns, gaining writers) in
+  the insert's own transaction, before any layer is added. `createTurnLocked` defaults `request_text`
+  to its `prompt` argument when its caller passes none, so a new lane that sends a person's words
+  records them by default; the GitHub and Linear callers pass theirs explicitly, since their `prompt`
+  already carries layer 5 or 6. **Rejected: stripping the stored prompt at read time**, which cannot
+  remove an appended or interleaved layer, and leaks every later layer until the stripper learns it.
+- **Every turn records its origin.** A migration adds a Postgres enum `turn_origin`, with the values of
+  the table above, and a nullable `turns.origin`, NULL meaning "written before this column". Every
+  producer sets it; `request_trigger` stays as it is. The owed-request row gains the origin of the
+  request it owes, so a re-run writes the lane it was asked on.
+- **No backfill** (a default taken, §49.8): a turn written before Step 300 shows "request not
+  recorded".
+- **The domain.** `internal/domain/turn` gains `Origin`, `Origin.IsPersonLane()` and
+  `RequestView(origin, requestText, requestedBy)`, pure and table-driven: the one place that says what
+  a turn's request card shows. A system turn never shows text: its card is a fixed line built from its
+  origin.
+- **The routes.** One MINOR `/contracts` change (`contracts/COMPATIBILITY.md` rows 32 and 41):
+
+```
+GET /api/sessions/{sessionID}/requests?before={turnID}&limit={n}
+  200 ListTurnRequestsResponse { requests: TurnRequest[], nextBefore: uuid | null }
+GET /api/sessions/{sessionID}/turns/{turnID}/request
+  200 TurnRequest, its text whole
+
+TurnRequest {
+  turnId:    uuid
+  createdAt: date-time
+  origin:    string | null   // open enum from the PR that adds it; null: not recorded
+  author:    { userId: uuid, displayName: string } | null
+  text:      string | null   // null for a system origin, an unrecorded turn, or a lane with no words
+  textBytes: integer         // the whole text's size; 0 when text is null
+  truncated: boolean         // true when the list cut the text
+}
+```
+
+  Newest first. `limit` defaults to and is capped at `platform.MaxTurnRequestsListed` (30, the
+  timeline's mounted turns), and each listed text is cut at `platform.MaxTurnRequestServedBytes`
+  (16 KiB) on a UTF-8 boundary, both in `internal/platform/readlimits.go` beside `MaxTurnsListed`. A
+  turn of another session answers 404, as an unknown one does. **Rejected: a `request` field on
+  `SessionTurn`**, which breaks its description and its bound; **rejected: an event per turn**, which
+  every subscribe would replay.
+- **The socket carries no turn content.** `subscribed`'s `state.turns` is built from an allowlist of
+  status and timing columns, without `prompt`, `request_text`, `continuity_recap`,
+  `review_verdict_context` or any other content column, so a content column added to `turns` later is
+  left out by default. `state` is free-form in the contract, so no schema changes; the contracts
+  changelog records what left. **Rejected: keeping the denylist** (`ContinuityRecap = nil`).
+
+Rights and the security lens:
+
+- **Who reads a request**: whoever reads the session, under `actorauthz.AuthorizeSessionRead`
+  (`internal/app/actorauthz/sessionread.go`), which every role passes (`ActionViewSessions`,
+  `internal/domain/authz/authorize.go`). A request is part of the session its reader already watches.
+  **Rejected: requests readable only by their author and administrators**, since the agent's reply
+  quotes and acts on them anyway.
+- **`web` and `mcp` cover every REST caller.** `/api/` takes a browser session cookie alone
+  (`auth.Middleware`, `internal/adapters/inbound/auth/middleware.go`), and MCP reaches the same
+  handlers in-process with its grant in the context (`internal/adapters/inbound/mcp/tools.go`).
+- **Third-party text.** Words from Slack, Linear and GitHub come from people who may hold no account
+  here. The card renders them as text: no file under `web/src` sets `dangerouslySetInnerHTML` today,
+  and `web/src/session/textSafety.ts` bounds what is drawn.
+- **Secrets.** An automation's env vars are never a request. The epistemic tool's URL, bearer and gen
+  are placeholders the sandbox agent substitutes (`EpistemicOutcomeToolURLPlaceholder` and its two
+  siblings, `internal/domain/turn/epistemicpreamble.go`; `cmd/sandbox-agent/epistemicoutcometoolprompt.go`),
+  so no sandbox token is stored in a prompt; §49.2's tool follows the same scheme.
+- **Zero values.** `origin` NULL shows "request not recorded", never as a person's words; a person
+  origin with `requested_by` NULL shows "unknown author"; a `linear` origin with `request_text` NULL
+  (a delegation whose words `delegatorRequest` does not trust) shows "delegated without a message";
+  `plan_approval`, which carries no text, shows "approved the plan" with its approver; `truncated` is
+  false when nothing was cut; an `origin` the reader does not know shows the system line "other".
+
+What consumes it: the Session view's timeline, one request card per mounted turn with the author, the
+time and the text, a lane chip when the origin is not `web`, the system line for a system turn,
+"request not recorded" for an older turn, and "Show all" on a truncated text, which reads the
+per-turn route. The mockups draw only the person's card; the other variants are drawn first
+(Step 309).
+
+### 49.2 A question waiting on a person
+
+What exists today: nothing tells a question apart. A turn in which the agent asks something ends with
+`execution_complete`, the turn `completed`, the session `completed` (`DeriveStatus`, derived from
+turns alone, `internal/domain/session/status.go`), its activity `finished` (`DeriveActivity`,
+`internal/domain/session/activity.go`), the composer enabled again (`canSubmitComposer`,
+`web/src/session/canSubmit.ts`), and, on Slack and Linear, the line "Turn completed successfully."
+(`outcomeText`, `internal/app/sessionactor/outboxenqueue.go`). The reply is a new turn with nothing
+tying it to the question.
+
+Precedents it follows:
+
+- **A declared, typed signal over a sandbox-scoped route, never inferred from text** (§20.2): the
+  epistemic outcome (`POST /sessions/{sessionID}/turn/epistemic-outcome`, `PostEpistemicOutcome`,
+  `internal/adapters/inbound/httpapi/epistemicoutcome.go`), the workflow step outcome
+  (`POST /sessions/{sessionID}/workflow/step-outcome`), the review verdict and the composition
+  findings, each with tool instructions rendered with placeholders and substituted by the sandbox
+  agent (`cmd/sandbox-agent/epistemicoutcometoolprompt.go`, `reviewverdicttoolprompt.go`,
+  `compositionfindingstoolprompt.go`).
+- **A human gate on a session**: `SessionActivity.awaiting` (`plan`, `workflow_step`,
+  `workflow_escalation`), built by `awaitingDTO` (`internal/adapters/inbound/httpapi/sessionstatus.go`)
+  from `GetSessionActivityFacts`. `workflow_escalation` is reported until a turn is created on the
+  session after it, the answer rule this section reuses.
+- **A plan awaiting approval stays §23's**: a reply to it is classified amend or answer in
+  `createTurnLocked`. A question is no plan version and needs no classification.
+
+Both runtimes: the agent calls the route through its shell, as it calls the existing tools; `bash` is
+in pi's plan and build tool lists (`planTools`, `buildTools`, `piruntime/launch.go`). Narvi's pi
+extension registers its own tools (`pi.registerTool`, `piruntime/extension/index.ts`), so a native
+tool can later sit in front of the same route.
+
+**The design.**
+
+- **Declared through a route.** `POST /sessions/{sessionID}/turn/question`, body
+  `PostTurnQuestionRequest { text, options? }`: text of 1 to 4,000 characters, at most four options of
+  at most 80 characters each. Its guards and answers are `PostEpistemicOutcome`'s: an unknown session
+  or one with no sandbox 404, a dead sandbox 410, a missing or wrong bearer 401, a gen mismatch 403, a
+  malformed body 400, no processing turn 400, a lost race on the guarded write 409; and two of its
+  own: an ineligible turn 400, and 404 while the flag is off, writing nothing. A second declaration in
+  the same turn replaces the first while it is `declared`. Its instructions are rendered at turn
+  creation with placeholders the sandbox agent substitutes, a fourth tool on the epistemic outcome's
+  scheme, only on an eligible turn and only while `NARVI_SESSION_QUESTIONS_ENABLED` is on (unset
+  meaning off until Step 311). **Rejected: detecting a question in the agent's text.**
+- **Eligible turns.** A turn whose origin is `web`, `mcp`, `slack`, `linear`, `plan_approval` or
+  `automation`, that is not a review attempt (`turns.is_review_attempt`), owes no workflow step
+  outcome (§25) and is not a reminder (§36.2). Every other turn has its own typed outcome (a verdict, a
+  step outcome) or no person in its conversation, and one turn must not open two gates. A plan-mode
+  turn that ends with a plan awaiting approval supersedes its own question.
+- **Its own table and machine.** `session_questions(id, session_id REFERENCES sessions ON DELETE
+  CASCADE, turn_id, state question_state, text, options JSONB, declared_at, opened_at, closed_at,
+  closed_by_turn_id)`, with a partial unique index allowing one row per session in `declared` or
+  `open`, and a nullable `turns.answers_question_id`. `internal/domain/question` holds the states, the
+  events and one transition table, with no clock (the caller passes `now`):
+
+```
+declared --TurnCompleted, no turn queued----------> open
+declared --TurnCompleted, a turn already queued---> superseded
+declared --PlanSavedAwaitingApproval--------------> superseded
+declared --any other end of the turn--------------> void
+open     --PersonTurnCreated----------------------> answered   (turns.answers_question_id set)
+open     --SystemTurnCreated----------------------> superseded
+open     --Expired (QuestionOpenTTL)--------------> expired
+open     --SessionStopped-------------------------> withdrawn
+```
+
+  **Rejected: a column on `turns` or on `sessions`**: a question outlives the turn that asked it, and
+  a session column loses its history.
+- **Where each transition runs.** `declared` ends in the turn-end transaction, where
+  `enqueueOutboxNotification` runs; `answered` and `superseded` in the transaction that inserts the
+  next turn, inside `CreateAndArmDispatch`, keyed on that turn's `origin`, so no producer can skip it;
+  `withdrawn` in the stop's transaction (`internal/adapters/inbound/httpapi/stop.go`); `expired` by a
+  sweep every `QuestionSweepInterval`, both it and `QuestionOpenTTL` in `internal/platform/timeouts.go`.
+  No route archives a session today (§47.6); the route that adds archiving adds its transition.
+- **The answer is the next turn a person creates**, by any lane, recorded as
+  `turns.answers_question_id`; a system turn created while the question is open supersedes it.
+  **Rejected: a separate answer route**, a second way to send a prompt whose rights would have to stay
+  equal to the first.
+- **The activity read.** `SessionActivity.awaiting.kind` gains `question` after Step 302 opens the
+  enum, and `awaiting` gains an optional `question { text, options }` (row 2, MINOR);
+  `ActivityInput` gains `QuestionOpen`, and the precedence becomes plan, workflow step, escalation,
+  then question. `activity` reads `awaiting_approval`, `settled` true, and `Session.status` does not
+  change. **Rejected: a new `Session.status` value**, which every reader of `completed` would need
+  reviewing for, **and a new `activity` value.**
+- **The event.** A control-plane event `question { questionId, state, text, options }` is appended to
+  the session's log when the question opens and when it closes, so the timeline places and replays
+  its card: a new discriminated variant in `contracts/sandbox-ws/v1/events.schema.json` (row 28,
+  MINOR), written as the control plane writes its synthetic `execution_complete` (§3.3). It joins
+  `serverEventTypes` (`internal/app/sessionactor/sandboxstatus.go`), so `refusedSandboxFrame`
+  (`internal/app/sessionactor/sandboxevent.go`) drops one a sandbox sends.
+- **The decision inbox gains a fifth kind, `awaiting_answer`, ranked right after `ready_to_merge`**
+  (the owner's decision, §49.8): an answer is usually a sentence, cheaper than reading a diff or a
+  plan, and it blocks an agent. `AllKinds` (`internal/domain/decisioninbox/kind.go`) takes the new
+  kind and `decisionCost` is renumbered so that it ranks second; `DecisionInboxItem.kind` gains it
+  after Step 302 opens the enum. **Rejected: a sub-case of `awaiting_approval`** told apart by a
+  field, which shows "approve" and "answer" as one row type.
+- **Whose inbox lists the row** (the owner's decision, §49.8): the session's creator
+  (`sessions.created_by`) and its joined participants (`participants`); for an automation run's
+  session, which has no creator (`internal/app/automation/fanout.go`), the automation's creator
+  (`automations.created_by`, migration `000051`), found through `automation_runs.session_id`. No
+  production code enrols a participant today: `ParticipantStore.Create`
+  (`internal/adapters/outbound/postgres/participant_store.go`) is called only from tests, and nothing
+  else inserts into `participants`, so "joined participants" names a set that stays empty until
+  something writes it, and the row reaches the creator alone. **Rejected: everyone
+  `ActionPromptSession` allows**, every administrator and maintainer for every question, which turns
+  the inbox into the feed §16.1 warns against.
+- **Who answers**: whoever may prompt the session, on every lane, unchanged. `ActionPromptSession`
+  (`internal/domain/authz/authorize.go`) allows administrators and maintainers on any session and a
+  member on the sessions they created or joined (`actorauthz.OwnedOrJoined`), never a viewer.
+  **Rejected: an "addressees only" rule**, a second rule to keep in step with the first.
+- **Expiry** (a default taken, §49.8): an open question expires after `QuestionOpenTTL`, 7 days. It
+  leaves `awaiting` and the inbox, and the session reads as it would without it; §16.1's 48 h stale
+  flag shows before that.
+- **On the channels.** On Slack and Linear, a turn that leaves an open question ends with the
+  question's text and its options as text, the Slack message closing "Reply in this thread to answer";
+  on Linear it is an `elicitation` activity, which the client cannot send today
+  (`CreateThoughtActivity`, `CreateResponseActivity` and `CreateErrorActivity`,
+  `internal/adapters/outbound/linearapi/activity.go`). A thread reply and a Linear follow-up are
+  already turns, so they answer it. Over MCP, `narvi_wait_for_session` settles on it, since
+  `awaiting_approval` is settled (`Activity.Settled`), and `narvi_get_session_status` names it, so an
+  orchestrating agent answers with `narvi_send_prompt`. A GitHub-origin session holds no eligible turn.
+- **No backstop for an undeclared question.** §36.2 stays limited to mandated artifacts: a question
+  asked only in prose leaves an ordinary completed turn. Declarations are counted per runtime and
+  model, so how often an agent declares is measured, not assumed.
+
+Rights and the security lens:
+
+- **Who declares**: the sandbox of the session's current gen, on its processing turn, under the
+  bearer and the gen fence above; the session in the path must be the bearer's.
+- **Third-party influence.** A question's text and options are model output, and the model may have
+  read a pull request, an issue or a message written to steer it. They render as text, never HTML. An
+  option is a button that fills the composer and never sends, so one click cannot send an instruction
+  a third party planted. D-20's filter, if adopted, sits between the declaration and its delivery and
+  never rewrites an option, which stays a typed value.
+- **Across sessions**: the route writes only the bearer's session, and the event reaches only that
+  session's subscribers.
+- **Zero values.** A row in a state the reader does not know reads as not open. A question read that
+  fails reports the activity through the status route's error path, never as nothing awaited. A turn
+  whose `origin` is NULL (a path Step 300 missed) counts as a system turn: it supersedes and never
+  claims to answer. An automation whose `created_by` is NULL (`ON DELETE SET NULL`) gets its inbox row
+  listed to no one, the Session view and the channel still showing the question. The flag unset means
+  off.
+
+What consumes it: the Session view, with a question card under the agent's last message ("Waiting for
+your answer", the text, the option buttons), the composer's placeholder reading "Answer" and the
+header's activity chip; and the inbox's fifth family. None is drawn yet (Step 309).
+
+### 49.3 The sessions a session is linked to
+
+Every link between two sessions the domain records today:
+
+| Link | Persisted | Written by | Shown |
+|---|---|---|---|
+| A review session's findings fixed by a child session (§17) | `sessions.parent_session_id` (migration `000045`); `sentinel_fixes.origin_review_session_id` and `fix_child_session_id` (`000047`); `review_findings.fix_child_session_id` (`000046`) | `internal/app/outboxworker/sentinelautofix.go`, through `ChildSessionOptions.ParentSessionID` (`httpapi/create.go`) | nowhere; the stop cascade walks it (`SessionStore.ListChildIDs`, from `internal/adapters/inbound/httpapi/stop.go`) |
+| A session that opened a pull request, and the session that reviews it | `artifacts` of type `pr`, by URL (`GetPRArtifactByURL`); `github_pr_sessions`, by repository and number (`000028`) | `createPRBestEffort` (`internal/app/sessionactor/pushpr.go`); the GitHub coalescer | inside only: review provenance (`ResolveProvenance`, `internal/app/reviewtriage/provenance.go`) and the inbox's `isPlatformAuthored` (`internal/app/decisioninbox/aggregate.go`) |
+
+Not links between two sessions: plan then build (one session, the build a turn of it); a workflow run
+(inside one session, `workflow_runs.session_id`); sub-tasks (the runtime's sub-sessions inside one
+session, §7.1); an automation's runs (each links a session to an automation, and two runs of one
+automation are not linked); a release composition review (a turn of the release pull request's own
+review session); a handoff sentinel run (`handoff_sentinel_runs.session_id`, `000049`, which spawns
+no session). Automation chaining (§38) and the PR train (§39) are not built and have no column.
+`httpapi.SpawnChildSession` (`internal/adapters/inbound/httpapi/childsession.go`) would write
+`parent_session_id` too, but nothing calls it, tests included.
+
+**The design.**
+
+- **A read model, not a table** (§16.2's precedent): one query, `ListSessionLinks`, the union of `fix`
+  (on the review session) and `fix_of` (on the child), from `sentinel_fixes` and
+  `sessions.parent_session_id`, with the pull request and the count of findings; and `review` (on the
+  session that opened the pull request) and `reviews_work_of` (on the review session), from
+  `artifacts` joined to `github_pr_sessions` through the pull request's URL, built as
+  `ResolveProvenance` builds it. A link kind with no column yet (§38, §39) adds its column with its
+  own feature, and one branch to the query. **Rejected: a `session_links` table** every spawner
+  writes, a second writer to keep in step.
+- **The route.** One MINOR `/contracts` change:
+
+```
+GET /api/sessions/{sessionID}/links
+  200 ListSessionLinksResponse { links: SessionLink[] }
+
+SessionLink {
+  kind:      string     // open enum from the PR that adds it: fix, fix_of, review, reviews_work_of
+  session:   { id: uuid, title: string | null, status: Session.status, createdAt: date-time }
+  via:       { pullRequestUrl: string | null }
+  createdAt: date-time  // when the link's own record was written
+}
+```
+
+  Ordered by `createdAt`, bounded by `platform.MaxSessionLinksListed` (50). **Rejected: a field of
+  `Session`**, which is read many at a time and would carry one kind with no check on its other end.
+
+Rights and the security lens:
+
+- **The caller's session**: 404 when the caller may not read it, the same answer as an unknown id.
+- **The other session**: each link's other end is checked with `actorauthz.AuthorizeSessionRead`, as
+  the caller's own read of it would be. A link whose other session the caller may not read, or which
+  no longer exists, is left out without a trace: no count, no placeholder. When a check cannot run,
+  the route answers 5xx, never a partial list. Today every active user reads every session and
+  sessions are archived rather than deleted (§3.1, §47.6), so the check leaves nothing out yet; it
+  holds unchanged once a narrower read rule exists.
+- **Third-party data**: a pull request's URL is already readable by the session's readers through its
+  artifacts.
+- **Zero values.** A `sentinel_fixes` row whose `fix_child_session_id` is NULL (a claim not yet
+  spawned) yields no link; a deleted other session yields none; a `kind` the reader does not know
+  shows "linked session".
+
+What consumes it: a "Linked sessions" block in the Session view's rail ("Fix session for this review",
+"Review of the pull request this session opened", and their reverses), each a link to the other
+session with its status. Not drawn yet (Step 309).
+
+### 49.4 The agent's reply at a turn's end on Slack and Linear
+
+What exists today: a turn's end enqueues one notification in its own transaction
+(`enqueueOutboxNotification`, `internal/app/sessionactor/outboxenqueue.go`), routed by the session's
+`spawn_source`: nothing for `web` and `mcp`; for `github`, a review attempt's not-assessed check only;
+for `slack` and `linear`, a plan-mode turn that saved a plan posts the plan's text, read from the
+turn's frames (`planContentText`, through `ReadWindowFinal`,
+`internal/app/sessionactor/planapprovalcontent.go`), and every other turn posts `outcomeText` alone:
+"Turn completed successfully.", "Turn was cancelled." or a failure line. A person who asked on Slack or
+Linear never reads the agent's answer there. Every other Slack and Linear kind in
+`internal/app/ports/notifier.go` carries something else: a plan decided (`slack_plan_decided`, and
+`outcomeText` on Linear from `decideplan.go`), a workflow decision, the session guard, a digest, and
+`linear_progress`, whose text is the fixed `linearProgressText`
+(`internal/app/sessionactor/progressnotify.go`); the Linear inbound adapter's own posts
+(`postPlanOutcomeActivity`, `postThoughtNotice`, `internal/adapters/inbound/linear/webhook.go`) carry
+plan outcomes and notices.
+
+**The design.** On `slack` and `linear`, a non-plan turn's end message carries the agent's reply: its
+final text, read as the plan path reads it (`ReadWindowFinal` over the turn's window), then the
+outcome line. A reply longer than the channel's bound is cut with a visible marker and the session's
+URL (`{NARVI_PUBLIC_BASE_URL}/session/{id}`); a turn with no text found keeps the outcome line alone.
+Routing stays by `spawn_source`, so a turn sent from the web to a Slack session replies in its thread,
+where its outcome line goes today. With a question open (§49.2), the question follows the reply.
+
+Rights and the security lens: the reply goes where a plan's text already goes, the session's own Slack
+thread or Linear agent session, and nowhere else; that audience may include people with no account
+here, as it already does for plans. The message is enqueued in the turn-end transaction, as today, so
+its delivery is retried and never lost (§5.1).
+
+What could not be ruled out: a path not read that posts the agent's text to either channel. The
+reading covered every kind in `internal/app/ports/notifier.go`, each site that enqueues a Slack or
+Linear kind, and the direct posts of the Slack and Linear inbound adapters; outside `internal/`,
+`controlplane/serve.go` only wires the clients. What Linear shows of an agent session besides the
+activities Narvi posts was not read.
+
+### 49.5 Invariants
+
+Each is a test named in the exit of the Step given.
+
+- The request a turn shows is the one recorded at ingress, never derived from the stored prompt at
+  read time (Step 300: per producer, `request_text` holds none of the seven layers; Step 301: the
+  routes read no `turns.prompt`).
+- Every turn insert records an origin (Step 300: a test walks every `CreateTurnParams` value built
+  outside tests, as `TestEveryTurnInsertArmsTheDispatchTimer` does, and fails on one with no origin).
+- A system turn never shows text (Step 301).
+- `subscribed` carries no turn content column (Step 299).
+- A question changes state only through `internal/domain/question`'s table, and at most one is live
+  per session (Step 303).
+- Only a turn a person created after the question opened answers it; a system turn or a NULL origin
+  never does (Step 303).
+- An option never sends (Step 311).
+- A link's other session is shown only to a caller who may read it, and a check that fails returns no
+  list (Step 308).
+
+### 49.6 What this does not do
+
+- No backfill of the request for turns written before Step 300 (a default taken, §49.8).
+- No question inferred from the agent's text, no reminder after a turn whose text ends in a question,
+  and no question on a review, workflow step, composition, probe, reminder or sentinel fix turn.
+- No separate answer route, no new `Session.status` value and no new `activity` value.
+- No `session_links` table, and no link between sessions that share a repository, an automation or a
+  channel; a team grouping sessions on purpose would be its own capability.
+- No change to who may read a session, prompt it or approve its plan; no change to §36.2's backstop or
+  to what §23 does with a reply while a plan awaits approval.
+
+### 49.7 What could not be established
+
+- Who reads `subscribed`'s `state.turns` outside this repository: no reader exists inside it, and the
+  contract never typed `state`, so an outside client could have bound to it. Step 299's changelog
+  entry says what left.
+- Linear's `elicitation` payload: only a comment in `internal/adapters/outbound/linearapi/activity.go`
+  names the type, and Linear's documentation was not read. Step 306 establishes it before sending one.
+- How long a reply each channel takes in one message: Step 307 decides each bound.
+- Whether the §35.5 recap should quote `request_text` once it is recorded: it quotes
+  `continuity.PersonsRequest(prompt)` today, and switching is a follow-up, not a requirement here.
+- None of the routes or transactions cited here was run for this section: they were read on `main`.
+
+### 49.8 Decisions and defaults
+
+- **Decided by the owner on 2026-12-15: §47's outside link shows a turn's request as recorded at
+  ingress for a person lane, and the system line otherwise** (§47.2, amended), never the stored
+  prompt. **Rejected: no request at all on the outside link.**
+- **Decided by the owner on 2026-12-15: a fifth inbox kind, `awaiting_answer`, ranked right after
+  `ready_to_merge`** (§49.2).
+- **Decided by the owner on 2026-12-15: the row is listed for the session's creator and its joined
+  participants, and for an automation run's session, for the automation's creator** (§49.2);
+  answering rights stay those of prompting the session.
+- **A default, taken as recommended and open to the owner's revision: no backfill** of turns written
+  before the request is recorded. The alternative, a backfill with `continuity.PersonsRequest` of the
+  stored prompt for turns whose audit row names a user, would still present a workflow template, an
+  attachment block, a diff or an issue's context as a person's words for some rows.
+- **A default, taken as recommended and open to the owner's revision: an open question expires after
+  `QuestionOpenTTL`, 7 days.** The alternative, no expiry, keeps a forgotten question's session
+  "awaiting" in every list and every MCP wait.
+- **Filed with this section, on the owner's instruction: the Slack and Linear end-of-turn message
+  carries the agent's reply** (§49.4).
+
+### 49.9 Phasing
+
+Phase 27, Steps 299-312. Step 299 first and alone. The request (Steps 300, 301), the question (302
+to 307) and the links (308) are three tracks that share nothing but Step 309's drawing, which comes
+before the three web rows (310 to 312). The question lands dark behind
+`NARVI_SESSION_QUESTIONS_ENABLED`, and Step 311 turns it on.
