@@ -57,7 +57,7 @@ import { applySuggestion, getReviewReadout, listFalsePositivePatterns, rebutRevi
 import { falsePositivePatternQueryKeys, reviewQueryKeys } from '../api/queryKeys'
 import { meQueryOptions } from '../auth/session'
 import { formatRelativeTime } from './relativeTime'
-import { additionCheckReason, additionsRunSummary, descriptionAdequacyTone, findingStatusLabel, findingStatusTone, isUnverifiedAddition, riskTone, sentinelFixLabel, sentinelFixTone, shippableLabel, shippableTone, visualQaTone } from './reviewFormat'
+import { additionCheckReason, additionsRunSummary, blockerNote, descriptionAdequacyTone, findingStatusLabel, findingStatusTone, isUnverifiedAddition, riskTone, sentinelFixLabel, sentinelFixTone, shippableInputLabel, shippableLabel, shippableTone, visualQaTone } from './reviewFormat'
 import { truncateForDisplay } from './textSafety'
 import { isSafeHref } from './urlSafety'
 
@@ -69,6 +69,74 @@ function T({ text }: { text: string }) {
 
 function isMaintainerPlus(role: string | undefined): boolean {
   return role === 'admin' || role === 'maintainer'
+}
+
+/** BLOCKERS_LEAD_IN opens the blockers under the class: it marks them as the server's decision, never the reviewer's claim, as the posted comment's own lead-in does. */
+export const BLOCKERS_LEAD_IN = 'Kept from ready to merge by (decided by the server, not asserted by the reviewer):'
+
+/** NOT_RECORDED says why a verdict shows neither its why-line nor its blockers, and where to read them. */
+export const NOT_RECORDED = 'Why-line and blockers not recorded: this verdict was stored before Narvi kept them. Its posted PR comment shows both.'
+
+/**
+ * VerdictHeader is the readout header's verdict line (§26.1 item 1): the
+ * server-computed class with, under it, the blockers the server named for
+ * it; and the verdict's risk with, beside it, the reviewer's why-line.
+ *
+ * The why-line is reviewer text: plain text through the view's display
+ * bound (T), never markdown. The blockers follow a lead-in that marks them
+ * as the server's decision, and an auto verdict shows none, whatever the
+ * wire holds: the class is authoritative. A verdict with neither recorded
+ * (null on the wire: stored before they were, never reconstructed) says
+ * so in plain words rather than showing an empty line or an empty list,
+ * which would read as "nothing held it back" (design decision 63).
+ */
+export function VerdictHeader({ verdict }: { verdict: ReviewReadoutVerdict }) {
+  const whyLine = verdict.whyLine ?? null
+  const blockers = verdict.blockers ?? null
+  const neither = whyLine === null && blockers === null
+  const shownBlockers = verdict.shippable === 'auto' ? [] : (blockers ?? [])
+  return (
+    <div className="verdict-head">
+      <div className="vh-class">
+        <span className={`chip ${shippableTone(verdict.shippable)}`}>
+          <span className="dot" />
+          {shippableLabel(verdict.shippable)}
+        </span>
+        {shownBlockers.length > 0 && (
+          <div className="vh-blockers">
+            <p className="vh-lead">{BLOCKERS_LEAD_IN}</p>
+            <ul>
+              {shownBlockers.map((b, i) => {
+                const note = blockerNote(b.input, b.value)
+                return (
+                  <li key={i}>
+                    {shippableInputLabel(b.input)} <code>{b.value === '' ? 'unset' : b.value}</code>
+                    {note ? ` (${note})` : ''} <span className="vh-level">→ {shippableLabel(b.level)}</span>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        )}
+        {!neither && blockers === null && verdict.shippable !== 'auto' && <p className="vh-missing">Blockers not recorded for this verdict; its posted PR comment lists them.</p>}
+      </div>
+      <div className="vh-why">
+        {verdict.riskLevel && (
+          <span className={`chip ${riskTone(verdict.riskLevel)}`}>
+            <span className="dot" />
+            {verdict.riskLevel} risk
+          </span>
+        )}
+        {whyLine !== null && (
+          <p className="vh-why-line">
+            <T text={whyLine} />
+          </p>
+        )}
+        {!neither && whyLine === null && <p className="vh-missing">Why-line not recorded for this verdict; its posted PR comment shows it.</p>}
+      </div>
+      {neither && <p className="vh-missing vh-span">{NOT_RECORDED}</p>}
+    </div>
+  )
 }
 
 export function DigestSections({ verdict }: { verdict: ReviewReadoutVerdict }) {
@@ -626,12 +694,6 @@ export function CodeReviewView({ sessionId }: { sessionId: string }) {
             {readout.prTitle ? ` — ${readout.prTitle}` : ''}
           </span>
           <span className="repo">{readout.repoFullName}</span>
-          {verdict && (
-            <span className={`chip ${shippableTone(verdict.shippable)}`}>
-              <span className="dot" />
-              {shippableLabel(verdict.shippable)}
-            </span>
-          )}
           {readout.epistemicOutcome && (
             <span className="heads-up" title="The authoring session's own epistemic self-check flagged something worth a second look">
               ⚑ Heads-up ({readout.epistemicOutcome})
@@ -645,14 +707,10 @@ export function CodeReviewView({ sessionId }: { sessionId: string }) {
               PresenceIndicator's own "only show when there is something
               notable" precedent, SessionHeader.tsx). */}
           {readout.sessionReuse.mentionCount > 1 && <span className="cost">review session · reused ×{readout.sessionReuse.mentionCount}</span>}
-          {verdict?.riskLevel && (
-            <span className="cost">
-              <span className={`chip ${riskTone(verdict.riskLevel)}`}>
-                <span className="dot" />
-                {verdict.riskLevel} risk
-              </span>
-            </span>
-          )}
+          {/* §26.1 item 1: the class and the risk, each with what it
+              says about the verdict -- the server's blockers under the
+              class, the reviewer's why-line beside the risk. */}
+          {verdict && <VerdictHeader verdict={verdict} />}
         </header>
 
         <div className="timeline">

@@ -67,6 +67,14 @@ function seedReviews(startMs: number): Map<string, StoredReview> {
     headSha: REVIEW_HEAD,
     postedAt: iso(25 * HOUR),
     sessionId: SESSION_IDS.review,
+    // §26.1 item 1: the reviewer's why-line, and what the server named
+    // for the class -- the reviewer reported medium, and two findings are
+    // open (the high one raised the risk).
+    whyLine: 'The direction is right, but the signature comparison leaks timing and the timestamp window lets a captured delivery be replayed for a day.',
+    blockers: [
+      { input: 'risk_level', value: 'medium', level: 'needs_human' },
+      { input: 'open_findings', value: '1 high, 1 medium', level: 'needs_human' },
+    ],
   }
   const doneVerdict: ReviewReadoutVerdict = {
     riskLevel: 'low',
@@ -89,6 +97,8 @@ function seedReviews(startMs: number): Map<string, StoredReview> {
     headSha: DONE_HEAD,
     postedAt: iso(4 * HOUR),
     sessionId: SESSION_IDS.done,
+    whyLine: 'A patch-level bump: nothing this service calls changed, and every suite passes.',
+    blockers: [],
   }
   return new Map<string, StoredReview>([
     [
@@ -283,14 +293,31 @@ export class ReviewState {
     return this.reviews.get(sessionId) ?? null
   }
 
-  /** postVerdict records a re-run review's verdict at iso: the latest one again, on the same head, now posted. */
+  /**
+   * postVerdict records a re-run review's verdict at iso: the latest one
+   * again, on the same head, now posted, its reviewer reporting low risk.
+   * As the server computes it, the open findings raise the risk and are
+   * the class's one blocker, which an auto verdict never has. The re-run
+   * writes its own why-line, which says what it found: a verdict never
+   * shows the reasons of the one before it.
+   */
   postVerdict(sessionId: string, iso: string): void {
     const stored = this.reviews.get(sessionId)
     if (!stored?.latestVerdict) return
     const open = stored.findings.filter((f) => f.status === 'open')
     const risk = open.some((f) => f.severity === 'high') ? 'high' : open.some((f) => f.severity === 'medium') ? 'medium' : 'low'
     const shippable = open.length === 0 ? 'auto' : 'needs_human'
-    const verdict: ReviewReadoutVerdict = { ...stored.latestVerdict, riskLevel: risk, shippable, proposedShippable: shippable, postedAt: iso }
+    const counts = (['high', 'medium', 'low'] as const)
+      .map((severity) => [open.filter((f) => f.severity === severity).length, severity] as const)
+      .filter(([n]) => n > 0)
+      .map(([n, severity]) => `${n} ${severity}`)
+      .join(', ')
+    const blockers: ReviewReadoutVerdict['blockers'] = open.length === 0 ? [] : [{ input: 'open_findings', value: counts, level: 'needs_human' }]
+    const whyLine =
+      open.length === 0
+        ? 'Every finding of the earlier review is answered, and this pass found nothing new.'
+        : `This pass found nothing new, but findings of the earlier review are still open (${counts}).`
+    const verdict: ReviewReadoutVerdict = { ...stored.latestVerdict, riskLevel: risk, shippable, proposedShippable: shippable, postedAt: iso, blockers, whyLine }
     this.reviews.set(sessionId, { ...stored, latestVerdict: verdict, history: [{ postedAt: iso, riskLevel: risk, shippable, headSha: verdict.headSha }, ...stored.history] })
   }
 }

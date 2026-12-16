@@ -150,6 +150,15 @@
                    background:var(--surface-2);padding:2px 8px;border-radius:5px}
   .sess-head .spacer{flex:1}
   .cost{font-family:var(--mono);font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .verdict-head{flex-basis:100%;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 18px;align-items:start}
+  .vh-class{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0}
+  .vh-why{display:flex;align-items:flex-start;gap:10px;min-width:0}
+  .vh-why .chip{flex:none}
+  .vh-why-line{margin:0;font-size:12.5px}
+  .vh-lead{display:flex;align-items:center;gap:7px;margin:0;font-family:var(--mono);font-size:10px;color:var(--faint)}
+  .vh-blockers ul{margin:4px 0 0;padding-left:14px;font-size:11.5px;color:var(--muted)}
+  .vh-blockers code{font-family:var(--mono);font-size:11px;color:var(--ink)}
+  .vh-level{margin-left:4px;font-family:var(--mono);font-size:10.5px;color:var(--faint)}
 
   .timeline{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:12px}
   .card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
@@ -235,8 +244,6 @@
   .digest h4{margin:0 0 6px;font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;
              color:var(--faint);font-weight:600}
   .digest p{margin:0;font-size:12.5px}
-  .digest-note{display:flex;align-items:center;gap:7px;font-family:var(--mono);font-size:10.5px;color:var(--faint);
-               border-bottom:1px dashed var(--line);padding:0 0 9px}
   .arch{padding:8px 0;border-top:1px solid var(--line)}
   .arch:first-of-type{border-top:none;padding-top:0}
   .arch dl{margin:4px 0 0;display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:11.5px}
@@ -1613,17 +1620,31 @@
         <header class="sess-head">
           <span class="title">Review · PR #1187 — harden webhook signature validation</span>
           <span class="repo">acme/payroll-api</span>
-          <span class="chip warn"><span class="dot"></span>needs human review</span>
           <span class="spacer"></span>
           <span class="cost">review session · reused ×2</span>
-          <span class="cost"><span class="chip crit"><span class="dot"></span>high risk</span></span>
+          <div class="verdict-head">
+            <div class="vh-class">
+              <span class="chip warn"><span class="dot"></span>needs human review</span>
+              <div class="vh-blockers">
+                <p class="vh-lead">Kept from ready to merge by (decided by the server, not asserted by the reviewer): <span class="mk" title="Decision 63">63</span></p>
+                <ul>
+                  <li>risk level <code>medium</code> <span class="vh-level">→ needs human review</span></li>
+                  <li>open findings <code>1 high, 1 medium</code> <span class="vh-level">→ needs human review</span></li>
+                </ul>
+              </div>
+            </div>
+            <div class="vh-why">
+              <span class="chip crit"><span class="dot"></span>high risk</span>
+              <p class="vh-why-line">The middleware is the right place for the check, but the digest comparison leaks timing and the
+              replay window was not tested under clock skew.</p>
+            </div>
+          </div>
         </header>
 
         <div class="timeline">
           <div class="card">
             <div class="who"><span class="avatar b">R</span><b>Review verdict</b><time>11:34</time>
               <span style="margin-left:auto"><span class="mk" title="Decision 7">7</span></span></div>
-            <div class="digest-note">why-line and the blockers that raised the class: read on the posted PR comment, not stored with the verdict <span class="mk" title="Decision 43">43</span></div>
             <div class="digest">
               <h4>What this PR does</h4>
               <p>Moves webhook signature checking into a middleware that runs before the body is parsed, signs the
@@ -3207,9 +3228,9 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         top-down: what the PR does, written from the diff and never copied from its description; the architecture choices
         it makes, with the alternative not chosen and how it fits the repo's conventions; the risks to the stack, blast
         radius first, then what was not verified; and whether the description tells the truth. Findings follow in an
-        appendix that starts collapsed (drawn open here). The why-line and the blockers that raised the class are rendered
-        on the posted PR comment and not stored with the verdict, so the card says where to read them (decision 43); no
-        edit path exists. The "posted via server-side verdict tool" badge keeps the invariant visible: the class is computed
+        appendix that starts collapsed (drawn open here). The header also says why: the reviewer's why-line beside the risk,
+        and the blockers the server named under the class, as the posted PR comment shows them (decision 63); no edit path
+        exists. The "posted via server-side verdict tool" badge keeps the invariant visible: the class is computed
         by the server, never by the prompt.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">8</span><b>Sentinels report their own status</b></div>
         <p>Coverage (adequate, insufficient, skipped) and doc drift (none, found, skipped) come from the verdict. Visual QA is read
@@ -3230,6 +3251,14 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         of TODOs. It posts through its own dedicated notifier, never the risk-verdict tool, and never blocks or
         re-litigates the PR's own risk verdict — it exists so an engineer picks up exactly what's missing, not
         the whole diff.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">63</span><b>The header says why, and who decided</b></div>
+        <p>The class and the risk each come with what explains them, where a person decides. Under the class, the blockers
+        that keep it from ready to merge, each with its value and the class it alone forces, after a lead-in that says the
+        server decided them: the reviewer cannot assert one. Beside the risk, the reviewer's why-line, shown as plain text,
+        never as markdown. Both are stored with the verdict from the values its posted PR comment renders, so the screen
+        and the comment say the same. A verdict ready to merge shows no blocker. A verdict stored before they were kept
+        shows neither and says so, pointing at the posted comment (decision 43): never an empty line or an empty list,
+        which would read as nothing held it back. Display only: no gate reads them.</p></div>
     </div>
 
     <h2>Release review</h2>
