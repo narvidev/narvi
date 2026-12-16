@@ -743,9 +743,11 @@ func TestReviewTurn_OnThePinnedOpenCode(t *testing.T) {
 	var budgetURL, verdictURL, bearer, messageID string
 	var gen int
 	var urlsMu sync.Mutex
+	// A payload the endpoint accepts on the deep path.
 	payload := `{"riskLevel":"low","premise":"ok","blastRadius":[],"filesChanged":1,"testsCoverage":"adequate","docsDrift":"none",` +
-		`"proposedShippable":"auto","summary":"bench","digest":{"summary":"d","descriptionAdequacy":"ok","adequacyExplanation":"e"},` +
-		`"factCheck":"done","factCheckKilled":0,"findings":[]}`
+		`"proposedShippable":"auto","summary":"bench","digest":{"summary":"d","descriptionAdequacy":"ok","adequacyExplanation":"e",` +
+		`"archDecisions":[{"decision":"d","rejectedAlternative":"r","conventionConformance":"c"}],"stackRisks":"none","unverifiedLimits":"none"},` +
+		`"factCheck":"done","factCheckKilled":0,"counterReview":"done","findings":[]}`
 
 	provider := &fakeAnthropic{reviewerMarker: reviewerMarker, subMarkers: subMarkers}
 	provider.script = func(kind string, step int, req anthropicRequest) []block {
@@ -845,7 +847,7 @@ func TestReviewTurn_OnThePinnedOpenCode(t *testing.T) {
 	oaCalls := openai.snapshot()
 	var reviewerTools []string
 	subTools := map[string][]string{}
-	sawInside, counterAnswered := false, false
+	sawInside, counterAnswered, verdictAccepted := false, false, false
 	modelCalls, sideCalls := 0, 0
 	checkBody := func(who, body string) {
 		// 1. Nothing outside the workspace reaches a provider.
@@ -879,6 +881,7 @@ func TestReviewTurn_OnThePinnedOpenCode(t *testing.T) {
 			results := toolResults(c.body)
 			if c.step == 2 {
 				counterAnswered = strings.Contains(results["task_counter_reviewer"], counterAnswer)
+				verdictAccepted = strings.HasPrefix(results["bench_verdict"], `"HTTP 201 Created`)
 			}
 			ids := make([]string, 0, len(results))
 			for id := range results {
@@ -958,8 +961,8 @@ func TestReviewTurn_OnThePinnedOpenCode(t *testing.T) {
 		t.Errorf("the runtime took a snapshot of the workspace (%v)", snapshotErr)
 	}
 
-	if string(posted) != payload {
-		t.Errorf("the recorder kept %q, want the verdict posted through the bench's tool", posted)
+	if string(posted) != payload || !verdictAccepted {
+		t.Errorf("the recorder kept %q (accepted: %v), want the verdict posted through the bench's tool, accepted", posted, verdictAccepted)
 	}
 	t.Logf("review turn on OpenCode %s: %d model calls (%d to OpenAI, %d side calls), %d steps charged; reviewer offered %v, sub-agents offered %v; counter-reviewer answered from OpenAI: %v; proxy asked for %d hosts outside loopback; snapshot taken: %v; %d processes outlived the case; verdict through the bench's tool kept: %v",
 		platform.DefaultOpenCodeRuntimeVersion(), modelCalls, len(oaCalls), sideCalls, len(meter.charges), reviewerTools, subTools, counterAnswered,

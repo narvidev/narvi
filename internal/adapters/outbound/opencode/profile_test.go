@@ -148,8 +148,8 @@ func TestOptions_DirectoryAndSessionTitle(t *testing.T) {
 				if r.directory != tc.wantDir {
 					t.Errorf("%s named directory %q, want %q", r.path, r.directory, tc.wantDir)
 				}
-				if r.path == "/session" && strings.Contains(r.body, `"title":"review bench"`) != tc.wantTitle {
-					t.Errorf("POST /session body %q, want a title: %v", r.body, tc.wantTitle)
+				if r.path == "/session" && (tc.wantTitle && !strings.Contains(r.body, `"title":"review bench"`) || !tc.wantTitle && r.body != "") {
+					t.Errorf("POST /session body %q, want a title: %v (and no body without one)", r.body, tc.wantTitle)
 				}
 			}
 			for _, p := range []string{"/event", "/agent", "/session"} {
