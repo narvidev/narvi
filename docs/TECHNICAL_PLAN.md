@@ -12459,6 +12459,17 @@ from the code the agent runs. Results leave as the run's files, and nothing in t
 the run (D-18). A deployment's own sessions, or a target repository's CI, are later hosts of the same
 bench, deferred in docs/DECISIONS.md with what reopens them.
 
+Until the review engine runs on pi (Steps 276, 278, 279 and 283), a review case runs on the CI runner
+itself, read-only on the pinned OpenCode (the owner's decision of 2026-12-16, docs/DECISIONS.md):
+production's review prompt byte for byte, with its review sub-agents, under a profile that allows
+reading the case's exported tree and one tool of the bench's, and nothing else (no shell, no edit, no
+web); the verdict, which the prompt has the reviewer post itself, reaches a recorder on loopback
+through that tool; the provider keys sit in OpenCode's environment alone, and every output is
+scanned for them before anything is written. The profile is checked on the running binary before
+each prompt, and its hash joins the stamp. It measures OpenCode for Step 272's flip and goes with
+OpenCode; the `eval-live` workflow runs it, and a person imports its set into the pull request whose
+head it measured, which CI checks against the run's record and artifact.
+
 ### 46.8 The judge
 
 A caller of `ports.LLM`. Blind: the arms' labels and their order come from a hash of the run, the case
