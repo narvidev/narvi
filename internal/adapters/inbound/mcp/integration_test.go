@@ -37,6 +37,7 @@ import (
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/app/repoaccess"
 	"github.com/narvidev/narvi/internal/app/sessionactivity"
 	"github.com/narvidev/narvi/internal/app/sessionactor"
 	"github.com/narvidev/narvi/internal/app/turnguard"
@@ -95,6 +96,12 @@ func (unlimitedBrake) Allow(string) (bool, time.Duration) { return true, 0 }
 // parityRepo is the repository every create in this file names; the rig
 // makes it known to the deployment, as the entitlement gate requires.
 const parityRepo = "acme/widgets"
+
+// rigTokenKey encrypts the GitHub token createUserWithRole stores for every
+// user of this rig: the create handler reads it, as production does, to
+// ask the code host (parityCodeHost) whether the caller can read each
+// repository a create names (§31.4).
+var rigTokenKey = []byte("01234567890123456789012345678901")
 
 func newMCPTestRig(t *testing.T) *mcpTestRig {
 	t.Helper()
@@ -163,7 +170,11 @@ func newMCPTestRig(t *testing.T) *mcpTestRig {
 	if err := rig.prSessions.EnsureRow(ctx, parityRepo, 1); err != nil {
 		t.Fatalf("make %s known: %v", parityRepo, err)
 	}
-	createSession := httpapi.CreateSession(pool, rig.sessions, rig.turns, narvipg.NewEnvironmentStore(pool), narvipg.NewAuditLogStore(pool), registry, nil, false, platform.RolloutModeOpen, narvipg.NewRepoSettingsStore(pool), rig.prSessions)
+	// The production access check over the one reader production shares
+	// (§31.4): the default configuration, as controlplane wires it, with
+	// parityCodeHost answering for GitHub.
+	callerRepoAccess := httpapi.NewCallerRepoAccess(repoaccess.New(parityCodeHost{}, platform.DefaultTimeouts(), nil), rig.identities, rigTokenKey, platform.DefaultTimeouts().SessionCreateRepoAccessDeadline)
+	createSession := httpapi.CreateSession(pool, rig.sessions, rig.turns, narvipg.NewEnvironmentStore(pool), narvipg.NewAuditLogStore(pool), registry, nil, false, platform.RolloutModeOpen, narvipg.NewRepoSettingsStore(pool), rig.prSessions, callerRepoAccess)
 	// One handler per plan and turn route for the REST route and the MCP
 	// twin alike, as controlplane wires them (technical plan §43.21).
 	plans, planDocuments := narvipg.NewPlanStore(pool), narvipg.NewPlanDocumentStore(pool)
@@ -431,12 +442,18 @@ type jsonrpcCallToolEnvelope struct {
 	} `json:"error"`
 }
 
-// createUserWithRole mirrors httpapi_test's own identical helper exactly.
+// createUserWithRole mirrors httpapi_test's own identical helper, and
+// stores a GitHub token for the user's identity (rigTokenKey), as a GitHub
+// sign-in does.
 func createUserWithRole(ctx context.Context, t *testing.T, r *mcpTestRig, role sqlcgen.UserRole) (sqlcgen.User, string) {
 	t.Helper()
 
 	externalID := fmt.Sprintf("test-github-id-%s-%d", role, time.Now().UnixNano())
 	email := externalID + "@example.com"
+	githubToken, err := platform.EncryptToken(rigTokenKey, []byte("gho-"+externalID))
+	if err != nil {
+		t.Fatalf("encrypt github token: %v", err)
+	}
 
 	user, err := r.users.Create(ctx, sqlcgen.CreateUserParams{
 		PrimaryEmail: email,
@@ -455,6 +472,9 @@ func createUserWithRole(ctx context.Context, t *testing.T, r *mcpTestRig, role s
 		LinkedVia:     sqlcgen.IdentityLinkedViaAdmin,
 	}); err != nil {
 		t.Fatalf("create test identity: %v", err)
+	}
+	if _, err := r.pool.Exec(ctx, `UPDATE identities SET access_token_encrypted = $2 WHERE user_id = $1 AND provider = 'github'`, user.ID, githubToken); err != nil {
+		t.Fatalf("store github token: %v", err)
 	}
 	token, err := platform.GenerateToken()
 	if err != nil {
@@ -1298,6 +1318,18 @@ func TestParity_GetSessionTranscript_CursorWalkEqualsREST(t *testing.T) {
 // main at b1 reads current, the same on the REST route and through the
 // tool. Any other port method panics: the result never calls one.
 type parityCodeHost struct{ ports.SourceControl }
+
+// unreadableRepoPrefix starts the name of every repository parityCodeHost
+// answers unreadable, to every token; every other repository it answers
+// readable and pushable (§31.4's access check).
+const unreadableRepoPrefix = "private-"
+
+func (parityCodeHost) RepoPermissions(_ context.Context, spec ports.CheckRepoAccessSpec) (ports.RepoPermissions, error) {
+	if strings.HasPrefix(spec.Repo, unreadableRepoPrefix) {
+		return ports.RepoPermissions{}, nil
+	}
+	return ports.RepoPermissions{Pull: true, Push: true}, nil
+}
 
 func (parityCodeHost) GetOpenPR(_ context.Context, owner, repo string, number int, _ string) (ports.OpenPR, bool, error) {
 	return ports.OpenPR{Owner: owner, Repo: repo, Number: number, HeadSHA: "h1", BaseRef: "main"}, true, nil

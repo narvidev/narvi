@@ -90,6 +90,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reconciler"
 	"github.com/narvidev/narvi/internal/app/releasereview"
+	"github.com/narvidev/narvi/internal/app/repoaccess"
 	appreviewtriage "github.com/narvidev/narvi/internal/app/reviewtriage"
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/app/sessionactivity"
@@ -721,6 +722,15 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		return nil, fmt.Errorf("build shadow source-control decorator: %w", err)
 	}
 
+	// The one reader of "what may this person's own GitHub account do on
+	// this repository" (internal/app/repoaccess), asked with that person's
+	// own token: by the warm-boot image gate (RegistryOptions.RepoAccess
+	// below) and by POST /api/sessions, the web's and the MCP tool's create
+	// (httpapi.NewCallerRepoAccess below), so both share one cache and one
+	// circuit breaker. Only the image gate's questions move the breaker;
+	// a create's question reads it and records nothing on it.
+	repoAccessReader := repoaccess.New(repoAccessCodeHostOr(sourceControl), cfg.Timeouts, nil)
+
 	// Consumers typed on ports.SourceControl take the decorator. A few take
 	// the CONCRETE adapter instead -- the notifiers, and the ingress comment
 	// poster, whose PostIssueComment is one of the mutating methods §30.2
@@ -801,6 +811,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 			// the actor asks again the role check its lane applied when it
 			// was made -- httpapi's own, which the actor cannot import.
 			ReviewRequestAuthorizer: httpapi.NewReviewRequestAuthorizer(postgres.NewUserStore(pool)),
+			RepoAccess:              repoAccessReader,
 			ReviewModelDeep:         cfg.ReviewModelDeep,
 			// ReviewSizeExclusions (§26.3): the deployment's size
 			// patterns, the same list the other two review lanes' own
@@ -1335,6 +1346,10 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// see internal/adapters/inbound/auth's own doc.go for the full writeup.
 	userStore := postgres.NewUserStore(pool)
 	identityStore := postgres.NewIdentityStore(pool)
+	// POST /api/sessions' check that the caller's own GitHub account can
+	// read every repository a new session names (§31.4), mounted on the
+	// REST route and on the MCP tool narvi_create_session alike.
+	callerRepoAccess := httpapi.NewCallerRepoAccess(repoAccessReader, identityStore, cfg.TokenEncryptionKey, cfg.Timeouts.SessionCreateRepoAccessDeadline)
 	userSessionStore := postgres.NewUserSessionStore(pool)
 
 	// identityLinkPromptStore/appIdentityLinkDeps are §13.2's own
@@ -2503,7 +2518,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	}
 	router.Route("/api/sessions", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
-		r.Post("/", httpapi.CreateSession(pool, sessionStore, turnStore, environmentStore, auditLogStore, registry, intentClassifierSvc, cfg.EpistemicCheckDefault, cfg.RolloutMode, repoSettingsStore, githubPRSessionStore))
+		r.Post("/", httpapi.CreateSession(pool, sessionStore, turnStore, environmentStore, auditLogStore, registry, intentClassifierSvc, cfg.EpistemicCheckDefault, cfg.RolloutMode, repoSettingsStore, githubPRSessionStore, callerRepoAccess))
 		// GET / (list, §12.2 item 1's own sidebar addition) -- mounted
 		// alongside POST / above; chi disambiguates the two by method,
 		// and separately from GET /{sessionID} below by the literal "/"
@@ -3364,7 +3379,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		GetSessionStatus: httpapi.GetSessionStatus(sessionStore, sessionWaiter, cfg.Timeouts),
 		ListEvents:       httpapi.ListEvents(sessionStore, eventStore),
 		GetSessionResult: httpapi.GetSessionResult(sessionResultDeps),
-		CreateSession:    httpapi.CreateSession(pool, sessionStore, turnStore, environmentStore, auditLogStore, registry, intentClassifierSvc, cfg.EpistemicCheckDefault, cfg.RolloutMode, repoSettingsStore, githubPRSessionStore),
+		CreateSession:    httpapi.CreateSession(pool, sessionStore, turnStore, environmentStore, auditLogStore, registry, intentClassifierSvc, cfg.EpistemicCheckDefault, cfg.RolloutMode, repoSettingsStore, githubPRSessionStore, callerRepoAccess),
 		ListPlans:        httpapi.ListPlans(sessionStore, planStore, turnStore, eventStore, planDocumentStore),
 		ApprovePlan:      httpapi.ApprovePlan(pool, sessionStore, turnStore, planStore, eventStore, planDocumentStore, participantStore, outboxStore, linearAgentSessionStore, auditLogStore, registry, sessionGuard, cfg.EpistemicCheckDefault),
 		RejectPlan:       httpapi.RejectPlan(pool, sessionStore, turnStore, planStore, eventStore, planDocumentStore, participantStore, outboxStore, linearAgentSessionStore, auditLogStore, cfg.EpistemicCheckDefault),

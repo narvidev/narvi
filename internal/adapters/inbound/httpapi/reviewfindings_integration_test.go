@@ -368,6 +368,12 @@ func (f *applySuggestionFakeSourceControl) ResolveContractsFingerprint(context.C
 func (f *applySuggestionFakeSourceControl) CheckRepoAccess(context.Context, ports.CheckRepoAccessSpec) (bool, error) {
 	return false, errors.New("not implemented")
 }
+
+// RepoPermissions answers as this fake's CheckRepoAccess does, Pull only.
+func (f *applySuggestionFakeSourceControl) RepoPermissions(ctx context.Context, spec ports.CheckRepoAccessSpec) (ports.RepoPermissions, error) {
+	pull, err := f.CheckRepoAccess(ctx, spec)
+	return ports.RepoPermissions{Pull: pull}, err
+}
 func (f *applySuggestionFakeSourceControl) GetFileContent(_ context.Context, spec ports.GetFileContentSpec) (string, string, bool, error) {
 	return f.content, f.sha, f.exists, nil
 }

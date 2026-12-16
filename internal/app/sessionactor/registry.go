@@ -20,6 +20,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/credentialscope"
 	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/app/repoaccess"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	"github.com/narvidev/narvi/internal/app/turnguard"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
@@ -486,16 +487,16 @@ type Registry struct {
 	// -- mirroring contractDriftDetected's own threading exactly.
 	opsMetrics opsMetrics
 
-	// repoAccessCache is the audit fix's ("warm-boot image access control",
-	// HIGH) own addition: the process-wide, in-memory TTL cache backing
-	// resolveAndSetImage's own repo-access gate (imageresolve.go),
-	// constructed exactly once here and threaded through to every Actor
-	// this Registry hydrates -- mirroring how contractDriftDetected above
-	// is already threaded through. See repoaccesscache.go's own top
-	// comment for why this is keyed by (user, repo), not per-session, and
-	// therefore must be shared across every Actor rather than owned by
-	// any one of them.
-	repoAccessCache *repoAccessCache
+	// repoAccess is the process-wide reader of "what may this person's
+	// own GitHub account do on this repository" (internal/app/repoaccess),
+	// with its per (user, repository) cache and its circuit breaker,
+	// threaded through to every Actor this Registry hydrates for
+	// resolveAndSetImage's own repo-access gate (imageresolve.go). It is
+	// RegistryOptions.RepoAccess when given -- production passes the one
+	// reader session creation asks too, so both share one cache, and only
+	// this gate's questions move its breaker -- and
+	// otherwise a reader of this Registry's own sourceControl.
+	repoAccess *repoaccess.Reader
 
 	// epistemicCheckDefault (F6, adversarial review) is
 	// platform.Config.EpistemicCheckDefault, threaded through to every
@@ -642,6 +643,10 @@ func NewRegistry(
 	if len(opts) > 0 {
 		opt = opts[0]
 	}
+	repoAccess := opt.RepoAccess
+	if repoAccess == nil {
+		repoAccess = repoaccess.New(sourceControl, timeouts, nil)
+	}
 
 	lifecycleCtx, cancel := context.WithCancel(ctx)
 	r := &Registry{
@@ -672,7 +677,7 @@ func NewRegistry(
 		rolloutMode:             opt.RolloutMode,
 		contractDriftDetected:   contractDriftDetected,
 		opsMetrics:              opsMetrics,
-		repoAccessCache:         newRepoAccessCache(),
+		repoAccess:              repoAccess,
 		epistemicCheckDefault:   epistemicCheckDefault,
 		autonomy:                gate,
 		lifecycleCtx:            lifecycleCtx,
@@ -799,6 +804,14 @@ type RegistryOptions struct {
 	// (cmd/control-plane/main.go) is this field's one real, non-test
 	// caller, and passes the actual cfg.ShadowMode value.
 	PlatformShadow bool
+
+	// RepoAccess is the reader resolveAndSetImage's repo-access gate asks
+	// (imageresolve.go). Production passes the one reader
+	// httpapi.CreateSession asks too (controlplane/serve.go), so the warm
+	// boot and session creation share one cache and one breaker, which
+	// only the warm boot's questions move. Nil means a reader of
+	// NewRegistry's own sourceControl, built here.
+	RepoAccess *repoaccess.Reader
 }
 
 // Provider returns this Registry's own configured ports.SandboxProvider --

@@ -141,7 +141,7 @@ func (r *Registry) hydrateAndAcquire(ctx context.Context, sessionID pgtype.UUID)
 		openCodeRuntimeVersion:  r.openCodeRuntimeVersion,
 		contractDriftDetected:   r.contractDriftDetected,
 		opsMetrics:              r.opsMetrics,
-		repoAccessCache:         r.repoAccessCache,
+		repoAccess:              r.repoAccess,
 		epistemicCheckDefault:   r.epistemicCheckDefault,
 		rolloutMode:             r.rolloutMode,
 		autonomy:                r.autonomy,

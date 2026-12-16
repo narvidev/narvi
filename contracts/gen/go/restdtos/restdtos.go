@@ -4404,8 +4404,12 @@ type CreateSessionToolRequest struct {
 	// The first prompt. The session's first turn is queued with it at once.
 	Prompt string `json:"prompt" yaml:"prompt" mapstructure:"prompt"`
 
-	// The repositories the session works on. Each must be one this deployment already
-	// knows, or the call is refused exactly as POST /api/sessions refuses it.
+	// The repositories the session works on. Each must be readable with the user's
+	// own GitHub account (the session's branch is pushed and its pull request opened
+	// with that account) and one this deployment already knows, or the call is
+	// refused exactly as POST /api/sessions refuses it, and nothing is started; a
+	// repository that account cannot read is refused with the same answer whether
+	// this deployment knows it or not.
 	Repos []CreateSessionToolRequestReposElem `json:"repos" yaml:"repos" mapstructure:"repos"`
 
 	// The agent runtime the session runs on, opencode or pi. Absent: the deployment's

@@ -87,6 +87,12 @@ func (f *fakeSentinelAutoFixSourceControl) CheckRepoAccess(context.Context, port
 	return false, errors.New("fakeSentinelAutoFixSourceControl: CheckRepoAccess not implemented")
 }
 
+// RepoPermissions answers as this fake's CheckRepoAccess does, Pull only.
+func (f *fakeSentinelAutoFixSourceControl) RepoPermissions(ctx context.Context, spec ports.CheckRepoAccessSpec) (ports.RepoPermissions, error) {
+	pull, err := f.CheckRepoAccess(ctx, spec)
+	return ports.RepoPermissions{Pull: pull}, err
+}
+
 func (f *fakeSentinelAutoFixSourceControl) GetFileContent(context.Context, ports.GetFileContentSpec) (string, string, bool, error) {
 	return "", "", false, errors.New("fakeSentinelAutoFixSourceControl: GetFileContent not implemented")
 }

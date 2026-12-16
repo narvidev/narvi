@@ -563,51 +563,88 @@ func (a *Adapter) IsAncestor(ctx context.Context, spec ports.IsAncestorSpec) (bo
 	return parsed.Status == "identical" || parsed.Status == "ahead", nil
 }
 
-// CheckRepoAccess implements ports.SourceControl (audit fix, "warm-boot
-// image access control"): answers "can spec.Token read this repo at all"
-// via the SAME GET https://api.github.com/repos/{owner}/{repo} call
-// ResolveBranchSHA's own empty-branch case already makes (adapter.go's own
-// ResolveBranchSHA, above) -- reusing that exact request shape rather than
-// inventing a second one, since GitHub's own repo-info endpoint already
-// 404s for a repo this token cannot see (private, or simply nonexistent)
-// and 403s for one it can see but not read (e.g. rate-limited or blocked),
-// which is precisely the "no access" signal this method exists to report.
-// The response body is discarded -- this method only ever needs the
-// status code, never repoInfoResponse's own DefaultBranch field.
+// repoPermissionsResponse is the subset of GitHub's GET
+// /repos/{owner}/{repo} answer RepoPermissions reads
+// (https://docs.github.com/rest/repos/repos#get-a-repository): the
+// permissions object GitHub includes for an authenticated request, which
+// says what the token's own account may do on the repository.
+type repoPermissionsResponse struct {
+	Permissions *struct {
+		Push bool `json:"push"`
+	} `json:"permissions"`
+}
+
+// RepoPermissions implements ports.SourceControl: one GET
+// https://api.github.com/repos/{owner}/{repo} with spec.Token, the same
+// request ResolveBranchSHA's empty-branch case makes. GitHub answers a
+// repository this token's account cannot see with a 404 (private, or
+// nonexistent), and one it may see but not read with a 403.
 //
-// A 404 is reported as (false, nil): a legitimate, definitive "this token
-// cannot read this repo" answer, not an error (ports.SourceControl's own
-// doc comment on this method). A 403 is ALSO reported as (false, nil) --
-// but ONLY when isRateLimitedResponse (above) says this 403 does not, in
-// fact, signal GitHub's own rate-limit/abuse-detection mechanism; a 403
-// that DOES carry that signal is treated exactly like a 5xx below (audit
-// fix, security-adversarial, findings #1/#4: GitHub returns 403 for BOTH a
-// genuine permission denial AND a rate-limited/abuse-flagged request, and
-// this method must never conflate the two -- a token merely rate-limited
-// at check time is not a token that has lost access). Any OTHER non-2xx
-// status, or a transport/timeout failure, is passed through as (false,
-// err) -- the caller (app/sessionactor's resolveAndSetImage) is documented
-// to treat that as "could not determine access right now", never as a
-// definitive deny.
-func (a *Adapter) CheckRepoAccess(ctx context.Context, spec ports.CheckRepoAccessSpec) (bool, error) {
+//   - 2xx: Pull is true -- GitHub answered the repository to this token,
+//     which is the read itself. Push is the answer's own
+//     permissions.push; an answer without a permissions object, or one
+//     that does not decode, reads Push false and still Pull true, so a
+//     body this adapter cannot parse never turns a read into a refusal.
+//   - 404, 410 (gone), 451 (blocked for legal reasons), or a 403 that
+//     isRateLimitedResponse does not recognize as a rate limit:
+//     RepoPermissions{} and no error, a definitive "cannot read".
+//   - a 429, or a rate-limited 403: an error wrapping ports.ErrRateLimited
+//     (a token merely rate-limited at check time has not lost access).
+//   - 401: an error whose *APIError unwraps to
+//     ports.ErrAuthenticationFailed: GitHub refused the token itself.
+//   - a 5xx, or no answer read at all (a transport failure, the call's
+//     own deadline): an error wrapping ports.ErrCodeHostUnavailable.
+//   - any other status (another 4xx, a 3xx the client did not follow):
+//     an error wrapping neither -- an answer about this request alone.
+//
+// A repository GitHub has renamed answers a 301 to the repository's new
+// location on the same API host; the http.Client this adapter is built
+// with follows it (net/http's default redirect policy for a GET, which
+// keeps the Authorization header on a same-host redirect), so the answer
+// read here is the renamed repository's own -- the same repository a git
+// clone of the old URL reaches, since GitHub redirects that too.
+func (a *Adapter) RepoPermissions(ctx context.Context, spec ports.CheckRepoAccessSpec) (ports.RepoPermissions, error) {
 	// Owner/Repo escaped via url.PathEscape -- single opaque path segments,
 	// mirroring ResolveBranchSHA's own identical discipline (see
 	// escapePathSegments' own doc comment above).
 	repoPath := fmt.Sprintf("%s/repos/%s/%s", a.apiBaseURL, url.PathEscape(spec.Owner), url.PathEscape(spec.Repo))
-	_, err := a.doGet(ctx, repoPath, spec.Token)
+	body, err := a.doGet(ctx, repoPath, spec.Token)
 	if err != nil {
 		var apiErr *APIError
-		if errors.As(err, &apiErr) {
-			if apiErr.Status == http.StatusNotFound {
-				return false, nil
-			}
-			if apiErr.Status == http.StatusForbidden && !apiErr.RateLimited {
-				return false, nil
-			}
+		if !errors.As(err, &apiErr) {
+			// No answer read from GitHub at all: doGet's request never
+			// completed, or its answer could not be read.
+			return ports.RepoPermissions{}, fmt.Errorf("githubapi: repo permissions: %w: %w", ports.ErrCodeHostUnavailable, err)
 		}
+		switch {
+		case apiErr.Status == http.StatusNotFound,
+			apiErr.Status == http.StatusGone,
+			apiErr.Status == http.StatusUnavailableForLegalReasons,
+			apiErr.Status == http.StatusForbidden && !apiErr.RateLimited:
+			return ports.RepoPermissions{}, nil
+		case apiErr.Status == http.StatusForbidden, apiErr.Status == http.StatusTooManyRequests:
+			return ports.RepoPermissions{}, fmt.Errorf("githubapi: repo permissions: %w: %w", ports.ErrRateLimited, err)
+		case apiErr.Status >= http.StatusInternalServerError:
+			return ports.RepoPermissions{}, fmt.Errorf("githubapi: repo permissions: %w: %w", ports.ErrCodeHostUnavailable, err)
+		}
+		return ports.RepoPermissions{}, fmt.Errorf("githubapi: repo permissions: %w", err)
+	}
+	var parsed repoPermissionsResponse
+	push := json.Unmarshal(body, &parsed) == nil && parsed.Permissions != nil && parsed.Permissions.Push
+	return ports.RepoPermissions{Pull: true, Push: push}, nil
+}
+
+// CheckRepoAccess implements ports.SourceControl: RepoPermissions' Pull,
+// from the same one GET. A 404, a 410, a 451 and a 403 that is not a rate
+// limit are (false, nil); every error RepoPermissions returns, a
+// rate-limited 403 and a 401 included, is (false, err) -- a caller must read that as "could
+// not determine access right now", never as a definitive deny.
+func (a *Adapter) CheckRepoAccess(ctx context.Context, spec ports.CheckRepoAccessSpec) (bool, error) {
+	permissions, err := a.RepoPermissions(ctx, spec)
+	if err != nil {
 		return false, fmt.Errorf("githubapi: check repo access: %w", err)
 	}
-	return true, nil
+	return permissions.Pull, nil
 }
 
 // contentsEntry is the subset of GitHub's real GET
