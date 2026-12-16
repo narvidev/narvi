@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -93,22 +94,31 @@ func ParseWorkflowRun(raw []byte) (WorkflowRun, error) {
 	return run, nil
 }
 
+// repoPattern is a repository's owner/name, as GitHub writes full_name.
+var repoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
 // CheckLiveProvenance refuses a live block that run, GitHub's record of the
-// run it names, does not vouch for: another run, a run of another
-// workflow, a run whose head came from another repository (a fork's pull
-// request runs that repository's copy of the workflow, which could upload
-// any set), a run started by another event, a run on another commit than
-// the one the set says it measured, or a run not yet completed.
-func CheckLiveProvenance(l *LiveRun, run WorkflowRun) error {
+// run it names, does not vouch for as a run of repo, this repository
+// (owner/name), which the caller names rather than reads from the record:
+// another run; a run of another workflow; a run in another repository; a
+// run whose head came from another repository (a fork's pull request runs
+// that repository's copy of the workflow, which could upload any set); a
+// run started by another event; a run on another commit than the one the
+// set says it measured; a run not yet completed.
+func CheckLiveProvenance(l *LiveRun, run WorkflowRun, repo string) error {
 	switch {
+	case !repoPattern.MatchString(repo):
+		return fmt.Errorf("evalbench: %q names no repository; want owner/name", repo)
 	case l == nil:
 		return errors.New("evalbench: the set carries no live block, so no run vouches for it")
 	case run.ID != l.RunID:
 		return fmt.Errorf("evalbench: the workflow run's record is of run %d; the set names run %d", run.ID, l.RunID)
 	case run.Path != LiveWorkflowPath:
 		return fmt.Errorf("evalbench: run %d is a run of %q, not of %s", run.ID, run.Path, LiveWorkflowPath)
-	case run.Repository == "" || run.HeadRepository != run.Repository:
-		return fmt.Errorf("evalbench: run %d ran a head from %q in %q; a live set comes only from a run on this repository's own branches", run.ID, run.HeadRepository, run.Repository)
+	case run.Repository != repo:
+		return fmt.Errorf("evalbench: run %d ran in %q, not in %s", run.ID, run.Repository, repo)
+	case run.HeadRepository != repo:
+		return fmt.Errorf("evalbench: run %d ran a head from %q; a live set comes only from a run on %s's own branches", run.ID, run.HeadRepository, repo)
 	case run.Event != eventDispatch && run.Event != eventPullRequest:
 		return fmt.Errorf("evalbench: run %d was started by %q; the eval-live workflow runs on a dispatch or on its label", run.ID, run.Event)
 	case run.HeadSHA != l.HeadSHA:
@@ -120,14 +130,14 @@ func CheckLiveProvenance(l *LiveRun, run WorkflowRun) error {
 }
 
 // ImportLiveSet replaces the recorded set at l with the set the eval-live
-// run runID uploaded, downloaded into from, once it holds: the artifact's
-// set loads; it is a live set, of run runID, which run (GitHub's record of
-// it) vouches for; it measures the code at l (its stamp equals the
+// run runID of repo uploaded, downloaded into from, once it holds: the
+// artifact's set loads; it is a live set, of run runID, which run (GitHub's
+// record of it) vouches for as a run of repo; it measures the code at l (its stamp equals the
 // current values and the target names every field); and it holds exactly
 // the files of a recorded set, each a regular file. The files are copied
 // byte for byte, so VerifyLiveSet later finds the artifact's bytes. It
 // returns the set imported.
-func ImportLiveSet(l Layout, from string, runID int64, run WorkflowRun) (RecordedSet, error) {
+func ImportLiveSet(l Layout, from string, runID int64, run WorkflowRun, repo string) (RecordedSet, error) {
 	src := filepath.Join(from, liveSetDir)
 	set, err := LoadRecordedSet(src)
 	if err != nil {
@@ -139,7 +149,7 @@ func ImportLiveSet(l Layout, from string, runID int64, run WorkflowRun) (Recorde
 	if set.Live.RunID != runID {
 		return RecordedSet{}, fmt.Errorf("evalbench: the artifact's set comes from run %d, not run %d", set.Live.RunID, runID)
 	}
-	if err := CheckLiveProvenance(set.Live, run); err != nil {
+	if err := CheckLiveProvenance(set.Live, run, repo); err != nil {
 		return RecordedSet{}, err
 	}
 	current, err := CurrentStamp(l)
@@ -197,10 +207,10 @@ func ImportLiveSet(l Layout, from string, runID int64, run WorkflowRun) (Recorde
 
 // VerifyLiveSet checks that the committed live set in setDir is the one
 // its run uploaded: run (GitHub's record of the run the set names) vouches
-// for it (CheckLiveProvenance), and artifact, that run's downloaded
+// for it as a run of repo (CheckLiveProvenance), and artifact, that run's downloaded
 // artifact, holds the same files, byte for byte, with no file more or
 // less.
-func VerifyLiveSet(artifact, setDir string, run WorkflowRun) error {
+func VerifyLiveSet(artifact, setDir string, run WorkflowRun, repo string) error {
 	set, err := LoadRecordedSet(setDir)
 	if err != nil {
 		return err
@@ -208,10 +218,26 @@ func VerifyLiveSet(artifact, setDir string, run WorkflowRun) error {
 	if set.Source != SourceLive {
 		return fmt.Errorf("evalbench: %s holds a %s set; only a live set has a run to check it against", setDir, set.Source)
 	}
-	if err := CheckLiveProvenance(set.Live, run); err != nil {
+	if err := CheckLiveProvenance(set.Live, run, repo); err != nil {
 		return err
 	}
 	return compareTrees(filepath.Join(artifact, liveSetDir), setDir)
+}
+
+// LiveRunIDOf reads the recorded set in setDir as recorded mode does
+// (LoadRecordedSet, keys matched exactly) and returns the id of the run
+// that produced it when it is a live set, 0 when it is a seed. The
+// eval-recorded job asks it which run's artifact to check a set against,
+// so it decides "live" by the same reading the replay measures by.
+func LiveRunIDOf(setDir string) (int64, error) {
+	set, err := LoadRecordedSet(setDir)
+	if err != nil {
+		return 0, err
+	}
+	if set.Source != SourceLive {
+		return 0, nil
+	}
+	return set.Live.RunID, nil
 }
 
 // setFiles are the files a recorded set consists of, slash-separated and

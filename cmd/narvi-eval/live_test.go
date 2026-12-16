@@ -327,7 +327,7 @@ func TestLiveImport(t *testing.T) {
 			}},
 		{name: "a run of another workflow", run: "9001", wantErr: `is a run of ".github/workflows/ci.yml"`,
 			edit: func(_ *testing.T, _, _ string, rec map[string]any) { rec["path"] = ".github/workflows/ci.yml" }},
-		{name: "a fork's run", run: "9001", wantErr: "a live set comes only from a run on this repository's own branches",
+		{name: "a fork's run", run: "9001", wantErr: "a live set comes only from a run on owner/repo's own branches",
 			edit: func(_ *testing.T, _, _ string, rec map[string]any) {
 				rec["head_repository"] = map[string]any{"full_name": "someone/repo"}
 			}},
@@ -337,6 +337,16 @@ func TestLiveImport(t *testing.T) {
 			edit: func(_ *testing.T, _, _ string, rec map[string]any) { rec["status"] = "in_progress" }},
 		{name: "the record of another run", run: "9001", wantErr: "the workflow run's record is of run 7; the set names run 9001",
 			edit: func(_ *testing.T, _, _ string, rec map[string]any) { rec["id"] = 7 }},
+		{name: "a run of another repository, from its own branches", run: "9001", wantErr: `ran in "someone/fork", not in owner/repo`,
+			edit: func(_ *testing.T, _, _ string, rec map[string]any) {
+				rec["event"] = "workflow_dispatch"
+				rec["repository"] = map[string]any{"full_name": "someone/fork"}
+				rec["head_repository"] = map[string]any{"full_name": "someone/fork"}
+			}},
+		{name: "a set.json whose source is named twice", run: "9001", wantErr: `names the key "source" twice`,
+			edit: func(t *testing.T, _, artifact string, _ map[string]any) {
+				editSetJSON(t, filepath.Join(artifact, "recorded"), `"source": "live",`, `"source": "seed", "source": "live",`)
+			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, artifact, caseID := liveArtifact(t)
@@ -347,7 +357,7 @@ func TestLiveImport(t *testing.T) {
 				tc.edit(t, root, artifact, rec)
 			}
 			var stdout bytes.Buffer
-			err := run([]string{"live", "import", "-root", root, "-from", artifact, "-run", tc.run, "-run-json", writeRunRecord(t, rec)}, &stdout, io.Discard)
+			err := run([]string{"live", "import", "-root", root, "-from", artifact, "-run", tc.run, "-run-json", writeRunRecord(t, rec), "-repo", "owner/repo"}, &stdout, io.Discard)
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("live import = %v, want an error containing %q", err, tc.wantErr)
@@ -443,12 +453,21 @@ func TestLiveVerify(t *testing.T) {
 				}
 				copyTree(t, filepath.Join("..", "..", "evals", "recorded"), set)
 			}},
-		{name: "a fork's run", wantErr: "a live set comes only from a run on this repository's own branches",
+		{name: "a fork's run", wantErr: "a live set comes only from a run on owner/repo's own branches",
 			edit: func(_ *testing.T, _, _, _ string, rec map[string]any) { rec["head_repository"] = nil }},
 		{name: "a run of another workflow", wantErr: `is a run of ".github/workflows/pi-live.yml"`,
 			edit: func(_ *testing.T, _, _, _ string, rec map[string]any) { rec["path"] = ".github/workflows/pi-live.yml" }},
 		{name: "a run started by a push", wantErr: `was started by "push"`,
 			edit: func(_ *testing.T, _, _, _ string, rec map[string]any) { rec["event"] = "push" }},
+		{name: "a run of another repository, from its own branches", wantErr: `ran in "someone/fork", not in owner/repo`,
+			edit: func(_ *testing.T, _, _, _ string, rec map[string]any) {
+				rec["repository"] = map[string]any{"full_name": "someone/fork"}
+				rec["head_repository"] = map[string]any{"full_name": "someone/fork"}
+			}},
+		{name: "a committed set whose source a folded key names", wantErr: `names the key "ſource", which no field carries exactly`,
+			edit: func(t *testing.T, set, _, _ string, _ map[string]any) {
+				editSetJSON(t, set, `"source": "live",`, `"source": "seed", "ſource": "live",`)
+			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, artifact, caseID := liveArtifact(t)
@@ -459,7 +478,7 @@ func TestLiveVerify(t *testing.T) {
 				tc.edit(t, set, artifact, caseID, rec)
 			}
 			var stdout bytes.Buffer
-			err := run([]string{"live", "verify", "-artifact", artifact, "-set", set, "-run-json", writeRunRecord(t, rec)}, &stdout, io.Discard)
+			err := run([]string{"live", "verify", "-artifact", artifact, "-set", set, "-run-json", writeRunRecord(t, rec), "-repo", "owner/repo"}, &stdout, io.Discard)
 			if tc.wantErr != "" {
 				want := strings.ReplaceAll(tc.wantErr, "{case}", caseID)
 				if err == nil || !strings.Contains(err.Error(), want) {
@@ -489,10 +508,107 @@ func TestLiveImportAndVerify_Usage(t *testing.T) {
 		{"live", "verify", "-artifact", "a", "-set", "s"},
 		{"live", "verify", "-set", "s", "-run-json", "r"},
 		{"live", "verify", "-artifact", "a", "-run-json", "r"},
+		{"live", "import", "-from", "a", "-run", "1", "-run-json", "r"},
+		{"live", "verify", "-artifact", "a", "-set", "s", "-run-json", "r"},
+		{"live", "run-id"},
+		{"live", "run-id", "-set", "s", "extra"},
 	} {
-		if err := run(args, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "are required") {
+		if err := run(args, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), " required") {
 			t.Errorf("run(%q) = %v, want a usage refusal", args, err)
 		}
+	}
+}
+
+// editSetJSON replaces old, once, by with in the set.json of the set in
+// dir.
+func editSetJSON(t *testing.T, dir, old, with string) {
+	t.Helper()
+	p := filepath.Join(dir, "set.json")
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(raw), old) != 1 {
+		t.Fatalf("%s holds %q %d times, want once:\n%s", p, old, strings.Count(string(raw), old), raw)
+	}
+	if err := os.WriteFile(p, []byte(strings.Replace(string(raw), old, with, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestLiveRunID: `narvi-eval live run-id` prints the run of a live set and
+// nothing for a seed, reading the set as recorded mode does; a set.json
+// that one reader would take for a seed and another for a live set (the
+// review's forged set: a live run's set whose "source" says seed while a
+// key that encoding/json folds onto it, or a second "source", says live)
+// is refused, by it and by recorded mode, so the eval-recorded job's
+// provenance step fails rather than skipping a set the replay would
+// measure.
+func TestLiveRunID(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// edit changes the live set before the command reads it; nil
+		// reads the live set as written.
+		edit    func(t *testing.T, set string)
+		seed    bool
+		want    string
+		wantErr string
+	}{
+		{name: "a live set", want: "9001\n"},
+		{name: "the committed seed", seed: true, want: ""},
+		{name: "the source named seed, then live by a long s", wantErr: `names the key "ſource", which no field carries exactly`,
+			edit: func(t *testing.T, set string) {
+				editSetJSON(t, set, `"source": "live",`, `"source": "seed", "ſource": "live",`)
+			}},
+		{name: "the source named seed, then live by a capital", wantErr: `names the key "Source", which no field carries exactly`,
+			edit: func(t *testing.T, set string) {
+				editSetJSON(t, set, `"source": "live",`, `"source": "seed", "Source": "live",`)
+			}},
+		{name: "the source named twice", wantErr: `names the key "source" twice`,
+			edit: func(t *testing.T, set string) {
+				editSetJSON(t, set, `"source": "live",`, `"source": "seed", "source": "live",`)
+			}},
+		{name: "the run id named by a folded key", wantErr: `names the key "runID", which no field carries exactly`,
+			edit: func(t *testing.T, set string) { editSetJSON(t, set, `"runId": 9001,`, `"runID": 9001,`) }},
+		{name: "a key named twice in passes.json", wantErr: `names the key "passes" twice`,
+			edit: func(t *testing.T, set string) {
+				entries, err := os.ReadDir(set)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, e := range entries {
+					if e.IsDir() {
+						writeFile(t, filepath.Join(set, e.Name(), "passes.json"), `{"passes": [], "passes": []}`)
+					}
+				}
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, artifact, _ := liveArtifact(t)
+			set := filepath.Join(root, "evals", "recorded")
+			if tc.seed {
+				copyTree(t, filepath.Join("..", "..", "evals", "recorded"), set)
+			} else {
+				copyTree(t, filepath.Join(artifact, "recorded"), set)
+			}
+			if tc.edit != nil {
+				tc.edit(t, set)
+			}
+			var stdout bytes.Buffer
+			err := run([]string{"live", "run-id", "-set", set}, &stdout, io.Discard)
+			if tc.wantErr == "" {
+				if err != nil || stdout.String() != tc.want {
+					t.Fatalf("live run-id = %q, %v; want %q", stdout.String(), err, tc.want)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || stdout.Len() != 0 {
+				t.Fatalf("live run-id = %q, %v; want nothing printed and an error containing %q", stdout.String(), err, tc.wantErr)
+			}
+			if err := run([]string{"recorded", "-root", root}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("recorded mode replays the set (%v); want it refused as live run-id refuses it", err)
+			}
+		})
 	}
 }
 

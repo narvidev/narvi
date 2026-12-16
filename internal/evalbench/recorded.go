@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -515,7 +516,9 @@ func WriteRecordedSet(dir string, set RecordedSet) error {
 }
 
 // decodeStrict decodes exactly one JSON value into v, refusing unknown
-// fields and anything but white space after the value.
+// fields, a key named twice in one object, a key that names a field only
+// by case folding (exactKeys), and anything but white space after the
+// value.
 func decodeStrict(raw []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -526,7 +529,7 @@ func decodeStrict(raw []byte, v any) error {
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		return errors.New("trailing data after the JSON value")
 	}
-	return nil
+	return exactKeys(raw, reflect.TypeOf(v))
 }
 
 func writeJSON(path string, v any) error {

@@ -3,8 +3,9 @@
 //
 //	narvi-eval recorded [-root DIR] [-baseline FILE] [-write-baseline FILE]
 //	narvi-eval live -ceiling-usd N -out DIR [-cases ID,ID] [-run-id N -run-attempt N -head SHA] [-root DIR] [-baseline FILE]
-//	narvi-eval live import -from DIR -run N -run-json FILE [-root DIR]
-//	narvi-eval live verify -artifact DIR -set DIR -run-json FILE
+//	narvi-eval live import -from DIR -run N -run-json FILE -repo OWNER/NAME [-root DIR]
+//	narvi-eval live verify -artifact DIR -set DIR -run-json FILE -repo OWNER/NAME
+//	narvi-eval live run-id -set DIR
 //	narvi-eval triage -diffs DIR [-root DIR] [-update]
 //	narvi-eval skills lint [-config FILE] [-format text|json|sarif] PATH [PATH ...]
 //
@@ -40,8 +41,8 @@
 // eval-live workflow's run -run uploaded, downloaded into -from (the
 // artifact's root, which holds recorded/), once it holds: a live set of
 // that run, which -run-json (GitHub's record of the run, as `gh api
-// repos/{owner}/{repo}/actions/runs/<id>` prints it) vouches for: a run of
-// .github/workflows/eval-live.yml, from this repository's own branches,
+// repos/OWNER/NAME/actions/runs/<id>` prints it) vouches for: a run of
+// .github/workflows/eval-live.yml in -repo, from -repo's own branches,
 // started by a dispatch or a label, completed, on the commit the set
 // names; a stamp equal to the current values; and exactly the files of a
 // recorded set, copied byte for byte. `make eval-live-import RUN=<id>`
@@ -52,6 +53,12 @@
 // that run's downloaded artifact, holds the same files, byte for byte,
 // with no file more or less. CI's eval-recorded job runs it when a pull
 // request changes a live set.
+//
+// live run-id prints the id of the run that produced the live set -set,
+// read as recorded mode reads it, and prints nothing for a seed; it exits
+// non-zero when the set does not load. The eval-recorded job asks it which
+// run to check a set against, so that what decides "live" there is what
+// the replay measures by.
 //
 // triage recomputes every case's triage signals from its full diff, read
 // from DIR/<case id>.diff (make eval-triage writes them with git, which
@@ -118,7 +125,7 @@ func mainCode() int {
 	return 0
 }
 
-const usage = "usage: narvi-eval recorded [-root DIR] [-baseline FILE] [-write-baseline FILE] | narvi-eval live -ceiling-usd N -out DIR [-cases ID,ID] [-run-id N -run-attempt N -head SHA] [-root DIR] [-baseline FILE] | narvi-eval live import -from DIR -run N -run-json FILE [-root DIR] | narvi-eval live verify -artifact DIR -set DIR -run-json FILE | narvi-eval triage -diffs DIR [-root DIR] [-update] | narvi-eval skills lint [-config FILE] [-format text|json|sarif] PATH [PATH ...]"
+const usage = "usage: narvi-eval recorded [-root DIR] [-baseline FILE] [-write-baseline FILE] | narvi-eval live -ceiling-usd N -out DIR [-cases ID,ID] [-run-id N -run-attempt N -head SHA] [-root DIR] [-baseline FILE] | narvi-eval live import -from DIR -run N -run-json FILE -repo OWNER/NAME [-root DIR] | narvi-eval live verify -artifact DIR -set DIR -run-json FILE -repo OWNER/NAME | narvi-eval live run-id -set DIR | narvi-eval triage -diffs DIR [-root DIR] [-update] | narvi-eval skills lint [-config FILE] [-format text|json|sarif] PATH [PATH ...]"
 
 func run(args []string, stdout, stderr io.Writer) error {
 	return runContext(context.Background(), args, stdout, stderr)
@@ -132,6 +139,9 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	}
 	if len(args) > 1 && args[0] == "live" && args[1] == "verify" {
 		return runLiveVerify(args[2:], stdout, stderr)
+	}
+	if len(args) > 1 && args[0] == "live" && args[1] == "run-id" {
+		return runLiveRunID(args[2:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "live" {
 		return runLive(ctx, args[1:], stdout, stderr, liveExecutors)
@@ -293,19 +303,20 @@ func runLiveImport(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	from := fs.String("from", "", "the eval-live run's downloaded artifact, which holds recorded/")
 	runID := fs.Int64("run", 0, "the eval-live workflow run's id")
-	runJSON := fs.String("run-json", "", "GitHub's record of that run (gh api repos/{owner}/{repo}/actions/runs/<id>)")
+	runJSON := fs.String("run-json", "", "GitHub's record of that run (gh api repos/OWNER/NAME/actions/runs/<id>)")
+	repo := fs.String("repo", "", "the repository the run must belong to, OWNER/NAME")
 	root := fs.String("root", ".", "repository root holding evals/")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() > 0 || *from == "" || *runID < 1 || *runJSON == "" {
-		return errors.New("live import: -from, a positive -run and -run-json are required; " + usage)
+	if fs.NArg() > 0 || *from == "" || *runID < 1 || *runJSON == "" || *repo == "" {
+		return errors.New("live import: -from, a positive -run, -run-json and -repo are required; " + usage)
 	}
 	run, err := readWorkflowRun(*runJSON)
 	if err != nil {
 		return err
 	}
-	set, err := evalbench.ImportLiveSet(evalbench.Layout{Root: *root}, *from, *runID, run)
+	set, err := evalbench.ImportLiveSet(evalbench.Layout{Root: *root}, *from, *runID, run, *repo)
 	if err != nil {
 		return err
 	}
@@ -321,21 +332,41 @@ func runLiveVerify(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	artifact := fs.String("artifact", "", "the run's downloaded artifact, which holds recorded/")
 	set := fs.String("set", "", "the committed live set (evals/recorded)")
-	runJSON := fs.String("run-json", "", "GitHub's record of the run the set names (gh api repos/{owner}/{repo}/actions/runs/<id>)")
+	runJSON := fs.String("run-json", "", "GitHub's record of the run the set names (gh api repos/OWNER/NAME/actions/runs/<id>)")
+	repo := fs.String("repo", "", "the repository the run must belong to, OWNER/NAME")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() > 0 || *artifact == "" || *set == "" || *runJSON == "" {
-		return errors.New("live verify: -artifact, -set and -run-json are required; " + usage)
+	if fs.NArg() > 0 || *artifact == "" || *set == "" || *runJSON == "" || *repo == "" {
+		return errors.New("live verify: -artifact, -set, -run-json and -repo are required; " + usage)
 	}
 	run, err := readWorkflowRun(*runJSON)
 	if err != nil {
 		return err
 	}
-	if err := evalbench.VerifyLiveSet(*artifact, *set, run); err != nil {
+	if err := evalbench.VerifyLiveSet(*artifact, *set, run, *repo); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(stdout, "%s is, byte for byte, the set eval-live run %d uploaded\n", *set, run.ID)
+	return err
+}
+
+// runLiveRunID runs `narvi-eval live run-id`.
+func runLiveRunID(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("live run-id", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	set := fs.String("set", "", "the recorded set (evals/recorded)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 || *set == "" {
+		return errors.New("live run-id: -set is required, alone; " + usage)
+	}
+	id, err := evalbench.LiveRunIDOf(*set)
+	if err != nil || id == 0 {
+		return err
+	}
+	_, err = fmt.Fprintln(stdout, id)
 	return err
 }
 

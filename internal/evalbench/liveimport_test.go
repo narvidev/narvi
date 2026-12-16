@@ -54,9 +54,9 @@ func TestParseWorkflowRun(t *testing.T) {
 }
 
 // TestCheckLiveProvenance: a run vouches for a live block only when it is
-// the run the block names, of the eval-live workflow, on this
-// repository's own branches, started by a dispatch or a label, on the
-// commit the block names, and completed.
+// the run the block names, of the eval-live workflow, in the repository
+// the caller names and on its own branches, started by a dispatch or a
+// label, on the commit the block names, and completed.
 func TestCheckLiveProvenance(t *testing.T) {
 	head := strings.Repeat("a", 40)
 	live := &evalbench.LiveRun{RunID: 7, RunAttempt: 1, Workflow: evalbench.LiveWorkflow, HeadSHA: head}
@@ -66,6 +66,7 @@ func TestCheckLiveProvenance(t *testing.T) {
 		name    string
 		live    *evalbench.LiveRun
 		edit    func(*evalbench.WorkflowRun)
+		repo    string
 		wantErr string
 	}{
 		{name: "a dispatch", live: live},
@@ -75,17 +76,29 @@ func TestCheckLiveProvenance(t *testing.T) {
 		{name: "another workflow", live: live, edit: func(r *evalbench.WorkflowRun) { r.Path = ".github/workflows/ci.yml" }, wantErr: "is a run of"},
 		{name: "a fork's head", live: live, edit: func(r *evalbench.WorkflowRun) { r.HeadRepository = "fork/repo" }, wantErr: "own branches"},
 		{name: "no head repository", live: live, edit: func(r *evalbench.WorkflowRun) { r.HeadRepository = "" }, wantErr: "own branches"},
-		{name: "no repository", live: live, edit: func(r *evalbench.WorkflowRun) { r.Repository, r.HeadRepository = "", "" }, wantErr: "own branches"},
+		{name: "no repository", live: live, edit: func(r *evalbench.WorkflowRun) { r.Repository, r.HeadRepository = "", "" }, wantErr: `ran in "", not in owner/repo`},
 		{name: "pull_request_target", live: live, edit: func(r *evalbench.WorkflowRun) { r.Event = "pull_request_target" }, wantErr: `started by "pull_request_target"`},
 		{name: "another commit", live: live, edit: func(r *evalbench.WorkflowRun) { r.HeadSHA = strings.Repeat("b", 40) }, wantErr: "the set says it measured"},
 		{name: "not completed", live: live, edit: func(r *evalbench.WorkflowRun) { r.Status = "queued" }, wantErr: "not completed"},
+		{name: "a run of another repository, from its own branches", live: live,
+			edit: func(r *evalbench.WorkflowRun) { r.Repository, r.HeadRepository = "someone/fork", "someone/fork" }, wantErr: `ran in "someone/fork", not in owner/repo`},
+		{name: "no repository named", live: live, repo: "-", wantErr: "names no repository"},
+		{name: "a repository named without its owner", live: live, repo: "repo", wantErr: "names no repository"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := good
 			if tc.edit != nil {
 				tc.edit(&run)
 			}
-			err := evalbench.CheckLiveProvenance(tc.live, run)
+			repo := "owner/repo"
+			switch tc.repo {
+			case "":
+			case "-":
+				repo = ""
+			default:
+				repo = tc.repo
+			}
+			err := evalbench.CheckLiveProvenance(tc.live, run, repo)
 			if tc.wantErr == "" {
 				if err != nil {
 					t.Fatal(err)
