@@ -77,10 +77,15 @@ export function shortDigest(digest: string): string {
   return withoutAlgo.slice(0, 7)
 }
 
-/** runtimeLabel renders the mockup's own "v1.4.2 · img 9f31c" convention (docs/design/mockups.html) from the sandbox's own real agentVersion/imageDigest -- null when either is still unreported (this gen's own "ready" event has not landed yet, or it was just reset by a respawn), so the caller (SessionRail.tsx) falls back to an honest "not reported yet" rather than a half-filled string. */
+/** shortVersion abbreviates an agent version that is a commit's full hex name -- what the image build stamps into the binary (technical plan §5.3) -- to its first seven characters, the same short-SHA convention as shortDigest; any other version ("dev", an abbreviated commit, a release name) is shown as reported. */
+export function shortVersion(agentVersion: string): string {
+  return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(agentVersion) ? agentVersion.slice(0, 7) : agentVersion
+}
+
+/** runtimeLabel renders the mockup's own "v1.4.2 · img 9f31c" convention (docs/design/mockups.html) from the sandbox's own real agentVersion/imageDigest -- null when either is still unreported (this gen's own "ready" event has not landed yet, or it was just reset by a respawn), so the caller (SessionRail.tsx) falls back to an honest "not reported yet" rather than a half-filled string. A stamped build's commit reads as its first seven characters, as does the digest of the image the gen booted; a gen that cannot know one says "dev" or "unknown", shown as is. */
 export function runtimeLabel(agentVersion: string | null, imageDigest: string | null): string | null {
   if (agentVersion === null || imageDigest === null) return null
-  return `${agentVersion} · img ${shortDigest(imageDigest)}`
+  return `${shortVersion(agentVersion)} · img ${shortDigest(imageDigest)}`
 }
 
 export interface BootPhase {

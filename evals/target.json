@@ -1,12 +1,12 @@
 {
   "light": {
-    "model": null,
-    "effort": null
+    "model": "anthropic/claude-sonnet-5",
+    "effort": "medium"
   },
   "deep": {
-    "model": null,
+    "model": "anthropic/claude-opus-5",
     "effort": "high",
-    "counterReviewerModel": null
+    "counterReviewerModel": "openai/gpt-5.5"
   },
   "runtime": {
     "name": "opencode",

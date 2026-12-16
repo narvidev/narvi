@@ -1,7 +1,7 @@
 // This file (imageresolve.go) implements §8.5's ("image builds",
 // §8.5-note/§10-P2) own real per-spawn image selection: dispatch.go's
 // planFreshSpawn/planRestore both build their CreateSpec with
-// Image=defaultBaseImage (unconditionally, exactly as before this Step),
+// Image set to the base image (Actor.baseImage, unconditionally),
 // and handleEnsureDispatched then calls resolveAndSetImage (below) to
 // CORRECT that field in place -- to a real, previously-built image_ref, if
 // (and only if) one is already known-ready for this exact spawn's own
@@ -79,7 +79,7 @@
 //
 // Every failure branch below -- no repos, an image_builds lookup error --
 // is a plain, logged, early return: plan.spec.Image is simply LEFT at
-// defaultBaseImage (planFreshSpawn/planRestore's own already-committed
+// the base image (planFreshSpawn/planRestore's own already-committed
 // choice), exactly as if this function had never been called. Nothing
 // here can fail or delay executeSpawn/executeRestore's own subsequent
 // call, and -- as of this Step -- nothing here can add latency either:
@@ -106,7 +106,7 @@
 // top, before the image_builds lookup below even runs: repoAccessAllowedForSpawn
 // (below). If it doesn't pass, this function returns immediately, exactly
 // like every other failure branch already here -- plan.spec.Image simply
-// stays at defaultBaseImage. Because both the miss/upsert branch and the
+// stays at the base image. Because both the miss/upsert branch and the
 // ready/warm-hit branch sit strictly AFTER this gate, NEITHER is reachable
 // without a positive verdict here: the two decision points the audit found
 // separately vulnerable (minting a pending row for an unreadable repo, and
@@ -219,7 +219,7 @@
 // internal/domain/imagedecision.Reason value to
 // persistImageDecisionBestEffort (below): a real warm-image selection
 // (imagedecision.ReasonSelected) or the specific closed-vocabulary reason
-// it fell back to defaultBaseImage instead. This closes the gap a log
+// it fell back to the base image instead. This closes the gap a log
 // line alone cannot: once the pod that emitted it recycles, a log is
 // gone, and there was previously no way to tell a DELIBERATE cold boot
 // (no cached image yet) apart from a BROKEN warm path (repo access
@@ -339,8 +339,14 @@ import (
 // restore's own identity -- resuming from a snapshot, not a repo-image
 // build -- does not change just because a matching built image also
 // happens to exist for the same fingerprint).
+//
+// Once the reference is final, stateImageDigest states the digest it
+// names in the plan's SESSION_CONFIG, for a spawn only (technical plan
+// §5.3): whichever reference this decided on, the base image or a built
+// one, is the one the gen boots and reports.
 func (a *Actor) resolveAndSetImage(ctx context.Context, plan *spawnPlan) {
 	reason, fingerprint, builtRepoShas := a.decideImage(ctx, plan)
+	a.stateImageDigest(plan)
 	a.persistImageDecisionBestEffort(ctx, plan.gen, reason, fingerprint, builtRepoShas)
 }
 
@@ -360,7 +366,7 @@ func (a *Actor) resolveAndSetImage(ctx context.Context, plan *spawnPlan) {
 func (a *Actor) decideImage(ctx context.Context, plan *spawnPlan) (imagedecision.Reason, string, []byte) {
 	repos := plan.spec.SessionConfig.Repos
 	if len(repos) == 0 {
-		return imagedecision.ReasonNoRepos, "", nil // nothing to fingerprint; stays on defaultBaseImage
+		return imagedecision.ReasonNoRepos, "", nil // nothing to fingerprint; stays on the base image
 	}
 
 	repoURLs := make(map[string]string, len(repos))
@@ -375,7 +381,7 @@ func (a *Actor) decideImage(ctx context.Context, plan *spawnPlan) (imagedecision
 	// DENIAL's own persisted decision still carry a fingerprint an
 	// operator can cross-reference against image_builds, rather than
 	// leaving it blank for every denial.
-	fingerprint := imagebuild.Fingerprint(defaultBaseImage, repoURLs, a.imageRuntimeIdentity)
+	fingerprint := imagebuild.Fingerprint(a.baseImage(), repoURLs, a.imageRuntimeIdentity)
 
 	// Audit fix ("warm-boot image access control", HIGH): gate BEFORE
 	// either branch below can run -- see this file's own top "# Repo-access
@@ -455,7 +461,7 @@ func (a *Actor) upsertPendingImageBuildBestEffort(ctx context.Context, fingerpri
 
 	if err := a.stores.imageBuild.UpsertPending(ctx, sqlcgen.UpsertPendingImageBuildParams{
 		Fingerprint:    fingerprint,
-		Base:           defaultBaseImage,
+		Base:           a.baseImage(),
 		RepoUrls:       raw,
 		RuntimeVersion: a.imageRuntimeIdentity,
 	}); err != nil {

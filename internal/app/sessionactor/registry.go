@@ -343,6 +343,10 @@ type Registry struct {
 	// session's own fingerprint shares that one (test-only) value.
 	imageRuntimeIdentity string
 
+	// sandboxBaseImage is RegistryOptions.SandboxBaseImage, threaded
+	// through to every Actor this Registry hydrates.
+	sandboxBaseImage string
+
 	// githubOutbound is §8.2's ("sentinels + suggestions", §17.2) own
 	// addition, threaded through to every Actor this Registry hydrates
 	// exactly like the fields above: pushpr.go's own
@@ -657,6 +661,7 @@ func NewRegistry(
 		sourceControl:           sourceControl,
 		tokenEncryptionKey:      tokenEncryptionKey,
 		imageRuntimeIdentity:    imageRuntimeIdentity,
+		sandboxBaseImage:        opt.SandboxBaseImage,
 		diffFetcher:             diffFetcher,
 		reviewDiffFetcher:       opt.ReviewDiffFetcher,
 		reviewLiveReader:        opt.ReviewLiveReader,
@@ -753,6 +758,13 @@ type RegistryOptions struct {
 	// Empty reads as platform.DefaultOpenCodeRuntimeVersion, Load's own
 	// default.
 	OpenCodeRuntimeVersion string
+
+	// SandboxBaseImage is platform.Config.SandboxBaseImage
+	// (NARVI_SANDBOX_BASE_IMAGE): the image reference every spawn and
+	// restore starts from and every image build is based on (technical
+	// plan §27.7), and whose digest, when it names one, a gen booted from
+	// it reports (§5.3). Empty reads as defaultBaseImage.
+	SandboxBaseImage string
 
 	// RolloutMode is §10's own master switch (§10 Phase 6, §32):
 	// platform.Config.RolloutMode, threaded through to dispatch.go's own
@@ -1060,6 +1072,19 @@ func (r *Registry) evict(sessionID pgtype.UUID, a *Actor) {
 // reachable only through a timer or a spawned fix session.
 func (r *Registry) HasGitHubOutbound() bool {
 	return r.githubOutbound != nil
+}
+
+// BaseImage is the base image reference this Registry's actors spawn and
+// restore from (RegistryOptions.SandboxBaseImage, or defaultBaseImage when
+// it was given none), for the same composition-root tests as
+// HasGitHubOutbound: a configured reference that never reaches the
+// actors would boot the placeholder and report its digest unknown, with
+// no warning, the configured reference naming one.
+func (r *Registry) BaseImage() string {
+	if r.sandboxBaseImage == "" {
+		return defaultBaseImage
+	}
+	return r.sandboxBaseImage
 }
 
 // HasGitHubOutboundSwitch reports whether this Registry's actors read

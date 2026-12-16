@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { EventEnvelope } from '../../ws/types'
-import { buildSandboxRailModel, runtimeLabel, shortDigest } from '../sandboxRail'
+import { buildSandboxRailModel, runtimeLabel, shortDigest, shortVersion } from '../sandboxRail'
 import type { BootPhase } from '../sandboxRail'
 import type { SandboxSnapshot } from '../sandboxSnapshot'
 
@@ -17,11 +17,39 @@ describe('shortDigest', () => {
   it('truncates a bare digest with no prefix the same way', () => {
     expect(shortDigest('9f31c00abcdef')).toBe('9f31c00')
   })
+
+  it('shows a full sha256 digest as its first seven characters after "sha256:"', () => {
+    expect(shortDigest(`sha256:5e0c8d1${'a'.repeat(57)}`)).toBe('5e0c8d1')
+  })
+
+  it('shows "unknown" as is', () => {
+    expect(shortDigest('unknown')).toBe('unknown')
+  })
+})
+
+describe('shortVersion', () => {
+  it.each([
+    ['a full sha1 commit', '3f9c2a1b7d4e6f8091a2b3c4d5e6f708192a3b4c', '3f9c2a1'],
+    ['a full sha256 commit', `3f9c2a1${'b'.repeat(57)}`, '3f9c2a1'],
+    ['an unstamped build', 'dev', 'dev'],
+    ['an abbreviated commit', '3f9c2a1b7d4e', '3f9c2a1b7d4e'],
+    ['a release name', 'v1.4.2', 'v1.4.2'],
+  ])('%s', (_label, version, want) => {
+    expect(shortVersion(version)).toBe(want)
+  })
 })
 
 describe('runtimeLabel', () => {
   it('renders "agentVersion · img shortDigest" (mockups.html\'s own "v1.4.2 · img 9f31c") when both are real', () => {
     expect(runtimeLabel('v1.4.2', 'sha256:9f31c00')).toBe('v1.4.2 · img 9f31c00')
+  })
+
+  it('shows a stamped build and the image it booted by their first seven characters', () => {
+    expect(runtimeLabel('3f9c2a1b7d4e6f8091a2b3c4d5e6f708192a3b4c', `sha256:5e0c8d1${'a'.repeat(57)}`)).toBe('3f9c2a1 · img 5e0c8d1')
+  })
+
+  it('shows a gen that cannot know either as "dev · img unknown"', () => {
+    expect(runtimeLabel('dev', 'unknown')).toBe('dev · img unknown')
   })
 
   it('returns null when agentVersion is not yet reported', () => {

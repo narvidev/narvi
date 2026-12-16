@@ -35,8 +35,7 @@ func HashSandboxToken(token string) string {
 //   - presented == "" is never valid, regardless of storedHash.
 //   - storedHash == nil is the universal case today (nothing mints a
 //     token yet) -- accepted, an explicit, documented, forward-compatible
-//     bridge exactly like §6.4's NARVI_IMAGE_DIGEST gap and §6.4's
-//     scm-credentials gap.
+//     bridge exactly like §6.4's scm-credentials gap.
 //   - Otherwise, HashSandboxToken(presented) is compared against
 //     *storedHash in constant time (crypto/subtle.ConstantTimeCompare, not
 //     ==) -- a sandbox token is a bearer credential; a timing side-channel

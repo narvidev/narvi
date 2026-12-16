@@ -21,13 +21,18 @@
 # service" boundary this plan already draws).
 #
 # Versions are pinned throughout (§27.7: "Versions pinned and visible via
-# the boot fingerprint's existing image digest", §5.3 — sandbox-agent's
-# own boot fingerprint already logs NARVI_IMAGE_DIGEST first thing,
-# internal/sandboxagent/boot/config.go; nothing new needed there, a
-# content change to this file simply produces a new digest). Every ARG
+# the boot fingerprint's existing image digest", §5.3). The image cannot
+# name its own digest, since a value written into it changes the digest
+# it would name: a gen reports the digest the control plane states in
+# SESSION_CONFIG, the one named by the reference it booted
+# (NARVI_SANDBOX_BASE_IMAGE, given as name@sha256:... where the
+# deployment publishes this image), so a content change to this file
+# shows as a new digest once the deployment points at it. Every ARG
 # below is the ONE place its own version lives — bump here, rebuild,
 # done. The pi stage's versions are the exception: they live in
-# piruntime/package.json, which CI and the control plane read too.
+# piruntime/package.json, which CI and the control plane read too. The
+# builder stage's NARVI_COMMIT is not a pin: it names the commit being
+# built, which the agent reports as its version.
 #
 # Three named stages, not one: builder (compiles sandbox-agent) feeds only
 # the FINAL stage at the bottom, never runtime-base/toolchain below — so
@@ -56,10 +61,27 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
+# NARVI_COMMIT names the commit this build compiles, as its hex name, full
+# or abbreviated (`docker build --build-arg NARVI_COMMIT="$(git rev-parse
+# HEAD)"`). The linker writes it into the binary, which reports it as its
+# version in its boot fingerprint and its ready (technical plan §5.3,
+# internal/sandboxagent/boot.AgentVersion, `sandbox-agent version`);
+# without it the binary reports "dev". Declared after the module download
+# so a new commit reuses that layer. The whole value is checked, not
+# line by line: anything but 7 to 64 lowercase hex digits, a newline
+# included, fails the build, so the -X flag only ever carries a commit.
+ARG NARVI_COMMIT=""
 # CGO_ENABLED=0: a static binary, the same posture §1's own "static
 # binary shipped into sandbox images" repo-layout comment already
 # documents for cmd/sandbox-agent.
-RUN CGO_ENABLED=0 go build -trimpath -o /out/sandbox-agent ./cmd/sandbox-agent
+RUN ldflags="" && \
+    if [ -n "$NARVI_COMMIT" ]; then \
+        case "$NARVI_COMMIT" in *[!0-9a-f]*) false ;; esac && \
+            [ "${#NARVI_COMMIT}" -ge 7 ] && [ "${#NARVI_COMMIT}" -le 64 ] || \
+            { echo "NARVI_COMMIT is not a commit's hex name: $NARVI_COMMIT" >&2; exit 1; }; \
+        ldflags="-X github.com/narvidev/narvi/internal/sandboxagent/boot.stampedAgentVersion=$NARVI_COMMIT"; \
+    fi && \
+    CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o /out/sandbox-agent ./cmd/sandbox-agent
 
 # runtime-base: debian-slim, the OS package layer, and the Docker CLI/
 # engine binaries -- nothing else. See this file's own top doc comment

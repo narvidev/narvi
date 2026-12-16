@@ -137,33 +137,26 @@ import (
 	"github.com/narvidev/narvi/internal/platform"
 )
 
-// defaultBaseImage is the CreateSpec.Image value every spawn/restore falls
-// back to whenever no real, ready, matching built image exists yet for its
-// own fingerprint (§10 Phase 2: "always fall back to base image on any
-// miss -- never block a session") -- renamed from §9.3's own
-// placeholderBaseImage (its doc comment: "the CreateSpec.Image value used
-// until §8.5 ... makes real per-session image construction a thing")
-// now that §8.5 ("image builds") is genuinely that thing: this is no
-// longer merely a placeholder pending later work, it is the REQUIRED,
-// permanent fallback value dispatch.go/imageresolve.go's resolveAndSetImage
-// leaves untouched on any miss. Also doubles as ports.ImageSpec.Base for
-// every fingerprint this control plane computes (domain/imagebuild.
-// Fingerprint's first argument) and for the background builder's own
-// BuildImage calls (internal/app/imagebuild) -- a single, system-wide base
-// image today; per-Environment base image selection is a natural future
-// extension, out of this Step's own scope. See ports.CreateSpec.Image's
-// own doc comment ("Empty means the provider's own default base image") --
-// a non-empty, clearly-named value is used instead of leaving Image empty,
-// so a real SandboxProvider's own request log unambiguously shows which
-// image narvi asked for. Its real build definition (§27.7:
-// Playwright+Chromium, ripgrep, typescript-language-server+typescript,
-// the Docker CLI/engine binaries, and §27.4's three cloud exec-
-// credential plugins, every version pinned) is deploy/sandbox-image/
-// Dockerfile -- wiring a real build/push pipeline that produces the
-// concrete tag/digest this constant would point at is a separate,
-// external-build-service concern (§19.1's own "external, opaque-to-
-// this-repo build service" boundary), out of this Step's own scope.
-const defaultBaseImage = "narvi/sandbox-agent:placeholder"
+// defaultBaseImage is the base image an Actor boots when its Registry was
+// given none (Actor.baseImage): platform.DefaultSandboxBaseImage, the
+// placeholder tag NARVI_SANDBOX_BASE_IMAGE defaults to. Production always
+// passes the configured reference (RegistryOptions.SandboxBaseImage), so
+// this fallback serves the tests and callers that never configure one.
+//
+// The base image is the CreateSpec.Image every spawn/restore starts from
+// and falls back to whenever no real, ready, matching built image exists
+// for its own fingerprint (§10 Phase 2: "always fall back to base image
+// on any miss -- never block a session"); dispatch.go/imageresolve.go's
+// resolveAndSetImage leaves it untouched on any miss. It doubles as
+// ports.ImageSpec.Base for every fingerprint this control plane computes
+// (domain/imagebuild.Fingerprint's first argument) and for the background
+// builder's own BuildImage calls (internal/app/imagebuild, through the
+// image_builds row's base). Its build definition is
+// deploy/sandbox-image/Dockerfile (§27.7); publishing what it builds is
+// the deployment's, which names the result by digest
+// (name@sha256:...) so every gen booted from it can report that digest
+// (technical plan §5.3, stateImageDigest).
+const defaultBaseImage = platform.DefaultSandboxBaseImage
 
 // scmCommitName/scmCommitEmail are the currently-unused-anywhere-in-git
 // placeholder git author identity values §7's own gap already
@@ -2240,7 +2233,7 @@ func (a *Actor) planFreshSpawn(
 	// spec.Validate() below is what catches the two copies ever
 	// diverging (it already did, once, during this Step's own
 	// development -- see ports.DockerMismatchError/EgressPolicyMismatchError).
-	spec := ports.CreateSpec{Gen: int(row.Gen), SessionConfig: cfg, Image: defaultBaseImage, Docker: cfg.Docker, EgressPolicy: cfg.EgressPolicy}
+	spec := ports.CreateSpec{Gen: int(row.Gen), SessionConfig: cfg, Image: a.baseImage(), Docker: cfg.Docker, EgressPolicy: cfg.EgressPolicy}
 	if err := spec.Validate(); err != nil {
 		return nil, fmt.Errorf("sessionactor: invalid create spec: %w", err)
 	}
@@ -2335,7 +2328,7 @@ func (a *Actor) planRestore(
 	// spec.Validate() below is what catches the two copies ever
 	// diverging (it already did, once, during this Step's own
 	// development -- see ports.DockerMismatchError/EgressPolicyMismatchError).
-	spec := ports.CreateSpec{Gen: int(row.Gen), SessionConfig: cfg, Image: defaultBaseImage, Docker: cfg.Docker, EgressPolicy: cfg.EgressPolicy}
+	spec := ports.CreateSpec{Gen: int(row.Gen), SessionConfig: cfg, Image: a.baseImage(), Docker: cfg.Docker, EgressPolicy: cfg.EgressPolicy}
 	if err := spec.Validate(); err != nil {
 		return nil, fmt.Errorf("sessionactor: invalid create spec: %w", err)
 	}

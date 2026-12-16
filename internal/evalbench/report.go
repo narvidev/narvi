@@ -144,7 +144,7 @@ func writeLiveSection(b *strings.Builder, l LiveRun, executed bool, notes map[st
 	fmt.Fprintf(b, "| Ceiling | %s USD |\n", evallive.FormatUSD(l.Ceiling))
 	if l.Stopped == evallive.ReasonCeiling || l.Stopped == evallive.ReasonUnpriced {
 		fmt.Fprintf(b, "| Spent | %s USD, up to the stop, the step that stopped the run included |\n", evallive.FormatUSD(l.Spent))
-		fmt.Fprintf(b, "| Spent after the stop | %s USD, by steps already in flight when the run stopped, counted apart |\n", evallive.FormatUSD(l.SpentAfterStop))
+		fmt.Fprintf(b, "| Spent after the stop | %s USD, by the steps the runtime reported once the run stopped, counted apart; a model call the stop cut short may report no step, so the provider's own usage bounds the run from above |\n", evallive.FormatUSD(l.SpentAfterStop))
 	} else {
 		fmt.Fprintf(b, "| Spent | %s USD |\n", evallive.FormatUSD(l.Spent))
 	}

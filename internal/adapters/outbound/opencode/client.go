@@ -91,6 +91,7 @@ func (a *Adapter) doJSONTimeout(ctx context.Context, timeout time.Duration, meth
 	if reqBody != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	a.setDirectory(req)
 
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
@@ -113,4 +114,12 @@ func (a *Adapter) doJSONTimeout(ctx context.Context, timeout time.Duration, meth
 		}
 	}
 	return nil
+}
+
+// setDirectory names the project directory on req when the adapter was
+// given one (Options.Directory).
+func (a *Adapter) setDirectory(req *http.Request) {
+	if a.opts.Directory != "" {
+		req.Header.Set(directoryHeader, a.opts.Directory)
+	}
 }

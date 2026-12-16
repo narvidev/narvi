@@ -3016,6 +3016,15 @@ type Timeouts struct {
 	// the set.
 	EvalLiveRunDeadline time.Duration
 
+	// EvalLiveStopDrain bounds how long a live run's case, once stopped
+	// (its ceiling reached, its deadline passed), waits for the runtime to
+	// end the turn it was told to stop, so that the steps the runtime
+	// reports as it ends still reach the run's meter (spent after the
+	// stop) rather than being dropped with a cancelled turn. Validate keeps
+	// it positive and at least MinTimeoutMargin under TurnDeadline: a
+	// stopped case never waits as long as a whole turn.
+	EvalLiveStopDrain time.Duration
+
 	// --- §4.1 standalone additions ("RWX provider + previews", §4.1.1):
 	// RWXCLIExecTimeout has no ordering relationship with either invariant
 	// chain above (or with any prior standalone addition), so — per those
@@ -5134,6 +5143,7 @@ func DefaultTimeouts() Timeouts {
 		AddedModelProbeMaxInconclusive:     3,                // §45.3; chosen
 
 		EvalLiveRunDeadline: 320 * time.Minute, // §21.5; chosen: five TurnDeadlines and a margin, under the live workflow's job timeout -- see field doc comment
+		EvalLiveStopDrain:   30 * time.Second,  // §21.5; chosen: the bound the adapter gives one request, the abort's included -- see field doc comment
 
 		RWXCLIExecTimeout:           2 * time.Minute,  // §4.1.1; not specified (RWX publishes no p99), chosen generously -- see field doc comment
 		RWXSandboxInactivityTimeout: 45 * time.Minute, // §4.1.1; not specified, chosen with margin above ActorIdleTTL (30min) -- see field doc comment
@@ -5694,6 +5704,11 @@ func (t Timeouts) Validate() error {
 	// (EvalLiveRunDeadline's doc comment).
 	check("EvalLiveRunDeadline > TurnDeadline",
 		"EvalLiveRunDeadline", t.EvalLiveRunDeadline, "TurnDeadline", t.TurnDeadline)
+	// A stopped case drains its turn for less than a whole turn
+	// (EvalLiveStopDrain's doc comment).
+	mustBePositive("EvalLiveStopDrain", t.EvalLiveStopDrain)
+	check("TurnDeadline > EvalLiveStopDrain",
+		"TurnDeadline", t.TurnDeadline, "EvalLiveStopDrain", t.EvalLiveStopDrain)
 
 	// §3.3's prompt receipts: a cap of zero would never re-send a lost
 	// prompt at all. See PromptResendMaxPerTurn's own doc comment.

@@ -16,6 +16,7 @@ import (
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
 	"github.com/narvidev/narvi/internal/evalbench"
+	"github.com/narvidev/narvi/internal/evalbench/opencodelive"
 	"github.com/narvidev/narvi/internal/platform"
 	"github.com/narvidev/narvi/piruntime"
 )
@@ -32,6 +33,7 @@ var promptNames = []string{
 	"instruction-no-description",
 	"instruction-not-fetched",
 	"instruction-truncated",
+	"live-opencode-profile",
 	"prior-decisions",
 	"rereview-automatic",
 	"rereview-label",
@@ -103,15 +105,26 @@ func renderReviewPrompts(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatalf("MergeReviewSubAgentsConfig: %v", err)
 	}
-	const mention = "Please review this pull request."
+	// What a live review on OpenCode reads besides its prompt: the
+	// read-only overlay and the request tool's name, description and
+	// schema (opencodelive.Profile).
+	profile, err := opencodelive.Profile()
+	if err != nil {
+		t.Fatalf("opencodelive.Profile: %v", err)
+	}
+	// The mention's base text and the composition of the two instructions
+	// a live run sends (evalbench.ReviewPrompt) are the live run's own, so
+	// the hash names what its reviewer reads.
+	const mention = evalbench.ReviewMentionText
 	none := reviewcontext.ReviewPromptBlocks{}
 	light := at(fetched, reviewtriage.DepthLight)
 	return map[string]string{
-		"instruction-light":                  reviewcontext.ComposeReviewTurnPrompt(none, mention, light),
-		"instruction-deep":                   reviewcontext.ComposeReviewTurnPrompt(none, mention, at(fetched, reviewtriage.DepthDeep)),
+		"instruction-light":                  evalbench.ReviewPrompt(fetched, reviewtriage.DepthLight),
+		"instruction-deep":                   evalbench.ReviewPrompt(fetched, reviewtriage.DepthDeep),
 		"instruction-truncated":              reviewcontext.ComposeReviewTurnPrompt(none, mention, at(truncated, reviewtriage.DepthLight)),
 		"instruction-no-description":         reviewcontext.ComposeReviewTurnPrompt(none, mention, at(noDescription, reviewtriage.DepthLight)),
 		"instruction-not-fetched":            reviewcontext.ComposeReviewTurnPrompt(none, mention, at(notFetched, reviewtriage.DepthLight)),
+		"live-opencode-profile":              profile,
 		"subagents":                          string(subAgents),
 		"subagents-default-counter-reviewer": string(subAgentsDefault),
 		"already-answered":                   blocks.AlreadyAnswered,

@@ -12,11 +12,14 @@ recorded results and its baselines; `cmd/narvi-eval` runs it, `internal/evalbenc
   `reviewpost.ValidateVerdictInput` and `BuildFindings`), scores it and prints one Markdown report. No
   key, no network, no model call. It runs on every pull request. It proves the harness; it measures
   the review only when the set's stamp equals the current values.
-- **Live** (`go run ./cmd/narvi-eval live -ceiling-usd N -out DIR`; no executor is built yet, so it
-  validates the request and refuses every runtime): runs the review on each case against a named
+- **Live** (`go run ./cmd/narvi-eval live -ceiling-usd N -out DIR`; this build holds one executor,
+  for OpenCode, which runs each review case read-only on the pinned binary, its verdict caught on
+  loopback (`internal/evalbench/opencodelive`), and refuses a target on any other runtime): runs the review on each case against a named
   model, effort and runtime, one case at a time in case-id order, under a spend ceiling it is always
   given (no default; above zero, at most 25 USD), and stores its outputs as the next recorded set. It
   is the only source of a quality result.
+  What a run spends is what the runtime reports, step by step; a model call a stop cuts short may
+  report no step, so the provider's own usage bounds a run's spend from above.
 
 ## Files
 
@@ -24,7 +27,7 @@ recorded results and its baselines; `cmd/narvi-eval` runs it, `internal/evalbenc
 |---|---|
 | `case.schema.json` | JSON Schema of a case file. |
 | `cases/<id>.json` | One case: a commit pair of this repository (`base`, `head`, the `fetchRef` that reaches `head`, always a merged pull request's ref or `main`, since the required checks job fetches it and an open pull request can be force-pushed out from under it), the triage signals of its full diff (`triage`), and the defects this project's reviews confirmed in `base..head`, present at `head`, each with the commit that fixed it (or `null` while it is still on main). A `review` case holds at least one defect, a `clean` case none. |
-| `prompt-hashes.json` | The hash of every rendered review prompt, from fixed inputs, and their combination. |
+| `prompt-hashes.json` | The hash of every rendered review prompt, from fixed inputs, of what a live review on OpenCode reads besides its prompt (`live-opencode-profile`: the read-only overlay and the request tool's name, description and schema), and their combination. |
 | `target.json` | What the bench measures besides the prompts, per depth as production resolves it (`reviewtriage.ModelAndEffort`): the light path's model and effort, the deep path's model, effort (`high`, pinned by a test) and counter-reviewer model (`none` when no model is pinned, production's case for a human-authored pull request or a single-provider deployment), each `null` until a live run names it; the runtime's name and version; the runtime extension's lockfile (or `null`); the routing policy version (or `""`). |
 | `recorded/set.json` | The recorded set's source (`live`, or `seed` for hand-written payloads), its stamp, and its runs: case id, the case's hash and head as it ran, the review depth with the model, effort and counter-reviewer model that ran at it (which must be the stamp's for that depth), and whether a verdict was posted. A live set also carries its `live` block (`/contracts`' `BenchLiveRun`), refused on a seed: the workflow run and commit, the ceiling, what the run spent before and after its stop, why it stopped, and every case it did not measure with the reason; such a case leaves no run and reads "not run". |
 | `recorded/<id>/verdict.json` | The verdict payload the reviewer posted, byte for byte. Present exactly when the run says a verdict was posted. |
@@ -111,8 +114,9 @@ when `target.json`'s deep effort is not the one production forces, and when eith
 `reviewtriage.ModelAndEffort` changes what the target's per-depth names stand for.
 CI's `eval-recorded` job names on its summary what a pull request changes that a recorded result is
 bound to, reading the recorded set's source: `prompt-hashes.json`, `target.json`, the extension
-lockfile it names, or reviewtriage's `costbudget.go` and `modeleffort.go`, which change the review
-without moving a depth or a prompt hash (a live run is needed); the rest of
+lockfile it names, or reviewtriage's `costbudget.go` and `modeleffort.go`, the cost-budget server, and
+what a live run's recorder and request tool answer, which change the review without moving a depth or
+a prompt hash (a live run is needed); the rest of
 `internal/domain/reviewtriage/` outside its tests (only the cases whose recomputed depth moves); `cases/` (the changed cases, under a live set);
 `recorded/` (a new recorded set). The job is advisory.
 
