@@ -142,4 +142,7 @@ func TestCleanPath(t *testing.T) {
 			t.Errorf("cleanPath(%q) = %q, want %q", tc.path, got, tc.want)
 		}
 	}
+	if got := cleanPath(".:/usr/bin:bin:/bin", ""); got != "/usr/bin:/bin" {
+		t.Errorf("cleanPath with no scratch directory = %q, want the absolute entries", got)
+	}
 }

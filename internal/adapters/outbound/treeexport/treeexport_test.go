@@ -333,6 +333,9 @@ func TestInitProjectRoot(t *testing.T) {
 		if raw, err := os.ReadFile(filepath.Join(dest, "a", "b.go")); err != nil || string(raw) != "package b\n" {
 			t.Errorf("a/b.go = %q (%v)", raw, err)
 		}
+		if dates := inner.git("log", "-1", "--format=%at %ct"); dates != "946684800 946684800" {
+			t.Errorf("the root commit's dates are %q, want the fixed 2000-01-01", dates)
+		}
 		commits = append(commits, inner.git("rev-parse", "HEAD"))
 		if err := InitProjectRoot(context.Background(), dest); err == nil {
 			t.Error("InitProjectRoot ran twice in one directory")

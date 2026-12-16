@@ -163,6 +163,11 @@ func (e *Executor) Preflight(cur evalbench.CurrentValues) error {
 	if _, err := e.lookPath(); err != nil {
 		return fmt.Errorf("opencodelive: no OpenCode binary on PATH: %w", err)
 	}
+	// OpenCode's glob, grep and list run ripgrep, which it downloads from
+	// its release host when the runtime's PATH holds none.
+	if findExecutable(cleanPath(e.path, ""), "rg") == "" {
+		return errors.New("opencodelive: no ripgrep (rg) on the runtime's PATH; OpenCode would download it, so a live run does not start")
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.smallModel, e.runtimeVersion = cur.Stamp.LightModel, cur.Stamp.RuntimeVersion
@@ -184,13 +189,21 @@ func (e *Executor) Secrets() [][]byte {
 	return out
 }
 
+// registryEnv are the variables the runtime's package manager reads its
+// registry from. OpenCode installs its plugin package into its
+// configuration directory at every start, which an isolated HOME makes
+// empty each case; pointed at the recorder's loopback refusal, the
+// install fails at once and reaches no package registry.
+var registryEnv = []string{"BUN_CONFIG_REGISTRY", "NPM_CONFIG_REGISTRY", "npm_config_registry"}
+
 // caseEnv is the whole environment OpenCode runs a case with: PATH (its
 // absolute entries outside the case's scratch directory, cleanPath), an
 // isolated HOME and XDG directories under the scratch directory, TMPDIR
-// there too, the five OPENCODE_DISABLE_* switches, and each key under
-// the variable OpenCode reads. Nothing else from the job's environment
-// reaches it: no GITHUB_TOKEN, no LIVE_* name.
-func caseEnv(path, scratch, home, tmp string, keys map[providercredential.Provider]string) []string {
+// there too, the five OPENCODE_DISABLE_* switches, the package registry
+// pointed at registry (registryEnv), and each key under the variable
+// OpenCode reads. Nothing else from the job's environment reaches it: no
+// GITHUB_TOKEN, no LIVE_* name.
+func caseEnv(path, scratch, home, tmp, registry string, keys map[providercredential.Provider]string) []string {
 	env := []string{
 		"HOME=" + home,
 		"PATH=" + cleanPath(path, scratch),
@@ -201,6 +214,9 @@ func caseEnv(path, scratch, home, tmp string, keys map[providercredential.Provid
 		"XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"),
 	}
 	env = append(env, disableSwitches...)
+	for _, name := range registryEnv {
+		env = append(env, name+"="+registry)
+	}
 	for p, key := range keys {
 		for _, name := range providercredential.EnvVarNames(p) {
 			env = append(env, name+"="+key)
@@ -218,12 +234,25 @@ func caseEnv(path, scratch, home, tmp string, keys map[providercredential.Provid
 func cleanPath(path, scratch string) string {
 	var keep []string
 	for _, dir := range filepath.SplitList(path) {
-		if !filepath.IsAbs(dir) || dir == scratch || strings.HasPrefix(dir, strings.TrimSuffix(scratch, "/")+"/") {
+		if !filepath.IsAbs(dir) || scratch != "" && (dir == scratch || strings.HasPrefix(dir, strings.TrimSuffix(scratch, "/")+"/")) {
 			continue
 		}
 		keep = append(keep, dir)
 	}
 	return strings.Join(keep, string(filepath.ListSeparator))
+}
+
+// findExecutable returns the first executable regular file named name in
+// the directories of path, as a lookup by name on that PATH finds it; ""
+// when there is none.
+func findExecutable(path, name string) string {
+	for _, dir := range filepath.SplitList(path) {
+		full := filepath.Join(dir, name)
+		if info, err := os.Stat(full); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+			return full
+		}
+	}
+	return ""
 }
 
 // Execute implements evalbench.Executor.
@@ -382,7 +411,7 @@ func (e *Executor) start(ctx context.Context, scratch, workspace string, item ev
 			return cr, fmt.Errorf("opencodelive: %w", err)
 		}
 	}
-	rt, got, stop, err := e.boot(ctx, workspace, caseEnv(e.path, scratch, home, tmp, e.keys))
+	rt, got, stop, err := e.boot(ctx, workspace, caseEnv(e.path, scratch, home, tmp, "http://"+recLn.Addr().String()+registryPath, e.keys))
 	if err != nil {
 		return cr, fmt.Errorf("opencodelive: boot OpenCode: %w", err)
 	}

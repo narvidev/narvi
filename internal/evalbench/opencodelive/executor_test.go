@@ -38,7 +38,6 @@ import (
 const (
 	anthropicKey = "sk-ant-test-0123456789"
 	openaiKey    = "sk-oai-test-0123456789"
-	testPath     = "/runtime/bin:/usr/bin:/bin"
 	testDiff     = "diff --git a/a/b.go b/a/b.go\n--- a/a/b.go\n+++ b/a/b.go\n@@ -1 +1,2 @@\n package b\n+var X = 1\n"
 )
 
@@ -275,8 +274,9 @@ func step(sub string, cost float64) sandboxws.StepFinish {
 
 func newTestExecutor(t *testing.T, s *standIn) *Executor {
 	t.Helper()
-	// The job's PATH, with entries that would resolve in the case's tree.
-	dirtyPath := "/runtime/bin:.:/usr/bin::bin:/bin"
+	// The job's PATH, with entries that would resolve in the case's tree,
+	// and a ripgrep.
+	dirtyPath := "/runtime/bin:.:" + ripgrepDir(t) + ":/usr/bin::bin:/bin"
 	env := map[string]string{"LIVE_ANTHROPIC_API_KEY": anthropicKey, "LIVE_OPENAI_API_KEY": openaiKey, "PATH": dirtyPath, "GITHUB_TOKEN": "ghs-must-not-reach"}
 	e := New("/repo", platform.DefaultTimeouts(), func(name string) string { return env[name] })
 	e.lookPath = func() (string, error) { return "/runtime/bin/opencode", nil }
@@ -312,6 +312,17 @@ func newTestExecutor(t *testing.T, s *standIn) *Executor {
 		t.Fatal(err)
 	}
 	return e
+}
+
+// ripgrepDir is a directory holding an executable named rg, for the
+// runtime's PATH.
+func ripgrepDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "rg"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 // targetValues are the owner's target (evals/target.json).
@@ -409,11 +420,19 @@ func TestOpenCodeExecutor_WithAStandIn(t *testing.T) {
 			"OPENAI_API_KEY=" + openaiKey,
 			"OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_DEFAULT_PLUGINS=1", "OPENCODE_DISABLE_LSP_DOWNLOAD=1",
 			"OPENCODE_DISABLE_MODELS_FETCH=1", "OPENCODE_DISABLE_SHARE=1",
-			"PATH=" + testPath, "TMPDIR=" + filepath.Join(scratch, "tmp"),
+			"PATH=" + cleanPath(e.path, ""), "TMPDIR=" + filepath.Join(scratch, "tmp"),
 			"XDG_CACHE_HOME=" + filepath.Join(home, ".cache"), "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"),
 			"XDG_DATA_HOME=" + filepath.Join(home, ".local", "share"), "XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"),
 		}
+		v := readPrompt(t, s.prompts[0].Text)
+		registry := strings.SplitN(v.verdictURL, "/sessions/", 2)[0] + registryPath
+		for _, name := range registryEnv {
+			want = append(want, name+"="+registry)
+		}
 		sort.Strings(want)
+		if got := cleanPath(e.path, ""); strings.Contains(got, ".:") || strings.Contains(got, "::") || !strings.HasPrefix(got, "/runtime/bin:") {
+			t.Errorf("the runtime's PATH %q kept a relative entry", got)
+		}
 		if !reflect.DeepEqual(s.env, want) {
 			t.Errorf("the runtime's environment\n%q\nwant exactly\n%q", s.env, want)
 		}
@@ -429,7 +448,6 @@ func TestOpenCodeExecutor_WithAStandIn(t *testing.T) {
 				t.Errorf("%s left behind (%v)", dir, err)
 			}
 		}
-		v := readPrompt(t, s.prompts[0].Text)
 		host := strings.TrimPrefix(strings.SplitN(v.verdictURL, "/sessions/", 2)[0], "http://")
 		if dialable(host) {
 			t.Errorf("the recorder at %s still listens after the case", host)
@@ -672,7 +690,8 @@ func TestExecutorPrompt_IsTheHashedComposition(t *testing.T) {
 // TestPreflight refuses, before any model call, a run this executor
 // cannot carry out.
 func TestPreflight(t *testing.T) {
-	keys := map[string]string{"LIVE_ANTHROPIC_API_KEY": anthropicKey, "LIVE_OPENAI_API_KEY": openaiKey, "PATH": testPath}
+	rg := ripgrepDir(t)
+	keys := map[string]string{"LIVE_ANTHROPIC_API_KEY": anthropicKey, "LIVE_OPENAI_API_KEY": openaiKey, "PATH": "/usr/bin:" + rg}
 	for _, tc := range []struct {
 		name    string
 		mutate  func(*evalbench.CurrentValues)
@@ -687,8 +706,10 @@ func TestPreflight(t *testing.T) {
 		{name: "no anthropic key", env: map[string]string{"LIVE_OPENAI_API_KEY": openaiKey}, wantErr: "LIVE_ANTHROPIC_API_KEY is not set"},
 		{name: "no openai key", env: map[string]string{"LIVE_ANTHROPIC_API_KEY": anthropicKey}, wantErr: "LIVE_OPENAI_API_KEY is not set"},
 		{name: "no counter-reviewer needs no openai key", mutate: func(c *evalbench.CurrentValues) { c.Stamp.CounterReviewerModel = evalbench.NoCounterReviewer },
-			env: map[string]string{"LIVE_ANTHROPIC_API_KEY": anthropicKey}},
+			env: map[string]string{"LIVE_ANTHROPIC_API_KEY": anthropicKey, "PATH": rg}},
 		{name: "no binary", env: keys, noBin: true, wantErr: "no OpenCode binary"},
+		{name: "no ripgrep", env: map[string]string{"LIVE_ANTHROPIC_API_KEY": anthropicKey, "LIVE_OPENAI_API_KEY": openaiKey, "PATH": t.TempDir()}, wantErr: "no ripgrep"},
+		{name: "a ripgrep only on a relative entry", env: map[string]string{"LIVE_ANTHROPIC_API_KEY": anthropicKey, "LIVE_OPENAI_API_KEY": openaiKey, "PATH": "rgdir"}, wantErr: "no ripgrep"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := New("/repo", platform.DefaultTimeouts(), func(name string) string { return tc.env[name] })

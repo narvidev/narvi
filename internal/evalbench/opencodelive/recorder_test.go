@@ -150,6 +150,20 @@ func TestRecorder(t *testing.T) {
 		}
 	})
 
+	t.Run("a package registry request is refused and counted", func(t *testing.T) {
+		rec := testRecorder(0)
+		for range 2 {
+			w := httptest.NewRecorder()
+			rec.handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+registryPath+"@opencode-ai%2fplugin", nil))
+			if w.Code != http.StatusForbidden {
+				t.Errorf("status %d, want 403", w.Code)
+			}
+		}
+		if got := rec.registryRequests(); got != 2 {
+			t.Errorf("registryRequests() = %d, want 2", got)
+		}
+	})
+
 	t.Run("a GET of the verdict path", func(t *testing.T) {
 		w := httptest.NewRecorder()
 		testRecorder(0).handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+testVerdictPath, nil))

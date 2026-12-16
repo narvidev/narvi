@@ -583,6 +583,15 @@ jobs:
       - name: Install OpenCode
         run: npm install -g --allow-scripts=opencode-ai opencode-ai@1.17.15
 
+      # The review bench's live OpenCode executor (group 3) refuses to run
+      # without ripgrep on the runtime's PATH: OpenCode's glob, grep and
+      # list run it, and download it from its release host when it is
+      # absent. Its test on the pinned binary refuses every host but
+      # loopback, so it needs the system's.
+      - name: Install ripgrep
+        if: matrix.group == 3
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ripgrep && rg --version
+
       - name: Test (integration, group ${{ matrix.group }})
         run: make test-integration-group-${{ matrix.group }}
 

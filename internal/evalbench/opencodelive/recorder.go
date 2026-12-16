@@ -22,6 +22,10 @@ import (
 // sandbox-agent's budget server serves it at.
 const budgetPath = "/review-cost-budget"
 
+// registryPath is where the recorder refuses the runtime's package
+// installs (caseEnv's registry), counting them.
+const registryPath = "/package-registry/"
+
 // recorder stands in for the control plane's verdict endpoint, for one
 // case, on loopback: it checks a post's credentials as the endpoint does,
 // reads its body through the endpoint's own parsing path at the case's
@@ -34,10 +38,11 @@ type recorder struct {
 	depth                                  reviewtriage.ReviewDepth
 	spent                                  func() (float64, bool)
 
-	mu       sync.Mutex
-	accepted []byte
-	refused  []byte
-	posts    int
+	mu           sync.Mutex
+	accepted     []byte
+	refused      []byte
+	posts        int
+	registryHits int
 }
 
 // handler serves the verdict post at r.verdictPath and the cost-budget
@@ -46,7 +51,24 @@ func (r *recorder) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+r.verdictPath, r.postVerdict)
 	mux.Handle(budgetPath, reviewtools.ReviewCostBudgetHandler(r.spent))
+	mux.HandleFunc(registryPath, r.refuseRegistry)
 	return mux
+}
+
+// refuseRegistry answers a package registry request with a refusal: a
+// live review installs nothing.
+func (r *recorder) refuseRegistry(w http.ResponseWriter, _ *http.Request) {
+	r.mu.Lock()
+	r.registryHits++
+	r.mu.Unlock()
+	writeError(w, http.StatusForbidden, "the review bench serves no package")
+}
+
+// registryRequests is how many package registry requests were refused.
+func (r *recorder) registryRequests() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.registryHits
 }
 
 // payload is what the reviewer posted that the endpoint would record:

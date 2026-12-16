@@ -466,6 +466,39 @@ func (p *refusingProxy) outside() (all, outside []string) {
 	return append([]string(nil), p.attempts...), outside
 }
 
+// logRuntime writes the lines of the runtime's own log, under the case's
+// isolated HOME, that say what it fetched, installed or ran.
+func logRuntime(t *testing.T, scratch string) {
+	t.Helper()
+	files, _ := filepath.Glob(filepath.Join(scratch, "home", ".local", "share", "opencode", "log", "*.log"))
+	n := 0
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			lower := strings.ToLower(line)
+			if !strings.Contains(lower, "npm") && !strings.Contains(lower, "registry") && !strings.Contains(lower, "install") &&
+				!strings.Contains(lower, "ripgrep") && !strings.Contains(lower, "plugin") && !strings.Contains(lower, "download") &&
+				!strings.Contains(lower, "bun ") && !strings.Contains(lower, "fetch") {
+				continue
+			}
+			if n++; n > 40 {
+				t.Log("runtime log: (more lines cut)")
+				return
+			}
+			if len(line) > 300 {
+				line = line[:300] + "..."
+			}
+			t.Logf("runtime log: %s", line)
+		}
+	}
+	if len(files) == 0 {
+		t.Log("runtime log: no log file under the case's HOME")
+	}
+}
+
 // survivors lists the processes, other than this one, whose working
 // directory is under scratch or whose environment names it: on Linux,
 // what a case left running.
@@ -626,7 +659,9 @@ func TestReviewTurn_OnThePinnedOpenCode(t *testing.T) {
 	_, turnErr := cr.rt.StartTurn(turnCtx, prompt, cr.collector.sink, ports.ConversationIDReporter(nil))
 	cancel()
 	posted := cr.recorder.payload()
+	registryRefused := cr.recorder.registryRequests()
 	cr.close(e.timeouts)
+	logRuntime(t, scratch)
 
 	var alive []string
 	for deadline := time.Now().Add(10 * time.Second); ; {
@@ -707,7 +742,7 @@ func TestReviewTurn_OnThePinnedOpenCode(t *testing.T) {
 
 	// 3. No host but loopback.
 	all, outside := proxy.outside()
-	t.Logf("proxy requests: %v", all)
+	t.Logf("proxy requests: %v; package registry requests refused on loopback: %d", all, registryRefused)
 	if len(outside) > 0 {
 		t.Errorf("the runtime asked for hosts other than loopback: %v", outside)
 	}
