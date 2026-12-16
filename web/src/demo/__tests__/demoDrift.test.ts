@@ -52,9 +52,11 @@ describe('the demo sandbox fingerprint', () => {
 
   it('names a commit the image build would stamp', () => {
     const dockerfile = readFileSync(path.join(repoRoot, 'deploy/sandbox-image/Dockerfile'), 'utf8')
-    const accepted = /grep -Eqx '([^']+)'/.exec(dockerfile)?.[1]
-    expect(accepted, 'the builder stage checks NARVI_COMMIT against a pattern').toBeDefined()
-    expect(constant('AGENT_VERSION')).toMatch(new RegExp(`^${accepted ?? '(?!)'}$`))
+    // The builder stage refuses a character outside its set, then a length outside its bounds.
+    const check = /case "\$NARVI_COMMIT" in \*\[!([^\]]+)\]\*\) false ;; esac[\s\S]*?-ge (\d+) \][\s\S]*?-le (\d+) \]/.exec(dockerfile)
+    expect(check, 'the builder stage checks NARVI_COMMIT by its characters and its length').not.toBeNull()
+    const [, chars, min, max] = check ?? []
+    expect(constant('AGENT_VERSION')).toMatch(new RegExp(`^[${chars ?? ''}]{${min ?? '1'},${max ?? '0'}}$`))
     expect(constant('AGENT_VERSION')).not.toBe('dev')
   })
 

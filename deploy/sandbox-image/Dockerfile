@@ -67,15 +67,17 @@ COPY . .
 # version in its boot fingerprint and its ready (technical plan §5.3,
 # internal/sandboxagent/boot.AgentVersion, `sandbox-agent version`);
 # without it the binary reports "dev". Declared after the module download
-# so a new commit reuses that layer. Anything but 7 to 64 lowercase hex
-# digits fails the build, so the -X flag only ever carries a commit.
+# so a new commit reuses that layer. The whole value is checked, not
+# line by line: anything but 7 to 64 lowercase hex digits, a newline
+# included, fails the build, so the -X flag only ever carries a commit.
 ARG NARVI_COMMIT=""
 # CGO_ENABLED=0: a static binary, the same posture §1's own "static
 # binary shipped into sandbox images" repo-layout comment already
 # documents for cmd/sandbox-agent.
 RUN ldflags="" && \
     if [ -n "$NARVI_COMMIT" ]; then \
-        printf '%s\n' "$NARVI_COMMIT" | grep -Eqx '[0-9a-f]{7,64}' || \
+        case "$NARVI_COMMIT" in *[!0-9a-f]*) false ;; esac && \
+            [ "${#NARVI_COMMIT}" -ge 7 ] && [ "${#NARVI_COMMIT}" -le 64 ] || \
             { echo "NARVI_COMMIT is not a commit's hex name: $NARVI_COMMIT" >&2; exit 1; }; \
         ldflags="-X github.com/narvidev/narvi/internal/sandboxagent/boot.stampedAgentVersion=$NARVI_COMMIT"; \
     fi && \
