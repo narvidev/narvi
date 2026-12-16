@@ -658,14 +658,14 @@ session reuse, visual-QA status, the sentinel fix and handoff readiness (Step 12
 per request from `automation_runs` (Step 123); the composition pass, dispatched, with its Block
 release and Acknowledge & ship actions (Step 125, `internal/app/releasereview/compositiondispatch.go`);
 the structured plan document (Step 126, `internal/domain/plan/structured.go`); and the sandbox's
-fingerprint, persisted on `sandboxes` from each gen's `ready` (Step 127, migration `000120`). What
-is still missing:
+fingerprint, persisted on `sandboxes` from each gen's `ready` (Step 127, migration `000120`). Since
+then, the readout's header: the why-line and the blockers that raised the class, stored with the
+verdict and shown under the title of the Code review view (Step 297, migration `000203`). What is
+still missing:
 
 - the fingerprint's two values: nothing sets `NARVI_AGENT_VERSION` or `NARVI_IMAGE_DIGEST`
   (`internal/sandboxagent/boot/config.go`), so every gen reports `dev` and `unknown` and the rail
   reads "dev · img unknown" (Step 298);
-- the readout's header: the why-line and the blockers that raised the class are on the posted
-  comment only, so the Code review view shows the class and the risk alone (Step 297);
 - Analytics' my-sessions/all and date-range filters and the boot p95 sparkline: the rollup reads one
   platform-wide window, `PlatformAnalyticsWindow` (30 days, `internal/platform/timeouts.go`), and no
   row names them yet.
@@ -2644,11 +2644,11 @@ reported done and the server could not confirm it from the turn's trace when the
 That is all it claims, since the same value covers a trace with no completed counter-reviewer, a
 trace the server could not read, and a finish event that had not landed yet. A payload cannot claim
 that value on any path: `ValidateVerdictInput` rejects it whatever the depth, and the one writer of
-`review_verdicts.counter_review` refuses it too; only the server resolves it. The blockers are not
-persisted: `review_verdicts` keeps the class, and the reviewer's own
-`counter_review` self-report, exactly as before, so every reader of a stored verdict (auto-approval,
-auto-merge, the decision inbox, the Code review view and its REST DTOs) reads what it read before,
-and the posted verdict is where the blockers are read.
+`review_verdicts.counter_review` refuses it too; only the server resolves it. `review_verdicts`
+keeps the class, and the reviewer's own `counter_review` self-report, exactly as before, so every
+gate reading a stored verdict (auto-approval, auto-merge, the decision inbox) reads what it read
+before. The blockers were at first read on the posted verdict alone; Step 297 (the amendment below)
+stores them beside the class, as display data no gate reads.
 
 **Open findings and contested points raise the class (amendment, Step 233).** `ComputeShippable`
 reads no finding by design of the verdict (it carries none), and before this amendment a verdict the
@@ -2696,6 +2696,21 @@ stored before reads both as not recorded, never backfilled from the posted comme
 parsed back (Step 45). `ReviewReadoutVerdict` serves them, a MINOR `/contracts` change, and the
 view's header shows them where item 1 puts them: the why-line beside the risk badge, and the
 blockers under the class with the lead-in that marks them as the server's decision.
+
+As shipped (Step 297, migration `000203`): `review_verdicts.why_line` (text) and
+`shippable_blockers` (a JSON array of `{input, value, level}` in `ComputeShippable`'s order, `[]`
+for an `auto` verdict), both nullable, NULL meaning not recorded. The one writer,
+`internal/app/reviewverdict.Insert`, takes the why-line and the `ShippableAssessment` the endpoint
+also hands `RenderVerdictComment`, stores that assessment's blockers and refuses one whose class is
+not the class it stores, or a why-line without an assessment; the why-line is stored trimmed, with
+the write-path hardening every digest field gets (`reviewpost.SanitizeWhyLine`: placeholder tokens
+stripped, `<` and `>` entity-escaped). `ReviewReadoutVerdict` and `SessionOutcomeVerdict`
+(`narvi_get_session_result`, §43.20) carry `whyLine` and `blockers`, required and nullable
+(contracts 1.50.0); `ShippableBlocker.input` is an open enum. The view shows the why-line as plain
+text through its display bound, never an `auto` verdict's blockers, and, for a verdict with
+neither recorded, a line saying so (mockups decision 63). A type-checked scan pins that no file of
+the gate packages names the header, and the inbox, the merge-click revalidation and the auto-merge
+worker answer the same with both columns empty or holding a contrary story.
 
 ### 26.2 Description adequacy: does the PR tell the truth? (Step 67)
 
