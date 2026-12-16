@@ -75,9 +75,9 @@ func readWorkflow(t *testing.T, name string) (wfFile, yaml.Node) {
 func squash(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // liveJobCondition is the one condition the eval-live job runs on: a
-// dispatch, or the eval-live label on a pull request whose head is a
+// dispatch, or the eval-live label on an open pull request whose head is a
 // branch of this repository.
-const liveJobCondition = "github.event_name == 'workflow_dispatch' || (github.event.label.name == 'eval-live' && github.event.pull_request.head.repo.full_name == github.repository)"
+const liveJobCondition = "github.event_name == 'workflow_dispatch' || (github.event.label.name == 'eval-live' && github.event.pull_request.state == 'open' && github.event.pull_request.head.repo.full_name == github.repository)"
 
 // keyCheckStep and liveRunStep are the two steps the provider keys reach.
 const (
@@ -89,10 +89,52 @@ const (
 // make eval-live-import and the eval-recorded job download.
 const liveArtifactName = "eval-live-set"
 
-// secretRefs returns, for every scalar of the YAML tree that names a
-// secret, where it sits (the mapping keys above it, joined by "/", with a
-// step's name standing for its index) and its value.
-func secretRefs(n *yaml.Node, at string, out map[string]string) {
+var (
+	// exprPattern is an expression a workflow scalar embeds.
+	exprPattern = regexp.MustCompile(`(?s)\$\{\{(.*?)\}\}`)
+	// secretsContext is the secrets context named in an expression, in
+	// any spelling GitHub accepts: secrets.X, secrets['X'], toJSON(secrets),
+	// SECRETS.X (context names are case-insensitive).
+	secretsContext = regexp.MustCompile(`(?i)\bsecrets\b`)
+	// githubContext is the github context named in an expression, and
+	// githubProperty a property read off it by name.
+	githubContext  = regexp.MustCompile(`(?i)\bgithub\b`)
+	githubProperty = regexp.MustCompile(`^\s*\.\s*([A-Za-z_][A-Za-z0-9_-]*)`)
+)
+
+// expressions returns the expressions a scalar holds: all of it for an
+// if, which GitHub reads as an expression, and every ${{ }} otherwise.
+func expressions(key, value string) []string {
+	var out []string
+	if key == "if" {
+		out = append(out, value)
+	}
+	for _, m := range exprPattern.FindAllStringSubmatch(value, -1) {
+		out = append(out, m[1])
+	}
+	return out
+}
+
+// readsToken reports whether expr can reach the job's GitHub token: the
+// github context's token read in any spelling (github.token,
+// github['token'], GitHub.Token), or the github context whole
+// (toJSON(github)), which holds it. A property other than token, read by
+// name, is not the token.
+func readsToken(expr string) bool {
+	for _, loc := range githubContext.FindAllStringIndex(expr, -1) {
+		m := githubProperty.FindStringSubmatch(expr[loc[1]:])
+		if m == nil || strings.EqualFold(m[1], "token") {
+			return true
+		}
+	}
+	return false
+}
+
+// contextRefs returns, for every scalar of the YAML tree whose
+// expressions name the secrets context or can reach the GitHub token,
+// where it sits (the mapping keys above it, joined by "/", with a step's
+// name standing for its index) and its value.
+func contextRefs(n *yaml.Node, at, key string, out map[string]string) {
 	switch n.Kind {
 	case yaml.DocumentNode, yaml.SequenceNode:
 		for _, c := range n.Content {
@@ -104,18 +146,58 @@ func secretRefs(n *yaml.Node, at string, out map[string]string) {
 					}
 				}
 			}
-			secretRefs(c, where, out)
+			contextRefs(c, where, "", out)
 		}
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			secretRefs(n.Content[i+1], at+"/"+n.Content[i].Value, out)
+			contextRefs(n.Content[i+1], at+"/"+n.Content[i].Value, n.Content[i].Value, out)
 		}
 	case yaml.ScalarNode:
-		if strings.Contains(n.Value, "secrets.") || strings.Contains(n.Value, "github.token") {
-			out[at] = n.Value
+		for _, expr := range expressions(key, n.Value) {
+			if secretsContext.MatchString(expr) || readsToken(expr) {
+				out[at] = n.Value
+			}
 		}
 	}
 }
+
+// TestContextRefs keeps the reader the two workflow tests rely on honest:
+// every spelling of a secret or of the token is found, and the github
+// context's other properties are not taken for the token.
+func TestContextRefs(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		key, value string
+		want       bool
+	}{
+		{"K", "${{ secrets.LIVE_ANTHROPIC_API_KEY }}", true},
+		{"K", "${{ secrets['LIVE_ANTHROPIC_API_KEY'] }}", true},
+		{"K", "${{ SECRETS.LIVE_OPENAI_API_KEY }}", true},
+		{"ALL", "${{ toJSON(secrets) }}", true},
+		{"T", "${{ github.token }}", true},
+		{"T", "${{ github['token'] }}", true},
+		{"T", "${{ GitHub.Token }}", true},
+		{"T", "${{ toJSON(github) }}", true},
+		{"if", "secrets.X != ''", true},
+		{"if", "github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository", false},
+		{"ref", "${{ github.event.pull_request.head.sha || github.sha }}", false},
+		{"run", "echo \"$GITHUB_RUN_ID\" github.token secrets.X", false},
+		{"name", "Check for the provider keys", false},
+	} {
+		node := &yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{
+			{Kind: yaml.ScalarNode, Value: tc.key}, {Kind: yaml.ScalarNode, Value: tc.value},
+		}}
+		out := map[string]string{}
+		contextRefs(node, "", "", out)
+		if got := len(out) == 1; got != tc.want {
+			t.Errorf("%s: %q found %v, want %v", tc.key, tc.value, got, tc.want)
+		}
+	}
+}
+
+// pinnedAction is an action pinned to a commit, as this repository's
+// Actions policy requires.
+var pinnedAction = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}$`)
 
 // TestEvalLiveWorkflow holds .github/workflows/eval-live.yml to what a
 // live run promises: it starts only on its label or by hand, never for a
@@ -227,7 +309,7 @@ func TestEvalLiveWorkflow(t *testing.T) {
 
 	t.Run("the keys reach the key check and the live run alone", func(t *testing.T) {
 		refs := map[string]string{}
-		secretRefs(&tree, "", refs)
+		contextRefs(&tree, "", "", refs)
 		want := map[string]string{
 			"/jobs/eval-live/steps/" + keyCheckStep + "/env/ANTHROPIC_API_KEY":     "${{ secrets.LIVE_ANTHROPIC_API_KEY }}",
 			"/jobs/eval-live/steps/" + keyCheckStep + "/env/OPENAI_API_KEY":        "${{ secrets.LIVE_OPENAI_API_KEY }}",
@@ -246,6 +328,29 @@ func TestEvalLiveWorkflow(t *testing.T) {
 		}
 		if len(wf.Env) > 0 || len(job.Env) > 0 {
 			t.Errorf("the workflow or the job sets an environment for every step: %v, %v", wf.Env, job.Env)
+		}
+		// A step that writes GITHUB_ENV or GITHUB_PATH sets what every later
+		// step runs with: a key exported there reaches the code a pull
+		// request brings.
+		for _, s := range job.Steps {
+			if strings.Contains(s.Run, "GITHUB_ENV") || strings.Contains(s.Run, "GITHUB_PATH") {
+				t.Errorf("step %q writes GITHUB_ENV or GITHUB_PATH", s.Name)
+			}
+		}
+		for _, line := range strings.Split(stepNamed(keyCheckStep).Run, "\n") {
+			if strings.Contains(line, "GITHUB_OUTPUT") && !slices.Contains([]string{
+				`echo "present=true" >> "$GITHUB_OUTPUT"`, `echo "present=false" >> "$GITHUB_OUTPUT"`,
+			}, strings.TrimSpace(line)) {
+				t.Errorf("the key check writes %q to its outputs", strings.TrimSpace(line))
+			}
+		}
+	})
+
+	t.Run("every action is pinned to a commit", func(t *testing.T) {
+		for _, s := range job.Steps {
+			if s.Uses != "" && !pinnedAction.MatchString(s.Uses) {
+				t.Errorf("step %q uses %s, not pinned to a full commit id", s.Name, s.Uses)
+			}
 		}
 	})
 
@@ -353,15 +458,16 @@ func TestEvalLiveWorkflow(t *testing.T) {
 	})
 
 	t.Run("the set is uploaded where the import and the provenance check look", func(t *testing.T) {
-		var up wfStep
+		var uploads []wfStep
 		for _, s := range job.Steps {
 			if strings.HasPrefix(s.Uses, "actions/upload-artifact@") {
-				up = s
+				uploads = append(uploads, s)
 			}
 		}
-		if up.Name == "" {
-			t.Fatal("no step uploads the set")
+		if len(uploads) != 1 {
+			t.Fatalf("%d steps upload an artifact, want one, the set's", len(uploads))
 		}
+		up := uploads[0]
 		if up.With["name"] != liveArtifactName || up.With["retention-days"] != "90" || up.With["path"] != "${{ runner.temp }}/eval-live" {
 			t.Errorf("the upload is %v, want %s, 90 days, the run's directory", up.With, liveArtifactName)
 		}
@@ -376,8 +482,14 @@ func TestEvalLiveWorkflow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(makefile), "gh run download \"$$RUN\" -n "+liveArtifactName+" ") {
-			t.Errorf("make eval-live-import does not download %s", liveArtifactName)
+		for _, part := range []string{
+			`gh api "repos/$$repo/actions/runs/$$RUN"`,
+			`gh run download "$$RUN" -R "$$repo" -n ` + liveArtifactName + " ",
+			`-run-json "$$tmp/run.json" -repo "$$repo"`,
+		} {
+			if !strings.Contains(string(makefile), part) {
+				t.Errorf("make eval-live-import lacks %s: it reads and downloads from the repository go.mod names, and the import checks the run against it", part)
+			}
 		}
 	})
 
@@ -398,11 +510,13 @@ func TestEvalLiveWorkflow(t *testing.T) {
 
 // TestEvalRecordedProvenanceStep holds ci.yml's eval-recorded job to its
 // provenance check: actions: read added to contents: read and nothing
-// else, a GitHub token in the provenance step alone, the run id read from
-// the set, and the set checked by narvi-eval live verify against the
-// artifact the eval-live workflow uploads.
+// else; the GitHub token in the provenance step alone, under any name;
+// the set's source and run read by narvi-eval as the replay reads them,
+// never by jq; and the set checked by narvi-eval live verify against the
+// artifact the eval-live workflow uploads, in this repository, a failed
+// check failing the step.
 func TestEvalRecordedProvenanceStep(t *testing.T) {
-	wf, _ := readWorkflow(t, "ci.yml")
+	wf, tree := readWorkflow(t, "ci.yml")
 	job, ok := wf.Jobs["eval-recorded"]
 	if !ok {
 		t.Fatal("ci.yml has no eval-recorded job")
@@ -421,22 +535,49 @@ func TestEvalRecordedProvenanceStep(t *testing.T) {
 	if step.Name == "" {
 		t.Fatal("eval-recorded has no provenance step")
 	}
-	if step.Env["GH_TOKEN"] != "${{ github.token }}" || step.If != "${{ !cancelled() }}" {
+	if len(step.Env) != 1 || step.Env["GH_TOKEN"] != "${{ github.token }}" || step.If != "${{ !cancelled() }}" {
 		t.Errorf("the provenance step's env %v, if %q", step.Env, step.If)
+	}
+	refs := map[string]string{}
+	contextRefs(&tree, "", "", refs)
+	for at, v := range refs {
+		if strings.HasPrefix(at, "/jobs/eval-recorded/") && at != "/jobs/eval-recorded/steps/Check a live set against its run/env/GH_TOKEN" {
+			t.Errorf("%s names %q; the token belongs to the provenance step alone, and no secret to this job", at, v)
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(step.Run), "\n")
+	if lines[0] != "set -euo pipefail" {
+		t.Errorf("the provenance step starts with %q, want set -euo pipefail", lines[0])
 	}
 	for _, part := range []string{
 		"git diff --name-only HEAD^1 HEAD -- evals/recorded",
-		`jq -er '.live.runId`,
+		`run="$("$RUNNER_TEMP/narvi-eval" live run-id -set evals/recorded)"`,
 		`gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run"`,
 		`gh run download "$run" -R "$GITHUB_REPOSITORY" -n ` + liveArtifactName + " ",
-		`live verify -artifact "$RUNNER_TEMP/eval-live-artifact" -set evals/recorded -run-json "$RUNNER_TEMP/eval-live-run.json"`,
+		`live verify -artifact "$RUNNER_TEMP/eval-live-artifact" -set evals/recorded -run-json "$RUNNER_TEMP/eval-live-run.json" -repo "$GITHUB_REPOSITORY"`,
 	} {
 		if !strings.Contains(step.Run, part) {
 			t.Errorf("the provenance step lacks %s:\n%s", part, step.Run)
 		}
 	}
-	if strings.Contains(step.Run, "${{") {
-		t.Error("the provenance step expands an expression inside its script")
+	for _, line := range lines {
+		// A check whose failure a pipe, an || or a background job could
+		// swallow is no check.
+		if strings.Contains(line, "live verify") || strings.Contains(line, "live run-id") || strings.HasPrefix(strings.TrimSpace(line), "gh ") {
+			if strings.ContainsAny(line, "|&;") {
+				t.Errorf("the provenance step runs %q where its failure can be swallowed", strings.TrimSpace(line))
+			}
+		}
+	}
+	if strings.Contains(step.Run, "||") || strings.Contains(step.Run, "${{") {
+		t.Error("the provenance step holds an || or expands an expression inside its script")
+	}
+	// What decides "live" is what the replay measures by: no step of the
+	// job reads the set's files with jq.
+	for _, s := range job.Steps {
+		if strings.Contains(s.Run, "evals/recorded/set.json") {
+			t.Errorf("step %q reads evals/recorded/set.json itself; the set is read by narvi-eval, as the replay reads it", s.Name)
+		}
 	}
 }
 

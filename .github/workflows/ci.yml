@@ -382,10 +382,12 @@ jobs:
   #
   # The bench's own tests run in the checks job above, which is required:
   # TestPromptHashes fails when a review prompt changes without
-  # evals/prompt-hashes.json, and TestRunRecorded_CommittedSeed when a seed
-  # payload no longer parses. A contract change -- a wire field, a rule of
-  # the parsing path, a case -- must therefore update the seed set under
-  # evals/recorded/ in the same pull request.
+  # evals/prompt-hashes.json, and TestRunRecorded_CommittedSet when a seed
+  # payload no longer parses or a seed reads as measured. A contract change
+  # -- a wire field, a rule of the parsing path, a case -- must therefore
+  # update the seed set under evals/recorded/ in the same pull request. A
+  # live set is what reviewers posted, measured under its own stamp, and
+  # is checked against its run by the provenance step below.
   #
   # The cases' triage signals are checked against their diffs in the
   # required checks job above (make eval-triage), not here.
@@ -445,7 +447,13 @@ jobs:
         run: |
           set -euo pipefail
           lock="$(jq -r '.extensionLockfile // empty' evals/target.json)"
-          source="$(jq -r '.source' evals/recorded/set.json)"
+          # The set's source as the replay reads it (narvi-eval, keys
+          # matched exactly), never as jq does.
+          if live_run="$("$RUNNER_TEMP/narvi-eval" live run-id -set evals/recorded 2>/dev/null)"; then
+            if [ -n "$live_run" ]; then source=live; else source=seed; fi
+          else
+            source="unreadable (the recorded run below says why)"
+          fi
           # The cost-budget check, the model and effort resolution, and what
           # a live run's recorder and request tool answer change the review
           # without moving a depth or a prompt hash.
@@ -512,8 +520,12 @@ jobs:
             echo "::notice title=Bench triage, cases or recorded set changed::Pull request #$PR changes internal/domain/reviewtriage/, evals/cases/ or evals/recorded/ (see the job's summary)."
           fi
 
-      # The provenance of a live set (above). The run id is read from the
-      # set, never from the event; gh downloads from this repository only.
+      # The provenance of a live set (above). Whether the set is live, and
+      # the run it names, are read by narvi-eval as the replay reads them
+      # (keys matched exactly, none twice), never by jq: a key jq reads one
+      # way and encoding/json another would let a measured set skip this
+      # check. A set that does not load fails the step. gh reads from this
+      # repository only, and the record must vouch for a run of it.
       - name: Check a live set against its run
         if: ${{ !cancelled() }}
         env:
@@ -524,14 +536,15 @@ jobs:
             echo "evals/recorded/ is unchanged: nothing to check."
             exit 0
           fi
-          if [ "$(jq -r '.source' evals/recorded/set.json)" != live ]; then
-            echo "evals/recorded/ holds no live set: nothing to check."
+          run="$("$RUNNER_TEMP/narvi-eval" live run-id -set evals/recorded)"
+          if [ -z "$run" ]; then
+            echo "evals/recorded/ holds a seed set: nothing to check."
             exit 0
           fi
-          run="$(jq -er '.live.runId | select(type == "number" and . > 0 and . == floor) | tostring | select(test("^[0-9]+$"))' evals/recorded/set.json)"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" > "$RUNNER_TEMP/eval-live-run.json"
           gh run download "$run" -R "$GITHUB_REPOSITORY" -n eval-live-set -D "$RUNNER_TEMP/eval-live-artifact"
-          "$RUNNER_TEMP/narvi-eval" live verify -artifact "$RUNNER_TEMP/eval-live-artifact" -set evals/recorded -run-json "$RUNNER_TEMP/eval-live-run.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          "$RUNNER_TEMP/narvi-eval" live verify -artifact "$RUNNER_TEMP/eval-live-artifact" -set evals/recorded -run-json "$RUNNER_TEMP/eval-live-run.json" -repo "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/eval-live-verify.txt"
+          cat "$RUNNER_TEMP/eval-live-verify.txt" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Recorded run (no key, no network)
         if: ${{ !cancelled() }}

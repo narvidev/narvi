@@ -5,9 +5,10 @@
 # and keeps what each reviewer posted as the next recorded set: on this
 # build, each review case runs read-only on the pinned OpenCode, its
 # verdict caught on loopback (internal/evalbench/opencodelive), nothing
-# posted anywhere. Started by the eval-live label on a pull request from
-# this repository, or by hand; never for a fork's pull request, never on
-# pull_request_target. Without both keys the job says so and passes.
+# posted anywhere. Started by the eval-live label on an open pull request
+# from this repository, or by hand; never for a fork's pull request, never
+# on a closed one, never on pull_request_target. Without both keys the job
+# says so and passes.
 #
 # What it leaves: the report on the job's summary, and the run's directory
 # (the set and the report) as the eval-live-set artifact, which `make
@@ -45,15 +46,19 @@ concurrency:
   group: >-
     ${{ (github.event_name == 'workflow_dispatch' ||
     (github.event.label.name == 'eval-live' &&
+    github.event.pull_request.state == 'open' &&
     github.event.pull_request.head.repo.full_name == github.repository))
     && 'eval-live' || format('eval-live-not-run-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
   eval-live:
+    # A label on a closed pull request starts nothing: its head is no
+    # longer what anyone is about to merge.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.label.name == 'eval-live' &&
+      github.event.pull_request.state == 'open' &&
       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     # Above the run's own deadline (platform.EvalLiveRunDeadline, 320
