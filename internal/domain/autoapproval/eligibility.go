@@ -315,7 +315,7 @@ type EligibilityInput struct {
 	// engine runs -- Shippable == auto stands, from a verdict that never
 	// saw the revert. The verdict's Shippable/blast-radius judgement was
 	// formed by reading the diff against the base's OLD content, and
-	// EligibilityInput.CIGreen is checked at CurrentHeadSHA alone, a
+	// EligibilityInput.CI is checked at CurrentHeadSHA alone, a
 	// feature-branch build that does not re-run against the base's new
 	// tip. Nothing in this engine re-examines head's reviewed diff merged
 	// into what the base has since become. Refusing here instead would
@@ -389,18 +389,19 @@ type EligibilityInput struct {
 	// could honestly extend past the first link. Filed here as the
 	// residual this shape leaves, not silently assumed away.
 	AncestorChainAdvancedWithoutRewrite bool
-	// CIGreen is the PR's CI conclusion at CurrentHeadSHA specifically
-	// (never at VerdictHeadSHA, which may already be stale) -- re-
-	// derived live via the STRICT ports.CIConclusion check
-	// (githubapi.fetchCIConclusionLive: an incomplete or cancelled
-	// check is never green).
-	CIGreen bool
+	// CI is the PR's CI result at CurrentHeadSHA specifically (never at
+	// VerdictHeadSHA, which may already be stale), re-derived live via the
+	// STRICT ports.CIConclusion check (githubapi.fetchCIConclusionLive: an
+	// incomplete or cancelled check is never a pass). Only CIPassed meets
+	// the criterion; the other states say what the pull request waits on
+	// (AssessMerge). The zero value, CIUnread, fails closed.
+	CI CIState
 	// CIConclusionDegraded is ports.OpenPR.CIConclusionDegraded, verbatim
-	// -- true iff the live CI read behind CIGreen above could not be
+	// -- true iff the live CI read behind CI above could not be
 	// fully performed (githubapi.fetchCIConclusionLive makes two
 	// independent GETs, the legacy combined-status endpoint and
 	// check-runs, and either one can fail independently of the other).
-	// CIGreen is ALREADY false whenever this is true -- ports.OpenPR.
+	// CI is ALREADY not CIPassed whenever this is true -- ports.OpenPR.
 	// CIConclusionDegraded's own doc comment: a half-read composite can
 	// never resolve to CIConclusionSuccess -- so ComputeEligible below
 	// would refuse via ReasonCINotGreen even without this field. This
@@ -409,14 +410,14 @@ type EligibilityInput struct {
 	// dedicated reason is what lets a 409/log line tell "we could not
 	// read this" apart from "we read it and it genuinely is not green" --
 	// an operator-legibility distinction, not a second eligibility
-	// outcome). Checked BEFORE CIGreen for the identical reason
+	// outcome). Checked BEFORE CI for the identical reason
 	// TouchedBlastRadiusKnown is checked before TouchedBlastRadius: "is
 	// the fact even knowable" precedes "what does it say".
 	//
 	// Deliberately the BOOLEAN ZERO VALUE for "not degraded", mirroring
 	// this package's own established fail-conservative convention -- a
 	// caller that forgets to populate this field gets false ("confirmed,
-	// not degraded"), which is only ever safe because CIGreen itself
+	// not degraded"), which is only ever safe because CI itself
 	// already carries the fail-closed half of this contract on its own;
 	// a caller populating this field wrong can misreport WHICH reason a
 	// refusal carries, never turn a genuine refusal into an approval.
@@ -424,7 +425,7 @@ type EligibilityInput struct {
 	// RequiredChecks is the base branch's required checks, evaluated at
 	// CurrentHeadSHA (§21.2's "CI green means the required checks"
 	// amendment) -- built with ReadRequiredChecks from the requirements
-	// the caller read and the checks the SAME read as CIGreen saw at the
+	// the caller read and the checks the SAME read as CI saw at the
 	// head, or left at its zero value when the requirements could not be
 	// read -- they, or an App they need identified (a slug that names no
 	// App is an answer, not a failed read). The zero value is "could not
@@ -433,9 +434,9 @@ type EligibilityInput struct {
 	// convention: a caller that forgets this field cannot make a pull
 	// request eligible on the CI read alone. It is checked after
 	// CIConclusionDegraded -- a half-read head can make a required check
-	// look missing -- and BEFORE CIGreen, so a required check that is
+	// look missing -- and BEFORE CI, so a required check that is
 	// missing, still running or failed refuses by name rather than as
-	// "CI is not green". It never replaces CIGreen: a head satisfying
+	// "CI is not green". It never replaces CI: a head satisfying
 	// every required check is still refused while its CI read is not
 	// green.
 	RequiredChecks RequiredChecks
@@ -547,7 +548,7 @@ const (
 	// pass as fresh because two unknowns happen to be equal.
 	ReasonBaseSHAUnknown Reason = "this pull request's base commit could not be established"
 	// ReasonCIConclusionDegraded accompanies a PR whose live CI read
-	// (EligibilityInput.CIGreen) could not be fully performed --
+	// (EligibilityInput.CI) could not be fully performed --
 	// EligibilityInput.CIConclusionDegraded's own doc comment: one of the
 	// two independent GitHub GETs behind that read itself failed. Checked
 	// BEFORE ReasonCINotGreen below, on its own dedicated reason, so a
@@ -571,14 +572,17 @@ const (
 	ReasonSensitivePathTouched  Reason = "the diff touches a sensitive path"
 )
 
-// ComputeEligible is this package's single exported pure function
-// (mirrors internal/domain/review's own "exactly three exported
-// functions" discipline, and internal/domain/sentinelfix.
-// EvaluateMergeGate's own single-function shape) -- see doc.go for the
-// full criteria list, their order, and why "no floor raised" is not a
-// separate check of its own.
+// ComputeEligible is the engine's single-reason answer: eligible, or the
+// first criterion that refuses -- see doc.go for the full criteria list,
+// their order, and why "no floor raised" is not a separate check of its
+// own. It is read from the engine part of AssessMerge (legacyAnswer):
+// the reason names the criterion of the first entry that is not waived,
+// worded as the single-reason engine always worded it -- a CI entry as
+// ReasonCINotGreen, consecutive required-check entries joined by "; " --
+// so the two can never disagree on eligibility or on which criterion
+// refuses first.
 func ComputeEligible(in EligibilityInput, cfg EligibilityConfig) (eligible bool, reason Reason) {
-	eligible, reason, _ = computeEligibleCore(in, cfg, false)
+	eligible, reason, _ = legacyAnswer(assessEngine(in, ReasonNone, cfg, false))
 	return eligible, reason
 }
 
@@ -619,136 +623,7 @@ func ComputeEligible(in EligibilityInput, cfg EligibilityConfig) (eligible bool,
 // outcome recording) tell "the engine's own judgment stood" apart from
 // "a human's acceptance is what actually let this merge happen".
 func ComputeEligibleWithAcceptance(in EligibilityInput, cfg EligibilityConfig, accepted bool) (eligible bool, reason Reason, viaAcceptance bool) {
-	return computeEligibleCore(in, cfg, accepted)
-}
-
-// computeEligibleCore is the shared body ComputeEligible/
-// ComputeEligibleWithAcceptance both call -- see doc.go for the full
-// criteria list, their order, and why "no floor raised" is not a
-// separate check of its own. waiveHumanJudgment is ALWAYS false from
-// ComputeEligible's own wrapper immediately above, which preserves that
-// function's exact, already-audited behavior byte-for-byte (every
-// existing call site/test keeps its original signature and outcome);
-// only ComputeEligibleWithAcceptance ever passes true.
-func computeEligibleCore(in EligibilityInput, cfg EligibilityConfig, waiveHumanJudgment bool) (eligible bool, reason Reason, viaAcceptance bool) {
-	if in.HasNeedsHumanLabel {
-		return false, ReasonNeedsHumanLabel, false
-	}
-	// The freshness prefix (doc.go, items 2 to 4): assessed, head, context,
-	// base, ancestor chain, policy version -- CheckFreshness (freshness.go),
-	// the one comparison of a verdict's recorded context against live
-	// facts, which a session's result also runs. Called right after the
-	// escape hatch above, so every freshness refusal is exactly
-	// CheckFreshness's answer, in its order, before anything below reads
-	// in.Verdict at all.
-	if reason := CheckFreshness(in.Freshness()); reason != ReasonNone {
-		return false, reason, false
-	}
-	// EligibilityInput.CIConclusionDegraded's own doc comment: CIGreen is
-	// already false whenever this is true, so this check changes no
-	// OUTCOME by itself -- it exists so the reason a half-read CI
-	// composite refuses is distinguishable from a confirmed-red or
-	// still-running one, mirroring ReasonBlastRadiusUnknown's identical
-	// "is the fact even knowable" precedence over the sensitive-path
-	// comparison it gates, below.
-	if in.CIConclusionDegraded {
-		return false, ReasonCIConclusionDegraded, false
-	}
-	// The base branch's required checks (EligibilityInput.RequiredChecks):
-	// "could the requirements be read" before "does the head satisfy
-	// them", the same precedence as the CI read's own pair around it.
-	// Mandatory, never waived by an acceptance -- CI green at the current
-	// head is one of §21.1b's conditions that are not about judgment.
-	if !in.RequiredChecks.Known {
-		return false, ReasonRequiredChecksUnknown, false
-	}
-	if len(in.RequiredChecks.Shortfalls) > 0 {
-		return false, requiredChecksReason(in.RequiredChecks.Shortfalls), false
-	}
-	// Still checked when every required check is satisfied: the required
-	// set is added to the CI read, never substituted for it, so a failing
-	// check the base does not require keeps blocking here.
-	if !in.CIGreen {
-		return false, ReasonCINotGreen, false
-	}
-	// The two HUMAN-JUDGMENT criteria (§21.1b) -- the only two this
-	// function ever waives, and only when waiveHumanJudgment is true.
-	// Recorded as plain booleans, never an early return, so
-	// waiveHumanJudgment=true can never short-circuit past the MANDATORY
-	// checks below (blast-radius-known, sensitive-path) -- exactly the
-	// bug an early return here would reintroduce: a PR waived on
-	// Shippable/diff-size alone must still be refused if its (not yet
-	// evaluated at this point) blast radius turns out to be unknown or
-	// sensitive.
-	shippableFailed := in.Verdict.Shippable != review.ShippableAuto
-	if shippableFailed && !waiveHumanJudgment {
-		return false, ReasonNotShippableAuto, false
-	}
-	// both checks below now read
-	// server-derived facts (EligibilityInput's own doc comment) -- never
-	// in.Verdict.FilesChanged/in.Verdict.BlastRadius, which are the
-	// reviewing model's own self-report and were the exploited hole.
-	//
-	// The size check runs FIRST, on in.ChangedFileCount alone (Phase 5
-	// audit finding 2: this is now GitHub's own authoritative scalar,
-	// EligibilityInput.ChangedFileCount's own doc comment -- always
-	// reliable independent of whether the SEPARATE changed-file path
-	// LISTING below was ever successfully or completely fetched). A PR
-	// already over threshold on this fact alone is refused here, before
-	// this function ever needs to ask whether TouchedBlastRadius is even
-	// trustworthy -- deliberate ordering, not merely incidental: on the
-	// common case (a repo's own MaxFilesChanged at or below GitHub's
-	// 100-per-page cap, e.g. this package's own defaultMaxFilesChanged of
-	// 20), any diff large enough to have a truncated path listing at all
-	// is already disqualified right here, so the sensitive-path check
-	// below never even has to reason about a partial listing for that
-	// PR. This ordering is a genuine efficiency/clarity win, but it is
-	// NOT what makes the check below safe -- a repo free to configure
-	// MaxFilesChanged above 100 could still have a diff that clears THIS
-	// check yet whose path listing is truncated, which is exactly why
-	// the check below is an explicit, independently-enforced gate of its
-	// own, never something this function merely infers from reaching
-	// this point.
-	diffTooLarge := in.ChangedFileCount > cfg.MaxFilesChanged
-	if diffTooLarge && !waiveHumanJudgment {
-		return false, ReasonDiffTooLarge, false
-	}
-	// Phase 5 audit findings 1+2 (both fixed): TouchedBlastRadiusKnown
-	// must be true before TouchedBlastRadius is trusted for anything --
-	// see that field's own doc comment for the full "why" (a failed OR
-	// page-truncated GitHub changed-files fetch must never be read as
-	// "confirmed nothing sensitive"). This is a DISTINCT criterion from
-	// the sensitive-path comparison immediately below it, with its own
-	// Reason, so a 409/log line can tell "we could not establish this"
-	// apart from "we established it and it IS sensitive". UNCONDITIONAL:
-	// waiveHumanJudgment never reaches this far without also having
-	// passed this check, exactly like ReasonSensitivePathTouched below --
-	// "blast radius known" is one of §21.1b's own three named-mandatory
-	// conditions.
-	if !in.TouchedBlastRadiusKnown {
-		return false, ReasonBlastRadiusUnknown, false
-	}
-	// UNCONDITIONAL, exactly like TouchedBlastRadiusKnown immediately
-	// above -- "sensitive paths" is the third of §21.1b's own three
-	// named-mandatory conditions, and waiveHumanJudgment never touches
-	// this check.
-	if touchesSensitivePath(in.TouchedBlastRadius, cfg.SensitiveTags) {
-		return false, ReasonSensitivePathTouched, false
-	}
-	switch {
-	case shippableFailed:
-		// Only reachable with waiveHumanJudgment true (the unwaived case
-		// already returned above) -- every check after Shippable, above,
-		// ran and passed, so this PR is eligible ONLY because an
-		// applicable acceptance waived ReasonNotShippableAuto.
-		return true, ReasonNotShippableAuto, true
-	case diffTooLarge:
-		// Symmetric to the shippableFailed case immediately above, for
-		// ReasonDiffTooLarge.
-		return true, ReasonDiffTooLarge, true
-	default:
-		return true, ReasonNone, false
-	}
+	return legacyAnswer(assessEngine(in, ReasonNone, cfg, accepted))
 }
 
 // touchesSensitivePath reports whether ANY tag in blastRadius also

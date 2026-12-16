@@ -711,8 +711,12 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		if ok {
 			t.Fatal("RevalidateForMerge() ok = true, want false (this PR is a registered sentinel-auto-fix follow-up)")
 		}
-		if reason == "" {
-			t.Error("reason is empty, want a human-readable explanation")
+		// The text itself, written out rather than read from the domain
+		// constant it now comes from: a constant swapped for another, or
+		// a reworded one, fails here.
+		const want = "this pull request is a sentinel-auto-fix follow-up -- it merges automatically once its own checks pass, never through this endpoint"
+		if reason != want {
+			t.Errorf("reason = %q, want %q", reason, want)
 		}
 	})
 
@@ -739,8 +743,12 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		// "draft" specifically -- the fallback eligibility-based
 		// refusal's own reason text never mentions "draft" at all, so
 		// only the explicit check produces this exact string.
-		if !strings.Contains(reason, "draft") {
-			t.Errorf("reason = %q, want it to name \"draft\" specifically (proves the explicit draft check fired, not a coincidental eligibility refusal for some unrelated reason)", reason)
+		// The exact text, written out rather than read from the domain
+		// constant it now comes from, so a constant swapped for another
+		// fails too.
+		const want = "this pull request is a draft"
+		if reason != want {
+			t.Errorf("reason = %q, want %q (proves the explicit draft check fired, not a coincidental eligibility refusal for some unrelated reason)", reason, want)
 		}
 	})
 

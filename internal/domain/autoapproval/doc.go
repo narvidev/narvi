@@ -8,6 +8,38 @@
 // internal/domain/review's own ComputeShippable and
 // internal/domain/sentinelfix's own EvaluateMergeGate.
 //
+// # One assessment, every unmet criterion
+//
+// AssessMerge (assess.go) is the merge decision: it lists every
+// criterion a pull request leaves unmet, each with what it waits on
+// (CriterionKind: unread, review, failed, waiting, needs_person), so a
+// person sees everything that remains, not the first refusal. Its list
+// has three parts, in Criteria's order:
+//
+//   - the exclusions (a draft, a sentinel-fix follow-up, a handoff, a
+//     release cut): not code-review merge decisions at all, each listed
+//     alone;
+//   - the path conditions (the review decision read, changes requested,
+//     platform authorship, open findings): see "The merge assessment's
+//     own inputs" below;
+//   - the engine's criteria, numbered below.
+//
+// An empty list is the only way to merge without an acceptance. An
+// applicable acceptance (§21.1b) waives the two entries the waivable
+// table names, the verdict's class and the diff size: a waived entry
+// stays listed, so an accepted pull request is eligible but never empty.
+//
+// ComputeEligible and ComputeEligibleWithAcceptance are the engine part
+// of the same list, read as one answer: the first entry that refuses, or
+// else the first waived one, worded as the single-reason engine always
+// worded it (a CI entry as ReasonCINotGreen, consecutive required-check
+// entries joined). They cannot disagree with AssessMerge, because
+// they are it: a class computed from its own blockers cannot contradict
+// them.
+// The test file keeps a frozen copy of the sequential decision they
+// replaced, and a grid pins that the list is empty exactly when that
+// decision said eligible.
+//
 // # The criteria, and where each one actually lives
 //
 // §21.2 states: "A PR becomes auto-approved when Shippable == auto ...
@@ -15,7 +47,8 @@
 // holds: CI green at head; no floor raised ...; diff size under a
 // configurable-per-repo threshold; no sensitive path touched ...; the
 // verdict being relied on was produced against the PR's CURRENT head
-// SHA." ComputeEligible below checks exactly these, in this order:
+// SHA." The engine part of AssessMerge checks exactly these, in this
+// order, and ComputeEligible reports the first that refuses:
 //
 //  1. HasNeedsHumanLabel -- checked FIRST, as an unconditional override
 //     (§21.2: "review: needs-human ... forces a specific PR out of
@@ -96,13 +129,15 @@
 //     before its own answer is trusted for anything: ports.OpenPR.
 //     CIConclusionDegraded's own doc comment (githubapi.
 //     fetchCIConclusionLive makes two independent GETs, and either can
-//     fail without the other). CIGreen below is already false whenever
-//     this is true -- this check changes no OUTCOME by itself -- but it
+//     fail without the other). CI below is never CIPassed when this is
+//     true -- this check changes no OUTCOME by itself -- but it
 //     is checked FIRST, on its own dedicated reason
 //     (ReasonCIConclusionDegraded), the same "is the fact even knowable"
 //     precedence check 10 below already establishes for check 11, so a
 //     half-read CI composite refuses distinguishably from a confirmed-red
-//     one (CIGreen == false, this field == false) or a still-running one.
+//     one (CI == CIFailed, this field == false) or a still-running one.
+//     The list keeps a confirmed failure beside it: CIFailed is a fact
+//     even from a half read, and any other state is not.
 //
 //  6. EligibilityInput.RequiredChecks -- the base branch's required
 //     checks (§21.2's "CI green means the required checks" amendment)
@@ -118,11 +153,18 @@
 //     reads. Checked before check 7, so a required check that has not
 //     reported is named rather than read as "CI is not green".
 //
-//  7. CIGreen -- must be true, whatever check 6 said: the required set is
+//  7. CI -- must be CIPassed, whatever check 6 said: the required set is
 //     added to the CI read, never substituted for it, so a failing check
-//     the base does not require still blocks here.
+//     the base does not require still blocks here. The other states tell
+//     a failure (CIFailed) from CI still running (CIPending), a complete
+//     read with no result (CINoResult) and no read at all (CIUnread);
+//     ComputeEligible reports each as ReasonCINotGreen.
 //
-//  8. Verdict.Shippable == review.ShippableAuto.
+//  8. Verdict.Shippable == review.ShippableAuto. AssessMerge lists it
+//     only for a verdict about the current head under the current policy:
+//     one about another commit or other rules has a class about other
+//     code (item 3), while one whose base alone moved still judged this
+//     head, and its class is listed beside the moved base.
 //
 //  9. EligibilityInput.ChangedFileCount <= cfg.MaxFilesChanged (diff
 //     size) -- GitHub's own authoritative changed-file scalar, never
@@ -171,18 +213,20 @@
 // proving check 8 catches that specific case -- rather than by adding a
 // redundant branch that could never independently fail.
 //
-// # IsDraft / HasChangesRequested are deliberately NOT inputs here
+// # The merge assessment's own inputs
 //
-// Both of internal/app/decisioninbox's two call sites already filter a
-// draft PR before ever reaching this package (aggregate.go's own
-// buildPRItems: "if pr.Draft { continue }"), and both already apply
-// HasChangesRequested as a SEPARATE, hard block layered on top of this
-// package's own eligible/not-eligible verdict (§16.1: "ready_to_merge's
-// own 'approval' is auto-approval BY THE DETERMINISTIC ELIGIBILITY
-// ENGINE ... never a human GitHub review" -- HasChangesRequested is
-// exactly that separate human-review fact, never folded into what
-// "eligibility" itself means). §21.2's own criteria list names neither,
-// so this package does not manufacture a seventh/eighth check for
-// either -- see internal/app/decisioninbox/revalidate.go's own
-// revalidateCore for where both are actually enforced.
+// A draft, a requested change, a degraded review-decision read, platform
+// authorship and open findings are inputs of the merge assessment
+// (PathFacts), never of the engine part: §21.2's own criteria list names
+// none of them, and §16.1 makes ready_to_merge's approval the
+// deterministic engine's, never a human GitHub review, which keeps a
+// requested change a separate, hard block layered on top of the
+// engine's answer. The merge
+// paths gather them (internal/app/decisioninbox's revalidateCore and
+// buildPROpenItem) and AssessMerge lists them before the engine's
+// criteria, in the order the Merge click has always checked them. A
+// read that failed is never a pass: each of these facts' zero value is
+// "not read" and is listed as unread, except the exclusions, which fail
+// open as they always did (GitHub refuses to merge a draft, and the
+// inbox never shows one).
 package autoapproval

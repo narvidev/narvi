@@ -31,7 +31,7 @@ type FreshnessInput struct {
 }
 
 // Freshness returns in's freshness half, field for field -- what
-// computeEligibleCore hands CheckFreshness.
+// the engine (assessEngine) hands CheckFreshness.
 func (in EligibilityInput) Freshness() FreshnessInput {
 	return FreshnessInput{
 		VerdictAssessed:                     in.VerdictAssessed,
@@ -49,6 +49,19 @@ func (in EligibilityInput) Freshness() FreshnessInput {
 	}
 }
 
+// withRecordedBase is f with the verdict's recorded base and ancestor
+// chain standing in for the live ones, a fast-forward assumed: what
+// CheckFreshness says before any live base is read. The merge path's
+// probe has always asked this first, and AssessMerge reads the
+// verdict's class under it.
+func (f FreshnessInput) withRecordedBase() FreshnessInput {
+	f.CurrentBaseSHA = f.VerdictBaseSHA
+	f.CurrentAncestorChain = f.VerdictAncestorChain
+	f.BaseAdvancedWithoutRewrite = true
+	f.AncestorChainAdvancedWithoutRewrite = true
+	return f
+}
+
 // CheckFreshness is the ONE comparison of a verdict's recorded context
 // against the pull request's live facts (§21.1b: "no consumer re-derives a
 // context of its own") -- the freshness prefix of ComputeEligible's
@@ -59,7 +72,7 @@ func (in EligibilityInput) Freshness() FreshnessInput {
 // current. ReasonNone means every check passed; any other value names the
 // first one that failed.
 //
-// computeEligibleCore calls it right after the needs-human escape hatch
+// assessEngine calls it right after the needs-human escape hatch
 // (which is a human override, not a freshness fact, and so stays first),
 // so the merge path's own answer is this function's answer on every
 // freshness criterion (TestCheckFreshness_EquivalentToEligibilityPrefix).
