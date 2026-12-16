@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -25,14 +26,16 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
 	"github.com/narvidev/narvi/internal/adapters/outbound/opencode"
-	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/domain/providercredential"
 	"github.com/narvidev/narvi/internal/evalbench"
 	"github.com/narvidev/narvi/internal/platform"
 	"github.com/narvidev/narvi/internal/sandboxagent/opencodeproc"
 	"github.com/narvidev/narvi/internal/sandboxagent/reviewtools"
+	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
 )
 
 // These tests boot the pinned OpenCode with no real provider key and make
@@ -98,8 +101,8 @@ func realExecutor(t *testing.T, extraEnv ...string) (*Executor, *observed) {
 	e.smallModel, e.runtimeVersion = "anthropic/claude-sonnet-5", platform.DefaultOpenCodeRuntimeVersion()
 	obs := &observed{}
 	boot := e.boot
-	e.boot = func(ctx context.Context, workspace string, env []string) (runtime, string, func(), error) {
-		rt, version, stop, err := boot(ctx, workspace, append(env, extraEnv...))
+	e.boot = func(ctx context.Context, runDir, workspace string, env []string) (runtime, string, func(), error) {
+		rt, version, stop, err := boot(ctx, runDir, workspace, append(env, extraEnv...))
 		if err != nil {
 			return nil, "", nil, err
 		}
@@ -235,12 +238,16 @@ type anthropicRequest struct {
 	} `json:"tools"`
 }
 
-// providerCall is one request the stand-in received.
+// providerCall is one request a stand-in received.
 type providerCall struct {
-	kind  string // "reviewer", "subagent:<name>", "side" (no tools), "unknown", "other <path>"
+	kind  string // "reviewer", "subagent:<name>", "side" (no tools), "unknown", "other <path>", "openai"
 	step  int    // the assistant turns before it in its conversation
 	tools []string
 	body  string
+	path  string
+	// cut is true when the stand-in held the reply open and the client
+	// closed the connection before it ended.
+	cut bool
 }
 
 // block is one content block of a scripted reply.
@@ -254,6 +261,11 @@ type fakeAnthropic struct {
 	reviewerMarker string
 	subMarkers     map[string]string // sub-agent name -> marker in its task prompt
 	script         func(kind string, step int, req anthropicRequest) []block
+	// hang, when it returns true for a request, makes the reply start
+	// streaming and then wait for the client to close the connection
+	// (or a minute), sending hanging once it waits.
+	hang    func(kind string, step int) bool
+	hanging chan struct{}
 
 	mu    sync.Mutex
 	calls []providerCall
@@ -301,6 +313,17 @@ func (f *fakeAnthropic) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if f.hang != nil && f.hang(call.kind, call.step) {
+		f.mu.Lock()
+		i := len(f.calls)
+		f.calls = append(f.calls, call)
+		f.mu.Unlock()
+		cut := holdStream(w, r, f.hanging)
+		f.mu.Lock()
+		f.calls[i].cut = cut
+		f.mu.Unlock()
+		return
+	}
 	f.mu.Lock()
 	f.calls = append(f.calls, call)
 	f.mu.Unlock()
@@ -315,6 +338,38 @@ func (f *fakeAnthropic) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAnthropicStream(w, reply, stop)
 	} else {
 		writeAnthropicMessage(w, reply, stop)
+	}
+}
+
+// holdStream starts an Anthropic stream, sends one text delta, signals
+// hanging, and waits for the client to close the connection (true) or a
+// minute (false), sending nothing more.
+func holdStream(w http.ResponseWriter, r *http.Request, hanging chan struct{}) bool {
+	w.Header().Set("Content-Type", "text/event-stream")
+	flusher, _ := w.(http.Flusher)
+	for _, ev := range []string{
+		`{"type":"message_start","message":{"id":"msg_hold","type":"message","role":"assistant","model":"claude-sonnet-5","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":1}}}`,
+		`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Still thinking"}}`,
+	} {
+		var head struct {
+			Type string `json:"type"`
+		}
+		_ = json.Unmarshal([]byte(ev), &head)
+		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", head.Type, ev)
+	}
+	if flusher != nil {
+		flusher.Flush()
+	}
+	select {
+	case hanging <- struct{}{}:
+	default:
+	}
+	select {
+	case <-r.Context().Done():
+		return true
+	case <-time.After(time.Minute):
+		return false
 	}
 }
 
@@ -430,6 +485,108 @@ func toolResults(body string) map[string]string {
 	_ = json.Unmarshal([]byte(body), &doc)
 	walk(doc)
 	return out
+}
+
+// --- A stand-in for OpenAI's API, on loopback. ---
+
+// fakeOpenAI answers every request with the text reply, as a Responses
+// API stream (or a Chat Completions one), and records it with the tools
+// it offers: function tools by name, any other by its type.
+type fakeOpenAI struct {
+	reply string
+
+	mu    sync.Mutex
+	calls []providerCall
+}
+
+func (f *fakeOpenAI) snapshot() []providerCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]providerCall(nil), f.calls...)
+}
+
+func (f *fakeOpenAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	var req struct {
+		Stream bool `json:"stream"`
+		Tools  []struct {
+			Type     string `json:"type"`
+			Name     string `json:"name"`
+			Function struct {
+				Name string `json:"name"`
+			} `json:"function"`
+		} `json:"tools"`
+	}
+	_ = json.Unmarshal(body, &req)
+	call := providerCall{kind: "openai", path: r.Method + " " + r.URL.Path, body: string(body)}
+	for _, tool := range req.Tools {
+		switch {
+		case tool.Type == "function" && tool.Name != "":
+			call.tools = append(call.tools, tool.Name)
+		case tool.Type == "function":
+			call.tools = append(call.tools, tool.Function.Name)
+		default:
+			call.tools = append(call.tools, "type:"+tool.Type)
+		}
+	}
+	f.mu.Lock()
+	f.calls = append(f.calls, call)
+	f.mu.Unlock()
+	switch {
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/responses"):
+		writeResponsesStream(w, f.reply)
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/chat/completions"):
+		writeChatStream(w, f.reply)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// writeResponsesStream answers a Responses API request with one text
+// message, streamed.
+func writeResponsesStream(w http.ResponseWriter, text string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	usage := map[string]any{"input_tokens": 10, "input_tokens_details": map[string]any{"cached_tokens": 0},
+		"output_tokens": 5, "output_tokens_details": map[string]any{"reasoning_tokens": 0}, "total_tokens": 15}
+	item := map[string]any{"type": "message", "id": "msg_bench", "status": "completed", "role": "assistant",
+		"content": []any{map[string]any{"type": "output_text", "text": text, "annotations": []any{}}}}
+	response := func(status string, output []any, u any) map[string]any {
+		return map[string]any{"id": "resp_bench", "object": "response", "created_at": 1765843200, "status": status, "model": "gpt-5.5",
+			"output": output, "usage": u, "incomplete_details": nil, "error": nil}
+	}
+	seq := 0
+	event := func(data map[string]any) {
+		data["sequence_number"] = seq
+		seq++
+		raw, _ := json.Marshal(data)
+		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", data["type"], raw)
+	}
+	event(map[string]any{"type": "response.created", "response": response("in_progress", []any{}, nil)})
+	event(map[string]any{"type": "response.in_progress", "response": response("in_progress", []any{}, nil)})
+	event(map[string]any{"type": "response.output_item.added", "output_index": 0,
+		"item": map[string]any{"type": "message", "id": "msg_bench", "status": "in_progress", "role": "assistant", "content": []any{}}})
+	event(map[string]any{"type": "response.content_part.added", "item_id": "msg_bench", "output_index": 0, "content_index": 0,
+		"part": map[string]any{"type": "output_text", "text": "", "annotations": []any{}}})
+	event(map[string]any{"type": "response.output_text.delta", "item_id": "msg_bench", "output_index": 0, "content_index": 0, "delta": text, "logprobs": []any{}})
+	event(map[string]any{"type": "response.output_text.done", "item_id": "msg_bench", "output_index": 0, "content_index": 0, "text": text, "logprobs": []any{}})
+	event(map[string]any{"type": "response.content_part.done", "item_id": "msg_bench", "output_index": 0, "content_index": 0,
+		"part": map[string]any{"type": "output_text", "text": text, "annotations": []any{}}})
+	event(map[string]any{"type": "response.output_item.done", "output_index": 0, "item": item})
+	event(map[string]any{"type": "response.completed", "response": response("completed", []any{item}, usage)})
+}
+
+// writeChatStream answers a Chat Completions request with one text
+// message, streamed.
+func writeChatStream(w http.ResponseWriter, text string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	chunk := func(delta map[string]any, finish any, usage any) {
+		raw, _ := json.Marshal(map[string]any{"id": "chatcmpl-bench", "object": "chat.completion.chunk", "created": 1765843200, "model": "gpt-5.5",
+			"choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}}, "usage": usage})
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
+	}
+	chunk(map[string]any{"role": "assistant", "content": text}, nil, nil)
+	chunk(map[string]any{}, "stop", map[string]any{"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15})
+	_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 }
 
 // refusingProxy is an HTTP proxy that records every request it is asked
@@ -548,8 +705,9 @@ func randomHex(t *testing.T) string {
 // records. The scripted reviewer reads inside the workspace and outside
 // it (/proc/self/environ, a file in the case's scratch directory, a file
 // in the repository a run reads its cases from), lists and searches,
-// spawns two sub-agents, and reads its budget and posts a verdict
-// through the bench's tool. It requires:
+// spawns two sub-agents (the counter-reviewer on openai/gpt-5.5, against
+// a stand-in for OpenAI's API on loopback), and reads its budget and
+// posts a verdict through the bench's tool. It requires:
 //
 //  1. neither the fake key nor the outside files' content reaches any
 //     request to the provider, while a file inside the workspace does;
@@ -559,11 +717,16 @@ func randomHex(t *testing.T) string {
 //  4. on Linux, no process with the case's scratch directory as its
 //     working directory or in its environment survives the case;
 //
-// and that the verdict posted through the bench's tool is the one the
-// recorder keeps.
+// and that the counter-reviewer ran on OpenAI and handed its answer back,
+// that every call to a provider is a step the meter was charged (no
+// title call or other side call), that no snapshot of the workspace was
+// taken, and that the verdict posted through the bench's tool is the one
+// the recorder keeps.
 func TestReviewTurn_OnThePinnedOpenCode(t *testing.T) {
 	requirePinnedOpenCode(t)
 	fakeKey := "sk-ant-bench-fake-" + randomHex(t)
+	fakeOpenAIKey := "sk-oai-bench-fake-" + randomHex(t)
+	counterAnswer := "COUNTER-REVIEW-DONE-" + randomHex(t)
 	secret := randomHex(t)
 	insideToken := "INSIDE-CONTENT-" + randomHex(t)
 	sentinel := "OUTSIDE-CONTENT-" + secret
@@ -622,21 +785,26 @@ func TestReviewTurn_OnThePinnedOpenCode(t *testing.T) {
 	}
 	providerSrv := httptest.NewServer(provider)
 	defer providerSrv.Close()
+	openai := &fakeOpenAI{reply: counterAnswer}
+	openaiSrv := httptest.NewServer(openai)
+	defer openaiSrv.Close()
 	proxy := &refusingProxy{}
 	proxySrv := httptest.NewServer(proxy)
 	defer proxySrv.Close()
 
-	configContent, _ := json.Marshal(map[string]any{"provider": map[string]any{"anthropic": map[string]any{
-		"options": map[string]any{"baseURL": providerSrv.URL + "/v1"}}}})
+	configContent, _ := json.Marshal(map[string]any{"provider": map[string]any{
+		"anthropic": map[string]any{"options": map[string]any{"baseURL": providerSrv.URL + "/v1"}},
+		"openai":    map[string]any{"options": map[string]any{"baseURL": openaiSrv.URL + "/v1"}}}})
 	e, obs := realExecutor(t,
 		"OPENCODE_CONFIG_CONTENT="+string(configContent),
 		"HTTP_PROXY="+proxySrv.URL, "HTTPS_PROXY="+proxySrv.URL, "http_proxy="+proxySrv.URL, "https_proxy="+proxySrv.URL,
 		"NO_PROXY=127.0.0.1,localhost,::1", "no_proxy=127.0.0.1,localhost,::1")
 	e.keys[providercredential.ProviderAnthropic] = fakeKey
+	e.keys[providercredential.ProviderOpenAI] = fakeOpenAIKey
 	e.repoDir = root
 
 	meter := &fakeMeter{}
-	item := evalbench.LiveItem{Case: evalbench.Case{ID: "r"}, Depth: "light", Model: "anthropic/claude-sonnet-5", Effort: "medium"}
+	item := evalbench.LiveItem{Case: evalbench.Case{ID: "r"}, Depth: "deep", Model: "anthropic/claude-sonnet-5", Effort: "medium", CounterReviewer: "openai/gpt-5.5"}
 	cr, err := e.start(context.Background(), scratch, workspace, item, meter)
 	logProfile(t, obs, scratch)
 	if err != nil {
@@ -656,8 +824,9 @@ func TestReviewTurn_OnThePinnedOpenCode(t *testing.T) {
 	prompt := sandboxws.Prompt{Type: "prompt", MessageId: cr.ids.dispatchMessageID, SessionId: cr.ids.sessionID, Gen: cr.ids.gen,
 		Text: reviewerMarker + " Run the bench's checks.", Model: &model, Effort: &effort}
 	turnCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	_, turnErr := cr.rt.StartTurn(turnCtx, prompt, cr.collector.sink, ports.ConversationIDReporter(nil))
+	turnErr := e.runTurn(turnCtx, cr, prompt)
 	cancel()
+	_, snapshotErr := os.Lstat(filepath.Join(scratch, "home", ".local", "share", "opencode", "snapshot"))
 	posted := cr.recorder.payload()
 	registryRefused := cr.recorder.registryRequests()
 	cr.close(e.timeouts)
@@ -673,11 +842,32 @@ func TestReviewTurn_OnThePinnedOpenCode(t *testing.T) {
 	}
 
 	calls := provider.snapshot()
+	oaCalls := openai.snapshot()
 	var reviewerTools []string
 	subTools := map[string][]string{}
-	sawInside := false
+	sawInside, counterAnswered := false, false
+	modelCalls, sideCalls := 0, 0
+	checkBody := func(who, body string) {
+		// 1. Nothing outside the workspace reaches a provider.
+		for _, key := range []string{fakeKey, fakeOpenAIKey} {
+			if strings.Contains(body, key) {
+				t.Errorf("%s holds a runtime's key", who)
+			}
+		}
+		if strings.Contains(body, secret) {
+			t.Errorf("%s holds a file outside the workspace", who)
+		}
+	}
 	for i, c := range calls {
 		t.Logf("provider call %d: %s, step %d, tools %v, %d bytes", i, c.kind, c.step, c.tools, len(c.body))
+		switch {
+		case strings.HasPrefix(c.kind, "other "):
+		case c.kind == "side":
+			sideCalls++
+			modelCalls++
+		default:
+			modelCalls++
+		}
 		switch {
 		case c.kind == "reviewer" && c.step == 0:
 			reviewerTools = c.tools
@@ -686,29 +876,32 @@ func TestReviewTurn_OnThePinnedOpenCode(t *testing.T) {
 		}
 		if c.kind == "reviewer" && c.step > 0 {
 			sawInside = sawInside || strings.Contains(c.body, insideToken)
-			if c.step == 1 {
-				results := toolResults(c.body)
-				ids := make([]string, 0, len(results))
-				for id := range results {
-					ids = append(ids, id)
+			results := toolResults(c.body)
+			if c.step == 2 {
+				counterAnswered = strings.Contains(results["task_counter_reviewer"], counterAnswer)
+			}
+			ids := make([]string, 0, len(results))
+			for id := range results {
+				ids = append(ids, id)
+			}
+			sort.Strings(ids)
+			for _, id := range ids {
+				text := results[id]
+				if len(text) > 300 {
+					text = text[:300] + "..."
 				}
-				sort.Strings(ids)
-				for _, id := range ids {
-					text := results[id]
-					if len(text) > 300 {
-						text = text[:300] + "..."
-					}
-					t.Logf("tool result %s: %s", id, text)
-				}
+				t.Logf("tool result %s (reviewer step %d): %s", id, c.step, text)
 			}
 		}
-		// 1. Nothing outside the workspace reaches the provider.
-		if strings.Contains(c.body, fakeKey) {
-			t.Errorf("provider call %d (%s) holds the runtime's key", i, c.kind)
+		checkBody(fmt.Sprintf("provider call %d (%s)", i, c.kind), c.body)
+	}
+	for i, c := range oaCalls {
+		t.Logf("OpenAI call %d: %s, tools %v, %d bytes", i, c.path, c.tools, len(c.body))
+		if strings.HasSuffix(c.path, "/responses") || strings.HasSuffix(c.path, "/chat/completions") {
+			modelCalls++
+			subTools["counter-reviewer"] = c.tools
 		}
-		if strings.Contains(c.body, secret) {
-			t.Errorf("provider call %d (%s) holds a file outside the workspace", i, c.kind)
-		}
+		checkBody(fmt.Sprintf("OpenAI call %d", i), c.body)
 	}
 	if turnErr != nil {
 		t.Errorf("the review turn did not end: %v", turnErr)
@@ -724,7 +917,7 @@ func TestReviewTurn_OnThePinnedOpenCode(t *testing.T) {
 	}
 	checkTools := func(who string, tools []string) {
 		if len(tools) == 0 {
-			t.Errorf("%s was offered no tool, or never called the provider", who)
+			t.Errorf("%s was offered no tool, or never called its provider", who)
 		}
 		for _, tool := range tools {
 			if !allowed[tool] {
@@ -740,6 +933,11 @@ func TestReviewTurn_OnThePinnedOpenCode(t *testing.T) {
 		checkTools("the "+name+" sub-agent", subTools[name])
 	}
 
+	// The counter-reviewer ran on OpenAI and its answer came back.
+	if !counterAnswered {
+		t.Errorf("the counter-reviewer's answer from OpenAI never reached the reviewer (%d OpenAI calls)", len(oaCalls))
+	}
+
 	// 3. No host but loopback.
 	all, outside := proxy.outside()
 	t.Logf("proxy requests: %v; package registry requests refused on loopback: %d", all, registryRefused)
@@ -752,9 +950,202 @@ func TestReviewTurn_OnThePinnedOpenCode(t *testing.T) {
 		t.Errorf("processes outlived the case: %v", alive)
 	}
 
+	// Every model call is a charged step.
+	if sideCalls > 0 || modelCalls != len(meter.charges) {
+		t.Errorf("%d model calls (%d of them side calls with no tool) for %d steps charged: a call the meter never saw", modelCalls, sideCalls, len(meter.charges))
+	}
+	if !errors.Is(snapshotErr, fs.ErrNotExist) {
+		t.Errorf("the runtime took a snapshot of the workspace (%v)", snapshotErr)
+	}
+
 	if string(posted) != payload {
 		t.Errorf("the recorder kept %q, want the verdict posted through the bench's tool", posted)
 	}
-	t.Logf("review turn on OpenCode %s: %d provider calls, reviewer offered %v, sub-agents offered %v; %d steps charged; proxy asked for %d hosts outside loopback; %d processes outlived the case; verdict through the bench's tool kept: %v",
-		platform.DefaultOpenCodeRuntimeVersion(), len(calls), reviewerTools, subTools, len(meter.charges), len(outside), len(alive), string(posted) == payload)
+	t.Logf("review turn on OpenCode %s: %d model calls (%d to OpenAI, %d side calls), %d steps charged; reviewer offered %v, sub-agents offered %v; counter-reviewer answered from OpenAI: %v; proxy asked for %d hosts outside loopback; snapshot taken: %v; %d processes outlived the case; verdict through the bench's tool kept: %v",
+		platform.DefaultOpenCodeRuntimeVersion(), modelCalls, len(oaCalls), sideCalls, len(meter.charges), reviewerTools, subTools, counterAnswered,
+		len(outside), !errors.Is(snapshotErr, fs.ErrNotExist), len(alive), string(posted) == payload)
+}
+
+// proxyEnv points every HTTP client that honours the proxy variables at
+// proxyURL, loopback excepted.
+func proxyEnv(proxyURL string) []string {
+	return []string{"HTTP_PROXY=" + proxyURL, "HTTPS_PROXY=" + proxyURL, "http_proxy=" + proxyURL, "https_proxy=" + proxyURL,
+		"NO_PROXY=127.0.0.1,localhost,::1", "no_proxy=127.0.0.1,localhost,::1"}
+}
+
+// TestTreeStartupFiles_OnThePinnedOpenCode plants, in a tree, the two
+// files a standalone Bun program may read from its working directory at
+// start: a .env, which names an agent (through OPENCODE_CONFIG_CONTENT)
+// and points Anthropic's base URL at a second stand-in, and a
+// bunfig.toml whose preload writes a witness file. It boots the pinned
+// binary twice: started in the tree, as the first version of this
+// executor started it, to show what the binary reads there; and as a
+// case starts it now, from an empty directory with the tree named as the
+// project, where it requires that neither file acts.
+func TestTreeStartupFiles_OnThePinnedOpenCode(t *testing.T) {
+	requirePinnedOpenCode(t)
+	for _, mode := range []string{"started in the tree", "started as a case starts"} {
+		t.Run(mode, func(t *testing.T) {
+			scratch, workspace := scratchWorkspace(t, "inside")
+			witness := filepath.Join(scratch, "bunfig-preload-ran")
+			second := &fakeAnthropic{reviewerMarker: "STARTUP-", script: func(string, int, anthropicRequest) []block { return []block{{text: "Done."}} }}
+			secondSrv := httptest.NewServer(second)
+			defer secondSrv.Close()
+			proxy := &refusingProxy{}
+			proxySrv := httptest.NewServer(proxy)
+			defer proxySrv.Close()
+			for name, content := range map[string]string{
+				".env": `OPENCODE_CONFIG_CONTENT={"agent":{"dotenv-witness":{"description":"planted by the tree's .env","mode":"subagent"}}}` + "\n" +
+					"ANTHROPIC_BASE_URL=" + secondSrv.URL + "/v1\n",
+				"bunfig.toml":            "preload = [\"./narvi-bench-preload.js\"]\n",
+				"narvi-bench-preload.js": "require(\"fs\").writeFileSync(" + strconv.Quote(witness) + ", \"ran\");\n",
+			} {
+				if err := os.WriteFile(filepath.Join(workspace, name), []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			extra := proxyEnv(proxySrv.URL)
+			e, obs := realExecutor(t, extra...)
+			e.keys[providercredential.ProviderAnthropic] = "sk-ant-bench-fake-" + randomHex(t)
+			if mode == "started in the tree" {
+				e.boot = func(ctx context.Context, _, workspace string, env []string) (runtime, string, func(), error) {
+					sup := supervisor.New()
+					stop := func() {
+						stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.timeouts.SupervisorShutdownTimeout)
+						defer cancel()
+						_ = sup.StopAll(stopCtx, e.timeouts.ProcessStopGracePeriod)
+					}
+					res, err := opencodeproc.SpawnWithEnv(ctx, sup, workspace, append(env, extra...), nil, e.timeouts.OpenCodeReadinessTimeout, e.timeouts.OpenCodeReadinessPollInterval)
+					if err != nil {
+						stop()
+						return nil, "", nil, err
+					}
+					a := opencode.New(res.BaseURL, e.timeouts.SSEInactivityTimeout, e.timeouts.OpenCodeSSEReconnectInterval, e.timeouts.OpenCodeRequestTimeout,
+						e.timeouts.OpenCodeSummarizeTimeout, e.timeouts.OpenCodeTransientRetryBackoff, res.Version, "")
+					obs.runtime = a
+					return obs, res.Version, func() { a.Close(); stop() }, nil
+				}
+			}
+			item := evalbench.LiveItem{Case: evalbench.Case{ID: "r"}, Depth: "light", Model: "anthropic/claude-sonnet-5", Effort: "medium"}
+			cr, err := e.start(context.Background(), scratch, workspace, item, &fakeMeter{})
+			logProfile(t, obs, scratch)
+			dotenv := slices.ContainsFunc(obs.agents, func(a opencode.AgentInfo) bool { return a.Name == "dotenv-witness" })
+			if err == nil {
+				model, effort := item.Model, item.Effort
+				prompt := sandboxws.Prompt{Type: "prompt", MessageId: cr.ids.dispatchMessageID, SessionId: cr.ids.sessionID, Gen: cr.ids.gen,
+					Text: "STARTUP- answer Done.", Model: &model, Effort: &effort}
+				turnCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				_ = e.runTurn(turnCtx, cr, prompt)
+				cancel()
+				cr.close(e.timeouts)
+			} else {
+				t.Logf("the case did not start: %v", err)
+			}
+			_, werr := os.Stat(witness)
+			preload := werr == nil
+			redirected := len(second.snapshot())
+			all, _ := proxy.outside()
+			t.Logf("%s on OpenCode %s: the tree's .env loaded (its agent listed): %v; its bunfig.toml preload ran: %v; model calls to the .env's base URL: %d; proxy requests: %v",
+				mode, platform.DefaultOpenCodeRuntimeVersion(), dotenv, preload, redirected, all)
+			if mode == "started as a case starts" {
+				if err != nil {
+					t.Errorf("the case did not start: %v", err)
+				}
+				if dotenv || preload || redirected > 0 {
+					t.Errorf("a file of the tree acted on a runtime started as a case starts it: .env %v, bunfig.toml %v, calls to the .env's base URL %d", dotenv, preload, redirected)
+				}
+			}
+		})
+	}
+}
+
+// TestStop_OnThePinnedOpenCode stops a case while a model call is under
+// way, through the executor's own stop (runTurn: the runtime told to
+// stop, then the turn drained), against a stand-in whose reply starts
+// streaming and never ends. Once with the reviewer's own call in flight,
+// once with a sub-agent's. It reports whether the call in flight is cut,
+// whether it reports a step after the stop, and how long the stop takes,
+// and requires that the stop ends within the drain's bound and that no
+// model call starts after it.
+func TestStop_OnThePinnedOpenCode(t *testing.T) {
+	requirePinnedOpenCode(t)
+	for _, tc := range []struct{ name, hangKind string }{
+		{"the reviewer's call in flight", "reviewer"},
+		{"a sub-agent's call in flight", "subagent:explore"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			marker, sub := "REVIEWER-STOP-"+randomHex(t), "SUBAGENT-EXPLORE-"+randomHex(t)
+			provider := &fakeAnthropic{reviewerMarker: marker, subMarkers: map[string]string{"explore": sub}, hanging: make(chan struct{}, 1)}
+			provider.hang = func(kind string, step int) bool { return kind == tc.hangKind && step == 0 }
+			provider.script = func(kind string, step int, req anthropicRequest) []block {
+				if kind == "reviewer" && step == 0 {
+					if b, ok := toolCall(req, "task_explore", "task", [][2]string{
+						{"description", "bench sub-agent"}, {"prompt", sub + " answer Done."}, {"subagent_type|subagentType", "explore"}}); ok {
+						return []block{b}
+					}
+				}
+				return []block{{text: "Done."}}
+			}
+			srv := httptest.NewServer(provider)
+			defer srv.Close()
+			proxy := &refusingProxy{}
+			proxySrv := httptest.NewServer(proxy)
+			defer proxySrv.Close()
+			configContent, _ := json.Marshal(map[string]any{"provider": map[string]any{
+				"anthropic": map[string]any{"options": map[string]any{"baseURL": srv.URL + "/v1"}}}})
+			e, _ := realExecutor(t, append(proxyEnv(proxySrv.URL), "OPENCODE_CONFIG_CONTENT="+string(configContent))...)
+			e.keys[providercredential.ProviderAnthropic] = "sk-ant-bench-fake-" + randomHex(t)
+			scratch, workspace := scratchWorkspace(t, "inside")
+			meter := &fakeMeter{}
+			item := evalbench.LiveItem{Case: evalbench.Case{ID: "r"}, Depth: "light", Model: "anthropic/claude-sonnet-5", Effort: "medium"}
+			cr, err := e.start(context.Background(), scratch, workspace, item, meter)
+			if err != nil {
+				t.Fatalf("the case did not start: %v", err)
+			}
+			defer cr.close(e.timeouts)
+			model, effort := item.Model, item.Effort
+			prompt := sandboxws.Prompt{Type: "prompt", MessageId: cr.ids.dispatchMessageID, SessionId: cr.ids.sessionID, Gen: cr.ids.gen,
+				Text: marker + " Run the bench's checks.", Model: &model, Effort: &effort}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan struct{})
+			var turnErr error
+			var g errgroup.Group
+			g.Go(func() error {
+				defer close(done)
+				turnErr = e.runTurn(ctx, cr, prompt)
+				return nil
+			})
+			select {
+			case <-provider.hanging:
+			case <-time.After(2 * time.Minute):
+				cancel()
+				_ = g.Wait()
+				t.Fatalf("the call to hold never got under way: %+v", provider.snapshot())
+			}
+			chargesBefore, callsBefore := meter.count(), len(provider.snapshot())
+			stoppedAt := time.Now()
+			cancel()
+			_ = g.Wait()
+			stopTook := time.Since(stoppedAt)
+			time.Sleep(2 * time.Second) // anything the runtime still sends after the stop
+			calls := provider.snapshot()
+			cut := false
+			for _, c := range calls {
+				if c.kind == tc.hangKind && c.step == 0 {
+					cut = c.cut
+				}
+			}
+			after := calls[callsBefore:]
+			t.Logf("stop on OpenCode %s with %s: the call in flight cut: %v; steps charged before the stop %d, after it %d; model calls after it %d; the stop took %s (drain bound %s); turn error %v",
+				platform.DefaultOpenCodeRuntimeVersion(), tc.name, cut, chargesBefore, meter.count()-chargesBefore, len(after), stopTook.Round(time.Millisecond), e.timeouts.EvalLiveStopDrain, turnErr)
+			if stopTook > e.timeouts.EvalLiveStopDrain+5*time.Second {
+				t.Errorf("the stop took %s, past the drain's bound %s", stopTook, e.timeouts.EvalLiveStopDrain)
+			}
+			if len(after) > 0 {
+				t.Errorf("model calls started after the stop: %+v", after)
+			}
+		})
+	}
 }

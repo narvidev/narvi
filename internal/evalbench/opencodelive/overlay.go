@@ -67,9 +67,11 @@ const ToolInputSchema = `{"type":"object","properties":{` +
 // the read-only profile, at the top level and by name for each review
 // sub-agent and each of OpenCode's own agents: every permission denied,
 // then AllowedTools allowed (less what production withholds from the
-// agent), and DeniedTools named off; no language server, no formatter;
-// the bench's MCP server at mcpURL as the only one; and smallModel as the
-// model OpenCode's own side calls (session titles) use, so they run on a
+// agent, and the bench's tool from one production gives no shell), and
+// DeniedTools named off; no language server, no formatter, no snapshot
+// of the workspace; the bench's MCP server at mcpURL as the only one;
+// and smallModel as the model a side call OpenCode makes would run on
+// (a case's session is created with a title, so none writes one), a
 // model the target names rather than one it does not price.
 func Overlay(counterReviewer, smallModel, mcpURL string) ([]byte, error) {
 	merged, err := opencode.MergeReviewSubAgentsConfig(nil, counterReviewer)
@@ -108,6 +110,7 @@ func Overlay(counterReviewer, smallModel, mcpURL string) ([]byte, error) {
 	doc["small_model"] = smallModel
 	doc["lsp"] = false
 	doc["formatter"] = false
+	doc["snapshot"] = false
 	return json.MarshalIndent(doc, "", "  ")
 }
 
@@ -138,6 +141,11 @@ func readOnly(obj map[string]any) {
 		perm = map[string]any{}
 	}
 	perm["*"] = "deny"
+	// The bench's tool makes the requests a shell would: an agent
+	// production gives no shell (fact-check) gets no tool either.
+	if withheld["bash"] {
+		withheld[BenchToolID] = true
+	}
 	for _, t := range AllowedTools {
 		if !withheld[t] {
 			perm[t] = "allow"

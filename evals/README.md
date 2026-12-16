@@ -18,6 +18,8 @@ recorded results and its baselines; `cmd/narvi-eval` runs it, `internal/evalbenc
   model, effort and runtime, one case at a time in case-id order, under a spend ceiling it is always
   given (no default; above zero, at most 25 USD), and stores its outputs as the next recorded set. It
   is the only source of a quality result.
+  What a run spends is what the runtime reports, step by step; a model call a stop cuts short may
+  report no step, so the provider's own usage bounds a run's spend from above.
 
 ## Files
 

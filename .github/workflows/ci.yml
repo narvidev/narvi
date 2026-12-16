@@ -595,6 +595,20 @@ jobs:
       - name: Test (integration, group ${{ matrix.group }})
         run: make test-integration-group-${{ matrix.group }}
 
+      # The review bench's turn on the pinned OpenCode again, in a network
+      # namespace that holds loopback alone: a host the runtime would
+      # reach without the test's proxy now fails, so "no host but
+      # loopback" holds for every client of the runtime, not only for
+      # those that honour the proxy variables.
+      - name: Test a live review turn with no network but loopback
+        if: matrix.group == 3
+        run: |
+          set -euo pipefail
+          go test -c -tags=integration -race -o "$RUNNER_TEMP/opencodelive.test" ./internal/evalbench/opencodelive
+          NETNS_PATH="$PATH" sudo --preserve-env=NETNS_PATH,HOME,CI unshare --net -- sh -c \
+            'ip link set lo up && export PATH="$NETNS_PATH" && exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups "$0" -test.run "^TestReviewTurn_OnThePinnedOpenCode$" -test.v -test.count=1' \
+            "$RUNNER_TEMP/opencodelive.test"
+
   # test-integration-postgres-floor runs the suites that exercise what
   # differs between Postgres versions on the oldest server the control
   # plane boots against (platform.MinPostgresServerVersionNum), where

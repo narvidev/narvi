@@ -7,7 +7,7 @@
     "instruction-no-description": "sha256:160a5ed8fdb306feb979a4f1f89f0949f8e36bef66f01c64f37eca860e6008e6",
     "instruction-not-fetched": "sha256:497f22eb03af63ffcdf2793545682d66b98eed71605473159f661b7ea8cc4240",
     "instruction-truncated": "sha256:eaa0d28fd1f856f72be12d7eff226a9e956f53c3ee08fd94ee8e794e97d9fcdd",
-    "live-opencode-profile": "sha256:74185efd1d7d4db3a9026ffe27e1edec32106838d9125ff07a8d813985f29931",
+    "live-opencode-profile": "sha256:e6714b5d1e55549da3c2278ed80394bf955002bdf79c2a05ab214bda8cc0e872",
     "prior-decisions": "sha256:ea57c3141de490a6d29fd4c3236ec3f25b0314fb98b6d0ea9aeb0ad467d350c7",
     "rereview-automatic": "sha256:341098751b1c9a638e1e072af027c5c28de70a90b6934c8185a382e32bddfc3d",
     "rereview-label": "sha256:925e4225ee45192010c1890f449ed26b80f23aa48773520209a140364b4f90e5",
@@ -15,5 +15,5 @@
     "subagents": "sha256:e1abc112cabc860f393ca52af23bc7ba02d7588e58d0493063b1d0b6de4a5278",
     "subagents-default-counter-reviewer": "sha256:9aa4c3124807eabb33628e27aa69852c2d05acd531be74c214a191000031e034"
   },
-  "combined": "sha256:862f2215db1457e0e2bb64954f06440a54732d92996c3ef4b077049e2a31a62c"
+  "combined": "sha256:f042f8edf5f0698add708845286314b996bebd504efc9473b9f4f2c540d078ac"
 }

@@ -86,8 +86,8 @@ func TestReadOnlyOverlay(t *testing.T) {
 		wantAllowed := AllowedTools
 		if name == review.FactCheckAgentName {
 			// Production gives fact-check no tool access: none of the
-			// reading tools, and no task.
-			wantAllowed = []string{"todowrite", "todoread", BenchToolID}
+			// reading tools, no task, and no shell, so no request tool.
+			wantAllowed = []string{"todowrite", "todoread"}
 		}
 		check("agent "+name, entry, wantAllowed)
 	}
@@ -100,8 +100,8 @@ func TestReadOnlyOverlay(t *testing.T) {
 			t.Errorf("the first permission map does not deny everything before its allows")
 		}
 	}
-	if doc["lsp"] != false || doc["formatter"] != false {
-		t.Errorf("lsp = %v, formatter = %v, want both false", doc["lsp"], doc["formatter"])
+	if doc["lsp"] != false || doc["formatter"] != false || doc["snapshot"] != false {
+		t.Errorf("lsp = %v, formatter = %v, snapshot = %v, want all false", doc["lsp"], doc["formatter"], doc["snapshot"])
 	}
 
 	mcp, _ := doc["mcp"].(map[string]any)

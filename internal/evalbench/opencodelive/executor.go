@@ -70,10 +70,16 @@ type runtime interface {
 	Paths(ctx context.Context) (opencode.RuntimePaths, error)
 }
 
-// bootFunc starts the runtime for one case, in workspace, with exactly
-// env, and returns it, the version it reports and the function that
-// stops it and everything it started.
-type bootFunc func(ctx context.Context, workspace string, env []string) (rt runtime, version string, stop func(), err error)
+// bootFunc starts the runtime for one case from runDir, an empty
+// directory outside the case's tree, with workspace as its project and
+// exactly env, and returns it, the version it reports and the function
+// that stops it and everything it started.
+type bootFunc func(ctx context.Context, runDir, workspace string, env []string) (rt runtime, version string, stop func(), err error)
+
+// sessionTitle is the title every case's session is created with, so
+// OpenCode never calls a model to write one: that call would report no
+// step, and the meter would never see it.
+const sessionTitle = "Narvi review bench case"
 
 // Executor runs a review case live on OpenCode, read-only (the
 // evalbench.Executor for runtime opencode). Per case it exports the
@@ -196,10 +202,17 @@ func (e *Executor) Secrets() [][]byte {
 // install fails at once and reaches no package registry.
 var registryEnv = []string{"BUN_CONFIG_REGISTRY", "NPM_CONFIG_REGISTRY", "npm_config_registry"}
 
+// gitEnv is how every git the runtime runs reads its configuration: no
+// system file, an empty global one. The workspace is a repository's
+// root, and OpenCode may run git there; a filter the runner's own git
+// configuration names must never run on a case's tree.
+var gitEnv = []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
+
 // caseEnv is the whole environment OpenCode runs a case with: PATH (its
 // absolute entries outside the case's scratch directory, cleanPath), an
 // isolated HOME and XDG directories under the scratch directory, TMPDIR
-// there too, the five OPENCODE_DISABLE_* switches, the package registry
+// there too, the five OPENCODE_DISABLE_* switches, git's configuration
+// (gitEnv), the package registry
 // pointed at registry (registryEnv), and each key under the variable
 // OpenCode reads. Nothing else from the job's environment reaches it: no
 // GITHUB_TOKEN, no LIVE_* name.
@@ -214,6 +227,7 @@ func caseEnv(path, scratch, home, tmp, registry string, keys map[providercredent
 		"XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"),
 	}
 	env = append(env, disableSwitches...)
+	env = append(env, gitEnv...)
 	for _, name := range registryEnv {
 		env = append(env, name+"="+registry)
 	}
@@ -405,13 +419,13 @@ func (e *Executor) start(ctx context.Context, scratch, workspace string, item ev
 	if err := os.WriteFile(filepath.Join(workspace, "opencode.json"), overlay, 0o644); err != nil {
 		return cr, fmt.Errorf("opencodelive: write the overlay: %w", err)
 	}
-	home, tmp := filepath.Join(scratch, "home"), filepath.Join(scratch, "tmp")
-	for _, d := range []string{home, tmp} {
+	home, tmp, runDir := filepath.Join(scratch, "home"), filepath.Join(scratch, "tmp"), filepath.Join(scratch, "run")
+	for _, d := range []string{home, tmp, runDir} {
 		if err := os.Mkdir(d, 0o700); err != nil {
 			return cr, fmt.Errorf("opencodelive: %w", err)
 		}
 	}
-	rt, got, stop, err := e.boot(ctx, workspace, caseEnv(e.path, scratch, home, tmp, "http://"+recLn.Addr().String()+registryPath, e.keys))
+	rt, got, stop, err := e.boot(ctx, runDir, workspace, caseEnv(e.path, scratch, home, tmp, "http://"+recLn.Addr().String()+registryPath, e.keys))
 	if err != nil {
 		return cr, fmt.Errorf("opencodelive: boot OpenCode: %w", err)
 	}
@@ -473,14 +487,10 @@ func (cr *caseRun) close(t platform.Timeouts) {
 	}
 }
 
-// review runs the case's turn: production's prompt for the case, its
-// placeholders filled with the recorder's values, sent with the item's
-// model and effort. On the context's end (a stop, the case's deadline)
-// the runtime is told to stop, and the turn gets EvalLiveStopDrain to
-// end: it runs under a context of its own, so the steps the runtime
-// reports as it stops still reach the meter (spent after the stop), and
-// is cut only past that bound. It returns what the reviewer posted and
-// the passes once the turn has ended and everything is stopped.
+// review runs the case's turn (runTurn): production's prompt for the
+// case, its placeholders filled with the recorder's values, sent with the
+// item's model and effort. It returns what the reviewer posted and the
+// passes once the turn has ended and everything is stopped.
 func (e *Executor) review(ctx context.Context, scratch, workspace string, item evalbench.LiveItem, diff string, meter evalbench.StepMeter) (evalbench.Execution, error) {
 	cr, err := e.start(ctx, scratch, workspace, item, meter)
 	if err != nil {
@@ -495,14 +505,40 @@ func (e *Executor) review(ctx context.Context, scratch, workspace string, item e
 	prompt := sandboxws.Prompt{Type: "prompt", MessageId: cr.ids.dispatchMessageID, SessionId: cr.ids.sessionID, Gen: cr.ids.gen,
 		Text: text, Model: &model, Effort: &effort}
 
+	turnErr := e.runTurn(ctx, cr, prompt)
+	exec := evalbench.Execution{Verdict: cr.recorder.payload(), Passes: cr.collector.passes(), Started: cr.collector.started()}
+	if turnErr != nil {
+		return exec, fmt.Errorf("opencodelive: the turn: %w", turnErr)
+	}
+	return exec, nil
+}
+
+// runTurn runs prompt as the case's turn and returns once it has ended.
+// A turn does not start once ctx has ended, and one whose session is
+// resolved after ctx ended is cut before its prompt is sent: the runtime
+// can only be told to stop once it holds a session. When ctx ends during
+// the turn, the runtime is told to stop and the turn gets
+// EvalLiveStopDrain to end, under a context of its own so the steps it
+// reports as it stops still reach the meter; past that bound it is cut.
+// The returned error is the turn's own; one that follows ctx's end is
+// not the bench's failure.
+func (e *Executor) runTurn(ctx context.Context, cr *caseRun, prompt sandboxws.Prompt) error {
+	if ctx.Err() != nil {
+		return nil
+	}
 	turnCtx, cancelTurn := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelTurn()
+	onSession := func(string) {
+		if ctx.Err() != nil {
+			cancelTurn()
+		}
+	}
 	turnDone := make(chan struct{})
 	var turnErr error
 	g, gctx := errgroup.WithContext(turnCtx)
 	g.Go(func() error {
 		defer close(turnDone)
-		_, turnErr = cr.rt.StartTurn(gctx, prompt, cr.collector.sink, nil)
+		_, turnErr = cr.rt.StartTurn(gctx, prompt, cr.collector.sink, onSession)
 		return nil
 	})
 	g.Go(func() error {
@@ -522,12 +558,10 @@ func (e *Executor) review(ctx context.Context, scratch, workspace string, item e
 		return nil
 	})
 	_ = g.Wait()
-
-	exec := evalbench.Execution{Verdict: cr.recorder.payload(), Passes: cr.collector.passes(), Started: cr.collector.started()}
-	if turnErr != nil && ctx.Err() == nil {
-		return exec, fmt.Errorf("opencodelive: the turn: %w", turnErr)
+	if ctx.Err() != nil {
+		return nil
 	}
-	return exec, nil
+	return turnErr
 }
 
 // sleep waits d, or until ctx ends.
@@ -561,9 +595,12 @@ func removeAll(dir string) error {
 	return nil
 }
 
-// bootOpenCode starts `opencode serve` in workspace with exactly env and
-// connects the adapter to it.
-func (e *Executor) bootOpenCode(ctx context.Context, workspace string, env []string) (runtime, string, func(), error) {
+// bootOpenCode starts `opencode serve` in runDir with exactly env, and
+// connects the adapter to it with workspace as the project every request
+// names: the runtime reads nothing from the case's tree at start (a
+// standalone Bun binary may load a .env or a bunfig.toml from its working
+// directory), and every session is created with sessionTitle.
+func (e *Executor) bootOpenCode(ctx context.Context, runDir, workspace string, env []string) (runtime, string, func(), error) {
 	sup := supervisor.New()
 	stopProcess := func() {
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.timeouts.SupervisorShutdownTimeout)
@@ -571,7 +608,7 @@ func (e *Executor) bootOpenCode(ctx context.Context, workspace string, env []str
 		_ = sup.StopAll(stopCtx, e.timeouts.ProcessStopGracePeriod)
 	}
 	stderr := &tailBuffer{}
-	res, err := opencodeproc.SpawnWithEnv(ctx, sup, workspace, env, stderr, e.timeouts.OpenCodeReadinessTimeout, e.timeouts.OpenCodeReadinessPollInterval)
+	res, err := opencodeproc.SpawnWithEnv(ctx, sup, runDir, env, stderr, e.timeouts.OpenCodeReadinessTimeout, e.timeouts.OpenCodeReadinessPollInterval)
 	if err != nil {
 		stopProcess()
 		if tail := stderr.String(); tail != "" {
@@ -579,8 +616,9 @@ func (e *Executor) bootOpenCode(ctx context.Context, workspace string, env []str
 		}
 		return nil, "", nil, err
 	}
-	a := opencode.New(res.BaseURL, e.timeouts.SSEInactivityTimeout, e.timeouts.OpenCodeSSEReconnectInterval, e.timeouts.OpenCodeRequestTimeout,
-		e.timeouts.OpenCodeSummarizeTimeout, e.timeouts.OpenCodeTransientRetryBackoff, res.Version, "")
+	a := opencode.NewWithOptions(res.BaseURL, e.timeouts.SSEInactivityTimeout, e.timeouts.OpenCodeSSEReconnectInterval, e.timeouts.OpenCodeRequestTimeout,
+		e.timeouts.OpenCodeSummarizeTimeout, e.timeouts.OpenCodeTransientRetryBackoff, res.Version, "",
+		opencode.Options{Directory: workspace, SessionTitle: sessionTitle})
 	return a, res.Version, func() { a.Close(); stopProcess() }, nil
 }
 

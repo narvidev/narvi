@@ -65,6 +65,13 @@ type fakeMeter struct {
 	cancel  context.CancelFunc
 }
 
+// count is how many steps were charged.
+func (m *fakeMeter) count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.charges)
+}
+
 func (m *fakeMeter) Charge(input, output int, usd *float64) evallive.Decision {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -99,12 +106,23 @@ type standIn struct {
 	session   *mcp.ClientSession
 	stopOnce  sync.Once
 	stopCh    chan struct{}
+	// runDir is where the runtime was started; runDirEntries what it
+	// held then.
+	runDir        string
+	runDirEntries int
+	// afterCheck and beforeSession, when set, run once the profile check
+	// has read the MCP servers and as a turn resolves its session.
+	afterCheck    func()
+	beforeSession func()
+	turnCalls     int
 }
 
-func (s *standIn) boot(_ context.Context, workspace string, env []string) (runtime, string, func(), error) {
+func (s *standIn) boot(_ context.Context, runDir, workspace string, env []string) (runtime, string, func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.workspace, s.env = workspace, env
+	s.workspace, s.env, s.runDir = workspace, env, runDir
+	entries, _ := os.ReadDir(runDir)
+	s.runDirEntries = len(entries)
 	_ = filepath.WalkDir(workspace, func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
@@ -198,10 +216,27 @@ func (s *standIn) MCPServers(ctx context.Context) (map[string]opencode.MCPServer
 	if err != nil || len(tools.Tools) != 1 || tools.Tools[0].Name != ToolName {
 		return map[string]opencode.MCPServerStatus{MCPServerName: {Status: "failed"}}, nil
 	}
+	if s.afterCheck != nil {
+		s.afterCheck()
+	}
 	return map[string]opencode.MCPServerStatus{MCPServerName: {Status: "connected"}}, nil
 }
 
-func (s *standIn) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink ports.EventSink, _ ports.ConversationIDReporter) (string, error) {
+// StartTurn resolves its session, reports it, and posts the prompt only
+// while its context lives, as the adapter does.
+func (s *standIn) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink ports.EventSink, onSession ports.ConversationIDReporter) (string, error) {
+	s.mu.Lock()
+	s.turnCalls++
+	s.mu.Unlock()
+	if s.beforeSession != nil {
+		s.beforeSession()
+	}
+	if onSession != nil {
+		onSession("conversation")
+	}
+	if ctx.Err() != nil {
+		return "conversation", ctx.Err()
+	}
 	s.mu.Lock()
 	s.prompts = append(s.prompts, cmd)
 	s.mu.Unlock()
@@ -211,7 +246,12 @@ func (s *standIn) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink port
 	return "conversation", s.script(ctx, s, cmd, sink)
 }
 
-func (s *standIn) Stop(context.Context, sandboxws.Stop) error {
+// Stop is the adapter's abort: a request that a context already ended
+// never sends.
+func (s *standIn) Stop(ctx context.Context, _ sandboxws.Stop) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	ch := s.stopSignal()
 	s.mu.Lock()
 	s.stops++
@@ -303,7 +343,7 @@ func newTestExecutor(t *testing.T, s *standIn) *Executor {
 		}
 		e.boot = s.boot
 	} else {
-		e.boot = func(context.Context, string, []string) (runtime, string, func(), error) {
+		e.boot = func(context.Context, string, string, []string) (runtime, string, func(), error) {
 			t.Error("the runtime was booted")
 			return nil, "", nil, errors.New("not booted")
 		}
@@ -431,6 +471,7 @@ func TestOpenCodeExecutor_WithAStandIn(t *testing.T) {
 			"OPENAI_API_KEY=" + openaiKey,
 			"OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_DEFAULT_PLUGINS=1", "OPENCODE_DISABLE_LSP_DOWNLOAD=1",
 			"OPENCODE_DISABLE_MODELS_FETCH=1", "OPENCODE_DISABLE_SHARE=1",
+			"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
 			"PATH=" + cleanPath(e.path, ""), "TMPDIR=" + filepath.Join(scratch, "tmp"),
 			"XDG_CACHE_HOME=" + filepath.Join(home, ".cache"), "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"),
 			"XDG_DATA_HOME=" + filepath.Join(home, ".local", "share"), "XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"),
@@ -446,6 +487,9 @@ func TestOpenCodeExecutor_WithAStandIn(t *testing.T) {
 		}
 		if !reflect.DeepEqual(s.env, want) {
 			t.Errorf("the runtime's environment\n%q\nwant exactly\n%q", s.env, want)
+		}
+		if s.runDir != filepath.Join(scratch, "run") || s.runDirEntries != 0 {
+			t.Errorf("the runtime started in %q holding %d entries, want the empty %s outside the tree", s.runDir, s.runDirEntries, filepath.Join(scratch, "run"))
 		}
 		if got := []string{"a/b.go", "opencode.json"}; !reflect.DeepEqual(s.files, got) || !s.gitRoot {
 			t.Errorf("the workspace held %v (a repository's root: %v), want the export and the overlay at the root of a repository", s.files, s.gitRoot)
@@ -475,13 +519,18 @@ func TestOpenCodeExecutor_WithAStandIn(t *testing.T) {
 			case <-turnCtx.Done():
 				return turnCtx.Err()
 			}
-			// The step in flight when the runtime was told to stop ends,
-			// and the turn with it.
+			// The step in flight when the runtime was told to stop ends a
+			// little later, and the turn with it, if the turn still lives.
+			time.Sleep(30 * time.Millisecond)
+			if turnCtx.Err() != nil {
+				return turnCtx.Err()
+			}
 			sink(ports.AgentEvent{Payload: step("", 0.25)})
 			sink(ports.AgentEvent{Payload: sandboxws.ExecutionComplete{Type: "execution_complete", Outcome: "cancelled"}})
 			return nil
 		}}
 		e := newTestExecutor(t, s)
+		e.timeouts.EvalLiveStopDrain = 2 * time.Second
 		meter := &fakeMeter{stopAt: 1, cancel: cancel}
 		exec, err := e.Execute(ctx, lightItem(), meter)
 		if err != nil {
@@ -490,7 +539,7 @@ func TestOpenCodeExecutor_WithAStandIn(t *testing.T) {
 		if !exec.Started || exec.Verdict != nil {
 			t.Errorf("execution %+v, want started with no verdict", exec)
 		}
-		if len(meter.charges) != 2 || *meter.charges[1].usd != 0.25 {
+		if meter.count() != 2 || *meter.charges[1].usd != 0.25 {
 			t.Errorf("charges %+v, want the step reported after the stop too", meter.charges)
 		}
 		if s.stops != 1 || !s.stopped {
@@ -529,6 +578,28 @@ func TestOpenCodeExecutor_WithAStandIn(t *testing.T) {
 		_ = g.Wait()
 		if err != nil || !exec.Started || s.stops != 1 || !s.stopped {
 			t.Errorf("Execute = %+v, %v; stops %d, stopped %v", exec, err, s.stops, s.stopped)
+		}
+	})
+
+	t.Run("a case stopped before its turn starts sends no prompt", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		s := &standIn{afterCheck: cancel}
+		e := newTestExecutor(t, s)
+		exec, err := e.Execute(ctx, lightItem(), &fakeMeter{})
+		if err != nil || exec.Started || s.turnCalls != 0 || len(s.prompts) != 0 {
+			t.Errorf("Execute = %+v, %v; turns %d, prompts %d; want no turn", exec, err, s.turnCalls, len(s.prompts))
+		}
+	})
+
+	t.Run("a case stopped before its session is known is cut before its prompt", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		s := &standIn{beforeSession: cancel}
+		e := newTestExecutor(t, s)
+		exec, err := e.Execute(ctx, lightItem(), &fakeMeter{})
+		if err != nil || exec.Started || s.turnCalls != 1 || len(s.prompts) != 0 {
+			t.Errorf("Execute = %+v, %v; turns %d, prompts %d; want the turn cut before its prompt", exec, err, s.turnCalls, len(s.prompts))
 		}
 	})
 
