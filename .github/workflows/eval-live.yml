@@ -1,0 +1,195 @@
+# eval-live: the review bench's live run (evals/README.md, technical plan
+# §21.5 and §46.7, docs/DECISIONS.md). Advisory: never a required check.
+# It runs every case of the bench (or those `cases` names) live on the
+# runtime evals/target.json names, one at a time, under a spend ceiling,
+# and keeps what each reviewer posted as the next recorded set: on this
+# build, each review case runs read-only on the pinned OpenCode, its
+# verdict caught on loopback (internal/evalbench/opencodelive), nothing
+# posted anywhere. Started by the eval-live label on a pull request from
+# this repository, or by hand; never for a fork's pull request, never on
+# pull_request_target. Without both keys the job says so and passes.
+#
+# What it leaves: the report on the job's summary, and the run's directory
+# (the set and the report) as the eval-live-set artifact, which `make
+# eval-live-import RUN=<id>` takes into evals/recorded/ for a person to
+# commit, and which CI's eval-recorded job checks a committed live set
+# against. It posts no comment, changes no label (remove and add eval-live
+# again to run again) and pushes nothing. Its job fails only when the bench
+# itself fails (a refused request, the executor failing on every case, a
+# credential in an output), never on a regression.
+name: eval-live
+
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      ceiling-usd:
+        description: "Spend ceiling in US dollars, above 0 and at most 25, at most six decimals (empty: 10)"
+        required: false
+        default: "10"
+      cases:
+        description: "Comma-separated case ids to run (empty: every case)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+# One live run in the repository at a time, never cancelled once it has
+# started spending: GitHub keeps one run pending per group, and a newer
+# one replaces it before it starts. A labeled event this workflow does not
+# run on (another label, or a fork's pull request) gets a group of its
+# own, so it neither waits behind a live run nor replaces one pending.
+concurrency:
+  group: >-
+    ${{ (github.event_name == 'workflow_dispatch' ||
+    (github.event.label.name == 'eval-live' &&
+    github.event.pull_request.head.repo.full_name == github.repository))
+    && 'eval-live' || format('eval-live-not-run-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  eval-live:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.label.name == 'eval-live' &&
+      github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    # Above the run's own deadline (platform.EvalLiveRunDeadline, 320
+    # minutes), with time to write the set and upload it; a test holds the
+    # margin.
+    timeout-minutes: 350
+    steps:
+      # The provider keys are CI secrets, named here and in the live run
+      # step alone (the same two pi-live.yml uses).
+      - name: Check for the provider keys
+        id: keys
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.LIVE_ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.LIVE_OPENAI_API_KEY }}
+        run: |
+          if [ -n "$ANTHROPIC_API_KEY" ] && [ -n "$OPENAI_API_KEY" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::LIVE_ANTHROPIC_API_KEY or LIVE_OPENAI_API_KEY is not set: no live run ran."
+          fi
+
+      # The commit measured: the pull request's head for a label, the
+      # branch's head for a dispatch. The full history, since each case is
+      # a commit pair read with git.
+      - name: Checkout
+        if: steps.keys.outputs.present == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # As the checks job does before make eval-triage: a case's commits
+      # only on a pull request's branch are reached through its ref (the
+      # repository is public: no credential needed).
+      - name: Fetch every case's commits
+        if: steps.keys.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          for ref in $(jq -r '.fetchRef' evals/cases/*.json | sort -u | grep '^refs/pull/' || true); do
+            git fetch --no-tags --quiet origin "+$ref:refs/bench/${ref#refs/}"
+          done
+
+      - name: Set up Go
+        if: steps.keys.outputs.present == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # The runtime's host is the one CI's integration leg gives the tests
+      # on the pinned binary: the pinned Node, OpenCode at its pin, ripgrep
+      # on an absolute PATH entry (the executor refuses a run without it),
+      # and nothing written into the runner's own OpenCode configuration,
+      # since each case runs under a home of its own.
+      - name: Read the pinned Node version
+        if: steps.keys.outputs.present == 'true'
+        id: pinned-node
+        run: |
+          set -euo pipefail
+          version="$(jq -er '.engines.node | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' piruntime/package.json)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node
+        if: steps.keys.outputs.present == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.pinned-node.outputs.version }}
+
+      - name: Install OpenCode
+        if: steps.keys.outputs.present == 'true'
+        run: npm install -g --allow-scripts=opencode-ai opencode-ai@1.17.15
+
+      - name: Install ripgrep
+        if: steps.keys.outputs.present == 'true'
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ripgrep && rg --version
+
+      # The set is stamped from the committed evals/prompt-hashes.json and
+      # evals/target.json: a head where either is stale stamps nothing.
+      - name: Check the prompts' hashes and the target
+        if: steps.keys.outputs.present == 'true'
+        run: go test -count=1 -run '^(TestPromptHashes|TestTarget_PinsTheRuntimeVersion)$' ./internal/evalbench
+
+      - name: Build narvi-eval
+        if: steps.keys.outputs.present == 'true'
+        run: go build -o "$RUNNER_TEMP/narvi-eval" ./cmd/narvi-eval
+
+      # The keys reach this step's environment alone, and narvi-eval runs
+      # with nothing else of the job's but PATH and HOME; OpenCode then gets
+      # an environment built from nothing (internal/evalbench/opencodelive).
+      # The inputs travel through the environment, never into the script.
+      - name: Live run
+        if: steps.keys.outputs.present == 'true'
+        env:
+          LIVE_ANTHROPIC_API_KEY: ${{ secrets.LIVE_ANTHROPIC_API_KEY }}
+          LIVE_OPENAI_API_KEY: ${{ secrets.LIVE_OPENAI_API_KEY }}
+          CEILING_USD: ${{ inputs.ceiling-usd || '10' }}
+          CASES: ${{ inputs.cases }}
+        run: |
+          set -euo pipefail
+          args=(live -root "$GITHUB_WORKSPACE" -out "$RUNNER_TEMP/eval-live" -ceiling-usd "$CEILING_USD"
+            -run-id "$GITHUB_RUN_ID" -run-attempt "$GITHUB_RUN_ATTEMPT" -head "$(git rev-parse HEAD)")
+          if [ -n "$CASES" ]; then
+            args+=(-cases "$CASES")
+          fi
+          env -i PATH="$PATH" HOME="$HOME" \
+            LIVE_ANTHROPIC_API_KEY="$LIVE_ANTHROPIC_API_KEY" LIVE_OPENAI_API_KEY="$LIVE_OPENAI_API_KEY" \
+            "$RUNNER_TEMP/narvi-eval" "${args[@]}"
+
+      - name: Report
+        if: ${{ always() && steps.keys.outputs.present == 'true' }}
+        id: report
+        run: |
+          set -euo pipefail
+          if [ -f "$RUNNER_TEMP/eval-live/report.md" ]; then
+            cat "$RUNNER_TEMP/eval-live/report.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The live run wrote no report: see the Live run step's log." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f "$RUNNER_TEMP/eval-live/recorded/set.json" ]; then
+            echo "set=true" >> "$GITHUB_OUTPUT"
+            {
+              echo
+              echo "Import the set into the pull request whose head this run measured: \`make eval-live-import RUN=$GITHUB_RUN_ID\`, then commit \`evals/recorded/\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # The set and the report, kept 90 days: a set is imported within that
+      # window. A re-run of this run replaces the artifact.
+      - name: Upload the set
+        if: ${{ always() && steps.keys.outputs.present == 'true' && steps.report.outputs.set == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eval-live-set
+          path: ${{ runner.temp }}/eval-live
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true

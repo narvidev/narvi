@@ -404,17 +404,24 @@ jobs:
   # evals/cases/ makes each changed case "not measured" and leaves an added
   # one "not run", the others still measured under a live set (under the
   # seed set nothing is measured either way); evals/recorded/ is a new
-  # recorded set, to check by hand while its "source: live" stays
-  # declarative, until the live workflow records its run id. HEAD is the
-  # pull request merged into its base, so HEAD^1..HEAD is exactly what the
-  # pull request changes; fetch-depth 2 reaches HEAD^1. The summary and the
-  # recorded run still run when a step before them fails. PR travels
-  # through an env var, never interpolated into the shell body, like
-  # commit-scope above.
+  # recorded set. HEAD is the pull request merged into its base, so
+  # HEAD^1..HEAD is exactly what the pull request changes; fetch-depth 2
+  # reaches HEAD^1. The summary and the recorded run still run when a step
+  # before them fails. PR travels through an env var, never interpolated
+  # into the shell body, like commit-scope above.
+  #
+  # A change to evals/recorded/ whose set's source is live is checked
+  # against the run that produced it (the provenance step below): GitHub's
+  # record of the eval-live run the set names must vouch for it (a run of
+  # .github/workflows/eval-live.yml, on this repository's own branches, on
+  # the commit the set names), and the set must be, byte for byte, the
+  # artifact that run uploaded. Reading another run's record and artifact
+  # is why this job, alone, holds actions: read.
   eval-recorded:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -489,7 +496,7 @@ jobs:
             fi
             if [ -n "$recordedChanged" ]; then
               if [ "$source" = live ]; then
-                echo "It changes the recorded set. Its \"source: live\" is declarative until the live workflow records its run id: check that these outputs come from a live run."
+                echo "It changes the recorded set, a live run's: the provenance step checks it against the run it names."
               else
                 echo "It changes the recorded set, a seed of hand-written payloads: nothing in it is measured."
               fi
@@ -504,6 +511,27 @@ jobs:
           if [ -n "$triageChanged$casesChanged$recordedChanged" ]; then
             echo "::notice title=Bench triage, cases or recorded set changed::Pull request #$PR changes internal/domain/reviewtriage/, evals/cases/ or evals/recorded/ (see the job's summary)."
           fi
+
+      # The provenance of a live set (above). The run id is read from the
+      # set, never from the event; gh downloads from this repository only.
+      - name: Check a live set against its run
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "$(git diff --name-only HEAD^1 HEAD -- evals/recorded)" ]; then
+            echo "evals/recorded/ is unchanged: nothing to check."
+            exit 0
+          fi
+          if [ "$(jq -r '.source' evals/recorded/set.json)" != live ]; then
+            echo "evals/recorded/ holds no live set: nothing to check."
+            exit 0
+          fi
+          run="$(jq -er '.live.runId | select(type == "number" and . > 0 and . == floor) | tostring | select(test("^[0-9]+$"))' evals/recorded/set.json)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" > "$RUNNER_TEMP/eval-live-run.json"
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n eval-live-set -D "$RUNNER_TEMP/eval-live-artifact"
+          "$RUNNER_TEMP/narvi-eval" live verify -artifact "$RUNNER_TEMP/eval-live-artifact" -set evals/recorded -run-json "$RUNNER_TEMP/eval-live-run.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Recorded run (no key, no network)
         if: ${{ !cancelled() }}
