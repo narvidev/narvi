@@ -325,6 +325,17 @@ func ripgrepDir(t *testing.T) string {
 	return dir
 }
 
+// notExecutableRipgrep is a directory holding a file named rg that is
+// not executable.
+func notExecutableRipgrep(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "rg"), []byte("not a program\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 // targetValues are the owner's target (evals/target.json).
 func targetValues() evalbench.CurrentValues {
 	return evalbench.CurrentValues{Stamp: evalscore.Stamp{
@@ -709,9 +720,22 @@ func TestPreflight(t *testing.T) {
 			env: map[string]string{"LIVE_ANTHROPIC_API_KEY": anthropicKey, "PATH": rg}},
 		{name: "no binary", env: keys, noBin: true, wantErr: "no OpenCode binary"},
 		{name: "no ripgrep", env: map[string]string{"LIVE_ANTHROPIC_API_KEY": anthropicKey, "LIVE_OPENAI_API_KEY": openaiKey, "PATH": t.TempDir()}, wantErr: "no ripgrep"},
+		{name: "an rg that is not executable", env: map[string]string{"LIVE_ANTHROPIC_API_KEY": anthropicKey, "LIVE_OPENAI_API_KEY": openaiKey, "PATH": notExecutableRipgrep(t)}, wantErr: "no ripgrep"},
 		{name: "a ripgrep only on a relative entry", env: map[string]string{"LIVE_ANTHROPIC_API_KEY": anthropicKey, "LIVE_OPENAI_API_KEY": openaiKey, "PATH": "rgdir"}, wantErr: "no ripgrep"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "a ripgrep only on a relative entry" {
+				// A real rg under the relative entry, from the working
+				// directory: only a lookup on the uncleaned PATH finds it.
+				dir := t.TempDir()
+				if err := os.MkdirAll(filepath.Join(dir, "rgdir"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "rgdir", "rg"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				t.Chdir(dir)
+			}
 			e := New("/repo", platform.DefaultTimeouts(), func(name string) string { return tc.env[name] })
 			e.lookPath = func() (string, error) {
 				if tc.noBin {
