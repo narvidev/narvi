@@ -1061,6 +1061,19 @@ func (r *Registry) HasGitHubOutbound() bool {
 	return r.githubOutbound != nil
 }
 
+// BaseImage is the base image reference this Registry's actors spawn and
+// restore from (RegistryOptions.SandboxBaseImage, or defaultBaseImage when
+// it was given none), for the same composition-root tests as
+// HasGitHubOutbound: a configured reference that never reaches the
+// actors would boot the placeholder and report its digest unknown, with
+// no warning, the configured reference naming one.
+func (r *Registry) BaseImage() string {
+	if r.sandboxBaseImage == "" {
+		return defaultBaseImage
+	}
+	return r.sandboxBaseImage
+}
+
 // HasGitHubOutboundSwitch reports whether this Registry's actors read
 // GitHub outbound's runtime off (RegistryOptions.Switches), for the same
 // composition-root tests as HasGitHubOutbound.

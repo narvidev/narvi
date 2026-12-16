@@ -434,6 +434,33 @@ func TestBuild_WarnsOnceForABaseImageWithoutDigest(t *testing.T) {
 	}
 }
 
+// TestBuild_HandsThePinnedBaseImageToTheRegistry proves a configured,
+// digest-pinned NARVI_SANDBOX_BASE_IMAGE reaches the session actors, whose
+// spawns hand it to the provider and state its digest (technical plan
+// §5.3), and that Build does not warn about it: a reference that names a
+// digest is the one case with nothing to say.
+func TestBuild_HandsThePinnedBaseImageToTheRegistry(t *testing.T) {
+	pinned := "registry.example/narvi/sandbox@sha256:" + strings.Repeat("5e", 32)
+	cfg, pool := loadGitHubIngressOff(t, "")
+	// As platform.Load reads it from NARVI_SANDBOX_BASE_IMAGE
+	// (TestLoadSandboxBaseImage); setRequiredEnv leaves it unset.
+	cfg.SandboxBaseImage = pinned
+	bootLog := captureInfoLog(t)
+
+	app, err := Build(context.Background(), cfg, pool)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if got := app.registry.BaseImage(); got != pinned {
+		t.Errorf("the session actor registry boots %q, want the configured %q", got, pinned)
+	}
+	for _, line := range bootLog.lines() {
+		if strings.Contains(fmt.Sprint(line["msg"]), "base image names no digest") {
+			t.Errorf("Build warned about a digest-pinned base image: %v", line)
+		}
+	}
+}
+
 // TestBuild_GitHubOutboundOnIngressOff proves the two axes are independent
 // in the direction the old bundling forbade: GitHub ingress off, GitHub
 // outbound on. Every GitHub outbound kind is registered -- the preview
