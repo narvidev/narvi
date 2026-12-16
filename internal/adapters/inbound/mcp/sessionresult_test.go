@@ -30,7 +30,7 @@ func TestResultOutputSchema_HasNoEvents(t *testing.T) {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	if want := []string{"SessionOutcome", "SessionOutcomeExcludedPullRequest", "SessionOutcomePullRequest", "SessionOutcomeReview", "SessionOutcomeVerdict"}; !reflect.DeepEqual(names, want) {
+	if want := []string{"SessionOutcome", "SessionOutcomeExcludedPullRequest", "SessionOutcomePullRequest", "SessionOutcomeReview", "SessionOutcomeVerdict", "ShippableBlocker"}; !reflect.DeepEqual(names, want) {
 		t.Fatalf("result output bundles $defs %v, want %v", names, want)
 	}
 	var walk func(path string, node any)

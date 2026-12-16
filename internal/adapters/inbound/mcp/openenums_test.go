@@ -31,6 +31,7 @@ const (
 	openSessionStatus     = "rest/v1/dtos.schema.json#/$defs/Session/properties/status"
 	openSessionSource     = "rest/v1/dtos.schema.json#/$defs/Session/properties/spawnSource"
 	openExcludedPRKind    = "rest/v1/dtos.schema.json#/$defs/SessionOutcomeExcludedPullRequest/properties/kind"
+	openBlockerInput      = "rest/v1/dtos.schema.json#/$defs/ShippableBlocker/properties/input"
 	openPlanStatus        = "rest/v1/dtos.schema.json#/$defs/Plan/properties/status"
 	openPlanActionStatus  = "rest/v1/dtos.schema.json#/$defs/PlanActionResponse/properties/status"
 	openCreateTurnStatus  = "rest/v1/dtos.schema.json#/$defs/CreateTurnResponse/properties/status"
@@ -104,7 +105,7 @@ var openEnumBodies = map[string]struct {
 			"sessionId": "` + openEnumTestSessionID + `",
 			"activity": "finished",
 			"lastRun": null,
-			"reviewScope": "produced",
+			"reviewScope": "reviewed",
 			"pullRequests": [],
 			"excludedPullRequests": [{
 				"kind": "shadow_suppressed",
@@ -113,11 +114,31 @@ var openEnumBodies = map[string]struct {
 				"createdAt": "2026-01-01T00:00:00Z",
 				"reason": "outbound writes to acme/repo were in shadow mode"
 			}],
-			"reviewedPullRequest": null,
+			"reviewedPullRequest": {
+				"repoFullName": "acme/repo",
+				"number": 7,
+				"review": {
+					"state": "assessed",
+					"verdict": {
+						"verdictId": "` + openEnumTestPlanID + `",
+						"attemptId": null,
+						"headSha": "0123456789abcdef0123456789abcdef01234567",
+						"riskLevel": "low",
+						"shippable": "needs_human",
+						"postedAt": "2026-01-01T00:00:00Z",
+						"context": {"baseRef": null, "baseSha": null, "policyVersion": 0, "ancestorChainLength": 0},
+						"whyLine": "Coverage is thin.",
+						"blockers": [{"input": "tests_coverage", "value": "insufficient", "level": "needs_human"}]
+					},
+					"supersededVerdict": null,
+					"freshness": {"state": "unconfirmed", "reason": "the verdict recorded no context"}
+				}
+			},
 			"suggestedDelaySeconds": 30
 		}`,
 		at: map[string]string{
-			"/excludedPullRequests/0/kind": openExcludedPRKind,
+			"/excludedPullRequests/0/kind":                         openExcludedPRKind,
+			"/reviewedPullRequest/review/verdict/blockers/0/input": openBlockerInput,
 		},
 	},
 	// The status and the wait (technical plan §43.20), on a session whose
