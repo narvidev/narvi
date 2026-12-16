@@ -71,6 +71,17 @@ type SessionConfig struct {
 	// Spawn generation (§3.2 fencing).
 	Gen int `json:"gen" yaml:"gen" mapstructure:"gen"`
 
+	// Technical plan §5.3, §6.4: the digest named by the image reference the control
+	// plane handed the provider for this gen (ports.CreateSpec.Image,
+	// "name@sha256:..."), which the agent reports as its fingerprint's and its
+	// ready's imageDigest. An image cannot carry its own digest, since a value
+	// written into it changes the digest it would name, so the control plane states
+	// it. Genuinely OPTIONAL: absent for a restore, since a snapshot is not the image
+	// it was spawned from, for a reference that names no digest (a tag, or a
+	// provider's own image id), and in every document an older control plane writes;
+	// the agent then reports 'unknown', never a guessed digest or the base image's.
+	ImageDigest *string `json:"imageDigest,omitempty,omitzero" yaml:"imageDigest,omitempty" mapstructure:"imageDigest,omitempty"`
+
 	// §14.1: the session's own Environment.path_scope, when one is attached -- the
 	// sparse-checkout glob patterns internal/sandboxagent/gitclone.CloneAll passes to
 	// `git sparse-checkout set` for each repo, immediately after that repo's own
@@ -495,6 +506,11 @@ func (j *SessionConfig) UnmarshalJSON(value []byte) error {
 	}
 	if v, ok := raw["docker"]; !ok || v == nil {
 		plain.Docker = false
+	}
+	if plain.ImageDigest != nil {
+		if matched, _ := regexp.MatchString(`^(sha256:[a-f0-9]{64}|sha512:[a-f0-9]{128})$`, string(*plain.ImageDigest)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "ImageDigest", `^(sha256:[a-f0-9]{64}|sha512:[a-f0-9]{128})$`)
+		}
 	}
 	if plain.Repos != nil && len(plain.Repos) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "repos", 1)

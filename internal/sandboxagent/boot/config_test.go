@@ -62,8 +62,6 @@ func TestLoad_InvalidBootMode(t *testing.T) {
 
 func TestLoad_DefaultsWhenOptionalVarsAbsent(t *testing.T) {
 	t.Setenv("NARVI_BOOT_MODE", "fresh")
-	t.Setenv("NARVI_AGENT_VERSION", "")
-	t.Setenv("NARVI_IMAGE_DIGEST", "")
 	t.Setenv("NARVI_WORKSPACE_DIR", "")
 	t.Setenv("NARVI_LOG_LEVEL", "")
 
@@ -91,8 +89,6 @@ func TestLoad_DefaultsWhenOptionalVarsAbsent(t *testing.T) {
 
 func TestLoad_AllVarsPresent(t *testing.T) {
 	t.Setenv("NARVI_BOOT_MODE", "repo_image")
-	t.Setenv("NARVI_AGENT_VERSION", "1.2.3")
-	t.Setenv("NARVI_IMAGE_DIGEST", "sha256:deadbeef")
 	t.Setenv("NARVI_WORKSPACE_DIR", "/custom/workspace")
 	t.Setenv("NARVI_LOG_LEVEL", "debug")
 
@@ -103,12 +99,6 @@ func TestLoad_AllVarsPresent(t *testing.T) {
 
 	if cfg.BootMode != sandboxboot.BootModeRepoImage {
 		t.Errorf("BootMode = %q, want %q", cfg.BootMode, sandboxboot.BootModeRepoImage)
-	}
-	if cfg.AgentVersion != "1.2.3" {
-		t.Errorf("AgentVersion = %q, want %q", cfg.AgentVersion, "1.2.3")
-	}
-	if cfg.ImageDigest != "sha256:deadbeef" {
-		t.Errorf("ImageDigest = %q, want %q", cfg.ImageDigest, "sha256:deadbeef")
 	}
 	if cfg.WorkspaceDir != "/custom/workspace" {
 		t.Errorf("WorkspaceDir = %q, want %q", cfg.WorkspaceDir, "/custom/workspace")

@@ -1944,10 +1944,13 @@ func (j *Push) UnmarshalJSON(value []byte) error {
 // First event on a fresh WS connection, once the agent is ready to receive
 // commands.
 type Ready struct {
-	// §12.2 item 1's own runtime-fingerprint gap (§5.3's own boot fingerprint,
-	// sandboxboot.BootFingerprint.AgentVersion): this gen's own sandbox-agent binary
-	// version. Always a real, non-empty string -- 'dev' when NARVI_AGENT_VERSION is
-	// unset (no build-time version-stamping pipeline exists yet), never omitted.
+	// §5.3's boot fingerprint (sandboxboot.BootFingerprint.AgentVersion), shown by
+	// §12.2 item 1's rail: this gen's sandbox-agent binary version, compiled into the
+	// binary by the image build (the commit it builds,
+	// deploy/sandbox-image/Dockerfile) and never read from the sandbox's environment.
+	// 'dev' for a binary built without that stamp, never omitted. The control plane
+	// decides nothing from it; a capability is advertised in capabilities, never
+	// inferred from a version (technical plan §3.3).
 	AgentVersion string `json:"agentVersion" yaml:"agentVersion" mapstructure:"agentVersion"`
 
 	// What this gen's sandbox-agent supports beyond the base protocol, sent on every
@@ -1959,11 +1962,12 @@ type Ready struct {
 	// Gen corresponds to the JSON schema field "gen".
 	Gen int `json:"gen" yaml:"gen" mapstructure:"gen"`
 
-	// §12.2 item 1's own runtime-fingerprint gap
-	// (sandboxboot.BootFingerprint.ImageDigest): this gen's own sandbox image digest.
-	// Always a real, non-empty string -- 'unknown' when NARVI_IMAGE_DIGEST is unset
-	// (a documented, honest gap: no mechanism yet injects it into a spawned sandbox),
-	// never omitted.
+	// §5.3's boot fingerprint (sandboxboot.BootFingerprint.ImageDigest), shown by
+	// §12.2 item 1's rail: the digest of the image this gen booted, as
+	// SESSION_CONFIG's imageDigest states it, the digest named by the image reference
+	// the control plane handed the provider. 'unknown' when SESSION_CONFIG states
+	// none: a restore, a reference that names no digest, or an older control plane.
+	// Never omitted, never read from the sandbox's environment.
 	ImageDigest string `json:"imageDigest" yaml:"imageDigest" mapstructure:"imageDigest"`
 
 	// Whole seconds, counted when this event was written, that the sandbox's provider

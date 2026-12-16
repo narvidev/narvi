@@ -446,13 +446,14 @@ func startSessionCommands(t *testing.T, fcp *fakeSnapshotCP, cfg boot.Config, lo
 // TestHandleSnapshot_ProvenanceIsWhatTheBinaryHolds pins technical plan
 // §35.5b's source of truth for a snapshot's provenance: what the minting
 // binary holds, never a version it was told. agentProtocol is the
-// contracts version this binary was compiled with -- not
-// NARVI_AGENT_VERSION, set here to a value that must not appear -- and
-// runtimeVersion is the agent runtime's version as its spawn discovered
-// it, carried from the spawn's result by the adapter run() builds
-// (newAgentRuntime) into the session's commands (newSessionCommands),
-// absent when it was not discoverable; runtimeName is that adapter's own
-// name for its runtime, "opencode" (technical plan §45.3).
+// contracts version this binary was compiled with -- not the agent's own
+// version (cfg.AgentVersion, given here a value that must not appear) --
+// and runtimeVersion is the agent runtime's version as its spawn
+// discovered it, carried from the spawn's result by the adapter run()
+// builds (newAgentRuntime) into the session's commands
+// (newSessionCommands), absent when it was not discoverable; runtimeName
+// is that adapter's own name for its runtime, "opencode" (technical plan
+// §45.3).
 func TestHandleSnapshot_ProvenanceIsWhatTheBinaryHolds(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -465,14 +466,11 @@ func TestHandleSnapshot_ProvenanceIsWhatTheBinaryHolds(t *testing.T) {
 	for i, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("NARVI_BOOT_MODE", "fresh")
-			t.Setenv("NARVI_AGENT_VERSION", "9.9.9")
 			loaded, err := boot.Load()
 			if err != nil {
 				t.Fatalf("boot.Load: %v", err)
 			}
-			if loaded.AgentVersion != "9.9.9" {
-				t.Fatalf("AgentVersion = %q, want the environment's 9.9.9", loaded.AgentVersion)
-			}
+			loaded.AgentVersion = "9.9.9"
 			loaded.CredentialCacheDir = ""
 
 			fcp := newFakeSnapshotCP(t, fmt.Sprintf("snapshot-provenance-session-%d", i))
@@ -493,7 +491,7 @@ func TestHandleSnapshot_ProvenanceIsWhatTheBinaryHolds(t *testing.T) {
 				t.Errorf("provenance.agentProtocol = %v, want this binary's contracts version %q", got.Provenance.AgentProtocol, contracts.Version)
 			}
 			if strings.Contains(string(raw), "9.9.9") {
-				t.Errorf("snapshot_ready names NARVI_AGENT_VERSION's 9.9.9, a value this binary was told, not one it holds: %s", raw)
+				t.Errorf("snapshot_ready names the agent's version 9.9.9, which is not a fact of the snapshot: %s", raw)
 			}
 			switch {
 			case tc.wantRuntime == nil && got.Provenance.RuntimeVersion != nil:

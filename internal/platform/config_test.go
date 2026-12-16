@@ -52,6 +52,7 @@ func setRequiredEnv(t *testing.T) {
 	t.Setenv("NARVI_MODAL_BASE_URL", "https://modal.example.test")
 	t.Setenv("NARVI_MODAL_AUTH_TOKEN", "test-modal-auth-token")
 	t.Setenv("NARVI_MODAL_EGRESS_PROXY_URL", "")
+	t.Setenv("NARVI_SANDBOX_BASE_IMAGE", "")
 	t.Setenv("NARVI_OPENCODE_RUNTIME_VERSION", "")
 	t.Setenv("NARVI_AGENT_RUNTIME_DEFAULT", "")
 	t.Setenv("NARVI_PI_DEFAULT_MODEL", "")
@@ -1187,6 +1188,47 @@ func TestLoadOpenCodeRuntimeVersion(t *testing.T) {
 			t.Errorf("Load().OpenCodeRuntimeVersion = %q, want %q", cfg.OpenCodeRuntimeVersion, "1.18.0")
 		}
 	})
+}
+
+// TestLoadSandboxBaseImage covers NARVI_SANDBOX_BASE_IMAGE (technical plan
+// §5.3, §27.7): unset is the placeholder tag, a reference given by digest
+// or by a tag is taken verbatim (a tag's digest unknown, the owner's
+// decision of 2026-12-16), and one whose "@" is not followed by a digest
+// is refused, since it tries to pin an image and pins none.
+func TestLoadSandboxBaseImage(t *testing.T) {
+	pinned := "registry.example/narvi/sandbox@sha256:" + strings.Repeat("5e", 32)
+	for _, tc := range []struct {
+		name    string
+		value   string
+		want    string
+		wantErr bool
+	}{
+		{name: "unset is the placeholder", value: "", want: platform.DefaultSandboxBaseImage},
+		{name: "a digest-pinned reference", value: pinned, want: pinned},
+		{name: "a tag is accepted, its digest unknown", value: "registry.example/narvi/sandbox:v1", want: "registry.example/narvi/sandbox:v1"},
+		{name: "an @ with no digest is refused", value: "registry.example/narvi/sandbox@latest", wantErr: true},
+		{name: "a short digest is refused", value: "registry.example/narvi/sandbox@sha256:5e5e", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setRequiredEnv(t)
+			t.Setenv("NARVI_SANDBOX_BASE_IMAGE", tc.value)
+
+			cfg, err := platform.Load()
+			if tc.wantErr {
+				var invalid *platform.InvalidSandboxBaseImageError
+				if !errors.As(err, &invalid) || invalid.Value != tc.value {
+					t.Fatalf("Load() error = %v, want *InvalidSandboxBaseImageError for %q", err, tc.value)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() error = %v, want nil", err)
+			}
+			if cfg.SandboxBaseImage != tc.want {
+				t.Errorf("Load().SandboxBaseImage = %q, want %q", cfg.SandboxBaseImage, tc.want)
+			}
+		})
+	}
 }
 
 // TestLoadAgentRuntimeDefault covers NARVI_AGENT_RUNTIME_DEFAULT and

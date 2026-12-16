@@ -269,12 +269,29 @@ type AgentRuntime interface {
   never a prompt, a response, a file's content, a tool's input or output, a secret or a skill's
   description.
 - **The fingerprint's version and digest are stated, never defaulted (amendment, Phase 26, Step
-  298).** Every agent reports the binary version `dev` and the image digest `unknown` today, since
-  nothing sets `NARVI_AGENT_VERSION` or `NARVI_IMAGE_DIGEST`. The version becomes the binary's own,
+  298).** Every agent reported the binary version `dev` and the image digest `unknown`, since
+  nothing set `NARVI_AGENT_VERSION` or `NARVI_IMAGE_DIGEST`. The version becomes the binary's own,
   compiled in by the image build, never read from what a sandbox is told (§35.5b's rule). An image
   cannot carry its own digest, so the digest becomes the one named by the reference the gen was
   booted from, stated by the control plane in SESSION_CONFIG (§6.4); a restore, or a reference that
   names no digest, still reports `unknown`.
+
+  As shipped (Step 298, contracts 1.51.0): the image's builder stage compiles `sandbox-agent` with
+  `-ldflags -X` from its `NARVI_COMMIT` build argument, the commit it builds as 7 to 64 lowercase hex
+  digits, anything else failing the build; the agent reads the variable it sets only through
+  `internal/sandboxagent/boot.AgentVersion`, a binary built without it reports `dev`,
+  `sandbox-agent version` prints it, and the agent reads neither environment variable any more.
+  The base image is `NARVI_SANDBOX_BASE_IMAGE` (`platform.Config.SandboxBaseImage`), the placeholder
+  tag `narvi/sandbox-agent:placeholder` when unset; a reference whose `@` is not followed by a
+  `sha256` or `sha512` digest is refused at load. **A reference that names no digest is accepted**
+  (the owner's decision, 2026-12-16): its gens report `unknown`, and the control plane logs one
+  warning at start naming it; there is no refusal and no production-only setting. Once the image a
+  spawn hands the provider is final, the base image or a built one a warm hit selects (§19), the
+  control plane states the digest that reference names in SESSION_CONFIG's `imageDigest`, and
+  states none for a restore or a reference that names none. The rail shows a full commit and the
+  digest after `sha256:` by their first seven characters, `dev` and `unknown` as they are. No job
+  in this repository publishes the image: CI's `sandbox-image` job builds the builder stage with
+  the commit it checked out and checks the binary reports it, `NARVI_AGENT_VERSION` set or not.
 
 ### 5.4 Timeout hierarchy (single source: `platform/timeouts.go`)
 One struct, validated at boot with the invariant chain asserted in a unit test:
@@ -322,6 +339,12 @@ Boot modes: `build | fresh | repo_image | snapshot_restore` (env `NARVI_BOOT_MOD
 and tree id, read from the default branch at the commit recorded on the session. The sandbox agent
 writes them read-only outside the repository's tree and passes each to the runtime explicitly; the
 list is empty for a review session.
+
+**Amendment (§5.3, Step 298):** SESSION_CONFIG's `imageDigest` (contracts 1.51.0) is the digest
+named by the image reference the control plane hands the provider for the gen, read once that
+reference is final; the agent reports it as its boot fingerprint's and its `ready`'s image digest.
+It is absent for a restore and for a reference that names no digest, and the agent then reports
+`unknown`.
 
 ## 7. OpenCode integration (`adapters/outbound/opencode`)
 
@@ -666,12 +689,11 @@ release and Acknowledge & ship actions (Step 125, `internal/app/releasereview/co
 the structured plan document (Step 126, `internal/domain/plan/structured.go`); and the sandbox's
 fingerprint, persisted on `sandboxes` from each gen's `ready` (Step 127, migration `000120`). Since
 then, the readout's header: the why-line and the blockers that raised the class, stored with the
-verdict and shown under the title of the Code review view (Step 297, migration `000203`). What is
-still missing:
+verdict and shown under the title of the Code review view (Step 297, migration `000203`); and the
+fingerprint's two values: the commit the image build stamped into the agent and the digest of the
+image reference the gen booted, which the rail shows by their first seven characters, a gen that
+cannot know one reporting `dev` or `unknown` (Step 298, §5.3). What is still missing:
 
-- the fingerprint's two values: nothing sets `NARVI_AGENT_VERSION` or `NARVI_IMAGE_DIGEST`
-  (`internal/sandboxagent/boot/config.go`), so every gen reports `dev` and `unknown` and the rail
-  reads "dev · img unknown" (Step 298);
 - Analytics' my-sessions/all and date-range filters and the boot p95 sparkline: the rollup reads one
   platform-wide window, `PlatformAnalyticsWindow` (30 days, `internal/platform/timeouts.go`), and no
   row names them yet.
@@ -3928,8 +3950,9 @@ because they are genuinely different guarantees:
 
 Confirmed genuinely mechanical — a content addition to the **base sandbox image**, no new
 architecture. The base image is the `Base` every build and cold boot already starts from
-(`defaultBaseImage`, `dispatch.go:153` — today a placeholder tag; its real build definition is
-where these land), NOT the per-repo-set prebuild pipeline (§19 bakes repos and dependency caches
+(`NARVI_SANDBOX_BASE_IMAGE`, a placeholder tag when unset, given by digest where the deployment
+publishes the image, §5.3; its real build definition, `deploy/sandbox-image/Dockerfile`, is where
+these land), NOT the per-repo-set prebuild pipeline (§19 bakes repos and dependency caches
 *on top of* base; tools belong below). The additions: Playwright + Chromium (installed with its
 OS deps, pinned), `ripgrep` (with `fd`, pinned with pi in `piruntime/package.json` since Step 271), `typescript-language-server` (+ `typescript`), the Docker CLI/engine
 binaries (daemon dormant unless §27.5's flag is set), and §27.4's three cloud exec-credential
@@ -7436,7 +7459,7 @@ with no estimate takes the report as it comes, error included; a provider that s
 must keep the sandbox's clock synchronised with its own. The agent reports nothing when no deadline
 was stated, and never works one out itself: it starts after its provider created the sandbox, so a
 deadline counted from its own start would be later than the provider's. No provider sets the
-variable today — the same stated gap as `NARVI_IMAGE_DIGEST` — so every agent reports nothing and
+variable today, so every agent reports nothing and
 the estimate stands for every gen. The control plane reads the report itself
 (`reportedLifetimeRemaining`, `internal/app/sessionactor/lifetimereport.go`), leniently, clamped to
 whole seconds in [0, `ProviderHardCap`], and decodes the rest of the frame without the key

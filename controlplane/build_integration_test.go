@@ -86,6 +86,7 @@ func setRequiredEnv(t *testing.T) {
 	t.Setenv("NARVI_MODAL_BASE_URL", "https://modal.example.test")
 	t.Setenv("NARVI_MODAL_AUTH_TOKEN", "test-modal-auth-token")
 	t.Setenv("NARVI_MODAL_EGRESS_PROXY_URL", "")
+	t.Setenv("NARVI_SANDBOX_BASE_IMAGE", "")
 	t.Setenv("NARVI_OPENCODE_RUNTIME_VERSION", "")
 	t.Setenv("NARVI_AGENT_RUNTIME_DEFAULT", "")
 	t.Setenv("NARVI_PI_DEFAULT_MODEL", "")
@@ -404,6 +405,59 @@ func TestBuild_GitHubOutboundDisabled_NoOutboundConsumers(t *testing.T) {
 	cookieHeader := http.Header{"Cookie": []string{platform.AuthSessionCookieName + "=" + cookie}}
 	if !decisionInboxRequiredChecksNotRead(ctx, t, server.URL, cookieHeader) {
 		t.Error("GET /api/decision-inbox says base branches' required checks are read, with GitHub outbound off")
+	}
+}
+
+// TestBuild_WarnsOnceForABaseImageWithoutDigest proves the control plane
+// says at start, once and by name, that its sandbox base image names no
+// digest (technical plan §5.3, the owner's decision of 2026-12-16): the
+// unset default, a placeholder tag, is accepted, and every gen booted from
+// it reports its image digest unknown.
+func TestBuild_WarnsOnceForABaseImageWithoutDigest(t *testing.T) {
+	cfg, pool := loadGitHubIngressOff(t, "")
+	bootLog := captureInfoLog(t)
+
+	if _, err := Build(context.Background(), cfg, pool); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	var warnings []map[string]any
+	for _, line := range bootLog.lines() {
+		if image, ok := line["image"]; ok && line["level"] == "WARN" && strings.Contains(fmt.Sprint(line["msg"]), "base image names no digest") {
+			if image != platform.DefaultSandboxBaseImage {
+				t.Errorf("the warning names image %v, want %q", image, platform.DefaultSandboxBaseImage)
+			}
+			warnings = append(warnings, line)
+		}
+	}
+	if len(warnings) != 1 {
+		t.Fatalf("Build logged %d base-image warnings, want exactly one: %v", len(warnings), warnings)
+	}
+}
+
+// TestBuild_HandsThePinnedBaseImageToTheRegistry proves a configured,
+// digest-pinned NARVI_SANDBOX_BASE_IMAGE reaches the session actors, whose
+// spawns hand it to the provider and state its digest (technical plan
+// §5.3), and that Build does not warn about it: a reference that names a
+// digest is the one case with nothing to say.
+func TestBuild_HandsThePinnedBaseImageToTheRegistry(t *testing.T) {
+	pinned := "registry.example/narvi/sandbox@sha256:" + strings.Repeat("5e", 32)
+	cfg, pool := loadGitHubIngressOff(t, "")
+	// As platform.Load reads it from NARVI_SANDBOX_BASE_IMAGE
+	// (TestLoadSandboxBaseImage); setRequiredEnv leaves it unset.
+	cfg.SandboxBaseImage = pinned
+	bootLog := captureInfoLog(t)
+
+	app, err := Build(context.Background(), cfg, pool)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if got := app.registry.BaseImage(); got != pinned {
+		t.Errorf("the session actor registry boots %q, want the configured %q", got, pinned)
+	}
+	for _, line := range bootLog.lines() {
+		if strings.Contains(fmt.Sprint(line["msg"]), "base image names no digest") {
+			t.Errorf("Build warned about a digest-pinned base image: %v", line)
+		}
 	}
 }
 
