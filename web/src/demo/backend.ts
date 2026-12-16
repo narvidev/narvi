@@ -4,19 +4,30 @@
 // holds and changes it the way the control plane does (an event appended to
 // a session's log, its sandbox row moved, a broadcast to every subscriber),
 // so the real SPA's own pipeline (ws/sessionStream.ts) reads it exactly as
-// it reads a deployment. Nothing persists: a reload starts over.
-import type { Automation, DecisionInboxItem, ListDecisionInboxResponse, ListSessionTurnsResponse, Member, Session, SessionTurn } from '@narvi/contracts/rest-dtos'
+// it reads a deployment. Every other screen's tables live in one object per
+// screen (./review.ts, ./plans.ts, ./workflows.ts, ./platform.ts,
+// ./access.ts, ./secrets.ts, ./repos.ts), which this one holds and their
+// routes read. Nothing persists: a reload starts over.
+import type { AddedModel, AddedModelList, AddedModelProbe, Automation, AutomationInvocation, CreateSessionRequest, DecisionInboxItem, ListDecisionInboxResponse, ListSessionTurnsResponse, Member, ModelCatalogSettingsModel, Session, SessionActivity, SessionTurn } from '@narvi/contracts/rest-dtos'
 import type { FetchHistoryResponse, SubscribedPayload } from '@narvi/contracts/client-ws'
 
 import type { ParsedArtifact } from '../session/artifactPayloads'
 import type { Participant } from '../session/participants'
 import type { SandboxSnapshot } from '../session/sandboxSnapshot'
 import type { EventEnvelope } from '../ws/types'
-import { seedAutomation, seedInbox, type DemoInboxRow } from './inbox'
+import { AccessState } from './access'
+import { heldRow, seedAutomations, seedInbox, type DemoInboxRow } from './inbox'
+import { answer, DEMO_PI_PIN, probe, seedAddedModels, settingsModel, statusOf, type StoredModel } from './models'
 import { PERSONAS, type DemoRole } from './personas'
+import { PlanState } from './plans'
+import { PlatformState } from './platform'
+import { RepoState } from './repos'
+import { ReviewState } from './review'
 import type { DemoScheduler } from './scheduler'
 import { ScriptBuilder, type DemoAppend, type DemoTurn, type ScriptedEmission } from './script'
-import { SESSION_IDS, SESSION_SEEDS, approvedPlanBuildScript, followUpScript, liveSessionScript, resumeFailedScript } from './sessions'
+import { SecretsState } from './secrets'
+import { SESSION_IDS, SESSION_SEEDS, approvedPlanBuildScript, followUpScript, liveSessionScript, planSteps, resumeFailedScript, reviewRerunScript, type SandboxState } from './sessions'
+import { WorkflowState } from './workflows'
 
 /** What the subscribe reply and fetch_history replay at most per frame (wshub/client.go's initialReplayLimit; fetch_history's default page). */
 const REPLAY_LIMIT = 200
@@ -64,14 +75,21 @@ function stamp(append: DemoAppend, iso: string): DemoAppend {
   return append
 }
 
+/** sandboxState is what a turn about to run finds: no sandbox yet, one that is gone (stopped or failed), or a warm one. */
+function sandboxState(sandbox: SandboxSnapshot | null): SandboxState {
+  if (sandbox === null) return 'none'
+  return sandbox.status === 'stopped' || sandbox.status === 'failed' ? 'gone' : 'warm'
+}
+
 function toWire(row: object): WireRow {
   return Object.fromEntries(Object.entries(row))
 }
 
 export class DemoBackend {
   readonly scheduler: DemoScheduler
-  me: Member | null
   readonly automations = new Map<string, Automation>()
+  /** The models added in Settings, by id (./models.ts). */
+  readonly addedModels = new Map<string, StoredModel>()
   readonly uploads = new Map<string, UploadRecord>()
   private readonly records = new Map<string, SessionRecord>()
   private readonly listeners = new Map<string, Set<BroadcastListener>>()
@@ -80,14 +98,34 @@ export class DemoBackend {
   private inbox: DemoInboxRow[]
   private nextEventId = 1
   private seq = 0
+  /** The signed-in member's id; null once signed out. */
+  private meId: string | null
+
+  // Every other screen's tables, each in its own file.
+  readonly reviews: ReviewState
+  readonly plans: PlanState
+  readonly workflows: WorkflowState
+  readonly platform: PlatformState
+  readonly access: AccessState
+  readonly secrets: SecretsState
+  readonly repos: RepoState
 
   constructor(options: { scheduler: DemoScheduler; persona: DemoRole; startLive: boolean }) {
     this.scheduler = options.scheduler
-    this.me = PERSONAS[options.persona]
+    this.meId = PERSONAS[options.persona].id
     this.startedAtMs = options.scheduler.now()
+    this.reviews = new ReviewState(this.startedAtMs)
+    this.plans = new PlanState(this.startedAtMs)
+    this.workflows = new WorkflowState(this.startedAtMs)
+    this.platform = new PlatformState(this.startedAtMs)
+    this.access = new AccessState(this.startedAtMs)
+    this.secrets = new SecretsState(this.startedAtMs)
+    this.repos = new RepoState(this.startedAtMs)
     this.inbox = seedInbox()
-    const automation = seedAutomation(this.startedAtMs)
-    this.automations.set(automation.id, automation)
+    for (const automation of seedAutomations(this.startedAtMs)) this.automations.set(automation.id, automation)
+    for (const model of seedAddedModels(this.startedAtMs)) this.addedModels.set(model.id, model)
+    // The held automation's spell opened two hours before the demo starts.
+    this.refreshHolds(2 * 3_600_000)
 
     for (const seed of SESSION_SEEDS) {
       const startMs = this.startedAtMs - seed.startedAgoMs
@@ -107,6 +145,25 @@ export class DemoBackend {
       this.layHistory(rec, seed.history, startMs)
     }
     if (options.startLive) this.enqueue(SESSION_IDS.live, (b) => liveSessionScript(b))
+  }
+
+  /** The signed-in member as the members table holds them now (a role changed in Settings applies at once); null once signed out. */
+  get me(): Member | null {
+    return this.meId === null ? null : this.access.member(this.meId)
+  }
+
+  set me(member: Member | null) {
+    this.meId = member?.id ?? null
+  }
+
+  /** When the demo started, on its clock: every fixed date is relative to it. */
+  get startedAt(): number {
+    return this.startedAtMs
+  }
+
+  /** audit appends one audit_log row for an action the demo performed, as the server audits it. */
+  audit(actorUserId: string, action: string, resourceType: string, resourceId: string, detail: Record<string, unknown>): void {
+    this.access.record(this.iso(), actorUserId, action, resourceType, resourceId, detail)
   }
 
   // -- ids --------------------------------------------------------------
@@ -148,6 +205,47 @@ export class DemoBackend {
 
   artifacts(sessionId: string): WireRow[] {
     return (this.records.get(sessionId)?.artifacts ?? []).map(toWire)
+  }
+
+  /** openedPullRequest is the first pull request the session opened (its first pr artifact), or null. */
+  openedPullRequest(sessionId: string): { repoFullName: string; prNumber: number } | null {
+    for (const a of this.records.get(sessionId)?.artifacts ?? []) {
+      const repo = a.metadata.repo
+      const number = a.metadata.number
+      if (a.type === 'pr' && typeof repo === 'string' && typeof number === 'number') return { repoFullName: repo, prNumber: number }
+    }
+    return null
+  }
+
+  /** activity is GET /api/sessions/:id/status, derived from the session's turns and its open gates as session.DeriveActivity derives it; null for an unknown session. */
+  activity(sessionId: string): SessionActivity | null {
+    const rec = this.records.get(sessionId)
+    if (!rec) return null
+    const inFlight = rec.turns.find((t) => t.status === 'processing' || t.status === 'dispatched')
+    const pending = rec.turns.filter((t) => t.status === 'pending').length
+    const plan = this.plans.awaiting(sessionId)
+    const step = this.workflows.awaiting(sessionId)
+    const awaiting: SessionActivity['awaiting'] = plan ? { kind: 'plan', id: plan.id, since: plan.createdAt } : step ? { kind: 'workflow_step', id: step.id, since: step.createdAt } : null
+    const activity: SessionActivity['activity'] = inFlight || this.busy(sessionId) ? 'running' : pending > 0 ? 'queued' : awaiting ? 'awaiting_approval' : rec.turns.length === 0 ? 'idle' : 'finished'
+    const last = [...rec.turns].reverse().find((t) => t.status === 'completed' || t.status === 'failed' || t.status === 'cancelled')
+    const settled = activity === 'idle' || activity === 'awaiting_approval' || activity === 'finished'
+    const delays: Record<SessionActivity['activity'], number> = { running: 5, queued: 10, delivering: 10, scheduled: 30, awaiting_approval: 60, idle: 300, finished: 300 }
+    return {
+      sessionId,
+      activity,
+      settled,
+      pendingTurns: pending,
+      inFlightTurn: inFlight ? { turnId: inFlight.id, state: inFlight.status === 'dispatched' ? 'dispatched' : 'processing', dispatchedAt: inFlight.dispatchedAt } : null,
+      awaiting,
+      escalation: null,
+      lastRun: last
+        ? { turnId: last.id, outcome: last.status as 'completed' | 'failed' | 'cancelled', failureReason: last.status !== 'completed' && last === rec.turns[rec.turns.length - 1] ? rec.session.failureReason : null, finishedAt: null }
+        : null,
+      sandboxStatus: rec.session.sandboxStatus,
+      archived: rec.session.archived,
+      suggestedDelaySeconds: delays[activity],
+      observedAt: this.iso(),
+    }
   }
 
   /** eventsPage is one fetch_history (or GET .../events) page: the events after cursor, oldest first, and a cursor while more remain. */
@@ -308,6 +406,9 @@ export class DemoBackend {
       case 'artifact_row':
         rec.artifacts.push({ ...append.row, createdAt: iso })
         return
+      case 'effect':
+        append.run(this, iso)
+        return
     }
   }
 
@@ -333,8 +434,8 @@ export class DemoBackend {
     rec.turns = rec.turns.map((t) => (match(t) ? { ...t, status } : t))
   }
 
-  /** createTurn writes a turn's row before it runs: pending, nothing dispatched yet. */
-  private createTurn(sessionId: string, turn: Omit<DemoTurn, 'turnId'>): DemoTurn & { turnId: string } {
+  /** queueTurn writes a turn's row before it runs: pending, nothing dispatched yet. */
+  queueTurn(sessionId: string, turn: Omit<DemoTurn, 'turnId'>): DemoTurn & { turnId: string } {
     const created = { ...turn, turnId: this.nextId() }
     const rec = this.records.get(sessionId)
     if (rec) {
@@ -366,7 +467,8 @@ export class DemoBackend {
 
   private visible(row: DemoInboxRow, me: Member): boolean {
     const item = row.item
-    if (item.kind === 'needs_attention') return me.role === 'admin'
+    // A held automation's row is its creator's too, whatever their role (decisioninbox: needs_attention is an administrator's, and a held automation's creator's).
+    if (item.kind === 'needs_attention') return me.role === 'admin' || (item.heldModelId !== null && item.automationId !== null && this.automations.get(item.automationId)?.createdBy === me.id)
     if (item.planId !== null && item.sessionId !== null) return me.role !== 'viewer' && (me.role !== 'member' || this.ownsOrJoined(item.sessionId))
     return true
   }
@@ -382,7 +484,7 @@ export class DemoBackend {
       })
     return {
       items,
-      autonomyFreeze: { frozen: false, frozenAt: null, frozenByUserId: null, frozenByDisplayName: null, reason: null },
+      autonomyFreeze: { ...this.platform.freeze },
       autonomyFreezeUnread: false,
       heldWorkflowAdvances: [],
       heldWorkflowAdvancesTotal: 0,
@@ -404,11 +506,113 @@ export class DemoBackend {
     this.inbox = this.inbox.filter((row) => !match(row.item))
   }
 
+  /** addInboxRow queues item now. */
+  addInboxRow(item: DemoInboxRow['item']): void {
+    this.inbox.push({ enteredAgoMs: this.startedAtMs - this.scheduler.now(), item })
+  }
+
+  /** patchInboxRows changes the rows match accepts, as the next read of the inbox finds them. */
+  patchInboxRows(match: (item: DemoInboxRow['item']) => boolean, patch: Partial<DemoInboxRow['item']>): void {
+    for (const row of this.inbox) if (match(row.item)) row.item = { ...row.item, ...patch }
+  }
+
+  // -- models added in Settings, and the holds they cause ----------------------
+
+  /** listAddedModels answers GET /api/models/added: every model, retired ones included, by provider then model id. */
+  listAddedModels(): AddedModelList {
+    const models = [...this.addedModels.values()].sort((a, b) => a.provider.localeCompare(b.provider) || a.modelId.localeCompare(b.modelId))
+    return { models: models.map(answer) }
+  }
+
+  /** settingsModels is ModelCatalog.settingsModels: every model added in Settings and active at the demo's pin. */
+  settingsModels(): ModelCatalogSettingsModel[] {
+    return [...this.addedModels.values()].filter((m) => statusOf(m).status === 'active').sort((a, b) => a.provider.localeCompare(b.provider) || a.modelId.localeCompare(b.modelId)).map(settingsModel)
+  }
+
+  /** addedModelByName finds the model a turn names "<provider>/<model id>", or null. */
+  addedModelByName(name: string): StoredModel | null {
+    return [...this.addedModels.values()].find((m) => `${m.provider}/${m.modelId}` === name) ?? null
+  }
+
+  /** writeModel stores m, queues its probe when trigger names one and it is not awaiting a confirmation, re-reads every hold, and answers it. */
+  writeModel(m: StoredModel, trigger: AddedModelProbe['trigger'] | null): AddedModel {
+    let stored: StoredModel = { ...m, updatedAt: this.iso() }
+    if (trigger !== null && statusOf({ ...stored, lastProbe: undefined }).inactiveReason !== 'awaiting_confirmation') {
+      stored = { ...stored, lastProbe: probe({ status: 'queued', trigger, revision: stored.revision, queuedAt: this.iso() }) }
+      this.runProbe(stored.id, stored.revision)
+    }
+    this.addedModels.set(stored.id, stored)
+    this.refreshHolds()
+    return answer(stored)
+  }
+
+  /** runProbe runs the queued probe of revision on the demo's clock: running after a few seconds, then passed, keeping every declared effort; a newer revision or a retire meanwhile leaves it be. */
+  private runProbe(id: string, revision: number): void {
+    const step = (status: 'running' | 'passed') => {
+      const m = this.addedModels.get(id)
+      if (!m || m.revision !== revision || m.retiredAt !== null || m.lastProbe === undefined || m.lastProbe.revision !== revision) return
+      const finished = status === 'passed' ? { runtimeName: 'pi', runtimeVersion: DEMO_PI_PIN, finishedAt: this.iso(), keptEfforts: m.declaredEfforts } : {}
+      this.addedModels.set(id, { ...m, lastProbe: { ...m.lastProbe, status, ...finished } })
+      this.refreshHolds()
+    }
+    this.scheduler.later(3_000, () => step('running'))
+    this.scheduler.later(9_000, () => step('passed'))
+  }
+
+  /**
+   * refreshHolds re-reads each automation's model, on every change to an
+   * added model or an automation: an automation on pi naming a model added
+   * in Settings that is not active is held (its needs_attention row opened
+   * once, for the spell), and one whose model is active again is released
+   * (its row dropped). A simplification: the demo has no fan-out, so it
+   * holds at once, where a deployment opens a hold only when an invocation
+   * of the automation reaches its fan-out (internal/app/automation's
+   * modelhold.go). A spell opened here opened spellAgeMs ago.
+   */
+  refreshHolds(spellAgeMs = 0): void {
+    for (const automation of this.automations.values()) {
+      const model = automation.runtime === 'pi' && automation.modelId !== null ? this.addedModelByName(automation.modelId) : null
+      const reason = model === null ? null : statusOf(model).inactiveReason
+      const updated: Automation = reason === null ? { ...automation, heldModelId: null, heldReason: null } : { ...automation, heldModelId: automation.modelId, heldReason: reason }
+      this.automations.set(automation.id, updated)
+      const open = this.inbox.find((row) => row.item.automationId === automation.id && row.item.heldModelId !== null)
+      if (reason === null) {
+        if (open) this.removeInboxRows((item) => item === open.item)
+      } else if (open) {
+        open.item = heldRow(updated)
+      } else {
+        this.inbox.push({ enteredAgoMs: this.startedAtMs - (this.scheduler.now() - spellAgeMs), item: heldRow(updated) })
+      }
+    }
+  }
+
+  /** invocations answers GET /api/automations/:id/invocations: the latest invocation, one run per target, as its last run reads. */
+  invocations(automationId: string): AutomationInvocation[] {
+    const a = this.automations.get(automationId)
+    const at = a?.lastRunAt ?? null
+    if (!a || at === null || a.lastRunStatus === null) return []
+    // The invocations screen shows an invocation by its first eight characters: they swap the automation's two halves, so two automations' invocations never read alike.
+    const prefix = `${automationId.slice(4, 8)}${automationId.slice(0, 4)}`
+    const id = `${prefix}${automationId.slice(8, 24)}000000000001`
+    const status = a.lastRunStatus === 'failed' ? 'failed' : 'succeeded'
+    return [
+      {
+        id,
+        automationId,
+        status,
+        totalRuns: a.repos.length,
+        closedAt: at,
+        createdAt: at,
+        runs: a.repos.map((target, i) => ({ id: `${prefix}${automationId.slice(8, 24)}00000000010${i}`, invocationId: id, automationId, target, sessionId: null, status, startedAt: at, runningAt: at, completedAt: at })),
+      },
+    ]
+  }
+
   // -- actions ----------------------------------------------------------
 
   /** startTurn queues a turn on sessionId, with the model and effort it asked for: the failed session's resume on a fresh sandbox, or a scripted follow-up (on a fresh sandbox when its own is gone). */
   startTurn(sessionId: string, prompt: string, planMode: boolean, modelId: string | null, effort: string | null): string {
-    const turn = this.createTurn(sessionId, { modelId, effort, planMode })
+    const turn = this.queueTurn(sessionId, { modelId, effort, planMode })
     const rec = this.records.get(sessionId)
     if (rec?.session.status === 'failed') this.removeInboxRows((item) => item.kind === 'needs_attention' && item.sessionId === sessionId)
     this.enqueue(sessionId, (b, current) => {
@@ -416,17 +620,63 @@ export class DemoBackend {
         resumeFailedScript(b, turn)
         return
       }
-      const sandboxGone = current.sandbox === null || current.sandbox.status === 'stopped' || current.sandbox.status === 'failed'
       if (current.session.status !== 'active') b.session({ status: 'active', failureReason: null })
-      followUpScript(b, prompt, turn, sandboxGone)
+      followUpScript(b, prompt, turn, sandboxState(current.sandbox))
+      if (turn.planMode) {
+        const planId = this.nextId()
+        const plan = planSteps(prompt)
+        b.effect((backend, iso) => backend.plans.propose(backend, sessionId, planId, plan.content, plan.steps, turn.modelId, iso))
+      }
     })
     return turn.turnId
+  }
+
+  /** startReviewTurn queues a re-run of the session's review: a review turn that posts a fresh verdict when it ends. */
+  startReviewTurn(sessionId: string): string {
+    const turn = this.queueTurn(sessionId, { modelId: 'anthropic/claude-opus-5', effort: 'high', planMode: false })
+    this.enqueue(sessionId, (b, current) => {
+      if (current.session.status !== 'active') b.session({ status: 'active', failureReason: null })
+      reviewRerunScript(b, turn, sandboxState(current.sandbox))
+      b.effect((backend, iso) => backend.reviews.postVerdict(sessionId, iso))
+    })
+    return turn.turnId
+  }
+
+  /**
+   * createSession is POST /api/sessions: a new session on the first
+   * repository the request names, its prompt run as the first turn on a
+   * fresh sandbox (in plan mode when asked). The request's other options
+   * (an environment's path scope, egress, docker) are accepted and not
+   * modelled: no screen shows them back.
+   */
+  createSession(req: Pick<CreateSessionRequest, 'spawnSource' | 'title' | 'prompt' | 'repos' | 'modelId' | 'effort' | 'planMode'> & { runtime?: string }, createdBy: string): Session {
+    const id = this.nextId()
+    const at = this.iso()
+    const session: Session = {
+      id,
+      title: req.title,
+      status: 'active',
+      failureReason: null,
+      archived: false,
+      spawnSource: req.spawnSource,
+      createdBy,
+      createdAt: at,
+      updatedAt: at,
+      repos: req.repos.map((r) => ({ ...r })),
+      buildModelId: null,
+      buildEffort: null,
+      runtime: req.runtime ?? 'opencode',
+      sandboxStatus: null,
+    }
+    this.records.set(id, { session, events: [], sandbox: null, artifacts: [], turns: [], correlationId: null, scripts: 0, playing: false, queue: [] })
+    if (req.prompt) this.startTurn(id, req.prompt, req.planMode, req.modelId, req.effort)
+    return { ...session }
   }
 
   /** startApprovedBuild queues the build an approved plan starts, on the session's build model and effort. */
   startApprovedBuild(sessionId: string): string {
     const session = this.session(sessionId)
-    const turn = this.createTurn(sessionId, { modelId: session?.buildModelId ?? null, effort: session?.buildEffort ?? null, planMode: false })
+    const turn = this.queueTurn(sessionId, { modelId: session?.buildModelId ?? null, effort: session?.buildEffort ?? null, planMode: false })
     this.enqueue(sessionId, (b) => approvedPlanBuildScript(b, turn))
     return turn.turnId
   }

@@ -90,6 +90,14 @@
 -- own record of its counter-reviewer (sandboxes.counter_review_pin and
 -- counter_reviewer_model, 000195), copied by the caller when the record's
 -- gen is the posting sandbox's gen; NULL, "not recorded", otherwise.
+--
+-- why_line/shippable_blockers (§26.1 item 1, migrations/
+-- 000203_review_verdicts_readout_header.up.sql) are the header the posted
+-- comment shows beside the class: the reviewer's why-line, and the blockers
+-- of the ShippableAssessment that computed shippable, both written from
+-- that one assessment by the caller (internal/app/reviewverdict's Insert);
+-- NULL, "not recorded", on a row written without them. Display data: no
+-- gate reads them.
 INSERT INTO review_verdicts (
     repo_full_name, pr_number, head_sha,
     risk_level, premise, blast_radius, files_changed, tests_coverage, docs_drift,
@@ -104,10 +112,12 @@ INSERT INTO review_verdicts (
     base_ref, base_sha, ancestor_chain, policy_version, attempt_id,
     additions_fact_check, additions_fact_check_killed, additions_check,
     reported_risk_level,
-    counter_review_pin, counter_reviewer_model
+    counter_review_pin, counter_reviewer_model,
+    why_line, shippable_blockers
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, sqlc.narg('reported_risk_level'),
-    sqlc.narg('counter_review_pin'), sqlc.narg('counter_reviewer_model'))
+    sqlc.narg('counter_review_pin'), sqlc.narg('counter_reviewer_model'),
+    sqlc.narg('why_line'), sqlc.narg('shippable_blockers'))
 RETURNING *;
 
 -- name: LockReviewVerdictPullRequest :exec

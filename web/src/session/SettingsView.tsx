@@ -22,10 +22,12 @@
 //
 // mockups.html's own Settings nav draws 8 entries (General, Environments,
 // Secrets, Members & access, Integrations, Models, Prompt templates,
-// Image builds). Two of those have no backing surface: Models/Image
-// builds name no §-cited data model anywhere in this screen's own scope
-// (§14.1, §14.2, §21, §24, §27), and building one would be inventing
-// scope, not implementing it. General hosts the platform-wide settings
+// Image builds). One of those has no backing surface: Image builds names
+// no §-cited data model anywhere in this screen's own scope (§14.1, §14.2,
+// §21, §24, §27), and building one would be inventing scope, not
+// implementing it. Models lists the models an administrator added beside
+// pi's generated catalogue (technical plan §45.3, mockups.html decision
+// 62, ModelsPanel.tsx). General hosts the platform-wide settings
 // (technical plan §40.2): the autonomy freeze card (platform_settings' one
 // row, AutonomyFreezePanel.tsx) and, below it, the platform switches card
 // (platform_switch_off, PlatformSwitchesPanel.tsx). Integrations (Slack/Linear/GitHub
@@ -35,9 +37,12 @@
 // -- connect, verify, show liveness, disconnect -- that nothing else on
 // this Settings screen claims. All 8 tabs are still drawn (visual parity
 // with the mockup, which the UI phase's own screenshot-review exit
-// criterion requires), but the 2 without a real surface render an
-// explicit, honest "not built here" notice naming where that surface
-// actually lives -- never a fabricated panel.
+// criterion requires), but the one without a real surface renders an
+// explicit, honest "not built here" notice -- never a fabricated panel.
+//
+// The open tab is the route's `tab` search parameter (routes/settings.tsx),
+// so a link can open one: the decision inbox's held-automation row links
+// to Settings → Models.
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 
@@ -46,22 +51,11 @@ import { AutonomyFreezePanel } from './AutonomyFreezePanel'
 import { EnvironmentsPanel } from './EnvironmentsPanel'
 import { IntegrationsPanel } from './IntegrationsPanel'
 import { MembersPanel } from './MembersPanel'
+import { ModelsPanel } from './ModelsPanel'
 import { PlatformSwitchesPanel } from './PlatformSwitchesPanel'
 import { PromptTemplatesPanel } from './PromptTemplatesPanel'
 import { SecretsPanel } from './SecretsPanel'
-
-type SettingsTab = 'general' | 'environments' | 'secrets' | 'members' | 'integrations' | 'models' | 'prompt-templates' | 'image-builds'
-
-const TABS: { id: SettingsTab; label: string }[] = [
-  { id: 'general', label: 'General' },
-  { id: 'environments', label: 'Environments' },
-  { id: 'secrets', label: 'Secrets' },
-  { id: 'members', label: 'Members & access' },
-  { id: 'integrations', label: 'Integrations' },
-  { id: 'models', label: 'Models' },
-  { id: 'prompt-templates', label: 'Prompt templates' },
-  { id: 'image-builds', label: 'Image builds' },
-]
+import { SETTINGS_TABS, type SettingsTab } from './settingsTabs'
 
 /**
  * NotBuiltYet is what a tab with no real surface behind it renders.
@@ -94,15 +88,24 @@ function GeneralTab() {
   )
 }
 
-export function SettingsView() {
-  const [tab, setTab] = useState<SettingsTab>('environments')
+/** ModelsTab is Settings → Models: every role reads the models added in Settings; an administrator adds and changes them (technical plan §45.3). */
+function ModelsTab() {
+  const meQuery = useQuery(meQueryOptions)
+  return <ModelsPanel role={meQuery.data?.role} userId={meQuery.data?.id} />
+}
+
+/** SettingsView renders tab, Environments when none is given; onTabChange, when given, is told of a click (the route writes it into the URL), and without it the view keeps its own. */
+export function SettingsView({ tab: shownTab, onTabChange }: { tab?: SettingsTab; onTabChange?: (tab: SettingsTab) => void }) {
+  const [ownTab, setOwnTab] = useState<SettingsTab>('environments')
+  const tab = onTabChange ? (shownTab ?? 'environments') : ownTab
+  const setTab = onTabChange ?? setOwnTab
 
   return (
     <div className="app one">
       <section className="main">
         <div className="settings">
           <nav className="setnav" aria-label="Settings sections">
-            {TABS.map((t) => (
+            {SETTINGS_TABS.map((t) => (
               <button key={t.id} type="button" className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)} aria-current={tab === t.id ? 'page' : undefined}>
                 {t.label}
               </button>
@@ -114,7 +117,7 @@ export function SettingsView() {
             {tab === 'secrets' && <SecretsPanel />}
             {tab === 'members' && <MembersPanel />}
             {tab === 'integrations' && <IntegrationsPanel />}
-            {tab === 'models' && <NotBuiltYet note="There is nothing to manage: the model catalogue is read from the configured providers, and you choose a model per session in the composer." />}
+            {tab === 'models' && <ModelsTab />}
             {tab === 'prompt-templates' && <PromptTemplatesPanel />}
             {tab === 'image-builds' && <NotBuiltYet note="Image-build history for each environment — fingerprint, duration and retry backoff — is not recorded anywhere yet, so there is nothing to show." />}
           </div>

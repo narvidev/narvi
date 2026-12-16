@@ -14,9 +14,9 @@ import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
-import type { ReleaseManifestPR, ReleaseManifestReadout, ReviewReadoutFinding, ReviewReadoutVerdict } from '@narvi/contracts/rest-dtos'
+import type { ReleaseManifestPR, ReleaseManifestReadout, ReviewReadoutFinding, ReviewReadoutVerdict, ShippableBlocker } from '@narvi/contracts/rest-dtos'
 
-import { DigestSections, FindingCard, FindingsAppendix, HandoffReadinessCard, PrGitHubLink, ReviewSessionPanel, SentinelAutoFixPanel, SentinelsPanel } from '../CodeReviewView'
+import { BLOCKERS_LEAD_IN, DigestSections, FindingCard, FindingsAppendix, HandoffReadinessCard, NOT_RECORDED, PrGitHubLink, ReviewSessionPanel, SentinelAutoFixPanel, SentinelsPanel, VerdictHeader } from '../CodeReviewView'
 import { ReleaseManifestBody, isAdmin, isMaintainerPlus } from '../ReleaseReviewView'
 import { isSafeHref } from '../urlSafety'
 
@@ -56,6 +56,8 @@ function baseVerdict(overrides: Partial<ReviewReadoutVerdict> = {}): ReviewReado
     headSha: 'abc123',
     postedAt: '2026-08-20T10:00:00Z',
     sessionId: 's1',
+    whyLine: null,
+    blockers: null,
     ...overrides,
   }
 }
@@ -771,5 +773,92 @@ describe('CodeReviewView -- counter-review additions (§26.6)', () => {
     const html = withQueryClient(<FindingsAppendix findings={[baseFinding({ source: 'primary', description: 'Primary one.' })]} canAct={false} sessionId="s1" defaultOpen />)
     expect(html).toContain('Primary one.')
     expect(html).not.toContain('<h3>Unverified')
+  })
+})
+
+// §26.1 item 1: the readout header's verdict line. The why-line is
+// reviewer text, shown as plain text through the display bound; the
+// blockers are the server's, after a lead-in saying so; an auto verdict
+// shows none; a verdict with neither recorded says so.
+describe('VerdictHeader -- the why-line beside the risk, the blockers under the class', () => {
+  const coverageGap = { input: 'tests_coverage', value: 'insufficient', level: 'needs_human' } as const
+  const html = (overrides: Partial<ReviewReadoutVerdict>) => renderToStaticMarkup(<VerdictHeader verdict={baseVerdict(overrides)} />)
+  const leadIn = BLOCKERS_LEAD_IN
+
+  it('a verdict held above auto by a coverage gap shows its why-line and the coverage gap, after the lead-in', () => {
+    const out = html({ shippable: 'needs_human', riskLevel: 'low', whyLine: 'Coverage is thin: the retry path has no test.', blockers: [coverageGap] })
+    expect(out).toContain('Coverage is thin: the retry path has no test.')
+    expect(out).toContain(leadIn)
+    expect(out).toContain('decided by the server, not asserted by the reviewer')
+    expect(out).toContain('test coverage <code>insufficient</code>')
+    expect(out).toContain('needs human review')
+    expect(out.indexOf(leadIn)).toBeLessThan(out.indexOf('test coverage'))
+    expect(out).not.toContain(NOT_RECORDED)
+  })
+
+  it('lists every blocker in the order the server gives, with the uncorroborated counter-review explained', () => {
+    const out = html({
+      shippable: 'needs_human',
+      whyLine: 'Two reasons.',
+      blockers: [
+        { input: 'counter_review', value: 'uncorroborated', level: 'needs_human' },
+        { input: 'open_findings', value: '1 high', level: 'needs_human' },
+        // An open enum: a value a later server adds, which this build's type does not list.
+        { input: 'a_later_input' as ShippableBlocker['input'], value: '', level: 'block' },
+      ],
+    })
+    expect(out).toContain('counter-review <code>uncorroborated</code> (reported done, but the server could not confirm it')
+    expect(out.indexOf('counter-review')).toBeLessThan(out.indexOf('open findings <code>1 high</code>'))
+    expect(out).toContain('a_later_input <code>unset</code>')
+    expect(out).toContain('blocked')
+    expect((out.match(/<li>/g) ?? []).length).toBe(3)
+  })
+
+  it('an auto verdict shows its why-line and no blocker', () => {
+    const out = html({ shippable: 'auto', riskLevel: 'low', whyLine: 'A patch-level bump.', blockers: [] })
+    expect(out).toContain('A patch-level bump.')
+    expect(out).toContain('ready to merge')
+    expect(out).not.toContain(leadIn)
+    expect(out).not.toContain('<li>')
+    expect(out).not.toContain(NOT_RECORDED)
+  })
+
+  it('an auto verdict never shows a blocker, whatever the wire holds: the class is authoritative', () => {
+    const out = html({ shippable: 'auto', whyLine: 'Fine.', blockers: [coverageGap] })
+    expect(out).not.toContain(leadIn)
+    expect(out).not.toContain('test coverage')
+  })
+
+  it('a verdict stored before the columns shows neither and says it was not recorded', () => {
+    for (const unset of [null, undefined]) {
+      const out = html({ shippable: 'needs_human', riskLevel: 'medium', whyLine: unset, blockers: unset })
+      expect(out).toContain(NOT_RECORDED)
+      expect(out).not.toContain(leadIn)
+      expect(out).not.toContain('vh-why-line')
+      expect(out).toContain('needs human review')
+      expect(out).toContain('medium risk')
+    }
+  })
+
+  it('the why-line is plain text, never markdown or markup', () => {
+    const out = html({ whyLine: `**Bold** and _italic_ and [a link](https://example.com) ${XSS_IMG}`, blockers: [coverageGap] })
+    expect(out).toContain('**Bold** and _italic_ and [a link](https://example.com)')
+    expect(out).not.toContain('<strong>')
+    expect(out).not.toContain('<em>')
+    expect(out).not.toContain('<a ')
+    expect(out).not.toContain('<img')
+    expect(out).toContain('&lt;img src=x onerror=alert(1)&gt;')
+  })
+
+  it('the why-line goes through the display bound', () => {
+    const out = html({ whyLine: 'x'.repeat(10_000), blockers: [] })
+    expect(out).toContain('more characters truncated')
+    expect(out).not.toContain('x'.repeat(4_001))
+  })
+
+  it('a hostile blocker value renders as text', () => {
+    const out = html({ shippable: 'needs_human', whyLine: 'w', blockers: [{ input: 'tests_coverage', value: XSS_SCRIPT, level: 'needs_human' }] })
+    expect(out).not.toContain('<script>')
+    expect(out).toContain('&lt;script&gt;')
   })
 })

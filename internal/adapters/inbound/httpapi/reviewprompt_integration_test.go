@@ -85,7 +85,7 @@ func TestRetriggerReview_PromptIsTheSharedComposition(t *testing.T) {
 	}
 	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 	digest := reviewpost.Digest{Summary: "A prior deep verdict.", DescriptionAdequacy: review.DescriptionAdequacyOK, AdequacyExplanation: "matches the diff", ArchDecisions: []reviewpost.ArchDecision{decision}}
-	if _, err := appreviewverdict.Insert(ctx, rig.reviewVerdicts, rig.repoSettings, false, repoFullName, otherPR, "sha-prior-verdict", pgtype.UUID{}, verdict, digest, domainreviewtriage.DepthDeep, review.CounterReviewDone, reviewpost.FactCheckDone, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, reviewverdict.Context{}, pgtype.UUID{}, reviewverdict.CounterReviewRecord{}); err != nil {
+	if _, err := appreviewverdict.Insert(ctx, rig.reviewVerdicts, rig.repoSettings, false, repoFullName, otherPR, "sha-prior-verdict", pgtype.UUID{}, verdict, digest, domainreviewtriage.DepthDeep, review.CounterReviewDone, reviewpost.FactCheckDone, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, reviewverdict.Context{}, pgtype.UUID{}, reviewverdict.CounterReviewRecord{}, appreviewverdict.Header{}); err != nil {
 		t.Fatalf("seed prior verdict with an architecture decision: %v", err)
 	}
 

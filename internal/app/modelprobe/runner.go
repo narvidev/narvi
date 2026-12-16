@@ -274,7 +274,12 @@ func (r *Runner) claim(ctx context.Context) ([]sqlcgen.AddedModelProbe, error) {
 	if err != nil {
 		return nil, fmt.Errorf("begin: %w", err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	// tx is nil once the retry's Begin below fails: nothing to roll back.
+	defer func() {
+		if tx != nil {
+			_ = tx.Rollback(ctx)
+		}
+	}()
 	reason := domainautonomy.SkipReason("")
 	frozen, ferr := r.gate.FrozenTx(ctx, tx)
 	switch {

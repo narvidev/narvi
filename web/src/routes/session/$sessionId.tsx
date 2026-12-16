@@ -124,7 +124,7 @@ function SessionWorkspace() {
               rollout={{ serverReportsSandbox: stream.serverReportsSandbox, sawAgentReady: model.sawAgentReady }}
               sessionStatus={sessionQuery.data.status}
             />
-            <Composer sessionId={sessionId} sandboxStatus={sandboxModel.status} hasOpenTurn={hasOpenTurn} />
+            <Composer sessionId={sessionId} sessionRuntime={sessionQuery.data.runtime} sandboxStatus={sandboxModel.status} hasOpenTurn={hasOpenTurn} />
           </>
         )}
       </section>

@@ -4874,6 +4874,48 @@ func TestValidate_AddedModelProbe(t *testing.T) {
 	}
 }
 
+// TestValidate_EvalLiveRunDeadline pins the review bench's live-run
+// deadline (technical plan §21.5): at least MinTimeoutMargin above
+// TurnDeadline, which each case runs under, and 320 minutes by default.
+func TestValidate_EvalLiveRunDeadline(t *testing.T) {
+	t.Parallel()
+
+	const chain = "EvalLiveRunDeadline > TurnDeadline"
+	for _, tc := range []struct {
+		name      string
+		edit      func(*platform.Timeouts)
+		wantChain bool
+	}{
+		{name: "the default", edit: func(*platform.Timeouts) {}},
+		{name: "exactly the margin above TurnDeadline", edit: func(to *platform.Timeouts) {
+			to.EvalLiveRunDeadline = to.TurnDeadline + platform.MinTimeoutMargin
+		}},
+		{name: "equal to TurnDeadline", edit: func(to *platform.Timeouts) { to.EvalLiveRunDeadline = to.TurnDeadline }, wantChain: true},
+		{name: "below TurnDeadline", edit: func(to *platform.Timeouts) { to.EvalLiveRunDeadline = to.TurnDeadline / 2 }, wantChain: true},
+		{name: "zero", edit: func(to *platform.Timeouts) { to.EvalLiveRunDeadline = 0 }, wantChain: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			to := platform.DefaultTimeouts()
+			tc.edit(&to)
+			err := to.Validate()
+			if !tc.wantChain {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			var inv *platform.TimeoutInvariantError
+			if !errors.As(err, &inv) || inv.Chain != chain {
+				t.Fatalf("Validate() = %v, want the broken link %q", err, chain)
+			}
+		})
+	}
+	if got := platform.DefaultTimeouts().EvalLiveRunDeadline; got != 320*time.Minute {
+		t.Fatalf("EvalLiveRunDeadline = %v, want 5h20m", got)
+	}
+}
+
 // TestValidate_SessionCreateRepoAccessDeadlineOutlastsOneQuestion pins
 // SessionCreateRepoAccessDeadline's chain link: the shipped value is 45s,
 // and a deadline that does not outlast one RepoAccessCheckTimeout question

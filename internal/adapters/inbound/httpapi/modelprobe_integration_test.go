@@ -15,17 +15,21 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
@@ -842,6 +846,67 @@ func TestModelProbe_AutomaticReprobeHeldByAFreezeCommittedAfterTheClaim(t *testi
 	pump(ctx, t, r)
 	if p := lastProbe(ctx, t, rig, m.Id); p.Status != "running" || !p.SessionID.Valid {
 		t.Fatalf("after the freeze: %s, want the re-probe started", p.Status)
+	}
+}
+
+// cancelOnFreezeRead is a pgx.QueryTracer that ends the context the first
+// time the autonomy freeze is read, before the read is sent: the read
+// fails, and so does every later call on that context, as when the control
+// plane shuts down in the middle of a tick.
+type cancelOnFreezeRead struct {
+	cancel context.CancelFunc
+	once   sync.Once
+	fired  bool
+}
+
+func (c *cancelOnFreezeRead) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, "-- name: GetAutonomyFrozen ") {
+		c.once.Do(func() {
+			c.cancel()
+			c.fired = true
+		})
+	}
+	return ctx
+}
+
+func (c *cancelOnFreezeRead) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// TestModelProbe_ClaimReturnsWhenTheFreezeReadAndItsRetryBeginFail: the
+// context ends as the claim reads the freeze, so the read fails and the
+// fresh transaction the claim retries in cannot begin. The tick returns
+// that begin's error; it never rolls back the transaction that never
+// began, a nil pointer that panicked in the runner's goroutine and took
+// the control plane down.
+func TestModelProbe_ClaimReturnsWhenTheFreezeReadAndItsRetryBeginFail(t *testing.T) {
+	rig := newTestRig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tracer := &cancelOnFreezeRead{cancel: cancel}
+	_, connStr := httpapi.IntegrationTestPoolAndConnStr(t)
+	cfg, err := pgxpool.ParseConfig(connStr)
+	if err != nil {
+		t.Fatalf("parse pool config: %v", err)
+	}
+	cfg.MaxConns = 2
+	cfg.ConnConfig.Tracer = tracer
+	traced, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("open the traced pool: %v", err)
+	}
+	t.Cleanup(traced.Close)
+	r := newProbeRunner(t, rig, func(d *modelprobe.Deps) { d.Pool = traced })
+
+	defer func() {
+		if p := recover(); p != nil {
+			t.Fatalf("PumpOnce panicked: %v", p)
+		}
+	}()
+	err = r.PumpOnce(ctx)
+	if !tracer.fired {
+		t.Fatal("the claim never read the freeze: the context ended nowhere")
+	}
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "start: begin: ") {
+		t.Fatalf("PumpOnce = %v, want the claim's retry begin failing on the ended context", err)
 	}
 }
 

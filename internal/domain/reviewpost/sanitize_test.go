@@ -300,3 +300,35 @@ func TestRenderVerdictComment_UnaffectedBySanitizeDigest(t *testing.T) {
 		t.Errorf("RenderVerdictComment() rendered DOUBLE-escaped content (%q) -- SanitizeDigest's own write-path transformation must never be visible to this render, which reads the ORIGINAL digest:\n%s", doubleEscaped, got)
 	}
 }
+
+// TestSanitizeWhyLine pins how review_verdicts.why_line stores the
+// why-line (§26.1 item 1): trimmed, as the comment renders it, with the
+// write-path hardening every digest field gets -- every placeholder token
+// stripped and '<'/'>' entity-escaped -- and nothing else: a line that
+// would open a list item keeps its marker, which only the comment's
+// markdown escapes.
+func TestSanitizeWhyLine(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"plain text unchanged", "Moves the check into middleware.", "Moves the check into middleware."},
+		{"trimmed", "  \n Moves the check.\n\n", "Moves the check."},
+		{"angle brackets escaped", "Adds a Map<K, V> cache.", "Adds a Map&lt;K, V&gt; cache."},
+		{"list marker kept", "First line.\n- second line", "First line.\n- second line"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := reviewpost.SanitizeWhyLine(tc.in); got != tc.want {
+				t.Errorf("SanitizeWhyLine(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+	t.Run("every placeholder token stripped", func(t *testing.T) {
+		t.Parallel()
+		assertNoTokenSurvives(t, "why-line", reviewpost.SanitizeWhyLine("Looks fine "+allTenTokensJoined()))
+	})
+}

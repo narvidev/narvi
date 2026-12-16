@@ -1031,6 +1031,41 @@ export interface ReviewReadoutVerdict {
   headSha: string;
   postedAt: string;
   sessionId: string;
+  /**
+   * The reviewer's why-line (PostReviewVerdictRequest.summary) as the verdict stores it (technical plan §26.1 item 1): the text the posted comment renders right after its header list, trimmed, with every '<' and '>' entity-escaped and every secret placeholder token removed, as every reviewer field the verdict stores. Plain text: a client shows it as text, never as markdown. Null when not recorded -- a verdict stored before the why-line was, or by a server that predates it -- and never backfilled from the posted comment, which is never parsed back. Display data only: no gate reads it.
+   */
+  whyLine: string | null;
+  /**
+   * What keeps shippable above auto, as the server decided it (technical plan §26.1): the blockers of the one computation that produced shippable, in its composition order, each the input, its value and the level that input alone forces -- the list the posted comment shows under its Shippable line. Empty exactly when shippable is auto. Null when not recorded -- a verdict stored before the blockers were, or by a server that predates them -- and never reconstructed. Decided by the server, never asserted by the reviewer. Display data only: no gate reads it, and shippable stays the authoritative class.
+   */
+  blockers: ShippableBlocker[] | null;
+}
+/**
+ * One input that, on its own, keeps a verdict's server-computed class above auto (technical plan §26.1): ReviewReadoutVerdict.blockers and SessionOutcomeVerdict.blockers, as the posted comment lists them under its Shippable line. Server data, built from the computation that produced the class.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ShippableBlocker".
+ */
+export interface ShippableBlocker {
+  /**
+   * Which input of the class computation this is: the risk baseline or one of the floors raised on it. An open enum: a consumer must accept a value it does not recognise, which a later input adds, and may show it as it arrives.
+   */
+  input:
+    | 'risk_level'
+    | 'tests_coverage'
+    | 'premise'
+    | 'description_adequacy'
+    | 'counter_review'
+    | 'open_findings'
+    | 'contested_points';
+  /**
+   * The input's value as the server took it: the reported risk for risk_level ('medium'), the state for tests_coverage, premise, description_adequacy and counter_review ('insufficient'; 'uncorroborated' for a counter-review the reviewer reported done that the server could not confirm from the turn's trace when the verdict was posted), the counts for open_findings ('1 high, 2 low', or 'unread' when they were not read), 'present' for contested_points, never the reviewer's text. Empty for an input that arrived unset, which keeps the class above auto as well.
+   */
+  value: string;
+  /**
+   * The class this input alone forces; never auto.
+   */
+  level: 'needs_human' | 'block';
 }
 /**
  * One review_findings row's own full read-side REST wire shape -- extends ReviewFinding (the rebut/apply-suggestion response shape) with startLine/endLine, re-resolved at READ time (§22.1.1/§22.5) rather than stored, so a separate type from ReviewFinding rather than a breaking change to it.
@@ -4512,6 +4547,14 @@ export interface SessionOutcomeVerdict {
      */
     ancestorChainLength: number;
   };
+  /**
+   * The reviewer's why-line, as ReviewReadoutVerdict.whyLine: plain text; absent (or null) when not recorded. Optional here, where ReviewReadoutVerdict requires it, because this definition is reached from SessionOutcomePullRequest, whose name ends in Request, so a required property added to it would grade MAJOR (COMPATIBILITY.md, Direction vocabulary). Display data only.
+   */
+  whyLine?: string | null;
+  /**
+   * What keeps shippable above auto, as the server decided it, as ReviewReadoutVerdict.blockers: empty exactly when shippable is auto; absent (or null) when not recorded. Optional here for the reason whyLine is. Display data only.
+   */
+  blockers?: ShippableBlocker[] | null;
 }
 /**
  * One pull request record of a session that is not a pull request it opened (SessionOutcome.excludedPullRequests), and why. It has no review: there is either no pull request to review, or none this server can name.
@@ -5136,4 +5179,69 @@ export interface BenchStamp1 {
    * The routing policy's version for a routed run; empty for a run no router chose.
    */
   policyVersion: string;
+}
+/**
+ * §21.5, §46.6: the live run that produced a review bench's recorded set, the `live` block of its set.json: required when the set's source is live, refused on a seed. Every case of the bench the run ran on is in the set's runs or in notMeasured, never both, each once; a case not measured leaves no run, so the bench's report reads it not_run (BenchCaseResult.outcome).
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "BenchLiveRun".
+ */
+export interface BenchLiveRun {
+  /**
+   * The workflow run's id.
+   */
+  runId: number;
+  /**
+   * The workflow run's attempt.
+   */
+  runAttempt: number;
+  /**
+   * The workflow the run id belongs to.
+   */
+  workflow: 'eval-live';
+  /**
+   * The commit the run checked out and measured.
+   */
+  headSha: string;
+  /**
+   * The spend ceiling the run was given, in US dollars with six decimals: above zero, at most the maximum docs/DECISIONS.md records (25).
+   */
+  ceilingUSD: string;
+  /**
+   * What the run's model steps cost up to its stop, the step that stopped it included, in US dollars with six decimals. A priced step's cost is rounded up to the micro-dollar.
+   */
+  spentUSD: string;
+  /**
+   * What the steps already in flight when the run stopped cost after the stop, counted apart, in US dollars with six decimals; 0.000000 when the run did not stop on its spend.
+   */
+  spentAfterStopUSD: string;
+  /**
+   * Why the run stopped before its last case: ceiling (a step brought the spend to the ceiling or above), unpriced (a step spent tokens with no price, so the ceiling could no longer be proven to hold), run_deadline (the run's own deadline passed); empty when it did not stop. A run that stopped lists a case not measured for that reason, and only a run that stopped for ceiling, unpriced or run_deadline lists a case not measured for it.
+   */
+  stopped: '' | 'ceiling' | 'unpriced' | 'run_deadline';
+  /**
+   * Every case the run did not measure, with the reason, sorted by case id.
+   */
+  notMeasured: {
+    /**
+     * The case.
+     */
+    caseId: string;
+    /**
+     * Why the run did not measure it: ceiling or unpriced (in flight when the run stopped for that reason), not_reached (the run had stopped before it), not_selected (the run's case filter left it out), run_deadline (the run's deadline passed before or while it ran), executor_failed (the executor failed before its first model step, or after it with no verdict posted: a failure of the bench, not of the reviewer), runtime_config (its head holds the runtime's own configuration), credential (an output held a credential, so all of its outputs were dropped).
+     */
+    reason:
+      | 'ceiling'
+      | 'unpriced'
+      | 'not_reached'
+      | 'not_selected'
+      | 'run_deadline'
+      | 'executor_failed'
+      | 'runtime_config'
+      | 'credential';
+    /**
+     * What the run knows beyond the reason, when it knows more: the executor's error, scanned for credentials like every output, one to 500 characters, a longer one cut. Absent when there is nothing to add.
+     */
+    note?: string;
+  }[];
 }

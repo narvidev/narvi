@@ -1645,6 +1645,16 @@
                 "null"
               ]
             },
+            "blockers": {
+              "description": "What keeps shippable above auto, as the server decided it, as ReviewReadoutVerdict.blockers: empty exactly when shippable is auto; absent (or null) when not recorded. Optional here for the reason whyLine is. Display data only.",
+              "items": {
+                "$ref": "#/$defs/ShippableBlocker"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "context": {
               "additionalProperties": false,
               "description": "The rest of what the verdict examined (§21.1's amendment), beside headSha.",
@@ -1711,6 +1721,13 @@
             "verdictId": {
               "format": "uuid",
               "type": "string"
+            },
+            "whyLine": {
+              "description": "The reviewer's why-line, as ReviewReadoutVerdict.whyLine: plain text; absent (or null) when not recorded. Optional here, where ReviewReadoutVerdict requires it, because this definition is reached from SessionOutcomePullRequest, whose name ends in Request, so a required property added to it would grade MAJOR (COMPATIBILITY.md, Direction vocabulary). Display data only.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -1721,6 +1738,43 @@
             "shippable",
             "postedAt",
             "context"
+          ],
+          "type": "object"
+        },
+        "ShippableBlocker": {
+          "additionalProperties": false,
+          "description": "One input that, on its own, keeps a verdict's server-computed class above auto (technical plan §26.1): ReviewReadoutVerdict.blockers and SessionOutcomeVerdict.blockers, as the posted comment lists them under its Shippable line. Server data, built from the computation that produced the class.",
+          "properties": {
+            "input": {
+              "description": "Which input of the class computation this is: the risk baseline or one of the floors raised on it. An open enum: a consumer must accept a value it does not recognise, which a later input adds, and may show it as it arrives.",
+              "examples": [
+                "risk_level",
+                "tests_coverage",
+                "premise",
+                "description_adequacy",
+                "counter_review",
+                "open_findings",
+                "contested_points"
+              ],
+              "type": "string"
+            },
+            "level": {
+              "description": "The class this input alone forces; never auto.",
+              "enum": [
+                "needs_human",
+                "block"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "description": "The input's value as the server took it: the reported risk for risk_level ('medium'), the state for tests_coverage, premise, description_adequacy and counter_review ('insufficient'; 'uncorroborated' for a counter-review the reviewer reported done that the server could not confirm from the turn's trace when the verdict was posted), the counts for open_findings ('1 high, 2 low', or 'unread' when they were not read), 'present' for contested_points, never the reviewer's text. Empty for an input that arrived unset, which keeps the class above auto as well.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "input",
+            "value",
+            "level"
           ],
           "type": "object"
         }

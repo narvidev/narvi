@@ -90,6 +90,33 @@ How it works, without forking the app:
   `src/demo/fakeWebSocket.ts` the client WebSocket protocol (subscribe,
   `fetch_history`, broadcasts), so the real session pipeline reads them as
   it reads a deployment.
+- The automations screen and Settings → Models are answered too:
+  `src/demo/models.ts` holds one model added in Settings per state the
+  Models tab draws, with the server's rules for every row action; a probe
+  the demo queues passes on its clock; and an automation whose model
+  awaits a second administrator is held, with its decision-inbox row,
+  until that model is active. One simplification: the demo has no
+  fan-out, so an automation reads held as soon as its model is inactive,
+  where a deployment holds it only when one of its invocations launches.
+- Every other screen is answered from its own file, each holding its
+  tables and the server's rules for them: `review.ts` (the code review
+  readout with every panel it draws, finding rebuttals and applied
+  suggestions, a re-run review that plays a turn and posts a fresh
+  verdict, false-positive patterns, and the release review with its
+  block / acknowledge / unblock transitions), `plans.ts` (plan versions;
+  a revision proposes the next version once its turn ends), `workflows.ts`
+  (the built-in and custom definitions, bindings, and a run that went
+  round its needs-fix loop and waits at a human gate: approve opens the
+  pull request in a live turn, revise re-runs the audit, reject fails
+  the run), `platform.ts` (the autonomy freeze, which the inbox banner
+  shows, platform switches, integrations, a ChatGPT link the demo
+  completes on its clock, capabilities, prompt templates), `access.ts`
+  (members and roles, linked identities, the audit log every
+  administrator action writes to, connected MCP apps and clients),
+  `secrets.ts` (environments, secrets and provider credentials at each
+  scope, cloud identity, OpenCode configuration), `repos.ts` (repository
+  settings, the shadow ledger, repository revocation) and `analytics.ts`.
+  `routing.ts` holds what their routes share.
 - The demo bar says the data is fictional and switches persona (admin,
   maintainer, member, viewer); `/?persona=viewer` does the same from a
   link. Actions are authorized by role as the server authorizes them
@@ -107,9 +134,13 @@ What keeps it honest:
   `src/demo/__tests__/demoScripts.test.ts` through the app's own readers.
 - Coverage: `src/demo/__tests__/endpointCoverage.test.ts` calls every
   function `endpoints.ts` exports against the demo; each must be answered
-  by a route or listed in `src/demo/notFakedYet.ts` with its reason. An
-  unlisted call answers 501 with the server's error body, which the
-  screens render as a failed request, never as an empty success.
+  by a route or listed in `src/demo/notFakedYet.ts` with its reason. Every
+  one is answered today, so the list is empty; a new endpoint lands there
+  until it is faked. A call no route answers gets 501 with the server's
+  error body, which the screens render as a failed request, never as an
+  empty success. `src/demo/__tests__/demoScreens.test.ts` checks the
+  other screens' role refusals and state transitions against the server's
+  rules.
 - Never in production: `npm run build` fails if `demo.html` or any module
   under `src/demo/` reaches the bundle (`demoStaysOutOfTheBuild` in
   `vite.config.ts`), and its output is the same with or without the demo.

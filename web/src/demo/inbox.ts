@@ -9,7 +9,11 @@ import { PLAN_ID, SESSION_IDS } from './sessions'
 
 const HOUR = 3_600_000
 
-export const AUTOMATION_ID = 'c2b8f4d0-6a3e-4b1f-9eba-3f4a5b6c7d32'
+export const AUTOMATION_ID = 'c2b8f432-6a3e-4b1f-9eba-3f4a5b6c7d32'
+/** The automation whose model, added in Settings, awaits a second administrator: its launches are held (technical plan §45.3). */
+export const HELD_AUTOMATION_ID = 'c2b8f433-6a3e-4b1f-9eba-3f4a5b6c7d33'
+/** An automation on an active model added in Settings. */
+export const ADDED_MODEL_AUTOMATION_ID = 'c2b8f434-6a3e-4b1f-9eba-3f4a5b6c7d34'
 const OUTBOX_ID = 'd3c9a5e1-7b4f-4c2a-8fcb-4a5b6c7d8e43'
 
 /** A queued row, with what the demo needs to keep it current: when it entered the queue, relative to the demo's start. */
@@ -85,14 +89,14 @@ function prRow(kind: DecisionInboxItem['kind'], repo: string, number: number, ti
     isHandoff: false,
     hasApprovingReview: false,
     hasChangesRequested: false,
-    verdictId: `e4d0b6f2-8c5a-4d3b-9adc-${String(number).padStart(12, '0')}`,
+    verdictId: `e4d0${String(number).padStart(4, '0')}-8c5a-4d3b-9adc-b6f2e4d0b6f2`,
     mergeableIfRequiredChecksPass: false,
     isRelease: false,
     ...fields,
   }
 }
 
-function otherRow(kind: DecisionInboxItem['kind'], title: string, fields: Partial<RowFields>): RowFields {
+export function otherRow(kind: DecisionInboxItem['kind'], title: string, fields: Partial<RowFields>): RowFields {
   return { ...NOT_A_PR, ...NOT_OTHER, kind, title, ...fields }
 }
 
@@ -127,7 +131,7 @@ export function seedInbox(): DemoInboxRow[] {
         provenancePattern: 'release/**',
         riskLabel: null,
         isRelease: true,
-        manifestFindingsCount: 1,
+        manifestFindingsCount: 2,
         manifestCoveragePartial: false,
         aggregateReviewTriggered: true,
         compositionReviewed: true,
@@ -169,6 +173,58 @@ export function seedInbox(): DemoInboxRow[] {
         outboxKind: 'slack_message',
         lastError: 'channel_not_found: the channel was archived',
       }),
+    },
+  ]
+}
+
+/** heldRow is a held automation's needs_attention row (DecisionInboxItem.heldModelId): the backend opens it while the automation's model is inactive and drops it once the model is active, one row per spell. */
+export function heldRow(automation: Automation): RowFields {
+  return otherRow('needs_attention', automation.name, { automationId: automation.id, heldModelId: automation.heldModelId, heldReason: automation.heldReason })
+}
+
+/** seedAutomations is every automation the demo opens on: the auto-paused one, one whose model awaits a second administrator, one on an active model added in Settings. Holds are the backend's to set, from the models' state. */
+export function seedAutomations(nowMs: number): Automation[] {
+  const iso = (agoMs: number) => new Date(nowMs - agoMs).toISOString()
+  const base = seedAutomation(nowMs)
+  return [
+    base,
+    {
+      ...base,
+      id: HELD_AUTOMATION_ID,
+      name: 'Nightly flaky-test sweep',
+      prompt: 'Re-run the suites marked flaky, quarantine any test that failed twice, and open one pull request.',
+      repos: [{ name: 'acme/narvi', url: 'https://github.example/acme/narvi', branch: null }],
+      status: 'active',
+      consecutiveFailures: 0,
+      createdAt: iso(30 * 24 * HOUR),
+      updatedAt: iso(2 * HOUR),
+      triggerConfig: { schedule: '0 3 * * *', timezone: 'Europe/Paris' },
+      lastRunAt: iso(50 * HOUR),
+      lastRunStatus: 'succeeded',
+      artifactSummary: 'Succeeded: 1/1 target.',
+      runtime: 'pi',
+      modelId: 'anthropic/claude-next-2',
+      runHealth: { succeededRuns: 14, terminalRuns: 15 },
+    },
+    {
+      ...base,
+      id: ADDED_MODEL_AUTOMATION_ID,
+      name: 'PR review on label review',
+      prompt: 'Review the labelled pull request and post the findings.',
+      repos: [{ name: 'acme/payroll-api', url: 'https://github.example/acme/payroll-api', branch: null }],
+      status: 'active',
+      consecutiveFailures: 0,
+      createdBy: PERSONAS.admin.id,
+      createdAt: iso(40 * 24 * HOUR),
+      updatedAt: iso(3 * 24 * HOUR),
+      triggerType: 'github',
+      triggerConfig: { event: 'pull_request', action: 'labeled' },
+      lastRunAt: iso(0.2 * HOUR),
+      lastRunStatus: 'succeeded',
+      artifactSummary: 'Succeeded: 1/1 target.',
+      runtime: 'pi',
+      modelId: 'anthropic/claude-next-1',
+      runHealth: { succeededRuns: 47, terminalRuns: 48 },
     },
   ]
 }

@@ -3002,6 +3002,17 @@ type Timeouts struct {
 	// Validate keeps it at least 1.
 	AddedModelProbeMaxInconclusive int
 
+	// EvalLiveRunDeadline bounds a live run of the review bench
+	// (technical plan §21.5, internal/evalbench's RunLive): past it, no
+	// case starts and the case in flight is cut, reading not measured
+	// (run_deadline). Each case runs under TurnDeadline itself, the time a
+	// reviewer gets in production, read rather than copied, so Validate
+	// keeps this at least MinTimeoutMargin above TurnDeadline: one case
+	// that runs to its own deadline never reads as the run's. The live
+	// workflow's job timeout sits above it, with time to write and upload
+	// the set.
+	EvalLiveRunDeadline time.Duration
+
 	// --- §4.1 standalone additions ("RWX provider + previews", §4.1.1):
 	// RWXCLIExecTimeout has no ordering relationship with either invariant
 	// chain above (or with any prior standalone addition), so — per those
@@ -5119,6 +5130,8 @@ func DefaultTimeouts() Timeouts {
 		AddedModelProbeInconclusiveBackoff: 10 * time.Minute, // §45.3; chosen
 		AddedModelProbeMaxInconclusive:     3,                // §45.3; chosen
 
+		EvalLiveRunDeadline: 320 * time.Minute, // §21.5; chosen: five TurnDeadlines and a margin, under the live workflow's job timeout -- see field doc comment
+
 		RWXCLIExecTimeout:           2 * time.Minute,  // §4.1.1; not specified (RWX publishes no p99), chosen generously -- see field doc comment
 		RWXSandboxInactivityTimeout: 45 * time.Minute, // §4.1.1; not specified, chosen with margin above ActorIdleTTL (30min) -- see field doc comment
 
@@ -5672,6 +5685,12 @@ func (t Timeouts) Validate() error {
 	countMustBePositive("AddedModelProbeMaxInconclusive", t.AddedModelProbeMaxInconclusive)
 	check("AddedModelProbeDeadline > FirstConnectBudget + TurnDeadline",
 		"AddedModelProbeDeadline", t.AddedModelProbeDeadline, "FirstConnectBudget+TurnDeadline", t.FirstConnectBudget+t.TurnDeadline)
+
+	// §21.5, the review bench's live run: one case running to its own
+	// TurnDeadline never reads as the run's deadline
+	// (EvalLiveRunDeadline's doc comment).
+	check("EvalLiveRunDeadline > TurnDeadline",
+		"EvalLiveRunDeadline", t.EvalLiveRunDeadline, "TurnDeadline", t.TurnDeadline)
 
 	// §3.3's prompt receipts: a cap of zero would never re-send a lost
 	// prompt at all. See PromptResendMaxPerTurn's own doc comment.

@@ -10,29 +10,13 @@
 // see that package's own doc comment) in place of this turn's real,
 // live, CURRENT-gen URL/bearer/gen.
 //
-// §8.6 ("uploads, blob storage & the in-sandbox download_file tool",
-// §28.5) extends this SAME mechanism for a second tool, never a second
-// substitution scheme: internal/domain/upload's own
-// BaseURLPlaceholder/BearerPlaceholder/GenPlaceholder (rendered into a
-// build turn's own attachment block and upload-tool note by
-// internal/adapters/inbound/httpapi's createTurnLocked, at turn-creation
-// time, for the identical "no live sandbox/gen yet" reason review's own
-// placeholders exist) are resolved by renderUploadToolPromptText below,
-// via the SAME controlPlaneHTTPBase derivation reviewVerdictToolURL
-// itself is built on -- BaseURLPlaceholder deliberately expands to
-// scheme://host ONLY (no path): unlike the verdict tool's one fixed path,
-// an attachment block can name an arbitrary number of per-attachment
-// paths, each already baked into the rendered text verbatim (sessionID/
-// uploadID are non-secret, already-known server-generated UUIDs at
-// render time -- see internal/domain/upload/prompt.go's own doc comment).
-//
 // This sandbox-agent process is the ONE place in the whole system where a
 // specific, about-to-run turn's sessionID, SandboxToken, and Gen are all
 // simultaneously and CURRENTLY in scope together -- it already holds all
 // three (cfg.SessionConfig, read from its own NARVI_SESSION_CONFIG at
 // boot) for the sandbox WS handshake and the scm-credentials/
-// snapshot-mint calls it already makes. renderVerdictToolPromptText/
-// renderUploadToolPromptText below substitute their own placeholders for
+// snapshot-mint calls it already makes. RenderVerdictToolPromptText/
+// renderUploadToolPromptText (cmd/sandbox-agent) substitute their own placeholders for
 // those real, live values immediately before a "prompt" command's own
 // Text is handed to OpenCode (commandHandler.HandlePrompt, main.go) --
 // never persisted, never logged.
@@ -45,7 +29,14 @@
 // documented no-op behavior when the substring it is asked to replace is
 // absent. Each placeholder set's own presence already is the only signal
 // its own substitution needs.
-package main
+//
+// "This sandbox-agent process" is cmd/sandbox-agent, in production: this
+// file moved out of it, unchanged, so the review bench's live run can call
+// RenderVerdictToolPromptText too, with a SessionConfig of its own naming
+// its loopback recorder (this package's doc comment). The upload tool's
+// substitution stayed in cmd/sandbox-agent (uploadtoolprompt.go).
+
+package reviewtools
 
 import (
 	"fmt"
@@ -57,10 +48,9 @@ import (
 
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
 	"github.com/narvidev/narvi/internal/domain/review"
-	domainupload "github.com/narvidev/narvi/internal/domain/upload"
 )
 
-// renderVerdictToolPromptText substitutes review.VerdictToolURLPlaceholder/
+// RenderVerdictToolPromptText substitutes review.VerdictToolURLPlaceholder/
 // VerdictToolBearerPlaceholder/VerdictToolGenPlaceholder/
 // VerdictToolDispatchMessageIDPlaceholder in text with this sandbox's OWN,
 // live, current-gen values, derived from cfg -- see this file's own top
@@ -68,8 +58,8 @@ import (
 // commandHandler.HandlePrompt only ever calls this when
 // h.cfg.SessionConfig is already known non-nil, see run()'s own
 // "commandHandler only ever constructed within that same cfg.SessionConfig
-// != nil branch" precedent) returns text unchanged, matching this
-// package's existing "no live session, nothing to do" discipline
+// != nil branch" precedent) returns text unchanged, matching
+// sandbox-agent's existing "no live session, nothing to do" discipline
 // elsewhere (e.g. HandlePrompt/HandleStop's own h.adapter == nil guards).
 //
 // dispatchMessageID (finding F3 (§21.1's amendment)) is DIFFERENT in kind from
@@ -82,14 +72,14 @@ import (
 // now" -- see review.VerdictToolDispatchMessageIDPlaceholder's own doc
 // comment for the hazard this closes.
 //
-// A malformed cfg.ControlPlaneWsUrl (reviewVerdictToolURL's own error
+// A malformed cfg.ControlPlaneWsUrl (ReviewVerdictToolURL's own error
 // path) is logged and otherwise treated as "nothing to substitute" --
 // this is an existing, separate bug in this sandbox's own boot config were
 // it ever to happen, not something this function should newly promote to
 // turn-fatal: a review agent that cannot resolve the placeholders simply
 // cannot call the tool this turn, exactly as if this substitution had
 // never run at all (it never has, before this Step).
-func renderVerdictToolPromptText(text string, cfg *sessionconfig.SessionConfig, dispatchMessageID string) string {
+func RenderVerdictToolPromptText(text string, cfg *sessionconfig.SessionConfig, dispatchMessageID string) string {
 	if cfg == nil {
 		return text
 	}
@@ -102,7 +92,7 @@ func renderVerdictToolPromptText(text string, cfg *sessionconfig.SessionConfig, 
 		return text
 	}
 
-	verdictURL, err := reviewVerdictToolURL(cfg.ControlPlaneWsUrl, cfg.SessionId)
+	verdictURL, err := ReviewVerdictToolURL(cfg.ControlPlaneWsUrl, cfg.SessionId)
 	if err != nil {
 		slog.Warn("sandbox-agent: derive review-verdict-tool URL failed; leaving prompt placeholders unresolved", "error", err)
 		return text
@@ -115,42 +105,7 @@ func renderVerdictToolPromptText(text string, cfg *sessionconfig.SessionConfig, 
 	return text
 }
 
-// renderUploadToolPromptText substitutes internal/domain/upload's own
-// BaseURLPlaceholder/BearerPlaceholder/GenPlaceholder with this sandbox's
-// OWN, live, current-gen values -- see this file's own top doc comment
-// for the full rationale, and internal/domain/upload/prompt.go's own doc
-// comment for why BaseURLPlaceholder is scheme://host ONLY, no path.
-// Mirrors renderVerdictToolPromptText's own structure and error handling
-// exactly (nil cfg / malformed ControlPlaneWsUrl both degrade to
-// "leave placeholders unresolved", never turn-fatal).
-func renderUploadToolPromptText(text string, cfg *sessionconfig.SessionConfig) string {
-	if cfg == nil {
-		return text
-	}
-	if !strings.Contains(text, domainupload.BaseURLPlaceholder) &&
-		!strings.Contains(text, domainupload.BearerPlaceholder) &&
-		!strings.Contains(text, domainupload.GenPlaceholder) {
-		// The common case (a turn with no attachments -- RenderUploadToolNote
-		// is unconditional, so this branch is actually rarer than the
-		// verdict tool's own identical fast path, but kept for symmetry and
-		// to skip the URL derivation below whenever genuinely nothing needs
-		// it, e.g. a plain string field neither renderer ever touches).
-		return text
-	}
-
-	base, err := controlPlaneHTTPBase(cfg.ControlPlaneWsUrl)
-	if err != nil {
-		slog.Warn("sandbox-agent: derive upload-tool base URL failed; leaving prompt placeholders unresolved", "error", err)
-		return text
-	}
-
-	text = strings.ReplaceAll(text, domainupload.BaseURLPlaceholder, base)
-	text = strings.ReplaceAll(text, domainupload.BearerPlaceholder, cfg.SandboxToken)
-	text = strings.ReplaceAll(text, domainupload.GenPlaceholder, strconv.Itoa(cfg.Gen))
-	return text
-}
-
-// controlPlaneHTTPBase derives the scheme://host prefix (no path) from
+// ControlPlaneHTTPBase derives the scheme://host prefix (no path) from
 // controlPlaneWsURL (SessionConfig.ControlPlaneWsUrl, a
 // ws(s)://.../sessions/{id}/ws?type=sandbox URL, §6.1) -- mirrors
 // internal/sandboxagent/credentials.NewCPClient's own identical
@@ -162,13 +117,19 @@ func renderUploadToolPromptText(text string, cfg *sessionconfig.SessionConfig) s
 // precedent internal/adapters/inbound/httpapi's own sessionRepoHosts
 // establishes elsewhere in this codebase. The loopback guard matters just
 // as much here as it does in NewCPClient: this base URL feeds both
-// reviewVerdictToolURL below and renderUploadToolPromptText above, each
+// ReviewVerdictToolURL below and renderUploadToolPromptText (cmd/sandbox-agent), each
 // about to embed it (plus a bearer token) verbatim in a turn's own prompt
 // text, so a plaintext ws:// control plane on anything but loopback would
 // mean this sandbox token travels in the clear the moment the agent
 // actually calls it -- refused here for the identical reason NewCPClient
 // refuses it.
-func controlPlaneHTTPBase(controlPlaneWsURL string) (string, error) {
+//
+// Exported (from this package, still not from credentials) because
+// cmd/sandbox-agent derives every other agent-to-control-plane URL from it
+// too: its upload, epistemic-outcome and composition-findings tool
+// substitutions and its control-plane git URL keep this one derivation
+// and its one guard.
+func ControlPlaneHTTPBase(controlPlaneWsURL string) (string, error) {
 	parsed, err := url.Parse(controlPlaneWsURL)
 	if err != nil {
 		return "", fmt.Errorf("sandbox-agent: parse control plane ws url %q: %w", controlPlaneWsURL, err)
@@ -179,7 +140,7 @@ func controlPlaneHTTPBase(controlPlaneWsURL string) (string, error) {
 	case "wss":
 		httpScheme = "https"
 	case "ws":
-		if !isLoopbackHost(parsed.Host) {
+		if !IsLoopbackHost(parsed.Host) {
 			return "", fmt.Errorf("sandbox-agent: plaintext ws:// control plane url is only allowed for a loopback host, got %q", parsed.Host)
 		}
 		httpScheme = "http"
@@ -190,24 +151,30 @@ func controlPlaneHTTPBase(controlPlaneWsURL string) (string, error) {
 	return httpScheme + "://" + parsed.Host, nil
 }
 
-// reviewVerdictToolURL derives the CP-HTTP POST /sessions/{sessionID}/
+// ReviewVerdictToolURL derives the CP-HTTP POST /sessions/{sessionID}/
 // review/verdict URL by appending its own fixed path onto
-// controlPlaneHTTPBase's own scheme://host derivation above.
-func reviewVerdictToolURL(controlPlaneWsURL, sessionID string) (string, error) {
-	base, err := controlPlaneHTTPBase(controlPlaneWsURL)
+// ControlPlaneHTTPBase's own scheme://host derivation above.
+//
+// It is the URL RenderVerdictToolPromptText writes into a review prompt for
+// the same controlPlaneWsURL and sessionID, so a caller serving the verdict
+// itself (the review bench's loopback recorder) knows which URL to answer
+// on.
+func ReviewVerdictToolURL(controlPlaneWsURL, sessionID string) (string, error) {
+	base, err := ControlPlaneHTTPBase(controlPlaneWsURL)
 	if err != nil {
 		return "", err
 	}
 	return base + "/sessions/" + url.PathEscape(sessionID) + "/review/verdict", nil
 }
 
-// isLoopbackHost reports whether hostport's host component (a bare
+// IsLoopbackHost reports whether hostport's host component (a bare
 // hostname, or "host:port") is loopback -- "localhost", or an IP for which
 // net.IP.IsLoopback() is true (127.0.0.0/8, ::1). Duplicates internal/
 // sandboxagent/credentials.CPClient's own identical, unexported helper of
-// the same name -- see reviewVerdictToolURL's own doc comment for why this
+// the same name -- see ControlPlaneHTTPBase's own doc comment for why this
 // is a deliberate, small duplication rather than a cross-package export.
-func isLoopbackHost(hostport string) bool {
+// cmd/sandbox-agent's control-plane git URL check calls it too.
+func IsLoopbackHost(hostport string) bool {
 	host := hostport
 	if h, _, err := net.SplitHostPort(hostport); err == nil {
 		host = h
