@@ -10,6 +10,32 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.51.0]
+
+### session-config/v1/session-config.schema.json
+
+- Added (technical plan §5.3, §6.4, Step 298): `SessionConfig.imageDigest`,
+  an optional string, pattern `^(sha256:[a-f0-9]{64}|sha512:[a-f0-9]{128})$`:
+  the digest named by the image reference the control plane hands the
+  provider for this gen (`ports.CreateSpec.Image`, `name@sha256:...`),
+  which the agent reports as its boot fingerprint's and its `ready`'s
+  `imageDigest`. An image cannot carry its own digest, so the control
+  plane states it. Absent for a restore, for a reference that names no
+  digest, and in every document an older control plane writes; the agent
+  then reports `unknown`. An agent that predates the key ignores it and
+  reports `unknown` as before. A property added, not required: MINOR
+  (COMPATIBILITY.md, row 2).
+
+### sandbox-ws/v1/events.schema.json
+
+- Changed: the descriptions of `Ready.agentVersion` and
+  `Ready.imageDigest` say where each value comes from: the version is
+  compiled into the binary by the image build and never read from the
+  sandbox's environment (`dev` for a binary built without the stamp), and
+  the digest is the one `SESSION_CONFIG` states (`unknown` when it states
+  none). No field, type, enum value or requiredness changed. A
+  description grades PATCH (row 35).
+
 ## [1.50.0]
 
 ### rest/v1/dtos.schema.json
