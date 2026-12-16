@@ -353,6 +353,12 @@ type ListMergedBetweenSpec struct {
 // necessarily its own, separately-declared type, converted by whichever
 // caller builds a domain/review.MergedPR from this port's own MergedPR
 // below.
+//
+// OpenPR.CIConclusion reuses the type for an open pull request's head,
+// and adds the one value only that read produces: CIConclusionPending.
+// MergedPR.CIConclusionAtMergeSHA never carries it, and the release
+// path's converter maps it to unknown should it ever appear, so it never
+// reaches the release manifest's persisted or wire value.
 type CIConclusion string
 
 const (
@@ -367,6 +373,13 @@ const (
 	// reasoning a caller building a manifest finding from this value
 	// relies on.
 	CIConclusionUnknown CIConclusion = "unknown"
+	// CIConclusionPending is CI still running at an open pull request's
+	// head: a check run with no conclusion yet, or a combined status
+	// pending with at least one status, read completely and with no
+	// check failed or cancelled. Produced for OpenPR.CIConclusion only,
+	// never for MergedPR.CIConclusionAtMergeSHA. Like unknown, it is not
+	// success: a caller gating on success refuses it.
+	CIConclusionPending CIConclusion = "pending"
 )
 
 // RevertReviewState is whether a constituent PR's own revert (WasReverted
@@ -627,9 +640,12 @@ type OpenPR struct {
 	ReviewDecisionDegraded bool
 
 	// CIConclusion is this PR's CI result AT HeadSHA specifically (§16.2:
-	// "CI at head SHA") -- reuses CIConclusion's own three-value,
+	// "CI at head SHA") -- reuses CIConclusion's own
 	// positively-confirmed-vs-genuinely-unknown discipline verbatim (see
-	// that type's own doc comment).
+	// that type's own doc comment), plus CIConclusionPending for CI still
+	// running there. A cancelled run, a degraded read, or a head with no
+	// result to go by stays CIConclusionUnknown: none of them finishes by
+	// itself.
 	CIConclusion CIConclusion
 	// CIConclusionDegraded is true iff the fetch that produced CIConclusion
 	// above could not be fully read -- githubapi.fetchCIConclusionLive
@@ -658,8 +674,10 @@ type OpenPR struct {
 	// downgraded to CIConclusionUnknown whenever either GET could not be
 	// read), so a caller that reads CIConclusion alone already fails
 	// closed in the success case; this field exists so a caller can tell
-	// "genuinely unknown/still running" apart from "could not be fully
-	// read" for its own logging/reason-string purposes, mirroring the
+	// "genuinely unknown" apart from "could not be fully read" for its
+	// own logging/reason-string purposes (a degraded read is never
+	// CIConclusionPending either: its unread half may hold a failure),
+	// mirroring the
 	// identical distinction autoapproval.ReasonCIConclusionDegraded draws
 	// from autoapproval.ReasonCINotGreen (eligibility.go).
 	//

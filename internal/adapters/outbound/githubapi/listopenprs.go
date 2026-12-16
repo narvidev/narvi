@@ -617,18 +617,23 @@ func ancestorChainFromDetailStack(stack *stackResponse) []ports.PRAncestorLink {
 // confirmed failure" rule: an incomplete check run (Conclusion == nil,
 // i.e. still queued/in_progress on GitHub's Checks API) or a "cancelled"
 // conclusion from EITHER CI surface means CI is NOT green here, full
-// stop -- reported as ports.CIConclusionUnknown (never Success), which
-// this port's own callers already treat identically to Failure for
-// eligibility purposes (ComputeAutoApprovalEligible checks
-// CIConclusion == CIConclusionSuccess, nothing weaker). Reusing
+// stop -- never Success, which this port's own callers gate on
+// (CIConclusion == CIConclusionSuccess, nothing weaker). A check still
+// running reports ports.CIConclusionPending, so a reader can tell CI
+// that will finish by itself apart from one that will not; a cancelled
+// run reports ports.CIConclusionUnknown, since it never finishes on its
+// own, and outranks a running one beside it. Reusing
 // fetchCIConclusion's own lenient rule here would let a single fast,
 // low-value check (e.g. lint) finishing green stand in for "the whole
 // required suite is green", while five other required checks are still
 // queued -- exactly the "not yet red" masquerading as "green" gap this
 // function exists to close. A genuine, confirmed failure signal still
-// wins over an incomplete one (both already mean "not green" for
-// ComputeAutoApprovalEligible's own purposes, but Failure is the more
-// specific, more useful fact to report when both are true at once).
+// wins over an incomplete one (both already mean "not green", but
+// Failure is the more specific, more useful fact to report when both are
+// true at once). The terminal order is: failure, then cancelled
+// (unknown), then degraded (unknown: the unread half may hold a failure
+// or a cancelled run, so a degraded read is never pending), then running
+// (pending), then success, and unknown when nothing reported at all.
 //
 // The combined-status "pending" branch below additionally requires
 // TotalCount > 0 before treating it as an incomplete signal -- see combinedStatusResponse's own doc
@@ -650,8 +655,8 @@ func ancestorChainFromDetailStack(stack *stackResponse) []ports.PRAncestorLink {
 // whatever it would have reported", but silently agreeing with whatever
 // the OTHER, surviving GET happened to say. A status GET confirming
 // "success" beside a check-runs GET that itself failed then fell all the
-// way through the switch below to sawSuccess with neither sawFailure nor
-// sawIncomplete set, reporting CIConclusionSuccess: a confident green
+// way through the switch below to sawSuccess with neither a failure nor
+// an incomplete check seen, reporting CIConclusionSuccess: a confident green
 // from a composite that was only ever half read. Only a failure of BOTH
 // GETs fell back to the honest CIConclusionUnknown default -- exactly
 // backwards from ReviewDecisionDegraded/ChangedFilesListDegraded's own
@@ -681,8 +686,8 @@ func ancestorChainFromDetailStack(stack *stackResponse) []ports.PRAncestorLink {
 // confirmed CI FAILURE here, this publisher's own success read as a
 // confirmed CI SUCCESS on a repository with no real CI at all (ciGreen
 // satisfied purely by Narvi grading its own homework), and this
-// publisher's own queued/running (Conclusion == nil) tripped
-// sawIncomplete, making every in-flight review read its own PR as
+// publisher's own queued/running (Conclusion == nil) counted as an
+// incomplete check, making every in-flight review read its own PR as
 // CI-not-green. See mergedbetween.go's own fetchCIConclusion doc comment
 // (the §15.2 retrospective sibling reading the identical unfiltered set
 // before this fix) for the full "why NAME, not App id or external_id"
@@ -706,7 +711,8 @@ func ancestorChainFromDetailStack(stack *stackResponse) []ports.PRAncestorLink {
 func (a *Adapter) fetchCIConclusionLive(ctx context.Context, owner, repo, headSHA, token string) liveCIRead {
 	sawFailure := false
 	sawSuccess := false
-	sawIncomplete := false
+	sawRunning := false
+	sawCancelled := false
 	degraded := false
 	var statusEntries []statusEntry
 	var runChecks []ports.HeadCheck
@@ -745,7 +751,7 @@ func (a *Adapter) fetchCIConclusionLive(ctx context.Context, owner, repo, headSH
 				// modern CI configuration, including this repo's own) has
 				// ZERO legacy commit statuses, so this endpoint reports
 				// state=="pending", total_count==0 for every commit,
-				// forever. Reading that alone as sawIncomplete meant
+				// forever. Reading that alone as a running status meant
 				// fetchCIConclusionLive could NEVER report Success on such
 				// a repo no matter how green its real CI was: ciGreen
 				// would always be false downstream (aggregate.go),
@@ -760,7 +766,7 @@ func (a *Adapter) fetchCIConclusionLive(ctx context.Context, owner, repo, headSH
 				// This is a SUCCESSFUL, fully-decoded read reporting
 				// "nothing to see here" -- never degraded.
 				if status.TotalCount > 0 {
-					sawIncomplete = true
+					sawRunning = true
 				}
 			}
 		}
@@ -811,7 +817,7 @@ func (a *Adapter) fetchCIConclusionLive(ctx context.Context, owner, repo, headSH
 					// doc comment for the full "why". Skipped BEFORE the
 					// nil-conclusion check below, deliberately: a
 					// queued/running narvi/review run must not trip
-					// sawIncomplete either.
+					// sawRunning either.
 					continue
 				}
 				if r.Conclusion == nil {
@@ -820,7 +826,7 @@ func (a *Adapter) fetchCIConclusionLive(ctx context.Context, owner, repo, headSH
 					// live pre-merge gate must never let a check that has
 					// not finished yet read as though it were never
 					// required at all.
-					sawIncomplete = true
+					sawRunning = true
 					continue
 				}
 				switch *r.Conclusion {
@@ -829,8 +835,10 @@ func (a *Adapter) fetchCIConclusionLive(ctx context.Context, owner, repo, headSH
 					// fetchCIConclusion's own lenient rule, which leaves a
 					// cancelled run contributing to neither sawFailure nor
 					// sawSuccess at all (matching that rule's own
-					// "cancelled is likewise ignored" text).
-					sawIncomplete = true
+					// "cancelled is likewise ignored" text). Never
+					// pending either: a cancelled run does not finish by
+					// itself.
+					sawCancelled = true
 				case "success", "neutral":
 					sawSuccess = true
 				default:
@@ -865,14 +873,18 @@ func (a *Adapter) fetchCIConclusionLive(ctx context.Context, owner, repo, headSH
 		// suppressed by degraded, exactly like the pre-existing "failure
 		// wins over incomplete" precedent immediately below.
 		read.conclusion = ports.CIConclusionFailure
-	case sawIncomplete:
+	case sawCancelled:
 		read.conclusion = ports.CIConclusionUnknown
 	case degraded:
 		// The fix this function exists for: sawSuccess may well be true
 		// here (the surviving GET reported green), but with the OTHER GET
 		// unread, that green is unconfirmed -- report Unknown, never
-		// Success, and say so via read.degraded.
+		// Success, and say so via read.degraded. Never Pending either,
+		// even beside a running check: the unread half may hold a
+		// failure.
 		read.conclusion = ports.CIConclusionUnknown
+	case sawRunning:
+		read.conclusion = ports.CIConclusionPending
 	case sawSuccess:
 		read.conclusion = ports.CIConclusionSuccess
 	default:
