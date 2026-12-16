@@ -27,6 +27,46 @@ export function shippableLabel(shippable: string): string {
   return shippable
 }
 
+/**
+ * shippableInputLabel names one blocker's input (ShippableBlocker.input, an
+ * open enum) the way the posted comment names it under its Shippable line
+ * (reviewpost.shippableInputLabel on the server), so the screen and the
+ * comment read the same. A value this build does not know is shown as it
+ * arrives, never dropped.
+ */
+export function shippableInputLabel(input: string): string {
+  switch (input) {
+    case 'risk_level':
+      return 'risk level'
+    case 'tests_coverage':
+      return 'test coverage'
+    case 'premise':
+      return 'premise'
+    case 'description_adequacy':
+      return 'description adequacy'
+    case 'counter_review':
+      return 'counter-review'
+    case 'open_findings':
+      return 'open findings'
+    case 'contested_points':
+      return 'contested points'
+    default:
+      return input
+  }
+}
+
+/**
+ * blockerNote is what the comment adds after a blocker's value, said the
+ * same way here: a counter-review the reviewer reported done that the
+ * server could not confirm (reviewpost.uncorroboratedCounterReviewNote).
+ */
+export function blockerNote(input: string, value: string): string {
+  if (input === 'counter_review' && value === 'uncorroborated') {
+    return "reported done, but the server could not confirm it from this turn's trace when the verdict was posted"
+  }
+  return ''
+}
+
 export function findingStatusTone(status: string): ChipTone {
   if (status === 'open') return 'crit'
   if (status === 'rebutted') return 'neutral'
