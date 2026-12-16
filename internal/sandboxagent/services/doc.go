@@ -14,8 +14,7 @@
 // package) is the top-level per-repo dispatcher that decides whether to
 // call this package's Run or fall back to the existing hook logic.
 //
-// HONEST GAP (documented the same way §6.4 documented
-// NARVI_IMAGE_DIGEST's own gap): ProgressReporter is a plain in-process
+// HONEST GAP: ProgressReporter is a plain in-process
 // callback, not a real transport. §6.1 (control-plane WS bridge) is
 // expected to supply a reporter that forwards boot_progress events over
 // the real WS connection once that bridge exists; until then, main.go

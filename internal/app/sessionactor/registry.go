@@ -342,6 +342,10 @@ type Registry struct {
 	// session's own fingerprint shares that one (test-only) value.
 	imageRuntimeIdentity string
 
+	// sandboxBaseImage is RegistryOptions.SandboxBaseImage, threaded
+	// through to every Actor this Registry hydrates.
+	sandboxBaseImage string
+
 	// githubOutbound is §8.2's ("sentinels + suggestions", §17.2) own
 	// addition, threaded through to every Actor this Registry hydrates
 	// exactly like the fields above: pushpr.go's own
@@ -652,6 +656,7 @@ func NewRegistry(
 		sourceControl:           sourceControl,
 		tokenEncryptionKey:      tokenEncryptionKey,
 		imageRuntimeIdentity:    imageRuntimeIdentity,
+		sandboxBaseImage:        opt.SandboxBaseImage,
 		diffFetcher:             diffFetcher,
 		reviewDiffFetcher:       opt.ReviewDiffFetcher,
 		reviewLiveReader:        opt.ReviewLiveReader,
@@ -748,6 +753,13 @@ type RegistryOptions struct {
 	// Empty reads as platform.DefaultOpenCodeRuntimeVersion, Load's own
 	// default.
 	OpenCodeRuntimeVersion string
+
+	// SandboxBaseImage is platform.Config.SandboxBaseImage
+	// (NARVI_SANDBOX_BASE_IMAGE): the image reference every spawn and
+	// restore starts from and every image build is based on (technical
+	// plan §27.7), and whose digest, when it names one, a gen booted from
+	// it reports (§5.3). Empty reads as defaultBaseImage.
+	SandboxBaseImage string
 
 	// RolloutMode is §10's own master switch (§10 Phase 6, §32):
 	// platform.Config.RolloutMode, threaded through to dispatch.go's own

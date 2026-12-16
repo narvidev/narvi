@@ -125,6 +125,7 @@ func (r *Registry) hydrateAndAcquire(ctx context.Context, sessionID pgtype.UUID)
 		sourceControl:           r.sourceControl,
 		tokenEncryptionKey:      r.tokenEncryptionKey,
 		imageRuntimeIdentity:    r.imageRuntimeIdentity,
+		sandboxBaseImage:        r.sandboxBaseImage,
 		diffFetcher:             r.diffFetcher,
 		reviewDiffFetcher:       r.reviewDiffFetcher,
 		reviewLiveReader:        r.reviewLiveReader,

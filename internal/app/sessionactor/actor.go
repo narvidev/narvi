@@ -172,6 +172,11 @@ type Actor struct {
 	// never exercise the push/PR path).
 	tokenEncryptionKey []byte
 
+	// sandboxBaseImage is the base image reference this actor's spawns and
+	// restores start from (RegistryOptions.SandboxBaseImage); read through
+	// baseImage, which falls back to defaultBaseImage when it is empty.
+	sandboxBaseImage string
+
 	// imageRuntimeIdentity is §8.5's ("image builds") own addition: every
 	// pinned agent runtime the image carries (platform.Config.
 	// ImageRuntimeIdentity) fed into domain/imagebuild.Fingerprint

@@ -643,14 +643,21 @@ jobs:
   # beyond the fixed checkout/job-startup overhead every job already
   # pays.
   #
-  # NOT covered: the toolchain stage and the final image (+ the Go
-  # builder stage compiling sandbox-agent itself) are untouched here -- a
-  # full end-to-end image build stays a manual/local check (this Step's
-  # own PR description has real output from one) until a registry/push
-  # pipeline exists for this image to warrant a CI job paying Chromium's
-  # own ~1GB cost on every relevant PR (out of this Step's scope, same
-  # "external build service" boundary the Dockerfile's own top comment
-  # already draws for the push/registry side of this same problem).
+  # It also builds the `builder` stage, which compiles sandbox-agent with
+  # the commit being built as its NARVI_COMMIT, and checks the binary
+  # reports that commit as its version with NARVI_AGENT_VERSION set to
+  # something else, and that the stage refuses an argument that is not a
+  # commit (technical plan §5.3): the Go toolchain image and one compile,
+  # no Chromium.
+  #
+  # NOT covered: the toolchain stage and the final image are untouched
+  # here -- a full end-to-end image build stays a manual/local check (this
+  # Step's own PR description has real output from one) until a
+  # registry/push pipeline exists for this image to warrant a CI job
+  # paying Chromium's own ~1GB cost on every relevant PR (out of this
+  # Step's scope, same "external build service" boundary the Dockerfile's
+  # own top comment already draws for the push/registry side of this same
+  # problem).
   sandbox-image:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -758,12 +765,42 @@ jobs:
           expect "files under $root anyone can write" "$(as_root find "$root" ! -type l -perm /222 | wc -l)" "0"
           expect "files under $root not owned by root" "$(as_root find "$root" ! -user root | wc -l)" "0"
 
+      # The builder stage, stamped with the commit this job checked out:
+      # the binary reports that commit as its version, whatever its
+      # environment says, and the stage refuses an argument that is not a
+      # commit's hex name before compiling anything.
+      - name: Build builder (sandbox-agent, stamped with the commit) and check its version
+        if: steps.changes.outputs.relevant == 'true'
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse HEAD)"
+          docker build --target=builder --build-arg NARVI_COMMIT="$commit" \
+            -t narvi-sandbox-builder:ci \
+            -f deploy/sandbox-image/Dockerfile .
+          got="$(docker run --rm --network=none -e NARVI_AGENT_VERSION=9.9.9 narvi-sandbox-builder:ci /out/sandbox-agent version)"
+          if [ "$got" != "$commit" ]; then
+            echo "::error::sandbox-agent version is '$got', want the commit it was built from, '$commit'"
+            exit 1
+          fi
+          echo "sandbox-agent version: $got"
+          if docker build --target=builder --build-arg NARVI_COMMIT="not-a-commit" \
+              -f deploy/sandbox-image/Dockerfile . > /tmp/builder-refusal.log 2>&1; then
+            echo "::error::the builder stage accepted NARVI_COMMIT=not-a-commit"
+            exit 1
+          fi
+          grep -q "NARVI_COMMIT is not a commit's hex name: not-a-commit" /tmp/builder-refusal.log || {
+            echo "::error::the builder stage failed on NARVI_COMMIT=not-a-commit for another reason"
+            cat /tmp/builder-refusal.log
+            exit 1
+          }
+
       - name: Clean up
         if: always()
         run: |
           docker rm -f sandbox-dockerd-smoke >/dev/null 2>&1 || true
           docker rmi narvi-sandbox-runtime-base:ci >/dev/null 2>&1 || true
           docker rmi narvi-sandbox-pi:ci >/dev/null 2>&1 || true
+          docker rmi narvi-sandbox-builder:ci >/dev/null 2>&1 || true
 
   # control-plane-image (§41.1, Step 162): the repository-root Dockerfile
   # is this Step's own proof obligation that "packaged as standard
