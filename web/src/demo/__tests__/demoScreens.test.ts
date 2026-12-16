@@ -122,6 +122,39 @@ describe('the code review readout', () => {
     expect(after.history.length).toBe(before + 1)
     expect((await endpoints.listSessionTurns(SESSION_IDS.review)).turns.at(-1)?.status).toBe('completed')
   })
+
+  it('serves the header the posted comment shows: a why-line, and blockers that agree with the class, before and after a re-run', async () => {
+    const harness = open('admin')
+    const held = (await endpoints.getReviewReadout(SESSION_IDS.review)).latestVerdict
+    expect(held?.shippable).toBe('needs_human')
+    expect(held?.whyLine).toBeTruthy()
+    expect(held?.blockers?.map((b) => b.input)).toEqual(['risk_level', 'open_findings'])
+    const auto = (await endpoints.getReviewReadout(SESSION_IDS.done)).latestVerdict
+    expect([auto?.shippable, auto?.blockers]).toEqual(['auto', []])
+    expect(auto?.whyLine).toBeTruthy()
+
+    // Every open finding rebutted, a re-run posts an auto verdict: no blocker.
+    for (const hash of ['b7d2e8f1a043', 'c4a9f6b3e518']) await endpoints.rebutReviewFinding(SESSION_IDS.review, hash, { rebuttalText: 'Handled.' })
+    await endpoints.retriggerReview(SESSION_IDS.review)
+    await harness.scheduler.advance(60_000)
+    const rerun = (await endpoints.getReviewReadout(SESSION_IDS.review)).latestVerdict
+    expect([rerun?.shippable, rerun?.blockers]).toEqual(['auto', []])
+    // The re-run's own why-line: never the held verdict's reasons beside a ready-to-merge class.
+    expect(rerun?.whyLine).not.toBe(held?.whyLine)
+    expect(rerun?.whyLine).toBe('Every finding of the earlier review is answered, and this pass found nothing new.')
+  })
+
+  it('a re-run that leaves findings open says so in its own why-line, beside the blocker that counts them', async () => {
+    const harness = open('admin')
+    const held = (await endpoints.getReviewReadout(SESSION_IDS.review)).latestVerdict
+    await endpoints.retriggerReview(SESSION_IDS.review)
+    await harness.scheduler.advance(60_000)
+    const rerun = (await endpoints.getReviewReadout(SESSION_IDS.review)).latestVerdict
+    expect(rerun?.shippable).toBe('needs_human')
+    expect(rerun?.blockers).toEqual([{ input: 'open_findings', value: '1 high, 1 medium', level: 'needs_human' }])
+    expect(rerun?.whyLine).not.toBe(held?.whyLine)
+    expect(rerun?.whyLine).toContain('still open (1 high, 1 medium)')
+  })
 })
 
 describe('plan mode', () => {

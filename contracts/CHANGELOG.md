@@ -10,6 +10,34 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.50.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §26.1 item 1): `ReviewReadoutVerdict.whyLine`,
+  required, nullable: the reviewer's why-line as the verdict stores it,
+  plain text, null for a verdict stored before it was recorded. A
+  required property added to a platform-produced shape grades MINOR
+  (COMPATIBILITY.md, row 3).
+- Added: `ReviewReadoutVerdict.blockers`, required, nullable: the inputs
+  that keep `shippable` above `auto`, as the server computed them with the
+  class, empty exactly when `shippable` is `auto`, null for a verdict
+  stored before they were recorded. Row 3, MINOR.
+- Added: `SessionOutcomeVerdict.whyLine` and `blockers`, the same two
+  values, optional and nullable, absent when not recorded. Optional here
+  because `SessionOutcomePullRequest` reaches this definition and its
+  name ends in `Request`, so `by-suffix` grades it both ways and a
+  required property would be MAJOR; an optional one grades MINOR in both
+  columns (row 2).
+- Added: `ShippableBlocker`, one blocker: `input` (an open enum, listed in
+  `manifest.json`'s `openEnums`), `value` and `level` (`needs_human` or
+  `block`). A definition added grades MINOR (row 32).
+
+Both values are display data: no gate reads them. The MCP tool
+`narvi_get_session_result` embeds `SessionOutcomeVerdict`, so its output
+schema gains the two fields, `ShippableBlocker.input`'s values moving to
+`examples` there as every open enum's do. No route changed.
+
 ## [1.49.0]
 
 ### rest/v1/dtos.schema.json

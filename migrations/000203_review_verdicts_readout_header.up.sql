@@ -1,0 +1,52 @@
+-- Technical plan §26.1 item 1, as amended for the Code review view's header:
+-- the two values the posted comment's header shows beside the stored class,
+-- kept on the verdict so the view can show them too.
+--
+--   - why_line: the reviewer's why-line (PostReviewVerdictRequest.summary),
+--     the text the comment renders right after the header list, trimmed,
+--     with the write-path hardening every other reviewer field of this row
+--     gets (reviewpost.SanitizeWhyLine).
+--   - shippable_blockers: the blockers of the ShippableAssessment that
+--     computed this row's shippable, a JSON array of {input, value, level}
+--     in review.ComputeShippable's parameter order: every input that on its
+--     own keeps the class above auto, its value, and the level it alone
+--     forces. An empty array for an auto verdict.
+--
+-- Both are written by the verdict's own insert (internal/app/reviewverdict's
+-- Insert), from the one assessment that computed shippable, so a stored
+-- class and its stored blockers cannot disagree. NULL is "not recorded":
+-- every row that exists when this runs, and every row the previous binary
+-- writes. Never backfilled: the posted comment is never parsed back. Both
+-- are display data: no gate reads them (auto-approval, auto-merge and the
+-- decision inbox read what they read before). Nullable, no default, no
+-- CHECK (Go writes the values).
+--
+-- # Locks
+--
+-- The first ADD COLUMN takes ACCESS EXCLUSIVE on review_verdicts for the
+-- file's one implicit transaction; the second runs under it. Each is a
+-- nullable column with no default, a catalog change that rewrites and reads
+-- no row: an instant once granted. It waits behind any open transaction
+-- that has read or written review_verdicts (a verdict post holds its insert
+-- until it commits), and every new read and insert of the table queues
+-- behind it. It names no other table.
+--
+-- # Rolling deploy
+--
+-- The previous binary works with the columns present: every statement it
+-- sends names its columns (sqlc writes each SELECT * and RETURNING * out as
+-- a column list), so it neither reads nor writes them, and its inserts
+-- leave them NULL. A verdict it posts during the rollout reads, on this
+-- binary's Code review view, as one whose why-line and blockers were not
+-- recorded; its posted comment carries both, as before.
+--
+-- # Rolling back
+--
+-- The previous binary cannot boot on this version ("no migration found for
+-- version 203"). With the control plane scaled to zero, either keep the
+-- columns (`migrate force 202`; this file, run again, keeps their values)
+-- or run the down, which drops every stored why-line and blocker list:
+-- they cannot be rebuilt, since the posted comment is never parsed back,
+-- so a verdict posted before the down reads as not recorded after it.
+ALTER TABLE review_verdicts ADD COLUMN IF NOT EXISTS why_line TEXT;
+ALTER TABLE review_verdicts ADD COLUMN IF NOT EXISTS shippable_blockers JSONB;

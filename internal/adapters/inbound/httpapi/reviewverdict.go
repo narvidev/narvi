@@ -968,9 +968,16 @@ func PostReviewVerdict(
 		// outbox-create failure immediately above/below: it fails this
 		// whole request (500, rolled back), never silently proceeds with
 		// an unpersisted verdict.
+		//
+		// §26.1 item 1: the row also keeps the header the comment above
+		// renders beside the class -- the same why-line and the same
+		// assessment RenderVerdictComment was given, never recomputed, so
+		// the stored class (verdict.Shippable, that assessment's Class)
+		// and the stored blockers come from one computation (Header).
+		verdictHeader := appreviewverdict.Header{WhyLine: req.Summary, Assessment: shippable}
 		if verdictHeadSHA == "" {
 			logger.Warn("httpapi: review-verdict: no review head sha on record, skipping review_verdicts insert", "repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
-		} else if _, insertErr := appreviewverdict.Insert(ctx, reviewVerdicts.WithTx(tx), repoSettings.WithTx(tx), platformShadow, prSession.RepoFullName, prSession.PrNumber, verdictHeadSHA, sessionID, verdict, input.Digest, reviewDepth, input.CounterReview, input.FactCheck, input.FactCheckKilled, secondFactCheck, archDecisionTags, archDecisionRoots, knowledgeMode, knowledgeInfluenced, verdictContext, attemptID, counterReviewRecord); insertErr != nil {
+		} else if _, insertErr := appreviewverdict.Insert(ctx, reviewVerdicts.WithTx(tx), repoSettings.WithTx(tx), platformShadow, prSession.RepoFullName, prSession.PrNumber, verdictHeadSHA, sessionID, verdict, input.Digest, reviewDepth, input.CounterReview, input.FactCheck, input.FactCheckKilled, secondFactCheck, archDecisionTags, archDecisionRoots, knowledgeMode, knowledgeInfluenced, verdictContext, attemptID, counterReviewRecord, verdictHeader); insertErr != nil {
 			logger.Error("httpapi: review-verdict: insert review_verdicts row failed", "error", insertErr)
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return

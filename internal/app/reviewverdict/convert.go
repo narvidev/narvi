@@ -201,7 +201,56 @@ func recordFromRow(row sqlcgen.ReviewVerdict) reviewverdict.Record {
 		SecondFactCheck: secondFactCheckFromRow(row),
 		Context:         contextFromRow(row),
 		AttemptID:       attemptIDFromRow(row.AttemptID),
+		Header:          readoutHeaderFromRow(row),
 	}
+}
+
+// blockerJSON is one element of review_verdicts.shippable_blockers
+// (migrations/000203): a review.Blocker's input, value and level, under
+// stable keys.
+type blockerJSON struct {
+	Input string `json:"input"`
+	Value string `json:"value"`
+	Level string `json:"level"`
+}
+
+// marshalBlockers converts an assessment's blockers into
+// shippable_blockers' JSON array, in the order given (ComputeShippable's
+// parameter order). No blockers marshals to "[]", never to a JSON null:
+// an auto verdict stores an honestly empty list, which reads back as
+// recorded, unlike a NULL column.
+func marshalBlockers(blockers []review.Blocker) ([]byte, error) {
+	out := make([]blockerJSON, len(blockers))
+	for i, b := range blockers {
+		out[i] = blockerJSON{Input: string(b.Input), Value: b.Value, Level: string(b.Level)}
+	}
+	return json.Marshal(out)
+}
+
+// readoutHeaderFromRow reads row's why_line and shippable_blockers columns
+// (§26.1 item 1, migrations/000203) into reviewverdict.ReadoutHeader. A
+// NULL column reads as not recorded, and so does a blocker list that does
+// not decode as a JSON array: an unreadable list is never shown as an
+// empty one, which would say nothing kept the class above auto.
+func readoutHeaderFromRow(row sqlcgen.ReviewVerdict) reviewverdict.ReadoutHeader {
+	var h reviewverdict.ReadoutHeader
+	if row.WhyLine != nil {
+		h.WhyLine = *row.WhyLine
+		h.WhyLineRecorded = true
+	}
+	if len(row.ShippableBlockers) == 0 {
+		return h
+	}
+	var stored []blockerJSON
+	if err := json.Unmarshal(row.ShippableBlockers, &stored); err != nil || stored == nil {
+		return h
+	}
+	h.Blockers = make([]review.Blocker, len(stored))
+	for i, b := range stored {
+		h.Blockers[i] = review.Blocker{Input: review.ShippableInput(b.Input), Value: b.Value, Level: review.Shippable(b.Level)}
+	}
+	h.BlockersRecorded = true
+	return h
 }
 
 // reportedRiskLevelFromRow reads row's own reported_risk_level column

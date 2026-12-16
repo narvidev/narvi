@@ -184,7 +184,7 @@ func TestInsert_AllTenPlaceholderTokensStrippedFromStoredDigest(t *testing.T) {
 		},
 	}
 
-	if _, err := appreviewverdict.Insert(ctx, reviewVerdicts, repoSettings, false, repoFullName, prNumber, headSHA, pgtype.UUID{}, verdict, digest, reviewtriage.DepthDeep, review.CounterReviewDone, reviewpost.FactCheckDone, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, reviewverdict.Context{}, pgtype.UUID{}, reviewverdict.CounterReviewRecord{}); err != nil {
+	if _, err := appreviewverdict.Insert(ctx, reviewVerdicts, repoSettings, false, repoFullName, prNumber, headSHA, pgtype.UUID{}, verdict, digest, reviewtriage.DepthDeep, review.CounterReviewDone, reviewpost.FactCheckDone, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, reviewverdict.Context{}, pgtype.UUID{}, reviewverdict.CounterReviewRecord{}, appreviewverdict.Header{}); err != nil {
 		t.Fatalf("Insert: %v", err)
 	}
 
@@ -282,7 +282,7 @@ func TestInsert_ContextAndAttemptIDRoundTrip(t *testing.T) {
 			PolicyVersion: autoapproval.CurrentPolicyVersion,
 		}
 
-		if _, err := appreviewverdict.Insert(ctx, reviewVerdicts, repoSettings, false, repoFullName, prNumber, headSHA, pgtype.UUID{}, baseVerdict(), digest, reviewtriage.DepthLight, "", reviewpost.FactCheckSkipped, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, wantContext, turn.ID, reviewverdict.CounterReviewRecord{}); err != nil {
+		if _, err := appreviewverdict.Insert(ctx, reviewVerdicts, repoSettings, false, repoFullName, prNumber, headSHA, pgtype.UUID{}, baseVerdict(), digest, reviewtriage.DepthLight, "", reviewpost.FactCheckSkipped, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, wantContext, turn.ID, reviewverdict.CounterReviewRecord{}, appreviewverdict.Header{}); err != nil {
 			t.Fatalf("Insert: %v", err)
 		}
 
@@ -316,7 +316,7 @@ func TestInsert_ContextAndAttemptIDRoundTrip(t *testing.T) {
 		const prNumber = int32(2)
 		const headSHA = "sha-context-roundtrip-2"
 
-		if _, err := appreviewverdict.Insert(ctx, reviewVerdicts, repoSettings, false, repoFullName, prNumber, headSHA, pgtype.UUID{}, baseVerdict(), digest, reviewtriage.DepthLight, "", reviewpost.FactCheckSkipped, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, reviewverdict.Context{}, pgtype.UUID{}, reviewverdict.CounterReviewRecord{}); err != nil {
+		if _, err := appreviewverdict.Insert(ctx, reviewVerdicts, repoSettings, false, repoFullName, prNumber, headSHA, pgtype.UUID{}, baseVerdict(), digest, reviewtriage.DepthLight, "", reviewpost.FactCheckSkipped, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, reviewverdict.Context{}, pgtype.UUID{}, reviewverdict.CounterReviewRecord{}, appreviewverdict.Header{}); err != nil {
 			t.Fatalf("Insert: %v", err)
 		}
 
@@ -413,7 +413,7 @@ func TestGetLatest_OrdersByProducingAttemptRecency_NeverPostTime(t *testing.T) {
 
 	// The NEWER attempt's own verdict is INSERTED FIRST -- an earlier
 	// review_verdicts.created_at than what follows.
-	if _, err := appreviewverdict.Insert(ctx, reviewVerdicts, repoSettings, false, repoFullName, prNumber, "sha-newer-attempt", pgtype.UUID{}, verdict(), digest, reviewtriage.DepthLight, "", reviewpost.FactCheckSkipped, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, reviewverdict.Context{}, newerTurn.ID, reviewverdict.CounterReviewRecord{}); err != nil {
+	if _, err := appreviewverdict.Insert(ctx, reviewVerdicts, repoSettings, false, repoFullName, prNumber, "sha-newer-attempt", pgtype.UUID{}, verdict(), digest, reviewtriage.DepthLight, "", reviewpost.FactCheckSkipped, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, reviewverdict.Context{}, newerTurn.ID, reviewverdict.CounterReviewRecord{}, appreviewverdict.Header{}); err != nil {
 		t.Fatalf("insert newer attempt's verdict: %v", err)
 	}
 	// The OLDER attempt's own verdict is INSERTED SECOND -- reaching the
@@ -421,7 +421,7 @@ func TestGetLatest_OrdersByProducingAttemptRecency_NeverPostTime(t *testing.T) {
 	// names: "an older attempt's own POST landing at the database AFTER a
 	// newer attempt's must not win this read". Its review_verdicts.created_at
 	// is therefore the LATER of the two.
-	if _, err := appreviewverdict.Insert(ctx, reviewVerdicts, repoSettings, false, repoFullName, prNumber, "sha-older-attempt", pgtype.UUID{}, verdict(), digest, reviewtriage.DepthLight, "", reviewpost.FactCheckSkipped, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, reviewverdict.Context{}, olderTurn.ID, reviewverdict.CounterReviewRecord{}); err != nil {
+	if _, err := appreviewverdict.Insert(ctx, reviewVerdicts, repoSettings, false, repoFullName, prNumber, "sha-older-attempt", pgtype.UUID{}, verdict(), digest, reviewtriage.DepthLight, "", reviewpost.FactCheckSkipped, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, reviewverdict.Context{}, olderTurn.ID, reviewverdict.CounterReviewRecord{}, appreviewverdict.Header{}); err != nil {
 		t.Fatalf("insert older attempt's verdict (landing at the DB second): %v", err)
 	}
 
@@ -528,12 +528,12 @@ func TestGetLatestAndListLatestAutoApproved_AgreeOnAttemptRecency(t *testing.T) 
 
 	// The NEWER attempt's own verdict is INSERTED FIRST -- an earlier
 	// review_verdicts.created_at than what follows.
-	if _, err := appreviewverdict.Insert(ctx, reviewVerdicts, repoSettings, false, repoFullName, prNumber, "sha-newer-attempt-auto", pgtype.UUID{}, verdict(), digest, reviewtriage.DepthLight, "", reviewpost.FactCheckSkipped, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, reviewverdict.Context{}, newerTurn.ID, reviewverdict.CounterReviewRecord{}); err != nil {
+	if _, err := appreviewverdict.Insert(ctx, reviewVerdicts, repoSettings, false, repoFullName, prNumber, "sha-newer-attempt-auto", pgtype.UUID{}, verdict(), digest, reviewtriage.DepthLight, "", reviewpost.FactCheckSkipped, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, reviewverdict.Context{}, newerTurn.ID, reviewverdict.CounterReviewRecord{}, appreviewverdict.Header{}); err != nil {
 		t.Fatalf("insert newer attempt's verdict: %v", err)
 	}
 	// The OLDER attempt's own verdict is INSERTED SECOND -- reaching the
 	// database AFTER the newer attempt's own.
-	if _, err := appreviewverdict.Insert(ctx, reviewVerdicts, repoSettings, false, repoFullName, prNumber, "sha-older-attempt-auto", pgtype.UUID{}, verdict(), digest, reviewtriage.DepthLight, "", reviewpost.FactCheckSkipped, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, reviewverdict.Context{}, olderTurn.ID, reviewverdict.CounterReviewRecord{}); err != nil {
+	if _, err := appreviewverdict.Insert(ctx, reviewVerdicts, repoSettings, false, repoFullName, prNumber, "sha-older-attempt-auto", pgtype.UUID{}, verdict(), digest, reviewtriage.DepthLight, "", reviewpost.FactCheckSkipped, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, reviewverdict.Context{}, olderTurn.ID, reviewverdict.CounterReviewRecord{}, appreviewverdict.Header{}); err != nil {
 		t.Fatalf("insert older attempt's verdict (landing at the DB second): %v", err)
 	}
 
@@ -568,5 +568,71 @@ func TestGetLatestAndListLatestAutoApproved_AgreeOnAttemptRecency(t *testing.T) 
 	}
 	if candidate.HeadSha != "sha-newer-attempt-auto" {
 		t.Errorf("ListLatestAutoApproved() returned head_sha = %q, want %q -- it must agree with GetLatest on which verdict is authoritative for this PR (the NEWER attempt's, never the OLDER attempt's own row that merely committed last)", candidate.HeadSha, "sha-newer-attempt-auto")
+	}
+}
+
+// TestInsert_ReadoutHeaderRoundTrip pins the header Insert stores beside
+// the class (§26.1 item 1, migrations/000203) through a real row: an
+// assessed Header reads back with the why-line and exactly the blockers of
+// the assessment that computed the stored class -- none for an auto
+// verdict, recorded all the same -- and the zero Header, what a verdict
+// stored before the columns holds, reads back as not recorded.
+func TestInsert_ReadoutHeaderRoundTrip(t *testing.T) {
+	pool := newTestPool(t)
+	ctx := context.Background()
+	reviewVerdicts := narvipg.NewReviewVerdictStore(pool)
+	repoSettings := narvipg.NewRepoSettingsStore(pool)
+	deps := appreviewverdict.Deps{ReviewVerdicts: reviewVerdicts}
+
+	assess := func(coverage review.TestsCoverageState, findings review.OpenFindings) review.ShippableAssessment {
+		return review.ComputeShippable(review.RiskLevelLow, coverage, review.PremiseStateOK, review.DescriptionAdequacyOK, review.CounterReviewDone, findings, review.ContestedPointsNone)
+	}
+	for i, tc := range []struct {
+		name         string
+		assessment   review.ShippableAssessment
+		whyLine      string
+		wantRecorded bool
+	}{
+		{"auto", assess(review.TestsCoverageStateAdequate, review.OpenFindings{Known: true}), "Bumps a patch version.", true},
+		{"held by a coverage gap", assess(review.TestsCoverageStateInsufficient, review.OpenFindings{Known: true}), "Coverage is thin.", true},
+		{"held by a coverage gap and an open finding", assess(review.TestsCoverageStateInsufficient, review.OpenFindings{Known: true, High: 1}), "Coverage is thin, and one finding is open.", true},
+		{"not recorded", assess(review.TestsCoverageStateInsufficient, review.OpenFindings{Known: true}), "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repoFullName := "acme/readout-header-roundtrip"
+			prNumber := int32(300 + i)
+			verdict := review.Verdict{RiskLevel: tc.assessment.Risk(), ReportedRiskLevel: review.RiskLevelLow, Premise: review.PremiseStateOK, TestsCoverage: review.TestsCoverageStateAdequate, DocsDrift: review.DocsDriftStateNone, ProposedShippable: review.ProposedShippableAuto, Shippable: tc.assessment.Class()}
+			header := appreviewverdict.Header{}
+			if tc.wantRecorded {
+				header = appreviewverdict.Header{WhyLine: tc.whyLine, Assessment: tc.assessment}
+			}
+			if _, err := appreviewverdict.Insert(ctx, reviewVerdicts, repoSettings, false, repoFullName, prNumber, "sha-readout-header", pgtype.UUID{}, verdict, reviewpost.Digest{Summary: "Test-seeded verdict."}, "", review.CounterReviewDone, reviewpost.FactCheckDone, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, reviewverdict.Context{}, pgtype.UUID{}, reviewverdict.CounterReviewRecord{}, header); err != nil {
+				t.Fatalf("Insert: %v", err)
+			}
+			record, ok, err := appreviewverdict.GetLatestRecord(ctx, deps, repoFullName, prNumber)
+			if err != nil || !ok {
+				t.Fatalf("GetLatestRecord: ok %v, err %v", ok, err)
+			}
+			h := record.Header
+			if !tc.wantRecorded {
+				if h.WhyLineRecorded || h.BlockersRecorded || h.WhyLine != "" || h.Blockers != nil {
+					t.Errorf("header = %+v, want not recorded", h)
+				}
+				return
+			}
+			if !h.WhyLineRecorded || h.WhyLine != tc.whyLine {
+				t.Errorf("why-line = (%q, recorded %v), want %q", h.WhyLine, h.WhyLineRecorded, tc.whyLine)
+			}
+			if !h.BlockersRecorded {
+				t.Fatalf("blockers not recorded, want %v", tc.assessment.Blockers())
+			}
+			want := tc.assessment.Blockers()
+			if len(h.Blockers) != len(want) || (len(want) > 0 && !slices.Equal(h.Blockers, want)) {
+				t.Errorf("blockers = %v, want the assessment's %v", h.Blockers, want)
+			}
+			if (len(h.Blockers) == 0) != (record.Verdict.Shippable == review.ShippableAuto) {
+				t.Errorf("class %q with %d blockers: a stored class and its stored blockers disagree", record.Verdict.Shippable, len(h.Blockers))
+			}
+		})
 	}
 }

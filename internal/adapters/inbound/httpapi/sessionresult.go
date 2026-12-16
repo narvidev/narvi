@@ -636,6 +636,14 @@ func verdictDTO(rec reviewverdict.Record) restdtos.SessionOutcomeVerdict {
 		sha := rec.Context.BaseSHA
 		out.Context.BaseSha = &sha
 	}
+	// §26.1 item 1, as the review readout gives it; a field not recorded
+	// is absent here (optional on SessionOutcomeVerdict).
+	whyLine, blockers := readoutHeaderToWire(rec.Header)
+	out.WhyLine = whyLine
+	if blockers != nil {
+		list := restdtos.SessionOutcomeVerdictBlockers(blockers)
+		out.Blockers = &list
+	}
 	return out
 }
 

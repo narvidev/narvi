@@ -493,7 +493,42 @@ func reviewReadoutVerdictToWire(rec reviewverdict.Record) restdtos.ReviewReadout
 		resolved := string(rec.SecondFactCheck.Resolved)
 		out.AdditionsCheck = &resolved
 	}
+	// §26.1 item 1: the header beside the class, each null when not
+	// recorded (readoutHeaderToWire).
+	whyLine, blockers := readoutHeaderToWire(rec.Header)
+	out.WhyLine = whyLine
+	if blockers != nil {
+		list := restdtos.ReviewReadoutVerdictBlockers(blockers)
+		out.Blockers = &list
+	}
 	return out
+}
+
+// readoutHeaderToWire converts a verdict's stored header (§26.1 item 1)
+// into the wire's whyLine and blockers, shared by the review readout and
+// the session result so the two say the same: each nil when the row holds
+// none, "not recorded" -- JSON null on the readout, absent from the session
+// result, where both are optional -- and a recorded blocker list is a
+// non-nil slice, empty for an auto verdict, so it marshals to [] and never
+// to null or nothing.
+func readoutHeaderToWire(h reviewverdict.ReadoutHeader) (*string, []restdtos.ShippableBlocker) {
+	var whyLine *string
+	if h.WhyLineRecorded {
+		w := h.WhyLine
+		whyLine = &w
+	}
+	if !h.BlockersRecorded {
+		return whyLine, nil
+	}
+	blockers := make([]restdtos.ShippableBlocker, len(h.Blockers))
+	for i, b := range h.Blockers {
+		blockers[i] = restdtos.ShippableBlocker{
+			Input: restdtos.ShippableBlockerInput(b.Input),
+			Value: b.Value,
+			Level: restdtos.ShippableBlockerLevel(b.Level),
+		}
+	}
+	return whyLine, blockers
 }
 
 // digestToWire converts one reviewpost.Digest into restdtos.Digest,
