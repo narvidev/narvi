@@ -227,14 +227,22 @@ func TestCheckPath(t *testing.T) {
 	}
 }
 
-// TestDiff: the diff is base...head with the pinned options, and a commit
-// id that is not one is refused before git runs.
+// TestDiff: the diff is base...head (from their merge base, so a commit
+// on the base's side after the fork is not in it) with the pinned
+// options, and a commit id that is not one is refused before git runs.
 func TestDiff(t *testing.T) {
 	repo := newRepo(t)
 	repo.write("a.go", "package a\n", 0o644)
-	base := repo.commit("base")
+	fork := repo.commit("fork point")
+	repo.git("checkout", "-q", "-b", "topic")
 	repo.write("a.go", "package a\n\nvar X = 1\n", 0o644)
 	head := repo.commit("head")
+	repo.git("checkout", "-q", "main")
+	repo.write("base-only.go", "package a\n\nvar OnlyOnTheBase = 2\n", 0o644)
+	base := repo.commit("the base moved on")
+	if base == fork {
+		t.Fatal("the base did not move")
+	}
 	diff, err := Diff(context.Background(), repo.dir, base, head)
 	if err != nil {
 		t.Fatal(err)
@@ -242,8 +250,96 @@ func TestDiff(t *testing.T) {
 	if !strings.HasPrefix(diff, "diff --git a/a.go b/a.go\n") || !strings.Contains(diff, "+var X = 1\n") {
 		t.Errorf("Diff = %q", diff)
 	}
+	if strings.Contains(diff, "OnlyOnTheBase") || strings.Contains(diff, "base-only.go") {
+		t.Errorf("Diff holds the base's own commit after the fork, as base..head would: %q", diff)
+	}
 	if _, err := Diff(context.Background(), repo.dir, "--no-index", head); err == nil {
 		t.Error("Diff accepted an option as a commit")
+	}
+}
+
+// TestGitEnv: git gets PATH, HOME and the two NOSYSTEM switches, and
+// nothing else of this process's environment: no GIT_ variable, no key.
+func TestGitEnv(t *testing.T) {
+	env := map[string]string{
+		"PATH": "/usr/bin", "HOME": "/home/bench", "GIT_DIR": "/elsewhere/.git", "GIT_OBJECT_DIRECTORY": "/elsewhere/objects",
+		"LIVE_ANTHROPIC_API_KEY": "sk-ant-x", "ANTHROPIC_API_KEY": "sk-ant-y", "GITHUB_TOKEN": "ghs-z",
+	}
+	got := gitEnv(func(name string) string { return env[name] })
+	want := []string{"GIT_ATTR_NOSYSTEM=1", "GIT_CONFIG_NOSYSTEM=1", "HOME=/home/bench", "PATH=/usr/bin"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("gitEnv = %q, want %q", got, want)
+	}
+}
+
+// TestExport_IgnoresTheCallersGitDir: a GIT_DIR in this process's
+// environment, naming another repository, changes nothing: the export
+// and the diff read the repository they are given.
+func TestExport_IgnoresTheCallersGitDir(t *testing.T) {
+	repo := newRepo(t)
+	repo.write("mine.txt", "mine\n", 0o644)
+	base := repo.commit("base")
+	repo.write("mine.txt", "mine, changed\n", 0o644)
+	head := repo.commit("head")
+	other := newRepo(t)
+	other.write("theirs.txt", "theirs\n", 0o644)
+	other.commit("other")
+	t.Setenv("GIT_DIR", filepath.Join(other.dir, ".git"))
+	t.Setenv("GIT_WORK_TREE", other.dir)
+
+	dest := filepath.Join(t.TempDir(), "export")
+	if err := Export(context.Background(), repo.dir, head, dest); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(dest, "mine.txt")); err != nil || string(raw) != "mine, changed\n" {
+		t.Errorf("mine.txt = %q (%v), want the given repository's", raw, err)
+	}
+	if _, err := os.Lstat(filepath.Join(dest, "theirs.txt")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the export holds the other repository's file (%v)", err)
+	}
+	if diff, err := Diff(context.Background(), repo.dir, base, head); err != nil || !strings.Contains(diff, "+mine, changed") {
+		t.Errorf("Diff = %q, %v, want the given repository's", diff, err)
+	}
+}
+
+// TestInitProjectRoot: the exported tree becomes the root of a
+// repository holding one empty commit: its files untouched and tracked
+// by nothing, no history of the case's repository, the same commit for
+// any tree.
+func TestInitProjectRoot(t *testing.T) {
+	repo := newRepo(t)
+	repo.write("a/b.go", "package b\n", 0o644)
+	head := repo.commit("head")
+	var commits []string
+	for range 2 {
+		dest := filepath.Join(t.TempDir(), "export")
+		if err := Export(context.Background(), repo.dir, head, dest); err != nil {
+			t.Fatal(err)
+		}
+		if err := InitProjectRoot(context.Background(), dest); err != nil {
+			t.Fatal(err)
+		}
+		inner := &gitRepo{t: t, dir: dest, env: repo.env}
+		top, _ := filepath.EvalSymlinks(dest)
+		if got, _ := filepath.EvalSymlinks(inner.git("rev-parse", "--show-toplevel")); got != top {
+			t.Errorf("the repository's root is %q, want %q", got, top)
+		}
+		if log := inner.git("log", "--format=%H %s"); strings.Count(log, "\n") != 0 || !strings.HasSuffix(log, "review bench: project root") {
+			t.Errorf("history %q, want one commit", log)
+		}
+		if files := inner.git("ls-tree", "-r", "--name-only", "HEAD"); files != "" {
+			t.Errorf("the root commit tracks %q, want nothing", files)
+		}
+		if raw, err := os.ReadFile(filepath.Join(dest, "a", "b.go")); err != nil || string(raw) != "package b\n" {
+			t.Errorf("a/b.go = %q (%v)", raw, err)
+		}
+		commits = append(commits, inner.git("rev-parse", "HEAD"))
+		if err := InitProjectRoot(context.Background(), dest); err == nil {
+			t.Error("InitProjectRoot ran twice in one directory")
+		}
+	}
+	if commits[0] != commits[1] {
+		t.Errorf("two workspaces hold different root commits %v", commits)
 	}
 }
 

@@ -350,18 +350,58 @@ func Diff(ctx context.Context, repoDir, base, head string) (string, error) {
 	return stdout.String(), nil
 }
 
-// gitCommand runs git in repoDir with this process's environment minus
-// every GIT_ variable, which could point it at another repository or
-// object store, plus GIT_ATTR_NOSYSTEM=1 so no system attributes file is
-// read.
+// gitCommand runs git in repoDir with a minimal environment: PATH and
+// HOME from this process's, GIT_ATTR_NOSYSTEM=1 and GIT_CONFIG_NOSYSTEM=1
+// so no system attributes or configuration file is read, and nothing
+// else. No GIT_ variable of this process reaches it (one could point it
+// at another repository or object store), and no credential does: a
+// live run holds provider keys in its environment, which only the
+// runtime's process gets.
 func gitCommand(ctx context.Context, repoDir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repoDir}, args...)...)
-	env := []string{"GIT_ATTR_NOSYSTEM=1"}
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "GIT_") {
-			env = append(env, kv)
+	cmd.Env = gitEnv(os.Getenv)
+	return cmd
+}
+
+// gitEnv is gitCommand's environment, read through getenv.
+func gitEnv(getenv func(string) string) []string {
+	env := []string{"GIT_ATTR_NOSYSTEM=1", "GIT_CONFIG_NOSYSTEM=1"}
+	for _, name := range []string{"HOME", "PATH"} {
+		if v := getenv(name); v != "" {
+			env = append(env, name+"="+v)
 		}
 	}
-	cmd.Env = env
-	return cmd
+	return env
+}
+
+// rootCommitDate is the fixed date of InitProjectRoot's commit, so two
+// workspaces made from one tree hold the same repository.
+const rootCommitDate = "2000-01-01T00:00:00Z"
+
+// InitProjectRoot makes dir, an exported tree, the root of a git
+// repository holding one empty commit and nothing else: none of the
+// tree's files is added, and none of the history of the repository the
+// tree came from is there. A runtime that takes the nearest repository
+// above its working directory as its project's root (OpenCode does) then
+// stops at dir: a path outside it is outside the project, and no
+// configuration above it is read. dir must hold no .git yet.
+func InitProjectRoot(ctx context.Context, dir string) error {
+	if _, err := os.Lstat(dir + "/.git"); err == nil {
+		return fmt.Errorf("treeexport: %s already holds a .git", dir)
+	}
+	steps := [][]string{
+		{"init", "-q", "-b", "main"},
+		{"-c", "user.name=review bench", "-c", "user.email=review-bench@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+			"commit", "-q", "--allow-empty", "--no-verify", "-m", "review bench: project root"},
+	}
+	for _, args := range steps {
+		var stderr bytes.Buffer
+		cmd := gitCommand(ctx, dir, args...)
+		cmd.Env = append(cmd.Env, "GIT_AUTHOR_DATE="+rootCommitDate, "GIT_COMMITTER_DATE="+rootCommitDate)
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("treeexport: git %s in %s: %w: %s", args[0], dir, err, strings.TrimSpace(stderr.String()))
+		}
+	}
+	return nil
 }
