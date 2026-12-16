@@ -509,11 +509,11 @@ export function PlatformAnalyticsBody({ data }: { data: PlatformAnalytics }) {
                       key={b.day}
                       title={`${b.day}: ${b.completedCount} completed, ${b.failedCount} failed, ${b.cancelledCount} cancelled, ${b.activeCount} active, ${b.createdCount} created`}
                     >
-                      <div style={{ height: `${b.completedCount * scale}px`, background: SESSION_STATUS_COLOR.completed }} />
-                      <div style={{ height: `${b.failedCount * scale}px`, background: SESSION_STATUS_COLOR.failed }} />
-                      <div style={{ height: `${b.cancelledCount * scale}px`, background: SESSION_STATUS_COLOR.cancelled }} />
-                      <div style={{ height: `${b.activeCount * scale}px`, background: SESSION_STATUS_COLOR.active }} />
-                      <div style={{ height: `${b.createdCount * scale}px`, background: SESSION_STATUS_COLOR.created }} />
+                      <div className="seg" style={{ height: `${b.completedCount * scale}px`, background: SESSION_STATUS_COLOR.completed }} />
+                      <div className="seg" style={{ height: `${b.failedCount * scale}px`, background: SESSION_STATUS_COLOR.failed }} />
+                      <div className="seg" style={{ height: `${b.cancelledCount * scale}px`, background: SESSION_STATUS_COLOR.cancelled }} />
+                      <div className="seg" style={{ height: `${b.activeCount * scale}px`, background: SESSION_STATUS_COLOR.active }} />
+                      <div className="seg" style={{ height: `${b.createdCount * scale}px`, background: SESSION_STATUS_COLOR.created }} />
                     </div>
                   )
                 })}

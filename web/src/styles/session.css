@@ -430,6 +430,28 @@
   text-decoration: underline;
   outline: none;
 }
+/* .linklike is a button that reads as a link in running text: the
+   surrounding font, no border or background, the accent colour. Unlike
+   .fold it brings no font or padding of its own, so a list row (the Run
+   history rail's runs) keeps its row's look; the selected row is marked
+   by its list item (.transitions li.now). */
+.linklike {
+  font: inherit;
+  color: var(--accent);
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.linklike:hover {
+  text-decoration: underline;
+}
+.linklike:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
 
 .failcard {
   border-color: color-mix(in srgb, var(--crit) 35%, var(--line));
@@ -1864,6 +1886,76 @@
   height: 9px;
   border-radius: 3px;
   flex: none;
+}
+/* Stacked daily columns (mockups .cols/.col/.seg). The mockup's
+   .seg min-height of 3px is left out: the view renders every segment,
+   zero counts included, so a minimum height would draw a sliver for a
+   count of zero. */
+.cols {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-5);
+  height: 150px;
+  padding-top: var(--space-2);
+}
+.col {
+  flex: 1;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: stretch;
+  gap: var(--space-1);
+}
+.seg {
+  border-radius: 3px 3px 0 0;
+}
+.seg.s-ok {
+  background: var(--ok);
+}
+.seg.s-crit {
+  background: var(--crit);
+}
+.seg.s-neu {
+  background: var(--neutral);
+}
+.col .seg:not(:first-child) {
+  border-radius: 3px;
+}
+/* Horizontal bars (mockups .hbars/.hbar). The rows share one grid
+   through subgrid, so the label column fits the longest label (a full
+   model id is far wider than the mockup's 92px) and every track starts
+   at the same x. */
+.hbars {
+  display: grid;
+  grid-template-columns: minmax(92px, max-content) 1fr minmax(58px, max-content);
+  gap: 9px var(--space-5);
+  padding-top: var(--space-2);
+}
+.hbar {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+.hbar .hl {
+  font-family: var(--mono);
+  font-size: var(--text-sm);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.hbar .track {
+  height: 14px;
+  display: flex;
+}
+.hbar .fill {
+  background: var(--accent);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  height: 100%;
+}
+.hbar .hv {
+  font-family: var(--mono);
+  font-size: var(--text-sm);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 .outcomebar {
   display: flex;
