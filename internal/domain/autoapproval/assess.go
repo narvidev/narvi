@@ -1,0 +1,513 @@
+package autoapproval
+
+import (
+	"strings"
+
+	"github.com/narvidev/narvi/internal/domain/review"
+)
+
+// Criterion names one merge criterion (§21.2) a pull request may leave
+// unmet. The values are stable identifiers: a wire enum and a metric's
+// keys read them, so a value is never renamed, only added. Criteria
+// returns them in the order AssessMerge lists them.
+type Criterion string
+
+// The criteria, in the order AssessMerge lists them.
+const (
+	// The exclusions. A pull request one of them holds for is not a
+	// code-review merge decision at all, so it is listed with that one
+	// entry and nothing else.
+
+	CriterionDraft               Criterion = "draft"
+	CriterionSentinelFixFollowUp Criterion = "sentinel_fix_follow_up"
+	CriterionHandoff             Criterion = "handoff"
+	CriterionReleaseCut          Criterion = "release_cut"
+
+	// The path conditions: facts the merge paths apply around the
+	// engine, never inputs of ComputeEligible.
+
+	CriterionReviewDecision   Criterion = "review_decision"
+	CriterionChangesRequested Criterion = "changes_requested"
+	CriterionPlatformAuthored Criterion = "platform_authored"
+	CriterionOpenFindings     Criterion = "open_findings"
+
+	// The engine's criteria, in ComputeEligible's order.
+
+	CriterionNeedsHumanLabel    Criterion = "needs_human_label"
+	CriterionVerdictCurrent     Criterion = "verdict_current"
+	CriterionCIRead             Criterion = "ci_read"
+	CriterionRequiredChecksRead Criterion = "required_checks_read"
+	// CriterionRequiredCheck is listed once per required check the head
+	// does not satisfy, the check's name as UnmetCriterion.Subject.
+	CriterionRequiredCheck   Criterion = "required_check"
+	CriterionCI              Criterion = "ci"
+	CriterionShippable       Criterion = "shippable"
+	CriterionDiffSize        Criterion = "diff_size"
+	CriterionBlastRadiusRead Criterion = "blast_radius_read"
+	CriterionSensitivePath   Criterion = "sensitive_path"
+)
+
+// criterionPart says which half of the merge decision a criterion
+// belongs to.
+type criterionPart int
+
+const (
+	partExclusion criterionPart = iota
+	partPath
+	partEngine
+)
+
+// criterionTable is the one place a criterion's order, part and
+// waivability live. The waivable set is §21.1b's: an applicable
+// acceptance lifts the verdict's class and the diff size, the two
+// judgment-shaped criteria, and nothing else.
+var criterionTable = [...]struct {
+	criterion Criterion
+	part      criterionPart
+	waivable  bool
+}{
+	{CriterionDraft, partExclusion, false},
+	{CriterionSentinelFixFollowUp, partExclusion, false},
+	{CriterionHandoff, partExclusion, false},
+	{CriterionReleaseCut, partExclusion, false},
+	{CriterionReviewDecision, partPath, false},
+	{CriterionChangesRequested, partPath, false},
+	{CriterionPlatformAuthored, partPath, false},
+	{CriterionOpenFindings, partPath, false},
+	{CriterionNeedsHumanLabel, partEngine, false},
+	{CriterionVerdictCurrent, partEngine, false},
+	{CriterionCIRead, partEngine, false},
+	{CriterionRequiredChecksRead, partEngine, false},
+	{CriterionRequiredCheck, partEngine, false},
+	{CriterionCI, partEngine, false},
+	{CriterionShippable, partEngine, true},
+	{CriterionDiffSize, partEngine, true},
+	{CriterionBlastRadiusRead, partEngine, false},
+	{CriterionSensitivePath, partEngine, false},
+}
+
+// Criteria returns every criterion in the order AssessMerge lists them,
+// a fresh slice on every call.
+func Criteria() []Criterion {
+	out := make([]Criterion, 0, len(criterionTable))
+	for _, row := range criterionTable {
+		out = append(out, row.criterion)
+	}
+	return out
+}
+
+func criterionRow(c Criterion) (part criterionPart, waivable, known bool) {
+	for _, row := range criterionTable {
+		if row.criterion == c {
+			return row.part, row.waivable, true
+		}
+	}
+	return 0, false, false
+}
+
+// CriterionKind is what an unmet criterion is waiting on: what tells a
+// pull request still waiting apart from one refused.
+type CriterionKind string
+
+const (
+	// CriterionKindUnread is a fact that could not be read, or was not
+	// read at all. A retry may decide it.
+	CriterionKindUnread CriterionKind = "unread"
+	// CriterionKindReview is the verdict: none yet, not current, not
+	// auto, or an open finding.
+	CriterionKindReview CriterionKind = "review"
+	// CriterionKindFailed is CI or a required check that failed.
+	CriterionKindFailed CriterionKind = "failed"
+	// CriterionKindWaiting is CI or a required check still running or
+	// not reported yet: nothing to do but wait.
+	CriterionKindWaiting CriterionKind = "waiting"
+	// CriterionKindNeedsPerson is a fact only a person changes: a label,
+	// a requested change, a size or path rule, an exclusion, or CI that
+	// reported no result.
+	CriterionKindNeedsPerson CriterionKind = "needs_person"
+)
+
+// UnmetCriterion is one entry of a MergeAssessment.
+type UnmetCriterion struct {
+	Criterion Criterion
+	Kind      CriterionKind
+	// Subject is the required check's name for CriterionRequiredCheck,
+	// and empty for every other criterion.
+	Subject string
+	// Reason is the sentence a person reads.
+	Reason Reason
+	// Waived is true when an applicable acceptance lifts this entry
+	// (§21.1b). A waived entry does not refuse, but it stays listed: the
+	// pull request is mergeable only because a person accepted it.
+	Waived bool
+}
+
+// CIState is the pull request's CI result at its current head.
+type CIState string
+
+const (
+	// CIUnread is the zero value: CI was not read. It fails closed.
+	CIUnread CIState = ""
+	// CIPassed is the only state that meets CriterionCI.
+	CIPassed CIState = "passed"
+	// CIFailed is a confirmed failure.
+	CIFailed CIState = "failed"
+	// CIPending is CI still running at the head.
+	CIPending CIState = "pending"
+	// CINoResult is a complete read that found no result to go by: no
+	// check at all, or only cancelled, skipped or stale ones.
+	CINoResult CIState = "no_result"
+)
+
+// Fact is a yes-or-no fact that may not have been read. The zero value
+// is FactUnread, so a caller that forgets one fails closed.
+type Fact string
+
+// The answers a Fact holds.
+const (
+	// FactUnread is the zero value: the fact was not read.
+	FactUnread Fact = ""
+	FactYes    Fact = "yes"
+	FactNo     Fact = "no"
+)
+
+// FindingsFact is the pull request's open-findings count, the merge
+// gate's own (findings that block merge).
+type FindingsFact struct {
+	// Known is false when the count could not be read; it fails closed.
+	Known    bool
+	Blocking int
+}
+
+// PathFacts are the facts the merge paths apply around the engine (doc.go).
+// The exclusion booleans default to "not excluded": a forgotten one
+// fails open, as it does on both paths today. Every other fact's zero
+// value is "not read", which fails closed.
+type PathFacts struct {
+	Draft               bool
+	SentinelFixFollowUp bool
+	Handoff             bool
+	ReleaseCut          bool
+
+	// ReviewDecisionRead is false when GitHub's review decision could
+	// not be read.
+	ReviewDecisionRead bool
+	ChangesRequested   bool
+	PlatformAuthored   Fact
+	OpenFindings       FindingsFact
+
+	// FreshnessUnread is set when the live read of the pull request's
+	// base or ancestor chain failed, to the sentence naming the step
+	// that failed. The caller then passes the verdict's recorded base
+	// and chain as the current ones, so CheckFreshness answers every
+	// question that does not need the live read, and this fact is
+	// listed only when it passes.
+	FreshnessUnread Reason
+}
+
+// MergeInput is AssessMerge's input. Accepted is the caller's own
+// answer to "does an applicable acceptance name this verdict"
+// (ComputeEligibleWithAcceptance's doc comment).
+type MergeInput struct {
+	Eligibility EligibilityInput
+	Path        PathFacts
+	Accepted    bool
+}
+
+// MergeAssessment lists every unmet merge criterion, in Criteria's order.
+type MergeAssessment struct {
+	Unmet []UnmetCriterion
+}
+
+// The sentences of the criteria that are not ComputeEligible's. The
+// merge path's refusals use the same constants
+// (internal/app/decisioninbox/revalidate.go).
+const (
+	ReasonDraft                    Reason = "this pull request is a draft"
+	ReasonSentinelFixFollowUp      Reason = "this pull request is a sentinel-auto-fix follow-up -- it merges automatically once its own checks pass, never through this endpoint"
+	ReasonHandoff                  Reason = "this pull request is a handoff item, not an ordinary code-review merge decision"
+	ReasonReleaseCut               Reason = "this pull request is a release cut, decided by the release-manifest check, not an ordinary code-review merge decision"
+	ReasonReviewDecisionUnread     Reason = "this pull request's review decision could not be confirmed (a degraded GitHub read) -- failing closed rather than trusting an unconfirmed read"
+	ReasonChangesRequested         Reason = "this pull request has changes requested by a reviewer"
+	ReasonNotPlatformAuthored      Reason = "this pull request was not authored by a platform session"
+	ReasonPlatformAuthorshipUnread Reason = "whether a platform session authored this pull request could not be read"
+	ReasonOpenFinding              Reason = "this pull request has an open, unresolved review finding"
+	ReasonOpenFindingsUnread       Reason = "this pull request's open review findings could not be counted"
+
+	// The four ways CriterionCI is unmet. ComputeEligible and
+	// ComputeEligibleWithAcceptance report each as ReasonCINotGreen.
+	ReasonCIFailed   Reason = "CI failed at the current head"
+	ReasonCIPending  Reason = "CI is still running at the current head"
+	ReasonCINoResult Reason = "CI reported no result at the current head"
+	ReasonCIUnread   Reason = "CI was not read at the current head"
+)
+
+// AssessMerge lists every merge criterion the pull request leaves
+// unmet: the exclusions, the path conditions and the engine's criteria
+// (doc.go). The list is empty exactly when the pull request may merge
+// without an acceptance; Eligible is true exactly when every entry is
+// waived or there is none. It reads every fact it is given and never
+// stops at the first unmet criterion, except where a later criterion
+// presupposes an earlier one:
+//
+//   - an exclusion is listed alone;
+//   - the verdict's freshness is one entry, CheckFreshness's first
+//     reason, and FreshnessUnread is listed only when that passes;
+//   - the verdict's class is read only from a verdict about this head
+//     under these rules, its live base aside (verdictAboutThisHead);
+//   - a degraded CI read lists CriterionCI only for a confirmed failure;
+//   - the required checks are listed one by one only once the
+//     requirements were read.
+func AssessMerge(in MergeInput, cfg EligibilityConfig) MergeAssessment {
+	if entry, excluded := exclusion(in.Path); excluded {
+		return MergeAssessment{Unmet: []UnmetCriterion{entry}}
+	}
+	unmet := assessPath(in.Path)
+	unmet = append(unmet, assessEngine(in.Eligibility, in.Path.FreshnessUnread, cfg, in.Accepted)...)
+	return MergeAssessment{Unmet: unmet}
+}
+
+func exclusion(p PathFacts) (UnmetCriterion, bool) {
+	switch {
+	case p.Draft:
+		return UnmetCriterion{Criterion: CriterionDraft, Kind: CriterionKindNeedsPerson, Reason: ReasonDraft}, true
+	case p.SentinelFixFollowUp:
+		// It merges itself once its own checks pass.
+		return UnmetCriterion{Criterion: CriterionSentinelFixFollowUp, Kind: CriterionKindWaiting, Reason: ReasonSentinelFixFollowUp}, true
+	case p.Handoff:
+		return UnmetCriterion{Criterion: CriterionHandoff, Kind: CriterionKindNeedsPerson, Reason: ReasonHandoff}, true
+	case p.ReleaseCut:
+		return UnmetCriterion{Criterion: CriterionReleaseCut, Kind: CriterionKindNeedsPerson, Reason: ReasonReleaseCut}, true
+	default:
+		return UnmetCriterion{}, false
+	}
+}
+
+func assessPath(p PathFacts) []UnmetCriterion {
+	var unmet []UnmetCriterion
+	if !p.ReviewDecisionRead {
+		unmet = append(unmet, UnmetCriterion{Criterion: CriterionReviewDecision, Kind: CriterionKindUnread, Reason: ReasonReviewDecisionUnread})
+	}
+	if p.ChangesRequested {
+		unmet = append(unmet, UnmetCriterion{Criterion: CriterionChangesRequested, Kind: CriterionKindNeedsPerson, Reason: ReasonChangesRequested})
+	}
+	switch p.PlatformAuthored {
+	case FactYes:
+	case FactNo:
+		unmet = append(unmet, UnmetCriterion{Criterion: CriterionPlatformAuthored, Kind: CriterionKindNeedsPerson, Reason: ReasonNotPlatformAuthored})
+	default:
+		unmet = append(unmet, UnmetCriterion{Criterion: CriterionPlatformAuthored, Kind: CriterionKindUnread, Reason: ReasonPlatformAuthorshipUnread})
+	}
+	switch {
+	case !p.OpenFindings.Known:
+		unmet = append(unmet, UnmetCriterion{Criterion: CriterionOpenFindings, Kind: CriterionKindUnread, Reason: ReasonOpenFindingsUnread})
+	case p.OpenFindings.Blocking > 0:
+		unmet = append(unmet, UnmetCriterion{Criterion: CriterionOpenFindings, Kind: CriterionKindReview, Reason: ReasonOpenFinding})
+	}
+	return unmet
+}
+
+// assessEngine lists ComputeEligible's unmet criteria, in its order.
+// ComputeEligible and ComputeEligibleWithAcceptance are this function's
+// first unwaived entry (legacyAnswer), so the two cannot disagree.
+func assessEngine(in EligibilityInput, freshnessUnread Reason, cfg EligibilityConfig, accepted bool) []UnmetCriterion {
+	var unmet []UnmetCriterion
+	add := func(c Criterion, kind CriterionKind, subject string, reason Reason) {
+		_, waivable, _ := criterionRow(c)
+		unmet = append(unmet, UnmetCriterion{Criterion: c, Kind: kind, Subject: subject, Reason: reason, Waived: waivable && accepted})
+	}
+
+	if in.HasNeedsHumanLabel {
+		add(CriterionNeedsHumanLabel, CriterionKindNeedsPerson, "", ReasonNeedsHumanLabel)
+	}
+	fresh := CheckFreshness(in.Freshness())
+	switch {
+	case fresh != ReasonNone:
+		add(CriterionVerdictCurrent, freshnessKind(fresh), "", fresh)
+	case freshnessUnread != ReasonNone:
+		add(CriterionVerdictCurrent, CriterionKindUnread, "", freshnessUnread)
+	}
+	if in.CIConclusionDegraded {
+		add(CriterionCIRead, CriterionKindUnread, "", ReasonCIConclusionDegraded)
+	}
+	if !in.RequiredChecks.Known {
+		add(CriterionRequiredChecksRead, CriterionKindUnread, "", ReasonRequiredChecksUnknown)
+	} else {
+		for _, s := range in.RequiredChecks.Shortfalls {
+			add(CriterionRequiredCheck, shortfallKind(s.Kind), s.Check.Name, Reason(describeShortfall(s)))
+		}
+	}
+	if kind, reason, unmetCI := ciEntry(in.CI, in.CIConclusionDegraded); unmetCI {
+		add(CriterionCI, kind, "", reason)
+	}
+	if verdictAboutThisHead(in) && in.Verdict.Shippable != review.ShippableAuto {
+		add(CriterionShippable, CriterionKindReview, "", ReasonNotShippableAuto)
+	}
+	if in.ChangedFileCount > cfg.MaxFilesChanged {
+		add(CriterionDiffSize, CriterionKindNeedsPerson, "", ReasonDiffTooLarge)
+	}
+	if !in.TouchedBlastRadiusKnown {
+		add(CriterionBlastRadiusRead, CriterionKindUnread, "", ReasonBlastRadiusUnknown)
+	}
+	// A sensitive path seen in a partial listing is still touched.
+	if touchesSensitivePath(in.TouchedBlastRadius, cfg.SensitiveTags) {
+		add(CriterionSensitivePath, CriterionKindNeedsPerson, "", ReasonSensitivePathTouched)
+	}
+	return unmet
+}
+
+// verdictAboutThisHead reports whether the verdict's class is worth
+// listing: the verdict is about the code at the current head, under the
+// current policy, its live base and ancestor chain set aside (the
+// recorded ones standing in). A verdict about another commit or under
+// other rules has a class about other code (doc.go, item 3); one whose
+// base alone moved still judged this head, and the Merge click has
+// always named its class first (its probe).
+func verdictAboutThisHead(in EligibilityInput) bool {
+	return CheckFreshness(in.Freshness().withRecordedBase()) == ReasonNone
+}
+
+// freshnessKind: a fact that could not be established is unread; every
+// other freshness refusal waits on a review at the current context.
+func freshnessKind(r Reason) CriterionKind {
+	switch r {
+	case ReasonBaseSHAUnknown, ReasonAncestorChainUnknown:
+		return CriterionKindUnread
+	default:
+		return CriterionKindReview
+	}
+}
+
+// shortfallKind: missing is GitHub's own "expected, waiting for
+// status"; a shortfall that could not be confirmed is unread.
+func shortfallKind(k ShortfallKind) CriterionKind {
+	switch k {
+	case ShortfallPending, ShortfallMissing:
+		return CriterionKindWaiting
+	case ShortfallUnconfirmed, ShortfallPosterUnknown, ShortfallAppUnknown, ShortfallReplaced:
+		return CriterionKindUnread
+	default:
+		return CriterionKindFailed
+	}
+}
+
+// ciEntry: with a degraded read, the unread half may hold anything, so
+// only a confirmed failure is listed beside CriterionCIRead.
+func ciEntry(state CIState, degraded bool) (CriterionKind, Reason, bool) {
+	if degraded {
+		if state == CIFailed {
+			return CriterionKindFailed, ReasonCIFailed, true
+		}
+		return "", ReasonNone, false
+	}
+	switch state {
+	case CIPassed:
+		return "", ReasonNone, false
+	case CIFailed:
+		return CriterionKindFailed, ReasonCIFailed, true
+	case CIPending:
+		return CriterionKindWaiting, ReasonCIPending, true
+	case CINoResult:
+		return CriterionKindNeedsPerson, ReasonCINoResult, true
+	default:
+		return CriterionKindUnread, ReasonCIUnread, true
+	}
+}
+
+// legacyAnswer is ComputeEligibleWithAcceptance's answer read from the
+// engine's list: the first unwaived entry refuses with its reason; with
+// none, the first waived entry is the acceptance that made the pull
+// request eligible. A CriterionCI entry reads ReasonCINotGreen, and
+// consecutive required-check entries join into one reason, as the
+// single-reason engine always reported them.
+func legacyAnswer(unmet []UnmetCriterion) (eligible bool, reason Reason, viaAcceptance bool) {
+	for i, u := range unmet {
+		if u.Waived {
+			continue
+		}
+		switch u.Criterion {
+		case CriterionCI:
+			return false, ReasonCINotGreen, false
+		case CriterionRequiredCheck:
+			parts := []string{string(u.Reason)}
+			for _, next := range unmet[i+1:] {
+				if next.Criterion != CriterionRequiredCheck {
+					break
+				}
+				parts = append(parts, string(next.Reason))
+			}
+			return false, Reason(strings.Join(parts, "; ")), false
+		default:
+			return false, u.Reason, false
+		}
+	}
+	for _, u := range unmet {
+		if u.Waived {
+			return true, u.Reason, true
+		}
+	}
+	return true, ReasonNone, false
+}
+
+// Eligible reports whether no entry refuses: every entry, if any, is
+// waived by an acceptance.
+func (a MergeAssessment) Eligible() bool {
+	for _, u := range a.Unmet {
+		if !u.Waived {
+			return false
+		}
+	}
+	return true
+}
+
+// ViaAcceptance reports whether the pull request is eligible only
+// because an acceptance waived at least one entry.
+func (a MergeAssessment) ViaAcceptance() bool {
+	if !a.Eligible() {
+		return false
+	}
+	for _, u := range a.Unmet {
+		if u.Waived {
+			return true
+		}
+	}
+	return false
+}
+
+// Empty reports whether no criterion is unmet, waived ones included:
+// the decision inbox's ready_to_merge. An accepted pull request is
+// never empty.
+func (a MergeAssessment) Empty() bool {
+	return len(a.Unmet) == 0
+}
+
+// EngineClearIgnoringLabel reports whether the engine alone would let
+// the pull request merge without an acceptance, its needs-human label
+// set aside: §21.2's "contested" signal, a person holding back what the
+// engine allows. It is false for an excluded pull request, whose engine
+// criteria are never read.
+func (a MergeAssessment) EngineClearIgnoringLabel() bool {
+	for _, u := range a.Unmet {
+		part, _, known := criterionRow(u.Criterion)
+		if !known || part == partExclusion {
+			return false
+		}
+		if part == partEngine && u.Criterion != CriterionNeedsHumanLabel {
+			return false
+		}
+	}
+	return true
+}
+
+// Text joins the reasons of the entries that refuse, in list order, for
+// a refusal's message or a log line. A waived entry does not refuse and
+// is left out; an eligible assessment's Text is empty.
+func (a MergeAssessment) Text() string {
+	parts := make([]string, 0, len(a.Unmet))
+	for _, u := range a.Unmet {
+		if !u.Waived {
+			parts = append(parts, string(u.Reason))
+		}
+	}
+	return strings.Join(parts, "; ")
+}

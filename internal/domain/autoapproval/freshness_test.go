@@ -272,7 +272,7 @@ func TestCheckFreshness_PreBumpVersionMismatch(t *testing.T) {
 }
 
 // freshnessOnlyIdentifiers are the EligibilityInput fields and helpers only
-// the freshness prefix reads. computeEligibleCore touching any of them
+// the freshness prefix reads. assessEngine touching any of them
 // directly means it compares freshness a second time, beside CheckFreshness.
 var freshnessOnlyIdentifiers = map[string]bool{
 	"VerdictAssessed":                     true,
@@ -292,31 +292,32 @@ var freshnessOnlyIdentifiers = map[string]bool{
 	"ancestorChainHasUnknownLink":         true,
 }
 
-// TestComputeEligibleCore_ComparesFreshnessOnlyThroughCheckFreshness pins
-// the merge path's side of "one comparison": computeEligibleCore calls
+// TestAssessEngine_ComparesFreshnessOnlyThroughCheckFreshness pins
+// the merge path's side of "one comparison": assessEngine, the engine
+// behind AssessMerge, ComputeEligible and ComputeEligibleWithAcceptance, calls
 // CheckFreshness and reads none of the freshness fields itself. A copy of
 // the prefix pasted back into it -- even an identical one, which no
 // behavioural test can tell apart -- fails here.
-func TestComputeEligibleCore_ComparesFreshnessOnlyThroughCheckFreshness(t *testing.T) {
+func TestAssessEngine_ComparesFreshnessOnlyThroughCheckFreshness(t *testing.T) {
 	t.Parallel()
 
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("runtime.Caller failed")
 	}
-	path := filepath.Join(filepath.Dir(file), "eligibility.go")
+	path := filepath.Join(filepath.Dir(file), "assess.go")
 	parsed, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 	if err != nil {
 		t.Fatalf("parse %s: %v", path, err)
 	}
 	var core *ast.FuncDecl
 	for _, decl := range parsed.Decls {
-		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "computeEligibleCore" {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "assessEngine" {
 			core = fn
 		}
 	}
 	if core == nil {
-		t.Fatalf("%s declares no computeEligibleCore", path)
+		t.Fatalf("%s declares no assessEngine", path)
 	}
 	calls := 0
 	ast.Inspect(core.Body, func(n ast.Node) bool {
@@ -327,17 +328,17 @@ func TestComputeEligibleCore_ComparesFreshnessOnlyThroughCheckFreshness(t *testi
 			}
 		case *ast.SelectorExpr:
 			if freshnessOnlyIdentifiers[n.Sel.Name] {
-				t.Errorf("computeEligibleCore reads %s itself -- freshness must be compared only through CheckFreshness", n.Sel.Name)
+				t.Errorf("assessEngine reads %s itself -- freshness must be compared only through CheckFreshness", n.Sel.Name)
 			}
 		case *ast.Ident:
 			if freshnessOnlyIdentifiers[n.Name] {
-				t.Errorf("computeEligibleCore uses %s itself -- freshness must be compared only through CheckFreshness", n.Name)
+				t.Errorf("assessEngine uses %s itself -- freshness must be compared only through CheckFreshness", n.Name)
 			}
 		}
 		return true
 	})
 	if calls != 1 {
-		t.Errorf("computeEligibleCore calls CheckFreshness %d times, want exactly once", calls)
+		t.Errorf("assessEngine calls CheckFreshness %d times, want exactly once", calls)
 	}
 }
 

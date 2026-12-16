@@ -267,13 +267,16 @@ func RevalidateForAutoMerge(ctx context.Context, deps Deps, sourceControl ports.
 // own copy, silently dropping its trailing clause, exactly the kind of
 // paraphrase a maintainer changing the wording here has no way to
 // notice. A single definition makes that drift structurally impossible
-// rather than merely commented against.
+// rather than merely commented against. The criteria the merge
+// assessment also lists take their sentence from it
+// (autoapproval.AssessMerge), so its list and these refusals never
+// differ either.
 const (
-	reasonHandoffItem            = "this pull request is a handoff item, not an ordinary code-review merge decision"
-	reasonReviewDecisionDegraded = "this pull request's review decision could not be confirmed (a degraded GitHub read) -- failing closed rather than trusting an unconfirmed read"
-	reasonChangesRequested       = "this pull request has changes requested by a reviewer"
-	reasonNotPlatformAuthored    = "this pull request was not authored by a platform session"
-	reasonOpenFinding            = "this pull request has an open, unresolved review finding"
+	reasonHandoffItem            = string(autoapproval.ReasonHandoff)
+	reasonReviewDecisionDegraded = string(autoapproval.ReasonReviewDecisionUnread)
+	reasonChangesRequested       = string(autoapproval.ReasonChangesRequested)
+	reasonNotPlatformAuthored    = string(autoapproval.ReasonNotPlatformAuthored)
+	reasonOpenFinding            = string(autoapproval.ReasonOpenFinding)
 	reasonBaseCommitUnconfirmed  = "this pull request's base commit could not be confirmed (a live check failed) -- try again shortly"
 
 	// reasonRequiredChecksNotRead is the read model's acceptance readout
@@ -297,7 +300,7 @@ const (
 
 func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceControl, memo *RequiredChecksMemo, token string, repoFullName string, prNumber int, target ports.OpenPR, honorAcceptance bool) (ok bool, headSHA string, reason string, viaAcceptance bool, acceptanceID string, err error) {
 	if target.Draft {
-		return false, "", "this pull request is a draft", false, "", nil
+		return false, "", string(autoapproval.ReasonDraft), false, "", nil
 	}
 
 	excluded, exErr := deps.SentinelFixes.ExistsByFixPRNumber(ctx, repoFullName, int32(prNumber))
@@ -305,7 +308,7 @@ func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceCo
 		return false, "", "", false, "", fmt.Errorf("decisioninbox: revalidate for merge: check sentinel-fix exclusion: %w", exErr)
 	}
 	if excluded {
-		return false, "", "this pull request is a sentinel-auto-fix follow-up -- it merges automatically once its own checks pass, never through this endpoint", false, "", nil
+		return false, "", string(autoapproval.ReasonSentinelFixFollowUp), false, "", nil
 	}
 
 	hasNeedsHuman, _, isHandoffPR := classifyPRLabels(target.Labels)
@@ -353,10 +356,10 @@ func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceCo
 		// folded into the eligibility engine itself.
 		return false, "", reasonOpenFinding, false, "", nil
 	}
-	ciGreen := target.CIConclusion == ports.CIConclusionSuccess
+	ciState := ciStateFrom(target.CIConclusion)
 	// ciConclusionDegraded is target.CIConclusionDegraded, verbatim --
 	// wired into BOTH EligibilityInput literals below (the probe and the
-	// final call), exactly like ciGreen itself, so a half-read CI
+	// final call), exactly like ciState itself, so a half-read CI
 	// composite refuses at whichever of the two actually runs first.
 	ciConclusionDegraded := target.CIConclusionDegraded
 
@@ -596,7 +599,7 @@ func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceCo
 		// flag would otherwise gate never even runs -- there is no sha
 		// mismatch to tolerate when both sides are the identical slice.
 		AncestorChainAdvancedWithoutRewrite: true,
-		CIGreen:                             ciGreen,
+		CI:                                  ciState,
 		CIConclusionDegraded:                ciConclusionDegraded,
 		RequiredChecks:                      probeRequiredChecks(requiredChecks), // the real fact once read; see requiredChecks above
 		HasNeedsHumanLabel:                  hasNeedsHuman,
@@ -703,7 +706,7 @@ func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceCo
 		CurrentAncestorChain:                live.AncestorChain,
 		BaseAdvancedWithoutRewrite:          live.BaseAdvancedWithoutRewrite,
 		AncestorChainAdvancedWithoutRewrite: live.AncestorChainAdvancedWithoutRewrite,
-		CIGreen:                             ciGreen,
+		CI:                                  ciState,
 		CIConclusionDegraded:                ciConclusionDegraded,
 		RequiredChecks:                      requiredChecks,
 		HasNeedsHumanLabel:                  hasNeedsHuman,

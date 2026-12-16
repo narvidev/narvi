@@ -849,7 +849,7 @@ func buildPROpenItem(ctx context.Context, deps Deps, pr ports.OpenPR, repoFullNa
 		item.Kind = decisioninbox.KindNeedsReview
 	default:
 		platformAuthored := isPlatformAuthored(ctx, deps, pr.HTMLURL)
-		eligibilityRes := computeRealEligibility(ctx, deps, repoFullName, pr, ciGreen, hasNeedsHuman, token, now, false, appReads)
+		eligibilityRes := computeRealEligibility(ctx, deps, repoFullName, pr, hasNeedsHuman, token, now, false, appReads)
 		// T1 (round 4, adversarial review): the ONLY call to
 		// recordContestedIfApplicable in this file -- see that function's
 		// own doc comment for why the SECOND, display-only
@@ -1002,7 +1002,7 @@ func buildPROpenItem(ctx context.Context, deps Deps, pr ports.OpenPR, repoFullNa
 				// constant) -- the SAME shared definition, never a third,
 				// independently-typed phrasing for the same fact
 				// (round-5 finding V3).
-				acceptanceEligibility := computeRealEligibility(ctx, deps, repoFullName, pr, ciGreen, hasNeedsHuman, token, now, true, appReads)
+				acceptanceEligibility := computeRealEligibility(ctx, deps, repoFullName, pr, hasNeedsHuman, token, now, true, appReads)
 				switch {
 				case acceptanceEligibility.RequiredChecksNotRead:
 					// GitHub outbound is off, and the inbox reads no base's
@@ -1107,7 +1107,7 @@ func buildPROpenItem(ctx context.Context, deps Deps, pr ports.OpenPR, repoFullNa
 // question a maintainer+'s own Merge click actually depends on, computed
 // by the SAME engine RevalidateForMerge itself re-checks at click time,
 // never a second, independently-derived approximation.
-func computeRealEligibility(ctx context.Context, deps Deps, repoFullName string, pr ports.OpenPR, ciGreen, hasNeedsHuman bool, token string, now time.Time, accepted bool, appReads *appIDReads) eligibilityResult {
+func computeRealEligibility(ctx context.Context, deps Deps, repoFullName string, pr ports.OpenPR, hasNeedsHuman bool, token string, now time.Time, accepted bool, appReads *appIDReads) eligibilityResult {
 	record, hasVerdict, err := appreviewverdict.GetLatest(ctx, deps.ReviewVerdict, repoFullName, int32(pr.Number))
 	if err != nil {
 		platform.Logger(ctx).Error("decisioninbox: get latest review verdict failed -- failing closed (not eligible)", "error", err, "repo", repoFullName, "pr_number", pr.Number)
@@ -1233,7 +1233,7 @@ func computeRealEligibility(ctx context.Context, deps Deps, repoFullName string,
 		// is assigned the SAME value as VerdictAncestorChain immediately
 		// above, so there is no sha mismatch for this flag to tolerate.
 		AncestorChainAdvancedWithoutRewrite: true,
-		CIGreen:                             ciGreen,
+		CI:                                  ciStateFrom(pr.CIConclusion),
 		CIConclusionDegraded:                pr.CIConclusionDegraded,
 		// RequiredChecks is deferred past this probe like the base SHA: the
 		// base's requirements are read below, once the probe has passed,
@@ -1409,7 +1409,7 @@ func computeRealEligibility(ctx context.Context, deps Deps, repoFullName string,
 		CurrentAncestorChain:                live.AncestorChain,
 		BaseAdvancedWithoutRewrite:          live.BaseAdvancedWithoutRewrite,
 		AncestorChainAdvancedWithoutRewrite: live.AncestorChainAdvancedWithoutRewrite,
-		CIGreen:                             ciGreen,
+		CI:                                  ciStateFrom(pr.CIConclusion),
 		CIConclusionDegraded:                pr.CIConclusionDegraded,
 		RequiredChecks:                      requiredChecks,
 		HasNeedsHumanLabel:                  false,
