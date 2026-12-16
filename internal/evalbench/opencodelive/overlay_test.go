@@ -3,6 +3,7 @@ package opencodelive
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -11,14 +12,22 @@ import (
 )
 
 // TestReadOnlyOverlay: after production's review sub-agents are merged,
-// every agent the overlay names, OpenCode's own included, and the top
-// level withhold the five tools; the bench's server is the one MCP
-// server; production's sub-agents keep what production gives them.
+// the top level and every agent the overlay names, OpenCode's own
+// included, deny every permission and then allow the allowed tools only,
+// less those production withholds from the agent; the named tools are
+// off; no language server, no formatter; the bench's server is the one
+// MCP server; production's sub-agents keep what production gives them.
 func TestReadOnlyOverlay(t *testing.T) {
-	// The read-only profile's tools, as the owner's decision names them.
-	readOnly := []string{"bash", "edit", "write", "patch", "webfetch"}
-	if !reflect.DeepEqual(DeniedTools, readOnly) {
-		t.Fatalf("DeniedTools = %v, want %v", DeniedTools, readOnly)
+	// The read-only profile's tools, as the owner's review of the profile
+	// names them.
+	allowed := []string{"read", "grep", "glob", "list", "task", "todowrite", "todoread", "narvi_review_bench_http_request"}
+	if !reflect.DeepEqual(AllowedTools, allowed) {
+		t.Fatalf("AllowedTools = %v, want %v", AllowedTools, allowed)
+	}
+	for _, d := range []string{"bash", "edit", "write", "patch", "webfetch", "websearch", "codesearch", "lsp", "batch", "apply_patch", "skill", "question", "plan_enter", "plan_exit"} {
+		if !slices.Contains(DeniedTools, d) {
+			t.Errorf("DeniedTools does not name %s", d)
+		}
 	}
 	raw, err := Overlay("openai/gpt-5.5", "anthropic/claude-sonnet-5", "http://127.0.0.1:4242/mcp")
 	if err != nil {
@@ -39,36 +48,60 @@ func TestReadOnlyOverlay(t *testing.T) {
 	if !reflect.DeepEqual(names, want) {
 		t.Fatalf("agents %v, want %v", names, want)
 	}
-	check := func(where string, obj map[string]any) {
+	check := func(where string, obj map[string]any, wantAllowed []string) {
 		tools, _ := obj["tools"].(map[string]any)
 		perm, _ := obj["permission"].(map[string]any)
-		for _, tool := range readOnly {
+		for _, tool := range DeniedTools {
 			if tools[tool] != false {
 				t.Errorf("%s: tools.%s = %v, want false", where, tool, tools[tool])
 			}
 		}
-		for _, p := range []string{"bash", "webfetch"} {
-			if perm[p] != "deny" {
-				t.Errorf("%s: permission.%s = %v, want deny", where, p, perm[p])
+		if perm["*"] != "deny" {
+			t.Errorf("%s: permission[*] = %v, want deny", where, perm["*"])
+		}
+		var gotAllowed []string
+		for name, action := range perm {
+			switch {
+			case name == "*":
+			case action == "allow":
+				gotAllowed = append(gotAllowed, name)
+			case name == "edit":
+				if m, ok := action.(map[string]any); !ok || len(m) != 1 || m["*"] != "deny" {
+					t.Errorf("%s: permission.edit = %v, want production's deny", where, action)
+				}
+			default:
+				t.Errorf("%s: permission.%s = %v", where, name, action)
 			}
 		}
-		switch edit := perm["edit"].(type) {
-		case string:
-			if edit != "deny" {
-				t.Errorf("%s: permission.edit = %q, want deny", where, edit)
-			}
-		case map[string]any:
-			if len(edit) != 1 || edit["*"] != "deny" {
-				t.Errorf("%s: permission.edit = %v, want every pattern denied", where, edit)
-			}
-		default:
-			t.Errorf("%s: permission.edit = %v, want deny", where, perm["edit"])
+		sort.Strings(gotAllowed)
+		w := append([]string(nil), wantAllowed...)
+		sort.Strings(w)
+		if !reflect.DeepEqual(gotAllowed, w) {
+			t.Errorf("%s: allows %v, want %v", where, gotAllowed, w)
 		}
 	}
-	check("the top level", doc)
+	check("the top level", doc, AllowedTools)
 	for _, name := range names {
 		entry, _ := agents[name].(map[string]any)
-		check("agent "+name, entry)
+		wantAllowed := AllowedTools
+		if name == review.FactCheckAgentName {
+			// Production gives fact-check no tool access: none of the
+			// reading tools, and no task.
+			wantAllowed = []string{"todowrite", "todoread", BenchToolID}
+		}
+		check("agent "+name, entry, wantAllowed)
+	}
+	// The runtime reads a permission map in its order, the last matching
+	// rule deciding: the deny of everything comes first.
+	for _, obj := range []string{`"permission": {`} {
+		i := strings.Index(string(raw), obj)
+		star, read := strings.Index(string(raw[i:]), `"*": "deny"`), strings.Index(string(raw[i:]), `"read": "allow"`)
+		if star < 0 || read < 0 || star > read {
+			t.Errorf("the first permission map does not deny everything before its allows")
+		}
+	}
+	if doc["lsp"] != false || doc["formatter"] != false {
+		t.Errorf("lsp = %v, formatter = %v, want both false", doc["lsp"], doc["formatter"])
 	}
 
 	mcp, _ := doc["mcp"].(map[string]any)

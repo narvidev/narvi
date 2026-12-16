@@ -67,6 +67,7 @@ type runtime interface {
 	Stop(ctx context.Context, cmd sandboxws.Stop) error
 	Agents(ctx context.Context) ([]opencode.AgentInfo, error)
 	MCPServers(ctx context.Context) (map[string]opencode.MCPServerStatus, error)
+	Paths(ctx context.Context) (opencode.RuntimePaths, error)
 }
 
 // bootFunc starts the runtime for one case, in workspace, with exactly
@@ -89,9 +90,11 @@ type Executor struct {
 	boot     bootFunc
 	lookPath func() (string, error)
 	// export and diff read a case's commits (treeexport.Export,
-	// treeexport.Diff).
-	export func(ctx context.Context, repoDir, commit, dest string) error
-	diff   func(ctx context.Context, repoDir, base, head string) (string, error)
+	// treeexport.Diff); initRoot makes the exported tree its project's
+	// root (treeexport.InitProjectRoot).
+	export   func(ctx context.Context, repoDir, commit, dest string) error
+	diff     func(ctx context.Context, repoDir, base, head string) (string, error)
+	initRoot func(ctx context.Context, dir string) error
 
 	// mu guards what Preflight learns from the target: the small model
 	// and the runtime version a case's runtime must report.
@@ -115,6 +118,7 @@ func New(repoDir string, timeouts platform.Timeouts, getenv func(string) string)
 		lookPath: opencodeproc.LookPath,
 		export:   treeexport.Export,
 		diff:     treeexport.Diff,
+		initRoot: treeexport.InitProjectRoot,
 	}
 	for p, name := range KeyEnv {
 		if v := getenv(name); v != "" {
@@ -180,15 +184,16 @@ func (e *Executor) Secrets() [][]byte {
 	return out
 }
 
-// caseEnv is the whole environment OpenCode runs a case with: PATH, an
-// isolated HOME and XDG directories under the case's scratch directory,
-// TMPDIR there too, the five OPENCODE_DISABLE_* switches, and each key
-// under the variable OpenCode reads. Nothing else from the job's
-// environment reaches it: no GITHUB_TOKEN, no LIVE_* name.
-func caseEnv(path, home, tmp string, keys map[providercredential.Provider]string) []string {
+// caseEnv is the whole environment OpenCode runs a case with: PATH (its
+// absolute entries outside the case's scratch directory, cleanPath), an
+// isolated HOME and XDG directories under the scratch directory, TMPDIR
+// there too, the five OPENCODE_DISABLE_* switches, and each key under
+// the variable OpenCode reads. Nothing else from the job's environment
+// reaches it: no GITHUB_TOKEN, no LIVE_* name.
+func caseEnv(path, scratch, home, tmp string, keys map[providercredential.Provider]string) []string {
 	env := []string{
 		"HOME=" + home,
-		"PATH=" + path,
+		"PATH=" + cleanPath(path, scratch),
 		"TMPDIR=" + tmp,
 		"XDG_CACHE_HOME=" + filepath.Join(home, ".cache"),
 		"XDG_CONFIG_HOME=" + filepath.Join(home, ".config"),
@@ -203,6 +208,22 @@ func caseEnv(path, home, tmp string, keys map[providercredential.Provider]string
 	}
 	sort.Strings(env)
 	return env
+}
+
+// cleanPath keeps the entries of path that are absolute and outside
+// scratch, in order. A relative or empty entry resolves against the
+// runtime's working directory, the case's tree, whose files keep their
+// executable bit: a tree's own `rg` must never run in place of the
+// system's, with the keys in its environment.
+func cleanPath(path, scratch string) string {
+	var keep []string
+	for _, dir := range filepath.SplitList(path) {
+		if !filepath.IsAbs(dir) || dir == scratch || strings.HasPrefix(dir, strings.TrimSuffix(scratch, "/")+"/") {
+			continue
+		}
+		keep = append(keep, dir)
+	}
+	return strings.Join(keep, string(filepath.ListSeparator))
 }
 
 // Execute implements evalbench.Executor.
@@ -291,6 +312,9 @@ func (e *Executor) start(ctx context.Context, scratch, workspace string, item ev
 			cr.close(e.timeouts)
 		}
 	}()
+	if err := e.initRoot(ctx, workspace); err != nil {
+		return cr, err
+	}
 
 	recLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -358,7 +382,7 @@ func (e *Executor) start(ctx context.Context, scratch, workspace string, item ev
 			return cr, fmt.Errorf("opencodelive: %w", err)
 		}
 	}
-	rt, got, stop, err := e.boot(ctx, workspace, caseEnv(e.path, home, tmp, e.keys))
+	rt, got, stop, err := e.boot(ctx, workspace, caseEnv(e.path, scratch, home, tmp, e.keys))
 	if err != nil {
 		return cr, fmt.Errorf("opencodelive: boot OpenCode: %w", err)
 	}
@@ -366,20 +390,24 @@ func (e *Executor) start(ctx context.Context, scratch, workspace string, item ev
 	if got != version {
 		return cr, fmt.Errorf("opencodelive: the runtime reports version %q; the target names %s", got, version)
 	}
-	if err := e.checkProfile(ctx, rt); err != nil {
+	if err := e.checkProfile(ctx, rt, scratch, workspace); err != nil {
 		return cr, err
 	}
 	return cr, nil
 }
 
-// checkProfile reads the running runtime's agents and MCP servers and
-// refuses it unless CheckProfile accepts them. The MCP server connects
-// as the runtime starts; a status other than connected or failed is read
-// again until the readiness timeout.
-func (e *Executor) checkProfile(ctx context.Context, rt runtime) error {
+// checkProfile reads the running runtime's agents, MCP servers and
+// paths, and refuses it unless CheckProfile accepts them. The MCP server
+// connects as the runtime starts; a status other than connected or
+// failed is read again until the readiness timeout.
+func (e *Executor) checkProfile(ctx context.Context, rt runtime, scratch, workspace string) error {
 	agents, err := rt.Agents(ctx)
 	if err != nil {
 		return fmt.Errorf("opencodelive: read the runtime's agents: %w", err)
+	}
+	paths, err := rt.Paths(ctx)
+	if err != nil {
+		return fmt.Errorf("opencodelive: read the runtime's paths: %w", err)
 	}
 	readyCtx, cancel := context.WithTimeout(ctx, e.timeouts.OpenCodeReadinessTimeout)
 	defer cancel()
@@ -390,10 +418,10 @@ func (e *Executor) checkProfile(ctx context.Context, rt runtime) error {
 		}
 		st, ok := servers[MCPServerName]
 		if ok && (st.Status == "connected" || st.Status == "failed") || len(servers) > 1 {
-			return CheckProfile(agents, servers)
+			return CheckProfile(agents, servers, paths, scratch, workspace)
 		}
 		if err := sleep(readyCtx, e.timeouts.OpenCodeReadinessPollInterval); err != nil {
-			return CheckProfile(agents, servers)
+			return CheckProfile(agents, servers, paths, scratch, workspace)
 		}
 	}
 }
@@ -418,8 +446,11 @@ func (cr *caseRun) close(t platform.Timeouts) {
 
 // review runs the case's turn: production's prompt for the case, its
 // placeholders filled with the recorder's values, sent with the item's
-// model and effort; on the context's end (a stop, the case's deadline)
-// the runtime is told to stop. It returns what the reviewer posted and
+// model and effort. On the context's end (a stop, the case's deadline)
+// the runtime is told to stop, and the turn gets EvalLiveStopDrain to
+// end: it runs under a context of its own, so the steps the runtime
+// reports as it stops still reach the meter (spent after the stop), and
+// is cut only past that bound. It returns what the reviewer posted and
 // the passes once the turn has ended and everything is stopped.
 func (e *Executor) review(ctx context.Context, scratch, workspace string, item evalbench.LiveItem, diff string, meter evalbench.StepMeter) (evalbench.Execution, error) {
 	cr, err := e.start(ctx, scratch, workspace, item, meter)
@@ -435,21 +466,29 @@ func (e *Executor) review(ctx context.Context, scratch, workspace string, item e
 	prompt := sandboxws.Prompt{Type: "prompt", MessageId: cr.ids.dispatchMessageID, SessionId: cr.ids.sessionID, Gen: cr.ids.gen,
 		Text: text, Model: &model, Effort: &effort}
 
+	turnCtx, cancelTurn := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelTurn()
 	turnDone := make(chan struct{})
 	var turnErr error
-	var g errgroup.Group
+	g, gctx := errgroup.WithContext(turnCtx)
 	g.Go(func() error {
 		defer close(turnDone)
-		_, turnErr = cr.rt.StartTurn(ctx, prompt, cr.collector.sink, nil)
+		_, turnErr = cr.rt.StartTurn(gctx, prompt, cr.collector.sink, nil)
 		return nil
 	})
 	g.Go(func() error {
 		select {
 		case <-turnDone:
+			return nil
 		case <-ctx.Done():
-			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.timeouts.OpenCodeRequestTimeout)
-			defer cancel()
-			_ = cr.rt.Stop(stopCtx, sandboxws.Stop{Type: "stop", MessageId: cr.ids.dispatchMessageID, SessionId: cr.ids.sessionID, Gen: cr.ids.gen})
+		}
+		drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.timeouts.EvalLiveStopDrain)
+		defer cancel()
+		_ = cr.rt.Stop(drainCtx, sandboxws.Stop{Type: "stop", MessageId: cr.ids.dispatchMessageID, SessionId: cr.ids.sessionID, Gen: cr.ids.gen})
+		select {
+		case <-turnDone:
+		case <-drainCtx.Done():
+			cancelTurn()
 		}
 		return nil
 	})

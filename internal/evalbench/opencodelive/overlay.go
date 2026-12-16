@@ -8,24 +8,41 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/opencode"
 )
 
-// DeniedTools are the tools no agent of a live review holds (the
-// read-only profile): no shell, no file write of any kind, no fetch. The
-// reviewer reads the tree, searches it and spawns its sub-agents; the one
-// request it makes goes through the bench's tool (ToolName).
-var DeniedTools = []string{"bash", "edit", "write", "patch", "webfetch"}
-
-// nativeAgents are OpenCode's own agents a review could run as or spawn:
-// the overlay denies the tools to each by name, beside the denial for
-// every agent, and the profile check reads every agent the running binary
-// holds, these and any other.
-var nativeAgents = []string{"build", "plan", "general", "explore"}
-
 // MCPServerName is the name the overlay gives the bench's MCP server;
 // OpenCode names its tool MCPServerName + "_" + ToolName.
 const MCPServerName = "narvi_review_bench"
 
 // ToolName is the request tool's name.
 const ToolName = "http_request"
+
+// BenchToolID is the name OpenCode gives the request tool, and the
+// permission it decides it by.
+const BenchToolID = MCPServerName + "_" + ToolName
+
+// AllowedTools are the only tools an agent of a live review may hold
+// (the read-only profile): it reads the tree, searches and lists it,
+// keeps its to-do list, spawns its sub-agents, and makes the requests its
+// instructions ask for through the bench's tool. Everything else is
+// denied: no shell, no file write, no fetch or search beyond the tree,
+// no language server, no question nobody answers. An agent production
+// already withholds one of them from (fact-check holds none of the
+// reading tools) keeps it withheld.
+var AllowedTools = []string{"read", "grep", "glob", "list", "task", "todowrite", "todoread", BenchToolID}
+
+// DeniedTools are tools the overlay also names as withheld, beside its
+// denial of every tool not in AllowedTools: the ones that write, run,
+// fetch, search beyond the tree, ask, or plan, which the pinned binary or
+// a model's provider may offer.
+var DeniedTools = []string{
+	"apply_patch", "bash", "batch", "codesearch", "edit", "lsp", "multiedit", "patch",
+	"plan_enter", "plan_exit", "question", "skill", "webfetch", "websearch", "write",
+}
+
+// nativeAgents are OpenCode's own agents a review could run as or spawn:
+// the overlay restricts each by name, beside the restriction for every
+// agent, and the profile check reads every agent the running binary
+// holds, these and any other.
+var nativeAgents = []string{"build", "plan", "general", "explore"}
 
 // ToolDescription is what the reviewer reads about the request tool. The
 // review prompt asks for HTTP requests and names curl as one way to make
@@ -47,12 +64,13 @@ const ToolInputSchema = `{"type":"object","properties":{` +
 // Overlay is the opencode.json a live review runs under: production's
 // review sub-agents (opencode.MergeReviewSubAgentsConfig with
 // counterReviewer, as sandbox-agent writes them for every session), then
-// the read-only profile: every DeniedTools entry withheld from every
-// agent (for all agents at the top level, and by name for each review
-// sub-agent and each of OpenCode's own agents), the bench's MCP server
-// at mcpURL as the only one, and smallModel as the model OpenCode's own
-// side calls (session titles) use, so they run on a model the target
-// names rather than one it does not price.
+// the read-only profile, at the top level and by name for each review
+// sub-agent and each of OpenCode's own agents: every permission denied,
+// then AllowedTools allowed (less what production withholds from the
+// agent), and DeniedTools named off; no language server, no formatter;
+// the bench's MCP server at mcpURL as the only one; and smallModel as the
+// model OpenCode's own side calls (session titles) use, so they run on a
+// model the target names rather than one it does not price.
 func Overlay(counterReviewer, smallModel, mcpURL string) ([]byte, error) {
 	merged, err := opencode.MergeReviewSubAgentsConfig(nil, counterReviewer)
 	if err != nil {
@@ -81,27 +99,35 @@ func Overlay(counterReviewer, smallModel, mcpURL string) ([]byte, error) {
 		if !ok {
 			return nil, fmt.Errorf("opencodelive: agent %q is not an object", name)
 		}
-		denyAll(entry)
+		readOnly(entry)
 	}
-	denyAll(doc)
+	readOnly(doc)
 	doc["mcp"] = map[string]any{
 		MCPServerName: map[string]any{"type": "remote", "url": mcpURL, "enabled": true},
 	}
 	doc["small_model"] = smallModel
+	doc["lsp"] = false
+	doc["formatter"] = false
 	return json.MarshalIndent(doc, "", "  ")
 }
 
-// denyAll withholds every DeniedTools entry in one configuration object,
-// the top level or an agent's: each tool off in its "tools" map (each
-// becomes a deny rule on the running binary, reviewsubagents.go's point
-// 3; write and patch become an "edit" rule, the permission they share),
-// and "edit", "bash" and "webfetch" denied in its "permission" map,
-// keeping an edit rule already there (the review sub-agents deny edit
-// for every pattern).
-func denyAll(obj map[string]any) {
+// readOnly puts the read-only profile on one configuration object, the
+// top level or an agent's. Its "permission" map denies every permission
+// ("*", which the encoder writes first, so the runtime reads it before
+// the allows: the last rule that matches decides) and allows each of
+// AllowedTools the object's "tools" map does not already turn off; a
+// rule already there (the review sub-agents deny edit for every pattern)
+// is kept. Its "tools" map turns off every DeniedTools entry.
+func readOnly(obj map[string]any) {
 	tools, _ := obj["tools"].(map[string]any)
 	if tools == nil {
 		tools = map[string]any{}
+	}
+	withheld := map[string]bool{}
+	for name, on := range tools {
+		if on == false {
+			withheld[name] = true
+		}
 	}
 	for _, t := range DeniedTools {
 		tools[t] = false
@@ -111,11 +137,12 @@ func denyAll(obj map[string]any) {
 	if perm == nil {
 		perm = map[string]any{}
 	}
-	if _, ok := perm["edit"]; !ok {
-		perm["edit"] = "deny"
+	perm["*"] = "deny"
+	for _, t := range AllowedTools {
+		if !withheld[t] {
+			perm[t] = "allow"
+		}
 	}
-	perm["bash"] = "deny"
-	perm["webfetch"] = "deny"
 	obj["permission"] = perm
 }
 

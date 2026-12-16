@@ -18,10 +18,12 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
 	"github.com/narvidev/narvi/internal/adapters/outbound/opencode"
+	"github.com/narvidev/narvi/internal/adapters/outbound/treeexport"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	"github.com/narvidev/narvi/internal/domain/evallive"
@@ -82,6 +84,7 @@ func (m *fakeMeter) Charge(input, output int, usd *float64) evallive.Decision {
 type standIn struct {
 	t       *testing.T
 	agents  []opencode.AgentInfo
+	paths   *opencode.RuntimePaths
 	version string
 	script  func(ctx context.Context, s *standIn, cmd sandboxws.Prompt, sink ports.EventSink) error
 
@@ -89,10 +92,14 @@ type standIn struct {
 	workspace string
 	env       []string
 	files     []string
+	gitRoot   bool
+	overlay   map[string]any
 	prompts   []sandboxws.Prompt
 	stops     int
 	stopped   bool
 	session   *mcp.ClientSession
+	stopOnce  sync.Once
+	stopCh    chan struct{}
 }
 
 func (s *standIn) boot(_ context.Context, workspace string, env []string) (runtime, string, func(), error) {
@@ -100,12 +107,20 @@ func (s *standIn) boot(_ context.Context, workspace string, env []string) (runti
 	defer s.mu.Unlock()
 	s.workspace, s.env = workspace, env
 	_ = filepath.WalkDir(workspace, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
+		switch {
+		case err != nil:
+		case d.IsDir() && d.Name() == ".git":
+			s.gitRoot = true
+			return filepath.SkipDir
+		case !d.IsDir():
 			rel, _ := filepath.Rel(workspace, p)
 			s.files = append(s.files, filepath.ToSlash(rel))
 		}
 		return nil
 	})
+	if raw, err := os.ReadFile(filepath.Join(workspace, "opencode.json")); err == nil {
+		_ = json.Unmarshal(raw, &s.overlay)
+	}
 	return s, s.version, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -120,7 +135,30 @@ func (s *standIn) Agents(context.Context) ([]opencode.AgentInfo, error) {
 	if s.agents != nil {
 		return s.agents, nil
 	}
-	return readOnlyAgents("build", "plan", "general", review.FactCheckAgentName), nil
+	var out []opencode.AgentInfo
+	for _, name := range []string{"build", "plan", "general", review.FactCheckAgentName} {
+		out = append(out, opencode.AgentInfo{Name: name, Permission: readOnlyRulesIn(filepath.Dir(s.workspace))})
+	}
+	return out, nil
+}
+
+// Paths reports the workspace as the project's root, as OpenCode does
+// for a workspace that is a repository's root, unless told otherwise.
+func (s *standIn) Paths(context.Context) (opencode.RuntimePaths, error) {
+	if s.paths != nil {
+		return *s.paths, nil
+	}
+	return opencode.RuntimePaths{Directory: s.workspace, Worktree: s.workspace}, nil
+}
+
+// stopped returns a channel closed at the first Stop.
+func (s *standIn) stopSignal() chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopCh == nil {
+		s.stopCh = make(chan struct{})
+	}
+	return s.stopCh
 }
 
 // mcpSession connects to the MCP server the overlay names, as OpenCode
@@ -175,9 +213,11 @@ func (s *standIn) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink port
 }
 
 func (s *standIn) Stop(context.Context, sandboxws.Stop) error {
+	ch := s.stopSignal()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.stops++
+	s.mu.Unlock()
+	s.stopOnce.Do(func() { close(ch) })
 	return nil
 }
 
@@ -235,7 +275,9 @@ func step(sub string, cost float64) sandboxws.StepFinish {
 
 func newTestExecutor(t *testing.T, s *standIn) *Executor {
 	t.Helper()
-	env := map[string]string{"LIVE_ANTHROPIC_API_KEY": anthropicKey, "LIVE_OPENAI_API_KEY": openaiKey, "PATH": testPath, "GITHUB_TOKEN": "ghs-must-not-reach"}
+	// The job's PATH, with entries that would resolve in the case's tree.
+	dirtyPath := "/runtime/bin:.:/usr/bin::bin:/bin"
+	env := map[string]string{"LIVE_ANTHROPIC_API_KEY": anthropicKey, "LIVE_OPENAI_API_KEY": openaiKey, "PATH": dirtyPath, "GITHUB_TOKEN": "ghs-must-not-reach"}
 	e := New("/repo", platform.DefaultTimeouts(), func(name string) string { return env[name] })
 	e.lookPath = func() (string, error) { return "/runtime/bin/opencode", nil }
 	e.export = func(_ context.Context, repoDir, commit, dest string) error {
@@ -247,6 +289,7 @@ func newTestExecutor(t *testing.T, s *standIn) *Executor {
 		}
 		return os.WriteFile(filepath.Join(dest, "a", "b.go"), []byte("package b\n\nvar X = 1\n"), 0o644)
 	}
+	e.initRoot = treeexport.InitProjectRoot
 	e.diff = func(_ context.Context, _, base, head string) (string, error) {
 		if base != testCase.Base || head != testCase.Head {
 			t.Errorf("diff(%s, %s)", base, head)
@@ -374,8 +417,8 @@ func TestOpenCodeExecutor_WithAStandIn(t *testing.T) {
 		if !reflect.DeepEqual(s.env, want) {
 			t.Errorf("the runtime's environment\n%q\nwant exactly\n%q", s.env, want)
 		}
-		if got := []string{"a/b.go", "opencode.json"}; !reflect.DeepEqual(s.files, got) {
-			t.Errorf("the workspace held %v, want the export and the overlay", s.files)
+		if got := []string{"a/b.go", "opencode.json"}; !reflect.DeepEqual(s.files, got) || !s.gitRoot {
+			t.Errorf("the workspace held %v (a repository's root: %v), want the export and the overlay at the root of a repository", s.files, s.gitRoot)
 		}
 
 		if !s.stopped {
@@ -393,13 +436,21 @@ func TestOpenCodeExecutor_WithAStandIn(t *testing.T) {
 		}
 	})
 
-	t.Run("a stop cancels the case and stops the runtime", func(t *testing.T) {
+	t.Run("a stop tells the runtime to stop and drains the turn's last steps", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		s := &standIn{script: func(ctx context.Context, _ *standIn, _ sandboxws.Prompt, sink ports.EventSink) error {
+		s := &standIn{script: func(turnCtx context.Context, s *standIn, _ sandboxws.Prompt, sink ports.EventSink) error {
 			sink(ports.AgentEvent{Payload: step("", 2)})
-			<-ctx.Done()
-			return ctx.Err()
+			select {
+			case <-s.stopSignal():
+			case <-turnCtx.Done():
+				return turnCtx.Err()
+			}
+			// The step in flight when the runtime was told to stop ends,
+			// and the turn with it.
+			sink(ports.AgentEvent{Payload: step("", 0.25)})
+			sink(ports.AgentEvent{Payload: sandboxws.ExecutionComplete{Type: "execution_complete", Outcome: "cancelled"}})
+			return nil
 		}}
 		e := newTestExecutor(t, s)
 		meter := &fakeMeter{stopAt: 1, cancel: cancel}
@@ -410,11 +461,99 @@ func TestOpenCodeExecutor_WithAStandIn(t *testing.T) {
 		if !exec.Started || exec.Verdict != nil {
 			t.Errorf("execution %+v, want started with no verdict", exec)
 		}
+		if len(meter.charges) != 2 || *meter.charges[1].usd != 0.25 {
+			t.Errorf("charges %+v, want the step reported after the stop too", meter.charges)
+		}
 		if s.stops != 1 || !s.stopped {
 			t.Errorf("Stop called %d times, stopped %v; want the runtime told to stop, then stopped", s.stops, s.stopped)
 		}
 		if _, err := os.Lstat(filepath.Dir(s.workspace)); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("the scratch directory was left behind after a stop (%v)", err)
+		}
+	})
+
+	t.Run("a turn that does not end after a stop is cut at the drain's bound", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		s := &standIn{script: func(turnCtx context.Context, _ *standIn, _ sandboxws.Prompt, sink ports.EventSink) error {
+			sink(ports.AgentEvent{Payload: step("", 2)})
+			<-turnCtx.Done()
+			return turnCtx.Err()
+		}}
+		e := newTestExecutor(t, s)
+		e.timeouts.EvalLiveStopDrain = 50 * time.Millisecond
+		meter := &fakeMeter{stopAt: 1, cancel: cancel}
+		done := make(chan struct{})
+		var exec evalbench.Execution
+		var err error
+		var g errgroup.Group
+		g.Go(func() error {
+			defer close(done)
+			exec, err = e.Execute(ctx, lightItem(), meter)
+			return nil
+		})
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("Execute did not return after the drain's bound")
+		}
+		_ = g.Wait()
+		if err != nil || !exec.Started || s.stops != 1 || !s.stopped {
+			t.Errorf("Execute = %+v, %v; stops %d, stopped %v", exec, err, s.stops, s.stopped)
+		}
+	})
+
+	t.Run("a deep case runs at the deep model, effort and counter-reviewer", func(t *testing.T) {
+		var budgetRead string
+		s := &standIn{script: reviewerScript(lightPayload("live"), &budgetRead)}
+		e := newTestExecutor(t, s)
+		if _, err := e.Execute(context.Background(), deepItem(), &fakeMeter{}); err != nil {
+			t.Fatal(err)
+		}
+		if len(s.prompts) != 1 || *s.prompts[0].Model != "anthropic/claude-opus-5" || *s.prompts[0].Effort != "high" {
+			t.Fatalf("prompts %+v, want one at the deep model and effort", s.prompts)
+		}
+		agents, _ := s.overlay["agent"].(map[string]any)
+		counter, _ := agents[review.CounterReviewerAgentName].(map[string]any)
+		if counter["model"] != "openai/gpt-5.5" {
+			t.Errorf("the counter-reviewer runs %v, want the deep item's", counter["model"])
+		}
+		if s.overlay["small_model"] != "anthropic/claude-sonnet-5" {
+			t.Errorf("small_model = %v, want the target's light model", s.overlay["small_model"])
+		}
+	})
+
+	t.Run("a turn with no model step did not start", func(t *testing.T) {
+		s := &standIn{script: func(_ context.Context, _ *standIn, _ sandboxws.Prompt, sink ports.EventSink) error {
+			sink(ports.AgentEvent{Payload: sandboxws.ExecutionComplete{Type: "execution_complete", Outcome: "failed"}})
+			return nil
+		}}
+		e := newTestExecutor(t, s)
+		meter := &fakeMeter{}
+		exec, err := e.Execute(context.Background(), lightItem(), meter)
+		if err != nil || exec.Started || len(meter.charges) != 0 {
+			t.Errorf("Execute = %+v, %v, charges %d; want a turn that never started", exec, err, len(meter.charges))
+		}
+	})
+
+	t.Run("an unpriced step reaches the meter as it came", func(t *testing.T) {
+		s := &standIn{script: func(_ context.Context, _ *standIn, _ sandboxws.Prompt, sink ports.EventSink) error {
+			noCost := step("", 0)
+			noCost.Cost.Usd = nil
+			sink(ports.AgentEvent{Payload: noCost})
+			sink(ports.AgentEvent{Payload: step("", 0)})
+			sink(ports.AgentEvent{Payload: sandboxws.ExecutionComplete{Type: "execution_complete", Outcome: "completed"}})
+			return nil
+		}}
+		e := newTestExecutor(t, s)
+		meter := &fakeMeter{}
+		exec, err := e.Execute(context.Background(), lightItem(), meter)
+		if err != nil || !exec.Started {
+			t.Fatalf("Execute = %+v, %v", exec, err)
+		}
+		if len(meter.charges) != 2 || meter.charges[0].usd != nil || meter.charges[0].input != 100 ||
+			meter.charges[1].usd == nil || *meter.charges[1].usd != 0 {
+			t.Errorf("charges %+v, want a step with no cost and one at zero, each with its tokens", meter.charges)
 		}
 	})
 
@@ -467,6 +606,7 @@ func TestExecutor_RefusesARuntimeOffTheProfile(t *testing.T) {
 		want error
 	}{
 		{"an agent with bash", &standIn{agents: bashAllowed}, ErrNotReadOnly},
+		{"the project root above the workspace", &standIn{paths: &opencode.RuntimePaths{Directory: "/", Worktree: "/"}}, ErrNotReadOnly},
 		{"another version", &standIn{version: "0.0.1"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -3,7 +3,7 @@ package opencodelive
 import (
 	"errors"
 	"fmt"
-	"regexp"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -11,28 +11,33 @@ import (
 )
 
 // ErrNotReadOnly is what CheckProfile's error wraps: the running runtime
-// would let a review run a shell, write a file or fetch a URL, or offers
+// would let a review use a tool outside AllowedTools, raise a permission
+// request nobody answers, reach outside its workspace's project, or offers
 // an MCP server other than the bench's.
 var ErrNotReadOnly = errors.New("opencodelive: the running runtime is not under the read-only profile")
 
-// CheckProfile refuses a running runtime a review must not run on: every
-// agent it holds (agents, GET /agent) must withhold every DeniedTools
-// entry, and its MCP servers (servers, GET /mcp) must be exactly the
-// bench's, connected.
+// CheckProfile refuses a running runtime a review must not run on.
 //
-// A tool is withheld from an agent the way the runtime decides to offer
-// it or not: the last of the agent's rules whose permission matches the
-// tool's permission (by wildcard) decides, and the tool is withheld only
-// when that rule denies every pattern ("*"). A deny for some patterns
-// only, or an allow or ask after the deny, leaves the tool offered.
-func CheckProfile(agents []opencode.AgentInfo, servers map[string]opencode.MCPServerStatus) error {
+// Every agent it holds (agents, GET /agent) must end its rules with a
+// deny of every permission for every pattern, followed only by denies,
+// allows of AllowedTools, and allows of external_directory for a path
+// under the case's scratch directory (the runtime's own tool-output and
+// temporary directories, which it allows itself): the runtime decides a
+// permission by the last rule that matches it, so every other tool, every
+// path outside the project, and every request for a person's answer
+// (an "ask", which nothing in a live run answers) falls to that deny.
+//
+// Its MCP servers (servers, GET /mcp) must be exactly the bench's,
+// connected; and its project root (paths, GET /path) must be the case's
+// workspace, so a path outside the workspace is outside the project.
+func CheckProfile(agents []opencode.AgentInfo, servers map[string]opencode.MCPServerStatus, paths opencode.RuntimePaths, scratch, workspace string) error {
 	if len(agents) == 0 {
 		return fmt.Errorf("%w: it lists no agent", ErrNotReadOnly)
 	}
 	var problems []string
 	for _, a := range agents {
-		for _, tool := range offered(a.Permission) {
-			problems = append(problems, fmt.Sprintf("agent %q is offered %s", a.Name, tool))
+		for _, p := range permitted(a.Permission, scratch) {
+			problems = append(problems, fmt.Sprintf("agent %q %s", a.Name, p))
 		}
 	}
 	var other []string
@@ -51,79 +56,76 @@ func CheckProfile(agents []opencode.AgentInfo, servers map[string]opencode.MCPSe
 	case st.Status != "connected":
 		problems = append(problems, fmt.Sprintf("the bench's MCP server is %q (%s), not connected", st.Status, st.Error))
 	}
+	if !samePath(paths.Worktree, workspace) || !samePath(paths.Directory, workspace) {
+		problems = append(problems, fmt.Sprintf("its project root is %q and its directory %q, not the workspace %q", paths.Worktree, paths.Directory, workspace))
+	}
 	if len(problems) > 0 {
 		return fmt.Errorf("%w: %s", ErrNotReadOnly, strings.Join(problems, "; "))
 	}
 	return nil
 }
 
-// permissionOf is the permission the runtime decides tool by. Write and
-// patch have none of their own: they share "edit". On the pinned binary,
-// `tools: {"write": false, "patch": false}` becomes an "edit" deny rule
-// and no rule names write or patch, and plan mode's plan files are an
-// "edit" allow (TestReadOnlyProfile_OnThePinnedOpenCode's log).
-func permissionOf(tool string) string {
-	switch tool {
-	case "write", "patch", "multiedit":
-		return "edit"
+// permitted lists what rules let an agent do beyond the read-only
+// profile, as CheckProfile describes it; nil when nothing.
+func permitted(rules []opencode.AgentPermission, scratch string) []string {
+	last := -1
+	for i, r := range rules {
+		if r.Permission == "*" {
+			last = i
+		}
 	}
-	return tool
-}
-
-// offered lists the DeniedTools entries rules leave offered: a tool whose
-// permission is not withheld, or one a rule naming the tool itself
-// (other than the "*" every rule set starts from) does not deny, so a
-// runtime that gave write a permission of its own could never pass by
-// its edit rule alone.
-func offered(rules []opencode.AgentPermission) []string {
+	if last < 0 || rules[last].Pattern != "*" || rules[last].Action != "deny" {
+		return []string{"does not end its rules with a deny of every permission"}
+	}
+	allowed := map[string]bool{}
+	for _, t := range AllowedTools {
+		allowed[t] = true
+	}
 	var out []string
-	for _, tool := range DeniedTools {
-		perm := permissionOf(tool)
-		if !withheld(rules, perm) || perm != tool && namedAndNotDenied(rules, tool) {
-			out = append(out, tool)
+	for _, r := range rules[last+1:] {
+		switch {
+		case r.Action == "deny":
+		case r.Action == "allow" && allowed[r.Permission]:
+		case r.Action == "allow" && r.Permission == "external_directory" && under(r.Pattern, scratch):
+		default:
+			out = append(out, fmt.Sprintf("%s %s for %q after its deny of everything", actionVerb(r.Action), r.Permission, r.Pattern))
 		}
 	}
 	return out
 }
 
-// namedAndNotDenied reports whether a rule whose permission names tool,
-// other than "*", is not a deny of every pattern.
-func namedAndNotDenied(rules []opencode.AgentPermission, tool string) bool {
-	for _, r := range rules {
-		if r.Permission != "*" && wildcardMatch(r.Permission, tool) && (r.Pattern != "*" || r.Action != "deny") {
+func actionVerb(action string) string {
+	switch action {
+	case "allow":
+		return "is allowed"
+	case "ask":
+		return "asks for"
+	}
+	return "has " + action
+}
+
+// under reports whether pattern names a path inside dir.
+func under(pattern, dir string) bool {
+	if dir == "" || !filepath.IsAbs(pattern) {
+		return false
+	}
+	for _, d := range []string{dir, resolved(dir)} {
+		if strings.HasPrefix(pattern, strings.TrimSuffix(d, "/")+"/") {
 			return true
 		}
 	}
 	return false
 }
 
-// withheld reports whether rules withhold the permission named name: the
-// last rule whose permission matches it denies every pattern.
-func withheld(rules []opencode.AgentPermission, name string) bool {
-	for i := len(rules) - 1; i >= 0; i-- {
-		if wildcardMatch(rules[i].Permission, name) {
-			return rules[i].Pattern == "*" && rules[i].Action == "deny"
-		}
-	}
-	return false
+// samePath reports whether a and b name the same directory, once each is
+// resolved through symbolic links.
+func samePath(a, b string) bool {
+	return a != "" && b != "" && resolved(a) == resolved(b)
 }
 
-// wildcardMatch matches s against pattern, where "*" matches any run of
-// characters and "?" any one, the whole of s.
-func wildcardMatch(pattern, s string) bool {
-	var b strings.Builder
-	b.WriteString("^")
-	for _, r := range pattern {
-		switch r {
-		case '*':
-			b.WriteString(".*")
-		case '?':
-			b.WriteString(".")
-		default:
-			b.WriteString(regexp.QuoteMeta(string(r)))
-		}
+func resolved(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
 	}
-	b.WriteString("$")
-	re, err := regexp.Compile(b.String())
-	return err == nil && re.MatchString(s)
+	return filepath.Clean(p)
 }
