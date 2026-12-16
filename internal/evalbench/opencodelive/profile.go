@@ -22,22 +22,17 @@ var ErrNotReadOnly = errors.New("opencodelive: the running runtime is not under 
 //
 // A tool is withheld from an agent the way the runtime decides to offer
 // it or not: the last of the agent's rules whose permission matches the
-// tool's (by wildcard) decides, and the tool is withheld only when that
-// rule denies every pattern ("*"). A deny for some patterns only, or an
-// allow or ask after the deny, leaves the tool offered. Write and patch
-// share OpenCode's "edit" permission, and "edit" is one of DeniedTools,
-// so the rules for "edit" and for each tool's own name are all required
-// to withhold it, whichever name the runtime reads.
+// tool's permission (by wildcard) decides, and the tool is withheld only
+// when that rule denies every pattern ("*"). A deny for some patterns
+// only, or an allow or ask after the deny, leaves the tool offered.
 func CheckProfile(agents []opencode.AgentInfo, servers map[string]opencode.MCPServerStatus) error {
 	if len(agents) == 0 {
 		return fmt.Errorf("%w: it lists no agent", ErrNotReadOnly)
 	}
 	var problems []string
 	for _, a := range agents {
-		for _, tool := range DeniedTools {
-			if !withheld(a.Permission, tool) {
-				problems = append(problems, fmt.Sprintf("agent %q is offered %s", a.Name, tool))
-			}
+		for _, tool := range offered(a.Permission) {
+			problems = append(problems, fmt.Sprintf("agent %q is offered %s", a.Name, tool))
 		}
 	}
 	var other []string
@@ -60,6 +55,46 @@ func CheckProfile(agents []opencode.AgentInfo, servers map[string]opencode.MCPSe
 		return fmt.Errorf("%w: %s", ErrNotReadOnly, strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+// permissionOf is the permission the runtime decides tool by. Write and
+// patch have none of their own: they share "edit". On the pinned binary,
+// `tools: {"write": false, "patch": false}` becomes an "edit" deny rule
+// and no rule names write or patch, and plan mode's plan files are an
+// "edit" allow (TestReadOnlyProfile_OnThePinnedOpenCode's log).
+func permissionOf(tool string) string {
+	switch tool {
+	case "write", "patch", "multiedit":
+		return "edit"
+	}
+	return tool
+}
+
+// offered lists the DeniedTools entries rules leave offered: a tool whose
+// permission is not withheld, or one a rule naming the tool itself
+// (other than the "*" every rule set starts from) does not deny, so a
+// runtime that gave write a permission of its own could never pass by
+// its edit rule alone.
+func offered(rules []opencode.AgentPermission) []string {
+	var out []string
+	for _, tool := range DeniedTools {
+		perm := permissionOf(tool)
+		if !withheld(rules, perm) || perm != tool && namedAndNotDenied(rules, tool) {
+			out = append(out, tool)
+		}
+	}
+	return out
+}
+
+// namedAndNotDenied reports whether a rule whose permission names tool,
+// other than "*", is not a deny of every pattern.
+func namedAndNotDenied(rules []opencode.AgentPermission, tool string) bool {
+	for _, r := range rules {
+		if r.Permission != "*" && wildcardMatch(r.Permission, tool) && (r.Pattern != "*" || r.Action != "deny") {
+			return true
+		}
+	}
+	return false
 }
 
 // withheld reports whether rules withhold the permission named name: the

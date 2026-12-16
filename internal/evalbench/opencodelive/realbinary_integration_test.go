@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -125,17 +126,21 @@ func logProfile(t *testing.T, obs *observed) {
 	names := make([]string, 0, len(obs.agents))
 	for _, a := range obs.agents {
 		names = append(names, a.Name)
-		var denied, offered []string
+		open := offered(a.Permission)
+		var denied, named []string
 		for _, tool := range DeniedTools {
-			if withheld(a.Permission, tool) {
+			if !slices.Contains(open, tool) {
 				denied = append(denied, tool)
-			} else {
-				offered = append(offered, tool)
+			}
+		}
+		for _, r := range a.Permission {
+			if r.Permission == "write" || r.Permission == "patch" {
+				named = append(named, r.Permission+"="+r.Action)
 			}
 		}
 		rules, _ := json.Marshal(a.Permission)
-		t.Logf("agent %s (mode %s, native %v): withholds [%s], offers [%s]; rules %s", a.Name, a.Mode, a.Native,
-			strings.Join(denied, " "), strings.Join(offered, " "), rules)
+		t.Logf("agent %s (mode %s, native %v): withholds [%s], offers [%s], rules naming write or patch [%s]; rules %s", a.Name, a.Mode, a.Native,
+			strings.Join(denied, " "), strings.Join(open, " "), strings.Join(named, " "), rules)
 	}
 	sort.Strings(names)
 	servers, _ := json.Marshal(obs.servers)

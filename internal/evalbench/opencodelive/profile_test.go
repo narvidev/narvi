@@ -52,6 +52,11 @@ func TestProfileCheck(t *testing.T) {
 		ok      bool
 	}{
 		{name: "read-only", agents: readOnlyAgents("build", "plan", "general"), servers: connected(), ok: true},
+		{name: "write and patch withheld through edit alone, as the pinned binary lists them", agents: []opencode.AgentInfo{{Name: "build", Permission: []rule{
+			{Permission: "*", Pattern: "*", Action: "allow"}, {Permission: "edit", Pattern: ".opencode/plans/*.md", Action: "allow"},
+			{Permission: "bash", Pattern: "*", Action: "deny"}, {Permission: "edit", Pattern: "*", Action: "deny"},
+			{Permission: "webfetch", Pattern: "*", Action: "deny"}}}}, servers: connected(), ok: true},
+		{name: "edit allowed for some paths after the deny", agents: with(rule{Permission: "edit", Pattern: "*.md", Action: "allow"}), servers: connected()},
 		{name: "a wildcard deny last", agents: []opencode.AgentInfo{{Name: "title", Permission: []rule{
 			{Permission: "*", Pattern: "*", Action: "allow"}, {Permission: "*", Pattern: "*", Action: "deny"}}}}, servers: connected(), ok: true},
 		{name: "bash allowed", agents: []opencode.AgentInfo{{Name: "build", Permission: readOnlyRules()[:2]}}, servers: connected()},

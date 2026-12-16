@@ -15,6 +15,11 @@ import (
 // level withhold the five tools; the bench's server is the one MCP
 // server; production's sub-agents keep what production gives them.
 func TestReadOnlyOverlay(t *testing.T) {
+	// The read-only profile's tools, as the owner's decision names them.
+	readOnly := []string{"bash", "edit", "write", "patch", "webfetch"}
+	if !reflect.DeepEqual(DeniedTools, readOnly) {
+		t.Fatalf("DeniedTools = %v, want %v", DeniedTools, readOnly)
+	}
 	raw, err := Overlay("openai/gpt-5.5", "anthropic/claude-sonnet-5", "http://127.0.0.1:4242/mcp")
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +42,7 @@ func TestReadOnlyOverlay(t *testing.T) {
 	check := func(where string, obj map[string]any) {
 		tools, _ := obj["tools"].(map[string]any)
 		perm, _ := obj["permission"].(map[string]any)
-		for _, tool := range DeniedTools {
+		for _, tool := range readOnly {
 			if tools[tool] != false {
 				t.Errorf("%s: tools.%s = %v, want false", where, tool, tools[tool])
 			}

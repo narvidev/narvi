@@ -94,7 +94,8 @@ func Overlay(counterReviewer, smallModel, mcpURL string) ([]byte, error) {
 // denyAll withholds every DeniedTools entry in one configuration object,
 // the top level or an agent's: each tool off in its "tools" map (each
 // becomes a deny rule on the running binary, reviewsubagents.go's point
-// 3), and "edit", "bash" and "webfetch" denied in its "permission" map,
+// 3; write and patch become an "edit" rule, the permission they share),
+// and "edit", "bash" and "webfetch" denied in its "permission" map,
 // keeping an edit rule already there (the review sub-agents deny edit
 // for every pattern).
 func denyAll(obj map[string]any) {
