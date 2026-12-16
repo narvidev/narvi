@@ -1,15 +1,17 @@
 // This file (deliberately NOT behind the "integration" build tag, mirrors
-// push_test.go's/reviewverdicttoolprompt_test.go's own identical
+// push_test.go's/uploadtoolprompt_test.go's own identical
 // precedent -- fast enough for the default `go test ./...`/`go test -race`
 // suite) is the test-wiring bundle's own addition (adversarial review):
 // proves commandHandler.HandlePrompt (main.go) itself -- not just the
 // three render*ToolPromptText functions it calls, already unit-tested in
-// isolation by reviewverdicttoolprompt_test.go/epistemicoutcometoolprompt_
-// test.go -- actually runs the real verdict -> upload -> epistemic
+// isolation by internal/sandboxagent/reviewtools' own
+// reviewverdicttoolprompt_test.go, uploadtoolprompt_test.go and
+// epistemicoutcometoolprompt_test.go -- actually runs the real verdict -> upload -> epistemic
 // substitution chain, IN THAT ORDER, over a turn's real cmd.Text, when
 // driven through the SAME production entry point wsbridge's own readLoop
 // calls for a real "prompt" command. Before this file existed, every unit
-// test called renderVerdictToolPromptText/renderUploadToolPromptText/
+// test called reviewtools.RenderVerdictToolPromptText/
+// renderUploadToolPromptText/
 // renderEpistemicOutcomeToolPromptText directly -- proving each function
 // individually resolves placeholders correctly, but nothing proved
 // HandlePrompt itself actually calls all three, in the right order, with
@@ -225,7 +227,7 @@ func TestHandlePrompt_RunsFullSubstitutionChainInOrder(t *testing.T) {
 	// (§26.7/§26.9): the review-cost-budget URL must resolve to
 	// h.reviewCostBudgetURL specifically -- proving HandlePrompt threads
 	// THAT field (not cfg.SessionConfig, which this substitution does not
-	// even need) into renderReviewCostBudgetToolPromptText.
+	// even need) into reviewtools.RenderReviewCostBudgetToolPromptText.
 	if !strings.Contains(got, "GET "+liveBudgetURL+"?ceilingUsd=5.00") {
 		t.Errorf("captured prompt_async text does not contain the resolved review-cost-budget GET line\ngot: %q", got)
 	}
