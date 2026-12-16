@@ -1,5 +1,5 @@
 // This file (deliberately NOT behind the "integration" build tag, mirrors
-// reviewverdicttoolprompt_test.go's own identical precedent) proves
+// uploadtoolprompt_test.go's own identical precedent) proves
 // renderEpistemicOutcomeToolPromptText/epistemicOutcomeToolURL
 // (epistemicoutcometoolprompt.go) directly, in-process.
 //
@@ -8,12 +8,12 @@
 // An EARLIER version of this doc comment claimed this file carried no
 // hostile-filename exfiltration test equivalent to
 // TestRenderUploadToolPromptText_HostileFilenameCannotExfiltrateSecrets
-// (reviewverdicttoolprompt_test.go), reasoning that turn.
+// (uploadtoolprompt_test.go), reasoning that turn.
 // RenderEpistemicPreamble's own text is entirely static with zero
 // interpolated/untrusted content, so "that class of test genuinely does
 // not apply here". That reasoning was correct about RenderEpistemicPreamble
 // in isolation but wrong about the actual attack surface: renderEpistemicOutcomeToolPromptText
-// (like renderVerdictToolPromptText/renderUploadToolPromptText) runs its
+// (like reviewtools.RenderVerdictToolPromptText/renderUploadToolPromptText) runs its
 // strings.ReplaceAll over a turn's ENTIRE assembled prompt text
 // (HandlePrompt, main.go), not merely the fragment RenderEpistemicPreamble
 // itself produced -- so an attacker-controlled attachment Filename/
@@ -36,12 +36,13 @@ import (
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
 	"github.com/narvidev/narvi/internal/domain/turn"
 	domainupload "github.com/narvidev/narvi/internal/domain/upload"
+	"github.com/narvidev/narvi/internal/sandboxagent/reviewtools"
 )
 
 // TestRenderEpistemicOutcomeToolPromptText mirrors
 // TestRenderVerdictToolPromptText's own table shape exactly (
 // §20.2): the SAME mechanism, a third placeholder set, resolved against
-// the SAME controlPlaneHTTPBase derivation reviewVerdictToolURL/
+// the SAME reviewtools.ControlPlaneHTTPBase derivation reviewtools.ReviewVerdictToolURL/
 // epistemicOutcomeToolURL both share.
 func TestRenderEpistemicOutcomeToolPromptText(t *testing.T) {
 	t.Parallel()
@@ -251,7 +252,7 @@ func TestEpistemicOutcomeToolURL(t *testing.T) {
 // TestRenderEpistemicOutcomeToolPromptText_HostileFilenameCannotExfiltrateSecrets
 // is F1's own end-to-end proof (adversarial review) -- mirrors
 // TestRenderUploadToolPromptText_HostileFilenameCannotExfiltrateSecrets
-// (reviewverdicttoolprompt_test.go) exactly, one placeholder family over:
+// (uploadtoolprompt_test.go) exactly, one placeholder family over:
 // see this file's own top doc comment for why that class of test DOES
 // apply here despite turn.RenderEpistemicPreamble's own text carrying no
 // untrusted content -- the vulnerable substitution runs over the turn's
@@ -265,7 +266,7 @@ func TestEpistemicOutcomeToolURL(t *testing.T) {
 // actually strips them at their own layer -- embed it into a turn-shaped
 // prompt exactly like createTurnLocked would (turn.go), then run the REAL
 // production substitution sequence main.go's own HandlePrompt uses, in
-// order (renderVerdictToolPromptText, renderUploadToolPromptText, THEN
+// order (reviewtools.RenderVerdictToolPromptText, renderUploadToolPromptText, THEN
 // renderEpistemicOutcomeToolPromptText) with a SENTINEL bearer/gen pair
 // standing in for a real turn's live secrets. If internal/domain/upload's
 // own defense had never been added (or were ever removed), the sentinel
@@ -313,7 +314,7 @@ func TestRenderEpistemicOutcomeToolPromptText_HostileFilenameCannotExfiltrateSec
 
 			// The REAL production substitution sequence, in the REAL
 			// order main.go's own HandlePrompt runs it.
-			got := renderVerdictToolPromptText(promptText, cfg, "msg-epistemic-hostile")
+			got := reviewtools.RenderVerdictToolPromptText(promptText, cfg, "msg-epistemic-hostile")
 			got = renderUploadToolPromptText(got, cfg)
 			got = renderEpistemicOutcomeToolPromptText(got, cfg)
 
@@ -378,7 +379,7 @@ func TestRenderEpistemicOutcomeAndVerdictPlaceholders_Independent(t *testing.T) 
 		Gen:               4,
 	}
 
-	got := renderVerdictToolPromptText(text, cfg, "msg-epistemic-independent")
+	got := reviewtools.RenderVerdictToolPromptText(text, cfg, "msg-epistemic-independent")
 	got = renderUploadToolPromptText(got, cfg)
 	got = renderEpistemicOutcomeToolPromptText(got, cfg)
 

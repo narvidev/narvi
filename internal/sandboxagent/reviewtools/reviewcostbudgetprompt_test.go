@@ -1,9 +1,9 @@
 // This file (deliberately NOT behind the "integration" build tag, mirrors
 // reviewverdicttoolprompt_test.go's own identical precedent -- fast enough
 // for the default `go test ./...`/`go test -race` suite) proves
-// renderReviewCostBudgetToolPromptText (reviewcostbudgetprompt.go)
+// RenderReviewCostBudgetToolPromptText (reviewcostbudgetprompt.go)
 // directly, in isolation.
-package main
+package reviewtools
 
 import (
 	"strings"
@@ -50,21 +50,21 @@ func TestRenderReviewCostBudgetToolPromptText(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := renderReviewCostBudgetToolPromptText(tt.text, tt.budgetURL)
+			got := RenderReviewCostBudgetToolPromptText(tt.text, tt.budgetURL)
 
 			if tt.wantExact != "" {
 				if got != tt.wantExact {
-					t.Errorf("renderReviewCostBudgetToolPromptText() = %q, want exactly %q", got, tt.wantExact)
+					t.Errorf("RenderReviewCostBudgetToolPromptText() = %q, want exactly %q", got, tt.wantExact)
 				}
 				return
 			}
 			for _, want := range tt.wantContains {
 				if !strings.Contains(got, want) {
-					t.Errorf("renderReviewCostBudgetToolPromptText() = %q, want it to contain %q", got, want)
+					t.Errorf("RenderReviewCostBudgetToolPromptText() = %q, want it to contain %q", got, want)
 				}
 			}
 			if strings.Contains(got, review.ReviewCostBudgetToolURLPlaceholder) {
-				t.Errorf("renderReviewCostBudgetToolPromptText() = %q, still contains the unresolved placeholder", got)
+				t.Errorf("RenderReviewCostBudgetToolPromptText() = %q, still contains the unresolved placeholder", got)
 			}
 		})
 	}
@@ -79,10 +79,10 @@ func TestRenderReviewCostBudgetToolPromptText_PreservesSurroundingText(t *testin
 	t.Parallel()
 
 	text := "Before spawning fact-check, first GET " + review.ReviewCostBudgetToolURLPlaceholder + "?ceilingUsd=0.50\nThen decide."
-	got := renderReviewCostBudgetToolPromptText(text, "http://127.0.0.1:9999/review-cost-budget")
+	got := RenderReviewCostBudgetToolPromptText(text, "http://127.0.0.1:9999/review-cost-budget")
 
 	want := "Before spawning fact-check, first GET http://127.0.0.1:9999/review-cost-budget?ceilingUsd=0.50\nThen decide."
 	if got != want {
-		t.Errorf("renderReviewCostBudgetToolPromptText() =\n%q\nwant:\n%q", got, want)
+		t.Errorf("RenderReviewCostBudgetToolPromptText() =\n%q\nwant:\n%q", got, want)
 	}
 }
