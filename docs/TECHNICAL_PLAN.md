@@ -2708,9 +2708,12 @@ stripped, `<` and `>` entity-escaped). `ReviewReadoutVerdict` and `SessionOutcom
 (`narvi_get_session_result`, §43.20) carry `whyLine` and `blockers`, required and nullable
 (contracts 1.50.0); `ShippableBlocker.input` is an open enum. The view shows the why-line as plain
 text through its display bound, never an `auto` verdict's blockers, and, for a verdict with
-neither recorded, a line saying so (mockups decision 63). A type-checked scan pins that no file of
-the gate packages names the header, and the inbox, the merge-click revalidation and the auto-merge
-worker answer the same with both columns empty or holding a contrary story.
+neither recorded, a line saying so (mockups decision 63). A type-checked scan of every production
+package pins that only the files that store and serve the header read it (the record's declaration,
+the generated store, the row conversion and the two wire shapes, each required to read it), none
+handing a whole record to `encoding/json` or `reflect.DeepEqual`; and the inbox, the merge-click
+revalidation and the auto-merge worker answer the same with both columns empty or holding a
+contrary story.
 
 ### 26.2 Description adequacy: does the PR tell the truth? (Step 67)
 

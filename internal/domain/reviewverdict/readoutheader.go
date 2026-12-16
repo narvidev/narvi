@@ -9,10 +9,12 @@ import "github.com/narvidev/narvi/internal/domain/review"
 // and shippable_blockers, migrations/000203) so the Code review view and the
 // session result show them too.
 //
-// Both are display data. No gate reads them: auto-approval eligibility, the
-// auto-merge worker and the decision inbox read Record.Verdict and
-// Record.Context, as they did before the columns existed
-// (internal/app/reviewverdict's TestReadoutHeader_NoGateReadsIt).
+// Both are display data, read only where they are stored and served: no
+// gate reads them. Auto-approval eligibility, the auto-merge worker and the
+// decision inbox read Record.Verdict and Record.Context, and review triage
+// the row's risk level, as they did before the columns existed
+// (internal/app/reviewverdict's TestReadoutHeader_NoGateReadsIt scans the
+// whole module against a short list of readers).
 //
 // The zero value is "not recorded": what a verdict stored before the
 // migration, or by a binary that predates it, reads back as. It is never an

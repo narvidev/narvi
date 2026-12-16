@@ -139,6 +139,21 @@ describe('the code review readout', () => {
     await harness.scheduler.advance(60_000)
     const rerun = (await endpoints.getReviewReadout(SESSION_IDS.review)).latestVerdict
     expect([rerun?.shippable, rerun?.blockers]).toEqual(['auto', []])
+    // The re-run's own why-line: never the held verdict's reasons beside a ready-to-merge class.
+    expect(rerun?.whyLine).not.toBe(held?.whyLine)
+    expect(rerun?.whyLine).toBe('Every finding of the earlier review is answered, and this pass found nothing new.')
+  })
+
+  it('a re-run that leaves findings open says so in its own why-line, beside the blocker that counts them', async () => {
+    const harness = open('admin')
+    const held = (await endpoints.getReviewReadout(SESSION_IDS.review)).latestVerdict
+    await endpoints.retriggerReview(SESSION_IDS.review)
+    await harness.scheduler.advance(60_000)
+    const rerun = (await endpoints.getReviewReadout(SESSION_IDS.review)).latestVerdict
+    expect(rerun?.shippable).toBe('needs_human')
+    expect(rerun?.blockers).toEqual([{ input: 'open_findings', value: '1 high, 1 medium', level: 'needs_human' }])
+    expect(rerun?.whyLine).not.toBe(held?.whyLine)
+    expect(rerun?.whyLine).toContain('still open (1 high, 1 medium)')
   })
 })
 

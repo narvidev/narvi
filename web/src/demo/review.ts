@@ -297,7 +297,9 @@ export class ReviewState {
    * postVerdict records a re-run review's verdict at iso: the latest one
    * again, on the same head, now posted, its reviewer reporting low risk.
    * As the server computes it, the open findings raise the risk and are
-   * the class's one blocker, which an auto verdict never has.
+   * the class's one blocker, which an auto verdict never has. The re-run
+   * writes its own why-line, which says what it found: a verdict never
+   * shows the reasons of the one before it.
    */
   postVerdict(sessionId: string, iso: string): void {
     const stored = this.reviews.get(sessionId)
@@ -311,7 +313,11 @@ export class ReviewState {
       .map(([n, severity]) => `${n} ${severity}`)
       .join(', ')
     const blockers: ReviewReadoutVerdict['blockers'] = open.length === 0 ? [] : [{ input: 'open_findings', value: counts, level: 'needs_human' }]
-    const verdict: ReviewReadoutVerdict = { ...stored.latestVerdict, riskLevel: risk, shippable, proposedShippable: shippable, postedAt: iso, blockers }
+    const whyLine =
+      open.length === 0
+        ? 'Every finding of the earlier review is answered, and this pass found nothing new.'
+        : `This pass found nothing new, but findings of the earlier review are still open (${counts}).`
+    const verdict: ReviewReadoutVerdict = { ...stored.latestVerdict, riskLevel: risk, shippable, proposedShippable: shippable, postedAt: iso, blockers, whyLine }
     this.reviews.set(sessionId, { ...stored, latestVerdict: verdict, history: [{ postedAt: iso, riskLevel: risk, shippable, headSha: verdict.headSha }, ...stored.history] })
   }
 }
