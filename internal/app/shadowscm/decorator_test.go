@@ -52,6 +52,12 @@ func (l *liveSpy) CheckRepoAccess(context.Context, ports.CheckRepoAccessSpec) (b
 	return true, nil
 }
 
+// RepoPermissions answers as this fake's CheckRepoAccess does, Pull only.
+func (l *liveSpy) RepoPermissions(ctx context.Context, spec ports.CheckRepoAccessSpec) (ports.RepoPermissions, error) {
+	pull, err := l.CheckRepoAccess(ctx, spec)
+	return ports.RepoPermissions{Pull: pull}, err
+}
+
 func shadowDecorator(t *testing.T, store *fakeStore) (*Decorator, *liveSpy) {
 	t.Helper()
 	spy := &liveSpy{t: t}

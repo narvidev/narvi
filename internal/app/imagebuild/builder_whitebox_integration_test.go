@@ -87,6 +87,12 @@ func (f *whiteboxFakeSourceControl) CheckRepoAccess(context.Context, ports.Check
 	return false, errors.New("whiteboxFakeSourceControl: CheckRepoAccess not implemented")
 }
 
+// RepoPermissions answers as this fake's CheckRepoAccess does, Pull only.
+func (f *whiteboxFakeSourceControl) RepoPermissions(ctx context.Context, spec ports.CheckRepoAccessSpec) (ports.RepoPermissions, error) {
+	pull, err := f.CheckRepoAccess(ctx, spec)
+	return ports.RepoPermissions{Pull: pull}, err
+}
+
 // GetFileContent/UpdateFileContent/RegisterPRStack (§8.2, "sentinels +
 // suggestions") are never reached from this package either -- same
 // "not implemented" precedent as CheckRepoAccess above.

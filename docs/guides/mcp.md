@@ -179,9 +179,14 @@ viewer is, when it starts a session, decides a plan or stops a session.
 
 **Starting a session** (`narvi_create_session`) is `POST /api/sessions`
 ([web.md](web.md)) called for you: the same checks — member role or above,
-and every repository one this deployment already knows — the same audit
-record, now also naming the app and its authorization, and the same first
-turn, queued at once with the prompt. The app names the repositories, the
+and every repository readable with your own GitHub account and one this
+deployment already knows, with the same refusals, in the same order — the
+same audit record, now also naming the app and its authorization, and the
+same first turn, queued at once with the prompt. A repository your GitHub
+account cannot read is refused with the same answer whether the deployment
+knows it or not, and a session cannot be started without a GitHub account
+linked to you: your account is what pushes the session's branch and opens
+its pull request. The app names the repositories, the
 prompt and, optionally, a title, models and plan mode; it cannot set a
 session's environment (path scope, mocks, Docker, egress policy). It may
 also name the agent runtime the session runs on for good, if you are an
