@@ -3529,6 +3529,78 @@ func TestBuild_ChangedFilesListDegraded_NeverReadyToMerge(t *testing.T) {
 	}
 }
 
+// TestBuild_CIPendingNeverReadyToMerge pins the inbox's read of CI still
+// running at a head (ports.CIConclusionPending): the row is not
+// ready_to_merge and its CI chip reads not green, exactly as for a
+// running check before the port named it. The same pull request with CI
+// passed is ready_to_merge, so the fixture is otherwise eligible.
+func TestBuild_CIPendingNeverReadyToMerge(t *testing.T) {
+	pool := newTestPool(t)
+	ctx := context.Background()
+
+	const actorGitHubExternalID = "5002"
+	tokenKey := []byte("01234567890123456789012345678901")
+	actor := decisionInboxActorFixture(ctx, t, pool, "ci-pending-actor@example.com", actorGitHubExternalID, tokenKey)
+
+	artifacts := narvipg.NewArtifactStore(pool)
+	platformSession, err := narvipg.NewSessionStore(pool).Create(ctx, sqlcgen.CreateSessionParams{SpawnSource: sqlcgen.SessionSpawnSourceGithub, CreatedBy: actor.ID})
+	if err != nil {
+		t.Fatalf("create platform session: %v", err)
+	}
+	openPR := func(number int, ci ports.CIConclusion) ports.OpenPR {
+		htmlURL := fmt.Sprintf("https://github.com/acme/widgets/pull/%d", number)
+		if _, err := artifacts.Create(ctx, sqlcgen.CreateArtifactParams{
+			SessionID: platformSession.ID, Type: sqlcgen.ArtifactTypePr, Url: htmlURL, Metadata: []byte("{}"),
+		}); err != nil {
+			t.Fatalf("mark PR #%d platform-authored: %v", number, err)
+		}
+		headSHA := fmt.Sprintf("sha%d", number)
+		seedAutoApprovedVerdict(ctx, t, pool, "acme/widgets", int32(number), headSHA)
+		return ports.OpenPR{
+			Owner: "acme", Repo: "widgets", Number: number, Title: "otherwise fully eligible",
+			HTMLURL: htmlURL, HeadSHA: headSHA,
+			BaseRef: testEligibleBaseRef, BaseSHA: testEligibleBaseSHA,
+			Assignees:    []ports.PRPerson{{ExternalID: actorGitHubExternalID, Login: "actor"}},
+			CIConclusion: ci,
+			Labels:       []string{"review:low-risk"},
+			CreatedAt:    time.Now(),
+		}
+	}
+	fakeSCM := &fakeDecisionInboxSourceControl{
+		openPRsByExternalID: map[string][]ports.OpenPR{
+			actorGitHubExternalID: {openPR(50, ports.CIConclusionPending), openPR(51, ports.CIConclusionSuccess)},
+		},
+	}
+
+	deps := decisioninbox.Deps{
+		GitHubOutbound: testBotOutbound,
+		Plans:          narvipg.NewPlanStore(pool), Sessions: narvipg.NewSessionStore(pool), Participants: narvipg.NewParticipantStore(pool),
+		Automations: narvipg.NewAutomationStore(pool), Outbox: narvipg.NewOutboxStore(pool, false),
+		ReviewFindings: narvipg.NewReviewFindingStore(pool), SentinelFixes: narvipg.NewSentinelFixStore(pool),
+		Artifacts: artifacts, Identities: narvipg.NewIdentityStore(pool),
+		SCMCache:           decisioninbox.NewSCMCache(fakeSCM, platform.DefaultTimeouts()),
+		TokenEncryptionKey: tokenKey,
+		Timeouts:           platform.DefaultTimeouts(),
+		ReviewVerdict:      appreviewverdict.Deps{ReviewVerdicts: narvipg.NewReviewVerdictStore(pool), RepoSettings: narvipg.NewRepoSettingsStore(pool), ReviewFindings: narvipg.NewReviewFindingStore(pool), AutoApprovalOutcomes: narvipg.NewAutoApprovalOutcomeStore(pool), Timeouts: platform.DefaultTimeouts()},
+	}
+
+	result, err := decisioninbox.Build(ctx, deps, actor.ID, authz.RoleMember, time.Now())
+	if err != nil {
+		t.Fatalf("Build() error = %v, want nil", err)
+	}
+
+	pending, passed := findItemByPR(result.Items, 50), findItemByPR(result.Items, 51)
+	if pending == nil || passed == nil {
+		t.Fatalf("PR #50 or #51 missing from the inbox (got %+v)", result.Items)
+	}
+	if passed.Kind != decisioninboxdomain.KindReadyToMerge || !passed.CIGreen {
+		t.Fatalf("PR #51 (CI passed) Kind = %s, CIGreen = %v, want ready_to_merge and green -- the fixture is not otherwise eligible", passed.Kind, passed.CIGreen)
+	}
+	if pending.Kind != decisioninboxdomain.KindNeedsReview || pending.CIGreen {
+		t.Errorf("PR #50 (CI still running) Kind = %s, CIGreen = %v, want needs_review and not green", pending.Kind, pending.CIGreen)
+	}
+}
+
 // TestBuild_CodeOwnersResolvedAgainstBaseRefNeverHead is the B3 regression
 // test named explicitly to close a real gap: "reverting Ref:
 // pr.BaseRef -> pr.HeadSHA... passes everything" because no test captured

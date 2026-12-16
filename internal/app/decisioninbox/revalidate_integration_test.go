@@ -207,6 +207,28 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		}
 	})
 
+	t.Run("CIPending_RefusedAsNotGreen", func(t *testing.T) {
+		// CI still running at the head (ports.CIConclusionPending) is not
+		// success: the click refuses, and its reason reads exactly as it
+		// did when a running check came through the port as unknown.
+		const repoFullName = "acme/revalidate-ci-pending"
+		pr := rs.eligiblePR(ctx, t, pool, actorGitHubID, repoFullName, 2)
+		pr.CIConclusion = ports.CIConclusionPending
+		rs.replaceTargetPR(actorGitHubID, pr)
+
+		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		if err != nil {
+			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
+		}
+		if ok {
+			t.Fatal("RevalidateForMerge() ok = true, want false (CI is still running)")
+		}
+		const want = "this pull request no longer meets the auto-approval eligibility criteria: CI is not green at the current head"
+		if reason != want {
+			t.Errorf("reason = %q, want %q", reason, want)
+		}
+	})
+
 	// a degraded review-decision
 	// read (GitHub's own reviews endpoint failed) must refuse the merge
 	// exactly like a CONFIRMED changes-request would -- "we could not
