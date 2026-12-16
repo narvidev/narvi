@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/narvidev/narvi/internal/adapters/inbound/verdictwire"
 	"github.com/narvidev/narvi/internal/adapters/outbound/githubapi"
@@ -428,62 +429,207 @@ func TestReplayFacts(t *testing.T) {
 	}
 }
 
-// TestRunRecorded_CommittedSeed runs the committed bench as CI does. It
-// depends on no count of cases: a contract change (a new wire field, a new
-// case, a new rule in the parsing path) must update the seed set under
-// evals/recorded/ in the same pull request. It requires that every case
-// has a seed run bound to its current version and its current depth, that
-// every seed payload still parses, that nothing reads as measured, and
-// that the report reproduces byte for byte.
-func TestRunRecorded_CommittedSeed(t *testing.T) {
-	res, err := evalbench.RunRecorded(evalbench.Options{Layout: repoLayout})
+// TestRunRecorded_CommittedSet runs the committed bench as CI does, on
+// whichever set evals/recorded/ holds (checkCommittedSet): the seed until
+// the first live run's set is imported, then that set.
+func TestRunRecorded_CommittedSet(t *testing.T) {
+	checkCommittedSet(t, repoLayout)
+}
+
+// checkCommittedSet holds the recorded set at l to what the required
+// checks job requires of the one committed in evals/recorded/. It depends
+// on no count of cases. Of either source: the set loads (keys matched
+// exactly), the report reproduces byte for byte and never says "no
+// regression".
+//
+// A seed is hand-written: every case has a seed run bound to its current
+// version and depth, every seed payload still parses, and nothing reads
+// as measured. So a contract change (a new wire field, a new case, a new
+// rule in the parsing path) must update the seed in the same pull request.
+//
+// A live set is what reviewers posted: it measures exactly when its stamp
+// equals the current values and the target names every field, and the
+// report says which. A refused payload, no verdict, a case changed or
+// added since the run, or a stamp a later change moved, each reads as the
+// replay reads it, never as a failure here, since only a new live run
+// could change it. Where a live set came from is the eval-recorded job's
+// provenance check (narvi-eval live verify), which reads the set as this
+// test does.
+func checkCommittedSet(t *testing.T, l evalbench.Layout) {
+	t.Helper()
+	res, err := evalbench.RunRecorded(evalbench.Options{Layout: l})
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := res.Summary
-	if s.Cases == 0 || s.Measured != 0 || s.Recall.Defined() || s.Precision.Defined() || s.CleanPass.Defined() || len(res.NotMeasured) == 0 {
-		t.Errorf("seed summary = %+v, not measured because %v; want nothing measured and no rate", s, res.NotMeasured)
-	}
-	set, err := evalbench.LoadRecordedSet(repoLayout.Recorded())
+	set, err := evalbench.LoadRecordedSet(l.Recorded())
 	if err != nil {
 		t.Fatal(err)
-	}
-	runs := make(map[string]evalbench.RecordedRun, len(set.Runs))
-	for _, r := range set.Runs {
-		runs[r.CaseID] = r
-	}
-	for _, c := range res.Cases {
-		r, ok := runs[c.ID]
-		switch {
-		case !ok:
-			t.Errorf("case %s has no seed run (update evals/recorded/ with it)", c.ID)
-		case r.CaseHash != evalbench.CaseHash(c) || r.Head != c.Head:
-			t.Errorf("the seed run of %s is bound to another version of the case (update evals/recorded/)", c.ID)
-		case r.ReviewDepth != c.ExpectedDepth():
-			t.Errorf("the seed run of %s ran %s, the current triage gives %s (update evals/recorded/)", c.ID, r.ReviewDepth, c.ExpectedDepth())
-		}
-	}
-	for _, rp := range res.Replays {
-		if rp.Payload == evalbench.PayloadRefused {
-			t.Errorf("the seed payload of %s is refused: %s (a contract change must update evals/recorded/ in the same pull request)", rp.CaseID, rp.Refusal)
-		}
 	}
 	report := res.Markdown()
-	again, err := evalbench.RunRecorded(evalbench.Options{Layout: repoLayout})
+	again, err := evalbench.RunRecorded(evalbench.Options{Layout: l})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if again.Markdown() != report {
 		t.Error("two runs over the same files rendered different reports")
 	}
-	for _, want := range []string{"**Quality not measured.**", "not measured (0 defects)", "not measured (0 findings)", "not measured (0 clean cases)"} {
-		if !strings.Contains(report, want) {
-			t.Errorf("report lacks %q", want)
-		}
-	}
 	if strings.Contains(strings.ToLower(report), "no regression") {
 		t.Error(`report says "no regression"`)
 	}
+	s := res.Summary
+	switch set.Source {
+	case evalbench.SourceSeed:
+		if s.Cases == 0 || s.Measured != 0 || s.Recall.Defined() || s.Precision.Defined() || s.CleanPass.Defined() || len(res.NotMeasured) == 0 {
+			t.Errorf("seed summary = %+v, not measured because %v; want nothing measured and no rate", s, res.NotMeasured)
+		}
+		runs := make(map[string]evalbench.RecordedRun, len(set.Runs))
+		for _, r := range set.Runs {
+			runs[r.CaseID] = r
+		}
+		for _, c := range res.Cases {
+			r, ok := runs[c.ID]
+			switch {
+			case !ok:
+				t.Errorf("case %s has no seed run (update evals/recorded/ with it)", c.ID)
+			case r.CaseHash != evalbench.CaseHash(c) || r.Head != c.Head:
+				t.Errorf("the seed run of %s is bound to another version of the case (update evals/recorded/)", c.ID)
+			case r.ReviewDepth != c.ExpectedDepth():
+				t.Errorf("the seed run of %s ran %s, the current triage gives %s (update evals/recorded/)", c.ID, r.ReviewDepth, c.ExpectedDepth())
+			}
+		}
+		for _, rp := range res.Replays {
+			if rp.Payload == evalbench.PayloadRefused {
+				t.Errorf("the seed payload of %s is refused: %s (a contract change must update evals/recorded/ in the same pull request)", rp.CaseID, rp.Refusal)
+			}
+		}
+		for _, want := range []string{"**Quality not measured.**", "not measured (0 defects)", "not measured (0 findings)", "not measured (0 clean cases)"} {
+			if !strings.Contains(report, want) {
+				t.Errorf("report lacks %q", want)
+			}
+		}
+	case evalbench.SourceLive:
+		current, err := evalbench.CurrentStamp(l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reasons := evalbench.NotMeasuredReasons(set, current)
+		if !reflect.DeepEqual(res.NotMeasured, reasons) {
+			t.Errorf("the replay reads the live set not measured because %v, its stamp says %v", res.NotMeasured, reasons)
+		}
+		if len(reasons) == 0 {
+			if s.Measured == 0 || !strings.Contains(report, "its stamp matches the current values") {
+				t.Errorf("a live set under the current stamp measures nothing (%+v), or its report does not say it measures", s)
+			}
+		} else if s.Measured != 0 || !strings.Contains(report, "**Quality not measured.**") {
+			t.Errorf("a live set under another stamp measures %d cases, or its report does not say it measures nothing", s.Measured)
+		}
+	default:
+		t.Errorf("the committed set's source is %q", set.Source)
+	}
+}
+
+// TestCommittedSet_TheImportProcedure follows evals/README.md's procedure
+// on a copy of this repository's bench (its cases, prompt hashes and
+// target): a live run of every case writes its set (a stand-in executor
+// posting each case's seed payload, no key, no network), the set is
+// imported as make eval-live-import imports it, and the baseline is
+// written from it. The result passes what the required checks job holds
+// the committed set to, measured; and still passes, reading not measured,
+// once a later change moves a prompt's hash.
+func TestCommittedSet_TheImportProcedure(t *testing.T) {
+	root := t.TempDir()
+	l := evalbench.Layout{Root: root}
+	copyFile := func(from, to string) {
+		t.Helper()
+		raw, err := os.ReadFile(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(to, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copyFile(repoLayout.CaseSchema(), l.CaseSchema())
+	copyFile(repoLayout.PromptHashes(), l.PromptHashes())
+	copyFile(repoLayout.Target(), l.Target())
+	copyFile(repoLayout.DefaultBaseline(), l.DefaultBaseline())
+	paths, err := filepath.Glob(filepath.Join(repoLayout.Cases(), "*.json"))
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("no committed case (%v)", err)
+	}
+	for _, p := range paths {
+		copyFile(p, filepath.Join(l.Cases(), filepath.Base(p)))
+	}
+	seed, err := evalbench.LoadRecordedSet(repoLayout.Recorded())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]fakeCase{}
+	for _, r := range seed.Runs {
+		cases[r.CaseID] = fakeCase{steps: []step{priced(0.01)}, verdict: r.Verdict, passes: r.Passes}
+	}
+	cur, err := evalbench.CurrentStamp(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	opts := evalbench.LiveOptions{
+		Layout: l, CeilingUSD: "25", Out: out, Executors: []evalbench.Executor{&fakeExecutor{runtime: cur.Stamp.RuntimeName, cases: cases}},
+		Run:         &evalbench.LiveRunID{ID: 4242, Attempt: 1, HeadSHA: liveHead},
+		RunDeadline: time.Minute, CaseDeadline: time.Minute,
+	}
+	if _, err := evalbench.RunLive(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	run := evalbench.WorkflowRun{ID: 4242, Path: evalbench.LiveWorkflowPath, Event: "workflow_dispatch", Status: "completed",
+		HeadSHA: liveHead, Repository: "owner/repo", HeadRepository: "owner/repo"}
+	if _, err := evalbench.ImportLiveSet(l, out, 4242, run, "owner/repo"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := evalbench.RunRecorded(evalbench.Options{Layout: l})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Summary.Measured != len(paths) {
+		t.Fatalf("the imported set measures %d of %d cases", res.Summary.Measured, len(paths))
+	}
+	if err := evalbench.WriteBaseline(l.DefaultBaseline(), res.SetStamp, res.Summary.PerCase); err != nil {
+		t.Fatal(err)
+	}
+	checkCommittedSet(t, l)
+	if err := evalbench.VerifyLiveSet(out, l.Recorded(), run, "owner/repo"); err != nil {
+		t.Errorf("the committed set fails the provenance check: %v", err)
+	}
+
+	// A later pull request changes a prompt: the set reads not measured,
+	// and the required test still passes.
+	ph, err := evalbench.LoadPromptHashes(l.PromptHashes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range ph.Prompts {
+		ph.Prompts[name] = evalbench.HashPrompt("a prompt a later pull request changed")
+		break
+	}
+	ph.Combined = evalbench.CombinePromptHashes(ph.Prompts)
+	raw, err := json.Marshal(ph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(l.PromptHashes(), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := evalbench.RunRecorded(evalbench.Options{Layout: l})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.Summary.Measured != 0 {
+		t.Fatalf("under a moved prompt hash the set measures %d cases", moved.Summary.Measured)
+	}
+	checkCommittedSet(t, l)
 }
 
 // target renders a target.json, edit changing the default one: every

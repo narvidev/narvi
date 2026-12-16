@@ -17,7 +17,9 @@ recorded results and its baselines; `cmd/narvi-eval` runs it, `internal/evalbenc
   loopback (`internal/evalbench/opencodelive`), and refuses a target on any other runtime): runs the review on each case against a named
   model, effort and runtime, one case at a time in case-id order, under a spend ceiling it is always
   given (no default; above zero, at most 25 USD), and stores its outputs as the next recorded set. It
-  is the only source of a quality result.
+  is the only source of a quality result. CI's `eval-live` workflow runs it and keeps its set as an
+  artifact a person imports and commits ("Running a live run" below); run by hand, with no workflow
+  run named, it writes the report only.
   What a run spends is what the runtime reports, step by step; a model call a stop cuts short may
   report no step, so the provider's own usage bounds a run's spend from above.
 
@@ -86,11 +88,19 @@ a gap in turn, and the one still in the set when it was found (#83) became a rev
 
 ## The seed set
 
-No live run exists yet. `recorded/` holds a seed set (source `seed`) of hand-written payloads stamped
-`seed`, and `baselines/baseline.json` is its result. Replayed, it reads "not measured": it exists to
-prove the harness, the parsing path and the report in CI. `TestRunRecorded_CommittedSeed`, in the
-required checks job, fails when a seed payload no longer parses, so a contract change (a wire field, a
-rule of the parsing path, a case removed) must update the seed set in the same pull request.
+Until the first live run's set is imported, `recorded/` holds a seed set (source `seed`) of
+hand-written payloads stamped `seed`, and `baselines/baseline.json` is its result. Replayed, it reads
+"not measured": it exists to prove the harness, the parsing path and the report in CI.
+`TestRunRecorded_CommittedSet`, in the required checks job, fails when a seed payload no longer
+parses or a seed reads as measured, so a contract change (a wire field, a rule of the parsing path, a
+case removed) must update the seed set in the same pull request. A live set replaces the seed set
+whole, and the baseline written from it replaces the seed's. The same test then holds the live set to
+its own rule: it measures exactly when its stamp equals the current values, and a refused payload, a
+case changed since the run or a stamp a later change moved reads as the replay reads it, never as a
+failure, since only a new live run could change it. Where it came from is the provenance check's
+(below). Every file of a set is read with its keys matched exactly: a key named twice, or one that
+names a field only by case folding (`Source`, `ſource`), is refused, so no reader takes a set for a
+seed that the replay measures as live.
 
 ## Changing a prompt, the runtime or the target
 
@@ -118,13 +128,81 @@ lockfile it names, or reviewtriage's `costbudget.go` and `modeleffort.go`, the c
 what a live run's recorder and request tool answer, which change the review without moving a depth or
 a prompt hash (a live run is needed); the rest of
 `internal/domain/reviewtriage/` outside its tests (only the cases whose recomputed depth moves); `cases/` (the changed cases, under a live set);
-`recorded/` (a new recorded set). The job is advisory.
-
-A recorded set's `source: live` is declarative until the live mode's workflow records its run id
-in the set, the live half's work; until then a pull request changing `recorded/` must be checked by
-hand.
+`recorded/` (a new recorded set; a live one is checked against the run that produced it, below). The
+job is advisory.
 
 To store a run's result as a baseline: `go run ./cmd/narvi-eval recorded -write-baseline evals/baselines/<name>.json`.
+
+## Running a live run
+
+**Before the first run**, the repository needs the CI secrets `LIVE_ANTHROPIC_API_KEY` and
+`LIVE_OPENAI_API_KEY` (the ones `pi-live` uses): `target.json` names a model of each provider, and the
+executor refuses a run missing a key. Without both, the workflow says so in a notice and passes.
+
+**Starting it.** Add the `eval-live` label to an open pull request whose branch is in this
+repository: the run measures its head, every case, at the default ceiling of 10 USD. A fork's pull
+request never runs it, labelled or not, nor does a closed one, and it never runs on
+`pull_request_target`. To run again, remove the label and add
+it back: the workflow changes no label. Or start it by hand on any branch, naming the ceiling and the
+cases:
+
+```
+gh workflow run eval-live.yml --ref <branch> -f ceiling-usd=25 -f cases=<id>,<id>
+```
+
+**What bounds it.** The ceiling (above 0, at most 25 USD, the command having no default of its own),
+spent case by case in case-id order, one case at a time; production's `TurnDeadline` per case; the
+run's own deadline, `EvalLiveRunDeadline` (320 minutes), under the job's timeout (350). One live run
+runs in the repository at a time: another waits, a newer one waiting replaces an older one that has
+not started, and a run that started is never cancelled for another. At 10 USD a full run may stop
+before the last cases in id order: give the first full run 25 USD.
+
+**What the keys reach.** The key check and the live run step alone; `narvi-eval` runs with `PATH`,
+`HOME` and the two keys and nothing else of the job's; OpenCode gets an environment built from
+nothing, each key under the name it reads. The job holds `contents: read` and no GitHub token in any
+step, and the checkout keeps no credential. Each case runs read-only (below). Before anything is
+written, every verdict, pass output, executor error and the report are scanned for both keys: a hit
+drops that case's outputs and fails the job. The repository is public, so its artifact is too.
+
+**What it leaves.** The report, on the job's summary; and the directory the run wrote (the set under
+`recorded/` and `report.md`) as the artifact `eval-live-set`, kept 90 days (a re-run replaces it). It
+posts no comment, changes no label and pushes nothing. Its job fails only when the bench itself fails:
+a request it refuses, the executor failing on every case it ran, a credential in an output; never on
+a regression.
+
+**Importing its set.** From a checkout of the pull request whose head the run measured (after a
+dispatch on `main`, a branch of its own from that commit), with `gh` signed in:
+
+```
+make eval-live-import RUN=<the run's id>
+```
+
+It reads GitHub's record of the run and downloads its artifact from the repository `go.mod` names
+(never one `gh` would resolve from the checkout), and runs `narvi-eval live import`, which replaces
+`recorded/` only when the run vouches for the set (a completed run of
+`.github/workflows/eval-live.yml` in that repository, on its own branches, started by a dispatch or
+the label, on the commit the set names), the set's stamp equals the current values, and the set holds
+exactly a recorded set's files; it copies them byte for byte. Commit `recorded/` into that pull
+request, and, when you accept the result, the baseline written from it:
+`go run ./cmd/narvi-eval recorded -write-baseline evals/baselines/baseline.json`.
+
+**Its provenance.** When a pull request changes `recorded/`, CI's `eval-recorded` job asks
+`narvi-eval live run-id` whether the set is live and which run produced it, reading the set as the
+replay does (a set that does not load fails the step). For a live set it reads GitHub's record of that
+run and downloads its artifact from this repository (the job's `actions: read`), and `narvi-eval live
+verify` fails unless the run vouches for the set as the import checks it and the committed files are
+the artifact's, byte for byte, no file more or less. The check is advisory, like the job, until the
+bench becomes blocking.
+
+**How a review case runs.** Read-only, on the pinned OpenCode: production's review prompt, byte for
+byte, with its sub-agents, under a profile that allows reading the case's tree and nothing else (no
+shell, no edit, no web), the verdict posted through the bench's one tool to a recorder on loopback, the
+cost-budget read answered there too. It differs from production's review in what it reads: `git
+diff base...head` with the options `make eval-triage` pins, rather than GitHub's diff; no pull request
+description and no stack, since a case is a commit pair; a tree exported from the head's objects, in
+a repository of its own holding one empty commit, never the case's history; no shell. A head holding
+OpenCode's own configuration is not run (`runtime_config`). Review cases on pi, and plan, build and
+skill cases, wait for the review engine and the workflow host (`docs/IMPLEMENTATION_PLAN.md`, row 267).
 
 ## Linting skills
 

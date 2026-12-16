@@ -719,14 +719,55 @@ func TestRunLive_ExecutorFailure(t *testing.T) {
 	}
 }
 
+// TestRunLive_ExecutorFailedOnEveryCase: a run fails, after writing its
+// set and its report, when every case it executed failed in the executor
+// (executor_failed, before or after a first step): the bench failed, not
+// the reviewer. A run that measured a case, stopped one at its ceiling,
+// or left one to its tree's own runtime configuration does not fail.
+func TestRunLive_ExecutorFailedOnEveryCase(t *testing.T) {
+	bootFailed := fakeCase{err: errors.New("opencode serve did not boot")}
+	streamBroke := fakeCase{steps: []step{priced(0.1)}, err: errors.New("the event stream broke")}
+	measured := fakeCase{steps: []step{priced(0.1)}, verdict: validPayload(trueFinding)}
+	runtimeConfig := fakeCase{err: errors.Join(errors.New("opencode.json at the head"), evalbench.ErrRuntimeConfig)}
+	for _, tc := range []struct {
+		name    string
+		ceiling string
+		cases   map[string]fakeCase
+		wantErr bool
+	}{
+		{name: "every case failed, before or after a step", ceiling: "1", cases: map[string]fakeCase{"a1-case": bootFailed, "a2-case": streamBroke, "a3-case": {}}, wantErr: true},
+		{name: "one case measured", ceiling: "1", cases: map[string]fakeCase{"a1-case": bootFailed, "a2-case": measured, "a3-case": streamBroke}},
+		{name: "one case's tree holds its runtime's configuration", ceiling: "1", cases: map[string]fakeCase{"a1-case": bootFailed, "a2-case": runtimeConfig, "a3-case": bootFailed}},
+		{name: "every case's tree holds its runtime's configuration", ceiling: "1", cases: map[string]fakeCase{"a1-case": runtimeConfig, "a2-case": runtimeConfig, "a3-case": runtimeConfig}},
+		{name: "a case stopped at the ceiling", ceiling: "0.1", cases: map[string]fakeCase{"a1-case": bootFailed, "a2-case": streamBroke, "a3-case": measured}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l, out := liveBench(t, "", "a1-case", "a2-case", "a3-case")
+			ex := &fakeExecutor{runtime: "opencode", cases: tc.cases}
+			res, err := evalbench.RunLive(context.Background(), liveOptions(l, out, tc.ceiling, ex))
+			if got := errors.Is(err, evalbench.ErrExecutorFailedEveryCase); got != tc.wantErr || (err != nil && !tc.wantErr) {
+				t.Fatalf("RunLive = %v; want ErrExecutorFailedEveryCase: %v", err, tc.wantErr)
+			}
+			if !res.SetWritten {
+				t.Fatal("the set was not written")
+			}
+			if _, err := os.Stat(filepath.Join(out, "report.md")); err != nil {
+				t.Fatalf("the report was not written: %v", err)
+			}
+		})
+	}
+}
+
 // TestRunLive_ALongNoteIsCut: an executor's error longer than a note
 // holds is cut to MaxLiveNote characters, and the set still writes.
 func TestRunLive_ALongNoteIsCut(t *testing.T) {
 	l, out := liveBench(t, "", "a1-case")
 	ex := &fakeExecutor{runtime: "opencode", cases: map[string]fakeCase{"a1-case": {err: errors.New(strings.Repeat("é", 2*evalbench.MaxLiveNote))}}}
 	res, err := evalbench.RunLive(context.Background(), liveOptions(l, out, "1", ex))
-	if err != nil {
-		t.Fatal(err)
+	// Its one case failed in the executor, which fails the run once the
+	// set is written.
+	if !errors.Is(err, evalbench.ErrExecutorFailedEveryCase) || !res.SetWritten {
+		t.Fatalf("RunLive = %v, set written %v; want %v after the set", err, res.SetWritten, evalbench.ErrExecutorFailedEveryCase)
 	}
 	note := liveNotes(res.Result.Live)["a1-case"]
 	if n := utf8.RuneCountInString(note); n != evalbench.MaxLiveNote || !strings.HasSuffix(note, "...") {
