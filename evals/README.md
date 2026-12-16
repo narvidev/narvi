@@ -91,10 +91,16 @@ a gap in turn, and the one still in the set when it was found (#83) became a rev
 Until the first live run's set is imported, `recorded/` holds a seed set (source `seed`) of
 hand-written payloads stamped `seed`, and `baselines/baseline.json` is its result. Replayed, it reads
 "not measured": it exists to prove the harness, the parsing path and the report in CI.
-`TestRunRecorded_CommittedSeed`, in the required checks job, fails when a seed payload no longer
-parses, so a contract change (a wire field, a rule of the parsing path, a case removed) must update
-the seed set in the same pull request. A live set replaces the seed set whole, and the baseline written
-from it replaces the seed's.
+`TestRunRecorded_CommittedSet`, in the required checks job, fails when a seed payload no longer
+parses or a seed reads as measured, so a contract change (a wire field, a rule of the parsing path, a
+case removed) must update the seed set in the same pull request. A live set replaces the seed set
+whole, and the baseline written from it replaces the seed's. The same test then holds the live set to
+its own rule: it measures exactly when its stamp equals the current values, and a refused payload, a
+case changed since the run or a stamp a later change moved reads as the replay reads it, never as a
+failure, since only a new live run could change it. Where it came from is the provenance check's
+(below). Every file of a set is read with its keys matched exactly: a key named twice, or one that
+names a field only by case folding (`Source`, `ſource`), is refused, so no reader takes a set for a
+seed that the replay measures as live.
 
 ## Changing a prompt, the runtime or the target
 
@@ -133,9 +139,10 @@ To store a run's result as a baseline: `go run ./cmd/narvi-eval recorded -write-
 `LIVE_OPENAI_API_KEY` (the ones `pi-live` uses): `target.json` names a model of each provider, and the
 executor refuses a run missing a key. Without both, the workflow says so in a notice and passes.
 
-**Starting it.** Add the `eval-live` label to a pull request whose branch is in this repository: the
-run measures its head, every case, at the default ceiling of 10 USD. A fork's pull request never runs
-it, labelled or not, and it never runs on `pull_request_target`. To run again, remove the label and add
+**Starting it.** Add the `eval-live` label to an open pull request whose branch is in this
+repository: the run measures its head, every case, at the default ceiling of 10 USD. A fork's pull
+request never runs it, labelled or not, nor does a closed one, and it never runs on
+`pull_request_target`. To run again, remove the label and add
 it back: the workflow changes no label. Or start it by hand on any branch, naming the ceiling and the
 cases:
 
@@ -170,19 +177,22 @@ dispatch on `main`, a branch of its own from that commit), with `gh` signed in:
 make eval-live-import RUN=<the run's id>
 ```
 
-It reads GitHub's record of the run, downloads its artifact and runs `narvi-eval live import`, which
-replaces `recorded/` only when the run vouches for the set (a completed run of
-`.github/workflows/eval-live.yml`, on this repository's own branches, started by a dispatch or the
-label, on the commit the set names), the set's stamp equals the current values, and the set holds
+It reads GitHub's record of the run and downloads its artifact from the repository `go.mod` names
+(never one `gh` would resolve from the checkout), and runs `narvi-eval live import`, which replaces
+`recorded/` only when the run vouches for the set (a completed run of
+`.github/workflows/eval-live.yml` in that repository, on its own branches, started by a dispatch or
+the label, on the commit the set names), the set's stamp equals the current values, and the set holds
 exactly a recorded set's files; it copies them byte for byte. Commit `recorded/` into that pull
 request, and, when you accept the result, the baseline written from it:
 `go run ./cmd/narvi-eval recorded -write-baseline evals/baselines/baseline.json`.
 
-**Its provenance.** When a pull request changes `recorded/` and the set's source is `live`, CI's
-`eval-recorded` job reads GitHub's record of the run the set names and downloads that run's artifact
-(the job's `actions: read`), and `narvi-eval live verify` fails unless the run vouches for the set as
-the import checks it and the committed files are the artifact's, byte for byte, no file more or less.
-The check is advisory, like the job, until the bench becomes blocking.
+**Its provenance.** When a pull request changes `recorded/`, CI's `eval-recorded` job asks
+`narvi-eval live run-id` whether the set is live and which run produced it, reading the set as the
+replay does (a set that does not load fails the step). For a live set it reads GitHub's record of that
+run and downloads its artifact from this repository (the job's `actions: read`), and `narvi-eval live
+verify` fails unless the run vouches for the set as the import checks it and the committed files are
+the artifact's, byte for byte, no file more or less. The check is advisory, like the job, until the
+bench becomes blocking.
 
 **How a review case runs.** Read-only, on the pinned OpenCode: production's review prompt, byte for
 byte, with its sub-agents, under a profile that allows reading the case's tree and nothing else (no
