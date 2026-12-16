@@ -12,6 +12,7 @@ import (
 
 	"github.com/narvidev/narvi/contracts"
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
+	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
 	domainimagebuild "github.com/narvidev/narvi/internal/domain/imagebuild"
 	"github.com/narvidev/narvi/internal/platform"
@@ -40,7 +41,9 @@ func newBaseImageTestRegistry(t *testing.T, ctx context.Context, pool *pgxpool.P
 // for each kind of reference it can be handed: the configured base image,
 // by digest or by tag, and a built image a warm hit selects in its place.
 // The digest stated is always the one the handed reference names, never
-// the base image's when another image boots.
+// the base image's when another image boots. On a miss, the image_builds
+// row the spawn leaves pending names the configured base too, so the
+// image later built for that fingerprint starts from the base it names.
 func TestSpawn_StatesTheDigestOfTheReferenceHandedToTheProvider(t *testing.T) {
 	baseDigest := "sha256:" + strings.Repeat("5e", 32)
 	builtDigest := "sha256:" + strings.Repeat("b1", 32)
@@ -66,9 +69,10 @@ func TestSpawn_StatesTheDigestOfTheReferenceHandedToTheProvider(t *testing.T) {
 			creator := createTestUserWithGitHubToken(ctx, t, pool, "gh-fake-token-image-digest")
 			repoURL := "https://github.com/acme/repo1.git"
 			sessionID := createTestSessionWithRepos(ctx, t, pool, creator, "repo1", repoURL, "main")
+			fingerprint := domainimagebuild.Fingerprint(tc.base, map[string]string{"repo1": repoURL}, testRuntimeVersion)
+			imageBuilds := narvipg.NewImageBuildStore(pool)
 			if tc.builtRef != "" {
-				fingerprint := domainimagebuild.Fingerprint(tc.base, map[string]string{"repo1": repoURL}, testRuntimeVersion)
-				seedReadyImageBuild(ctx, t, narvipg.NewImageBuildStore(pool), fingerprint, tc.builtRef)
+				seedReadyImageBuild(ctx, t, imageBuilds, fingerprint, tc.builtRef)
 			}
 			createPendingTurn(ctx, t, narvipg.NewTurnStore(pool), sessionID, "report the image")
 
@@ -91,6 +95,16 @@ func TestSpawn_StatesTheDigestOfTheReferenceHandedToTheProvider(t *testing.T) {
 				t.Errorf("SESSION_CONFIG imageDigest = %q, want none: %q names no digest", *got, spec.Image)
 			case tc.wantDigest != "" && (got == nil || *got != tc.wantDigest):
 				t.Errorf("SESSION_CONFIG imageDigest = %v, want %q, the digest %q names", got, tc.wantDigest, spec.Image)
+			}
+
+			if tc.builtRef == "" {
+				pending, err := imageBuilds.Get(ctx, fingerprint)
+				if err != nil {
+					t.Fatalf("the pending image_builds row for the miss: %v", err)
+				}
+				if pending.Status != sqlcgen.ImageBuildStatusPending || pending.Base != tc.base {
+					t.Errorf("pending image_builds row = status %q base %q, want pending on the configured base %q", pending.Status, pending.Base, tc.base)
+				}
 			}
 		})
 	}
