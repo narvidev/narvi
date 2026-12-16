@@ -681,6 +681,11 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 			"at_least", suppressed)
 	}
 
+	// The sandbox base image every gen boots from: a reference that names
+	// no digest is accepted, its gens reporting their image digest unknown,
+	// and said once here (technical plan §5.3).
+	warnBaseImageWithoutDigest(slog.Default(), cfg.SandboxBaseImage)
+
 	// githubAppClient (§30.4) mints the read-only GitHub App installation
 	// tokens ScmCredentials serves a shadow sandbox, a build boot and a
 	// review session, in place of a write-capable credential. Constructed once
@@ -814,6 +819,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 			// dispatched to.
 			RuntimeOffer:           runtimeOffer,
 			OpenCodeRuntimeVersion: cfg.OpenCodeRuntimeVersion,
+			SandboxBaseImage:       cfg.SandboxBaseImage,
 			// PlatformShadow (§30.8): this Registry's own storeBundle
 			// constructs its OWN *postgres.OutboxStore (newStoreBundle,
 			// registry.go), separate from the outboxStore variable below --

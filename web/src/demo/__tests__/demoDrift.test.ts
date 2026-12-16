@@ -41,3 +41,29 @@ describe('the demo role matrix', () => {
     expect({ allow: roles(row?.[1]), allowIfOwned: roles(row?.[2]) }).toEqual({ allow: [...demoRow.allow], allowIfOwned: [...demoRow.allowIfOwned] })
   })
 })
+
+describe('the demo sandbox fingerprint', () => {
+  // What a stamped build and a digest-pinned gen report (technical plan
+  // §5.3): the agent's version is a commit the image build's NARVI_COMMIT
+  // accepts, and the image digest one SESSION_CONFIG's imageDigest accepts,
+  // each read from its own source.
+  const script = readFileSync(path.join(webRoot, 'src/demo/script.ts'), 'utf8')
+  const constant = (name: string) => new RegExp(`const ${name} = '([^']*)'`).exec(script)?.[1]
+
+  it('names a commit the image build would stamp', () => {
+    const dockerfile = readFileSync(path.join(repoRoot, 'deploy/sandbox-image/Dockerfile'), 'utf8')
+    // The builder stage refuses a character outside its set, then a length outside its bounds.
+    const check = /case "\$NARVI_COMMIT" in \*\[!([^\]]+)\]\*\) false ;; esac[\s\S]*?-ge (\d+) \][\s\S]*?-le (\d+) \]/.exec(dockerfile)
+    expect(check, 'the builder stage checks NARVI_COMMIT by its characters and its length').not.toBeNull()
+    const [, chars, min, max] = check ?? []
+    expect(constant('AGENT_VERSION')).toMatch(new RegExp(`^[${chars ?? ''}]{${min ?? '1'},${max ?? '0'}}$`))
+    expect(constant('AGENT_VERSION')).not.toBe('dev')
+  })
+
+  it('names a digest SESSION_CONFIG would state', () => {
+    const schema = JSON.parse(readFileSync(path.join(repoRoot, 'contracts/session-config/v1/session-config.schema.json'), 'utf8')) as {
+      $defs: { SessionConfig: { properties: { imageDigest: { pattern: string } } } }
+    }
+    expect(constant('IMAGE_DIGEST')).toMatch(new RegExp(schema.$defs.SessionConfig.properties.imageDigest.pattern))
+  })
+})

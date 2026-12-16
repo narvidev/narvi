@@ -119,4 +119,8 @@ export interface SessionConfig {
      */
     defaultModel?: string;
   };
+  /**
+   * Technical plan §5.3, §6.4: the digest named by the image reference the control plane handed the provider for this gen (ports.CreateSpec.Image, "name@sha256:..."), which the agent reports as its fingerprint's and its ready's imageDigest. An image cannot carry its own digest, since a value written into it changes the digest it would name, so the control plane states it. Genuinely OPTIONAL: absent for a restore, since a snapshot is not the image it was spawned from, for a reference that names no digest (a tag, or a provider's own image id), and in every document an older control plane writes; the agent then reports 'unknown', never a guessed digest or the base image's.
+   */
+  imageDigest?: string;
 }

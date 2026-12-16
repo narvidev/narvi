@@ -35,8 +35,6 @@ import (
 // duplicating the literal.
 const (
 	bootModeEnvVar           = "NARVI_BOOT_MODE"
-	agentVersionEnvVar       = "NARVI_AGENT_VERSION"
-	imageDigestEnvVar        = "NARVI_IMAGE_DIGEST"
 	workspaceDirEnvVar       = "NARVI_WORKSPACE_DIR"
 	logLevelEnvVar           = "NARVI_LOG_LEVEL"
 	SessionConfigEnvVar      = "NARVI_SESSION_CONFIG"
@@ -73,10 +71,10 @@ const (
 	// sandboxDeadlineEnvVar names the instant, RFC 3339, the sandbox's
 	// provider stated it will end this sandbox (Config.SandboxDeadline):
 	// the one source of the lifetimeRemainingSeconds every ready and
-	// heartbeat reports (technical plan §35.2). HONEST GAP, the same as
-	// NARVI_IMAGE_DIGEST's: no provider sets it today -- neither adapter's
-	// create or restore request can put an arbitrary variable into a
-	// sandbox's environment -- so every agent reports nothing and the
+	// heartbeat reports (technical plan §35.2). HONEST GAP: no provider
+	// sets it today -- neither adapter's create or restore request can put
+	// an arbitrary variable into a sandbox's environment -- so every agent
+	// reports nothing and the
 	// control plane's own estimate stands, until a provider that states a
 	// deadline sets it.
 	sandboxDeadlineEnvVar = "NARVI_SANDBOX_DEADLINE"
@@ -90,17 +88,14 @@ const (
 
 // Defaults for every optional env var above.
 const (
-	// defaultAgentVersion is used when NARVI_AGENT_VERSION is unset: no
-	// build-time version-stamping pipeline exists yet. A later ops/release
-	// Step is expected to inject a real value via -ldflags or this env
-	// var.
+	// defaultAgentVersion is the version a binary built without the image
+	// build's stamp reports (AgentVersion, stampedAgentVersion).
 	defaultAgentVersion = "dev"
 
-	// defaultImageDigest is used when NARVI_IMAGE_DIGEST is unset. HONEST
-	// GAP: ports.CreateSpec/the Modal adapter have no
-	// mechanism to inject an arbitrary env var like this one into a
-	// spawned sandbox, so in practice this will always default to
-	// "unknown" until some later change closes that gap.
+	// defaultImageDigest is the digest a gen reports when SESSION_CONFIG
+	// states none (Config.ImageDigest): a restore, a reference that names
+	// no digest, a document an older control plane wrote, or no
+	// SESSION_CONFIG at all.
 	defaultImageDigest = "unknown"
 
 	// defaultWorkspaceDir is used when NARVI_WORKSPACE_DIR is unset (§6.4:
@@ -156,13 +151,48 @@ const (
 	defaultAgentStateDir = "/tmp/narvi-agent-state"
 )
 
+// stampedAgentVersion is the commit the image build compiled this binary
+// from, set by the linker and by nothing else: the Dockerfile's builder
+// stage passes -ldflags "-X <AgentVersionLinkerSymbol>=<commit>" from its
+// NARVI_COMMIT build argument (technical plan §5.3). Empty in a
+// binary built without it, a test binary included.
+var stampedAgentVersion string
+
+// AgentVersionLinkerSymbol is the linker's name for stampedAgentVersion,
+// the symbol the image build's -X flag sets. A test reads the Dockerfile's
+// builder stage against it, and another builds this binary with that
+// flag and reads the version back, since the linker silently ignores an
+// -X naming a symbol that does not exist.
+const AgentVersionLinkerSymbol = "github.com/narvidev/narvi/internal/sandboxagent/boot.stampedAgentVersion"
+
+// AgentVersion is this binary's version, as its boot fingerprint and its
+// ready report it: the commit the image build stamped into it, or "dev"
+// for a binary built without the stamp. It is the binary's own and never
+// read from the environment, since a value a sandbox is told is not one
+// its binary holds (technical plan §35.5b). Nothing in the control plane
+// decides from it (§3.3).
+func AgentVersion() string {
+	if stampedAgentVersion == "" {
+		return defaultAgentVersion
+	}
+	return stampedAgentVersion
+}
+
 // Config is sandbox-agent's own typed, boot-time-validated configuration,
 // following the same fail-fast named-error convention as
 // platform/config.go.
 type Config struct {
-	BootMode     sandboxboot.BootMode
+	BootMode sandboxboot.BootMode
+
+	// AgentVersion is AgentVersion(): the binary's own version.
 	AgentVersion string
-	ImageDigest  string
+
+	// ImageDigest is the digest SESSION_CONFIG's imageDigest states, the
+	// one named by the image reference the control plane handed the
+	// provider for this gen, since an image cannot carry its own digest
+	// (technical plan §5.3, §6.4); "unknown" when it states none.
+	ImageDigest string
+
 	WorkspaceDir string
 	LogLevel     slog.Level
 
@@ -591,16 +621,6 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("boot: %s: %w", bootModeEnvVar, err)
 	}
 
-	agentVersion := os.Getenv(agentVersionEnvVar)
-	if agentVersion == "" {
-		agentVersion = defaultAgentVersion
-	}
-
-	imageDigest := os.Getenv(imageDigestEnvVar)
-	if imageDigest == "" {
-		imageDigest = defaultImageDigest
-	}
-
 	workspaceDir := os.Getenv(workspaceDirEnvVar)
 	if workspaceDir == "" {
 		workspaceDir = defaultWorkspaceDir
@@ -663,6 +683,11 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	imageDigest := defaultImageDigest
+	if sessionConfig != nil && sessionConfig.ImageDigest != nil && *sessionConfig.ImageDigest != "" {
+		imageDigest = *sessionConfig.ImageDigest
+	}
+
 	sandboxID, err := resolveSandboxID(os.Getenv(sandboxIDEnvVar), sessionConfig)
 	if err != nil {
 		return Config{}, err
@@ -677,7 +702,7 @@ func Load() (Config, error) {
 
 	return Config{
 		BootMode:           mode,
-		AgentVersion:       agentVersion,
+		AgentVersion:       AgentVersion(),
 		ImageDigest:        imageDigest,
 		WorkspaceDir:       workspaceDir,
 		LogLevel:           logLevel,

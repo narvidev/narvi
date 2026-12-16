@@ -27,6 +27,7 @@ import {
   asTurnEnd,
   asWarning,
 } from '../../session/eventPayloads'
+import { runtimeLabel } from '../../session/sandboxRail'
 import { asSandboxStatusChange } from '../../session/sandboxSnapshot'
 import { buildTimelineModel, type TurnNode } from '../../session/timelineModel'
 import { indexSessionTurns, turnRuntimeLine } from '../../session/turnRuntime'
@@ -108,6 +109,19 @@ describe('demo scripts', () => {
   })
 
   const outcomes = (id: string) => buildTimelineModel(logs.get(id) ?? []).turns.map((t) => t.outcome)
+
+  it('every ready reports a stamped fingerprint, which the rail shows by the first seven characters of each', () => {
+    const readies = [...logs.values()].flat().flatMap((env) => {
+      const ready = asReady(env)
+      return ready === null ? [] : [ready]
+    })
+    expect(readies.length).toBeGreaterThan(0)
+    for (const ready of readies) {
+      expect(ready.agentVersion).toMatch(/^[0-9a-f]{40}$/)
+      expect(ready.imageDigest).toMatch(/^sha256:[0-9a-f]{64}$/)
+      expect(runtimeLabel(ready.agentVersion, ready.imageDigest)).toBe(`${ready.agentVersion.slice(0, 7)} · img ${ready.imageDigest.slice('sha256:'.length, 'sha256:'.length + 7)}`)
+    }
+  })
 
   it('the live session runs one turn to completion, every tool call answered, its sub-agent lane closed', () => {
     const model = buildTimelineModel(logs.get(SESSION_IDS.live) ?? [])

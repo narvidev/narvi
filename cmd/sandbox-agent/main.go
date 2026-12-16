@@ -196,8 +196,10 @@ func main() {
 	piproc.RunReaperIfRequested(os.Args)
 
 	// A bare-bones dispatch, not a flag-parsing library, mirroring
-	// cmd/control-plane/main.go's own subcommand pattern: ONE alternate
-	// subcommand exists today -- "credential-helper" (the process git
+	// cmd/control-plane/main.go's own subcommand pattern: TWO alternate
+	// subcommands exist today -- "version" (prints this binary's version,
+	// boot.AgentVersion: the commit the image build stamped into it, or
+	// "dev", technical plan §5.3) and "credential-helper" (the process git
 	// itself invokes per gitclone's own `-c credential.helper=...`
 	// configuration) -- everything else falls through to the normal boot
 	// sequence.
@@ -218,6 +220,10 @@ func main() {
 	// `tokenFile` field straight at the resulting file -- see
 	// kubeconfig.go's own top doc comment ("Design correction") for the
 	// full reasoning and the client-go source verification behind it.
+	if len(os.Args) == 2 && os.Args[1] == "version" {
+		fmt.Println(boot.AgentVersion())
+		return
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "credential-helper" {
 		if err := runCredentialHelper(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)

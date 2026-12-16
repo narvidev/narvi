@@ -82,7 +82,7 @@
 //     real value -- no Step yet wires a real provider-assigned
 //     sandbox-instance id into the sandbox's own environment (matching
 //     internal/sandboxagent/wsbridge/doc.go's own identical gap on the
-//     client side, and §6.4's NARVI_IMAGE_DIGEST gap).
+//     client side).
 //   - ErrSessionActorElsewhere (this process doesn't hold the session's
 //     advisory lock) maps to 503, not one of wsbridge's own 4 "fatal"
 //     statuses (401/403/404/410) -- deliberately, so the sandbox-agent's

@@ -75,7 +75,8 @@ export interface ToolSpec {
   subTask?: SubTaskSpec
 }
 
-const AGENT_VERSION = '0.48.2'
+/** The fingerprint a sandbox built and booted as a deployment does reports (technical plan §5.3): the commit the image build stamped into the agent, and the digest of the image reference the gen booted, which the control plane states. The rail shows the first seven characters of each. */
+const AGENT_VERSION = '3f9c2a1b7d4e6f8091a2b3c4d5e6f708192a3b4c'
 const IMAGE_DIGEST = 'sha256:5e0c8d1a9b7f43e2c6d18a0f4b9e27c35d6a1f80e4b2c97d3a5f6e1b08c4d2a7'
 
 /**

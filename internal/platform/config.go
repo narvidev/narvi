@@ -20,6 +20,7 @@ import (
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
 	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
+	"github.com/narvidev/narvi/internal/domain/imagebuild"
 	"github.com/narvidev/narvi/internal/domain/integrations"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
@@ -917,6 +918,33 @@ const (
 // dead-letters with a clear, logged "no notifier registered for kind"
 // error rather than silently vanishing.
 const rwxAccessTokenEnvVarName = "NARVI_RWX_ACCESS_TOKEN"
+
+// sandboxBaseImageEnvVarName is the env var Load reads for the base
+// sandbox image every cold boot and every image build starts from
+// (Config.SandboxBaseImage, technical plan §27.7): an image reference,
+// given by digest (name@sha256:...) where the deployment publishes the
+// image deploy/sandbox-image/Dockerfile builds; no job in this repository
+// pushes it. Optional: defaults to DefaultSandboxBaseImage.
+const sandboxBaseImageEnvVarName = "NARVI_SANDBOX_BASE_IMAGE"
+
+// DefaultSandboxBaseImage is the base image reference Load assumes when
+// NARVI_SANDBOX_BASE_IMAGE is unset: a placeholder tag, which names no
+// digest, so every gen booted from it reports its image digest
+// "unknown" and the control plane warns at start (technical plan §5.3).
+const DefaultSandboxBaseImage = "narvi/sandbox-agent:placeholder"
+
+// InvalidSandboxBaseImageError is a NARVI_SANDBOX_BASE_IMAGE that tries to
+// pin a digest and pins none: an "@" not followed by a sha256 or sha512
+// digest (imagebuild.ReferenceDigest). A reference with no "@" at all is
+// accepted, its digest unknown (the owner's decision, 2026-12-16).
+type InvalidSandboxBaseImageError struct {
+	Value string
+}
+
+func (e *InvalidSandboxBaseImageError) Error() string {
+	return fmt.Sprintf("%s=%q: the reference's \"@\" is not followed by a sha256 or sha512 digest (name@sha256:<64 lowercase hex digits>); give the image by digest, or by a tag with no \"@\"",
+		sandboxBaseImageEnvVarName, e.Value)
+}
 
 // openCodeRuntimeVersionEnvVarName is the env var Load reads for the
 // OpenCode part of §8.5's ("image builds", §8.5-note/§10-P2) runtime
@@ -2200,6 +2228,14 @@ type Config struct {
 	// (the default) means a direct connection.
 	ModalEgressProxyURL string
 
+	// SandboxBaseImage is the image reference every cold boot and every
+	// image build starts from (technical plan §27.7), read from
+	// NARVI_SANDBOX_BASE_IMAGE: DefaultSandboxBaseImage when unset. The
+	// digest it names, if any, is the one a gen booted from it reports
+	// (§5.3); a reference that names none is accepted, the gen reporting
+	// "unknown", and the control plane warns once at start.
+	SandboxBaseImage string
+
 	// RWXAccessToken optionally configures the real internal/adapters/
 	// outbound/rwx package's Dispatches API notifier (§4.1.1/
 	// §4.1.2), read from NARVI_RWX_ACCESS_TOKEN. See that env var's own
@@ -2974,6 +3010,14 @@ func load(lookupEnv func(string) (string, bool)) (*Config, error) {
 
 	modalEgressProxyURL := getenv(modalEgressProxyURLEnvVarName)
 
+	sandboxBaseImage := getenv(sandboxBaseImageEnvVarName)
+	if sandboxBaseImage == "" {
+		sandboxBaseImage = DefaultSandboxBaseImage
+	}
+	if _, err := imagebuild.ReferenceDigest(sandboxBaseImage); err != nil {
+		errs = append(errs, &InvalidSandboxBaseImageError{Value: sandboxBaseImage})
+	}
+
 	// rwxAccessToken is optional -- see its own env-var-name doc comment
 	// above. No MissingRequiredEnvError is ever appended for it. But
 	// RWXPreviewsRequireGitHubOutboundError's own doc comment (rule R6):
@@ -3249,6 +3293,7 @@ func load(lookupEnv func(string) (string, bool)) (*Config, error) {
 		ModalBaseURL:               modalBaseURL,
 		ModalAuthToken:             modalAuthToken,
 		ModalEgressProxyURL:        modalEgressProxyURL,
+		SandboxBaseImage:           sandboxBaseImage,
 		RWXAccessToken:             rwxAccessToken,
 		OpenCodeRuntimeVersion:     openCodeRuntimeVersion,
 		ImageRuntimeIdentity:       imageRuntimeIdentity,
