@@ -1,10 +1,43 @@
 package imagebuild
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
+
+// TestImageDigestPattern_IsSessionConfigs pins the digests ReferenceDigest
+// returns to the ones SESSION_CONFIG's imageDigest accepts, read from the
+// schema: the control plane states what ReferenceDigest returns, and the
+// agent's generated decode refuses a SESSION_CONFIG whose digest misses
+// the schema's pattern, so a pattern wider here than there would fail
+// every boot from such a reference.
+func TestImageDigestPattern_IsSessionConfigs(t *testing.T) {
+	raw, err := os.ReadFile("../../../contracts/session-config/v1/session-config.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Defs struct {
+			SessionConfig struct {
+				Properties struct {
+					ImageDigest struct {
+						Pattern string `json:"pattern"`
+					} `json:"imageDigest"`
+				} `json:"properties"`
+			} `json:"SessionConfig"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	want := schema.Defs.SessionConfig.Properties.ImageDigest.Pattern
+	if want == "" || imageDigestPattern.String() != want {
+		t.Fatalf("imageDigestPattern = %q, want SESSION_CONFIG's imageDigest pattern %q", imageDigestPattern.String(), want)
+	}
+}
 
 func TestReferenceDigest(t *testing.T) {
 	sha256Hex := strings.Repeat("ab", 32)

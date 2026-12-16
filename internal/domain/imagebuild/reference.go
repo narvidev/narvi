@@ -10,7 +10,8 @@ import (
 // "@": the algorithm, a colon and the lowercase hex of the hash, for the two
 // algorithms the OCI image specification registers. It is also the pattern
 // of SESSION_CONFIG's imageDigest (contracts/session-config), so a digest
-// this package returns is always one the contract accepts.
+// this package returns is always one the contract accepts;
+// TestImageDigestPattern_IsSessionConfigs holds the two equal.
 var imageDigestPattern = regexp.MustCompile(`^(sha256:[a-f0-9]{64}|sha512:[a-f0-9]{128})$`)
 
 // ErrMalformedReferenceDigest is a reference with an "@" that is not
