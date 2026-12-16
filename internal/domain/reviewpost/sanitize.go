@@ -1,6 +1,10 @@
 package reviewpost
 
-import "github.com/narvidev/narvi/internal/domain/review"
+import (
+	"strings"
+
+	"github.com/narvidev/narvi/internal/domain/review"
+)
 
 // This file implements the review digest's own WRITE-PATH hardening
 // (an adversarial-review fix, hardening the class PR #188 closed on
@@ -153,4 +157,24 @@ func SanitizeDigest(d Digest) Digest {
 	}
 
 	return d
+}
+
+// SanitizeWhyLine returns the why-line (PostReviewVerdictRequest.summary)
+// as review_verdicts.why_line stores it (§26.1 item 1): trimmed, as the
+// posted comment renders it, then given the same write-path hardening
+// SanitizeDigest gives every digest field -- every placeholder token
+// stripped and every '<'/'>' entity-escaped -- for the same reason: it is
+// reviewer prose written after reading attacker-controlled content, and a
+// stored copy must never carry a placeholder token, whatever later reads
+// it. Nothing else is changed: the comment's escaping of a line that would
+// open a list item (escapeListItemOpeners) is a markdown concern of the
+// comment alone, and the stored text is shown as plain text, never as
+// markdown.
+//
+// Called from exactly one place, internal/app/reviewverdict.Insert, on the
+// value the verdict endpoint also hands RenderVerdictComment, so the
+// comment renders the original once, as before (the "no double-escaping"
+// argument above holds unchanged).
+func SanitizeWhyLine(s string) string {
+	return sanitizeDigestField(strings.TrimSpace(s))
 }

@@ -1,8 +1,9 @@
 // automationFormat.ts -- small, pure formatting/mapping helpers for
 // AutomationsView.tsx, mirroring reviewFormat.ts/planFormat.ts's own
 // "closed-enum -> chip-tone/label mappings, no I/O, no rendering" shape.
-import type { AgentRuntimesResponse, Automation, AutomationRun, CreateAutomationRequest } from '@narvi/contracts/rest-dtos'
+import type { AgentRuntimesResponse, Automation, AutomationRun, CreateAutomationRequest, ModelCatalog } from '@narvi/contracts/rest-dtos'
 
+import { inactiveReasonLabel } from './modelsFormat'
 import type { ChipTone } from './reviewFormat'
 
 /** AUTO_PAUSE_THRESHOLD mirrors internal/domain/automation.AutoPauseThreshold (strike.go) exactly -- "3" is a structural fact of the domain's own auto-pause rule (§3.5: "auto-pause after 3 consecutive failed invocations"), not fetched from any endpoint (no GET route exposes it, and it is a compile-time Go constant, not configuration) -- named here, verbatim, rather than silently duplicated as a bare literal. */
@@ -97,6 +98,7 @@ export function creatorUnauthorizedLabel(creatorUnauthorizedSince: Automation['c
 
 export function nextRunSummary(automation: Automation): string {
   if (automation.status === 'paused') return '—'
+  if (automation.heldModelId !== null) return 'held'
   if (automation.triggerType === 'cron') {
     return typeof automation.triggerConfig.schedule === 'string' ? automation.triggerConfig.schedule : 'scheduled'
   }
@@ -105,7 +107,7 @@ export function nextRunSummary(automation: Automation): string {
 }
 
 /** newAutomationRequest is the create the new-automation form sends (technical plan §45.3): runtime is named only when it is not the deployment's default, so naming none -- the default -- needs no more than creating an automation does, and a non-admin's create never names one. */
-export function newAutomationRequest(fields: { name: string; repoName: string; repoUrl: string; prompt: string; runtime: string }, runtimes: AgentRuntimesResponse | undefined): CreateAutomationRequest {
+export function newAutomationRequest(fields: { name: string; repoName: string; repoUrl: string; prompt: string; runtime: string; modelId?: string }, runtimes: AgentRuntimesResponse | undefined): CreateAutomationRequest {
   const body: CreateAutomationRequest = {
     name: fields.name,
     prompt: fields.prompt.trim().length > 0 ? fields.prompt : null,
@@ -115,5 +117,36 @@ export function newAutomationRequest(fields: { name: string; repoName: string; r
   if (runtimes && fields.runtime !== '' && fields.runtime !== runtimes.defaultRuntime) {
     body.runtime = fields.runtime
   }
+  if (fields.modelId !== undefined && fields.modelId !== '') {
+    body.modelId = fields.modelId
+  }
   return body
+}
+
+/** A model an automation's form offers: its value is the "<provider>/<model id>" a turn names it by. */
+export interface AutomationModelOption {
+  value: string
+  label: string
+}
+
+/**
+ * automationModelOptions is what the automation forms offer as a model,
+ * besides the runtime's default (no model named): the catalogue's models,
+ * as the composer offers them, and, on pi alone, the models added in
+ * Settings and active at the answering replica's pin, marked "added in
+ * Settings" (technical plan §45.3). The server checks the choice against
+ * the automation's runtime and answers 422 naming why it cannot run it.
+ */
+export function automationModelOptions(catalog: ModelCatalog | undefined, runtime: string): { catalogue: AutomationModelOption[]; added: AutomationModelOption[] } {
+  if (!catalog) return { catalogue: [], added: [] }
+  const added = runtime === 'pi' ? catalog.settingsModels.filter((m) => m.runtime === runtime).map((m) => ({ value: `${m.provider}/${m.id}`, label: `${m.name} (added in Settings)` })) : []
+  const addedValues = new Set(added.map((o) => o.value))
+  const catalogue = catalog.providers.flatMap((p) => p.models.map((m) => ({ value: `${p.id}/${m.id}`, label: m.name }))).filter((o) => !addedValues.has(o.value))
+  return { catalogue, added }
+}
+
+/** heldText is the Health line of a held automation (Automation.heldModelId): the model its runs would name, why it is not active, and that nothing is struck. */
+export function heldText(automation: Pick<Automation, 'heldModelId' | 'heldReason'>): string | null {
+  if (automation.heldModelId === null) return null
+  return `${automation.heldModelId} · ${inactiveReasonLabel(automation.heldReason ?? 'not active')} · no run, no strike`
 }

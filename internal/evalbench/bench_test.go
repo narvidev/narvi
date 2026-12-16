@@ -181,6 +181,7 @@ func TestRecordedSet_WhatARunnerProducesReplays(t *testing.T) {
 		Source: evalbench.SourceLive,
 		Stamp:  currentValues.Stamp,
 		Runs:   []evalbench.RecordedRun{runAt(other, currentValues.Stamp, reviewtriage.DepthDeep, nil), lightRun},
+		Live:   liveBlock(),
 	}}.Run(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -220,9 +221,9 @@ func TestWriteRecordedSet_Refuses(t *testing.T) {
 		set  evalbench.RecordedSet
 	}{
 		{"no source", evalbench.RecordedSet{Stamp: currentValues.Stamp, Runs: []evalbench.RecordedRun{good}}},
-		{"stamp missing a field", evalbench.RecordedSet{Source: evalbench.SourceLive, Runs: []evalbench.RecordedRun{good}}},
-		{"run without case hash", evalbench.RecordedSet{Source: evalbench.SourceLive, Stamp: currentValues.Stamp, Runs: []evalbench.RecordedRun{noHash}}},
-		{"run whose model is not the stamp's for its depth", evalbench.RecordedSet{Source: evalbench.SourceLive, Stamp: currentValues.Stamp, Runs: []evalbench.RecordedRun{wrongModel}}},
+		{"stamp missing a field", evalbench.RecordedSet{Source: evalbench.SourceLive, Runs: []evalbench.RecordedRun{good}, Live: liveBlock()}},
+		{"run without case hash", evalbench.RecordedSet{Source: evalbench.SourceLive, Stamp: currentValues.Stamp, Runs: []evalbench.RecordedRun{noHash}, Live: liveBlock()}},
+		{"run whose model is not the stamp's for its depth", evalbench.RecordedSet{Source: evalbench.SourceLive, Stamp: currentValues.Stamp, Runs: []evalbench.RecordedRun{wrongModel}, Live: liveBlock()}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -243,7 +244,11 @@ func TestLoadRecordedSet_Refuses(t *testing.T) {
 		return `{"caseId":"a","caseHash":"` + hash + `","head":"` + head + `",` + light + fields + `}`
 	}
 	set := func(source, runs string) string {
-		return `{"source":"` + source + `","stamp":` + stamp + `,"runs":[` + runs + `]}`
+		live := ""
+		if source == "live" {
+			live = `,"live":` + liveBlockJSON
+		}
+		return `{"source":"` + source + `","stamp":` + stamp + `,"runs":[` + runs + `]` + live + `}`
 	}
 	passes := map[string]string{"a/passes.json": `{"passes":[]}`}
 	withVerdict := map[string]string{"a/passes.json": `{"passes":[]}`, "a/verdict.json": `{}`}
@@ -553,7 +558,7 @@ func cleanCaseJSON() string {
 // they are.
 func liveSet(stamp evalscore.Stamp, payloads map[string][]byte, depths map[string]reviewtriage.ReviewDepth) func(map[string]evalbench.Case) evalbench.RecordedSet {
 	return func(cases map[string]evalbench.Case) evalbench.RecordedSet {
-		set := evalbench.RecordedSet{Source: evalbench.SourceLive, Stamp: stamp}
+		set := evalbench.RecordedSet{Source: evalbench.SourceLive, Stamp: stamp, Live: liveBlock()}
 		for id, c := range cases {
 			depth, ok := depths[id]
 			if !ok {
@@ -639,6 +644,9 @@ func TestRunRecorded_MeasuresOnlyUnderTheCurrentValues(t *testing.T) {
 				makeSet = func(c map[string]evalbench.Case) evalbench.RecordedSet {
 					s := inner(c)
 					s.Source = tc.source
+					if tc.source == evalbench.SourceSeed {
+						s.Live = nil
+					}
 					return s
 				}
 			}

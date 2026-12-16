@@ -148,6 +148,8 @@ Stated limits of the stop:
 
 **Launch check (Step 211, §45.3).** Each run's session is created on the runtime its automation pinned (`automations.agent_runtime`, resolved when the automation was created or its runtime last set, never at launch), with no role checked at launch. Before the run's repository entitlement is resolved and before any session or sandbox exists, the fan-out checks that runtime: one this release knows, one the deployment offers, one declaring what the run's turn needs, and one that can run the model that turn runs on (the request's, else the runtime's default model) through every arm of `agentruntime.CheckModel`, the credential kind read from what the run's target repository resolves. A refusal is a failed run with no session that records why (`automation_runs.failure_reason`: `runtime_unknown`, `runtime_unconfigured`, `runtime_capability`, `runtime_model`, an open list), recorded like every other run that could not create its session, so its invocation fails and the CAS above counts one strike; three in a row auto-pause the automation. Steps 272 and 273 add launch refusals that are not strikes.
 
+**The hold (Step 273, §45.3).** An automation names the model every run's first turn runs on (`automations.model_id`, NULL for the runtime's default). Once per invocation, before any target, the fan-out reads that model (or the runtime's default) through the model resolver at this binary's pin; a model added in Settings that is not active gives the invocation's claim back and opens the automation's hold (`automation_model_holds`, at most one open row per automation: the spell), in one transaction, with no run and no failed run, so no strike. While a hold is open, `ListDueForFanOut` lists none of the automation's invocations and the cron trigger claims none of its fires. Each fan-out tick first runs the release pass: a hold whose model now reads active at this pin is resolved and the held invocations fan out oldest first, a cron occurrence missed meanwhile firing at most once within the catch-up window, as after a freeze (§40.2); one still inactive keeps its row, its model and reason kept current. The spell is told once: a `needs_attention` row of the decision inbox, for the automation's creator whatever their role and for administrators, and the automation's Health, each naming the model and why, until it resolves; a later spell is a new row. Only an inactive added model holds: any other launch refusal (a model no catalogue lists, a runtime the deployment does not offer) stays a failed run and a strike, and a model read that fails gives the claim back with no row and no strike. Residual: a model that turns inactive between the hold's read and the run's first dispatch is refused at the dispatch gate, a failed run and a strike; the window is one fan-out.
+
 ## 4. Ports (interfaces in `/internal/app/ports`)
 
 ### 4.1 SandboxProvider (complete — no out-of-interface operations)
@@ -338,7 +340,7 @@ Problem this solves: some engine behaviors spawn multiple concurrent sub-agents 
 
 - The adapter assigns each spawned sub-task a stable `subTaskId` (derived from whatever correlator the engine itself exposes — OpenCode's own nested-task id; on pi, the sub-agent's own session id, §45.3; not Narvi's own session concepts, per the note below) and tags every event that sub-task produces with it (§6.1), emitting `sub_task_start`/`sub_task_finish` to bracket its lifetime. `sub_task_start` additionally carries an optional `subAgentType` (Step 71, §26.4) sourced from the task tool's own real `subagent_type` dispatch parameter (VERIFIED LIVE: `{"description","prompt","subagent_type"}`) — unlike `label` (freeform, not correctness-bearing), this is the engine's own reliable dispatch parameter, which is why §26.4's post-hoc sub-task corroboration keys off it rather than `label`. Since Step 229 it also carries `parentCallId`, the spawning task call's own `callId`, by which readers pair a sub-task with its call whichever reaches them first (§6.1).
 - **Not a new domain entity.** A sub-task is a presentation/wire-level grouping of events belonging to one turn — not a new Postgres row, and not Narvi's own "child session" (§14.4: a full session with its own sandbox/turns, spawned by automation/sentinel features — a materially heavier mechanism; the naming here is deliberately distinct so the two are never confused). The turn state machine (§3.3) is unaffected: one turn still has exactly one `processing` state no matter how many sub-tasks ran underneath it.
-- **Cost rolls up — a real, shipped accumulator as of Step 70, but scoped to the OpenCode adapter's own in-memory turn state, not Postgres.** An earlier draft of this bullet claimed, in the present tense, that every `step_finish.cost` (§6.1) "is summed" into one turn/session total regardless of lane, before any such accumulator existed — **verified false at the time**: the only cost columns anywhere in the schema were `repo_settings.review_cost_budget_light_usd`/`..._deep_usd` (migration 000085), Step 69's own configured *ceilings*, and no running total existed anywhere. That gap is what Step 70 closes, but the fix landed adapter-side, not schema-side: `internal/adapters/outbound/opencode`'s own `turnState` (turn.go) carries a `spentUSD float64` field, summed by `dispatchPart`'s `"step-finish"` case (sse.go) for every step-finish this turn observes — main lane and every sub-task alike, since §7.1's own fan-out routes every sub-task's events back to the SAME `turnState` pointer, tagged only with a `subTaskId`, so the summation needs no lane-specific case at all. This total lives and dies with one turn's own in-process `turnState` — the individual per-step `cost` figures still flow to the control plane exactly as before, unchanged, on each `step_finish` event (§6.1), but the RUNNING SUM itself is never persisted to Postgres, never itself transmitted over the sandbox WS, and never visible outside the one `sandbox-agent` process running that turn. It exists to answer exactly one question, locally: "how much has THIS review spent so far", read back via `Adapter.CurrentTurnSpentUSD` (adapter.go) by `cmd/sandbox-agent`'s own new loopback HTTP server (§26.7's own mechanism, reviewcostbudgetserver.go) — a sandbox-process-local total is sufficient for that, and a Postgres-backed one would need a real wire-contract change and a migration this Step does not make. (Per-model cost attribution when a sub-task runs on a different model than its turn — §12.2 item 6's cost-by-model view — is still not designed here; that needs its own `step_finish` model field before it can be claimed, left to whichever future work actually adds it. A control-plane-visible, cross-turn/session cost total, if ever needed, is also still unbuilt — this accumulator does not attempt it.) **Amended by §40.6, and true since §25.15 (Step 93): the running total IS now persisted, to `turns.cost_usd` and `turn_step_costs` (migrations 000098-000100), summed control-plane-side as each `step_finish` lands. The adapter-local accumulator described here still exists and is still not that figure — §25.15 keeps the two separate on purpose, and §40.1 is what finally enforces a ceiling on the persisted one.**
+- **Cost rolls up — a real, shipped accumulator as of Step 70, but scoped to the OpenCode adapter's own in-memory turn state, not Postgres.** An earlier draft of this bullet claimed, in the present tense, that every `step_finish.cost` (§6.1) "is summed" into one turn/session total regardless of lane, before any such accumulator existed — **verified false at the time**: the only cost columns anywhere in the schema were `repo_settings.review_cost_budget_light_usd`/`..._deep_usd` (migration 000085), Step 69's own configured *ceilings*, and no running total existed anywhere. That gap is what Step 70 closes, but the fix landed adapter-side, not schema-side: `internal/adapters/outbound/opencode`'s own `turnState` (turn.go) carries a `spentUSD float64` field, summed by `dispatchPart`'s `"step-finish"` case (sse.go) for every step-finish this turn observes — main lane and every sub-task alike, since §7.1's own fan-out routes every sub-task's events back to the SAME `turnState` pointer, tagged only with a `subTaskId`, so the summation needs no lane-specific case at all. This total lives and dies with one turn's own in-process `turnState` — the individual per-step `cost` figures still flow to the control plane exactly as before, unchanged, on each `step_finish` event (§6.1), but the RUNNING SUM itself is never persisted to Postgres, never itself transmitted over the sandbox WS, and never visible outside the one `sandbox-agent` process running that turn. It exists to answer exactly one question, locally: "how much has THIS review spent so far", read back via `Adapter.CurrentTurnSpentUSD` (adapter.go) by `cmd/sandbox-agent`'s own new loopback HTTP server (§26.7's own mechanism, `internal/sandboxagent/reviewtools/reviewcostbudgetserver.go`) — a sandbox-process-local total is sufficient for that, and a Postgres-backed one would need a real wire-contract change and a migration this Step does not make. (Per-model cost attribution when a sub-task runs on a different model than its turn — §12.2 item 6's cost-by-model view — is still not designed here; that needs its own `step_finish` model field before it can be claimed, left to whichever future work actually adds it. A control-plane-visible, cross-turn/session cost total, if ever needed, is also still unbuilt — this accumulator does not attempt it.) **Amended by §40.6, and true since §25.15 (Step 93): the running total IS now persisted, to `turns.cost_usd` and `turn_step_costs` (migrations 000098-000100), summed control-plane-side as each `step_finish` lands. The adapter-local accumulator described here still exists and is still not that figure — §25.15 keeps the two separate on purpose, and §40.1 is what finally enforces a ceiling on the persisted one.**
 - Phasing: adapter-side tagging is Step 17 (OpenCode adapter, alongside the other quirks on this line); UI rendering of sub-task lanes is Step 82 (session timeline, lane nesting) and Step 83 (session rail, cost-breakdown roll-up) — see §12.2 item 1.
 
 ### 7.2 Context-overflow compaction retry (Step 44)
@@ -412,7 +414,7 @@ verifying nothing about the half that carries the risk.
 5. **Enterprise sandbox glue** (full design in §27): cloud credentials via OIDC (provider-agnostic), kubeconfig injection for the target cluster, Docker-in-sandbox, egress proxy, repo/environment/global secrets, OpenCode config storage + injection, toolchain in images (Playwright+Chromium, ripgrep, typescript-language-server).
 6. **Files** (detailed design — see §28): uploads to object storage (S3-compatible) + `download_file` tool in sandbox; failed-upload UX signal.
 7. **Recovery UX**: relaunch-and-resume (conversation id replay on a restored sandbox; a fresh one gets a recap instead, §35.5), resume-in-place on live sandbox, Slack/Linear retry buttons, warm-on-type (composer keystrokes pre-warm a sandbox; must not create orphan sessions).
-8. **Models**: Anthropic + OpenAI/Codex (ChatGPT-account OAuth — native in the pinned OpenCode binary, no plugin and no new `AgentRuntime` adapter, but NOT env-var-shaped either; full design in §29) + Gemini (via OpenCode's own already-present `google`/`google-vertex` providers, no new `AgentRuntime` adapter — §25.2) + reasoning-effort plumbing (per-session and per-message overrides — §29.8).
+8. **Models**: Anthropic + OpenAI/Codex (ChatGPT-account OAuth — native in the pinned OpenCode binary, no plugin and no new `AgentRuntime` adapter, but NOT env-var-shaped either; full design in §29) + Gemini (via OpenCode's own already-present `google`/`google-vertex` providers, no new `AgentRuntime` adapter — §25.2) + reasoning-effort plumbing (per-session and per-message overrides — §29.8). On pi, the catalogue is generated from the pinned runtime (Step 271), and an administrator adds a model it does not list yet in Settings → Models, beside it and never inside it: the model serves pi sessions only once a probe turn ran on it with a price, at the runtime version that serves it (§45.3, Step 273).
 9. **RWX previews**: PR preview links dispatched at latest PR commit (detailed design — adapter §4.1.1, preview-link mechanism §4.1.2).
 10. **Slack/Linear fidelity**: mrkdwn contract both directions; Linear progressive AgentActivity updates; thread↔session mapping.
 11. **Multiplayer**: participants, presence, per-user PR attribution (viewer ≠ reviewer): the push credential and the PR token are the *session creator's* GitHub OAuth token (no bot fallback: without the creator's usable GitHub token nothing is pushed and no PR is opened, §41.3; whether a bounded App credential may push instead is an open decision, §44.4). **Multiplayer push attribution**: a follow-up prompted by anyone other than the creator (a member who joined it, or an admin or maintainer, whom `authz.ActionPromptSession` lets prompt any session) pushes and opens its PR as the creator. Accepted v1; pushing and opening as whoever prompted the turn is deferred in `docs/DECISIONS.md`, with what reopens it.
@@ -609,7 +611,7 @@ the sessions a session is linked to. With them, the agent's reply at a turn's en
 
 ## 12. Web UI (phase 7)
 
-Design mockups of twenty-one views exist (app shell, decision inbox/home, sessions list, session workspace, its share dialog and the public share page, workflow runs, code review, release review, plan mode, automations, workflow editor, settings with its general, integrations and repository scopes, analytics, sign-in, and the self-host first run: home before the first session and the setup checklist as an admin and as a member) and are the visual spec; the five views of session sharing (§47) and the first run (§48) are drawn ahead of the code; ask the requester for the artifact if not provided. The mockups do not necessarily cover every individual screen or state phase 7 will need (an empty state, an error state, a secondary modal not explicitly drawn) — any such screen must be derived from the same visual design system the mockups establish (tokens, typography, layout, component patterns), never designed independently of it; §11's own resolve-ambiguity-against-the-mockups rule extends to this.
+Design mockups of twenty-two views exist (app shell, decision inbox/home, sessions list, session workspace, its share dialog and the public share page, workflow runs, code review, release review, plan mode, automations, workflow editor, settings with its general, integrations, models and repository scopes, analytics, sign-in, and the self-host first run: home before the first session and the setup checklist as an admin and as a member) and are the visual spec; the five views of session sharing (§47) and the first run (§48) are drawn ahead of the code; ask the requester for the artifact if not provided. The mockups do not necessarily cover every individual screen or state phase 7 will need (an empty state, an error state, a secondary modal not explicitly drawn) — any such screen must be derived from the same visual design system the mockups establish (tokens, typography, layout, component patterns), never designed independently of it; §11's own resolve-ambiguity-against-the-mockups rule extends to this.
 
 ### 12.1 Architecture
 - **SPA, no SSR, no BFF.** Vite + React + TanStack Query/Router. Static build embedded in the control-plane binary via `go:embed`; `narvi serve` serves API + WS + UI on one port. Self-host story: one binary + Postgres.
@@ -662,14 +664,14 @@ session reuse, visual-QA status, the sentinel fix and handoff readiness (Step 12
 per request from `automation_runs` (Step 123); the composition pass, dispatched, with its Block
 release and Acknowledge & ship actions (Step 125, `internal/app/releasereview/compositiondispatch.go`);
 the structured plan document (Step 126, `internal/domain/plan/structured.go`); and the sandbox's
-fingerprint, persisted on `sandboxes` from each gen's `ready` (Step 127, migration `000120`). What
-is still missing:
+fingerprint, persisted on `sandboxes` from each gen's `ready` (Step 127, migration `000120`). Since
+then, the readout's header: the why-line and the blockers that raised the class, stored with the
+verdict and shown under the title of the Code review view (Step 297, migration `000203`). What is
+still missing:
 
 - the fingerprint's two values: nothing sets `NARVI_AGENT_VERSION` or `NARVI_IMAGE_DIGEST`
   (`internal/sandboxagent/boot/config.go`), so every gen reports `dev` and `unknown` and the rail
   reads "dev · img unknown" (Step 298);
-- the readout's header: the why-line and the blockers that raised the class are on the posted
-  comment only, so the Code review view shows the class and the risk alone (Step 297);
 - Analytics' my-sessions/all and date-range filters and the boot p95 sparkline: the rollup reads one
   platform-wide window, `PlatformAnalyticsWindow` (30 days, `internal/platform/timeouts.go`), and no
   row names them yet.
@@ -993,7 +995,7 @@ Each row is a pending human decision — with one narrow, admin-toggled exceptio
 - **ready_to_merge**: open PR authored by a platform session, auto-approved by the deterministic eligibility engine (§21 — CI green, no floor raised, diff size under a configurable threshold, no sensitive path touched; a `review: needs-human` label forces a PR out of auto-approval regardless of criteria; `visual-qa: pass/skip` unaffected), CI green at head, and assigned to the user — directly, as requested reviewer, or via CODEOWNERS. Action: Merge (1-click confirm). Once a repo's auto-merge toggle (§21) is armed, the auto-merge worker merges these on its next tick; until it does they stay listed here like any other row, the Merge click included. While autonomy is frozen (§40.2) such a row is marked **held** (`heldByFreeze`): the worker's merge waits for the unfreeze, and a person's own Merge click still merges it.
 - **needs_review**: PRs where the user is requested reviewer/code owner and the verdict is ≥ medium or a formal review is gated; includes release cuts with manifest flags (§15).
 - **awaiting_approval**: plan-mode plans the user is entitled to approve (per `Authorize`, §13.3) and handoff items (§14.4) sitting in the engineering queue.
-- **needs_attention**: sessions failed-with-resume-available, auto-paused automations, dead-lettered outbox deliveries (admin only).
+- **needs_attention**: sessions failed-with-resume-available, auto-paused automations and dead-lettered outbox deliveries, to administrators alone; and a held automation (§45.3), to its creator whatever their role and to administrators.
 
 **A fifth kind, specified and not built (amendment, Phase 27, Step 305):** `awaiting_answer`, a question an agent declared on a session and no person has answered yet, ranked right after `ready_to_merge` and listed to the session's creator and joined participants, or to the automation's creator for an automation run's session. §49.2 specifies it; until Step 305 ships, the inbox has the four kinds above.
 
@@ -2650,11 +2652,11 @@ reported done and the server could not confirm it from the turn's trace when the
 That is all it claims, since the same value covers a trace with no completed counter-reviewer, a
 trace the server could not read, and a finish event that had not landed yet. A payload cannot claim
 that value on any path: `ValidateVerdictInput` rejects it whatever the depth, and the one writer of
-`review_verdicts.counter_review` refuses it too; only the server resolves it. The blockers are not
-persisted: `review_verdicts` keeps the class, and the reviewer's own
-`counter_review` self-report, exactly as before, so every reader of a stored verdict (auto-approval,
-auto-merge, the decision inbox, the Code review view and its REST DTOs) reads what it read before,
-and the posted verdict is where the blockers are read.
+`review_verdicts.counter_review` refuses it too; only the server resolves it. `review_verdicts`
+keeps the class, and the reviewer's own `counter_review` self-report, exactly as before, so every
+gate reading a stored verdict (auto-approval, auto-merge, the decision inbox) reads what it read
+before. The blockers were at first read on the posted verdict alone; Step 297 (the amendment below)
+stores them beside the class, as display data no gate reads.
 
 **Open findings and contested points raise the class (amendment, Step 233).** `ComputeShippable`
 reads no finding by design of the verdict (it carries none), and before this amendment a verdict the
@@ -2702,6 +2704,24 @@ stored before reads both as not recorded, never backfilled from the posted comme
 parsed back (Step 45). `ReviewReadoutVerdict` serves them, a MINOR `/contracts` change, and the
 view's header shows them where item 1 puts them: the why-line beside the risk badge, and the
 blockers under the class with the lead-in that marks them as the server's decision.
+
+As shipped (Step 297, migration `000203`): `review_verdicts.why_line` (text) and
+`shippable_blockers` (a JSON array of `{input, value, level}` in `ComputeShippable`'s order, `[]`
+for an `auto` verdict), both nullable, NULL meaning not recorded. The one writer,
+`internal/app/reviewverdict.Insert`, takes the why-line and the `ShippableAssessment` the endpoint
+also hands `RenderVerdictComment`, stores that assessment's blockers and refuses one whose class is
+not the class it stores, or a why-line without an assessment; the why-line is stored trimmed, with
+the write-path hardening every digest field gets (`reviewpost.SanitizeWhyLine`: placeholder tokens
+stripped, `<` and `>` entity-escaped). `ReviewReadoutVerdict` and `SessionOutcomeVerdict`
+(`narvi_get_session_result`, §43.20) carry `whyLine` and `blockers`, required and nullable
+(contracts 1.50.0); `ShippableBlocker.input` is an open enum. The view shows the why-line as plain
+text through its display bound, never an `auto` verdict's blockers, and, for a verdict with
+neither recorded, a line saying so (mockups decision 63). A type-checked scan of every production
+package pins that only the files that store and serve the header read it (the record's declaration,
+the generated store, the row conversion and the two wire shapes, each required to read it), none
+handing a whole record to `encoding/json` or `reflect.DeepEqual`; and the inbox, the merge-click
+revalidation and the auto-merge worker answer the same with both columns empty or holding a
+contrary story.
 
 ### 26.2 Description adequacy: does the PR tell the truth? (Step 67)
 
@@ -3332,7 +3352,8 @@ is the Step that actually built it, and the shipped shape is concrete, not abstr
   sandbox WS (the individual per-step costs still flow to the control plane unchanged, on each
   `step_finish` event; only the RUNNING SUM is new, and it stays inside the sandbox).
 - **The check itself is a loopback HTTP call, not a number stated in the prompt.** `cmd/sandbox-agent`
-  runs its own first HTTP server (`reviewcostbudgetserver.go`) — a tiny listener bound to
+  runs its own first HTTP server (`reviewcostbudgetserver.go`, in `internal/sandboxagent/reviewtools`
+  so the review bench's live run can serve a reviewer the same answer) — a tiny listener bound to
   `127.0.0.1` only (never `0.0.0.0`, and needing no authentication: it serves only numeric budget
   state, never a secret, and is reachable exclusively from inside this sandbox's own network
   namespace) on an EPHEMERAL port chosen at boot, avoiding any collision with a session's own
@@ -4175,7 +4196,7 @@ something from the CP mid-turn" is a sandbox-bearer REST endpoint — `scm-crede
 codebase "tool" already *means* exactly that: a CP HTTP endpoint the rendered turn prompt instructs
 the agent to call, with the live URL/bearer/gen substituted into placeholder tokens by
 `sandbox-agent` immediately before the prompt reaches the engine
-(`cmd/sandbox-agent/reviewverdicttoolprompt.go`'s mechanism, reused — never a second substitution
+(`internal/sandboxagent/reviewtools/reviewverdicttoolprompt.go`'s mechanism, reused — never a second substitution
 scheme; no engine plugin/tool registration, no `AgentRuntime` change, §25.6's own "no new wire
 command" posture). RPC-over-the-WS was rejected for the same reasons it wasn't used for verdicts:
 the WS has no request/response correlation (`snapshot_ready` needed `commandMessageId` retrofitted
@@ -4575,7 +4596,11 @@ max` → adaptive-`thinking` effort. So effort is the same class of generic pass
 for model, with the identical no-Narvi-side-allowlist discipline: valid values are per-model facts
 owned by OpenCode's catalog (which the composer's already-mocked model/effort selector, §12.2 item
 1, reads); Narvi validates nothing but nullability, and inventing a Narvi enum would drift exactly
-the way a model allowlist would.
+the way a model allowlist would. On pi (§45.3), a model's efforts are the generated catalogue's
+(Step 271), and a model added in Settings runs at the efforts its last probe kept, always with an
+explicit effort, its default when the turn names none; `GET /api/models` lists those models as
+`settingsModels`, with their kept efforts as `variants`, and the composer offers them on a pi
+session alone (Step 273).
 
 Data-model threading, mirroring `model_id`'s own established pair (the same precedent style Step
 61 cites for `plan_mode`):
@@ -4872,7 +4897,8 @@ all three required, none sufficient alone:
   egress capability). Both mechanisms' allowed trees are `internal/adapters/outbound`,
   `internal/sandboxagent`, **and `cmd/sandbox-agent`** (verified NOT inside the
   `internal/sandboxagent` tree, but the same binary in every sense that matters here — its own
-  `net/http` use today, `reviewcostbudgetserver.go`, is server-side); `cmd/control-plane` also
+  `net/http` use today, the status constants of `deliveryretry.go` since the cost-budget server
+  moved to `internal/sandboxagent/reviewtools`, is server-side); `cmd/control-plane` also
   carries the client-side exception, but narrowly — as the composition root, it is the one place a
   concrete `*http.Client` is legitimately constructed and wired into an outbound adapter's
   constructor (`chatgptoauth.New(http.DefaultClient, …)`, `main.go:386`; `githubapi.New`'s own
@@ -5875,7 +5901,7 @@ mandatory**, cheap, and idiomatic (precedent 000081):
    call sites — the same in-query discipline §30.8 imposes on its egress-mode stamp.
 3. **`kb_search` authorizes against the turn's stamped mode, never against `repo_settings`
    live** — otherwise a B→A flip mid-turn breaks a tool the prompt has already announced. The
-   precedent is the verdict tool itself: `cmd/sandbox-agent/reviewverdicttoolprompt.go` bakes
+   precedent is the verdict tool itself: `internal/sandboxagent/reviewtools/reviewverdicttoolprompt.go` bakes
    URL/bearer/gen into the prompt at hand-off and serves it minutes later.
 4. **The cold-corpus fallback, mandatory at every A→B flip — simpler to reason about under
    gate-then-rank, and still necessary.** The composition makes the flip smaller than it once
@@ -6462,7 +6488,7 @@ stream is `ON DELETE CASCADE`) — the anti-poisoning loop would be a fiction. C
 **2. `kb_search` — MODE B ONLY. Blocked behind Step 106's entitlement.** A pull tool for
 builder/plan sessions, on the verdict-tool precedent (a control-plane endpoint whose
 URL/bearer/gen are substituted into the prompt at hand-off,
-`cmd/sandbox-agent/reviewverdicttoolprompt.go`) — not the loopback precedent: the corpus lives in
+`internal/sandboxagent/reviewtools/reviewverdicttoolprompt.go`) — not the loopback precedent: the corpus lives in
 the control plane's Postgres, unreachable from the sandbox any other way. Pull beats push at high
 volume: builder turns are the most voluminous class and need nothing most of the time; pull costs
 only when the agent decides, with a query formed mid-task after exploring the checkout.
@@ -8539,10 +8565,13 @@ automation fan-out where an invocation starts (§3.5); the workflow engine's aut
 once a step's turn ends and its next step would advance, before the session guard (40.1) is asked;
 the broken-contract reminder (§36.2), in the terminal transaction of the turn it would remind,
 dropped while frozen so the backstop applies at once, never held;
+the automatic re-probe of a model added in Settings (§45.3, `added_model_reprobe`), queued after a
+pin bump or an inconclusive probe, at its claim and again at its start, left queued while frozen;
 and,
 when Phase 14 ships, the chain enqueue (§38.3) and the train's verdict-gated advance (§39.3). **Never**
 consulted by a human command: a prompt, a plan approval, a manual merge click, a manual re-trigger, a
-workflow step decision, a stop or a resume, a manual automation run (which has no entry point yet) —
+workflow step decision, a stop or a resume, a manual automation run (which has no entry point yet),
+an administrator's add, edit or "Probe again" of a model added in Settings (§45.3) —
 nor by the consumer of a person's owed review request (§24.9), which re-runs that person's request on
 the person's path, nor by the dispatch of a turn already enqueued, which would hold every person's
 prompt queued behind it. This is §24.6's asymmetry applied to the freeze — the freeze stops what runs
@@ -12132,6 +12161,77 @@ cost figure there, the tile, `costByModel` and `costByRuntime`, is priced spend 
 step was unpriced has no `cost_usd` and is outside the costed sample, and a turn with both kinds counts
 its priced part (§25.15, §40.1's fourth item; owner, 2026-12-14). No MCP tool changes (decision 17), and
 no migration.
+
+**Amendment (2026-12-15, Step 273's six pull requests, docs/DECISIONS.md): a model enters pi's
+catalogue from Settings only once a turn has run on it with a price.** The generated catalogue
+(Step 271) stays the floor and is never edited; beside it, `added_models` holds the models an
+administrator added (`ActionManageAddedModels`, admin only, the owner's decision): runtime `pi`
+alone, a provider among the three Narvi delivers keys for, the provider's model id (no prefix, and
+never one the generated catalogue lists, 409), an optional name, the declared efforts (a non-empty
+subset of pi's seven levels, in pi's order) and a default among them, a context window from 1,024 to
+10,000,000 tokens, four base prices per million tokens (input and output above 0, cache prices 0 or
+more, exact to the micro-dollar, no tiers), and the probe repository. Nothing else reaches pi: no
+base URL, key, header or compatibility option, since a models-file key or header can run a command.
+Every role reads the rows (`GET /api/models/added`); every write is one audit row in its transaction
+(`added_model.create`, `.update`, `.confirm_prices`, `.set_default`, `.probe`, `.retire`,
+`.restore`), and every edit, default pick and restore is a new revision. **The band** (the owner's):
+per provider and price kind, from one tenth of the lowest to ten times the highest price of that
+kind among the provider's priced models in the running binary's generated catalogue, a cache price
+of 0 always in band. A price outside it is never probed until an administrator other than the one
+who set this revision's prices confirms them, a confirmation bound to the revision and voided by any
+later price edit; on a deployment with one administrator, such a model cannot be activated while
+that administrator is the one who set its prices, and the Settings screen tells them so. **Activeness is derived, never stored**: `addedmodel.Status` reads the row, the
+probes of its current revision recorded at this binary's pin and the band, in this precedence:
+`retired`, `superseded` (the generated catalogue now lists the id, which then serves as generated),
+`unpriced`, `awaiting_confirmation`, `probe_pending`, `probe_running`, `runtime_changed` (a probe
+passed at another pin only), `probe_failed`, `probe_inconclusive`, `default_removed`, then active.
+So a pin bump re-probes every added model before it serves, per binary, and a rolling deploy needs no
+flip. **The probe** (`internal/app/modelprobe`, a pump): a session the control plane creates with no
+creator, on pi, in the probe repository, resolving the provider's credential as an automation run
+does, so a deployment credential and never a personal one (none: `no_deployment_credential`, no
+session); one short turn per declared effort, the default-effort turn also asked for one read-only
+tool call, each naming the model and its effort. A turn passes when it completed with a step priced
+above 0 (the default-effort turn also with its tool call succeeded). The probe fails, with the
+default-effort turn's verdict, when that turn was refused as a model (`model_refused`) or when no
+turn passed, and fails `no_tool_call` when that turn was priced with no successful tool call;
+otherwise it passes, keeping the efforts whose turn passed (a removed one returns at the next
+passing probe, which tests every declared effort again). So a default-effort turn refused otherwise
+(`effort_not_applied`, a provider's error) or unpriced, while another effort passed, removes the
+default, and the model reads `default_removed` until an administrator picks a kept one. A turn with
+no runtime version fails the probe; two runtime versions, or a turn ending in no verdict, make it
+inconclusive, retried after `AddedModelProbeInconclusiveBackoff` up to
+`AddedModelProbeMaxInconclusive`; `AddedModelProbeDeadline` bounds it. The verdict is one audit row
+with no actor. The automatic re-probe (after a pin bump or an inconclusive probe) is a freeze site
+(§40.2); an administrator's add, edit or "Probe again" is a person's act and is never held. **How pi
+learns the model**: pi's own models file, written root-owned and read-only into each slot's agent
+directory by the sandbox agent and checked byte for byte, built from a closed struct (the provider's
+chat API from the generated catalogue, the prices, every level not kept hidden), delivered with the
+prompt (`Prompt.models`, sandbox-ws) only to a sandbox whose `ready` advertised
+`capabilities.modelsFile`. A prompt declares the turn's own model alone, never every active one, so
+an activation elsewhere restarts no other pi session; a changed set restarts pi on the same session,
+keeping its history, as a key rotation does. A turn on an added model is always sent an explicit
+effort, the default when it names none. **Dispatch**: `CheckModel`'s closed-catalogue arm refuses an
+added model that is not active, `model_inactive`, naming the reason ("it was added in Settings and is
+not active: probe_pending"), at the dispatch gate and earlier at every entry site that names a model;
+a turn on a generated model reads no added row, and the counter-reviewer never picks an added model.
+`GET /api/models` and `narvi_list_models` list the active ones as `settingsModels`, with the efforts
+their probe kept. **Automations** carry a model (`automations.model_id`, set at creation or through
+`PUT /api/automations/{automationID}/model`, audited as `automation_model.set`, checked as a
+session's model is), and a launch whose model is inactive is held, never struck (§3.5). **The web**:
+Settings → Models (mockups decision 62) lists the rows with a status chip and the reason under it,
+and offers an administrator the form and the row actions the server accepts in each state; a pi
+session's composer offers the active ones, marked "added in Settings", at their kept efforts, never
+an OpenCode session's; the automation form offers a model beside its runtime, and a held
+automation's Health and its decision-inbox row name the model and why. **Not checked**: the
+provider's own billed cost. None of the three providers reports one to pi-ai 1.8.0, which reads one
+only from a provider Narvi delivers no key for, and `StepFinish` has no field for it, so the probe
+records none; comparing it with the computed cost is filed for the day such a provider is added.
+**Known limits**: activation is proven on the probe repository's deployment credential, and a
+session in another repository may resolve another; an id the provider resolves as an alias of
+another model runs at the row's prices, undetected; base prices undercount a model priced higher
+above a prompt size; a provider's transient final error removes an effort until the next passing
+probe; a sandbox whose agent predates the models file refuses turns on added models until the
+session's next sandbox; an added model takes text input only.
 
 ### 45.4 Phasing
 

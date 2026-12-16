@@ -1,5 +1,5 @@
 {
-  "version": "1.48.0",
+  "version": "1.50.0",
   "surfaces": [
     {
       "path": "rest/v1/dtos.schema.json",
@@ -58,6 +58,7 @@
     "rest/v1/dtos.schema.json#/$defs/MCPAuthorization/properties/clientKind",
     "rest/v1/dtos.schema.json#/$defs/MCPClient/properties/kind",
     "rest/v1/dtos.schema.json#/$defs/SessionOutcomeExcludedPullRequest/properties/kind",
+    "rest/v1/dtos.schema.json#/$defs/ShippableBlocker/properties/input",
     "rest/v1/dtos.schema.json#/$defs/Session/properties/spawnSource",
     "rest/v1/dtos.schema.json#/$defs/SessionActivity/properties/reviewRetriggerDropped/properties/reason",
     "sandbox-ws/v1/events.schema.json#/$defs/CheckoutResult/properties/repos/items/properties/outcome",

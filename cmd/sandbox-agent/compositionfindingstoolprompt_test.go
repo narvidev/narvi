@@ -1,5 +1,5 @@
 // This file (deliberately NOT behind the "integration" build tag, mirrors
-// epistemicoutcometoolprompt_test.go/reviewverdicttoolprompt_test.go's
+// epistemicoutcometoolprompt_test.go/uploadtoolprompt_test.go's
 // own identical precedent) proves renderCompositionFindingsToolPromptText/
 // compositionFindingsToolURL (compositionfindingstoolprompt.go) directly,
 // in-process.
@@ -16,8 +16,8 @@ import (
 // TestRenderCompositionFindingsToolPromptText mirrors
 // TestRenderEpistemicOutcomeToolPromptText's own table shape exactly
 // (§15.3): the SAME mechanism, a fourth placeholder set,
-// resolved against the SAME controlPlaneHTTPBase derivation
-// reviewVerdictToolURL/epistemicOutcomeToolURL both share.
+// resolved against the SAME reviewtools.ControlPlaneHTTPBase derivation
+// reviewtools.ReviewVerdictToolURL/epistemicOutcomeToolURL both share.
 func TestRenderCompositionFindingsToolPromptText(t *testing.T) {
 	t.Parallel()
 

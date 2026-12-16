@@ -2,6 +2,7 @@ package reviewverdict
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -149,7 +150,13 @@ import (
 // its counter-reviewer, CounterReviewRecordForGen's result, persisted
 // verbatim onto counter_review_pin/counter_reviewer_model (migrations/
 // 000196); its zero value persists two NULLs, "not recorded".
-func Insert(ctx context.Context, store *postgres.ReviewVerdictStore, repoSettings *postgres.RepoSettingsStore, platformShadow bool, repoFullName string, prNumber int32, headSHA string, sessionID pgtype.UUID, verdict review.Verdict, digest reviewpost.Digest, reviewPath reviewtriage.ReviewDepth, counterReview review.CounterReviewStatus, factCheck reviewpost.FactCheckStatus, factCheckKilled int, secondFactCheck reviewpost.SecondFactCheck, archDecisionTags, archDecisionRoots []string, knowledgeMode string, knowledgeInfluenced bool, verdictContext reviewverdict.Context, attemptID pgtype.UUID, counterReviewRecord reviewverdict.CounterReviewRecord) (reviewverdict.Record, error) {
+//
+// header (§26.1 item 1) is what the posted comment's header shows beside
+// the class, persisted onto why_line/shippable_blockers (migrations/000203)
+// -- see Header for what is stored and why a stored class and its stored
+// blockers cannot disagree. Its zero value persists two NULLs, "not
+// recorded".
+func Insert(ctx context.Context, store *postgres.ReviewVerdictStore, repoSettings *postgres.RepoSettingsStore, platformShadow bool, repoFullName string, prNumber int32, headSHA string, sessionID pgtype.UUID, verdict review.Verdict, digest reviewpost.Digest, reviewPath reviewtriage.ReviewDepth, counterReview review.CounterReviewStatus, factCheck reviewpost.FactCheckStatus, factCheckKilled int, secondFactCheck reviewpost.SecondFactCheck, archDecisionTags, archDecisionRoots []string, knowledgeMode string, knowledgeInfluenced bool, verdictContext reviewverdict.Context, attemptID pgtype.UUID, counterReviewRecord reviewverdict.CounterReviewRecord, header Header) (reviewverdict.Record, error) {
 	if headSHA == "" {
 		return reviewverdict.Record{}, fmt.Errorf("reviewverdict: insert: refusing to persist a verdict with no known head sha for %s#%d", repoFullName, prNumber)
 	}
@@ -161,6 +168,11 @@ func Insert(ctx context.Context, store *postgres.ReviewVerdictStore, repoSetting
 	// can store the server's finding as though the reviewer had said it.
 	if counterReview == review.CounterReviewUncorroborated {
 		return reviewverdict.Record{}, fmt.Errorf("reviewverdict: insert: refusing to persist the server-only counter-review state %q as the reviewer's report for %s#%d", counterReview, repoFullName, prNumber)
+	}
+
+	whyLine, blockersJSON, err := header.columns(verdict.Shippable)
+	if err != nil {
+		return reviewverdict.Record{}, fmt.Errorf("reviewverdict: insert: %w for %s#%d", err, repoFullName, prNumber)
 	}
 
 	suppressedInShadow := egressmode.Resolve(ctx, egressmode.Deps{
@@ -254,6 +266,10 @@ func Insert(ctx context.Context, store *postgres.ReviewVerdictStore, repoSetting
 		// for "not recorded" (CounterReviewRecordForGen).
 		CounterReviewPin:     nonEmptyStringPtr(string(counterReviewRecord.Pin)),
 		CounterReviewerModel: nonEmptyStringPtr(counterReviewRecord.Model),
+		// §26.1 item 1: the header beside the class, from header's one
+		// assessment (Header.columns); two NULLs when not recorded.
+		WhyLine:           whyLine,
+		ShippableBlockers: blockersJSON,
 	})
 	if err != nil {
 		return reviewverdict.Record{}, err
@@ -322,4 +338,58 @@ func CounterReviewRecordForGen(sandbox sqlcgen.Sandbox, gen int32) reviewverdict
 		record.Model = *sandbox.CounterReviewerModel
 	}
 	return record
+}
+
+// Header is what a verdict's header shows beside its class (§26.1 item 1),
+// as the verdict endpoint hands it to Insert: the reviewer's why-line, and
+// the ShippableAssessment that computed the class -- the same two values
+// the posted comment renders (reviewpost.RenderVerdictComment's summary and
+// shippable).
+//
+// Insert stores the assessment's blockers, never a list built elsewhere,
+// and refuses an assessment whose class is not the class it stores
+// (verdict.Shippable), so a stored class and its stored blockers come from
+// one computation and cannot disagree: no blockers exactly when the class
+// is auto. The why-line is stored as reviewpost.SanitizeWhyLine gives it.
+//
+// The zero value is "not recorded" and stores two NULLs, what a verdict
+// stored before migrations/000203 reads back as. A why-line with no
+// assessment is refused: the two are written together or not at all.
+type Header struct {
+	// WhyLine is PostReviewVerdictRequest.summary, as the reviewer wrote it.
+	WhyLine string
+	// Assessment is the ShippableAssessment review.ComputeShippable
+	// returned for this verdict (reviewpost.BuildVerdict's second result).
+	Assessment review.ShippableAssessment
+}
+
+// errHeaderWithoutAssessment and errHeaderClassDisagrees are Insert's
+// refusals of a Header that would store a why-line or blockers the stored
+// class does not come with.
+var (
+	errHeaderWithoutAssessment = errors.New("refusing to persist a why-line without the assessment that computed the class")
+	errHeaderClassDisagrees    = errors.New("refusing to persist blockers computed for a different class than the one stored")
+)
+
+// columns returns h's why_line and shippable_blockers values for a row
+// whose stored class is class: two NULLs for the zero Header, and an error
+// when h would store a why-line without blockers or blockers whose
+// assessment computed another class.
+func (h Header) columns(class review.Shippable) (*string, []byte, error) {
+	assessed := h.Assessment.Class()
+	if assessed == "" {
+		if h.WhyLine != "" {
+			return nil, nil, errHeaderWithoutAssessment
+		}
+		return nil, nil, nil
+	}
+	if assessed != class {
+		return nil, nil, fmt.Errorf("%w: the assessment computed %q, the verdict stores %q", errHeaderClassDisagrees, assessed, class)
+	}
+	blockers, err := marshalBlockers(h.Assessment.Blockers())
+	if err != nil {
+		return nil, nil, fmt.Errorf("marshal shippable blockers: %w", err)
+	}
+	whyLine := reviewpost.SanitizeWhyLine(h.WhyLine)
+	return &whyLine, blockers, nil
 }

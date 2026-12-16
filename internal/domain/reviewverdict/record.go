@@ -113,6 +113,12 @@ type Record struct {
 	// atomic-claim idiom is the first real consumer); it only makes the
 	// fact recordable.
 	AttemptID string
+	// Header (§26.1 item 1) is the why-line and the blockers the posted
+	// comment's header shows beside the class, stored by the verdict's own
+	// insert (migrations/000203). Display data: no gate reads it. The zero
+	// value is what a row stored before the migration reads back as, "not
+	// recorded" (ReadoutHeader).
+	Header ReadoutHeader
 }
 
 // Context is the review-context snapshot (§21.1's amendment) a review

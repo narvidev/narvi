@@ -11,10 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
+	"unicode/utf8"
 
+	"github.com/narvidev/narvi/internal/domain/evallive"
 	"github.com/narvidev/narvi/internal/domain/evalscore"
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
+	"github.com/narvidev/narvi/internal/domain/sessionguard"
 )
 
 // Where a recorded set comes from.
@@ -34,7 +38,59 @@ type RecordedSet struct {
 	Source string
 	Stamp  evalscore.Stamp
 	Runs   []RecordedRun
+	// Live is the live run that produced the set: required when Source is
+	// SourceLive, nil on a seed.
+	Live *LiveRun
 }
+
+// LiveWorkflow is the workflow a live set's run id belongs to.
+const LiveWorkflow = "eval-live"
+
+// LiveRun is the live run that produced a recorded set, published in
+// /contracts as BenchLiveRun: which workflow run it was, on which commit,
+// the ceiling it was given, what it spent, why it stopped, and every case
+// of the bench it did not measure, with the reason. Every case of the
+// bench is in the set's runs or in NotMeasured, never both
+// (CheckLiveCoverage); a case not measured leaves no run, so scoring reads
+// it "not run".
+type LiveRun struct {
+	// RunID and RunAttempt are the workflow run's id and attempt, both
+	// positive.
+	RunID      int64
+	RunAttempt int64
+	// Workflow is LiveWorkflow.
+	Workflow string
+	// HeadSHA is the commit the run checked out.
+	HeadSHA string
+	// Ceiling is the spend ceiling the run was given; Spent is what its
+	// steps cost up to the stop, the step that stopped it included;
+	// SpentAfterStop is what the steps already in flight at the stop
+	// cost.
+	Ceiling        sessionguard.MicroUSD
+	Spent          sessionguard.MicroUSD
+	SpentAfterStop sessionguard.MicroUSD
+	// Stopped is why the run stopped before its last case, "" when it
+	// did not: evallive.ReasonCeiling, ReasonUnpriced or
+	// ReasonRunDeadline. A run that stopped lists a case not measured for
+	// that reason, and only a run that stopped for one of them lists a
+	// case not measured for it.
+	Stopped evallive.Reason
+	// NotMeasured lists every case of the bench the run did not measure,
+	// sorted by case id.
+	NotMeasured []NotMeasuredCase
+}
+
+// NotMeasuredCase is one case a live run did not measure, and why.
+type NotMeasuredCase struct {
+	CaseID string
+	Reason evallive.Reason
+	// Note is what the run knows beyond the reason, "" when nothing: the
+	// executor's error, at most MaxLiveNote characters.
+	Note string
+}
+
+// MaxLiveNote is the most characters a not-measured case's note holds.
+const MaxLiveNote = 500
 
 // RecordedRun is one case's recorded run.
 type RecordedRun struct {
@@ -89,6 +145,27 @@ type setJSON struct {
 	Source string          `json:"source"`
 	Stamp  evalscore.Stamp `json:"stamp"`
 	Runs   []runJSON       `json:"runs"`
+	Live   *liveJSON       `json:"live,omitempty"`
+}
+
+// liveJSON is BenchLiveRun. Stopped and NotMeasured are told apart from
+// absent: "" and [] are values a live run writes.
+type liveJSON struct {
+	RunID             int64             `json:"runId"`
+	RunAttempt        int64             `json:"runAttempt"`
+	Workflow          string            `json:"workflow"`
+	HeadSHA           string            `json:"headSha"`
+	CeilingUSD        string            `json:"ceilingUSD"`
+	SpentUSD          string            `json:"spentUSD"`
+	SpentAfterStopUSD string            `json:"spentAfterStopUSD"`
+	Stopped           *string           `json:"stopped"`
+	NotMeasured       []notMeasuredJSON `json:"notMeasured"`
+}
+
+type notMeasuredJSON struct {
+	CaseID string  `json:"caseId"`
+	Reason string  `json:"reason"`
+	Note   *string `json:"note,omitempty"`
 }
 
 type runJSON struct {
@@ -109,6 +186,7 @@ type passesJSON struct {
 var (
 	caseHashPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	headPattern     = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	caseIDPattern   = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 )
 
 // checkRunAgainstStamp refuses a run whose model, effort or
@@ -211,8 +289,165 @@ func LoadRecordedSet(dir string) (RecordedSet, error) {
 			return RecordedSet{}, fmt.Errorf("evalbench: recorded set holds %s/, which no run in %s names", e.Name(), setFile)
 		}
 	}
+	live, err := decodeLive(sj.Source, sj.Live, named)
+	if err != nil {
+		return RecordedSet{}, err
+	}
+	set.Live = live
 	sort.Slice(set.Runs, func(i, j int) bool { return set.Runs[i].CaseID < set.Runs[j].CaseID })
 	return set, nil
+}
+
+// decodeLive reads a set's live block: required on a live set, refused on
+// a seed; its run positive, its workflow LiveWorkflow, its head a full
+// commit id, its ceiling one ParseCeiling accepts, its amounts six-decimal
+// dollars, its stop one that ends a run and consistent with what was
+// spent, and each case it lists once, with a known reason, a note of at
+// most MaxLiveNote characters when it has one, and not among the set's
+// runs (ran); a case not measured for a reason that ends a run only under
+// that stop, and a stop with a case not measured for its reason.
+func decodeLive(source string, lj *liveJSON, ran map[string]bool) (*LiveRun, error) {
+	switch {
+	case source == SourceSeed && lj != nil:
+		return nil, errors.New("evalbench: a seed set carries a live block; only a live run's set has one")
+	case source == SourceLive && lj == nil:
+		return nil, errors.New("evalbench: a live set carries no live block: which run produced it, its ceiling, its spend and the cases it did not measure")
+	case lj == nil:
+		return nil, nil
+	}
+	switch {
+	case lj.RunID < 1 || lj.RunAttempt < 1:
+		return nil, fmt.Errorf("evalbench: live block's run %d, attempt %d; want both positive", lj.RunID, lj.RunAttempt)
+	case lj.Workflow != LiveWorkflow:
+		return nil, fmt.Errorf("evalbench: live block's workflow is %q, want %q", lj.Workflow, LiveWorkflow)
+	case !headPattern.MatchString(lj.HeadSHA):
+		return nil, fmt.Errorf("evalbench: live block's head %q is not a full commit id", lj.HeadSHA)
+	case lj.Stopped == nil:
+		return nil, errors.New("evalbench: live block lacks stopped")
+	case lj.NotMeasured == nil:
+		return nil, errors.New("evalbench: live block lacks notMeasured")
+	}
+	ceiling, err := evallive.ParseCeiling(lj.CeilingUSD)
+	if err != nil {
+		return nil, fmt.Errorf("evalbench: live block's ceiling: %w", err)
+	}
+	if _, err := evallive.ParseUSD(lj.CeilingUSD); err != nil {
+		return nil, fmt.Errorf("evalbench: live block's ceiling: %w", err)
+	}
+	spent, err := evallive.ParseUSD(lj.SpentUSD)
+	if err != nil {
+		return nil, fmt.Errorf("evalbench: live block's spent: %w", err)
+	}
+	after, err := evallive.ParseUSD(lj.SpentAfterStopUSD)
+	if err != nil {
+		return nil, fmt.Errorf("evalbench: live block's spent after the stop: %w", err)
+	}
+	live := &LiveRun{RunID: lj.RunID, RunAttempt: lj.RunAttempt, Workflow: lj.Workflow, HeadSHA: lj.HeadSHA,
+		Ceiling: ceiling.Amount(), Spent: spent, SpentAfterStop: after, Stopped: evallive.Reason(*lj.Stopped), NotMeasured: []NotMeasuredCase{}}
+	if err := checkLiveStop(*live); err != nil {
+		return nil, err
+	}
+	listed := make(map[string]bool, len(lj.NotMeasured))
+	for _, nm := range lj.NotMeasured {
+		reason := evallive.Reason(nm.Reason)
+		switch {
+		case !caseIDPattern.MatchString(nm.CaseID):
+			return nil, fmt.Errorf("evalbench: live block lists case %q, which is no case id", nm.CaseID)
+		case !reason.Known():
+			return nil, fmt.Errorf("evalbench: live block says case %q was not measured for %q, which is no reason", nm.CaseID, nm.Reason)
+		case listed[nm.CaseID]:
+			return nil, fmt.Errorf("evalbench: live block lists case %q twice", nm.CaseID)
+		case ran[nm.CaseID]:
+			return nil, fmt.Errorf("evalbench: case %q is both in the set's runs and among the cases its live run did not measure", nm.CaseID)
+		case nm.Note != nil && (*nm.Note == "" || utf8.RuneCountInString(*nm.Note) > MaxLiveNote):
+			return nil, fmt.Errorf("evalbench: live block's note on case %q is empty or longer than %d characters", nm.CaseID, MaxLiveNote)
+		case reason.Stops() && reason != live.Stopped:
+			return nil, fmt.Errorf("evalbench: live block says case %q was not measured for %q, but the run's stop is %q", nm.CaseID, reason, live.Stopped)
+		}
+		listed[nm.CaseID] = true
+		c := NotMeasuredCase{CaseID: nm.CaseID, Reason: reason}
+		if nm.Note != nil {
+			c.Note = *nm.Note
+		}
+		live.NotMeasured = append(live.NotMeasured, c)
+	}
+	if live.Stopped != "" && !slices.ContainsFunc(live.NotMeasured, func(c NotMeasuredCase) bool { return c.Reason == live.Stopped }) {
+		return nil, fmt.Errorf("evalbench: live block says the run stopped for %q but lists no case not measured for it", live.Stopped)
+	}
+	return live, nil
+}
+
+// checkLiveStop refuses a stop that contradicts the spend: a run that
+// did not stop spent less than its ceiling and nothing after a stop; a
+// run stopped at its ceiling reached it; a run stopped by its deadline
+// spent nothing after a stop, which only the meter makes.
+func checkLiveStop(l LiveRun) error {
+	switch {
+	case l.Stopped != "" && !l.Stopped.Stops():
+		return fmt.Errorf("evalbench: live block's stopped is %q, want \"\", %q, %q or %q", l.Stopped, evallive.ReasonCeiling, evallive.ReasonUnpriced, evallive.ReasonRunDeadline)
+	case (l.Stopped == "" || l.Stopped == evallive.ReasonRunDeadline) && l.SpentAfterStop != 0:
+		return fmt.Errorf("evalbench: live block spent %s after a stop the meter never made", evallive.FormatUSD(l.SpentAfterStop))
+	case l.Stopped == "" && l.Spent >= l.Ceiling:
+		return fmt.Errorf("evalbench: live block spent %s under a ceiling of %s and says the run did not stop", evallive.FormatUSD(l.Spent), evallive.FormatUSD(l.Ceiling))
+	case l.Stopped == evallive.ReasonCeiling && l.Spent < l.Ceiling:
+		return fmt.Errorf("evalbench: live block says the run stopped at its ceiling of %s, having spent %s", evallive.FormatUSD(l.Ceiling), evallive.FormatUSD(l.Spent))
+	}
+	return nil
+}
+
+// encodeLive is decodeLive's inverse; it refuses what decodeLive would.
+func encodeLive(source string, l *LiveRun, ran map[string]bool) (*liveJSON, error) {
+	if l == nil {
+		if _, err := decodeLive(source, nil, ran); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
+	nm := append([]NotMeasuredCase(nil), l.NotMeasured...)
+	sort.Slice(nm, func(i, j int) bool { return nm[i].CaseID < nm[j].CaseID })
+	stopped := string(l.Stopped)
+	lj := &liveJSON{RunID: l.RunID, RunAttempt: l.RunAttempt, Workflow: l.Workflow, HeadSHA: l.HeadSHA,
+		CeilingUSD: evallive.FormatUSD(l.Ceiling), SpentUSD: evallive.FormatUSD(l.Spent), SpentAfterStopUSD: evallive.FormatUSD(l.SpentAfterStop),
+		Stopped: &stopped, NotMeasured: []notMeasuredJSON{}}
+	for _, c := range nm {
+		j := notMeasuredJSON{CaseID: c.CaseID, Reason: string(c.Reason)}
+		if c.Note != "" {
+			j.Note = &c.Note
+		}
+		lj.NotMeasured = append(lj.NotMeasured, j)
+	}
+	if _, err := decodeLive(source, lj, ran); err != nil {
+		return nil, err
+	}
+	return lj, nil
+}
+
+// CheckLiveCoverage refuses a live set in which a case of cases is in
+// neither the set's runs nor its live block's NotMeasured: a live run
+// accounts for every case of the bench it ran on. It is checked when a
+// set is produced, not when one is replayed, since a case added to the
+// bench after the run reads "not run" there.
+func CheckLiveCoverage(set RecordedSet, cases []Case) error {
+	if set.Live == nil {
+		return errors.New("evalbench: the set carries no live block")
+	}
+	accounted := make(map[string]bool, len(set.Runs)+len(set.Live.NotMeasured))
+	for _, r := range set.Runs {
+		accounted[r.CaseID] = true
+	}
+	for _, nm := range set.Live.NotMeasured {
+		accounted[nm.CaseID] = true
+	}
+	var missing []string
+	for _, c := range cases {
+		if !accounted[c.ID] {
+			missing = append(missing, c.ID)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("evalbench: the live set neither ran nor lists as not measured the cases %v", missing)
+	}
+	return nil
 }
 
 // WriteRecordedSet stores set in dir, which must not exist yet: a set is
@@ -243,6 +478,15 @@ func WriteRecordedSet(dir string, set RecordedSet) error {
 		}
 		sj.Runs = append(sj.Runs, rj)
 	}
+	ran := make(map[string]bool, len(runs))
+	for _, r := range runs {
+		ran[r.CaseID] = true
+	}
+	live, err := encodeLive(set.Source, set.Live, ran)
+	if err != nil {
+		return err
+	}
+	sj.Live = live
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("evalbench: create %s: %w", dir, err)
 	}

@@ -1,6 +1,10 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 import { describe, expect, it } from 'vitest'
 
-import { additionCheckReason, additionsCheckLabel, additionsRunSummary, findingSourceBucketLabel, isUnverifiedAddition, sentinelFixLabel, sentinelFixTone, visualQaTone } from '../reviewFormat'
+import { additionCheckReason, additionsCheckLabel, additionsRunSummary, blockerNote, findingSourceBucketLabel, isUnverifiedAddition, sentinelFixLabel, sentinelFixTone, shippableInputLabel, visualQaTone } from '../reviewFormat'
 
 describe('visualQaTone', () => {
   it('maps pass/fail/skip(ped) to the expected tones', () => {
@@ -109,5 +113,37 @@ describe('additionsRunSummary (§26.6)', () => {
     expect(additionsRunSummary({ additionsFactCheck: null, additionsFactCheckKilled: null, additionsCheck: null })).toBe('—')
     expect(additionsRunSummary({})).toBe('—')
     expect(additionsRunSummary(null)).toBe('—')
+  })
+})
+
+// The Code review view names each blocker as the posted comment does
+// (§26.1 item 1): the labels and the uncorroborated note are read from the
+// server's renderer itself, so the two cannot drift apart.
+describe('blocker labels match the posted comment', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..')
+  const shippableGo = readFileSync(path.join(repoRoot, 'internal/domain/review/shippable.go'), 'utf8')
+  const renderGo = readFileSync(path.join(repoRoot, 'internal/domain/reviewpost/rendercomment.go'), 'utf8')
+  const inputs = new Map([...shippableGo.matchAll(/\b(ShippableInput\w+)\s+ShippableInput\s*=\s*"(\w+)"/g)].map((m) => [m[1] ?? '', m[2] ?? '']))
+  const labels = [...renderGo.matchAll(/case review\.(ShippableInput\w+):\s*return "([^"]+)"/g)].map((m) => [inputs.get(m[1] ?? '') ?? '', m[2] ?? ''] as const)
+
+  it('reads every input the server names', () => {
+    expect(inputs.size).toBe(7)
+    expect(labels.length).toBe(inputs.size)
+  })
+
+  it.each(labels)('%s reads %s', (input, label) => {
+    expect(shippableInputLabel(input)).toBe(label)
+  })
+
+  it('shows an input this build does not know as it arrives', () => {
+    expect(shippableInputLabel('a_later_input')).toBe('a_later_input')
+  })
+
+  it('explains an uncorroborated counter-review in the comment\'s words, and nothing else', () => {
+    const goNote = /uncorroboratedCounterReviewNote = " -- ([^"]+)"/.exec(renderGo)?.[1]
+    expect(goNote).toBeDefined()
+    expect(blockerNote('counter_review', 'uncorroborated')).toBe(goNote)
+    expect(blockerNote('counter_review', 'skipped')).toBe('')
+    expect(blockerNote('tests_coverage', 'uncorroborated')).toBe('')
   })
 })
