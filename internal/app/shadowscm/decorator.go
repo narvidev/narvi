@@ -225,6 +225,11 @@ func (d *Decorator) CheckRepoAccess(ctx context.Context, spec ports.CheckRepoAcc
 	return d.live.CheckRepoAccess(ctx, spec)
 }
 
+// RepoPermissions is a read and is forwarded unchanged.
+func (d *Decorator) RepoPermissions(ctx context.Context, spec ports.CheckRepoAccessSpec) (ports.RepoPermissions, error) {
+	return d.live.RepoPermissions(ctx, spec)
+}
+
 // GetFileContent is a read and is forwarded unchanged.
 func (d *Decorator) GetFileContent(ctx context.Context, spec ports.GetFileContentSpec) (string, string, bool, error) {
 	return d.live.GetFileContent(ctx, spec)

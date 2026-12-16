@@ -32,13 +32,13 @@ type ttlEntry[V any] struct {
 }
 
 // ttlCache is a small, generic, mutex-guarded TTL cache. Mirrors
-// internal/app/sessionactor/repoaccesscache.go's own established shape
+// internal/app/repoaccess.Reader's own established shape
 // (opportunistic expired-entry sweep on write, no dedicated background
 // sweeper -- that file's own doc comment: "no generic TTL-cache utility
 // exists anywhere in this repo", confirmed still true immediately before
 // writing this one) with ONE addition that cache doesn't need: fetchedAt
 // is returned back to the caller by get, since §16.2's whole point --
-// unlike repoAccessCache's own pure allow/deny gate -- is SURFACING
+// unlike repoaccess.Reader's own pure allow/deny gate -- is SURFACING
 // staleness to the end user ("as of 2 min ago"), never silently trusting
 // the cache.
 //
@@ -46,7 +46,7 @@ type ttlEntry[V any] struct {
 // this Step caches (ListOpenPRsForUser's own []ports.OpenPR,
 // ResolveCodeOwners' own []ports.Owner) -- a genuinely generic shape is
 // straightforward to write once and reuse, rather than repeating
-// repoAccessCache's own "no existing generic TTL-cache utility" gap a
+// repoaccess.Reader's own "no existing generic TTL-cache utility" gap a
 // second time in the same codebase.
 type ttlCache[K comparable, V any] struct {
 	mu      sync.Mutex
@@ -83,7 +83,7 @@ func (c *ttlCache[K, V]) set(key K, value V, now time.Time, ttl time.Duration) {
 
 // sweepExpiredLocked removes every already-expired entry -- callers must
 // already hold c.mu. Piggybacks on set's own call (which already holds
-// the lock and has a fresh now), mirroring repoAccessCache.
+// the lock and has a fresh now), mirroring repoaccess.Reader.
 // sweepExpiredLocked's own identical precedent exactly.
 func (c *ttlCache[K, V]) sweepExpiredLocked(now time.Time) {
 	for key, entry := range c.entries {
@@ -117,7 +117,7 @@ type branchSHACacheKey struct {
 
 // SCMCache is the §16.2 short-TTL cache wrapping every live SourceControl
 // read the decision-inbox aggregator makes -- constructed once and
-// threaded through Deps, exactly like repoAccessCache is constructed once
+// threaded through Deps, exactly like the repoaccess.Reader is constructed once
 // per Registry and threaded through every Actor (see that file's own doc
 // comment for the identical reasoning: a per-request cache would mean a
 // second concurrent request moments later never benefits from the first

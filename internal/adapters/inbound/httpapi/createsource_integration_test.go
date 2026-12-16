@@ -54,9 +54,21 @@ type createSourceRig struct {
 	userSessions *narvipg.UserSessionStore
 	auditLog     *narvipg.AuditLogStore
 	// handler is the route in the open rollout mode; handlerIn builds it,
-	// over the same stores and registry, in another.
-	handler   http.HandlerFunc
-	handlerIn func(mode platform.RolloutMode) http.HandlerFunc
+	// over the same stores and registry, in another. Both answer every
+	// repository readable by every caller (EveryRepoReadable);
+	// handlerWithAccess builds the route, in the open mode, over the
+	// CallerRepoAccess given (callerrepoaccess_integration_test.go).
+	handler           http.HandlerFunc
+	handlerIn         func(mode platform.RolloutMode) http.HandlerFunc
+	handlerWithAccess func(access CallerRepoAccess) http.HandlerFunc
+
+	// The stores and registry the handlers write through, for a test
+	// that calls CreateSessionCore itself as another creation source does.
+	registry     *sessionactor.Registry
+	turns        *narvipg.TurnStore
+	environments *narvipg.EnvironmentStore
+	repoSettings *narvipg.RepoSettingsStore
+	prSessions   *narvipg.GitHubPRSessionStore
 }
 
 func newCreateSourceRig(t *testing.T) *createSourceRig {
@@ -100,8 +112,12 @@ func newCreateSourceRig(t *testing.T) *createSourceRig {
 	}
 	turns, environments, repoSettings := narvipg.NewTurnStore(pool), narvipg.NewEnvironmentStore(pool), narvipg.NewRepoSettingsStore(pool)
 	r.handlerIn = func(mode platform.RolloutMode) http.HandlerFunc {
-		return CreateSession(pool, r.sessions, turns, environments, r.auditLog, registry, nil, false, mode, repoSettings, prSessions)
+		return CreateSession(pool, r.sessions, turns, environments, r.auditLog, registry, nil, false, mode, repoSettings, prSessions, EveryRepoReadable{})
 	}
+	r.handlerWithAccess = func(access CallerRepoAccess) http.HandlerFunc {
+		return CreateSession(pool, r.sessions, turns, environments, r.auditLog, registry, nil, false, platform.RolloutModeOpen, repoSettings, prSessions, access)
+	}
+	r.registry, r.turns, r.environments, r.repoSettings, r.prSessions = registry, turns, environments, repoSettings, prSessions
 	r.handler = r.handlerIn(platform.RolloutModeOpen)
 	return r
 }

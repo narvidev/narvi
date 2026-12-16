@@ -249,6 +249,12 @@ func (f *fakeSourceControl) CheckRepoAccess(ctx context.Context, spec ports.Chec
 	return !f.denyAllAccess, nil
 }
 
+// RepoPermissions answers as this fake's CheckRepoAccess does, Pull only.
+func (f *fakeSourceControl) RepoPermissions(ctx context.Context, spec ports.CheckRepoAccessSpec) (ports.RepoPermissions, error) {
+	pull, err := f.CheckRepoAccess(ctx, spec)
+	return ports.RepoPermissions{Pull: pull}, err
+}
+
 func (f *fakeSourceControl) accessCallCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -256,6 +256,12 @@ func (f *fakeSCMCacheSourceControl) ResolveContractsFingerprint(context.Context,
 func (f *fakeSCMCacheSourceControl) CheckRepoAccess(context.Context, ports.CheckRepoAccessSpec) (bool, error) {
 	return false, errors.New("fakeSCMCacheSourceControl: CheckRepoAccess not implemented")
 }
+
+// RepoPermissions answers as this fake's CheckRepoAccess does, Pull only.
+func (f *fakeSCMCacheSourceControl) RepoPermissions(ctx context.Context, spec ports.CheckRepoAccessSpec) (ports.RepoPermissions, error) {
+	pull, err := f.CheckRepoAccess(ctx, spec)
+	return ports.RepoPermissions{Pull: pull}, err
+}
 func (f *fakeSCMCacheSourceControl) GetFileContent(context.Context, ports.GetFileContentSpec) (string, string, bool, error) {
 	return "", "", false, errors.New("fakeSCMCacheSourceControl: GetFileContent not implemented")
 }

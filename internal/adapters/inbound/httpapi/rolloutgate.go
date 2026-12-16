@@ -103,21 +103,38 @@ func recordRolloutRefusal(ctx context.Context, spawnSource string) {
 // its own fail-closed "not admitted" fact, never distinguishing the two
 // beyond its own log line.
 //
-// Shared by BOTH of this package's repo-keyed session-creation gates --
-// checkRolloutGate (§32.3, this file) and ResolveRepoEntitlement
-// (§31.4, repoentitlementgate.go) -- exactly one implementation of this
-// check in the package, not two independently-maintained copies (mirrors
+// Shared by every repo-keyed session-creation gate of this package --
+// checkRolloutGate (§32.3, this file), ResolveRepoEntitlement (§31.4,
+// repoentitlementgate.go) and authorizeCallerRepos
+// (callerrepoaccess.go), which reads the same owner and repo through
+// resolveTrustedOwnerRepo below -- exactly one implementation of this
+// check in the package, not independently-maintained copies (mirrors
 // resolveKnownRepo's own identical "exactly one implementation" value,
 // reposettings.go).
 func resolveTrustedRepoFullName(rawURL string) (fullName string, ok bool) {
-	if err := reposource.CheckRepoHost(rawURL, ports.SupportedSourceControlHosts()...); err != nil {
-		return "", false
-	}
-	owner, repo, err := reposource.ParseOwnerRepo(rawURL)
-	if err != nil {
+	owner, repo, ok := resolveTrustedOwnerRepo(rawURL)
+	if !ok {
 		return "", false
 	}
 	return owner + "/" + repo, true
+}
+
+// resolveTrustedOwnerRepo is resolveTrustedRepoFullName's parse, its two
+// halves kept apart: the owner and repository a session's clone URL
+// names, read only when that URL names a trusted host. The access check
+// of POST /api/sessions asks the code host about exactly this owner and
+// repo, and the entitlement and rollout gates key on exactly their join,
+// so the repository checked on GitHub, the one checked as known, and the
+// one the sandbox clones (the same URL) are one.
+func resolveTrustedOwnerRepo(rawURL string) (owner, repo string, ok bool) {
+	if err := reposource.CheckRepoHost(rawURL, ports.SupportedSourceControlHosts()...); err != nil {
+		return "", "", false
+	}
+	owner, repo, err := reposource.ParseOwnerRepo(rawURL)
+	if err != nil {
+		return "", "", false
+	}
+	return owner, repo, true
 }
 
 // checkRolloutGate is §32's own primary gate. mode is platform.Config.

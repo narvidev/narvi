@@ -104,6 +104,54 @@ app's `narvi_create_session` call, which reaches this same route (see
 [mcp.md](mcp.md)); the server decides that from how the request was
 authorized, never from the body.
 
+Every repository in `repos` must be readable with your own GitHub
+account, and one this deployment knows and has not revoked. Your account
+is what pushes the session's branch and opens its pull request, so a
+session it cannot read could not deliver. Reading is enough: push access
+is not required (GitHub itself refuses a push your account may not make).
+This is checked when the session is created, not again when you send it
+a turn. No refusal creates a session. In the order the server checks:
+
+1. The request's shape, before GitHub is asked anything: `400` naming the
+   field for a malformed name, URL or branch; `400` `repos[j].name:
+   duplicates repos[i].name` for two repositories with the same checkout
+   `name`; `400` `repos[i].url: ...` for a repository on `github.com`
+   whose owner or name GitHub could not hold (an owner is 1 to 39
+   letters, digits, hyphens or underscores; a name is 1 to 100 letters,
+   digits, dots, hyphens or underscores, and neither `.` nor `..`; the
+   path holds no percent-encoded character).
+2. Your GitHub account, once, if there is a repository to ask GitHub
+   about (a repository on `github.com` before the first URL that names
+   none): `403` `starting a session on a repository needs a GitHub
+   account linked to you; sign in with GitHub to link one, then retry`
+   when no GitHub account with a usable token is linked to you.
+3. Each repository in request order, the first refusal answering (a
+   repository named twice is asked about once):
+   - a URL that names no repository on `github.com` is not asked about:
+     it is refused with `403` `repository not entitled: <url>` (step 4),
+     and the repositories after it are not checked here;
+   - `403` `GitHub refused your authorization; sign in with GitHub
+     again` -- GitHub refused your stored token;
+   - `403` `repository not available to you: owner/repo` -- your GitHub
+     account cannot read it, whether this deployment knows the repository
+     or not;
+   - `503` `could not check your access to owner/repo on GitHub; nothing
+     was created` -- GitHub did not answer in time, limited your
+     requests, answered something that says nothing about the
+     repository, or has been failing for this deployment in the last
+     two minutes, or checking every repository took longer than 45
+     seconds; retry later.
+4. Then, for the repositories you can read: `403` `repository not
+   entitled: owner/repo` when this deployment does not know one yet (it
+   knows a repository once the bot has been mentioned on one of its pull
+   requests), or `403` `repository entitlement revoked by an
+   administrator: owner/repo`.
+
+GitHub's answer about your access to a repository is kept for up to 10
+minutes, so access you have just been given or lost on GitHub can take
+that long to show here. A retry with an `idempotencyKey` you already used
+answers from the session it created, without checking again.
+
 An optional `runtime` names the agent runtime the session runs on, for
 good (`opencode` or `pi`). Leaving it out, or naming the deployment's
 default, uses the default. Naming another runtime is an admin's act: any

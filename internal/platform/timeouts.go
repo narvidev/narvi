@@ -2367,44 +2367,75 @@ type Timeouts struct {
 	// defaults, not wired into a fake invariant link.
 
 	// RepoAccessCheckTimeout bounds a single internal/app/ports.
-	// SourceControl.CheckRepoAccess call (app/sessionactor's own
-	// resolveAndSetImage, imageresolve.go) -- one real outbound GitHub
-	// repo-info GET per repo, called once per repo IN A LOOP (unless
-	// already cache-hit, see RepoAccessCacheTTL below), each bounded
-	// individually so one slow/hanging repo can't stall the others
-	// indefinitely. Not specified in the plan; chosen as 10s, matching
+	// SourceControl.RepoPermissions call made by internal/app/repoaccess's
+	// Reader -- one outbound GitHub repo-info GET with a person's own token,
+	// asking what their account may do on one repository. Its two callers
+	// share that one Reader: the warm-boot image gate (app/sessionactor's
+	// resolveAndSetImage, imageresolve.go), once per repository of a spawn
+	// in a loop, and POST /api/sessions (httpapi's authorizeCallerRepos),
+	// once per repository a new session names, while the request waits.
+	// Each call is bounded individually (unless already cache-hit, see
+	// RepoAccessCacheTTL below) so one slow repository cannot stall the
+	// others. A question GitHub does not answer within it is no answer: the
+	// warm boot falls back to the base image and the create answers 503.
+	// Not specified in the plan; chosen as 10s, matching
 	// RepoSHAResolutionTimeout/ContractsFingerprintResolutionTimeout's own
 	// identical "lightweight call, not a large data transfer" reasoning --
 	// this is the exact same shape of call (one bounded outbound GitHub
-	// GET), just answering a different question.
+	// GET), just answering a different question. Validate requires it
+	// positive: at zero, every question would fail before it is asked, so
+	// every create would answer 503.
 	RepoAccessCheckTimeout time.Duration
 
-	// RepoAccessCacheTTL is how long a CheckRepoAccess verdict (positive OR
-	// negative) is trusted before this gate re-checks it live, keyed per
-	// (session creator, repo) -- required to keep this new gate off the
-	// steady-state hot path (§19.1/§19.2) deliberately built:
-	// unlike RepoSHAResolutionTimeout's own SHA resolution (drift-
+	// RepoAccessCacheTTL is how long internal/app/repoaccess's Reader
+	// trusts a definitive answer (readable, with its push permission, or
+	// not readable) about one (person, repository) before asking GitHub
+	// again -- required to keep the warm-boot gate off the steady-state hot
+	// path (§19.1/§19.2) and to spare POST /api/sessions a GitHub call per
+	// create: unlike RepoSHAResolutionTimeout's own SHA resolution (drift-
 	// sensitive, never cacheable -- §19.2's whole rationale for removing
 	// it from the spawn path), repo ACCESS changes rarely, so it is safe
 	// to cache with an ordinary TTL. Not specified in the plan; chosen as
 	// 10 minutes, matching ImageRefreshCheckInterval's own identical
-	// "acceptable staleness for an infrequently-changing, non-correctness-
-	// critical-at-this-grain fact" reasoning (§19.2) -- a revoked user
-	// keeps working for at most this long before their next spawn/restore
-	// re-checks and denies, which is an acceptable staleness window for an
-	// access grant that the platform's own upstream SCM (GitHub) is the
-	// one enforcing in the first place.
+	// "acceptable staleness for an infrequently-changing fact" reasoning
+	// (§19.2): an access removed on GitHub reaches both the next spawn or
+	// restore and the next session create at most this long later. An
+	// answer that is no answer (a timeout, a 5xx, a rate limit, a refused
+	// token) is never cached. Validate requires it positive: at zero
+	// nothing would ever be cached.
 	RepoAccessCacheTTL time.Duration
 
+	// SessionCreateRepoAccessDeadline bounds the whole check POST
+	// /api/sessions makes that the caller's own GitHub account can read
+	// every repository a new session names (httpapi's
+	// authorizeCallerRepos): one question per distinct repository, in
+	// series, each within RepoAccessCheckTimeout, all within this. A check
+	// that has not finished by then answers 503 for the repository it had
+	// reached, and nothing is written. The request's own size (the 1 MiB
+	// body) is the only bound on how many repositories one create names, so
+	// this is what bounds the time one create can spend asking GitHub. Not
+	// specified in the plan; chosen as 45s. Validate requires it positive
+	// and at least RepoAccessCheckTimeout plus MinTimeoutMargin (10s + 30s
+	// = 40s as shipped), so one question can always finish within it; 45s
+	// is that floor with 5s to spare, and far above what a create naming a
+	// handful of repositories takes.
+	SessionCreateRepoAccessDeadline time.Duration
+
 	// RepoAccessCheckBreakerWindow bounds the sliding window
-	// repoAccessCache's own small in-memory circuit breaker (app/
-	// sessionactor's repoaccesscache.go) counts consecutive INDETERMINATE
-	// CheckRepoAccess failures within, before it trips and short-circuits
-	// every further repo-access check straight to a deny -- WITHOUT
-	// calling CheckRepoAccess again -- for the rest of this window.
-	// Audit-remediation addition (correctness-availability, finding #5):
-	// an indeterminate SCM failure (network/timeout/5xx, or a rate-limited
-	// 403 -- see githubapi.isRateLimitedResponse) is deliberately never
+	// internal/app/repoaccess's Reader's own small in-memory circuit
+	// breaker counts consecutive failures of the code host within -- only
+	// the code host's own failures on the warm-boot image gate's questions
+	// count: unreachable, a transport failure, RepoAccessCheckTimeout
+	// passing while the gate still waits, a 5xx; never a rate limit, a
+	// refused token, another 4xx, a caller that stopped waiting, or
+	// anything a session create's question draws (a create reads the
+	// breaker and records nothing on it) -- before it trips and
+	// short-circuits every further
+	// repo-access question that misses the cache straight to "no answer"
+	// -- WITHOUT calling GitHub again -- for the rest of this window: the
+	// warm boot falls back to the base image, and a session create answers
+	// 503. Audit-remediation addition (correctness-availability, finding
+	// #5): an indeterminate SCM failure is deliberately never
 	// CACHED (RepoAccessCacheTTL above governs only genuine, definitive
 	// verdicts), which on its own means a SUSTAINED outage/rate-limit
 	// event would otherwise make EVERY subsequent spawn, for EVERY session
@@ -5066,10 +5097,11 @@ func DefaultTimeouts() Timeouts {
 
 		ImageRefreshCheckInterval: 10 * time.Minute, // §19.2, explicit ("propose 10 min")
 
-		RepoAccessCheckTimeout:       10 * time.Second, // not specified; chosen, matches RepoSHAResolutionTimeout/ContractsFingerprintResolutionTimeout's own "lightweight call" reasoning
-		RepoAccessCacheTTL:           10 * time.Minute, // not specified; chosen, matches ImageRefreshCheckInterval's own "acceptable staleness" reasoning
-		RepoAccessCheckBreakerWindow: 2 * time.Minute,  // not specified (fix postdates the plan); chosen, short enough to retry a resolved outage promptly
-		ImageRefreshClaimStaleAfter:  30 * time.Minute, // audit-remediation batch B2; not specified, chosen -- matches ImageBuildBackoffMax's own exact value/reasoning (see field doc comment)
+		RepoAccessCheckTimeout:          10 * time.Second, // not specified; chosen, matches RepoSHAResolutionTimeout/ContractsFingerprintResolutionTimeout's own "lightweight call" reasoning
+		RepoAccessCacheTTL:              10 * time.Minute, // not specified; chosen, matches ImageRefreshCheckInterval's own "acceptable staleness" reasoning
+		SessionCreateRepoAccessDeadline: 45 * time.Second, // not specified; chosen, 5s above Validate's floor of RepoAccessCheckTimeout plus MinTimeoutMargin (40s), see the field's doc comment
+		RepoAccessCheckBreakerWindow:    2 * time.Minute,  // not specified (fix postdates the plan); chosen, short enough to retry a resolved outage promptly
+		ImageRefreshClaimStaleAfter:     30 * time.Minute, // audit-remediation batch B2; not specified, chosen -- matches ImageBuildBackoffMax's own exact value/reasoning (see field doc comment)
 
 		OTelShutdownTimeout: 10 * time.Second, // audit-remediation batch B7; not specified, chosen -- matches ShutdownGracePeriod/ProcessStopGracePeriod's own precedent
 
@@ -5508,6 +5540,19 @@ func (t Timeouts) Validate() error {
 		"GitHubAppIDCacheTTL", t.GitHubAppIDCacheTTL, "AutoMergePumpInterval", t.AutoMergePumpInterval)
 	mustBePositive("CircuitBreakerWindow", t.CircuitBreakerWindow)
 	mustBePositive("RepoAccessCheckBreakerWindow", t.RepoAccessCheckBreakerWindow)
+	// POST /api/sessions asks GitHub within RepoAccessCheckTimeout while
+	// the request waits, and trusts an answer for RepoAccessCacheTTL: a
+	// zero bound would answer every create 503, a zero TTL would ask
+	// GitHub on every create and every spawn. See each field's own doc
+	// comment.
+	mustBePositive("RepoAccessCheckTimeout", t.RepoAccessCheckTimeout)
+	mustBePositive("RepoAccessCacheTTL", t.RepoAccessCacheTTL)
+	// The whole check of one create: a zero deadline would answer every
+	// create 503, one no longer than a single question could cut the first
+	// question short. See SessionCreateRepoAccessDeadline's own doc comment.
+	mustBePositive("SessionCreateRepoAccessDeadline", t.SessionCreateRepoAccessDeadline)
+	check("SessionCreateRepoAccessDeadline > RepoAccessCheckTimeout",
+		"SessionCreateRepoAccessDeadline", t.SessionCreateRepoAccessDeadline, "RepoAccessCheckTimeout", t.RepoAccessCheckTimeout)
 
 	// §3.3's stop: a zero grace cancels every stopped turn in flight at the
 	// stop timer's first fire, before the sandbox has heard of the stop,

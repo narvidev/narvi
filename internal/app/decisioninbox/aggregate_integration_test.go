@@ -385,6 +385,12 @@ func (f *fakeDecisionInboxSourceControl) ResolveContractsFingerprint(context.Con
 func (f *fakeDecisionInboxSourceControl) CheckRepoAccess(context.Context, ports.CheckRepoAccessSpec) (bool, error) {
 	return false, errors.New("fakeDecisionInboxSourceControl: CheckRepoAccess not implemented")
 }
+
+// RepoPermissions answers as this fake's CheckRepoAccess does, Pull only.
+func (f *fakeDecisionInboxSourceControl) RepoPermissions(ctx context.Context, spec ports.CheckRepoAccessSpec) (ports.RepoPermissions, error) {
+	pull, err := f.CheckRepoAccess(ctx, spec)
+	return ports.RepoPermissions{Pull: pull}, err
+}
 func (f *fakeDecisionInboxSourceControl) GetFileContent(context.Context, ports.GetFileContentSpec) (string, string, bool, error) {
 	return "", "", false, errors.New("fakeDecisionInboxSourceControl: GetFileContent not implemented")
 }
