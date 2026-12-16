@@ -8,9 +8,10 @@ import (
 // This file reads what a running `opencode serve` applies, rather than
 // what a configuration file asked for: every agent's effective permission
 // rules (GET /agent, the endpoint this package's real-binary tests
-// already decode, reviewsubagents_realbinary_test.go) and every MCP
-// server it configured, with its status (GET /mcp). The review bench's
-// live run reads both after the runtime boots and before any prompt, and
+// already decode, reviewsubagents_realbinary_test.go), every MCP server it
+// configured, with its status (GET /mcp), and the project root it resolved
+// (GET /path). The review bench's live run reads all three after the
+// runtime boots and before any prompt, and
 // refuses a case whose runtime is not read-only (internal/evalbench/
 // opencodelive's profile check): the profile is proven on the binary, per
 // case, not assumed from the file the bench wrote.
@@ -58,4 +59,23 @@ func (a *Adapter) MCPServers(ctx context.Context) (map[string]MCPServerStatus, e
 		return nil, err
 	}
 	return servers, nil
+}
+
+// RuntimePaths are the paths a running server resolved at boot: its
+// working directory, and its project's root (worktree), the directory a
+// path must be under to be inside the project. A path outside the root
+// needs the external_directory permission.
+type RuntimePaths struct {
+	Directory string `json:"directory"`
+	Worktree  string `json:"worktree"`
+}
+
+// Paths returns the running server's working directory and project root
+// (GET /path).
+func (a *Adapter) Paths(ctx context.Context) (RuntimePaths, error) {
+	var p RuntimePaths
+	if err := a.doJSON(ctx, http.MethodGet, "/path", nil, &p); err != nil {
+		return RuntimePaths{}, err
+	}
+	return p, nil
 }

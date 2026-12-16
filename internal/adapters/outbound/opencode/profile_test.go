@@ -8,14 +8,19 @@ import (
 	"testing"
 )
 
-// TestAgentsAndMCPServers decodes GET /agent and GET /mcp as the running
-// server answers them, and reports a server that answers neither.
-func TestAgentsAndMCPServers(t *testing.T) {
+// TestAgentsMCPServersAndPaths decodes GET /agent, GET /mcp and GET
+// /path as the running server answers them, and reports a server that
+// answers none of them.
+func TestAgentsMCPServersAndPaths(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /agent", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`[{"name":"build","mode":"primary","native":true,"options":{},"permission":[` +
 			`{"permission":"*","pattern":"*","action":"allow"},{"permission":"bash","pattern":"*","action":"deny"}]}]`))
+	})
+	mux.HandleFunc("GET /path", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"home":"/h","state":"/s","config":"/c","worktree":"/w","directory":"/w/d"}`))
 	})
 	mux.HandleFunc("GET /mcp", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -45,6 +50,11 @@ func TestAgentsAndMCPServers(t *testing.T) {
 		t.Errorf("MCPServers() = %+v, want %+v", servers, wantServers)
 	}
 
+	paths, err := a.Paths(context.Background())
+	if err != nil || paths != (RuntimePaths{Directory: "/w/d", Worktree: "/w"}) {
+		t.Errorf("Paths() = %+v, %v", paths, err)
+	}
+
 	gone := httptest.NewServer(http.NotFoundHandler())
 	defer gone.Close()
 	b := New(gone.URL, testSSEInactivityTimeout, testReconnectInterval, testRequestTimeout, testSummarizeTimeout, testTransientRetryBackoff, testRuntimeVersion, testSandboxID)
@@ -54,5 +64,8 @@ func TestAgentsAndMCPServers(t *testing.T) {
 	}
 	if _, err := b.MCPServers(context.Background()); err == nil {
 		t.Error("MCPServers() on a server without the route succeeded")
+	}
+	if _, err := b.Paths(context.Background()); err == nil {
+		t.Error("Paths() on a server without the route succeeded")
 	}
 }
