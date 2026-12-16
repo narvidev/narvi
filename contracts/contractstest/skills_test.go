@@ -125,12 +125,14 @@ func TestBenchReportRoundTrip(t *testing.T) {
 // no reason, and a field it does not define.
 func TestBenchLiveRunRoundTrip(t *testing.T) {
 	sch := compileSchema(t, restDTOsSchemaPath, "#/$defs/BenchLiveRun")
+	note := "after its first model step, with no verdict posted: the event stream broke"
 	block := restdtos.BenchLiveRun{
 		RunId: 12345678901, RunAttempt: 2, Workflow: restdtos.BenchLiveRunWorkflowEvalLive, HeadSha: strings.Repeat("ab", 20),
 		CeilingUSD: "10.000000", SpentUSD: "10.400000", SpentAfterStopUSD: "0.400000", Stopped: restdtos.BenchLiveRunStoppedCeiling,
 		NotMeasured: []restdtos.BenchLiveRunNotMeasuredElem{
 			{CaseId: "events-first-frame-wins", Reason: restdtos.BenchLiveRunNotMeasuredElemReasonCeiling},
 			{CaseId: "plan-schema-gap", Reason: restdtos.BenchLiveRunNotMeasuredElemReasonNotReached},
+			{CaseId: "sandbox-retry", Reason: restdtos.BenchLiveRunNotMeasuredElemReasonExecutorFailed, Note: &note},
 		},
 	}
 	roundTrip(t, sch, block)
@@ -175,6 +177,9 @@ func TestBenchLiveRunRoundTrip(t *testing.T) {
 		{"a reason outside the enum", "notMeasured", []any{map[string]any{"caseId": "a", "reason": "skipped"}}},
 		{"a case with no reason", "notMeasured", []any{map[string]any{"caseId": "a"}}},
 		{"a case id with a space", "notMeasured", []any{map[string]any{"caseId": "a case", "reason": "ceiling"}}},
+		{"an empty note", "notMeasured", []any{map[string]any{"caseId": "a", "reason": "executor_failed", "note": ""}}},
+		{"a note over 500 characters", "notMeasured", []any{map[string]any{"caseId": "a", "reason": "executor_failed", "note": strings.Repeat("é", 501)}}},
+		{"a note that is not text", "notMeasured", []any{map[string]any{"caseId": "a", "reason": "executor_failed", "note": 7}}},
 		{"another field", "costUSD", "1.000000"},
 		{"no stopped", "stopped", nil},
 		{"no notMeasured", "notMeasured", nil},

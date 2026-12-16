@@ -168,6 +168,14 @@ func TestMeter(t *testing.T) {
 			wantFinalState: evallive.StopUnpriced,
 		},
 		{
+			name: "an unpriced step after a stop at the ceiling keeps the ceiling", ceiling: "1",
+			charges:        []charge{{1, 1, usd(1)}, {1, 1, nil}, {1, 1, usd(0.1)}},
+			wantDecisions:  []evallive.Decision{evallive.StopCeiling, evallive.StopCeiling, evallive.StopCeiling},
+			wantSpent:      1_000_000,
+			wantAfterStop:  100_000,
+			wantFinalState: evallive.StopCeiling,
+		},
+		{
 			name: "a huge cost saturates", ceiling: "25",
 			charges:        []charge{{1, 1, usd(1e300)}, {1, 1, usd(math.Inf(1))}},
 			wantDecisions:  []evallive.Decision{evallive.StopCeiling, evallive.StopCeiling},

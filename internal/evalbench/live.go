@@ -3,6 +3,7 @@ package evalbench
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
@@ -54,9 +56,10 @@ type Execution struct {
 	Verdict []byte
 	// Passes are the review passes' outputs.
 	Passes []PassOutput
-	// Started is true once a model step happened: an error before it
-	// leaves the case not measured (executor_failed), an error after it
-	// does not.
+	// Started is true once a model step happened. The frame also reads a
+	// case as started once it charged a step for it, whatever Started
+	// says. A case that did not start is not measured (executor_failed),
+	// with or without an error.
 	Started bool
 }
 
@@ -84,9 +87,13 @@ type Executor interface {
 	// Execute runs item, charging every step to meter, and returns when
 	// the item's turn has ended and nothing it started still runs. On
 	// ctx's end (a stop, the item's deadline, the run's), it stops the
-	// runtime and returns what was posted so far. An error wrapping
-	// ErrRuntimeConfig means the case was not run because its head holds
-	// the runtime's own configuration.
+	// runtime and returns what was posted so far, with ctx's error or
+	// none. An error wrapping ErrRuntimeConfig means the case was not run
+	// because its head holds the runtime's own configuration. Any other
+	// error is a failure of the bench, not of the reviewer: the case is
+	// not measured (executor_failed), unless it started and either reached
+	// its own deadline or posted a verdict, which keeps it measured with
+	// what it posted.
 	Execute(ctx context.Context, item LiveItem, meter StepMeter) (Execution, error)
 }
 
@@ -131,6 +138,11 @@ type LiveOptions struct {
 	// CaseDeadline bounds each item (production's TurnDeadline).
 	RunDeadline  time.Duration
 	CaseDeadline time.Duration
+
+	// beforeItem, when set, runs before the run decides whether an item
+	// starts, given the run's context: a test's way to let the run's
+	// deadline pass between two items.
+	beforeItem func(runCtx context.Context, caseID string)
 }
 
 // LiveResult is a live run's outcome: the replay of the set it produced,
@@ -149,6 +161,8 @@ type liveRequest struct {
 	selected map[string]bool
 	current  CurrentValues
 	executor Executor
+	// secrets are the executor's credentials, the empty ones dropped.
+	secrets [][]byte
 }
 
 // prepareLive validates opts, in the order a person fixes them: the
@@ -202,7 +216,8 @@ func prepareLive(opts LiveOptions) (liveRequest, error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return liveRequest{}, fmt.Errorf("evalbench: stat %s: %w", opts.Out, err)
 	}
-	return liveRequest{opts: opts, ceiling: ceiling, cases: cases, selected: selected, current: current, executor: executor}, nil
+	return liveRequest{opts: opts, ceiling: ceiling, cases: cases, selected: selected, current: current, executor: executor,
+		secrets: nonEmpty(executor.Secrets())}, nil
 }
 
 // selectCases returns the ids a run executes: every case when ids is
@@ -247,16 +262,20 @@ func liveItems(cases []Case, selected map[string]bool, current CurrentValues) []
 // liveMeter is the run's meter as executors see it: one meter under a
 // mutex, holding the cancel function of the item in flight, so a charge
 // from a runtime's event goroutine that stops the run cancels the item at
-// once.
+// once, and counting the steps charged for that item.
 type liveMeter struct {
-	mu     sync.Mutex
-	meter  *evallive.Meter
-	cancel context.CancelFunc
+	mu      sync.Mutex
+	meter   *evallive.Meter
+	cancel  context.CancelFunc
+	charged int
 }
 
 func (lm *liveMeter) Charge(input, output int, usd *float64) evallive.Decision {
 	lm.mu.Lock()
 	defer lm.mu.Unlock()
+	if lm.cancel != nil {
+		lm.charged++
+	}
 	d := lm.meter.Charge(input, output, usd)
 	if d != evallive.Continue && lm.cancel != nil {
 		lm.cancel()
@@ -264,11 +283,21 @@ func (lm *liveMeter) Charge(input, output int, usd *float64) evallive.Decision {
 	return d
 }
 
-// arm sets the cancel function of the item in flight; nil clears it.
+// arm makes cancel the item in flight's and starts counting its steps.
 func (lm *liveMeter) arm(cancel context.CancelFunc) {
 	lm.mu.Lock()
 	defer lm.mu.Unlock()
-	lm.cancel = cancel
+	lm.cancel, lm.charged = cancel, 0
+}
+
+// disarm clears the item in flight and returns how many steps were
+// charged for it.
+func (lm *liveMeter) disarm() int {
+	lm.mu.Lock()
+	defer lm.mu.Unlock()
+	charged := lm.charged
+	lm.cancel, lm.charged = nil, 0
+	return charged
 }
 
 func (lm *liveMeter) stop() evallive.Decision {
@@ -290,7 +319,10 @@ func (lm *liveMeter) exhausted() bool {
 	return lm.stop() != evallive.Continue
 }
 
-// liveOutcome is what executing the items produced.
+// liveOutcome is what executing the items produced. notes says, by case
+// id, what the run knows of a case beyond its outcome: the executor's
+// error, a turn that reached the case deadline. A case not measured
+// carries its note in the set's live block, a measured one in the report.
 type liveOutcome struct {
 	runs        []RecordedRun
 	notMeasured map[string]evallive.Reason
@@ -310,11 +342,13 @@ func executeLive(ctx context.Context, req liveRequest, lm *liveMeter) (liveOutco
 			out.notMeasured[c.ID] = evallive.ReasonNotSelected
 		}
 	}
-	secrets := nonEmpty(req.executor.Secrets())
 	runCtx, cancelRun := context.WithTimeout(ctx, req.opts.RunDeadline)
 	defer cancelRun()
 	for _, item := range liveItems(req.cases, req.selected, req.current) {
 		id := item.Case.ID
+		if req.opts.beforeItem != nil {
+			req.opts.beforeItem(runCtx, id)
+		}
 		switch {
 		case ctx.Err() != nil:
 			return liveOutcome{}, fmt.Errorf("evalbench: the live run was interrupted: %w", ctx.Err())
@@ -330,15 +364,22 @@ func executeLive(ctx context.Context, req liveRequest, lm *liveMeter) (liveOutco
 		lm.arm(cancelCase)
 		exec, execErr := req.executor.Execute(caseCtx, item, lm)
 		caseErr := caseCtx.Err()
-		lm.arm(nil)
+		charged := lm.disarm()
 		cancelCase()
 		// The item ended with its context: cut by the run's deadline, or
 		// by its own.
 		cutByRun := caseErr != nil && runCtx.Err() != nil
 		caseDeadline := errors.Is(caseErr, context.DeadlineExceeded) && !cutByRun
+		started := exec.Started || charged > 0
 		errText := ""
 		if execErr != nil {
 			errText = execErr.Error()
+		}
+		// A credential in any output fails the run, whatever else the case
+		// reads; a case that leaked keeps no note.
+		leaked := leaks(req.secrets, exec, errText)
+		if leaked {
+			out.credential = true
 		}
 		switch d := lm.stop(); {
 		case ctx.Err() != nil:
@@ -348,27 +389,53 @@ func executeLive(ctx context.Context, req liveRequest, lm *liveMeter) (liveOutco
 		case cutByRun:
 			out.deadline = true
 			out.notMeasured[id] = evallive.ReasonRunDeadline
-		case leaks(secrets, exec, errText):
-			out.credential = true
+		case leaked:
 			out.notMeasured[id] = evallive.ReasonCredential
 		case errors.Is(execErr, ErrRuntimeConfig):
 			out.notMeasured[id] = evallive.ReasonRuntimeConfig
-			out.notes[id] = errText
-		case execErr != nil && !exec.Started:
+			out.notes[id] = liveNote(errText)
+		case !started:
 			out.notMeasured[id] = evallive.ReasonExecutorFailed
-			out.notes[id] = errText
-		default:
 			switch {
+			case caseDeadline && (execErr == nil || errors.Is(execErr, context.DeadlineExceeded)):
+				out.notes[id] = "no model step before the case deadline"
 			case execErr != nil:
-				out.notes[id] = "measured with what it posted; the executor failed after the first model step: " + errText
-			case caseDeadline:
-				out.notes[id] = "measured with what it posted; its turn reached the case deadline"
+				out.notes[id] = liveNote("before its first model step: " + errText)
+			default:
+				out.notes[id] = "the executor ended the case with no model step"
 			}
-			out.runs = append(out.runs, RecordedRun{CaseID: id, CaseHash: CaseHash(item.Case), Head: item.Case.Head, ReviewDepth: item.Depth,
-				Model: item.Model, Effort: item.Effort, CounterReviewerModel: item.CounterReviewer, Verdict: exec.Verdict, Passes: exec.Passes})
+		case caseDeadline:
+			// The reviewer's own failure, as production's TurnDeadline
+			// makes it: measured with what it posted, whatever the
+			// executor returned.
+			out.notes[id] = "measured with what it posted; its turn reached the case deadline"
+			out.runs = append(out.runs, liveRun(item, exec))
+		case execErr != nil && exec.Verdict == nil:
+			out.notMeasured[id] = evallive.ReasonExecutorFailed
+			out.notes[id] = liveNote("after its first model step, with no verdict posted: " + errText)
+		default:
+			if execErr != nil {
+				out.notes[id] = liveNote("measured with the verdict it posted; the executor failed after it: " + errText)
+			}
+			out.runs = append(out.runs, liveRun(item, exec))
 		}
 	}
 	return out, nil
+}
+
+// liveRun is the recorded run of an item measured with what it posted.
+func liveRun(item LiveItem, exec Execution) RecordedRun {
+	return RecordedRun{CaseID: item.Case.ID, CaseHash: CaseHash(item.Case), Head: item.Case.Head, ReviewDepth: item.Depth,
+		Model: item.Model, Effort: item.Effort, CounterReviewerModel: item.CounterReviewer, Verdict: exec.Verdict, Passes: exec.Passes}
+}
+
+// liveNote keeps a note to MaxLiveNote characters, the most a set's live
+// block holds.
+func liveNote(s string) string {
+	if utf8.RuneCountInString(s) <= MaxLiveNote {
+		return s
+	}
+	return string([]rune(s)[:MaxLiveNote-3]) + "..."
 }
 
 // nonEmpty drops empty secrets, which every output contains.
@@ -383,12 +450,19 @@ func nonEmpty(secrets [][]byte) [][]byte {
 }
 
 // leaks reports whether any of a case's outputs (its verdict, its passes'
-// names and outputs, the executor's error) holds a secret's bytes.
+// names and outputs, the executor's error) holds a secret's bytes, as
+// written or, for an output that is JSON, in any string it decodes to: a
+// key escaped as sk-... is the key once a reader decodes it.
 func leaks(secrets [][]byte, exec Execution, errText string) bool {
 	outputs := [][]byte{exec.Verdict, []byte(errText)}
 	for _, p := range exec.Passes {
 		outputs = append(outputs, []byte(p.Name), []byte(p.Output))
 	}
+	var decoded [][]byte
+	for _, o := range outputs {
+		decoded = append(decoded, jsonStrings(o)...)
+	}
+	outputs = append(outputs, decoded...)
 	for _, s := range secrets {
 		for _, o := range outputs {
 			if bytes.Contains(o, s) {
@@ -399,12 +473,31 @@ func leaks(secrets [][]byte, exec Execution, errText string) bool {
 	return false
 }
 
+// jsonStrings returns every string, key or value, of the JSON values raw
+// holds, read token by token so a key given twice yields both values; it
+// stops at the first byte that is not JSON.
+func jsonStrings(raw []byte) [][]byte {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	var out [][]byte
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return out
+		}
+		if s, ok := tok.(string); ok {
+			out = append(out, []byte(s))
+		}
+	}
+}
+
 // RunLive runs a live run (see LiveOptions). Every refusal comes before
 // any executor call and before Out exists. Then it creates Out, executes
-// the items, scans every output for the executor's secrets, writes the
-// set into Out/recorded when opts.Run names the workflow run, replays and
-// scores it as recorded mode does, and writes the report to Out/report.md.
-// A credential found returns ErrCredentialInOutput after both are written.
+// the items, scans every output for the executor's secrets, scores the
+// set as recorded mode replays it, renders the report and scans it too,
+// and only then writes the set into Out/recorded, when opts.Run names the
+// workflow run, and the report to Out/report.md. A credential in the
+// report writes neither; one in an output drops that case's outputs and
+// returns ErrCredentialInOutput after both are written.
 func RunLive(ctx context.Context, opts LiveOptions) (LiveResult, error) {
 	req, err := prepareLive(opts)
 	if err != nil {
@@ -431,40 +524,49 @@ func RunLive(ctx context.Context, opts LiveOptions) (LiveResult, error) {
 	if live.Stopped == "" && outcome.deadline {
 		live.Stopped = evallive.ReasonRunDeadline
 	}
+	measuredNotes := map[string]string{}
+	for id, note := range outcome.notes {
+		if _, ok := outcome.notMeasured[id]; !ok {
+			measuredNotes[id] = note
+		}
+	}
 	for id, reason := range outcome.notMeasured {
-		live.NotMeasured = append(live.NotMeasured, NotMeasuredCase{CaseID: id, Reason: reason})
+		live.NotMeasured = append(live.NotMeasured, NotMeasuredCase{CaseID: id, Reason: reason, Note: outcome.notes[id]})
 	}
 	sort.Slice(live.NotMeasured, func(i, j int) bool { return live.NotMeasured[i].CaseID < live.NotMeasured[j].CaseID })
 	set := RecordedSet{Source: SourceLive, Stamp: req.current.Stamp, Runs: outcome.runs, Live: live}
 
-	setDir, written := "", false
+	dir, setDir := filepath.Join(opts.Out, "recorded"), ""
 	if r := opts.Run; r != nil {
 		live.RunID, live.RunAttempt, live.HeadSHA = r.ID, r.Attempt, r.HeadSHA
 		if err := CheckLiveCoverage(set, req.cases); err != nil {
 			return LiveResult{}, err
 		}
-		dir := filepath.Join(opts.Out, "recorded")
-		if err := WriteRecordedSet(dir, set); err != nil {
-			return LiveResult{}, err
-		}
-		if set, err = LoadRecordedSet(dir); err != nil {
-			return LiveResult{}, err
-		}
-		setDir, written = rel(opts.Layout.Root, dir), true
+		setDir = rel(opts.Layout.Root, dir)
 	}
+	// The set is scored as it will be written: WriteRecordedSet stores
+	// each verdict byte for byte and the passes as JSON.
 	res, err := scoreSet(opts.Layout, setDir, set, req.current, req.cases, opts.Baseline)
 	if err != nil {
 		return LiveResult{}, err
 	}
-	res.Executed, res.LiveNotes = true, outcome.notes
+	res.Executed, res.LiveNotes = true, measuredNotes
 	report := res.Markdown()
-	if leaks(nonEmpty(req.executor.Secrets()), Execution{}, report) {
-		return LiveResult{}, errors.New("evalbench: the live run's report held a credential; it was not written")
+	if leaks(req.secrets, Execution{}, report) {
+		return LiveResult{}, errors.New("evalbench: the live run's report held a credential; neither the set nor the report was written")
+	}
+	if setDir != "" {
+		if err := WriteRecordedSet(dir, set); err != nil {
+			return LiveResult{}, err
+		}
+		if _, err := LoadRecordedSet(dir); err != nil {
+			return LiveResult{}, err
+		}
 	}
 	if err := os.WriteFile(filepath.Join(opts.Out, "report.md"), []byte(report), 0o644); err != nil {
 		return LiveResult{}, fmt.Errorf("evalbench: write the report: %w", err)
 	}
-	result := LiveResult{Result: res, Report: report, SetWritten: written}
+	result := LiveResult{Result: res, Report: report, SetWritten: setDir != ""}
 	if outcome.credential {
 		return result, ErrCredentialInOutput
 	}

@@ -127,8 +127,9 @@ func (r Result) Markdown() string {
 }
 
 // writeLiveSection renders the run that produced a live set: its
-// ceiling, what it spent before and after its stop, why it stopped, and
-// every case it did not measure, with the reason.
+// ceiling, what it spent before and after its stop, why it stopped, every
+// case it did not measure, with the reason and its note, and the notes on
+// the cases it measured.
 func writeLiveSection(b *strings.Builder, l LiveRun, executed bool, notes map[string]string) {
 	heading := "## The live run that produced the set"
 	if executed {
@@ -153,7 +154,11 @@ func writeLiveSection(b *strings.Builder, l LiveRun, executed bool, notes map[st
 	} else {
 		b.WriteString("Cases the run did not measure; each reads \"not run\" below:\n\n| Case | Reason |\n|---|---|\n")
 		for _, nm := range l.NotMeasured {
-			fmt.Fprintf(b, "| `%s` | %s |\n", nm.CaseID, reasonText(nm.Reason))
+			text := reasonText(nm.Reason)
+			if nm.Note != "" {
+				text += " (" + oneLine(nm.Note) + ")"
+			}
+			fmt.Fprintf(b, "| `%s` | %s |\n", nm.CaseID, text)
 		}
 		b.WriteString("\n")
 	}
@@ -202,7 +207,7 @@ func reasonText(r evallive.Reason) string {
 	case evallive.ReasonRunDeadline:
 		return "run deadline: the run's deadline passed before it ended"
 	case evallive.ReasonExecutorFailed:
-		return "executor failed before the first model step"
+		return "executor failed: a failure of the bench, not of the reviewer"
 	case evallive.ReasonRuntimeConfig:
 		return "runtime configuration: its head holds the runtime's own configuration"
 	case evallive.ReasonCredential:

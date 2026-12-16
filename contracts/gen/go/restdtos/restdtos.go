@@ -2309,7 +2309,9 @@ type BenchLiveRun struct {
 	// Why the run stopped before its last case: ceiling (a step brought the spend to
 	// the ceiling or above), unpriced (a step spent tokens with no price, so the
 	// ceiling could no longer be proven to hold), run_deadline (the run's own
-	// deadline passed); empty when it did not stop.
+	// deadline passed); empty when it did not stop. A run that stopped lists a case
+	// not measured for that reason, and only a run that stopped for ceiling, unpriced
+	// or run_deadline lists a case not measured for it.
 	Stopped BenchLiveRunStopped `json:"stopped" yaml:"stopped" mapstructure:"stopped"`
 
 	// The workflow the run id belongs to.
@@ -2320,13 +2322,19 @@ type BenchLiveRunNotMeasuredElem struct {
 	// The case.
 	CaseId string `json:"caseId" yaml:"caseId" mapstructure:"caseId"`
 
+	// What the run knows beyond the reason, when it knows more: the executor's error,
+	// scanned for credentials like every output, one to 500 characters, a longer one
+	// cut. Absent when there is nothing to add.
+	Note *string `json:"note,omitempty,omitzero" yaml:"note,omitempty" mapstructure:"note,omitempty"`
+
 	// Why the run did not measure it: ceiling or unpriced (in flight when the run
 	// stopped for that reason), not_reached (the run had stopped before it),
 	// not_selected (the run's case filter left it out), run_deadline (the run's
 	// deadline passed before or while it ran), executor_failed (the executor failed
-	// before its first model step), runtime_config (its head holds the runtime's own
-	// configuration), credential (an output held a credential, so all of its outputs
-	// were dropped).
+	// before its first model step, or after it with no verdict posted: a failure of
+	// the bench, not of the reviewer), runtime_config (its head holds the runtime's
+	// own configuration), credential (an output held a credential, so all of its
+	// outputs were dropped).
 	Reason BenchLiveRunNotMeasuredElemReason `json:"reason" yaml:"reason" mapstructure:"reason"`
 }
 
@@ -2391,6 +2399,11 @@ func (j *BenchLiveRunNotMeasuredElem) UnmarshalJSON(value []byte) error {
 	}
 	if matched, _ := regexp.MatchString(`^[a-z0-9]+(-[a-z0-9]+)*$`, string(plain.CaseId)); !matched {
 		return fmt.Errorf("field %s pattern match: must match %s", "CaseId", `^[a-z0-9]+(-[a-z0-9]+)*$`)
+	}
+	if plain.Note != nil {
+		if matched, _ := regexp.MatchString(`^[\s\S]{1,500}$`, string(*plain.Note)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Note", `^[\s\S]{1,500}$`)
+		}
 	}
 	*j = BenchLiveRunNotMeasuredElem(plain)
 	return nil

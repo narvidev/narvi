@@ -21,7 +21,8 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   spent up to its stop and after it (`ceilingUSD`, `spentUSD`,
   `spentAfterStopUSD`, US dollars with six decimals), why it stopped
   (`stopped`: empty, `ceiling`, `unpriced` or `run_deadline`), and every
-  case it did not measure with the reason (`notMeasured`). Required when
+  case it did not measure with the reason and, when the run knows more,
+  a note such as the executor's error (`notMeasured`). Required when
   the set's source is `live`, refused on a seed; `internal/evalbench`
   reads and writes it, and its tests validate the block a live run writes
   against this definition. `BenchReport` is unchanged: a case a live run

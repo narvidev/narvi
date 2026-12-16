@@ -9,10 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sync/errgroup"
 
@@ -56,6 +58,8 @@ type fakeCase struct {
 	verdict    []byte
 	passes     []evalbench.PassOutput
 	err        error
+	// errCtx returns the item's context's error as the executor's.
+	errCtx bool
 	// notStarted reports no model step even when steps were charged.
 	notStarted bool
 	// onStart runs when the case starts.
@@ -135,7 +139,11 @@ func (f *fakeExecutor) Execute(ctx context.Context, item evalbench.LiveItem, met
 	}
 	f.endedWith[id] = ctx.Err()
 	f.mu.Unlock()
-	return evalbench.Execution{Verdict: fc.verdict, Passes: fc.passes, Started: len(fc.steps) > 0 && !fc.notStarted}, fc.err
+	err := fc.err
+	if fc.errCtx {
+		err = ctx.Err()
+	}
+	return evalbench.Execution{Verdict: fc.verdict, Passes: fc.passes, Started: len(fc.steps) > 0 && !fc.notStarted}, err
 }
 
 var _ evalbench.Executor = (*fakeExecutor)(nil)
@@ -197,6 +205,17 @@ func notMeasured(l *evalbench.LiveRun) map[string]evallive.Reason {
 	out := map[string]evallive.Reason{}
 	for _, nm := range l.NotMeasured {
 		out[nm.CaseID] = nm.Reason
+	}
+	return out
+}
+
+// liveNotes is the live block's notes, by case id.
+func liveNotes(l *evalbench.LiveRun) map[string]string {
+	out := map[string]string{}
+	for _, nm := range l.NotMeasured {
+		if nm.Note != "" {
+			out[nm.CaseID] = nm.Note
+		}
 	}
 	return out
 }
@@ -524,14 +543,18 @@ func TestRunLive_RefusesAnUnpricedTargetModel(t *testing.T) {
 }
 
 // TestRunLive_DeadlineIsNoVerdict: a case's turn runs under the case
-// deadline (production's TurnDeadline); one that reaches it is the
-// reviewer's failure, measured, never "not measured": with no verdict
-// posted it reads no_verdict, and the run goes on.
+// deadline (production's TurnDeadline); one that started and reaches it
+// is the reviewer's failure, measured, never "not measured": with no
+// verdict posted it reads no_verdict, even when the executor returns the
+// context's error, and the run goes on. A turn that reaches it with no
+// model step never ran the reviewer: not measured (executor_failed).
 func TestRunLive_DeadlineIsNoVerdict(t *testing.T) {
-	l, out := liveBench(t, "", "a1-case", "a2-case")
+	l, out := liveBench(t, "", "a1-case", "a2-case", "a3-case", "a4-case")
 	ex := &fakeExecutor{runtime: "opencode", cases: map[string]fakeCase{
 		"a1-case": {steps: []step{priced(0.1)}, waitForEnd: true},
 		"a2-case": {steps: []step{priced(0.1)}, verdict: validPayload(trueFinding)},
+		"a3-case": {steps: []step{priced(0.1)}, waitForEnd: true, errCtx: true},
+		"a4-case": {waitForEnd: true, errCtx: true},
 	}}
 	opts := liveOptions(l, out, "1", ex)
 	opts.CaseDeadline = 100 * time.Millisecond
@@ -539,18 +562,71 @@ func TestRunLive_DeadlineIsNoVerdict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !errors.Is(ex.endedWith["a1-case"], context.DeadlineExceeded) {
-		t.Fatalf("a1-case ended with %v, want its deadline", ex.endedWith["a1-case"])
+	for _, id := range []string{"a1-case", "a3-case", "a4-case"} {
+		if !errors.Is(ex.endedWith[id], context.DeadlineExceeded) {
+			t.Fatalf("%s ended with %v, want its deadline", id, ex.endedWith[id])
+		}
 	}
-	want := map[string]evalscore.Outcome{"a1-case": evalscore.OutcomeNoVerdict, "a2-case": evalscore.OutcomeAccepted}
+	want := map[string]evalscore.Outcome{"a1-case": evalscore.OutcomeNoVerdict, "a2-case": evalscore.OutcomeAccepted,
+		"a3-case": evalscore.OutcomeNoVerdict, "a4-case": evalscore.OutcomeNotRun}
 	if got := outcomes(res.Result); !reflect.DeepEqual(got, want) {
 		t.Errorf("outcomes %v, want %v", got, want)
 	}
-	if len(res.Result.Live.NotMeasured) != 0 || res.Result.Live.Stopped != "" {
-		t.Errorf("not measured %v, stopped %q; want none", res.Result.Live.NotMeasured, res.Result.Live.Stopped)
+	wantNotMeasured := map[string]evallive.Reason{"a4-case": evallive.ReasonExecutorFailed}
+	if got := notMeasured(res.Result.Live); !reflect.DeepEqual(got, wantNotMeasured) || res.Result.Live.Stopped != "" {
+		t.Errorf("not measured %v, stopped %q; want %v, none", got, res.Result.Live.Stopped, wantNotMeasured)
 	}
-	if !strings.Contains(res.Report, "reached the case deadline") {
-		t.Errorf("the report does not say a1-case reached its deadline:\n%s", res.Report)
+	if got := liveNotes(res.Result.Live)["a4-case"]; got != "no model step before the case deadline" {
+		t.Errorf("a4-case's note %q", got)
+	}
+	for _, line := range []string{"- `a1-case`: measured with what it posted; its turn reached the case deadline",
+		"- `a3-case`: measured with what it posted; its turn reached the case deadline"} {
+		if !strings.Contains(res.Report, line) {
+			t.Errorf("the report lacks %q:\n%s", line, res.Report)
+		}
+	}
+}
+
+// TestRunLive_RunDeadlinePassesBetweenCases: a run whose deadline passes
+// after a case ended and before the next starts reads stopped at its
+// deadline, the cases it never started not measured (run_deadline), and
+// the set it writes says so.
+func TestRunLive_RunDeadlinePassesBetweenCases(t *testing.T) {
+	l, out := liveBench(t, "", "a1-case", "a2-case", "a3-case")
+	ex := &fakeExecutor{runtime: "opencode", cases: map[string]fakeCase{
+		"a1-case": {steps: []step{priced(0.1)}, verdict: validPayload(trueFinding)},
+		"a2-case": {steps: []step{priced(0.1)}, verdict: validPayload(trueFinding)},
+	}}
+	opts := liveOptions(l, out, "1", ex)
+	opts.RunDeadline = 300 * time.Millisecond
+	opts = evalbench.WithBeforeItem(opts, func(runCtx context.Context, id string) {
+		if id != "a2-case" {
+			return
+		}
+		timer := time.NewTimer(fakeRunCap)
+		defer timer.Stop()
+		select {
+		case <-runCtx.Done():
+		case <-timer.C:
+		}
+	})
+	res, err := evalbench.RunLive(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"a1-case"}; !reflect.DeepEqual(ex.executed, want) {
+		t.Fatalf("executed %v, want %v", ex.executed, want)
+	}
+	live := res.Result.Live
+	want := map[string]evallive.Reason{"a2-case": evallive.ReasonRunDeadline, "a3-case": evallive.ReasonRunDeadline}
+	if got := notMeasured(live); !reflect.DeepEqual(got, want) || live.Stopped != evallive.ReasonRunDeadline {
+		t.Errorf("not measured %v, stopped %q; want %v, run_deadline", got, live.Stopped, want)
+	}
+	if got := outcomes(res.Result)["a1-case"]; got != evalscore.OutcomeAccepted {
+		t.Errorf("a1-case reads %v, want accepted", got)
+	}
+	if block := readSetJSON(t, out)["live"].(map[string]any); block["stopped"] != "run_deadline" {
+		t.Errorf("live block %v", block)
 	}
 }
 
@@ -579,39 +655,82 @@ func TestRunLive_RunDeadlineStopsTheRun(t *testing.T) {
 	}
 }
 
-// TestRunLive_ExecutorFailureBeforeAStepIsNotMeasured: an executor that
-// fails before the case's first model step leaves it not measured
-// (executor_failed) and the run goes on; one that fails after a step
-// leaves it measured with what was posted; a head holding the runtime's
-// own configuration is not run (runtime_config).
-func TestRunLive_ExecutorFailureBeforeAStepIsNotMeasured(t *testing.T) {
-	l, out := liveBench(t, "", "a1-case", "a2-case", "a3-case", "a4-case")
+// TestRunLive_ExecutorFailure: a case did not start when no model step
+// was charged for it and the executor says none happened; it reads not
+// measured (executor_failed), with or without an error, and the run goes
+// on. A step the frame charged starts the case whatever the executor
+// says. An executor error after the first step with no verdict posted is
+// a failure of the bench, not of the reviewer: not measured
+// (executor_failed); with a verdict posted, the case is measured with it.
+// A head holding the runtime's own configuration is not run
+// (runtime_config). The set's live block carries each such case's note.
+func TestRunLive_ExecutorFailure(t *testing.T) {
+	l, out := liveBench(t, "", "a1-case", "a2-case", "a3-case", "a4-case", "a5-case", "a6-case", "a7-case")
 	ex := &fakeExecutor{runtime: "opencode", cases: map[string]fakeCase{
 		"a1-case": {err: errors.New("opencode serve did not boot")},
 		"a2-case": {steps: []step{priced(0.1)}, verdict: validPayload(trueFinding)},
 		"a3-case": {steps: []step{priced(0.1)}, err: errors.New("the event stream broke")},
 		"a4-case": {err: errors.Join(errors.New("opencode.json at the head"), evalbench.ErrRuntimeConfig)},
+		"a5-case": {steps: []step{priced(0.1)}, verdict: validPayload(trueFinding), err: errors.New("the recorder fell over")},
+		"a6-case": {},
+		"a7-case": {steps: []step{priced(0.1)}, notStarted: true, verdict: validPayload(trueFinding)},
 	}}
 	res, err := evalbench.RunLive(context.Background(), liveOptions(l, out, "1", ex))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ex.executed) != 4 {
+	if len(ex.executed) != 7 {
 		t.Fatalf("executed %v, want every case", ex.executed)
 	}
-	want := map[string]evallive.Reason{"a1-case": evallive.ReasonExecutorFailed, "a4-case": evallive.ReasonRuntimeConfig}
+	want := map[string]evallive.Reason{"a1-case": evallive.ReasonExecutorFailed, "a3-case": evallive.ReasonExecutorFailed,
+		"a4-case": evallive.ReasonRuntimeConfig, "a6-case": evallive.ReasonExecutorFailed}
 	if got := notMeasured(res.Result.Live); !reflect.DeepEqual(got, want) {
 		t.Errorf("not measured %v, want %v", got, want)
 	}
 	wantOutcomes := map[string]evalscore.Outcome{"a1-case": evalscore.OutcomeNotRun, "a2-case": evalscore.OutcomeAccepted,
-		"a3-case": evalscore.OutcomeNoVerdict, "a4-case": evalscore.OutcomeNotRun}
+		"a3-case": evalscore.OutcomeNotRun, "a4-case": evalscore.OutcomeNotRun, "a5-case": evalscore.OutcomeAccepted,
+		"a6-case": evalscore.OutcomeNotRun, "a7-case": evalscore.OutcomeAccepted}
 	if got := outcomes(res.Result); !reflect.DeepEqual(got, wantOutcomes) {
 		t.Errorf("outcomes %v, want %v", got, wantOutcomes)
 	}
-	for _, text := range []string{"opencode serve did not boot", "the event stream broke"} {
+	wantNotes := map[string]string{
+		"a1-case": "before its first model step: opencode serve did not boot",
+		"a3-case": "after its first model step, with no verdict posted: the event stream broke",
+		"a4-case": "opencode.json at the head\n" + evalbench.ErrRuntimeConfig.Error(),
+		"a6-case": "the executor ended the case with no model step",
+	}
+	if got := liveNotes(res.Result.Live); !reflect.DeepEqual(got, wantNotes) {
+		t.Errorf("notes %q, want %q", got, wantNotes)
+	}
+	var written []any
+	for _, nm := range readSetJSON(t, out)["live"].(map[string]any)["notMeasured"].([]any) {
+		written = append(written, nm.(map[string]any)["note"])
+	}
+	if want := []any{wantNotes["a1-case"], wantNotes["a3-case"], wantNotes["a4-case"], wantNotes["a6-case"]}; !reflect.DeepEqual(written, want) {
+		t.Errorf("the set's notes %q, want %q", written, want)
+	}
+	for _, text := range []string{
+		"| `a3-case` | executor failed: a failure of the bench, not of the reviewer (after its first model step, with no verdict posted: the event stream broke) |",
+		"- `a5-case`: measured with the verdict it posted; the executor failed after it: the recorder fell over",
+	} {
 		if !strings.Contains(res.Report, text) {
-			t.Errorf("the report does not carry the executor's error %q", text)
+			t.Errorf("the report lacks %q:\n%s", text, res.Report)
 		}
+	}
+}
+
+// TestRunLive_ALongNoteIsCut: an executor's error longer than a note
+// holds is cut to MaxLiveNote characters, and the set still writes.
+func TestRunLive_ALongNoteIsCut(t *testing.T) {
+	l, out := liveBench(t, "", "a1-case")
+	ex := &fakeExecutor{runtime: "opencode", cases: map[string]fakeCase{"a1-case": {err: errors.New(strings.Repeat("é", 2*evalbench.MaxLiveNote))}}}
+	res, err := evalbench.RunLive(context.Background(), liveOptions(l, out, "1", ex))
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := liveNotes(res.Result.Live)["a1-case"]
+	if n := utf8.RuneCountInString(note); n != evalbench.MaxLiveNote || !strings.HasSuffix(note, "...") {
+		t.Errorf("note of %d characters, want %d ending in ...: %q", n, evalbench.MaxLiveNote, note)
 	}
 }
 
@@ -730,33 +849,19 @@ func TestRunLive_LocalRunWritesTheReportOnly(t *testing.T) {
 	}
 }
 
-// TestRunLive_CredentialInAnOutputIsDropped: an output holding a
-// credential's bytes (a verdict, a pass, an executor's error) drops every
-// output of its case, which reads not measured (credential); nothing
-// written holds the credential, and the run fails after writing the set
-// and the report.
-func TestRunLive_CredentialInAnOutputIsDropped(t *testing.T) {
-	const key = "sk-test-0123456789abcdef"
-	l, out := liveBench(t, "", "a1-case", "a2-case", "a3-case", "a4-case")
-	ex := &fakeExecutor{runtime: "opencode", secrets: [][]byte{nil, []byte(key)}, cases: map[string]fakeCase{
-		"a1-case": {steps: []step{priced(0.1)}, verdict: validPayload(`{"severity":"high","filePath":"a/b.go","line":5,"description":"` + key + `","source":"primary"}`)},
-		"a2-case": {steps: []step{priced(0.1)}, verdict: validPayload(trueFinding), passes: []evalbench.PassOutput{{Name: "fact-check", Output: "env: " + key}}},
-		"a3-case": {err: errors.New("boot failed with " + key)},
-		"a4-case": {steps: []step{priced(0.1)}, verdict: validPayload(trueFinding)},
-	}}
-	res, err := evalbench.RunLive(context.Background(), liveOptions(l, out, "1", ex))
-	if !errors.Is(err, evalbench.ErrCredentialInOutput) {
-		t.Fatalf("RunLive = %v, want %v", err, evalbench.ErrCredentialInOutput)
-	}
-	want := map[string]evallive.Reason{"a1-case": evallive.ReasonCredential, "a2-case": evallive.ReasonCredential, "a3-case": evallive.ReasonCredential}
-	if got := notMeasured(res.Result.Live); !reflect.DeepEqual(got, want) {
-		t.Errorf("not measured %v, want %v", got, want)
-	}
-	if got := outcomes(res.Result); got["a4-case"] != evalscore.OutcomeAccepted {
-		t.Errorf("outcomes %v, want a4-case measured", got)
-	}
-	var written int
-	err = filepath.WalkDir(out, func(path string, d fs.DirEntry, err error) error {
+// testKey is the credential the credential tests plant; escapedKey is the
+// same bytes as a JSON string escapes them.
+const (
+	testKey    = "sk-test-0123456789abcdef"
+	escapedKey = `\u0073k-test-0123456789abcdef`
+)
+
+// assertNoKey fails on any file under dir that holds key, as written or
+// decoded from JSON, and returns how many files it read.
+func assertNoKey(t *testing.T, dir, key string) int {
+	t.Helper()
+	var read int
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -764,7 +869,13 @@ func TestRunLive_CredentialInAnOutputIsDropped(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		written++
+		read++
+		var decoded any
+		if json.Unmarshal(raw, &decoded) == nil {
+			if again, err := json.Marshal(decoded); err == nil && bytes.Contains(again, []byte(key)) {
+				t.Errorf("%s holds the credential once decoded", path)
+			}
+		}
 		if bytes.Contains(raw, []byte(key)) {
 			t.Errorf("%s holds the credential", path)
 		}
@@ -773,8 +884,176 @@ func TestRunLive_CredentialInAnOutputIsDropped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if written < 4 || !res.SetWritten || strings.Contains(res.Report, key) {
+	return read
+}
+
+// TestRunLive_CredentialInAnOutputIsDropped: an output holding a
+// credential's bytes (a verdict, a pass's name or output, an executor's
+// error), as written or escaped in a JSON string, drops every output of
+// its case, which reads not measured (credential); nothing written holds
+// the credential, and the run fails after writing the set and the report.
+func TestRunLive_CredentialInAnOutputIsDropped(t *testing.T) {
+	finding := func(description string) []byte {
+		return validPayload(`{"severity":"high","filePath":"a/b.go","line":5,"description":"` + description + `","source":"primary"}`)
+	}
+	l, out := liveBench(t, "", "a1-case", "a2-case", "a3-case", "a4-case", "a5-case", "a6-case", "a7-case", "a8-case")
+	ex := &fakeExecutor{runtime: "opencode", secrets: [][]byte{nil, []byte(testKey)}, cases: map[string]fakeCase{
+		"a1-case": {steps: []step{priced(0.1)}, verdict: finding(testKey)},
+		"a2-case": {steps: []step{priced(0.1)}, verdict: validPayload(trueFinding), passes: []evalbench.PassOutput{{Name: "fact-check", Output: "env: " + testKey}}},
+		"a3-case": {err: errors.New("boot failed with " + testKey)},
+		"a4-case": {steps: []step{priced(0.1)}, verdict: validPayload(trueFinding)},
+		"a5-case": {steps: []step{priced(0.1)}, verdict: finding(escapedKey)},
+		"a6-case": {steps: []step{priced(0.1)}, verdict: validPayload(trueFinding), passes: []evalbench.PassOutput{{Name: testKey, Output: "kept all"}}},
+		"a7-case": {steps: []step{priced(0.1)}, verdict: validPayload(trueFinding), passes: []evalbench.PassOutput{{Name: "fact-check", Output: `{"kept":["` + escapedKey + `"]}`}}},
+		"a8-case": {steps: []step{priced(0.1)}, verdict: []byte(`{"verdict":"` + escapedKey + `","verdict":"approve"}`)},
+	}}
+	res, err := evalbench.RunLive(context.Background(), liveOptions(l, out, "1", ex))
+	if !errors.Is(err, evalbench.ErrCredentialInOutput) {
+		t.Fatalf("RunLive = %v, want %v", err, evalbench.ErrCredentialInOutput)
+	}
+	want := map[string]evallive.Reason{}
+	for _, id := range []string{"a1-case", "a2-case", "a3-case", "a5-case", "a6-case", "a7-case", "a8-case"} {
+		want[id] = evallive.ReasonCredential
+	}
+	if got := notMeasured(res.Result.Live); !reflect.DeepEqual(got, want) {
+		t.Errorf("not measured %v, want %v", got, want)
+	}
+	if got := liveNotes(res.Result.Live); len(got) != 0 {
+		t.Errorf("a case that leaked kept a note: %q", got)
+	}
+	if got := outcomes(res.Result); got["a4-case"] != evalscore.OutcomeAccepted {
+		t.Errorf("outcomes %v, want a4-case measured", got)
+	}
+	if written := assertNoKey(t, out, testKey); written < 4 || !res.SetWritten || strings.Contains(res.Report, testKey) {
 		t.Errorf("%d files written, set written %v; want the set and the report, the report without the credential", written, res.SetWritten)
+	}
+}
+
+// TestRunLive_CredentialInAStoppedCaseFailsTheRun: a credential in the
+// outputs of the case in flight when the run stopped (its ceiling, an
+// unpriced step, its deadline) fails the run too; the case reads the
+// stop's reason, and nothing written holds the credential.
+func TestRunLive_CredentialInAStoppedCaseFailsTheRun(t *testing.T) {
+	leaky := fakeCase{waitForEnd: true, verdict: validPayload(`{"severity":"high","filePath":"a/b.go","line":5,"description":"` + testKey + `","source":"primary"}`),
+		err: errors.New("stopped with " + testKey)}
+	for _, tc := range []struct {
+		name  string
+		steps []step
+		edit  func(*evalbench.LiveOptions)
+		want  evallive.Reason
+	}{
+		{name: "ceiling", steps: []step{priced(1)}, want: evallive.ReasonCeiling},
+		{name: "unpriced", steps: []step{{input: 5, output: 5}}, want: evallive.ReasonUnpriced},
+		{name: "run deadline", steps: []step{priced(0.1)}, want: evallive.ReasonRunDeadline,
+			edit: func(o *evalbench.LiveOptions) { o.RunDeadline = 100 * time.Millisecond }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l, out := liveBench(t, "", "a1-case")
+			fc := leaky
+			fc.steps = tc.steps
+			ex := &fakeExecutor{runtime: "opencode", secrets: [][]byte{[]byte(testKey)}, cases: map[string]fakeCase{"a1-case": fc}}
+			opts := liveOptions(l, out, "1", ex)
+			if tc.edit != nil {
+				tc.edit(&opts)
+			}
+			res, err := evalbench.RunLive(context.Background(), opts)
+			if !errors.Is(err, evalbench.ErrCredentialInOutput) {
+				t.Fatalf("RunLive = %v, want %v", err, evalbench.ErrCredentialInOutput)
+			}
+			if got := notMeasured(res.Result.Live); got["a1-case"] != tc.want || res.Result.Live.Stopped != tc.want {
+				t.Errorf("not measured %v, stopped %q; want a1-case %s", got, res.Result.Live.Stopped, tc.want)
+			}
+			assertNoKey(t, out, testKey)
+		})
+	}
+}
+
+// TestRunLive_CredentialInTheReportWritesNothing: the report is rendered
+// and scanned before anything is written; one holding a credential (here
+// the head the run names, standing in for one) writes neither the set nor
+// the report.
+func TestRunLive_CredentialInTheReportWritesNothing(t *testing.T) {
+	l, out := liveBench(t, "", "a1-case")
+	ex := &fakeExecutor{runtime: "opencode", secrets: [][]byte{[]byte(liveHead)},
+		cases: map[string]fakeCase{"a1-case": {steps: []step{priced(0.1)}, verdict: validPayload(trueFinding)}}}
+	res, err := evalbench.RunLive(context.Background(), liveOptions(l, out, "1", ex))
+	if err == nil || !strings.Contains(err.Error(), "report held a credential") || res.Report != "" {
+		t.Fatalf("RunLive = %v, report %q; want the report refused", err, res.Report)
+	}
+	assertAbsent(t, filepath.Join(out, "recorded"))
+	assertAbsent(t, filepath.Join(out, "report.md"))
+}
+
+// concurrentExecutor charges one case's steps from several goroutines at
+// once, as a runtime's sub-tasks do, and counts the decisions it got.
+type concurrentExecutor struct {
+	goroutines, steps int
+	usd               float64
+
+	mu        sync.Mutex
+	continues int
+	stops     int
+	endedWith error
+}
+
+func (c *concurrentExecutor) Runtime() string                         { return "opencode" }
+func (c *concurrentExecutor) Preflight(evalbench.CurrentValues) error { return nil }
+func (c *concurrentExecutor) Secrets() [][]byte                       { return nil }
+
+func (c *concurrentExecutor) Execute(ctx context.Context, _ evalbench.LiveItem, meter evalbench.StepMeter) (evalbench.Execution, error) {
+	start := make(chan struct{})
+	var g errgroup.Group
+	for range c.goroutines {
+		g.Go(func() error {
+			<-start
+			for range c.steps {
+				usd := c.usd
+				d := meter.Charge(10, 10, &usd)
+				c.mu.Lock()
+				if d == evallive.Continue {
+					c.continues++
+				} else {
+					c.stops++
+				}
+				c.mu.Unlock()
+			}
+			return nil
+		})
+	}
+	close(start)
+	_ = g.Wait()
+	c.endedWith = ctx.Err()
+	return evalbench.Execution{Started: true}, nil
+}
+
+// TestRunLive_ConcurrentCharges: steps charged from several goroutines at
+// once cross the ceiling exactly once: the meter lets through exactly the
+// steps below it, the one that reaches it stops the run, and every later
+// one is counted apart, so spent plus spent after the stop is all that was
+// charged.
+func TestRunLive_ConcurrentCharges(t *testing.T) {
+	l, out := liveBench(t, "", "a1-case", "a2-case")
+	ex := &concurrentExecutor{goroutines: 8, steps: 50, usd: 0.01}
+	opts := liveOptions(l, out, "1", nil)
+	opts.Executors = []evalbench.Executor{ex}
+	res, err := evalbench.RunLive(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := res.Result.Live
+	const total, ceiling = 8 * 50 * 10_000, 1_000_000
+	if live.Spent != ceiling || live.Spent+live.SpentAfterStop != total || live.Stopped != evallive.ReasonCeiling {
+		t.Errorf("spent %d, after the stop %d, stopped %q; want %d, %d in all, ceiling", live.Spent, live.SpentAfterStop, live.Stopped, ceiling, total)
+	}
+	if ex.continues != ceiling/10_000-1 || ex.stops != 8*50-ex.continues {
+		t.Errorf("%d charges went on and %d stopped; want %d and %d: one crossing", ex.continues, ex.stops, ceiling/10_000-1, 8*50-(ceiling/10_000-1))
+	}
+	if !errors.Is(ex.endedWith, context.Canceled) {
+		t.Errorf("the case ended with %v, want its context cancelled by the stop", ex.endedWith)
+	}
+	want := map[string]evallive.Reason{"a1-case": evallive.ReasonCeiling, "a2-case": evallive.ReasonNotReached}
+	if got := notMeasured(live); !reflect.DeepEqual(got, want) {
+		t.Errorf("not measured %v, want %v", got, want)
 	}
 }
 
@@ -810,7 +1089,8 @@ func TestRecordedSet_LiveBlock(t *testing.T) {
 	block := func(edit func(*evalbench.LiveRun)) *evalbench.LiveRun {
 		l := liveBlock()
 		l.Spent, l.SpentAfterStop, l.Stopped = 10_400_000, 300_000, evallive.ReasonCeiling
-		l.NotMeasured = []evalbench.NotMeasuredCase{{CaseID: "z-case", Reason: evallive.ReasonNotReached}, {CaseID: "b-case", Reason: evallive.ReasonCeiling}}
+		l.NotMeasured = []evalbench.NotMeasuredCase{{CaseID: "z-case", Reason: evallive.ReasonNotReached}, {CaseID: "b-case", Reason: evallive.ReasonCeiling},
+			{CaseID: "e-case", Reason: evallive.ReasonExecutorFailed, Note: "before its first model step: opencode serve did not boot"}}
 		if edit != nil {
 			edit(l)
 		}
@@ -830,7 +1110,9 @@ func TestRecordedSet_LiveBlock(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := block(func(l *evalbench.LiveRun) { l.NotMeasured[0], l.NotMeasured[1] = l.NotMeasured[1], l.NotMeasured[0] })
+		want := block(func(l *evalbench.LiveRun) {
+			sort.Slice(l.NotMeasured, func(i, j int) bool { return l.NotMeasured[i].CaseID < l.NotMeasured[j].CaseID })
+		})
 		if !reflect.DeepEqual(loaded.Live, want) {
 			t.Fatalf("loaded live block %+v, want %+v", loaded.Live, want)
 		}
@@ -863,6 +1145,26 @@ func TestRecordedSet_LiveBlock(t *testing.T) {
 		{"stopped at the ceiling below it", set(evalbench.SourceLive, block(func(l *evalbench.LiveRun) { l.Spent = l.Ceiling - 1 })), "stopped at its ceiling"},
 		{"spent after no stop", set(evalbench.SourceLive, block(func(l *evalbench.LiveRun) { l.Stopped, l.Spent = "", 1 })), "never made"},
 		{"spent after a deadline", set(evalbench.SourceLive, block(func(l *evalbench.LiveRun) { l.Stopped = evallive.ReasonRunDeadline })), "never made"},
+		{"a case stopped at the ceiling in a run that did not stop", set(evalbench.SourceLive, block(func(l *evalbench.LiveRun) {
+			l.Stopped, l.Spent, l.SpentAfterStop = "", 1, 0
+		})), `not measured for "ceiling", but the run's stop is ""`},
+		{"a case cut by the deadline in a run that did not stop", set(evalbench.SourceLive, block(func(l *evalbench.LiveRun) {
+			l.Stopped, l.Spent, l.SpentAfterStop = "", 1, 0
+			l.NotMeasured = []evalbench.NotMeasuredCase{{CaseID: "b-case", Reason: evallive.ReasonRunDeadline}}
+		})), `not measured for "run_deadline", but the run's stop is ""`},
+		{"an unpriced case under a ceiling stop", set(evalbench.SourceLive, block(func(l *evalbench.LiveRun) {
+			l.NotMeasured = append(l.NotMeasured, evalbench.NotMeasuredCase{CaseID: "u-case", Reason: evallive.ReasonUnpriced})
+		})), `not measured for "unpriced", but the run's stop is "ceiling"`},
+		{"a stop with no case of its reason", set(evalbench.SourceLive, block(func(l *evalbench.LiveRun) {
+			l.NotMeasured = []evalbench.NotMeasuredCase{{CaseID: "z-case", Reason: evallive.ReasonNotReached}}
+		})), `stopped for "ceiling" but lists no case`},
+		{"a deadline stop with no case of its reason", set(evalbench.SourceLive, block(func(l *evalbench.LiveRun) {
+			l.Stopped, l.SpentAfterStop, l.Spent = evallive.ReasonRunDeadline, 0, 1
+			l.NotMeasured = []evalbench.NotMeasuredCase{{CaseID: "z-case", Reason: evallive.ReasonNotReached}}
+		})), `stopped for "run_deadline" but lists no case`},
+		{"a note over the most a note holds", set(evalbench.SourceLive, block(func(l *evalbench.LiveRun) {
+			l.NotMeasured[2].Note = strings.Repeat("é", evalbench.MaxLiveNote+1)
+		})), "longer than 500 characters"},
 	} {
 		t.Run("write and load refuse "+tc.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "set")
@@ -890,7 +1192,11 @@ func TestRecordedSet_LiveBlock(t *testing.T) {
 			} else {
 				nm := []any{}
 				for _, c := range tc.set.Live.NotMeasured {
-					nm = append(nm, map[string]any{"caseId": c.CaseID, "reason": string(c.Reason)})
+					m := map[string]any{"caseId": c.CaseID, "reason": string(c.Reason)}
+					if c.Note != "" {
+						m["note"] = c.Note
+					}
+					nm = append(nm, m)
 				}
 				doc["live"] = map[string]any{"runId": tc.set.Live.RunID, "runAttempt": tc.set.Live.RunAttempt, "workflow": tc.set.Live.Workflow,
 					"headSha": tc.set.Live.HeadSHA, "ceilingUSD": evallive.FormatUSD(tc.set.Live.Ceiling), "spentUSD": evallive.FormatUSD(tc.set.Live.Spent),
@@ -917,6 +1223,8 @@ func TestRecordedSet_LiveBlock(t *testing.T) {
 			{"no notMeasured", func(l map[string]any) { delete(l, "notMeasured") }},
 			{"a null notMeasured", func(l map[string]any) { l["notMeasured"] = nil }},
 			{"another field", func(l map[string]any) { l["costUSD"] = "1.000000" }},
+			{"an empty note", func(l map[string]any) { l["notMeasured"].([]any)[0].(map[string]any)["note"] = "" }},
+			{"a note that is not text", func(l map[string]any) { l["notMeasured"].([]any)[0].(map[string]any)["note"] = 7 }},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				dir := filepath.Join(t.TempDir(), "set")

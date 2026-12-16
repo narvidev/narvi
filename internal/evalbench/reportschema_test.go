@@ -238,7 +238,8 @@ func publishedOutcomes(t *testing.T) []string {
 // TestBenchLiveRunMatchesPublishedSchema holds a live set's live block to
 // BenchLiveRun as /contracts publishes it: the block a live run writes
 // validates, a block carrying every reason and every stop validates, and
-// the published enums are the bench's reasons and stops.
+// the published enums are the bench's reasons and stops, its note's
+// bound the bench's.
 func TestBenchLiveRunMatchesPublishedSchema(t *testing.T) {
 	sch := publishedDef(t, "BenchLiveRun")
 	validate := func(t *testing.T, block any) {
@@ -278,8 +279,12 @@ func TestBenchLiveRunMatchesPublishedSchema(t *testing.T) {
 			case evallive.ReasonUnpriced:
 				block.SpentAfterStop = 2
 			}
+			// Every reason that does not end a run, and the stop's own.
 			for i, r := range evallive.Reasons() {
-				block.NotMeasured = append(block.NotMeasured, evalbench.NotMeasuredCase{CaseID: "case-" + strconv.Itoa(i), Reason: r})
+				if r.Stops() && r != stop {
+					continue
+				}
+				block.NotMeasured = append(block.NotMeasured, evalbench.NotMeasuredCase{CaseID: "case-" + strconv.Itoa(i), Reason: r, Note: "note " + strconv.Itoa(i)})
 			}
 			dir := filepath.Join(t.TempDir(), "set")
 			set := evalbench.RecordedSet{Source: evalbench.SourceLive, Stamp: currentValues.Stamp, Live: block}
@@ -319,6 +324,9 @@ func TestBenchLiveRunMatchesPublishedSchema(t *testing.T) {
 									Reason struct {
 										Enum []string `json:"enum"`
 									} `json:"reason"`
+									Note struct {
+										Pattern string `json:"pattern"`
+									} `json:"note"`
 								} `json:"properties"`
 							} `json:"items"`
 						} `json:"notMeasured"`
@@ -330,6 +338,9 @@ func TestBenchLiveRunMatchesPublishedSchema(t *testing.T) {
 			t.Fatal(err)
 		}
 		props := doc.Defs.BenchLiveRun.Properties
+		if got, want := props.NotMeasured.Items.Properties.Note.Pattern, `^[\s\S]{1,`+strconv.Itoa(evalbench.MaxLiveNote)+`}$`; got != want {
+			t.Errorf("BenchLiveRun.notMeasured[].note's pattern is %q, want %q, the bench's MaxLiveNote", got, want)
+		}
 		var reasons, stops []string
 		stops = append(stops, "")
 		for _, r := range evallive.Reasons() {

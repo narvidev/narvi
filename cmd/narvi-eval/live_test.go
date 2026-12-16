@@ -9,11 +9,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/narvidev/narvi/internal/domain/evallive"
 	"github.com/narvidev/narvi/internal/evalbench"
+	"github.com/narvidev/narvi/internal/platform"
 )
 
 // namedBench copies the committed bench's schema, prompt hashes and one
@@ -149,5 +151,31 @@ func TestNarviEvalLive_WritesTheSetAndTheReport(t *testing.T) {
 	if set.Source != "live" || set.Live.RunID != 9001 || set.Live.RunAttempt != 2 || set.Live.HeadSHA != head ||
 		set.Live.CeilingUSD != "1.500000" || set.Live.SpentUSD != "0.250000" {
 		t.Errorf("set.json %s", raw)
+	}
+}
+
+// TestNarviEvalLive_ProductionDeadlines: the command reads every flag
+// into the run's request and runs it under production's deadlines: each
+// case under TurnDeadline, as a review turn, and the run under
+// EvalLiveRunDeadline.
+func TestNarviEvalLive_ProductionDeadlines(t *testing.T) {
+	timeouts := platform.DefaultTimeouts()
+	if timeouts.EvalLiveRunDeadline == timeouts.TurnDeadline {
+		t.Fatal("the run and case deadlines are equal, so this test could not tell one from the other")
+	}
+	head := strings.Repeat("d", 40)
+	executors := []evalbench.Executor{cmdFakeExecutor{}}
+	got, err := parseLive([]string{"-root", "r", "-out", "o", "-ceiling-usd", "2.5", "-cases", "a1-case,a2-case",
+		"-run-id", "3", "-run-attempt", "4", "-head", head, "-baseline", "b.json"}, io.Discard, executors)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := evalbench.LiveOptions{
+		Layout: evalbench.Layout{Root: "r"}, CeilingUSD: "2.5", Out: "o", Cases: []string{"a1-case", "a2-case"},
+		Run: &evalbench.LiveRunID{ID: 3, Attempt: 4, HeadSHA: head}, Baseline: "b.json", Executors: executors,
+		RunDeadline: timeouts.EvalLiveRunDeadline, CaseDeadline: timeouts.TurnDeadline,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("parseLive = %+v, want %+v", got, want)
 	}
 }

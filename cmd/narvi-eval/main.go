@@ -182,6 +182,23 @@ func runTriage(args []string, stdout, stderr io.Writer) error {
 func liveExecutors() []evalbench.Executor { return nil }
 
 func runLive(ctx context.Context, args []string, stdout, stderr io.Writer, executors []evalbench.Executor) error {
+	opts, err := parseLive(args, stderr, executors)
+	if err != nil {
+		return err
+	}
+	res, err := evalbench.RunLive(ctx, opts)
+	if res.Report != "" {
+		if _, werr := io.WriteString(stdout, res.Report); werr != nil {
+			return errors.Join(err, werr)
+		}
+	}
+	return err
+}
+
+// parseLive reads `narvi-eval live`'s arguments into the run's request,
+// under production's deadlines: EvalLiveRunDeadline for the run,
+// TurnDeadline for each case, as a review turn has.
+func parseLive(args []string, stderr io.Writer, executors []evalbench.Executor) (evalbench.LiveOptions, error) {
 	fs := flag.NewFlagSet("live", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	ceiling := fs.String("ceiling-usd", "", "spend ceiling in US dollars, required, at most 25")
@@ -193,42 +210,37 @@ func runLive(ctx context.Context, args []string, stdout, stderr io.Writer, execu
 	root := fs.String("root", ".", "repository root holding evals/")
 	baseline := fs.String("baseline", "", "baseline to compare with (default: evals/baselines/baseline.json when it exists)")
 	if err := fs.Parse(args); err != nil {
-		return err
+		return evalbench.LiveOptions{}, err
 	}
 	if fs.NArg() > 0 {
-		return errors.New(usage)
+		return evalbench.LiveOptions{}, errors.New(usage)
 	}
 	given := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
 	if !given["ceiling-usd"] {
-		return errors.New("live: -ceiling-usd is required: a live run spends money and has no default ceiling")
+		return evalbench.LiveOptions{}, errors.New("live: -ceiling-usd is required: a live run spends money and has no default ceiling")
 	}
+	timeouts := platform.DefaultTimeouts()
 	opts := evalbench.LiveOptions{
 		Layout:       evalbench.Layout{Root: *root},
 		CeilingUSD:   *ceiling,
 		Out:          *out,
 		Baseline:     *baseline,
 		Executors:    executors,
-		RunDeadline:  platform.DefaultTimeouts().EvalLiveRunDeadline,
-		CaseDeadline: platform.DefaultTimeouts().TurnDeadline,
+		RunDeadline:  timeouts.EvalLiveRunDeadline,
+		CaseDeadline: timeouts.TurnDeadline,
 	}
 	switch n := btoi(given["run-id"]) + btoi(given["run-attempt"]) + btoi(given["head"]); n {
 	case 0:
 	case 3:
 		opts.Run = &evalbench.LiveRunID{ID: *runID, Attempt: *runAttempt, HeadSHA: *head}
 	default:
-		return errors.New("live: -run-id, -run-attempt and -head name the workflow run together: give all three or none")
+		return evalbench.LiveOptions{}, errors.New("live: -run-id, -run-attempt and -head name the workflow run together: give all three or none")
 	}
 	if *cases != "" {
 		opts.Cases = strings.Split(*cases, ",")
 	}
-	res, err := evalbench.RunLive(ctx, opts)
-	if res.Report != "" {
-		if _, werr := io.WriteString(stdout, res.Report); werr != nil {
-			return errors.Join(err, werr)
-		}
-	}
-	return err
+	return opts, nil
 }
 
 func btoi(b bool) int {

@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
+	"unicode/utf8"
 
 	"github.com/narvidev/narvi/internal/domain/evallive"
 	"github.com/narvidev/narvi/internal/domain/evalscore"
@@ -69,7 +71,9 @@ type LiveRun struct {
 	SpentAfterStop sessionguard.MicroUSD
 	// Stopped is why the run stopped before its last case, "" when it
 	// did not: evallive.ReasonCeiling, ReasonUnpriced or
-	// ReasonRunDeadline.
+	// ReasonRunDeadline. A run that stopped lists a case not measured for
+	// that reason, and only a run that stopped for one of them lists a
+	// case not measured for it.
 	Stopped evallive.Reason
 	// NotMeasured lists every case of the bench the run did not measure,
 	// sorted by case id.
@@ -80,7 +84,13 @@ type LiveRun struct {
 type NotMeasuredCase struct {
 	CaseID string
 	Reason evallive.Reason
+	// Note is what the run knows beyond the reason, "" when nothing: the
+	// executor's error, at most MaxLiveNote characters.
+	Note string
 }
+
+// MaxLiveNote is the most characters a not-measured case's note holds.
+const MaxLiveNote = 500
 
 // RecordedRun is one case's recorded run.
 type RecordedRun struct {
@@ -153,8 +163,9 @@ type liveJSON struct {
 }
 
 type notMeasuredJSON struct {
-	CaseID string `json:"caseId"`
-	Reason string `json:"reason"`
+	CaseID string  `json:"caseId"`
+	Reason string  `json:"reason"`
+	Note   *string `json:"note,omitempty"`
 }
 
 type runJSON struct {
@@ -291,8 +302,10 @@ func LoadRecordedSet(dir string) (RecordedSet, error) {
 // a seed; its run positive, its workflow LiveWorkflow, its head a full
 // commit id, its ceiling one ParseCeiling accepts, its amounts six-decimal
 // dollars, its stop one that ends a run and consistent with what was
-// spent, and each case it lists once, with a known reason, and not among
-// the set's runs (ran).
+// spent, and each case it lists once, with a known reason, a note of at
+// most MaxLiveNote characters when it has one, and not among the set's
+// runs (ran); a case not measured for a reason that ends a run only under
+// that stop, and a stop with a case not measured for its reason.
 func decodeLive(source string, lj *liveJSON, ran map[string]bool) (*LiveRun, error) {
 	switch {
 	case source == SourceSeed && lj != nil:
@@ -346,9 +359,20 @@ func decodeLive(source string, lj *liveJSON, ran map[string]bool) (*LiveRun, err
 			return nil, fmt.Errorf("evalbench: live block lists case %q twice", nm.CaseID)
 		case ran[nm.CaseID]:
 			return nil, fmt.Errorf("evalbench: case %q is both in the set's runs and among the cases its live run did not measure", nm.CaseID)
+		case nm.Note != nil && (*nm.Note == "" || utf8.RuneCountInString(*nm.Note) > MaxLiveNote):
+			return nil, fmt.Errorf("evalbench: live block's note on case %q is empty or longer than %d characters", nm.CaseID, MaxLiveNote)
+		case reason.Stops() && reason != live.Stopped:
+			return nil, fmt.Errorf("evalbench: live block says case %q was not measured for %q, but the run's stop is %q", nm.CaseID, reason, live.Stopped)
 		}
 		listed[nm.CaseID] = true
-		live.NotMeasured = append(live.NotMeasured, NotMeasuredCase{CaseID: nm.CaseID, Reason: reason})
+		c := NotMeasuredCase{CaseID: nm.CaseID, Reason: reason}
+		if nm.Note != nil {
+			c.Note = *nm.Note
+		}
+		live.NotMeasured = append(live.NotMeasured, c)
+	}
+	if live.Stopped != "" && !slices.ContainsFunc(live.NotMeasured, func(c NotMeasuredCase) bool { return c.Reason == live.Stopped }) {
+		return nil, fmt.Errorf("evalbench: live block says the run stopped for %q but lists no case not measured for it", live.Stopped)
 	}
 	return live, nil
 }
@@ -386,7 +410,11 @@ func encodeLive(source string, l *LiveRun, ran map[string]bool) (*liveJSON, erro
 		CeilingUSD: evallive.FormatUSD(l.Ceiling), SpentUSD: evallive.FormatUSD(l.Spent), SpentAfterStopUSD: evallive.FormatUSD(l.SpentAfterStop),
 		Stopped: &stopped, NotMeasured: []notMeasuredJSON{}}
 	for _, c := range nm {
-		lj.NotMeasured = append(lj.NotMeasured, notMeasuredJSON{CaseID: c.CaseID, Reason: string(c.Reason)})
+		j := notMeasuredJSON{CaseID: c.CaseID, Reason: string(c.Reason)}
+		if c.Note != "" {
+			j.Note = &c.Note
+		}
+		lj.NotMeasured = append(lj.NotMeasured, j)
 	}
 	if _, err := decodeLive(source, lj, ran); err != nil {
 		return nil, err

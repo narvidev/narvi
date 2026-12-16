@@ -84,8 +84,9 @@ type Result struct {
 	Live *LiveRun
 	// Executed is set when this process ran the cases (RunLive) rather
 	// than replaying a set it found; LiveNotes then says, by case id,
-	// what the report must add about a case's execution: an executor's
-	// error, a turn that reached the case deadline.
+	// what the report must add about a measured case's execution: a turn
+	// that reached the case deadline, an executor's error after a verdict
+	// was posted. A case not measured carries its note in Live.
 	Executed  bool
 	LiveNotes map[string]string
 }

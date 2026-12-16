@@ -122,8 +122,10 @@ const (
 	// ReasonRunDeadline means the run's own deadline passed before or while
 	// the case ran. The run stops.
 	ReasonRunDeadline Reason = "run_deadline"
-	// ReasonExecutorFailed means the executor failed before the case's first
-	// model step (boot, configuration, its own checks).
+	// ReasonExecutorFailed means the executor failed: before the case's
+	// first model step (boot, configuration, its own checks, a turn that
+	// never reached a model), or after it with no verdict posted. A failure
+	// of the bench, not of the reviewer.
 	ReasonExecutorFailed Reason = "executor_failed"
 	// ReasonRuntimeConfig means the case's head holds the runtime's own
 	// configuration, which would merge over the bench's.
