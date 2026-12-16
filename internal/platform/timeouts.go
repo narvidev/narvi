@@ -2414,20 +2414,23 @@ type Timeouts struct {
 	// reached, and nothing is written. The request's own size (the 1 MiB
 	// body) is the only bound on how many repositories one create names, so
 	// this is what bounds the time one create can spend asking GitHub. Not
-	// specified in the plan; chosen as 45s: one question's worst wait
-	// (RepoAccessCheckTimeout) plus Validate's MinTimeoutMargin, far above
-	// what a create naming a handful of repositories takes. Validate
-	// requires it positive and longer than RepoAccessCheckTimeout by that
-	// margin, so one question can always finish within it.
+	// specified in the plan; chosen as 45s. Validate requires it positive
+	// and at least RepoAccessCheckTimeout plus MinTimeoutMargin (10s + 30s
+	// = 40s as shipped), so one question can always finish within it; 45s
+	// is that floor with 5s to spare, and far above what a create naming a
+	// handful of repositories takes.
 	SessionCreateRepoAccessDeadline time.Duration
 
 	// RepoAccessCheckBreakerWindow bounds the sliding window
 	// internal/app/repoaccess's Reader's own small in-memory circuit
 	// breaker counts consecutive failures of the code host within -- only
-	// the code host's own failures count: unreachable, a transport
-	// failure, RepoAccessCheckTimeout passing while the caller still waits,
-	// a 5xx; never a rate limit, a refused token, another 4xx, or a caller
-	// that stopped waiting -- before it trips and short-circuits every further
+	// the code host's own failures on the warm-boot image gate's questions
+	// count: unreachable, a transport failure, RepoAccessCheckTimeout
+	// passing while the gate still waits, a 5xx; never a rate limit, a
+	// refused token, another 4xx, a caller that stopped waiting, or
+	// anything a session create's question draws (a create reads the
+	// breaker and records nothing on it) -- before it trips and
+	// short-circuits every further
 	// repo-access question that misses the cache straight to "no answer"
 	// -- WITHOUT calling GitHub again -- for the rest of this window: the
 	// warm boot falls back to the base image, and a session create answers
@@ -5087,7 +5090,7 @@ func DefaultTimeouts() Timeouts {
 
 		RepoAccessCheckTimeout:          10 * time.Second, // not specified; chosen, matches RepoSHAResolutionTimeout/ContractsFingerprintResolutionTimeout's own "lightweight call" reasoning
 		RepoAccessCacheTTL:              10 * time.Minute, // not specified; chosen, matches ImageRefreshCheckInterval's own "acceptable staleness" reasoning
-		SessionCreateRepoAccessDeadline: 45 * time.Second, // not specified; chosen, RepoAccessCheckTimeout plus MinTimeoutMargin, see the field's doc comment
+		SessionCreateRepoAccessDeadline: 45 * time.Second, // not specified; chosen, 5s above Validate's floor of RepoAccessCheckTimeout plus MinTimeoutMargin (40s), see the field's doc comment
 		RepoAccessCheckBreakerWindow:    2 * time.Minute,  // not specified (fix postdates the plan); chosen, short enough to retry a resolved outage promptly
 		ImageRefreshClaimStaleAfter:     30 * time.Minute, // audit-remediation batch B2; not specified, chosen -- matches ImageBuildBackoffMax's own exact value/reasoning (see field doc comment)
 

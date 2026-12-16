@@ -722,7 +722,8 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// own token: by the warm-boot image gate (RegistryOptions.RepoAccess
 	// below) and by POST /api/sessions, the web's and the MCP tool's create
 	// (httpapi.NewCallerRepoAccess below), so both share one cache and one
-	// circuit breaker.
+	// circuit breaker. Only the image gate's questions move the breaker;
+	// a create's question reads it and records nothing on it.
 	repoAccessReader := repoaccess.New(repoAccessCodeHostOr(sourceControl), cfg.Timeouts, nil)
 
 	// Consumers typed on ports.SourceControl take the decorator. A few take

@@ -387,3 +387,157 @@ func TestReader_BoundsTheCodeHostCallByRepoAccessCheckTimeout(t *testing.T) {
 		t.Fatalf("code host deadlines %v, want one in (0, %v]", host.deadlines, limit)
 	}
 }
+
+// breakerState is the breaker as every caller sees it.
+func breakerState(r *Reader) (int, time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.breakerFailures, r.breakerLastFailure
+}
+
+// TestReader_BreakerReadOnly pins PermissionsBreakerReadOnly, the question
+// session creation asks about a repository its caller names: whatever the
+// code host does with it, the breaker every other caller sees is unchanged
+// -- no failure counted, no count reset, not even a passed window's reset
+// -- while an open breaker still refuses it, and its definitive answers
+// are cached under the caller's own key.
+func TestReader_BreakerReadOnly(t *testing.T) {
+	ctx := context.Background()
+	failing := fmt.Errorf("githubapi: http 503: %w", ports.ErrCodeHostUnavailable)
+	outcomes := []struct {
+		name  string
+		host  func() *fakeCodeHost
+		check time.Duration // the per-question timeout, when not the shipped one
+	}{
+		{name: "a code-host failure", host: func() *fakeCodeHost {
+			return &fakeCodeHost{errs: map[string]error{"t acme/named": failing}}
+		}},
+		{name: "the call's own deadline", check: 10 * time.Millisecond, host: func() *fakeCodeHost {
+			return &fakeCodeHost{block: true}
+		}},
+		{name: "a readable answer", host: func() *fakeCodeHost {
+			return &fakeCodeHost{answers: map[string]ports.RepoPermissions{"t acme/named": {Pull: true}}}
+		}},
+		{name: "a cannot-read answer", host: func() *fakeCodeHost { return &fakeCodeHost{} }},
+		{name: "a refused token", host: func() *fakeCodeHost {
+			return &fakeCodeHost{errs: map[string]error{"t acme/named": fmt.Errorf("401: %w", ports.ErrAuthenticationFailed)}}
+		}},
+		{name: "a rate limit", host: func() *fakeCodeHost {
+			return &fakeCodeHost{errs: map[string]error{"t acme/named": fmt.Errorf("429: %w", ports.ErrRateLimited)}}
+		}},
+	}
+	for _, oc := range outcomes {
+		t.Run(oc.name+" leaves a closed breaker untouched", func(t *testing.T) {
+			timeouts := platform.DefaultTimeouts()
+			if oc.check != 0 {
+				timeouts.RepoAccessCheckTimeout = oc.check
+			}
+			host := oc.host()
+			r := New(host, timeouts, (&clock{now: time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)}).Now)
+			for i := 0; i < BreakerThreshold+2; i++ {
+				// A fresh user each time, so no answer is served from the
+				// cache and every question reaches the code host.
+				_, _ = r.PermissionsBreakerReadOnly(ctx, fmt.Sprintf("caller-%d", i), "acme", "named", tokenFn("t"))
+			}
+			if got := host.callCount(); got != BreakerThreshold+2 {
+				t.Fatalf("code host asked %d times, want %d", got, BreakerThreshold+2)
+			}
+			if n, last := breakerState(r); n != 0 || !last.IsZero() {
+				t.Fatalf("breaker after the caller's questions: %d failures, last %v; want untouched", n, last)
+			}
+			if _, err := r.Permissions(ctx, "image-gate-user", "acme", "other", tokenFn("t")); errors.Is(err, ErrBreakerOpen) {
+				t.Fatal("the image gate found the breaker open")
+			}
+		})
+
+		t.Run(oc.name+" neither counts toward nor resets a count", func(t *testing.T) {
+			timeouts := platform.DefaultTimeouts()
+			if oc.check != 0 {
+				timeouts.RepoAccessCheckTimeout = oc.check
+			}
+			host := oc.host()
+			host.errs = mergeErrs(host.errs, map[string]error{"t acme/down": failing})
+			host.block = false
+			blocking := oc.host().block
+			r := New(host, timeouts, (&clock{now: time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)}).Now)
+			for i := 0; i < BreakerThreshold-1; i++ {
+				_, _ = r.Permissions(ctx, "gate", "acme", "down", tokenFn("t"))
+			}
+			before, beforeLast := breakerState(r)
+			host.mu.Lock()
+			host.block = blocking
+			host.mu.Unlock()
+			for i := 0; i < BreakerThreshold+2; i++ {
+				_, _ = r.PermissionsBreakerReadOnly(ctx, fmt.Sprintf("caller-%d", i), "acme", "named", tokenFn("t"))
+			}
+			host.mu.Lock()
+			host.block = false
+			host.mu.Unlock()
+			if n, last := breakerState(r); n != before || !last.Equal(beforeLast) {
+				t.Fatalf("breaker moved from (%d, %v) to (%d, %v) on the caller's questions", before, beforeLast, n, last)
+			}
+			// One more failure on the image gate's own question opens it:
+			// the caller's questions neither added to nor cleared the count.
+			_, _ = r.Permissions(ctx, "gate", "acme", "down", tokenFn("t"))
+			if _, err := r.Permissions(ctx, "someone", "acme", "elsewhere", tokenFn("t")); !errors.Is(err, ErrBreakerOpen) {
+				t.Fatalf("after %d image-gate failures: %v, want ErrBreakerOpen", BreakerThreshold, err)
+			}
+		})
+	}
+
+	t.Run("an open breaker refuses it without asking", func(t *testing.T) {
+		host := &fakeCodeHost{errs: map[string]error{"t acme/down": failing}}
+		r, _ := newTestReader(host)
+		for i := 0; i < BreakerThreshold; i++ {
+			_, _ = r.Permissions(ctx, "gate", "acme", "down", tokenFn("t"))
+		}
+		calls := host.callCount()
+		if _, err := r.PermissionsBreakerReadOnly(ctx, "caller", "acme", "named", tokenFn("t")); !errors.Is(err, ErrBreakerOpen) {
+			t.Fatalf("under an open breaker: %v, want ErrBreakerOpen", err)
+		}
+		if host.callCount() != calls {
+			t.Fatal("an open breaker must not ask the code host")
+		}
+	})
+
+	t.Run("a passed window is read, not cleared", func(t *testing.T) {
+		host := &fakeCodeHost{errs: map[string]error{"t acme/down": failing}}
+		r, c := newTestReader(host)
+		for i := 0; i < BreakerThreshold-1; i++ {
+			_, _ = r.Permissions(ctx, "gate", "acme", "down", tokenFn("t"))
+		}
+		before, beforeLast := breakerState(r)
+		c.now = c.now.Add(platform.DefaultTimeouts().RepoAccessCheckBreakerWindow)
+		if _, err := r.PermissionsBreakerReadOnly(ctx, "caller", "acme", "named", tokenFn("t")); errors.Is(err, ErrBreakerOpen) {
+			t.Fatalf("a count below the threshold refused the question: %v", err)
+		}
+		if n, last := breakerState(r); n != before || !last.Equal(beforeLast) {
+			t.Fatalf("breaker moved from (%d, %v) to (%d, %v); a read-only question clears nothing", before, beforeLast, n, last)
+		}
+	})
+
+	t.Run("its definitive answer is cached for the caller alone", func(t *testing.T) {
+		host := &fakeCodeHost{answers: map[string]ports.RepoPermissions{"t acme/named": {Pull: true}}}
+		r, _ := newTestReader(host)
+		if a, err := r.PermissionsBreakerReadOnly(ctx, "caller", "acme", "named", tokenFn("t")); err != nil || !a.Permissions.Pull || a.Cached {
+			t.Fatalf("first question: %+v, %v", a, err)
+		}
+		if a, err := r.Permissions(ctx, "caller", "acme", "named", tokenFn("t")); err != nil || !a.Cached || !a.Permissions.Pull {
+			t.Fatalf("the image gate, same user: %+v, %v; want the cached answer", a, err)
+		}
+		if a, err := r.Permissions(ctx, "someone-else", "acme", "named", tokenFn("other")); err != nil || a.Cached || a.Permissions.Pull {
+			t.Fatalf("the image gate, another user: %+v, %v; want a fresh answer of their own", a, err)
+		}
+	})
+}
+
+func mergeErrs(a, b map[string]error) map[string]error {
+	out := make(map[string]error, len(a)+len(b))
+	for k, v := range a {
+		out[k] = v
+	}
+	for k, v := range b {
+		out[k] = v
+	}
+	return out
+}

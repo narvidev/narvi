@@ -112,8 +112,9 @@ func TestRepoAccessGate_AsksTheReaderItIsGiven(t *testing.T) {
 // gate's answer while the shared reader's breaker is open: a spawn whose
 // repository has a ready image, and whose creator has no cached answer,
 // boots the base image with ReasonRepoAccessCircuitBreakerOpen, and the
-// code host is not asked. Only the code host's own failures opened the
-// breaker here.
+// code host is not asked. Only the code host's own failures, on the
+// image gate's own question (Reader.Permissions), opened the breaker here:
+// a session create's question never moves it.
 func TestRepoAccessGate_BreakerOpen_BootsTheBaseImageOverAReadyOne(t *testing.T) {
 	ctx := context.Background()
 	pool := newTestPool(t)

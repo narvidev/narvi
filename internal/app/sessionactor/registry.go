@@ -489,7 +489,8 @@ type Registry struct {
 	// threaded through to every Actor this Registry hydrates for
 	// resolveAndSetImage's own repo-access gate (imageresolve.go). It is
 	// RegistryOptions.RepoAccess when given -- production passes the one
-	// reader session creation asks too, so both share one cache -- and
+	// reader session creation asks too, so both share one cache, and only
+	// this gate's questions move its breaker -- and
 	// otherwise a reader of this Registry's own sourceControl.
 	repoAccess *repoaccess.Reader
 
@@ -795,8 +796,9 @@ type RegistryOptions struct {
 	// RepoAccess is the reader resolveAndSetImage's repo-access gate asks
 	// (imageresolve.go). Production passes the one reader
 	// httpapi.CreateSession asks too (controlplane/serve.go), so the warm
-	// boot and session creation share one cache and one breaker. Nil means
-	// a reader of NewRegistry's own sourceControl, built here.
+	// boot and session creation share one cache and one breaker, which
+	// only the warm boot's questions move. Nil means a reader of
+	// NewRegistry's own sourceControl, built here.
 	RepoAccess *repoaccess.Reader
 }
 

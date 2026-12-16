@@ -127,10 +127,17 @@
 // served the baked clone on a later respawn -- the staleness class
 // CheckCreatorGuard (githubtoken.go) closes for every other creator-token
 // consumer. And sessions from every other source (Slack, Linear, a GitHub
-// mention, an automation, a child session, a model probe) are created
-// without that check at all, on their ingress' own synchronous, Postgres-only path, which
-// has no place for an outbound GitHub call; this hook point is where it
-// runs for them.
+// mention, an automation, a child session, a model probe, a sentinel
+// autofix) are created without that check at all, on their ingress' own
+// synchronous, Postgres-only path, which has no place for an outbound
+// GitHub call; this hook point is where it runs for them.
+//
+// This gate asks the reader through Permissions, the one question that
+// moves the reader's breaker: the code host's own failure here counts,
+// and a definitive answer resets the count. It asks only about the
+// repositories of sessions that already exist. Session creation asks
+// through PermissionsBreakerReadOnly, which reads the breaker and never
+// moves it.
 //
 // # Fail-closed vs. fail-open -- which way this gate fails, and why
 //
@@ -798,7 +805,9 @@ func (a *Actor) repoAccessAllowedForSpawn(ctx context.Context, plan *spawnPlan, 
 		// answer, positive or negative, per (creator, repository) for
 		// RepoAccessCacheTTL), refuses without a network call while its
 		// breaker is open, and otherwise asks the code host within
-		// RepoAccessCheckTimeout (internal/app/repoaccess's own doc comment).
+		// RepoAccessCheckTimeout (internal/app/repoaccess's own doc
+		// comment); this question's code-host failures count toward that
+		// breaker.
 		answer, err := a.repoAccess.Permissions(ctx, userID, owner, repoName, getToken)
 		if err != nil {
 			switch {

@@ -70,7 +70,7 @@ var ErrRateLimited = errors.New("sourcecontrol: the code host rate-limited this 
 // read of its answer failed, the call ran out of time, or it answered with
 // a server error (GitHub: a 5xx). It says nothing about the credential or
 // the repository asked about. It is the only failure
-// internal/app/repoaccess counts toward its process-wide circuit breaker:
-// only the code host's own failures count. SourceControl.RepoPermissions
-// surfaces it.
+// internal/app/repoaccess counts toward its process-wide circuit breaker,
+// and only on the warm-boot image gate's questions: only the code host's
+// own failures count. SourceControl.RepoPermissions surfaces it.
 var ErrCodeHostUnavailable = errors.New("sourcecontrol: the code host failed to answer")

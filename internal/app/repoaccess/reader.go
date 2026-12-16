@@ -11,11 +11,12 @@
 //     narvi_create_session): a repository named at session creation must be
 //     readable with the caller's own GitHub account -- the session's branch
 //     is pushed and its pull request opened with that account, so a session
-//     that account cannot read could not deliver.
+//     that account cannot read could not deliver. It asks through
+//     PermissionsBreakerReadOnly.
 //   - the warm-boot image gate (internal/app/sessionactor's
 //     repoAccessAllowedForSpawn): a sandbox boots from a prebuilt image of
 //     its repositories only when the session's creator can read every one
-//     of them now.
+//     of them now. It asks through Permissions.
 //
 // # What is cached, and for how long
 //
@@ -24,8 +25,9 @@
 // never serves another user. Only a definitive answer about the repository
 // is cached, for platform.Timeouts.RepoAccessCacheTTL: the code host
 // answered it (Pull true, with its Push), or said this token cannot read
-// it (a 404, a 410, a 451, or a 403 that is not a rate limit). A GitHub access removed
-// therefore reaches both callers at most one TTL later.
+// it (a 404, a 410, a 451, or a 403 that is not a rate limit). A GitHub
+// access removed therefore reaches both callers at most one TTL later.
+// Both callers write the cache, each only under its own user's key.
 //
 // Nothing else is cached: not a token the code host refused (a 401 --
 // the remedy is signing in again, and a remembered refusal would keep
@@ -38,19 +40,26 @@
 // A process-wide count of consecutive failures of the code host itself --
 // ports.ErrCodeHostUnavailable: unreachable, a transport failure, the
 // call's own RepoAccessCheckTimeout passing while the asking caller still
-// waits, a 5xx. Only the code host's own failures count. At
-// BreakerThreshold such failures within
+// waits, a 5xx. At BreakerThreshold such failures within
 // platform.Timeouts.RepoAccessCheckBreakerWindow it opens: a question
 // that misses the cache is then refused with ErrBreakerOpen without
 // calling the code host, until the window passes. Every caller treats
 // that as "no answer" (the warm boot falls back to the base image,
 // session creation answers 503): it never admits.
 //
-// Nothing else counts, and nothing else resets the count but a definitive
-// answer about a repository: a rate limit and a refused token are facts
-// about one person's token, a caller that stopped waiting is no failure
-// of the code host, and any other answer (another 4xx) is about the
-// request that drew it. None of them is cached either.
+// Only Permissions -- the image gate, which asks about the repositories of
+// sessions that already exist -- moves the breaker: a code-host failure
+// counts, a definitive answer resets the count. Nothing else counts, and
+// nothing else resets the count: a rate limit and a refused token are
+// facts about one person's token, a caller that stopped waiting is no
+// failure of the code host, and any other answer (another 4xx) is about
+// the request that drew it.
+//
+// PermissionsBreakerReadOnly -- session creation, which asks about
+// repositories its caller names -- reads the breaker and records nothing
+// on it: whatever the code host does with that question (an answer, a
+// failure, a dropped connection, a timeout), the breaker every other
+// caller sees is the one it saw before. An open breaker still refuses it.
 //
 // This is plain application state, not a port: it holds no I/O of its own
 // beyond the one ports.SourceControl call, and the clock is injected.
@@ -159,10 +168,12 @@ func FullName(owner, repo string) string {
 }
 
 // Permissions answers what userID's own code-host account may do on
-// owner/repo. A cached answer is returned without calling token or the
-// code host. Otherwise, in order: an open breaker returns ErrBreakerOpen;
-// token is called once (its error is returned wrapped, as is, and nothing
-// is cached); an empty token returns ErrEmptyToken; the code host is asked
+// owner/repo, for the warm-boot image gate: the code host's own failures
+// count toward the breaker and a definitive answer resets the count. A
+// cached answer is returned without calling token or the code host.
+// Otherwise, in order: an open breaker returns ErrBreakerOpen; token is
+// called once (its error is returned wrapped, as is, and nothing is
+// cached); an empty token returns ErrEmptyToken; the code host is asked
 // within RepoAccessCheckTimeout.
 //
 // An error is never an answer, and a caller must never admit on one. Its
@@ -173,6 +184,22 @@ func FullName(owner, repo string) string {
 // ports.ErrCodeHostUnavailable, while ctx is still live, counts toward the
 // breaker.
 func (r *Reader) Permissions(ctx context.Context, userID, owner, repo string, token func() (string, error)) (Answer, error) {
+	return r.ask(ctx, userID, owner, repo, token, true)
+}
+
+// PermissionsBreakerReadOnly asks exactly what Permissions asks, through
+// the same cache, and is refused by the same open breaker, but records
+// nothing on the breaker: no failure counted, no count reset, not even the
+// reset a window that has passed would make. It is the question about a
+// repository a caller names (session creation): nothing that caller
+// chooses moves the breaker anyone else sees.
+func (r *Reader) PermissionsBreakerReadOnly(ctx context.Context, userID, owner, repo string, token func() (string, error)) (Answer, error) {
+	return r.ask(ctx, userID, owner, repo, token, false)
+}
+
+// ask is Permissions (feedsBreaker true) and PermissionsBreakerReadOnly
+// (false).
+func (r *Reader) ask(ctx context.Context, userID, owner, repo string, token func() (string, error), feedsBreaker bool) (Answer, error) {
 	if userID == "" {
 		return Answer{}, ErrNoUser
 	}
@@ -182,7 +209,7 @@ func (r *Reader) Permissions(ctx context.Context, userID, owner, repo string, to
 	if permissions, ok := r.cached(key, now); ok {
 		return Answer{Permissions: permissions, Cached: true}, nil
 	}
-	if r.breakerOpen(now) {
+	if r.breakerOpen(now, feedsBreaker) {
 		return Answer{}, ErrBreakerOpen
 	}
 
@@ -210,8 +237,11 @@ func (r *Reader) Permissions(ctx context.Context, userID, owner, repo string, to
 			// The caller stopped waiting: not the code host failing.
 			return Answer{}, fmt.Errorf("%w: %w", ErrNoAnswer, err)
 		case errors.Is(err, ports.ErrCodeHostUnavailable):
-			// The code host's own failure: the only kind that counts.
-			r.recordFailure(r.now())
+			// The code host's own failure: the only kind that counts, and
+			// only on the image gate's question.
+			if feedsBreaker {
+				r.recordFailure(r.now())
+			}
 			return Answer{}, fmt.Errorf("%w: %w", ErrNoAnswer, err)
 		default:
 			// A rate limit, or an answer about this request alone: one
@@ -224,7 +254,9 @@ func (r *Reader) Permissions(ctx context.Context, userID, owner, repo string, to
 		permissions = ports.RepoPermissions{}
 	}
 
-	r.recordAnswer()
+	if feedsBreaker {
+		r.recordAnswer()
+	}
 	r.set(key, permissions, now)
 	return Answer{Permissions: permissions}, nil
 }
@@ -269,8 +301,12 @@ func (r *Reader) recordAnswer() {
 
 // breakerOpen reports whether the code host failed
 // BreakerThreshold times within the window, reusing
-// domain/sandbox.EvaluateCircuitBreaker's pure decision.
-func (r *Reader) breakerOpen(now time.Time) bool {
+// domain/sandbox.EvaluateCircuitBreaker's pure decision. apply clears a
+// count whose window has passed, as that decision asks; without it the
+// state is only read (PermissionsBreakerReadOnly), and the next
+// Permissions applies the same reset, since the decision depends only on
+// the count, the last failure and the time.
+func (r *Reader) breakerOpen(now time.Time, apply bool) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	decision := sandbox.EvaluateCircuitBreaker(
@@ -278,7 +314,7 @@ func (r *Reader) breakerOpen(now time.Time) bool {
 		sandbox.CircuitBreakerConfig{Threshold: BreakerThreshold, Window: r.breakerWindow},
 		now,
 	)
-	if decision.ShouldReset {
+	if decision.ShouldReset && apply {
 		r.breakerFailures = 0
 	}
 	return !decision.ShouldProceed
