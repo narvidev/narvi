@@ -410,8 +410,9 @@ func TestAssessMerge_StaleVerdictBeatsLiveReadFailure(t *testing.T) {
 // TestAssessMerge_ClassReadOnlyFromAVerdictAboutThisHead pins when the
 // verdict's class is listed: never for a verdict about another commit or
 // under other rules, whose class is about other code; beside a moved
-// base or a failed live base read, since that verdict still judged this
-// head (the Merge click has always named its class first).
+// base or ancestor chain, or a failed live read of them, since that
+// verdict still judged this head (the Merge click's probe, which read
+// the recorded base and chain, has always named its class first).
 func TestAssessMerge_ClassReadOnlyFromAVerdictAboutThisHead(t *testing.T) {
 	t.Parallel()
 	class := entry(autoapproval.CriterionShippable, autoapproval.CriterionKindReview, autoapproval.ReasonNotShippableAuto)
@@ -434,6 +435,18 @@ func TestAssessMerge_ClassReadOnlyFromAVerdictAboutThisHead(t *testing.T) {
 			[]autoapproval.UnmetCriterion{entry(autoapproval.CriterionVerdictCurrent, autoapproval.CriterionKindUnread, autoapproval.ReasonBaseSHAUnknown), class}},
 		{"the live base read failed", func(m *autoapproval.MergeInput) { m.Path.FreshnessUnread = liveReadFailed },
 			[]autoapproval.UnmetCriterion{entry(autoapproval.CriterionVerdictCurrent, autoapproval.CriterionKindUnread, liveReadFailed), class}},
+		{"the ancestor moved", func(m *autoapproval.MergeInput) {
+			m.Eligibility.VerdictAncestorChain = []review.AncestorLink{{Ref: "parent", SHA: "p1"}}
+			m.Eligibility.CurrentAncestorChain = []review.AncestorLink{{Ref: "parent", SHA: "p2"}}
+		}, []autoapproval.UnmetCriterion{entry(autoapproval.CriterionVerdictCurrent, autoapproval.CriterionKindReview, autoapproval.ReasonAncestorChainChanged), class}},
+		{"the stack restructured", func(m *autoapproval.MergeInput) {
+			m.Eligibility.VerdictAncestorChain = []review.AncestorLink{{Ref: "parent", SHA: "p1"}}
+			m.Eligibility.CurrentAncestorChain = []review.AncestorLink{{Ref: "other", SHA: "p1"}}
+		}, []autoapproval.UnmetCriterion{entry(autoapproval.CriterionVerdictCurrent, autoapproval.CriterionKindReview, autoapproval.ReasonAncestorChainChanged), class}},
+		{"a live ancestor link unknown", func(m *autoapproval.MergeInput) {
+			m.Eligibility.VerdictAncestorChain = []review.AncestorLink{{Ref: "parent", SHA: "p1"}}
+			m.Eligibility.CurrentAncestorChain = []review.AncestorLink{{Ref: "parent"}}
+		}, []autoapproval.UnmetCriterion{entry(autoapproval.CriterionVerdictCurrent, autoapproval.CriterionKindUnread, autoapproval.ReasonAncestorChainUnknown), class}},
 	}
 	for _, tc := range tests {
 		in := clearMerge()

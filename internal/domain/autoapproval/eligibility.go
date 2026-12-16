@@ -575,9 +575,12 @@ const (
 // ComputeEligible is the engine's single-reason answer: eligible, or the
 // first criterion that refuses -- see doc.go for the full criteria list,
 // their order, and why "no floor raised" is not a separate check of its
-// own. It is read from the engine part of AssessMerge (legacyAnswer), so
-// the reason is always the first entry AssessMerge lists for the same
-// input, and the two can never disagree on eligibility.
+// own. It is read from the engine part of AssessMerge (legacyAnswer):
+// the reason names the criterion of the first entry that is not waived,
+// worded as the single-reason engine always worded it -- a CI entry as
+// ReasonCINotGreen, consecutive required-check entries joined by "; " --
+// so the two can never disagree on eligibility or on which criterion
+// refuses first.
 func ComputeEligible(in EligibilityInput, cfg EligibilityConfig) (eligible bool, reason Reason) {
 	eligible, reason, _ = legacyAnswer(assessEngine(in, ReasonNone, cfg, false))
 	return eligible, reason

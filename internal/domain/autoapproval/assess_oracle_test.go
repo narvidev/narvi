@@ -230,6 +230,26 @@ func gridDimensions() []gridDimension {
 				m.Path.FreshnessUnread = liveFailed
 			}},
 		},
+		{ // the ancestor chain, recorded as one link
+			{"no ancestor", func(*MergeInput) {}},
+			{"ancestor moved under the same ref", func(m *MergeInput) {
+				m.Eligibility.VerdictAncestorChain = []review.AncestorLink{{Ref: "parent", SHA: "p1"}}
+				m.Eligibility.CurrentAncestorChain = []review.AncestorLink{{Ref: "parent", SHA: "p2"}}
+			}},
+			{"ancestor fast-forwarded", func(m *MergeInput) {
+				m.Eligibility.VerdictAncestorChain = []review.AncestorLink{{Ref: "parent", SHA: "p1"}}
+				m.Eligibility.CurrentAncestorChain = []review.AncestorLink{{Ref: "parent", SHA: "p2"}}
+				m.Eligibility.AncestorChainAdvancedWithoutRewrite = true
+			}},
+			{"stack restructured", func(m *MergeInput) {
+				m.Eligibility.VerdictAncestorChain = []review.AncestorLink{{Ref: "parent", SHA: "p1"}}
+				m.Eligibility.CurrentAncestorChain = []review.AncestorLink{{Ref: "other", SHA: "p1"}}
+			}},
+			{"live ancestor link unknown", func(m *MergeInput) {
+				m.Eligibility.VerdictAncestorChain = []review.AncestorLink{{Ref: "parent", SHA: "p1"}}
+				m.Eligibility.CurrentAncestorChain = []review.AncestorLink{{Ref: "parent"}}
+			}},
+		},
 		{
 			{"class auto", func(*MergeInput) {}},
 			{"class needs_human", func(m *MergeInput) { m.Eligibility.Verdict.Shippable = review.ShippableNeedsHuman }},

@@ -31,7 +31,9 @@
 //
 // ComputeEligible and ComputeEligibleWithAcceptance are the engine part
 // of the same list, read as one answer: the first entry that refuses, or
-// the first waived one. They cannot disagree with AssessMerge, because
+// else the first waived one, worded as the single-reason engine always
+// worded it (a CI entry as ReasonCINotGreen, consecutive required-check
+// entries joined). They cannot disagree with AssessMerge, because
 // they are it: a class computed from its own blockers cannot contradict
 // them.
 // The test file keeps a frozen copy of the sequential decision they
