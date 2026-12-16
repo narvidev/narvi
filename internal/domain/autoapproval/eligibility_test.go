@@ -60,7 +60,7 @@ func cleanInput() autoapproval.EligibilityInput {
 		CurrentBaseRef:          "main",
 		CurrentBaseSHA:          "base-abc123",
 		CurrentAncestorChain:    nil,
-		CIGreen:                 true,
+		CI:                      autoapproval.CIPassed,
 		HasNeedsHumanLabel:      false,
 		ChangedFileCount:        5,
 		TouchedBlastRadius:      []review.Tag{review.TagPublicAPI}, // present, but NOT in the default sensitive list
@@ -402,16 +402,16 @@ func computeEligibleCases() []computeEligibleCase {
 		// performed -- ports.OpenPR.CIConclusionDegraded's own doc
 		// comment (githubapi.fetchCIConclusionLive makes two independent
 		// GETs, and either can fail without the other). Set here with
-		// CIGreen ALSO left true, deliberately -- proving this refusal
+		// CI ALSO left passed, deliberately -- proving this refusal
 		// fires on CIConclusionDegraded alone, on its own dedicated
-		// reason, never merely riding CIGreen's own already-false
+		// reason, never merely riding CI's own already-failing
 		// fail-closed path (which a real half-read composite also takes,
 		// per fetchCIConclusionLive's own terminal switch, but which this
 		// test isolates from). Mutation-test target: deleting the
-		// `if in.CIConclusionDegraded` branch in eligibility.go must turn
+		// `if in.CIConclusionDegraded` branch in assess.go must turn
 		// this case from refused back into eligible. ---
 		{
-			name: "a degraded CI read is never eligible, even when CIGreen itself still reads true",
+			name: "a degraded CI read is never eligible, even when CI itself still reads passed",
 			in: func() autoapproval.EligibilityInput {
 				in := cleanInput()
 				in.CIConclusionDegraded = true
@@ -424,7 +424,7 @@ func computeEligibleCases() []computeEligibleCase {
 		{
 			// Isolates the check-ORDER, mirroring the diff-size-vs-
 			// blast-radius-unknown isolation further below: a half-read
-			// CI composite -- CIGreen==false AND CIConclusionDegraded==
+			// CI composite -- CI not passed AND CIConclusionDegraded==
 			// true at once, exactly what fetchCIConclusionLive's own
 			// terminal switch actually produces for the row's own
 			// reproduction scenario (a status GET confirming success
@@ -511,7 +511,7 @@ func computeEligibleCases() []computeEligibleCase {
 		// GitHub changed-files fetch must refuse here, distinctly from
 		// "we checked and it IS sensitive" (criterion 10 immediately
 		// below). Mutation-test target: reverting this check (deleting
-		// the `if !in.TouchedBlastRadiusKnown` branch in eligibility.go)
+		// the `if !in.TouchedBlastRadiusKnown` branch in assess.go)
 		// must turn the FIRST case below from refused back into eligible
 		// (TouchedBlastRadius is nil here, which touchesSensitivePath
 		// reads as "nothing sensitive" if this gate is ever removed). ---
@@ -625,7 +625,7 @@ func TestComputeEligible_IgnoresModelSelfReportedFilesChangedAndBlastRadius(t *t
 			CurrentHeadSHA:          "sha-under-attack",
 			CurrentBaseRef:          "main",
 			CurrentBaseSHA:          "base-under-attack",
-			CIGreen:                 true,
+			CI:                      autoapproval.CIPassed,
 			HasNeedsHumanLabel:      false,
 			ChangedFileCount:        300, // TRUTH: GitHub itself reports 300 changed files.
 			TouchedBlastRadius:      nil,
@@ -653,7 +653,7 @@ func TestComputeEligible_IgnoresModelSelfReportedFilesChangedAndBlastRadius(t *t
 			CurrentHeadSHA:       "sha-under-attack",
 			CurrentBaseRef:       "main",
 			CurrentBaseSHA:       "base-under-attack",
-			CIGreen:              true,
+			CI:                   autoapproval.CIPassed,
 			HasNeedsHumanLabel:   false,
 			ChangedFileCount:     1, // small, so this subtest isolates the sensitive-path criterion specifically
 			// TRUTH: autoapproval.ClassifyChangedPaths, applied to the PR's
@@ -698,7 +698,7 @@ func TestComputeEligible_IgnoresModelSelfReportedFilesChangedAndBlastRadius(t *t
 			CurrentHeadSHA:          "sha-clean",
 			CurrentBaseRef:          "main",
 			CurrentBaseSHA:          "base-clean",
-			CIGreen:                 true,
+			CI:                      autoapproval.CIPassed,
 			HasNeedsHumanLabel:      false,
 			ChangedFileCount:        1,
 			TouchedBlastRadius:      nil,
@@ -733,8 +733,14 @@ func withNeedsHuman(in autoapproval.EligibilityInput, v bool) autoapproval.Eligi
 	in.HasNeedsHumanLabel = v
 	return in
 }
+
+// withCIGreen sets the CI result at the head: passed, or else a confirmed
+// failure, the one not-passed state every case here means.
 func withCIGreen(in autoapproval.EligibilityInput, v bool) autoapproval.EligibilityInput {
-	in.CIGreen = v
+	in.CI = autoapproval.CIFailed
+	if v {
+		in.CI = autoapproval.CIPassed
+	}
 	return in
 }
 func withCIConclusionDegraded(in autoapproval.EligibilityInput, v bool) autoapproval.EligibilityInput {
