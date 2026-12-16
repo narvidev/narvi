@@ -2393,6 +2393,8 @@ type ReviewVerdict struct {
 	ReportedRiskLevel         *string            `json:"reported_risk_level"`
 	CounterReviewPin          *string            `json:"counter_review_pin"`
 	CounterReviewerModel      *string            `json:"counter_reviewer_model"`
+	WhyLine                   *string            `json:"why_line"`
+	ShippableBlockers         []byte             `json:"shippable_blockers"`
 }
 
 type ReviewVerdictAcceptance struct {
