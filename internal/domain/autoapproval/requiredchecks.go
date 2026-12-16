@@ -10,7 +10,7 @@ import (
 
 // This file is §21.2's "CI green means the required checks, not the checks
 // that reported" amendment, as a pure rule. The CI read at the head
-// (EligibilityInput.CIGreen) only sees the checks that have reported: a check
+// (EligibilityInput.CI) only sees the checks that have reported: a check
 // the base branch requires but that has not started yet is simply absent, so
 // that read can be green before the requirement is met. The required set is
 // read from the base branch (its protection and its rulesets) by the caller;

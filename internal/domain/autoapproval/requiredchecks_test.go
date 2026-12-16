@@ -246,7 +246,7 @@ func TestEvaluateRequiredChecks(t *testing.T) {
 		{
 			// GitHub counts only the named App's report for the
 			// requirement; the other App's failure is the CI read's to
-			// refuse on (ComputeEligible's CIGreen), not this rule's.
+			// refuse on (ComputeEligible's CI), not this rule's.
 			name:         "only the named App's report decides a check tied to it",
 			required:     []autoapproval.RequiredCheck{required("build", ciApp)},
 			head:         []autoapproval.HeadCheck{checkRun("build", ciApp, passed), checkRun("build", otherApp, failed)},
