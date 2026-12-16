@@ -25,8 +25,13 @@
 // run, all three or none: with them it writes the set into DIR/recorded,
 // without them the report only. The report goes to DIR/report.md and
 // stdout. It exits non-zero when it refuses the run, when the run fails,
-// and when an output held a credential, after writing what it wrote. No
-// executor is built yet, so every runtime is refused.
+// and when an output held a credential, after writing what it wrote. This
+// build holds one executor, for runtime opencode: it runs each review
+// case read-only on the pinned OpenCode, its verdict caught on loopback
+// (internal/evalbench/opencodelive), with the provider keys read from
+// LIVE_ANTHROPIC_API_KEY and LIVE_OPENAI_API_KEY and the cases' commits
+// read from the repository at -root. A target on any other runtime is
+// refused.
 //
 // triage recomputes every case's triage signals from its full diff, read
 // from DIR/<case id>.diff (make eval-triage writes them with git, which
@@ -72,6 +77,7 @@ import (
 	"syscall"
 
 	"github.com/narvidev/narvi/internal/evalbench"
+	"github.com/narvidev/narvi/internal/evalbench/opencodelive"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -101,7 +107,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 // which stops a live run without writing a set.
 func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) > 0 && args[0] == "live" {
-		return runLive(ctx, args[1:], stdout, stderr, liveExecutors())
+		return runLive(ctx, args[1:], stdout, stderr, liveExecutors)
 	}
 	if len(args) > 0 && args[0] == "triage" {
 		return runTriage(args[1:], stdout, stderr)
@@ -177,11 +183,15 @@ func runTriage(args []string, stdout, stderr io.Writer) error {
 	return err
 }
 
-// liveExecutors are the live executors this build holds: none yet, so
-// `narvi-eval live` refuses every runtime after validating the request.
-func liveExecutors() []evalbench.Executor { return nil }
+// liveExecutors are the live executors this build holds, for the
+// repository at root: OpenCode's, read-only, under production's timeouts
+// and with its keys from this process's environment. A target on another
+// runtime is refused after the request is validated.
+func liveExecutors(root string) []evalbench.Executor {
+	return []evalbench.Executor{opencodelive.New(root, platform.DefaultTimeouts(), os.Getenv)}
+}
 
-func runLive(ctx context.Context, args []string, stdout, stderr io.Writer, executors []evalbench.Executor) error {
+func runLive(ctx context.Context, args []string, stdout, stderr io.Writer, executors func(root string) []evalbench.Executor) error {
 	opts, err := parseLive(args, stderr, executors)
 	if err != nil {
 		return err
@@ -198,7 +208,7 @@ func runLive(ctx context.Context, args []string, stdout, stderr io.Writer, execu
 // parseLive reads `narvi-eval live`'s arguments into the run's request,
 // under production's deadlines: EvalLiveRunDeadline for the run,
 // TurnDeadline for each case, as a review turn has.
-func parseLive(args []string, stderr io.Writer, executors []evalbench.Executor) (evalbench.LiveOptions, error) {
+func parseLive(args []string, stderr io.Writer, executors func(root string) []evalbench.Executor) (evalbench.LiveOptions, error) {
 	fs := flag.NewFlagSet("live", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	ceiling := fs.String("ceiling-usd", "", "spend ceiling in US dollars, required, at most 25")
@@ -226,7 +236,7 @@ func parseLive(args []string, stderr io.Writer, executors []evalbench.Executor) 
 		CeilingUSD:   *ceiling,
 		Out:          *out,
 		Baseline:     *baseline,
-		Executors:    executors,
+		Executors:    executors(*root),
 		RunDeadline:  timeouts.EvalLiveRunDeadline,
 		CaseDeadline: timeouts.TurnDeadline,
 	}

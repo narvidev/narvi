@@ -137,6 +137,14 @@ INTEGRATION_GROUP_3 := \
 	$(INTEGRATION_MODULE)/cmd/sandbox-agent \
 	$(INTEGRATION_MODULE)/test/resilience
 
+# The review bench's live OpenCode executor runs in group 3's leg, beside
+# the OpenCode adapter, verbosely: its two tests on the pinned binary
+# (TestReadOnlyProfile_OnThePinnedOpenCode,
+# TestProjectConfigPrecedence_OnThePinnedOpenCode) settle what the
+# read-only profile rests on, and the leg's log is where what they found
+# is read. Group 4 leaves it out.
+INTEGRATION_EVAL_LIVE := $(INTEGRATION_MODULE)/internal/evalbench/opencodelive
+
 # Time budgets. go test's -timeout panics a test binary that runs past it,
 # and the groups here read that panic as a hang -- which it is only while a
 # green run of the package stays well inside its budget. So a package whose
@@ -181,18 +189,20 @@ test-integration-group-2:
 	go test -tags=integration -race -p 1 -timeout $(SESSIONACTOR_SUITE_TIMEOUT) $(INTEGRATION_SESSIONACTOR) || status=1; \
 	exit $$status
 
-# Group 3's packages first, then the postgres adapter's suite alone
-# (test-integration-postgres): the second runs whatever the first does, and
-# the leg fails if either fails.
+# Group 3's packages first, then the live OpenCode executor's, verbosely
+# (INTEGRATION_EVAL_LIVE), then the postgres adapter's suite alone
+# (test-integration-postgres): each runs whatever the others do, and the
+# leg fails if any fails.
 test-integration-group-3:
 	status=0; \
 	go test -tags=integration -race -p 2 $(INTEGRATION_GROUP_3) || status=1; \
+	go test -tags=integration -race -v $(INTEGRATION_EVAL_LIVE) || status=1; \
 	$(POSTGRES_SUITE_TEST) || status=1; \
 	exit $$status
 
 test-integration-group-4:
 	@tmp="$$(mktemp)"; \
-	printf '%s\n' $(INTEGRATION_GROUP_1) $(INTEGRATION_GROUP_2) $(INTEGRATION_GROUP_3) $(INTEGRATION_POSTGRES) > "$$tmp"; \
+	printf '%s\n' $(INTEGRATION_GROUP_1) $(INTEGRATION_GROUP_2) $(INTEGRATION_GROUP_3) $(INTEGRATION_EVAL_LIVE) $(INTEGRATION_POSTGRES) > "$$tmp"; \
 	pkgs="$$(go list -tags=integration ./... | grep -vxF -f "$$tmp")"; \
 	rm -f "$$tmp"; \
 	go test -tags=integration -race -p 2 $$pkgs

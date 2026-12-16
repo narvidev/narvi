@@ -15,6 +15,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/domain/evallive"
 	"github.com/narvidev/narvi/internal/evalbench"
+	"github.com/narvidev/narvi/internal/evalbench/opencodelive"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -54,13 +55,34 @@ func namedBench(t *testing.T) (root, caseID string) {
 	return root, strings.TrimSuffix(filepath.Base(cases[0]), ".json")
 }
 
+// onRuntime rewrites root's target to run on runtime at version.
+func onRuntime(t *testing.T, root, runtime, version string) {
+	t.Helper()
+	target := `{"light":{"model":"small","effort":"default"},"deep":{"model":"large","effort":"high","counterReviewerModel":"none"},` +
+		`"runtime":{"name":"` + runtime + `","version":"` + version + `"},"extensionLockfile":null,"policyVersion":""}`
+	if err := os.WriteFile(evalbench.Layout{Root: root}.Target(), []byte(target), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fixed is an executor registry holding executors, whatever the root.
+func fixed(executors ...evalbench.Executor) func(string) []evalbench.Executor {
+	return func(string) []evalbench.Executor { return executors }
+}
+
 // TestNarviEvalLive_RefusesAMissingCeiling: `narvi-eval live` has no
 // default ceiling and refuses an absent, empty, zero or over-maximum one,
-// and every other malformed request, before anything is written; with no
-// executor in this build it refuses every runtime after validating the
-// request.
+// and every other malformed request, before anything is written; it
+// refuses a runtime it holds no executor for, and a run its OpenCode
+// executor's preflight refuses.
 func TestNarviEvalLive_RefusesAMissingCeiling(t *testing.T) {
+	// The committed target names both providers; with no key in the
+	// environment, the OpenCode executor refuses the run before any call.
+	t.Setenv("LIVE_ANTHROPIC_API_KEY", "")
+	t.Setenv("LIVE_OPENAI_API_KEY", "")
 	root, caseID := namedBench(t)
+	piRoot, _ := namedBench(t)
+	onRuntime(t, piRoot, "pi", "1.8.0")
 	repoRoot := filepath.Join("..", "..")
 	head := strings.Repeat("a", 40)
 	for _, tc := range []struct {
@@ -79,9 +101,10 @@ func TestNarviEvalLive_RefusesAMissingCeiling(t *testing.T) {
 		{name: "a negative run id", args: []string{"-root", root, "-ceiling-usd", "1", "-run-id", "-7", "-run-attempt", "1", "-head", head}, wantErr: "positive run id"},
 		{name: "a stray argument", args: []string{"-root", root, "-ceiling-usd", "1", "extra"}, wantErr: "usage"},
 		{name: "an unknown case", args: []string{"-root", root, "-ceiling-usd", "1", "-cases", caseID + ",nope"}, wantErr: `"nope", which is no case`},
-		{name: "the committed target, which names no model yet", args: []string{"-root", repoRoot, "-ceiling-usd", "1"}, wantErr: "does not name its"},
-		{name: "no executor in this build", args: []string{"-root", root, "-ceiling-usd", "10"}, wantErr: "no live executor for runtime opencode in this build"},
-		{name: "no executor, with a run named", args: []string{"-root", root, "-ceiling-usd", "25", "-run-id", "7", "-run-attempt", "1", "-head", head}, wantErr: "no live executor for runtime opencode in this build"},
+		{name: "the committed target, with no key", args: []string{"-root", repoRoot, "-ceiling-usd", "1"}, wantErr: "the opencode executor refuses the run: opencodelive: the target names anthropic/claude-sonnet-5, and LIVE_ANTHROPIC_API_KEY is not set"},
+		{name: "a target the executor refuses", args: []string{"-root", root, "-ceiling-usd", "10"}, wantErr: "the opencode executor refuses the run"},
+		{name: "a target the executor refuses, with a run named", args: []string{"-root", root, "-ceiling-usd", "25", "-run-id", "7", "-run-attempt", "1", "-head", head}, wantErr: "the opencode executor refuses the run"},
+		{name: "no executor for pi in this build", args: []string{"-root", piRoot, "-ceiling-usd", "10"}, wantErr: "no live executor for runtime pi in this build"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "out")
@@ -121,7 +144,7 @@ func TestNarviEvalLive_WritesTheSetAndTheReport(t *testing.T) {
 	head := strings.Repeat("b", 40)
 	var stdout bytes.Buffer
 	args := []string{"-root", root, "-out", out, "-ceiling-usd", "1.5", "-cases", caseID, "-run-id", "9001", "-run-attempt", "2", "-head", head}
-	if err := runLive(context.Background(), args, &stdout, io.Discard, []evalbench.Executor{cmdFakeExecutor{}}); err != nil {
+	if err := runLive(context.Background(), args, &stdout, io.Discard, fixed(cmdFakeExecutor{})); err != nil {
 		t.Fatal(err)
 	}
 	report, err := os.ReadFile(filepath.Join(out, "report.md"))
@@ -166,7 +189,7 @@ func TestNarviEvalLive_ProductionDeadlines(t *testing.T) {
 	head := strings.Repeat("d", 40)
 	executors := []evalbench.Executor{cmdFakeExecutor{}}
 	got, err := parseLive([]string{"-root", "r", "-out", "o", "-ceiling-usd", "2.5", "-cases", "a1-case,a2-case",
-		"-run-id", "3", "-run-attempt", "4", "-head", head, "-baseline", "b.json"}, io.Discard, executors)
+		"-run-id", "3", "-run-attempt", "4", "-head", head, "-baseline", "b.json"}, io.Discard, fixed(executors...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,5 +200,17 @@ func TestNarviEvalLive_ProductionDeadlines(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("parseLive = %+v, want %+v", got, want)
+	}
+}
+
+// TestLiveExecutors: this build runs a live run on OpenCode, read-only,
+// over the repository the command is given.
+func TestLiveExecutors(t *testing.T) {
+	executors := liveExecutors("repo")
+	if len(executors) != 1 || executors[0].Runtime() != "opencode" {
+		t.Fatalf("liveExecutors = %v, want OpenCode's alone", executors)
+	}
+	if _, ok := executors[0].(*opencodelive.Executor); !ok {
+		t.Errorf("the opencode executor is %T, want *opencodelive.Executor", executors[0])
 	}
 }
