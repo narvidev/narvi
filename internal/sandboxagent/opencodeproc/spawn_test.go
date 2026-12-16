@@ -616,3 +616,65 @@ func TestSpawn_RuntimeCredentialDropsCannotReadAnotherUIDsFile(t *testing.T) {
 		t.Fatalf("the spawned process (runtimeCredential uid 65534) read a 0600 file owned by this root test process successfully (probe=%q); want a kernel permission error, proving runtimeCredential reached the spawned process", got)
 	}
 }
+
+// TestSpawnWithEnv_GivesExactlyTheEnvironment: SpawnWithEnv starts the
+// runtime with the environment it is given and nothing of this process's
+// own (the review bench's live run hands it the provider keys and its
+// switches only), and hands the process's standard error to the caller.
+// Same fake-script probe as TestSpawn_EnvExcludesSessionConfig.
+func TestSpawnWithEnv_GivesExactlyTheEnvironment(t *testing.T) {
+	binDir := t.TempDir()
+	probeFile := filepath.Join(t.TempDir(), "probe")
+	script := "#!/bin/sh\n" +
+		"env | sort > \"$PROBE_FILE\"\n" +
+		"echo 'boot failed: no provider' >&2\n" +
+		"exit 1\n"
+	if err := os.WriteFile(filepath.Join(binDir, "opencode"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+	t.Setenv("NARVI_AMBIENT_SECRET", "must-not-reach-the-child")
+
+	given := []string{"PROBE_FILE=" + probeFile, "HOME=/nonexistent-home", "ANTHROPIC_API_KEY=sk-given"}
+	var stderr strings.Builder
+	sup := supervisor.New()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := opencodeproc.SpawnWithEnv(ctx, sup, t.TempDir(), given, &stderr, 5*time.Second, 50*time.Millisecond); err == nil {
+		t.Fatal("SpawnWithEnv() error = nil, want one (the fake runtime exits 1)")
+	}
+	raw, err := os.ReadFile(probeFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, kv := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		// The shell adds these of its own; nothing else may appear.
+		if name, _, _ := strings.Cut(kv, "="); name == "PWD" || name == "SHLVL" || name == "_" || name == "OLDPWD" {
+			continue
+		}
+		got = append(got, kv)
+	}
+	want := []string{"ANTHROPIC_API_KEY=sk-given", "HOME=/nonexistent-home", "PROBE_FILE=" + probeFile}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("the runtime's environment = %q, want exactly %q", got, want)
+	}
+	if !strings.Contains(stderr.String(), "boot failed: no provider") {
+		t.Errorf("stderr = %q, want the runtime's own", stderr.String())
+	}
+}
+
+// TestLookPath reports the runtime binary on PATH, and its absence.
+func TestLookPath(t *testing.T) {
+	binDir := t.TempDir()
+	t.Setenv("PATH", binDir)
+	if _, err := opencodeproc.LookPath(); err == nil {
+		t.Fatal("LookPath found a binary in an empty directory")
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "opencode"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := opencodeproc.LookPath(); err != nil || got != filepath.Join(binDir, "opencode") {
+		t.Errorf("LookPath() = %q, %v", got, err)
+	}
+}
