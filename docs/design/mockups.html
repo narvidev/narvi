@@ -1,52 +1,44 @@
 <title>UI Redesign · 22 Views</title>
 <style>
   :root{
-    --ground:#F8FAFC; --surface:#FFFFFF; --surface-2:#F1F5F9;
-    --ink:#0B0F17; --muted:#475569; --faint:#7C8BA1;
-    --line:#E2E8F0; --line-strong:#CBD5E1;
-    --accent:#0369A1; --accent-soft:#E0F2FE; --accent-ink:#075985; --spark:#0EA5E9;
-    --ok:#2C7757; --ok-soft:#E1F0E8;
-    --warn:#8D6211; --warn-soft:#F5EBD6;
-    --crit:#B0402F; --crit-soft:#F6E3DF;
-    --neutral:#606F85; --neutral-soft:#EEF2F6;
-    --shadow:0 1px 2px rgba(11,15,23,.05),0 8px 28px rgba(11,15,23,.08);
+    --ground:#E0E5ED; --surface:#F1F5F9; --surface-2:#FFFFFF; --field:#FFFFFF;
+    --ink:#0F172A; --muted:#475569; --faint:#8D9DB0;
+    --line:#CAD8E4; --line-strong:#64748B;
+    --accent:#006D9D; --on-accent:#FFFFFF; --spark:#008BC7; --spark-core:#BAE6FD; --hover-ring:#BAE6FD;
+    --ok:#126B34; --warn:#924A06; --crit:#B42318; --neutral:#475569;
+    --glow:7%;
+    --shadow:0 1px 2px rgba(15,23,42,.08),0 10px 28px rgba(15,23,42,.12);
     --mono:"SF Mono",ui-monospace,"Cascadia Mono","JetBrains Mono",Menlo,monospace;
     --sans:"Avenir Next",Seravek,"Segoe UI",system-ui,sans-serif;
   }
   @media (prefers-color-scheme: dark){
     :root{
-      --ground:#0C0F16; --surface:#121926; --surface-2:#182131;
-      --ink:#E2E8F0; --muted:#94A3B8; --faint:#66768C;
-      --line:#1E293B; --line-strong:#2C3A4F;
-      --accent:#38BDF8; --accent-soft:#0C2A3D; --accent-ink:#7DD3FC; --spark:#3EC4F8;
-      --ok:#46B380; --ok-soft:#14291F;
-      --warn:#D9A544; --warn-soft:#2E2412;
-      --crit:#E06A5E; --crit-soft:#331813;
-      --neutral:#8B9BB0; --neutral-soft:#1C2534;
-      --shadow:0 1px 2px rgba(0,0,0,.35),0 10px 32px rgba(0,0,0,.4);
+      --ground:#0C0F16; --surface:#141B23; --surface-2:#222D37; --field:#0C0F16;
+      --ink:#F1F5F9; --muted:#A8BCCB; --faint:#5B738A;
+      --line:#26323D; --line-strong:#667E94;
+      --accent:#3EC4F8; --on-accent:#0C0F16; --spark:#3EC4F8; --spark-core:#E0F2FE; --hover-ring:color-mix(in srgb,#E0F2FE 35%,transparent);
+      --ok:#4ADE80; --warn:#FBBF24; --crit:#FF7B72; --neutral:#A8BCCB;
+      --glow:12%;
+      --shadow:0 1px 2px rgba(0,0,0,.45),0 12px 32px rgba(0,0,0,.45);
     }
   }
   :root[data-theme="light"]{
-    --ground:#F8FAFC; --surface:#FFFFFF; --surface-2:#F1F5F9;
-    --ink:#0B0F17; --muted:#475569; --faint:#7C8BA1;
-    --line:#E2E8F0; --line-strong:#CBD5E1;
-    --accent:#0369A1; --accent-soft:#E0F2FE; --accent-ink:#075985; --spark:#0EA5E9;
-    --ok:#2C7757; --ok-soft:#E1F0E8;
-    --warn:#8D6211; --warn-soft:#F5EBD6;
-    --crit:#B0402F; --crit-soft:#F6E3DF;
-    --neutral:#606F85; --neutral-soft:#EEF2F6;
-    --shadow:0 1px 2px rgba(11,15,23,.05),0 8px 28px rgba(11,15,23,.08);
+    --ground:#E0E5ED; --surface:#F1F5F9; --surface-2:#FFFFFF; --field:#FFFFFF;
+    --ink:#0F172A; --muted:#475569; --faint:#8D9DB0;
+    --line:#CAD8E4; --line-strong:#64748B;
+    --accent:#006D9D; --on-accent:#FFFFFF; --spark:#008BC7; --spark-core:#BAE6FD; --hover-ring:#BAE6FD;
+    --ok:#126B34; --warn:#924A06; --crit:#B42318; --neutral:#475569;
+    --glow:7%;
+    --shadow:0 1px 2px rgba(15,23,42,.08),0 10px 28px rgba(15,23,42,.12);
   }
   :root[data-theme="dark"]{
-    --ground:#0C0F16; --surface:#121926; --surface-2:#182131;
-    --ink:#E2E8F0; --muted:#94A3B8; --faint:#66768C;
-    --line:#1E293B; --line-strong:#2C3A4F;
-    --accent:#38BDF8; --accent-soft:#0C2A3D; --accent-ink:#7DD3FC; --spark:#3EC4F8;
-    --ok:#46B380; --ok-soft:#14291F;
-    --warn:#D9A544; --warn-soft:#2E2412;
-    --crit:#E06A5E; --crit-soft:#331813;
-    --neutral:#8B9BB0; --neutral-soft:#1C2534;
-    --shadow:0 1px 2px rgba(0,0,0,.35),0 10px 32px rgba(0,0,0,.4);
+    --ground:#0C0F16; --surface:#141B23; --surface-2:#222D37; --field:#0C0F16;
+    --ink:#F1F5F9; --muted:#A8BCCB; --faint:#5B738A;
+    --line:#26323D; --line-strong:#667E94;
+    --accent:#3EC4F8; --on-accent:#0C0F16; --spark:#3EC4F8; --spark-core:#E0F2FE; --hover-ring:color-mix(in srgb,#E0F2FE 35%,transparent);
+    --ok:#4ADE80; --warn:#FBBF24; --crit:#FF7B72; --neutral:#A8BCCB;
+    --glow:12%;
+    --shadow:0 1px 2px rgba(0,0,0,.45),0 12px 32px rgba(0,0,0,.45);
   }
 
   *{box-sizing:border-box}
@@ -55,19 +47,19 @@
   .wrap{max-width:1280px;margin:0 auto;padding:48px 32px 80px}
 
   .eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase;
-           color:var(--accent);margin:0 0 10px}
+           color:var(--muted);margin:0 0 10px}
   h1{font-size:30px;font-weight:600;letter-spacing:-.01em;margin:0 0 8px;text-wrap:balance}
   .lede{color:var(--muted);max-width:66ch;margin:0 0 24px;font-size:15.5px}
 
   /* tabs */
   .tabs{display:flex;gap:4px;margin-bottom:14px;flex-wrap:wrap}
-  .tab{border:1px solid var(--line-strong);background:var(--surface);color:var(--muted);
+  .tab{border:1px solid var(--line-strong);background:var(--field);color:var(--muted);
        border-radius:99px;padding:6px 16px;font-size:13px;font-weight:600;cursor:pointer;font-family:var(--sans)}
-  .tab:hover{color:var(--accent);border-color:var(--accent)}
-  .tab.active{background:var(--accent);border-color:var(--accent);color:var(--surface)}
+  .tab:hover{border-color:var(--accent);box-shadow:0 0 0 3px var(--hover-ring)}
+  .tab.active{color:var(--ink);border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
   .tab:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
-  .frame{background:var(--surface);border:1px solid var(--line);border-radius:10px;
+  .frame{background:var(--ground);border:1px solid var(--line);border-radius:10px;
          box-shadow:var(--shadow);overflow:hidden}
   .frame,.frame *{font-size:13px}
   .view{display:none}
@@ -81,18 +73,26 @@
   }
 
   .mk{display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;
-      border-radius:50%;background:var(--accent);color:var(--surface);font-family:var(--mono);
+      border-radius:50%;background:var(--muted);color:var(--ground);font-family:var(--mono);
       font-size:10.5px;font-weight:700;flex:none;vertical-align:2px;cursor:default}
 
-  .chip{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border-radius:99px;
-        font-family:var(--mono);font-size:10.5px;font-weight:600;letter-spacing:.02em;white-space:nowrap}
+  /* a state is a mark and words, never a fill (decision 65): a chip is transparent on a --line edge,
+     its words and its dot in the state's color; running is the spark's dot, quiet, with no halo */
+  .chip{display:inline-flex;align-items:center;gap:5px;padding:0 7px;border-radius:99px;border:1px solid var(--line);
+        background:transparent;font-family:var(--mono);font-size:10.5px;font-weight:600;letter-spacing:.02em;white-space:nowrap}
   .chip .dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
-  .chip.run{background:var(--accent-soft);color:var(--accent-ink)}
-  .chip.run .dot{animation:pulse 1.6s ease-in-out infinite}
-  .chip.ok{background:var(--ok-soft);color:var(--ok)}
-  .chip.warn{background:var(--warn-soft);color:var(--warn)}
-  .chip.crit{background:var(--crit-soft);color:var(--crit)}
-  .chip.neutral{background:var(--neutral-soft);color:var(--neutral)}
+  .chip.run{color:var(--accent)}
+  .chip.run .dot{background:var(--spark);animation:pulse 1.6s ease-in-out infinite}
+  .chip.ok{color:var(--ok)}
+  .chip.warn{color:var(--warn)}
+  .chip.crit{color:var(--crit)}
+  .chip.neutral{color:var(--neutral)}
+  /* a state card names its state in a mono-caps overline, after its mark (a ring with its glyph) */
+  .overline{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:10.5px;font-weight:700;
+            letter-spacing:.12em;text-transform:uppercase;white-space:nowrap}
+  .overline.crit{color:var(--crit)}
+  .smark{width:14px;height:14px;border-radius:50%;border:1.5px solid currentColor;display:inline-flex;align-items:center;
+         justify-content:center;font-size:9px;letter-spacing:0;flex:none}
   @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
   @media (prefers-reduced-motion: reduce){.chip.run .dot,.caret{animation:none}}
 
@@ -100,27 +100,27 @@
   .inbox{padding:18px;display:flex;flex-direction:column;gap:18px;background:var(--ground);min-height:600px}
   .qhead{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
   .qhead h4{margin:0;font-size:13px;font-weight:600;display:flex;align-items:center;gap:7px}
-  .qcount{font-family:var(--mono);font-size:10.5px;color:var(--faint)}
+  .qcount{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
   .qrows{display:flex;flex-direction:column;gap:8px;margin-top:8px}
   .qrow{display:flex;align-items:center;gap:10px;padding:10px 14px;border:1px solid var(--line);
         border-radius:8px;background:var(--surface);flex-wrap:wrap}
-  .qkind{font-family:var(--mono);font-size:10px;color:var(--faint);text-transform:uppercase;
+  .qkind{font-family:var(--mono);font-size:10px;color:var(--muted);text-transform:uppercase;
          letter-spacing:.08em;min-width:68px;flex:none}
   .qt{font-weight:600;font-size:12.5px}
   .qage{font-family:var(--mono);font-size:10.5px;color:var(--muted);margin-left:auto;font-variant-numeric:tabular-nums}
   .qage.stale{color:var(--warn)}
-  .qwhy{font-family:var(--mono);font-size:10.5px;color:var(--faint);flex-basis:100%;padding-left:78px;
+  .qwhy{font-family:var(--mono);font-size:10.5px;color:var(--muted);flex-basis:100%;padding-left:78px;
         display:flex;align-items:center;gap:6px}
 
   /* session source */
   .srctag{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:11px;color:var(--muted);
-          background:var(--surface-2);padding:2px 8px;border-radius:5px}
+          border:1px solid var(--line);padding:1px 7px;border-radius:5px}
   .srctag svg{flex:none}
-  .srcicon{display:inline-flex;align-items:center;color:var(--faint);flex:none}
+  .srcicon{display:inline-flex;align-items:center;color:var(--muted);flex:none}
   .srcicon svg{display:block}
 
   /* sidebar */
-  .sidebar{border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:2px;background:var(--surface)}
+  .sidebar{border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:2px;background:var(--ground)}
   .side-head{display:flex;align-items:center;justify-content:space-between;padding:2px 8px 12px}
   .logo{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px}
   /* the logo's two drawings (decision 61): one shows, keyed on the same four states as the tokens */
@@ -128,26 +128,28 @@
   @media (prefers-color-scheme: dark){.narvi-logo-light{display:none}.narvi-logo-dark{display:inline}}
   :root[data-theme="light"] .narvi-logo-light{display:inline} :root[data-theme="light"] .narvi-logo-dark{display:none}
   :root[data-theme="dark"] .narvi-logo-light{display:none} :root[data-theme="dark"] .narvi-logo-dark{display:inline}
-  .newbtn{border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);
+  .newbtn{border:1px solid var(--line-strong);background:var(--field);color:var(--ink);
           border-radius:6px;padding:3px 10px;font-size:12px;font-weight:600;cursor:pointer}
-  .newbtn:hover,.newbtn:focus-visible{border-color:var(--accent);color:var(--accent);outline:none}
-  .newbtn:disabled{cursor:default;color:var(--faint);border-color:var(--line-strong)}
+  .newbtn:not(:disabled):hover{border-color:var(--accent);box-shadow:0 0 0 3px var(--hover-ring)}
+  .newbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  /* disabled (decision 65): --muted words, a dashed --line-strong edge that keeps 3:1, no fill */
+  .newbtn:disabled{cursor:default;color:var(--muted);background:transparent;border-style:dashed}
   .side-label{font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;
-              color:var(--faint);padding:10px 8px 6px;display:flex;align-items:center;gap:6px}
+              color:var(--muted);padding:10px 8px 6px;display:flex;align-items:center;gap:6px}
   .sess{display:flex;flex-direction:column;gap:3px;padding:8px;border-radius:7px;cursor:pointer;border:1px solid transparent}
-  .sess:hover{background:var(--surface-2)}
-  .sess.active{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 30%,transparent)}
+  .sess:hover{background:var(--surface)}
+  .sess.active{border-color:var(--line);box-shadow:inset 2px 0 0 var(--accent)}
   .sess .t{font-weight:600;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .sess .m{display:flex;align-items:center;gap:6px;color:var(--faint);font-size:11px}
+  .sess .m{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:11px}
   .boot-mini{height:3px;border-radius:2px;background:var(--line);margin-top:4px;overflow:hidden}
-  .boot-mini i{display:block;height:100%;width:56%;background:var(--accent);border-radius:2px}
+  .boot-mini i{display:block;height:100%;width:56%;background:var(--muted);border-radius:2px}
 
   /* main */
   .main{display:flex;flex-direction:column;min-width:0;background:var(--ground)}
-  .sess-head{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--surface);flex-wrap:wrap}
+  .sess-head{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--ground);flex-wrap:wrap}
   .sess-head .title{font-weight:600;font-size:14px}
   .sess-head .repo{font-family:var(--mono);font-size:11px;color:var(--muted);
-                   background:var(--surface-2);padding:2px 8px;border-radius:5px}
+                   border:1px solid var(--line);padding:1px 7px;border-radius:5px}
   .sess-head .spacer{flex:1}
   .cost{font-family:var(--mono);font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
   .verdict-head{flex-basis:100%;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 18px;align-items:start}
@@ -155,64 +157,75 @@
   .vh-why{display:flex;align-items:flex-start;gap:10px;min-width:0}
   .vh-why .chip{flex:none}
   .vh-why-line{margin:0;font-size:12.5px}
-  .vh-lead{display:flex;align-items:center;gap:7px;margin:0;font-family:var(--mono);font-size:10px;color:var(--faint)}
+  .vh-lead{display:flex;align-items:center;gap:7px;margin:0;font-family:var(--mono);font-size:10px;color:var(--muted)}
   .vh-blockers ul{margin:4px 0 0;padding-left:14px;font-size:11.5px;color:var(--muted)}
   .vh-blockers code{font-family:var(--mono);font-size:11px;color:var(--ink)}
-  .vh-level{margin-left:4px;font-family:var(--mono);font-size:10.5px;color:var(--faint)}
+  .vh-level{margin-left:4px;font-family:var(--mono);font-size:10.5px;color:var(--muted)}
 
-  .timeline{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:12px}
+  .timeline{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:12px;background:var(--surface)}
   .card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
-  .usermsg{border-left:3px solid var(--accent)}
+  .usermsg{border-left:3px solid var(--line-strong)}
   .who{display:flex;align-items:center;gap:8px;margin-bottom:6px}
-  .avatar{width:20px;height:20px;border-radius:50%;background:var(--accent);color:var(--surface);
+  .avatar{width:20px;height:20px;border-radius:50%;background:var(--surface-2);color:var(--ink);border:1px solid var(--line-strong);
           display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;flex:none}
-  .avatar.b{background:var(--warn)}
   .who b{font-size:12px}
-  .who time{color:var(--faint);font-size:11px;font-family:var(--mono)}
+  .who time{color:var(--muted);font-size:11px;font-family:var(--mono)}
 
   .steps{display:flex;flex-direction:column;padding:4px 0 0}
   .tool{display:flex;align-items:center;gap:8px;padding:5px 2px;color:var(--muted);font-family:var(--mono);font-size:11.5px}
-  .tool .st{width:14px;height:14px;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;flex:none;font-size:9px}
-  .tool .st.done{background:var(--ok-soft);color:var(--ok)}
-  .tool .st.live{background:var(--accent-soft);color:var(--accent)}
-  .tool .dur{margin-left:auto;color:var(--faint);font-variant-numeric:tabular-nums}
+  .tool .st{width:14px;height:14px;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;flex:none;font-size:9px;
+            border:1px solid currentColor}
+  .tool .st.done{color:var(--ok)}
+  .tool .st.live{color:var(--spark)}
+  .tool .dur{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}
   .step-sum{display:flex;align-items:center;gap:8px;border-top:1px dashed var(--line);margin-top:6px;
-            padding-top:8px;color:var(--faint);font-family:var(--mono);font-size:11px;font-variant-numeric:tabular-nums}
+            padding-top:8px;color:var(--muted);font-family:var(--mono);font-size:11px;font-variant-numeric:tabular-nums}
   .fold{color:var(--accent);cursor:pointer;font-size:11.5px;font-family:var(--mono);background:none;border:none;padding:5px 2px;text-align:left}
-  .turnline{color:var(--faint);font-family:var(--mono);font-size:11px;padding:0 2px 6px;font-variant-numeric:tabular-nums}
-  .fold:hover,.fold:focus-visible{text-decoration:underline;outline:none}
+  .turnline{color:var(--muted);font-family:var(--mono);font-size:11px;padding:0 2px 6px;font-variant-numeric:tabular-nums}
+  .fold:hover{text-decoration:underline 2px var(--spark-core);text-underline-offset:3px}
+  .fold:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
-  .failcard{border-color:color-mix(in srgb,var(--crit) 35%,var(--line))}
+  .failcard{box-shadow:inset 3px 0 0 var(--crit)}
   .failcard .fh{display:flex;align-items:center;gap:8px;margin-bottom:4px}
   .failcard .fh b{font-size:12.5px}
   .failcard p{margin:2px 0 10px;color:var(--muted);font-size:12.5px}
   .reason{font-family:var(--mono);font-size:11px;color:var(--crit);
-          background:var(--crit-soft);padding:2px 8px;border-radius:5px}
+          border:1px solid var(--line);padding:1px 7px;border-radius:5px}
   .btnrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-  .btn{border-radius:6px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink)}
-  .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--surface)}
-  .btn.danger{color:var(--crit);border-color:color-mix(in srgb,var(--crit) 45%,var(--line-strong))}
-  .btn:hover{filter:brightness(1.05)}
+  .btn{border-radius:6px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer;border:1px solid var(--line-strong);background:var(--field);color:var(--ink)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+  .btn.danger{color:var(--crit);border-color:var(--crit)}
+  .btn:hover{border-color:var(--accent);box-shadow:0 0 0 3px var(--hover-ring)}
+  .btn.danger:hover{border-color:var(--crit)}
+  /* hover adds and never informs; in dark the primary fill brightens to the spark's core, keyed on the
+     same four states as the tokens */
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]) :is(.btn.primary,.ghbtn):hover{background:var(--spark-core);border-color:var(--spark-core)}
+    :root:not([data-theme="light"]) :is(.art a,.wfdup,.fold):hover{color:var(--spark-core)}
+  }
+  :root[data-theme="dark"] :is(.btn.primary,.ghbtn):hover{background:var(--spark-core);border-color:var(--spark-core)}
+  :root[data-theme="dark"] :is(.art a,.wfdup,.fold):hover{color:var(--spark-core)}
   .btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-  .resumed-note{display:flex;align-items:center;gap:8px;color:var(--faint);font-size:11.5px;font-family:var(--mono);padding:0 4px}
+  .resumed-note{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:11.5px;font-family:var(--mono);padding:0 4px}
   .resumed-note::before,.resumed-note::after{content:"";flex:1;height:1px;background:var(--line)}
 
   .stream p{margin:6px 0 0;font-size:13px}
-  .caret{display:inline-block;width:7px;height:14px;background:var(--accent);vertical-align:-2px;
+  .caret{display:inline-block;width:7px;height:14px;background:var(--spark);vertical-align:-2px;
          animation:blink 1s steps(1) infinite;border-radius:1px}
   @keyframes blink{50%{opacity:0}}
 
   .composer{border-top:1px solid var(--line);background:var(--surface);padding:12px 18px 14px}
-  .composer textarea{width:100%;border:1px solid var(--line-strong);border-radius:8px;background:var(--ground);
+  .composer textarea{width:100%;border:1px solid var(--line-strong);border-radius:8px;background:var(--field);
                      color:var(--ink);font-family:var(--sans);font-size:13px;padding:10px 12px;resize:none;height:60px}
+  .composer textarea::placeholder{color:var(--muted)}
   .composer textarea:focus{outline:2px solid var(--accent);outline-offset:-1px}
   .comp-row{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
   .sel{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line-strong);border-radius:6px;
-       padding:3px 9px;font-size:11.5px;color:var(--muted);cursor:pointer;background:var(--surface)}
-  .sel:hover{border-color:var(--accent);color:var(--accent)}
+       padding:3px 9px;font-size:11.5px;color:var(--muted);cursor:pointer;background:var(--field)}
+  .sel:hover{border-color:var(--accent);box-shadow:0 0 0 3px var(--hover-ring)}
   .toggle{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);cursor:pointer}
   .tk{width:26px;height:15px;border-radius:99px;background:var(--line-strong);position:relative;flex:none}
-  .tk::after{content:"";position:absolute;top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:var(--surface)}
+  .tk::after{content:"";position:absolute;top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:var(--field)}
   .tk.on{background:var(--accent)}
   .tk.on::after{left:auto;right:2px}
   .warm{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);
@@ -220,42 +233,50 @@
   .warm .dot{width:6px;height:6px;border-radius:50%;background:var(--ok)}
 
   /* rail */
-  .rail{border-left:1px solid var(--line);background:var(--surface);padding:14px;display:flex;flex-direction:column;gap:16px;overflow-y:auto}
+  .rail{border-left:1px solid var(--line);background:var(--ground);padding:14px;display:flex;flex-direction:column;gap:16px;overflow-y:auto}
   .rail h3{font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;
-           color:var(--faint);margin:0 0 8px;display:flex;align-items:center;gap:6px}
+           color:var(--muted);margin:0 0 8px;display:flex;align-items:center;gap:6px}
   .kv{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:11.5px}
-  .kv dt{color:var(--faint);font-family:var(--mono);font-size:10.5px;padding-top:1px}
+  .kv dt{color:var(--muted);font-family:var(--mono);font-size:10.5px;padding-top:1px}
   .kv dd{margin:0;font-family:var(--mono);font-variant-numeric:tabular-nums}
   .transitions{list-style:none;margin:10px 0 0;padding:0 0 0 5px;border-left:2px solid var(--line);
                display:flex;flex-direction:column;gap:7px}
   .transitions li{font-family:var(--mono);font-size:10.5px;color:var(--muted);padding-left:12px;position:relative;font-variant-numeric:tabular-nums}
   .transitions li::before{content:"";position:absolute;left:-6.5px;top:4px;width:7px;height:7px;border-radius:50%;
-                          background:var(--faint);border:2px solid var(--surface)}
-  .transitions li.now::before{background:var(--accent)}
+                          background:var(--faint);border:2px solid var(--ground)}
+  .transitions li.now::before{background:var(--ink)}
   .transitions li b{color:var(--ink);font-weight:600}
   .art{border:1px solid var(--line);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:5px}
   .art .ttl{display:flex;align-items:center;gap:7px;font-weight:600;font-size:12px}
-  .art .sub{font-family:var(--mono);font-size:10.5px;color:var(--faint)}
+  .art .sub{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
   .art a{color:var(--accent);text-decoration:none;font-size:11.5px;font-weight:600}
-  .art a:hover{text-decoration:underline}
+  .art a:hover{text-decoration:underline 2px var(--spark-core);text-underline-offset:3px}
 
   /* merge readout */
   .digest{margin-top:12px}
   .digest h4{margin:0 0 6px;font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;
-             color:var(--faint);font-weight:600}
+             color:var(--muted);font-weight:600}
   .digest p{margin:0;font-size:12.5px}
   .arch{padding:8px 0;border-top:1px solid var(--line)}
   .arch:first-of-type{border-top:none;padding-top:0}
   .arch dl{margin:4px 0 0;display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:11.5px}
-  .arch dt{color:var(--faint);font-family:var(--mono);font-size:10.5px}
+  .arch dt{color:var(--muted);font-family:var(--mono);font-size:10.5px}
   .arch dd{margin:0;color:var(--muted)}
-  .appendix{display:flex;align-items:center;gap:6px;width:100%;background:none;border:1px dashed var(--line-strong);
+  .appendix{display:flex;align-items:center;gap:6px;width:100%;background:var(--field);border:1px solid var(--line-strong);
             border-radius:7px;padding:8px 12px;color:var(--muted);font-family:var(--mono);font-size:12px;text-align:left}
-  .snippet{margin:0 0 10px;padding:8px 10px;background:var(--surface-2);border-radius:6px;font-family:var(--mono);
+  /* a recessed area (a code block, a well, inline code) drops to the page level, --ground, in both themes (decision 65) */
+  .snippet{margin:0 0 10px;padding:7px 9px;background:var(--ground);border:1px solid var(--line);border-radius:6px;font-family:var(--mono);
            font-size:11px;color:var(--ink);white-space:pre-wrap}
+  /* a diff line is marked in its gutter, never tinted: a 3px bar and its sign in --ok (added) or --crit (removed) */
+  .snippet .dl{display:block;margin:0 -9px;padding:0 9px}
+  .snippet .dl.add{box-shadow:inset 3px 0 0 var(--ok)}
+  .snippet .dl.del{box-shadow:inset 3px 0 0 var(--crit)}
+  .snippet .dl.add b{color:var(--ok)}
+  .snippet .dl.del b{color:var(--crit)}
+  .snippet .dl b{font-weight:700}
   .verdict-foot{display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:10px;
-                border-top:1px dashed var(--line);color:var(--faint);font-family:var(--mono);font-size:10.5px;flex-wrap:wrap}
-  .lock{display:inline-flex;align-items:center;gap:5px;color:var(--accent);font-weight:600}
+                border-top:1px dashed var(--line);color:var(--muted);font-family:var(--mono);font-size:10.5px;flex-wrap:wrap}
+  .lock{display:inline-flex;align-items:center;gap:5px;color:var(--ink);font-weight:600}
 
   .finding{border-left:3px solid var(--warn)}
   .finding.high{border-left-color:var(--crit)}
@@ -270,21 +291,26 @@
                        align-items:center;justify-content:center;font-family:var(--mono);font-size:11px;font-weight:700;margin-top:1px}
   .planlist b{font-size:12.5px}
   .planlist p{margin:2px 0 0;color:var(--muted);font-size:12px}
-  .planlist code{font-family:var(--mono);font-size:10.5px;background:var(--surface-2);padding:1px 5px;border-radius:4px}
-  .approvalbar{position:sticky;bottom:0;background:var(--surface);border-top:1px solid var(--line);
+  .planlist code{font-family:var(--mono);font-size:10.5px;background:var(--ground);padding:1px 5px;border-radius:4px}
+  /* the approval actions are the raised panel: level 2, a --line on top and the shadow */
+  .approvalbar{position:sticky;bottom:0;background:var(--surface-2);border-top:1px solid var(--line);box-shadow:var(--shadow);
                padding:12px 18px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .channels{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--faint)}
+  .channels{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--muted)}
 
   /* automations */
-  .toolbar{display:flex;align-items:center;gap:8px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--surface)}
+  .toolbar{display:flex;align-items:center;gap:8px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--ground)}
   .atable{width:100%;border-collapse:collapse;background:var(--surface)}
-  .atable th{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);
+  .atable th{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);
              text-align:left;padding:10px 14px;border-bottom:1px solid var(--line)}
   .atable td{padding:11px 14px;border-bottom:1px solid var(--line);font-size:12.5px;vertical-align:middle}
   .atable td b{font-size:12.5px}
   .atable .trig{font-family:var(--mono);font-size:11px;color:var(--muted)}
   .atable .num{font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--muted);font-size:11.5px}
   .runrow{background:var(--ground)}
+  /* a flagged row is marked by a 3px bar in its state's color, its note says why; the open row by a 2px accent bar */
+  .atable tr.flag-warn td:first-child{box-shadow:inset 3px 0 0 var(--warn)}
+  .atable tr.flag-crit td:first-child{box-shadow:inset 3px 0 0 var(--crit)}
+  .atable tr.open td:first-child{box-shadow:inset 2px 0 0 var(--accent)}
   .runrow td{padding:12px 14px 14px}
   .runs{display:flex;flex-direction:column;gap:7px}
   .runs>.run{display:flex;align-items:center;gap:10px;font-size:12px}
@@ -295,46 +321,46 @@
   /* settings */
   .settings{display:grid;grid-template-columns:208px 1fr;min-height:660px;background:var(--ground)}
   @media (max-width:980px){.settings{grid-template-columns:1fr}.setnav{display:none}}
-  .setnav{border-right:1px solid var(--line);background:var(--surface);padding:14px 10px;display:flex;flex-direction:column;gap:2px}
+  .setnav{border-right:1px solid var(--line);background:var(--ground);padding:14px 10px;display:flex;flex-direction:column;gap:2px}
   .setnav a{padding:7px 10px;border-radius:7px;color:var(--muted);font-size:12.5px;font-weight:600;text-decoration:none}
-  .setnav a:hover{background:var(--surface-2);color:var(--ink)}
-  .setnav a.on{background:var(--accent-soft);color:var(--accent-ink)}
+  .setnav a:hover{background:var(--surface);color:var(--ink)}
+  .setnav a.on{color:var(--ink);box-shadow:inset 2px 0 0 var(--accent)}
   .setbody{padding:18px;display:flex;flex-direction:column;gap:14px;overflow-y:auto}
   .panel{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:14px 16px}
   .panel>h4{margin:0 0 4px;font-size:13.5px;font-weight:600;display:flex;align-items:center;gap:8px}
-  .panel>.ph{color:var(--faint);font-size:11.5px;margin:0 0 12px;font-family:var(--mono)}
+  .panel>.ph{color:var(--muted);font-size:11.5px;margin:0 0 12px;font-family:var(--mono)}
   .envcard{border:1px solid var(--line);border-radius:8px;padding:11px 13px;display:flex;flex-direction:column;gap:7px}
   .envcard+.envcard{margin-top:10px}
   .envcard .eh{display:flex;align-items:center;gap:8px}
   .envcard .eh b{font-size:12.5px}
   .repolist{display:flex;flex-direction:column;gap:3px;font-family:var(--mono);font-size:11px;color:var(--muted)}
-  .imgline{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:10.5px;color:var(--faint);
+  .imgline{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:10.5px;color:var(--muted);
            border-top:1px dashed var(--line);padding-top:8px;flex-wrap:wrap}
   .sectable{width:100%;border-collapse:collapse}
-  .sectable th{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);
+  .sectable th{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);
                text-align:left;padding:4px 10px 6px;border-bottom:1px solid var(--line)}
   .sectable td{padding:8px 10px;border-bottom:1px solid var(--line);font-size:12px;vertical-align:middle}
   .sectable tr:last-child td{border-bottom:none}
   .sectable td:first-child{font-family:var(--mono);font-size:11.5px;font-weight:600}
-  .masked{font-family:var(--mono);color:var(--faint);letter-spacing:.12em}
+  .masked{font-family:var(--mono);color:var(--muted);letter-spacing:.12em}
   .tplrow{display:flex;align-items:center;gap:10px;padding:9px 2px;border-bottom:1px solid var(--line)}
   .tplrow:last-child{border-bottom:none}
   .tplrow b{font-size:12.5px}
-  .tplrow .meta{font-family:var(--mono);font-size:10.5px;color:var(--faint)}
+  .tplrow .meta{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
 
   /* analytics */
-  .anav{display:flex;align-items:center;gap:8px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--surface)}
+  .anav{display:flex;align-items:center;gap:8px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--ground)}
   .abody{padding:18px;display:flex;flex-direction:column;gap:14px;background:var(--ground)}
   .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
   .tile{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:12px 14px;display:flex;flex-direction:column;gap:2px}
-  .tile .tl{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);display:flex;align-items:center;gap:6px}
+  .tile .tl{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:flex;align-items:center;gap:6px}
   .tile .big{font-size:24px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
   .tile .delta{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
   .charts2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
   @media (max-width:980px){.charts2{grid-template-columns:1fr}}
   .chart{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:14px 16px}
   .chart h4{margin:0 0 2px;font-size:13px;font-weight:600}
-  .chart .ch{font-family:var(--mono);font-size:10.5px;color:var(--faint);margin:0 0 12px}
+  .chart .ch{font-family:var(--mono);font-size:10.5px;color:var(--muted);margin:0 0 12px}
   .legend{display:flex;gap:14px;margin:0 0 10px;flex-wrap:wrap}
   .legend span{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
   .legend i{width:9px;height:9px;border-radius:3px;flex:none}
@@ -344,14 +370,19 @@
   .seg.s-ok{background:var(--ok)}
   .seg.s-crit{background:var(--crit)}
   .seg.s-neu{background:var(--neutral)}
+  /* the series palette (decision 65): outcomes take their state's color, live work the spark, and anything else
+     the kit's steel, --muted then --line-strong; a chart never uses the accent */
+  .seg.s-live{background:var(--spark)}
+  .seg.s-new{background:var(--line-strong)}
   .col .seg:not(:first-child){border-radius:3px}
   .xlab{display:flex;gap:10px;margin-top:6px}
-  .xlab span{flex:1;text-align:center;font-family:var(--mono);font-size:10px;color:var(--faint)}
+  .xlab span{flex:1;text-align:center;font-family:var(--mono);font-size:10px;color:var(--muted)}
   .hbars{display:flex;flex-direction:column;gap:9px;padding-top:4px}
   .hbar{display:grid;grid-template-columns:92px 1fr 58px;align-items:center;gap:10px}
   .hbar .hl{font-family:var(--mono);font-size:11px;color:var(--muted);white-space:nowrap}
   .hbar .track{height:14px;display:flex}
-  .hbar .fill{background:var(--accent);border-radius:0 4px 4px 0;height:100%}
+  .hbar .fill{background:var(--muted);border-radius:0 4px 4px 0;height:100%}
+  .hbar .fill.nr{background:var(--line-strong)}
   .hbar .hv{font-family:var(--mono);font-size:11px;text-align:right;font-variant-numeric:tabular-nums}
   .outcomebar{display:flex;height:16px;gap:2px;border-radius:4px;overflow:hidden;margin:8px 0 6px}
   .outcomebar i{height:100%}
@@ -366,72 +397,72 @@
 
   /* sign-in */
   .signin{display:flex;align-items:center;justify-content:center;min-height:660px;background:var(--ground);padding:24px}
-  .authcard{background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);
+  .authcard{background:var(--surface-2);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);
             padding:34px 36px;width:380px;display:flex;flex-direction:column;gap:14px;text-align:center}
   .authcard .logo{justify-content:center;font-size:16px}
   .authcard>p{margin:0;color:var(--muted);font-size:12.5px}
-  .ghbtn{display:flex;align-items:center;justify-content:center;gap:9px;background:var(--ink);color:var(--ground);
+  .ghbtn{display:flex;align-items:center;justify-content:center;gap:9px;background:var(--accent);color:var(--on-accent);
          border:none;border-radius:8px;padding:10px;font-size:13px;font-weight:600;cursor:pointer}
-  .ghbtn:hover{filter:brightness(1.12)}
+  .ghbtn:hover{box-shadow:0 0 0 3px var(--hover-ring)}
   .ghbtn:focus-visible,.ssobtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-  .ordiv{display:flex;align-items:center;gap:10px;color:var(--faint);font-family:var(--mono);font-size:10px;
+  .ordiv{display:flex;align-items:center;gap:10px;color:var(--muted);font-family:var(--mono);font-size:10px;
          text-transform:uppercase;letter-spacing:.1em}
   .ordiv::before,.ordiv::after{content:"";flex:1;height:1px;background:var(--line)}
-  .ssobtn{border:1px solid var(--line-strong);background:var(--surface);border-radius:8px;padding:9px;
+  .ssobtn{border:1px solid var(--line-strong);background:var(--field);border-radius:8px;padding:9px;
           font-size:12.5px;font-weight:600;color:var(--ink);cursor:pointer}
   .linknote{border:1px dashed var(--line-strong);border-radius:8px;padding:11px 13px;display:flex;
             flex-direction:column;gap:7px;text-align:left}
   .linknote .lt{font-weight:600;font-size:11.5px;display:flex;gap:7px;align-items:center}
   .idrow{display:flex;align-items:center;gap:7px;font-family:var(--mono);font-size:10.5px;color:var(--muted)}
-  .allow{font-size:10.5px;color:var(--faint);margin:0}
+  .allow{font-size:10.5px;color:var(--muted);margin:0}
 
   /* members */
   .idchip{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:10px;padding:1px 7px;
-          border-radius:99px;border:1px solid var(--line-strong);color:var(--muted);white-space:nowrap}
-  .idchip.ok{border-color:color-mix(in srgb,var(--ok) 45%,var(--line-strong));color:var(--ok)}
-  .idchip.pend{border-color:color-mix(in srgb,var(--warn) 45%,var(--line-strong));color:var(--warn)}
+          border-radius:99px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+  .idchip.ok{color:var(--ok)}
+  .idchip.pend{color:var(--warn)}
 
   /* decisions */
   .decisions{margin-top:44px}
   .decisions h2{font-size:19px;font-weight:600;margin:34px 0 6px;letter-spacing:-.01em}
   .decisions h2:first-of-type{margin-top:0}
-  .decisions .sub{color:var(--faint);font-size:12.5px;margin:0 0 14px}
+  .decisions .sub{color:var(--muted);font-size:12.5px;margin:0 0 14px}
   .dgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
   .dcard{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:16px 18px}
   .dcard .dh{display:flex;align-items:center;gap:9px;margin-bottom:7px}
   .dcard .dh b{font-size:13.5px}
   .dcard p{margin:0;color:var(--muted);font-size:12.5px;line-height:1.55;max-width:58ch}
-  .dcard p code{font-family:var(--mono);font-size:11px;background:var(--surface-2);padding:1px 5px;border-radius:4px}
+  .dcard p code{font-family:var(--mono);font-size:11px;background:var(--ground);padding:1px 5px;border-radius:4px}
 
-  .footnote{margin-top:36px;padding-top:18px;border-top:1px solid var(--line);color:var(--faint);
+  .footnote{margin-top:36px;padding-top:18px;border-top:1px solid var(--line);color:var(--muted);
             font-size:12px;max-width:78ch}
   .footnote code{font-family:var(--mono);font-size:11px}
 
   .wftoolbar{display:flex;align-items:center;gap:8px;padding:12px 18px;border-bottom:1px solid var(--line);
-             background:var(--surface);flex-wrap:wrap}
+             background:var(--ground);flex-wrap:wrap}
   .wfdefname{font-size:13px;font-weight:600;color:var(--ink)}
 
   .wfshell{display:grid;grid-template-columns:248px 1fr 272px;min-height:660px}
   @media (max-width:980px){.wfshell{grid-template-columns:1fr}.wflist,.wfrail{display:none}}
-  .wflist{border-right:1px solid var(--line);background:var(--surface);padding:12px 8px;display:flex;
+  .wflist{border-right:1px solid var(--line);background:var(--ground);padding:12px 8px;display:flex;
           flex-direction:column;gap:0;overflow-y:auto}
   .wflane{padding:2px 0 12px;margin-bottom:10px;border-bottom:1px dashed var(--line)}
   .wflane:last-child{border-bottom:none;margin-bottom:0}
   .wflane-head{display:flex;justify-content:space-between;align-items:baseline;padding:2px 8px 6px;gap:8px}
   .wflane-head b{font-size:12.5px}
-  .wflane-head .wm{font-family:var(--mono);font-size:10px;color:var(--faint);white-space:nowrap}
+  .wflane-head .wm{font-family:var(--mono);font-size:10px;color:var(--muted);white-space:nowrap}
   .wfdup{display:block;padding:4px 8px 0;color:var(--accent);font-size:11px;font-weight:600;
          text-decoration:none}
-  .wfdup:hover{text-decoration:underline}
+  .wfdup:hover{text-decoration:underline 2px var(--spark-core);text-underline-offset:3px}
   .wfitem{display:flex;flex-direction:column;gap:4px;padding:9px 10px;border-radius:8px;cursor:pointer;
           border:1px solid transparent}
-  .wfitem:hover{background:var(--surface-2)}
-  .wfitem.active{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 30%,transparent)}
+  .wfitem:hover{background:var(--surface)}
+  .wfitem.active{border-color:var(--line);box-shadow:inset 2px 0 0 var(--accent)}
   .wfitem .wt{display:flex;align-items:center;gap:6px;font-weight:600;font-size:12.5px}
-  .wfitem .wm{font-family:var(--mono);font-size:10.5px;color:var(--faint)}
-  .lockicon{display:inline-flex;color:var(--faint);flex:none}
+  .wfitem .wm{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+  .lockicon{display:inline-flex;color:var(--muted);flex:none}
 
-  .wfmain{overflow-x:auto;background:var(--ground)}
+  .wfmain{overflow-x:auto;background:var(--surface)}
   .wfcanvas{position:relative;width:660px;height:420px;margin:20px auto 0;
             background-image:radial-gradient(color-mix(in srgb,var(--line-strong) 55%,transparent) 1px,transparent 1px);
             background-size:20px 20px}
@@ -441,124 +472,130 @@
   .wfedges path.e-fix{stroke:var(--warn);stroke-dasharray:5 4}
   .wfedges path.e-blocked{stroke:var(--crit);stroke-dasharray:2 4}
 
-  .wfnode{position:absolute;width:168px;background:var(--surface);border:1.5px solid var(--line-strong);
+  /* the nodes float over the canvas: level 2 with the shadow */
+  .wfnode{position:absolute;width:168px;background:var(--surface-2);border:1.5px solid var(--line-strong);
           border-radius:10px;box-shadow:var(--shadow);padding:11px 12px;display:flex;flex-direction:column;gap:6px}
   .wfnode.selected{border-color:var(--accent);
-                    box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent),var(--shadow)}
+                    box-shadow:0 0 0 1px var(--accent),var(--shadow)}
   .wfnode .nh{display:flex;align-items:center;gap:7px}
   .wfnode .nord{width:19px;height:19px;border-radius:50%;flex:none;border:1.5px solid var(--line-strong);
                 color:var(--muted);display:inline-flex;align-items:center;justify-content:center;
                 font-family:var(--mono);font-size:10.5px;font-weight:700}
   .wfnode .nt{font-size:12.5px;font-weight:600}
   .wfnode .nmodel{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:10.5px;
-                  color:var(--accent-ink);background:var(--accent-soft);border-radius:6px;padding:2px 7px;
+                  color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:1px 6px;
                   width:fit-content}
-  .wfnode .nmeta{font-family:var(--mono);font-size:10px;color:var(--faint)}
+  .wfnode .nmeta{font-family:var(--mono);font-size:10px;color:var(--muted)}
   .wfnode .hitl{display:inline-flex;align-items:center;gap:4px;font-family:var(--mono);font-size:10px;
                 color:var(--warn);width:fit-content}
 
-  .flowtag{position:absolute;font-family:var(--mono);font-size:10px;padding:3px 8px;border-radius:6px;
+  /* an edge's label masks the edge with the canvas's own level, never a tint */
+  .flowtag{position:absolute;font-family:var(--mono);font-size:10px;padding:2px 7px;border-radius:6px;
+           border:1px solid var(--line);background:var(--surface);
            display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
-  .flowtag.ok{color:var(--ok);background:var(--ok-soft)}
-  .flowtag.fix{color:var(--warn);background:var(--warn-soft)}
-  .flowtag.blocked{color:var(--crit);background:var(--crit-soft)}
+  .flowtag.ok{color:var(--ok)}
+  .flowtag.fix{color:var(--warn)}
+  .flowtag.blocked{color:var(--crit)}
 
-  .wfrail{border-left:1px solid var(--line);background:var(--surface);padding:14px;display:flex;
+  .wfrail{border-left:1px solid var(--line);background:var(--ground);padding:14px;display:flex;
           flex-direction:column;gap:16px;overflow-y:auto}
 
   .wffield{display:flex;flex-direction:column;gap:5px;margin-bottom:11px}
   .wffield:last-child{margin-bottom:0}
   .wffield label{font-family:var(--mono);font-size:10px;letter-spacing:.08em;text-transform:uppercase;
-                 color:var(--faint)}
+                 color:var(--muted)}
   .wffield.row{flex-direction:row;gap:16px;align-items:center;flex-wrap:wrap}
   .wffield .sel{width:fit-content}
 
   /* app shell */
   .apphead{display:flex;align-items:center;gap:16px;padding:10px 18px;border-bottom:1px solid var(--line);
-           background:var(--surface);flex-wrap:wrap}
+           background:var(--ground);flex-wrap:wrap}
   .appnav{display:flex;gap:2px;flex-wrap:wrap}
   .appnav a{padding:6px 11px;border-radius:7px;color:var(--muted);font-size:12.5px;font-weight:600;text-decoration:none}
-  .appnav a:hover{background:var(--surface-2);color:var(--ink)}
-  .appnav a.on{background:var(--accent-soft);color:var(--accent-ink)}
+  .appnav a:hover{background:var(--surface);color:var(--ink)}
+  /* selected: --ink words over a 2px accent underline, never a tinted fill */
+  .appnav a.on{color:var(--ink);background:linear-gradient(var(--accent),var(--accent)) bottom/100% 2px no-repeat}
   .themeseg{display:inline-flex;border:1px solid var(--line-strong);border-radius:7px;overflow:hidden;flex:none}
-  .themeseg button{border:none;background:var(--surface);color:var(--muted);font-family:var(--sans);font-size:11.5px;
+  .themeseg button{border:none;background:var(--field);color:var(--muted);font-family:var(--sans);font-size:11.5px;
                    font-weight:600;padding:4px 10px;cursor:pointer}
   .themeseg button+button{border-left:1px solid var(--line-strong)}
-  .themeseg button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-ink)}
+  .themeseg button[aria-pressed="true"]{color:var(--ink);background:linear-gradient(var(--accent),var(--accent)) bottom/100% 2px no-repeat var(--field)}
   .whoami{display:flex;align-items:center;gap:8px}
   .whoami .wn{display:flex;flex-direction:column;line-height:1.25}
   .whoami .wn b{font-size:12px}
-  .whoami .wn span{font-family:var(--mono);font-size:10px;color:var(--faint)}
+  .whoami .wn span{font-family:var(--mono);font-size:10px;color:var(--muted)}
   .outlet{padding:18px;background:var(--ground);min-height:420px;display:flex;flex-direction:column;gap:12px}
   .routerow{display:grid;grid-template-columns:110px 120px 1fr;gap:12px;align-items:baseline;padding:9px 2px;
             border-bottom:1px solid var(--line)}
   .routerow:last-child{border-bottom:none}
   .routerow b{font-size:12.5px}
-  .routerow code{font-family:var(--mono);font-size:11px;color:var(--faint)}
+  .routerow code{font-family:var(--mono);font-size:11px;color:var(--muted)}
   .routerow span{color:var(--muted);font-size:12px}
 
   /* settings scope and forms */
   .scope{display:flex;flex-direction:column;gap:6px;padding:2px 6px 12px;margin-bottom:6px;border-bottom:1px dashed var(--line)}
-  .scope>span:first-child{font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);
+  .scope>span:first-child{font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
                           display:flex;align-items:center;gap:6px}
   .scope .sel{width:fit-content}
   .scope .inps{display:flex;gap:5px}
   .inp{display:inline-flex;align-items:center;border:1px solid var(--line-strong);border-radius:6px;padding:3px 9px;
-       font-family:var(--mono);font-size:11.5px;color:var(--ink);background:var(--surface);min-width:0}
-  .inp.empty{color:var(--faint)}
-  .inp.off,.sel.off{color:var(--faint);background:var(--surface-2);cursor:default}
-  .sel.off:hover{border-color:var(--line-strong);color:var(--faint)}
+       font-family:var(--mono);font-size:11.5px;color:var(--ink);background:var(--field);min-width:0}
+  .inp.empty{color:var(--muted)}
+  .inp.off,.sel.off{color:var(--muted);background:transparent;border-style:dashed;cursor:default}
+  .sel.off:hover{border-color:var(--line-strong);box-shadow:none}
   .inp.area{display:block;white-space:pre-wrap;width:100%;padding:6px 9px}
   .cb{display:flex;align-items:center;gap:8px;font-size:12px;padding:3px 0}
   .cb i{width:13px;height:13px;border:1.5px solid var(--line-strong);border-radius:3px;flex:none;display:inline-flex;
-        align-items:center;justify-content:center;font-style:normal;font-size:9px;font-weight:700;color:var(--surface)}
+        align-items:center;justify-content:center;font-style:normal;font-size:9px;font-weight:700;color:var(--on-accent)}
   .cb i.on{background:var(--accent);border-color:var(--accent)}
   .cb.off{color:var(--muted)}
-  .cb.off i.on{background:var(--faint);border-color:var(--faint)}
+  .cb.off i{border-style:dashed}
+  .cb.off i.on{background:transparent;border-color:var(--line-strong);color:var(--muted)}
   .cbs{display:flex;flex-wrap:wrap;gap:2px 16px}
   .notav{margin:0;padding:8px 11px;border:1px dashed var(--line-strong);border-radius:7px;color:var(--muted);font-size:12px}
   .cards2{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
   @media (max-width:980px){.cards2{grid-template-columns:1fr}}
   .sectable .num{font-family:var(--mono);font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
-  .sectable .idline{font-family:var(--sans);font-size:11px;font-weight:400;color:var(--faint)}
+  .sectable .idline{font-family:var(--sans);font-size:11px;font-weight:400;color:var(--muted)}
   .fieldrow{display:flex;align-items:center;gap:10px;margin:6px 0;flex-wrap:wrap}
-  .fieldrow>label{font-family:var(--mono);font-size:10.5px;color:var(--faint);min-width:180px}
+  .fieldrow>label{font-family:var(--mono);font-size:10.5px;color:var(--muted);min-width:180px}
 
   /* session sharing */
-  .scrim{flex:1;padding:22px 20px;background:color-mix(in srgb,var(--ink) 24%,var(--ground))}
-  .dialog{background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);
+  /* a scrim dims the page below it in both themes; the dialog over it floats at level 2 */
+  .scrim{flex:1;padding:22px 20px;background:color-mix(in srgb,var(--ground) 75%,#000)}
+  .dialog{background:var(--surface-2);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);
           padding:16px 18px;display:flex;flex-direction:column;gap:10px}
   .dialog .dlg-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .dialog .dlg-head b{font-size:14px}
-  .dialog .ph{color:var(--faint);font-size:11.5px;margin:0;font-family:var(--mono)}
+  .dialog .ph{color:var(--muted);font-size:11.5px;margin:0;font-family:var(--mono)}
   .preview{border:1px solid var(--line-strong);border-radius:9px;background:var(--ground);height:430px;overflow:hidden;
            display:flex;flex-direction:column}
-  .preview>.pvh{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);
-                padding:7px 12px;border-bottom:1px solid var(--line);background:var(--surface)}
+  .preview>.pvh{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);
+                padding:7px 12px;border-bottom:1px solid var(--line)}
   .preview>.sharebody{padding:12px;gap:9px}
   .facts{display:flex;flex-direction:column;gap:7px;border-top:1px dashed var(--line);padding-top:10px;font-size:12px;color:var(--muted)}
   .facts b{color:var(--ink);font-weight:600}
-  .wh{font-family:var(--mono);font-size:11px;color:var(--muted);background:var(--surface-2);padding:1px 5px;border-radius:4px}
+  .wh{font-family:var(--mono);font-size:11px;color:var(--muted);background:var(--ground);padding:1px 5px;border-radius:4px}
   .linkout{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .linkout .inp{flex:1;min-width:260px}
   .shrow{display:flex;flex-direction:column;gap:3px;padding:9px 0;border-top:1px solid var(--line)}
   .shrow:first-of-type{border-top:none;padding-top:0}
   .shrow .sl{display:flex;align-items:center;gap:7px;font-weight:600;font-size:12px}
-  .shrow .sm{font-family:var(--mono);font-size:10.5px;color:var(--faint)}
+  .shrow .sm{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
   .refusal{display:grid;grid-template-columns:200px 1fr;gap:12px;align-items:baseline;padding:9px 2px;border-bottom:1px solid var(--line)}
   .refusal:last-child{border-bottom:none}
   .refusal b{font-size:12px}
   .refusal>span{color:var(--muted);font-size:12px}
-  .tool .st.fail{background:var(--crit-soft);color:var(--crit)}
-  .tool .st.none{background:var(--neutral-soft);color:var(--neutral)}
+  .tool .st.fail{color:var(--crit)}
+  .tool .st.none{color:var(--neutral)}
   .lane{display:flex;align-items:center;gap:8px;margin:2px 0 4px 22px;padding:4px 10px;border-left:2px solid var(--line-strong);
         font-family:var(--mono);font-size:11px;color:var(--muted)}
 
   /* public share page */
   .sharepg{background:var(--ground);min-height:660px;display:flex;flex-direction:column}
   .sharehead{display:flex;align-items:center;gap:14px;padding:11px 22px;border-bottom:1px solid var(--line);
-             background:var(--surface);flex-wrap:wrap}
-  .sharehead .sht{font-family:var(--mono);font-size:10.5px;color:var(--faint)}
+             background:var(--ground);flex-wrap:wrap}
+  .sharehead .sht{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
   .sharebody{max-width:780px;width:100%;margin:0 auto;padding:22px 18px 28px;display:flex;flex-direction:column;gap:12px}
   .sharetitle{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   .sharetitle b{font-size:16px;font-weight:600}
@@ -568,11 +605,13 @@
   .gone .authcard{width:420px}
 
   /* first run */
+  /* a banner is a card with the inset bar, never a tinted band: --neutral here, a fact with no one at fault */
   .banner{display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:8px;flex-wrap:wrap;
-          border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));background:var(--accent-soft);color:var(--accent-ink)}
+          border:1px solid var(--line);background:var(--surface);color:var(--ink);box-shadow:inset 3px 0 0 var(--neutral)}
   .banner b{font-size:12.5px}
   .banner span{font-size:12px}
-  .banner a{margin-left:auto;color:var(--accent-ink);font-weight:600;font-size:12px}
+  .banner span:not(.mk){color:var(--muted)}
+  .banner a{margin-left:auto;color:var(--accent);font-weight:600;font-size:12px}
   .cklist{display:flex;flex-direction:column}
   .ckrow{display:grid;grid-template-columns:24px 150px 86px 1fr;gap:4px 12px;align-items:baseline;padding:11px 2px;
          border-bottom:1px solid var(--line)}
@@ -581,18 +620,18 @@
             align-items:center;justify-content:center;font-family:var(--mono);font-size:10.5px;font-weight:700;align-self:start}
   .ckrow>b{font-size:12.5px}
   .ckrow .fact{font-size:12px;color:var(--ink)}
-  .ckrow .fact code{font-family:var(--mono);font-size:11px;background:var(--surface-2);padding:1px 5px;border-radius:4px}
-  .ckrow .src{grid-column:4;font-family:var(--mono);font-size:10.5px;color:var(--faint)}
+  .ckrow .fact code{font-family:var(--mono);font-size:11px;background:var(--ground);padding:1px 5px;border-radius:4px}
+  .ckrow .src{grid-column:4;font-family:var(--mono);font-size:10.5px;color:var(--muted)}
   .ckrow .fix{grid-column:4;font-size:11.5px;color:var(--muted);border-left:2px solid var(--warn);padding-left:8px}
   .ckrow .fix code{font-family:var(--mono);font-size:11px}
-  .ckrow .only{font-family:var(--mono);font-size:10.5px;color:var(--faint)}
+  .ckrow .only{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
   .ckgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 14px;margin:0 0 10px}
   .ckgrid>span{display:flex;align-items:center;gap:7px;font-size:12px}
   @media (max-width:980px){.ckrow{grid-template-columns:24px 1fr}.ckrow .fact,.ckrow .src,.ckrow .fix,.ckrow .only{grid-column:2}.ckgrid{grid-template-columns:1fr}}
-  .cmd{font-family:var(--mono);font-size:11px;background:var(--surface-2);padding:1px 6px;border-radius:4px;color:var(--ink)}
-  .specnote{padding:8px 18px;background:var(--surface-2);border-bottom:1px solid var(--line);font-family:var(--mono);
-            font-size:10.5px;color:var(--faint)}
-  .specnote code{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+  .cmd{font-family:var(--mono);font-size:11px;background:var(--ground);padding:1px 6px;border-radius:4px;color:var(--ink)}
+  .specnote{padding:8px 18px;background:var(--ground);border-bottom:1px solid var(--line);font-family:var(--mono);
+            font-size:10.5px;color:var(--muted)}
+  .specnote code{font-family:var(--mono);font-size:10.5px;color:var(--ink)}
 </style>
 
 <!-- The logo's gradients, from the brand kit's transparent-light and transparent-dark horizontal logos
@@ -774,6 +813,7 @@
         <div class="themeseg" role="group" aria-label="Theme">
           <button aria-pressed="true">System</button><button aria-pressed="false">Light</button><button aria-pressed="false">Dark</button>
         </div>
+        <span class="mk" title="Decision 65">65</span>
         <span class="whoami">
           <span class="avatar">BL</span>
           <span class="wn"><b>Benoît L.</b><span>admin</span></span>
@@ -826,7 +866,7 @@
                 <span class="chip ok"><span class="dot"></span>review: low risk</span>
                 <span class="chip ok"><span class="dot"></span>CI green</span>
                 <span class="qage">1 d</span>
-                <button class="btn primary">Merge</button>
+                <button class="btn">Merge</button>
                 <span class="qwhy">assigned to you directly</span>
               </div>
               <div class="qrow">
@@ -835,7 +875,7 @@
                 <span class="chip ok"><span class="dot"></span>review: low risk</span>
                 <span class="chip ok"><span class="dot"></span>CI green</span>
                 <span class="qage stale" title="Older than the staleness threshold">3 d — stale</span>
-                <button class="btn primary">Merge</button>
+                <button class="btn">Merge</button>
                 <span class="qwhy">yours via CODEOWNERS · docs/**</span>
               </div>
             </div>
@@ -874,7 +914,7 @@
                 <span class="qt">Migrate secrets to per-automation scope — plan v2</span>
                 <span class="chip warn"><span class="dot"></span>awaiting approval</span>
                 <span class="qage">20 min</span>
-                <button class="btn primary">Approve &amp; build</button>
+                <button class="btn">Approve &amp; build</button>
                 <button class="btn">Open</button>
               </div>
               <div class="qrow">
@@ -898,7 +938,7 @@
                 <span class="qt">Add e2e coverage for plan mode</span>
                 <span class="chip crit"><span class="dot"></span>failed · timeout</span>
                 <span class="qage">3 h</span>
-                <button class="btn primary">Resume</button>
+                <button class="btn">Resume</button>
                 <span class="qwhy">Conversation and branch are intact: resuming replays the same conversation on a fresh sandbox.</span>
               </div>
               <div class="qrow">
@@ -906,7 +946,7 @@
                 <span class="qt">Weekly changelog draft</span>
                 <span class="chip neutral"><span class="dot"></span>auto-paused</span>
                 <span class="qage">3 d</span>
-                <button class="btn primary">Resume</button>
+                <button class="btn">Resume</button>
                 <span class="qwhy">Auto-paused after 3 consecutive failed invocations. Failed: 1/1 target failed (narvi); 0 succeeded.</span>
               </div>
               <div class="qrow">
@@ -979,7 +1019,7 @@
               <td class="num">1 d ago</td>
             </tr>
             <tr>
-              <td><b style="color:var(--faint);font-weight:600">(untitled session)</b></td>
+              <td><b style="color:var(--muted);font-weight:600">(untitled session)</b></td>
               <td><span class="chip neutral"><span class="dot"></span>created</span></td>
               <td class="trig">acme/storefront-web</td>
               <td><span class="srctag" title="Started from an MCP client"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M5.2 1.6v2.6M8.8 1.6v2.6M7 9.6v2.8" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><path d="M3.4 4.2h7.2v1.8a3.6 3.6 0 0 1-7.2 0V4.2Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg> MCP</span></td>
@@ -1078,7 +1118,7 @@
 
           <div class="card failcard">
             <div class="fh">
-              <span class="chip crit"><span class="dot"></span>turn failed</span>
+              <span class="overline crit"><span class="smark" aria-hidden="true">✕</span>turn failed</span>
               <b>Sandbox lost mid-turn</b>
               <span style="margin-left:auto"><span class="mk" title="Decision 3">3</span></span>
             </div>
@@ -1193,7 +1233,7 @@
                 <div class="sharebody">
                 <div class="sharetitle"><b>Bump pgx to v5.6 across services</b>
                   <span class="chip ok"><span class="dot"></span>completed</span></div>
-                <div class="sht" style="font-family:var(--mono);font-size:10.5px;color:var(--faint)">frozen at the end of the turn that finished 2026-07-14 16:22Z · a copy: it does not change as the session goes on</div>
+                <div class="sht" style="font-family:var(--mono);font-size:10.5px;color:var(--muted)">frozen at the end of the turn that finished 2026-07-14 16:22Z · a copy: it does not change as the session goes on</div>
                 <div class="withheld"><span class="mk" title="Decision 52">52</span>
                   <span>14 tool inputs and outputs, the cost and the sandbox panel are not shown on a shared page, and no one is named.</span></div>
 
@@ -1245,7 +1285,7 @@
                   <span class="inp">Contractor review, payroll team</span></div>
                 <div class="wffield"><label>Expires in</label>
                   <span class="sel">7 days (default) ▾</span>
-                  <span style="color:var(--faint);font-size:11.5px">at most 30 days: no link lives without an end</span></div>
+                  <span style="color:var(--muted);font-size:11.5px">at most 30 days: no link lives without an end</span></div>
                 <div class="facts">
                   <span><b>Cut</b> · the end of the turn that finished 2026-07-14 16:22Z. The session can go on; this link will not.</span>
                   <span><b>Withheld</b> · 14 tool inputs and outputs, the cost and the sandbox panel; no one is named. Plans and review readouts are never part of a share.</span>
@@ -1263,7 +1303,7 @@
       <aside class="rail" aria-label="Session details">
         <div>
           <h3>Public links <span class="mk" title="Decision 55">55</span></h3>
-          <p style="margin:0 0 10px;color:var(--faint);font-size:11px;font-family:var(--mono)">2 of 5 live · every role that reads this session sees this list, never a token</p>
+          <p style="margin:0 0 10px;color:var(--muted);font-size:11px;font-family:var(--mono)">2 of 5 live · every role that reads this session sees this list, never a token</p>
           <div class="shrow">
             <span class="sl">Release notes, platform customers</span>
             <span class="sm">by Benoît L. · created 2026-07-14 16:30Z</span>
@@ -1276,7 +1316,7 @@
             <span class="sm">expires 2026-08-13 17:05Z · 0 views</span>
             <div class="btnrow" style="margin-top:4px"><button class="btn danger" style="padding:2px 9px;font-size:11px">Revoke</button></div>
           </div>
-          <p style="margin:10px 0 0;color:var(--faint);font-size:11px">A revoked link stops at its next read. A view count says a link was opened, never by whom.</p>
+          <p style="margin:10px 0 0;color:var(--muted);font-size:11px">A revoked link stops at its next read. A view count says a link was opened, never by whom.</p>
         </div>
         <div>
           <h3>Inside the deployment</h3>
@@ -1383,7 +1423,7 @@
       <div class="sharebody">
           <div class="sharetitle"><b>Bump pgx to v5.6 across services</b>
             <span class="chip ok"><span class="dot"></span>completed</span></div>
-          <div class="sht" style="font-family:var(--mono);font-size:10.5px;color:var(--faint)">frozen at the end of the turn that finished 2026-07-14 16:22Z · a copy: it does not change as the session goes on</div>
+          <div class="sht" style="font-family:var(--mono);font-size:10.5px;color:var(--muted)">frozen at the end of the turn that finished 2026-07-14 16:22Z · a copy: it does not change as the session goes on</div>
           <div class="withheld"><span class="mk" title="Decision 52">52</span>
             <span>14 tool inputs and outputs, the cost and the sandbox panel are not shown on a shared page, and no one is named.</span></div>
 
@@ -1430,7 +1470,7 @@
           </div>
       </div>
 
-      <div class="timeline" style="flex:none;padding:6px 18px 0">
+      <div class="timeline" style="flex:none;padding:6px 18px 0;background:none">
         <div class="resumed-note">for every link it cannot serve, the page reads the same, whatever the reason <span class="mk" title="Decision 54">54</span></div>
       </div>
       <div class="gone">
@@ -1669,7 +1709,7 @@
               </div>
               <p>Senders that do not send the timestamp header yet are refused once this deploys. No migration;
               a revert restores the old behavior.</p>
-              <p style="margin-top:6px;color:var(--faint)">Not verified: replay protection under clock skew between
+              <p style="margin-top:6px;color:var(--muted)">Not verified: replay protection under clock skew between
               the sender and this service.</p>
             </div>
             <div class="digest">
@@ -1696,8 +1736,7 @@
             <span class="loc">internal/webhooks/verify.go:41</span>
             <p><code>==</code> on the HMAC digest leaks timing. Failure scenario: an attacker measures response
             times to forge a valid signature byte by byte. Use <code>hmac.Equal</code>.</p>
-            <pre class="snippet">-	if sig == expected {
-+	if hmac.Equal([]byte(sig), []byte(expected)) {</pre>
+            <pre class="snippet"><span class="dl del"><b>-</b>	if sig == expected {</span><span class="dl add"><b>+</b>	if hmac.Equal([]byte(sig), []byte(expected)) {</span></pre>
             <div class="btnrow">
               <button class="btn primary">Apply suggestion</button>
               <button class="btn">Dismiss with rebuttal</button>
@@ -1710,9 +1749,7 @@
               <span class="chip crit"><span class="dot"></span>open</span></div>
             <span class="loc">internal/webhooks/verify.go:58</span>
             <p>Timestamp tolerance accepts any past value. Bound it (±5 min) to close replay of captured payloads.</p>
-            <pre class="snippet">+	if now.Sub(ts) &gt; 5*time.Minute || ts.Sub(now) &gt; 5*time.Minute {
-+		return errStaleTimestamp
-+	}</pre>
+            <pre class="snippet"><span class="dl add"><b>+</b>	if now.Sub(ts) &gt; 5*time.Minute || ts.Sub(now) &gt; 5*time.Minute {</span><span class="dl add"><b>+</b>		return errStaleTimestamp</span><span class="dl add"><b>+</b>	}</span></pre>
             <div class="btnrow">
               <button class="btn primary">Apply suggestion</button>
               <button class="btn">Dismiss with rebuttal</button>
@@ -1725,7 +1762,7 @@
               <span class="chip neutral"><span class="dot"></span>rebutted</span></div>
             <span class="loc">docs/webhooks.md:12</span>
             <p>The signature header name is not documented in the webhook setup guide.</p>
-            <p style="color:var(--faint);font-size:11.5px">rebuttal: the guide is generated from the handler's
+            <p style="color:var(--muted);font-size:11.5px">rebuttal: the guide is generated from the handler's
             constants and was regenerated in this PR.</p>
           </div>
 
@@ -1808,13 +1845,13 @@
                   <td><span class="chip ok"><span class="dot"></span>green</span></td>
                   <td><span class="num">—</span></td>
                 </tr>
-                <tr style="background:var(--warn-soft)">
+                <tr class="flag-warn">
                   <td><span class="num">#215</span> <span class="trig">feat: per-automation secrets scope</span></td>
                   <td><span class="chip ok"><span class="dot"></span>approved</span></td>
                   <td><span class="chip ok"><span class="dot"></span>green</span></td>
                   <td>revert itself was not reviewed</td>
                 </tr>
-                <tr style="background:var(--crit-soft)">
+                <tr class="flag-crit">
                   <td><span class="num">#218</span> <span class="trig">fix: outbox retry backoff cap</span></td>
                   <td><span class="chip warn"><span class="dot"></span>admin override</span></td>
                   <td><span class="chip ok"><span class="dot"></span>green</span></td>
@@ -1826,7 +1863,7 @@
                   <td><span class="chip ok"><span class="dot"></span>green</span></td>
                   <td><span class="num">—</span></td>
                 </tr>
-                <tr style="background:var(--warn-soft)">
+                <tr class="flag-warn">
                   <td><span class="num">#224</span> <span class="trig">fix: sandbox gen fencing off-by-one</span></td>
                   <td><span class="chip ok"><span class="dot"></span>approved</span></td>
                   <td><span class="chip crit"><span class="dot"></span>red at merge</span></td>
@@ -1877,7 +1914,7 @@
             <div class="who"><b>Composition findings</b>
               <span class="chip warn" style="margin-left:8px"><span class="dot"></span>2 findings</span>
               <span style="margin-left:auto"><span class="mk" title="Decision 14">14</span></span></div>
-            <p style="margin:2px 0 0;color:var(--faint);font-size:12.5px">Reviewed against <code>3f9c2a71b0e4</code>.</p>
+            <p style="margin:2px 0 0;color:var(--muted);font-size:12.5px">Reviewed against <code>3f9c2a71b0e4</code>.</p>
             <div class="card" style="margin-top:8px">
               <div class="who"><span class="chip warn"><span class="dot"></span>conflict</span></div>
               <p style="margin:6px 0 0">PR #231 and PR #233 both landed a migration numbered <code>0047</code>. Neither
@@ -1992,7 +2029,7 @@
         </div>
         <div class="card" style="margin:12px 18px">
           <div class="who"><b>New automation</b></div>
-          <p style="margin:2px 0 10px;color:var(--faint);font-size:11.5px">Manual trigger only here: cron, GitHub and Linear trigger config, sandbox scoping and env vars are configured after creation.</p>
+          <p style="margin:2px 0 10px;color:var(--muted);font-size:11.5px">Manual trigger only here: cron, GitHub and Linear trigger config, sandbox scoping and env vars are configured after creation.</p>
           <div class="fieldrow"><label>Name</label><span class="inp">Nightly flaky-test sweep</span></div>
           <div class="fieldrow"><label>Repo name</label><span class="inp">acme/narvi</span></div>
           <div class="fieldrow"><label>Repo URL</label><span class="inp">https://github.com/acme/narvi</span></div>
@@ -2001,10 +2038,10 @@
             <span class="sel" title="opencode (default) · pi">opencode (default) ▾</span></div>
           <div class="fieldrow"><label style="font-style:italic">as anyone else sees it</label>
             <span class="sel off">opencode (default)</span>
-            <span style="color:var(--faint);font-size:11.5px;font-style:italic">and as an admin sees it on a deployment that offers one runtime</span></div>
+            <span style="color:var(--muted);font-size:11.5px;font-style:italic">and as an admin sees it on a deployment that offers one runtime</span></div>
           <div class="fieldrow"><label>Model <span class="mk" title="Decision 62">62</span></label>
             <span class="sel" title="the runtime's default · the catalogue's models · on pi, the models added in Settings and active">the runtime's default ▾</span>
-            <span style="color:var(--faint);font-size:11.5px">on pi, the list adds the models added in Settings and active, marked "added in Settings"</span></div>
+            <span style="color:var(--muted);font-size:11.5px">on pi, the list adds the models added in Settings and active, marked "added in Settings"</span></div>
           <div class="btnrow" style="margin-top:10px">
             <button class="btn primary">Create automation</button>
             <button class="btn">Cancel</button>
@@ -2025,7 +2062,7 @@
               <td class="num" style="white-space:nowrap">0 2 * * *</td>
               <td><span class="num">12/12 ok</span></td>
             </tr>
-            <tr style="background:var(--accent-soft)">
+            <tr class="open">
               <td><b>PR review on label review</b> <span class="chip neutral" title="The agent runtime every run of this automation launches on">pi</span></td>
               <td class="trig">github · pull_request.labeled</td>
               <td class="num">payroll-api</td>
@@ -2251,7 +2288,7 @@
           <div class="wffield row">
             <label class="toggle"><span class="tk on"></span>Requires an outcome report</label>
           </div>
-          <p style="margin:-6px 0 11px;color:var(--faint);font-size:11px">The step's agent is asked to report the step's
+          <p style="margin:-6px 0 11px;color:var(--muted);font-size:11px">The step's agent is asked to report the step's
             outcome. If it ends without one, it is reminded once, then the step is marked blocked.</p>
           <div class="wffield">
             <label>Prompt template</label>
@@ -2260,7 +2297,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           </div>
           <div class="wffield">
             <label>Routing <span class="mk" title="Decision 36">36</span></label>
-            <p style="margin:0;color:var(--faint);font-size:11px">no explicit edge for a status: ok advances to the next
+            <p style="margin:0;color:var(--muted);font-size:11px">no explicit edge for a status: ok advances to the next
               step in order; needs_fix/blocked escalate (fail-conservative)</p>
             <div class="btnrow"><span class="chip warn"><span class="dot"></span>needs_fix</span> → <span class="sel">step 3 ▾</span>
               <button class="btn" style="padding:1px 7px;font-size:11px">remove</button></div>
@@ -2330,9 +2367,9 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           <table class="sectable">
             <thead><tr><th>Name</th><th>Scope</th><th>Value</th></tr></thead>
             <tbody>
-              <tr><td>AWS_ROLE_ARN</td><td><span class="chip run"><span class="dot"></span>environment · 9c41d2e7</span></td>
+              <tr><td>AWS_ROLE_ARN</td><td><span class="chip neutral">environment · 9c41d2e7</span></td>
                   <td class="masked">••••••••</td></tr>
-              <tr><td>DATABASE_URL</td><td><span class="chip run"><span class="dot"></span>environment · 9c41d2e7</span></td>
+              <tr><td>DATABASE_URL</td><td><span class="chip neutral">environment · 9c41d2e7</span></td>
                   <td class="masked">••••••••</td></tr>
             </tbody>
           </table>
@@ -2357,7 +2394,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           </table>
           <div style="margin-top:12px">
             <b style="font-size:11.5px">Pending identity links</b>
-            <p style="margin:2px 0 6px;color:var(--faint);font-family:var(--mono);font-size:11.5px">not yet matched to a member · resolves automatically once the verified email matches</p>
+            <p style="margin:2px 0 6px;color:var(--muted);font-family:var(--mono);font-size:11.5px">not yet matched to a member · resolves automatically once the verified email matches</p>
             <span class="idchip pend">linear · pending (expires 2026-07-16 09:00:00Z)</span>
           </div>
         </div>
@@ -2408,7 +2445,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           <div class="btnrow"><span class="chip ok"><span class="dot"></span>not frozen</span>
             <span style="color:var(--muted);font-size:12.5px">Automatic actions start as each repository and automation is configured.</span></div>
           <div style="margin-top:12px;display:flex;flex-direction:column;gap:6px">
-            <span class="meta" style="font-family:var(--mono);font-size:10.5px;color:var(--faint)">Reason (required, at most 500 characters)</span>
+            <span class="meta" style="font-family:var(--mono);font-size:10.5px;color:var(--muted)">Reason (required, at most 500 characters)</span>
             <span class="inp area empty">&nbsp;</span>
             <div class="btnrow"><button class="btn">Freeze autonomy</button></div>
           </div>
@@ -2509,10 +2546,10 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
             <tbody>
               <tr><td>Slack</td><td><span class="chip ok"><span class="dot"></span>configured</span></td>
                   <td class="num">2026-07-15 09:12:40Z</td>
-                  <td><span class="chip ok"><span class="dot"></span>delivered</span> <span class="num">2026-07-15 09:13:02Z</span></td><td style="color:var(--faint)">none</td></tr>
+                  <td><span class="chip ok"><span class="dot"></span>delivered</span> <span class="num">2026-07-15 09:13:02Z</span></td><td style="color:var(--muted)">none</td></tr>
               <tr><td>Linear</td><td><span class="chip ok"><span class="dot"></span>configured</span></td>
                   <td class="num">2026-07-15 08:04:51Z</td>
-                  <td><span class="chip warn"><span class="dot"></span>pending</span> <span class="num">2026-07-15 08:06:30Z</span></td><td style="color:var(--faint)">none</td></tr>
+                  <td><span class="chip warn"><span class="dot"></span>pending</span> <span class="num">2026-07-15 08:06:30Z</span></td><td style="color:var(--muted)">none</td></tr>
               <tr><td>GitHub</td><td><span class="chip ok"><span class="dot"></span>configured</span></td>
                   <td class="num">2026-07-15 09:14:03Z</td>
                   <td><span class="chip crit"><span class="dot"></span>dead_letter</span> <span class="num">2026-07-15 07:52:18Z</span></td>
@@ -2614,7 +2651,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
                     <div class="idline">input $3,000.00 is outside $0.01 to $100.00. Another administrator must confirm these prices before the model is probed.</div></td>
                   <td class="num">none at this revision</td></tr>
               <tr><td style="white-space:nowrap">openai/gpt-next-mini<div class="idline">400,000 tokens · revision 1</div>
-                    <div class="btnrow" style="margin-top:6px;gap:4px"><span style="display:flex;gap:4px"><span class="sel">high ▾</span><button class="btn primary" style="padding:2px 9px;font-size:11px">Pick default</button></span> <button class="btn" style="padding:2px 9px;font-size:11px">Edit</button> <button class="btn" style="padding:2px 9px;font-size:11px">Probe again</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Retire</button></div></td>
+                    <div class="btnrow" style="margin-top:6px;gap:4px"><span style="display:flex;gap:4px"><span class="sel">high ▾</span><button class="btn" style="padding:2px 9px;font-size:11px">Pick default</button></span> <button class="btn" style="padding:2px 9px;font-size:11px">Edit</button> <button class="btn" style="padding:2px 9px;font-size:11px">Probe again</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Retire</button></div></td>
                   <td class="num">low · medium · high · <s>xhigh</s><div style="color:var(--warn)">xhigh removed: refused</div></td>
                   <td class="num"><div style="white-space:nowrap">in $0.40 · out $1.60</div><div style="white-space:nowrap">cache read $0.10</div><div style="white-space:nowrap">cache write $0.00</div></td>
                   <td><span class="chip warn"><span class="dot"></span>default removed</span>
@@ -2652,21 +2689,21 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           <p class="ph">a new row beside pi's catalogue, never inside it · base prices, no tiers</p>
           <div class="fieldrow"><label>Provider</label><span class="sel">anthropic ▾</span></div>
           <div class="fieldrow"><label>Model id</label><span class="inp">claude-next-2</span>
-            <span style="color:var(--faint);font-size:11.5px">the provider's id, no prefix: a turn names it anthropic/claude-next-2</span></div>
+            <span style="color:var(--muted);font-size:11.5px">the provider's id, no prefix: a turn names it anthropic/claude-next-2</span></div>
           <div class="fieldrow"><label>Name (optional)</label><span class="inp empty">Claude Next 2</span></div>
           <div class="fieldrow"><label>Efforts, in pi's order</label>
             <span class="cbs"><span class="cb off"><i></i>off</span><span class="cb off"><i></i>minimal</span><span class="cb"><i class="on">✓</i>low</span><span class="cb"><i class="on">✓</i>medium</span><span class="cb"><i class="on">✓</i>high</span><span class="cb off"><i></i>xhigh</span><span class="cb"><i class="on">✓</i>max</span></span></div>
           <div class="fieldrow"><label>Default effort</label><span class="sel">medium ▾</span></div>
           <div class="fieldrow"><label>Context window (tokens)</label><span class="inp">200000</span>
-            <span style="color:var(--faint);font-size:11.5px">from 1,024 to 10,000,000</span></div>
+            <span style="color:var(--muted);font-size:11.5px">from 1,024 to 10,000,000</span></div>
           <div class="fieldrow"><label>Prices (USD per million tokens)</label>
             <span class="inp">input 3000</span><span class="inp">output 15</span><span class="inp">cache read 0.3</span><span class="inp">cache write 3.75</span></div>
           <div class="fieldrow"><label>Probe repository</label><span class="inp">https://github.com/acme/narvi</span>
-            <span style="color:var(--faint);font-size:11.5px">the probe runs there, on the deployment's credentials only</span></div>
+            <span style="color:var(--muted);font-size:11.5px">the probe runs there, on the deployment's credentials only</span></div>
           <p style="margin:8px 0;color:var(--muted);font-size:12.5px">Input and output must be above 0, cache prices 0 or more, at most six decimals. A price outside the band (from a tenth of the provider's lowest to ten times its highest price in pi's catalogue) waits for a second administrator's confirmation, and the model is never probed until then.</p>
           <p class="ph" style="margin:0 0 8px"><i>on a deployment with one administrator, below it:</i> This deployment has one administrator, so a price outside the band can never be confirmed: such a model cannot be activated until a second administrator joins.</p>
           <div class="btnrow"><button class="btn primary">Add model</button><button class="btn">Cancel</button>
-            <span style="color:var(--crit);font-size:11.5px;font-family:var(--mono)"><i style="color:var(--faint)">a refusal shows the server's text:</i> modelId: must be 1 to 128 characters of a-z, 0-9, '.', '_', ':' or '-', starting with a letter or digit</span></div>
+            <span style="color:var(--crit);font-size:11.5px;font-family:var(--mono)"><i style="color:var(--muted)">a refusal shows the server's text:</i> modelId: must be 1 to 128 characters of a-z, 0-9, '.', '_', ':' or '-', starting with a letter or digit</span></div>
         </div>
       </div>
     </div>
@@ -2720,7 +2757,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           </div>
         </div>
 
-        <div class="panel" style="border-color:color-mix(in srgb,var(--accent) 35%,var(--line))">
+        <div class="panel">
           <h4>Auto-approval eligibility <span class="mk" title="Decision 47">47</span></h4>
           <p class="ph">Two of the criteria the automated approval engine checks, both against the server's own view of a pull request's diff, never a reviewing model's own self-report.</p>
           <div class="fieldrow"><label>Diff-size ceiling, in changed files</label><span class="inp" style="width:140px">12</span></div>
@@ -2746,7 +2783,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
             <h4>Review depth routing</h4>
             <p class="ph">Which review model/effort tier, and how much an automated review is allowed to cost, a pull request on this repository gets routed to.</p>
             <span class="sel off">auto (routes each review by its own signals)</span>
-            <p style="margin:8px 0 4px;color:var(--faint);font-size:11.5px">Additional deep-routing path patterns, one per line, layered on top of the engine's own fixed sensitive-path set, never replacing it</p>
+            <p style="margin:8px 0 4px;color:var(--muted);font-size:11.5px">Additional deep-routing path patterns, one per line, layered on top of the engine's own fixed sensitive-path set, never replacing it</p>
             <span class="inp area off">internal/payroll/**</span>
             <p class="ph" style="margin:8px 0 0">Admin only. Your role can see these values but not change them here, enforced by the server, not merely hidden on this screen.</p>
           </div>
@@ -2813,8 +2850,8 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
                 <span><i style="background:var(--ok)"></i>completed</span>
                 <span><i style="background:var(--crit)"></i>failed</span>
                 <span><i style="background:var(--neutral)"></i>cancelled</span>
-                <span><i style="background:var(--warn)"></i>active</span>
-                <span><i style="background:var(--faint)"></i>created</span>
+                <span><i style="background:var(--spark)"></i>active</span>
+                <span><i style="background:var(--line-strong)"></i>created</span>
               </div>
               <div class="cols" role="img" aria-label="Stacked daily sessions, mostly completed, failures rare">
                 <div class="col" title="07-09 · 28 completed · 3 failed · 1 cancelled"><div class="seg s-ok" style="height:84px"></div><div class="seg s-crit" style="height:9px"></div><div class="seg s-neu" style="height:3px"></div></div>
@@ -2823,7 +2860,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
                 <div class="col" title="07-12 · 38 completed · 2 failed · 2 cancelled"><div class="seg s-ok" style="height:114px"></div><div class="seg s-crit" style="height:6px"></div><div class="seg s-neu" style="height:6px"></div></div>
                 <div class="col" title="07-13 · 9 completed"><div class="seg s-ok" style="height:27px"></div></div>
                 <div class="col" title="07-14 · 7 completed · 1 failed"><div class="seg s-ok" style="height:21px"></div><div class="seg s-crit" style="height:3px"></div></div>
-                <div class="col" title="07-15 · 37 completed · 2 failed · 1 cancelled · 3 active · 1 created"><div class="seg s-ok" style="height:111px"></div><div class="seg s-crit" style="height:6px"></div><div class="seg s-neu" style="height:3px"></div><div class="seg" style="height:9px;background:var(--warn)"></div><div class="seg" style="height:3px;background:var(--faint)"></div></div>
+                <div class="col" title="07-15 · 37 completed · 2 failed · 1 cancelled · 3 active · 1 created"><div class="seg s-ok" style="height:111px"></div><div class="seg s-crit" style="height:6px"></div><div class="seg s-neu" style="height:3px"></div><div class="seg s-live" style="height:9px"></div><div class="seg s-new" style="height:3px"></div></div>
               </div>
               <div class="xlab"><span>07-09</span><span>07-10</span><span>07-11</span><span>07-12</span><span>07-13</span><span>07-14</span><span>07-15</span></div>
             </div>
@@ -2845,7 +2882,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
               <div class="hbars">
                 <div class="hbar"><span class="hl">pi</span><span class="track"><span class="fill" style="width:100%"></span></span><span class="hv">$121.30</span></div>
                 <div class="hbar"><span class="hl">opencode</span><span class="track"><span class="fill" style="width:48%"></span></span><span class="hv">$58.60</span></div>
-                <div class="hbar"><span class="hl" style="color:var(--faint)">not recorded</span><span class="track"><span class="fill" style="width:4%"></span></span><span class="hv">$4.30</span></div>
+                <div class="hbar"><span class="hl" style="color:var(--muted)">not recorded</span><span class="track"><span class="fill nr" style="width:4%"></span></span><span class="hv">$4.30</span></div>
               </div>
             </div>
 
@@ -2964,19 +3001,19 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           </div>
           <div>
             <div class="qhead"><h4>Ready to merge</h4><span class="qcount">0 · auto-approved by code review, CI green, assigned to you</span></div>
-            <p style="margin:8px 0 0;color:var(--faint);font-size:12px">Nothing here right now.</p>
+            <p style="margin:8px 0 0;color:var(--muted);font-size:12px">Nothing here right now.</p>
           </div>
           <div>
             <div class="qhead"><h4>Needs your review</h4><span class="qcount">0 · human judgment required</span></div>
-            <p style="margin:8px 0 0;color:var(--faint);font-size:12px">Nothing here right now.</p>
+            <p style="margin:8px 0 0;color:var(--muted);font-size:12px">Nothing here right now.</p>
           </div>
           <div>
             <div class="qhead"><h4>Awaiting your approval</h4><span class="qcount">0 · plans and handoffs you can act on</span></div>
-            <p style="margin:8px 0 0;color:var(--faint);font-size:12px">Nothing here right now.</p>
+            <p style="margin:8px 0 0;color:var(--muted);font-size:12px">Nothing here right now.</p>
           </div>
           <div>
             <div class="qhead"><h4>Needs attention</h4><span class="qcount">0 · recoverable</span></div>
-            <p style="margin:8px 0 0;color:var(--faint);font-size:12px">Nothing here right now.</p>
+            <p style="margin:8px 0 0;color:var(--muted);font-size:12px">Nothing here right now.</p>
           </div>
         </div>
       </section>
@@ -3030,7 +3067,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
                 <span class="fix">The first sign-in, then a first session: <code>docs/SELF_HOST.md</code>. Only a first session proves that a sandbox starts.</span></div>
             </div>
           </div>
-          <p class="ph" style="margin:0;font-family:var(--mono);font-size:11px;color:var(--faint)">Opening this page calls no third party and writes nothing: no line has a test button, and no route here changes sign-in or makes an admin.</p>
+          <p class="ph" style="margin:0;font-family:var(--mono);font-size:11px;color:var(--muted)">Opening this page calls no third party and writes nothing: no line has a test button, and no route here changes sign-in or makes an admin.</p>
         </div>
       </section>
     </div>
@@ -3077,21 +3114,49 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
       <div class="dcard"><div class="dh"><span class="mk">42</span><b>One accent, and it is the logo's spark</b></div>
         <p>The accent is the sky blue of the spark under the logo's keystone, and the grounds are the logo's own, so
         the brand and the UI share one accent instead of two near-misses. The sky blue also keeps decision 1 honest:
-        <code>running</code> (accent) and <code>completed</code> (ok green) now sit two hues apart, where the
-        old teal accent blurred them into one. In the light theme, anything that carries text uses
-        <code>#0369A1</code>: white on the spark's own <code>#0EA5E9</code> is 2.8:1, under AA's 4.5:1, so
-        that shade stays in the logo alone, as does the dark theme's <code>#3EC4F8</code>, where text keeps
-        <code>#38BDF8</code> (decision 61).</p></div>
+        <code>running</code> (the spark) and <code>completed</code> (ok green) sit two hues apart, where the
+        old teal accent blurred them into one. Amended on 2026-12-16 by decision 65: in the dark theme the accent is
+        the spark itself, <code>#3EC4F8</code>, which carries text at 9.54:1 on the page; in the light theme it is the
+        spark darkened at its own hue until text holds 4.5:1 on the page, <code>#006D9D</code>, since white on the
+        kit's own <code>#0EA5E9</code> is 2.8:1. Until then text took a shade beside the spark rather than the spark,
+        <code>#38BDF8</code> dark and <code>#0369A1</code> light.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">61</span><b>The final logo, and the palette follows it</b></div>
         <p>The logo is the brand kit's final cut (<code>docs/design/brand</code>, version <code>final-exact-v3</code> in its
         <code>TOKENS.json</code>): a sculpted pointed arch with beveled faces and a four-pointed spark with a pale core, no glow.
         The kit draws it once for a light surface and once for a dark one, in gradients that do not reduce to one color, so
         every logo here carries both drawings and the theme shows one. Its colors become the UI's: the dark ground is the
         kit's <code>#0C0F16</code> (was <code>#0B0F17</code>), and <code>--spark</code>, reserved for the spark and never
-        carrying text, is the kit's <code>#3EC4F8</code> dark and <code>#0EA5E9</code> light (were <code>#38BDF8</code> and
-        <code>#0284C7</code>). The text accent stays where AA holds (decision 42), and the light ink stays
-        <code>#0B0F17</code>, the kit's own light wordmark. A ground or spark a shade off the logo's would put two
-        near-misses side by side again, the failure decision 42 removed.</p></div>
+        carrying text, is the kit's <code>#3EC4F8</code> in the dark theme (was <code>#38BDF8</code>). A ground or spark a
+        shade off the logo's would put two near-misses side by side again, the failure decision 42 removed. Amended on
+        2026-12-16 by decision 65, which takes every other color from the kit too: the light ink is the kit's
+        <code>#0F172A</code> (was <code>#0B0F17</code>, the light wordmark, which the logo keeps), and the light
+        <code>--spark</code> is the kit's spark darkened at its own hue until it holds 3:1 on the new light page,
+        <code>#008BC7</code> (it was the kit's own <code>#0EA5E9</code>, after <code>#0284C7</code>): the kit's value gives
+        2.19:1 there, too faint for a mark, so the logo alone keeps it.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">65</span><b>Every color comes from the logo, and a state is a mark and words</b></div>
+        <p>Decided by the owner on 2026-12-16 for the whole product: every color derives from the kit's
+        <code>TOKENS.json</code> by a stated calculation, and only the three state hues are fixed, since the kit has none.
+        The page is the logo's own ground, <code>#0C0F16</code> dark and a pale steel <code>#E0E5ED</code> light, and content
+        rises from it in three levels chosen by role, never to set two neighbors apart: the page (the header, the side rails,
+        the space around content), the column and its cards, and the raised panel, for what floats and for the approval
+        actions, with a line on top and the one shadow. Higher is lighter in dark and whiter in light. Text has two colors,
+        ink and <code>--muted</code>: hierarchy below comes from size, weight and capitals, and <code>--faint</code> only draws
+        dots and rules. A control's edge is <code>--line-strong</code>, 3:1 or more on every level.</p>
+        <p style="margin-top:8px">One accent, the spark (decision 42): it fills one control per area, the primary action, and
+        marks links, focus, the selected tab or segment and a hovered edge, nothing else, so a list's rows take secondary
+        buttons and the numbered markers here are neutral. <code>--spark</code> means live, and only live. A state is never a
+        tinted fill: a chip, tag or counter is transparent on a <code>--line</code> edge, its words and its mark in the
+        state's color; a failed card, a flagged row or a notice carries a 3px inset bar; a state card names its state in a
+        mono-caps overline after its ring mark. Every state keeps its words, so it reads without color. The palette it
+        replaces drew three near-identical dark blues and told states by tinted blocks: neither the levels nor a state read
+        at a glance.</p>
+        <p style="margin-top:8px">Taken here: a recessed area (a code block, a well) drops to the page level in both themes,
+        never to the field, whose white would raise it in light, and a table header takes no fill. Disabled is
+        <code>--muted</code> words on a dashed <code>--line-strong</code> edge with no fill: it keeps 3:1 and stays visible
+        (decision 47), and the dash says it cannot be used. A diff line is marked in its gutter, a 3px bar and its sign in
+        ok or crit with the code in ink: no tinted line, so no exception. A chart takes the state's color for an outcome,
+        the spark for live work and the kit's steel for the rest, never the accent. In a list, live is the spark's dot
+        alone, with no halo: one glow per screen, kept for the raised panel's state mark.</p></div>
     </div>
 
     <h2>Every screen</h2>
