@@ -6240,21 +6240,26 @@ session (§13.3).
   warm-boot image gate, §19, reads the creator's access again at each spawn, only to choose the
   image). Sessions created elsewhere do not pass it: from Slack or Linear (an operator's default
   repository), a GitHub mention (the pull request's repository), an automation (the repositories
-  its definition names, §3.5), a child session (its parent's), and a model probe (the probe
-  repository an administrator names in Settings for a model added there, `internal/app/modelprobe`).
+  its definition names, §3.5), a child session (its parent's), a model probe (the probe
+  repository an administrator names in Settings for a model added there, `internal/app/modelprobe`),
+  and a sentinel autofix (the base repository of the pull request whose review it fixes,
+  `internal/app/outboxworker`'s `sentinelautofix.go`). In none of them does a person name the
+  repository at that creation.
 - **Where and in which order.** `authorizeCallerRepos`
   (`internal/adapters/inbound/httpapi/callerrepoaccess.go`), in `CreateSession`, after the runtime
   choice and the idempotency replay, after the request's shape is validated
   (`validateCreateSessionRequest`: names, URLs, branches -- a malformed request is refused before
   GitHub is asked anything), and before `CreateSessionCore`, with no transaction open, all within
   `SessionCreateRepoAccessDeadline`. A replay is answered from the session its key created, without
-  a new check (the key is the creating user's alone). Then: two repositories with one checkout
-  `name` are refused, before any question; then for each repository, in request order, stopping at
-  the first refusal: a URL that names no trusted repository is left to the entitlement gate, which
-  refuses it as before, and no later repository is checked; a repository already asked about in
-  this request (the same full name, without regard to case) is not asked again; the caller's GitHub
-  token is read (none, none stored, one that does not decrypt, or an empty one: refused); the
-  caller's access is read (below). The known and revoked checks above run afterwards, unchanged.
+  a new check (the key is the creating user's alone). Then, before any question: two repositories
+  with one checkout `name` are refused; a repository on the trusted host whose owner or name GitHub
+  could not hold is refused (below). The repositories to ask about are those in request order up to
+  the first URL that names no trusted repository, which is left to the entitlement gate, which
+  refuses it as before; a repository named twice (the same full name, without regard to case) is
+  asked about once. If there is any, the caller's GitHub token is read once for the whole create
+  (none, none stored, one that does not decrypt, or an empty one: refused); then for each
+  repository, in request order, stopping at the first refusal, the caller's access is read
+  (below). The known and revoked checks above run afterwards, unchanged.
   The owner and repository asked about on GitHub, the name the known and revoked checks read, and
   the URL the sandbox clones all come from one parse of the request's `url`
   (`resolveTrustedOwnerRepo`), never from `name`.
@@ -6264,6 +6269,7 @@ session (§13.3).
   |---|---|---|
   | A malformed request (`validateCreateSessionRequest`) | 400 | the field and why, as before |
   | Two repositories with one checkout name | 400 | `repos[j].name: duplicates repos[i].name` |
+  | A repository on the trusted host whose owner is not 1 to 39 letters, digits, hyphens or underscores, whose name is not 1 to 100 letters, digits, dots, hyphens or underscores or is `.` or `..`, or whose path holds a percent-encoded byte, known to this deployment or not | 400 | `repos[i].url: ` and the rule it breaks |
   | No GitHub identity, no stored token, one that does not decrypt, or an empty one | 403 | `starting a session on a repository needs a GitHub account linked to you; sign in with GitHub to link one, then retry` |
   | GitHub refused the caller's token (401) | 403 | `GitHub refused your authorization; sign in with GitHub again` |
   | The caller's account cannot read the repository (404, 410, 451, or a 403 that is not a rate limit), known to this deployment or not | 403 | `repository not available to you: <owner>/<repo>` |
@@ -6283,15 +6289,27 @@ session (§13.3).
   regard to case) for `RepoAccessCacheTTL`: one user's answer never serves another, and an access
   removed on GitHub reaches the next create at most one TTL later. A refused token, a rate limit,
   an answer about the request alone and every failure of the code host are never cached. Only the
-  code host's own failures count toward the breaker (`ErrCodeHostUnavailable` while the caller
-  still waits), which opens after three within `RepoAccessCheckBreakerWindow`; only a definitive
-  answer about a repository resets the count. A renamed repository's 301 is followed on the same
-  host, and the answer is the renamed repository's, which is also what a clone of the old URL
-  reaches.
-- **Bounds.** One create asks GitHub at most once per distinct repository it names, in series,
-  each question within `RepoAccessCheckTimeout`, the whole check within
-  `SessionCreateRepoAccessDeadline`; past it the create answers 503. The 1 MiB body bounds how many
-  repositories one create names.
+  image gate's questions move the breaker (`Reader.Permissions`): the code host's own failure
+  (`ErrCodeHostUnavailable` while the gate still waits) counts, and the breaker opens after three
+  within `RepoAccessCheckBreakerWindow`; only a definitive answer to such a question resets the
+  count. The image gate asks only about the repositories of sessions that already exist. A
+  create's question (`Reader.PermissionsBreakerReadOnly`) reads the breaker and records nothing on
+  it: while it is open the create answers 503 without asking GitHub, and whatever GitHub does with
+  a question about a repository a caller names (an answer, a failure, a dropped connection, a
+  timeout), the breaker the image gate and every other caller see does not move. A renamed
+  repository's 301 is followed on the same host, and the answer is the renamed repository's, which
+  is also what a clone of the old URL reaches.
+- **Names GitHub could hold.** The owner and name asked about are held, before any question, to
+  a superset of what GitHub accepts, so no name GitHub could hold is refused and nothing longer or
+  stranger is sent to it: a GitHub user or organization login is at most 39 characters of letters,
+  digits and hyphens (a managed user's login adds an underscore and a short code within the same
+  39), and a repository name at most 100 characters of letters, digits, dots, hyphens and
+  underscores, never `.` nor `..`. The path must hold no percent-encoded byte, so the name checked
+  is the name written. The rule binds this route only.
+- **Bounds.** One create reads the caller's token at most once and asks GitHub at most once per
+  distinct repository it names, in series, each question within `RepoAccessCheckTimeout`, the whole
+  check within `SessionCreateRepoAccessDeadline`; past it the create answers 503. The 1 MiB body
+  bounds how many repositories one create names.
 - **No flag.** The check ships on; an old binary in a rolling deploy creates as before until it
   stops.
 
