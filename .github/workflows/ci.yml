@@ -439,9 +439,10 @@ jobs:
           set -euo pipefail
           lock="$(jq -r '.extensionLockfile // empty' evals/target.json)"
           source="$(jq -r '.source' evals/recorded/set.json)"
-          # The cost-budget check and the model and effort resolution change
-          # the review without moving a depth or a prompt hash.
-          stamp=(evals/prompt-hashes.json evals/target.json internal/domain/reviewtriage/costbudget.go internal/domain/reviewtriage/modeleffort.go internal/domain/reviewtriage/config.go internal/sandboxagent/reviewtools/reviewcostbudgetserver.go)
+          # The cost-budget check, the model and effort resolution, and what
+          # a live run's recorder and request tool answer change the review
+          # without moving a depth or a prompt hash.
+          stamp=(evals/prompt-hashes.json evals/target.json internal/domain/reviewtriage/costbudget.go internal/domain/reviewtriage/modeleffort.go internal/domain/reviewtriage/config.go internal/sandboxagent/reviewtools/reviewcostbudgetserver.go internal/evalbench/opencodelive/recorder.go internal/evalbench/opencodelive/requesttool.go)
           if [ -n "$lock" ]; then
             stamp+=("$lock")
           fi
@@ -582,8 +583,31 @@ jobs:
       - name: Install OpenCode
         run: npm install -g --allow-scripts=opencode-ai opencode-ai@1.17.15
 
+      # The review bench's live OpenCode executor (group 3) refuses to run
+      # without ripgrep on the runtime's PATH: OpenCode's glob, grep and
+      # list run it, and download it from its release host when it is
+      # absent. Its test on the pinned binary refuses every host but
+      # loopback, so it needs the system's.
+      - name: Install ripgrep
+        if: matrix.group == 3
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ripgrep && rg --version
+
       - name: Test (integration, group ${{ matrix.group }})
         run: make test-integration-group-${{ matrix.group }}
+
+      # The review bench's turn on the pinned OpenCode again, in a network
+      # namespace that holds loopback alone: a host the runtime would
+      # reach without the test's proxy now fails, so "no host but
+      # loopback" holds for every client of the runtime, not only for
+      # those that honour the proxy variables.
+      - name: Test a live review turn with no network but loopback
+        if: matrix.group == 3
+        run: |
+          set -euo pipefail
+          go test -c -tags=integration -race -o "$RUNNER_TEMP/opencodelive.test" ./internal/evalbench/opencodelive
+          NETNS_PATH="$PATH" sudo --preserve-env=NETNS_PATH,HOME,CI unshare --net -- sh -c \
+            'ip link set lo up && export PATH="$NETNS_PATH" && exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups "$0" -test.run "^TestReviewTurn_OnThePinnedOpenCode$" -test.v -test.count=1' \
+            "$RUNNER_TEMP/opencodelive.test"
 
   # test-integration-postgres-floor runs the suites that exercise what
   # differs between Postgres versions on the oldest server the control

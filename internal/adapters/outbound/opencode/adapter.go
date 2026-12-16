@@ -135,6 +135,9 @@ type Adapter struct {
 	baseURL    string
 	httpClient *http.Client
 
+	// opts are the settings NewWithOptions was given; zero for New.
+	opts Options
+
 	// capabilityRestricted ("sentinels + suggestions", §17.2) is
 	// set ONCE, at construction, from SessionConfig.CapabilityRestricted
 	// -- true exactly for a sentinel-auto-fix child session. postPromptAsync
@@ -310,15 +313,42 @@ var _ ports.AgentRuntime = (*Adapter)(nil)
 // sandbox-agent/main.go, threading SessionConfig.CapabilityRestricted)
 // supplies it explicitly.
 func New(baseURL string, sseInactivityTimeout, reconnectInterval, requestTimeout, summarizeTimeout, transientRetryBackoff time.Duration, runtimeVersion, sandboxID string, capabilityRestricted ...bool) *Adapter {
-	bgCtx, cancel := context.WithCancel(context.Background())
-
 	restricted := false
 	if len(capabilityRestricted) > 0 {
 		restricted = capabilityRestricted[0]
 	}
+	return constructAdapter(baseURL, sseInactivityTimeout, reconnectInterval, requestTimeout, summarizeTimeout, transientRetryBackoff, runtimeVersion, sandboxID, restricted, Options{})
+}
+
+// Options are an adapter's settings beyond New's, for a caller that runs
+// `opencode serve` outside a sandbox (the review bench's live run). The
+// zero value is New's behaviour.
+type Options struct {
+	// Directory, when set, is the project directory every request names
+	// (the x-opencode-directory header), the event stream's included, in
+	// place of the server's own working directory: the server can then run
+	// from a directory that is not the project's, so nothing the runtime
+	// reads from its working directory at start comes from the project.
+	Directory string
+	// SessionTitle, when set, is the title every session this adapter
+	// creates is given, so the server never calls a model to write one.
+	SessionTitle string
+}
+
+// directoryHeader names the project directory of a request to the server.
+const directoryHeader = "x-opencode-directory"
+
+// NewWithOptions is New with opts, and no capability restriction.
+func NewWithOptions(baseURL string, sseInactivityTimeout, reconnectInterval, requestTimeout, summarizeTimeout, transientRetryBackoff time.Duration, runtimeVersion, sandboxID string, opts Options) *Adapter {
+	return constructAdapter(baseURL, sseInactivityTimeout, reconnectInterval, requestTimeout, summarizeTimeout, transientRetryBackoff, runtimeVersion, sandboxID, false, opts)
+}
+
+func constructAdapter(baseURL string, sseInactivityTimeout, reconnectInterval, requestTimeout, summarizeTimeout, transientRetryBackoff time.Duration, runtimeVersion, sandboxID string, restricted bool, opts Options) *Adapter {
+	bgCtx, cancel := context.WithCancel(context.Background())
 
 	a := &Adapter{
 		baseURL:               strings.TrimSuffix(baseURL, "/"),
+		opts:                  opts,
 		capabilityRestricted:  restricted,
 		httpClient:            &http.Client{},
 		sseInactivityTimeout:  sseInactivityTimeout,

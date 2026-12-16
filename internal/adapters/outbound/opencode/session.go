@@ -33,7 +33,11 @@ func (a *Adapter) resolveSession(ctx context.Context, cmd sandboxws.Prompt) (str
 	}
 
 	var resp sessionResponse
-	if err := a.doJSON(ctx, http.MethodPost, "/session", nil, &resp); err != nil {
+	var body any
+	if a.opts.SessionTitle != "" {
+		body = sessionCreateRequest{Title: a.opts.SessionTitle}
+	}
+	if err := a.doJSON(ctx, http.MethodPost, "/session", body, &resp); err != nil {
 		return "", fmt.Errorf("opencode: create session: %w", err)
 	}
 	if resp.ID == "" {

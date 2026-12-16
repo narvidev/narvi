@@ -24,6 +24,12 @@ type sessionResponse struct {
 	ID string `json:"id"`
 }
 
+// sessionCreateRequest is POST /session's body when the adapter names a
+// title (Options.SessionTitle); with none, the request has no body.
+type sessionCreateRequest struct {
+	Title string `json:"title"`
+}
+
 // --- prompt_async request body ---------------------------------------------
 
 // promptAsyncRequest is POST /session/{id}/prompt_async's request body.

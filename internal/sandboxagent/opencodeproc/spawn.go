@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os/exec"
 	"strconv"
 	"syscall"
 	"time"
@@ -170,15 +171,49 @@ func Spawn(
 	runtimeCredential *syscall.Credential,
 	readinessTimeout, readinessPollInterval time.Duration,
 ) (Result, error) {
+	return spawn(ctx, sup, workDir, Env(providerCredentialEnv, sandboxSecretEnv), nil, runtimeCredential, readinessTimeout, readinessPollInterval)
+}
+
+// SpawnWithEnv is Spawn with the process's whole environment given: env
+// is every variable `opencode serve` starts with, and nothing of this
+// process's own environment reaches it (Spawn inherits it, minus the
+// session configuration). The review bench's live run starts OpenCode
+// this way, so the provider keys it holds and the five
+// OPENCODE_DISABLE_* switches are all the runtime reads from the job that
+// runs it (technical plan §21.5). The binary is still found on this
+// process's own PATH. stderr, when non-nil, receives the process's
+// standard error, so a caller can say why a boot failed.
+func SpawnWithEnv(
+	ctx context.Context,
+	sup *supervisor.Supervisor,
+	workDir string,
+	env []string,
+	stderr io.Writer,
+	readinessTimeout, readinessPollInterval time.Duration,
+) (Result, error) {
+	if env == nil {
+		// A nil Spec.Env inherits this process's environment.
+		env = []string{}
+	}
+	return spawn(ctx, sup, workDir, env, stderr, nil, readinessTimeout, readinessPollInterval)
+}
+
+func spawn(
+	ctx context.Context,
+	sup *supervisor.Supervisor,
+	workDir string,
+	env []string,
+	stderr io.Writer,
+	runtimeCredential *syscall.Credential,
+	readinessTimeout, readinessPollInterval time.Duration,
+) (Result, error) {
 	port, err := freePort()
 	if err != nil {
 		return Result{}, fmt.Errorf("opencodeproc: allocate ephemeral port: %w", err)
 	}
 
-	env := Env(providerCredentialEnv, sandboxSecretEnv)
-
 	proc, err := sup.Spawn(supervisor.Spec{
-		Path: "opencode",
+		Path: binaryName,
 		Args: []string{"serve", "--port", strconv.Itoa(port), "--hostname", "127.0.0.1"},
 		Dir:  workDir,
 		// opencode serve is a separate coding-agent HTTP server with no
@@ -196,6 +231,7 @@ func Spawn(
 		// different halves of the same leak (this process's own
 		// environment vs. sandbox-agent's).
 		Credential: runtimeCredential,
+		Stderr:     stderr,
 	})
 	if err != nil {
 		return Result{}, fmt.Errorf("opencodeproc: spawn opencode serve: %w", err)
@@ -212,6 +248,17 @@ func Spawn(
 		Version: discoverVersion(ctx, baseURL, readinessTimeout),
 		Process: proc,
 	}, nil
+}
+
+// binaryName is the runtime binary Spawn and SpawnWithEnv start, found on
+// this process's own PATH.
+const binaryName = "opencode"
+
+// LookPath returns where this process's PATH finds the binary Spawn and
+// SpawnWithEnv start, or the error that says it finds none: a caller
+// refuses work that needs the runtime before starting any of it.
+func LookPath() (string, error) {
+	return exec.LookPath(binaryName)
 }
 
 // Env is the environment Spawn starts `opencode serve` with: this
