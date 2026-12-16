@@ -8,8 +8,8 @@
 // review/context.go's own subAgentOrchestrationInstructions, before this
 // Step).
 //
-// reviewCostBudgetServer is sandbox-agent's own FIRST HTTP server -- no
-// http.Server/http.HandleFunc existed anywhere in this binary before this
+// ReviewCostBudgetServer is sandbox-agent's own FIRST HTTP server -- no
+// http.Server/http.HandleFunc existed anywhere in that binary before this
 // Step (verified directly: sandbox-agent has only ever been an HTTP
 // CLIENT, of `opencode serve` and of the control plane). It is a tiny,
 // LOOPBACK-ONLY listener (bound to 127.0.0.1, never 0.0.0.0) serving
@@ -47,7 +47,14 @@
 // calling this endpoint to lie about, or forge, what it receives -- the
 // worst a dishonest or malfunctioning agent can do here is the SAME safe
 // direction (skip an optional pass) a genuine failure already produces.
-package main
+//
+// It moved here from cmd/sandbox-agent unchanged, so the review bench's
+// live run can serve a reviewer the same answer from a case's metered
+// spend (this package's doc comment). What it answers changes a review
+// without moving a prompt hash, which is why ci.yml's eval-recorded job
+// binds a recorded review result to this file.
+
+package reviewtools
 
 import (
 	"context"
@@ -64,47 +71,49 @@ import (
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
 )
 
-// reviewCostBudgetServer wraps this sandbox's own loopback review-cost-
-// budget listener and *http.Server -- a thin pairing so run() (main.go)
-// can start it once, thread its own real URL into commandHandler, run its
-// Accept loop through its own dedicated errgroup (deliberately a SEPARATE
-// one from the WS bridge's -- see main.go's own budgetSrvGroup doc comment
-// for why folding it into the SAME group as the bridge would deadlock on a
-// fatal WS handshake status), and shut it down cleanly as part of the SAME
+// ReviewCostBudgetServer wraps this sandbox's own loopback review-cost-
+// budget listener and *http.Server -- a thin pairing so run()
+// (cmd/sandbox-agent/main.go) can start it once, thread its own real URL
+// into commandHandler, run its Accept loop through its own dedicated
+// errgroup (deliberately a SEPARATE one from the WS bridge's -- see
+// main.go's own budgetSrvGroup doc comment for why folding it into the
+// SAME group as the bridge would deadlock on a fatal WS handshake
+// status), and shut it down cleanly as part of the SAME
 // bounded teardown sequence sup.StopAll already uses -- never a second,
 // independently-tracked process class that could become a new orphan to
 // force-kill (the exact class of leak the process supervisor already
 // closed for a different subsystem; this server does not reintroduce it
 // for a new one).
-type reviewCostBudgetServer struct {
+type ReviewCostBudgetServer struct {
 	listener net.Listener
 	server   *http.Server
 }
 
-// startReviewCostBudgetServer binds a loopback-only ("127.0.0.1:0",
+// StartReviewCostBudgetServer binds a loopback-only ("127.0.0.1:0",
 // EPHEMERAL port -- see this file's own top doc comment for why) TCP
 // listener and constructs the *http.Server around it, but does not yet
-// start serving -- the caller (run(), main.go) launches Serve on its own
-// errgroup goroutine once the rest of boot has a chance to sequence
-// around it, mirroring opencodeproc.Spawn's own "construct, then the
+// start serving -- the caller (run(), cmd/sandbox-agent/main.go) launches
+// Serve on its own errgroup goroutine once the rest of boot has a chance
+// to sequence around it, mirroring opencodeproc.Spawn's own "construct, then the
 // caller decides when to actually run" shape.
 //
-// spentUSD is a method value (Adapter.CurrentTurnSpentUSD in every real
-// caller) rather than a *opencode.Adapter field directly -- this package
+// spentUSD is a method value (Adapter.CurrentTurnSpentUSD in
+// sandbox-agent; the case's metered spend in the review bench's live run)
+// rather than a *opencode.Adapter field directly -- this package
 // needs only "how much has this turn spent so far", never anything else
 // the adapter exposes, and a narrow function type keeps this file
 // trivially testable against a fake without constructing a real Adapter
 // at all (reviewcostbudgetserver_test.go).
-func startReviewCostBudgetServer(spentUSD func() (float64, bool), readHeaderTimeout time.Duration) (*reviewCostBudgetServer, error) {
+func StartReviewCostBudgetServer(spentUSD func() (float64, bool), readHeaderTimeout time.Duration) (*ReviewCostBudgetServer, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("sandbox-agent: listen for review-cost-budget server: %w", err)
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/review-cost-budget", reviewCostBudgetHandler(spentUSD))
+	mux.HandleFunc("/review-cost-budget", ReviewCostBudgetHandler(spentUSD))
 
-	return &reviewCostBudgetServer{
+	return &ReviewCostBudgetServer{
 		listener: listener,
 		server: &http.Server{
 			Handler:           mux,
@@ -115,10 +124,10 @@ func startReviewCostBudgetServer(spentUSD func() (float64, bool), readHeaderTime
 
 // URL returns this server's own real, already-bound
 // "http://127.0.0.1:<port>/review-cost-budget" URL -- safe to call
-// immediately after startReviewCostBudgetServer returns (net.Listen has
+// immediately after StartReviewCostBudgetServer returns (net.Listen has
 // already bound the port by the time it returns; Serve's own Accept loop
 // need not have started yet).
-func (s *reviewCostBudgetServer) URL() string {
+func (s *ReviewCostBudgetServer) URL() string {
 	return "http://" + s.listener.Addr().String() + "/review-cost-budget"
 }
 
@@ -128,7 +137,7 @@ func (s *reviewCostBudgetServer) URL() string {
 // reason: http.ErrServerClosed is Shutdown/Close's own documented,
 // expected return value on a clean stop, never a real failure to
 // propagate into run()'s own errgroup.
-func (s *reviewCostBudgetServer) Serve() error {
+func (s *ReviewCostBudgetServer) Serve() error {
 	if err := s.server.Serve(s.listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("sandbox-agent: review-cost-budget server: %w", err)
 	}
@@ -138,8 +147,8 @@ func (s *reviewCostBudgetServer) Serve() error {
 // Shutdown gracefully stops this server -- a thin passthrough to
 // http.Server.Shutdown (which itself closes the underlying listener),
 // bounded by whatever deadline ctx carries (run()'s own caller supplies
-// the SAME bounded shutdownCtx sup.StopAll uses, main.go).
-func (s *reviewCostBudgetServer) Shutdown(ctx context.Context) error {
+// the SAME bounded shutdownCtx sup.StopAll uses, cmd/sandbox-agent/main.go).
+func (s *ReviewCostBudgetServer) Shutdown(ctx context.Context) error {
 	return s.server.Shutdown(ctx)
 }
 
@@ -157,7 +166,7 @@ type reviewCostBudgetResponse struct {
 	ShouldSkip bool    `json:"shouldSkip"`
 }
 
-// reviewCostBudgetHandler answers GET /review-cost-budget?ceilingUsd=<usd>
+// ReviewCostBudgetHandler answers GET /review-cost-budget?ceilingUsd=<usd>
 // -- the "ceilingUsd" query parameter carries the per-path ceiling
 // exactly as internal/domain/review's own subAgentOrchestrationInstructions
 // rendered it into the review turn's prompt at turn-creation time
@@ -182,7 +191,12 @@ type reviewCostBudgetResponse struct {
 // context.go's own "fail-safe-toward-caution" posture), so returning an
 // error status here is itself part of the safety design, never merely
 // defensive plumbing.
-func reviewCostBudgetHandler(spentUSD func() (float64, bool)) http.HandlerFunc {
+//
+// StartReviewCostBudgetServer mounts it at /review-cost-budget; a caller
+// that already runs a loopback server of its own (the review bench's
+// recorder) can mount it there instead, at whatever path the URL it
+// substitutes for review.ReviewCostBudgetToolURLPlaceholder names.
+func ReviewCostBudgetHandler(spentUSD func() (float64, bool)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "sandbox-agent: review-cost-budget: method not allowed, want GET", http.StatusMethodNotAllowed)

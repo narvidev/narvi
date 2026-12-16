@@ -441,7 +441,7 @@ jobs:
           source="$(jq -r '.source' evals/recorded/set.json)"
           # The cost-budget check and the model and effort resolution change
           # the review without moving a depth or a prompt hash.
-          stamp=(evals/prompt-hashes.json evals/target.json internal/domain/reviewtriage/costbudget.go internal/domain/reviewtriage/modeleffort.go internal/domain/reviewtriage/config.go cmd/sandbox-agent/reviewcostbudgetserver.go)
+          stamp=(evals/prompt-hashes.json evals/target.json internal/domain/reviewtriage/costbudget.go internal/domain/reviewtriage/modeleffort.go internal/domain/reviewtriage/config.go internal/sandboxagent/reviewtools/reviewcostbudgetserver.go)
           if [ -n "$lock" ]; then
             stamp+=("$lock")
           fi

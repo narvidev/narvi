@@ -176,6 +176,7 @@ import (
 	"github.com/narvidev/narvi/internal/sandboxagent/githarden"
 	"github.com/narvidev/narvi/internal/sandboxagent/opencodeproc"
 	"github.com/narvidev/narvi/internal/sandboxagent/piproc"
+	"github.com/narvidev/narvi/internal/sandboxagent/reviewtools"
 	"github.com/narvidev/narvi/internal/sandboxagent/services"
 	"github.com/narvidev/narvi/internal/sandboxagent/snapshotclient"
 	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
@@ -403,7 +404,7 @@ type commandHandler struct {
 	// declaration). HandlePrompt substitutes this for
 	// review.ReviewCostBudgetToolURLPlaceholder in a review turn's own
 	// prompt text, mirroring cfg's own identical role for
-	// renderVerdictToolPromptText/renderUploadToolPromptText.
+	// reviewtools.RenderVerdictToolPromptText/renderUploadToolPromptText.
 	reviewCostBudgetURL string
 
 	// group launches each HandlePrompt's own StartTurn call on its own
@@ -440,10 +441,11 @@ func (h *commandHandler) HandlePrompt(_ context.Context, cmd sandboxws.Prompt) {
 	// §8.2 ("server-side verdict", §8.2/§5.2): a review turn's own text
 	// (internal/domain/review.RenderTurnPrompt) carries FIXED placeholder
 	// tokens in place of this turn's real verdict-posting-tool URL/bearer/
-	// gen -- see reviewverdicttoolprompt.go's own top doc comment for why
+	// gen -- see internal/sandboxagent/reviewtools/
+	// reviewverdicttoolprompt.go's own top doc comment for why
 	// this is the one place those placeholders can actually be resolved. A
 	// no-op for every non-review turn (no placeholders present).
-	cmd.Text = renderVerdictToolPromptText(cmd.Text, h.cfg.SessionConfig, cmd.MessageId)
+	cmd.Text = reviewtools.RenderVerdictToolPromptText(cmd.Text, h.cfg.SessionConfig, cmd.MessageId)
 	// (§28.5): the SAME mechanism, extended for the
 	// download_file/upload tools' own placeholders (internal/domain/
 	// upload's attachment block + upload-tool note, rendered at
@@ -464,7 +466,7 @@ func (h *commandHandler) HandlePrompt(_ context.Context, cmd sandboxws.Prompt) {
 	// subAgentOrchestrationInstructions) -- a no-op for every turn without
 	// that placeholder present (every non-review turn, and a review turn
 	// whose ceiling was never configured, review/context.go's own gating).
-	cmd.Text = renderReviewCostBudgetToolPromptText(cmd.Text, h.reviewCostBudgetURL)
+	cmd.Text = reviewtools.RenderReviewCostBudgetToolPromptText(cmd.Text, h.reviewCostBudgetURL)
 	// (§15.3): the SAME mechanism once more, for the
 	// aggregate-diff composition review turn's own composition-findings-
 	// posting tool (internal/domain/review.RenderCompositionReviewPrompt,
@@ -1602,8 +1604,8 @@ func run() error {
 	// budgetServer/reviewCostBudgetURL are §26.5's own addition (§26.7/
 	// §26.9): budgetServer is sandbox-agent's own FIRST HTTP server (a
 	// tiny, loopback-only listener serving GET /review-cost-budget,
-	// reviewcostbudgetserver.go) -- nil exactly when cfg.SessionConfig is
-	// nil, mirroring agentRuntime's own identical "no real session, no
+	// internal/sandboxagent/reviewtools/reviewcostbudgetserver.go) -- nil
+	// exactly when cfg.SessionConfig is nil, mirroring agentRuntime's own identical "no real session, no
 	// work" precedent immediately above, since there is no turn for it to
 	// ever report spend for. reviewCostBudgetURL is that server's own
 	// real, resolved http://127.0.0.1:<port>/review-cost-budget URL, kept
@@ -1612,7 +1614,7 @@ func run() error {
 	// review.ReviewCostBudgetToolURLPlaceholder in a review turn's own
 	// prompt text, exactly like SessionConfig/timeouts/sup are already
 	// threaded into commandHandler for the SAME reason.
-	var budgetServer *reviewCostBudgetServer
+	var budgetServer *reviewtools.ReviewCostBudgetServer
 	var reviewCostBudgetURL string
 	// resolvedCredentials is populated inside the SAME block below and
 	// consumed twice: providerCredentialSpawnEnv (api-kind, feeding
@@ -2017,7 +2019,7 @@ func run() error {
 		// CurrentTurnSpentUSD method is this server's one data source), and
 		// this must land before ANY "prompt" command can possibly arrive
 		// (the bridge below has not started accepting commands yet), so a
-		// review turn's own prompt substitution (renderReviewCostBudgetToolPromptText,
+		// review turn's own prompt substitution (reviewtools.RenderReviewCostBudgetToolPromptText,
 		// HandlePrompt below) always has a real, already-bound URL to
 		// resolve the placeholder against. A failure here is treated
 		// exactly like a failed opencode spawn just above: best-effort
@@ -2026,7 +2028,7 @@ func run() error {
 		// the raw, unresolved placeholder into a prompt an agent could
 		// never usefully call.
 		var startErr error
-		budgetServer, startErr = startReviewCostBudgetServer(agentRuntime.CurrentTurnSpentUSD, timeouts.ReviewCostBudgetServerReadHeaderTimeout)
+		budgetServer, startErr = reviewtools.StartReviewCostBudgetServer(agentRuntime.CurrentTurnSpentUSD, timeouts.ReviewCostBudgetServerReadHeaderTimeout)
 		if startErr != nil {
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), timeouts.SupervisorShutdownTimeout)
 			_ = sup.StopAll(shutdownCtx, timeouts.ProcessStopGracePeriod)

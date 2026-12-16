@@ -11,9 +11,9 @@
 // al., see that package's own doc comment) in place of this turn's real,
 // live, CURRENT-gen URL/bearer/gen.
 //
-// Mirrors renderVerdictToolPromptText's own mechanism EXACTLY (see
-// reviewverdicttoolprompt.go's own top doc comment for the full
-// rationale) -- a THIRD tool sharing the SAME substitution scheme, never
+// Mirrors reviewtools.RenderVerdictToolPromptText's own mechanism EXACTLY
+// (see internal/sandboxagent/reviewtools/reviewverdicttoolprompt.go's own
+// top doc comment for the full rationale) -- a THIRD tool sharing the SAME substitution scheme, never
 // a second one invented for it: this sandbox-agent process is the ONE
 // place in the whole system where a specific, about-to-run turn's
 // sessionID, SandboxToken, and Gen are all simultaneously and CURRENTLY
@@ -29,13 +29,14 @@ import (
 
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
 	"github.com/narvidev/narvi/internal/domain/turn"
+	"github.com/narvidev/narvi/internal/sandboxagent/reviewtools"
 )
 
 // renderEpistemicOutcomeToolPromptText substitutes turn.
 // EpistemicOutcomeToolURLPlaceholder/EpistemicOutcomeToolBearerPlaceholder/
 // EpistemicOutcomeToolGenPlaceholder in text with this sandbox's OWN,
 // live, current-gen values, derived from cfg -- mirrors
-// renderVerdictToolPromptText's own structure and error handling exactly
+// reviewtools.RenderVerdictToolPromptText's own structure and error handling exactly
 // (nil cfg / malformed ControlPlaneWsUrl both degrade to "leave
 // placeholders unresolved", never turn-fatal; see that function's own doc
 // comment for the full reasoning, which applies here without
@@ -67,10 +68,11 @@ func renderEpistemicOutcomeToolPromptText(text string, cfg *sessionconfig.Sessio
 
 // epistemicOutcomeToolURL derives the CP-HTTP POST /sessions/{sessionID}/
 // turn/epistemic-outcome URL by appending its own fixed path onto
-// controlPlaneHTTPBase's own scheme://host derivation (reviewverdicttoolprompt.go)
-// -- mirrors reviewVerdictToolURL's own identical shape, one path over.
+// reviewtools.ControlPlaneHTTPBase's own scheme://host derivation --
+// mirrors reviewtools.ReviewVerdictToolURL's own identical shape, one path
+// over.
 func epistemicOutcomeToolURL(controlPlaneWsURL, sessionID string) (string, error) {
-	base, err := controlPlaneHTTPBase(controlPlaneWsURL)
+	base, err := reviewtools.ControlPlaneHTTPBase(controlPlaneWsURL)
 	if err != nil {
 		return "", err
 	}

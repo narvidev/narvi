@@ -1,7 +1,7 @@
 // This file (deliberately NOT behind the "integration" build tag, mirrors
 // reviewverdicttoolprompt_test.go's own identical precedent -- fast enough
 // for the default `go test ./...`/`go test -race` suite) proves
-// reviewCostBudgetServer/reviewCostBudgetHandler (reviewcostbudgetserver.go)
+// ReviewCostBudgetServer/ReviewCostBudgetHandler (reviewcostbudgetserver.go)
 // end to end: a REAL loopback listener, a REAL net/http.Get against it,
 // and the REAL internal/domain/reviewtriage.ShouldSkipOptionalPass
 // decision reflected in the response -- §26.5's own central mutation-
@@ -11,7 +11,7 @@
 // Every background Accept loop below is launched via errgroup.Group.Go,
 // never a naked `go` statement -- §11 grants no test-file carve-out for
 // that rule (tools/lint/narvichecks/nakedgoroutine's own doc comment).
-package main
+package reviewtools
 
 import (
 	"context"
@@ -34,7 +34,7 @@ import (
 // itself (TestReviewCostBudgetServer_ShutdownClosesTheListener,
 // TestReviewCostBudgetServer_ConcurrentRequestsAreSafe's own concurrent
 // request group) manage their own errgroup instead.
-func serveInBackground(t *testing.T, s *reviewCostBudgetServer) {
+func serveInBackground(t *testing.T, s *ReviewCostBudgetServer) {
 	t.Helper()
 	var group errgroup.Group
 	group.Go(func() error {
@@ -51,9 +51,9 @@ func serveInBackground(t *testing.T, s *reviewCostBudgetServer) {
 // this whole endpoint's own "no authentication" design depends on
 // (reviewcostbudgetserver.go's own top doc comment).
 func TestReviewCostBudgetServer_LoopbackOnly(t *testing.T) {
-	s, err := startReviewCostBudgetServer(func() (float64, bool) { return 0, false }, platform.DefaultTimeouts().ReviewCostBudgetServerReadHeaderTimeout)
+	s, err := StartReviewCostBudgetServer(func() (float64, bool) { return 0, false }, platform.DefaultTimeouts().ReviewCostBudgetServerReadHeaderTimeout)
 	if err != nil {
-		t.Fatalf("startReviewCostBudgetServer: %v", err)
+		t.Fatalf("StartReviewCostBudgetServer: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Shutdown(context.Background()) })
 
@@ -107,9 +107,9 @@ func TestReviewCostBudgetServer_EndToEnd(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s, err := startReviewCostBudgetServer(func() (float64, bool) { return tt.spentUSD, tt.spentOK }, platform.DefaultTimeouts().ReviewCostBudgetServerReadHeaderTimeout)
+			s, err := StartReviewCostBudgetServer(func() (float64, bool) { return tt.spentUSD, tt.spentOK }, platform.DefaultTimeouts().ReviewCostBudgetServerReadHeaderTimeout)
 			if err != nil {
-				t.Fatalf("startReviewCostBudgetServer: %v", err)
+				t.Fatalf("StartReviewCostBudgetServer: %v", err)
 			}
 			serveInBackground(t, s)
 
@@ -144,9 +144,9 @@ func TestReviewCostBudgetServer_EndToEnd(t *testing.T) {
 // TestReviewCostBudgetServer_WrongMethodRejected proves a non-GET request
 // is refused (405) -- this endpoint is read-only.
 func TestReviewCostBudgetServer_WrongMethodRejected(t *testing.T) {
-	s, err := startReviewCostBudgetServer(func() (float64, bool) { return 0, true }, platform.DefaultTimeouts().ReviewCostBudgetServerReadHeaderTimeout)
+	s, err := StartReviewCostBudgetServer(func() (float64, bool) { return 0, true }, platform.DefaultTimeouts().ReviewCostBudgetServerReadHeaderTimeout)
 	if err != nil {
-		t.Fatalf("startReviewCostBudgetServer: %v", err)
+		t.Fatalf("StartReviewCostBudgetServer: %v", err)
 	}
 	serveInBackground(t, s)
 
@@ -197,9 +197,9 @@ func TestReviewCostBudgetServer_MissingCeilingRejected(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s, err := startReviewCostBudgetServer(func() (float64, bool) { return 0, true }, platform.DefaultTimeouts().ReviewCostBudgetServerReadHeaderTimeout)
+			s, err := StartReviewCostBudgetServer(func() (float64, bool) { return 0, true }, platform.DefaultTimeouts().ReviewCostBudgetServerReadHeaderTimeout)
 			if err != nil {
-				t.Fatalf("startReviewCostBudgetServer: %v", err)
+				t.Fatalf("StartReviewCostBudgetServer: %v", err)
 			}
 			serveInBackground(t, s)
 
@@ -227,9 +227,9 @@ func TestReviewCostBudgetServer_MissingCeilingRejected(t *testing.T) {
 // because it needs to observe Serve's own return value at a precise
 // moment, mid-test, not merely at cleanup.
 func TestReviewCostBudgetServer_ShutdownClosesTheListener(t *testing.T) {
-	s, err := startReviewCostBudgetServer(func() (float64, bool) { return 0, true }, platform.DefaultTimeouts().ReviewCostBudgetServerReadHeaderTimeout)
+	s, err := StartReviewCostBudgetServer(func() (float64, bool) { return 0, true }, platform.DefaultTimeouts().ReviewCostBudgetServerReadHeaderTimeout)
 	if err != nil {
-		t.Fatalf("startReviewCostBudgetServer: %v", err)
+		t.Fatalf("StartReviewCostBudgetServer: %v", err)
 	}
 	addr := s.listener.Addr().String()
 
@@ -281,9 +281,9 @@ func TestReviewCostBudgetServer_ShutdownClosesTheListener(t *testing.T) {
 // in this file's own code (turnState's own mutex, turn.go, already
 // protects the real accumulator this stub stands in for).
 func TestReviewCostBudgetServer_ConcurrentRequestsAreSafe(t *testing.T) {
-	s, err := startReviewCostBudgetServer(func() (float64, bool) { return 2.5, true }, platform.DefaultTimeouts().ReviewCostBudgetServerReadHeaderTimeout)
+	s, err := StartReviewCostBudgetServer(func() (float64, bool) { return 2.5, true }, platform.DefaultTimeouts().ReviewCostBudgetServerReadHeaderTimeout)
 	if err != nil {
-		t.Fatalf("startReviewCostBudgetServer: %v", err)
+		t.Fatalf("StartReviewCostBudgetServer: %v", err)
 	}
 	serveInBackground(t, s)
 
@@ -309,7 +309,8 @@ func TestReviewCostBudgetServer_ConcurrentRequestsAreSafe(t *testing.T) {
 
 // TestMainWiring_BudgetServerDoesNotDeadlockWhenBridgeConvergesWithoutCancelingCtx
 // is a regression test for a real deadlock this Step's own implementation
-// introduced and then fixed before landing: main.go's run() drives its WS
+// introduced and then fixed before landing: cmd/sandbox-agent/main.go's
+// run() drives its WS
 // bridge (or, headless, a ctx-wait stand-in) via ONE errgroup ("group"),
 // whose Wait() is reached either by ctx being canceled OR by
 // wsbridge.Bridge.Run returning entirely on its own -- a *FatalConnectError
@@ -336,9 +337,9 @@ func TestReviewCostBudgetServer_ConcurrentRequestsAreSafe(t *testing.T) {
 // broken, single-group wiring shows up as this test HANGING past that
 // bound, not merely failing an assertion.
 func TestMainWiring_BudgetServerDoesNotDeadlockWhenBridgeConvergesWithoutCancelingCtx(t *testing.T) {
-	s, err := startReviewCostBudgetServer(func() (float64, bool) { return 0, true }, platform.DefaultTimeouts().ReviewCostBudgetServerReadHeaderTimeout)
+	s, err := StartReviewCostBudgetServer(func() (float64, bool) { return 0, true }, platform.DefaultTimeouts().ReviewCostBudgetServerReadHeaderTimeout)
 	if err != nil {
-		t.Fatalf("startReviewCostBudgetServer: %v", err)
+		t.Fatalf("StartReviewCostBudgetServer: %v", err)
 	}
 
 	// ctx is deliberately NEVER canceled anywhere in this test -- exactly
