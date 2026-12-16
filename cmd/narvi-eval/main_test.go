@@ -16,7 +16,7 @@ func TestRun(t *testing.T) {
 		wantErr string
 	}{
 		{name: "no subcommand", args: nil, wantErr: "usage"},
-		{name: "unknown subcommand", args: []string{"live"}, wantErr: "usage"},
+		{name: "unknown subcommand", args: []string{"replay"}, wantErr: "usage"},
 		{name: "stray argument", args: []string{"recorded", "-root", root, "extra"}, wantErr: "usage"},
 		{name: "unknown flag", args: []string{"recorded", "-nope"}, wantErr: "flag provided but not defined"},
 		{name: "missing baseline", args: []string{"recorded", "-root", root, "-baseline", "nope.json"}, wantErr: "read baseline"},

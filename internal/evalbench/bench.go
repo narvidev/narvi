@@ -3,7 +3,9 @@
 // parsing path the verdict endpoint uses (internal/adapters/inbound/
 // verdictwire), scores it with internal/domain/evalscore, compares it with
 // a stored baseline, and renders one Markdown report. Recorded mode needs
-// no key and no network: it reads files and calls no model.
+// no key and no network: it reads files and calls no model. Live mode
+// (RunLive) runs the cases through an Executor under a spend ceiling and
+// writes the next recorded set, which recorded mode replays.
 //
 // A recorded result measures the review only under the stamp it was
 // recorded with (evalscore.Stamp), from a live run, on the cases as they
@@ -60,7 +62,8 @@ type Options struct {
 
 // Result is a recorded run's outcome.
 type Result struct {
-	// SetDir and BaselinePath are reported relative to the root.
+	// SetDir and BaselinePath are reported relative to the root. SetDir
+	// is "" when a live run wrote no set (a local run, with no run id).
 	SetDir       string
 	SetSource    string
 	SetStamp     evalscore.Stamp
@@ -77,21 +80,23 @@ type Result struct {
 	BaselinePath  string
 	BaselineStamp evalscore.Stamp
 	Comparisons   []evalscore.Comparison
+	// Live is the set's live block, nil for a seed.
+	Live *LiveRun
+	// Executed is set when this process ran the cases (RunLive) rather
+	// than replaying a set it found; LiveNotes then says, by case id,
+	// what the report must add about a measured case's execution: a turn
+	// that reached the case deadline, an executor's error after a verdict
+	// was posted. A case not measured carries its note in Live.
+	Executed  bool
+	LiveNotes map[string]string
 }
 
 // RunRecorded replays the recorded set at opts.Layout and scores it.
 func RunRecorded(opts Options) (Result, error) {
 	l := opts.Layout
-	schema, err := LoadCaseSchema(l.CaseSchema())
+	cases, err := loadBenchCases(l)
 	if err != nil {
 		return Result{}, err
-	}
-	cases, err := LoadCases(l.Cases(), schema)
-	if err != nil {
-		return Result{}, err
-	}
-	if len(cases) == 0 {
-		return Result{}, fmt.Errorf("evalbench: %s holds no case", l.Cases())
 	}
 	set, err := LoadRecordedSet(l.Recorded())
 	if err != nil {
@@ -101,6 +106,29 @@ func RunRecorded(opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	return scoreSet(l, rel(l.Root, l.Recorded()), set, current, cases, opts.Baseline)
+}
+
+// loadBenchCases loads the bench's cases and refuses an empty bench.
+func loadBenchCases(l Layout) ([]Case, error) {
+	schema, err := LoadCaseSchema(l.CaseSchema())
+	if err != nil {
+		return nil, err
+	}
+	cases, err := LoadCases(l.Cases(), schema)
+	if err != nil {
+		return nil, err
+	}
+	if len(cases) == 0 {
+		return nil, fmt.Errorf("evalbench: %s holds no case", l.Cases())
+	}
+	return cases, nil
+}
+
+// scoreSet replays set, scores it against cases and compares it with
+// the baseline at baseline (default: Layout.DefaultBaseline when it
+// exists). setDir is how the report names the set.
+func scoreSet(l Layout, setDir string, set RecordedSet, current CurrentValues, cases []Case, baseline string) (Result, error) {
 	replays := Replay(set, current, cases)
 
 	scoreCases := make([]evalscore.Case, 0, len(cases))
@@ -117,7 +145,7 @@ func RunRecorded(opts Options) (Result, error) {
 	}
 
 	res := Result{
-		SetDir:       rel(l.Root, l.Recorded()),
+		SetDir:       setDir,
 		SetSource:    set.Source,
 		SetStamp:     set.Stamp,
 		CurrentStamp: current.Stamp,
@@ -126,9 +154,10 @@ func RunRecorded(opts Options) (Result, error) {
 		Cases:        cases,
 		Replays:      replays,
 		Summary:      summary,
+		Live:         set.Live,
 	}
 
-	baselinePath := opts.Baseline
+	baselinePath := baseline
 	if baselinePath == "" {
 		if _, err := os.Stat(l.DefaultBaseline()); err == nil {
 			baselinePath = l.DefaultBaseline()
