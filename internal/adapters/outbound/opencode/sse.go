@@ -76,6 +76,7 @@ func (a *Adapter) connectAndConsume(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("opencode: build GET /event request: %w", err)
 	}
+	a.setDirectory(req)
 
 	resp, err := a.httpClient.Do(req)
 	if err != nil {

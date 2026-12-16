@@ -2,10 +2,16 @@ package opencode
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
 )
 
 // TestAgentsMCPServersAndPaths decodes GET /agent, GET /mcp and GET
@@ -67,5 +73,90 @@ func TestAgentsMCPServersAndPaths(t *testing.T) {
 	}
 	if _, err := b.Paths(context.Background()); err == nil {
 		t.Error("Paths() on a server without the route succeeded")
+	}
+}
+
+// TestOptions_DirectoryAndSessionTitle: an adapter given a project
+// directory names it on every request, the event stream's included, and
+// one given a session title creates its sessions with it; an adapter
+// given neither sends neither.
+func TestOptions_DirectoryAndSessionTitle(t *testing.T) {
+	type seen struct{ path, directory, body string }
+	var mu sync.Mutex
+	var requests []seen
+	mux := http.NewServeMux()
+	record := func(r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		requests = append(requests, seen{r.URL.Path, r.Header.Get("x-opencode-directory"), string(raw)})
+		mu.Unlock()
+	}
+	mux.HandleFunc("GET /event", func(w http.ResponseWriter, r *http.Request) {
+		record(r)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		<-r.Context().Done()
+	})
+	mux.HandleFunc("GET /agent", func(w http.ResponseWriter, r *http.Request) {
+		record(r)
+		_, _ = w.Write([]byte(`[]`))
+	})
+	mux.HandleFunc("POST /session", func(w http.ResponseWriter, r *http.Request) {
+		record(r)
+		_, _ = w.Write([]byte(`{"id":"ses_1"}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	for _, tc := range []struct {
+		name      string
+		opts      Options
+		wantDir   string
+		wantTitle bool
+	}{
+		{"with both", Options{Directory: "/tmp/case/workspace", SessionTitle: "review bench"}, "/tmp/case/workspace", true},
+		{"with neither", Options{}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mu.Lock()
+			requests = nil
+			mu.Unlock()
+			a := NewWithOptions(srv.URL, testSSEInactivityTimeout, testReconnectInterval, testRequestTimeout, testSummarizeTimeout, testTransientRetryBackoff, testRuntimeVersion, testSandboxID, tc.opts)
+			ctx, cancel := context.WithTimeout(context.Background(), testWait)
+			defer cancel()
+			if _, err := a.Agents(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.resolveSession(ctx, sandboxws.Prompt{}); err != nil {
+				t.Fatal(err)
+			}
+			for {
+				mu.Lock()
+				n := len(requests)
+				mu.Unlock()
+				if n >= 3 || ctx.Err() != nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			a.Close()
+			mu.Lock()
+			defer mu.Unlock()
+			paths := map[string]bool{}
+			for _, r := range requests {
+				paths[r.path] = true
+				if r.directory != tc.wantDir {
+					t.Errorf("%s named directory %q, want %q", r.path, r.directory, tc.wantDir)
+				}
+				if r.path == "/session" && strings.Contains(r.body, `"title":"review bench"`) != tc.wantTitle {
+					t.Errorf("POST /session body %q, want a title: %v", r.body, tc.wantTitle)
+				}
+			}
+			for _, p := range []string{"/event", "/agent", "/session"} {
+				if !paths[p] {
+					t.Errorf("no request to %s", p)
+				}
+			}
+		})
 	}
 }
