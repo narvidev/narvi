@@ -4895,3 +4895,47 @@ func TestValidate_EvalLiveRunDeadline(t *testing.T) {
 		t.Fatalf("EvalLiveRunDeadline = %v, want 5h20m", got)
 	}
 }
+
+// TestValidate_EvalLiveStopDrain pins how long a stopped live-run case
+// waits for its turn to end (technical plan §21.5): positive, at least
+// MinTimeoutMargin under TurnDeadline, and 30 seconds by default.
+func TestValidate_EvalLiveStopDrain(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		edit      func(*platform.Timeouts)
+		wantChain string
+		wantField string
+	}{
+		{name: "the default", edit: func(*platform.Timeouts) {}},
+		{name: "exactly the margin under TurnDeadline", edit: func(to *platform.Timeouts) {
+			to.EvalLiveStopDrain = to.TurnDeadline - platform.MinTimeoutMargin
+		}},
+		{name: "equal to TurnDeadline", edit: func(to *platform.Timeouts) { to.EvalLiveStopDrain = to.TurnDeadline }, wantChain: "TurnDeadline > EvalLiveStopDrain"},
+		{name: "zero", edit: func(to *platform.Timeouts) { to.EvalLiveStopDrain = 0 }, wantField: "EvalLiveStopDrain"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			to := platform.DefaultTimeouts()
+			tc.edit(&to)
+			err := to.Validate()
+			switch {
+			case tc.wantChain != "":
+				var inv *platform.TimeoutInvariantError
+				if !errors.As(err, &inv) || inv.Chain != tc.wantChain {
+					t.Fatalf("Validate() = %v, want the broken link %q", err, tc.wantChain)
+				}
+			case tc.wantField != "":
+				if err == nil || !strings.Contains(err.Error(), tc.wantField) {
+					t.Fatalf("Validate() = %v, want a refusal naming %s", err, tc.wantField)
+				}
+			case err != nil:
+				t.Fatalf("Validate() = %v, want nil", err)
+			}
+		})
+	}
+	if got := platform.DefaultTimeouts().EvalLiveStopDrain; got != 30*time.Second {
+		t.Fatalf("EvalLiveStopDrain = %v, want 30s", got)
+	}
+}
