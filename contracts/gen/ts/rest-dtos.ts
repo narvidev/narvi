@@ -3039,6 +3039,52 @@ export interface ShadowComparisonTurn {
   durationSeconds: number | null;
 }
 /**
+ * One merge criterion a pull request does not meet (technical plan §21.2): what still stands between it and a merge, as the server's one merge assessment lists it. DecisionInboxItem.unmetCriteria lists them for a pull-request row, and the 409 of POST /api/decision-inbox/merge carries an array of them under unmetCriteria, beside its error text, when the merge criteria refuse the pull request. Listed in the server's fixed criterion order. Display data: the Merge endpoint re-reads every fact at click time.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "MergeCriterion".
+ */
+export interface MergeCriterion {
+  /**
+   * Which criterion this is, a stable identifier. The exclusions (draft, sentinel_fix_follow_up, handoff, release_cut) are listed alone; required_check is listed once per required check the head does not satisfy. An open enum: a consumer must accept a value it does not recognise, which a later criterion adds, and may show it by its reason.
+   */
+  criterion:
+    | 'draft'
+    | 'sentinel_fix_follow_up'
+    | 'handoff'
+    | 'release_cut'
+    | 'review_decision'
+    | 'changes_requested'
+    | 'platform_authored'
+    | 'open_findings'
+    | 'needs_human_label'
+    | 'verdict_current'
+    | 'ci_read'
+    | 'required_checks_read'
+    | 'required_check'
+    | 'ci'
+    | 'shippable'
+    | 'diff_size'
+    | 'blast_radius_read'
+    | 'sensitive_path';
+  /**
+   * What the criterion waits on, which tells a pull request still waiting apart from one refused: unread, a fact that could not be read and a retry may decide; review, the verdict (none, not current, not auto) or an open finding; failed, CI or a required check that failed; waiting, CI or a required check still running or not reported yet; needs_person, a fact only a person changes (a label, a requested change, a size or path rule, an exclusion, or CI that reported no result). An open enum: a consumer must accept a value it does not recognise, and may show the entry by its reason.
+   */
+  kind: 'unread' | 'review' | 'failed' | 'waiting' | 'needs_person';
+  /**
+   * The required check's name for criterion required_check; null for every other criterion.
+   */
+  subject: string | null;
+  /**
+   * The sentence a person reads, display only: never parsed, never an instruction. The 409's error text joins the reasons of the entries that are not waived.
+   */
+  reason: string;
+  /**
+   * True when an applicable acceptance lifts this entry (technical plan §21.1b: the verdict's class or the diff size). A waived entry does not refuse, but it stays listed: the pull request is mergeable only because a person accepted it. The auto-merge worker never applies an acceptance, so it never waives.
+   */
+  waived: boolean;
+}
+/**
  * §16 ('decision inbox: read model + API', §16): one decision-inbox row. Only the fields relevant to `kind` are populated -- every OTHER field is present but null, matching this schema's own established nullability convention (this file's own top doc comment: 'nullable means a required key whose value may be JSON null'). Mirrors internal/app/decisioninbox.Item 1:1 -- see that type's own doc comment for the full per-kind field mapping (PR fields for ready_to_merge/needs_review, plan fields for awaiting_approval, session/automation/outbox fields for needs_attention). provenanceKind/provenanceRepoFullName/provenancePattern are a FLATTENED nested object (mirrors internal/domain/decisioninbox.Provenance's own three fields) rather than a nullable $ref: this schema's own codegen tooling (go-jsonschema) has no established precedent anywhere else in this file for a nullable object-typed field via oneOf/$ref, and produces an untyped interface{} for one -- flattening keeps every field here a plain, typed, nullable scalar, consistent with every other kind-conditional field on this same object.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
@@ -3093,7 +3139,7 @@ export interface DecisionInboxItem {
    */
   riskLabel: string | null;
   /**
-   * Set for any PR-shaped row, exactly like repoFullName above (this field, findings, and isHandoff used to be nulled out for the handoff sub-case of kind=awaiting_approval, the one row isHandoff exists to identify).
+   * Set for any PR-shaped row, exactly like repoFullName above (this field, findings, and isHandoff used to be nulled out for the handoff sub-case of kind=awaiting_approval, the one row isHandoff exists to identify). True only when CI passed at the current head; false says nothing more. unmetCriteria's ci entry tells CI still running (kind waiting) from CI that failed (failed), reported no result (needs_person) or could not be read (unread).
    */
   ciGreen: boolean | null;
   /**
@@ -3137,17 +3183,21 @@ export interface DecisionInboxItem {
    */
   acceptedBy: string | null;
   /**
-   * Round 3, finding R1 (adversarial review): whether THIS row's own acceptance actually unblocks a Merge click right now -- null whenever acceptanceId is null (the question does not apply); set (true or false) iff acceptanceId is non-null. Computed by re-running the SAME real eligibility engine that classifies Kind (internal/app/decisioninbox.computeRealEligibility), a second time, WITH the acceptance applied -- never derived from acceptanceId's own presence alone, which is exactly the defect this field exists to close: a maintainer+'s own acceptance row can exist and still leave this PR blocked on a mandatory, never-waived criterion (CI green, an open review finding, changes requested, blast radius known, a moved base...), and this field is what tells a client that BEFORE it renders a Merge button that would 409. Still best-effort/non-authoritative, exactly like Kind itself (§16.2: 'the rendered queue is never trusted as authority') -- RevalidateForMerge is re-run, unconditionally, at click time regardless of what this says.
+   * Round 3, finding R1 (adversarial review): whether THIS row's own acceptance actually unblocks a Merge click right now -- null whenever acceptanceId is null (the question does not apply); set (true or false) iff acceptanceId is non-null. Read from the row's one merge assessment, the one unmetCriteria lists, made WITH the acceptance applied: true exactly when every entry left is waived -- never derived from acceptanceId's own presence alone, which is exactly the defect this field exists to close: a maintainer+'s own acceptance row can exist and still leave this PR blocked on a mandatory, never-waived criterion (CI green, an open review finding, changes requested, blast radius known, a moved base...), and this field is what tells a client that BEFORE it renders a Merge button that would 409. Still best-effort/non-authoritative, exactly like Kind itself (§16.2: 'the rendered queue is never trusted as authority') -- RevalidateForMerge is re-run, unconditionally, at click time regardless of what this says.
    */
   acceptanceMergeable?: boolean | null;
   /**
-   * A short, human-readable explanation of why acceptanceMergeable is false -- null whenever acceptanceMergeable is null or true. Never itself an instruction; display only, mirroring failureReason/lastError's own identical 'echo a short reason string, never markup' discipline.
+   * A short, human-readable explanation of why acceptanceMergeable is false: the reason of the first unmetCriteria entry the acceptance does not waive -- null whenever acceptanceMergeable is null or true. Never itself an instruction; display only, mirroring failureReason/lastError's own identical 'echo a short reason string, never markup' discipline.
    */
   acceptanceMergeBlockedReason?: string | null;
   /**
    * Technical plan §21.2: true on an ordinary pull-request row (never a handoff or a release cut) when the only thing keeping it from a Merge click is what the inbox does not read -- with this deployment's GitHub outbound off (ListDecisionInboxResponse.requiredChecksNotRead), the checks its base branch requires. Every other criterion holds, the row's acceptance applied when it carries one (acceptanceMergeable itself stays false, acceptanceMergeBlockedReason naming the unread requirements). The row stays needs_review, since the inbox cannot call it ready to merge; a client offers Merge on it, and the Merge endpoint reads the base's requirements itself, with the acting person's own GitHub credential, and refuses with 409, naming the check, when one is not met. False on every other pull-request row, and always false while GitHub outbound is on; null on a row that is not a pull request.
    */
   mergeableIfRequiredChecksPass?: boolean | null;
+  /**
+   * Technical plan §21.2: every merge criterion this pull request does not meet, from the row's one merge assessment, made with the row's applicable acceptance (its waived entries listed with waived true). Present on every pull-request row, the handoff and release-cut rows included (each lists that one entry); an empty array exactly when kind is ready_to_merge, so an accepted pull request stays needs_review with its waived entries listed. Absent on a row that is not a pull request. This server never sends null: the type admits it so that the generated clients keep an empty array apart from an absent one. A display list, never authority: the Merge endpoint re-reads every fact at click time.
+   */
+  unmetCriteria?: MergeCriterion[] | null;
   /**
    * True iff this PR is a release cut (§15) whose manifest check has already been computed and persisted. Set (to true or false) for any PR-shaped row, exactly like isHandoff above -- the field a client checks to render this row's own distinct release shape (a link to the release-review screen, never a Merge button: a release cut always renders under kind=needs_review) instead of the ordinary PR shape. A PR that a release-branch-pattern/label WOULD classify as a release cut but that Narvi has not yet reviewed (or reviewed too recently for the background check to have finished) renders false here -- an honest, temporary gap, never a fabricated one.
    */

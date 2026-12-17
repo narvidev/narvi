@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -479,6 +480,35 @@ func (rig *decisionInboxTestRig) doJSON(t *testing.T, method, path string, body 
 	return resp.StatusCode
 }
 
+// mergeRefusal is the 409 body of POST /api/decision-inbox/merge: the
+// error text and, when the merge criteria refused, the unmet criteria
+// (nil when the key is absent).
+type mergeRefusal struct {
+	Error         string                     `json:"error"`
+	UnmetCriteria *[]restdtos.MergeCriterion `json:"unmetCriteria"`
+}
+
+// listedOnTheWire is a wire list as criterion/kind, with [subject] when
+// an entry names one and /waived when an acceptance lifts it; nil for an
+// absent list.
+func listedOnTheWire(entries *[]restdtos.MergeCriterion) []string {
+	if entries == nil {
+		return nil
+	}
+	out := make([]string, 0, len(*entries))
+	for _, e := range *entries {
+		listed := string(e.Criterion) + "/" + string(e.Kind)
+		if e.Subject != nil {
+			listed += "[" + *e.Subject + "]"
+		}
+		if e.Waived {
+			listed += "/waived"
+		}
+		out = append(out, listed)
+	}
+	return out
+}
+
 func TestListDecisionInbox_RequiresAuth(t *testing.T) {
 	rig := newDecisionInboxTestRig(t, &fakeMergeSourceControl{})
 
@@ -933,13 +963,18 @@ func TestMergePullRequest_NotAssignedToCaller(t *testing.T) {
 		t.Fatalf("marshal request: %v", err)
 	}
 
-	var errBody map[string]string
+	var errBody mergeRefusal
 	status := rig.doJSON(t, http.MethodPost, "/api/decision-inbox/merge", body, &errBody, token)
 	if status != http.StatusConflict {
 		t.Fatalf("status = %d, want %d (body: %+v)", status, http.StatusConflict, errBody)
 	}
 	if len(fakeSCM.mergeCalls) != 0 {
 		t.Errorf("MergePR called %d times, want 0 -- revalidation must reject before ever calling MergePR", len(fakeSCM.mergeCalls))
+	}
+	// A pull request no longer open or assigned was never assessed: a
+	// plain 409, its text alone, no unmetCriteria key.
+	if errBody.Error != "this pull request is no longer open, or no longer assigned to you" || errBody.UnmetCriteria != nil {
+		t.Errorf("409 body = %q, unmetCriteria %v; want the plain not-open refusal with no list", errBody.Error, errBody.UnmetCriteria)
 	}
 }
 
@@ -1013,12 +1048,15 @@ func TestMergePullRequest_RequiredCheckNotReported_409NamesIt(t *testing.T) {
 		t.Fatalf("marshal request: %v", err)
 	}
 
-	var errBody map[string]string
+	var errBody mergeRefusal
 	if status := rig.doJSON(t, http.MethodPost, "/api/decision-inbox/merge", body, &errBody, token); status != http.StatusConflict {
 		t.Fatalf("status = %d, want %d (body: %+v)", status, http.StatusConflict, errBody)
 	}
-	if want := `required check "ci/slow-external" has not reported at the current head`; !strings.Contains(errBody["error"], want) {
-		t.Errorf("409 error = %q, want it to name the check: %q", errBody["error"], want)
+	if want := `required check "ci/slow-external" has not reported at the current head`; !strings.Contains(errBody.Error, want) {
+		t.Errorf("409 error = %q, want it to name the check: %q", errBody.Error, want)
+	}
+	if got, want := listedOnTheWire(errBody.UnmetCriteria), []string{"required_check/waiting[ci/slow-external]"}; !slices.Equal(got, want) {
+		t.Errorf("409 unmetCriteria = %v, want %v", got, want)
 	}
 	if len(fakeSCM.mergeCalls) != 0 {
 		t.Errorf("MergePR called %d times, want 0", len(fakeSCM.mergeCalls))
@@ -1047,7 +1085,8 @@ func TestMergePullRequest_RequiredCheckNotReported_409NamesIt(t *testing.T) {
 // TestMergePullRequest_RefusalNamesEveryCriterion pins §21.2's merge
 // refusal: a pull request with changes requested, an open finding and CI
 // still running is refused with a 409 that names all three, in the
-// list's order, never only the first.
+// list's order, never only the first, and lists them under
+// unmetCriteria, each with its kind and reason.
 func TestMergePullRequest_RefusalNamesEveryCriterion(t *testing.T) {
 	const htmlURL = "https://github.com/acme/widgets/pull/1232"
 	fakeSCM := &fakeMergeSourceControl{
@@ -1076,18 +1115,188 @@ func TestMergePullRequest_RefusalNamesEveryCriterion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal request: %v", err)
 	}
-	var errBody map[string]string
+	var errBody mergeRefusal
 	if status := rig.doJSON(t, http.MethodPost, "/api/decision-inbox/merge", body, &errBody, token); status != http.StatusConflict {
 		t.Fatalf("status = %d, want %d (body: %+v)", status, http.StatusConflict, errBody)
 	}
 	want := "this pull request does not meet the merge criteria: " + strings.Join([]string{
 		string(autoapproval.ReasonChangesRequested), string(autoapproval.ReasonOpenFinding), string(autoapproval.ReasonCIPending),
 	}, "; ")
-	if errBody["error"] != want {
-		t.Errorf("409 error = %q, want %q", errBody["error"], want)
+	if errBody.Error != want {
+		t.Errorf("409 error = %q, want %q", errBody.Error, want)
+	}
+	if got, want := listedOnTheWire(errBody.UnmetCriteria), []string{"changes_requested/needs_person", "open_findings/review", "ci/waiting"}; !slices.Equal(got, want) {
+		t.Errorf("409 unmetCriteria = %v, want %v", got, want)
+	}
+	if errBody.UnmetCriteria != nil {
+		for i, wantReason := range []autoapproval.Reason{autoapproval.ReasonChangesRequested, autoapproval.ReasonOpenFinding, autoapproval.ReasonCIPending} {
+			if i < len(*errBody.UnmetCriteria) && (*errBody.UnmetCriteria)[i].Reason != string(wantReason) {
+				t.Errorf("409 unmetCriteria[%d].reason = %q, want %q", i, (*errBody.UnmetCriteria)[i].Reason, wantReason)
+			}
+		}
 	}
 	if len(fakeSCM.mergeCalls) != 0 {
 		t.Errorf("MergePR called %d times, want 0", len(fakeSCM.mergeCalls))
+	}
+}
+
+// TestMergePullRequest_ExclusionRefusalListsItAlone pins the 409's other
+// assessed path: a pull request an exclusion holds for (here a handoff)
+// is refused naming that one criterion, listed alone under
+// unmetCriteria, even beside CI that failed.
+func TestMergePullRequest_ExclusionRefusalListsItAlone(t *testing.T) {
+	const htmlURL = "https://github.com/acme/widgets/pull/1233"
+	fakeSCM := &fakeMergeSourceControl{
+		openPRs: []ports.OpenPR{{
+			Owner: "acme", Repo: "widgets", Number: 1233, Title: "a handoff", HTMLURL: htmlURL,
+			HeadSHA: "headsha1233", BaseRef: testEligibleBaseRef, BaseSHA: testEligibleBaseSHA,
+			Assignees:    []ports.PRPerson{{ExternalID: "9033", Login: "octocat"}},
+			CIConclusion: ports.CIConclusionFailure, Labels: []string{"review:low-risk", "handoff"},
+		}},
+	}
+	rig := newDecisionInboxTestRig(t, fakeSCM)
+	ctx := context.Background()
+
+	user, token := rig.createAuthenticatedUser(ctx, t, sqlcgen.UserRoleMember)
+	rig.linkGitHub(ctx, t, user.ID, "9033")
+	rig.markPlatformAuthored(ctx, t, user.ID, htmlURL)
+	rig.seedAutoApprovedVerdict(ctx, t, "acme/widgets", 1233, "headsha1233")
+
+	body, err := json.Marshal(restdtos.MergePullRequestRequest{RepoFullName: "acme/widgets", PrNumber: 1233})
+	if err != nil {
+		t.Fatalf("marshal request: %v", err)
+	}
+	var errBody mergeRefusal
+	if status := rig.doJSON(t, http.MethodPost, "/api/decision-inbox/merge", body, &errBody, token); status != http.StatusConflict {
+		t.Fatalf("status = %d, want %d (body: %+v)", status, http.StatusConflict, errBody)
+	}
+	if want := "this pull request does not meet the merge criteria: " + string(autoapproval.ReasonHandoff); errBody.Error != want {
+		t.Errorf("409 error = %q, want %q", errBody.Error, want)
+	}
+	if got, want := listedOnTheWire(errBody.UnmetCriteria), []string{"handoff/needs_person"}; !slices.Equal(got, want) {
+		t.Errorf("409 unmetCriteria = %v, want %v", got, want)
+	}
+	if len(fakeSCM.mergeCalls) != 0 {
+		t.Errorf("MergePR called %d times, want 0", len(fakeSCM.mergeCalls))
+	}
+}
+
+// TestDecisionInbox_UnmetCriteriaOnTheWire pins DecisionInboxItem.
+// unmetCriteria on GET /api/decision-inbox: a row with CI still running
+// and an open finding lists both, the finding from the review and CI as
+// waiting; an eligible row carries [], never an absent key; a plan row
+// carries no key at all.
+func TestDecisionInbox_UnmetCriteriaOnTheWire(t *testing.T) {
+	const (
+		waitingURL  = "https://github.com/acme/widgets/pull/1234"
+		eligibleURL = "https://github.com/acme/widgets/pull/1235"
+	)
+	fakeSCM := &fakeMergeSourceControl{
+		openPRs: []ports.OpenPR{
+			{
+				Owner: "acme", Repo: "widgets", Number: 1234, Title: "CI still running", HTMLURL: waitingURL,
+				HeadSHA: "headsha1234", BaseRef: testEligibleBaseRef, BaseSHA: testEligibleBaseSHA,
+				Assignees:    []ports.PRPerson{{ExternalID: "9034", Login: "octocat"}},
+				CIConclusion: ports.CIConclusionPending, Labels: []string{"review:low-risk"},
+			},
+			{
+				Owner: "acme", Repo: "widgets", Number: 1235, Title: "eligible", HTMLURL: eligibleURL,
+				HeadSHA: "headsha1235", BaseRef: testEligibleBaseRef, BaseSHA: testEligibleBaseSHA,
+				Assignees:    []ports.PRPerson{{ExternalID: "9034", Login: "octocat"}},
+				CIConclusion: ports.CIConclusionSuccess, Labels: []string{"review:low-risk"},
+			},
+		},
+	}
+	rig := newDecisionInboxTestRig(t, fakeSCM)
+	ctx := context.Background()
+
+	user, token := rig.createAuthenticatedUser(ctx, t, sqlcgen.UserRoleMember)
+	rig.linkGitHub(ctx, t, user.ID, "9034")
+	for _, pr := range []struct {
+		url    string
+		number int32
+		head   string
+	}{{waitingURL, 1234, "headsha1234"}, {eligibleURL, 1235, "headsha1235"}} {
+		rig.markPlatformAuthored(ctx, t, user.ID, pr.url)
+		rig.seedAutoApprovedVerdict(ctx, t, "acme/widgets", pr.number, pr.head)
+	}
+	if _, err := narvipg.NewReviewFindingStore(rig.pool).Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
+		RepoFullName: "acme/widgets", PrNumber: 1234, IdentityHash: "open-1234",
+		Severity: "high", FilePath: "internal/foo.go", Description: "an open finding",
+	}); err != nil {
+		t.Fatalf("seed open finding: %v", err)
+	}
+	// A plan awaiting the user's approval: a row that is not a pull
+	// request.
+	session, err := rig.sessions.Create(ctx, sqlcgen.CreateSessionParams{SpawnSource: sqlcgen.SessionSpawnSourceWeb, CreatedBy: user.ID})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	turn, err := narvipg.NewTurnStore(rig.pool).Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusCompleted, PlanMode: true})
+	if err != nil {
+		t.Fatalf("create turn: %v", err)
+	}
+	if _, err := narvipg.NewPlanStore(rig.pool).Create(ctx, sqlcgen.CreatePlanParams{SessionID: session.ID, TurnID: turn.ID, Version: 1, Status: sqlcgen.PlanStatusAwaitingApproval}); err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
+
+	var got restdtos.ListDecisionInboxResponse
+	if status := rig.doJSON(t, http.MethodGet, "/api/decision-inbox", nil, &got, token); status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	var waiting, eligible, plan *restdtos.DecisionInboxItem
+	for i := range got.Items {
+		item := &got.Items[i]
+		switch {
+		case item.PrNumber != nil && *item.PrNumber == 1234:
+			waiting = item
+		case item.PrNumber != nil && *item.PrNumber == 1235:
+			eligible = item
+		case item.PlanId != nil:
+			plan = item
+		}
+	}
+	if waiting == nil || eligible == nil || plan == nil {
+		t.Fatalf("rows missing: waiting %v, eligible %v, plan %v (items: %+v)", waiting != nil, eligible != nil, plan != nil, got.Items)
+	}
+	if waiting.Kind != restdtos.DecisionInboxItemKindNeedsReview {
+		t.Errorf("PR #1234 kind = %q, want needs_review", waiting.Kind)
+	}
+	var waitingList *[]restdtos.MergeCriterion
+	if waiting.UnmetCriteria != nil {
+		list := []restdtos.MergeCriterion(*waiting.UnmetCriteria)
+		waitingList = &list
+	}
+	if got, want := listedOnTheWire(waitingList), []string{"open_findings/review", "ci/waiting"}; !slices.Equal(got, want) {
+		t.Errorf("PR #1234 unmetCriteria = %v, want %v", got, want)
+	}
+	if eligible.Kind != restdtos.DecisionInboxItemKindReadyToMerge || eligible.UnmetCriteria == nil || len(*eligible.UnmetCriteria) != 0 {
+		t.Errorf("PR #1235 kind = %q, unmetCriteria = %v; want ready_to_merge and an empty list", eligible.Kind, eligible.UnmetCriteria)
+	}
+	if plan.UnmetCriteria != nil {
+		t.Errorf("plan row unmetCriteria = %v, want none", *plan.UnmetCriteria)
+	}
+
+	// On the wire itself: [] on the eligible row, the key absent on the
+	// plan row, never null.
+	var raw struct {
+		Items []map[string]json.RawMessage `json:"items"`
+	}
+	if status := rig.doJSON(t, http.MethodGet, "/api/decision-inbox", nil, &raw, token); status != http.StatusOK {
+		t.Fatalf("raw read: status = %d, want 200", status)
+	}
+	for _, item := range raw.Items {
+		list, present := item["unmetCriteria"]
+		switch {
+		case string(item["prNumber"]) == "1235":
+			if string(list) != "[]" {
+				t.Errorf("PR #1235 unmetCriteria on the wire = %q, want []", list)
+			}
+		case string(item["planId"]) != "" && string(item["planId"]) != "null":
+			if present {
+				t.Errorf("plan row carries unmetCriteria %s, want the key absent", list)
+			}
+		}
 	}
 }
 
