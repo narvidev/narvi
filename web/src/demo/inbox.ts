@@ -2,7 +2,7 @@
 // (§16.1: decision cost, then age). Every row is a generated
 // DecisionInboxItem; prRow/otherRow only fill the fields a row of that
 // shape leaves null, so each row below names what makes it that row.
-import type { Automation, DecisionInboxItem } from '@narvi/contracts/rest-dtos'
+import type { Automation, DecisionInboxItem, MergeCriterion } from '@narvi/contracts/rest-dtos'
 
 import { PERSONAS } from './personas'
 import { PLAN_ID, SESSION_IDS } from './sessions'
@@ -16,13 +16,40 @@ export const HELD_AUTOMATION_ID = 'c2b8f433-6a3e-4b1f-9eba-3f4a5b6c7d33'
 export const ADDED_MODEL_AUTOMATION_ID = 'c2b8f434-6a3e-4b1f-9eba-3f4a5b6c7d34'
 const OUTBOX_ID = 'd3c9a5e1-7b4f-4c2a-8fcb-4a5b6c7d8e43'
 
-/** A queued row, with what the demo needs to keep it current: when it entered the queue, relative to the demo's start. */
+/**
+ * A queued row, with what the demo needs to keep it current: when it entered
+ * the queue, relative to the demo's start, and, for a pull request that moved
+ * since the inbox read it, the row as it stands now (movedSinceRead). The
+ * inbox is a read as of a minute ago (scmAsOf); a Merge click reads the pull
+ * request live (technical plan §16.2), so the click finds the move, is
+ * refused, and the next read lists the row as it stands.
+ */
 export interface DemoInboxRow {
   enteredAgoMs: number
   item: Omit<DecisionInboxItem, 'enteredQueueAt' | 'ageSeconds' | 'stale'>
+  movedSinceRead?: Partial<RowFields>
 }
 
 type RowFields = Omit<DecisionInboxItem, 'enteredQueueAt' | 'ageSeconds' | 'stale'>
+
+/**
+ * The server's sentences for the criteria the demo lists: the domain's own
+ * Reason constants (internal/domain/autoapproval), which a test reads from
+ * the Go source.
+ */
+export const UNMET_REASONS = {
+  openFinding: 'this pull request has an open, unresolved review finding',
+  notShippableAuto: "the verdict's shippable classification is not auto",
+  staleVerdict: 'the verdict relied on was produced against an earlier commit',
+  ciPending: 'CI is still running at the current head',
+  ciFailed: 'CI failed at the current head',
+  handoff: 'this pull request is a handoff item, not an ordinary code-review merge decision',
+  releaseCut: 'this pull request is a release cut, decided by the release-manifest check, not an ordinary code-review merge decision',
+} as const
+
+function unmet(criterion: MergeCriterion['criterion'], kind: MergeCriterion['kind'], reason: string): MergeCriterion {
+  return { criterion, kind, subject: null, reason, waived: false }
+}
 
 const NOT_A_PR = {
   repoFullName: null,
@@ -92,6 +119,7 @@ function prRow(kind: DecisionInboxItem['kind'], repo: string, number: number, ti
     verdictId: `e4d0${String(number).padStart(4, '0')}-8c5a-4d3b-9adc-b6f2e4d0b6f2`,
     mergeableIfRequiredChecksPass: false,
     isRelease: false,
+    unmetCriteria: [],
     ...fields,
   }
 }
@@ -115,13 +143,33 @@ export function seedInbox(): DemoInboxRow[] {
       }),
     },
     {
+      // Its author pushed after the inbox read it: a Merge click finds the
+      // verdict about the earlier commit and CI running at the new one.
+      enteredAgoMs: 1 * HOUR,
+      item: prRow('ready_to_merge', 'acme/storefront-web', 1209, '#1209 webhooks: retry delivery with jittered backoff', {
+        provenanceKind: 'requested_reviewer',
+        provenanceRepoFullName: 'acme/storefront-web',
+      }),
+      movedSinceRead: {
+        kind: 'needs_review',
+        ciGreen: false,
+        unmetCriteria: [unmet('verdict_current', 'review', UNMET_REASONS.staleVerdict), unmet('ci', 'waiting', UNMET_REASONS.ciPending)],
+      },
+    },
+    {
       enteredAgoMs: 74 * HOUR,
       item: prRow('needs_review', 'acme/storefront-web', 1187, '#1187 harden webhook signature validation', {
         provenanceKind: 'requested_reviewer',
         provenanceRepoFullName: 'acme/storefront-web',
         riskLabel: 'review:high-risk',
         findings: 2,
+        ciGreen: false,
         sessionId: SESSION_IDS.review,
+        unmetCriteria: [
+          unmet('open_findings', 'review', UNMET_REASONS.openFinding),
+          unmet('ci', 'waiting', UNMET_REASONS.ciPending),
+          unmet('shippable', 'review', UNMET_REASONS.notShippableAuto),
+        ],
       }),
     },
     {
@@ -137,6 +185,7 @@ export function seedInbox(): DemoInboxRow[] {
         compositionReviewed: true,
         compositionDecision: 'pending',
         sessionId: SESSION_IDS.release,
+        unmetCriteria: [unmet('release_cut', 'needs_person', UNMET_REASONS.releaseCut)],
       }),
     },
     {
@@ -145,6 +194,7 @@ export function seedInbox(): DemoInboxRow[] {
         provenanceKind: 'codeowners',
         provenancePattern: 'docs/**',
         ciGreen: false,
+        unmetCriteria: [unmet('ci', 'failed', UNMET_REASONS.ciFailed)],
       }),
     },
     {
@@ -153,7 +203,11 @@ export function seedInbox(): DemoInboxRow[] {
     },
     {
       enteredAgoMs: 30 * HOUR,
-      item: prRow('awaiting_approval', 'acme/storefront-web', 1211, '#1211 Storefront hero redesign', { isHandoff: true, riskLabel: 'review:medium-risk' }),
+      item: prRow('awaiting_approval', 'acme/storefront-web', 1211, '#1211 Storefront hero redesign', {
+        isHandoff: true,
+        riskLabel: 'review:medium-risk',
+        unmetCriteria: [unmet('handoff', 'needs_person', UNMET_REASONS.handoff)],
+      }),
     },
     {
       enteredAgoMs: 0.4 * HOUR,

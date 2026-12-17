@@ -909,9 +909,11 @@
                 <span class="qkind">pr</span>
                 <span class="qt">#1187 harden webhook signature validation</span>
                 <span class="chip crit"><span class="dot"></span>review: high risk · 2 findings</span>
+                <span class="chip neutral"><span class="dot"></span>CI running</span>
                 <span class="qage">4 h</span>
                 <button class="btn">Open review →</button>
                 <span class="qwhy">requested reviewer · acme/payroll-api</span>
+                <span class="qwhy"><span><span title="this pull request has an open, unresolved review finding">2 open findings</span>, <span title="the verdict's shippable classification is not auto">not auto-approved</span> · <span title="CI is still running at the current head">CI running</span></span> <span class="mk" title="Decision 64">64</span></span>
               </div>
               <div class="qrow">
                 <span class="qkind">release</span>
@@ -3278,6 +3280,17 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         action will do. A queue whose origin you can't trust becomes a queue you ignore; provenance is what makes this an
         inbox rather than a feed. Age is the server's: a row past the staleness threshold reads <code>stale</code>, never
         "going stale".</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">64</span><b>A row says what remains, and whether it is waiting or refused</b></div>
+        <p>A pull-request row not ready to merge lists, on one muted line under its provenance, every merge criterion it does
+        not meet, as the server's one assessment lists them: grouped by what each waits on, in a fixed order (failed, needs a
+        person, from the review, could not be read, waiting), a kind's labels joined by commas and the kinds by a dot. Each is
+        a short label ("CI running", "2 open findings", "required check build running"), the server's sentence its tooltip;
+        a criterion this screen does not know shows that sentence. An entry a person's acceptance waived comes last, marked
+        accepted. The CI chip follows the CI entry: <code>CI running</code> muted, <code>CI failed</code> crit,
+        <code>CI not read</code> or <code>CI: no result</code> warn, <code>CI green</code> unchanged. A refused Merge lists the
+        criteria that refused it, a line each under the buttons, in place of the one sentence. A line, not one chip per
+        criterion: the chips already carry risk, findings, CI and changes requested, and a row with nothing unmet keeps its
+        height.</p></div>
     </div>
 
     <h2>Session</h2>

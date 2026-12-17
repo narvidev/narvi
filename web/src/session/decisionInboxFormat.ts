@@ -4,7 +4,7 @@
 // shape. Every function here is a pure function over already-typed
 // restdtos.DecisionInboxItem fields -- nothing here calls the network or
 // touches the DOM.
-import type { DecisionInboxItem } from '@narvi/contracts/rest-dtos'
+import type { DecisionInboxItem, MergeCriterion } from '@narvi/contracts/rest-dtos'
 
 import { inactiveReasonLabel } from './modelsFormat'
 import type { ChipTone } from './reviewFormat'
@@ -167,7 +167,8 @@ export interface DecisionInboxChip {
  * "not green" when genuinely unknown.
  */
 export function prChipData(
-  item: Pick<DecisionInboxItem, 'riskLabel' | 'findings' | 'unverifiedAdditions' | 'ciGreen' | 'hasChangesRequested' | 'acceptanceId'> & Partial<Pick<DecisionInboxItem, 'heldByFreeze'>>,
+  item: Pick<DecisionInboxItem, 'riskLabel' | 'findings' | 'unverifiedAdditions' | 'ciGreen' | 'hasChangesRequested' | 'acceptanceId'> &
+    Partial<Pick<DecisionInboxItem, 'heldByFreeze' | 'unmetCriteria'>>,
 ): DecisionInboxChip[] {
   const chips: DecisionInboxChip[] = []
 
@@ -178,8 +179,9 @@ export function prChipData(
     chips.push({ tone: 'warn', text: counts })
   }
 
-  if (item.ciGreen !== null) {
-    chips.push(item.ciGreen ? { tone: 'ok', text: 'CI green' } : { tone: 'crit', text: 'CI not green' })
+  const ci = ciChip(item)
+  if (ci !== null) {
+    chips.push(ci)
   }
 
   if (item.hasChangesRequested === true) {
@@ -200,6 +202,196 @@ export function prChipData(
 
 /** HELD_BY_FREEZE_CHIP is the held chip's text (prChipData): the automatic merge this row would get is held by the autonomy freeze. */
 export const HELD_BY_FREEZE_CHIP = 'held · autonomy frozen'
+
+/**
+ * ciChip is a pull-request row's CI chip. It follows the row's `ci` entry
+ * (technical plan §21.2, mockups decision 64): "CI running" is muted, since
+ * nothing but time is missing; "CI failed" is crit; "CI: no result" and "CI
+ * not read" are warn, a person or a retry being what they wait on. A
+ * `ci_read` entry alone (a partial read that confirmed no failure) reads
+ * "CI not read". With no CI entry, or with a server that predates the list
+ * (unmetCriteria absent), or with a kind this bundle does not know, the chip
+ * is ciGreen's, as before: "CI green", or "CI not green" when it says
+ * nothing more.
+ */
+function ciChip(item: Pick<DecisionInboxItem, 'ciGreen'> & Partial<Pick<DecisionInboxItem, 'unmetCriteria'>>): DecisionInboxChip | null {
+  const list = item.unmetCriteria ?? []
+  const ci = list.find((entry) => entry.criterion === 'ci')
+  switch (ci?.kind as string | undefined) {
+    case 'failed':
+      return { tone: 'crit', text: 'CI failed' }
+    case 'waiting':
+      return { tone: 'neutral', text: 'CI running' }
+    case 'needs_person':
+      return { tone: 'warn', text: 'CI: no result' }
+    case 'unread':
+      return { tone: 'warn', text: 'CI not read' }
+  }
+  if (ci === undefined && list.some((entry) => entry.criterion === 'ci_read')) {
+    return { tone: 'warn', text: 'CI not read' }
+  }
+  if (item.ciGreen === null) return null
+  return item.ciGreen ? { tone: 'ok', text: 'CI green' } : { tone: 'crit', text: 'CI not green' }
+}
+
+// -- what remains: a pull-request row's unmet merge criteria --
+//
+// DecisionInboxItem.unmetCriteria (technical plan §21.2) lists every merge
+// criterion the pull request does not meet, each with a kind that says what
+// it waits on. The row shows them as one muted line under its provenance
+// line (owner's decision 18, mockups decision 64): grouped by kind in a
+// fixed order, each a short label, the server's sentence its tooltip. The
+// criterion and the kind are open enums: a value this bundle does not know
+// is shown by its reason, never hidden.
+
+/** UNMET_KIND_ORDER is the order a row groups its entries in: what failed, what only a person changes, what the review holds, what could not be read, and what only time settles. */
+export const UNMET_KIND_ORDER: readonly string[] = ['failed', 'needs_person', 'review', 'unread', 'waiting']
+
+/** An entry as a row shows it: its short label, and the server's sentence. */
+export interface UnmetCriterionLabel {
+  label: string
+  reason: string
+}
+
+/**
+ * unmetCriterionLabel is an entry's short label. The open-findings count is
+ * the row's (findings plus unverifiedAdditions: the merge gate counts both),
+ * a label without a number when the row has none to give. An entry whose
+ * criterion or kind this bundle does not know, or a required check with no
+ * name, is labelled by its reason.
+ */
+export function unmetCriterionLabel(entry: MergeCriterion, counts: Partial<Pick<DecisionInboxItem, 'findings' | 'unverifiedAdditions'>> = {}): string {
+  const kind = entry.kind as string
+  if (!UNMET_KIND_ORDER.includes(kind)) return entry.reason
+  const check = entry.subject ?? ''
+  switch (entry.criterion as string) {
+    case 'draft':
+      return 'draft'
+    case 'sentinel_fix_follow_up':
+      return 'sentinel fix, merges itself'
+    case 'handoff':
+      return 'handoff'
+    case 'release_cut':
+      return 'release cut'
+    case 'review_decision':
+      return 'review decision not read'
+    case 'changes_requested':
+      return 'changes requested'
+    case 'platform_authored':
+      return kind === 'unread' ? 'authorship not read' : 'not authored by a platform session'
+    case 'open_findings':
+      return kind === 'unread' ? 'open findings not counted' : openFindingsLabel(counts)
+    case 'needs_human_label':
+      return 'needs-human label'
+    case 'verdict_current':
+      return kind === 'unread' ? 'verdict freshness not read' : 'verdict not current'
+    case 'ci_read':
+      return 'CI partly read'
+    case 'required_checks_read':
+      return 'required checks not read'
+    case 'required_check':
+      if (check === '') return entry.reason
+      if (kind === 'failed') return `required check ${check} failed`
+      if (kind === 'waiting') return `required check ${check} running`
+      return `required check ${check} unconfirmed`
+    case 'ci':
+      if (kind === 'failed') return 'CI failed'
+      if (kind === 'waiting') return 'CI running'
+      if (kind === 'needs_person') return 'CI: no result'
+      return 'CI not read'
+    case 'shippable':
+      return 'not auto-approved'
+    case 'diff_size':
+      return 'diff over the size limit'
+    case 'blast_radius_read':
+      return 'sensitive paths not read'
+    case 'sensitive_path':
+      return 'sensitive path touched'
+    default:
+      return entry.reason
+  }
+}
+
+function openFindingsLabel(counts: Partial<Pick<DecisionInboxItem, 'findings' | 'unverifiedAdditions'>>): string {
+  if (counts.findings === null || counts.findings === undefined) return 'open findings'
+  const open = counts.findings + (counts.unverifiedAdditions ?? 0)
+  if (open <= 0) return 'open findings'
+  return `${open} open finding${open === 1 ? '' : 's'}`
+}
+
+/**
+ * groupUnmetCriteria orders entries by UNMET_KIND_ORDER, keeping the
+ * server's order within a kind; an entry of a kind this bundle does not
+ * know follows them, and the entries an acceptance waived come last, apart:
+ * they no longer refuse, but the row still says a person accepted them.
+ */
+export function groupUnmetCriteria(entries: readonly MergeCriterion[]): { groups: MergeCriterion[][]; waived: MergeCriterion[] } {
+  const standing = entries.filter((entry) => !entry.waived)
+  const groups = UNMET_KIND_ORDER.map((kind) => standing.filter((entry) => entry.kind === kind))
+  groups.push(standing.filter((entry) => !UNMET_KIND_ORDER.includes(entry.kind)))
+  return { groups: groups.filter((group) => group.length > 0), waived: entries.filter((entry) => entry.waived) }
+}
+
+/**
+ * unmetCriteriaLine is what a pull-request row's line shows: one list of
+ * labels per kind, in UNMET_KIND_ORDER, then the waived entries, each
+ * labelled "(accepted)". Empty when the row lists nothing (ready to merge)
+ * or carries no list (a server that predates it), so the row keeps its
+ * height.
+ */
+export function unmetCriteriaLine(item: Pick<DecisionInboxItem, 'findings' | 'unverifiedAdditions'> & Partial<Pick<DecisionInboxItem, 'unmetCriteria'>>): UnmetCriterionLabel[][] {
+  const { groups, waived } = groupUnmetCriteria(item.unmetCriteria ?? [])
+  const label = (entry: MergeCriterion) => ({ label: unmetCriterionLabel(entry, item), reason: entry.reason })
+  const line = groups.map((group) => group.map(label))
+  if (waived.length > 0) {
+    line.push(waived.map((entry) => ({ label: `${unmetCriterionLabel(entry, item)} (accepted)`, reason: entry.reason })))
+  }
+  return line
+}
+
+/** unmetCriteriaText is the line as plain text: a kind's labels joined by ", ", the kinds by " · ". */
+export function unmetCriteriaText(line: UnmetCriterionLabel[][]): string {
+  return line.map((group) => group.map((entry) => entry.label).join(', ')).join(' · ')
+}
+
+/**
+ * refusedCriteria reads the list a refused Merge carries (the 409's
+ * unmetCriteria, beside its error text), or null when it carries none: a
+ * server that predates it, or a refusal no assessment made (the pull request
+ * no longer open, or no longer assigned to you). An entry of an unexpected
+ * shape voids the whole list, so the caller falls back to the error text,
+ * which names every criterion, rather than show some of them.
+ */
+export function refusedCriteria(body: unknown): MergeCriterion[] | null {
+  if (typeof body !== 'object' || body === null) return null
+  const list = (body as { unmetCriteria?: unknown }).unmetCriteria
+  if (!Array.isArray(list) || list.length === 0 || !list.every(isMergeCriterion)) return null
+  return list
+}
+
+function isMergeCriterion(value: unknown): value is MergeCriterion {
+  if (typeof value !== 'object' || value === null) return false
+  const entry = value as Record<string, unknown>
+  return (
+    typeof entry.criterion === 'string' &&
+    typeof entry.kind === 'string' &&
+    typeof entry.reason === 'string' &&
+    typeof entry.waived === 'boolean' &&
+    (entry.subject === null || entry.subject === undefined || typeof entry.subject === 'string')
+  )
+}
+
+/**
+ * refusalLines is what a refused Merge lists under its buttons: the reason
+ * of every entry that refused, in the row's kind order; the waived entries
+ * did not refuse, and the error text leaves them out too. Null when nothing
+ * refused, so the caller shows the error text.
+ */
+export function refusalLines(entries: readonly MergeCriterion[] | null): string[] | null {
+  if (entries === null) return null
+  const lines = groupUnmetCriteria(entries).groups.flat().map((entry) => entry.reason)
+  return lines.length > 0 ? lines : null
+}
 
 /**
  * findingCountsText renders a PR row's open findings and, apart from them,

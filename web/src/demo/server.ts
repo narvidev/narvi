@@ -21,7 +21,7 @@ import { REPO_ROUTES } from './repos'
 import { REVIEW_ROUTES } from './review'
 import { SECRETS_ROUTES } from './secrets'
 import { WORKFLOW_ROUTES } from './workflows'
-import { body, caller, fail, forbidden, noContent, NOT_FAKED_STATUS, ok, route, type DemoRequest, type DemoRoute, type Reply, type RouteContext } from './routing'
+import { body, caller, fail, failWith, forbidden, noContent, NOT_FAKED_STATUS, ok, route, type DemoRequest, type DemoRoute, type Reply, type RouteContext } from './routing'
 
 export { NOT_FAKED_STATUS, type DemoRequest, type EndpointName, type Reply } from './routing'
 
@@ -106,8 +106,16 @@ const CORE_ROUTES: readonly DemoRoute[] = [
     const refused = forbidden(ctx, 'merge_pr', true)
     if (refused) return refused
     const { repoFullName, prNumber } = body<MergePullRequestRequest>(ctx)
-    const row = ctx.backend.findInboxRow((item) => item.repoFullName === repoFullName && item.prNumber === prNumber)
+    const row = ctx.backend.readForMerge((item) => item.repoFullName === repoFullName && item.prNumber === prNumber)
     if (row === null) return fail(404, 'pull request not found in your decision inbox')
+    // The server's refusal when the merge criteria refuse (decisioninbox.go):
+    // every criterion that refused in the text, and the whole list, the
+    // waived entries included, beside it.
+    const unmet = row.unmetCriteria ?? []
+    const refusing = unmet.filter((entry) => !entry.waived)
+    if (refusing.length > 0) {
+      return failWith(409, `this pull request does not meet the merge criteria: ${refusing.map((entry) => entry.reason).join('; ')}`, { unmetCriteria: unmet })
+    }
     if (row.kind !== 'ready_to_merge' && row.acceptanceMergeable !== true && row.mergeableIfRequiredChecksPass !== true) {
       return fail(409, 'this pull request is not ready to merge')
     }

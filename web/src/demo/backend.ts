@@ -497,9 +497,15 @@ export class DemoBackend {
     }
   }
 
-  /** findInboxRow returns the queued row match accepts, or null. */
-  findInboxRow(match: (item: DemoInboxRow['item']) => boolean): DemoInboxRow['item'] | null {
-    return this.inbox.find((row) => match(row.item))?.item ?? null
+  /** readForMerge is a Merge click's own read of the row match accepts: the row as it stands now, a pull request that moved since the inbox read it (DemoInboxRow.movedSinceRead) included, which the next read of the inbox then lists too. Null when no row matches. */
+  readForMerge(match: (item: DemoInboxRow['item']) => boolean): DemoInboxRow['item'] | null {
+    const row = this.inbox.find((r) => match(r.item))
+    if (row === undefined) return null
+    if (row.movedSinceRead !== undefined) {
+      row.item = { ...row.item, ...row.movedSinceRead }
+      row.movedSinceRead = undefined
+    }
+    return row.item
   }
 
   removeInboxRows(match: (item: DemoInboxRow['item']) => boolean): void {
