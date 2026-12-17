@@ -312,7 +312,7 @@
   .atable td{padding:11px 14px;border-bottom:1px solid var(--line);font-size:var(--text-body);vertical-align:middle}
   .atable td b{font-size:var(--text-body)}
   .atable .trig{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
-  .atable .num{font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--muted);font-size:var(--text-label);white-space:nowrap}
+  .atable .num{font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--muted);font-size:var(--text-label)}
   .runrow{background:var(--ground)}
   /* a flagged row is marked by a 3px bar in its state's color, its note says why; the open row by a 2px accent bar */
   .atable tr.flag-warn td:first-child{box-shadow:inset 3px 0 0 var(--warn)}
@@ -345,8 +345,10 @@
   .imgline{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:var(--text-label);color:var(--muted);
            border-top:1px dashed var(--line);padding-top:8px;flex-wrap:wrap}
   .sectable{width:100%;border-collapse:collapse}
-  .sectable th{font-family:var(--mono);font-size:var(--text-label);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);white-space:nowrap;
+  .sectable th{font-family:var(--mono);font-size:var(--text-label);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);
                text-align:left;padding:4px 10px 6px;border-bottom:1px solid var(--line)}
+  /* where the views are drawn, the frame at its full 1216px, a table header keeps one line (decision 66) */
+  @media (min-width:1344px){.sectable th{white-space:nowrap}}
   .sectable td{padding:8px 10px;border-bottom:1px solid var(--line);font-size:var(--text-body);vertical-align:middle}
   .sectable tr:last-child td{border-bottom:none}
   .sectable td:first-child{font-family:var(--mono);font-size:var(--text-label);font-weight:600}
@@ -422,7 +424,7 @@
             flex-direction:column;gap:7px;text-align:left}
   .linknote .lt{font-weight:600;font-size:var(--text-body);display:flex;gap:7px;align-items:center}
   .idrow{display:flex;align-items:center;gap:7px;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
-  .allow{font-size:var(--text-label);color:var(--muted);margin:0}
+  .authcard .allow{font-size:var(--text-label);color:var(--muted);margin:0}
 
   /* members */
   .idchip{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:var(--text-label);padding:1px 7px;
@@ -571,8 +573,8 @@
   .cards2{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
   @media (max-width:980px){.cards2{grid-template-columns:1fr}}
   .sectable .num{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);font-variant-numeric:tabular-nums}
-  /* a state chip's time never breaks (decision 66) */
-  .sectable td>.chip+.num{white-space:nowrap}
+  /* above the narrow layout, an age and a state chip's time keep one line (decision 66) */
+  @media (min-width:981px){.atable .num,.sectable td>.chip+.num{white-space:nowrap}}
   .sectable .idline{font-family:var(--sans);font-size:var(--text-label);font-weight:400;color:var(--muted)}
   .fieldrow{display:flex;align-items:center;gap:10px;margin:6px 0;flex-wrap:wrap}
   .fieldrow>label{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);min-width:180px}
@@ -599,7 +601,7 @@
   .shrow{display:flex;flex-direction:column;gap:3px;padding:9px 0;border-top:1px solid var(--line)}
   .shrow:first-of-type{border-top:none;padding-top:0}
   .shrow .sl{display:flex;align-items:center;gap:7px;font-weight:600;font-size:var(--text-body)}
-  .shrow .sm{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);text-wrap:balance}
+  .shrow .sm{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
   .refusal{display:grid;grid-template-columns:200px 1fr;gap:12px;align-items:baseline;padding:9px 2px;border-bottom:1px solid var(--line)}
   .refusal:last-child{border-bottom:none}
   .refusal b{font-size:var(--text-body)}
@@ -639,7 +641,7 @@
   .ckrow>b{font-size:var(--text-body)}
   .ckrow .fact{font-size:var(--text-body);color:var(--ink)}
   .ckrow .fact code{font-family:var(--mono);font-size:var(--text-label);background:var(--ground);padding:1px 5px;border-radius:4px}
-  .ckrow .src{grid-column:4;font-family:var(--mono);font-size:var(--text-label);color:var(--muted);text-wrap:balance}
+  .ckrow .src{grid-column:4;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
   .ckrow .fix{grid-column:4;font-size:var(--text-label);color:var(--muted);border-left:2px solid var(--warn);padding-left:8px}
   .ckrow .fix code{font-family:var(--mono);font-size:var(--text-label)}
   .ckrow .only{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
@@ -861,7 +863,7 @@
           <span style="font-weight:600;font-size:var(--text-title);letter-spacing:-.01em">Everything waiting on you</span>
           <span class="sel">All repos ▾</span>
           <span style="flex:1"></span>
-          <span class="cost">median time-to-decision · 3.2 h</span>
+          <span class="cost">median time-to-decision · 3.2&nbsp;h</span>
         </div>
 
         <div class="inbox">
@@ -1078,7 +1080,7 @@
           <span class="t">Investigate slow boot on payroll monorepo</span>
           <span class="m"><span class="chip warn"><span class="dot"></span>booting 2/4</span>
             <span class="srcicon" title="Started from Slack"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.3 3.8c0-.83.67-1.5 1.5-1.5h6.4c.83 0 1.5.67 1.5 1.5v4.4c0 .83-.67 1.5-1.5 1.5H6l-2.4 2.1v-2.1H3.8c-.83 0-1.5-.67-1.5-1.5V3.8Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg></span>
-            acme/payroll · 1 min</span>
+            acme/payroll · 1&nbsp;min</span>
           <div class="boot-mini" role="progressbar" aria-valuenow="56" aria-valuemin="0" aria-valuemax="100"><i></i></div>
         </div>
         <div class="sess">
@@ -1251,7 +1253,7 @@
                 <div class="sharebody">
                 <div class="sharetitle"><b>Bump pgx to v5.6 across services</b>
                   <span class="chip ok"><span class="dot"></span>completed</span></div>
-                <div class="sht" style="font-family:var(--mono);font-size:var(--text-label);color:var(--muted)">frozen at the end of the turn that finished 2026-07-14 16:22Z · a copy: it does not change as the session goes on</div>
+                <div class="sht" style="font-family:var(--mono);font-size:var(--text-label);color:var(--muted)">frozen at the end of the turn that finished 2026-&#8288;07-&#8288;14&nbsp;16:22Z · a copy: it does not change as the session goes on</div>
                 <div class="withheld"><span class="mk" title="Decision 52">52</span>
                   <span>14 tool inputs and outputs, the cost and the sandbox panel are not shown on a shared page, and no one is named.</span></div>
 
@@ -1305,7 +1307,7 @@
                   <span class="sel">7 days (default) ▾</span>
                   <span style="color:var(--muted);font-size:var(--text-label)">at most 30 days: no link lives without an end</span></div>
                 <div class="facts">
-                  <span><b>Cut</b> · the end of the turn that finished 2026-07-14 16:22Z. The session can go on; this link will not.</span>
+                  <span><b>Cut</b> · the end of the turn that finished 2026-&#8288;07-&#8288;14&nbsp;16:22Z. The session can go on; this link will not.</span>
                   <span><b>Withheld</b> · 14 tool inputs and outputs, the cost and the sandbox panel; no one is named. Plans and review readouts are never part of a share.</span>
                   <span><b>Scrubbed</b> · 1 replacement by <span class="wh">[withheld]</span>. Secret values of 8 characters or more that this session's scopes resolve, and known token shapes, are replaced; a shorter secret is left as it is, so read the preview.</span>
                   <span><b>Live links</b> · 2 of 5 on this session</span>
@@ -1324,13 +1326,13 @@
           <p style="margin:0 0 10px;color:var(--muted);font-size:var(--text-label);font-family:var(--mono)">2 of 5 live · every role that reads this session sees this list, never a token</p>
           <div class="shrow">
             <span class="sl">Release notes, platform customers</span>
-            <span class="sm">by Benoît L. · created 2026-07-14&nbsp;16:30Z</span>
+            <span class="sm">by Benoît L. · created 2026-&#8288;07-&#8288;14&nbsp;16:30Z</span>
             <span class="sm">expires 2026-07-21 16:30Z · 3 views</span>
             <div class="btnrow" style="margin-top:4px"><button class="btn danger" style="padding:2px 9px;font-size:var(--text-label)">Revoke</button></div>
           </div>
           <div class="shrow">
             <span class="sl">Database vendor's support</span>
-            <span class="sm">by Benoît L. · created 2026-07-14&nbsp;17:05Z</span>
+            <span class="sm">by Benoît L. · created 2026-&#8288;07-&#8288;14&nbsp;17:05Z</span>
             <span class="sm">expires 2026-08-13 17:05Z · 0 views</span>
             <div class="btnrow" style="margin-top:4px"><button class="btn danger" style="padding:2px 9px;font-size:var(--text-label)">Revoke</button></div>
           </div>
@@ -1360,7 +1362,7 @@
         <div class="refusal"><b>Off in configuration <span class="mk" title="Decision 56">56</span></b>
           <span>Sharing outside the deployment is off: <code class="cmd">NARVI_SESSION_SHARE_ENABLED</code> is not set. Turning it on is a deployment change.</span></div>
         <div class="refusal"><b>Off at runtime</b>
-          <span>Session share links are off since 2026-07-15 08:05 by Benoît L.: rotating the deployment's public address. This session's links are not served and none is revoked; they serve again once the switch is cleared, unless they expire first.</span></div>
+          <span>Session share links are off since 2026-&#8288;07-&#8288;15&nbsp;08:05 by Benoît L.: rotating the deployment's public address. This session's links are not served and none is revoked; they serve again once the switch is cleared, unless they expire first.</span></div>
         <div class="refusal"><b>No finished turn</b>
           <span>A session is shared up to the end of its last finished turn, and this one has none yet.</span></div>
         <div class="refusal"><b>Shadow session</b>
@@ -1378,11 +1380,11 @@
           <span style="flex:1"></span><button class="btn">Copy link</button></div>
         <div class="shrow" style="border-top:1px solid var(--line);padding-top:9px">
           <span class="sl">Release notes, platform customers</span>
-          <span class="sm">by Benoît L. · created 2026-07-14 16:30Z · expires 2026-07-21 16:30Z · 3 views</span>
+          <span class="sm">by Benoît L. · created 2026-&#8288;07-&#8288;14&nbsp;16:30Z · expires 2026-&#8288;07-&#8288;21&nbsp;16:30Z · 3 views</span>
         </div>
         <div class="shrow">
           <span class="sl">Database vendor's support</span>
-          <span class="sm">by Benoît L. · created 2026-07-14 17:05Z · expires 2026-08-13 17:05Z · 0 views</span>
+          <span class="sm">by Benoît L. · created 2026-&#8288;07-&#8288;14&nbsp;17:05Z · expires 2026-&#8288;08-&#8288;13&nbsp;17:05Z · 0 views</span>
         </div>
         <p class="ph" style="margin:10px 0 0">Admin only. Your role can see these links but not create or revoke one, enforced by the server, not merely hidden on this screen.</p>
       </div>
@@ -1441,7 +1443,7 @@
       <div class="sharebody">
           <div class="sharetitle"><b>Bump pgx to v5.6 across services</b>
             <span class="chip ok"><span class="dot"></span>completed</span></div>
-          <div class="sht" style="font-family:var(--mono);font-size:var(--text-label);color:var(--muted)">frozen at the end of the turn that finished 2026-07-14 16:22Z · a copy: it does not change as the session goes on</div>
+          <div class="sht" style="font-family:var(--mono);font-size:var(--text-label);color:var(--muted)">frozen at the end of the turn that finished 2026-&#8288;07-&#8288;14&nbsp;16:22Z · a copy: it does not change as the session goes on</div>
           <div class="withheld"><span class="mk" title="Decision 52">52</span>
             <span>14 tool inputs and outputs, the cost and the sandbox panel are not shown on a shared page, and no one is named.</span></div>
 
@@ -2484,7 +2486,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           </div>
           <div class="tplrow" style="flex-wrap:wrap">
             <div style="flex:1;min-width:0"><b>Linear ingress</b> <span class="chip warn"><span class="dot"></span>Off</span>
-              <span style="font-size:var(--text-body)"> since 2026-07-15 08:05 by Benoît L.: Linear signing secret rotated, waiting for the new one</span>
+              <span style="font-size:var(--text-body)"> since 2026-&#8288;07-&#8288;15&nbsp;08:05 by Benoît L.: Linear signing secret rotated, waiting for the new one</span>
               <div class="meta" style="margin-top:2px">Linear webhooks and installation, and the updates Narvi posts in Linear</div></div>
             <div style="flex-basis:100%;display:flex;flex-direction:column;gap:6px;margin-top:6px">
               <span style="color:var(--muted);font-size:var(--text-body)">Clearing turns Linear ingress back on.</span>
@@ -2721,7 +2723,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
             <span class="inp">input 3000</span><span class="inp">output 15</span><span class="inp">cache read 0.3</span><span class="inp">cache write 3.75</span></div>
           <div class="fieldrow"><label>Probe repository</label><span class="inp">https://github.com/acme/narvi</span>
             <span style="color:var(--muted);font-size:var(--text-label)">the probe runs there, on the deployment's credentials only</span></div>
-          <p style="margin:8px 0;color:var(--muted);font-size:var(--text-body)">Input and output must be above 0, cache prices 0 or more, at most six decimals. A price outside the band (from a tenth of the provider's lowest to ten times its highest price in pi's catalogue) waits for a second administrator's confirmation, and the model is never probed until then.</p>
+          <p style="margin:8px 0;color:var(--muted);font-size:var(--text-label)">Input and output must be above 0, cache prices 0 or more, at most six decimals. A price outside the band (from a tenth of the provider's lowest to ten times its highest price in pi's catalogue) waits for a second administrator's confirmation, and the model is never probed until then.</p>
           <p class="ph" style="margin:0 0 8px"><i>on a deployment with one administrator, below it:</i> This deployment has one administrator, so a price outside the band can never be confirmed: such a model cannot be activated until a second administrator joins.</p>
           <div class="btnrow"><button class="btn primary">Add model</button><button class="btn">Cancel</button>
             <span style="color:var(--crit);font-size:var(--text-label);font-family:var(--mono)"><i style="color:var(--muted)">a refusal shows the server's text:</i> modelId: must be 1 to 128 characters of a-z, 0-9, '.', '_', ':' or '-', starting with a letter or digit</span></div>
@@ -2782,7 +2784,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           <h4>Auto-approval eligibility <span class="mk" title="Decision 47">47</span></h4>
           <p class="ph">Two of the criteria the automated approval engine checks, both against the server's own view of a pull request's diff, never a reviewing model's own self-report.</p>
           <div class="fieldrow"><label>Diff-size ceiling, in changed files</label><span class="inp" style="width:140px">12</span></div>
-          <p style="margin:8px 0 4px;color:var(--muted);font-size:var(--text-body)">Sensitive paths that always block auto-approval. This selection is the <b>complete</b> list once you save it: it replaces the engine's defaults rather than adding to them, so keep migrations, auth and contracts checked unless you intend to drop them. Leave every box unchecked to fall back to those three defaults.</p>
+          <p style="margin:8px 0 4px;color:var(--muted);font-size:var(--text-label)">Sensitive paths that always block auto-approval. This selection is the <b>complete</b> list once you save it: it replaces the engine's defaults rather than adding to them, so keep migrations, auth and contracts checked unless you intend to drop them. Leave every box unchecked to fall back to those three defaults.</p>
           <div class="cbs"><label class="cb"><i class="on">✓</i>auth</label><label class="cb"><i class="on">✓</i>migrations</label><label class="cb"><i class="on">✓</i>contracts</label><label class="cb"><i class="on">✓</i>secrets</label><label class="cb"><i></i>infra</label><label class="cb"><i></i>public_api</label><label class="cb"><i></i>data_layer</label><label class="cb"><i></i>dependencies</label></div>
           <div class="btnrow" style="margin-top:10px"><button class="btn primary">Save</button></div>
         </div>
@@ -3062,9 +3064,9 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
                 <span class="src">this replica's memory, from its boot · 2026-07-14 08:02:11Z</span></div>
               <div class="ckrow"><span class="n">2</span><b>Database</b><span><span class="chip ok"><span class="dot"></span>present</span></span>
                 <span class="fact">PostgreSQL 16.4, the floor is 16 · schema version 194, not dirty · the connection budget fits, as boot computed it</span>
-                <span class="src">boot's server read · schema_migrations · boot's budget check · 2026-07-14&nbsp;08:02:10Z</span></div>
+                <span class="src">boot's server read · schema_migrations · boot's budget check · 2026-&#8288;07-&#8288;14&nbsp;08:02:10Z</span></div>
               <div class="ckrow"><span class="n">3</span><b>Sign-in</b><span><span class="chip ok"><span class="dot"></span>present</span></span>
-                <span class="fact">GitHub OAuth configured · callback to register: <code>https://narvi.example.dev/auth/github/callback</code> · OIDC not configured · allowlist: <code>NARVI_ALLOWED_EMAIL_DOMAINS</code> 1, <code>NARVI_ALLOWED_GITHUB_ORGS</code> 0, <code>NARVI_ALLOWED_EMAILS</code> 0 · newest sign-in 2026-07-14 08:14:52Z</span>
+                <span class="fact">GitHub OAuth configured · callback to register: <code>https://narvi.example.dev/auth/github/callback</code> · OIDC not configured · allowlist: <code>NARVI_ALLOWED_EMAIL_DOMAINS</code> 1, <code>NARVI_ALLOWED_GITHUB_ORGS</code> 0, <code>NARVI_ALLOWED_EMAILS</code> 0 · newest sign-in 2026-&#8288;07-&#8288;14&nbsp;08:14:52Z</span>
                 <span class="src">this process's configuration · sign-ins · 2026-07-14 08:20:03Z</span></div>
               <div class="ckrow"><span class="n">4</span><b>Admins</b><span><span class="chip ok"><span class="dot"></span>present</span></span>
                 <span class="fact">1 admin · <code>NARVI_INITIAL_ADMIN_EMAILS</code> is set</span>
@@ -3196,8 +3198,8 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         the fifteen it used, from 9 to 30px.</p>
         <p style="margin-top:8px">Taken here, for this page. Each size is a role. 12px is a label: a field's label,
         metadata, a timestamp, code and ids, a chip or a tag, a count, a table header, a compact button, a segment, an
-        overline. It is also a note, however long it runs: the caption under a heading (set in mono here), the remark after
-        a list or after a card's text, the hint beside, above or under the field or the controls it qualifies. A state's
+        overline. It is also a hint, however long it runs: the caption under a heading (set in mono here), the remark after
+        a list or after a card's text, the line beside, above or under the field or the controls it qualifies. A state's
         overline, this page's overline and the capitals heading of a sidebar or a side rail are mono, 700, in capitals with
         0.12em tracking; the other labels in capitals (a table header, a tile's label, a field's label, a queue row's kind, a
         section label inside a card, the preview's label, the "or" between two sign-in buttons) keep their own weight and
@@ -3208,7 +3210,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         1.2 line height and -0.015em tracking. A screen shows four sizes at most, and each is written once, as
         <code>--text-label</code>, <code>--text-body</code>, <code>--text-title</code> and <code>--text-display</code>, in a
         block of their own. The share view shows 17px twice, since its preview shows the shared page as served, title
-        included. Each former size maps by role: 9, 10, 10.5 and 11px to 12; 11.5px to 12 for a label, a note or metadata,
+        included. Each former size maps by role: 9, 10, 10.5 and 11px to 12; 11.5px to 12 for a label, a hint or metadata,
         and to 14 for an input, a select, a value, a link, a toggle's words, a note's title or a section's own text; 12px to
         14, while an overline, a compact button and a mono disclosure row stay 12; 12.5, 13, 13.5, 14 and 15.5px to 14,
         while a page's title takes 17; 16 and 19px to 17; 24 and 30px to 22. An element with no size of its own takes its
@@ -3218,9 +3220,11 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         nothing; what two neighbors told apart by a pixel or more, they now tell apart by weight, capitals, mono or
         <code>--muted</code>. Where a heading and the rows it heads now share 14px (an inbox group and its rows, a panel and
         its rows), the heading is 700 and its rows 600, as a workflow lane and its definitions already were. A caption and
-        the field labels or terms below it, both 12px mono in <code>--muted</code>, are told apart by their place alone. A
-        date, a time, an age, a duration or an amount never breaks, and a table header keeps one line: a state chip and its
-        time share a line, and a metadata line that must wrap is balanced, so it breaks between its parts. A table keeps
+        the field labels or terms below it, both 12px mono in <code>--muted</code>, are told apart by their place alone. At
+        1440px, the width these views are drawn at, a date, a time, an age, a duration or an amount is never broken inside
+        itself, though a timestamp in a narrow table cell may put its time under its date; a state chip and its time share
+        a line; a table header keeps one line. These views are not drawn at narrower widths, and there the page promises
+        no more than no overflow the fifteen sizes did not have. A table keeps
         14px cells and 12px mono values (ids, timestamps, counts, prices), with no denser pattern: at 1440px no view grows
         by more than 15%. A queue row is a 12px mono-caps kind and a 14px title, with no 22px figure; a field's label, hint
         and refusal are 12px and its value 14px. The larger text moves the layout only where it must, by the smallest step
