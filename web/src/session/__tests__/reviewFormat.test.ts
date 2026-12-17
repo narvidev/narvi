@@ -127,7 +127,7 @@ describe('blocker labels match the posted comment', () => {
   const labels = [...renderGo.matchAll(/case review\.(ShippableInput\w+):\s*return "([^"]+)"/g)].map((m) => [inputs.get(m[1] ?? '') ?? '', m[2] ?? ''] as const)
 
   it('reads every input the server names', () => {
-    expect(inputs.size).toBe(7)
+    expect(inputs.size).toBe(8)
     expect(labels.length).toBe(inputs.size)
   })
 

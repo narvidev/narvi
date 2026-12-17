@@ -48,6 +48,8 @@ export function shippableInputLabel(input: string): string {
       return 'counter-review'
     case 'open_findings':
       return 'open findings'
+    case 'could_not_read':
+      return 'findings resting on what the reviewer could not read'
     case 'contested_points':
       return 'contested points'
     default:
