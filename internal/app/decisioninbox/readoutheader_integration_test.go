@@ -80,7 +80,7 @@ func TestReadoutHeader_InboxAndMergeRevalidationIgnoreIt(t *testing.T) {
 		if item == nil {
 			t.Fatalf("PR #%d is missing from the inbox", prNumber)
 		}
-		ok, head, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, deps, fakeSCM, actorGitHubExternalID, repoFullName, prNumber, "tok")
+		ok, head, reason, _, _, err := revalidateForMerge(ctx, deps, fakeSCM, actorGitHubExternalID, repoFullName, prNumber, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v", err)
 		}

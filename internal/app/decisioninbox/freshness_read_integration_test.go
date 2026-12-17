@@ -114,8 +114,6 @@ func TestBuild_FreshnessReadFails_DegradedAndNeverEligible(t *testing.T) {
 	tokenKey := []byte("01234567890123456789012345678901")
 	errDown := errors.New("code host: http 502")
 
-	const notEligibleEvenAccepted = "this pull request no longer meets the auto-approval eligibility criteria, even with its accepted override applied"
-
 	tests := []struct {
 		name string
 		// stacked gives the pull request, and its verdict, an ancestor link
@@ -219,7 +217,7 @@ func TestBuild_FreshnessReadFails_DegradedAndNeverEligible(t *testing.T) {
 			name:                "a base tip read as empty with no error refuses the row, undegraded",
 			emptyBaseTip:        true,
 			wantAcceptanceShown: true,
-			wantReason:          notEligibleEvenAccepted,
+			wantReason:          string(autoapproval.ReasonBaseSHAUnknown),
 			maxFreshnessReads:   1,
 		},
 		{
@@ -356,7 +354,7 @@ func TestBuild_FreshnessReadFails_DegradedAndNeverEligible(t *testing.T) {
 			}
 
 			// The merge path reads live and agrees.
-			ok, _, mergeReason, _, _, err := decisioninbox.RevalidateForMerge(ctx, deps, fake, actorGitHubID, repoFullName, n, "person-token")
+			ok, _, mergeReason, _, _, err := revalidateForMerge(ctx, deps, fake, actorGitHubID, repoFullName, n, "person-token")
 			if err != nil {
 				t.Fatalf("RevalidateForMerge() error = %v", err)
 			}
@@ -561,7 +559,7 @@ func TestBuild_FreshnessRead_LinkAfterAFailedBaseReadIsReadLiveNextLoad(t *testi
 	}
 
 	// The merge path reads live and refuses on the rewritten link too.
-	ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, deps, fake, actorGitHubID, repoFullName, n, "person-token")
+	ok, _, reason, _, _, err := revalidateForMerge(ctx, deps, fake, actorGitHubID, repoFullName, n, "person-token")
 	if err != nil {
 		t.Fatalf("RevalidateForMerge() error = %v", err)
 	}

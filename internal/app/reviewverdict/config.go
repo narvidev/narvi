@@ -49,12 +49,12 @@ var ErrLoadEligibilityConfigFailed = errors.New("reviewverdict: load eligibility
 //	behavior an unattended-merge gate requires. THE CALLER MUST TREAT A
 //	NON-NIL ERROR AS "NOT ELIGIBLE", never fall back to the returned
 //	(zero-value, meaningless) config -- see revalidateCore/
-//	computeRealEligibility (internal/app/decisioninbox) for the two real
+//	assessRow (internal/app/decisioninbox) for the two real
 //	callers, each failing closed in the way appropriate to its own
 //	context (a hard propagated error for revalidateCore's own action
-//	endpoint; a degraded "not eligible" row for computeRealEligibility's
-//	own best-effort read-model build) -- see each call site's own doc
-//	comment for why the two differ.
+//	endpoint; for assessRow's own best-effort read-model build, a row
+//	listing its verdict as not read, which refuses it) -- see each call
+//	site's own doc comment for why the two differ.
 func LoadEligibilityConfig(ctx context.Context, deps Deps, repoFullName string) (autoapproval.EligibilityConfig, error) {
 	cfg := autoapproval.DefaultEligibilityConfig()
 
