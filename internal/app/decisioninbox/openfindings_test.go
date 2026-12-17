@@ -56,13 +56,21 @@ func TestOpenFindingCounts(t *testing.T) {
 			wantBlocking: 1, wantUnverified: 1, wantDisplayed: 0,
 		},
 		{
-			name: "coverage findings count nowhere, an unverified one included, so nothing is shown below zero",
+			name: "low coverage findings count nowhere, an unverified one included, so nothing is shown below zero",
 			rows: []sqlcgen.ReviewFinding{
-				{Status: "open", Severity: "high", SentinelKind: str("coverage")},
-				{Status: "open", Severity: "medium", SentinelKind: str("coverage"), ReportedSource: str("counter_review"), AdditionCheck: str("not_found")},
+				{Status: "open", Severity: "low", SentinelKind: str("coverage")},
+				{Status: "open", Severity: "low", SentinelKind: str("coverage"), ReportedSource: str("counter_review"), AdditionCheck: str("not_found")},
 				finding("open", str("primary"), nil),
 			},
 			wantBlocking: 1, wantUnverified: 0, wantDisplayed: 1,
+		},
+		{
+			name: "a coverage finding rated above low counts like any other, an unverified one apart",
+			rows: []sqlcgen.ReviewFinding{
+				{Status: "open", Severity: "high", SentinelKind: str("coverage")},
+				{Status: "open", Severity: "medium", SentinelKind: str("coverage"), ReportedSource: str("counter_review"), AdditionCheck: str("not_found")},
+			},
+			wantBlocking: 2, wantUnverified: 1, wantDisplayed: 1,
 		},
 		{
 			name: "a resolved finding counts nowhere, an unverified addition included",

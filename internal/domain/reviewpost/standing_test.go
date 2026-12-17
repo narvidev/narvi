@@ -11,8 +11,8 @@ import (
 // every status crossed with its kind, whether it names what the
 // reviewer could not read, every severity, the rubric version of its latest
 // publication and whether a rubric-rated publication ever gave it medium or
-// high. The precedence is resolved, suggestion, could-not-read, optional,
-// blocking.
+// high. The precedence is resolved, suggestion (a coverage finding rated
+// exactly low), could-not-read, optional, blocking.
 func TestStanding(t *testing.T) {
 	t.Parallel()
 
@@ -55,7 +55,7 @@ func TestStanding(t *testing.T) {
 							switch {
 							case !st.open:
 								want = reviewpost.StandingResolved
-							case k.kind != nil && *k.kind == coverage:
+							case k.kind != nil && *k.kind == coverage && sev == review.RiskLevelLow:
 								want = reviewpost.StandingSuggestion
 							case field != nil:
 								want = reviewpost.StandingCouldNotRead
@@ -92,10 +92,18 @@ func TestStanding_Precedence(t *testing.T) {
 			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelLow}, Status: reviewpost.FindingStatusRebutted}, reviewpost.StandingResolved},
 		{"a rebutted finding naming what was not read is resolved",
 			reviewpost.StoredFinding{Finding: reviewpost.Finding{Severity: review.RiskLevelHigh, CouldNotRead: notRead}, Status: reviewpost.FindingStatusRebutted}, reviewpost.StandingResolved},
-		{"a coverage finding naming what was not read is still a suggestion",
-			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelHigh, CouldNotRead: notRead}, Status: reviewpost.FindingStatusOpen}, reviewpost.StandingSuggestion},
-		{"a high coverage finding is a suggestion, whatever its severity",
-			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelHigh}, Status: reviewpost.FindingStatusOpen}, reviewpost.StandingSuggestion},
+		{"a low coverage finding naming what was not read is still a suggestion",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelLow, CouldNotRead: notRead}, Status: reviewpost.FindingStatusOpen}, reviewpost.StandingSuggestion},
+		{"a high coverage finding naming what was not read holds for a person",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelHigh, CouldNotRead: notRead}, Status: reviewpost.FindingStatusOpen}, reviewpost.StandingCouldNotRead},
+		{"a low coverage finding is a suggestion, rubric or not",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelLow}, Status: reviewpost.FindingStatusOpen}, reviewpost.StandingSuggestion},
+		{"a high coverage finding blocks: the kind is the model's, a higher rating a mislabelled defect",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelHigh}, Status: reviewpost.FindingStatusOpen}, reviewpost.StandingBlocking},
+		{"a medium coverage finding blocks, even rated under the rubric",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelMedium}, Status: reviewpost.FindingStatusOpen, SeverityRubric: 1}, reviewpost.StandingBlocking},
+		{"a coverage finding of an unrecognized severity blocks",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: "LOW"}, Status: reviewpost.FindingStatusOpen}, reviewpost.StandingBlocking},
 		{"a rubric-rated low naming what was not read holds for a person",
 			reviewpost.StoredFinding{Finding: reviewpost.Finding{Severity: review.RiskLevelLow, CouldNotRead: notRead}, Status: reviewpost.FindingStatusOpen, SeverityRubric: 1}, reviewpost.StandingCouldNotRead},
 		{"a low rated before the rubric keeps blocking",

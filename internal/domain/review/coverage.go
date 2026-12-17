@@ -41,8 +41,8 @@ const (
 //     decision of 2026-12-17): a test gap alone never holds a pull
 //     request. It used to force needs_human, and a gap the author cannot
 //     close to the next review's satisfaction then held the pull request
-//     round after round; the gap is reported instead as coverage findings,
-//     which are suggestions that leave the author's count
+//     round after round; the gap is reported instead as coverage findings
+//     rated low, which are suggestions that leave the author's count
 //     (reviewpost.StandingSuggestion), and the comment's appendix still
 //     prints the state.
 //   - the zero value or any other unrecognized TestsCoverageState:

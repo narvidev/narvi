@@ -1054,8 +1054,11 @@ Problem this solves: coverage and doc-drift sentinel findings (§8.2) are almost
 Fires when a review verdict (§8.2) contains a finding from the test-coverage sentinel and/or the doc-drift sentinel — no other sentinel or finding type triggers this (in particular, the handoff-readiness sentinel, §14.4, is unrelated and unaffected). **Disabled by default**; a per-repo toggle enables it (Settings → Environments, §12.2 item 5), **admin-only** (§13.3) — a stricter gate than the criteria-driven auto-approval config (§21), which still defaults to a human Merge click and only merges unattended once an admin arms that repo's own auto-merge toggle after a calibration period, whereas this one has no such default and no calibration gate at all; the risk delta justifies the stricter row. **No recursion**: a PR opened by a sentinel-auto-fix child session is never itself eligible to trigger another sentinel auto-fix, regardless of what its own review verdict finds — this is an explicit rule, not a depth-counter side effect.
 
 **Coverage findings hold nothing (amendment, Step 234).** A coverage finding is a test that may
-help, not a defect: it never counts in the author's blocking count, whatever its severity, and
-`testsCoverage: insufficient` no longer raises the class (§26.1's standing amendment). It is still
+help, not a defect: rated low, as the severity rubric rates every coverage gap, it never counts in
+the author's blocking count, and `testsCoverage: insufficient` no longer raises the class (§26.1's
+standing amendment). A coverage finding rated medium, high or anything else still counts and blocks
+like any other finding, since the reviewing model chooses the kind and a higher rating reads as a
+defect labelled coverage. It is still
 listed in the comment and still triggers this auto-fix when the toggle is on, since the trigger
 reads the verdict's reported findings, never the tally. A doc-drift finding is unchanged and still
 counts. So on a coverage gap this flow is an optional improvement the origin pull request does not
@@ -2766,7 +2769,9 @@ class it has to mean something stable, and a test gap alone must never hold a pu
 round after round of re-review. One predicate, `reviewpost.StoredFinding.Standing`
 (`internal/domain/reviewpost/standing.go`, the only caller of `FindingStatus.BlocksMerge`), says
 what each stored finding holds, in this precedence: `resolved` when its status no longer blocks
-merge; `suggestion` for a coverage finding (sentinel kind `coverage`), whatever its severity;
+merge; `suggestion` for a coverage finding (sentinel kind `coverage`) rated exactly low, the one
+severity the rubric gives a coverage gap (the kind is the reviewing model's choice, so a coverage
+finding rated anything else falls through and is judged like any other);
 `could_not_read` when it names what the reviewer could not read (a closed kind and a reference);
 `optional` for a low finding whose latest publication was rated under the severity rubric and that
 no rubric-rated publication ever gave medium or high (blocking is sticky); otherwise `blocking`.
@@ -2782,8 +2787,8 @@ auto-merge worker therefore agree on one answer per finding, and the comment mar
 finding outside the author's count with its standing ("a test that may help", "optional", what was
 not read and that a person decides). The coverage floor changes too: `testsCoverage: insufficient`
 no longer raises the class, while a value nobody assessed still forces `needs_human`.
-`autoapproval.CurrentPolicyVersion` is 3. As of PR 1 of the Step, coverage findings and the coverage
-floor take effect; a low finding stays blocking until the rubric's version is recorded per
+`autoapproval.CurrentPolicyVersion` is 3. As of PR 1 of the Step, low coverage findings and the
+coverage floor take effect; a low finding stays blocking until the rubric's version is recorded per
 publication, and nothing yet produces a could-not-read finding. The decisions are recorded in
 `docs/DECISIONS.md`.
 

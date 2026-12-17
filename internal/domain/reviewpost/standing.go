@@ -30,9 +30,13 @@ const (
 	// or high under it (StoredFinding.RubricBlocking): optional, holding
 	// nothing (the owner's decisions of 2026-12-17).
 	StandingOptional Standing = "optional"
-	// StandingSuggestion is an open coverage finding (SentinelKindCoverage):
-	// a test that may help, holding nothing, whatever its severity, and
-	// still the input of the optional sentinel auto-fix (§17).
+	// StandingSuggestion is an open coverage finding (SentinelKindCoverage)
+	// rated exactly low: a test that may help, holding nothing, and still
+	// the input of the optional sentinel auto-fix (§17). A coverage finding
+	// rated anything else is not a suggestion: the reviewing model chooses
+	// the kind, and under the rubric a coverage finding is always low, so a
+	// higher rating reads as a defect labelled coverage and keeps blocking
+	// (the owner's decision of 2026-12-17, after review).
 	StandingSuggestion Standing = "suggestion"
 	// StandingResolved is a finding whose status no longer blocks merge
 	// (FindingStatus.BlocksMerge): rebutted, or a fix that reached the head.
@@ -48,10 +52,13 @@ const rubricRatedFrom = 1
 //
 //   - resolved, when its status no longer blocks merge, whatever else it
 //     says: a rebutted finding holds nothing;
-//   - suggestion, for a coverage finding: a test gap alone never holds a
-//     pull request, whatever severity the reviewer gave it, and a coverage
-//     finding naming what the reviewer could not read is still only a
-//     suggestion;
+//   - suggestion, for a coverage finding rated exactly low: a test gap
+//     alone never holds a pull request, and such a finding naming what the
+//     reviewer could not read is still only a suggestion. The kind is the
+//     reviewing model's choice, so it is trusted only with the one severity
+//     the rubric gives a coverage gap: a coverage finding rated medium,
+//     high or anything else falls through and is judged like any other
+//     finding, its kind opening no way out of the author's count;
 //   - could_not_read, when it names what the reviewer could not read;
 //   - optional, for a severity of exactly low, rated under the rubric, and
 //     never published at medium or high under it: a later, lower rating
@@ -61,7 +68,7 @@ func (f StoredFinding) Standing() Standing {
 	switch {
 	case !f.Status.BlocksMerge():
 		return StandingResolved
-	case f.SentinelKind != nil && *f.SentinelKind == SentinelKindCoverage:
+	case f.SentinelKind != nil && *f.SentinelKind == SentinelKindCoverage && f.Severity == review.RiskLevelLow:
 		return StandingSuggestion
 	case f.CouldNotRead != nil:
 		return StandingCouldNotRead

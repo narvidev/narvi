@@ -1390,9 +1390,11 @@ func TestBuild_PRLabelVariations(t *testing.T) {
 // that counts nowhere; #31 has only an unverified addition, so it shows no
 // finding yet is still kept out of ready_to_merge; #32 has none, and is
 // ready to merge, so the fixture is otherwise eligible; #33 has only
-// coverage findings (§26.1), one of them an unverified addition: they leave
-// the author's count, so it shows no finding, lists no open-findings
-// criterion and is ready to merge.
+// coverage findings rated low (§26.1), one of them an unverified addition:
+// they leave the author's count, so it shows no finding, lists no
+// open-findings criterion and is ready to merge; #34 has one coverage
+// finding rated high, which counts like any other finding and keeps it out
+// of ready_to_merge.
 func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 	pool := newTestPool(t)
 	ctx := context.Background()
@@ -1407,7 +1409,7 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 		t.Fatalf("create platform session: %v", err)
 	}
 	var openPRs []ports.OpenPR
-	for _, number := range []int{30, 31, 32, 33} {
+	for _, number := range []int{30, 31, 32, 33, 34} {
 		htmlURL := fmt.Sprintf("https://github.com/acme/widgets/pull/%d", number)
 		headSHA := fmt.Sprintf("sha%d", number)
 		if _, err := artifacts.Create(ctx, sqlcgen.CreateArtifactParams{SessionID: platformSession.ID, Type: sqlcgen.ArtifactTypePr, Url: htmlURL, Metadata: []byte("{}")}); err != nil {
@@ -1447,14 +1449,16 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 	}
 	seed(31, "unverified-only", str("counter_review"), str("not_run"))
 	for _, c := range []struct {
+		pr             int32
 		hash, severity string
 		source, check  *string
 	}{
-		{"coverage-high", "high", str("primary"), nil},
-		{"coverage-unverified", "medium", str("counter_review"), str("not_found")},
+		{33, "coverage-low", "low", str("primary"), nil},
+		{33, "coverage-unverified", "low", str("counter_review"), str("not_found")},
+		{34, "coverage-high", "high", str("primary"), nil},
 	} {
 		if _, err := reviewFindings.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
-			RepoFullName: repo, PrNumber: 33, IdentityHash: c.hash, SentinelKind: str("coverage"), Severity: c.severity,
+			RepoFullName: repo, PrNumber: c.pr, IdentityHash: c.hash, SentinelKind: str("coverage"), Severity: c.severity,
 			FilePath: "internal/foo_test.go", Description: "a test that may help " + c.hash, ReportedSource: c.source, AdditionCheck: c.check,
 		}); err != nil {
 			t.Fatalf("seed coverage finding %s: %v", c.hash, err)
@@ -1487,6 +1491,7 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 		{31, 0, 1, decisioninboxdomain.KindNeedsReview},
 		{32, 0, 0, decisioninboxdomain.KindReadyToMerge},
 		{33, 0, 0, decisioninboxdomain.KindReadyToMerge},
+		{34, 1, 0, decisioninboxdomain.KindNeedsReview},
 	}
 	for _, tt := range tests {
 		item := findItemByPR(result.Items, tt.pr)

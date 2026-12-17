@@ -104,7 +104,9 @@ func TestTallyOpenFindings(t *testing.T) {
 }
 
 // TestTallyOpenFindings_ByStanding pins the tally's split by standing (§26.1):
-// a suggestion and an optional finding count nowhere, a finding
+// a suggestion (a coverage finding rated low) and an optional finding
+// count nowhere, a coverage finding rated anything else counts like any
+// other, a finding
 // resting on what the reviewer could not read counts apart by its
 // severity, and the unverified additions are counted among the author's
 // blocking count only, so the inbox's displayed count never goes negative.
@@ -123,20 +125,30 @@ func TestTallyOpenFindings_ByStanding(t *testing.T) {
 		want reviewpost.OpenFindingTally
 	}{
 		{
-			name: "coverage findings at every severity, rubric or not, count nowhere",
+			name: "low coverage findings, rubric or not, count nowhere",
 			rows: []reviewpost.StoredFinding{
 				with(stored("a", reviewpost.FindingStatusOpen, review.RiskLevelLow, "", ""), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
-				with(stored("b", reviewpost.FindingStatusOpen, review.RiskLevelMedium, "", ""), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage; f.SeverityRubric = 1 }),
-				with(stored("c", reviewpost.FindingStatusFixRecorded, review.RiskLevelHigh, "", ""), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
+				with(stored("b", reviewpost.FindingStatusOpen, review.RiskLevelLow, "", ""), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage; f.SeverityRubric = 1 }),
+				with(stored("c", reviewpost.FindingStatusFixRecorded, review.RiskLevelLow, "", ""), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
 			},
 			want: reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true}},
 		},
 		{
-			name: "an unverified coverage addition is not an unverified addition of the count",
+			name: "coverage findings rated above low, or unrecognized, count like any other",
 			rows: []reviewpost.StoredFinding{
-				with(stored("a", reviewpost.FindingStatusOpen, review.RiskLevelHigh, reviewpost.FindingSourceCounterReview, reviewpost.AdditionNotFound), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
+				with(stored("a", reviewpost.FindingStatusOpen, review.RiskLevelMedium, "", ""), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage; f.SeverityRubric = 1 }),
+				with(stored("b", reviewpost.FindingStatusFixRecorded, review.RiskLevelHigh, "", ""), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
+				with(stored("c", reviewpost.FindingStatusOpen, "critical", "", ""), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
 			},
-			want: reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true}},
+			want: reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, High: 2, Medium: 1}},
+		},
+		{
+			name: "an unverified low coverage addition is not an unverified addition of the count; a high one is",
+			rows: []reviewpost.StoredFinding{
+				with(stored("a", reviewpost.FindingStatusOpen, review.RiskLevelLow, reviewpost.FindingSourceCounterReview, reviewpost.AdditionNotFound), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
+				with(stored("b", reviewpost.FindingStatusOpen, review.RiskLevelHigh, reviewpost.FindingSourceCounterReview, reviewpost.AdditionNotFound), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
+			},
+			want: reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, High: 1}, UnverifiedAdditions: 1},
 		},
 		{
 			name: "could-not-read findings count apart, by severity, an unverified one not among the additions",
@@ -197,7 +209,7 @@ func TestBuildFindingsView(t *testing.T) {
 	reportedRebutted := reviewpost.Finding{IdentityHash: "r2", Severity: review.RiskLevelHigh, FilePath: "b.go", Description: "reported, rebutted earlier"}
 	reportedFixOpen := reviewpost.Finding{IdentityHash: "r3", Severity: review.RiskLevelMedium, FilePath: "c.go", Description: "reported, fix open"}
 	coverage := reviewpost.SentinelKindCoverage
-	reportedCoverage := reviewpost.Finding{IdentityHash: "r4", SentinelKind: &coverage, Severity: review.RiskLevelMedium, FilePath: "d_test.go", Description: "a test that may help"}
+	reportedCoverage := reviewpost.Finding{IdentityHash: "r4", SentinelKind: &coverage, Severity: review.RiskLevelLow, FilePath: "d_test.go", Description: "a test that may help"}
 	notRead := &reviewpost.CouldNotRead{Kind: reviewpost.CouldNotReadDependencySource, Reference: "example.com/lib@v1.2.0"}
 	reportedNotRead := reviewpost.Finding{IdentityHash: "r5", Severity: review.RiskLevelHigh, FilePath: "e.go", Description: "rests on a dependency", CouldNotRead: notRead}
 	reportedOptional := reviewpost.Finding{IdentityHash: "r6", Severity: review.RiskLevelLow, FilePath: "f.go", Description: "an optional nit"}
