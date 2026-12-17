@@ -21,6 +21,83 @@ body,
   height: 100%;
 }
 
+/* Native controls (a select's own menu, a text field, a scrollbar) drawn
+   in the theme in force, keyed on the same four states as tokens.css. */
+:root {
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+  }
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+/* A native check box drawn as the mockups' .cb draws one (decision 65): an
+   unchecked box is only an empty box on a --line-strong edge, a checked one
+   the accent with its mark, and disabled is the dashed edge with --muted
+   words, checked or not, never the accent. */
+input[type='checkbox'] {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 3px;
+  background: transparent;
+  display: inline-grid;
+  place-content: center;
+  vertical-align: -2px;
+  font: 700 9px/1 var(--sans);
+  color: var(--on-accent);
+  cursor: pointer;
+}
+input[type='checkbox']:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+input[type='checkbox']:checked::before {
+  content: '✓';
+}
+input[type='checkbox']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+input[type='checkbox']:disabled {
+  border-style: dashed;
+  cursor: default;
+}
+input[type='checkbox']:checked:disabled {
+  background: transparent;
+  border-color: var(--line-strong);
+  color: var(--muted);
+}
+label:has(> input[type='checkbox']:disabled) {
+  color: var(--muted);
+}
+
+/* A native field no view styles (a bare textarea, input or select) takes
+   the field level, ink words and a --line-strong edge, as the mockups'
+   .inp does, rather than the browser's own grey; disabled, the dashed edge
+   and --muted words. Zero specificity: any class wins. */
+:where(textarea, select, input:not([type='checkbox'], [type='file'], [type='hidden'])) {
+  background-color: var(--field);
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+:where(textarea, input)::placeholder {
+  color: var(--muted);
+}
+:where(textarea, select, input:not([type='checkbox'], [type='file'], [type='hidden'])):disabled {
+  color: var(--muted);
+  background-color: transparent;
+  border-style: dashed;
+}
+
 body {
   margin: 0;
   background: var(--ground);
@@ -37,14 +114,15 @@ body {
   font-size: var(--text-2xs);
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--muted);
   margin: 0 0 var(--space-5);
 }
 
-/* docs/design/mockups.html .tab / .tab.active */
+/* docs/design/mockups.html .tab / .tab.active: the selected one is told by
+   --ink words and an accent edge, never an accent fill (decision 65) */
 .pill-button {
   border: 1px solid var(--line-strong);
-  background: var(--surface);
+  background: var(--field);
   color: var(--muted);
   border-radius: var(--radius-pill);
   padding: var(--space-3) var(--space-8);
@@ -55,8 +133,8 @@ body {
 }
 
 .pill-button:hover {
-  color: var(--accent);
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--hover-ring);
 }
 
 .pill-button:focus-visible {
@@ -65,9 +143,14 @@ body {
 }
 
 .pill-button[aria-pressed='true'] {
-  background: var(--accent);
+  color: var(--ink);
   border-color: var(--accent);
-  color: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.pill-button[aria-pressed='true']:hover {
+  box-shadow:
+    inset 0 0 0 1px var(--accent),
+    0 0 0 3px var(--hover-ring);
 }
 
 /* Bootstrap-only app shell -- a placeholder header/body wrapper, not one of
@@ -88,7 +171,7 @@ body {
   justify-content: space-between;
   padding: var(--space-6) var(--space-9);
   border-bottom: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--ground);
 }
 
 /* The logo (components/brand/NarviLogo.tsx), here and on the sign-in
