@@ -29,9 +29,9 @@ import (
 // posted as the next recorded set, which recorded mode then replays. This
 // file is the frame around an executor: the request and its refusals, the
 // meter and the stop, the credential scan, the set's live block and the
-// report. This build registers no executor (cmd/narvi-eval's
-// liveExecutors), so the command refuses every runtime after validating
-// the request.
+// report. cmd/narvi-eval's liveExecutors names the executors a build
+// holds; liveimport.go takes the set a workflow run wrote into the
+// repository.
 
 // LiveItem is one unit of a live run's work: one case, run once at the
 // depth the current triage gives it, with the model, effort and
@@ -106,6 +106,13 @@ var ErrRuntimeConfig = errors.New("evalbench: the case's head holds the runtime'
 // the report, when an output held a credential's bytes: that case's
 // outputs were dropped, and the run must fail.
 var ErrCredentialInOutput = errors.New("evalbench: an output of the live run held a credential; that case's outputs were dropped")
+
+// ErrExecutorFailedEveryCase is what RunLive returns, after writing the set
+// and the report, when every case it executed is not measured for
+// executor_failed: the bench failed, not the reviewer, so the run must
+// fail where a person sees it, while a run that measured some case, or
+// stopped, does not.
+var ErrExecutorFailedEveryCase = errors.New("evalbench: the executor failed on every case the live run executed, a failure of the bench, not of the reviewer")
 
 // LiveRunID names the workflow run a live run is: given, RunLive writes
 // the set; absent, it writes the report only, so a local run produces
@@ -329,6 +336,9 @@ type liveOutcome struct {
 	notes       map[string]string
 	deadline    bool
 	credential  bool
+	// executed counts the items the executor ran, failed those of them
+	// not measured for executor_failed.
+	executed, failed int
 }
 
 // executeLive runs the items one at a time. An item starts only while the
@@ -363,6 +373,7 @@ func executeLive(ctx context.Context, req liveRequest, lm *liveMeter) (liveOutco
 		caseCtx, cancelCase := context.WithTimeout(runCtx, req.opts.CaseDeadline)
 		lm.arm(cancelCase)
 		exec, execErr := req.executor.Execute(caseCtx, item, lm)
+		out.executed++
 		caseErr := caseCtx.Err()
 		charged := lm.disarm()
 		cancelCase()
@@ -396,6 +407,7 @@ func executeLive(ctx context.Context, req liveRequest, lm *liveMeter) (liveOutco
 			out.notes[id] = liveNote(errText)
 		case !started:
 			out.notMeasured[id] = evallive.ReasonExecutorFailed
+			out.failed++
 			switch {
 			case caseDeadline && (execErr == nil || errors.Is(execErr, context.DeadlineExceeded)):
 				out.notes[id] = "no model step before the case deadline"
@@ -412,6 +424,7 @@ func executeLive(ctx context.Context, req liveRequest, lm *liveMeter) (liveOutco
 			out.runs = append(out.runs, liveRun(item, exec))
 		case execErr != nil && exec.Verdict == nil:
 			out.notMeasured[id] = evallive.ReasonExecutorFailed
+			out.failed++
 			out.notes[id] = liveNote("after its first model step, with no verdict posted: " + errText)
 		default:
 			if execErr != nil {
@@ -497,7 +510,8 @@ func jsonStrings(raw []byte) [][]byte {
 // and only then writes the set into Out/recorded, when opts.Run names the
 // workflow run, and the report to Out/report.md. A credential in the
 // report writes neither; one in an output drops that case's outputs and
-// returns ErrCredentialInOutput after both are written.
+// returns ErrCredentialInOutput after both are written, as an executor
+// that failed on every case it ran returns ErrExecutorFailedEveryCase.
 func RunLive(ctx context.Context, opts LiveOptions) (LiveResult, error) {
 	req, err := prepareLive(opts)
 	if err != nil {
@@ -536,7 +550,7 @@ func RunLive(ctx context.Context, opts LiveOptions) (LiveResult, error) {
 	sort.Slice(live.NotMeasured, func(i, j int) bool { return live.NotMeasured[i].CaseID < live.NotMeasured[j].CaseID })
 	set := RecordedSet{Source: SourceLive, Stamp: req.current.Stamp, Runs: outcome.runs, Live: live}
 
-	dir, setDir := filepath.Join(opts.Out, "recorded"), ""
+	dir, setDir := filepath.Join(opts.Out, liveSetDir), ""
 	if r := opts.Run; r != nil {
 		live.RunID, live.RunAttempt, live.HeadSHA = r.ID, r.Attempt, r.HeadSHA
 		if err := CheckLiveCoverage(set, req.cases); err != nil {
@@ -567,10 +581,14 @@ func RunLive(ctx context.Context, opts LiveOptions) (LiveResult, error) {
 		return LiveResult{}, fmt.Errorf("evalbench: write the report: %w", err)
 	}
 	result := LiveResult{Result: res, Report: report, SetWritten: setDir != ""}
+	var errs []error
 	if outcome.credential {
-		return result, ErrCredentialInOutput
+		errs = append(errs, ErrCredentialInOutput)
 	}
-	return result, nil
+	if outcome.executed > 0 && outcome.failed == outcome.executed {
+		errs = append(errs, ErrExecutorFailedEveryCase)
+	}
+	return result, errors.Join(errs...)
 }
 
 // RequirePricedTarget refuses a target naming a model its runtime's
