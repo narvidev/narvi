@@ -55,7 +55,7 @@ func TestStanding(t *testing.T) {
 							switch {
 							case !st.open:
 								want = reviewpost.StandingResolved
-							case k.kind != nil && *k.kind == coverage && sev == review.RiskLevelLow:
+							case k.kind != nil && *k.kind == coverage && sev == review.RiskLevelLow && !sticky:
 								want = reviewpost.StandingSuggestion
 							case field != nil:
 								want = reviewpost.StandingCouldNotRead
@@ -102,6 +102,8 @@ func TestStanding_Precedence(t *testing.T) {
 			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelHigh}, Status: reviewpost.FindingStatusOpen}, reviewpost.StandingBlocking},
 		{"a medium coverage finding blocks, even rated under the rubric",
 			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelMedium}, Status: reviewpost.FindingStatusOpen, SeverityRubric: 1}, reviewpost.StandingBlocking},
+		{"a coverage finding rated low after a rubric-rated publication rated it higher blocks: sticky, whatever the kind",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelLow}, Status: reviewpost.FindingStatusOpen, SeverityRubric: 1, RubricBlocking: true}, reviewpost.StandingBlocking},
 		{"a coverage finding of an unrecognized severity blocks",
 			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: "LOW"}, Status: reviewpost.FindingStatusOpen}, reviewpost.StandingBlocking},
 		{"a rubric-rated low naming what was not read holds for a person",
@@ -126,5 +128,32 @@ func TestStanding_Precedence(t *testing.T) {
 				t.Errorf("Standing() = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestRatedBlockingUnderRubric pins what one publication contributes to the
+// sticky flag (§26.1): only a publication rated under the rubric, at any
+// severity but low (an unrecognized one included), rates a finding
+// blocking; a publication before the rubric never does.
+func TestRatedBlockingUnderRubric(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		severity review.RiskLevel
+		rubric   int
+		want     bool
+	}{
+		{review.RiskLevelLow, 1, false},
+		{review.RiskLevelMedium, 1, true},
+		{review.RiskLevelHigh, 1, true},
+		{"critical", 1, true},
+		{review.RiskLevelHigh, 2, true},
+		{review.RiskLevelLow, 2, false},
+		{review.RiskLevelHigh, 0, false},
+		{review.RiskLevelMedium, 0, false},
+		{review.RiskLevelLow, 0, false},
+	} {
+		if got := reviewpost.RatedBlockingUnderRubric(tc.severity, tc.rubric); got != tc.want {
+			t.Errorf("RatedBlockingUnderRubric(%q, %d) = %v, want %v", tc.severity, tc.rubric, got, tc.want)
+		}
 	}
 }

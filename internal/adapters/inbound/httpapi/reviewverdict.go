@@ -594,10 +594,14 @@ func PostReviewVerdict(
 		// existed did not, and only its findings may arrive without one
 		// (reviewpost.ErrInvalidFindingSource) -- read from the turn the
 		// request was attributed to, never from the payload, like
-		// reviewDepth.
+		// reviewDepth. The severity-rubric version (§26.1) is read off both
+		// the dispatched turn's prompt and the attributed one's
+		// (turnSeverityRubric): a follow-up posts the severities a reminded
+		// review already fixed.
 		input := verdictwire.ToVerdictInput(req, verdictwire.ServerFacts{
 			ReviewDepth:      reviewDepth,
 			SourceInstructed: dispatchedTurn.Prompt != nil && review.PromptInstructsFindingSource(*dispatchedTurn.Prompt),
+			SeverityRubric:   turnSeverityRubric(dispatchedTurn, attributed),
 		})
 
 		// (§26.4/§7.1, extended by §26.6's amendment): post-hoc sub-task
@@ -872,6 +876,11 @@ func PostReviewVerdict(
 				ReportedSource: nonEmptyColumn(string(f.Source)),
 				AdditionCheck:  nonEmptyColumn(string(f.AdditionCheck)),
 				LiveReported:   !deliveredShadow,
+				// §26.1: the rubric this publication was rated under,
+				// and whether it rates the finding blocking under it
+				// (ORed in by the upsert, never cleared: sticky).
+				SeverityRubric: int32(input.SeverityRubric),
+				RubricBlocking: reviewpost.RatedBlockingUnderRubric(f.Severity, input.SeverityRubric),
 			}); upsertErr != nil {
 				logger.Error("httpapi: review-verdict: upsert review finding failed", "error", upsertErr)
 				writeError(w, http.StatusInternalServerError, "internal error")
@@ -1199,6 +1208,22 @@ func resolveAttributedTurn(ctx context.Context, turns *postgres.TurnStore, sessi
 		return sqlcgen.Turn{}, errAttributedTurnUnknown
 	}
 	return reminded, nil
+}
+
+// turnSeverityRubric is the severity-rubric version a verdict's findings
+// are published at (§26.1): the lower of the versions the dispatched turn's
+// stored prompt and the attributed turn's carried
+// (review.PromptSeverityRubricVersion), and 0 when either prompt is not
+// stored. For an ordinary verdict the two turns are one. For a follow-up's
+// (§36.2), the severities were fixed by the reminded review, which the
+// follow-up tells not to review again: a review rendered before the rubric
+// publishes at 0, whose low severities keep blocking, even though the
+// follow-up's own prompt carries the rubric.
+func turnSeverityRubric(dispatched, attributed sqlcgen.Turn) int {
+	if dispatched.Prompt == nil || attributed.Prompt == nil {
+		return 0
+	}
+	return min(review.PromptSeverityRubricVersion(*dispatched.Prompt), review.PromptSeverityRubricVersion(*attributed.Prompt))
 }
 
 type subTaskStartPayload struct {

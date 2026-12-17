@@ -222,3 +222,61 @@ func countVerdictRows(ctx context.Context, t *testing.T, rig testRig, sessionID 
 	}
 	return n
 }
+
+// TestPostReviewVerdict_FollowUp_SeverityRubricIsTheRemindedReviews proves
+// where a follow-up's findings take their severity-rubric version (§26.1):
+// the follow-up's own prompt always carries the rubric, but the severities
+// were fixed by the reminded review, so the lower of the two prompts'
+// versions is recorded, and 0 when either prompt is not stored. A low
+// finding a review rendered before the rubric rated keeps blocking; one a
+// rubric-rated review rated is optional.
+func TestPostReviewVerdict_FollowUp_SeverityRubricIsTheRemindedReviews(t *testing.T) {
+	current := review.RenderTurnPrompt("Review this pull request.", review.PreFetchedContext{})
+	before := "Review this pull request. (an instruction rendered before the severity rubric)"
+	for i, tc := range []struct {
+		name           string
+		remindedPrompt *string
+		followUpPrompt *string
+		wantRubric     int32
+		wantShippable  restdtos.PostReviewVerdictResponseShippable
+	}{
+		{"reminded review rendered before the rubric", &before, ptrString(review.RenderVerdictReminderPrompt(false)), 0, restdtos.PostReviewVerdictResponseShippableNeedsHuman},
+		{"reminded review rendered with the rubric", &current, ptrString(review.RenderVerdictReminderPrompt(false)), 1, restdtos.PostReviewVerdictResponseShippableAuto},
+		{"reminded review's prompt not stored", nil, ptrString(review.RenderVerdictReminderPrompt(false)), 0, restdtos.PostReviewVerdictResponseShippableNeedsHuman},
+		{"follow-up's prompt not stored", &current, nil, 0, restdtos.PostReviewVerdictResponseShippableNeedsHuman},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newTestRig(t)
+			ctx := context.Background()
+			repoFullName := "acme/verdict-reminder-rubric"
+			prNumber := int32(91 + i)
+			session := setupReviewSessionWithSandbox(ctx, t, rig, repoFullName, prNumber)
+			reminded, followUp := seedRemindedReview(ctx, t, rig, session.ID, "sha-reminded-rubric", false, true)
+			if _, err := rig.pool.Exec(ctx, `UPDATE turns SET prompt = $2 WHERE id = $1`, reminded.ID, tc.remindedPrompt); err != nil {
+				t.Fatalf("store the reminded review's prompt: %v", err)
+			}
+			if _, err := rig.pool.Exec(ctx, `UPDATE turns SET prompt = $2 WHERE id = $1`, followUp.ID, tc.followUpPrompt); err != nil {
+				t.Fatalf("store the follow-up's prompt: %v", err)
+			}
+
+			body := openFindingsVerdictJSON("low", "["+findingJSON("low", "internal/queue/queue.go", "Name the shutdown timeout.")+"]", "")
+			status, resp := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", followUpMessageID, body)
+			if status != http.StatusCreated {
+				t.Fatalf("status = %d, want %d", status, http.StatusCreated)
+			}
+			if resp.Shippable != tc.wantShippable {
+				t.Errorf("Shippable = %q, want %q", resp.Shippable, tc.wantShippable)
+			}
+			var rubric int32
+			if err := rig.pool.QueryRow(ctx, `SELECT severity_rubric FROM review_findings WHERE repo_full_name = $1 AND pr_number = $2`, repoFullName, prNumber).Scan(&rubric); err != nil {
+				t.Fatalf("read the finding: %v", err)
+			}
+			if rubric != tc.wantRubric {
+				t.Errorf("severity_rubric = %d, want %d", rubric, tc.wantRubric)
+			}
+		})
+	}
+}
+
+// ptrString returns a pointer to s.
+func ptrString(s string) *string { return &s }

@@ -31,7 +31,8 @@ const (
 	// nothing (the owner's decisions of 2026-12-17).
 	StandingOptional Standing = "optional"
 	// StandingSuggestion is an open coverage finding (SentinelKindCoverage)
-	// rated exactly low: a test that may help, holding nothing, and still
+	// rated exactly low, and never rated above low by a publication under
+	// the severity rubric: a test that may help, holding nothing, and still
 	// the input of the optional sentinel auto-fix (§17). A coverage finding
 	// rated anything else is not a suggestion: the reviewing model chooses
 	// the kind, and under the rubric a coverage finding is always low, so a
@@ -48,17 +49,32 @@ const (
 // severity means nothing stable, so it keeps blocking.
 const rubricRatedFrom = 1
 
+// RatedBlockingUnderRubric reports whether one publication of a finding --
+// at severity, by a turn whose prompt carried severity-rubric version
+// rubric -- rates it blocking under the rubric: rated under it, and at any
+// severity but low (an unrecognized one included, as the tally counts it
+// high). The verdict endpoint ORs it into review_findings.rubric_blocking
+// and never clears it, which is what makes blocking sticky
+// (StoredFinding.RubricBlocking): a later publication rating the same
+// finding low does not release it.
+func RatedBlockingUnderRubric(severity review.RiskLevel, rubric int) bool {
+	return rubric >= rubricRatedFrom && severity != review.RiskLevelLow
+}
+
 // Standing decides what f holds. The order is the precedence:
 //
 //   - resolved, when its status no longer blocks merge, whatever else it
 //     says: a rebutted finding holds nothing;
-//   - suggestion, for a coverage finding rated exactly low: a test gap
-//     alone never holds a pull request, and such a finding naming what the
-//     reviewer could not read is still only a suggestion. The kind is the
-//     reviewing model's choice, so it is trusted only with the one severity
-//     the rubric gives a coverage gap: a coverage finding rated medium,
-//     high or anything else falls through and is judged like any other
-//     finding, its kind opening no way out of the author's count;
+//   - suggestion, for a coverage finding rated exactly low that no
+//     rubric-rated publication ever rated higher: a test gap alone never
+//     holds a pull request, and such a finding naming what the reviewer
+//     could not read is still only a suggestion. The kind is the reviewing
+//     model's choice, so it is trusted only with the one severity the
+//     rubric gives a coverage gap, and never against the sticky flag: a
+//     coverage finding rated medium, high or anything else, or rated low
+//     after a rubric-rated publication rated it higher, falls through and
+//     is judged like any other finding, its kind opening no way out of the
+//     author's count;
 //   - could_not_read, when it names what the reviewer could not read;
 //   - optional, for a severity of exactly low, rated under the rubric, and
 //     never published at medium or high under it: a later, lower rating
@@ -68,7 +84,7 @@ func (f StoredFinding) Standing() Standing {
 	switch {
 	case !f.Status.BlocksMerge():
 		return StandingResolved
-	case f.SentinelKind != nil && *f.SentinelKind == SentinelKindCoverage && f.Severity == review.RiskLevelLow:
+	case f.SentinelKind != nil && *f.SentinelKind == SentinelKindCoverage && f.Severity == review.RiskLevelLow && !f.RubricBlocking:
 		return StandingSuggestion
 	case f.CouldNotRead != nil:
 		return StandingCouldNotRead

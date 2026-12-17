@@ -2348,6 +2348,8 @@ type ReviewFinding struct {
 	ReportedSource    *string            `json:"reported_source"`
 	AdditionCheck     *string            `json:"addition_check"`
 	LiveSeenAt        pgtype.Timestamptz `json:"live_seen_at"`
+	SeverityRubric    int32              `json:"severity_rubric"`
+	RubricBlocking    bool               `json:"rubric_blocking"`
 }
 
 type ReviewVerdict struct {

@@ -156,6 +156,16 @@ type VerdictInput struct {
 	// refuses it.
 	SourceInstructed bool
 
+	// SeverityRubric (§26.1) is the severity-rubric version the posting
+	// turn's stored prompt carried (review.PromptSeverityRubricVersion),
+	// server-computed only, never read from the payload: 0 for a turn
+	// rendered before the rubric. The verdict endpoint records it on every
+	// finding this verdict publishes (review_findings.severity_rubric), with
+	// whether that publication rates the finding blocking under the rubric
+	// (RatedBlockingUnderRubric); StoredFinding.Standing reads both. It
+	// changes no check of this package.
+	SeverityRubric int
+
 	// OpenFindings (§26.1) is the pull request's open findings by
 	// severity when this verdict is posted: every review_findings row of
 	// the pull request, this verdict's own upserted first, counted by
