@@ -132,6 +132,38 @@ func decisionInboxResultToDTO(result decisioninbox.Result) restdtos.ListDecision
 	return resp
 }
 
+// mergeCriteriaToDTO maps a merge assessment's entries onto the wire's
+// MergeCriterion, in the assessment's order: a fresh slice, never nil, so
+// a pull request with nothing unmet carries [] rather than no key.
+// subject is null except for a required check, which it names.
+func mergeCriteriaToDTO(unmet []autoapproval.UnmetCriterion) restdtos.DecisionInboxItemUnmetCriteria {
+	out := make(restdtos.DecisionInboxItemUnmetCriteria, len(unmet))
+	for i, u := range unmet {
+		out[i] = restdtos.MergeCriterion{
+			Criterion: restdtos.MergeCriterionCriterion(u.Criterion),
+			Kind:      restdtos.MergeCriterionKind(u.Kind),
+			Reason:    string(u.Reason),
+			Waived:    u.Waived,
+		}
+		if u.Subject != "" {
+			subject := u.Subject
+			out[i].Subject = &subject
+		}
+	}
+	return out
+}
+
+// mergeRefusalBody is the 409 of POST /api/decision-inbox/merge when the
+// merge criteria refuse the pull request: writeError's error text, which
+// names every unmet criterion, and the entries themselves under
+// unmetCriteria (contracts 1.52.0, MergeCriterion). Like the session
+// guard's reason key, an error body is outside the contracts'
+// compatibility policy; the element type is graded through the inbox row.
+type mergeRefusalBody struct {
+	Error         string                                  `json:"error"`
+	UnmetCriteria restdtos.DecisionInboxItemUnmetCriteria `json:"unmetCriteria"`
+}
+
 func decisionInboxItemToDTO(it decisioninbox.Item) restdtos.DecisionInboxItem {
 	dto := restdtos.DecisionInboxItem{
 		Kind:           restdtos.DecisionInboxItemKind(it.Kind),
@@ -204,6 +236,12 @@ func decisionInboxItemToDTO(it decisioninbox.Item) restdtos.DecisionInboxItem {
 		// (Item.MergeableIfRequiredChecksPass).
 		mergeableIfRequiredChecksPass := it.MergeableIfRequiredChecksPass
 		dto.MergeableIfRequiredChecksPass = &mergeableIfRequiredChecksPass
+		// unmetCriteria (§21.2) is set for every PR-shaped row, the
+		// handoff and release-cut rows included: the row's one merge
+		// assessment (Item.UnmetCriteria), [] exactly when the row is
+		// ready_to_merge, never left absent on a pull request.
+		unmetCriteria := mergeCriteriaToDTO(it.UnmetCriteria)
+		dto.UnmetCriteria = &unmetCriteria
 
 		// verdictId (finding F3, adversarial review) renders whenever this
 		// PR has a posted review verdict of record -- the id a client
@@ -471,7 +509,13 @@ func MergePullRequest(deps decisioninbox.Deps, sourceControl ports.SourceControl
 		}
 		if !revalidated.OK {
 			// The refusal names every unmet criterion
-			// (decisioninbox.RevalidateResult.Reason).
+			// (decisioninbox.RevalidateResult.Reason) and, when the merge
+			// criteria refused, lists them beside the text. A pull request
+			// no longer open or assigned was never assessed: a plain 409.
+			if len(revalidated.Assessment.Unmet) > 0 {
+				writeJSON(w, http.StatusConflict, mergeRefusalBody{Error: revalidated.Reason, UnmetCriteria: mergeCriteriaToDTO(revalidated.Assessment.Unmet)})
+				return
+			}
 			writeError(w, http.StatusConflict, revalidated.Reason)
 			return
 		}

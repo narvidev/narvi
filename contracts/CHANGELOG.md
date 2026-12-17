@@ -10,6 +10,50 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.52.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §21.2): `MergeCriterion`, one merge criterion a
+  pull request does not meet, from the server's one merge assessment:
+  `criterion` (a stable identifier: `draft`, `sentinel_fix_follow_up`,
+  `handoff`, `release_cut`, `review_decision`, `changes_requested`,
+  `platform_authored`, `open_findings`, `needs_human_label`,
+  `verdict_current`, `ci_read`, `required_checks_read`, `required_check`,
+  `ci`, `shippable`, `diff_size`, `blast_radius_read`, `sensitive_path`),
+  `kind` (`unread`, `review`, `failed`, `waiting`, `needs_person`: what
+  tells a pull request still waiting apart from one refused), `subject`
+  (the required check's name for `required_check`, null otherwise),
+  `reason` (the sentence a person reads) and `waived` (an applicable
+  acceptance lifts it). `criterion` and `kind` are open enums, listed in
+  `manifest.json`'s `openEnums`: a later criterion or kind is added
+  without a MAJOR, and a consumer shows a value it does not know by its
+  reason. A definition added grades MINOR (row 32).
+- Added: `DecisionInboxItem.unmetCriteria`, optional, an array of
+  `MergeCriterion`: every criterion the row's pull request does not meet,
+  the row's acceptance applied. Present on every pull-request row
+  (`ready_to_merge`, `needs_review`, and the handoff and release-cut rows,
+  which list that one entry), `[]` exactly when the row is
+  `ready_to_merge`, absent on every other row. Its type admits null so
+  the generated clients keep `[]` apart from an absent key; this server
+  never sends null. A property added, not required: MINOR (row 2).
+- Changed (descriptions): `ciGreen` says the list's `ci` entry tells CI
+  still running from CI that failed, reported no result or could not be
+  read; `acceptanceMergeable` and `acceptanceMergeBlockedReason` say they
+  are read from that same assessment, the reason being the first entry
+  the acceptance does not waive. Row 35, PATCH.
+
+The 409 of `POST /api/decision-inbox/merge` keeps its `error` text, which
+names every unmet criterion (`this pull request does not meet the merge
+criteria: ` and the reasons joined by `; `), and gains an `unmetCriteria`
+key beside it, an array of `MergeCriterion`, when the merge criteria
+refuse the pull request. A pull request no longer open, or no longer
+assigned to the caller, keeps a plain 409 with `error` alone. Error
+bodies are outside this bundle's compatibility policy, like the `reason`
+key of the session guard's refusal; the element type is graded through
+the inbox row. An older web ignores the key; an older server omits it,
+and a client then shows the `error` text. No route changed.
+
 ## [1.51.1]
 
 ### rest/v1/dtos.schema.json

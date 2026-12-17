@@ -860,6 +860,49 @@ func TestDecisionInboxItemRoundTrip(t *testing.T) {
 			OutboxId:            nil,
 			OutboxKind:          nil,
 			LastError:           nil,
+			// unmetCriteria (technical plan §21.2): [] exactly on a ready
+			// row, round-tripped as an empty list, never as an absent key.
+			UnmetCriteria: &restdtos.DecisionInboxItemUnmetCriteria{},
+		})
+	})
+
+	// NeedsReviewListsWhatRemains (technical plan §21.2): unmetCriteria
+	// with a required check named in its subject, CI still running, and
+	// the verdict's class an acceptance waived.
+	t.Run("NeedsReviewListsWhatRemains", func(t *testing.T) {
+		repo := "acme/widgets"
+		prNumber := 1206
+		htmlURL := "https://github.com/acme/widgets/pull/1206"
+		headSHA := "abc125"
+		ciGreen := false
+		findings := 0
+		isHandoff := false
+		hasApprovingReview := false
+		hasChangesRequested := false
+		isRelease := false
+		mergeableIfRequiredChecksPass := false
+		roundTrip(t, sch, restdtos.DecisionInboxItem{
+			Kind:                          restdtos.DecisionInboxItemKindNeedsReview,
+			Title:                         "scheduler: cap the recovery sweep",
+			EnteredQueueAt:                enteredQueueAt,
+			AgeSeconds:                    300,
+			RepoFullName:                  &repo,
+			PrNumber:                      &prNumber,
+			HtmlUrl:                       &htmlURL,
+			HeadSha:                       &headSHA,
+			ProvenanceKind:                &restdtos.DecisionInboxItemProvenanceKind{Value: "assigned_directly"},
+			CiGreen:                       &ciGreen,
+			Findings:                      &findings,
+			IsHandoff:                     &isHandoff,
+			HasApprovingReview:            &hasApprovingReview,
+			HasChangesRequested:           &hasChangesRequested,
+			IsRelease:                     &isRelease,
+			MergeableIfRequiredChecksPass: &mergeableIfRequiredChecksPass,
+			UnmetCriteria: &restdtos.DecisionInboxItemUnmetCriteria{
+				{Criterion: restdtos.MergeCriterionCriterionRequiredCheck, Kind: restdtos.MergeCriterionKindWaiting, Subject: strPtr("ci/build"), Reason: `required check "ci/build" has not reported at the current head`},
+				{Criterion: restdtos.MergeCriterionCriterionCi, Kind: restdtos.MergeCriterionKindWaiting, Reason: "CI is still running at the current head"},
+				{Criterion: restdtos.MergeCriterionCriterionShippable, Kind: restdtos.MergeCriterionKindReview, Reason: "the verdict's shippable classification is not auto", Waived: true},
+			},
 		})
 	})
 
