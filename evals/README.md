@@ -19,7 +19,9 @@ recorded results and its baselines; `cmd/narvi-eval` runs it, `internal/evalbenc
   given (no default; above zero, at most 25 USD), and stores its outputs as the next recorded set. It
   is the only source of a quality result. CI's `eval-live` workflow runs it and keeps its set as an
   artifact a person imports and commits ("Running a live run" below); run by hand, with no workflow
-  run named, it writes the report only.
+  run named, it writes the report only. No live run is made on this repository (the owner's
+  decision of 2026-12-17, `docs/DECISIONS.md`): the workflow stays dormant here, and the recorded set
+  stays the seed set.
   What a run spends is what the runtime reports, step by step; a model call a stop cuts short may
   report no step, so the provider's own usage bounds a run's spend from above.
 
@@ -88,9 +90,10 @@ a gap in turn, and the one still in the set when it was found (#83) became a rev
 
 ## The seed set
 
-Until the first live run's set is imported, `recorded/` holds a seed set (source `seed`) of
-hand-written payloads stamped `seed`, and `baselines/baseline.json` is its result. Replayed, it reads
-"not measured": it exists to prove the harness, the parsing path and the report in CI.
+`recorded/` holds a seed set (source `seed`) of hand-written payloads stamped `seed`, and
+`baselines/baseline.json` is its result. On this repository it stays the seed set, since no live run
+is made here (below). Replayed, it reads "not measured": it exists to prove the harness, the parsing
+path and the report in CI.
 `TestRunRecorded_CommittedSet`, in the required checks job, fails when a seed payload no longer
 parses or a seed reads as measured, so a contract change (a wire field, a rule of the parsing path, a
 case removed) must update the seed set in the same pull request. A live set replaces the seed set
@@ -135,11 +138,19 @@ To store a run's result as a baseline: `go run ./cmd/narvi-eval recorded -write-
 
 ## Running a live run
 
+**Not on this repository.** No live run is made here, and neither key below is kept as its secret
+(the owner's decision of 2026-12-17, `docs/DECISIONS.md`): this is the project's repository, not a
+deployment's, and the project holds no provider account for evaluations. The mechanism stays in the
+code, dormant: without the keys the `eval-live` workflow says so in a notice and passes, and this
+repository keeps no `eval-live` label. This section describes what a deployment that brings its own
+keys and its own copy of the workflow would run; "the repository" below is the one the workflow runs
+in.
+
 **Before the first run**, the repository needs the CI secrets `LIVE_ANTHROPIC_API_KEY` and
 `LIVE_OPENAI_API_KEY` (the ones `pi-live` uses): `target.json` names a model of each provider, and the
 executor refuses a run missing a key. Without both, the workflow says so in a notice and passes.
 
-**Starting it.** Add the `eval-live` label to an open pull request whose branch is in this
+**Starting it.** Add the `eval-live` label to an open pull request whose branch is in the
 repository: the run measures its head, every case, at the default ceiling of 10 USD. A fork's pull
 request never runs it, labelled or not, nor does a closed one, and it never runs on
 `pull_request_target`. To run again, remove the label and add
@@ -162,7 +173,7 @@ before the last cases in id order: give the first full run 25 USD.
 nothing, each key under the name it reads. The job holds `contents: read` and no GitHub token in any
 step, and the checkout keeps no credential. Each case runs read-only (below). Before anything is
 written, every verdict, pass output, executor error and the report are scanned for both keys: a hit
-drops that case's outputs and fails the job. The repository is public, so its artifact is too.
+drops that case's outputs and fails the job. A public repository's artifact is public too.
 
 **What it leaves.** The report, on the job's summary; and the directory the run wrote (the set under
 `recorded/` and `report.md`) as the artifact `eval-live-set`, kept 90 days (a re-run replaces it). It
@@ -184,12 +195,15 @@ It reads GitHub's record of the run and downloads its artifact from the reposito
 the label, on the commit the set names), the set's stamp equals the current values, and the set holds
 exactly a recorded set's files; it copies them byte for byte. Commit `recorded/` into that pull
 request, and, when you accept the result, the baseline written from it:
-`go run ./cmd/narvi-eval recorded -write-baseline evals/baselines/baseline.json`.
+`go run ./cmd/narvi-eval recorded -write-baseline evals/baselines/baseline.json`. In a copy whose
+`go.mod` still names this repository, the target reads this repository, where no run exists: there,
+run the target's two `gh` calls against the copy by hand, then `narvi-eval live import` with `-repo`
+naming the copy.
 
 **Its provenance.** When a pull request changes `recorded/`, CI's `eval-recorded` job asks
 `narvi-eval live run-id` whether the set is live and which run produced it, reading the set as the
 replay does (a set that does not load fails the step). For a live set it reads GitHub's record of that
-run and downloads its artifact from this repository (the job's `actions: read`), and `narvi-eval live
+run and downloads its artifact from the job's repository (its `actions: read`), and `narvi-eval live
 verify` fails unless the run vouches for the set as the import checks it and the committed files are
 the artifact's, byte for byte, no file more or less. The check is advisory, like the job, until the
 bench becomes blocking.
