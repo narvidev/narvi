@@ -10787,10 +10787,11 @@ after it specify; (b), the bounded wait for a session to settle; and (c), the re
 the pull requests the session produced, and each one's verdict with its freshness or its absence --
 each specified under its own heading below. A client that polls hard gets rate-limited into looking broken, and a
 client that reads the wrong field sees a busy session as idle. `sessions.status` is that wrong field
-for "what is it doing now": it is re-derived only when a turn reaches a terminal state (§3.1's
-derivation, run by the session actor on completion, deadline, abandon and the terminal-grace
-re-derive), never when a turn is created or dispatched. So a session's first turn runs its whole life
-under `created`, and a follow-up turn is queued and runs under whatever the last derivation left —
+for "what is it doing now": it is re-derived only when a turn reaches a terminal state or a sandbox's
+terminal grace expires (§3.1's derivation, run by the session actor on completion, deadline, abandon
+and the terminal-grace re-derive), never when a turn is created or dispatched. So a session's first
+turn runs under `created`, or under `active` once a terminal-grace re-derive has run while it is
+open, and a follow-up turn is queued and runs under whatever the last derivation left —
 `active` when another turn was still open as the previous one ended, otherwise that turn's
 `completed`, `failed` or `cancelled` — and `narvi_get_session`, which returns the row, does not show
 that work. Writing `active` on enqueue and
