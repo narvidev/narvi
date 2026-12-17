@@ -1382,7 +1382,7 @@ exists once too: `reviewfreshness.ReadLive` reads the facts the comparison needs
 tip, the ancestor link's, and whether each moved only forward) for the merge path's revalidation, for a
 session's result (§43.20, row 182), which also reads the pull request itself live, as the auto-merge worker
 does, and runs the merge path's own probe on it, and for the decision inbox's read model (`decisioninbox`'s
-`computeRealEligibility`, row 220), so a change to `ReadLive` reaches all three. The inbox hands it its TTL
+`computeRealEligibility` then, `assessRow` since row 242, row 220), so a change to `ReadLive` reaches all three. The inbox hands it its TTL
 cache's view of the two calls (`SCMCache.FreshnessReads`), so a list read stays cached (§16.2) while the
 merge path reads live. Outside the cache's own read methods no code in `decisioninbox` names either call,
 as a call or a method value, which two structural tests pin by name within the package
@@ -11468,7 +11468,7 @@ callers in row 220, handing it the cache's view of the calls (§21.1b). That ref
 decision-inbox, auto-merge and merge-endpoint test passes, by name, before and after it. `TestCheckFreshness_EquivalentToEligibilityPrefix` runs every input of the
 eligibility tables, and an exhaustive product of the freshness fields, through both, and two structural
 tests pin that the engine (`assessEngine`) compares no freshness field itself and that `revalidateCore` makes no
-base or ancestry call of its own (row 220 pins `computeRealEligibility` the same way).
+base or ancestry call of its own (row 220 pins the read model's `assessRow` the same way).
 
 A push that moves the pull request's head after the verdict -- never the review session's own, which
 never pushes -- is visible here before its `synchronize` arms anything: the result reads the live head,

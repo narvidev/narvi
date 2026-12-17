@@ -31,6 +31,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
+	"github.com/narvidev/narvi/internal/domain/autoapproval"
 	domainautomerge "github.com/narvidev/narvi/internal/domain/automerge"
 	domainautonomy "github.com/narvidev/narvi/internal/domain/autonomy"
 	domainplatformswitch "github.com/narvidev/narvi/internal/domain/platformswitch"
@@ -293,16 +294,20 @@ func (w *Worker) mergeCandidate(ctx context.Context, requiredChecks *decisioninb
 	// MergePR-failure streak back to zero on every tick, so
 	// domainautomerge.MaxAuthFailures could never actually be reached.
 	// Only a genuinely successful MergePR (below) resets either streak.
-	ok, headSHA, reason, viaAcceptance, acceptanceID, err := decisioninbox.RevalidateForAutoMerge(ctx, w.deps.DecisionInbox, w.deps.SourceControl, requiredChecks, repoFullName, prNumber, w.deps.Outbound.BotToken())
+	revalidated, err := decisioninbox.RevalidateForAutoMerge(ctx, w.deps.DecisionInbox, w.deps.SourceControl, requiredChecks, repoFullName, prNumber, w.deps.Outbound.BotToken())
 	if err != nil {
 		w.recordAuthOutcome(ctx, repoFullName, err, now, reservation)
 		logger.Error("automerge: revalidate for auto-merge failed", "error", err, "repo_full_name", repoFullName, "pr_number", prNumber)
 		return false
 	}
-	if !ok {
-		logger.Info("automerge: candidate no longer eligible", "repo_full_name", repoFullName, "pr_number", prNumber, "reason", reason)
+	if !revalidated.OK {
+		// One line per refused candidate, naming every unmet criterion
+		// (§21.2); reason keeps the joined text. Counting refusals is the
+		// guard counters' job, not this line's.
+		logger.Info("automerge: candidate no longer eligible", "repo_full_name", repoFullName, "pr_number", prNumber, "unmet_criteria", unmetCriteriaLog(revalidated.Assessment), "reason", revalidated.Reason)
 		return false
 	}
+	headSHA, viaAcceptance, acceptanceID := revalidated.HeadSHA, revalidated.ViaAcceptance, revalidated.AcceptanceID
 
 	owner, repo, splitOK := reposource.SplitFullName(repoFullName)
 	if !splitOK {
@@ -446,4 +451,19 @@ func (w *Worker) recordAuthOutcome(ctx context.Context, repoFullName string, err
 	}); auditErr != nil {
 		logger.Error("automerge: record audit log for auth dead-letter failed", "error", auditErr, "repo_full_name", target)
 	}
+}
+
+// unmetCriteriaLog is a refused candidate's list for its log line: each
+// entry's criterion and kind, and the check's name for a required check.
+// The worker honours no acceptance, so no entry is ever waived here.
+func unmetCriteriaLog(assessment autoapproval.MergeAssessment) []map[string]string {
+	out := make([]map[string]string, 0, len(assessment.Unmet))
+	for _, u := range assessment.Unmet {
+		entry := map[string]string{"criterion": string(u.Criterion), "kind": string(u.Kind)}
+		if u.Subject != "" {
+			entry["subject"] = u.Subject
+		}
+		out = append(out, entry)
+	}
+	return out
 }

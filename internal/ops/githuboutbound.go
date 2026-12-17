@@ -265,7 +265,7 @@ var GitHubOutboundSites = []GitHubOutboundSite{
 	{File: "internal/adapters/inbound/httpapi/reviewretrigger.go", Class: SiteReadsSwitch, ReadIn: "RetriggerReview", Reason: "the re-review button's prefetch"},
 	{File: "internal/adapters/inbound/httpapi/reviewverdict.go", Class: SiteReadsSwitch, ReadIn: "PostReviewVerdict", Reason: "the verdict tool's diff read for anchoring"},
 	{
-		File: "internal/app/decisioninbox/aggregate.go", Class: SiteReadsSwitch, ReadIn: "Build", Reached: []string{"computeRealEligibility"},
+		File: "internal/app/decisioninbox/aggregate.go", Class: SiteReadsSwitch, ReadIn: "Build", Reached: []string{"assessRow"},
 		Reason: "the decision inbox reads the switch once per load and reads required checks per row with what it read",
 	},
 }

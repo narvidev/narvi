@@ -582,7 +582,7 @@ const (
 // so the two can never disagree on eligibility or on which criterion
 // refuses first.
 func ComputeEligible(in EligibilityInput, cfg EligibilityConfig) (eligible bool, reason Reason) {
-	eligible, reason, _ = legacyAnswer(assessEngine(in, ReasonNone, cfg, false))
+	eligible, reason, _ = legacyAnswer(assessEngine(in, ReasonNone, ReasonNone, cfg, false))
 	return eligible, reason
 }
 
@@ -623,7 +623,7 @@ func ComputeEligible(in EligibilityInput, cfg EligibilityConfig) (eligible bool,
 // outcome recording) tell "the engine's own judgment stood" apart from
 // "a human's acceptance is what actually let this merge happen".
 func ComputeEligibleWithAcceptance(in EligibilityInput, cfg EligibilityConfig, accepted bool) (eligible bool, reason Reason, viaAcceptance bool) {
-	return legacyAnswer(assessEngine(in, ReasonNone, cfg, accepted))
+	return legacyAnswer(assessEngine(in, ReasonNone, ReasonNone, cfg, accepted))
 }
 
 // touchesSensitivePath reports whether ANY tag in blastRadius also

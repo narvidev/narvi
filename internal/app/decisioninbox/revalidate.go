@@ -10,6 +10,7 @@ import (
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/autoapproval"
 	"github.com/narvidev/narvi/internal/domain/reposource"
+	"github.com/narvidev/narvi/internal/domain/reviewverdict"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -52,29 +53,12 @@ import (
 // "not blocking", so the caller (httpapi's MergePullRequest) surfaces a
 // 500 and the merge simply does not proceed.
 //
-// ok=true only when every check passes, in which case headSHA is the
-// PR's own CURRENT head SHA -- the caller passes this straight through to
-// MergePR as its own optimistic-concurrency guard (ports.MergePRSpec.
-// HeadSHA), so a push landing between this revalidation and the actual
-// merge call fails loudly (a 409 from GitHub itself) rather than silently
-// merging code nobody just re-checked. ok=false's own reason is a short,
-// human-readable explanation suitable for a 409 response body.
-//
-// viaAcceptance/acceptanceID (finding F1, adversarial review) report
-// whether ok=true was reached ONLY because an applicable acceptance
-// waived a human-judgment criterion the engine itself would have
-// refused on -- see revalidateCore's own doc comment for the full "why"
-// this must never be discarded: a merge this is true for is not evidence
-// the engine's own judgment stood, and the caller (httpapi.
-// MergePullRequest) must record it as a DIFFERENT outcome than a clean
-// auto-approval, never fold it into RecordConfirmed's own "confirmed"
-// bucket. Both are the zero value (false, "") whenever ok=false, and
-// acceptanceID is "" whenever viaAcceptance is false -- a caller must
-// never read acceptanceID without first checking viaAcceptance.
-func RevalidateForMerge(ctx context.Context, deps Deps, sourceControl ports.SourceControl, actorGitHubID, repoFullName string, prNumber int, token string) (ok bool, headSHA string, reason string, viaAcceptance bool, acceptanceID string, err error) {
+// The answer is a RevalidateResult (see its doc comment): OK with the
+// head to merge, or a refusal naming every unmet criterion.
+func RevalidateForMerge(ctx context.Context, deps Deps, sourceControl ports.SourceControl, actorGitHubID, repoFullName string, prNumber int, token string) (RevalidateResult, error) {
 	prs, truncated, err := sourceControl.ListOpenPRsForUser(ctx, ports.ListOpenPRsForUserSpec{GitHubExternalID: actorGitHubID, Token: token})
 	if err != nil {
-		return false, "", "", false, "", err
+		return RevalidateResult{}, err
 	}
 
 	var target *ports.OpenPR
@@ -94,9 +78,11 @@ func RevalidateForMerge(ctx context.Context, deps Deps, sourceControl ports.Sour
 			// false-confident 409 that could discourage a legitimate
 			// retry. Fails as an error (500, prompting a retry) instead
 			// of a confident domain "no".
-			return false, "", "", false, "", fmt.Errorf("decisioninbox: revalidate for merge: could not confirm this pull request's current state (a degraded/partial GitHub read) -- please retry")
+			return RevalidateResult{}, fmt.Errorf("decisioninbox: revalidate for merge: could not confirm this pull request's current state (a degraded/partial GitHub read) -- please retry")
 		}
-		return false, "", "this pull request is no longer open, or no longer assigned to you", false, "", nil
+		// The one refusal made outside the merge assessment: there is no
+		// pull request left to assess.
+		return RevalidateResult{Reason: "this pull request is no longer open, or no longer assigned to you"}, nil
 	}
 
 	return revalidateCore(ctx, deps, sourceControl, nil, token, repoFullName, prNumber, *target, true)
@@ -132,13 +118,13 @@ func RevalidateForMerge(ctx context.Context, deps Deps, sourceControl ports.Sour
 // requirements once per tick. nil reads them on every call.
 //
 // found=false (GetOpenPR's own confirmed-404 signal) is reported as a
-// plain ok=false/reason, mirroring RevalidateForMerge's own "no longer
+// plain refusal with no assessment, mirroring RevalidateForMerge's own "no longer
 // open" case above -- a PR closed/merged through some other path between
 // discovery and this call is an ordinary, expected race, never an error.
-func RevalidateForAutoMerge(ctx context.Context, deps Deps, sourceControl ports.SourceControl, memo *RequiredChecksMemo, repoFullName string, prNumber int, botToken string) (ok bool, headSHA string, reason string, viaAcceptance bool, acceptanceID string, err error) {
+func RevalidateForAutoMerge(ctx context.Context, deps Deps, sourceControl ports.SourceControl, memo *RequiredChecksMemo, repoFullName string, prNumber int, botToken string) (RevalidateResult, error) {
 	owner, repo, splitOK := reposource.SplitFullName(repoFullName)
 	if !splitOK {
-		return false, "", "", false, "", fmt.Errorf("decisioninbox: revalidate for auto-merge: repoFullName %q is not shaped owner/repo", repoFullName)
+		return RevalidateResult{}, fmt.Errorf("decisioninbox: revalidate for auto-merge: repoFullName %q is not shaped owner/repo", repoFullName)
 	}
 
 	// Bounded by platform.Timeouts.GitHubGetOpenPRTimeout (G4, fourth
@@ -155,7 +141,7 @@ func RevalidateForAutoMerge(ctx context.Context, deps Deps, sourceControl ports.
 	target, found, err := sourceControl.GetOpenPR(getPRCtx, owner, repo, prNumber, botToken)
 	cancel()
 	if err != nil {
-		return false, "", "", false, "", err
+		return RevalidateResult{}, err
 	}
 	// H3 (fifth adversarial-review round; corrected, sixth round -- the
 	// previous version of this paragraph asserted a uniform failure model
@@ -197,224 +183,175 @@ func RevalidateForAutoMerge(ctx context.Context, deps Deps, sourceControl ports.
 	// deadline is what actually fired here, not this function's own
 	// routine cleanup).
 	if errors.Is(getPRCtx.Err(), context.DeadlineExceeded) {
-		return false, "", "", false, "", fmt.Errorf("decisioninbox: revalidate for auto-merge: get open pr timed out partway through its own five-call fetch (GitHubGetOpenPRTimeout) -- refusing rather than trusting whichever sub-call was cut short: %w", context.DeadlineExceeded)
+		return RevalidateResult{}, fmt.Errorf("decisioninbox: revalidate for auto-merge: get open pr timed out partway through its own five-call fetch (GitHubGetOpenPRTimeout) -- refusing rather than trusting whichever sub-call was cut short: %w", context.DeadlineExceeded)
 	}
 	if !found {
-		return false, "", "this pull request is no longer open", false, "", nil
+		return RevalidateResult{Reason: "this pull request is no longer open"}, nil
 	}
 
 	return revalidateCore(ctx, deps, sourceControl, memo, botToken, repoFullName, prNumber, target, false)
 }
 
+// RevalidateResult is a revalidation's answer. OK is true only when the
+// pull request may merge now: every unmet criterion, if any, is waived
+// by an acceptance this path honours. HeadSHA is then the PR's own
+// CURRENT head SHA -- the caller passes it straight through to MergePR
+// as its optimistic-concurrency guard (ports.MergePRSpec.HeadSHA), so a
+// push landing between this revalidation and the merge fails loudly
+// rather than merging code nobody just re-checked.
+//
+// Otherwise Reason is the refusal's text, for a 409 body or a log line,
+// and Assessment lists every unmet criterion behind it. Assessment is
+// empty only for the one refusal made before any criterion is read: the
+// pull request no longer open, or no longer assigned to the actor.
+//
+// ViaAcceptance/AcceptanceID (finding F1, adversarial review) report
+// whether OK was reached ONLY because an applicable acceptance waived a
+// criterion the engine would have refused on: a merge this is true for
+// is not evidence the engine's own judgment stood, and the caller must
+// record it as a different outcome than a clean auto-approval (§21.2).
+// AcceptanceID is "" whenever ViaAcceptance is false.
+type RevalidateResult struct {
+	OK            bool
+	HeadSHA       string
+	Reason        string
+	Assessment    autoapproval.MergeAssessment
+	ViaAcceptance bool
+	AcceptanceID  string
+}
+
+// reasonDoesNotMeetCriteria opens every refusal the merge assessment
+// decides; the rest of the text names every unmet criterion
+// (autoapproval.MergeAssessment.Text).
+const reasonDoesNotMeetCriteria = "this pull request does not meet the merge criteria: "
+
+func refusal(assessment autoapproval.MergeAssessment) RevalidateResult {
+	return RevalidateResult{Reason: reasonDoesNotMeetCriteria + assessment.Text(), Assessment: assessment}
+}
+
+// The texts this package gives a merge criterion the domain does not
+// word itself: a live freshness read that failed, at the step it
+// failed (the Merge click names the step; the inbox's read model says
+// reasonBaseCommitUnconfirmed for any), and the inbox's requirements
+// not read with GitHub outbound off.
+const (
+	reasonBaseCommitUnconfirmed       = "this pull request's base commit could not be confirmed (a live check failed) -- try again shortly"
+	reasonBaseAncestryUnconfirmed     = "this pull request's base has changed since this verdict was produced, and whether that change was safe to tolerate could not be confirmed (a live check failed) -- try again shortly"
+	reasonAncestorChainUnconfirmed    = "this pull request's ancestor chain could not be confirmed (a live check failed) -- try again shortly"
+	reasonAncestorAncestryUnconfirmed = "this pull request's ancestor chain has changed since this verdict was produced, and whether that change was safe to tolerate could not be confirmed (a live check failed) -- try again shortly"
+
+	// reasonRequiredChecksNotRead is the read model's text for the
+	// requirements when GitHub outbound is off (aggregate.go): the inbox
+	// reads no base branch's required checks without the bot. A
+	// configuration, not a failure to retry -- worded so.
+	reasonRequiredChecksNotRead = "the checks this pull request's base branch requires are not read in the inbox while this deployment's GitHub outbound is off"
+)
+
 // revalidateCore is the SHARED body of RevalidateForMerge/
 // RevalidateForAutoMerge -- every check both functions apply to an
 // already-resolved target OpenPR, so a human-clicked confirm and a
 // machine-initiated merge can never independently drift on what "still
-// eligible to merge" means. Re-derives the EXACT SAME criteria
-// buildPROpenItem used to classify this PR as ready_to_merge in the
-// first place (§17 exclusion, not a draft, not a handoff PR, platform-
-// authored, zero open findings, the REAL §21.2 auto-approval eligibility
-// engine), PLUS HasChangesRequested -- never a
-// narrower "just check CI is still green" shortcut, since ANY of these
-// facts (a new commit landed dropping CI red, a reviewer requested
-// changes, a needs-human label applied...) could have changed since the
-// cached queue was last rendered.
+// eligible to merge" means. It gathers every fact the merge assessment
+// reads and asks autoapproval.AssessMerge once, so the refusal names
+// every unmet criterion, never only the first (§21.2).
 //
-// sourceControl/token (finding F1 (§21.1's amendment)) are threaded through from
-// whichever caller already resolved target, so this function can make
-// its OWN fresh ResolveBranchSHA call for the base-freshness check below
-// -- deliberately never target.BaseSHA (ports.OpenPR.BaseSHA's own doc
-// comment: GitHub's per-PR CACHED `base.sha` snapshot, verified to lag
-// the base branch's real tip by an unknown, sometimes month-scale
-// margin). token mirrors CurrentHeadSHA's own already-live sourcing
-// exactly: RevalidateForMerge passes the acting human's own OAuth token,
-// RevalidateForAutoMerge passes the deployment's bot token -- the SAME
-// credential each caller already used to resolve target itself.
+// The exclusions come first, each read only while none holds yet: a
+// draft, a sentinel-fix follow-up, a handoff and a release cut are not
+// code-review merge decisions, so such a pull request is refused with
+// that one entry and nothing else is read. The release cut is read here
+// as the inbox reads it (§15, owner decision 2026-12-16): a release cut
+// never merges through this path, on a click or on the worker's tick.
+//
+// Every other fact is then read without stopping at the first unmet
+// one. The one dependency kept is freshness's own: the live base and
+// ancestry reads (reviewfreshness.ReadLive) run only for a verdict that
+// is current but for its live base -- the verdict's recorded base and
+// chain standing in -- since a verdict about another commit, another
+// base branch or other rules has no base worth comparing.
+//
+// sourceControl/token are threaded through from whichever caller already
+// resolved target: RevalidateForMerge passes the acting human's own
+// OAuth token, RevalidateForAutoMerge the deployment's bot token -- the
+// SAME credential each caller used to resolve target. Live reads never
+// go through deps.SCMCache here: this is an action, and live truth is
+// what it needs.
+//
+// A store error -- the sentinel-fix exclusion, the release cut, the
+// open-findings count, the verdict, the acceptance, the eligibility
+// settings -- is returned as err, refusing the merge with a 500: none is
+// a property of the pull request, and retrying is the answer.
 //
 // honorAcceptance (finding F4, adversarial review) is the ONE thing that
 // deliberately differs between this core's two callers: true from
 // RevalidateForMerge (a human is, right now, clicking Merge), false from
 // RevalidateForAutoMerge (nobody is present). When false, this function
-// never looks up review_verdict_acceptances at all -- accepted stays
-// false unconditionally, so ComputeEligibleWithAcceptance below behaves
-// EXACTLY like plain ComputeEligible, and a PR ineligible only via a
-// waived human-judgment criterion (§21.1b: ReasonNotShippableAuto or
-// ReasonDiffTooLarge) never merges unattended on the strength of an
-// acceptance nobody re-confirmed at click time. Every OTHER check in
-// this function is unaffected by honorAcceptance and stays byte-for-byte
-// identical between the two callers, preserving this function's own
-// "never independently drift" property for everything acceptance does
-// NOT touch.
-//
-// viaAcceptance/acceptanceID (finding F1, adversarial review) are the
-// third and fourth return values ComputeEligibleWithAcceptance's own
-// doc comment names -- forwarded here, never discarded with `_`, so a
-// caller (httpapi.MergePullRequest, internal/app/automerge's own worker)
-// can tell "the engine's own judgment stood" apart from "this merged
-// only because a human's acceptance waived a refusal" and record the
-// SAME outcome the contradiction-rate read model was calibrated to
-// never blur (§21.2). Both are the zero value whenever ok=false or
-// honorAcceptance=false, since neither caller needs them in either case.
-// The refusal-reason strings below are each defined ONCE and shared by
-// every site that must describe the SAME underlying fact to a human --
-// revalidateCore's own return values immediately below, AND
-// buildPROpenItem's AcceptanceMergeBlockedReason assignments
-// (aggregate.go), which describe what these SAME mandatory criteria
-// found on a given row WITHOUT re-running revalidateCore itself (T6,
-// round 4, adversarial review). Round-5 finding V3: these used to be six
-// independent, hand-typed string literals in aggregate.go -- one
-// (reasonReviewDecisionDegraded) had ALREADY drifted from this file's
-// own copy, silently dropping its trailing clause, exactly the kind of
-// paraphrase a maintainer changing the wording here has no way to
-// notice. A single definition makes that drift structurally impossible
-// rather than merely commented against. The criteria the merge
-// assessment also lists take their sentence from it
-// (autoapproval.AssessMerge), so its list and these refusals never
-// differ either.
-const (
-	reasonHandoffItem            = string(autoapproval.ReasonHandoff)
-	reasonReviewDecisionDegraded = string(autoapproval.ReasonReviewDecisionUnread)
-	reasonChangesRequested       = string(autoapproval.ReasonChangesRequested)
-	reasonNotPlatformAuthored    = string(autoapproval.ReasonNotPlatformAuthored)
-	reasonOpenFinding            = string(autoapproval.ReasonOpenFinding)
-	reasonBaseCommitUnconfirmed  = "this pull request's base commit could not be confirmed (a live check failed) -- try again shortly"
-
-	// reasonRequiredChecksNotRead is the read model's acceptance readout
-	// when GitHub outbound is off (aggregate.go): the inbox reads no base
-	// branch's required checks without the bot, so it cannot show the row
-	// as mergeable. A configuration, not a failure to retry -- worded so.
-	reasonRequiredChecksNotRead = "the checks this pull request's base branch requires are not read in the inbox while this deployment's GitHub outbound is off"
-
-	// reasonNoLongerMeetsCriteriaFmt is this function's own probe-refusal
-	// AND final-refusal wording -- used at BOTH points below (the probe,
-	// before any live SCM call, and the final post-freshness-check
-	// re-evaluation) so the two never independently drift from each
-	// other either. NOT shared with aggregate.go's own
-	// AcceptanceMergeBlockedReason "...even with its accepted override
-	// applied" case: that field is a simpler, acceptance-specific
-	// summary that deliberately never interpolates the engine's own live
-	// Reason detail (%s here) -- a different fact, not a copy of this
-	// one.
-	reasonNoLongerMeetsCriteriaFmt = "this pull request no longer meets the auto-approval eligibility criteria: %s"
-)
-
-func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceControl, memo *RequiredChecksMemo, token string, repoFullName string, prNumber int, target ports.OpenPR, honorAcceptance bool) (ok bool, headSHA string, reason string, viaAcceptance bool, acceptanceID string, err error) {
-	if target.Draft {
-		return false, "", string(autoapproval.ReasonDraft), false, "", nil
-	}
-
-	excluded, exErr := deps.SentinelFixes.ExistsByFixPRNumber(ctx, repoFullName, int32(prNumber))
-	if exErr != nil {
-		return false, "", "", false, "", fmt.Errorf("decisioninbox: revalidate for merge: check sentinel-fix exclusion: %w", exErr)
-	}
-	if excluded {
-		return false, "", string(autoapproval.ReasonSentinelFixFollowUp), false, "", nil
-	}
-
+// never looks up review_verdict_acceptances at all, so a pull request
+// ineligible only through a waivable criterion (§21.1b: the verdict's
+// class, the diff size) never merges unattended on the strength of an
+// acceptance nobody re-confirmed at click time.
+func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceControl, memo *RequiredChecksMemo, token string, repoFullName string, prNumber int, target ports.OpenPR, honorAcceptance bool) (RevalidateResult, error) {
 	hasNeedsHuman, _, isHandoffPR := classifyPRLabels(target.Labels)
-	if isHandoffPR {
-		return false, "", reasonHandoffItem, false, "", nil
+	path := autoapproval.PathFacts{Draft: target.Draft, Handoff: isHandoffPR}
+	if !path.Draft {
+		excluded, err := deps.SentinelFixes.ExistsByFixPRNumber(ctx, repoFullName, int32(prNumber))
+		if err != nil {
+			return RevalidateResult{}, fmt.Errorf("decisioninbox: revalidate for merge: check sentinel-fix exclusion: %w", err)
+		}
+		path.SentinelFixFollowUp = excluded
+	}
+	if !path.Draft && !path.SentinelFixFollowUp && !path.Handoff {
+		releaseCut, err := releaseCutForMerge(ctx, deps, repoFullName, prNumber)
+		if err != nil {
+			return RevalidateResult{}, fmt.Errorf("decisioninbox: revalidate for merge: check release cut: %w", err)
+		}
+		path.ReleaseCut = releaseCut
+	}
+	if path.Draft || path.SentinelFixFollowUp || path.Handoff || path.ReleaseCut {
+		return refusal(autoapproval.AssessMerge(autoapproval.MergeInput{Path: path}, autoapproval.EligibilityConfig{})), nil
 	}
 
-	// a degraded review-decision read (GitHub's
-	// reviews endpoint itself failed) must never be indistinguishable from
-	// a clean "no changes requested" read -- checked BEFORE
-	// HasChangesRequested itself so a degraded read gets its own distinct,
-	// honest reason string rather than falsely claiming a reviewer
-	// requested changes. FAIL CLOSED: this function is reached by BOTH the
-	// human-clicked Merge endpoint AND (via RevalidateForAutoMerge, which
-	// shares this exact core) the UNATTENDED auto-merge worker -- "we
-	// could not tell" must block exactly like a confirmed changes-request
-	// would, never silently pass through as "no". Logged (H2, fifth
-	// adversarial-review round: made consistent with its two live-check
-	// siblings below, ResolveBranchSHA's own failure and IsAncestor's own
-	// failure, both of which log) even though the underlying fetch
-	// happened earlier, outside this function -- this is still the one
-	// place that decides to refuse ON it, so it is the right place to
-	// record that decision.
+	// A degraded review-decision read (GitHub's reviews endpoint failed)
+	// is never a clean "no changes requested": it is listed as unread
+	// and refuses, on the click and on the unattended worker alike.
 	if target.ReviewDecisionDegraded {
 		platform.Logger(ctx).Warn("decisioninbox: review-decision read was degraded, refusing merge -- could not confirm whether a reviewer requested changes", "repo_full_name", repoFullName, "pr_number", prNumber)
-		return false, "", reasonReviewDecisionDegraded, false, "", nil
 	}
-	if target.HasChangesRequested {
-		return false, "", reasonChangesRequested, false, "", nil
-	}
+	path.ReviewDecisionRead = !target.ReviewDecisionDegraded
+	path.ChangesRequested = target.HasChangesRequested
+	path.PlatformAuthored = platformAuthorship(ctx, deps, target.HTMLURL)
 
-	if !isPlatformAuthored(ctx, deps, target.HTMLURL) {
-		return false, "", reasonNotPlatformAuthored, false, "", nil
-	}
-
-	findingCounts, findingsErr := countOpenFindings(ctx, deps, repoFullName, prNumber)
-	if findingsErr != nil {
-		return false, "", "", false, "", fmt.Errorf("decisioninbox: revalidate for merge: count open findings: %w", findingsErr)
+	findingCounts, err := countOpenFindings(ctx, deps, repoFullName, prNumber)
+	if err != nil {
+		return RevalidateResult{}, fmt.Errorf("decisioninbox: revalidate for merge: count open findings: %w", err)
 	}
 	// The merge gate's own count (openFindingCounts.Blocking): an
 	// unverified addition blocks merge like any other open finding.
-	if findingCounts.Blocking > 0 {
-		// Mirrors buildPROpenItem's own identical "kept as its own,
-		// separate AND-condition" reasoning (aggregate.go) -- never
-		// folded into the eligibility engine itself.
-		return false, "", reasonOpenFinding, false, "", nil
-	}
-	ciState := ciStateFrom(target.CIConclusion)
-	// ciConclusionDegraded is target.CIConclusionDegraded, verbatim --
-	// wired into BOTH EligibilityInput literals below (the probe and the
-	// final call), exactly like ciState itself, so a half-read CI
-	// composite refuses at whichever of the two actually runs first.
-	ciConclusionDegraded := target.CIConclusionDegraded
+	path.OpenFindings = autoapproval.FindingsFact{Known: true, Blocking: findingCounts.Blocking}
 
-	record, hasVerdict, verdictErr := appreviewverdict.GetLatest(ctx, deps.ReviewVerdict, repoFullName, int32(prNumber))
-	if verdictErr != nil {
-		return false, "", "", false, "", fmt.Errorf("decisioninbox: revalidate for merge: get latest review verdict: %w", verdictErr)
-	}
-	if !hasVerdict {
-		return false, "", "this pull request has no review verdict of record", false, "", nil
+	record, hasVerdict, err := appreviewverdict.GetLatest(ctx, deps.ReviewVerdict, repoFullName, int32(prNumber))
+	if err != nil {
+		return RevalidateResult{}, fmt.Errorf("decisioninbox: revalidate for merge: get latest review verdict: %w", err)
 	}
 
-	// acceptance ("human acceptance of a verdict the engine refuses",
-	// §21.1b): a maintainer+ may have authorised proceeding past
-	// ReasonNotShippableAuto/ReasonDiffTooLarge for THIS exact verdict
-	// (record.ID) -- fetched once, here, so BOTH ComputeEligibleWithAcceptance
-	// calls below (the probe and the final call) see the identical
-	// answer. A genuine store error fails CLOSED (propagated as err,
-	// mirroring every other store-error branch in this function's own
-	// top doc comment) -- an acceptance lookup that cannot be confirmed
-	// must never silently degrade to "no acceptance applies" AND must
-	// never silently degrade to "an acceptance applies" either; erroring
-	// out is the only honest answer. acceptanceOK=false (no active row,
-	// or a row exists but Applicable reports it no longer binds to
-	// record.ID, OR a NEWER review attempt has since run whether or not
-	// it posted a verdict -- finding F1, adversarial review: verdict-id
-	// equality alone cannot see a not_assessed attempt, since that
-	// attempt posts no review_verdicts row at all) means accepted=false,
-	// exactly like a PR that was never accepted at all -- Acceptance.
-	// Applicable's own doc comment is what makes this the SAME code path
-	// that also closes "a moved base makes it inapplicable":
-	// ComputeEligibleWithAcceptance's own unconditional base/
-	// ancestor-chain checks refuse regardless of accepted, so this line
-	// alone need only answer "same verdict, no newer attempt, still not
-	// revoked". hasNewerAttempt's own lookup error is ALSO fail-CLOSED,
-	// propagated exactly like acceptanceErr immediately below -- an
-	// action endpoint (this function, unlike buildPROpenItem's own
-	// best-effort display read) must never proceed on an unconfirmed
-	// attempt-freshness fact either direction.
-	//
-	// Gated on honorAcceptance (finding F4, adversarial review): when
-	// false (the unattended auto-merge worker), this store is never even
-	// READ -- accepted/acceptanceID stay at their zero values
-	// unconditionally, so no acceptance on file, however applicable, can
-	// influence this call. See this function's own top doc comment for
-	// the full "why".
+	// The acceptance (§21.1b), read only when honoured: a maintainer+
+	// may have authorised proceeding past the waivable criteria for THIS
+	// exact verdict. A store error fails closed as err, either way: an
+	// acceptance that cannot be confirmed must never read as "applies"
+	// nor as "does not apply". Acceptance.Applicable answers "same
+	// verdict, no newer attempt (finding F1: a not_assessed attempt posts
+	// no verdict row), still not revoked"; a moved base needs no check
+	// here, since the base refuses whether or not the acceptance applies.
 	var accepted bool
-	if honorAcceptance {
+	var acceptanceID string
+	if hasVerdict && honorAcceptance {
 		acceptance, acceptanceOK, acceptanceErr := appreviewverdict.GetActiveAcceptance(ctx, deps.ReviewVerdict.Acceptances, repoFullName, int32(prNumber))
 		if acceptanceErr != nil {
-			return false, "", "", false, "", fmt.Errorf("decisioninbox: revalidate for merge: get active review verdict acceptance: %w", acceptanceErr)
+			return RevalidateResult{}, fmt.Errorf("decisioninbox: revalidate for merge: get active review verdict acceptance: %w", acceptanceErr)
 		}
 		if acceptanceOK {
 			hasNewerAttempt, newerErr := appreviewverdict.HasNewerReviewAttempt(ctx, deps.ReviewVerdict.Turns, acceptance)
 			if newerErr != nil {
-				return false, "", "", false, "", fmt.Errorf("decisioninbox: revalidate for merge: check newer review attempt: %w", newerErr)
+				return RevalidateResult{}, fmt.Errorf("decisioninbox: revalidate for merge: check newer review attempt: %w", newerErr)
 			}
 			if acceptance.Applicable(record.ID, hasNewerAttempt) {
 				accepted = true
@@ -423,309 +360,132 @@ func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceCo
 		}
 	}
 
-	// a genuine repo_settings read error here means
-	// this repo's OWN configured policy (its diff-size threshold, its
-	// sensitive-tag list) cannot be established at all -- propagated
-	// outright as err, exactly like the §17 sentinel-fix exclusion/
-	// open-findings-count errors immediately above (this function's own
-	// top doc comment: "propagated outright as err, refusing the merge").
-	// FAIL CLOSED: an unattended-merge gate must never substitute the
-	// engine's own WIDER built-in defaults for a repo's own narrower
-	// configured policy merely because Postgres could not be read this
-	// instant.
-	cfg, cfgErr := appreviewverdict.LoadEligibilityConfig(ctx, deps.ReviewVerdict, repoFullName)
-	if cfgErr != nil {
-		return false, "", "", false, "", fmt.Errorf("decisioninbox: revalidate for merge: load eligibility config: %w", cfgErr)
+	// The repo's own configured policy (its diff-size threshold, its
+	// sensitive-tag list): a read error never falls back to the engine's
+	// wider built-in defaults.
+	cfg, err := appreviewverdict.LoadEligibilityConfig(ctx, deps.ReviewVerdict, repoFullName)
+	if err != nil {
+		return RevalidateResult{}, fmt.Errorf("decisioninbox: revalidate for merge: load eligibility config: %w", err)
 	}
-	// changedFileCount/touchedBlastRadius/touchedBlastRadiusKnown are ALL
-	// derived here from target -- target is revalidateCore's own
-	// already-fetched, server-side ports.OpenPR (RevalidateForMerge's
-	// live ListOpenPRsForUser search, or RevalidateForAutoMerge's live
-	// GetOpenPR call), never the posted verdict's own self-reported
-	// FilesChanged/BlastRadius. No new I/O: every field read here was
-	// already fetched by the SAME call that produced target.
-	//
-	// Phase 5 audit findings 1+2 (both fixed, the SAME root cause C1
-	// fixed for the verdict's own self-report, now closed for THIS
-	// adapter-fetched data too): changedFileCount is target.
-	// ChangedFilesCount, GitHub's own authoritative scalar -- never
-	// len(target.ChangedFiles), which githubapi caps at one page and
-	// which used to also silently read as 0 whenever the underlying
-	// GitHub fetch failed outright. touchedBlastRadiusKnown is
-	// !target.ChangedFilesListDegraded -- see that field's own doc
-	// comment (ports.OpenPR) for the two independent ways it can go
-	// true (a failed fetch, or a genuinely large diff whose listing was
-	// truncated at GitHub's own one-page cap): either way,
-	// ComputeEligible now refuses this PR rather than silently trusting
-	// an incomplete-or-absent classification of target.ChangedFiles.
-	changedFileCount := target.ChangedFilesCount
-	touchedBlastRadius := autoapproval.ClassifyChangedPaths(target.ChangedFiles)
-	touchedBlastRadiusKnown := !target.ChangedFilesListDegraded
 
-	// requiredChecks is the base branch's required checks at target's head
-	// (§21.2's "CI green means the required checks, not the checks that
-	// reported"), read live with token -- the credential this path merges
-	// with: the person's own token on a Merge click (so a Merge click never
-	// depends on GitHub outbound, like the merge it makes), the bot's on
-	// the auto-merge worker -- and evaluated against the checks target's
-	// own CI read listed, the App behind an App's commit status identified
-	// with the same token where a requirement names an App
-	// (requiredchecks.go). The worker hands in one memo
-	// per tick, so candidates into the same base share a read; a Merge
-	// click hands in none and reads fresh. Read BEFORE the probe, unlike
-	// the read model (computeRealEligibility): this function's refusal is
-	// shown, as a 409 body or the auto-merge worker's log line, and a
-	// required check that is still running or failed must be named in it
-	// -- behind the probe it would refuse first as "CI is not green". A
-	// failed read stands in the probe as "read, requiring nothing"
-	// (probeRequiredChecks), so it refuses only in the final call, on
-	// ReasonRequiredChecksUnknown, once every other criterion has passed:
-	// a transient failure never masks a pull request's lasting reason (G3,
-	// fourth round), and never falls back to the CI read alone. The same
-	// holds for a failed read of an App the requirements need (the App
-	// behind a commit status; a slug that names no App is an answer, not a
-	// failure): it makes the fact "could not be read", never a considered
-	// shortfall that would refuse in the probe ahead of the live base read.
-	// Each App is read once per call, or per tick for the worker (memo),
-	// and a failure is logged there.
+	// The base branch's required checks at target's head (§21.2's "CI
+	// green means the required checks, not the checks that reported"),
+	// read live with token -- the person's own on a Merge click, the
+	// bot's on the worker -- and evaluated against the checks target's
+	// own CI read listed, an App's commit status identified with the same
+	// token. The worker hands in one memo per tick, so candidates into
+	// the same base share a read; a Merge click hands in none. A failed
+	// read is listed as unread (ReasonRequiredChecksUnknown), never as
+	// "requires nothing".
 	required, requiredErr := readRequiredChecksLive(ctx, deps, sourceControl, memo, requiredChecksSpec(target, token))
 	if requiredErr != nil {
-		platform.Logger(ctx).Warn("decisioninbox: read base branch's required checks failed -- eligibility will fail closed via ReasonRequiredChecksUnknown unless another criterion refuses first", "error", requiredErr, "repo_full_name", repoFullName, "pr_number", prNumber, "base_ref", target.BaseRef)
+		platform.Logger(ctx).Warn("decisioninbox: read base branch's required checks failed -- listed as not read", "error", requiredErr, "repo_full_name", repoFullName, "pr_number", prNumber, "base_ref", target.BaseRef)
 	}
 	requiredChecks, _ := requiredChecksFact(ctx, required, requiredErr, target, memo.appReads().through(liveAppIDResolver(deps, sourceControl, token)))
 
-	// probe (G3/G4, fourth adversarial-review round) asks "setting the
-	// base-freshness question aside entirely, is this PR already
-	// ineligible" -- every criterion below is fully known WITHOUT any
-	// live SCM call: head-SHA equality (VerdictHeadSHA/CurrentHeadSHA,
-	// both already in hand), the verdict's own base-REF/policy-version
-	// equality (record.Context vs. target, no new I/O, mirroring
-	// CurrentHeadSHA's own identical sourcing), CI, Shippable, diff size,
-	// and blast radius -- plus the base branch's required checks, read
-	// just above as this function's one live call ahead of the probe
-	// (requiredChecks' own comment says why), entering as read or, when
-	// that read failed, as probeRequiredChecks' lenient stand-in. The
-	// ANCESTOR CHAIN is NOT among these (round-11
-	// finding E, corrected: a previous version of this paragraph listed
-	// it alongside base-ref/policy-version as though the probe genuinely
-	// compares it against target's own live value) -- CurrentAncestorChain
-	// below is assigned record.Context.AncestorChain itself, the identical
-	// value VerdictAncestorChain also is, so this probe's own
-	// ancestorChainEqual comparison is ALWAYS trivially equal and can
-	// never by itself refuse on ReasonAncestorChainChanged. D2 (round-12
-	// sweep, execution-verified): the PREVIOUS version of this comment
-	// extended that same "can never" claim to ReasonAncestorChainUnknown
-	// too -- false, and executing ComputeEligible with both sides set to
-	// the identical unknown-SHA marker (VerdictAncestorChain ==
-	// CurrentAncestorChain == a single link with an empty SHA) refuses
-	// with ReasonAncestorChainUnknown every time. That check
-	// (ancestorChainHasUnknownLink) runs BEFORE the equality comparison
-	// and inspects EACH side on its own terms, so an unknown marker baked
-	// into the recorded verdict itself -- e.g. one posted while the
-	// review-context fetch's own live ancestor resolution was failing --
-	// refuses here regardless of how trivially the two sides agree. See
-	// CurrentAncestorChain's own doc comment a few lines down for the
-	// full "why", the same deferred-to-the-final-call treatment
-	// CurrentBaseSHA gets, immediately below. CurrentBaseSHA is deliberately
-	// ASSUMED equal to the verdict's own recorded VerdictBaseSHA -- the
-	// most lenient possible stand-in, for two DIFFERENT reasons on
-	// ComputeEligible's two base-SHA-comparison checks (corrected, H4,
-	// fifth adversarial-review round: a prior version of this comment
-	// claimed equality "trivially satisfies BOTH", which is false for the
-	// first one). On ReasonBaseMoved, equality genuinely IS trivially
-	// satisfying: an assumed-unchanged value can never register as
-	// changed, regardless of what BaseAdvancedWithoutRewrite is. On
-	// ReasonBaseSHAUnknown, the assumption satisfies nothing and is
-	// beside the point -- that check (VerdictBaseSHA == "" ||
-	// CurrentBaseSHA == "") fires on VerdictBaseSHA alone whenever IT is
-	// empty, and assuming CurrentBaseSHA equal to an empty VerdictBaseSHA
-	// does not change that: the probe still correctly refuses here, just
-	// not because the two sides were made to agree. Either way, this
-	// assumption cannot make either check MORE lenient than any real
-	// currentBaseSHA would -- and affects nothing else the probe checks.
-	// Any REAL currentBaseSHA can only be equally-or-LESS lenient than
-	// this assumption on those two checks, and every other criterion is
-	// unaffected by which base-SHA scenario is used -- so if the probe
-	// already refuses, the real computation below refuses too (on this
-	// exact reason, or an earlier-ordered one still, if the real base SHA
-	// also happens to differ), and neither the live ResolveBranchSHA call
-	// nor the live IsAncestor call below could ever have changed that
-	// outcome. Skipping both in that case is what G3 ("order the checks
-	// so the honest reason wins" -- a permanently ineligible PR must
-	// never be told a live check's own transient failure is the reason it
-	// was refused) and G4 (fewer live calls on the merge path than
-	// strictly needed) both ask for, from the same restructuring.
-	//
-	// VerdictAssessed is unconditionally true in both the probe and the
-	// final call below -- hasVerdict was already confirmed true above
-	// (the !hasVerdict branch returns earlier) -- but is still passed
-	// through explicitly, never left at its own zero value, mirroring
-	// touchedBlastRadiusKnown's own identical "never rely on a caller
-	// forgetting" discipline: a future edit to this function that moves
-	// or removes the early !hasVerdict return must not silently
-	// reintroduce ReasonNotAssessed's own fail-closed guard as the ONLY
-	// thing standing between a not-assessed PR and a merge --
-	// ComputeEligible checks it again regardless.
-	probeInput := autoapproval.EligibilityInput{
-		Verdict:              record.Verdict,
-		VerdictAssessed:      true,
-		VerdictHeadSHA:       record.HeadSHA,
-		VerdictBaseRef:       record.Context.BaseRef,
-		VerdictBaseSHA:       record.Context.BaseSHA,
-		VerdictAncestorChain: record.Context.AncestorChain,
-		VerdictPolicyVersion: record.Context.PolicyVersion,
-		CurrentHeadSHA:       target.HeadSHA,
-		CurrentBaseRef:       target.BaseRef,
-		CurrentBaseSHA:       record.Context.BaseSHA, // assumed equal -- see doc comment above
-		// CurrentAncestorChain (round-10 finding B) mirrors CurrentBaseSHA's
-		// own identical "assumed equal to the verdict's own recorded
-		// value" leniency immediately above, for the identical reason:
-		// the REAL, live-resolved chain (currentAncestorChain, computed
-		// further down this function, right before the final
-		// ComputeEligible call) is deferred past this probe exactly like
-		// the real currentBaseSHA is, so a PR already ineligible on some
-		// OTHER, cheaper-to-check criterion never pays for a live GitHub
-		// call this probe's own early-refusal makes moot. Never
-		// target.AncestorChain's own raw ref+sha pairs here -- that
-		// reads GitHub's own CACHED per-PR stack field, the same shape
-		// finding F1 already proved stale-by-design, which is exactly
-		// what made this whole comparison verify nothing before this fix.
-		CurrentAncestorChain:       record.Context.AncestorChain,
-		BaseAdvancedWithoutRewrite: true, // moot: the assumed SHA equality above already bypasses this check
-		// AncestorChainAdvancedWithoutRewrite (round-11 finding A3) is
-		// likewise moot here, for the identical reason: CurrentAncestorChain
-		// is assigned the SAME value as VerdictAncestorChain immediately
-		// above, so ancestorChainEqual's own per-link sha comparison this
-		// flag would otherwise gate never even runs -- there is no sha
-		// mismatch to tolerate when both sides are the identical slice.
-		AncestorChainAdvancedWithoutRewrite: true,
-		CI:                                  ciState,
-		CIConclusionDegraded:                ciConclusionDegraded,
-		RequiredChecks:                      probeRequiredChecks(requiredChecks), // the real fact once read; see requiredChecks above
-		HasNeedsHumanLabel:                  hasNeedsHuman,
-		ChangedFileCount:                    changedFileCount,
-		TouchedBlastRadius:                  touchedBlastRadius,
-		TouchedBlastRadiusKnown:             touchedBlastRadiusKnown,
-	}
-	// A session's result runs this probe's freshness half too
-	// (reviewfreshness.ProbeInput), so the two answer a verdict the record
-	// decides with the same reason
-	// (TestAssess_AgreesWithTheMergePathOnRecordDecidedVerdicts).
-	//
-	// ComputeEligibleWithAcceptance, never a bare probeReason != ReasonNone
-	// check: an applicable acceptance (accepted=true) can make eligible
-	// true while STILL reporting the waived Reason (ReasonNotShippableAuto/
-	// ReasonDiffTooLarge) for display -- see that function's own doc
-	// comment. Checking the reason string alone here would misread "eligible,
-	// via acceptance" as a refusal.
-	if probeEligible, probeReason, _ := autoapproval.ComputeEligibleWithAcceptance(probeInput, cfg, accepted); !probeEligible {
-		return false, "", fmt.Sprintf(reasonNoLongerMeetsCriteriaFmt, probeReason), false, "", nil
-	}
-
-	// The probe passed: on every criterion except base freshness, this PR
-	// clears the bar, so the live facts -- the base branch's live tip, the
-	// ancestor chain's, and, where either moved, whether it moved only
-	// forward -- now genuinely decide whether it stays eligible.
-	//
-	// reviewfreshness.ReadLive reads those facts (row 182, §21.1b: a
-	// session's result reads them through the same function and compares
-	// them through the same autoapproval.CheckFreshness, and so does the
-	// decision inbox's read model, through its cache's view of the calls,
-	// row 220 -- this function hands it the live port, uncached), and it
-	// makes exactly the calls this function used to make inline, in the
-	// same order, bounded by the same platform.Timeouts constants
-	// (DecisionInboxResolveBranchSHATimeout, DecisionInboxIsAncestorTimeout
-	// -- G4, fourth round, and E4, third round, bounded them): see its own
-	// doc comment for why each fact is resolved live (finding F1 for the
-	// base commit, round-10 finding B for the chain) and why an ancestry
-	// check runs only where it could change the answer (D3, round-11 A3).
-	//
-	// A live check that fails refuses the merge here, logged, with its own
-	// honest reason naming the check (H2, fifth round; E6, third round;
-	// round-11 A1; round-12 D1) -- never by letting a blank value fall
-	// through to a reason worded for a fact that was never recorded
-	// (ReasonBaseSHAUnknown), or to ReasonBaseMoved, which would tell the
-	// caller "the base changed" when what failed is whether tolerating
-	// that change was safe, or to a nil chain, indistinguishable once
-	// compared from "this PR was never in a stack at all". G3 (fourth
-	// round): the probe above already confirmed every OTHER criterion
-	// passes, so a failure here really is the one thing standing between
-	// this PR and eligibility, and "try again shortly" is always the
-	// honest thing to say.
-	live, failure := reviewfreshness.ReadLive(ctx, deps.Timeouts, sourceControl, token, target, record.Context)
-	if failure != nil {
-		switch failure.Step {
-		case reviewfreshness.StepResolveBase:
-			platform.Logger(ctx).Warn("decisioninbox: resolve base branch's live tip failed, refusing merge -- could not confirm the pull request's current base commit", "error", failure.Err, "repo_full_name", repoFullName, "pr_number", prNumber)
-			return false, "", reasonBaseCommitUnconfirmed, false, "", nil
-		case reviewfreshness.StepBaseAncestry:
-			platform.Logger(ctx).Warn("decisioninbox: resolve base-advanced-without-rewrite ancestry failed, refusing merge -- could not confirm whether the base's forward movement was safe to tolerate", "error", failure.Err, "repo_full_name", repoFullName, "pr_number", prNumber)
-			return false, "", "this pull request's base has changed since this verdict was produced, and whether that change was safe to tolerate could not be confirmed (a live check failed) -- try again shortly", false, "", nil
-		case reviewfreshness.StepAncestorRefUnreadable:
-			platform.Logger(ctx).Warn("decisioninbox: ancestor chain link reported with no ref at all (a degraded stack read), refusing merge -- could not confirm the pull request's current ancestor chain", "repo_full_name", repoFullName, "pr_number", prNumber)
-			return false, "", "this pull request's ancestor chain could not be confirmed (a live check failed) -- try again shortly", false, "", nil
-		case reviewfreshness.StepResolveAncestor:
-			platform.Logger(ctx).Warn("decisioninbox: resolve ancestor chain's own live tip failed, refusing merge -- could not confirm the pull request's current ancestor chain", "error", failure.Err, "repo_full_name", repoFullName, "pr_number", prNumber)
-			return false, "", "this pull request's ancestor chain could not be confirmed (a live check failed) -- try again shortly", false, "", nil
-		case reviewfreshness.StepAncestorAncestry:
-			platform.Logger(ctx).Warn("decisioninbox: resolve ancestor-chain-advanced-without-rewrite ancestry failed, refusing merge -- could not confirm whether the ancestor chain's forward movement was safe to tolerate", "error", failure.Err, "repo_full_name", repoFullName, "pr_number", prNumber)
-			return false, "", "this pull request's ancestor chain has changed since this verdict was produced, and whether that change was safe to tolerate could not be confirmed (a live check failed) -- try again shortly", false, "", nil
-		default:
-			// Unreachable: ReadLive reports only the steps above. Fails
-			// closed, as an error, never as a pass.
-			return false, "", "", false, "", fmt.Errorf("decisioninbox: revalidate for merge: live freshness read failed at an unknown step %q: %w", failure.Step, failure.Err)
+	in := headFacts(target, requiredChecks, hasNeedsHuman)
+	if hasVerdict {
+		in = withRecordedVerdict(in, record)
+		if autoapproval.CheckFreshness(in.Freshness()) == autoapproval.ReasonNone {
+			live, failure := reviewfreshness.ReadLive(ctx, deps.Timeouts, sourceControl, token, target, record.Context)
+			if failure != nil {
+				unread, err := freshnessUnreadOnMerge(ctx, failure, repoFullName, prNumber)
+				if err != nil {
+					return RevalidateResult{}, err
+				}
+				path.FreshnessUnread = unread
+			} else {
+				in = withLiveFreshness(in, live)
+			}
 		}
 	}
 
-	// ComputeEligibleWithAcceptance, threading the SAME accepted this
-	// function's own probe call above already used -- accepted waives
-	// ONLY ReasonNotShippableAuto/ReasonDiffTooLarge; every OTHER
-	// criterion computed here (CI, blast radius, sensitive path, and
-	// every freshness check this function's own live SCM calls above
-	// just resolved) stays mandatory regardless (§21.1b).
-	//
-	// viaAcceptance (finding F1, adversarial review), UNLIKE the probe
-	// call's own identical third return value above, is never discarded
-	// here: this is the call that actually decides whether this PR
-	// merges, so its own viaAcceptance is the one the caller must see --
-	// see this function's own top doc comment for why silently dropping
-	// it (as the code did before this fix) let an acceptance-driven
-	// merge read, downstream, as indistinguishable evidence the engine's
-	// own judgment was right.
-	eligible, eligReason, viaAcceptance := autoapproval.ComputeEligibleWithAcceptance(autoapproval.EligibilityInput{
-		Verdict:                             record.Verdict,
-		VerdictAssessed:                     true,
-		VerdictHeadSHA:                      record.HeadSHA,
-		VerdictBaseRef:                      record.Context.BaseRef,
-		VerdictBaseSHA:                      record.Context.BaseSHA,
-		VerdictAncestorChain:                record.Context.AncestorChain,
-		VerdictPolicyVersion:                record.Context.PolicyVersion,
-		CurrentHeadSHA:                      live.HeadSHA,
-		CurrentBaseRef:                      live.BaseRef,
-		CurrentBaseSHA:                      live.BaseSHA,
-		CurrentAncestorChain:                live.AncestorChain,
-		BaseAdvancedWithoutRewrite:          live.BaseAdvancedWithoutRewrite,
-		AncestorChainAdvancedWithoutRewrite: live.AncestorChainAdvancedWithoutRewrite,
-		CI:                                  ciState,
-		CIConclusionDegraded:                ciConclusionDegraded,
-		RequiredChecks:                      requiredChecks,
-		HasNeedsHumanLabel:                  hasNeedsHuman,
-		ChangedFileCount:                    changedFileCount,
-		TouchedBlastRadius:                  touchedBlastRadius,
-		TouchedBlastRadiusKnown:             touchedBlastRadiusKnown,
-	}, cfg, accepted)
-	if !eligible {
-		return false, "", fmt.Sprintf(reasonNoLongerMeetsCriteriaFmt, eligReason), false, "", nil
+	assessment := autoapproval.AssessMerge(autoapproval.MergeInput{Eligibility: in, Path: path, Accepted: accepted}, cfg)
+	if !assessment.Eligible() {
+		return refusal(assessment), nil
 	}
-
-	// acceptanceID is only ever meaningful alongside viaAcceptance=true
-	// (accepted was computed above from THIS exact acceptance, if any) --
-	// reported here rather than unconditionally so a caller that (against
-	// this function's own contract) reads it without checking
-	// viaAcceptance first still gets the honest "" rather than a stale id
-	// left over from an acceptance that did not actually matter.
+	viaAcceptance := assessment.ViaAcceptance()
 	if !viaAcceptance {
 		acceptanceID = ""
 	}
-	return true, target.HeadSHA, "", viaAcceptance, acceptanceID, nil
+	return RevalidateResult{OK: true, HeadSHA: target.HeadSHA, Assessment: assessment, ViaAcceptance: viaAcceptance, AcceptanceID: acceptanceID}, nil
+}
+
+// headFacts is the engine's input as far as target alone answers it:
+// the head, its CI, the requirements read for it, the labels, and the
+// changed files -- GitHub's own authoritative scalar for the count
+// (never len(target.ChangedFiles), capped at one page) and the listing
+// for the sensitive paths, known only when the listing was read whole.
+// The verdict's half is unset: a pull request with no verdict is listed
+// as not assessed.
+func headFacts(target ports.OpenPR, requiredChecks autoapproval.RequiredChecks, hasNeedsHuman bool) autoapproval.EligibilityInput {
+	return autoapproval.EligibilityInput{
+		CurrentHeadSHA:          target.HeadSHA,
+		CurrentBaseRef:          target.BaseRef,
+		CI:                      ciStateFrom(target.CIConclusion),
+		CIConclusionDegraded:    target.CIConclusionDegraded,
+		RequiredChecks:          requiredChecks,
+		HasNeedsHumanLabel:      hasNeedsHuman,
+		ChangedFileCount:        target.ChangedFilesCount,
+		TouchedBlastRadius:      autoapproval.ClassifyChangedPaths(target.ChangedFiles),
+		TouchedBlastRadiusKnown: !target.ChangedFilesListDegraded,
+	}
+}
+
+// withRecordedVerdict sets in's verdict half from record, with the
+// verdict's recorded base and ancestor chain standing in for the live
+// ones (a fast-forward assumed) until withLiveFreshness replaces them:
+// CheckFreshness over the result answers every question the live read
+// is not needed for -- the head, the base branch, the recorded context,
+// the policy version.
+func withRecordedVerdict(in autoapproval.EligibilityInput, record reviewverdict.Record) autoapproval.EligibilityInput {
+	in.Verdict = record.Verdict
+	in.VerdictAssessed = true
+	in.VerdictHeadSHA = record.HeadSHA
+	in.VerdictBaseRef = record.Context.BaseRef
+	in.VerdictBaseSHA = record.Context.BaseSHA
+	in.VerdictAncestorChain = record.Context.AncestorChain
+	in.VerdictPolicyVersion = record.Context.PolicyVersion
+	in.CurrentBaseSHA = record.Context.BaseSHA
+	in.CurrentAncestorChain = record.Context.AncestorChain
+	in.BaseAdvancedWithoutRewrite = true
+	in.AncestorChainAdvancedWithoutRewrite = true
+	return in
+}
+
+// withLiveFreshness replaces the stand-ins with the live read's facts.
+func withLiveFreshness(in autoapproval.EligibilityInput, live reviewfreshness.LiveFacts) autoapproval.EligibilityInput {
+	in.CurrentHeadSHA = live.HeadSHA
+	in.CurrentBaseRef = live.BaseRef
+	in.CurrentBaseSHA = live.BaseSHA
+	in.CurrentAncestorChain = live.AncestorChain
+	in.BaseAdvancedWithoutRewrite = live.BaseAdvancedWithoutRewrite
+	in.AncestorChainAdvancedWithoutRewrite = live.AncestorChainAdvancedWithoutRewrite
+	return in
+}
+
+// freshnessUnreadOnMerge words a failed live freshness read for the
+// Merge click, by the step that failed, and logs it. An unknown step is
+// an error: this build would otherwise word it as something it is not.
+func freshnessUnreadOnMerge(ctx context.Context, failure *reviewfreshness.Failure, repoFullName string, prNumber int) (autoapproval.Reason, error) {
+	logger := platform.Logger(ctx)
+	switch failure.Step {
+	case reviewfreshness.StepResolveBase:
+		logger.Warn("decisioninbox: resolve base branch's live tip failed, refusing merge -- could not confirm the pull request's current base commit", "error", failure.Err, "repo_full_name", repoFullName, "pr_number", prNumber)
+		return reasonBaseCommitUnconfirmed, nil
+	case reviewfreshness.StepBaseAncestry:
+		logger.Warn("decisioninbox: resolve base-advanced-without-rewrite ancestry failed, refusing merge -- could not confirm whether the base's forward movement was safe to tolerate", "error", failure.Err, "repo_full_name", repoFullName, "pr_number", prNumber)
+		return reasonBaseAncestryUnconfirmed, nil
+	case reviewfreshness.StepAncestorRefUnreadable:
+		logger.Warn("decisioninbox: ancestor chain link reported with no ref at all (a degraded stack read), refusing merge -- could not confirm the pull request's current ancestor chain", "repo_full_name", repoFullName, "pr_number", prNumber)
+		return reasonAncestorChainUnconfirmed, nil
+	case reviewfreshness.StepResolveAncestor:
+		logger.Warn("decisioninbox: resolve ancestor chain's own live tip failed, refusing merge -- could not confirm the pull request's current ancestor chain", "error", failure.Err, "repo_full_name", repoFullName, "pr_number", prNumber)
+		return reasonAncestorChainUnconfirmed, nil
+	case reviewfreshness.StepAncestorAncestry:
+		logger.Warn("decisioninbox: resolve ancestor-chain-advanced-without-rewrite ancestry failed, refusing merge -- could not confirm whether the ancestor chain's forward movement was safe to tolerate", "error", failure.Err, "repo_full_name", repoFullName, "pr_number", prNumber)
+		return reasonAncestorAncestryUnconfirmed, nil
+	default:
+		return autoapproval.ReasonNone, fmt.Errorf("decisioninbox: revalidate for merge: live freshness read failed at an unknown step %q: %w", failure.Step, failure.Err)
+	}
 }

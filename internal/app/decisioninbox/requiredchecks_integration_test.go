@@ -285,7 +285,7 @@ func TestRequiredChecks_InboxAndMergePathAgree(t *testing.T) {
 			required:   []ports.RequiredCheck{build("ci/build", 0)},
 			head:       []ports.HeadCheck{run("ci/build", 1, passed), run("security-scan", 1, failed)},
 			ci:         ports.CIConclusionFailure,
-			wantReason: string(autoapproval.ReasonCINotGreen),
+			wantReason: string(autoapproval.ReasonCIFailed),
 		},
 		{
 			name:         "required checks satisfied by the named App and a status are eligible",
@@ -509,7 +509,7 @@ func TestRequiredChecks_InboxAndMergePathAgree(t *testing.T) {
 			}
 
 			// The merge path.
-			ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, deps, rs.sourceControl, actorGitHubID, repoFullName, n, humanToken)
+			ok, _, reason, _, _, err := revalidateForMerge(ctx, deps, rs.sourceControl, actorGitHubID, repoFullName, n, humanToken)
 			if err != nil {
 				t.Fatalf("RevalidateForMerge() error = %v", err)
 			}
@@ -524,12 +524,9 @@ func TestRequiredChecks_InboxAndMergePathAgree(t *testing.T) {
 				t.Errorf("RevalidateForMerge() reason = %q, want it to contain %q", reason, tc.wantReason)
 			}
 
-			// Once -- unless changes requested, a hard block checked before
-			// anything is read, refused the click first.
+			// Once, whatever else refuses: the click reads every fact, a
+			// requested change included, so its refusal names them all.
 			wantMergeReads := 1
-			if tc.changesRequested {
-				wantMergeReads = 0
-			}
 			mergeCalls := rs.sourceControl.requiredChecksCalls
 			if len(mergeCalls) != wantMergeReads {
 				t.Errorf("the Merge click read the requirements %d times, want %d", len(mergeCalls), wantMergeReads)
@@ -616,11 +613,10 @@ func TestRequiredChecks_AcceptanceReadout(t *testing.T) {
 			name:          "a failed read beside a confirmed base move is not the blocker, and does not degrade the inbox",
 			readErr:       errors.New("rulesets: http 502"),
 			baseRewritten: true,
-			wantReason:    "this pull request no longer meets the auto-approval eligibility criteria, even with its accepted override applied",
+			wantReason:    string(autoapproval.ReasonBaseMoved),
 		},
 		{
-			// Read once for the load, although the row runs the engine
-			// twice (without and with its acceptance).
+			// Read once for the load: the row is assessed once.
 			name:          "a failed App read that decides the row names the requirements as not read, and degrades the inbox",
 			appStatusOnly: true,
 			appReadErr:    errors.New("apps: http 502"),

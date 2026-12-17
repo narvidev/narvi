@@ -174,7 +174,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		const repoFullName = "acme/revalidate-eligible"
 		pr := rs.eligiblePR(ctx, t, pool, actorGitHubID, repoFullName, 1)
 
-		ok, headSHA, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, headSHA, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -195,7 +195,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		pr.CIConclusion = ports.CIConclusionFailure
 		rs.replaceTargetPR(actorGitHubID, pr)
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -209,21 +209,20 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 
 	t.Run("CIPending_RefusedAsNotGreen", func(t *testing.T) {
 		// CI still running at the head (ports.CIConclusionPending) is not
-		// success: the click refuses, and its reason reads exactly as it
-		// did when a running check came through the port as unknown.
+		// success: the click refuses, and names CI as still running.
 		const repoFullName = "acme/revalidate-ci-pending"
 		pr := rs.eligiblePR(ctx, t, pool, actorGitHubID, repoFullName, 2)
 		pr.CIConclusion = ports.CIConclusionPending
 		rs.replaceTargetPR(actorGitHubID, pr)
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
 		if ok {
 			t.Fatal("RevalidateForMerge() ok = true, want false (CI is still running)")
 		}
-		const want = "this pull request no longer meets the auto-approval eligibility criteria: CI is not green at the current head"
+		const want = "this pull request does not meet the merge criteria: CI is still running at the current head"
 		if reason != want {
 			t.Errorf("reason = %q, want %q", reason, want)
 		}
@@ -245,7 +244,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		// on a coincidentally-true HasChangesRequested.
 		rs.replaceTargetPR(actorGitHubID, pr)
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -297,7 +296,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		pr.CIConclusionDegraded = true
 		rs.replaceTargetPR(actorGitHubID, pr)
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -326,7 +325,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		pr.ChangedFilesListDegraded = true
 		rs.replaceTargetPR(actorGitHubID, pr)
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -363,7 +362,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		pr.ChangedFilesListDegraded = false
 		rs.replaceTargetPR(actorGitHubID, pr)
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -434,7 +433,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 			t.Fatalf("insert second verdict with a matching ancestor chain: %v", err)
 		}
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -475,7 +474,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		// called): the LIVE PR reports no ancestor chain at all -- an
 		// ordinary, non-stacked PR today -- which no longer matches the
 		// verdict just inserted above.
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -536,7 +535,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		pr.AncestorChain = []ports.PRAncestorLink{{Ref: "", SHA: ""}}
 		rs.replaceTargetPR(actorGitHubID, pr)
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -603,7 +602,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 			rs.sourceControl.isAncestorCalls = nil
 		}()
 
-		ok, headSHA, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, headSHA, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -662,7 +661,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 			rs.sourceControl.isAncestorCalls = nil
 		}()
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -688,7 +687,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		pr.Labels = []string{"review:low-risk", "review:needs-human"}
 		rs.replaceTargetPR(actorGitHubID, pr)
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -726,7 +725,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 			t.Fatalf("update sentinel fix opened: %v", err)
 		}
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -736,7 +735,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		// The text itself, written out rather than read from the domain
 		// constant it now comes from: a constant swapped for another, or
 		// a reworded one, fails here.
-		const want = "this pull request is a sentinel-auto-fix follow-up -- it merges automatically once its own checks pass, never through this endpoint"
+		const want = "this pull request does not meet the merge criteria: this pull request is a sentinel-auto-fix follow-up -- it merges automatically once its own checks pass, never through this endpoint"
 		if reason != want {
 			t.Errorf("reason = %q, want %q", reason, want)
 		}
@@ -748,7 +747,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		pr.Draft = true
 		rs.replaceTargetPR(actorGitHubID, pr)
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -768,7 +767,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		// The exact text, written out rather than read from the domain
 		// constant it now comes from, so a constant swapped for another
 		// fails too.
-		const want = "this pull request is a draft"
+		const want = "this pull request does not meet the merge criteria: this pull request is a draft"
 		if reason != want {
 			t.Errorf("reason = %q, want %q (proves the explicit draft check fired, not a coincidental eligibility refusal for some unrelated reason)", reason, want)
 		}
@@ -783,7 +782,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		pr.Labels = []string{"review:low-risk", "handoff"}
 		rs.replaceTargetPR(actorGitHubID, pr)
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -805,7 +804,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		pr.HasChangesRequested = true
 		rs.replaceTargetPR(actorGitHubID, pr)
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -834,7 +833,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 			t.Fatalf("seed unverified addition: %v", err)
 		}
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -888,7 +887,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		// Deliberately NO seedAutoApprovedVerdict call -- this is the
 		// fact under test.
 
-		ok2, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok2, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -912,7 +911,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		pr.HeadSHA = "sha-31-newer-commit"
 		rs.replaceTargetPR(actorGitHubID, pr)
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -945,7 +944,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		pr.BaseRef = "release/2026.09"
 		rs.replaceTargetPR(actorGitHubID, pr)
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -988,7 +987,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		rs.sourceControl.resolveBranchSHA = "sha-main-has-actually-advanced"
 		defer func() { rs.sourceControl.resolveBranchSHA = "" }()
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -1026,7 +1025,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 			rs.sourceControl.isAncestorCalls = nil
 		}()
 
-		ok, headSHA, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, headSHA, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
@@ -1075,19 +1074,22 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 			rs.sourceControl.isAncestorCalls = nil
 		}()
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
 		if ok {
 			t.Fatal("RevalidateForMerge() ok = true, want false (review:needs-human label applied)")
 		}
-		const wantReason = "this pull request no longer meets the auto-approval eligibility criteria: review:needs-human label is present"
+		// Every fact is read, so the refusal names both, the permanent,
+		// already-known needs-human refusal first (G3: it is what lasts),
+		// the base movement's own unconfirmed, transient state after it.
+		const wantReason = "this pull request does not meet the merge criteria: review:needs-human label is present; this pull request's base has changed since this verdict was produced, and whether that change was safe to tolerate could not be confirmed (a live check failed) -- try again shortly"
 		if reason != wantReason {
-			t.Errorf("reason = %q, want %q -- G3: the permanent, already-known needs-human refusal must win over the base movement's own unconfirmed, transient state", reason, wantReason)
+			t.Errorf("reason = %q, want %q", reason, wantReason)
 		}
-		if len(rs.sourceControl.isAncestorCalls) != 0 {
-			t.Errorf("IsAncestor called %d times, want 0 -- G3/G4: a PR already ineligible on an independent, fully-known criterion must never spend a live ancestor-confirmation call that could not have changed the outcome", len(rs.sourceControl.isAncestorCalls))
+		if len(rs.sourceControl.isAncestorCalls) != 1 {
+			t.Errorf("IsAncestor called %d times, want 1 -- every fact is read, the base's movement included", len(rs.sourceControl.isAncestorCalls))
 		}
 	})
 
@@ -1124,14 +1126,14 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 
 		buf := captureDefaultLoggerJSON(t)
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil -- an unconfirmable ancestry check is a domain refusal, never a Go error", err)
 		}
 		if ok {
 			t.Fatal("RevalidateForMerge() ok = true, want false -- a base movement that could not be confirmed safe must still refuse the merge")
 		}
-		const wantReason = "this pull request's base has changed since this verdict was produced, and whether that change was safe to tolerate could not be confirmed (a live check failed) -- try again shortly"
+		const wantReason = "this pull request does not meet the merge criteria: this pull request's base has changed since this verdict was produced, and whether that change was safe to tolerate could not be confirmed (a live check failed) -- try again shortly"
 		if reason != wantReason {
 			t.Errorf("reason = %q, want %q -- E6: a FAILED ancestry check must read differently from autoapproval.ReasonBaseMoved's own generic \"the base has changed\" text, which this code path must never fall through to", reason, wantReason)
 		}
@@ -1179,14 +1181,14 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 			rs.deps.Timeouts.DecisionInboxIsAncestorTimeout = savedTimeout
 		}()
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil -- an unconfirmable ancestry check is a domain refusal, never a Go error", err)
 		}
 		if ok {
 			t.Fatal("RevalidateForMerge() ok = true, want false -- a zero timeout must make this call fail closed, never silently succeed as though the context.WithTimeout wrap were never applied")
 		}
-		const wantReason = "this pull request's base has changed since this verdict was produced, and whether that change was safe to tolerate could not be confirmed (a live check failed) -- try again shortly"
+		const wantReason = "this pull request does not meet the merge criteria: this pull request's base has changed since this verdict was produced, and whether that change was safe to tolerate could not be confirmed (a live check failed) -- try again shortly"
 		if reason != wantReason {
 			t.Errorf("reason = %q, want %q", reason, wantReason)
 		}
@@ -1226,14 +1228,14 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 
 		buf := captureDefaultLoggerJSON(t)
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 		}
 		if ok {
 			t.Fatal("RevalidateForMerge() ok = true, want false -- a zero timeout must make this call fail closed, never silently succeed as though the context.WithTimeout wrap were never applied")
 		}
-		const wantReason = "this pull request's base commit could not be confirmed (a live check failed) -- try again shortly"
+		const wantReason = "this pull request does not meet the merge criteria: this pull request's base commit could not be confirmed (a live check failed) -- try again shortly"
 		if reason != wantReason {
 			t.Errorf("reason = %q, want %q -- H2: a FAILED base-SHA resolution must read differently from autoapproval.ReasonBaseSHAUnknown's own generic \"could not be established\" text, which this code path must never fall through to", reason, wantReason)
 		}
@@ -1261,14 +1263,14 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 
 		buf := captureDefaultLoggerJSON(t)
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 		if err != nil {
 			t.Fatalf("RevalidateForMerge() error = %v, want nil -- an unconfirmable base-sha resolution is a domain refusal, never a Go error", err)
 		}
 		if ok {
 			t.Fatal("RevalidateForMerge() ok = true, want false -- a base-sha resolution that could not be confirmed must still refuse the merge")
 		}
-		const wantReason = "this pull request's base commit could not be confirmed (a live check failed) -- try again shortly"
+		const wantReason = "this pull request does not meet the merge criteria: this pull request's base commit could not be confirmed (a live check failed) -- try again shortly"
 		if reason != wantReason {
 			t.Errorf("reason = %q, want %q", reason, wantReason)
 		}
@@ -1293,7 +1295,7 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		rs.sourceControl.openPRsTruncated = true
 		defer func() { rs.sourceControl.openPRsTruncated = false }()
 
-		ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, "acme/revalidate-truncated-not-found", 9999, "tok")
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, "acme/revalidate-truncated-not-found", 9999, "tok")
 		if err == nil {
 			t.Fatal("RevalidateForMerge() error = nil, want a non-nil error -- a truncated read must never confidently deny, it must fail loudly instead so the caller retries")
 		}
@@ -1306,29 +1308,12 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 	})
 }
 
-// TestRevalidateForMerge_CIConclusionDegraded_ProbeCatchesItBeforeAnyLiveCall
-// is revalidateCore's own "one of two call sites" trap, made observable:
-// this function builds TWO EligibilityInput literals from the identical
-// target -- probeInput (checked before any live SCM call) and the final
-// literal (checked after). CIConclusionDegraded_Refused above (in
-// TestRevalidateForMerge_NegativeCases) proves the OUTCOME refuses either
-// way, but on this fixture's own otherwise-fully-eligible baseline the
-// live ResolveBranchSHA call between the two literals ALWAYS succeeds, so
-// that test alone cannot tell "the probe caught it" apart from "only the
-// final call caught it, after an live call the probe should have made
-// unnecessary". This test forces sourceControl.ResolveBranchSHA to FAIL,
-// and asserts the reason string is STILL the CI-degraded one, never the
-// distinct "base commit could not be confirmed (a live check failed)"
-// message revalidateCore returns when that live call itself errors --
-// proving the probe refuses BEFORE ever attempting it, exactly like G3/
-// G4's own established "order the checks so the honest reason wins" and
-// "fewer live calls than strictly needed" discipline this same function's
-// doc comment already establishes for every OTHER criterion the probe
-// checks. Mutation-test target: dropping CIConclusionDegraded from
-// probeInput specifically (revalidate.go) while leaving it in the final
-// literal must turn this test's own reason assertion from a pass into a
-// failure (the reason would then read the base-commit message instead).
-func TestRevalidateForMerge_CIConclusionDegraded_ProbeCatchesItBeforeAnyLiveCall(t *testing.T) {
+// TestRevalidateForMerge_CIConclusionDegraded_ListedBesideAFailedLiveRead
+// pins target.CIConclusionDegraded on the merge path: a half-read CI
+// composite refuses as CI not read, and the live base read -- failing
+// here -- is still made and named beside it: the refusal names every
+// unmet criterion (§21.2), and a retry decides both.
+func TestRevalidateForMerge_CIConclusionDegraded_ListedBesideAFailedLiveRead(t *testing.T) {
 	pool := newTestPool(t)
 	ctx := context.Background()
 	rs := newRevalidateStores(pool)
@@ -1339,26 +1324,19 @@ func TestRevalidateForMerge_CIConclusionDegraded_ProbeCatchesItBeforeAnyLiveCall
 	pr.CIConclusionDegraded = true
 	rs.replaceTargetPR(actorGitHubID, pr)
 
-	// Forces the LIVE base-branch-tip resolution (revalidateCore, between
-	// the probe and the final ComputeEligible call) to fail -- if the
-	// probe does not ALSO carry CIConclusionDegraded, execution reaches
-	// this call and returns ITS OWN distinct, honest reason instead of
-	// ever reaching the final ComputeEligible call at all.
 	rs.sourceControl.resolveBranchSHAErr = errors.New("simulated: base branch tip unavailable")
 	defer func() { rs.sourceControl.resolveBranchSHAErr = nil }()
 
-	ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+	ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 	if err != nil {
 		t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 	}
 	if ok {
 		t.Fatal("RevalidateForMerge() ok = true, want false")
 	}
-	if strings.Contains(reason, "base commit could not be confirmed") {
-		t.Errorf("reason = %q, contains the LIVE-base-check failure message -- the probe should have refused on the degraded CI read BEFORE ever attempting that live call", reason)
-	}
-	if !strings.Contains(reason, string(autoapproval.ReasonCIConclusionDegraded)) {
-		t.Errorf("reason = %q, want it to contain %q (the probe's own CIConclusionDegraded refusal)", reason, autoapproval.ReasonCIConclusionDegraded)
+	const want = "this pull request does not meet the merge criteria: this pull request's base commit could not be confirmed (a live check failed) -- try again shortly; this pull request's CI status could not be fully read from GitHub"
+	if reason != want {
+		t.Errorf("reason = %q, want %q", reason, want)
 	}
 }
 
@@ -1396,7 +1374,7 @@ func TestRevalidateForMerge_CIConclusionDegraded_FinalLiteralWiredFromRealValue(
 	// value, ComputeEligible would refuse via ReasonCIConclusionDegraded
 	// and this merge would never succeed.
 
-	ok, headSHA, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+	ok, headSHA, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 	if err != nil {
 		t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 	}
@@ -1444,7 +1422,7 @@ func TestRevalidateForMerge_EligibilityConfigStoreError_FailsClosed(t *testing.T
 	// with a real pgx error, never pgx.ErrNoRows.
 	rs.deps.ReviewVerdict.RepoSettings = narvipg.NewRepoSettingsStore(pool).WithTx(tx)
 
-	ok, headSHA, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+	ok, headSHA, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 	if err == nil {
 		t.Fatal("RevalidateForMerge() error = nil, want a non-nil error -- a genuine eligibility-config store error must fail CLOSED (refuse), never silently fall back to the engine's own wider defaults")
 	}
@@ -1592,7 +1570,7 @@ func TestRevalidateForMerge_LyingVerdictAgainstReal300FileSensitivePR(t *testing
 	}
 	rs.sourceControl.openPRsByExternalID[actorGitHubID] = append(rs.sourceControl.openPRsByExternalID[actorGitHubID], pr)
 
-	ok, headSHAGot, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, prNumber, "tok")
+	ok, headSHAGot, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, prNumber, "tok")
 	if err != nil {
 		t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 	}
