@@ -2787,10 +2787,17 @@ auto-merge worker therefore agree on one answer per finding, and the comment mar
 finding outside the author's count with its standing ("a test that may help", "optional", what was
 not read and that a person decides). The coverage floor changes too: `testsCoverage: insufficient`
 no longer raises the class, while a value nobody assessed still forces `needs_human`.
-`autoapproval.CurrentPolicyVersion` is 3. As of PR 1 of the Step, low coverage findings and the
-coverage floor take effect; a low finding stays blocking until the rubric's version is recorded per
-publication, and nothing yet produces a could-not-read finding. The decisions are recorded in
-`docs/DECISIONS.md`.
+`autoapproval.CurrentPolicyVersion` is 3. PR 1 of the Step made low coverage findings and the
+coverage floor take effect. PR 2 puts the severity rubric and the reviewing rules into the review
+instruction (`review.severityRubric`, at the head of the verdict-posting block, so the turn prompt
+and the verdict reminder carry it) and records, on every publication, the rubric version the
+publishing turn's stored prompt carried (`review.PromptSeverityRubricVersion`, which counts the
+marker only after the turn's last data block closes, so a title, body or diff quoting it cannot
+fake it) in `review_findings.severity_rubric`, and ORs into `review_findings.rubric_blocking`
+whether that publication rated the finding above low under the rubric (migration `000204`). From
+then on a low finding published under the rubric and never rated higher under it is optional; a
+row stored before reads version 0 and keeps blocking until it is published again. Nothing yet
+produces a could-not-read finding. The decisions are recorded in `docs/DECISIONS.md`.
 
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the
 blockers.** Item 1's header is complete only on the posted comment. The why-line
@@ -2846,7 +2853,14 @@ nothing checks them against the diff. Closing it:
   value and `reported_risk_level` keeps the reviewer's own beside it (NULL on rows posted before,
   when the two were equal), so the `review:*-risk` label, the formal review event, the budget notice's
   label re-sync (§24.6), triage's prior-high signal and the web risk chip all read one value.
-  Adequacy, like every other floor, still raises the class alone.
+  Adequacy, like every other floor, still raises the class alone. **Amended (Step 234):** the
+  severity rubric routes a promise in the title or body that the diff does not keep here, never to
+  a finding: stated as done, it is `misleading`; stated as intent, or ambiguous, it is `drift`, with
+  the explanation asking it as a question. A promise is explained as kept elsewhere only by a stack
+  the reviewer actually read, never by a branch name. The floor is unchanged (`misleading` floors
+  `needs_human`, `drift` does not): a finding would persist in `review_findings`, anchored to a
+  file, and nothing clears it when the author fixes the body, while this field is read again at
+  every verdict, so fixing either the code or the body clears it at the next review.
 - **Graduated remediation.** On PRs authored by Narvi's own sessions (the session→PR linkage
   already records authorship), the agent may rewrite the PR **body** behind a per-repo
   `descriptionAutofix` flag — **default off** — preserving the original in a collapsed block. The
