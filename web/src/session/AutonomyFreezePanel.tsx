@@ -53,7 +53,7 @@ export function AutonomyFreezeStatus({ freeze }: { freeze: AutonomyFreeze }) {
       </p>
     )
   }
-  const row = { display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 0', fontSize: 'var(--text-sm)', borderBottom: '1px solid var(--line)' } as const
+  const row = { display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 0', fontSize: 'var(--text-body)', borderBottom: '1px solid var(--line)' } as const
   return (
     <>
       <p className="sidebar-notice">

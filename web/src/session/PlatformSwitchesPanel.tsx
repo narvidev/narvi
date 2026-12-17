@@ -39,7 +39,7 @@ function T({ text }: { text: string }) {
   return <>{truncateForDisplay(text, MAX_FIELD_CHARS)}</>
 }
 
-const SMALL_BTN = { padding: '2px 9px', fontSize: 11 } as const
+const SMALL_BTN = { padding: '2px 9px', fontSize: 'var(--text-label)' } as const
 
 /** The confirmation a line has open: Turn off's reason form, or Clear's confirmation. */
 type Open = { name: PlatformSwitch['name']; action: 'off' | 'clear' } | null
@@ -60,7 +60,7 @@ export function PlatformSwitchLine({ line, inactive }: { line: SwitchLine; inact
         {line.chip}
       </span>
       {line.runtimeOff !== undefined && (
-        <span style={{ fontSize: 'var(--text-sm)' }}>
+        <span style={{ fontSize: 'var(--text-body)' }}>
           {' '}
           since {line.runtimeOff.since} by <T text={line.runtimeOff.by} />: <T text={line.runtimeOff.reason} />
           {line.runtimeOff.alsoOffInConfiguration ? ' (also off in configuration)' : ''}

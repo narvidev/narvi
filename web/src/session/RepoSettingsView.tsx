@@ -176,7 +176,7 @@ export function RepoSettingsSummary({ settings }: { settings: RepoSettings }) {
   const deepPaths = settings.reviewDepthDeepPaths
 
   const row = (label: string, value: React.ReactNode) => (
-    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 0', fontSize: 'var(--text-sm)', borderBottom: '1px solid var(--line)' }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 0', fontSize: 'var(--text-body)', borderBottom: '1px solid var(--line)' }}>
       <span style={{ color: 'var(--muted)' }}>{label}</span>
       <span style={{ textAlign: 'right', overflowWrap: 'anywhere', maxWidth: '65%' }}>{value}</span>
     </div>
@@ -331,7 +331,7 @@ export function ShadowLedgerEntryRow({ entry }: { entry: ShadowLedgerEntry }) {
           <span style={{ color: 'var(--muted)' }}>—</span>
         )}
       </td>
-      <td style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>{new Date(entry.createdAt).toLocaleString()}</td>
+      <td style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>{new Date(entry.createdAt).toLocaleString()}</td>
     </tr>
   )
 }
@@ -383,14 +383,14 @@ function ShadowLedgerCard({ owner, repo, role }: { owner: string; repo: string; 
       {!forbidden && query.isError && <p className="rail-empty">Couldn&rsquo;t load the shadow ledger.</p>}
       {!forbidden && query.isSuccess && (
         <>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 0', fontSize: 'var(--text-sm)', borderBottom: '1px solid var(--line)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 0', fontSize: 'var(--text-body)', borderBottom: '1px solid var(--line)' }}>
             <span style={{ color: 'var(--muted)' }}>Egress mode</span>
             <span>
               {query.data.liveEgressEnabled ? 'Live' : 'Shadow'}
               {query.data.liveEgressPromotedAt ? ` · promoted ${new Date(query.data.liveEgressPromotedAt).toLocaleString()}` : ''}
             </span>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 0', fontSize: 'var(--text-sm)', borderBottom: '1px solid var(--line)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 0', fontSize: 'var(--text-body)', borderBottom: '1px solid var(--line)' }}>
             {/*
               formatUsd, not toFixed(2). A per-turn agent cost is routinely
               a fraction of a cent, and two decimals render a real charge as
@@ -402,7 +402,7 @@ function ShadowLedgerCard({ owner, repo, role }: { owner: string; repo: string; 
             <span style={{ color: 'var(--muted)' }}>LLM spend (turns that reported a cost)</span>
             <span>{query.data.llmSpendComputed && query.data.llmSpendUsd !== null ? formatUsd(query.data.llmSpendUsd) : 'no figure available yet'}</span>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 0', fontSize: 'var(--text-sm)', borderBottom: '1px solid var(--line)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 0', fontSize: 'var(--text-body)', borderBottom: '1px solid var(--line)' }}>
             <span style={{ color: 'var(--muted)' }}>Suppressed effects on record</span>
             <span>{query.data.totalCount}</span>
           </div>
@@ -410,7 +410,7 @@ function ShadowLedgerCard({ owner, repo, role }: { owner: string; repo: string; 
           {query.data.categories.length > 0 && (
             <div style={{ padding: '8px 0' }}>
               {query.data.categories.map((c) => (
-                <div key={c.label} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 'var(--text-sm)', padding: '2px 0' }}>
+                <div key={c.label} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 'var(--text-body)', padding: '2px 0' }}>
                   <span>
                     <T text={c.label} />
                   </span>
@@ -483,7 +483,7 @@ export function RepoEntitlementStatus({ entitlement }: { entitlement: RepoEntitl
   if (!entitlement.revoked) {
     return <p className="ph">New sessions are allowed on this repository.</p>
   }
-  const row = { display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 0', fontSize: 'var(--text-sm)', borderBottom: '1px solid var(--line)' } as const
+  const row = { display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 0', fontSize: 'var(--text-body)', borderBottom: '1px solid var(--line)' } as const
   return (
     <>
       <p className="sidebar-notice">
@@ -824,13 +824,13 @@ function ReviewDepthCard({ owner, repo, settings, canEdit }: { owner: string; re
           ))}
         </select>
       </div>
-      <label htmlFor="deep-paths" style={{ display: 'block', fontSize: 'var(--text-sm)', margin: '8px 0 4px', color: 'var(--muted)' }}>
+      <label htmlFor="deep-paths" style={{ display: 'block', fontSize: 'var(--text-label)', margin: '8px 0 4px', color: 'var(--muted)' }}>
         Additional deep-routing path patterns, one per line -- layered on top of the engine's own fixed sensitive-path set, never replacing it
       </label>
       <textarea
         id="deep-paths"
         className="btn"
-        style={{ width: '100%', minHeight: 90, textAlign: 'left', fontFamily: 'var(--mono)', fontSize: 'var(--text-sm)', resize: 'vertical' }}
+        style={{ width: '100%', minHeight: 90, textAlign: 'left', fontFamily: 'var(--mono)', fontSize: 'var(--text-body)', resize: 'vertical' }}
         readOnly={!canEdit || mutation.isPending}
         value={deepPathsField.value}
         onChange={(e) => deepPathsField.set(e.target.value)}
@@ -946,7 +946,7 @@ export function RepoSettingsView() {
     <div className="app one">
       <section className="main">
         <div className="anav">
-          <span style={{ fontWeight: 600, fontSize: 13 }}>Repository settings</span>
+          <span style={{ fontWeight: 600, fontSize: 'var(--text-title)', letterSpacing: '-0.01em' }}>Repository settings</span>
         </div>
 
         <div className="abody" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -959,7 +959,7 @@ export function RepoSettingsView() {
             </div>
           </div>
 
-          {!enabled && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>Enter a repository above to load its settings.</p>}
+          {!enabled && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>Enter a repository above to load its settings.</p>}
           {enabled && query.isPending && <p className="rail-empty">Loading…</p>}
           {notFound && <p className="notavailable">Repo not known to this deployment yet -- it has never sent Narvi a pull-request session.</p>}
           {forbidden && <p className="notavailable">Your role cannot view settings for this repository.</p>}

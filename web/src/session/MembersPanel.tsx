@@ -130,12 +130,12 @@ export function MemberRow({ member, canManage, onShowAudit }: { member: Member; 
         <td style={{ textAlign: 'right' }}>
           {canManage && (
             <>
-              <button type="button" className="btn" style={{ padding: '2px 9px', fontSize: 11 }} aria-expanded={showApps} onClick={() => setShowApps(!showApps)}>
+              <button type="button" className="btn" style={{ padding: '2px 9px', fontSize: 'var(--text-label)' }} aria-expanded={showApps} onClick={() => setShowApps(!showApps)}>
                 Connected apps
               </button>{' '}
             </>
           )}
-          <button type="button" className="btn" style={{ padding: '2px 9px', fontSize: 11 }} onClick={() => onShowAudit(member.id)}>
+          <button type="button" className="btn" style={{ padding: '2px 9px', fontSize: 'var(--text-label)' }} onClick={() => onShowAudit(member.id)}>
             Audit log
           </button>
         </td>
@@ -161,11 +161,11 @@ export function AuditLogRow({ entry }: { entry: AuditLogEntry }) {
       <td>
         <T text={`${entry.resourceType} · ${entry.resourceId}`} />
       </td>
-      <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>
+      <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-label)', color: 'var(--muted)' }}>
         <T text={safeJsonPreview(entry.detail, 200)} />
       </td>
-      <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>{entry.correlationId ? <T text={entry.correlationId} /> : '—'}</td>
-      <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>{formatDateTime(entry.createdAt)}</td>
+      <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-label)', color: 'var(--muted)' }}>{entry.correlationId ? <T text={entry.correlationId} /> : '—'}</td>
+      <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-label)', color: 'var(--muted)' }}>{formatDateTime(entry.createdAt)}</td>
     </tr>
   )
 }
@@ -202,7 +202,7 @@ function AuditLogSection({ actorUserId, onClear }: { actorUserId: string | null;
       {actorUserId && (
         <p className="ph">
           this member's actions within the events loaded below ·{' '}
-          <button type="button" className="btn" style={{ padding: '2px 9px', fontSize: 11 }} onClick={onClear}>
+          <button type="button" className="btn" style={{ padding: '2px 9px', fontSize: 'var(--text-label)' }} onClick={onClear}>
             show all
           </button>
         </p>
@@ -218,13 +218,13 @@ function AuditLogSection({ actorUserId, onClear }: { actorUserId: string | null;
       */}
       {entries.length === 0 &&
         (actorUserId ? (
-          <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>
+          <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>
             No actions by this member among the {page.length} event{page.length === 1 ? '' : 's'} loaded
             {offset > 0 ? ` (starting ${offset} back)` : ''}
             {mayHaveOlder ? ' — older events have not been loaded.' : '.'}
           </p>
         ) : (
-          <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>No entries.</p>
+          <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>No entries.</p>
         ))}
       <table className="sectable">
         <thead>
@@ -244,10 +244,10 @@ function AuditLogSection({ actorUserId, onClear }: { actorUserId: string | null;
       </table>
       {(offset > 0 || mayHaveOlder) && (
         <p className="ph">
-          <button type="button" className="btn" style={{ padding: '2px 9px', fontSize: 11 }} disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - AUDIT_LOG_PAGE_SIZE))}>
+          <button type="button" className="btn" style={{ padding: '2px 9px', fontSize: 'var(--text-label)' }} disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - AUDIT_LOG_PAGE_SIZE))}>
             ← Newer
           </button>{' '}
-          <button type="button" className="btn" style={{ padding: '2px 9px', fontSize: 11 }} disabled={!mayHaveOlder} onClick={() => setOffset(offset + AUDIT_LOG_PAGE_SIZE)}>
+          <button type="button" className="btn" style={{ padding: '2px 9px', fontSize: 'var(--text-label)' }} disabled={!mayHaveOlder} onClick={() => setOffset(offset + AUDIT_LOG_PAGE_SIZE)}>
             Older →
           </button>
         </p>
@@ -296,7 +296,7 @@ export function MembersPanel() {
             </table>
             {listQuery.data.pendingLinkPrompts.length > 0 && (
               <div style={{ marginTop: 12 }}>
-                <b style={{ fontSize: 'var(--text-sm)' }}>Pending identity links</b>
+                <b style={{ fontSize: 'var(--text-label)' }}>Pending identity links</b>
                 <p className="ph">not yet matched to a member -- resolves automatically once the verified email matches</p>
                 {listQuery.data.pendingLinkPrompts.map((p, i) => (
                   <span key={i} className="idchip pend" style={{ marginRight: 6 }}>

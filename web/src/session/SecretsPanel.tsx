@@ -199,7 +199,7 @@ export function SandboxSecretRow({ secret, canManage, deleting, onDelete }: { se
       <td className="masked">{secret.maskedValue}</td>
       {canManage && (
         <td style={{ textAlign: 'right' }}>
-          <button type="button" className="btn danger" style={{ padding: '2px 9px', fontSize: 11 }} disabled={deleting} onClick={onDelete}>
+          <button type="button" className="btn danger" style={{ padding: '2px 9px', fontSize: 'var(--text-label)' }} disabled={deleting} onClick={onDelete}>
             Delete
           </button>
         </td>
@@ -233,7 +233,7 @@ function SandboxSecretsTable({ scope, canManage }: { scope: SecretScope; canMana
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: sandboxSecretQueryKeys.list(scope) }),
   })
 
-  if (!ready) return <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>Fill in the scope above to view/manage sandbox secrets at that target.</p>
+  if (!ready) return <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>Fill in the scope above to view/manage sandbox secrets at that target.</p>
   const forbidden = query.isError && query.error instanceof ApiError && query.error.status === 403
 
   return (
@@ -300,7 +300,7 @@ export function ProviderCredentialRow({ credential, canManage, deleting, onDelet
       <td className="masked">{credential.maskedValue}</td>
       {canManage && (
         <td style={{ textAlign: 'right' }}>
-          <button type="button" className="btn danger" style={{ padding: '2px 9px', fontSize: 11 }} disabled={deleting} onClick={onDelete}>
+          <button type="button" className="btn danger" style={{ padding: '2px 9px', fontSize: 'var(--text-label)' }} disabled={deleting} onClick={onDelete}>
             Delete
           </button>
         </td>
@@ -333,7 +333,7 @@ function ProviderCredentialsTable({ scope, canManage }: { scope: SecretScope; ca
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: providerCredentialQueryKeys.list(scope) }),
   })
 
-  if (!ready) return <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>Fill in the scope above to view/manage provider credentials at that target.</p>
+  if (!ready) return <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>Fill in the scope above to view/manage provider credentials at that target.</p>
   const forbidden = query.isError && query.error instanceof ApiError && query.error.status === 403
 
   return (
@@ -402,11 +402,11 @@ export function SecretsPanel() {
       <ScopePicker scope={scope} onChange={setScope} />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 8 }}>
         <div>
-          <b style={{ fontSize: 'var(--text-sm)' }}>Sandbox secrets</b>
+          <b style={{ fontSize: 'var(--text-label)' }}>Sandbox secrets</b>
           <SandboxSecretsTable scope={scope} canManage={canManage} />
         </div>
         <div>
-          <b style={{ fontSize: 'var(--text-sm)' }}>Provider credentials</b>
+          <b style={{ fontSize: 'var(--text-label)' }}>Provider credentials</b>
           <ProviderCredentialsTable scope={scope} canManage={canManage} />
         </div>
       </div>

@@ -74,7 +74,7 @@ function ServerError({ error }: { error: unknown }) {
   )
 }
 
-const small = { padding: '2px 9px', fontSize: 11 } as const
+const small = { padding: '2px 9px', fontSize: 'var(--text-label)' } as const
 
 /** useModelWrite runs one write to an added model; a success or a 409 (the row moved meanwhile) refreshes the list and the catalogue's settingsModels, and a 409 is told to onConflict. */
 function useModelWrite<T>(write: (arg: T) => Promise<AddedModel>, onSuccess?: () => void, onConflict?: () => void) {

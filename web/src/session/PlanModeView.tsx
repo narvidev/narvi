@@ -403,7 +403,7 @@ export function PlanModeView({ sessionId }: { sessionId: string }) {
                 </span>
               </dd>
               <dt>requested</dt>
-              <dd>{new Date(featured.createdAt).toLocaleString()}</dd>
+              <dd className="nw">{new Date(featured.createdAt).toLocaleString()}</dd>
               <dt>who may decide</dt>
               <dd>admin/maintainer (any) · member (own or joined sessions)</dd>
               {featured.decidedBy && (

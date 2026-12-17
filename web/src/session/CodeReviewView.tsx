@@ -221,7 +221,7 @@ export function DigestSections({ verdict }: { verdict: ReviewReadoutVerdict }) {
             <span className="dot" />
             {d.descriptionAdequacy}
           </span>
-          <span style={{ color: 'var(--muted)', fontSize: 'var(--text-base)' }}>
+          <span style={{ color: 'var(--muted)', fontSize: 'var(--text-body)' }}>
             <T text={d.adequacyExplanation} />
           </span>
         </div>
@@ -345,10 +345,10 @@ export function FindingCard({
       <p>
         <T text={finding.description} />
       </p>
-      {unverified && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm-alt)' }}>Added by the counter-review and not fact-checked: {additionCheckReason(finding.additionCheck)}.</p>}
+      {unverified && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>Added by the counter-review and not fact-checked: {additionCheckReason(finding.additionCheck)}.</p>}
       {finding.suggestedFix && <SuggestedFix text={truncateForDisplay(finding.suggestedFix, 8000)} />}
       {finding.status === 'rebutted' && finding.rebuttalText && (
-        <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm-alt)' }}>
+        <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>
           rebuttal: <T text={finding.rebuttalText} />
         </p>
       )}

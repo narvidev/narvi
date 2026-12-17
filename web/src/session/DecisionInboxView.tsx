@@ -959,7 +959,7 @@ export function DecisionInboxView() {
     <div className="app one">
       <section className="main">
         <div className="anav">
-          <span style={{ fontWeight: 600, fontSize: 13 }}>Everything waiting on you</span>
+          <span style={{ fontWeight: 600, fontSize: 'var(--text-title)', letterSpacing: '-0.01em' }}>Everything waiting on you</span>
           <select className="sel" aria-label="Filter by repo" value={repoFilter} onChange={(e) => setRepoFilter(e.target.value)}>
             <option value="all">All repos</option>
             {repoOptions.map((repo) => (
