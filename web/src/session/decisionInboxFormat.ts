@@ -91,13 +91,13 @@ export function riskLabelText(riskLabel: string): string {
 // and diffs it against `now`, which is the wrong shape for a value the
 // server already reduced to a duration.
 
-/** Each age and duration below joins its number and unit with a no-break space: one is never broken inside itself (decision 66). */
+/** Each age and duration below joins a number and its unit with a no-break space, so one is never broken inside itself (decision 66). */
 
 /** formatAgeSeconds mirrors relativeTime.ts's own coarse "2 min"/"1 h"/"3 d" rounding (mockups.html's own `.qage` column), applied to a duration already in seconds rather than an instant to diff. */
 export function formatAgeSeconds(totalSeconds: number): string {
   const seconds = Math.max(0, totalSeconds)
   const minutes = Math.floor(seconds / 60)
-  if (minutes < 1) return 'just\u00a0now'
+  if (minutes < 1) return 'just now'
   if (minutes < 60) return `${minutes}\u00a0min`
   const hours = Math.floor(minutes / 60)
   if (hours < 24) return `${hours}\u00a0h`

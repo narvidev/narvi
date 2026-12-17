@@ -34,7 +34,7 @@ import { runtimeLabel } from './sandboxRail'
 import type { BootPhase, SandboxRailModel } from './sandboxRail'
 import { formatUsd } from './money'
 import { isSafeHref } from './urlSafety'
-import { formatLocalTime } from './localTime'
+import { LocalTime } from './Timestamp'
 
 function formatTokenCount(n: number): string {
   if (n >= 1000) return `${(n / 1000).toFixed(1)}k`
@@ -98,7 +98,7 @@ export function SandboxPanel({ model, correlationId, sessionRuntime }: { model: 
         <ul className="transitions">
           {model.transitions.map((t, i) => (
             <li key={t.id} className={i === model.transitions.length - 1 ? `now tone-${t.tone}` : `tone-${t.tone}`}>
-              {t.label} · {formatLocalTime(t.at)}
+              {t.label} · <LocalTime value={t.at} />
             </li>
           ))}
         </ul>
@@ -224,7 +224,7 @@ export function CostPanel({ cost }: { cost: CostRollup }) {
         <dt>session</dt>
         <dd>{formatUsd(cost.sessionUsd)}</dd>
         <dt>tokens</dt>
-        <dd>
+        <dd className="count">
           {formatTokenCount(cost.sessionInputTokens)} in · {formatTokenCount(cost.sessionOutputTokens)} out
         </dd>
       </dl>

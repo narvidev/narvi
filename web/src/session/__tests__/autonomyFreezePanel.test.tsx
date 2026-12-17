@@ -19,7 +19,6 @@ import type { AutonomyFreeze } from '@narvi/contracts/rest-dtos'
 import { ApiError } from '../../api/http'
 import { autonomyFreezeQueryKeys, decisionInboxQueryKeys } from '../../api/queryKeys'
 import { AutonomyFreezePanel, AutonomyFreezeStatus } from '../AutonomyFreezePanel'
-import { formatLocalDateTime } from '../localTime'
 
 // The options of every useMutation call, in call order; how many times
 // each one's reset was called; and a result the next useQuery reports
@@ -165,7 +164,7 @@ describe('AutonomyFreezeStatus -- the freeze read-only, its free text as text', 
   it('names when, by whom and why, and that a person is never held', () => {
     const html = renderToStaticMarkup(<AutonomyFreezeStatus freeze={frozen()} />)
     expect(html).toContain('frozen')
-    expect(html).toContain(formatLocalDateTime('2026-10-07T09:30:00Z'))
+    expect(html.replace(/<[^>]*>/g, '')).toContain(new Date('2026-10-07T09:30:00Z').toLocaleString())
     expect(html).toContain('Ada Admin')
     expect(html).toContain('an incident: hold every automatic action')
     expect(html).toContain('own actions still work')

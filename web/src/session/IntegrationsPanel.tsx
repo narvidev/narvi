@@ -71,6 +71,7 @@ import { meQueryOptions } from '../auth/session'
 import { chatgptCardPresentation, chatgptLinkStatusPresentation, formatDateTime, integrationOutboundTone, integrationSurfaceLabel } from './settingsFormat'
 import { truncateForDisplay } from './textSafety'
 import { isSafeHref } from './urlSafety'
+import { IsoDateTime } from './Timestamp'
 
 const MAX_FIELD_CHARS = 2000
 
@@ -98,7 +99,7 @@ export function IntegrationRow({ integration }: { integration: Integration }) {
           {integration.configured ? 'configured' : 'not configured'}
         </span>
       </td>
-      <td className="stamp">{integration.lastInboundAt ? formatDateTime(integration.lastInboundAt) : 'never received'}</td>
+      <td className="stamp">{integration.lastInboundAt ? <IsoDateTime value={integration.lastInboundAt} /> : 'never received'}</td>
       <td className="stamp">
         {integration.lastOutboundAt ? (
           <>
@@ -106,7 +107,7 @@ export function IntegrationRow({ integration }: { integration: Integration }) {
               <span className="dot" />
               <T text={integration.lastOutboundStatus ?? 'unknown'} />
             </span>{' '}
-            {formatDateTime(integration.lastOutboundAt)}
+            <IsoDateTime value={integration.lastOutboundAt} />
           </>
         ) : (
           'no delivery attempt recorded'

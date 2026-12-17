@@ -26,7 +26,7 @@ import { ApiError } from '../api/http'
 import { autonomyFreezeQueryKeys, decisionInboxQueryKeys } from '../api/queryKeys'
 import { FREEZE_RESUME_BOUNDS, frozenByText } from './autonomyFreezeFormat'
 import { truncateForDisplay } from './textSafety'
-import { formatLocalDateTime } from './localTime'
+import { LocalDateTime } from './Timestamp'
 
 const MAX_FIELD_CHARS = 500
 
@@ -67,7 +67,7 @@ export function AutonomyFreezeStatus({ freeze }: { freeze: AutonomyFreeze }) {
       </p>
       <div style={row}>
         <span style={{ color: 'var(--muted)' }}>Frozen since</span>
-        <span>{freeze.frozenAt ? formatLocalDateTime(freeze.frozenAt) : '—'}</span>
+        <span>{freeze.frozenAt ? <LocalDateTime value={freeze.frozenAt} /> : '—'}</span>
       </div>
       <div style={row}>
         <span style={{ color: 'var(--muted)' }}>By</span>

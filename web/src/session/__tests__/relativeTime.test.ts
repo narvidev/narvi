@@ -6,7 +6,7 @@ describe('formatRelativeTime', () => {
   const now = new Date('2026-08-20T12:00:00Z')
 
   it('renders "just now" for under a minute', () => {
-    expect(formatRelativeTime('2026-08-20T11:59:30Z', now)).toBe('just\u00a0now')
+    expect(formatRelativeTime('2026-08-20T11:59:30Z', now)).toBe('just now')
   })
 
   it('renders whole minutes', () => {
@@ -22,7 +22,7 @@ describe('formatRelativeTime', () => {
   })
 
   it('never goes negative for a clock-skewed future timestamp', () => {
-    expect(formatRelativeTime('2026-08-20T13:00:00Z', now)).toBe('just\u00a0now')
+    expect(formatRelativeTime('2026-08-20T13:00:00Z', now)).toBe('just now')
   })
 
   it('returns an empty string for an unparseable timestamp rather than "NaN min"', () => {

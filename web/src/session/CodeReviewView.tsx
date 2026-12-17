@@ -60,7 +60,7 @@ import { formatRelativeTime } from './relativeTime'
 import { additionCheckReason, additionsRunSummary, blockerNote, descriptionAdequacyTone, findingStatusLabel, findingStatusTone, isUnverifiedAddition, riskTone, sentinelFixLabel, sentinelFixTone, shippableInputLabel, shippableLabel, shippableTone, visualQaTone } from './reviewFormat'
 import { truncateForDisplay } from './textSafety'
 import { isSafeHref } from './urlSafety'
-import { formatLocalDateTime } from './localTime'
+import { LocalDateTime } from './Timestamp'
 
 const MAX_FIELD_CHARS = 4000
 
@@ -148,7 +148,9 @@ export function DigestSections({ verdict }: { verdict: ReviewReadoutVerdict }) {
       <div className="who">
         <span className="avatar b">R</span>
         <b>Review verdict</b>
-        <time>{formatLocalDateTime(verdict.postedAt)}</time>
+        <time>
+          <LocalDateTime value={verdict.postedAt} />
+        </time>
       </div>
 
       <div className="digest-section">
@@ -633,7 +635,7 @@ function HistoryPanel({ history }: { history: ReviewVerdictHistoryEntry[] }) {
           .reverse()
           .map((h, i) => (
             <li key={`${h.headSha}-${h.postedAt}`} className={i === history.length - 1 ? `now tone-${riskTone(h.riskLevel) === 'crit' ? 'crit' : riskTone(h.riskLevel) === 'warn' ? 'warn' : ''}` : ''}>
-              <b>{h.riskLevel} risk</b> · {shippableLabel(h.shippable)} · {formatLocalDateTime(h.postedAt)}
+              <b>{h.riskLevel} risk</b> · {shippableLabel(h.shippable)} · <LocalDateTime value={h.postedAt} />
             </li>
           ))}
       </ul>

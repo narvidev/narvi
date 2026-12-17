@@ -130,7 +130,7 @@ import {
 import { truncateForDisplay } from './textSafety'
 import { GatekeeperAffordance } from '../ext/GatekeeperAffordance'
 import { SlotOutlet } from '../ext/slots'
-import { formatLocalDateTime } from './localTime'
+import { LocalDateTime } from './Timestamp'
 
 const MAX_FIELD_CHARS = 500
 
@@ -332,7 +332,8 @@ export function ShadowLedgerEntryRow({ entry }: { entry: ShadowLedgerEntry }) {
           <span style={{ color: 'var(--muted)' }}>—</span>
         )}
       </td>
-      <td className="stamp" style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>{formatLocalDateTime(entry.createdAt)}</td>
+      <td className="stamp" style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}><LocalDateTime value={entry.createdAt} />
+      </td>
     </tr>
   )
 }
@@ -388,7 +389,14 @@ function ShadowLedgerCard({ owner, repo, role }: { owner: string; repo: string; 
             <span style={{ color: 'var(--muted)' }}>Egress mode</span>
             <span>
               {query.data.liveEgressEnabled ? 'Live' : 'Shadow'}
-              {query.data.liveEgressPromotedAt ? ` · promoted ${formatLocalDateTime(query.data.liveEgressPromotedAt)}` : ''}
+              {query.data.liveEgressPromotedAt ? (
+                <>
+                  {' · promoted '}
+                  <LocalDateTime value={query.data.liveEgressPromotedAt} />
+                </>
+              ) : (
+                ''
+              )}
             </span>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 0', fontSize: 'var(--text-body)', borderBottom: '1px solid var(--line)' }}>
@@ -492,7 +500,7 @@ export function RepoEntitlementStatus({ entitlement }: { entitlement: RepoEntitl
       </p>
       <div style={row}>
         <span style={{ color: 'var(--muted)' }}>Revoked</span>
-        <span>{entitlement.revokedAt ? formatLocalDateTime(entitlement.revokedAt) : '—'}</span>
+        <span>{entitlement.revokedAt ? <LocalDateTime value={entitlement.revokedAt} /> : '—'}</span>
       </div>
       <div style={row}>
         <span style={{ color: 'var(--muted)' }}>By</span>

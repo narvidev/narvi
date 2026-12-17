@@ -134,7 +134,7 @@ import { RESUME_PROMPT } from './Timeline'
 import { truncateForDisplay } from './textSafety'
 import { cutReason, type FrameCut } from './tokenCut'
 import { isSafeHref } from './urlSafety'
-import { formatLocalDateTime } from './localTime'
+import { LocalDateTime } from './Timestamp'
 
 const MAX_FIELD_CHARS = 500
 
@@ -683,7 +683,7 @@ export function DecisionInboxRow({ item, canMerge, lead = false }: { item: Decis
         that DOES resolve user ids to display names should update all
         three together, never just this one. acceptedAt mirrors
         WorkflowRunsView.tsx's own identical
-        `formatLocalDateTime(stepRun.decidedAt)` formatting.
+        `new Date(stepRun.decidedAt).toLocaleString()` formatting.
         acceptedBy is independently nullable from acceptanceJustification
         (Item.AcceptedByUserID's own doc comment: the accepting user's
         row can be deleted after the fact, ON DELETE SET NULL) so it gets
@@ -718,7 +718,12 @@ export function DecisionInboxRow({ item, canMerge, lead = false }: { item: Decis
               <T text={item.acceptedBy} />
             </>
           )}
-          {item.acceptedAt !== null && ` · ${formatLocalDateTime(item.acceptedAt)}`}
+          {item.acceptedAt !== null && (
+            <>
+              {' · '}
+              <LocalDateTime value={item.acceptedAt} />
+            </>
+          )}
         </span>
       )}
       {kind === 'session' && (
@@ -856,7 +861,7 @@ export function AutonomyFreezeBanner({ freeze, unread }: { freeze: AutonomyFreez
   }
   return (
     <div className="sync-banner sync-banner-warn" role="status">
-      Autonomy is frozen since {freeze.frozenAt ? formatLocalDateTime(freeze.frozenAt) : 'an unknown time'} by{' '}
+      Autonomy is frozen since {freeze.frozenAt ? <LocalDateTime value={freeze.frozenAt} /> : 'an unknown time'} by{' '}
       <T text={frozenByText(freeze)} />: <T text={freeze.reason ?? ''} />. Nothing automatic starts: no
       auto-merge, auto-fix, automatic re-review, automation run or workflow advance. Your own actions still work.
     </div>

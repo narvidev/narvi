@@ -34,7 +34,7 @@ export function frozenByText(freeze: Pick<AutonomyFreeze, 'frozenByDisplayName'>
 /** heldAgoText is a held row's age: "held 3 min ago", or "held just now" for a hold under a minute old -- never "held just now ago". */
 export function heldAgoText(heldAt: string, now: Date = new Date()): string {
   const relative = formatRelativeTime(heldAt, now)
-  return relative === 'just\u00a0now' ? 'held just\u00a0now' : `held ${relative} ago`
+  return relative === 'just now' ? 'held just now' : `held ${relative} ago`
 }
 
 /**

@@ -54,6 +54,7 @@ import { auditLogQueryKeys, mcpAuthorizationQueryKeys, mcpClientQueryKeys } from
 import { apiErrorMessage, clientIdentityLabel, parseRedirectUris, scopesSummary } from './connectedAppsFormat'
 import { formatDateTime } from './settingsFormat'
 import { truncateForDisplay } from './textSafety'
+import { IsoDateTime } from './Timestamp'
 
 const MAX_FIELD_CHARS = 500
 
@@ -77,9 +78,13 @@ export function ConnectedAppRow({ authorization, onRevoke, revoking }: { authori
       <td>
         <T text={scopesSummary(authorization.scopes)} />
       </td>
-      <td className="stamp">{formatDateTime(authorization.createdAt)}</td>
-      <td className="stamp">{authorization.lastUsedAt ? formatDateTime(authorization.lastUsedAt) : 'never'}</td>
-      <td className="stamp">{formatDateTime(authorization.expiresAt)}</td>
+      <td className="stamp">
+        <IsoDateTime value={authorization.createdAt} />
+      </td>
+      <td className="stamp">{authorization.lastUsedAt ? <IsoDateTime value={authorization.lastUsedAt} /> : 'never'}</td>
+      <td className="stamp">
+        <IsoDateTime value={authorization.expiresAt} />
+      </td>
       <td>
         {confirming ? (
           <span className="btnrow">
@@ -256,7 +261,9 @@ export function MCPClientRow({
           </div>
         ))}
       </td>
-      <td className="stamp">{formatDateTime(client.createdAt)}</td>
+      <td className="stamp">
+        <IsoDateTime value={client.createdAt} />
+      </td>
       <td>
         {confirming === 'delete' && (
           <div className="confirmbox">

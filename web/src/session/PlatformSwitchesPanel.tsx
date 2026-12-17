@@ -32,6 +32,7 @@ import { ApiError } from '../api/http'
 import { decisionInboxQueryKeys, platformSwitchQueryKeys } from '../api/queryKeys'
 import { MAX_SWITCH_REASON_CHARS, chipClass, clearOutcomeText, mcpInactive, reasonProblem, switchLabel, switchLines, turnOffEffectText, type SwitchLine } from './platformSwitchesFormat'
 import { truncateForDisplay } from './textSafety'
+import { LocalDateTime } from './Timestamp'
 
 const MAX_FIELD_CHARS = 500
 
@@ -62,7 +63,7 @@ export function PlatformSwitchLine({ line, inactive }: { line: SwitchLine; inact
       {line.runtimeOff !== undefined && (
         <span style={{ fontSize: 'var(--text-body)' }}>
           {' '}
-          since {line.runtimeOff.since} by <T text={line.runtimeOff.by} />: <T text={line.runtimeOff.reason} />
+          since {line.runtimeOff.at !== null ? <LocalDateTime value={line.runtimeOff.at} /> : line.runtimeOff.since} by <T text={line.runtimeOff.by} />: <T text={line.runtimeOff.reason} />
           {line.runtimeOff.alsoOffInConfiguration ? ' (also off in configuration)' : ''}
         </span>
       )}

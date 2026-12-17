@@ -364,7 +364,7 @@ describe('formatAgeSeconds', () => {
     expect(formatAgeSeconds(60 * 60 * 24 * 3)).toBe('3\u00a0d')
   })
   it('renders "just now" for sub-minute ages', () => {
-    expect(formatAgeSeconds(10)).toBe('just\u00a0now')
+    expect(formatAgeSeconds(10)).toBe('just now')
   })
 })
 

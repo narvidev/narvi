@@ -51,6 +51,7 @@ import { meQueryOptions } from '../auth/session'
 import { MemberConnectedApps } from './ConnectedAppsSection'
 import { formatDateTime, identityLinkProof, identityProviderLabel, roleTone } from './settingsFormat'
 import { safeJsonPreview, truncateForDisplay } from './textSafety'
+import { IsoDateTime } from './Timestamp'
 
 const MAX_FIELD_CHARS = 500
 const ROLES = ['admin', 'maintainer', 'member', 'viewer'] as const
@@ -158,14 +159,16 @@ export function AuditLogRow({ entry }: { entry: AuditLogEntry }) {
       <td>
         <T text={entry.action} />
       </td>
-      <td>
+      <td className="ident">
         <T text={`${entry.resourceType} · ${entry.resourceId}`} />
       </td>
       <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-label)', color: 'var(--muted)' }}>
         <T text={safeJsonPreview(entry.detail, 200)} />
       </td>
       <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-label)', color: 'var(--muted)' }}>{entry.correlationId ? <T text={entry.correlationId} /> : '—'}</td>
-      <td className="stamp" style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-label)', color: 'var(--muted)' }}>{formatDateTime(entry.createdAt)}</td>
+      <td className="stamp" style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-label)', color: 'var(--muted)' }}>
+        <IsoDateTime value={entry.createdAt} />
+      </td>
     </tr>
   )
 }

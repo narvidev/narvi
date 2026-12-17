@@ -2402,10 +2402,11 @@
   }
 }
 /* .stamp is a timestamp (decision 66): a 12px mono value, as a table's
-   timestamps and ids are; a table cell never breaks it anywhere, though a
-   narrow one may put its time under its date, and from 1280px, where the
-   Integrations tables still fit with their times whole, the two keep one
-   line. In a rail's two narrow columns it keeps one line. */
+   timestamps and ids are. Its date and its time are each a .nw span
+   (Timestamp.tsx), so a cell never breaks either inside itself, though
+   below the drawn width a narrow cell may put the time under the date; at
+   the drawn width, 1440px, the two keep one line. In a rail's two narrow
+   columns it keeps one line. */
 .stamp,
 :is(.sectable, .atable, .rtable) td.stamp {
   overflow-wrap: normal;
@@ -2418,17 +2419,49 @@
 .kv dd.stamp {
   white-space: nowrap;
 }
-@media (min-width: 1280px) {
+@media (min-width: 1440px) {
   td.stamp {
     white-space: nowrap;
   }
 }
+/* Below the drawn width, a table with two or more timestamp columns gives
+   each of its text columns a floor of 17em, so a column of words never gets
+   narrower than it was before the timestamps were kept whole (Members >
+   Connected apps, Integrations); the table then scrolls inside its panel,
+   as the settings tables already do. A column of buttons or chips keeps
+   its own width. */
+@media (max-width: 1439px) {
+  .sectable:has(td.stamp ~ td.stamp) td:not(.stamp):not(:has(.btn, .chip)) {
+    min-width: 17em;
+  }
+}
+/* .nw keeps a value's part whole: a timestamp's date, its time, an effort
+   with its separator's dot (decision 66) */
+.nw {
+  white-space: nowrap;
+}
+/* an id in a table cell (the audit's resource) is a 12px mono value, as every
+   other id of a table is (decision 66) */
+:is(.sectable, .atable, .rtable) td.ident {
+  font-family: var(--mono);
+  font-size: var(--text-label);
+}
 /* .ident is an id in a rail's value column (a trace id, an agent and its
    image): a 12px mono value (decision 66) that wraps whole inside the rail
-   rather than being cut at its edge. */
+   rather than being cut at its edge. Its labels' column keeps the width it
+   had while the id could not wrap, its longest word, so the values stay
+   where they were. */
 .kv dd.ident {
   font-size: var(--text-label);
   overflow-wrap: anywhere;
+}
+.kv:has(> dd.ident) {
+  grid-template-columns: min-content minmax(0, 1fr);
+}
+/* .count is a count in a rail's value column (a session's tokens): a 12px
+   mono value (decision 66), so its line fits beside its label */
+.kv dd.count {
+  font-size: var(--text-label);
 }
 /* under 981px an environment's summary, a sentence in a chip, wraps inside
    its card rather than leaving it */

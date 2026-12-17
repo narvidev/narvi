@@ -89,7 +89,7 @@ import {
   totalKnownCost,
   WORKFLOW_RUN_POLL_MS,
 } from './workflowRunFormat'
-import { formatLocalDateTime } from './localTime'
+import { LocalDateTime } from './Timestamp'
 
 const MAX_FIELD_CHARS = 2000
 
@@ -108,7 +108,9 @@ export function StepRunCard({ attempt }: { attempt: StepRunAttempt }) {
           Step {stepIndex}
           {attemptNumber > 1 ? ` · attempt ${attemptNumber}` : ''}
         </b>
-        <time>{formatLocalDateTime(stepRun.createdAt)}</time>
+        <time>
+          <LocalDateTime value={stepRun.createdAt} />
+        </time>
         <span className={`chip ${stepRunStatusTone(stepRun.status)}`} style={{ marginLeft: 'auto' }}>
           <span className="dot" />
           {stepRunStatusLabel(stepRun.status)}
@@ -150,7 +152,14 @@ export function StepRunCard({ attempt }: { attempt: StepRunAttempt }) {
             ) : (
               ''
             )}
-            {stepRun.decidedAt ? ` · ${formatLocalDateTime(stepRun.decidedAt)}` : ''}
+            {stepRun.decidedAt ? (
+              <>
+                {' · '}
+                <LocalDateTime value={stepRun.decidedAt} />
+              </>
+            ) : (
+              ''
+            )}
           </span>
         </div>
       )}
@@ -310,7 +319,7 @@ function RunHistoryPanel({ runs, featuredId, onSelect }: { runs: WorkflowRun[]; 
               <b>
                 {laneLabel(r.lane)} · {runStatusLabel(r.status)}
               </b>{' '}
-              · {formatLocalDateTime(r.createdAt)}
+              · <LocalDateTime value={r.createdAt} />
             </button>
           </li>
         ))}
@@ -485,11 +494,15 @@ export function WorkflowRunsView({ sessionId }: { sessionId: string }) {
               <dt>definition v</dt>
               <dd>{featured.definitionVersion}</dd>
               <dt>started</dt>
-              <dd className="stamp">{formatLocalDateTime(featured.createdAt)}</dd>
+              <dd className="stamp">
+                <LocalDateTime value={featured.createdAt} />
+              </dd>
               {featured.finishedAt && (
                 <>
                   <dt>finished</dt>
-                  <dd className="stamp">{formatLocalDateTime(featured.finishedAt)}</dd>
+                  <dd className="stamp">
+                    <LocalDateTime value={featured.finishedAt} />
+                  </dd>
                 </>
               )}
             </dl>
