@@ -96,6 +96,65 @@ export function findingStatusLabel(status: string): string {
   }
 }
 
+// Technical plan §26.1 (a finding's standing): what a finding holds, as the
+// server's one predicate decides it (ReviewReadoutFinding.standing, an open
+// enum). The web never derives it from the kind, the severity or the status.
+
+/** A finding as these helpers read it: its standing, absent from a server that predates it, and its status. */
+type StandingOf = { standing?: string | null; status: string }
+
+/**
+ * holdsForAuthor says whether a finding counts among the author's blocking
+ * findings: its standing is `blocking`. A server that predates the standing
+ * sends none; such a finding counts by its status, as before.
+ */
+export function holdsForAuthor(finding: StandingOf): boolean {
+  if (finding.standing === undefined || finding.standing === null) return finding.status === 'open'
+  return finding.standing === 'blocking'
+}
+
+/**
+ * findingStandingChip is a finding's standing chip: "optional", "test
+ * suggestion" or "a person decides". None for `blocking`, which keeps the
+ * card's look, nor for `resolved`, which the status chip already says, nor
+ * when the server sent no standing. A standing this build does not know is
+ * shown as it arrives, never hidden.
+ */
+export function findingStandingChip(finding: StandingOf): { tone: ChipTone; text: string } | null {
+  switch (finding.standing) {
+    case undefined:
+    case null:
+    case '':
+    case 'blocking':
+    case 'resolved':
+      return null
+    case 'optional':
+      return { tone: 'neutral', text: 'optional' }
+    case 'suggestion':
+      return { tone: 'neutral', text: 'test suggestion' }
+    case 'could_not_read':
+      return { tone: 'warn', text: 'a person decides' }
+    default:
+      return { tone: 'neutral', text: finding.standing }
+  }
+}
+
+/** couldNotReadKindLabel names what kind of thing the reviewer could not read (FindingCouldNotRead.kind, an open enum); a kind this build does not know is shown as it arrives. */
+export function couldNotReadKindLabel(kind: string): string {
+  switch (kind) {
+    case 'other_repository':
+      return 'another repository'
+    case 'dependency_source':
+      return "a dependency's source"
+    case 'runtime_setting':
+      return 'a runtime setting'
+    case 'external_service':
+      return 'an external service'
+    default:
+      return kind
+  }
+}
+
 export function ciConclusionTone(conclusion: string): ChipTone {
   if (conclusion === 'success') return 'ok'
   if (conclusion === 'failure') return 'crit'

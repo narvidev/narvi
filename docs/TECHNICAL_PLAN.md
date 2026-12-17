@@ -2815,8 +2815,16 @@ line of its own that says a person decides it (contracts 1.53.0). Such a finding
 pull request live, through its own merge criterion, `could_not_read_findings` (`needs_person`,
 waivable by an applicable acceptance like the class, so never by the auto-merge worker), read from
 the same tally as `open_findings`: a finding recorded after the verdict whose class the merge reads,
-as a late post of an older attempt is, still holds it. The decisions are recorded in
-`docs/DECISIONS.md`.
+as a late post of an older attempt is, still holds it. PR 4 shows it in the web (mockups decision
+72), reading the server's `standing`, never deriving it: the Code review view's finding card keeps a
+blocking finding's look and gives any other one chip beside its status, "optional", "test
+suggestion" or "a person decides", the last naming what was not read and its kind as text, and a
+standing the web does not know shows as it arrives; the findings appendix counts "N blocking" by
+standing, not by status, and those a person decides apart ("1 for a person"), a server that sends
+no standing being counted by status as before. The decision inbox row's findings chip counts the
+author's findings (`findings`), "1 for a person" beside it when `couldNotReadFindings` is above 0,
+and its line of unmet criteria names `could_not_read_findings` "1 finding for a person". The
+decisions are recorded in `docs/DECISIONS.md`.
 
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the
 blockers.** Item 1's header is complete only on the posted comment. The why-line

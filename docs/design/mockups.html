@@ -1039,11 +1039,12 @@
                 <span class="qkind">pr</span>
                 <span class="qt">#1187 harden webhook signature validation</span>
                 <span class="chip crit"><span class="dot"></span>review: high risk · 2 findings</span>
+                <span class="chip warn"><span class="dot"></span>1 for a person</span>
                 <span class="chip neutral"><span class="dot"></span>CI running</span>
                 <span class="qage">4 h</span>
                 <button class="btn">Open review →</button>
                 <span class="qwhy">requested reviewer · acme/payroll-api</span>
-                <span class="qwhy"><span><span title="this pull request has an open, unresolved review finding">2 open findings</span>, <span title="the verdict's shippable classification is not auto">not auto-approved</span> · <span title="CI is still running at the current head">CI running</span></span> <span class="mk" title="Decision 64">64</span></span>
+                <span class="qwhy"><span><span title="this pull request has an open review finding resting on what the reviewer could not read, which a person decides">1 finding for a person</span> · <span title="this pull request has an open, unresolved review finding">2 open findings</span>, <span title="the verdict's shippable classification is not auto">not auto-approved</span> · <span title="CI is still running at the current head">CI running</span></span> <span class="mk" title="Decision 64">64</span> <span class="mk" title="Decision 72">72</span></span>
               </div>
               <div class="qrow">
                 <span class="qkind">release</span>
@@ -2469,6 +2470,7 @@
                 <ul>
                   <li>risk level <code>medium</code> <span class="vh-level">→ needs human review</span></li>
                   <li>open findings <code>1 high, 1 medium</code> <span class="vh-level">→ needs human review</span></li>
+                  <li>findings resting on what the reviewer could not read <code>1 high</code> <span class="vh-level">→ needs human review</span></li>
                 </ul>
               </div>
             </div>
@@ -2525,7 +2527,7 @@
             </div>
           </div>
 
-          <button class="appendix" aria-expanded="true">▾ Findings (3 total, 2 open)</button>
+          <button class="appendix" aria-expanded="true">▾ Findings (4 total, 2 blocking, 1 for a person)</button>
 
           <div class="card finding high">
             <div class="who"><b>== on the HMAC digest leaks timing. Failure scenario: an attacker measures response…</b>
@@ -2566,6 +2568,23 @@
             <p>The signature header name is not documented in the webhook setup guide.</p>
             <p style="color:var(--muted);font-size:var(--text-label)">rebuttal: the guide is generated from the handler's
             constants and was regenerated in this PR.</p>
+          </div>
+
+          <div class="card finding high">
+            <div class="who"><b>The check trusts the signing library to refuse an empty secret. If it does not, a deployment with…</b>
+              <span class="chip crit" style="margin-left:auto"><span class="dot"></span>high</span>
+              <span class="chip crit"><span class="dot"></span>open</span>
+              <span class="chip warn"><span class="dot"></span>a person decides</span>
+              <span class="mk" title="Decision 72">72</span></div>
+            <span class="loc">internal/webhooks/verify.go:22</span>
+            <p>The check trusts the signing library to refuse an empty secret. If it does not, a deployment with no
+            secret set accepts any signature.</p>
+            <p style="color:var(--muted);font-size:var(--text-label)">Rests on <code>github.com/acme/signing v3.2.0, hmac.go</code>
+            (a dependency's source), which the reviewer could not read: a person decides, not the author.</p>
+            <div class="btnrow">
+              <button class="btn" disabled>Apply suggestion</button>
+              <button class="btn">Dismiss with rebuttal</button>
+            </div>
           </div>
 
           <div class="resumed-note">only on a PR a scoped session opened: this card sits between the verdict and the findings</div>
@@ -4330,6 +4349,17 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         and the comment say the same. A verdict ready to merge shows no blocker. A verdict stored before they were kept
         shows neither and says so, pointing at the posted comment (decision 43): never an empty line or an empty list,
         which would read as nothing held it back. Display only: no gate reads them.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">72</span><b>A finding says whether it holds the pull request, and for whom</b></div>
+        <p>Decided by the owner on 2026-12-17 (Step 234). Each finding reads its standing from the server
+        (<code>ReviewReadoutFinding.standing</code>), never from its kind, severity or status. A blocking finding keeps its
+        look; beside the others' status, one chip: "optional" (a low finding rated under the severity rubric), "test
+        suggestion" (a coverage finding rated low), or "a person decides", whose card names what the reviewer could not read
+        and its kind (<code>couldNotRead</code>), as text. A standing this build does not know shows as it arrives. The
+        appendix counts "N blocking" by that standing, and those a person decides apart ("1 for a person"); a server that
+        sends no standing is counted by status, as before. On the inbox, the findings chip counts the author's findings
+        (<code>findings</code>), and "1 for a person" sits beside it when <code>couldNotReadFindings</code> is above 0, never
+        at 0 or unknown; the row's line names the merge criterion <code>could_not_read_findings</code> "1 finding for a
+        person". Display only: the server decides what holds the pull request.</p></div>
     </div>
 
     <h2>Release review</h2>

@@ -111,6 +111,7 @@ describe('unmetCriterionLabel -- a short label per criterion and kind', () => {
     ['not platform-authored', entry('platform_authored', 'needs_person', 'r'), 'not authored by a platform session'],
     ['authorship unread', entry('platform_authored', 'unread', 'r'), 'authorship not read'],
     ['open findings uncounted', entry('open_findings', 'unread', 'r'), 'open findings not counted'],
+    ['findings a person decides', entry('could_not_read_findings', 'needs_person', 'r'), 'findings for a person'],
     ['needs-human label', entry('needs_human_label', 'needs_person', 'r'), 'needs-human label'],
     ['verdict not current', entry('verdict_current', 'review', 'r'), 'verdict not current'],
     ['verdict freshness unread', entry('verdict_current', 'unread', 'r'), 'verdict freshness not read'],
@@ -133,6 +134,13 @@ describe('unmetCriterionLabel -- a short label per criterion and kind', () => {
   ]
   it.each(rows)('%s', (_name, e, want) => {
     expect(unmetCriterionLabel(e)).toBe(want)
+  })
+
+  it('counts the findings a person decides from the row', () => {
+    const forPerson = entry('could_not_read_findings', 'needs_person', 'r')
+    expect(unmetCriterionLabel(forPerson, { couldNotReadFindings: 1 })).toBe('1 finding for a person')
+    expect(unmetCriterionLabel(forPerson, { couldNotReadFindings: 2 })).toBe('2 findings for a person')
+    expect(unmetCriterionLabel(forPerson, { couldNotReadFindings: null })).toBe('findings for a person')
   })
 
   it('counts open findings as the gate does: the findings and the unverified additions', () => {

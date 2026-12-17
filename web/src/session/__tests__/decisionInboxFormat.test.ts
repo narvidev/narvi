@@ -146,6 +146,20 @@ describe('riskLabel chips via prChipData -- the wire value is "review:high-risk"
     expect(prChipData({ riskLabel: null, findings: 0, unverifiedAdditions: 3, ciGreen: null, hasChangesRequested: false, acceptanceId: null })).toContainEqual({ tone: 'warn', text: '3 unverified' })
   })
 
+  // §26.1 (mockups decision 72): the findings chip counts the author's
+  // findings; those a person decides are said beside it, never at 0.
+  it('"N for a person" beside the author\'s findings count, only when some finding waits on a person', () => {
+    const base = { riskLabel: 'review:high-risk', findings: 2, ciGreen: true, hasChangesRequested: false, acceptanceId: null }
+    const chips = prChipData({ ...base, couldNotReadFindings: 1 })
+    expect(chips.slice(0, 2)).toEqual([
+      { tone: 'crit', text: 'review: high risk · 2 findings' },
+      { tone: 'warn', text: '1 for a person' },
+    ])
+    for (const couldNotReadFindings of [0, null, undefined]) {
+      expect(prChipData({ ...base, couldNotReadFindings }).map((c) => c.text).join(' | '), String(couldNotReadFindings)).not.toContain('for a person')
+    }
+  })
+
   it('a low-risk label with zero findings omits the findings suffix', () => {
     const chips = prChipData({ riskLabel: 'review:low-risk', findings: 0, ciGreen: true, hasChangesRequested: false, acceptanceId: null })
     expect(chips[0]).toEqual({ tone: 'ok', text: 'review: low risk' })

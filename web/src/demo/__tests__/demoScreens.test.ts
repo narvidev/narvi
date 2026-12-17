@@ -109,8 +109,9 @@ describe('the code review readout', () => {
     await expect(endpoints.applySuggestion(SESSION_IDS.review, 'b7d2e8f1a043')).rejects.toMatchObject({ status: 409 })
     const applied = await endpoints.applySuggestion(SESSION_IDS.review, 'c4a9f6b3e518')
     expect(applied.applied).toBe(true)
-    const statuses = (await endpoints.getReviewReadout(SESSION_IDS.review)).findings.map((f) => f.status)
-    expect(statuses.filter((s) => s === 'open')).toEqual([])
+    // What stays open is the finding a person decides, not the author (§26.1).
+    const stillOpen = (await endpoints.getReviewReadout(SESSION_IDS.review)).findings.filter((f) => f.status === 'open')
+    expect(stillOpen.map((f) => f.standing)).toEqual(['could_not_read'])
   })
 
   it('re-runs the review as a turn on the session, which posts a fresh verdict when it ends', async () => {
@@ -128,13 +129,13 @@ describe('the code review readout', () => {
     const held = (await endpoints.getReviewReadout(SESSION_IDS.review)).latestVerdict
     expect(held?.shippable).toBe('needs_human')
     expect(held?.whyLine).toBeTruthy()
-    expect(held?.blockers?.map((b) => b.input)).toEqual(['risk_level', 'open_findings'])
+    expect(held?.blockers?.map((b) => b.input)).toEqual(['risk_level', 'open_findings', 'could_not_read'])
     const auto = (await endpoints.getReviewReadout(SESSION_IDS.done)).latestVerdict
     expect([auto?.shippable, auto?.blockers]).toEqual(['auto', []])
     expect(auto?.whyLine).toBeTruthy()
 
     // Every open finding rebutted, a re-run posts an auto verdict: no blocker.
-    for (const hash of ['b7d2e8f1a043', 'c4a9f6b3e518']) await endpoints.rebutReviewFinding(SESSION_IDS.review, hash, { rebuttalText: 'Handled.' })
+    for (const hash of ['b7d2e8f1a043', 'c4a9f6b3e518', 'e81c5a7d3f92']) await endpoints.rebutReviewFinding(SESSION_IDS.review, hash, { rebuttalText: 'Handled.' })
     await endpoints.retriggerReview(SESSION_IDS.review)
     await harness.scheduler.advance(60_000)
     const rerun = (await endpoints.getReviewReadout(SESSION_IDS.review)).latestVerdict
@@ -151,7 +152,10 @@ describe('the code review readout', () => {
     await harness.scheduler.advance(60_000)
     const rerun = (await endpoints.getReviewReadout(SESSION_IDS.review)).latestVerdict
     expect(rerun?.shippable).toBe('needs_human')
-    expect(rerun?.blockers).toEqual([{ input: 'open_findings', value: '1 high, 1 medium', level: 'needs_human' }])
+    expect(rerun?.blockers).toEqual([
+      { input: 'open_findings', value: '1 high, 1 medium', level: 'needs_human' },
+      { input: 'could_not_read', value: '1 high', level: 'needs_human' },
+    ])
     expect(rerun?.whyLine).not.toBe(held?.whyLine)
     expect(rerun?.whyLine).toContain('still open (1 high, 1 medium)')
   })

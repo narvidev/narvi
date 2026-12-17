@@ -170,7 +170,7 @@ export interface DecisionInboxChip {
  */
 export function prChipData(
   item: Pick<DecisionInboxItem, 'riskLabel' | 'findings' | 'unverifiedAdditions' | 'ciGreen' | 'hasChangesRequested' | 'acceptanceId'> &
-    Partial<Pick<DecisionInboxItem, 'heldByFreeze' | 'unmetCriteria'>>,
+    Partial<Pick<DecisionInboxItem, 'heldByFreeze' | 'unmetCriteria' | 'couldNotReadFindings'>>,
 ): DecisionInboxChip[] {
   const chips: DecisionInboxChip[] = []
 
@@ -179,6 +179,14 @@ export function prChipData(
     chips.push({ tone: riskLabelTone(item.riskLabel), text: `${riskLabelText(item.riskLabel)}${counts ? ` · ${counts}` : ''}` })
   } else if (counts) {
     chips.push({ tone: 'warn', text: counts })
+  }
+
+  // §26.1: the findings chip counts the author's findings (the server's
+  // `findings`); a finding resting on what the reviewer could not read
+  // waits on a person instead, said beside it (mockups decision 72).
+  const forPerson = forPersonText(item)
+  if (forPerson) {
+    chips.push({ tone: 'warn', text: forPerson })
   }
 
   const ci = ciChip(item)
@@ -200,6 +208,13 @@ export function prChipData(
   chips.push(...acceptedOverrideChipData(item))
 
   return chips
+}
+
+/** forPersonText is the "N for a person" chip's text: the row's open findings resting on what the reviewer could not read (DecisionInboxItem.couldNotReadFindings). Empty at 0, and when the count is unknown or absent (a server that predates it). */
+export function forPersonText(item: Partial<Pick<DecisionInboxItem, 'couldNotReadFindings'>>): string {
+  const n = item.couldNotReadFindings
+  if (typeof n !== 'number' || n <= 0) return ''
+  return `${n} for a person`
 }
 
 /** HELD_BY_FREEZE_CHIP is the held chip's text (prChipData): the automatic merge this row would get is held by the autonomy freeze. */
@@ -262,7 +277,7 @@ export interface UnmetCriterionLabel {
  * criterion or kind this bundle does not know, or a required check with no
  * name, is labelled by its reason.
  */
-export function unmetCriterionLabel(entry: MergeCriterion, counts: Partial<Pick<DecisionInboxItem, 'findings' | 'unverifiedAdditions'>> = {}): string {
+export function unmetCriterionLabel(entry: MergeCriterion, counts: Partial<Pick<DecisionInboxItem, 'findings' | 'unverifiedAdditions' | 'couldNotReadFindings'>> = {}): string {
   const kind = entry.kind as string
   if (!UNMET_KIND_ORDER.includes(kind)) return entry.reason
   const check = entry.subject ?? ''
@@ -283,6 +298,8 @@ export function unmetCriterionLabel(entry: MergeCriterion, counts: Partial<Pick<
       return kind === 'unread' ? 'authorship not read' : 'not authored by a platform session'
     case 'open_findings':
       return kind === 'unread' ? 'open findings not counted' : openFindingsLabel(counts)
+    case 'could_not_read_findings':
+      return forPersonFindingsLabel(counts)
     case 'needs_human_label':
       return 'needs-human label'
     case 'verdict_current':
@@ -321,6 +338,13 @@ function openFindingsLabel(counts: Partial<Pick<DecisionInboxItem, 'findings' | 
   return `${open} open finding${open === 1 ? '' : 's'}`
 }
 
+/** forPersonFindingsLabel labels could_not_read_findings: the row's count of findings a person decides, a label without a number when the row has none to give. */
+function forPersonFindingsLabel(counts: Partial<Pick<DecisionInboxItem, 'couldNotReadFindings'>>): string {
+  const n = counts.couldNotReadFindings
+  if (typeof n !== 'number' || n <= 0) return 'findings for a person'
+  return `${n} finding${n === 1 ? '' : 's'} for a person`
+}
+
 /**
  * groupUnmetCriteria orders entries by UNMET_KIND_ORDER, keeping the
  * server's order within a kind; an entry of a kind this bundle does not
@@ -341,7 +365,7 @@ export function groupUnmetCriteria(entries: readonly MergeCriterion[]): { groups
  * or carries no list (a server that predates it), so the row keeps its
  * height.
  */
-export function unmetCriteriaLine(item: Pick<DecisionInboxItem, 'findings' | 'unverifiedAdditions'> & Partial<Pick<DecisionInboxItem, 'unmetCriteria'>>): UnmetCriterionLabel[][] {
+export function unmetCriteriaLine(item: Pick<DecisionInboxItem, 'findings' | 'unverifiedAdditions'> & Partial<Pick<DecisionInboxItem, 'unmetCriteria' | 'couldNotReadFindings'>>): UnmetCriterionLabel[][] {
   const { groups, waived } = groupUnmetCriteria(item.unmetCriteria ?? [])
   const label = (entry: MergeCriterion) => ({ label: unmetCriterionLabel(entry, item), reason: entry.reason })
   const line = groups.map((group) => group.map(label))
