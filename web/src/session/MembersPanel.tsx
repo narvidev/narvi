@@ -165,7 +165,7 @@ export function AuditLogRow({ entry }: { entry: AuditLogEntry }) {
         <T text={safeJsonPreview(entry.detail, 200)} />
       </td>
       <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-label)', color: 'var(--muted)' }}>{entry.correlationId ? <T text={entry.correlationId} /> : '—'}</td>
-      <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-label)', color: 'var(--muted)' }}>{formatDateTime(entry.createdAt)}</td>
+      <td className="stamp" style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-label)', color: 'var(--muted)' }}>{formatDateTime(entry.createdAt)}</td>
     </tr>
   )
 }

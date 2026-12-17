@@ -2390,9 +2390,24 @@
     overflow-wrap: anywhere;
   }
 }
-/* .nw keeps a value (a timestamp in a narrow column) on one line */
-.nw {
+/* .stamp is a timestamp (decision 66): a table cell never breaks it
+   anywhere, though a narrow one may put its time under its date, and from
+   1280px, where the widest settings table still fits (Integrations, whose
+   ingress table overflows by 56px at 1024 with its times kept whole), the
+   two keep one line. In a rail's two narrow columns it is a 12px mono
+   value, as a table's timestamp is, and keeps one line. */
+.stamp,
+:is(.sectable, .atable, .rtable) td.stamp {
+  overflow-wrap: normal;
+}
+.kv dd.stamp {
+  font-size: var(--text-label);
   white-space: nowrap;
+}
+@media (min-width: 1280px) {
+  td.stamp {
+    white-space: nowrap;
+  }
 }
 
 /*

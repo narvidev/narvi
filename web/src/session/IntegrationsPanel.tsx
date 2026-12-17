@@ -98,8 +98,8 @@ export function IntegrationRow({ integration }: { integration: Integration }) {
           {integration.configured ? 'configured' : 'not configured'}
         </span>
       </td>
-      <td>{integration.lastInboundAt ? formatDateTime(integration.lastInboundAt) : 'never received'}</td>
-      <td>
+      <td className="stamp">{integration.lastInboundAt ? formatDateTime(integration.lastInboundAt) : 'never received'}</td>
+      <td className="stamp">
         {integration.lastOutboundAt ? (
           <>
             <span className={`chip ${integrationOutboundTone(integration.lastOutboundStatus)}`}>

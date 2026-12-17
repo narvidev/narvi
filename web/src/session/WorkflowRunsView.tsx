@@ -484,11 +484,11 @@ export function WorkflowRunsView({ sessionId }: { sessionId: string }) {
               <dt>definition v</dt>
               <dd>{featured.definitionVersion}</dd>
               <dt>started</dt>
-              <dd className="nw">{new Date(featured.createdAt).toLocaleString()}</dd>
+              <dd className="stamp">{new Date(featured.createdAt).toLocaleString()}</dd>
               {featured.finishedAt && (
                 <>
                   <dt>finished</dt>
-                  <dd className="nw">{new Date(featured.finishedAt).toLocaleString()}</dd>
+                  <dd className="stamp">{new Date(featured.finishedAt).toLocaleString()}</dd>
                 </>
               )}
             </dl>

@@ -331,7 +331,7 @@ export function ShadowLedgerEntryRow({ entry }: { entry: ShadowLedgerEntry }) {
           <span style={{ color: 'var(--muted)' }}>—</span>
         )}
       </td>
-      <td style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>{new Date(entry.createdAt).toLocaleString()}</td>
+      <td className="stamp" style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>{new Date(entry.createdAt).toLocaleString()}</td>
     </tr>
   )
 }

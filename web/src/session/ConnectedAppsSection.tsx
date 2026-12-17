@@ -77,9 +77,9 @@ export function ConnectedAppRow({ authorization, onRevoke, revoking }: { authori
       <td>
         <T text={scopesSummary(authorization.scopes)} />
       </td>
-      <td>{formatDateTime(authorization.createdAt)}</td>
-      <td>{authorization.lastUsedAt ? formatDateTime(authorization.lastUsedAt) : 'never'}</td>
-      <td>{formatDateTime(authorization.expiresAt)}</td>
+      <td className="stamp">{formatDateTime(authorization.createdAt)}</td>
+      <td className="stamp">{authorization.lastUsedAt ? formatDateTime(authorization.lastUsedAt) : 'never'}</td>
+      <td className="stamp">{formatDateTime(authorization.expiresAt)}</td>
       <td>
         {confirming ? (
           <span className="btnrow">
@@ -256,7 +256,7 @@ export function MCPClientRow({
           </div>
         ))}
       </td>
-      <td>{formatDateTime(client.createdAt)}</td>
+      <td className="stamp">{formatDateTime(client.createdAt)}</td>
       <td>
         {confirming === 'delete' && (
           <div className="confirmbox">
