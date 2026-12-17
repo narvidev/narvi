@@ -241,7 +241,7 @@ func TestPostReviewVerdict_FollowUp_SeverityRubricIsTheRemindedReviews(t *testin
 		wantShippable  restdtos.PostReviewVerdictResponseShippable
 	}{
 		{"reminded review rendered before the rubric", &before, ptrString(review.RenderVerdictReminderPrompt(false)), 0, restdtos.PostReviewVerdictResponseShippableNeedsHuman},
-		{"reminded review rendered with the rubric", &current, ptrString(review.RenderVerdictReminderPrompt(false)), 1, restdtos.PostReviewVerdictResponseShippableAuto},
+		{"reminded review rendered with the rubric", &current, ptrString(review.RenderVerdictReminderPrompt(false)), int32(review.SeverityRubricVersion), restdtos.PostReviewVerdictResponseShippableAuto},
 		{"reminded review's prompt not stored", nil, ptrString(review.RenderVerdictReminderPrompt(false)), 0, restdtos.PostReviewVerdictResponseShippableNeedsHuman},
 		{"follow-up's prompt not stored", &current, nil, 0, restdtos.PostReviewVerdictResponseShippableNeedsHuman},
 	} {

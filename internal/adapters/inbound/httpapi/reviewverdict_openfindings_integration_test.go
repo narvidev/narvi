@@ -385,8 +385,8 @@ func TestPostReviewVerdict_RubricRatedLowIsOptional(t *testing.T) {
 	if resp := post("low"); resp.Shippable != restdtos.PostReviewVerdictResponseShippableAuto || resp.SyncedLabel != reviewpost.LabelLowRisk {
 		t.Errorf("a rubric-rated low: Shippable = %q, SyncedLabel = %q; want auto, %q", resp.Shippable, resp.SyncedLabel, reviewpost.LabelLowRisk)
 	}
-	if row := stored(); row.SeverityRubric != 1 || row.RubricBlocking {
-		t.Errorf("after the low: rubric %d, blocking %v; want 1, false", row.SeverityRubric, row.RubricBlocking)
+	if row := stored(); row.SeverityRubric != int32(review.SeverityRubricVersion) || row.RubricBlocking {
+		t.Errorf("after the low: rubric %d, blocking %v; want %d, false", row.SeverityRubric, row.RubricBlocking, review.SeverityRubricVersion)
 	}
 	if body := latestVerdictOutboxBody(ctx, t, rig, session.ID); !strings.Contains(body, "- [general/low] `internal/queue/queue.go`: Name the shutdown timeout. _(optional; not counted)_\n") {
 		t.Errorf("the comment does not mark the low finding optional:\n%s", body)
@@ -395,8 +395,8 @@ func TestPostReviewVerdict_RubricRatedLowIsOptional(t *testing.T) {
 	if resp := post("high"); resp.Shippable != restdtos.PostReviewVerdictResponseShippableNeedsHuman {
 		t.Errorf("re-reported high: Shippable = %q, want needs_human", resp.Shippable)
 	}
-	if row := stored(); row.SeverityRubric != 1 || !row.RubricBlocking {
-		t.Errorf("after the high: rubric %d, blocking %v; want 1, true", row.SeverityRubric, row.RubricBlocking)
+	if row := stored(); row.SeverityRubric != int32(review.SeverityRubricVersion) || !row.RubricBlocking {
+		t.Errorf("after the high: rubric %d, blocking %v; want %d, true", row.SeverityRubric, row.RubricBlocking, review.SeverityRubricVersion)
 	}
 
 	if resp := post("low"); resp.Shippable != restdtos.PostReviewVerdictResponseShippableNeedsHuman {
