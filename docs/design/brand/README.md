@@ -27,11 +27,15 @@ installed.
 The spark is the only accent; the mono variants render the whole mark in one color, each face at its
 own opacity.
 
-The web UI and the mockups take their palette from these (decisions 42 and 61 in
-[`../mockups.html`](../mockups.html)): the dark `--ground` is `#0C0F16`, the light one `#F8FAFC`, and
-`--spark` is the spark's outer color in each theme. `--spark` never carries text. Text that needs the
-accent uses `--accent`, which stays `#38BDF8` dark and `#0369A1` light: white on the light spark
-`#0EA5E9` is 2.8:1, under AA's 4.5:1.
+The mockups take every color of their palette from these (decision 65 in
+[`../mockups.html`](../mockups.html), which amends 42 and 61). The dark page is the background,
+`#0C0F16`; the light page is a pale steel at the light inner bevel's hue, `#E0E5ED`, not white; ink,
+secondary text and lines come from the bevels. The accent is the spark: `#3EC4F8` dark, and `#006D9D`
+light, the spark darkened at its own hue until text holds 4.5:1 on the light page, since white on
+`#0EA5E9` is 2.8:1. `--spark`, the live mark, never carries text: `#3EC4F8` dark and `#008BC7` light,
+darkened the same way to 3:1, since `#0EA5E9` gives 2.19:1 on that page; the logo keeps its own spark.
+The web UI's `tokens.css` holds the same values, and a web test compares its theme blocks with the
+mockups' so the two cannot drift apart.
 
 ## Files
 

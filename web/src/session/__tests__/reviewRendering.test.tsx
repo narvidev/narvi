@@ -16,7 +16,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import type { ReleaseManifestPR, ReleaseManifestReadout, ReviewReadoutFinding, ReviewReadoutVerdict, ShippableBlocker } from '@narvi/contracts/rest-dtos'
 
-import { BLOCKERS_LEAD_IN, DigestSections, FindingCard, FindingsAppendix, HandoffReadinessCard, NOT_RECORDED, PrGitHubLink, ReviewSessionPanel, SentinelAutoFixPanel, SentinelsPanel, VerdictHeader } from '../CodeReviewView'
+import { BLOCKERS_LEAD_IN, DigestSections, FindingCard, FindingsAppendix, HandoffReadinessCard, NOT_RECORDED, PrGitHubLink, ReviewSessionPanel, SentinelAutoFixPanel, SentinelsPanel, SuggestedFix, VerdictHeader } from '../CodeReviewView'
 import { ReleaseManifestBody, isAdmin, isMaintainerPlus } from '../ReleaseReviewView'
 import { isSafeHref } from '../urlSafety'
 
@@ -860,5 +860,42 @@ describe('VerdictHeader -- the why-line beside the risk, the blockers under the 
     const out = html({ shippable: 'needs_human', whyLine: 'w', blockers: [{ input: 'tests_coverage', value: XSS_SCRIPT, level: 'needs_human' }] })
     expect(out).not.toContain('<script>')
     expect(out).toContain('&lt;script&gt;')
+  })
+})
+
+// Mockups decision 65: a diff line is marked in its gutter, a 3px bar and
+// its sign in ok or crit with the code in ink, never a tinted line.
+describe('SuggestedFix -- a diff is marked in its gutter', () => {
+  it('marks each added and removed line with its sign, and leaves a context line unmarked', () => {
+    const html = renderToStaticMarkup(<SuggestedFix text={'-old\n+new\n same'} />)
+    expect(html).toBe('<pre class="snippet diff"><span class="dl del"><b>-</b>old</span><span class="dl add"><b>+</b>new</span><span class="dl"> same</span></pre>')
+  })
+
+  it('leaves a file header unmarked, and a removed line that starts with dashes marked', () => {
+    const html = renderToStaticMarkup(<SuggestedFix text={'--- a/x.sql\n+++ b/x.sql\n--- old comment\n+-- new comment\n'} />)
+    expect(html).toContain('<span class="dl">--- a/x.sql</span><span class="dl">+++ b/x.sql</span>')
+    expect(html).toContain('<span class="dl del"><b>-</b>-- old comment</span><span class="dl add"><b>+</b>-- new comment</span>')
+    expect(html.match(/class="dl/g)).toHaveLength(4)
+  })
+
+  it('renders a fix that is not a diff as a plain snippet, as text', () => {
+    expect(renderToStaticMarkup(<SuggestedFix text={'const MAX = 5 <b>'} />)).toBe('<pre class="snippet">const MAX = 5 &lt;b&gt;</pre>')
+  })
+})
+
+// Mockups decision 65: one filled button per area -- in a list the rows take
+// secondary buttons, and only the list's first item carries its action filled.
+describe('FindingsAppendix -- only the first open finding carries Apply filled', () => {
+  it('fills the first open finding\'s Apply, and no other', () => {
+    const findings = [
+      baseFinding({ identityHash: 'h0', status: 'rebutted', rebuttalText: 'Not real.' }),
+      baseFinding({ identityHash: 'h1', description: 'First open.', suggestedFix: '+fix' }),
+      baseFinding({ identityHash: 'h2', description: 'Second open.', suggestedFix: '+fix' }),
+    ]
+    const html = withQueryClient(<FindingsAppendix findings={findings} canAct={true} sessionId="s1" defaultOpen />)
+    expect(html.match(/>Apply suggestion</g)).toHaveLength(2)
+    expect(html.match(/class="btn primary"[^>]*>Apply suggestion</g)).toHaveLength(1)
+    expect(html.indexOf('class="btn primary"')).toBeGreaterThan(html.indexOf('First open.'))
+    expect(html.indexOf('class="btn primary"')).toBeLessThan(html.indexOf('Second open.'))
   })
 })

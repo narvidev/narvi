@@ -207,7 +207,7 @@ export function DigestSections({ verdict }: { verdict: ReviewReadoutVerdict }) {
             </p>
           )}
           {d.unverifiedLimits && (
-            <p style={{ marginTop: 6, color: 'var(--faint)' }}>
+            <p style={{ marginTop: 6, color: 'var(--muted)' }}>
               Not verified: <T text={d.unverifiedLimits} />
             </p>
           )}
@@ -245,14 +245,51 @@ export function DigestSections({ verdict }: { verdict: ReviewReadoutVerdict }) {
   )
 }
 
+/**
+ * SuggestedFix renders a finding's suggested fix in a <pre>, as text. A fix
+ * written as a diff is marked as the mockups mark one (decision 65): each
+ * line that adds or removes code carries a 3px bar in its gutter and its
+ * sign in --ok or --crit, the code in ink, never a tinted line; a file
+ * header, a hunk header or a context line carries no mark, and a fix that
+ * is not a diff renders as before.
+ */
+export function SuggestedFix({ text }: { text: string }) {
+  const lines = text.split('\n')
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop()
+  // A file header is the "--- a" line followed by its "+++ b" line.
+  const header = (i: number) => (lines[i].startsWith('--- ') && lines[i + 1]?.startsWith('+++ ')) || (lines[i].startsWith('+++ ') && lines[i - 1]?.startsWith('--- '))
+  const mark = (i: number) => (header(i) ? null : lines[i].startsWith('+') ? 'add' : lines[i].startsWith('-') ? 'del' : null)
+  if (!lines.some((_, i) => mark(i) !== null)) return <pre className="snippet">{text}</pre>
+  return (
+    <pre className="snippet diff">
+      {lines.map((line, i) => {
+        const kind = mark(i)
+        return kind === null ? (
+          <span key={i} className="dl">
+            {line || ' '}
+          </span>
+        ) : (
+          <span key={i} className={`dl ${kind}`}>
+            <b>{line[0]}</b>
+            {line.slice(1)}
+          </span>
+        )
+      })}
+    </pre>
+  )
+}
+
 export function FindingCard({
   finding,
   canAct,
   sessionId,
+  lead = false,
 }: {
   finding: ReviewReadoutFinding
   canAct: boolean
   sessionId: string
+  /** lead is the list's first open finding: the only one whose action is the filled primary button (mockups decision 65: one filled button per area). */
+  lead?: boolean
 }) {
   const queryClient = useQueryClient()
   const [rebutting, setRebutting] = useState(false)
@@ -308,17 +345,17 @@ export function FindingCard({
       <p>
         <T text={finding.description} />
       </p>
-      {unverified && <p style={{ color: 'var(--faint)', fontSize: 'var(--text-sm-alt)' }}>Added by the counter-review and not fact-checked: {additionCheckReason(finding.additionCheck)}.</p>}
-      {finding.suggestedFix && <pre className="snippet">{truncateForDisplay(finding.suggestedFix, 8000)}</pre>}
+      {unverified && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm-alt)' }}>Added by the counter-review and not fact-checked: {additionCheckReason(finding.additionCheck)}.</p>}
+      {finding.suggestedFix && <SuggestedFix text={truncateForDisplay(finding.suggestedFix, 8000)} />}
       {finding.status === 'rebutted' && finding.rebuttalText && (
-        <p style={{ color: 'var(--faint)', fontSize: 'var(--text-sm-alt)' }}>
+        <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm-alt)' }}>
           rebuttal: <T text={finding.rebuttalText} />
         </p>
       )}
 
       {canAct && actionable && !rebutting && (
         <div className="btnrow">
-          <button type="button" className="btn primary" disabled={applyMutation.isPending || !finding.suggestedFix} onClick={() => applyMutation.mutate()}>
+          <button type="button" className={lead ? 'btn primary' : 'btn'} disabled={applyMutation.isPending || !finding.suggestedFix} onClick={() => applyMutation.mutate()}>
             {applyMutation.isPending ? 'Applying…' : 'Apply suggestion'}
           </button>
           <button type="button" className="btn" onClick={() => setRebutting(true)}>
@@ -369,6 +406,7 @@ export function FindingsAppendix({ findings, canAct, sessionId, defaultOpen = fa
   const listed = findings.filter((f) => !isUnverifiedAddition(f))
   const unverified = findings.filter((f) => isUnverifiedAddition(f))
   const openCount = listed.filter((f) => f.status === 'open').length
+  const leadHash = listed.find((f) => f.status === 'open')?.identityHash
   return (
     <div className="turn-block">
       <button type="button" className="appendix-toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
@@ -377,7 +415,7 @@ export function FindingsAppendix({ findings, canAct, sessionId, defaultOpen = fa
       {open && (
         <div className="timeline" style={{ padding: 0, marginTop: 10 }}>
           {listed.map((f) => (
-            <FindingCard key={f.identityHash} finding={f} canAct={canAct} sessionId={sessionId} />
+            <FindingCard key={f.identityHash} finding={f} canAct={canAct} sessionId={sessionId} lead={f.identityHash === leadHash} />
           ))}
           {unverified.length > 0 && (
             <>

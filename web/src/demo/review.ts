@@ -134,7 +134,7 @@ function seedReviews(startMs: number): Map<string, StoredReview> {
             filePath: 'src/webhooks/verify.ts',
             line: 2,
             description: 'The signature comparison uses ===, which returns as soon as one character differs: the time it takes leaks how much of a forged signature is right.',
-            suggestedFix: 'return timingSafeEqual(Buffer.from(sig), Buffer.from(hmac(body, secret)))',
+            suggestedFix: '-  return sig === hmac(body, secret)\n+  return timingSafeEqual(Buffer.from(sig), Buffer.from(hmac(body, secret)))',
             status: 'open',
           }),
           finding({
@@ -143,7 +143,7 @@ function seedReviews(startMs: number): Map<string, StoredReview> {
             filePath: 'src/webhooks/handler.ts',
             line: 18,
             description: 'The timestamp tolerance accepts a delivery up to 24 hours old, so a captured request can be replayed all day. Five minutes is the usual bound.',
-            suggestedFix: 'const MAX_SKEW_SECONDS = 5 * 60',
+            suggestedFix: '-const MAX_SKEW_SECONDS = 24 * 60 * 60\n+const MAX_SKEW_SECONDS = 5 * 60',
             status: 'open',
             source: 'counter_review',
             additionCheck: 'checked',

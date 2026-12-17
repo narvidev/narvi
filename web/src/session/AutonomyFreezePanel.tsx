@@ -65,17 +65,17 @@ export function AutonomyFreezeStatus({ freeze }: { freeze: AutonomyFreeze }) {
         turn already running finishes.
       </p>
       <div style={row}>
-        <span style={{ color: 'var(--faint)' }}>Frozen since</span>
+        <span style={{ color: 'var(--muted)' }}>Frozen since</span>
         <span>{freeze.frozenAt ? new Date(freeze.frozenAt).toLocaleString() : '—'}</span>
       </div>
       <div style={row}>
-        <span style={{ color: 'var(--faint)' }}>By</span>
+        <span style={{ color: 'var(--muted)' }}>By</span>
         <span>
           <T text={frozenByText(freeze)} />
         </span>
       </div>
       <div style={row}>
-        <span style={{ color: 'var(--faint)' }}>Reason</span>
+        <span style={{ color: 'var(--muted)' }}>Reason</span>
         <span>
           <T text={freeze.reason ?? ''} />
         </span>

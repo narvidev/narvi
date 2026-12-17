@@ -317,7 +317,7 @@ export function ReleaseManifestBody({ readout, sessionId, canBlock = false, canA
                 {readout.mergedPrs.map((pr) => {
                   const note = manifestNote(pr)
                   return (
-                    <tr key={pr.number} style={note ? { background: pr.ciConclusion === 'failure' ? 'var(--warn-soft)' : !pr.hasApprovingReview ? 'var(--crit-soft)' : 'var(--warn-soft)' } : undefined}>
+                    <tr key={pr.number} className={note ? (pr.ciConclusion === 'failure' ? 'flag-warn' : !pr.hasApprovingReview ? 'flag-crit' : 'flag-warn') : undefined}>
                       <td>
                         <span className="num">#{pr.number}</span> <span className="trig"><T text={pr.title} /></span>
                       </td>
@@ -359,7 +359,7 @@ export function ReleaseManifestBody({ readout, sessionId, canBlock = false, canA
               Trigger: {readout.aggregateReviewTriggerReasons.map((r, i) => (i === 0 ? <T key={i} text={r} /> : <span key={i}> · <T text={r} /></span>))}
             </p>
           )}
-          {!readout.aggregateReviewTriggered && <p style={{ margin: '6px 0 0', color: 'var(--faint)', fontSize: 'var(--text-base)' }}>None of the composition criteria were met for this release.</p>}
+          {!readout.aggregateReviewTriggered && <p style={{ margin: '6px 0 0', color: 'var(--muted)', fontSize: 'var(--text-base)' }}>None of the composition criteria were met for this release.</p>}
         </div>
       )}
 
@@ -389,19 +389,19 @@ export function ReleaseManifestBody({ readout, sessionId, canBlock = false, canA
           )}
 
           {compositionPassState(readout) === 'pending' && (
-            <p style={{ color: 'var(--faint)', fontSize: 'var(--text-base)' }}>
+            <p style={{ color: 'var(--muted)', fontSize: 'var(--text-base)' }}>
               Pending: the composition-focused aggregate diff review pass has been dispatched but has not completed yet. This is not a result -- check back shortly.
             </p>
           )}
 
           {readout.compositionReviewedAt && readout.compositionFindings.length === 0 && (
-            <p style={{ color: 'var(--faint)', fontSize: 'var(--text-base)' }}>
+            <p style={{ color: 'var(--muted)', fontSize: 'var(--text-base)' }}>
               No composition findings — this release's already-individually-reviewed changes compose cleanly (reviewed {formatRelativeTime(readout.compositionReviewedAt)}).
             </p>
           )}
 
           {readout.compositionReviewedAt && readout.compositionHeadSha && (
-            <p style={{ margin: '2px 0 0', color: 'var(--faint)', fontSize: 'var(--text-base)' }}>
+            <p style={{ margin: '2px 0 0', color: 'var(--muted)', fontSize: 'var(--text-base)' }}>
               Reviewed against <span className="num">{readout.compositionHeadSha.slice(0, 12)}</span>
               {readout.compositionDiffTruncated ? ' — this diff was truncated at its own fetch size cap, so this result may not reflect the release in full.' : '.'}
             </p>
@@ -449,13 +449,13 @@ export function ReleaseManifestBody({ readout, sessionId, canBlock = false, canA
             resolution wired into this readout.
           */}
           {readout.compositionDecision === 'pending' && readout.compositionDecisionAt && (
-            <p style={{ color: 'var(--faint)', fontSize: 'var(--text-base)', marginTop: 8 }}>
+            <p style={{ color: 'var(--muted)', fontSize: 'var(--text-base)', marginTop: 8 }}>
               Reopened {formatRelativeTime(readout.compositionDecisionAt)} -- a previous Block was undone; nothing is currently blocking this release.
             </p>
           )}
 
           {compositionDecisionSummaryText(readout.compositionDecision) && readout.compositionDecisionAt && (
-            <p style={{ color: 'var(--faint)', fontSize: 'var(--text-base)', marginTop: 8 }}>
+            <p style={{ color: 'var(--muted)', fontSize: 'var(--text-base)', marginTop: 8 }}>
               {compositionDecisionSummaryText(readout.compositionDecision)} {formatRelativeTime(readout.compositionDecisionAt)}.
             </p>
           )}

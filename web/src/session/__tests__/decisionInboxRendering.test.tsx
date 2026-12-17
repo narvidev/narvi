@@ -8,7 +8,7 @@
 // reviewRendering.test.tsx/membersRendering.test.tsx's own established
 // pattern exactly: renderToStaticMarkup, no jsdom needed, proving React's
 // default escaping is actually in effect.
-import type { ReactNode } from 'react'
+import { isValidElement, useState, type ReactElement, type ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -915,5 +915,88 @@ describe('HeldWorkflowAdvancesSection -- the workflow runs the freeze holds', ()
     const html = withQueryClient(<HeldWorkflowAdvancesSection held={[{ ...advance, sessionTitle: XSS_SCRIPT, workflowName: XSS_IMG }]} />)
     expect(html).not.toContain('<script>')
     expect(html).not.toContain('<img')
+  })
+})
+
+// Mockups decision 65: one filled button per area. In the queue the rows
+// take secondary buttons, and only the first row (lead) carries its action
+// filled.
+describe('DecisionInboxRow -- only the lead row carries its action filled', () => {
+  const rows: [string, DecisionInboxItem, string][] = [
+    ['a ready-to-merge PR', prItem(), 'Merge'],
+    ['a plan awaiting approval', baseItem({ kind: 'awaiting_approval', title: 'A plan', planId: 'p1', sessionId: 's1' }), 'Approve &amp; build'],
+    ['a failed session', baseItem({ kind: 'needs_attention', sessionId: 's1' }), 'Resume'],
+    ['a paused automation', baseItem({ kind: 'needs_attention', automationId: 'a1' }), 'Resume'],
+  ]
+  it.each(rows)('%s: filled as the lead, secondary otherwise', (_name, item, label) => {
+    const action = (html: string) => html.match(new RegExp(`<button type="button" class="([^"]*)"[^>]*>${label}</button>`))?.[1]
+    expect(action(withQueryClient(<DecisionInboxRow item={item} canMerge={true} lead />))).toBe('btn primary')
+    expect(action(withQueryClient(<DecisionInboxRow item={item} canMerge={true} />))).toBe('btn')
+  })
+})
+
+// Confirm merge appears only after Merge is clicked, so a static render never
+// shows it. Clicks without a DOM, as platformSwitchesPanel.test.tsx does: a
+// Driver renders the row by calling every component in it inline, so the
+// row's hooks are the Driver's own; its first render clicks Merge through
+// the button's real onClick, and React renders the Driver again.
+type Host = { tag: string; props: { onClick?: () => void; className?: string }; children: Resolved[] }
+type Resolved = string | Host
+
+function resolve(node: ReactNode): Resolved[] {
+  if (node === null || node === undefined || typeof node === 'boolean') return []
+  if (typeof node === 'string' || typeof node === 'number' || typeof node === 'bigint') return [String(node)]
+  if (Array.isArray(node)) return node.flatMap((child: ReactNode) => resolve(child))
+  if (!isValidElement(node)) throw new Error('resolve: a node that is neither text, a list nor an element')
+  const { type, props } = node as ReactElement<Record<string, unknown> & { children?: ReactNode }>
+  if (typeof type === 'function') return resolve((type as (p: typeof props) => ReactNode)(props))
+  if (typeof type === 'string') return [{ tag: type, props: props as Host['props'], children: resolve(props.children) }]
+  return resolve(props.children)
+}
+const textOf = (node: Resolved): string => (typeof node === 'string' ? node : node.children.map(textOf).join(''))
+const buttonsIn = (nodes: Resolved[]): Host[] => nodes.flatMap((n) => (typeof n === 'string' ? [] : [...(n.tag === 'button' ? [n] : []), ...buttonsIn(n.children)]))
+
+// confirmClass clicks Merge on a ready-to-merge row and returns the class
+// of the Confirm merge button it opens.
+type ConfirmRun = { last: Resolved[] }
+
+// recorded keeps a render's tree in run, as platformSwitchesPanel.test.tsx's
+// rendered does, and returns it.
+function recorded(run: ConfirmRun, tree: Resolved[]): Resolved[] {
+  run.last = tree
+  return tree
+}
+
+function ConfirmDriver({ lead, run }: { lead: boolean; run: ConfirmRun }) {
+  const [clicked, setClicked] = useState(false)
+  const tree = recorded(run, resolve(<DecisionInboxRow item={prItem()} canMerge={true} lead={lead} />))
+  if (!clicked) {
+    const merge = buttonsIn(tree).filter((b) => textOf(b) === 'Merge')
+    if (merge.length !== 1 || merge[0]!.props.onClick === undefined) throw new Error('no single Merge button to click')
+    merge[0]!.props.onClick()
+    setClicked(true)
+  }
+  return null
+}
+
+function confirmClass(lead: boolean): string | undefined {
+  const run: ConfirmRun = { last: [] }
+  renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}>
+      <ConfirmDriver lead={lead} run={run} />
+    </QueryClientProvider>,
+  )
+  const confirm = buttonsIn(run.last).filter((b) => textOf(b) === 'Confirm merge')
+  if (confirm.length !== 1) throw new Error(`expected one Confirm merge, found ${confirm.length}`)
+  return confirm[0]!.props.className
+}
+
+describe('DecisionInboxRow -- Confirm merge is filled only on the lead row', () => {
+  it('fills Confirm merge on the queue\'s first row', () => {
+    expect(confirmClass(true)).toBe('btn primary')
+  })
+
+  it('keeps Confirm merge secondary on any other row, so the queue never shows two filled buttons', () => {
+    expect(confirmClass(false)).toBe('btn')
   })
 })

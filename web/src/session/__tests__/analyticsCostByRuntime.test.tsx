@@ -90,10 +90,12 @@ describe('the analytics route -- Cost by runtime', () => {
     expect(html.slice(model, runtime)).toContain('anthropic/claude-sonnet-5')
   })
 
-  it('draws the "not recorded" label faint, as the mockup does, and a runtime\'s in the label colour', () => {
+  it('draws the "not recorded" bar in the lightest steel and its label in --muted, as the mockup does, and a runtime\'s in the label colour', () => {
     const block = costByRuntimeBlock(renderRoute(JSON.parse(RESPONSE) as PlatformAnalytics))
-    expect(block).toContain('<span class="hl" style="color:var(--faint)">not recorded</span>')
+    expect(block).toContain('<span class="hl" style="color:var(--muted)">not recorded</span>')
     expect(block).toContain('<span class="hl">opencode</span>')
+    expect(block.match(/class="fill nr"/g)).toHaveLength(1)
+    expect(block.match(/class="fill"/g)?.length).toBeGreaterThan(0)
   })
 
   // The three cost reads find costed turns together (same window, same

@@ -19,17 +19,17 @@
   font-size: var(--text-2xs);
   padding: var(--space-1) var(--space-4);
   border-radius: var(--radius-pill);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line);
   color: var(--muted);
   white-space: nowrap;
 }
 
+/* a chip is transparent on a --line edge, its words in the state's color
+   (decision 65) */
 .idchip.ok {
-  border-color: color-mix(in srgb, var(--ok) 45%, var(--line-strong));
   color: var(--ok);
 }
 
 .idchip.pend {
-  border-color: color-mix(in srgb, var(--warn) 45%, var(--line-strong));
   color: var(--warn);
 }

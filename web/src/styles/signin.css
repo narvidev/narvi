@@ -18,7 +18,9 @@
  * `.signin-notice*` (loading/error/denied/already-signed-in) have no
  * mockup counterpart -- §12's own "derive any screen the mockups don't
  * draw from the SAME design system" rule -- built from tokens.css's own
- * existing scale/palette only, never a new literal color.
+ * existing scale/palette only, never a new literal color: each is a card
+ * with a 3px inset bar, like the mockups' .linknote and .banner (decision
+ * 65), the bar in the state's color and the words in ink.
  */
 
 .signin {
@@ -31,7 +33,7 @@
 }
 
 .authcard {
-  background: var(--surface);
+  background: var(--surface-2);
   border: 1px solid var(--line);
   border-radius: 12px;
   box-shadow: var(--shadow);
@@ -63,8 +65,8 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-5);
-  background: var(--ink);
-  color: var(--ground);
+  background: var(--accent);
+  color: var(--on-accent);
   border: none;
   border-radius: var(--radius-xl);
   padding: var(--space-6);
@@ -76,7 +78,18 @@
 }
 
 .ghbtn:hover {
-  filter: brightness(1.12);
+  box-shadow: 0 0 0 3px var(--hover-ring);
+}
+
+/* Hover adds and never informs; in dark the primary fill brightens to the
+   spark's core, keyed on the same four states as the tokens (mockups). */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .ghbtn:hover {
+    background: var(--spark-core);
+  }
+}
+:root[data-theme='dark'] .ghbtn:hover {
+  background: var(--spark-core);
 }
 
 .ghbtn:focus-visible,
@@ -89,7 +102,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-5);
-  color: var(--faint);
+  color: var(--muted);
   font-family: var(--mono);
   font-size: var(--text-2xs);
   text-transform: uppercase;
@@ -106,7 +119,7 @@
 
 .ssobtn {
   border: 1px solid var(--line-strong);
-  background: var(--surface);
+  background: var(--field);
   border-radius: var(--radius-xl);
   padding: var(--space-5);
   font-size: var(--text-base);
@@ -116,13 +129,26 @@
   font-family: var(--sans);
 }
 
+.ssobtn:not(:disabled):hover {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--hover-ring);
+}
+
+/* disabled (decision 65): --muted words, a dashed --line-strong edge that
+   keeps 3:1, no fill */
 .ssobtn:disabled {
-  color: var(--faint);
+  color: var(--muted);
+  background: transparent;
+  border-style: dashed;
   cursor: not-allowed;
 }
 
+/* a note is a card on the column's level with the neutral inset bar, never
+   a dashed box (decision 65) */
 .linknote {
-  border: 1px dashed var(--line-strong);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: inset 3px 0 0 var(--neutral);
   border-radius: var(--radius-xl);
   padding: var(--space-6) var(--space-7);
   display: flex;
@@ -150,13 +176,17 @@
 
 .allow {
   font-size: var(--text-xs);
-  color: var(--faint);
+  color: var(--muted);
   margin: 0;
 }
 
 /* --- states the mockup does not draw (§12's own "same design system" rule) --- */
 
 .signin-notice {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: inset 3px 0 0 var(--neutral);
+  color: var(--ink);
   border-radius: var(--radius-xl);
   padding: var(--space-6) var(--space-7);
   font-size: var(--text-base);
@@ -168,14 +198,13 @@
 }
 
 .signin-notice-sub {
-  color: var(--faint);
+  color: var(--muted);
   font-size: var(--text-xs);
   margin: 0;
 }
 
 .signin-notice-error {
-  background: var(--crit-soft);
-  color: var(--crit);
+  box-shadow: inset 3px 0 0 var(--crit);
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -183,14 +212,22 @@
 }
 
 .signin-notice-denied {
-  background: var(--crit-soft);
-  color: var(--crit);
+  box-shadow: inset 3px 0 0 var(--crit);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
 }
 
 .signin-notice-ok {
-  background: var(--ok-soft);
-  color: var(--ok);
+  box-shadow: inset 3px 0 0 var(--ok);
+}
+
+/* On the raised level --line is 1.07:1 in dark: an edge or rule that sets
+   something apart there takes --faint (decision 65). */
+.authcard :is(.linknote, .signin-notice, .idchip) {
+  border-color: var(--faint);
+}
+.authcard .ordiv::before,
+.authcard .ordiv::after {
+  background: var(--faint);
 }

@@ -68,7 +68,7 @@ describe('edgeStatusTone / edgeStatusColorVar', () => {
     expect(edgeStatusColorVar('ok')).toBe('var(--ok)')
     expect(edgeStatusColorVar('needs_fix')).toBe('var(--warn)')
     expect(edgeStatusColorVar('blocked')).toBe('var(--crit)')
-    expect(edgeStatusColorVar('unknown')).toBe('var(--faint)')
+    expect(edgeStatusColorVar('unknown')).toBe('var(--neutral)')
   })
 })
 

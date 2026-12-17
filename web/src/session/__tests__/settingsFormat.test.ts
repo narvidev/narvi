@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest'
 import { chatgptCardPresentation, chatgptLinkStatusPresentation, cloudIdentityBindingSummary, cloudIdentityParamsComplete, environmentSummaryLine, formatDateTime, identityLinkProof, identityProviderLabel, integrationOutboundTone, integrationSurfaceLabel, lookbackDaysLabel, roleTone, secretScopeLabel, secretScopeTone } from '../settingsFormat'
 
 describe('roleTone', () => {
-  it('maps every §13.3 role to a chip tone', () => {
-    expect(roleTone('admin')).toBe('run')
-    expect(roleTone('maintainer')).toBe('ok')
+  it('gives every §13.3 role the neutral tone: a role is not a state, and run means a turn running (mockups decision 65)', () => {
+    expect(roleTone('admin')).toBe('neutral')
+    expect(roleTone('maintainer')).toBe('neutral')
     expect(roleTone('member')).toBe('neutral')
     expect(roleTone('viewer')).toBe('neutral')
   })
@@ -33,8 +33,8 @@ describe('secretScopeLabel', () => {
 })
 
 describe('secretScopeTone', () => {
-  it('gives environment scope the distinct accent tone, everything else neutral', () => {
-    expect(secretScopeTone('environment')).toBe('run')
+  it('gives every scope the neutral tone, the environment scope included, as the mockups draw it (decision 65)', () => {
+    expect(secretScopeTone('environment')).toBe('neutral')
     expect(secretScopeTone('repo')).toBe('neutral')
     expect(secretScopeTone('global')).toBe('neutral')
   })

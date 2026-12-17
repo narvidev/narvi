@@ -233,7 +233,7 @@ function SandboxSecretsTable({ scope, canManage }: { scope: SecretScope; canMana
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: sandboxSecretQueryKeys.list(scope) }),
   })
 
-  if (!ready) return <p style={{ color: 'var(--faint)', fontSize: 'var(--text-sm)' }}>Fill in the scope above to view/manage sandbox secrets at that target.</p>
+  if (!ready) return <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>Fill in the scope above to view/manage sandbox secrets at that target.</p>
   const forbidden = query.isError && query.error instanceof ApiError && query.error.status === 403
 
   return (
@@ -271,7 +271,7 @@ function SandboxSecretsTable({ scope, canManage }: { scope: SecretScope; canMana
           <tbody>
             {query.data.sandboxSecrets.length === 0 && (
               <tr>
-                <td colSpan={4} style={{ color: 'var(--faint)' }}>
+                <td colSpan={4} style={{ color: 'var(--muted)' }}>
                   None configured.
                 </td>
               </tr>
@@ -333,7 +333,7 @@ function ProviderCredentialsTable({ scope, canManage }: { scope: SecretScope; ca
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: providerCredentialQueryKeys.list(scope) }),
   })
 
-  if (!ready) return <p style={{ color: 'var(--faint)', fontSize: 'var(--text-sm)' }}>Fill in the scope above to view/manage provider credentials at that target.</p>
+  if (!ready) return <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>Fill in the scope above to view/manage provider credentials at that target.</p>
   const forbidden = query.isError && query.error instanceof ApiError && query.error.status === 403
 
   return (
@@ -370,7 +370,7 @@ function ProviderCredentialsTable({ scope, canManage }: { scope: SecretScope; ca
           <tbody>
             {query.data.providerCredentials.length === 0 && (
               <tr>
-                <td colSpan={4} style={{ color: 'var(--faint)' }}>
+                <td colSpan={4} style={{ color: 'var(--muted)' }}>
                   None configured.
                 </td>
               </tr>

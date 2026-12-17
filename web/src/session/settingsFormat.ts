@@ -5,20 +5,9 @@
 // it can be unit-tested without rendering anything.
 import type { ChatGPTLinkStatus, CloudIdentityBinding, Environment, Integration, Member, ProviderCredential, SandboxSecret } from '@narvi/contracts/rest-dtos'
 
-/** roleTone maps a §13.3 role to a chip tone class, matching mockups.html's own chip vocabulary (ok/warn/crit/neutral/run). */
-export function roleTone(role: Member['role']): string {
-  switch (role) {
-    case 'admin':
-      return 'run'
-    case 'maintainer':
-      return 'ok'
-    case 'member':
-      return 'neutral'
-    case 'viewer':
-      return 'neutral'
-    default:
-      return 'neutral'
-  }
+/** roleTone gives a §13.3 role its chip tone: neutral, for every role. A role is not a state, so it takes no state color, and `run` means a turn running now (mockups decision 65); the role's own words tell the roles apart. */
+export function roleTone(_role: Member['role']): string {
+  return 'neutral'
 }
 
 /** identityProviderLabel renders a stable, non-model-authored label for a §13.2 identity provider -- these 4 values are a closed Postgres enum (identity_provider), never third-party text, so this is safe to hard-code (unlike environment/secret/repo names, which always go through the T/truncateForDisplay plain-text path instead). */
@@ -45,9 +34,9 @@ export function secretScopeLabel(scope: SandboxSecret['scope'] | ProviderCredent
   return scope
 }
 
-/** secretScopeTone maps a secret's own scope to a chip tone -- 'environment' gets the mockup's own distinct "run" (accent) tone since it is the most-specific, most-commonly-relevant scope in the resolution order; repo/global stay neutral. */
-export function secretScopeTone(scope: SandboxSecret['scope'] | ProviderCredential['scope']): string {
-  return scope === 'environment' ? 'run' : 'neutral'
+/** secretScopeTone gives a secret's own scope its chip tone: neutral, for every scope, as the mockups draw the environment scope since decision 65 -- a scope is not a state, and `run` means a turn running now; the chip's words (secretScopeLabel) name the scope. */
+export function secretScopeTone(_scope: SandboxSecret['scope'] | ProviderCredential['scope']): string {
+  return 'neutral'
 }
 
 /** environmentSummaryLine renders an Environment's own real, non-fabricated fields as one compact line -- deliberately never a name (environments carries none, Environment.id's own generated doc comment) and never a repo list/image-build status (no such data exists on this row; see EnvironmentsPanel.tsx's own top doc comment for what was declined and why). */
