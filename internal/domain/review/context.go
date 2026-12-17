@@ -748,6 +748,7 @@ func verdictToolBlock(deep bool) string {
 		"      \"line\": <integer, optional -- the specific line, if any; never treat this as identifying the finding, only as a human-readable pointer>,\n" +
 		"      \"description\": \"<your own finding text>\" (required -- this is compared, normalized, against every future review pass on this same PR, so describe the SAME underlying issue with the SAME wording every time you re-report it, rather than paraphrasing),\n" +
 		"      \"suggestedFix\": \"<optional unified-diff/patch text a maintainer's apply-suggestion action can attempt to apply>\",\n" +
+		"      \"couldNotRead\": {\"kind\": \"other_repository\" | \"dependency_source\" | \"runtime_setting\" | \"external_service\", \"reference\": \"<exactly what: a repository and path, a module and version, a setting's name, a service's address>\"} | null (OPTIONAL -- only when rule 7 of the severity rubric above applies),\n" +
 		findingSourceLine +
 		"    }\n" +
 		"  ],\n" +

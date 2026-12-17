@@ -27,8 +27,19 @@ func TestOpenFindingCounts(t *testing.T) {
 		wantBlocking   int
 		wantUnverified int
 		wantDisplayed  int
+		wantCNR        int
 	}{
-		{"no findings", nil, 0, 0, 0},
+		{
+			name: "findings resting on what the reviewer could not read are counted apart, never in the author's count",
+			rows: []sqlcgen.ReviewFinding{
+				{Status: "open", Severity: "high", CouldNotReadKind: str("dependency_source"), CouldNotReadReference: str("example.com/lib@v1")},
+				{Status: "open", Severity: "low", CouldNotReadKind: str("runtime_setting"), CouldNotReadReference: str("LIMIT"), ReportedSource: str("counter_review"), AdditionCheck: str("not_found")},
+				{Status: "rebutted", Severity: "high", CouldNotReadKind: str("external_service"), CouldNotReadReference: str("https://x.example.com")},
+				finding("open", str("primary"), nil),
+			},
+			wantBlocking: 1, wantUnverified: 0, wantDisplayed: 1, wantCNR: 2,
+		},
+		{"no findings", nil, 0, 0, 0, 0},
 		{
 			name: "primary, no source recorded and a checked addition are plain findings",
 			rows: []sqlcgen.ReviewFinding{
@@ -84,9 +95,9 @@ func TestOpenFindingCounts(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := openFindingCountsFrom(reviewpost.TallyOpenFindings(appreviewverdict.StoredFindingsFromRows(tt.rows)))
-			if got.Blocking != tt.wantBlocking || got.UnverifiedAdditions != tt.wantUnverified || got.Displayed() != tt.wantDisplayed {
-				t.Errorf("open finding counts = blocking %d, unverified %d, displayed %d; want %d, %d, %d",
-					got.Blocking, got.UnverifiedAdditions, got.Displayed(), tt.wantBlocking, tt.wantUnverified, tt.wantDisplayed)
+			if got.Blocking != tt.wantBlocking || got.UnverifiedAdditions != tt.wantUnverified || got.Displayed() != tt.wantDisplayed || got.CouldNotRead != tt.wantCNR {
+				t.Errorf("open finding counts = blocking %d, unverified %d, displayed %d, could not read %d; want %d, %d, %d, %d",
+					got.Blocking, got.UnverifiedAdditions, got.Displayed(), got.CouldNotRead, tt.wantBlocking, tt.wantUnverified, tt.wantDisplayed, tt.wantCNR)
 			}
 		})
 	}

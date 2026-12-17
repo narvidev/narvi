@@ -1394,7 +1394,12 @@ func TestBuild_PRLabelVariations(t *testing.T) {
 // they leave the author's count, so it shows no finding, lists no
 // open-findings criterion and is ready to merge; #34 has one coverage
 // finding rated high, which counts like any other finding and keeps it out
-// of ready_to_merge; #35 has only low findings rated under the severity
+// of ready_to_merge; #37's latest verdict reports one high finding resting
+// on what the reviewer could not read: its class is needs_human, the row
+// counts it apart (couldNotReadFindings 1, findings 0) and lists the
+// shippable criterion, never open findings; #38's one such finding was
+// recorded after its auto verdict, and the live could_not_read_findings
+// criterion keeps it out of ready_to_merge; #35 has only low findings rated under the severity
 // rubric, one of them an unverified addition: they are optional, so it
 // shows no finding and is ready to merge; #36 has one low finding a
 // rubric-rated publication once rated higher (sticky), and one low finding
@@ -1413,13 +1418,18 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 		t.Fatalf("create platform session: %v", err)
 	}
 	var openPRs []ports.OpenPR
-	for _, number := range []int{30, 31, 32, 33, 34, 35, 36} {
+	for _, number := range []int{30, 31, 32, 33, 34, 35, 36, 37, 38} {
 		htmlURL := fmt.Sprintf("https://github.com/acme/widgets/pull/%d", number)
 		headSHA := fmt.Sprintf("sha%d", number)
 		if _, err := artifacts.Create(ctx, sqlcgen.CreateArtifactParams{SessionID: platformSession.ID, Type: sqlcgen.ArtifactTypePr, Url: htmlURL, Metadata: []byte("{}")}); err != nil {
 			t.Fatalf("mark PR #%d platform-authored: %v", number, err)
 		}
 		seedAutoApprovedVerdict(ctx, t, pool, repo, int32(number), headSHA)
+		if number == 37 {
+			if class := seedCouldNotReadVerdict(ctx, t, pool, repo, int32(number), headSHA); class != review.ShippableNeedsHuman {
+				t.Fatalf("PR #37's could-not-read verdict class = %q, want needs_human", class)
+			}
+		}
 		openPRs = append(openPRs, ports.OpenPR{
 			Owner: "acme", Repo: "widgets", Number: number, Title: fmt.Sprintf("PR %d", number),
 			HTMLURL: htmlURL, HeadSHA: headSHA,
@@ -1452,6 +1462,17 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 		t.Fatalf("rebut finding: %v", err)
 	}
 	seed(31, "unverified-only", str("counter_review"), str("not_run"))
+	// #38: a finding resting on what the reviewer could not read recorded
+	// after its auto verdict (a late post of an older attempt), no newer
+	// verdict counting it.
+	lateKind, lateReference := "dependency_source", "example.com/client@v1.4.0"
+	if _, err := reviewFindings.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
+		RepoFullName: repo, PrNumber: 38, IdentityHash: "late-could-not-read", Severity: "high",
+		FilePath: "internal/client/client.go", Description: "The client retries a non-idempotent call.",
+		CouldNotReadKind: &lateKind, CouldNotReadReference: &lateReference,
+	}); err != nil {
+		t.Fatalf("seed #38's late finding: %v", err)
+	}
 	for _, c := range []struct {
 		pr             int32
 		hash           string
@@ -1518,6 +1539,8 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 		{34, 1, 0, decisioninboxdomain.KindNeedsReview},
 		{35, 0, 0, decisioninboxdomain.KindReadyToMerge},
 		{36, 2, 0, decisioninboxdomain.KindNeedsReview},
+		{37, 0, 0, decisioninboxdomain.KindNeedsReview},
+		{38, 0, 0, decisioninboxdomain.KindNeedsReview},
 	}
 	for _, tt := range tests {
 		item := findItemByPR(result.Items, tt.pr)
@@ -1538,6 +1561,26 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 			if u.Criterion == autoapproval.CriterionOpenFindings && tt.wantFindings+tt.wantUnverified == 0 {
 				t.Errorf("PR #%d lists %+v, want no open-findings criterion: nothing in the author's count is open", tt.pr, u)
 			}
+		}
+		// §26.1: #37's one finding rests on what the reviewer could not
+		// read: counted apart, never in findings, and held by the class
+		// (AssessMerge's shippable criterion), never by open findings.
+		wantCNR := 0
+		if tt.pr == 37 || tt.pr == 38 {
+			wantCNR = 1
+			lists := map[autoapproval.Criterion]bool{}
+			for _, u := range item.UnmetCriteria {
+				lists[u.Criterion] = true
+			}
+			// #37's class holds it; #38's latest verdict is auto, the
+			// finding having been recorded after it, and the live
+			// could-not-read criterion holds it all the same.
+			if !lists[autoapproval.CriterionCouldNotReadFindings] || (tt.pr == 37) != lists[autoapproval.CriterionShippable] {
+				t.Errorf("PR #%d lists %+v, want could_not_read_findings, and shippable only for #37", tt.pr, item.UnmetCriteria)
+			}
+		}
+		if item.CouldNotReadFindings != wantCNR {
+			t.Errorf("PR #%d CouldNotReadFindings = %d, want %d", tt.pr, item.CouldNotReadFindings, wantCNR)
 		}
 	}
 }
@@ -4975,4 +5018,38 @@ func describeCuts(cuts map[string]*framecut.Cut) map[string]string {
 		out[id] = strconv.Itoa(c.Kept) + "/" + strconv.Itoa(c.Total)
 	}
 	return out
+}
+
+// seedCouldNotReadVerdict records, after the pull request's auto verdict, a
+// newer verdict at the same head that reports one high finding resting on
+// a dependency's source the reviewer could not read (§26.1): the finding's
+// row, and the verdict's class computed as the endpoint computes it from
+// the tally (needs_human, the could_not_read blocker). It returns the
+// class, so a caller can assert it before relying on it.
+func seedCouldNotReadVerdict(ctx context.Context, t *testing.T, pool *pgxpool.Pool, repoFullName string, prNumber int32, headSHA string) review.Shippable {
+	t.Helper()
+	kind, reference := "dependency_source", "example.com/client@v1.4.0"
+	if _, err := narvipg.NewReviewFindingStore(pool).Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
+		RepoFullName: repoFullName, PrNumber: prNumber, IdentityHash: "could-not-read", Severity: "high",
+		FilePath: "internal/client/client.go", Description: "The client retries a call the dependency does not make idempotent.",
+		CouldNotReadKind: &kind, CouldNotReadReference: &reference,
+	}); err != nil {
+		t.Fatalf("seed the could-not-read finding: %v", err)
+	}
+	rows, err := narvipg.NewReviewFindingStore(pool).ListAllForPR(ctx, repoFullName, prNumber)
+	if err != nil {
+		t.Fatalf("read the findings: %v", err)
+	}
+	tally := reviewpost.TallyOpenFindings(appreviewverdict.StoredFindingsFromRows(rows))
+	assessment := review.ComputeShippable(review.RiskLevelLow, review.TestsCoverageStateAdequate, review.PremiseStateOK, review.DescriptionAdequacyOK, review.CounterReviewDone, tally.Open, review.ContestedPointsNone)
+	verdict := review.Verdict{
+		RiskLevel: assessment.Risk(), ReportedRiskLevel: review.RiskLevelLow, Premise: review.PremiseStateOK,
+		TestsCoverage: review.TestsCoverageStateAdequate, DocsDrift: review.DocsDriftStateNone,
+		ProposedShippable: review.ProposedShippableAuto, FilesChanged: 3, Shippable: assessment.Class(),
+	}
+	verdictContext := reviewverdict.Context{BaseRef: testEligibleBaseRef, BaseSHA: testEligibleBaseSHA, PolicyVersion: autoapproval.CurrentPolicyVersion}
+	if _, err := appreviewverdict.Insert(ctx, narvipg.NewReviewVerdictStore(pool), narvipg.NewRepoSettingsStore(pool), false, repoFullName, prNumber, headSHA, pgtype.UUID{}, verdict, reviewpost.Digest{Summary: "Test-seeded verdict."}, "", review.CounterReviewDone, reviewpost.FactCheckDone, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, verdictContext, pgtype.UUID{}, reviewverdict.CounterReviewRecord{}, appreviewverdict.Header{WhyLine: "Rests on a dependency's source.", Assessment: assessment}); err != nil {
+		t.Fatalf("seed the could-not-read verdict for %s#%d: %v", repoFullName, prNumber, err)
+	}
+	return assessment.Class()
 }

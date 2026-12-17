@@ -754,6 +754,7 @@ func buildPROpenItem(ctx context.Context, deps Deps, pr ports.OpenPR, repoFullNa
 		CIGreen:                  ciGreen,
 		Findings:                 findingCounts.Displayed(),
 		UnverifiedAdditions:      findingCounts.UnverifiedAdditions,
+		CouldNotReadFindings:     findingCounts.CouldNotRead,
 		FindingsUnknown:          findingsUnknown,
 		IsHandoff:                isHandoffPR,
 		HasApprovingReview:       pr.HasApprovingReview,
@@ -801,7 +802,7 @@ func buildPROpenItem(ctx context.Context, deps Deps, pr ports.OpenPR, repoFullNa
 			ChangesRequested:   pr.HasChangesRequested,
 			PlatformAuthored:   platformAuthorship(ctx, deps, pr.HTMLURL),
 			// A count that could not be read fails closed, listed unread.
-			OpenFindings: autoapproval.FindingsFact{Known: findingsErr == nil, Blocking: findingCounts.Blocking},
+			OpenFindings: findingCounts.fact(findingsErr == nil),
 		}
 		row := assessRow(ctx, deps, repoFullName, pr, path, hasNeedsHuman, verdict, acceptanceID != "", token, now, appReads)
 		// T1 (round 4, adversarial review): the ONLY call to
@@ -1247,6 +1248,22 @@ type openFindingCounts struct {
 	// and the Code review view do. Display only: no eligibility input
 	// reads it.
 	UnverifiedAdditions int
+	// CouldNotRead counts the open findings resting on what the reviewer
+	// could not read (§26.1, reviewpost.StandingCouldNotRead): not in
+	// Blocking, since the author cannot settle them; each holds the pull
+	// request for a person through the verdict's could_not_read blocker.
+	// Display only: no eligibility input reads it.
+	CouldNotRead int
+}
+
+// fact is the counts as AssessMerge reads them (autoapproval.FindingsFact),
+// the one conversion the decision inbox, a person's Merge click and the
+// auto-merge worker share: the author's blocking count for open_findings,
+// and the could-not-read count for could_not_read_findings (§26.1), which
+// holds the pull request live, whatever class the latest verdict was
+// given. known is false when the count could not be read; it fails closed.
+func (c openFindingCounts) fact(known bool) autoapproval.FindingsFact {
+	return autoapproval.FindingsFact{Known: known, Blocking: c.Blocking, CouldNotRead: c.CouldNotRead}
 }
 
 // Displayed is the findings count the inbox shows: Blocking without the
@@ -1259,7 +1276,8 @@ func (c openFindingCounts) Displayed() int {
 // finding it counts blocks merge, whatever its severity, and the unverified
 // additions among them are the display split.
 func openFindingCountsFrom(t reviewpost.OpenFindingTally) openFindingCounts {
-	return openFindingCounts{Blocking: t.Blocking(), UnverifiedAdditions: t.UnverifiedAdditions}
+	cnr := t.Open.CouldNotRead
+	return openFindingCounts{Blocking: t.Blocking(), UnverifiedAdditions: t.UnverifiedAdditions, CouldNotRead: cnr.High + cnr.Medium + cnr.Low}
 }
 
 // platformAuthorship answers whether SOME Narvi session pushed and

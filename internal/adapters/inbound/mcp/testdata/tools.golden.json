@@ -1754,6 +1754,7 @@
                 "description_adequacy",
                 "counter_review",
                 "open_findings",
+                "could_not_read",
                 "contested_points"
               ],
               "type": "string"

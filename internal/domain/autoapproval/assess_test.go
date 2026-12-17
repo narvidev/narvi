@@ -89,6 +89,10 @@ func TestAssessMerge_Kinds(t *testing.T) {
 		{"platform authorship an unknown value", func(m *autoapproval.MergeInput) { m.Path.PlatformAuthored = "maybe" }, entry(autoapproval.CriterionPlatformAuthored, unread, autoapproval.ReasonPlatformAuthorshipUnread)},
 		{"an open finding", func(m *autoapproval.MergeInput) { m.Path.OpenFindings.Blocking = 2 }, entry(autoapproval.CriterionOpenFindings, rev, autoapproval.ReasonOpenFinding)},
 		{"open findings not counted", func(m *autoapproval.MergeInput) { m.Path.OpenFindings = autoapproval.FindingsFact{} }, entry(autoapproval.CriterionOpenFindings, unread, autoapproval.ReasonOpenFindingsUnread)},
+		{"a finding resting on what the reviewer could not read", func(m *autoapproval.MergeInput) { m.Path.OpenFindings.CouldNotRead = 1 }, entry(autoapproval.CriterionCouldNotReadFindings, person, autoapproval.ReasonCouldNotReadFinding)},
+		{"a could-not-read count not read is open_findings' alone", func(m *autoapproval.MergeInput) {
+			m.Path.OpenFindings = autoapproval.FindingsFact{CouldNotRead: 3}
+		}, entry(autoapproval.CriterionOpenFindings, unread, autoapproval.ReasonOpenFindingsUnread)},
 		{"needs-human label", func(m *autoapproval.MergeInput) { m.Eligibility.HasNeedsHumanLabel = true }, entry(autoapproval.CriterionNeedsHumanLabel, person, autoapproval.ReasonNeedsHumanLabel)},
 		{"no verdict", func(m *autoapproval.MergeInput) { m.Eligibility.VerdictAssessed = false }, entry(autoapproval.CriterionVerdictCurrent, rev, autoapproval.ReasonNotAssessed)},
 		{"stale verdict", func(m *autoapproval.MergeInput) { m.Eligibility.CurrentHeadSHA = "def456" }, entry(autoapproval.CriterionVerdictCurrent, rev, autoapproval.ReasonStaleVerdict)},
@@ -268,15 +272,17 @@ func TestAssessMerge_ZeroValueFailsClosed(t *testing.T) {
 }
 
 // TestAssessMerge_WaiverLiftsExactlyTheTable pins §21.1b's waiver as
-// data: with an applicable acceptance, the verdict's class and the diff
-// size are waived and nothing else is, across every criterion that can
-// be listed. A criterion added to the waivable table changes this
-// test's want, and says so.
+// data: with an applicable acceptance, the verdict's class, the diff size
+// and the findings resting on what the reviewer could not read (§26.1)
+// are waived and nothing else is, across every criterion that can be
+// listed. A criterion added to the waivable table changes this test's
+// want, and says so.
 func TestAssessMerge_WaiverLiftsExactlyTheTable(t *testing.T) {
 	t.Parallel()
 	waivable := map[autoapproval.Criterion]bool{
-		autoapproval.CriterionShippable: true,
-		autoapproval.CriterionDiffSize:  true,
+		autoapproval.CriterionShippable:            true,
+		autoapproval.CriterionDiffSize:             true,
+		autoapproval.CriterionCouldNotReadFindings: true,
 	}
 	// A: a current verdict, so the class is read, and every other
 	// criterion that can stand beside it.
@@ -286,6 +292,7 @@ func TestAssessMerge_WaiverLiftsExactlyTheTable(t *testing.T) {
 	a.Path.ChangesRequested = true
 	a.Path.PlatformAuthored = autoapproval.FactNo
 	a.Path.OpenFindings.Blocking = 1
+	a.Path.OpenFindings.CouldNotRead = 1
 	a.Eligibility.HasNeedsHumanLabel = true
 	a.Eligibility.RequiredChecks = autoapproval.RequiredChecks{}
 	a.Eligibility.CI = autoapproval.CIPending
@@ -532,7 +539,7 @@ func TestCriteria_OrderIsListOrder(t *testing.T) {
 	t.Parallel()
 	want := []autoapproval.Criterion{
 		"draft", "sentinel_fix_follow_up", "handoff", "release_cut",
-		"review_decision", "changes_requested", "platform_authored", "open_findings",
+		"review_decision", "changes_requested", "platform_authored", "open_findings", "could_not_read_findings",
 		"needs_human_label", "verdict_current", "ci_read", "required_checks_read", "required_check", "ci",
 		"shippable", "diff_size", "blast_radius_read", "sensitive_path",
 	}
@@ -627,5 +634,29 @@ func TestAssessMerge_VerdictUnreadStandsForTheVerdict(t *testing.T) {
 	}
 	if got.EngineClearIgnoringLabel() {
 		t.Error("EngineClearIgnoringLabel() = true with the verdict unread, want false")
+	}
+}
+
+// TestAssessMerge_CouldNotReadFindingsWaitOnAPerson pins the live
+// criterion for findings resting on what the reviewer could not read
+// (§26.1), whatever class the latest verdict was given: on an auto verdict
+// with nothing else unmet it alone refuses, as needs_person; an applicable
+// acceptance waives it, so a person's Merge click goes through as an
+// acceptance; and without one -- the auto-merge worker never passes one --
+// it refuses.
+func TestAssessMerge_CouldNotReadFindingsWaitOnAPerson(t *testing.T) {
+	t.Parallel()
+	cfg := autoapproval.DefaultEligibilityConfig()
+	in := clearMerge()
+	in.Path.OpenFindings.CouldNotRead = 2
+
+	refused := autoapproval.AssessMerge(in, cfg)
+	if refused.Eligible() || refused.Empty() || len(refused.Unmet) != 1 || refused.Unmet[0].Criterion != autoapproval.CriterionCouldNotReadFindings || refused.Unmet[0].Kind != autoapproval.CriterionKindNeedsPerson || refused.Unmet[0].Waived {
+		t.Errorf("without an acceptance: %+v, want only could_not_read_findings, needs_person, unwaived", refused.Unmet)
+	}
+	in.Accepted = true
+	accepted := autoapproval.AssessMerge(in, cfg)
+	if !accepted.Eligible() || !accepted.ViaAcceptance() || accepted.Empty() {
+		t.Errorf("with an acceptance: Eligible %v, ViaAcceptance %v, Empty %v; want true, true, false (%+v)", accepted.Eligible(), accepted.ViaAcceptance(), accepted.Empty(), accepted.Unmet)
 	}
 }

@@ -2327,29 +2327,31 @@ type ReviewFalsePositivePattern struct {
 }
 
 type ReviewFinding struct {
-	ID                pgtype.UUID        `json:"id"`
-	RepoFullName      string             `json:"repo_full_name"`
-	PrNumber          int32              `json:"pr_number"`
-	IdentityHash      string             `json:"identity_hash"`
-	SentinelKind      *string            `json:"sentinel_kind"`
-	Severity          string             `json:"severity"`
-	FilePath          string             `json:"file_path"`
-	Line              *int32             `json:"line"`
-	Description       string             `json:"description"`
-	SuggestedFix      *string            `json:"suggested_fix"`
-	Status            string             `json:"status"`
-	RebuttalText      *string            `json:"rebuttal_text"`
-	RebuttedBy        pgtype.UUID        `json:"rebutted_by"`
-	RebuttedAt        pgtype.Timestamptz `json:"rebutted_at"`
-	FixChildSessionID pgtype.UUID        `json:"fix_child_session_id"`
-	FixPrNumber       *int32             `json:"fix_pr_number"`
-	FirstSeenAt       pgtype.Timestamptz `json:"first_seen_at"`
-	LastSeenAt        pgtype.Timestamptz `json:"last_seen_at"`
-	ReportedSource    *string            `json:"reported_source"`
-	AdditionCheck     *string            `json:"addition_check"`
-	LiveSeenAt        pgtype.Timestamptz `json:"live_seen_at"`
-	SeverityRubric    int32              `json:"severity_rubric"`
-	RubricBlocking    bool               `json:"rubric_blocking"`
+	ID                    pgtype.UUID        `json:"id"`
+	RepoFullName          string             `json:"repo_full_name"`
+	PrNumber              int32              `json:"pr_number"`
+	IdentityHash          string             `json:"identity_hash"`
+	SentinelKind          *string            `json:"sentinel_kind"`
+	Severity              string             `json:"severity"`
+	FilePath              string             `json:"file_path"`
+	Line                  *int32             `json:"line"`
+	Description           string             `json:"description"`
+	SuggestedFix          *string            `json:"suggested_fix"`
+	Status                string             `json:"status"`
+	RebuttalText          *string            `json:"rebuttal_text"`
+	RebuttedBy            pgtype.UUID        `json:"rebutted_by"`
+	RebuttedAt            pgtype.Timestamptz `json:"rebutted_at"`
+	FixChildSessionID     pgtype.UUID        `json:"fix_child_session_id"`
+	FixPrNumber           *int32             `json:"fix_pr_number"`
+	FirstSeenAt           pgtype.Timestamptz `json:"first_seen_at"`
+	LastSeenAt            pgtype.Timestamptz `json:"last_seen_at"`
+	ReportedSource        *string            `json:"reported_source"`
+	AdditionCheck         *string            `json:"addition_check"`
+	LiveSeenAt            pgtype.Timestamptz `json:"live_seen_at"`
+	SeverityRubric        int32              `json:"severity_rubric"`
+	RubricBlocking        bool               `json:"rubric_blocking"`
+	CouldNotReadKind      *string            `json:"could_not_read_kind"`
+	CouldNotReadReference *string            `json:"could_not_read_reference"`
 }
 
 type ReviewVerdict struct {

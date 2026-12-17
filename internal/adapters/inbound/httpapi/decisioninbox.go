@@ -216,12 +216,16 @@ func decisionInboxItemToDTO(it decisioninbox.Item) restdtos.DecisionInboxItem {
 		//
 		// unverifiedAdditions (§26.6's amendment) rides with findings: the
 		// counter-review additions the server could not count as checked,
-		// shown apart from it, null whenever findings is.
+		// shown apart from it, null whenever findings is. So does
+		// couldNotReadFindings (§26.1): the findings a person decides,
+		// never in findings.
 		if !it.FindingsUnknown {
 			findings := it.Findings
 			dto.Findings = &findings
 			unverifiedAdditions := it.UnverifiedAdditions
 			dto.UnverifiedAdditions = &unverifiedAdditions
+			couldNotReadFindings := it.CouldNotReadFindings
+			dto.CouldNotReadFindings = &couldNotReadFindings
 		}
 		isHandoff := it.IsHandoff
 		dto.IsHandoff = &isHandoff
@@ -818,10 +822,13 @@ func AcceptReviewVerdict(pool *pgxpool.Pool, deps decisioninbox.Deps, auditLog *
 		// actually unblocks anything -- a wrong guess here changes no
 		// outcome, only what a human reading the audit trail sees. A
 		// verdict already Shippable==auto can only be refused, among the
-		// two WAIVABLE reasons, by the diff-size threshold (every other
+		// WAIVABLE criteria, by the diff-size threshold or by an open
+		// finding resting on what the reviewer could not read (§26.1,
+		// autoapproval.CriterionCouldNotReadFindings) -- every other
 		// criterion this endpoint could name is mandatory and never
-		// waived at all) -- so ReasonDiffTooLarge is the honest best
-		// guess in that case; Shippable != auto is unambiguous.
+		// waived at all -- so ReasonDiffTooLarge is the best guess this
+		// no-I/O classification can make in that case, possibly the
+		// wrong one of the two; Shippable != auto is unambiguous.
 		reason := autoapproval.ReasonDiffTooLarge
 		if record.Verdict.Shippable != review.ShippableAuto {
 			reason = autoapproval.ReasonNotShippableAuto

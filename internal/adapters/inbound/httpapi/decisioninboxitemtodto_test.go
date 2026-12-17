@@ -301,6 +301,32 @@ func TestDecisionInboxItemToDTO_UnverifiedAdditionsRideWithFindings(t *testing.T
 	}
 }
 
+// TestDecisionInboxItemToDTO_CouldNotReadFindingsRideWithFindings (§26.1):
+// couldNotReadFindings is rendered beside findings on a PR row, a real zero
+// included, and nulled with it when the count could not be determined.
+func TestDecisionInboxItemToDTO_CouldNotReadFindingsRideWithFindings(t *testing.T) {
+	t.Parallel()
+	provenance := &domaindecisioninbox.Provenance{Kind: domaindecisioninbox.ProvenanceDirect}
+	for _, tt := range []struct {
+		name         string
+		item         decisioninbox.Item
+		wantFindings *int
+		wantCNR      *int
+	}{
+		{"a known count renders both", decisioninbox.Item{Kind: domaindecisioninbox.KindNeedsReview, Provenance: provenance, Findings: 0, CouldNotReadFindings: 2}, intPtrForTest(0), intPtrForTest(2)},
+		{"none renders a real zero", decisioninbox.Item{Kind: domaindecisioninbox.KindReadyToMerge, Provenance: provenance, Findings: 1}, intPtrForTest(1), intPtrForTest(0)},
+		{"an unknown count nulls both", decisioninbox.Item{Kind: domaindecisioninbox.KindNeedsReview, Provenance: provenance, CouldNotReadFindings: 3, FindingsUnknown: true}, nil, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dto := decisionInboxItemToDTO(tt.item)
+			if !sameIntPtr(dto.Findings, tt.wantFindings) || !sameIntPtr(dto.CouldNotReadFindings, tt.wantCNR) {
+				t.Errorf("findings = %v, couldNotReadFindings = %v; want %v, %v", derefForTest(dto.Findings), derefForTest(dto.CouldNotReadFindings), derefForTest(tt.wantFindings), derefForTest(tt.wantCNR))
+			}
+		})
+	}
+}
+
 func intPtrForTest(v int) *int { return &v }
 
 func sameIntPtr(a, b *int) bool {

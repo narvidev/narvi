@@ -972,6 +972,9 @@ func BuildFindings(in VerdictInput) []Finding {
 			Description:  f.Description,
 			SuggestedFix: f.SuggestedFix,
 			Source:       f.Source,
+			// §26.1: hardened as BuildFinding hardens it, the one
+			// sanitizer for both construction paths.
+			CouldNotRead: sanitizeCouldNotRead(f.CouldNotRead),
 		}
 		if f.Source == FindingSourceCounterReview {
 			out[i].AdditionCheck = additionCheck

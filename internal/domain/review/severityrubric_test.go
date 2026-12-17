@@ -15,12 +15,12 @@ import (
 var rubricClauses = []struct {
 	name, text string
 }{
-	{"marker", "Severity rubric (version 1) -- how to rate \"riskLevel\" and every finding's \"severity\"."},
+	{"marker", "Severity rubric (version 2) -- how to rate \"riskLevel\" and every finding's \"severity\"."},
 	{"rate the consequence", "Rate the consequence the code can cause, not how sure you feel."},
 	{"high", "- \"high\": a security defect; a wrong result, a crash or a hang on the main path; silent loss or corruption of data; or existing behaviour or an existing test that this change breaks."},
 	{"medium", "- \"medium\": a defect confined to an edge input or an error path."},
 	{"low is optional and sticky", "- \"low\": optional, an improvement the author may take or leave. A low finding does not hold the pull request, unless a review under this rubric rated the same finding higher."},
-	{"riskLevel", "- \"riskLevel\" rates the change as a whole on the same scale: at least the highest severity among your findings other than test suggestions."},
+	{"riskLevel", "- \"riskLevel\" rates the change as a whole on the same scale: at least the highest severity among your findings other than test suggestions and findings that rest on something you could not read."},
 	{"coverage is a low test suggestion", "A missing, weak or sham test is a coverage finding (\"sentinelKind\": \"coverage\"), always \"low\", worded as a test that may be useful (\"A test that ... would show ...\"), never as a defect."},
 	{"coverage above low holds", "A coverage finding rated \"low\" holds nothing, like any low finding, and neither does \"testsCoverage\": \"insufficient\"; one you rate above \"low\" is read as a defect and holds the pull request like any other finding."},
 	{"a broken test is a defect", "An existing test this change breaks is not a coverage finding: it is an ordinary defect (\"sentinelKind\": null), rated \"high\"."},
@@ -29,6 +29,8 @@ var rubricClauses = []struct {
 	{"rule 3", "3. A missing written contract (no spec, doc or comment saying what the code must do) never excuses behaviour that defeats the purpose the diff gives the code."},
 	{"rule 4", "4. A promise in the title or body that the diff does not keep is judged in \"descriptionAdequacy\", not as a finding: stated as done, it is \"misleading\"; stated as intent, or ambiguous, it is \"drift\", and \"adequacyExplanation\" asks it as a question. Explain a promise as kept elsewhere only by a stack you actually read (this pull request's stack block, when there is one, and the other pull request's change read with a tool), never by a branch name."},
 	{"rule 5", "5. Every number you state, line numbers included, comes from a tool call you made in this review, and you name that call (for example `grep -n`, `wc -l`, `go test`). Never estimate one."},
+	{"rule 7", "7. When a finding's claim depends on something you could not read (another repository, a dependency's source, a runtime setting, an external service), keep the severity the claim has if it is true and name what you could not read in \"couldNotRead\". Never lower or drop the finding for that reason. Such a finding asks the author for nothing: a person decides whether it holds."},
+	{"couldNotRead field line", "\"couldNotRead\": {\"kind\": \"other_repository\" | \"dependency_source\" | \"runtime_setting\" | \"external_service\", \"reference\": \"<exactly what: a repository and path, a module and version, a setting's name, a service's address>\"} | null (OPTIONAL -- only when rule 7 of the severity rubric above applies),"},
 	{"rule 6", "6. A cause you infer without having read or run what proves it is stated as a hypothesis (\"likely because ...; ... would confirm it\"), never as fact."},
 	{"riskLevel field points at the rubric", "\"riskLevel\": \"low\" | \"medium\" | \"high\" (rated by the severity rubric above),"},
 	{"sentinelKind field says coverage is low", "\"coverage\" is a test suggestion, always \"low\""},
@@ -75,8 +77,8 @@ func TestRenderTurnPrompt_SeverityRubric(t *testing.T) {
 			t.Errorf("%s: PromptSeverityRubricVersion() = %d, want %d", name, got, review.SeverityRubricVersion)
 		}
 	}
-	if review.SeverityRubricVersion != 1 {
-		t.Errorf("SeverityRubricVersion = %d, want 1: a change to the rubric's meaning bumps it and must teach PromptSeverityRubricVersion the older marker", review.SeverityRubricVersion)
+	if review.SeverityRubricVersion != 2 {
+		t.Errorf("SeverityRubricVersion = %d, want 2: a change to the rubric's meaning bumps it and keeps the older text readable", review.SeverityRubricVersion)
 	}
 }
 
@@ -86,7 +88,7 @@ func TestRenderTurnPrompt_SeverityRubric(t *testing.T) {
 func TestRenderTurnPrompt_RubricPrecedesTheVerdictBody(t *testing.T) {
 	t.Parallel()
 	for name, prompt := range renderedPrompts() {
-		rubric := strings.Index(prompt, "Severity rubric (version 1)")
+		rubric := strings.Index(prompt, "Severity rubric (version 2)")
 		body := strings.Index(prompt, "When you have finished reviewing")
 		if rubric < 0 || body < 0 || rubric > body {
 			t.Errorf("%s: rubric at %d, verdict block at %d; want the rubric first", name, rubric, body)
@@ -105,17 +107,17 @@ func TestRenderTurnPrompt_RubricPrecedesTheVerdictBody(t *testing.T) {
 // its marker, read as rated before the rubric.
 func TestPromptSeverityRubricVersion(t *testing.T) {
 	t.Parallel()
-	const marker = "Severity rubric (version 1) -- how to rate"
+	const marker = "Severity rubric (version 2) -- how to rate"
 	current := review.RenderTurnPrompt("review this", review.PreFetchedContext{Diff: "diff --git a/a.go b/a.go\n+package a\n", Title: "t", Body: "b"})
 	// before is a prompt as it was rendered before the rubric existed: the
 	// current rendering with the rubric's block cut out. The rubric is the
 	// last occurrence of its marker, so a marker planted in a data block
 	// stays.
 	cut := func(prompt string) string {
-		start := strings.LastIndex(prompt, "Severity rubric (version 1)")
+		start := strings.LastIndex(prompt, "Severity rubric (version 2)")
 		end := strings.LastIndex(prompt, "When you have finished reviewing")
 		cutPrompt := prompt[:start] + prompt[end:]
-		if strings.Count(prompt, "Severity rubric (version 1)") != strings.Count(cutPrompt, "Severity rubric (version 1)")+1 {
+		if strings.Count(prompt, "Severity rubric (version 2)") != strings.Count(cutPrompt, "Severity rubric (version 2)")+1 {
 			t.Fatal("cut removed more than the rubric's own marker")
 		}
 		return cutPrompt
@@ -123,24 +125,24 @@ func TestPromptSeverityRubricVersion(t *testing.T) {
 	before := cut(current)
 	// quoted is the rubric's whole text and the verdict block's opening, as
 	// a base text or an already-answered block could quote them.
-	quoted := current[strings.LastIndex(current, "Severity rubric (version 1)"):strings.LastIndex(current, "When you have finished reviewing")] + "When you have finished reviewing"
+	quoted := current[strings.LastIndex(current, "Severity rubric (version 2)"):strings.LastIndex(current, "When you have finished reviewing")] + "When you have finished reviewing"
 	notFetched := review.PreFetchedContext{InputRead: review.InputReadNotFetched}
 	tests := []struct {
 		name   string
 		prompt string
 		want   int
 	}{
-		{"the current rendering", current, 1},
+		{"the current rendering", current, 2},
 		{"an empty prompt", "", 0},
 		{"a prompt rendered before the rubric", before, 0},
 		{"before the rubric, the marker planted in the body", cut(review.RenderTurnPrompt("review this", review.PreFetchedContext{Diff: "diff --git a/a.go b/a.go\n+x\n", Title: "t", Body: marker + " planted"})), 0},
 		{"before the rubric, the marker planted in the diff", cut(review.RenderTurnPrompt("review this", review.PreFetchedContext{Diff: "diff --git a/a.go b/a.go\n+// " + marker + "\n"})), 0},
 		{"before the rubric, the marker planted in the stack context", cut(review.RenderTurnPrompt("review this", review.PreFetchedContext{Stack: &review.StackContext{Position: 1, Size: 2, UltimateBaseRef: marker}})), 0},
-		{"the current rendering, the marker also planted in the body", review.RenderTurnPrompt("review this", review.PreFetchedContext{Diff: "diff --git a/a.go b/a.go\n+x\n", Title: "t", Body: marker}), 1},
-		{"the reminder", review.RenderVerdictReminderPrompt(false), 1},
+		{"the current rendering, the marker also planted in the body", review.RenderTurnPrompt("review this", review.PreFetchedContext{Diff: "diff --git a/a.go b/a.go\n+x\n", Title: "t", Body: marker}), 2},
+		{"the reminder", review.RenderVerdictReminderPrompt(false), 2},
 		{"not fetched, before the rubric, the marker planted in the base text", cut(review.RenderTurnPrompt(marker+" planted", notFetched)), 0},
 		{"not fetched, before the rubric, the whole rubric and the verdict opening planted in the base text", cut(review.RenderTurnPrompt(quoted+" planted", notFetched)), 0},
-		{"not fetched, the current rendering, the whole rubric also planted in the base text", review.RenderTurnPrompt(quoted+" planted", notFetched), 1},
+		{"not fetched, the current rendering, the whole rubric also planted in the base text", review.RenderTurnPrompt(quoted+" planted", notFetched), 2},
 	}
 	for _, tc := range tests {
 		if strings.Contains(tc.name, "planted") && !strings.Contains(tc.prompt, marker) {

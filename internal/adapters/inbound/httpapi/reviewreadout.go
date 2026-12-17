@@ -46,7 +46,6 @@ import (
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/authz"
 	"github.com/narvidev/narvi/internal/domain/platformswitch"
-	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
 	"github.com/narvidev/narvi/internal/domain/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/turn"
@@ -263,9 +262,14 @@ func GetReviewReadout(
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
-		findings := make([]reviewpost.Finding, len(findingRows))
-		for i, row := range findingRows {
-			findings[i] = findingFromRow(row)
+		// §26.1: the rows convert through the one conversion the shared
+		// tally reads (appreviewverdict.StoredFindingsFromRows), so each
+		// finding's standing served below is the answer the verdict's
+		// class, the inbox, the Merge click and the worker read.
+		stored := appreviewverdict.StoredFindingsFromRows(findingRows)
+		findings := make([]reviewpost.Finding, len(stored))
+		for i, sf := range stored {
+			findings[i] = sf.Finding
 		}
 		// §22.1.1/§22.5: re-resolve every finding's position against the
 		// diff at the LATEST verdict's own head_sha -- refetched fresh
@@ -283,7 +287,7 @@ func GetReviewReadout(
 		}
 		findings = findingposition.ResolveAll(ctx, relocationResolver, findings, diff, timeouts)
 		for i, f := range findings {
-			resp.Findings = append(resp.Findings, findingToReadoutWire(f, findingRows[i]))
+			resp.Findings = append(resp.Findings, findingToReadoutWire(f, stored[i].Standing(), findingRows[i]))
 		}
 
 		// §20's builder epistemic-check heads-up, surfaced as a subtle
@@ -378,44 +382,12 @@ func splitRepoFullName(repoFullName string) (owner, repo string, ok bool) {
 	return parts[0], parts[1], true
 }
 
-// findingFromRow converts one sqlcgen.ReviewFinding row into
-// reviewpost.Finding -- field-by-field, never through BuildFinding (which
-// RECOMPUTES IdentityHash; this row's own persisted hash is authoritative
-// and must be forwarded verbatim, never re-derived).
-func findingFromRow(row sqlcgen.ReviewFinding) reviewpost.Finding {
-	f := reviewpost.Finding{
-		IdentityHash: row.IdentityHash,
-		Severity:     review.RiskLevel(row.Severity),
-		FilePath:     row.FilePath,
-		Description:  row.Description,
-		SuggestedFix: row.SuggestedFix,
-	}
-	if row.SentinelKind != nil {
-		k := reviewpost.SentinelKind(*row.SentinelKind)
-		f.SentinelKind = &k
-	}
-	if row.Line != nil {
-		line := int(*row.Line)
-		f.Line = &line
-	}
-	// §26.6's amendment: both NULL on a row last published before
-	// migrations/000154, or posted with no source by a turn whose prompt
-	// predates sources, which reads as "no source recorded" -- never as
-	// primary, and never as an unverified addition.
-	if row.ReportedSource != nil {
-		f.Source = reviewpost.FindingSource(*row.ReportedSource)
-	}
-	if row.AdditionCheck != nil {
-		f.AdditionCheck = reviewpost.AdditionCheck(*row.AdditionCheck)
-	}
-	return f
-}
-
 // findingToReadoutWire converts one position-resolved reviewpost.Finding
-// (f) plus its own source sqlcgen.ReviewFinding row (row -- for the
-// lifecycle fields ResolveAll never touches: status/rebuttalText) into
+// (f), its standing (reviewpost.StoredFinding.Standing, §26.1) and its own
+// source sqlcgen.ReviewFinding row (row -- for the lifecycle fields
+// ResolveAll never touches: status/rebuttalText) into
 // restdtos.ReviewReadoutFinding.
-func findingToReadoutWire(f reviewpost.Finding, row sqlcgen.ReviewFinding) restdtos.ReviewReadoutFinding {
+func findingToReadoutWire(f reviewpost.Finding, standing reviewpost.Standing, row sqlcgen.ReviewFinding) restdtos.ReviewReadoutFinding {
 	out := restdtos.ReviewReadoutFinding{
 		IdentityHash: f.IdentityHash,
 		Severity:     restdtos.ReviewReadoutFindingSeverity(f.Severity),
@@ -426,10 +398,17 @@ func findingToReadoutWire(f reviewpost.Finding, row sqlcgen.ReviewFinding) restd
 		RebuttalText: row.RebuttalText,
 		StartLine:    f.StartLine,
 		EndLine:      f.EndLine,
+		Standing:     restdtos.ReviewReadoutFindingStanding(standing),
 	}
 	if f.SentinelKind != nil {
 		k := string(*f.SentinelKind)
 		out.SentinelKind = &k
+	}
+	if f.CouldNotRead != nil {
+		out.CouldNotRead = &restdtos.ReviewReadoutFindingCouldNotRead{
+			Kind:      restdtos.FindingCouldNotReadKind(f.CouldNotRead.Kind),
+			Reference: f.CouldNotRead.Reference,
+		}
 	}
 	if f.Line != nil {
 		line := *f.Line

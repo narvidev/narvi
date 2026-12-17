@@ -1,6 +1,8 @@
 package reviewpost_test
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/narvidev/narvi/internal/domain/review"
@@ -407,5 +409,97 @@ func TestFindingStatus_EligibleForManualApply_FixRecordedStaysApplicable(t *test
 		if got := tc.status.EligibleForManualApply(); got != tc.want {
 			t.Errorf("FindingStatus(%q).EligibleForManualApply() = %v, want %v: %s", tc.status, got, tc.want, tc.why)
 		}
+	}
+}
+
+// TestValidateFindingInput_CouldNotRead pins the could-not-read field's
+// refusals (§26.1): absent is legal; each of the four kinds with a
+// non-blank reference up to 512 bytes passes; an unknown kind, a blank
+// reference and one over 512 bytes are refused, each with its own error;
+// and the check runs after the line check, so a payload that already fails
+// an earlier check keeps reporting the same first error.
+func TestValidateFindingInput_CouldNotRead(t *testing.T) {
+	t.Parallel()
+	base := reviewpost.FindingInput{Severity: review.RiskLevelHigh, FilePath: "internal/retry/retry.go", Description: "Retries a non-idempotent call."}
+	with := func(kind reviewpost.CouldNotReadKind, reference string) reviewpost.FindingInput {
+		f := base
+		f.CouldNotRead = &reviewpost.CouldNotRead{Kind: kind, Reference: reference}
+		return f
+	}
+	tests := []struct {
+		name string
+		in   reviewpost.FindingInput
+		want error
+	}{
+		{"absent", base, nil},
+		{"other_repository", with(reviewpost.CouldNotReadOtherRepository, "acme/lib:pkg/retry.go"), nil},
+		{"dependency_source", with(reviewpost.CouldNotReadDependencySource, "example.com/client@v1.4.0"), nil},
+		{"runtime_setting", with(reviewpost.CouldNotReadRuntimeSetting, "RETRY_LIMIT"), nil},
+		{"external_service", with(reviewpost.CouldNotReadExternalService, "https://billing.example.com"), nil},
+		{"a reference of exactly 512 bytes", with(reviewpost.CouldNotReadRuntimeSetting, strings.Repeat("a", 512)), nil},
+		{"an unknown kind", with("other", "x"), reviewpost.ErrInvalidCouldNotReadKind},
+		{"an empty kind", with("", "x"), reviewpost.ErrInvalidCouldNotReadKind},
+		{"an empty reference", with(reviewpost.CouldNotReadRuntimeSetting, ""), reviewpost.ErrEmptyCouldNotReadReference},
+		{"a reference of spaces only", with(reviewpost.CouldNotReadRuntimeSetting, " \t\n "), reviewpost.ErrEmptyCouldNotReadReference},
+		{"a reference that is only a placeholder token", with(reviewpost.CouldNotReadRuntimeSetting, " "+review.VerdictToolBearerPlaceholder+" "), reviewpost.ErrEmptyCouldNotReadReference},
+		{"a reference of 513 bytes", with(reviewpost.CouldNotReadRuntimeSetting, strings.Repeat("a", 513)), reviewpost.ErrCouldNotReadReferenceTooLong},
+		{"an unknown kind after a bad line: the line's error first", func() reviewpost.FindingInput {
+			f := with("other", "x")
+			zero := 0
+			f.Line = &zero
+			return f
+		}(), reviewpost.ErrInvalidFindingLine},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := reviewpost.ValidateFindingInput(tc.in); !errors.Is(err, tc.want) || (tc.want == nil && err != nil) {
+				t.Errorf("ValidateFindingInput() = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestBuildFinding_CouldNotRead pins what BuildFinding keeps of the field
+// (§26.1): the kind as posted, the reference hardened as a stored why-line
+// is (trimmed, placeholder tokens stripped, angle brackets escaped), and
+// nothing of it in the finding's identity.
+func TestBuildFinding_CouldNotRead(t *testing.T) {
+	t.Parallel()
+	in := reviewpost.FindingInput{Severity: review.RiskLevelHigh, FilePath: "a.go", Description: "d",
+		CouldNotRead: &reviewpost.CouldNotRead{Kind: reviewpost.CouldNotReadOtherRepository, Reference: "  acme/lib:<pkg>/retry.go " + review.VerdictToolBearerPlaceholder + "\n"}}
+	got := reviewpost.BuildFinding(in)
+	if got.CouldNotRead == nil || got.CouldNotRead.Kind != reviewpost.CouldNotReadOtherRepository || got.CouldNotRead.Reference != "acme/lib:&lt;pkg&gt;/retry.go" {
+		t.Errorf("CouldNotRead = %+v, want the kind kept and the reference trimmed, stripped and escaped", got.CouldNotRead)
+	}
+	if in.CouldNotRead.Reference == got.CouldNotRead.Reference {
+		t.Error("BuildFinding wrote the hardened reference back into its input")
+	}
+	plain := in
+	plain.CouldNotRead = nil
+	if reviewpost.BuildFinding(plain).IdentityHash != got.IdentityHash {
+		t.Error("the could-not-read field changed the finding's identity")
+	}
+	if reviewpost.BuildFinding(plain).CouldNotRead != nil {
+		t.Error("a finding with no could-not-read field got one")
+	}
+}
+
+// TestBuildFindings_CarriesCouldNotRead pins the verdict's own construction
+// path (BuildFindings, which the endpoint uses) against BuildFinding: the
+// could-not-read field is carried and hardened the same way on both.
+func TestBuildFindings_CarriesCouldNotRead(t *testing.T) {
+	t.Parallel()
+	f := reviewpost.FindingInput{Severity: review.RiskLevelHigh, FilePath: "a.go", Description: "d", Source: reviewpost.FindingSourcePrimary,
+		CouldNotRead: &reviewpost.CouldNotRead{Kind: reviewpost.CouldNotReadRuntimeSetting, Reference: " RETRY_<LIMIT> "}}
+	got := reviewpost.BuildFindings(reviewpost.VerdictInput{Findings: []reviewpost.FindingInput{f, {Severity: review.RiskLevelLow, FilePath: "b.go", Description: "e", Source: reviewpost.FindingSourcePrimary}}})
+	if len(got) != 2 {
+		t.Fatalf("BuildFindings() = %d findings, want 2", len(got))
+	}
+	if want := reviewpost.BuildFinding(f).CouldNotRead; got[0].CouldNotRead == nil || *got[0].CouldNotRead != *want || want.Reference != "RETRY_&lt;LIMIT&gt;" {
+		t.Errorf("BuildFindings()[0].CouldNotRead = %+v, want BuildFinding's %+v", got[0].CouldNotRead, want)
+	}
+	if got[1].CouldNotRead != nil {
+		t.Errorf("BuildFindings()[1].CouldNotRead = %+v, want none", got[1].CouldNotRead)
 	}
 }

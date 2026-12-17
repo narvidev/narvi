@@ -117,7 +117,9 @@ type FindingsView struct {
 	CarriedOver []StoredFinding
 	// Withheld counts, by severity, the carried-over findings the comment
 	// counts but does not quote (ForLiveDelivery): zero unless the view is
-	// for a live delivery.
+	// for a live delivery. Those resting on what the reviewer could not
+	// read are counted apart, in Withheld.CouldNotRead (§26.1), so the
+	// comment's line for them says a person decides them.
 	Withheld review.OpenFindings
 	// Tally is the count the verdict's class reads (VerdictInput.OpenFindings
 	// takes Tally.Open).
@@ -188,6 +190,10 @@ func (v FindingsView) ForLiveDelivery() FindingsView {
 	for _, f := range v.CarriedOver {
 		if f.LiveReported {
 			out.CarriedOver = append(out.CarriedOver, f)
+			continue
+		}
+		if f.Standing() == StandingCouldNotRead {
+			countSeverity(&out.Withheld.CouldNotRead.High, &out.Withheld.CouldNotRead.Medium, &out.Withheld.CouldNotRead.Low, f.Severity)
 			continue
 		}
 		countSeverity(&out.Withheld.High, &out.Withheld.Medium, &out.Withheld.Low, f.Severity)

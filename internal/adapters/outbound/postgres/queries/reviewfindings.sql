@@ -45,16 +45,22 @@
 -- one rating it low does not release it (reviewpost.StoredFinding.Standing).
 -- A caller that names neither (a server-built finding) publishes at rubric
 -- 0 and leaves rubric_blocking as it was.
+--
+-- could_not_read_kind and could_not_read_reference (§26.1, migrations/
+-- 000205) follow the latest publication, like severity: both set when it
+-- named what the reviewer could not read, both NULL when it named nothing.
 INSERT INTO review_findings (
     repo_full_name, pr_number, identity_hash, sentinel_kind, severity,
     file_path, line, description, suggested_fix,
     reported_source, addition_check, live_seen_at,
-    severity_rubric, rubric_blocking
+    severity_rubric, rubric_blocking,
+    could_not_read_kind, could_not_read_reference
 )
 VALUES ($1, $2, $3, sqlc.narg('sentinel_kind'), $4, $5, sqlc.narg('line'), $6, sqlc.narg('suggested_fix'),
     sqlc.narg('reported_source'), sqlc.narg('addition_check'),
     CASE WHEN sqlc.arg('live_reported')::bool THEN now() END,
-    sqlc.arg('severity_rubric'), sqlc.arg('rubric_blocking'))
+    sqlc.arg('severity_rubric'), sqlc.arg('rubric_blocking'),
+    sqlc.narg('could_not_read_kind'), sqlc.narg('could_not_read_reference'))
 ON CONFLICT (repo_full_name, pr_number, identity_hash)
 DO UPDATE SET last_seen_at = now(),
     severity = EXCLUDED.severity,
@@ -62,7 +68,9 @@ DO UPDATE SET last_seen_at = now(),
     addition_check = EXCLUDED.addition_check,
     live_seen_at = COALESCE(EXCLUDED.live_seen_at, review_findings.live_seen_at),
     severity_rubric = EXCLUDED.severity_rubric,
-    rubric_blocking = review_findings.rubric_blocking OR EXCLUDED.rubric_blocking
+    rubric_blocking = review_findings.rubric_blocking OR EXCLUDED.rubric_blocking,
+    could_not_read_kind = EXCLUDED.could_not_read_kind,
+    could_not_read_reference = EXCLUDED.could_not_read_reference
 RETURNING *;
 
 -- name: GetReviewFinding :one

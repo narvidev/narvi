@@ -122,6 +122,16 @@ func findingFromWire(f restdtos.PostedFinding) reviewpost.FindingInput {
 	if f.Source != nil {
 		in.Source = reviewpost.FindingSource(*f.Source)
 	}
+	// §26.1: what the finding's claim rests on that the reviewer could not
+	// read. The decoder already refused a kind the contract does not list
+	// and an empty reference; reviewpost.ValidateFindingInput refuses a
+	// blank or over-long one.
+	if f.CouldNotRead != nil {
+		in.CouldNotRead = &reviewpost.CouldNotRead{
+			Kind:      reviewpost.CouldNotReadKind(f.CouldNotRead.Kind),
+			Reference: f.CouldNotRead.Reference,
+		}
+	}
 	return in
 }
 

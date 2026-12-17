@@ -4937,6 +4937,13 @@ type DecisionInboxItem struct {
 	// alone cannot express this: it only ever says the pass SHOULD run).
 	CompositionReviewed DecisionInboxItemCompositionReviewed `json:"compositionReviewed,omitempty,omitzero" yaml:"compositionReviewed,omitempty" mapstructure:"compositionReviewed,omitempty"`
 
+	// Technical plan 26.1: count of still-open findings on this PR whose claim rests
+	// on what the reviewer could not read. They are not in findings (the author's
+	// count): each holds the pull request for a person, through the verdict's
+	// could_not_read blocker. Optional; set when findings is, null when the count
+	// could not be determined.
+	CouldNotReadFindings DecisionInboxItemCouldNotReadFindings `json:"couldNotReadFindings,omitempty,omitzero" yaml:"couldNotReadFindings,omitempty" mapstructure:"couldNotReadFindings,omitempty"`
+
 	// When this row first became a pending decision -- the ranking (§16.1: 'by
 	// decision cost then age') and staleness reference point. For a PR row this is an
 	// APPROXIMATION (the PR's own GitHub creation time, not the instant it became
@@ -5291,6 +5298,13 @@ func (j *DecisionInboxItemCompositionDecision) UnmarshalJSON(value []byte) error
 // identical, permanent 'aggregate review needed' chip (aggregateReviewTriggered
 // alone cannot express this: it only ever says the pass SHOULD run).
 type DecisionInboxItemCompositionReviewed *bool
+
+// Technical plan 26.1: count of still-open findings on this PR whose claim rests
+// on what the reviewer could not read. They are not in findings (the author's
+// count): each holds the pull request for a person, through the verdict's
+// could_not_read blocker. Optional; set when findings is, null when the count
+// could not be determined.
+type DecisionInboxItemCouldNotReadFindings *int
 
 // Matches Postgres session_failure_reason -- kind=needs_attention, a failed
 // session, only.
@@ -6103,6 +6117,81 @@ func (j *FalsePositivePattern) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = FalsePositivePattern(plain)
+	return nil
+}
+
+// What a finding's claim rests on that the reviewer could not read (technical plan
+// 26.1): its kind and a reference saying exactly what. Named for what was not
+// read, never 'unverified'. Sent by the reviewer on a posted finding, and served
+// back on the review readout's finding.
+type FindingCouldNotRead struct {
+	// What kind of thing was not read. An open enum: the server refuses a kind it
+	// does not list on a posted finding, and a later kind is added without a MAJOR,
+	// so a consumer shows a kind it does not know as it arrives.
+	Kind FindingCouldNotReadKind `json:"kind" yaml:"kind" mapstructure:"kind"`
+
+	// Exactly what was not read: a repository and path, a module and version, a
+	// setting's name, a service's address. Non-blank after trimming and at most 512
+	// bytes, or the posted finding is refused; stored with placeholder tokens
+	// stripped and angle brackets escaped.
+	Reference string `json:"reference" yaml:"reference" mapstructure:"reference"`
+}
+
+type FindingCouldNotReadKind string
+
+const FindingCouldNotReadKindDependencySource FindingCouldNotReadKind = "dependency_source"
+const FindingCouldNotReadKindExternalService FindingCouldNotReadKind = "external_service"
+const FindingCouldNotReadKindOtherRepository FindingCouldNotReadKind = "other_repository"
+const FindingCouldNotReadKindRuntimeSetting FindingCouldNotReadKind = "runtime_setting"
+
+var enumValues_FindingCouldNotReadKind = []interface{}{
+	"other_repository",
+	"dependency_source",
+	"runtime_setting",
+	"external_service",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *FindingCouldNotReadKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_FindingCouldNotReadKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_FindingCouldNotReadKind, v)
+	}
+	*j = FindingCouldNotReadKind(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *FindingCouldNotRead) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in FindingCouldNotRead: required")
+	}
+	if _, ok := raw["reference"]; raw != nil && !ok {
+		return fmt.Errorf("field reference in FindingCouldNotRead: required")
+	}
+	type Plain FindingCouldNotRead
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Reference)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "reference", 1)
+	}
+	*j = FindingCouldNotRead(plain)
 	return nil
 }
 
@@ -7792,6 +7881,7 @@ const MergeCriterionCriterionBlastRadiusRead MergeCriterionCriterion = "blast_ra
 const MergeCriterionCriterionChangesRequested MergeCriterionCriterion = "changes_requested"
 const MergeCriterionCriterionCi MergeCriterionCriterion = "ci"
 const MergeCriterionCriterionCiRead MergeCriterionCriterion = "ci_read"
+const MergeCriterionCriterionCouldNotReadFindings MergeCriterionCriterion = "could_not_read_findings"
 const MergeCriterionCriterionDiffSize MergeCriterionCriterion = "diff_size"
 const MergeCriterionCriterionDraft MergeCriterionCriterion = "draft"
 const MergeCriterionCriterionHandoff MergeCriterionCriterion = "handoff"
@@ -7816,6 +7906,7 @@ var enumValues_MergeCriterionCriterion = []interface{}{
 	"changes_requested",
 	"platform_authored",
 	"open_findings",
+	"could_not_read_findings",
 	"needs_human_label",
 	"verdict_current",
 	"ci_read",
@@ -10602,6 +10693,15 @@ func (j *PostWorkflowStepOutcomeResponse) UnmarshalJSON(value []byte) error {
 // same 'don't trust the model with anything authoritative' discipline as
 // PostReviewVerdictRequest.proposedShippable).
 type PostedFinding struct {
+	// Technical plan 26.1 (a finding's standing): what this finding's claim rests on
+	// that the reviewer could not read. OPTIONAL: absent or null when the claim rests
+	// on nothing of the kind. Such a finding keeps its severity, leaves the author's
+	// count of blocking findings and holds the pull request for a person instead (the
+	// could_not_read blocker); the author cannot settle it with another push. A kind
+	// outside the server's closed list, a blank reference or one over 512 bytes is
+	// refused.
+	CouldNotRead *PostedFindingCouldNotRead `json:"couldNotRead,omitempty,omitzero" yaml:"couldNotRead,omitempty" mapstructure:"couldNotRead,omitempty"`
+
 	// Description corresponds to the JSON schema field "description".
 	Description string `json:"description" yaml:"description" mapstructure:"description"`
 
@@ -10653,6 +10753,49 @@ type PostedFinding struct {
 	// An optional unified-diff/patch text the apply-suggestion endpoint (§12.2 item
 	// 2) can attempt to apply.
 	SuggestedFix PostedFindingSuggestedFix `json:"suggestedFix,omitempty,omitzero" yaml:"suggestedFix,omitempty" mapstructure:"suggestedFix,omitempty"`
+}
+
+// Technical plan 26.1 (a finding's standing): what this finding's claim rests on
+// that the reviewer could not read. OPTIONAL: absent or null when the claim rests
+// on nothing of the kind. Such a finding keeps its severity, leaves the author's
+// count of blocking findings and holds the pull request for a person instead (the
+// could_not_read blocker); the author cannot settle it with another push. A kind
+// outside the server's closed list, a blank reference or one over 512 bytes is
+// refused.
+type PostedFindingCouldNotRead struct {
+	// What kind of thing was not read. An open enum: the server refuses a kind it
+	// does not list on a posted finding, and a later kind is added without a MAJOR,
+	// so a consumer shows a kind it does not know as it arrives.
+	Kind FindingCouldNotReadKind `json:"kind" yaml:"kind" mapstructure:"kind"`
+
+	// Exactly what was not read: a repository and path, a module and version, a
+	// setting's name, a service's address. Non-blank after trimming and at most 512
+	// bytes, or the posted finding is refused; stored with placeholder tokens
+	// stripped and angle brackets escaped.
+	Reference string `json:"reference" yaml:"reference" mapstructure:"reference"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *PostedFindingCouldNotRead) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	var postedFindingCouldNotRead_0 PostedFindingCouldNotRead_0
+	var errs []error
+	if err := postedFindingCouldNotRead_0.UnmarshalJSON(value); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) == 1 {
+		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
+	}
+	type Plain PostedFindingCouldNotRead
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = PostedFindingCouldNotRead(plain)
+	return nil
 }
 
 // Informational only -- NEVER part of this finding's own identity hash, so a
@@ -13178,6 +13321,10 @@ type ReviewReadoutFinding struct {
 	// findings.
 	AdditionCheck ReviewReadoutFindingAdditionCheck `json:"additionCheck" yaml:"additionCheck" mapstructure:"additionCheck"`
 
+	// Technical plan 26.1: what the finding's claim rests on that the reviewer could
+	// not read, as its latest publication named it; absent or null when nothing.
+	CouldNotRead *ReviewReadoutFindingCouldNotRead `json:"couldNotRead,omitempty,omitzero" yaml:"couldNotRead,omitempty" mapstructure:"couldNotRead,omitempty"`
+
 	// Description corresponds to the JSON schema field "description".
 	Description string `json:"description" yaml:"description" mapstructure:"description"`
 
@@ -13210,6 +13357,16 @@ type ReviewReadoutFinding struct {
 	// neither.
 	Source ReviewReadoutFindingSource `json:"source" yaml:"source" mapstructure:"source"`
 
+	// Technical plan 26.1: what this finding holds, as the server's one predicate
+	// decides it (the same answer the verdict's class, the decision inbox, the Merge
+	// click and the auto-merge worker read): 'blocking' holds the pull request for
+	// its author; 'could_not_read' holds it for a person; 'optional' (a low finding
+	// rated under the severity rubric and never rated higher) and 'suggestion' (a
+	// coverage finding rated low and never rated higher) hold nothing; 'resolved' is
+	// rebutted or a fix that reached the head. An open enum: a consumer shows a value
+	// it does not know as it arrives.
+	Standing ReviewReadoutFindingStanding `json:"standing" yaml:"standing" mapstructure:"standing"`
+
 	// §22.1.1's own content-anchored position, re-resolved at read time against the
 	// diff at the latest verdict's own headSha. 0 means explicitly unanchored --
 	// never a guessed line number; a client must render this distinctly from a real
@@ -13230,6 +13387,44 @@ type ReviewReadoutFinding struct {
 // unverified, and a client marks it so and counts it apart from the other
 // findings.
 type ReviewReadoutFindingAdditionCheck *string
+
+// Technical plan 26.1: what the finding's claim rests on that the reviewer could
+// not read, as its latest publication named it; absent or null when nothing.
+type ReviewReadoutFindingCouldNotRead struct {
+	// What kind of thing was not read. An open enum: the server refuses a kind it
+	// does not list on a posted finding, and a later kind is added without a MAJOR,
+	// so a consumer shows a kind it does not know as it arrives.
+	Kind FindingCouldNotReadKind `json:"kind" yaml:"kind" mapstructure:"kind"`
+
+	// Exactly what was not read: a repository and path, a module and version, a
+	// setting's name, a service's address. Non-blank after trimming and at most 512
+	// bytes, or the posted finding is refused; stored with placeholder tokens
+	// stripped and angle brackets escaped.
+	Reference string `json:"reference" yaml:"reference" mapstructure:"reference"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ReviewReadoutFindingCouldNotRead) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	var reviewReadoutFindingCouldNotRead_0 ReviewReadoutFindingCouldNotRead_0
+	var errs []error
+	if err := reviewReadoutFindingCouldNotRead_0.UnmarshalJSON(value); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) == 1 {
+		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
+	}
+	type Plain ReviewReadoutFindingCouldNotRead
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ReviewReadoutFindingCouldNotRead(plain)
+	return nil
+}
 
 type ReviewReadoutFindingLine *int
 
@@ -13276,6 +13471,42 @@ func (j *ReviewReadoutFindingSeverity) UnmarshalJSON(value []byte) error {
 // rendered before they were (a posted finding with no source), and reads as
 // neither.
 type ReviewReadoutFindingSource *string
+
+type ReviewReadoutFindingStanding string
+
+const ReviewReadoutFindingStandingBlocking ReviewReadoutFindingStanding = "blocking"
+const ReviewReadoutFindingStandingCouldNotRead ReviewReadoutFindingStanding = "could_not_read"
+const ReviewReadoutFindingStandingOptional ReviewReadoutFindingStanding = "optional"
+const ReviewReadoutFindingStandingResolved ReviewReadoutFindingStanding = "resolved"
+const ReviewReadoutFindingStandingSuggestion ReviewReadoutFindingStanding = "suggestion"
+
+var enumValues_ReviewReadoutFindingStanding = []interface{}{
+	"blocking",
+	"could_not_read",
+	"optional",
+	"suggestion",
+	"resolved",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ReviewReadoutFindingStanding) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ReviewReadoutFindingStanding {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ReviewReadoutFindingStanding, v)
+	}
+	*j = ReviewReadoutFindingStanding(v)
+	return nil
+}
 
 type ReviewReadoutFindingStatus string
 
@@ -13354,6 +13585,9 @@ func (j *ReviewReadoutFinding) UnmarshalJSON(value []byte) error {
 	}
 	if _, ok := raw["source"]; raw != nil && !ok {
 		return fmt.Errorf("field source in ReviewReadoutFinding: required")
+	}
+	if _, ok := raw["standing"]; raw != nil && !ok {
+		return fmt.Errorf("field standing in ReviewReadoutFinding: required")
 	}
 	if _, ok := raw["startLine"]; raw != nil && !ok {
 		return fmt.Errorf("field startLine in ReviewReadoutFinding: required")
@@ -17725,6 +17959,7 @@ type ShippableBlocker struct {
 type ShippableBlockerInput string
 
 const ShippableBlockerInputContestedPoints ShippableBlockerInput = "contested_points"
+const ShippableBlockerInputCouldNotRead ShippableBlockerInput = "could_not_read"
 const ShippableBlockerInputCounterReview ShippableBlockerInput = "counter_review"
 const ShippableBlockerInputDescriptionAdequacy ShippableBlockerInput = "description_adequacy"
 const ShippableBlockerInputOpenFindings ShippableBlockerInput = "open_findings"
@@ -17739,6 +17974,7 @@ var enumValues_ShippableBlockerInput = []interface{}{
 	"description_adequacy",
 	"counter_review",
 	"open_findings",
+	"could_not_read",
 	"contested_points",
 }
 
@@ -20690,7 +20926,16 @@ type WorkflowStepRunStatus string
 const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
 const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
 const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
+const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
 const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
+
+var enumValues_WorkflowStepRunStatus = []interface{}{
+	"awaiting_decision",
+	"running",
+	"completed",
+	"failed",
+	"cancelled",
+}
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
@@ -20712,24 +20957,16 @@ func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
+type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
 
-const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
+type PostedFindingCouldNotRead_0 = FindingCouldNotRead
 
-var enumValues_WorkflowStepRunStatus = []interface{}{
-	"awaiting_decision",
-	"running",
-	"completed",
-	"failed",
-	"cancelled",
-}
+type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
 
 // The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
 // sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
 // exists before any turn does.
 type WorkflowStepRunTurnId *string
-
-type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
@@ -20788,4 +21025,6 @@ func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
+type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
+
+type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict

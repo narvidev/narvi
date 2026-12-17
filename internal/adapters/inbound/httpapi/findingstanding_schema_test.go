@@ -1,0 +1,94 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/narvidev/narvi/contracts"
+	"github.com/narvidev/narvi/internal/domain/review"
+	"github.com/narvidev/narvi/internal/domain/reviewpost"
+)
+
+// TestFindingStandingSchema_MatchesTheDomainAndStaysOpen pins the wire
+// enums a finding's standing reaches (§26.1) against what the server sends:
+// FindingCouldNotRead.kind is reviewpost's four kinds, the ones
+// ValidateFindingInput admits; ReviewReadoutFinding.standing is the five
+// standings StoredFinding.Standing returns; and ShippableBlocker.input names
+// every input ComputeShippable can raise a blocker for, in its order,
+// could_not_read included. kind, standing and input are open enums
+// (manifest.json's openEnums), so a later value is added without a MAJOR.
+func TestFindingStandingSchema_MatchesTheDomainAndStaysOpen(t *testing.T) {
+	t.Parallel()
+
+	raw, err := contracts.FS.ReadFile("rest/v1/dtos.schema.json")
+	if err != nil {
+		t.Fatalf("read the REST schema: %v", err)
+	}
+	var schema struct {
+		Defs map[string]struct {
+			Properties map[string]struct {
+				Enum []string `json:"enum"`
+			} `json:"properties"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatalf("parse the REST schema: %v", err)
+	}
+
+	kinds := []string{
+		string(reviewpost.CouldNotReadOtherRepository),
+		string(reviewpost.CouldNotReadDependencySource),
+		string(reviewpost.CouldNotReadRuntimeSetting),
+		string(reviewpost.CouldNotReadExternalService),
+	}
+	if got := schema.Defs["FindingCouldNotRead"].Properties["kind"].Enum; !slices.Equal(got, kinds) {
+		t.Errorf("FindingCouldNotRead.kind enum = %v, want %v", got, kinds)
+	}
+	for _, kind := range kinds {
+		in := reviewpost.FindingInput{Severity: review.RiskLevelHigh, FilePath: "a.go", Description: "d", CouldNotRead: &reviewpost.CouldNotRead{Kind: reviewpost.CouldNotReadKind(kind), Reference: "r"}}
+		if err := reviewpost.ValidateFindingInput(in); err != nil {
+			t.Errorf("the contract's kind %q is refused by the domain: %v", kind, err)
+		}
+	}
+
+	standings := []string{
+		string(reviewpost.StandingBlocking),
+		string(reviewpost.StandingCouldNotRead),
+		string(reviewpost.StandingOptional),
+		string(reviewpost.StandingSuggestion),
+		string(reviewpost.StandingResolved),
+	}
+	if got := schema.Defs["ReviewReadoutFinding"].Properties["standing"].Enum; !slices.Equal(got, standings) {
+		t.Errorf("ReviewReadoutFinding.standing enum = %v, want %v", got, standings)
+	}
+
+	// Every input raised at once, so the assessment names them all, in
+	// ComputeShippable's own order.
+	every := review.ComputeShippable(review.RiskLevelHigh, review.TestsCoverageState(""), review.PremiseStateQuestionable, review.DescriptionAdequacyMisleading, review.CounterReviewSkipped,
+		review.OpenFindings{Known: true, High: 1, CouldNotRead: review.SeverityCounts{High: 1}}, review.ContestedPointsPresent)
+	var inputs []string
+	for _, b := range every.Blockers() {
+		inputs = append(inputs, string(b.Input))
+	}
+	if got := schema.Defs["ShippableBlocker"].Properties["input"].Enum; !slices.Equal(got, inputs) {
+		t.Errorf("ShippableBlocker.input enum = %v, want every input the server can send %v", got, inputs)
+	}
+
+	var manifest struct {
+		OpenEnums []string `json:"openEnums"`
+	}
+	if err := json.NewDecoder(strings.NewReader(contracts.ManifestJSON)).Decode(&manifest); err != nil {
+		t.Fatalf("parse manifest.json: %v", err)
+	}
+	for _, pointer := range []string{
+		"rest/v1/dtos.schema.json#/$defs/FindingCouldNotRead/properties/kind",
+		"rest/v1/dtos.schema.json#/$defs/ReviewReadoutFinding/properties/standing",
+		"rest/v1/dtos.schema.json#/$defs/ShippableBlocker/properties/input",
+	} {
+		if !slices.Contains(manifest.OpenEnums, pointer) {
+			t.Errorf("manifest.json's openEnums lacks %s: a value added later would grade MAJOR", pointer)
+		}
+	}
+}

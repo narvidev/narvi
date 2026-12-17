@@ -31,7 +31,16 @@ const RELEASE_HEAD = '1f0a8c3e6b9d24a7f5c1e8b03d6a9f2c4e7b1d58'
 
 function finding(fields: Partial<ReviewReadoutFinding> & Pick<ReviewReadoutFinding, 'identityHash' | 'severity' | 'filePath' | 'line' | 'description' | 'status'>): ReviewReadoutFinding {
   const line = fields.line ?? 1
-  return { sentinelKind: null, suggestedFix: null, rebuttalText: null, startLine: line, endLine: line, source: 'primary', additionCheck: null, ...fields }
+  return { sentinelKind: null, suggestedFix: null, rebuttalText: null, startLine: line, endLine: line, source: 'primary', additionCheck: null, standing: demoStanding(fields.status), ...fields }
+}
+
+/**
+ * demoStanding is the demo's stand-in for the server's standing of a
+ * finding with no sentinel kind, no could-not-read field and no rubric
+ * version: an open finding blocks, any other status is resolved.
+ */
+function demoStanding(status: ReviewReadoutFinding['status']): ReviewReadoutFinding['standing'] {
+  return status === 'open' || status === 'fix_recorded' ? 'blocking' : 'resolved'
 }
 
 function seedReviews(startMs: number): Map<string, StoredReview> {
@@ -374,6 +383,7 @@ export const REVIEW_ROUTES: readonly DemoRoute[] = [
       const text = body<{ rebuttalText: string }>(ctx).rebuttalText
       if (typeof text !== 'string' || text.trim() === '') return fail(400, 'rebuttalText is required')
       f.status = 'rebutted'
+      f.standing = demoStanding(f.status)
       f.rebuttalText = text.trim()
       return ok({ identityHash: f.identityHash, sentinelKind: f.sentinelKind, severity: f.severity, filePath: f.filePath, line: f.line, description: f.description, suggestedFix: f.suggestedFix, status: f.status, rebuttalText: f.rebuttalText })
     }),
@@ -383,6 +393,7 @@ export const REVIEW_ROUTES: readonly DemoRoute[] = [
       if (f.suggestedFix === null) return fail(400, 'this finding has no suggested fix to apply')
       if (f.status !== 'open') return fail(409, `this finding's own status (${f.status}) is not eligible for manual apply-suggestion -- its remediation is already owned by another path`)
       f.status = 'fix_applied'
+      f.standing = demoStanding(f.status)
       const commitSha = ctx.backend.nextId().replace(/-/g, '').padEnd(40, 'a').slice(0, 40)
       return ok({ identityHash: f.identityHash, commitSha, applied: true, message: `Committed the suggested fix to ${f.filePath} on the pull request's branch.` })
     }),

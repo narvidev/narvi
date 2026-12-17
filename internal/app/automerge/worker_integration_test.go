@@ -859,6 +859,122 @@ func TestPumpOnce_Armed_RubricRatedLowFindingsMerge(t *testing.T) {
 	}
 }
 
+// TestPumpOnce_Armed_CouldNotReadFindingNeverMerges is the worker half of
+// the could-not-read exit criterion (§26.1): an armed repository's
+// candidate never merges while a finding resting on a dependency's source
+// the reviewer could not read is open -- a person decides it, and the
+// worker never honours an acceptance. Whether a later verdict counted it
+// (its class needs_human), or it was recorded after the auto verdict whose
+// class the merge reads -- a late post of an older attempt, with or
+// without that attempt's own needs_human verdict, which loses the latest
+// read to the newer attempt's -- the live could_not_read_findings
+// criterion holds it. The same candidate with no such finding merges.
+func TestPumpOnce_Armed_CouldNotReadFindingNeverMerges(t *testing.T) {
+	const (
+		none = iota
+		laterVerdictCountsIt
+		lateNoVerdict
+		lateOlderAttemptVerdict
+	)
+	for i, tc := range []struct {
+		name       string
+		shape      int
+		wantMerges int
+	}{
+		{"its auto verdict alone: merges", none, 1},
+		{"a later verdict counts the finding (needs_human): never merges", laterVerdictCountsIt, 0},
+		{"recorded after the auto verdict, no verdict counting it: never merges", lateNoVerdict, 0},
+		{"recorded after it with an older attempt's needs_human verdict, which loses the latest read: never merges", lateOlderAttemptVerdict, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newAutomergeTestRig(t)
+			ctx := context.Background()
+			n := 11 + i
+			repo := fmt.Sprintf("automerge-could-not-read-%d", n)
+			repoFullName := "acme/" + repo
+			head := fmt.Sprintf("sha-%d", n)
+			findings := narvipg.NewReviewFindingStore(rig.pool)
+			seedFinding := func() {
+				t.Helper()
+				kind, reference := "dependency_source", "example.com/client@v1.4.0"
+				if _, err := findings.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
+					RepoFullName: repoFullName, PrNumber: int32(n), IdentityHash: "could-not-read", Severity: "high",
+					FilePath: "internal/client/client.go", Description: "The client retries a non-idempotent call.",
+					CouldNotReadKind: &kind, CouldNotReadReference: &reference,
+				}); err != nil {
+					t.Fatalf("seed the finding: %v", err)
+				}
+			}
+			// seedCountingVerdict records a verdict whose class counts the
+			// finding, as the endpoint computes it from the tally.
+			seedCountingVerdict := func() {
+				t.Helper()
+				rows, err := findings.ListAllForPR(ctx, repoFullName, int32(n))
+				if err != nil {
+					t.Fatalf("read the findings: %v", err)
+				}
+				tally := reviewpost.TallyOpenFindings(appreviewverdict.StoredFindingsFromRows(rows))
+				assessment := review.ComputeShippable(review.RiskLevelLow, review.TestsCoverageStateAdequate, review.PremiseStateOK, review.DescriptionAdequacyOK, review.CounterReviewDone, tally.Open, review.ContestedPointsNone)
+				if assessment.Class() != review.ShippableNeedsHuman || tally.Blocking() != 0 {
+					t.Fatalf("class %q with %d blocking; want needs_human with none", assessment.Class(), tally.Blocking())
+				}
+				verdict := review.Verdict{
+					RiskLevel: assessment.Risk(), ReportedRiskLevel: review.RiskLevelLow, Premise: review.PremiseStateOK,
+					TestsCoverage: review.TestsCoverageStateAdequate, DocsDrift: review.DocsDriftStateNone,
+					ProposedShippable: review.ProposedShippableAuto, FilesChanged: 3, Shippable: assessment.Class(),
+				}
+				verdictContext := reviewverdict.Context{BaseRef: testEligibleBaseRef, BaseSHA: testEligibleBaseSHA, PolicyVersion: autoapproval.CurrentPolicyVersion}
+				if _, err := appreviewverdict.Insert(ctx, rig.reviewVerdict.ReviewVerdicts, rig.repoSettings, false, repoFullName, int32(n), head, pgtype.UUID{}, verdict, reviewpost.Digest{Summary: "Test-seeded verdict."}, "", review.CounterReviewDone, reviewpost.FactCheckDone, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, verdictContext, pgtype.UUID{}, reviewverdict.CounterReviewRecord{}, appreviewverdict.Header{WhyLine: "Rests on a dependency's source.", Assessment: assessment}); err != nil {
+					t.Fatalf("seed the counting verdict: %v", err)
+				}
+			}
+
+			// The older attempt's verdict is recorded before the auto one,
+			// so the auto verdict wins the latest read, as a newer
+			// attempt's does in the late-post race.
+			if tc.shape == lateOlderAttemptVerdict {
+				seedFinding()
+				seedCountingVerdict()
+			}
+			htmlURL := rig.seedEligiblePR(ctx, t, repoFullName, int32(n), head)
+			if _, err := rig.repoSettings.UpsertAutoMergeToggle(ctx, repoFullName, true); err != nil {
+				t.Fatalf("upsert auto-approval settings: %v", err)
+			}
+			switch tc.shape {
+			case laterVerdictCountsIt:
+				seedFinding()
+				seedCountingVerdict()
+			case lateNoVerdict:
+				seedFinding()
+			}
+			if tc.shape == lateNoVerdict || tc.shape == lateOlderAttemptVerdict {
+				latest, ok, err := appreviewverdict.GetLatest(ctx, rig.reviewVerdict, repoFullName, int32(n))
+				if err != nil || !ok || latest.Verdict.Shippable != review.ShippableAuto {
+					t.Fatalf("latest verdict = %+v (%v, %v), want the auto one", latest.Verdict, ok, err)
+				}
+			}
+
+			sc := &fakeAutoMergeSourceControl{
+				prsByKey: map[string]ports.OpenPR{
+					fmt.Sprintf("%s#%d", repoFullName, n): {
+						Owner: "acme", Repo: repo, Number: n, HTMLURL: htmlURL,
+						HeadSHA: head, BaseRef: testEligibleBaseRef, BaseSHA: testEligibleBaseSHA, CIConclusion: ports.CIConclusionSuccess,
+					},
+				},
+				mergeSHA: "merged-commit-sha",
+			}
+			worker := rig.newWorker(t, sc)
+
+			if err := worker.PumpOnce(ctx, time.Now()); err != nil {
+				t.Fatalf("PumpOnce() error = %v, want nil", err)
+			}
+			if got := sc.mergeCallCount(); got != tc.wantMerges {
+				t.Fatalf("MergePR call count = %d, want %d", got, tc.wantMerges)
+			}
+		})
+	}
+}
+
 // TestPumpOnce_Armed_AcceptanceNeverHonored_DiffTooLarge_NeverMerges pins
 // finding F4 (adversarial review) directly: the unattended auto-merge
 // worker must NEVER consult review_verdict_acceptances at all, even for
