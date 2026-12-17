@@ -1023,14 +1023,14 @@ Each row is a pending human decision — with one narrow, admin-toggled exceptio
 
 **A fifth kind, specified and not built (amendment, Phase 27, Step 305):** `awaiting_answer`, a question an agent declared on a session and no person has answered yet, ranked right after `ready_to_merge` and listed to the session's creator and joined participants, or to the automation's creator for an automation run's session. §49.2 specifies it; until Step 305 ships, the inbox has the four kinds above.
 
-Ranking: by decision cost then age — quick confirmations (ready_to_merge) first; per-row age shown, stale items (>48h, configurable) visually flagged. Every row prints its **assignment provenance** ("yours via CODEOWNERS · internal/app/scheduler/**" vs "assigned directly" vs "requested reviewer") — a queue whose origin the user can't trust becomes a feed they ignore.
+Ranking: by decision cost then age — quick confirmations (ready_to_merge) first; per-row age shown, stale items (>48h, configurable) visually flagged. Every row prints its **assignment provenance** ("yours via CODEOWNERS · internal/app/scheduler/**" vs "assigned directly" vs "requested reviewer") — a queue whose origin the user can't trust becomes a feed they ignore. A pull-request row not ready to merge also **names what remains** (§21.2, Step 242): every merge criterion it does not meet, each with what it waits on, so a row that is waiting (CI still running) reads apart from one refused (CI failed, changes requested); the web shows them on one muted line under the provenance, grouped by kind, and its CI chip says "CI running" apart from "CI failed" (mockups decision 64).
 
 **The autonomy freeze (§40.2).** While autonomy is frozen, every role's inbox shows one banner naming when, by whom and why, and that nothing automatic starts while a person's own actions still work — no held counts. Beneath it, the workflow runs whose next step the freeze holds are listed, oldest first, to whoever may decide those runs' steps (`authz.ActionDecideWorkflowStep`: an administrator or maintainer every one, a member those on sessions they created or joined); each starts its next step once the freeze lifts, and stopping its session drops it instead. A freeze the read could not load is said to be unknown (`autonomyFreezeUnread`), never rendered as "not frozen".
 
 ### 16.2 Data & enforcement
 - **A read model, not new state**: the inbox aggregates existing Postgres state (plans, review sessions, sessions, automations, outbox, the autonomy freeze's `platform_settings` row and `workflow_advance_holds`) plus SCM data. No new state machine, no new writer. The freeze is read once per load, with no cache; the held mark reads each repository's auto-merge toggle once per load.
 - `SourceControl` (§4.3) gains `ListOpenPRsForUser(ctx, user) ([]OpenPR, error)` (review state, CI at head SHA, labels, assignees/reviewers) and `ResolveCodeOwners(ctx, repo, paths) ([]Owner, error)`. CODEOWNERS teams resolve to persons through the identity graph (§13.2). SCM data is cached with a short TTL and the staleness is displayed ("as of 2 min ago") — never presented as live truth.
-- **Actions re-validate server-side at click time**: the Merge endpoint re-checks CI status, approval state, and `Authorize(actor, merge, pr)` before calling the SCM — the rendered queue is never trusted as authority (same policy-on-the-server invariant as verdicts, §5.2). Viewer role sees the queue read-only.
+- **Actions re-validate server-side at click time**: the Merge endpoint re-checks CI status, approval state, and `Authorize(actor, merge, pr)` before calling the SCM — the rendered queue is never trusted as authority (same policy-on-the-server invariant as verdicts, §5.2). Viewer role sees the queue read-only. **A refusal names every criterion** the pull request does not meet, never the first alone, from the same assessment the row's list comes from (§21.2): the `409` carries a text naming each and the list itself (`unmetCriteria`), which the web shows under the buttons, a line each. A pull request no longer open, or no longer assigned to the caller, was never assessed and keeps a plain `409`.
 - Metric: **decision latency** (median time from item entering the queue to its action) joins the analytics KPIs (§12.2 item 6) — the human bottleneck, made visible.
 
 ### 16.3 Phasing
@@ -1538,23 +1538,53 @@ at the head must still pass, so a failing check the base does not require keeps 
 requires nothing keeps the CI read alone, which reads unknown when there is no check at all.
 
 The criterion sits after "was the CI read complete" and before "is CI green", so a required check that
-is still running or failed is named rather than reported as CI not green; the eligibility policy version
+is still running or failed is named apart from CI; the eligibility policy version
 does not change, since the requirement is read live at every assessment and never from a verdict.
-Who reads the requirements follows who acts. The merge path reads them live, before its probe (so its
+Who reads the requirements follows who acts. The merge path reads them live (so its
 refusal can name the check), with the credential that makes the merge: a person's Merge click with
 their own token, so it does not depend on GitHub outbound any more than the merge does; the auto-merge
-worker with the bot, once per base branch per tick for all its candidates. A failed read stands in the
-probe as "requires nothing", so it refuses only once every other criterion passed; so does a failed read
-of an App the requirements need. The inbox's read
-model, which merges nothing, reads them as the deployment's bot after its probe, cached per base branch
+worker with the bot, once per base branch per tick for all its candidates. A failed read is listed as
+the requirements not read, beside every other criterion the pull request does not meet; so is a failed
+read of an App the requirements need. The inbox's read
+model, which merges nothing, reads them as the deployment's bot, cached per base branch
 for the inbox's SCM cache TTL (a failed read is never cached); a failed read marks the inbox's SCM data
-degraded only when it is what refuses the row, never when freshness (a confirmed base move, say)
-already decided it. With GitHub outbound off the read model reads nothing: its rows are not ready to
+degraded only when a retry could make the row eligible: every other entry the row lists is a failed
+read too, a waived entry, a path criterion or the needs-human label, never when freshness (a confirmed base move, say) or a
+check running or failed already refuses it. With GitHub outbound off the read model reads nothing: its rows are not ready to
 merge, the inbox is not degraded, and its response says so (`requiredChecksNotRead`), a configuration
 rather than a failure to retry. A row that meets every other criterion (its acceptance applied, when it
 carries one) still offers Merge (`mergeableIfRequiredChecksPass`), since the click reads the
-requirements itself and refuses, naming the check, when one is unmet. The inbox's "CI green" chip stays
-the CI read at the head; the row's kind is where eligibility shows.
+requirements itself and refuses, naming the check, when one is unmet. The row's kind is where
+eligibility shows, and its list (below) what remains; its CI chip follows the list's CI entry.
+
+**Every unmet criterion, named (amendment, Step 242).** A merge decision is one pure function,
+`autoapproval.AssessMerge`, which lists every merge criterion the pull request does not meet, never the
+first one alone, each with a kind that says what it waits on: `unread` (a fact that could not be read, a
+retry may decide it), `review` (the verdict, its freshness or class, or an open finding), `failed` (CI
+or a required check that failed), `waiting` (CI or a required check still running or not reported yet),
+or `needs_person` (a label, a requested change, a size or path rule, an exclusion, or CI that reported
+no result). Its criteria are the merge path's conditions beside the engine's: a draft, a sentinel-fix
+follow-up, a handoff and a release cut are exclusions, each listed alone with nothing else read for it;
+then the review decision, changes requested, platform authorship and open findings; then the engine's
+criteria in their order, one entry per required check the head does not satisfy. `ComputeEligible` and
+`ComputeEligibleWithAcceptance` read their single reason off that list, so the two answers cannot
+disagree; the list is empty exactly when the merge decision is eligible, which a test pins against a
+frozen copy of the earlier sequential decision over two million combinations. The acceptance waiver
+(§21.1b) lifts exactly the class and the diff size, and a waived entry stays listed, marked waived: a
+reader still sees that a person accepted it. CI at the head splits into passed, failed, pending and no
+result: the GitHub adapter reports `ports.CIConclusionPending` for an open pull request's head when a
+check run has no conclusion yet or the combined status is pending, provided nothing failed or was
+cancelled and the read was complete; a cancelled run, only skipped or stale runs, or no check at all is
+no result (`needs_person`: nothing moves it without a person), a partial read is the CI not read, and a merged commit's CI, which the release path reads, is never pending.
+The Merge click, the auto-merge worker and the inbox each assess a pull request once, reading every
+fact rather than stopping at the first refusal (the live base read alone still waits for a verdict
+current but for its base). A release cut is refused on the click and by the worker as it is in the
+inbox (owner decision, 2026-12-16). A refused click answers `409` with a text naming every criterion
+that refused and the list itself (`unmetCriteria`, display data); the worker logs the list
+(`unmet_criteria`) on its refusal line; and every pull-request row of the inbox carries it
+(`DecisionInboxItem.unmetCriteria`), empty exactly on a `ready_to_merge` row. The web shows it as one
+muted line under the row's provenance, grouped by kind, with a CI chip that tells running from failed,
+and lists it under a refused Merge (mockups decision 64).
 
 **An unresolved conversation blocks too (amendment, decided 2026-09-28).** Through a per-repository
 setting on by default, eligibility also requires that no review conversation is unresolved, read live
@@ -11394,8 +11424,8 @@ decision D6), by `reviewfreshness.Assess`, in the order the merge path runs the 
    `GitHubGetOpenPRTimeout`, with the auto-merge worker's own guard against a deadline that cut its
    composite read short. An error or a timeout is `unconfirmed`; a pull request no longer open is
    `not_applicable`.
-2. The merge path's own probe (`reviewfreshness.ProbeInput`, the freshness half of `revalidateCore`'s
-   probe): `CheckFreshness` with the pull request's live head and base ref, and its base commit and
+2. The merge path's own first freshness check (`reviewfreshness.ProbeInput`, the check `revalidateCore`
+   makes with the recorded base and chain standing in, before its live read): `CheckFreshness` with the pull request's live head and base ref, and its base commit and
    ancestor chain assumed equal to the recorded ones. A moved head is `stale` here whatever else the
    verdict recorded; a verdict produced under an older policy version is `stale`; one that recorded no
    context, or an unknown base commit or ancestor link, is `unconfirmed` -- with no further live read, and

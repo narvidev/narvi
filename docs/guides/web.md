@@ -558,6 +558,23 @@ carries `mergeableIfRequiredChecksPass` and still shows Merge, with a line
 saying the required checks are read when you merge: the click reads them
 with your own token, and answers `409` naming the check when one is unmet.
 
+**What remains before a merge.** Every pull-request row carries
+`unmetCriteria` (technical plan §21.2): each merge criterion it does not
+meet, with its `kind` (`unread`, `review`, `failed`, `waiting` or
+`needs_person`, what it waits on), its `reason`, a required check's name
+in `subject`, and `waived` for what an acceptance lifted. The list is empty
+exactly on a `ready_to_merge` row and absent on a row that is not a pull
+request. The web inbox shows it as one muted line under the row's
+provenance, grouped by kind (failed, needs a person, from the review,
+could not be read, waiting), each entry a short label whose tooltip is the
+server's sentence, and the CI chip follows it: `CI running`, `CI failed`,
+`CI: no result` or `CI not read`. A refused Merge answers `409` with an
+`error` naming every criterion that refused and the same list under
+`unmetCriteria`, which the web lists under the buttons, a line each. Both
+are display data: the click reads every fact again. Against a server that
+predates the list, the web shows the CI chip from `ciGreen` and the
+refusal's text, as before.
+
 **After an upgrade that bumps the eligibility policy version, re-run the
 reviews you want to merge.** A verdict records the policy it was produced
 under, and one recorded under an earlier policy is no longer evidence. The
