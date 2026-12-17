@@ -104,7 +104,7 @@ describe('ModelsPanel -- what a row reads', () => {
   it('names the model as a turn names it, its display name, window and revision, the default effort marked, and the four prices', () => {
     const html = renderRow(addedModel({ revision: 2 }))
     expect(html).toContain('anthropic/claude-next-1')
-    expect(html).toContain('Claude Next · 200,000 tokens · revision 2')
+    expect(html).toContain('Claude Next · 200,000\u00a0tokens · revision 2')
     expect(html).toContain('low</span><span> · <b>medium</b></span><span> · high')
     for (const price of ['in $2.50', 'out $10.00', 'cache read $0.25', 'cache write $3.00']) expect(html).toContain(price)
   })
@@ -119,10 +119,10 @@ describe('ModelsPanel -- what a row reads', () => {
   it("reads the last probe's status, pin and age, and links its session by its id", () => {
     const html = renderRow(addedModel())
     expect(html).toContain('passed · pi 1.8.0')
-    expect(html).toContain('2 h ago')
+    expect(html).toContain('2\u00a0h ago')
     expect(html).toContain('data-to="/session/$sessionId" data-params="{&quot;sessionId&quot;:&quot;0f1e2d3c-4b5a-4968-8776-655443322110&quot;}"')
     expect(lastProbeLines(undefined, NOW_MS)).toEqual({ head: 'none at this revision', when: null })
-    expect(lastProbeLines(passedProbe({ status: 'queued', trigger: 'retry', finishedAt: null, queuedAt: '2026-12-15T11:57:00Z' }), NOW_MS)).toEqual({ head: 'queued (retry)', when: 'since 3 min' })
+    expect(lastProbeLines(passedProbe({ status: 'queued', trigger: 'retry', finishedAt: null, queuedAt: '2026-12-15T11:57:00Z' }), NOW_MS)).toEqual({ head: 'queued (retry)', when: 'since 3\u00a0min' })
   })
 
   it('formats a price with two to six decimals and grouped thousands', () => {

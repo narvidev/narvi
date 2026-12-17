@@ -907,8 +907,8 @@ describe('HeldWorkflowAdvancesSection -- the workflow runs the freeze holds', ()
 
   it('a hold under a minute old reads "held just now", never "just now ago"', () => {
     const html = withQueryClient(<HeldWorkflowAdvancesSection held={[{ ...advance, heldAt: new Date(Date.now() - 20_000).toISOString() }]} />)
-    expect(html).toContain('held just now')
-    expect(html).not.toContain('just now ago')
+    expect(html).toContain('held just\u00a0now')
+    expect(html).not.toContain('just\u00a0now ago')
   })
 
   it('an adversarial session title and workflow name stay text, never markup', () => {

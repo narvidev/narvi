@@ -21,12 +21,12 @@ describe('heldAgoText', () => {
   const now = new Date('2026-10-08T12:00:00Z')
 
   it('reads "held just now" under a minute, and for a time a little ahead of this clock', () => {
-    expect(heldAgoText('2026-10-08T11:59:30Z', now)).toBe('held just now')
-    expect(heldAgoText('2026-10-08T12:00:20Z', now)).toBe('held just now')
+    expect(heldAgoText('2026-10-08T11:59:30Z', now)).toBe('held just\u00a0now')
+    expect(heldAgoText('2026-10-08T12:00:20Z', now)).toBe('held just\u00a0now')
   })
 
   it('reads "held N ago" from a minute on', () => {
-    expect(heldAgoText('2026-10-08T11:57:00Z', now)).toBe('held 3 min ago')
+    expect(heldAgoText('2026-10-08T11:57:00Z', now)).toBe('held 3\u00a0min ago')
   })
 })
 

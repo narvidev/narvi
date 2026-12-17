@@ -217,9 +217,9 @@ export function formatUsd(value: number): string {
   return `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })}`
 }
 
-/** formatTokens renders a context window: "200,000 tokens". */
+/** formatTokens renders a context window: "200,000 tokens", the number and its unit joined by a no-break space (decision 66). */
 export function formatTokens(value: number): string {
-  return `${value.toLocaleString('en-US')} tokens`
+  return `${value.toLocaleString('en-US')}\u00a0tokens`
 }
 
 /** outsideKinds is the set of price kinds the server reported outside the band. */
@@ -242,14 +242,15 @@ export function lastProbeLines(probe: AddedModelProbe | undefined, nowMs: number
   return { head: `${probe.status}${pin}`, when: probe.finishedAt !== null ? `${ago(probe.finishedAt, nowMs)} ago` : null }
 }
 
+/** ago joins the number and its unit with a no-break space: an age is never broken inside itself (decision 66). */
 function ago(iso: string, nowMs: number): string {
   const seconds = Math.max(0, Math.round((nowMs - Date.parse(iso)) / 1000))
-  if (seconds < 60) return `${seconds} s`
+  if (seconds < 60) return `${seconds}\u00a0s`
   const minutes = Math.round(seconds / 60)
-  if (minutes < 60) return `${minutes} min`
+  if (minutes < 60) return `${minutes}\u00a0min`
   const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${hours} h`
-  return `${Math.round(hours / 24)} d`
+  if (hours < 24) return `${hours}\u00a0h`
+  return `${Math.round(hours / 24)}\u00a0d`
 }
 
 /** orderEfforts keeps the known levels of efforts in pi's order, unique; an unknown one is dropped. */

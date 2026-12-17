@@ -91,27 +91,29 @@ export function riskLabelText(riskLabel: string): string {
 // and diffs it against `now`, which is the wrong shape for a value the
 // server already reduced to a duration.
 
+/** Each age and duration below joins its number and unit with a no-break space: one is never broken inside itself (decision 66). */
+
 /** formatAgeSeconds mirrors relativeTime.ts's own coarse "2 min"/"1 h"/"3 d" rounding (mockups.html's own `.qage` column), applied to a duration already in seconds rather than an instant to diff. */
 export function formatAgeSeconds(totalSeconds: number): string {
   const seconds = Math.max(0, totalSeconds)
   const minutes = Math.floor(seconds / 60)
-  if (minutes < 1) return 'just now'
-  if (minutes < 60) return `${minutes} min`
+  if (minutes < 1) return 'just\u00a0now'
+  if (minutes < 60) return `${minutes}\u00a0min`
   const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours} h`
+  if (hours < 24) return `${hours}\u00a0h`
   const days = Math.floor(hours / 24)
-  return `${days} d`
+  return `${days}\u00a0d`
 }
 
 /** formatDecisionLatencySeconds renders the header's own median time-to-decision (mockups.html: "median time-to-decision · 3.2 h") -- one decimal place once the unit is hours/days (a coarser "2 min"-style integer would lose exactly the precision this metric exists to show, §16.2: "the human bottleneck, made visible"). Caller-gated on decisionLatencyComputed -- see DecisionInboxView.tsx's own usage. */
 export function formatDecisionLatencySeconds(totalSeconds: number): string {
   const seconds = Math.max(0, totalSeconds)
   const minutes = seconds / 60
-  if (minutes < 60) return `${Math.round(minutes)} min`
+  if (minutes < 60) return `${Math.round(minutes)}\u00a0min`
   const hours = minutes / 60
-  if (hours < 24) return `${hours.toFixed(1)} h`
+  if (hours < 24) return `${hours.toFixed(1)}\u00a0h`
   const days = hours / 24
-  return `${days.toFixed(1)} d`
+  return `${days.toFixed(1)}\u00a0d`
 }
 
 // -- section labels/blurbs (mockups.html's own `.qhead`/`.qcount`) --

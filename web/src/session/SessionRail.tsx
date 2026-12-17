@@ -40,9 +40,10 @@ function formatTokenCount(n: number): string {
   return String(n)
 }
 
+/** formatSeconds joins the number and its unit with a no-break space: a duration is never broken inside itself (decision 66). */
 function formatSeconds(seconds: number): string {
-  if (seconds < 10) return `${seconds.toFixed(1)} s`
-  return `${Math.round(seconds)} s`
+  if (seconds < 10) return `${seconds.toFixed(1)}\u00a0s`
+  return `${Math.round(seconds)}\u00a0s`
 }
 
 /** formatBootPhase renders one phase's cell: running while open, its duration once it ended, and a bare tick for a phase the server's status shows over without saying when (sandboxRail.ts's BootPhase). */
