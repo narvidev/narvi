@@ -1523,7 +1523,7 @@
       <h3>The panel in every state, at this window's centre column</h3>
       <p>each read by the reader it names · the header's chip beside it, from the same status read · decisions 67 and 68</p>
       <div class="svcase">
-        <p class="cap"><b>History loading</b> · chip <span class="chip run"><span class="dot"></span>running</span> (the status read has answered) · read by Ana Ruiz, a member, who started it</p>
+        <p class="cap"><b>History loading</b> · chip <span class="chip neutral"><span class="dot"></span>reading status</span> (the status read has not answered yet) · read by Ana Ruiz, a member, who started it</p>
         <div class="svcol">
           <section class="spanel">
             <div class="sp">
@@ -1540,7 +1540,7 @@
         </div>
       </div>
       <div class="svcase">
-        <p class="cap"><b>Status read failed</b> · chip <span class="chip ok"><span class="dot"></span>completed</span>: <code>Session.status</code>, since the status read failed · read by Ana Ruiz, a member, who started it</p>
+        <p class="cap"><b>Status read failed</b> · chip <span class="chip neutral"><span class="dot"></span>status not read</span>, claiming no state · read by Ana Ruiz, a member, who started it</p>
         <div class="svcol">
           <section class="spanel">
             <div class="sp">
@@ -1651,7 +1651,7 @@
                 <span class="sp-when">last event <span class="nw">14:33:08</span> · <span class="nw">5 s ago</span></span>
               </div>
               <div class="sp-next">
-                <p>A workflow run escalated for review at <span class="nw">14:12</span>; new work sent after this turn answers it.</p>
+                <p>A workflow run escalated for review at <span class="nw">14:32</span>; new work sent once this turn ends answers it.</p>
                 <span class="sp-who">Who may answer: you, who started it, members who joined it, maintainers and admins</span>
                 <div class="btnrow"><button class="btn">Jump to live</button><button class="btn">Open runs</button></div>
               </div>
@@ -1860,7 +1860,7 @@
                 <span class="sp-when">reason: timeout · <span class="nw">14:36:51</span></span>
               </div>
               <div class="sp-next">
-                <p>Your conversation and branch are intact: Resume replays the conversation on a fresh sandbox.</p>
+                <p>Your conversation and branch are intact: Resume starts a new turn with the same conversation.</p>
                 <span class="sp-who">Who may resume: you, who started it, members who joined it, maintainers and admins</span>
                 <div class="btnrow"><button class="btn primary">Resume turn</button><button class="btn">Open failure</button><span class="mk" title="Decision 3">3</span></div>
               </div>
@@ -1897,7 +1897,7 @@
                 <p class="sp-fact">No turn has run</p>
               </div>
               <div class="sp-next">
-                <p>Turns were sent and each ended before it ran: one may have waited on a pull request that moved, or the session's spending cap refuses new turns.</p>
+                <p>Turns were sent and each ended before it ran: a review whose pull request moved, or a turn the session guard refused, the session having spent its cap or run its budget with no progress.</p>
                 <span class="sp-who">Who may write: you, who started it, members who joined it, maintainers and admins</span>
                 <div class="btnrow"><button class="btn">Reply</button></div>
               </div>
@@ -1996,7 +1996,7 @@
           <div class="frag">
             <header class="th"><time>14:31</time><span class="chip run"><span class="dot"></span>running</span><span class="spacer"></span><span class="cost">$0.21 so far</span></header>
             <p class="fl">once the turns read is truncated, no turn shows a number: a header shows its time, and a turn is named by its time or as the open one or the last run</p>
-            <p class="sline">PR #1204 opened by the turn of <span class="nw">14:20</span> · <span class="nw">$0.21</span> so far in the open turn · rail: turns, the newest 500, 1 open</p>
+            <p class="sline">PR #1204 opened by the turn of <span class="nw">14:20</span> · <span class="nw">$0.21</span> so far in this turn · rail: turns, the newest 500, 1 open</p>
             <p class="fl"><b>Agent</b> · No message</p>
             <p class="fl">12 earlier turns not shown · <button class="fold">Open the Timeline →</button></p>
             <p class="sline">Cost: <span class="nw">cost not reported yet</span> · or <span class="nw">$0.84</span> and <span class="nw">2 steps unpriced</span>, never <span class="nw">$0</span></p>
@@ -4083,9 +4083,10 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         source of support tickets. Amended on 2026-12-17 by decision 71: in the Session view's header the chip's words
         come from the session's activity, <code>GET /api/<wbr>sessions/<wbr>{sessionID}/<wbr>status</code>: queued, running, delivering,
         scheduled, awaiting, idle, and once finished how the last run ended, completed, failed with its reason
-        (<code>failed · timeout</code>) or cancelled, or finished when no turn ran. <code>Session.status</code>, derived only
-        when a turn ends, shows until that read answers, and still shows when the read fails, the panel then saying the state
-        could not be read; a first turn running no longer reads as created (Step 314). In the sessions list the open
+        (<code>failed · timeout</code>) or cancelled, or finished when no turn ran. Until that read answers the chip says reading
+        status, and when it fails, status not read, claiming no state: <code>Session.status</code>, derived only when a turn
+        ends, can read completed while a turn runs, so the header never shows it, and a first turn running no longer reads as
+        created (Step 314). In the sessions list the open
         session's row shows the header's chip, since the view holds that session's status read, and every other row the
         list's own, <code>Session.status</code> and the sandbox's status as <code>GET /<wbr>api/<wbr>sessions</code> serves them
         (Step 314).</p></div>
@@ -4099,7 +4100,9 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         <code>never_started</code> for a failed run and <code>cancelled</code> for a stopped one, null when the session's
         recorded reason cannot describe that run alone; <code>heartbeat_silence</code> above was never one of its values,
         and a sandbox that stops mid-turn does not end the turn, the control plane sending it again to the sandbox that
-        replaces it (§35.4).</p></div>
+        replaces it (§35.4). And Resume starts a new turn with the same conversation, on a fresh sandbox only when the old
+        one is gone: a turn that reaches its deadline on its first dispatch keeps its sandbox (§3.3's stated limit), so the
+        view promises only that the conversation and the branch are intact.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">4</span><b>A timeline of typed events</b></div>
         <p>Tool calls collapsed with durations, per-step cost, streaming text. The UI merely renders the
         generated contracts — thin by construction. Amended on 2026-12-17 by decision 69: the timeline is the view's second reading,
@@ -4165,8 +4168,9 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         <code>lastRun.failureReason</code>, one of <code>failed</code>, <code>timeout</code> and <code>never_started</code>,
         or null when the session's recorded reason cannot describe that run alone, the fact naming it (the turn ran out of
         time, never started, or failed; decision 3); <code>cancelled</code> as Stopped. <code>finished</code> with
-        <code>lastRun</code> null, every turn having ended before it ran (a queued review whose pull request moved, or a turn
-        the session's spending cap refused), is No run. When <code>awaiting</code> names a gate while a turn runs, as an
+        <code>lastRun</code> null, every turn having ended before it ran (its end reason <code>context_moved</code>, a queued
+        review whose pull request moved; <code>spend_cap</code> or <code>no_progress</code>, a turn the session guard refused),
+        is No run. When <code>awaiting</code> names a gate while a turn runs, as an
         escalation stays reported beside a turn created before it, the panel stays Live and its second half names the gate
         and its action. While the history loads the panel concludes nothing; when the status read fails it says State not
         available, never finished (decision 43). With a turn open, pending or running, and no event for 60s, a default, it
