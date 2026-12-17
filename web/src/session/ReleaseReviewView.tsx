@@ -245,7 +245,7 @@ function CompositionDecisionActions({ sessionId, canBlock, canAcknowledge }: { s
         </button>
       )}
       {(blockMutation.isError || acknowledgeMutation.isError) && (
-        <span role="alert" style={{ color: 'var(--crit)', fontSize: 'var(--text-base)' }}>
+        <span role="alert" style={{ color: 'var(--crit)', fontSize: 'var(--text-body)' }}>
           Couldn't record that decision. Try again.
         </span>
       )}
@@ -276,7 +276,7 @@ function UnblockAction({ sessionId }: { sessionId: string }) {
         {unblockMutation.isPending ? 'Unblocking…' : 'Unblock'}
       </button>
       {unblockMutation.isError && (
-        <span role="alert" style={{ color: 'var(--crit)', fontSize: 'var(--text-base)' }}>
+        <span role="alert" style={{ color: 'var(--crit)', fontSize: 'var(--text-body)' }}>
           Couldn't unblock. Try again.
         </span>
       )}
@@ -355,11 +355,11 @@ export function ReleaseManifestBody({ readout, sessionId, canBlock = false, canA
             </span>
           </div>
           {readout.aggregateReviewTriggered && readout.aggregateReviewTriggerReasons.length > 0 && (
-            <p style={{ margin: '6px 0 0', color: 'var(--muted)', fontSize: 'var(--text-base)' }}>
+            <p style={{ margin: '6px 0 0', color: 'var(--muted)', fontSize: 'var(--text-body)' }}>
               Trigger: {readout.aggregateReviewTriggerReasons.map((r, i) => (i === 0 ? <T key={i} text={r} /> : <span key={i}> · <T text={r} /></span>))}
             </p>
           )}
-          {!readout.aggregateReviewTriggered && <p style={{ margin: '6px 0 0', color: 'var(--muted)', fontSize: 'var(--text-base)' }}>None of the composition criteria were met for this release.</p>}
+          {!readout.aggregateReviewTriggered && <p style={{ margin: '6px 0 0', color: 'var(--muted)', fontSize: 'var(--text-body)' }}>None of the composition criteria were met for this release.</p>}
         </div>
       )}
 
@@ -377,31 +377,31 @@ export function ReleaseManifestBody({ readout, sessionId, canBlock = false, canA
           </div>
 
           {readout.coveragePartial && (
-            <p style={{ margin: '6px 0 0', color: 'var(--warn)', fontSize: 'var(--text-base)' }}>
+            <p style={{ margin: '6px 0 0', color: 'var(--warn)', fontSize: 'var(--text-body)' }}>
               This release's own constituent PR listing (§15.2, the manifest table above) was incomplete when this check ran -- whether this composition pass was triggered at all may not reflect every constituent PR in this release. This describes the constituent-PR listing, never the composition diff itself below.
             </p>
           )}
 
           {compositionPassState(readout) === 'declined' && (
-            <p style={{ color: 'var(--crit)', fontSize: 'var(--text-base)' }}>
+            <p style={{ color: 'var(--crit)', fontSize: 'var(--text-body)' }}>
               This release's own composition pass could not be dispatched (its prompt template or its diff could not be fetched) and will not be retried automatically for this release -- there is no result, and none is coming. A maintainer may need to re-trigger the review manually.
             </p>
           )}
 
           {compositionPassState(readout) === 'pending' && (
-            <p style={{ color: 'var(--muted)', fontSize: 'var(--text-base)' }}>
+            <p style={{ color: 'var(--muted)', fontSize: 'var(--text-body)' }}>
               Pending: the composition-focused aggregate diff review pass has been dispatched but has not completed yet. This is not a result -- check back shortly.
             </p>
           )}
 
           {readout.compositionReviewedAt && readout.compositionFindings.length === 0 && (
-            <p style={{ color: 'var(--muted)', fontSize: 'var(--text-base)' }}>
+            <p style={{ color: 'var(--muted)', fontSize: 'var(--text-body)' }}>
               No composition findings — this release's already-individually-reviewed changes compose cleanly (reviewed {formatRelativeTime(readout.compositionReviewedAt)}).
             </p>
           )}
 
           {readout.compositionReviewedAt && readout.compositionHeadSha && (
-            <p style={{ margin: '2px 0 0', color: 'var(--muted)', fontSize: 'var(--text-base)' }}>
+            <p style={{ margin: '2px 0 0', color: 'var(--muted)', fontSize: 'var(--text-body)' }}>
               Reviewed against <span className="num">{readout.compositionHeadSha.slice(0, 12)}</span>
               {readout.compositionDiffTruncated ? ' — this diff was truncated at its own fetch size cap, so this result may not reflect the release in full.' : '.'}
             </p>
@@ -449,13 +449,13 @@ export function ReleaseManifestBody({ readout, sessionId, canBlock = false, canA
             resolution wired into this readout.
           */}
           {readout.compositionDecision === 'pending' && readout.compositionDecisionAt && (
-            <p style={{ color: 'var(--muted)', fontSize: 'var(--text-base)', marginTop: 8 }}>
+            <p style={{ color: 'var(--muted)', fontSize: 'var(--text-body)', marginTop: 8 }}>
               Reopened {formatRelativeTime(readout.compositionDecisionAt)} -- a previous Block was undone; nothing is currently blocking this release.
             </p>
           )}
 
           {compositionDecisionSummaryText(readout.compositionDecision) && readout.compositionDecisionAt && (
-            <p style={{ color: 'var(--muted)', fontSize: 'var(--text-base)', marginTop: 8 }}>
+            <p style={{ color: 'var(--muted)', fontSize: 'var(--text-body)', marginTop: 8 }}>
               {compositionDecisionSummaryText(readout.compositionDecision)} {formatRelativeTime(readout.compositionDecisionAt)}.
             </p>
           )}

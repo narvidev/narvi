@@ -71,7 +71,7 @@ describe('PlatformAnalyticsBody -- the healthy baseline renders every real value
     expect(html).toContain('75.0%')
     expect(html).toContain('<span class="big">0</span>')
     expect(html).toContain('$16.00')
-    expect(html).toContain('19 s')
+    expect(html).toContain('19\u00a0s')
     expect(html).not.toContain('not available')
   })
 })
@@ -119,7 +119,7 @@ describe('PlatformAnalyticsBody -- the session-outcome-counts query fails: BEFOR
     expect(html).toContain('False failures')
     expect(html).toContain('target 0 · watchdog kills later proven alive')
     expect(html).toContain('$16.00')
-    expect(html).toContain('19 s')
+    expect(html).toContain('19\u00a0s')
   })
 })
 
@@ -138,7 +138,7 @@ describe('PlatformAnalyticsBody -- the false-failures COUNT query fails: BEFORE 
     expect(html).toContain('<span class="big">42</span>')
     expect(html).toContain('75.0%')
     expect(html).toContain('$16.00')
-    expect(html).toContain('19 s')
+    expect(html).toContain('19\u00a0s')
   })
 })
 
@@ -178,7 +178,7 @@ describe('PlatformAnalyticsBody -- the boot-p95 query fails', () => {
   it('the Boot p95 tile renders "not available", never a fabricated 0 s', () => {
     expect(html).toContain('Boot p95')
     expect(html).toContain('not available yet')
-    expect(html).not.toContain('0 s')
+    expect(html).not.toContain('0\u00a0s')
   })
 
   it('Sessions and Cost -- unaffected rollups -- still render their real values', () => {

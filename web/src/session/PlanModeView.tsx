@@ -123,6 +123,7 @@ import { meQueryOptions } from '../auth/session'
 import { canActOnPlan, latestPlan, modelLabel, planStatusLabel, planStatusTone, stripStructureBlock } from './planFormat'
 import { truncateForDisplay } from './textSafety'
 import { cutReason } from './tokenCut'
+import { LocalDateTime } from './Timestamp'
 
 const MAX_CONTENT_CHARS = 8000
 
@@ -166,7 +167,9 @@ export function PlanCard({ plan }: { plan: Plan }) {
       <div className="who">
         <span className="avatar b">A</span>
         <b>Plan</b>
-        <time>{new Date(plan.createdAt).toLocaleString()}</time>
+        <time>
+          <LocalDateTime value={plan.createdAt} />
+        </time>
       </div>
       {plan.structured && <StructuredPlanSteps structured={plan.structured} />}
       <p className="plan-content"><T text={stripStructureBlock(plan.content)} /></p>
@@ -178,7 +181,14 @@ export function PlanCard({ plan }: { plan: Plan }) {
         )}
         <span style={plan.structured ? { marginLeft: 'auto' } : undefined}>
           plan persisted · v{plan.version}
-          {plan.decidedAt ? ` · decided ${new Date(plan.decidedAt).toLocaleString()}` : ''}
+          {plan.decidedAt ? (
+            <>
+              {' · decided '}
+              <LocalDateTime value={plan.decidedAt} />
+            </>
+          ) : (
+            ''
+          )}
         </span>
       </div>
     </div>
@@ -197,7 +207,7 @@ function PlanHistoryPanel({ plans }: { plans: Plan[] }) {
             <b>
               v{p.version} {planStatusLabel(p.status)}
             </b>{' '}
-            · {new Date(p.createdAt).toLocaleString()}
+            · <LocalDateTime value={p.createdAt} />
           </li>
         ))}
       </ul>
@@ -403,7 +413,9 @@ export function PlanModeView({ sessionId }: { sessionId: string }) {
                 </span>
               </dd>
               <dt>requested</dt>
-              <dd>{new Date(featured.createdAt).toLocaleString()}</dd>
+              <dd className="stamp">
+                <LocalDateTime value={featured.createdAt} />
+              </dd>
               <dt>who may decide</dt>
               <dd>admin/maintainer (any) · member (own or joined sessions)</dd>
               {featured.decidedBy && (

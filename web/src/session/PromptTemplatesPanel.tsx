@@ -43,7 +43,7 @@ export function PromptTemplateHeaderRow({ tpl, label, onToggle }: { tpl: PromptT
       </b>
       <span className="meta">updated {formatDateTime(tpl.updatedAt)}</span>
       <span style={{ marginLeft: 'auto' }}>
-        <button type="button" className="btn" style={{ padding: '2px 9px', fontSize: 11 }} onClick={onToggle}>
+        <button type="button" className="btn" style={{ padding: '2px 9px', fontSize: 'var(--text-label)' }} onClick={onToggle}>
           {label}
         </button>
       </span>
@@ -82,7 +82,7 @@ function TemplateEditor({ tpl, canManage, onDone }: { tpl: PromptTemplate; canMa
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8 }}>
       <textarea
         className="btn"
-        style={{ width: '100%', minHeight: 120, textAlign: 'left', fontFamily: 'var(--mono)', fontSize: 'var(--text-sm)', resize: 'vertical' }}
+        style={{ width: '100%', minHeight: 120, textAlign: 'left', fontFamily: 'var(--mono)', fontSize: 'var(--text-body)', resize: 'vertical' }}
         readOnly={!canManage}
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -104,7 +104,7 @@ function TemplateEditor({ tpl, canManage, onDone }: { tpl: PromptTemplate; canMa
       {previewError && <p className="sidebar-notice">{previewError}</p>}
       {previewMutation.isError && !previewError && <p className="sidebar-notice">{previewMutation.error instanceof ApiError ? previewMutation.error.message : 'Preview failed.'}</p>}
       {previewMutation.isSuccess && (
-        <pre style={{ background: 'var(--ground)', border: '1px solid var(--line)', borderRadius: 6, padding: 10, fontSize: 'var(--text-sm)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+        <pre style={{ background: 'var(--ground)', border: '1px solid var(--line)', borderRadius: 6, padding: 10, fontSize: 'var(--text-label)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
           <T text={previewMutation.data.assembled} />
         </pre>
       )}
@@ -133,7 +133,7 @@ export function PromptTemplatesPanel() {
       {forbidden && <p className="notavailable">Prompt templates are admin-only. Your role cannot view this panel. The server enforces this, so the data is withheld rather than merely hidden here.</p>}
       {!forbidden && listQuery.isPending && <p className="rail-empty">Loading templates…</p>}
       {!forbidden && listQuery.isError && <p className="rail-empty">Couldn't load prompt templates.</p>}
-      {!forbidden && listQuery.isSuccess && listQuery.data.promptTemplates.length === 0 && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>No templates exist yet.</p>}
+      {!forbidden && listQuery.isSuccess && listQuery.data.promptTemplates.length === 0 && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>No templates exist yet.</p>}
       {!forbidden &&
         listQuery.isSuccess &&
         listQuery.data.promptTemplates.map((tpl) => (

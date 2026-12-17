@@ -1,12 +1,13 @@
 // tokens.test.ts fails when tokens.css and the reference mockups disagree on
-// a color. tokens.css copies its four theme blocks from the four blocks of
-// docs/design/mockups.html (the default, the prefers-color-scheme one and
-// the two explicit data-theme ones), and §12 has the web match the mockups
-// at screenshot level: a value changed on one side only would make the
-// web trail its spec without a sound. It extracts every declaration of
-// each block on both sides and compares them in order, block by block,
-// with case, whitespace, quotes and leading zeros normalized, since the
-// two files differ only in formatting.
+// a color or a text size. tokens.css copies its four theme blocks from the
+// four blocks of docs/design/mockups.html (the default, the
+// prefers-color-scheme one and the two explicit data-theme ones), and its
+// type scale from the mockups' own size block (decision 66), and §12 has the
+// web match the mockups at screenshot level: a value changed on one side
+// only would make the web trail its spec without a sound. It extracts every
+// declaration of each block on both sides and compares them in order, block
+// by block, with case, whitespace, quotes and leading zeros normalized,
+// since the two files differ only in formatting.
 import { readdirSync, readFileSync } from 'node:fs'
 
 import { describe, expect, it } from 'vitest'
@@ -44,6 +45,10 @@ function blocks(css: string): Record<string, string> {
   }
 }
 
+function declaredNames(css: string): string[] {
+  return [...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1])
+}
+
 const normalize = (value: string) =>
   value
     .toLowerCase()
@@ -65,6 +70,13 @@ function declarations(block: string): string[] {
 const ours = blocks(tokens)
 const spec = blocks(mockupStyle)
 
+// The type scale: the one top-level :root block that declares the --text-*
+// sizes, in each file (decision 66 writes them "in a block of their own").
+const SIZE_BLOCK = /:root\s*\{(?=\s*(?:\/\*[\s\S]*?\*\/\s*)?--text-)/
+const ourSizes = body(tokens, SIZE_BLOCK)
+const specSizes = body(mockupStyle, SIZE_BLOCK)
+const sizeNames = (css: string) => declaredNames(css).filter((n) => n.startsWith('--text-'))
+
 // tokens.css with its four theme blocks cut out: what remains may declare
 // the type, spacing and radius scales, never a theme variable again.
 function outsideTheBlocks(css: string): string {
@@ -79,7 +91,6 @@ function outsideTheBlocks(css: string): string {
   return rest
 }
 const themeNames = new Set(declarations(spec.default).map((d) => d.slice(0, d.indexOf(':'))))
-const declaredNames = (css: string) => [...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1])
 const srcDir = new URL('../../', import.meta.url)
 const otherSheets = (readdirSync(srcDir, { recursive: true }) as string[]).filter((f) => f.endsWith('.css') && !f.endsWith('tokens.css'))
 
@@ -109,5 +120,46 @@ describe('tokens.css holds the mockups theme blocks, value for value', () => {
   it('declares the two explicit themes identically to the default and the dark system default', () => {
     expect(declarations(ours['data-theme light'])).toEqual(declarations(ours.default).filter((d) => !/^--(mono|sans):/.test(d)))
     expect(declarations(ours['data-theme dark'])).toEqual(declarations(ours['prefers-color-scheme: dark']))
+  })
+})
+
+// Every file under web/src that can name a size: stylesheets, components,
+// tests and the demo's own sheet.
+const sourceFiles = (readdirSync(srcDir, { recursive: true }) as string[]).filter((f) => /\.(css|ts|tsx)$/.test(f) && !f.endsWith('tokens.test.ts'))
+const cut = (css: string, block: { start: number; end: number }) => css.slice(0, block.start) + css.slice(block.end)
+
+describe('tokens.css holds the mockups type scale, value for value', () => {
+  it('the size block matches the mockups', () => {
+    expect(sizeNames(specSizes.text)).toEqual(['--text-label', '--text-body', '--text-title', '--text-display'])
+    expect(declarations(ourSizes.text)).toEqual(declarations(specSizes.text))
+  })
+
+  it('declares no size variable anywhere else: not again in tokens.css or the mockups, not in any other stylesheet', () => {
+    const redeclared = [
+      ...sizeNames(cut(tokens, ourSizes)).map((n) => `tokens.css: ${n}`),
+      ...sizeNames(cut(mockupStyle, specSizes)).map((n) => `mockups.html: ${n}`),
+      ...otherSheets.flatMap((f) => sizeNames(readFileSync(new URL(f, srcDir), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')).map((n) => `${f}: ${n}`)),
+    ]
+    expect(redeclared, 'a size variable declared outside the size block escapes the comparison with the mockups').toEqual([])
+  })
+
+  it('names no size variable the scale does not declare, in any stylesheet, component or test', () => {
+    const declared = new Set(sizeNames(ourSizes.text))
+    expect(sourceFiles.length).toBeGreaterThan(50)
+    const unknown = sourceFiles.flatMap((f) =>
+      [...readFileSync(new URL(f, srcDir), 'utf8').matchAll(/var\(\s*(--text-[\w-]+)/g)].filter((m) => !declared.has(m[1])).map((m) => `${f}: ${m[1]}`),
+    )
+    expect(unknown, 'a former size variable resolves to nothing: its text falls back to its parent size').toEqual([])
+  })
+
+  it('sets every font size through the scale, never a literal, in any stylesheet, inline style or test', () => {
+    const literal = sourceFiles.flatMap((f) => {
+      const text = readFileSync(new URL(f, srcDir), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+      const found = f.endsWith('.css')
+        ? [...text.matchAll(/font-size\s*:\s*([^;}]+)/g), ...text.matchAll(/\bfont\s*:\s*([^;}]+)/g)].map((m) => m[1].trim())
+        : [...text.matchAll(/fontSize\s*:\s*([^,}\n]+)/g)].map((m) => m[1].trim())
+      return found.filter((v) => !/^(inherit|'var\(--text-[\w-]+\)'|var\(--text-[\w-]+\))$/.test(v) && !/^\d+ var\(--text-[\w-]+\)\/[\d.]+ var\(--sans\)$/.test(v)).map((v) => `${f}: ${v}`)
+    })
+    expect(literal, 'a literal font size is a fifth size the scale does not hold (decision 66)').toEqual([])
   })
 })

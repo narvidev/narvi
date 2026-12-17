@@ -34,15 +34,17 @@ import { runtimeLabel } from './sandboxRail'
 import type { BootPhase, SandboxRailModel } from './sandboxRail'
 import { formatUsd } from './money'
 import { isSafeHref } from './urlSafety'
+import { LocalTime } from './Timestamp'
 
 function formatTokenCount(n: number): string {
   if (n >= 1000) return `${(n / 1000).toFixed(1)}k`
   return String(n)
 }
 
+/** formatSeconds joins the number and its unit with a no-break space: a duration is never broken inside itself (decision 66). */
 function formatSeconds(seconds: number): string {
-  if (seconds < 10) return `${seconds.toFixed(1)} s`
-  return `${Math.round(seconds)} s`
+  if (seconds < 10) return `${seconds.toFixed(1)}\u00a0s`
+  return `${Math.round(seconds)}\u00a0s`
 }
 
 /** formatBootPhase renders one phase's cell: running while open, its duration once it ended, and a bare tick for a phase the server's status shows over without saying when (sandboxRail.ts's BootPhase). */
@@ -88,15 +90,15 @@ export function SandboxPanel({ model, correlationId, sessionRuntime }: { model: 
         <dt>runtime</dt>
         <dd>{sessionRuntime}</dd>
         <dt>agent</dt>
-        <dd>{agent ?? 'not reported yet'}</dd>
+        <dd className="ident">{agent ?? 'not reported yet'}</dd>
         <dt>trace</dt>
-        <dd>{correlationId ?? 'not reported yet'}</dd>
+        <dd className="ident">{correlationId ?? 'not reported yet'}</dd>
       </dl>
       {model.transitions.length > 0 && (
         <ul className="transitions">
           {model.transitions.map((t, i) => (
             <li key={t.id} className={i === model.transitions.length - 1 ? `now tone-${t.tone}` : `tone-${t.tone}`}>
-              {t.label} · {new Date(t.at).toLocaleTimeString()}
+              {t.label} · <LocalTime value={t.at} />
             </li>
           ))}
         </ul>
@@ -222,7 +224,7 @@ export function CostPanel({ cost }: { cost: CostRollup }) {
         <dt>session</dt>
         <dd>{formatUsd(cost.sessionUsd)}</dd>
         <dt>tokens</dt>
-        <dd>
+        <dd className="count">
           {formatTokenCount(cost.sessionInputTokens)} in · {formatTokenCount(cost.sessionOutputTokens)} out
         </dd>
       </dl>

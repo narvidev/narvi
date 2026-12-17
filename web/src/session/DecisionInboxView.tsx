@@ -134,6 +134,7 @@ import { RESUME_PROMPT } from './Timeline'
 import { truncateForDisplay } from './textSafety'
 import { cutReason, type FrameCut } from './tokenCut'
 import { isSafeHref } from './urlSafety'
+import { LocalDateTime } from './Timestamp'
 
 const MAX_FIELD_CHARS = 500
 
@@ -717,7 +718,12 @@ export function DecisionInboxRow({ item, canMerge, lead = false }: { item: Decis
               <T text={item.acceptedBy} />
             </>
           )}
-          {item.acceptedAt !== null && ` · ${new Date(item.acceptedAt).toLocaleString()}`}
+          {item.acceptedAt !== null && (
+            <>
+              {' · '}
+              <LocalDateTime value={item.acceptedAt} />
+            </>
+          )}
         </span>
       )}
       {kind === 'session' && (
@@ -855,7 +861,7 @@ export function AutonomyFreezeBanner({ freeze, unread }: { freeze: AutonomyFreez
   }
   return (
     <div className="sync-banner sync-banner-warn" role="status">
-      Autonomy is frozen since {freeze.frozenAt ? new Date(freeze.frozenAt).toLocaleString() : 'an unknown time'} by{' '}
+      Autonomy is frozen since {freeze.frozenAt ? <LocalDateTime value={freeze.frozenAt} /> : 'an unknown time'} by{' '}
       <T text={frozenByText(freeze)} />: <T text={freeze.reason ?? ''} />. Nothing automatic starts: no
       auto-merge, auto-fix, automatic re-review, automation run or workflow advance. Your own actions still work.
     </div>
@@ -959,7 +965,7 @@ export function DecisionInboxView() {
     <div className="app one">
       <section className="main">
         <div className="anav">
-          <span style={{ fontWeight: 600, fontSize: 13 }}>Everything waiting on you</span>
+          <span style={{ fontWeight: 600, fontSize: 'var(--text-title)', letterSpacing: '-0.01em' }}>Everything waiting on you</span>
           <select className="sel" aria-label="Filter by repo" value={repoFilter} onChange={(e) => setRepoFilter(e.target.value)}>
             <option value="all">All repos</option>
             {repoOptions.map((repo) => (

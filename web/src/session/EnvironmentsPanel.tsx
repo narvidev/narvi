@@ -167,13 +167,13 @@ function CloudIdentityBindingsList({ scope, canManage }: { scope: { kind: 'envir
             <td>
               <T text={b.audience} />
             </td>
-            <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>{b.sub ?? '—'}</td>
-            <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-xs)' }}>
+            <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-label)', color: 'var(--muted)' }}>{b.sub ?? '—'}</td>
+            <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-label)' }}>
               <T text={JSON.stringify(b.params)} />
             </td>
             {canManage && (
               <td style={{ textAlign: 'right' }}>
-                <button type="button" className="btn danger" style={{ padding: '2px 9px', fontSize: 11 }} disabled={deleteMutation.isPending} onClick={() => deleteMutation.mutate(b.id)}>
+                <button type="button" className="btn danger" style={{ padding: '2px 9px', fontSize: 'var(--text-label)' }} disabled={deleteMutation.isPending} onClick={() => deleteMutation.mutate(b.id)}>
                   Delete
                 </button>
               </td>
@@ -218,10 +218,10 @@ function OpenCodeConfigEditor({ scope, canManage }: { scope: { kind: 'environmen
 
   return (
     <div>
-      {notConfigured && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>No document saved for this scope yet.</p>}
+      {notConfigured && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>No document saved for this scope yet.</p>}
       <textarea
         className="btn"
-        style={{ width: '100%', minHeight: 100, textAlign: 'left', fontFamily: 'var(--mono)', fontSize: 'var(--text-sm)', resize: 'vertical' }}
+        style={{ width: '100%', minHeight: 100, textAlign: 'left', fontFamily: 'var(--mono)', fontSize: 'var(--text-body)', resize: 'vertical' }}
         readOnly={!canManage}
         value={text}
         onChange={(e) => {
@@ -273,7 +273,7 @@ export function EnvironmentCardHeader({ env, expanded, onToggle }: { env: Enviro
           <span className="dot" />
           <T text={environmentSummaryLine(env)} />
         </span>
-        <button type="button" className="btn" style={{ marginLeft: 'auto', padding: '2px 9px', fontSize: 11 }} onClick={onToggle}>
+        <button type="button" className="btn" style={{ marginLeft: 'auto', padding: '2px 9px', fontSize: 'var(--text-label)' }} onClick={onToggle}>
           {expanded ? 'Hide' : 'Manage'}
         </button>
       </div>
@@ -298,11 +298,11 @@ function EnvironmentDetail({ env, canManage }: { env: Environment; canManage: bo
   return (
     <div style={{ paddingLeft: 8, borderLeft: '2px solid var(--line)', marginTop: 8, display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div>
-        <b style={{ fontSize: 'var(--text-sm)' }}>OpenCode config (this environment)</b>
+        <b style={{ fontSize: 'var(--text-label)' }}>OpenCode config (this environment)</b>
         <OpenCodeConfigEditor scope={{ kind: 'environment', environmentId: env.id }} canManage={canManage} />
       </div>
       <div>
-        <b style={{ fontSize: 'var(--text-sm)' }}>Cloud identity bindings (this environment)</b>
+        <b style={{ fontSize: 'var(--text-label)' }}>Cloud identity bindings (this environment)</b>
         <CloudIdentityBindingsList scope={{ kind: 'environment', environmentId: env.id }} canManage={canManage} />
       </div>
     </div>
@@ -331,7 +331,7 @@ export function EnvironmentsPanel() {
         {forbidden && <p className="notavailable">Environments are visible to maintainers and admins. Your role cannot view this panel. The server enforces this, so the data is withheld rather than merely hidden here.</p>}
         {!forbidden && listQuery.isPending && <p className="rail-empty">Loading environments…</p>}
         {!forbidden && listQuery.isError && <p className="rail-empty">Couldn't load environments.</p>}
-        {!forbidden && listQuery.isSuccess && listQuery.data.environments.length === 0 && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>No environments exist yet -- one is created automatically the first time a session or automation supplies a path scope, mock config, Docker requirement, or egress policy.</p>}
+        {!forbidden && listQuery.isSuccess && listQuery.data.environments.length === 0 && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>No environments exist yet -- one is created automatically the first time a session or automation supplies a path scope, mock config, Docker requirement, or egress policy.</p>}
         {!forbidden &&
           listQuery.isSuccess &&
           listQuery.data.environments.map((env) => (
@@ -347,11 +347,11 @@ export function EnvironmentsPanel() {
         <p className="ph">applies to every session with no more specific environment or repository configuration. Signing-key rotation lives on Settings -&gt; Integrations, alongside every other surface that connects this platform to something outside it.</p>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div>
-            <b style={{ fontSize: 'var(--text-sm)' }}>OpenCode config (global)</b>
+            <b style={{ fontSize: 'var(--text-label)' }}>OpenCode config (global)</b>
             <OpenCodeConfigEditor scope={{ kind: 'global' }} canManage={isAdmin(meQuery.data?.role)} />
           </div>
           <div>
-            <b style={{ fontSize: 'var(--text-sm)' }}>Cloud identity bindings (global)</b>
+            <b style={{ fontSize: 'var(--text-label)' }}>Cloud identity bindings (global)</b>
             <CloudIdentityBindingsList scope={{ kind: 'global' }} canManage={canManage} />
           </div>
         </div>

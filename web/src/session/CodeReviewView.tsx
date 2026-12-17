@@ -60,6 +60,7 @@ import { formatRelativeTime } from './relativeTime'
 import { additionCheckReason, additionsRunSummary, blockerNote, descriptionAdequacyTone, findingStatusLabel, findingStatusTone, isUnverifiedAddition, riskTone, sentinelFixLabel, sentinelFixTone, shippableInputLabel, shippableLabel, shippableTone, visualQaTone } from './reviewFormat'
 import { truncateForDisplay } from './textSafety'
 import { isSafeHref } from './urlSafety'
+import { LocalDateTime } from './Timestamp'
 
 const MAX_FIELD_CHARS = 4000
 
@@ -147,7 +148,9 @@ export function DigestSections({ verdict }: { verdict: ReviewReadoutVerdict }) {
       <div className="who">
         <span className="avatar b">R</span>
         <b>Review verdict</b>
-        <time>{new Date(verdict.postedAt).toLocaleString()}</time>
+        <time>
+          <LocalDateTime value={verdict.postedAt} />
+        </time>
       </div>
 
       <div className="digest-section">
@@ -221,7 +224,7 @@ export function DigestSections({ verdict }: { verdict: ReviewReadoutVerdict }) {
             <span className="dot" />
             {d.descriptionAdequacy}
           </span>
-          <span style={{ color: 'var(--muted)', fontSize: 'var(--text-base)' }}>
+          <span style={{ color: 'var(--muted)', fontSize: 'var(--text-body)' }}>
             <T text={d.adequacyExplanation} />
           </span>
         </div>
@@ -345,10 +348,10 @@ export function FindingCard({
       <p>
         <T text={finding.description} />
       </p>
-      {unverified && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm-alt)' }}>Added by the counter-review and not fact-checked: {additionCheckReason(finding.additionCheck)}.</p>}
+      {unverified && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>Added by the counter-review and not fact-checked: {additionCheckReason(finding.additionCheck)}.</p>}
       {finding.suggestedFix && <SuggestedFix text={truncateForDisplay(finding.suggestedFix, 8000)} />}
       {finding.status === 'rebutted' && finding.rebuttalText && (
-        <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm-alt)' }}>
+        <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>
           rebuttal: <T text={finding.rebuttalText} />
         </p>
       )}
@@ -632,7 +635,7 @@ function HistoryPanel({ history }: { history: ReviewVerdictHistoryEntry[] }) {
           .reverse()
           .map((h, i) => (
             <li key={`${h.headSha}-${h.postedAt}`} className={i === history.length - 1 ? `now tone-${riskTone(h.riskLevel) === 'crit' ? 'crit' : riskTone(h.riskLevel) === 'warn' ? 'warn' : ''}` : ''}>
-              <b>{h.riskLevel} risk</b> · {shippableLabel(h.shippable)} · {new Date(h.postedAt).toLocaleString()}
+              <b>{h.riskLevel} risk</b> · {shippableLabel(h.shippable)} · <LocalDateTime value={h.postedAt} />
             </li>
           ))}
       </ul>

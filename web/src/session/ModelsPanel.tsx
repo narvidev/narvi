@@ -23,7 +23,7 @@
 // text; each renders as React text, never markup, and no href is built
 // from any of it. The one link is to a probe's session, by its
 // server-issued id.
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 
@@ -74,7 +74,7 @@ function ServerError({ error }: { error: unknown }) {
   )
 }
 
-const small = { padding: '2px 9px', fontSize: 11 } as const
+const small = { padding: '2px 9px', fontSize: 'var(--text-label)' } as const
 
 /** useModelWrite runs one write to an added model; a success or a 409 (the row moved meanwhile) refreshes the list and the catalogue's settingsModels, and a 409 is told to onConflict. */
 function useModelWrite<T>(write: (arg: T) => Promise<AddedModel>, onSuccess?: () => void, onConflict?: () => void) {
@@ -354,24 +354,19 @@ export function AddedModelRow({ model, isAdmin, userId, adminCount, nowMs }: { m
         </td>
         <td className="num">
           {orderEfforts(model.declaredEfforts).map((level, i) => {
-            const sep = i > 0 ? ' · ' : ''
-            if (removed.some((r) => r.effort === level)) {
-              return (
-                <span key={level}>
-                  {sep}
-                  <s>{level}</s>
+            // the dot and its effort kept whole, the space before the dot a break
+            const whole = (effort: ReactNode) => (
+              <span key={level}>
+                {i > 0 ? ' ' : ''}
+                <span className="nw">
+                  {i > 0 ? '· ' : ''}
+                  {effort}
                 </span>
-              )
-            }
-            if (level === model.defaultEffort) {
-              return (
-                <span key={level}>
-                  {sep}
-                  <b>{level}</b>
-                </span>
-              )
-            }
-            return <span key={level}>{sep + level}</span>
+              </span>
+            )
+            if (removed.some((r) => r.effort === level)) return whole(<s>{level}</s>)
+            if (level === model.defaultEffort) return whole(<b>{level}</b>)
+            return whole(level)
           })}
           {removed.map((r) => (
             <div key={r.effort} className="warntext">

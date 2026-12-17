@@ -44,15 +44,15 @@ body,
    words, checked or not, never the accent. */
 input[type='checkbox'] {
   appearance: none;
-  width: 13px;
-  height: 13px;
+  width: 15px;
+  height: 15px;
   border: 1.5px solid var(--line-strong);
   border-radius: 3px;
   background: transparent;
   display: inline-grid;
   place-content: center;
   vertical-align: -2px;
-  font: 700 9px/1 var(--sans);
+  font: 700 var(--text-label)/1 var(--sans);
   color: var(--on-accent);
   cursor: pointer;
 }
@@ -102,12 +102,33 @@ label:has(> input[type='checkbox']:disabled) {
   border-style: dashed;
 }
 
+/* An element with no size of its own takes its container's (decision 66),
+   as the mockups' `.frame *` does: a heading, a field, a button or inline
+   code the browser would size itself (an h3 at 1.17em, a field at 13.33px,
+   code at 13/16 of its parent) reads at its container's size. Zero
+   specificity, so every rule that sets a size still wins, whatever order
+   this file and the route's sheet load in. */
+:where(*) {
+  font-size: inherit;
+}
+/* Code and ids are labels (decision 66): inline code, a client id, a
+   redirect URI, a preformatted block, 12px wherever no class sets it. */
+:where(code, pre, kbd, samp) {
+  font-size: var(--text-label);
+}
+
+/* A time is never broken inside itself (decision 66): every <time> the
+   views render (a card's time, a verdict's, a plan's) keeps one line. */
+time {
+  white-space: nowrap;
+}
+
 body {
   margin: 0;
   background: var(--ground);
   color: var(--ink);
   font-family: var(--sans);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
@@ -115,7 +136,8 @@ body {
 /* docs/design/mockups.html .eyebrow */
 .eyebrow {
   font-family: var(--mono);
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
+  font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--muted);
@@ -130,7 +152,7 @@ body {
   color: var(--muted);
   border-radius: var(--radius-pill);
   padding: var(--space-3) var(--space-8);
-  font-size: var(--text-base-sm);
+  font-size: var(--text-label);
   font-weight: 600;
   font-family: var(--sans);
   cursor: pointer;
@@ -173,6 +195,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   padding: var(--space-6) var(--space-9);
   border-bottom: 1px solid var(--line);
   background: var(--ground);
@@ -222,7 +245,8 @@ body {
   margin-left: auto;
   margin-right: var(--space-7);
   color: var(--muted);
-  font-size: var(--text-base);
+  font-size: var(--text-body);
+  font-weight: 600;
   text-decoration: none;
 }
 .app-header .header-nav-link:hover {
@@ -240,7 +264,7 @@ body {
 }
 
 .boot-screen h1 {
-  font-size: var(--text-2xl);
+  font-size: var(--text-title);
   font-weight: 600;
   letter-spacing: -0.01em;
   margin: 0 0 var(--space-5);
@@ -248,7 +272,7 @@ body {
 
 .boot-screen p.body {
   color: var(--muted);
-  font-size: var(--text-xl);
+  font-size: var(--text-body);
   max-width: 66ch;
   margin: 0;
 }

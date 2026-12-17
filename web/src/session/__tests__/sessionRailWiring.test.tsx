@@ -102,7 +102,7 @@ describe('SessionRail -- hands the session runtime to its sandbox panel', () => 
   it('shows the runtime it is given under "runtime", beside the agent', () => {
     const html = render(<SessionRail sessionId={SESSION} sessionRuntime="pi" sandbox={sandbox()} cost={buildCostRollup([])} correlationId={null} />)
     expect(html).toContain('<dt>runtime</dt><dd>pi</dd>')
-    expect(html).toContain('<dt>agent</dt><dd>v1.4.2 · img 9f31c00</dd>')
+    expect(html).toContain('<dt>agent</dt><dd class="ident">v1.4.2 · img 9f31c00</dd>')
   })
 })
 

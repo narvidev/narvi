@@ -74,7 +74,7 @@ export function stepsToEdges(steps: readonly WorkflowStepDefinition[]): Edge[] {
         target: edge.toStepId,
         label: edge.onStatus,
         style: { stroke: color, strokeWidth: 1.6 },
-        labelStyle: { fill: color, fontWeight: 600, fontSize: 11 },
+        labelStyle: { fill: color, fontWeight: 600, fontSize: 'var(--text-label)' },
         labelBgStyle: { fill: 'var(--surface)', fillOpacity: 0.9 },
         markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
       })

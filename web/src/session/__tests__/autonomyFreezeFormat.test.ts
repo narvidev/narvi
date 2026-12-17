@@ -26,7 +26,7 @@ describe('heldAgoText', () => {
   })
 
   it('reads "held N ago" from a minute on', () => {
-    expect(heldAgoText('2026-10-08T11:57:00Z', now)).toBe('held 3 min ago')
+    expect(heldAgoText('2026-10-08T11:57:00Z', now)).toBe('held 3\u00a0min ago')
   })
 })
 

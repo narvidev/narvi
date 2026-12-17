@@ -77,13 +77,13 @@ export function WorkflowStepEditor({ step, allSteps, readOnly, isBuiltIn, canDel
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div className="btnrow">
-        <button type="button" className="btn" style={{ padding: '2px 9px', fontSize: 11 }} disabled={readOnly} onClick={() => onMove('up')}>
+        <button type="button" className="btn" style={{ padding: '2px 9px', fontSize: 'var(--text-label)' }} disabled={readOnly} onClick={() => onMove('up')}>
           ↑ move earlier
         </button>
-        <button type="button" className="btn" style={{ padding: '2px 9px', fontSize: 11 }} disabled={readOnly} onClick={() => onMove('down')}>
+        <button type="button" className="btn" style={{ padding: '2px 9px', fontSize: 'var(--text-label)' }} disabled={readOnly} onClick={() => onMove('down')}>
           ↓ move later
         </button>
-        <button type="button" className="btn danger" style={{ padding: '2px 9px', fontSize: 11, marginLeft: 'auto' }} disabled={readOnly || !canDelete} title={!canDelete ? 'A definition needs at least one step' : undefined} onClick={onDelete}>
+        <button type="button" className="btn danger" style={{ padding: '2px 9px', fontSize: 'var(--text-label)', marginLeft: 'auto' }} disabled={readOnly || !canDelete} title={!canDelete ? 'A definition needs at least one step' : undefined} onClick={onDelete}>
           Delete step
         </button>
       </div>
@@ -159,11 +159,11 @@ export function WorkflowStepEditor({ step, allSteps, readOnly, isBuiltIn, canDel
           />
           Requires an outcome report
         </label>
-        <p id={outcomeHelpId} style={{ margin: 0, color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>
+        <p id={outcomeHelpId} style={{ margin: 0, color: 'var(--muted)', fontSize: 'var(--text-label)' }}>
           {REQUIRES_OUTCOME_HELP}
         </p>
         {isBuiltIn && (
-          <p id={outcomeReasonId} style={{ margin: 0, color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>
+          <p id={outcomeReasonId} style={{ margin: 0, color: 'var(--muted)', fontSize: 'var(--text-label)' }}>
             {BUILT_IN_REQUIRES_OUTCOME_REASON}
           </p>
         )}
@@ -173,7 +173,7 @@ export function WorkflowStepEditor({ step, allSteps, readOnly, isBuiltIn, canDel
         <label>Prompt template</label>
         <textarea
           className="btn"
-          style={{ width: '100%', minHeight: 100, textAlign: 'left', fontFamily: 'var(--mono)', fontSize: 'var(--text-sm)', resize: 'vertical', overflowWrap: 'anywhere' }}
+          style={{ width: '100%', minHeight: 100, textAlign: 'left', fontFamily: 'var(--mono)', fontSize: 'var(--text-body)', resize: 'vertical', overflowWrap: 'anywhere' }}
           readOnly={readOnly}
           value={step.promptTemplate}
           onChange={(e) => onChange({ promptTemplate: e.target.value })}
@@ -181,11 +181,11 @@ export function WorkflowStepEditor({ step, allSteps, readOnly, isBuiltIn, canDel
       </div>
 
       <div>
-        <b style={{ fontSize: 'var(--text-sm)' }}>Routing</b>
+        <b style={{ fontSize: 'var(--text-label)' }}>Routing</b>
         <p className="ph" style={{ margin: '2px 0 6px' }}>
           no explicit edge for a status: ok advances to the next step in order; needs_fix/blocked escalate (fail-conservative)
         </p>
-        {edges.length === 0 && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm-alt)', margin: 0 }}>No explicit edges -- default routing applies.</p>}
+        {edges.length === 0 && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)', margin: 0 }}>No explicit edges -- default routing applies.</p>}
         {edges.map((edge) => (
           <div key={edge.onStatus} className="formrow" style={{ padding: '3px 0' }}>
             <span className={`chip ${edge.onStatus === 'ok' ? 'ok' : edge.onStatus === 'needs_fix' ? 'warn' : 'crit'}`}>
@@ -206,7 +206,7 @@ export function WorkflowStepEditor({ step, allSteps, readOnly, isBuiltIn, canDel
               </select>
             )}
             {!readOnly && (
-              <button type="button" className="btn" style={{ padding: '1px 7px', fontSize: 11 }} onClick={() => onRemoveEdge(edge.onStatus)}>
+              <button type="button" className="btn" style={{ padding: '1px 7px', fontSize: 'var(--text-label)' }} onClick={() => onRemoveEdge(edge.onStatus)}>
                 remove
               </button>
             )}
@@ -255,7 +255,7 @@ function AddEdgeControl({ currentStepId, available, targets, onAdd }: { currentS
           </option>
         ))}
       </select>
-      <button type="button" className="btn" style={{ padding: '1px 7px', fontSize: 11 }} disabled={!effectiveTargetId} onClick={() => onAdd(effectiveStatus, effectiveTargetId)}>
+      <button type="button" className="btn" style={{ padding: '1px 7px', fontSize: 'var(--text-label)' }} disabled={!effectiveTargetId} onClick={() => onAdd(effectiveStatus, effectiveTargetId)}>
         + add edge
       </button>
     </div>
