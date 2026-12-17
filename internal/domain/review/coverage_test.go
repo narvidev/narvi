@@ -7,10 +7,11 @@ import (
 )
 
 // TestCoverageFloor is exhaustive over every legal TestsCoverageState value
-// plus the zero value and an arbitrary unrecognized string, proving
-// CoverageFloor's own documented fail-conservative policy: an unrecognized
-// state ranks identically to TestsCoverageStateInsufficient, never as
-// permissive as TestsCoverageStateAdequate/Skipped.
+// plus the zero value and an arbitrary unrecognized string: every assessed
+// state imposes no floor, insufficient included (§26.1, the owner's
+// decision of 2026-12-17: a test gap alone never holds a pull request),
+// while a state nobody assessed still forces needs_human (doc.go's
+// fail-conservative policy).
 func TestCoverageFloor(t *testing.T) {
 	t.Parallel()
 
@@ -21,9 +22,9 @@ func TestCoverageFloor(t *testing.T) {
 	}{
 		{"adequate imposes no floor", review.TestsCoverageStateAdequate, review.ShippableAuto},
 		{"skipped (deliberate) imposes no floor", review.TestsCoverageStateSkipped, review.ShippableAuto},
-		{"insufficient raises to needs_human", review.TestsCoverageStateInsufficient, review.ShippableNeedsHuman},
-		{"zero value fails conservative (needs_human, matching insufficient)", review.TestsCoverageState(""), review.ShippableNeedsHuman},
-		{"unrecognized value fails conservative (needs_human, matching insufficient)", review.TestsCoverageState("bogus"), review.ShippableNeedsHuman},
+		{"insufficient imposes no floor: a test gap alone never holds a pull request", review.TestsCoverageStateInsufficient, review.ShippableAuto},
+		{"zero value fails conservative (needs_human)", review.TestsCoverageState(""), review.ShippableNeedsHuman},
+		{"unrecognized value fails conservative (needs_human)", review.TestsCoverageState("bogus"), review.ShippableNeedsHuman},
 	}
 
 	for _, tc := range tests {

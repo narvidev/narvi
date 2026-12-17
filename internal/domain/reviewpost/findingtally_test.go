@@ -103,17 +103,128 @@ func TestTallyOpenFindings(t *testing.T) {
 	})
 }
 
+// TestTallyOpenFindings_ByStanding pins the tally's split by standing (§26.1):
+// a suggestion (a coverage finding rated low) and an optional finding
+// count nowhere, a coverage finding rated anything else counts like any
+// other, a finding
+// resting on what the reviewer could not read counts apart by its
+// severity, and the unverified additions are counted among the author's
+// blocking count only, so the inbox's displayed count never goes negative.
+func TestTallyOpenFindings_ByStanding(t *testing.T) {
+	t.Parallel()
+
+	coverage := reviewpost.SentinelKindCoverage
+	notRead := &reviewpost.CouldNotRead{Kind: reviewpost.CouldNotReadExternalService, Reference: "https://billing.example.com"}
+	with := func(f reviewpost.StoredFinding, edit func(*reviewpost.StoredFinding)) reviewpost.StoredFinding {
+		edit(&f)
+		return f
+	}
+	tests := []struct {
+		name string
+		rows []reviewpost.StoredFinding
+		want reviewpost.OpenFindingTally
+	}{
+		{
+			name: "low coverage findings, rubric or not, count nowhere",
+			rows: []reviewpost.StoredFinding{
+				with(stored("a", reviewpost.FindingStatusOpen, review.RiskLevelLow, "", ""), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
+				with(stored("b", reviewpost.FindingStatusOpen, review.RiskLevelLow, "", ""), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage; f.SeverityRubric = 1 }),
+				with(stored("c", reviewpost.FindingStatusFixRecorded, review.RiskLevelLow, "", ""), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
+			},
+			want: reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true}},
+		},
+		{
+			name: "coverage findings rated above low, or unrecognized, count like any other",
+			rows: []reviewpost.StoredFinding{
+				with(stored("a", reviewpost.FindingStatusOpen, review.RiskLevelMedium, "", ""), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage; f.SeverityRubric = 1 }),
+				with(stored("b", reviewpost.FindingStatusFixRecorded, review.RiskLevelHigh, "", ""), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
+				with(stored("c", reviewpost.FindingStatusOpen, "critical", "", ""), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
+			},
+			want: reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, High: 2, Medium: 1}},
+		},
+		{
+			name: "an unverified low coverage addition is not an unverified addition of the count; a high one is",
+			rows: []reviewpost.StoredFinding{
+				with(stored("a", reviewpost.FindingStatusOpen, review.RiskLevelLow, reviewpost.FindingSourceCounterReview, reviewpost.AdditionNotFound), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
+				with(stored("b", reviewpost.FindingStatusOpen, review.RiskLevelHigh, reviewpost.FindingSourceCounterReview, reviewpost.AdditionNotFound), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
+			},
+			want: reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, High: 1}, UnverifiedAdditions: 1},
+		},
+		{
+			name: "could-not-read findings count apart, by severity, an unverified one not among the additions",
+			rows: []reviewpost.StoredFinding{
+				with(stored("a", reviewpost.FindingStatusOpen, review.RiskLevelHigh, "", ""), func(f *reviewpost.StoredFinding) { f.CouldNotRead = notRead }),
+				with(stored("b", reviewpost.FindingStatusFixRecorded, review.RiskLevelLow, reviewpost.FindingSourceCounterReview, reviewpost.AdditionUnconfirmed), func(f *reviewpost.StoredFinding) { f.CouldNotRead = notRead }),
+				with(stored("c", reviewpost.FindingStatusOpen, "critical", "", ""), func(f *reviewpost.StoredFinding) { f.CouldNotRead = notRead }),
+				with(stored("d", reviewpost.FindingStatusRebutted, review.RiskLevelHigh, "", ""), func(f *reviewpost.StoredFinding) { f.CouldNotRead = notRead }),
+			},
+			want: reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, CouldNotRead: review.SeverityCounts{High: 2, Low: 1}}},
+		},
+		{
+			name: "a rubric-rated low is optional; one rated before, or once rated higher, blocks",
+			rows: []reviewpost.StoredFinding{
+				with(stored("a", reviewpost.FindingStatusOpen, review.RiskLevelLow, "", ""), func(f *reviewpost.StoredFinding) { f.SeverityRubric = 1 }),
+				stored("b", reviewpost.FindingStatusOpen, review.RiskLevelLow, "", ""),
+				with(stored("c", reviewpost.FindingStatusOpen, review.RiskLevelLow, reviewpost.FindingSourceCounterReview, reviewpost.AdditionNotFound), func(f *reviewpost.StoredFinding) { f.SeverityRubric = 1; f.RubricBlocking = true }),
+			},
+			want: reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, Low: 2}, UnverifiedAdditions: 1},
+		},
+		{
+			name: "every standing at once",
+			rows: []reviewpost.StoredFinding{
+				stored("blocking", reviewpost.FindingStatusOpen, review.RiskLevelMedium, reviewpost.FindingSourceCounterReview, reviewpost.AdditionNotFound),
+				with(stored("suggestion", reviewpost.FindingStatusOpen, review.RiskLevelLow, reviewpost.FindingSourceCounterReview, reviewpost.AdditionNotFound), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
+				with(stored("could-not-read", reviewpost.FindingStatusOpen, review.RiskLevelMedium, "", ""), func(f *reviewpost.StoredFinding) { f.CouldNotRead = notRead }),
+				with(stored("optional", reviewpost.FindingStatusOpen, review.RiskLevelLow, "", ""), func(f *reviewpost.StoredFinding) { f.SeverityRubric = 1 }),
+				stored("resolved", reviewpost.FindingStatusRebutted, review.RiskLevelHigh, "", ""),
+			},
+			want: reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, Medium: 1, CouldNotRead: review.SeverityCounts{Medium: 1}}, UnverifiedAdditions: 1},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := reviewpost.TallyOpenFindings(tc.rows)
+			if got != tc.want {
+				t.Errorf("TallyOpenFindings() = %+v, want %+v", got, tc.want)
+			}
+			if got.UnverifiedAdditions > got.Blocking() {
+				t.Errorf("UnverifiedAdditions %d > Blocking %d: the displayed count would go negative", got.UnverifiedAdditions, got.Blocking())
+			}
+		})
+	}
+}
+
 // TestBuildFindingsView pins what the comment and the class read about the
-// findings (§26.1): the tally over every stored row; a reported finding
-// the tally does not count marked with its status; every counted stored
-// finding the verdict did not report carried over, in store order; and a
-// reported finding with no stored row counted as open.
+// findings (§26.1): the tally over every stored row; a reported
+// finding outside the author's blocking count marked with its standing;
+// every stored finding that still holds the pull request (blocking, or
+// resting on what the reviewer could not read) the verdict did not report
+// carried over, in store order; and a reported finding with no stored row
+// counted as open, by its own kind.
 func TestBuildFindingsView(t *testing.T) {
 	t.Parallel()
 
 	reportedOpen := reviewpost.Finding{IdentityHash: "r1", Severity: review.RiskLevelLow, FilePath: "a.go", Description: "reported, open"}
 	reportedRebutted := reviewpost.Finding{IdentityHash: "r2", Severity: review.RiskLevelHigh, FilePath: "b.go", Description: "reported, rebutted earlier"}
 	reportedFixOpen := reviewpost.Finding{IdentityHash: "r3", Severity: review.RiskLevelMedium, FilePath: "c.go", Description: "reported, fix open"}
+	coverage := reviewpost.SentinelKindCoverage
+	reportedCoverage := reviewpost.Finding{IdentityHash: "r4", SentinelKind: &coverage, Severity: review.RiskLevelLow, FilePath: "d_test.go", Description: "a test that may help"}
+	notRead := &reviewpost.CouldNotRead{Kind: reviewpost.CouldNotReadDependencySource, Reference: "example.com/lib@v1.2.0"}
+	reportedNotRead := reviewpost.Finding{IdentityHash: "r5", Severity: review.RiskLevelHigh, FilePath: "e.go", Description: "rests on a dependency", CouldNotRead: notRead}
+	reportedOptional := reviewpost.Finding{IdentityHash: "r6", Severity: review.RiskLevelLow, FilePath: "f.go", Description: "an optional nit"}
+	carriedNotRead := stored("c4", reviewpost.FindingStatusOpen, review.RiskLevelMedium, "", "")
+	carriedNotRead.CouldNotRead = notRead
+	carriedCoverage := stored("c5", reviewpost.FindingStatusOpen, review.RiskLevelLow, "", "")
+	carriedCoverage.SentinelKind = &coverage
+	mixed := []reviewpost.StoredFinding{
+		{Finding: reportedCoverage, Status: reviewpost.FindingStatusOpen},
+		{Finding: reportedNotRead, Status: reviewpost.FindingStatusOpen},
+		{Finding: reportedOptional, Status: reviewpost.FindingStatusOpen, SeverityRubric: 1},
+		carriedNotRead,
+		carriedCoverage,
+		stored("c6", reviewpost.FindingStatusOpen, review.RiskLevelMedium, "", ""),
+	}
 	rows := []reviewpost.StoredFinding{
 		stored("c1", reviewpost.FindingStatusOpen, review.RiskLevelHigh, "", ""),
 		{Finding: reportedOpen, Status: reviewpost.FindingStatusOpen},
@@ -127,7 +238,7 @@ func TestBuildFindingsView(t *testing.T) {
 		name            string
 		reported        []reviewpost.Finding
 		stored          []reviewpost.StoredFinding
-		wantNotCounted  map[string]reviewpost.FindingStatus
+		wantNotCounted  map[string]reviewpost.Standing
 		wantCarriedOver []string
 		wantOpen        review.OpenFindings
 	}{
@@ -139,7 +250,7 @@ func TestBuildFindingsView(t *testing.T) {
 			name:            "a re-review that reported some, with others still open from before",
 			reported:        []reviewpost.Finding{reportedOpen, reportedRebutted, reportedFixOpen},
 			stored:          rows,
-			wantNotCounted:  map[string]reviewpost.FindingStatus{"r2": reviewpost.FindingStatusRebutted, "r3": reviewpost.FindingStatusFixOpen},
+			wantNotCounted:  map[string]reviewpost.Standing{"r2": reviewpost.StandingResolved, "r3": reviewpost.StandingResolved},
 			wantCarriedOver: []string{"c1", "c3"},
 			wantOpen:        review.OpenFindings{Known: true, High: 1, Medium: 1, Low: 1},
 		},
@@ -154,6 +265,24 @@ func TestBuildFindingsView(t *testing.T) {
 			reported: []reviewpost.Finding{reportedRebutted},
 			wantOpen: review.OpenFindings{Known: true, High: 1},
 		},
+		{
+			name:           "a reported coverage finding with no stored row is a suggestion, by its kind",
+			reported:       []reviewpost.Finding{reportedCoverage},
+			wantNotCounted: map[string]reviewpost.Standing{"r4": reviewpost.StandingSuggestion},
+			wantOpen:       review.OpenFindings{Known: true},
+		},
+		{
+			name:     "suggestions, optional and could-not-read findings leave the author's count; could-not-read ones are carried over",
+			reported: []reviewpost.Finding{reportedCoverage, reportedNotRead, reportedOptional},
+			stored:   mixed,
+			wantNotCounted: map[string]reviewpost.Standing{
+				"r4": reviewpost.StandingSuggestion,
+				"r5": reviewpost.StandingCouldNotRead,
+				"r6": reviewpost.StandingOptional,
+			},
+			wantCarriedOver: []string{"c4", "c6"},
+			wantOpen:        review.OpenFindings{Known: true, Medium: 1, CouldNotRead: review.SeverityCounts{High: 1, Medium: 1}},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -163,8 +292,15 @@ func TestBuildFindingsView(t *testing.T) {
 				t.Errorf("Reported = %+v, want %+v", view.Reported, tc.reported)
 			}
 			if len(view.NotCounted) != 0 || len(tc.wantNotCounted) != 0 {
-				if !reflect.DeepEqual(view.NotCounted, tc.wantNotCounted) {
-					t.Errorf("NotCounted = %v, want %v", view.NotCounted, tc.wantNotCounted)
+				got := make(map[string]reviewpost.Standing, len(view.NotCounted))
+				for hash, row := range view.NotCounted {
+					if row.IdentityHash != hash {
+						t.Errorf("NotCounted[%s] holds the row of %s", hash, row.IdentityHash)
+					}
+					got[hash] = row.Standing()
+				}
+				if !reflect.DeepEqual(got, tc.wantNotCounted) {
+					t.Errorf("NotCounted standings = %v, want %v", got, tc.wantNotCounted)
 				}
 			}
 			var carried []string

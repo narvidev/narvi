@@ -142,15 +142,16 @@ func baselineFromRisk(r RiskLevel) Shippable {
 	}
 }
 
-// ShippableInput names one of the seven inputs ComputeShippable composes:
-// the risk baseline or one of the six raise-only floors. It is how a
+// ShippableInput names one of the eight inputs ComputeShippable composes:
+// the risk baseline or one of the seven raise-only floors. It is how a
 // Blocker says which input it is. The strings are stable: a later
 // consumer may key on them.
 type ShippableInput string
 
-// The seven ShippableInput values, one per ComputeShippable parameter, in
-// the order ComputeShippable composes them, which is also the order a
-// ShippableAssessment lists its blockers in.
+// The eight ShippableInput values, one per floor ComputeShippable composes
+// (the open-findings parameter gives two), in the order ComputeShippable
+// composes them, which is also the order a ShippableAssessment lists its
+// blockers in.
 const (
 	ShippableInputRiskLevel           ShippableInput = "risk_level"
 	ShippableInputTestsCoverage       ShippableInput = "tests_coverage"
@@ -160,6 +161,10 @@ const (
 	// ShippableInputOpenFindings is the count of the pull request's open
 	// findings by severity (OpenFindings, §26.1).
 	ShippableInputOpenFindings ShippableInput = "open_findings"
+	// ShippableInputCouldNotRead is the count of the pull request's open
+	// findings whose claim rests on what the reviewer could not read
+	// (OpenFindings.CouldNotRead, §26.1).
+	ShippableInputCouldNotRead ShippableInput = "could_not_read"
 	// ShippableInputContestedPoints is whether the digest carries
 	// contested points (ContestedPoints, §26.1).
 	ShippableInputContestedPoints ShippableInput = "contested_points"
@@ -265,9 +270,9 @@ func assess(risk RiskLevel, floors ...floor) ShippableAssessment {
 // deriving Shippable (§8.2, extended by §26.2, §26.4 and the open-findings
 // amendment of §26.1) -- the ONLY sanctioned way any caller computes an
 // authoritative Shippable value. It is a pure function of the reviewer's
-// own RiskLevel plus SIX independent raise-only floors (coverage, premise,
-// description adequacy, counter-review, open findings, contested points),
-// composed via max(rank):
+// own RiskLevel plus SEVEN independent raise-only floors (coverage, premise,
+// description adequacy, counter-review, open findings, could-not-read
+// findings, contested points), composed via max(rank):
 //
 //	class = max(rank(baselineFromRisk(risk)),
 //	            rank(CoverageFloor(coverage)),
@@ -275,6 +280,7 @@ func assess(risk RiskLevel, floors ...floor) ShippableAssessment {
 //	            rank(AdequacyFloor(adequacy)),
 //	            rank(CounterReviewFloor(counterReview)),
 //	            rank(openFindingsFloor(findings)),
+//	            rank(couldNotReadFloor(findings)),
 //	            rank(contestedPointsFloor(contested)))
 //
 // The class comes back with its blockers (§26.1): every input that on
@@ -296,12 +302,14 @@ func assess(risk RiskLevel, floors ...floor) ShippableAssessment {
 // CounterReviewDone rather than the type's own zero value.
 //
 // findings and contested are the FIFTH and SIXTH (§26.1, design call
-// #11). findings is the count, by severity, of the pull request's findings
-// that still block merge, read by the server from the store when the
-// verdict is posted (OpenFindings): a verdict carries no finding, so the
-// count is an input, never derived from the payload, and its zero value
-// is "not read", which forces needs_human. Any open finding, whatever its
-// severity, forces needs_human and never block (openFindingsFloor).
+// #11). findings is the count, by severity, of the pull request's open
+// findings, read by the server from the store when the verdict is posted
+// (OpenFindings): a verdict carries no finding, so the count is an input,
+// never derived from the payload, and its zero value is "not read", which
+// forces needs_human. It gives two floors (§26.1): any finding of the
+// author's blocking count, whatever its severity, forces needs_human and
+// never block (openFindingsFloor); so does any finding resting on what the
+// reviewer could not read, named apart (couldNotReadFloor).
 // contested is whether the digest carries contested points
 // (ContestedPoints), on either path; present forces needs_human.
 //
@@ -318,7 +326,7 @@ func assess(risk RiskLevel, floors ...floor) ShippableAssessment {
 //
 // RAISE-ONLY property: for any input, this function never returns a class
 // ranked BELOW any one input's own level alone -- the risk baseline or any
-// of the six floors -- since max() is monotonic in each argument by
+// of the seven floors -- since max() is monotonic in each argument by
 // construction, and every producer above returns one of exactly three
 // legal Shippable values, so this composition can never observe (let
 // alone propagate) an out-of-band rank. See TestComputeShippable_RaiseOnly
@@ -327,10 +335,12 @@ func assess(risk RiskLevel, floors ...floor) ShippableAssessment {
 // The verdict's risk is the assessment's Risk (§26.2 as amended: the
 // server no longer leaves it as reported, but it still "never fabricates
 // risk the model did not report"): the reported risk
-// raised to the highest severity among the open findings, never lowered.
-// It is raised only by findings the reviewer itself reported, now or in an
-// earlier verdict, and no other floor touches it -- coverage, premise,
-// adequacy, counter-review and contested points raise the class alone
+// raised to the highest severity among the open findings of the author's
+// blocking count, never lowered. It is raised only by findings the
+// reviewer itself reported, now or in an earlier verdict, never by one
+// resting on what the reviewer could not read, and no other floor touches
+// it -- coverage, premise, adequacy, counter-review, could-not-read
+// findings and contested points raise the class alone
 // (TestBuildVerdict_AdequacyNeverAffectsRiskLevel, internal/domain/
 // reviewpost/validate_test.go). The risk-level blocker keeps the reported
 // value, so a raise is visible as the two side by side.
@@ -342,6 +352,7 @@ func ComputeShippable(risk RiskLevel, coverage TestsCoverageState, premise Premi
 		floor{input: ShippableInputDescriptionAdequacy, value: string(adequacy), level: AdequacyFloor(adequacy)},
 		floor{input: ShippableInputCounterReview, value: string(counterReview), level: CounterReviewFloor(counterReview)},
 		openFindingsFloor(findings),
+		couldNotReadFloor(findings),
 		contestedPointsFloor(contested),
 	)
 }

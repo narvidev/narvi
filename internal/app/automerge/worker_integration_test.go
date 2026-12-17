@@ -730,6 +730,69 @@ func TestPumpOnce_Armed_MergesEligibleCandidate(t *testing.T) {
 	}
 }
 
+// TestPumpOnce_Armed_CoverageOnlyFindingsMerge proves the unattended path
+// reads the same count as the inbox and the Merge click (§26.1): an armed
+// repository's otherwise eligible candidate whose only open findings are
+// coverage findings rated low -- one of them an unverified counter-review
+// addition -- merges, since a test gap alone never holds a pull request;
+// the same candidate with one coverage finding rated high, a defect
+// labelled coverage, never merges.
+func TestPumpOnce_Armed_CoverageOnlyFindingsMerge(t *testing.T) {
+	for i, tc := range []struct {
+		name       string
+		severity   string
+		wantMerges int
+	}{
+		{"rated low: merges", "low", 1},
+		{"rated high: never merges", "high", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newAutomergeTestRig(t)
+			ctx := context.Background()
+			n := 5 + i
+			repo := fmt.Sprintf("automerge-coverage-%d", n)
+			repoFullName := "acme/" + repo
+			head := fmt.Sprintf("sha-%d", n)
+
+			htmlURL := rig.seedEligiblePR(ctx, t, repoFullName, int32(n), head)
+			if _, err := rig.repoSettings.UpsertAutoMergeToggle(ctx, repoFullName, true); err != nil {
+				t.Fatalf("upsert auto-approval settings: %v", err)
+			}
+			coverage, source, check := "coverage", "counter_review", "not_found"
+			for _, hash := range []string{"coverage-primary", "coverage-unverified"} {
+				params := sqlcgen.UpsertReviewFindingParams{
+					RepoFullName: repoFullName, PrNumber: int32(n), IdentityHash: hash, SentinelKind: &coverage,
+					Severity: tc.severity, FilePath: "internal/foo_test.go", Description: "a coverage finding " + hash,
+				}
+				if hash == "coverage-unverified" {
+					params.ReportedSource, params.AdditionCheck = &source, &check
+				}
+				if _, err := narvipg.NewReviewFindingStore(rig.pool).Upsert(ctx, params); err != nil {
+					t.Fatalf("seed %s: %v", hash, err)
+				}
+			}
+
+			sc := &fakeAutoMergeSourceControl{
+				prsByKey: map[string]ports.OpenPR{
+					fmt.Sprintf("%s#%d", repoFullName, n): {
+						Owner: "acme", Repo: repo, Number: n, HTMLURL: htmlURL,
+						HeadSHA: head, BaseRef: testEligibleBaseRef, BaseSHA: testEligibleBaseSHA, CIConclusion: ports.CIConclusionSuccess,
+					},
+				},
+				mergeSHA: "merged-commit-sha",
+			}
+			worker := rig.newWorker(t, sc)
+
+			if err := worker.PumpOnce(ctx, time.Now()); err != nil {
+				t.Fatalf("PumpOnce() error = %v, want nil", err)
+			}
+			if got := sc.mergeCallCount(); got != tc.wantMerges {
+				t.Fatalf("MergePR call count = %d, want %d", got, tc.wantMerges)
+			}
+		})
+	}
+}
+
 // TestPumpOnce_Armed_AcceptanceNeverHonored_DiffTooLarge_NeverMerges pins
 // finding F4 (adversarial review) directly: the unattended auto-merge
 // worker must NEVER consult review_verdict_acceptances at all, even for

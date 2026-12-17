@@ -15,6 +15,15 @@ type StoredFinding struct {
 	// finding's text (FindingsView.ForLiveDelivery), never whether the
 	// finding counts.
 	LiveReported bool
+	// SeverityRubric is the severity-rubric version the finding's latest
+	// publication was rated under (§26.1): 0 when its turn's prompt
+	// carried no rubric. Standing reads it: a low severity means optional
+	// only when rated under the rubric.
+	SeverityRubric int
+	// RubricBlocking is whether a publication rated under the rubric ever
+	// gave the finding medium or high (§26.1). It is never cleared, so
+	// a later, lower rating does not release a finding that once blocked.
+	RubricBlocking bool
 }
 
 // OpenFindingTally is TallyOpenFindings' result: the open findings by
@@ -22,69 +31,86 @@ type StoredFinding struct {
 // merge gate's, and how many of them are counter-review additions the
 // server could not count as checked.
 type OpenFindingTally struct {
-	// Open counts every finding whose status still blocks merge, by its
-	// severity. Known is always true: the tally is a count that was read.
+	// Open counts, by severity, the author's blocking count (High, Medium,
+	// Low: StandingBlocking) and, apart, the findings resting on what the
+	// reviewer could not read (CouldNotRead: StandingCouldNotRead). Known
+	// is always true: the tally is a count that was read.
 	Open review.OpenFindings
-	// UnverifiedAdditions counts the part of Open that is counter-review
-	// additions not counted as checked (Finding.UnverifiedAddition) --
-	// display only: they block merge exactly like any other open finding
-	// (§26.5), and the inbox shows them apart from its findings count.
+	// UnverifiedAdditions counts the part of the author's blocking count
+	// that is counter-review additions not counted as checked
+	// (Finding.UnverifiedAddition) -- display only: they block merge
+	// exactly like any other blocking finding (§26.5), and the inbox shows
+	// them apart from its findings count, so it never exceeds Blocking.
 	UnverifiedAdditions int
 }
 
-// Blocking is every finding the tally counts, whatever its severity: the
-// merge gate's count.
+// Blocking is the author's blocking count, whatever the severities: the
+// merge gate's open-findings count. A finding resting on what the reviewer
+// could not read is not in it; it holds the pull request through the
+// verdict's class instead.
 func (t OpenFindingTally) Blocking() int {
 	return t.Open.High + t.Open.Medium + t.Open.Low
 }
 
 // TallyOpenFindings is the one definition of "a pull request's open
-// findings" (§26.1): every row whose status still blocks merge
-// (FindingStatus.BlocksMerge, which has no other caller), counted by its
-// severity. A verdict's class reads it inside the verdict's own
-// transaction, after the verdict's findings are upserted (BuildFindingsView,
-// from the verdict endpoint), and the decision inbox and the merge path
-// read it live (internal/app/reviewverdict.CountOpenFindings), so the
-// class and eligibility cannot disagree about what is open. A severity it
-// does not recognize counts as high, never as low (review/doc.go's
+// findings" (§26.1): every row counted by its standing (StoredFinding.
+// Standing, §26.1) and its severity -- a blocking finding in the
+// author's count, a finding resting on what the reviewer could not read
+// apart, and a suggestion, an optional finding or a resolved one nowhere.
+// A verdict's class reads it inside the verdict's own transaction, after
+// the verdict's findings are upserted (BuildFindingsView, from the verdict
+// endpoint), and the decision inbox and the merge path read it live
+// (internal/app/reviewverdict.CountOpenFindings), so the class and
+// eligibility cannot disagree about what is open. A severity it does not
+// recognize counts as high, never as low (review/doc.go's
 // fail-conservative policy). A row with no source recorded is never an
 // unverified addition.
 func TallyOpenFindings(rows []StoredFinding) OpenFindingTally {
 	t := OpenFindingTally{Open: review.OpenFindings{Known: true}}
 	for _, r := range rows {
-		if !r.Status.BlocksMerge() {
-			continue
-		}
-		switch r.Severity {
-		case review.RiskLevelLow:
-			t.Open.Low++
-		case review.RiskLevelMedium:
-			t.Open.Medium++
-		default:
-			// review.RiskLevelHigh, or a severity this tally does not
-			// recognize.
-			t.Open.High++
-		}
-		if r.UnverifiedAddition() {
-			t.UnverifiedAdditions++
+		switch r.Standing() {
+		case StandingBlocking:
+			countSeverity(&t.Open.High, &t.Open.Medium, &t.Open.Low, r.Severity)
+			if r.UnverifiedAddition() {
+				t.UnverifiedAdditions++
+			}
+		case StandingCouldNotRead:
+			countSeverity(&t.Open.CouldNotRead.High, &t.Open.CouldNotRead.Medium, &t.Open.CouldNotRead.Low, r.Severity)
 		}
 	}
 	return t
 }
 
+// countSeverity adds one to the tier of severity: low, medium, or high for
+// high and for a severity this package does not recognize.
+func countSeverity(high, medium, low *int, severity review.RiskLevel) {
+	switch severity {
+	case review.RiskLevelLow:
+		*low++
+	case review.RiskLevelMedium:
+		*medium++
+	default:
+		*high++
+	}
+}
+
 // FindingsView is what a verdict's comment and class read about the pull
 // request's findings (§26.1): the findings this verdict reported, those
-// the tally does not count, the findings still open from earlier verdicts,
-// and the tally itself. Only BuildFindingsView builds a complete one.
+// outside the author's blocking count, the findings still holding the pull
+// request from earlier verdicts, and the tally itself. Only
+// BuildFindingsView builds a complete one.
 type FindingsView struct {
 	// Reported is the verdict's own findings, as BuildFindings built them
 	// and positions anchored them, in payload order.
 	Reported []Finding
-	// NotCounted holds, by IdentityHash, the stored status of each
-	// reported finding the tally does not count -- rebutted earlier, or a
-	// fix already reaching the head -- so the comment can mark it.
-	NotCounted map[string]FindingStatus
-	// CarriedOver is every stored finding the tally counts that this
+	// NotCounted holds, by IdentityHash, the stored row of each reported
+	// finding outside the author's blocking count -- resolved (rebutted
+	// earlier, or a fix already reaching the head), a suggestion, optional,
+	// or resting on what the reviewer could not read -- so the comment can
+	// mark it with its standing.
+	NotCounted map[string]StoredFinding
+	// CarriedOver is every stored finding that holds the pull request
+	// (blocking, or resting on what the reviewer could not read) that this
 	// verdict did not report, in the store's order (first seen first): the
 	// open findings a re-review was told not to re-report -- those the
 	// comment quotes.
@@ -105,32 +131,44 @@ type FindingsView struct {
 // has resolved it: the view never counts less than the verdict reported.
 func BuildFindingsView(reported []Finding, stored []StoredFinding) FindingsView {
 	view := FindingsView{Reported: reported}
-	byHash := make(map[string]FindingStatus, len(stored))
+	byHash := make(map[string]StoredFinding, len(stored))
 	for _, s := range stored {
-		byHash[s.IdentityHash] = s.Status
+		byHash[s.IdentityHash] = s
 	}
 	rows := append([]StoredFinding(nil), stored...)
 	reportedHashes := make(map[string]bool, len(reported))
 	for _, f := range reported {
 		reportedHashes[f.IdentityHash] = true
-		status, ok := byHash[f.IdentityHash]
-		switch {
-		case !ok:
-			rows = append(rows, StoredFinding{Finding: f, Status: FindingStatusOpen})
-		case !status.BlocksMerge():
+		row, ok := byHash[f.IdentityHash]
+		if !ok {
+			row = StoredFinding{Finding: f, Status: FindingStatusOpen}
+			rows = append(rows, row)
+		}
+		if row.Standing() != StandingBlocking {
 			if view.NotCounted == nil {
-				view.NotCounted = make(map[string]FindingStatus)
+				view.NotCounted = make(map[string]StoredFinding)
 			}
-			view.NotCounted[f.IdentityHash] = status
+			view.NotCounted[f.IdentityHash] = row
 		}
 	}
 	for _, s := range stored {
-		if !reportedHashes[s.IdentityHash] && s.Status.BlocksMerge() {
+		if !reportedHashes[s.IdentityHash] && s.holds() {
 			view.CarriedOver = append(view.CarriedOver, s)
 		}
 	}
 	view.Tally = TallyOpenFindings(rows)
 	return view
+}
+
+// holds reports whether s holds the pull request for anyone: its author
+// (blocking) or a person (resting on what the reviewer could not read).
+func (s StoredFinding) holds() bool {
+	switch s.Standing() {
+	case StandingBlocking, StandingCouldNotRead:
+		return true
+	default:
+		return false
+	}
 }
 
 // ForLiveDelivery is the view for a comment that will be delivered live --
@@ -152,14 +190,7 @@ func (v FindingsView) ForLiveDelivery() FindingsView {
 			out.CarriedOver = append(out.CarriedOver, f)
 			continue
 		}
-		switch f.Severity {
-		case review.RiskLevelLow:
-			out.Withheld.Low++
-		case review.RiskLevelMedium:
-			out.Withheld.Medium++
-		default:
-			out.Withheld.High++
-		}
+		countSeverity(&out.Withheld.High, &out.Withheld.Medium, &out.Withheld.Low, f.Severity)
 	}
 	return out
 }
