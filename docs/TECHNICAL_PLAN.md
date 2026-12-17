@@ -1024,7 +1024,7 @@ Problem this solves: the session-centric UI answers "what are the agents doing?"
 ### 16.1 Item taxonomy
 Each row is a pending human decision — with one narrow, admin-toggled exception (sentinel auto-fix follow-up PRs, §17, disabled by default) that merges without appearing here at all, precisely because there is no decision left for a human to make once its own checks pass. Otherwise, every row is one of:
 - **ready_to_merge**: open PR authored by a platform session, auto-approved by the deterministic eligibility engine (§21 — CI green, no floor raised, diff size under a configurable threshold, no sensitive path touched; a `review: needs-human` label forces a PR out of auto-approval regardless of criteria; `visual-qa: pass/skip` unaffected), CI green at head, and assigned to the user — directly, as requested reviewer, or via CODEOWNERS. Action: Merge (1-click confirm). Once a repo's auto-merge toggle (§21) is armed, the auto-merge worker merges these on its next tick; until it does they stay listed here like any other row, the Merge click included. While autonomy is frozen (§40.2) such a row is marked **held** (`heldByFreeze`): the worker's merge waits for the unfreeze, and a person's own Merge click still merges it.
-- **needs_review**: PRs where the user is requested reviewer/code owner and the verdict is ≥ medium or a formal review is gated; includes release cuts with manifest flags (§15).
+- **needs_review**: PRs where the user is requested reviewer/code owner and the verdict is ≥ medium or a formal review is gated; includes release cuts with manifest flags (§15). As built, the inbox reads this more widely: it lists here every other open, non-draft pull request assigned to the user, directly, as a requested reviewer or through CODEOWNERS, that is neither ready to merge, a handoff nor excluded by §17, the verdict condition being the usual case rather than a gate (`internal/app/decisioninbox/aggregate.go`, the comment on its kinds); the amendment below states that reading.
 - **awaiting_approval**: plan-mode plans the user is entitled to approve (per `Authorize`, §13.3) and handoff items (§14.4) sitting in the engineering queue.
 - **needs_attention**: sessions failed-with-resume-available, auto-paused automations and dead-lettered outbox deliveries, to administrators alone; and a held automation (§45.3), to its creator whatever their role and to administrators.
 
@@ -13335,8 +13335,22 @@ open     --SessionStopped----------------------------------> withdrawn
   approval, a workflow approve, the review button, a GitHub label) and an owed re-run, which carries
   its trigger. **Rejected: a separate answer route**, a second way to send a prompt whose rights
   would have to stay equal to the first.
+- **No Resume while a question is open (amendment, Phase 28).** Every Resume control of the web
+  sends the fixed `RESUME_PROMPT` through `POST /api/sessions/{sessionID}/turns`: `FailureCard`
+  (`web/src/session/Timeline.tsx`) on every failed or cancelled turn, `ResumeSessionButton`
+  (`web/src/session/DecisionInboxView.tsx`) on an inbox row, and the state panel's (Step 314). By
+  the rule above, that turn, a `web` turn with a `request_text` and no `request_trigger`, would
+  answer an open question with that fixed line, where a click with no words supersedes it. So no
+  Resume control sends while the session has an open question. The web knows one is open from
+  `SessionActivity.awaiting.question`, set whenever a question is open, whatever gate
+  `awaiting.kind` reports first (the activity read, below): the Session view offers Resume only
+  once its status read has answered with no question; the inbox's button reads the session's status
+  at the click, and when a question is open or that read fails it sends nothing and links the
+  session. Step 311 builds it, and its exit tests each control.
 - **The activity read.** `SessionActivity.awaiting.kind` gains `question` after Step 302 opens the
-  enum, and `awaiting` gains an optional `question { text, options }` (row 2, MINOR);
+  enum, and `awaiting` gains an optional `question { text, options }` (row 2, MINOR), set whenever a
+  question is open, also when `kind` names a plan, a workflow step or an escalation reported before
+  it (amended by Phase 28, for the Resume rule above);
   `ActivityInput` gains `QuestionOpen`, and the precedence becomes plan, workflow step, escalation,
   then question. `activity` reads `awaiting_approval`, `settled` true, and `Session.status` does not
   change. **Rejected: a new `Session.status` value**, which every reader of `completed` would need
@@ -13556,6 +13570,8 @@ Each is a test named in the exit of the Step given.
   (Step 303).
 - An option never sends (Step 311), and the agent's text reaches Slack only escaped, every link it
   wrote with its URL visible (Steps 306 and 307).
+- No Resume control of the web sends while a question is open, whatever gate `awaiting.kind`
+  reports first (Step 311, amended by Phase 28).
 - A link's other session is shown only to a caller who may read it, a check that fails returns no
   list, and a cut list says so (Step 308).
 
@@ -13618,4 +13634,5 @@ comes before the three web rows (310 to 312). The question lands dark behind
 `NARVI_SESSION_QUESTIONS_ENABLED`, and Step 311 turns it on only after Steps 304 to 306, so every
 surface that reports it does so from the first open question. Amended by Phase 28: Step 309 draws
 after Step 313, into the redrawn view; Step 310 waits on Step 315, Step 311 on Steps 314 and 315,
-and Step 312 on Step 314.
+and Step 312 on Step 314; and the rule that no Resume sends while a question is open (§49.2) joins
+Steps 304, 310 and 311.
