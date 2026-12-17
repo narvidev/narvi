@@ -114,7 +114,7 @@ export function MemberRow({ member, canManage, onShowAudit }: { member: Member; 
           )}
         </td>
         <td>
-          {member.identities.length === 0 && <span style={{ color: 'var(--faint)' }}>none linked</span>}
+          {member.identities.length === 0 && <span style={{ color: 'var(--muted)' }}>none linked</span>}
           {member.identities.map((id) => {
             // The mark and tone come from linkedVia, never from a constant: see
             // identityLinkProof's own doc comment on why an admin force-link must
@@ -164,8 +164,8 @@ export function AuditLogRow({ entry }: { entry: AuditLogEntry }) {
       <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>
         <T text={safeJsonPreview(entry.detail, 200)} />
       </td>
-      <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-xs)', color: 'var(--faint)' }}>{entry.correlationId ? <T text={entry.correlationId} /> : '—'}</td>
-      <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-xs)', color: 'var(--faint)' }}>{formatDateTime(entry.createdAt)}</td>
+      <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>{entry.correlationId ? <T text={entry.correlationId} /> : '—'}</td>
+      <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>{formatDateTime(entry.createdAt)}</td>
     </tr>
   )
 }
@@ -218,13 +218,13 @@ function AuditLogSection({ actorUserId, onClear }: { actorUserId: string | null;
       */}
       {entries.length === 0 &&
         (actorUserId ? (
-          <p style={{ color: 'var(--faint)', fontSize: 'var(--text-sm)' }}>
+          <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>
             No actions by this member among the {page.length} event{page.length === 1 ? '' : 's'} loaded
             {offset > 0 ? ` (starting ${offset} back)` : ''}
             {mayHaveOlder ? ' — older events have not been loaded.' : '.'}
           </p>
         ) : (
-          <p style={{ color: 'var(--faint)', fontSize: 'var(--text-sm)' }}>No entries.</p>
+          <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>No entries.</p>
         ))}
       <table className="sectable">
         <thead>

@@ -1,6 +1,8 @@
-/* The demo bar (DemoBar.tsx): fixed above the app, in the warning tones
-   of both themes, and the body padded by its height so it never covers a
-   screen. Loaded by the demo entry only. */
+/* The demo bar (DemoBar.tsx): fixed above the app, marked as a warning in
+   both themes the way the product marks a state (decision 65): a bar on the
+   column's level with a --warn rule under it and a DEMO tag in --warn words
+   on a --warn edge, never a tinted band; the body padded by its height so it
+   never covers a screen. Loaded by the demo entry only. */
 :root {
   --narvi-demo-bar-height: 32px;
 }
@@ -20,8 +22,8 @@ body {
   align-items: center;
   gap: 10px;
   padding: 0 16px;
-  background: var(--warn-soft);
-  color: var(--warn);
+  background: var(--surface);
+  color: var(--ink);
   border-bottom: 1px solid var(--warn);
   font-family: var(--sans);
   font-size: 12px;
@@ -29,10 +31,10 @@ body {
 }
 
 .narvi-demo-badge {
-  padding: 3px 7px;
+  padding: 2px 6px;
   border-radius: 4px;
-  background: var(--warn);
-  color: var(--surface);
+  border: 1px solid var(--warn);
+  color: var(--warn);
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -58,7 +60,7 @@ body {
   font: inherit;
   font-weight: 500;
   color: var(--ink);
-  background: var(--surface);
+  background: var(--field);
   border: 1px solid var(--line-strong);
   border-radius: 4px;
   padding: 3px 6px;
@@ -66,4 +68,10 @@ body {
 
 .narvi-demo-restart {
   cursor: pointer;
+}
+
+.narvi-demo-persona select:hover,
+.narvi-demo-restart:hover {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--hover-ring);
 }

@@ -156,7 +156,7 @@ function CloudIdentityBindingsList({ scope, canManage }: { scope: { kind: 'envir
       <tbody>
         {query.data.cloudIdentityBindings.length === 0 && (
           <tr>
-            <td colSpan={5} style={{ color: 'var(--faint)' }}>
+            <td colSpan={5} style={{ color: 'var(--muted)' }}>
               No bindings configured.
             </td>
           </tr>
@@ -167,7 +167,7 @@ function CloudIdentityBindingsList({ scope, canManage }: { scope: { kind: 'envir
             <td>
               <T text={b.audience} />
             </td>
-            <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-xs)', color: 'var(--faint)' }}>{b.sub ?? '—'}</td>
+            <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-xs)', color: 'var(--muted)' }}>{b.sub ?? '—'}</td>
             <td style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-xs)' }}>
               <T text={JSON.stringify(b.params)} />
             </td>
@@ -218,7 +218,7 @@ function OpenCodeConfigEditor({ scope, canManage }: { scope: { kind: 'environmen
 
   return (
     <div>
-      {notConfigured && <p style={{ color: 'var(--faint)', fontSize: 'var(--text-sm)' }}>No document saved for this scope yet.</p>}
+      {notConfigured && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>No document saved for this scope yet.</p>}
       <textarea
         className="btn"
         style={{ width: '100%', minHeight: 100, textAlign: 'left', fontFamily: 'var(--mono)', fontSize: 'var(--text-sm)', resize: 'vertical' }}
@@ -331,7 +331,7 @@ export function EnvironmentsPanel() {
         {forbidden && <p className="notavailable">Environments are visible to maintainers and admins. Your role cannot view this panel. The server enforces this, so the data is withheld rather than merely hidden here.</p>}
         {!forbidden && listQuery.isPending && <p className="rail-empty">Loading environments…</p>}
         {!forbidden && listQuery.isError && <p className="rail-empty">Couldn't load environments.</p>}
-        {!forbidden && listQuery.isSuccess && listQuery.data.environments.length === 0 && <p style={{ color: 'var(--faint)', fontSize: 'var(--text-sm)' }}>No environments exist yet -- one is created automatically the first time a session or automation supplies a path scope, mock config, Docker requirement, or egress policy.</p>}
+        {!forbidden && listQuery.isSuccess && listQuery.data.environments.length === 0 && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>No environments exist yet -- one is created automatically the first time a session or automation supplies a path scope, mock config, Docker requirement, or egress policy.</p>}
         {!forbidden &&
           listQuery.isSuccess &&
           listQuery.data.environments.map((env) => (

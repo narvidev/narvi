@@ -51,7 +51,9 @@ type Open = { name: PlatformSwitch['name']; action: 'off' | 'clear' } | null
  */
 export function PlatformSwitchLine({ line, inactive }: { line: SwitchLine; inactive: boolean }) {
   return (
-    <div style={{ minWidth: 0, flex: '1 1 auto', opacity: inactive ? 0.6 : 1 }}>
+    // An inactive mechanism reads in --muted, its words saying why: text has
+    // two colors, never a faded third (mockups decision 65).
+    <div style={{ minWidth: 0, flex: '1 1 auto', color: inactive ? 'var(--muted)' : undefined }}>
       <b>{line.label}</b>{' '}
       <span className={`chip ${chipClass(line.kind)}`}>
         <span className="dot" />
@@ -195,7 +197,7 @@ export function PlatformSwitchesPanel({ role }: { role: string | undefined }) {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flexBasis: '100%' }}>
                     <p className="ph">{clearOutcomeText(sw, query.data.switches)}</p>
                     <div className="btnrow">
-                      <button type="button" className="btn primary" disabled={pending} onClick={() => clear.mutate(line.name)}>
+                      <button type="button" className="btn danger" disabled={pending} onClick={() => clear.mutate(line.name)}>
                         {clear.isPending ? 'Clearing…' : 'Confirm clear'}
                       </button>
                       <button type="button" className="btn" disabled={pending} onClick={() => toggle(line.name, 'clear')}>

@@ -287,7 +287,7 @@ function PickDefault({ model }: { model: AddedModel }) {
           </option>
         ))}
       </select>
-      <button type="button" className="btn primary" style={small} disabled={pick.isPending || effort === ''} onClick={() => pick.mutate(effort)}>
+      <button type="button" className="btn" style={small} disabled={pick.isPending || effort === ''} onClick={() => pick.mutate(effort)}>
         {pick.isPending ? 'Saving…' : 'Pick default'}
       </button>
       {pick.isError && <ServerError error={pick.error} />}
@@ -295,7 +295,10 @@ function PickDefault({ model }: { model: AddedModel }) {
   )
 }
 
-function RowButton({ label, pending, tone, write }: { label: string; pending: string; tone?: 'primary' | 'danger'; write: () => Promise<AddedModel> }) {
+// A row action is a secondary button: in a table the rows take secondary
+// buttons, and a destructive one takes --crit on its edge and words
+// (mockups decision 65).
+function RowButton({ label, pending, tone, write }: { label: string; pending: string; tone?: 'danger'; write: () => Promise<AddedModel> }) {
   const mutation = useModelWrite(() => write())
   return (
     <>
@@ -337,7 +340,7 @@ export function AddedModelRow({ model, isAdmin, userId, adminCount, nowMs }: { m
           {anyAction && (
             <div className="btnrow rowactions">
               {actions.pickDefault && <PickDefault model={model} />}
-              {actions.confirmPrices && <RowButton label="Confirm prices" pending="Confirming…" tone="primary" write={() => confirmAddedModelPrices(model.id, { revision: model.revision })} />}
+              {actions.confirmPrices && <RowButton label="Confirm prices" pending="Confirming…" write={() => confirmAddedModelPrices(model.id, { revision: model.revision })} />}
               {actions.edit && (
                 <button type="button" className="btn" style={small} onClick={() => setEditing((v) => !v)}>
                   {editing ? 'Close' : 'Edit'}

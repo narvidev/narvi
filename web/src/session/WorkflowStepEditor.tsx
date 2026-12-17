@@ -159,11 +159,11 @@ export function WorkflowStepEditor({ step, allSteps, readOnly, isBuiltIn, canDel
           />
           Requires an outcome report
         </label>
-        <p id={outcomeHelpId} style={{ margin: 0, color: 'var(--faint)', fontSize: 'var(--text-sm)' }}>
+        <p id={outcomeHelpId} style={{ margin: 0, color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>
           {REQUIRES_OUTCOME_HELP}
         </p>
         {isBuiltIn && (
-          <p id={outcomeReasonId} style={{ margin: 0, color: 'var(--faint)', fontSize: 'var(--text-sm)' }}>
+          <p id={outcomeReasonId} style={{ margin: 0, color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>
             {BUILT_IN_REQUIRES_OUTCOME_REASON}
           </p>
         )}
@@ -185,7 +185,7 @@ export function WorkflowStepEditor({ step, allSteps, readOnly, isBuiltIn, canDel
         <p className="ph" style={{ margin: '2px 0 6px' }}>
           no explicit edge for a status: ok advances to the next step in order; needs_fix/blocked escalate (fail-conservative)
         </p>
-        {edges.length === 0 && <p style={{ color: 'var(--faint)', fontSize: 'var(--text-sm-alt)', margin: 0 }}>No explicit edges -- default routing applies.</p>}
+        {edges.length === 0 && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm-alt)', margin: 0 }}>No explicit edges -- default routing applies.</p>}
         {edges.map((edge) => (
           <div key={edge.onStatus} className="formrow" style={{ padding: '3px 0' }}>
             <span className={`chip ${edge.onStatus === 'ok' ? 'ok' : edge.onStatus === 'needs_fix' ? 'warn' : 'crit'}`}>

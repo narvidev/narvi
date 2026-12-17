@@ -225,6 +225,25 @@ describe('FindingOutcomesChart -- unverified counter-review additions counted ap
     expect(html).toContain('<dt>counter-review, unverified</dt><dd>2 findings, 1 rebutted</dd>')
   })
 
+  it('draws each status in its state color, as the mockups and the Code review chips do (decision 65)', () => {
+    const outcomes = [
+      { status: 'fix_merged', count: 6 },
+      { status: 'fix_applied', count: 5 },
+      { status: 'rebutted', count: 4 },
+      { status: 'fix_open', count: 3 },
+      { status: 'fix_pending', count: 2 },
+      { status: 'open', count: 1 },
+    ] as const
+    const html = renderToStaticMarkup(<FindingOutcomesChart data={reviewAnalytics({ findingOutcomes: [...outcomes] })} />)
+    const want: Record<string, string> = { fix_merged: 'ok', fix_applied: 'ok', rebutted: 'neutral', fix_open: 'warn', fix_pending: 'warn', open: 'crit' }
+    for (const o of outcomes) {
+      const label = o.status.replace('_', ' ')
+      expect(html).toContain(`background:var(--${want[o.status]})" title="${label} · ${o.count}"`)
+      expect(html).toContain(`<span><i style="background:var(--${want[o.status]})"></i>${label} ${o.count}</span>`)
+    }
+    expect(html).not.toContain('var(--accent)')
+  })
+
   it('renders no unverified line when there is none', () => {
     const html = renderToStaticMarkup(
       <FindingOutcomesChart data={reviewAnalytics({ findingOutcomesBySource: [{ source: 'primary', status: 'open', count: 3 }] })} />,
