@@ -3,18 +3,27 @@
  * prefers-color-scheme + explicit toggle"). Every color/shadow/font value
  * below is copied value for value from docs/design/mockups.html's own `:root`,
  * `@media (prefers-color-scheme: dark)`, `:root[data-theme="light"]`, and
- * `:root[data-theme="dark"]` blocks (that file's <style>, lines 3-50 at the
- * last resync, the brand palette of its decisions 42 and 61: the final
- * logo kit's dark `--ground` and its two `--spark` shades, from
- * docs/design/brand/TOKENS.json)
- * -- never invented independently of the visual spec (§12's own "resolve
- * against the mockups" rule extends to tokens, not just layout). Only the
- * formatting differs (lowercase hex, one declaration per line, spaced
- * rgba() arguments): verified by extracting every declaration of the
- * four blocks below and of the mockup's own four blocks and comparing them
- * in order, block by block, with case, whitespace and leading zeros
- * normalized -- run that comparison again after any future mockups.html
- * edit, since nothing here re-derives these values automatically.
+ * `:root[data-theme="dark"]` blocks (that file's <style>, lines 3-41 at the
+ * last resync): the logo palette of its decision 65, which derives every
+ * color from the logo kit (docs/design/brand/TOKENS.json) and amends
+ * decisions 42 and 61 -- never invented independently of the visual spec
+ * (§12's own "resolve against the mockups" rule extends to tokens, not just
+ * layout). Only the formatting differs (lowercase hex, one declaration per
+ * line, spaced rgba() and color-mix() arguments, leading zeros):
+ * styles/__tests__/tokens.test.ts extracts every declaration of the four
+ * blocks below and of the mockup's own four blocks and compares them in
+ * order, block by block, with case, whitespace, quotes and leading zeros
+ * normalized, so the two cannot drift apart silently.
+ *
+ * The levels, by role (decision 65): --ground is the page (the header, the
+ * side rails, the space around content), --surface the column and its
+ * cards, --surface-2 the raised panel and anything that floats. --field
+ * is the background of an input, a secondary button or a segmented
+ * control; --on-accent the text on the accent fill. Text has two colors,
+ * --ink and --muted; --faint only draws rules and marks, never text.
+ * --spark means live, and only live; --spark-core and --hover-ring are
+ * hover decoration; --glow is the strength of the state glow behind a
+ * state mark.
  *
  * The mockups define the SAME four values twice on purpose: once keyed by
  * `prefers-color-scheme` (the system default) and once again, identically,
@@ -26,27 +35,26 @@
  */
 
 :root {
-  --ground: #f8fafc;
-  --surface: #ffffff;
-  --surface-2: #f1f5f9;
-  --ink: #0b0f17;
+  --ground: #e0e5ed;
+  --surface: #f1f5f9;
+  --surface-2: #ffffff;
+  --field: #ffffff;
+  --ink: #0f172a;
   --muted: #475569;
-  --faint: #7c8ba1;
-  --line: #e2e8f0;
-  --line-strong: #cbd5e1;
-  --accent: #0369a1;
-  --accent-soft: #e0f2fe;
-  --accent-ink: #075985;
-  --spark: #0ea5e9;
-  --ok: #2c7757;
-  --ok-soft: #e1f0e8;
-  --warn: #8d6211;
-  --warn-soft: #f5ebd6;
-  --crit: #b0402f;
-  --crit-soft: #f6e3df;
-  --neutral: #606f85;
-  --neutral-soft: #eef2f6;
-  --shadow: 0 1px 2px rgba(11, 15, 23, 0.05), 0 8px 28px rgba(11, 15, 23, 0.08);
+  --faint: #8d9db0;
+  --line: #cad8e4;
+  --line-strong: #64748b;
+  --accent: #006d9d;
+  --on-accent: #ffffff;
+  --spark: #008bc7;
+  --spark-core: #bae6fd;
+  --hover-ring: #bae6fd;
+  --ok: #126b34;
+  --warn: #924a06;
+  --crit: #b42318;
+  --neutral: #475569;
+  --glow: 7%;
+  --shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 10px 28px rgba(15, 23, 42, 0.12);
   --mono: 'SF Mono', ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Menlo, monospace;
   --sans: 'Avenir Next', Seravek, 'Segoe UI', system-ui, sans-serif;
 }
@@ -57,26 +65,25 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --ground: #0c0f16;
-    --surface: #121926;
-    --surface-2: #182131;
-    --ink: #e2e8f0;
-    --muted: #94a3b8;
-    --faint: #66768c;
-    --line: #1e293b;
-    --line-strong: #2c3a4f;
-    --accent: #38bdf8;
-    --accent-soft: #0c2a3d;
-    --accent-ink: #7dd3fc;
+    --surface: #141b23;
+    --surface-2: #222d37;
+    --field: #0c0f16;
+    --ink: #f1f5f9;
+    --muted: #a8bccb;
+    --faint: #5b738a;
+    --line: #26323d;
+    --line-strong: #667e94;
+    --accent: #3ec4f8;
+    --on-accent: #0c0f16;
     --spark: #3ec4f8;
-    --ok: #46b380;
-    --ok-soft: #14291f;
-    --warn: #d9a544;
-    --warn-soft: #2e2412;
-    --crit: #e06a5e;
-    --crit-soft: #331813;
-    --neutral: #8b9bb0;
-    --neutral-soft: #1c2534;
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 32px rgba(0, 0, 0, 0.4);
+    --spark-core: #e0f2fe;
+    --hover-ring: color-mix(in srgb, #e0f2fe 35%, transparent);
+    --ok: #4ade80;
+    --warn: #fbbf24;
+    --crit: #ff7b72;
+    --neutral: #a8bccb;
+    --glow: 12%;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 12px 32px rgba(0, 0, 0, 0.45);
   }
 }
 
@@ -84,51 +91,49 @@
    directions (§12.1), e.g. --theme="light" still applies even on a
    dark-mode OS. */
 :root[data-theme='light'] {
-  --ground: #f8fafc;
-  --surface: #ffffff;
-  --surface-2: #f1f5f9;
-  --ink: #0b0f17;
+  --ground: #e0e5ed;
+  --surface: #f1f5f9;
+  --surface-2: #ffffff;
+  --field: #ffffff;
+  --ink: #0f172a;
   --muted: #475569;
-  --faint: #7c8ba1;
-  --line: #e2e8f0;
-  --line-strong: #cbd5e1;
-  --accent: #0369a1;
-  --accent-soft: #e0f2fe;
-  --accent-ink: #075985;
-  --spark: #0ea5e9;
-  --ok: #2c7757;
-  --ok-soft: #e1f0e8;
-  --warn: #8d6211;
-  --warn-soft: #f5ebd6;
-  --crit: #b0402f;
-  --crit-soft: #f6e3df;
-  --neutral: #606f85;
-  --neutral-soft: #eef2f6;
-  --shadow: 0 1px 2px rgba(11, 15, 23, 0.05), 0 8px 28px rgba(11, 15, 23, 0.08);
+  --faint: #8d9db0;
+  --line: #cad8e4;
+  --line-strong: #64748b;
+  --accent: #006d9d;
+  --on-accent: #ffffff;
+  --spark: #008bc7;
+  --spark-core: #bae6fd;
+  --hover-ring: #bae6fd;
+  --ok: #126b34;
+  --warn: #924a06;
+  --crit: #b42318;
+  --neutral: #475569;
+  --glow: 7%;
+  --shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 10px 28px rgba(15, 23, 42, 0.12);
 }
 
 :root[data-theme='dark'] {
   --ground: #0c0f16;
-  --surface: #121926;
-  --surface-2: #182131;
-  --ink: #e2e8f0;
-  --muted: #94a3b8;
-  --faint: #66768c;
-  --line: #1e293b;
-  --line-strong: #2c3a4f;
-  --accent: #38bdf8;
-  --accent-soft: #0c2a3d;
-  --accent-ink: #7dd3fc;
+  --surface: #141b23;
+  --surface-2: #222d37;
+  --field: #0c0f16;
+  --ink: #f1f5f9;
+  --muted: #a8bccb;
+  --faint: #5b738a;
+  --line: #26323d;
+  --line-strong: #667e94;
+  --accent: #3ec4f8;
+  --on-accent: #0c0f16;
   --spark: #3ec4f8;
-  --ok: #46b380;
-  --ok-soft: #14291f;
-  --warn: #d9a544;
-  --warn-soft: #2e2412;
-  --crit: #e06a5e;
-  --crit-soft: #331813;
-  --neutral: #8b9bb0;
-  --neutral-soft: #1c2534;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 32px rgba(0, 0, 0, 0.4);
+  --spark-core: #e0f2fe;
+  --hover-ring: color-mix(in srgb, #e0f2fe 35%, transparent);
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --crit: #ff7b72;
+  --neutral: #a8bccb;
+  --glow: 12%;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 12px 32px rgba(0, 0, 0, 0.45);
 }
 
 /*

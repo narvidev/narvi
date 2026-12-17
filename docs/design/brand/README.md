@@ -34,7 +34,8 @@ secondary text and lines come from the bevels. The accent is the spark: `#3EC4F8
 light, the spark darkened at its own hue until text holds 4.5:1 on the light page, since white on
 `#0EA5E9` is 2.8:1. `--spark`, the live mark, never carries text: `#3EC4F8` dark and `#008BC7` light,
 darkened the same way to 3:1, since `#0EA5E9` gives 2.19:1 on that page; the logo keeps its own spark.
-The web UI's `tokens.css` still holds the palette of decisions 42 and 61 until it follows.
+The web UI's `tokens.css` holds the same values, and a web test compares its theme blocks with the
+mockups' so the two cannot drift apart.
 
 ## Files
 
