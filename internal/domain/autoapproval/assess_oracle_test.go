@@ -14,6 +14,16 @@ import (
 // their own tests. Never edit the two frozen functions to follow a
 // change in AssessMerge: a change of policy shows up here as a failing
 // grid row, and is made in both on purpose, saying why.
+//
+// Changes made on purpose since:
+//
+//   - §26.1, the findings resting on what the reviewer could not read: a
+//     path condition after the open findings, refusing while any such
+//     finding is open, lifted by an applicable acceptance as the class is.
+//     It holds the pull request live, whatever class the latest verdict
+//     was given, for a finding a verdict recorded after it (a late post of
+//     an older attempt). frozenMergeDecision gains that condition, and
+//     the grid a dimension that decides it.
 
 // frozenEngine is computeEligibleCore as it stood before AssessMerge,
 // verbatim but for its comments and CI: `!in.CIGreen` reads
@@ -100,6 +110,12 @@ func frozenMergeDecision(in MergeInput, cfg EligibilityConfig) (eligible, viaAcc
 	if !p.OpenFindings.Known || p.OpenFindings.Blocking > 0 {
 		return false, false, CriterionOpenFindings
 	}
+	// §26.1 (on purpose, see the file's comment): a person decides a
+	// finding resting on what the reviewer could not read.
+	couldNotRead := p.OpenFindings.CouldNotRead > 0
+	if couldNotRead && !in.Accepted {
+		return false, false, CriterionCouldNotReadFindings
+	}
 	if !e.VerdictAssessed {
 		return false, false, CriterionVerdictCurrent
 	}
@@ -121,7 +137,7 @@ func frozenMergeDecision(in MergeInput, cfg EligibilityConfig) (eligible, viaAcc
 	if !ok {
 		return false, false, criterionOfLegacyReason(reason)
 	}
-	return true, via, ""
+	return true, via || couldNotRead, ""
 }
 
 // criterionOfLegacyReason names the criterion a single-reason refusal
@@ -187,6 +203,10 @@ func gridDimensions() []gridDimension {
 				m.Path.ChangesRequested = true
 				m.Path.OpenFindings.Blocking = 1
 			}},
+		},
+		{ // §26.1: the findings resting on what the reviewer could not read
+			{"none resting on what was not read", func(*MergeInput) {}},
+			{"one resting on what was not read", func(m *MergeInput) { m.Path.OpenFindings.CouldNotRead = 1 }},
 		},
 		{ // CI
 			{"CI passed", func(*MergeInput) {}},

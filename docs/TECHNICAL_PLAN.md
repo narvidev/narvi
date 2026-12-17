@@ -2811,7 +2811,11 @@ severity and name what was not read, never lower or drop it) and leaving such fi
 `riskLevel`; a prompt stored under version 1 still reads back as version 1. The review readout
 serves each finding's `standing` and `couldNotRead`, the decision inbox row `couldNotReadFindings`,
 and a live comment counts a carried-over could-not-read finding only shadow reviews recorded on a
-line of its own that says a person decides it (contracts 1.53.0). The decisions are recorded in
+line of its own that says a person decides it (contracts 1.53.0). Such a finding also holds the
+pull request live, through its own merge criterion, `could_not_read_findings` (`needs_person`,
+waivable by an applicable acceptance like the class, so never by the auto-merge worker), read from
+the same tally as `open_findings`: a finding recorded after the verdict whose class the merge reads,
+as a late post of an older attempt is, still holds it. The decisions are recorded in
 `docs/DECISIONS.md`.
 
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the

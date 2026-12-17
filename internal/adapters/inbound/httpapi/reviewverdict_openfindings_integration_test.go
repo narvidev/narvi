@@ -21,6 +21,7 @@ import (
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
+	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/autoapproval"
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
@@ -510,6 +511,83 @@ func TestPostReviewVerdict_CouldNotReadHoldsForAPerson(t *testing.T) {
 	}
 	if readout.LatestVerdict == nil || readout.LatestVerdict.Blockers == nil || len(*readout.LatestVerdict.Blockers) != 1 || (*readout.LatestVerdict.Blockers)[0].Input != "could_not_read" {
 		t.Errorf("latestVerdict blockers = %+v, want the one could_not_read blocker", readout.LatestVerdict)
+	}
+}
+
+// TestPostReviewVerdict_LateOlderAttemptCouldNotReadStillHolds is the
+// late-post race at the endpoint (§26.1): an older attempt T1, failed at
+// its deadline with its agent still running, posts after a newer attempt
+// T2 has posted an auto verdict at the same head. T1's verdict counts its
+// finding resting on what the reviewer could not read (needs_human), but
+// loses the latest read to T2's, which never saw it. The live count holds
+// the finding apart from the author's, and the merge assessment over it
+// lists could_not_read_findings, needs_person and unwaived without an
+// acceptance: the latest verdict's auto class does not release it.
+func TestPostReviewVerdict_LateOlderAttemptCouldNotReadStillHolds(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	const prNumber = 2345
+	repoFullName := "acme/late-could-not-read"
+	session := setupReviewSessionWithSandbox(ctx, t, rig, repoFullName, prNumber)
+	const head = "sha-late-could-not-read"
+
+	older := seedHeadTurn(ctx, t, rig, session.ID, head, autoapproval.CurrentPolicyVersion)
+	if _, err := rig.turns.UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{ID: older.ID, Status: sqlcgen.TurnStatusFailed}); err != nil {
+		t.Fatalf("fail the older attempt at its deadline: %v", err)
+	}
+	verdictContext, err := json.Marshal(reviewverdict.Context{BaseRef: "main", BaseSHA: "base-" + head, PolicyVersion: autoapproval.CurrentPolicyVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	headSHA := head
+	newer, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, ReviewVerdictContext: verdictContext})
+	if err != nil {
+		t.Fatalf("create the newer attempt: %v", err)
+	}
+	const newerMessageID = "msg-newer-attempt"
+	newerID := newerMessageID
+	if _, err := rig.turns.UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{ID: newer.ID, Status: sqlcgen.TurnStatusProcessing, DispatchedMessageID: &newerID}); err != nil {
+		t.Fatalf("dispatch the newer attempt: %v", err)
+	}
+
+	status, resp := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", newerMessageID, openFindingsVerdictJSON("low", "", ""))
+	if status != http.StatusCreated || resp.Shippable != restdtos.PostReviewVerdictResponseShippableAuto {
+		t.Fatalf("the newer attempt's post: status %d, shippable %q; want 201, auto", status, resp.Shippable)
+	}
+	finding := `{"severity": "high", "filePath": "internal/client/client.go", "description": "The client retries a call the dependency does not make idempotent.", "source": "primary", "couldNotRead": {"kind": "dependency_source", "reference": "example.com/client@v1.4.0"}}`
+	status, resp = postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", testDispatchMessageID, openFindingsVerdictJSON("low", "["+finding+"]", ""))
+	if status != http.StatusCreated || resp.Shippable != restdtos.PostReviewVerdictResponseShippableNeedsHuman {
+		t.Fatalf("the older attempt's late post: status %d, shippable %q; want 201, needs_human", status, resp.Shippable)
+	}
+
+	deps := appreviewverdict.Deps{ReviewVerdicts: narvipg.NewReviewVerdictStore(rig.pool)}
+	latest, ok, err := appreviewverdict.GetLatest(ctx, deps, repoFullName, prNumber)
+	if err != nil || !ok || latest.Verdict.Shippable != review.ShippableAuto || latest.AttemptID != newer.ID.String() {
+		t.Fatalf("latest verdict = %q from %q (%v, %v), want the newer attempt's auto verdict", latest.Verdict.Shippable, latest.AttemptID, ok, err)
+	}
+	tally, err := appreviewverdict.CountOpenFindings(ctx, narvipg.NewReviewFindingStore(rig.pool), repoFullName, prNumber)
+	if err != nil {
+		t.Fatalf("count the open findings: %v", err)
+	}
+	if tally.Blocking() != 0 || tally.Open.CouldNotRead != (review.SeverityCounts{High: 1}) {
+		t.Fatalf("live tally = blocking %d, could not read %+v; want 0 and 1 high", tally.Blocking(), tally.Open.CouldNotRead)
+	}
+	cnr := tally.Open.CouldNotRead
+	assessment := autoapproval.AssessMerge(autoapproval.MergeInput{Path: autoapproval.PathFacts{
+		ReviewDecisionRead: true, PlatformAuthored: autoapproval.FactYes,
+		OpenFindings: autoapproval.FindingsFact{Known: true, Blocking: tally.Blocking(), CouldNotRead: cnr.High + cnr.Medium + cnr.Low},
+	}}, autoapproval.DefaultEligibilityConfig())
+	held := false
+	for _, u := range assessment.Unmet {
+		if u.Criterion == autoapproval.CriterionCouldNotReadFindings {
+			held = u.Kind == autoapproval.CriterionKindNeedsPerson && !u.Waived
+		}
+		if u.Criterion == autoapproval.CriterionOpenFindings {
+			t.Errorf("the late finding was counted as the author's: %+v", u)
+		}
+	}
+	if !held {
+		t.Errorf("the merge assessment over the live count lists %+v, want could_not_read_findings, needs_person, unwaived", assessment.Unmet)
 	}
 }
 

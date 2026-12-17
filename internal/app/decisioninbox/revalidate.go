@@ -324,9 +324,10 @@ func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceCo
 	if err != nil {
 		return RevalidateResult{}, fmt.Errorf("decisioninbox: revalidate for merge: count open findings: %w", err)
 	}
-	// The merge gate's own count (openFindingCounts.Blocking): an
-	// unverified addition blocks merge like any other open finding.
-	path.OpenFindings = autoapproval.FindingsFact{Known: true, Blocking: findingCounts.Blocking}
+	// The merge gate's own counts (openFindingCounts.fact): an unverified
+	// addition blocks merge like any other open finding, and a finding
+	// resting on what the reviewer could not read holds it for a person.
+	path.OpenFindings = findingCounts.fact(true)
 
 	record, hasVerdict, err := appreviewverdict.GetLatest(ctx, deps.ReviewVerdict, repoFullName, int32(prNumber))
 	if err != nil {

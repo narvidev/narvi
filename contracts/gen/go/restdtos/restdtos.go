@@ -7881,6 +7881,7 @@ const MergeCriterionCriterionBlastRadiusRead MergeCriterionCriterion = "blast_ra
 const MergeCriterionCriterionChangesRequested MergeCriterionCriterion = "changes_requested"
 const MergeCriterionCriterionCi MergeCriterionCriterion = "ci"
 const MergeCriterionCriterionCiRead MergeCriterionCriterion = "ci_read"
+const MergeCriterionCriterionCouldNotReadFindings MergeCriterionCriterion = "could_not_read_findings"
 const MergeCriterionCriterionDiffSize MergeCriterionCriterion = "diff_size"
 const MergeCriterionCriterionDraft MergeCriterionCriterion = "draft"
 const MergeCriterionCriterionHandoff MergeCriterionCriterion = "handoff"
@@ -7905,6 +7906,7 @@ var enumValues_MergeCriterionCriterion = []interface{}{
 	"changes_requested",
 	"platform_authored",
 	"open_findings",
+	"could_not_read_findings",
 	"needs_human_label",
 	"verdict_current",
 	"ci_read",

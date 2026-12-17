@@ -39,6 +39,11 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   enum), the blocker a finding resting on what the reviewer could not read
   raises. The server has emitted it since such a finding could be stored;
   the contract now names it.
+- Added: `could_not_read_findings` to `MergeCriterion.criterion` (already
+  an open enum): the open findings resting on what the reviewer could not
+  read, counted live, kind `needs_person`, waivable by an applicable
+  acceptance like `shippable`. It holds a pull request even when such a
+  finding was recorded after the verdict whose class the merge reads.
 
 ## [1.52.0]
 

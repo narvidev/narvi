@@ -30,6 +30,13 @@ const (
 	CriterionChangesRequested Criterion = "changes_requested"
 	CriterionPlatformAuthored Criterion = "platform_authored"
 	CriterionOpenFindings     Criterion = "open_findings"
+	// CriterionCouldNotReadFindings is the open findings resting on what
+	// the reviewer could not read (§26.1): not in the author's count, so
+	// not open_findings', but held for a person, live, whatever class the
+	// latest verdict was given -- one posted after that verdict (a late
+	// post of an older attempt, or a post whose turn had no head) is
+	// counted here too.
+	CriterionCouldNotReadFindings Criterion = "could_not_read_findings"
 
 	// The engine's criteria, in ComputeEligible's order.
 
@@ -60,7 +67,10 @@ const (
 // criterionTable is the one place a criterion's order, part and
 // waivability live. The waivable set is §21.1b's: an applicable
 // acceptance lifts the verdict's class and the diff size, the two
-// judgment-shaped criteria, and nothing else.
+// judgment-shaped criteria, and the findings resting on what the reviewer
+// could not read (§26.1), the claims a person decides -- and nothing
+// else. The auto-merge worker never honours an acceptance, so it never
+// merges past any of them.
 var criterionTable = [...]struct {
 	criterion Criterion
 	part      criterionPart
@@ -74,6 +84,7 @@ var criterionTable = [...]struct {
 	{CriterionChangesRequested, partPath, false},
 	{CriterionPlatformAuthored, partPath, false},
 	{CriterionOpenFindings, partPath, false},
+	{CriterionCouldNotReadFindings, partPath, true},
 	{CriterionNeedsHumanLabel, partEngine, false},
 	{CriterionVerdictCurrent, partEngine, false},
 	{CriterionCIRead, partEngine, false},
@@ -177,6 +188,11 @@ type FindingsFact struct {
 	// Known is false when the count could not be read; it fails closed.
 	Known    bool
 	Blocking int
+	// CouldNotRead counts the open findings resting on what the reviewer
+	// could not read (§26.1), from the same live tally as Blocking and
+	// never in it: CriterionCouldNotReadFindings, which only a person
+	// lifts.
+	CouldNotRead int
 }
 
 // PathFacts are the facts the merge paths apply around the engine (doc.go).
@@ -240,6 +256,7 @@ const (
 	ReasonPlatformAuthorshipUnread Reason = "whether a platform session authored this pull request could not be read"
 	ReasonOpenFinding              Reason = "this pull request has an open, unresolved review finding"
 	ReasonOpenFindingsUnread       Reason = "this pull request's open review findings could not be counted"
+	ReasonCouldNotReadFinding      Reason = "this pull request has an open review finding resting on what the reviewer could not read, which a person decides"
 
 	// The four ways CriterionCI is unmet. ComputeEligible and
 	// ComputeEligibleWithAcceptance report each as ReasonCINotGreen.
@@ -269,7 +286,7 @@ func AssessMerge(in MergeInput, cfg EligibilityConfig) MergeAssessment {
 	if entry, excluded := exclusion(in.Path); excluded {
 		return MergeAssessment{Unmet: []UnmetCriterion{entry}}
 	}
-	unmet := assessPath(in.Path)
+	unmet := assessPath(in.Path, in.Accepted)
 	unmet = append(unmet, assessEngine(in.Eligibility, in.Path.VerdictUnread, in.Path.FreshnessUnread, cfg, in.Accepted)...)
 	return MergeAssessment{Unmet: unmet}
 }
@@ -290,7 +307,7 @@ func exclusion(p PathFacts) (UnmetCriterion, bool) {
 	}
 }
 
-func assessPath(p PathFacts) []UnmetCriterion {
+func assessPath(p PathFacts, accepted bool) []UnmetCriterion {
 	var unmet []UnmetCriterion
 	if !p.ReviewDecisionRead {
 		unmet = append(unmet, UnmetCriterion{Criterion: CriterionReviewDecision, Kind: CriterionKindUnread, Reason: ReasonReviewDecisionUnread})
@@ -310,6 +327,13 @@ func assessPath(p PathFacts) []UnmetCriterion {
 		unmet = append(unmet, UnmetCriterion{Criterion: CriterionOpenFindings, Kind: CriterionKindUnread, Reason: ReasonOpenFindingsUnread})
 	case p.OpenFindings.Blocking > 0:
 		unmet = append(unmet, UnmetCriterion{Criterion: CriterionOpenFindings, Kind: CriterionKindReview, Reason: ReasonOpenFinding})
+	}
+	// A count not read is open_findings' to name, once. Read, a finding
+	// resting on what the reviewer could not read waits on a person, and
+	// an applicable acceptance is that person's decision.
+	if p.OpenFindings.Known && p.OpenFindings.CouldNotRead > 0 {
+		_, waivable, _ := criterionRow(CriterionCouldNotReadFindings)
+		unmet = append(unmet, UnmetCriterion{Criterion: CriterionCouldNotReadFindings, Kind: CriterionKindNeedsPerson, Reason: ReasonCouldNotReadFinding, Waived: waivable && accepted})
 	}
 	return unmet
 }

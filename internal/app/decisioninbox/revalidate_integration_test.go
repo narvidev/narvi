@@ -974,6 +974,47 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		}
 	})
 
+	// §26.1: a finding resting on what the reviewer could not read,
+	// recorded after the verdict whose class the merge reads (a late post
+	// of an older attempt, or a post whose turn had no head), still holds
+	// the pull request, live: the Merge click is refused for it without an
+	// acceptance, and merges with a maintainer's acceptance of the latest
+	// verdict -- a person's decision.
+	t.Run("ALateCouldNotReadFinding_RefusedUntilAccepted", func(t *testing.T) {
+		const repoFullName = "acme/revalidate-late-could-not-read"
+		pr := rs.eligiblePR(ctx, t, pool, actorGitHubID, repoFullName, 117)
+		rs.replaceTargetPR(actorGitHubID, pr)
+		kind, reference := "dependency_source", "example.com/client@v1.4.0"
+		if _, err := narvipg.NewReviewFindingStore(pool).Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
+			RepoFullName: repoFullName, PrNumber: int32(pr.Number), IdentityHash: "late-could-not-read", Severity: "high",
+			FilePath: "internal/client/client.go", Description: "The client retries a non-idempotent call.",
+			CouldNotReadKind: &kind, CouldNotReadReference: &reference,
+		}); err != nil {
+			t.Fatalf("seed the late finding: %v", err)
+		}
+
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		if err != nil {
+			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
+		}
+		if ok || !strings.Contains(reason, string(autoapproval.ReasonCouldNotReadFinding)) {
+			t.Fatalf("RevalidateForMerge() = (%v, %q), want refused naming the finding a person decides", ok, reason)
+		}
+
+		maintainer, err := narvipg.NewUserStore(pool).Create(ctx, sqlcgen.CreateUserParams{PrimaryEmail: "late-could-not-read-maintainer@example.com", DisplayName: "Maintainer", Role: sqlcgen.UserRoleMaintainer})
+		if err != nil {
+			t.Fatalf("create maintainer: %v", err)
+		}
+		acceptLatestVerdict(ctx, t, pool, rs, repoFullName, pr.Number, maintainer.ID)
+		ok, _, reason, _, _, err = revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		if err != nil {
+			t.Fatalf("RevalidateForMerge() after the acceptance error = %v, want nil", err)
+		}
+		if !ok {
+			t.Fatalf("RevalidateForMerge() after a maintainer's acceptance = refused (%q), want it to merge", reason)
+		}
+	})
+
 	// (§21.2) note: classifyPRLabels' own "most restrictive risk
 	// label wins" property is no longer
 	// observable through RevalidateForMerge's own ok/refused OUTCOME --

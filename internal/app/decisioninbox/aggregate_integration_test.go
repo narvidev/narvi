@@ -1397,7 +1397,9 @@ func TestBuild_PRLabelVariations(t *testing.T) {
 // of ready_to_merge; #37's latest verdict reports one high finding resting
 // on what the reviewer could not read: its class is needs_human, the row
 // counts it apart (couldNotReadFindings 1, findings 0) and lists the
-// shippable criterion, never open findings; #35 has only low findings rated under the severity
+// shippable criterion, never open findings; #38's one such finding was
+// recorded after its auto verdict, and the live could_not_read_findings
+// criterion keeps it out of ready_to_merge; #35 has only low findings rated under the severity
 // rubric, one of them an unverified addition: they are optional, so it
 // shows no finding and is ready to merge; #36 has one low finding a
 // rubric-rated publication once rated higher (sticky), and one low finding
@@ -1416,7 +1418,7 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 		t.Fatalf("create platform session: %v", err)
 	}
 	var openPRs []ports.OpenPR
-	for _, number := range []int{30, 31, 32, 33, 34, 35, 36, 37} {
+	for _, number := range []int{30, 31, 32, 33, 34, 35, 36, 37, 38} {
 		htmlURL := fmt.Sprintf("https://github.com/acme/widgets/pull/%d", number)
 		headSHA := fmt.Sprintf("sha%d", number)
 		if _, err := artifacts.Create(ctx, sqlcgen.CreateArtifactParams{SessionID: platformSession.ID, Type: sqlcgen.ArtifactTypePr, Url: htmlURL, Metadata: []byte("{}")}); err != nil {
@@ -1460,6 +1462,17 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 		t.Fatalf("rebut finding: %v", err)
 	}
 	seed(31, "unverified-only", str("counter_review"), str("not_run"))
+	// #38: a finding resting on what the reviewer could not read recorded
+	// after its auto verdict (a late post of an older attempt), no newer
+	// verdict counting it.
+	lateKind, lateReference := "dependency_source", "example.com/client@v1.4.0"
+	if _, err := reviewFindings.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
+		RepoFullName: repo, PrNumber: 38, IdentityHash: "late-could-not-read", Severity: "high",
+		FilePath: "internal/client/client.go", Description: "The client retries a non-idempotent call.",
+		CouldNotReadKind: &lateKind, CouldNotReadReference: &lateReference,
+	}); err != nil {
+		t.Fatalf("seed #38's late finding: %v", err)
+	}
 	for _, c := range []struct {
 		pr             int32
 		hash           string
@@ -1527,6 +1540,7 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 		{35, 0, 0, decisioninboxdomain.KindReadyToMerge},
 		{36, 2, 0, decisioninboxdomain.KindNeedsReview},
 		{37, 0, 0, decisioninboxdomain.KindNeedsReview},
+		{38, 0, 0, decisioninboxdomain.KindNeedsReview},
 	}
 	for _, tt := range tests {
 		item := findItemByPR(result.Items, tt.pr)
@@ -1552,14 +1566,17 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 		// read: counted apart, never in findings, and held by the class
 		// (AssessMerge's shippable criterion), never by open findings.
 		wantCNR := 0
-		if tt.pr == 37 {
+		if tt.pr == 37 || tt.pr == 38 {
 			wantCNR = 1
-			listsShippable := false
+			lists := map[autoapproval.Criterion]bool{}
 			for _, u := range item.UnmetCriteria {
-				listsShippable = listsShippable || u.Criterion == autoapproval.CriterionShippable
+				lists[u.Criterion] = true
 			}
-			if !listsShippable {
-				t.Errorf("PR #37 lists %+v, want the shippable criterion", item.UnmetCriteria)
+			// #37's class holds it; #38's latest verdict is auto, the
+			// finding having been recorded after it, and the live
+			// could-not-read criterion holds it all the same.
+			if !lists[autoapproval.CriterionCouldNotReadFindings] || (tt.pr == 37) != lists[autoapproval.CriterionShippable] {
+				t.Errorf("PR #%d lists %+v, want could_not_read_findings, and shippable only for #37", tt.pr, item.UnmetCriteria)
 			}
 		}
 		if item.CouldNotReadFindings != wantCNR {

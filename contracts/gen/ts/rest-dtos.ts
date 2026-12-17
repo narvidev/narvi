@@ -3086,6 +3086,7 @@ export interface MergeCriterion {
     | 'changes_requested'
     | 'platform_authored'
     | 'open_findings'
+    | 'could_not_read_findings'
     | 'needs_human_label'
     | 'verdict_current'
     | 'ci_read'
