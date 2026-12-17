@@ -623,11 +623,13 @@ declares and a person answers, in the session's activity, the decision inbox and
 the sessions a session is linked to. With them, the agent's reply at a turn's end on Slack and Linear.
 *Exit: as the implementation plan's Phase 27 milestone states.*
 
-**Phase 28: Adopted on 2026-12-17 (Steps 313-316; additive)**
+**Phase 28: Adopted on 2026-12-17 (Steps 313-319; additive)**
 The Session view redrawn: a state panel above the conversation saying what happened, what happens
 next, who may act and the action, Stop session among them; a Summary reading by default, the
 timeline one gesture away; and a phone layout. Filed with them, and not an owner's decision: the
-session read names its creator.
+session read names its creator. Filed in it later the same day, the owner having decided to file
+the defect: every row of the sessions list reads its session's activity, which the list read
+carries.
 *Exit: as the implementation plan's Phase 28 milestone states.*
 
 ## 11. Working conventions for the implementing agent
@@ -650,7 +652,7 @@ Design mockups of twenty-two views exist (app shell, decision inbox/home, sessio
 - **Theming**: light/dark via CSS custom properties, `prefers-color-scheme` + explicit toggle.
 
 ### 12.2 View inventory
-1. **Session workspace**: sidebar with status taxonomy chips (running / booting n/m with progress / completed / cancelled / failed·reason), session-source icons (web/Slack/Linear/GitHub), and a creator filter with explicit labels ("My sessions" = created or joined / "All sessions"; no "Team" option — the domain has roles and identities but no team entity), typed-event timeline (collapsed tool calls with durations -- a call without a result running while its turn runs, whatever its place, and marked "no result", never as succeeded, once the turn has ended, whether the agent's `execution_complete` or the control plane's own synthetic one ended it -- per-step cost, streaming text; one quiet line per turn naming the runtime and its version, the model and the effort it was dispatched with, read from `GET /api/sessions/{sessionID}/turns` (§45.3); sub-task fan-out, §7.1, as collapsed labeled sub-lanes nested under the spawning tool call — paired by the `sub_task_start`'s `parentCallId`, or without it by a `task` call of its message, and a sub-task that found no call shown as a lane of its turn, never dropped, §6.1 — never interleaved, with a live count while active and a distinct color/icon for a failed or cancelled sub-lane vs. completed; a real runtime's tool calls, per-step costs and sub-lanes reach it since Step 229 stored the events they come from, a step closing at its `step_finish`, paired with its `step_start` by their shared `messageId`), failure cards with persisted reason + one-click Resume (conversation replay), composer (model / effort / plan-mode toggle, warm-on-type indicator), right rail (sandbox panel: status — the server's, §3.2 — gen, last-seen, runtime fingerprint, correlation id, timestamped state transitions; boot phases with durations; artifacts: PR / preview / uploads; cost breakdown, inclusive of sub-task spend, §7.1 — which the page sums from the stored `step_finish` events alone, of which a real runtime's session had none until Step 229 stored them, §6.1). Multiplayer presence. **Amended (Phase 28, Steps 313 to 316; drawn in the mockups by Step 313, decisions 67 to 71, and not built):** the Session workspace keeps its three columns and its sidebar, and gains a header at the top of the conversation whose status chip reads the session's activity (§43.20), never `Session.status` alone; a state panel above the conversation saying what happened, what happens next, who may act and the action, read from `GET /api/sessions/{sessionID}/status` and `GET /api/sessions/{sessionID}/result`, each action a route's own, Stop session among them (§3.3); two readings, a Summary by default, latest first, each of its lines opening on its event the typed-event timeline this item describes, which stays one gesture away; under the Summary's For you, a pull request whose code review asks for a person offered for review to every member, maintainer and admin, which the decision inbox's own rule does not do (§16.1); the right rail reordered, the sandbox panel folded in it; and a phone layout, one column, the rail's content under a Details tab (§12.3). Until those Steps ship, the view is as this item describes it.
+1. **Session workspace**: sidebar with status taxonomy chips (running / booting n/m with progress / completed / cancelled / failed·reason), session-source icons (web/Slack/Linear/GitHub), and a creator filter with explicit labels ("My sessions" = created or joined / "All sessions"; no "Team" option — the domain has roles and identities but no team entity), typed-event timeline (collapsed tool calls with durations -- a call without a result running while its turn runs, whatever its place, and marked "no result", never as succeeded, once the turn has ended, whether the agent's `execution_complete` or the control plane's own synthetic one ended it -- per-step cost, streaming text; one quiet line per turn naming the runtime and its version, the model and the effort it was dispatched with, read from `GET /api/sessions/{sessionID}/turns` (§45.3); sub-task fan-out, §7.1, as collapsed labeled sub-lanes nested under the spawning tool call — paired by the `sub_task_start`'s `parentCallId`, or without it by a `task` call of its message, and a sub-task that found no call shown as a lane of its turn, never dropped, §6.1 — never interleaved, with a live count while active and a distinct color/icon for a failed or cancelled sub-lane vs. completed; a real runtime's tool calls, per-step costs and sub-lanes reach it since Step 229 stored the events they come from, a step closing at its `step_finish`, paired with its `step_start` by their shared `messageId`), failure cards with persisted reason + one-click Resume (conversation replay), composer (model / effort / plan-mode toggle, warm-on-type indicator), right rail (sandbox panel: status — the server's, §3.2 — gen, last-seen, runtime fingerprint, correlation id, timestamped state transitions; boot phases with durations; artifacts: PR / preview / uploads; cost breakdown, inclusive of sub-task spend, §7.1 — which the page sums from the stored `step_finish` events alone, of which a real runtime's session had none until Step 229 stored them, §6.1). Multiplayer presence. **Amended (Phase 28, Steps 313 to 316; drawn in the mockups by Step 313, decisions 67 to 71, and not built):** the Session workspace keeps its three columns and its sidebar, and gains a header at the top of the conversation whose status chip reads the session's activity (§43.20), never `Session.status` alone; a state panel above the conversation saying what happened, what happens next, who may act and the action, read from `GET /api/sessions/{sessionID}/status` and `GET /api/sessions/{sessionID}/result`, each action a route's own, Stop session among them (§3.3); two readings, a Summary by default, latest first, each of its lines opening on its event the typed-event timeline this item describes, which stays one gesture away; under the Summary's For you, a pull request whose code review asks for a person offered for review to every member, maintainer and admin, which the decision inbox's own rule does not do (§16.1); the right rail reordered, the sandbox panel folded in it; and a phone layout, one column, the rail's content under a Details tab (§12.3). **Amended again (Phase 28, Steps 317 to 319; specified, not built):** every row of the sidebar and of the Sessions list view shows the chip the header shows, by one derivation over the same inputs (`activity`, `awaiting.kind`, the last run's outcome and reason), which `GET /api/sessions` carries (§43.20), the open session's row the header's, a booting sandbox's progression as the row's bar (decision 2), and no row `Session.status`, which is derived when a turn ends or a sandbox's terminal grace expires, never when a turn is created or dispatched, so it can read created while a first turn runs. Until those Steps ship, the view is as this item describes it.
 2. **Code review**: risk-map verdict table (area × severity × assessment) editable by maintainers, "posted via server-side verdict tool" indicator, per-sentinel status (coverage / doc-drift / visual-QA: pass/fail/skipped), finding cards (severity, file:line, failure scenario, Apply-suggestion via validated endpoint, Dismiss-with-rebuttal feeding re-review reconciliation, auto-fix PR link + merge-gated status when a coverage/doc-drift finding triggered one, §17), review history, coalesced-mention + session-reuse info, re-run action.
 3. **Plan mode**: persistent versioned plan document (numbered steps with file refs, scope estimate, v1→v2 history), approval bar (Approve & build / Request changes / Reject), cross-channel awaiting indicator (web/Slack/Linear, first verdict wins), plan-model vs build-model split visible in header.
 4. **Automations**: table with health column (success ratio, strike counter "n/3 before auto-pause", auto-paused chip + Resume), expandable invocation → runs rows (per-target status, typed failure reason, artifact_summary one-liner, link to session), triggers/targets/next-run, my-automations/status filters.
@@ -10785,10 +10787,11 @@ after it specify; (b), the bounded wait for a session to settle; and (c), the re
 the pull requests the session produced, and each one's verdict with its freshness or its absence --
 each specified under its own heading below. A client that polls hard gets rate-limited into looking broken, and a
 client that reads the wrong field sees a busy session as idle. `sessions.status` is that wrong field
-for "what is it doing now": it is re-derived only when a turn reaches a terminal state (§3.1's
-derivation, run by the session actor on completion, deadline, abandon and the terminal-grace
-re-derive), never when a turn is created or dispatched. So a session's first turn runs its whole life
-under `created`, and a follow-up turn is queued and runs under whatever the last derivation left —
+for "what is it doing now": it is re-derived only when a turn reaches a terminal state or a sandbox's
+terminal grace expires (§3.1's derivation, run by the session actor on completion, deadline, abandon
+and the terminal-grace re-derive), never when a turn is created or dispatched. So a session's first
+turn runs under `created`, or under `active` once a terminal-grace re-derive has run while it is
+open, and a follow-up turn is queued and runs under whatever the last derivation left —
 `active` when another turn was still open as the previous one ended, otherwise that turn's
 `completed`, `failed` or `cancelled` — and `narvi_get_session`, which returns the row, does not show
 that work. Writing `active` on enqueue and
@@ -10800,6 +10803,17 @@ nothing.
 gate of `GET /api/sessions/{sessionID}`: signed in, `400` for a malformed id, `404` for a session that
 does not exist, and no per-session visibility beyond that, because there is none in this codebase
 (§43.12) — a bearer token reaching it through the bridge never reads more than its user's cookie.
+
+**The list (amendment, Phase 28, Step 317; specified, not built).** `GET /api/sessions` carries each
+listed session's activity, `Session.activity`: the status chip's inputs, `activity`, `awaiting.kind`
+and the last run's outcome and reason, with `SessionActivity`'s values and rules, so a row of the
+sessions list need not read `sessions.status`, the wrong field named above. It is this route's
+answer for that session at the list's own snapshot: one SQL text of the facts serves both reads,
+over a list of session ids, this route and the result route passing one; the derivation is this
+section's; and the list reads its page and the facts of the page's ids in one read-only transaction
+at repeatable read, two queries between its BEGIN and COMMIT whatever the page's size, never a
+status read per row. It stores nothing, and who may list which sessions is unchanged. The web shows
+it on every row of the list (§12.2 item 1, Step 319).
 
 **The derivation.** `session.DeriveActivity` is a pure function over one snapshot: how many of the
 session's turns are in each state, whether a completed turn's push and pull request are still under
@@ -13703,6 +13717,6 @@ on Slack and Linear (307) and the links (308) depend on neither. Step 309's draw
 comes before the three web rows (310 to 312). The question lands dark behind
 `NARVI_SESSION_QUESTIONS_ENABLED`, and Step 311 turns it on only after Steps 304 to 306, so every
 surface that reports it does so from the first open question. Amended by Phase 28: Step 309 draws
-after Step 313, into the redrawn view; Step 310 waits on Step 315, Step 311 on Steps 314 and 315,
+after Step 313, into the redrawn view; Step 310 waits on Step 315, Step 311 on Steps 314, 315 and 319,
 and Step 312 on Step 314; and the rule that no Resume sends while a question is open (§49.2) joins
 Steps 304, 310 and 311.
