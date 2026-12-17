@@ -445,7 +445,17 @@ export function WorkflowRunsView({ sessionId }: { sessionId: string }) {
               )
             })}
 
-          {notice && <div className="banner banner-warn">{notice}</div>}
+          {notice && (
+            <div className="banner banner-warn">
+              <span className="overline warn">
+                <span className="smark" aria-hidden="true">
+                  !
+                </span>
+                needs review
+              </span>{' '}
+              {notice}
+            </div>
+          )}
         </div>
 
         {/*

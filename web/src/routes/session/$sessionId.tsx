@@ -173,11 +173,23 @@ function SessionTimelineBody({
     <>
       {model.errors.map((e) => (
         <div key={e.id} className="banner banner-crit">
+          <span className="overline crit">
+            <span className="smark" aria-hidden="true">
+              ✕
+            </span>
+            error
+          </span>{' '}
           {e.message}
         </div>
       ))}
       {model.warnings.map((w) => (
         <div key={w.id} className="banner banner-warn">
+          <span className="overline warn">
+            <span className="smark" aria-hidden="true">
+              !
+            </span>
+            warning
+          </span>{' '}
           {w.message}
         </div>
       ))}

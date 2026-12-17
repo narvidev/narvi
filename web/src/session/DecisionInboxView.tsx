@@ -247,7 +247,7 @@ function MergeButton({ item, canMerge, lead }: { item: DecisionInboxItem; canMer
   if (confirming) {
     return (
       <span className="btnrow" style={{ gap: 6, flex: 'none' }}>
-        <button type="button" className="btn primary" disabled={mutation.isPending} onClick={() => mutation.mutate()}>
+        <button type="button" className={lead ? 'btn primary' : 'btn'} disabled={mutation.isPending} onClick={() => mutation.mutate()}>
           {mutation.isPending ? 'Merging…' : 'Confirm merge'}
         </button>
         <button type="button" className="btn" disabled={mutation.isPending} onClick={() => setConfirming(false)}>

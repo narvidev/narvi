@@ -209,12 +209,15 @@ function FailureCard({ sessionId, turn }: { sessionId: string; turn: TurnNode })
   const outcome = turn.outcome
   if (!outcome || outcome.outcome === 'completed') return null
   const headline = (outcome.reason && OUTCOME_HEADLINE[outcome.reason]) || 'This turn did not complete'
+  // A cancelled turn was stopped, not failed: the neutral mark, a square, as
+  // the charts and a cancelled session's chip draw it (mockups decision 65).
+  const stopped = outcome.outcome === 'cancelled'
   return (
-    <div className="card failcard">
+    <div className={stopped ? 'card failcard stopped' : 'card failcard'}>
       <div className="fh">
-        <span className="overline crit">
+        <span className={stopped ? 'overline neutral' : 'overline crit'}>
           <span className="smark" aria-hidden="true">
-            ✕
+            {stopped ? '■' : '✕'}
           </span>
           turn {outcome.outcome}
         </span>

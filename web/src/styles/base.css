@@ -83,7 +83,10 @@ label:has(> input[type='checkbox']:disabled) {
 /* A native field no view styles (a bare textarea, input or select) takes
    the field level, ink words and a --line-strong edge, as the mockups'
    .inp does, rather than the browser's own grey; disabled, the dashed edge
-   and --muted words. Zero specificity: any class wins. */
+   and --muted words, at full opacity (the browser fades a disabled select).
+   Every selector here has zero specificity, :disabled included, so any
+   class wins whatever order this file and session.css load in; a class that
+   draws a native field carries its own :disabled rule (session.css). */
 :where(textarea, select, input:not([type='checkbox'], [type='file'], [type='hidden'])) {
   background-color: var(--field);
   color: var(--ink);
@@ -92,7 +95,8 @@ label:has(> input[type='checkbox']:disabled) {
 :where(textarea, input)::placeholder {
   color: var(--muted);
 }
-:where(textarea, select, input:not([type='checkbox'], [type='file'], [type='hidden'])):disabled {
+:where(textarea:disabled, select:disabled, input:disabled:not([type='checkbox'], [type='file'], [type='hidden'])) {
+  opacity: 1;
   color: var(--muted);
   background-color: transparent;
   border-style: dashed;

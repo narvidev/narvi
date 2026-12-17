@@ -66,7 +66,7 @@ import type { PlatformAnalytics, ReviewAnalytics } from '@narvi/contracts/rest-d
 import { getPlatformAnalytics, getRepoDigestScope, getReviewAnalytics } from '../api/endpoints'
 import { ApiError } from '../api/http'
 import { platformAnalyticsQueryKeys, repoAnalyticsQueryKeys, repoDigestScopeQueryKeys } from '../api/queryKeys'
-import { findingSourceBucketLabel } from './reviewFormat'
+import { findingSourceBucketLabel, findingStatusTone } from './reviewFormat'
 import { lookbackDaysLabel } from './settingsFormat'
 import { truncateForDisplay } from './textSafety'
 
@@ -149,6 +149,12 @@ function costBreakdownMissing(computed: boolean | undefined, costComputed: boole
  * lists every source with how many of its findings a maintainer rebutted
  * -- the per-source precision reading §26.5 names.
  */
+// outcomeColor is a finding status's color in the outcomes bar: the tone the
+// Code review screen gives the same status's chip (findingStatusTone), as the
+// mockups draw this chart -- open crit, a fix open or pending warn, a fix
+// merged or applied ok, rebutted neutral.
+const outcomeColor = (status: string) => `var(--${findingStatusTone(status)})`
+
 export function FindingOutcomesChart({ data }: { data: ReviewAnalytics }) {
   const outcomes = data.findingOutcomesComputed && data.findingOutcomes ? data.findingOutcomes : []
   const totalOutcomes = outcomes.reduce((sum, o) => sum + o.count, 0)
@@ -174,13 +180,13 @@ export function FindingOutcomesChart({ data }: { data: ReviewAnalytics }) {
         <>
           <div className="outcomebar" role="img" aria-label="Finding outcome distribution">
             {outcomes.map((o) => (
-              <i key={o.status} style={{ width: `${(o.count / Math.max(1, totalOutcomes)) * 100}%`, background: 'var(--muted)' }} title={`${STATUS_LABEL[o.status] ?? o.status} · ${o.count}`} />
+              <i key={o.status} style={{ width: `${(o.count / Math.max(1, totalOutcomes)) * 100}%`, background: outcomeColor(o.status) }} title={`${STATUS_LABEL[o.status] ?? o.status} · ${o.count}`} />
             ))}
           </div>
           <div className="olabels">
             {outcomes.map((o) => (
               <span key={o.status}>
-                <i style={{ background: 'var(--muted)' }} />
+                <i style={{ background: outcomeColor(o.status) }} />
                 {STATUS_LABEL[o.status] ?? o.status} {o.count}
               </span>
             ))}
