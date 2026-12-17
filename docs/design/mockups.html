@@ -243,7 +243,7 @@
                display:flex;flex-direction:column;gap:7px}
   .transitions li{font-family:var(--mono);font-size:10.5px;color:var(--muted);padding-left:12px;position:relative;font-variant-numeric:tabular-nums}
   .transitions li::before{content:"";position:absolute;left:-6.5px;top:4px;width:7px;height:7px;border-radius:50%;
-                          background:var(--faint);border:2px solid var(--ground)}
+                          background:var(--line-strong);border:2px solid var(--ground)}
   .transitions li.now::before{background:var(--ink)}
   .transitions li b{color:var(--ink);font-weight:600}
   .art{border:1px solid var(--line);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:5px}
@@ -268,6 +268,7 @@
   .snippet{margin:0 0 10px;padding:7px 9px;background:var(--ground);border:1px solid var(--line);border-radius:6px;font-family:var(--mono);
            font-size:11px;color:var(--ink);white-space:pre-wrap}
   /* a diff line is marked in its gutter, never tinted: a 3px bar and its sign in --ok (added) or --crit (removed) */
+  .snippet.diff{display:flex;flex-direction:column}
   .snippet .dl{display:block;margin:0 -9px;padding:0 9px}
   .snippet .dl.add{box-shadow:inset 3px 0 0 var(--ok)}
   .snippet .dl.del{box-shadow:inset 3px 0 0 var(--crit)}
@@ -370,9 +371,9 @@
   .seg.s-ok{background:var(--ok)}
   .seg.s-crit{background:var(--crit)}
   .seg.s-neu{background:var(--neutral)}
-  /* the series palette (decision 65): outcomes take their state's color, live work the spark, and anything else
-     the kit's steel, --muted then --line-strong; a chart never uses the accent */
-  .seg.s-live{background:var(--spark)}
+  /* the series palette (decision 65): an outcome or a state takes its state's color, anything else the kit's steel,
+     --muted then --line-strong; a chart never uses the accent, nor the spark, which marks a turn running now */
+  .seg.s-warn{background:var(--warn)}
   .seg.s-new{background:var(--line-strong)}
   .col .seg:not(:first-child){border-radius:3px}
   .xlab{display:flex;gap:10px;margin-top:6px}
@@ -410,7 +411,7 @@
   .ordiv::before,.ordiv::after{content:"";flex:1;height:1px;background:var(--line)}
   .ssobtn{border:1px solid var(--line-strong);background:var(--field);border-radius:8px;padding:9px;
           font-size:12.5px;font-weight:600;color:var(--ink);cursor:pointer}
-  .linknote{border:1px dashed var(--line-strong);border-radius:8px;padding:11px 13px;display:flex;
+  .linknote{border:1px solid var(--line);background:var(--surface);box-shadow:inset 3px 0 0 var(--neutral);border-radius:8px;padding:11px 13px;display:flex;
             flex-direction:column;gap:7px;text-align:left}
   .linknote .lt{font-weight:600;font-size:11.5px;display:flex;gap:7px;align-items:center}
   .idrow{display:flex;align-items:center;gap:7px;font-family:var(--mono);font-size:10.5px;color:var(--muted)}
@@ -473,6 +474,9 @@
   .wfedges path.e-blocked{stroke:var(--crit);stroke-dasharray:2 4}
 
   /* the nodes float over the canvas: level 2 with the shadow */
+  /* on the raised level --line is 1.07:1 in dark: an edge or rule that sets something apart there takes --faint */
+  :is(.dialog,.authcard,.wfnode,.approvalbar) :is(.chip,.nmodel,.facts,.linknote,.withheld,.notav):not(.preview *){border-color:var(--faint)}
+  .authcard .ordiv::before,.authcard .ordiv::after{background:var(--faint)}
   .wfnode{position:absolute;width:168px;background:var(--surface-2);border:1.5px solid var(--line-strong);
           border-radius:10px;box-shadow:var(--shadow);padding:11px 12px;display:flex;flex-direction:column;gap:6px}
   .wfnode.selected{border-color:var(--accent);
@@ -506,6 +510,7 @@
                  color:var(--muted)}
   .wffield.row{flex-direction:row;gap:16px;align-items:center;flex-wrap:wrap}
   .wffield .sel{width:fit-content}
+  .wffield .snippet{background:var(--field);border-color:var(--line-strong)}
 
   /* app shell */
   .apphead{display:flex;align-items:center;gap:16px;padding:10px 18px;border-bottom:1px solid var(--line);
@@ -541,18 +546,20 @@
   .inp{display:inline-flex;align-items:center;border:1px solid var(--line-strong);border-radius:6px;padding:3px 9px;
        font-family:var(--mono);font-size:11.5px;color:var(--ink);background:var(--field);min-width:0}
   .inp.empty{color:var(--muted)}
-  .inp.off,.sel.off{color:var(--muted);background:transparent;border-style:dashed;cursor:default}
-  .sel.off:hover{border-color:var(--line-strong);box-shadow:none}
+  /* .dis is the one class for disabled, on every control; an unchecked box is only an empty box */
+  .inp.dis,.sel.dis{color:var(--muted);background:transparent;border-style:dashed;cursor:default}
+  .sel.dis:hover{border-color:var(--line-strong);box-shadow:none}
   .inp.area{display:block;white-space:pre-wrap;width:100%;padding:6px 9px}
   .cb{display:flex;align-items:center;gap:8px;font-size:12px;padding:3px 0}
   .cb i{width:13px;height:13px;border:1.5px solid var(--line-strong);border-radius:3px;flex:none;display:inline-flex;
         align-items:center;justify-content:center;font-style:normal;font-size:9px;font-weight:700;color:var(--on-accent)}
   .cb i.on{background:var(--accent);border-color:var(--accent)}
-  .cb.off{color:var(--muted)}
-  .cb.off i{border-style:dashed}
-  .cb.off i.on{background:transparent;border-color:var(--line-strong);color:var(--muted)}
+  .cb.dis{color:var(--muted)}
+  .cb.dis i{border-style:dashed}
+  .cb.dis i.on{background:transparent;border-color:var(--line-strong);color:var(--muted)}
   .cbs{display:flex;flex-wrap:wrap;gap:2px 16px}
-  .notav{margin:0;padding:8px 11px;border:1px dashed var(--line-strong);border-radius:7px;color:var(--muted);font-size:12px}
+  /* a note is a level-1 card with the neutral inset bar, never a dashed box: dashed means disabled */
+  .notav{margin:0;padding:8px 11px;border:1px solid var(--line);background:var(--surface);box-shadow:inset 3px 0 0 var(--neutral);border-radius:7px;color:var(--muted);font-size:12px}
   .cards2{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
   @media (max-width:980px){.cards2{grid-template-columns:1fr}}
   .sectable .num{font-family:var(--mono);font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -561,8 +568,9 @@
   .fieldrow>label{font-family:var(--mono);font-size:10.5px;color:var(--muted);min-width:180px}
 
   /* session sharing */
-  /* a scrim dims the page below it in both themes; the dialog over it floats at level 2 */
-  .scrim{flex:1;padding:22px 20px;background:color-mix(in srgb,var(--ground) 75%,#000)}
+  /* the veil is the page with 7% of its own ink: darker than the page in light, and in dark, where nothing reads
+     darker than the kit's darkest color, a haze just above it; always below the dialog floating at level 2 */
+  .scrim{flex:1;padding:22px 20px;background:color-mix(in srgb,var(--ground) 93%,var(--ink))}
   .dialog{background:var(--surface-2);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);
           padding:16px 18px;display:flex;flex-direction:column;gap:10px}
   .dialog .dlg-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -599,7 +607,7 @@
   .sharebody{max-width:780px;width:100%;margin:0 auto;padding:22px 18px 28px;display:flex;flex-direction:column;gap:12px}
   .sharetitle{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   .sharetitle b{font-size:16px;font-weight:600}
-  .withheld{display:flex;align-items:flex-start;gap:8px;padding:9px 12px;border:1px dashed var(--line-strong);border-radius:8px;
+  .withheld{display:flex;align-items:flex-start;gap:8px;padding:9px 12px;border:1px solid var(--line);background:var(--surface);box-shadow:inset 3px 0 0 var(--neutral);border-radius:8px;
             color:var(--muted);font-size:12px}
   .gone{display:flex;align-items:center;justify-content:center;padding:40px 24px 48px;background:var(--ground)}
   .gone .authcard{width:420px}
@@ -1736,7 +1744,8 @@
             <span class="loc">internal/webhooks/verify.go:41</span>
             <p><code>==</code> on the HMAC digest leaks timing. Failure scenario: an attacker measures response
             times to forge a valid signature byte by byte. Use <code>hmac.Equal</code>.</p>
-            <pre class="snippet"><span class="dl del"><b>-</b>	if sig == expected {</span><span class="dl add"><b>+</b>	if hmac.Equal([]byte(sig), []byte(expected)) {</span></pre>
+            <pre class="snippet diff"><span class="dl del"><b>-</b>	if sig == expected {</span>
+<span class="dl add"><b>+</b>	if hmac.Equal([]byte(sig), []byte(expected)) {</span></pre>
             <div class="btnrow">
               <button class="btn primary">Apply suggestion</button>
               <button class="btn">Dismiss with rebuttal</button>
@@ -1749,9 +1758,11 @@
               <span class="chip crit"><span class="dot"></span>open</span></div>
             <span class="loc">internal/webhooks/verify.go:58</span>
             <p>Timestamp tolerance accepts any past value. Bound it (±5 min) to close replay of captured payloads.</p>
-            <pre class="snippet"><span class="dl add"><b>+</b>	if now.Sub(ts) &gt; 5*time.Minute || ts.Sub(now) &gt; 5*time.Minute {</span><span class="dl add"><b>+</b>		return errStaleTimestamp</span><span class="dl add"><b>+</b>	}</span></pre>
+            <pre class="snippet diff"><span class="dl add"><b>+</b>	if now.Sub(ts) &gt; 5*time.Minute || ts.Sub(now) &gt; 5*time.Minute {</span>
+<span class="dl add"><b>+</b>		return errStaleTimestamp</span>
+<span class="dl add"><b>+</b>	}</span></pre>
             <div class="btnrow">
-              <button class="btn primary">Apply suggestion</button>
+              <button class="btn">Apply suggestion</button>
               <button class="btn">Dismiss with rebuttal</button>
             </div>
           </div>
@@ -2037,7 +2048,7 @@
           <div class="fieldrow"><label>Runtime <span class="mk" title="Decision 51">51</span></label>
             <span class="sel" title="opencode (default) · pi">opencode (default) ▾</span></div>
           <div class="fieldrow"><label style="font-style:italic">as anyone else sees it</label>
-            <span class="sel off">opencode (default)</span>
+            <span class="sel dis">opencode (default)</span>
             <span style="color:var(--muted);font-size:11.5px;font-style:italic">and as an admin sees it on a deployment that offers one runtime</span></div>
           <div class="fieldrow"><label>Model <span class="mk" title="Decision 62">62</span></label>
             <span class="sel" title="the runtime's default · the catalogue's models · on pi, the models added in Settings and active">the runtime's default ▾</span>
@@ -2367,9 +2378,9 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           <table class="sectable">
             <thead><tr><th>Name</th><th>Scope</th><th>Value</th></tr></thead>
             <tbody>
-              <tr><td>AWS_ROLE_ARN</td><td><span class="chip neutral">environment · 9c41d2e7</span></td>
+              <tr><td>AWS_ROLE_ARN</td><td><span class="chip neutral"><span class="dot"></span>environment · 9c41d2e7</span></td>
                   <td class="masked">••••••••</td></tr>
-              <tr><td>DATABASE_URL</td><td><span class="chip neutral">environment · 9c41d2e7</span></td>
+              <tr><td>DATABASE_URL</td><td><span class="chip neutral"><span class="dot"></span>environment · 9c41d2e7</span></td>
                   <td class="masked">••••••••</td></tr>
             </tbody>
           </table>
@@ -2467,7 +2478,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
               <div class="meta" style="margin-top:2px">Linear webhooks and installation, and the updates Narvi posts in Linear</div></div>
             <div style="flex-basis:100%;display:flex;flex-direction:column;gap:6px;margin-top:6px">
               <span style="color:var(--muted);font-size:12px">Clearing turns Linear ingress back on.</span>
-              <div class="btnrow"><button class="btn primary" style="padding:2px 9px;font-size:11px">Confirm clear</button><button class="btn" style="padding:2px 9px;font-size:11px">Cancel</button></div>
+              <div class="btnrow"><button class="btn" style="padding:2px 9px;font-size:11px">Confirm clear</button><button class="btn" style="padding:2px 9px;font-size:11px">Cancel</button></div>
             </div>
           </div>
           <div class="tplrow">
@@ -2644,7 +2655,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
                   <td><span class="chip ok"><span class="dot"></span>active</span></td>
                   <td class="num"><div style="white-space:nowrap">passed · pi 1.8.0</div><div style="white-space:nowrap">2 h ago · <a href="#" onclick="return false" style="color:var(--accent);font-weight:600;text-decoration:none">session →</a></div></td></tr>
               <tr><td style="white-space:nowrap">anthropic/claude-next-2<div class="idline">200,000 tokens · revision 1</div>
-                    <div class="btnrow" style="margin-top:6px;gap:4px"><button class="btn primary" style="padding:2px 9px;font-size:11px">Confirm prices</button> <button class="btn" style="padding:2px 9px;font-size:11px">Edit</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Retire</button></div></td>
+                    <div class="btnrow" style="margin-top:6px;gap:4px"><button class="btn" style="padding:2px 9px;font-size:11px">Confirm prices</button> <button class="btn" style="padding:2px 9px;font-size:11px">Edit</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Retire</button></div></td>
                   <td class="num">low · <b>medium</b> · high · max</td>
                   <td class="num"><div style="white-space:nowrap"><span style="color:var(--warn)">in $3,000.00</span> · out $15.00</div><div style="white-space:nowrap">cache read $0.30</div><div style="white-space:nowrap">cache write $3.75</div></td>
                   <td><span class="chip warn"><span class="dot"></span>awaiting confirmation</span>
@@ -2692,7 +2703,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
             <span style="color:var(--muted);font-size:11.5px">the provider's id, no prefix: a turn names it anthropic/claude-next-2</span></div>
           <div class="fieldrow"><label>Name (optional)</label><span class="inp empty">Claude Next 2</span></div>
           <div class="fieldrow"><label>Efforts, in pi's order</label>
-            <span class="cbs"><span class="cb off"><i></i>off</span><span class="cb off"><i></i>minimal</span><span class="cb"><i class="on">✓</i>low</span><span class="cb"><i class="on">✓</i>medium</span><span class="cb"><i class="on">✓</i>high</span><span class="cb off"><i></i>xhigh</span><span class="cb"><i class="on">✓</i>max</span></span></div>
+            <span class="cbs"><span class="cb"><i></i>off</span><span class="cb"><i></i>minimal</span><span class="cb"><i class="on">✓</i>low</span><span class="cb"><i class="on">✓</i>medium</span><span class="cb"><i class="on">✓</i>high</span><span class="cb"><i></i>xhigh</span><span class="cb"><i class="on">✓</i>max</span></span></div>
           <div class="fieldrow"><label>Default effort</label><span class="sel">medium ▾</span></div>
           <div class="fieldrow"><label>Context window (tokens)</label><span class="inp">200000</span>
             <span style="color:var(--muted);font-size:11.5px">from 1,024 to 10,000,000</span></div>
@@ -2745,14 +2756,14 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           <div class="panel">
             <h4>Merge &amp; risk policy</h4>
             <p class="ph">Both settings change what happens automatically on this repository's own pull requests, so both are admin-only and are saved together.</p>
-            <label class="cb off"><i class="on">✓</i>Block merge when a review verdict comes back high risk</label>
-            <label class="cb off"><i></i>Let coverage/doc-drift findings open their own auto-fix follow-up pull request</label>
+            <label class="cb dis"><i class="on">✓</i>Block merge when a review verdict comes back high risk</label>
+            <label class="cb dis"><i></i>Let coverage/doc-drift findings open their own auto-fix follow-up pull request</label>
             <p class="ph" style="margin:8px 0 0">Admin only. Your role can see these values but not change them here, enforced by the server, not merely hidden on this screen.</p>
           </div>
           <div class="panel">
             <h4>Auto-merge</h4>
             <p class="ph">A human has since disagreed with the automated verdict on 4.2% of this repository's own auto-approved pull requests, over 48 recorded outcomes: weigh this before arming the toggle below.</p>
-            <label class="cb off"><i></i>Merge an auto-approved pull request unattended, instead of waiting for a 1-click human confirm</label>
+            <label class="cb dis"><i></i>Merge an auto-approved pull request unattended, instead of waiting for a 1-click human confirm</label>
             <p class="ph" style="margin:8px 0 0">Admin only. Your role can see these values but not change them here, enforced by the server, not merely hidden on this screen.</p>
           </div>
         </div>
@@ -2770,28 +2781,28 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           <div class="panel">
             <h4>Auto-retrigger review on new commits</h4>
             <p class="ph">Once armed, a new commit pushed to a pull request with an existing review session enqueues a fresh review turn automatically, after a short quiet period, instead of waiting for a manual re-trigger. This never auto-approves anything on its own.</p>
-            <label class="cb off"><i class="on">✓</i>Automatically re-review on new commits</label>
+            <label class="cb dis"><i class="on">✓</i>Automatically re-review on new commits</label>
             <p class="ph" style="margin:8px 0 0">Admin only. Your role can see these values but not change them here, enforced by the server, not merely hidden on this screen.</p>
           </div>
           <div class="panel">
             <h4>Description autofix</h4>
             <p class="ph">Once armed, a Narvi-authored pull request whose description is flagged as drifted or misleading may have its body automatically rewritten (the original is preserved, collapsed). Only ever applies to Narvi-authored pull requests: a human-authored one only ever gets a rendered suggestion, never a write.</p>
-            <label class="cb off"><i></i>Automatically rewrite a drifted or misleading description</label>
+            <label class="cb dis"><i></i>Automatically rewrite a drifted or misleading description</label>
             <p class="ph" style="margin:8px 0 0">Admin only. Your role can see these values but not change them here, enforced by the server, not merely hidden on this screen.</p>
           </div>
           <div class="panel">
             <h4>Review depth routing</h4>
             <p class="ph">Which review model/effort tier, and how much an automated review is allowed to cost, a pull request on this repository gets routed to.</p>
-            <span class="sel off">auto (routes each review by its own signals)</span>
+            <span class="sel dis">auto (routes each review by its own signals)</span>
             <p style="margin:8px 0 4px;color:var(--muted);font-size:11.5px">Additional deep-routing path patterns, one per line, layered on top of the engine's own fixed sensitive-path set, never replacing it</p>
-            <span class="inp area off">internal/payroll/**</span>
+            <span class="inp area dis">internal/payroll/**</span>
             <p class="ph" style="margin:8px 0 0">Admin only. Your role can see these values but not change them here, enforced by the server, not merely hidden on this screen.</p>
           </div>
           <div class="panel">
             <h4>Review cost budget</h4>
             <p class="ph">A per-review spending ceiling, checked before each optional pass (fact-check, counter-review), never the primary pass a verdict depends on, and never the architecture recap, which always runs regardless of cost.</p>
-            <div class="fieldrow"><label>Light path, in USD</label><span class="inp off" style="width:190px">engine default ($0.50)</span></div>
-            <div class="fieldrow"><label>Deep path, in USD</label><span class="inp off" style="width:190px">8</span></div>
+            <div class="fieldrow"><label>Light path, in USD</label><span class="inp dis" style="width:190px">engine default ($0.50)</span></div>
+            <div class="fieldrow"><label>Deep path, in USD</label><span class="inp dis" style="width:190px">8</span></div>
             <p class="ph" style="margin:8px 0 0">Admin only. Your role can see these values but not change them here, enforced by the server, not merely hidden on this screen.</p>
           </div>
         </div>
@@ -2850,7 +2861,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
                 <span><i style="background:var(--ok)"></i>completed</span>
                 <span><i style="background:var(--crit)"></i>failed</span>
                 <span><i style="background:var(--neutral)"></i>cancelled</span>
-                <span><i style="background:var(--spark)"></i>active</span>
+                <span><i style="background:var(--warn)"></i>active</span>
                 <span><i style="background:var(--line-strong)"></i>created</span>
               </div>
               <div class="cols" role="img" aria-label="Stacked daily sessions, mostly completed, failures rare">
@@ -2860,7 +2871,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
                 <div class="col" title="07-12 · 38 completed · 2 failed · 2 cancelled"><div class="seg s-ok" style="height:114px"></div><div class="seg s-crit" style="height:6px"></div><div class="seg s-neu" style="height:6px"></div></div>
                 <div class="col" title="07-13 · 9 completed"><div class="seg s-ok" style="height:27px"></div></div>
                 <div class="col" title="07-14 · 7 completed · 1 failed"><div class="seg s-ok" style="height:21px"></div><div class="seg s-crit" style="height:3px"></div></div>
-                <div class="col" title="07-15 · 37 completed · 2 failed · 1 cancelled · 3 active · 1 created"><div class="seg s-ok" style="height:111px"></div><div class="seg s-crit" style="height:6px"></div><div class="seg s-neu" style="height:3px"></div><div class="seg s-live" style="height:9px"></div><div class="seg s-new" style="height:3px"></div></div>
+                <div class="col" title="07-15 · 37 completed · 2 failed · 1 cancelled · 3 active · 1 created"><div class="seg s-ok" style="height:111px"></div><div class="seg s-crit" style="height:6px"></div><div class="seg s-neu" style="height:3px"></div><div class="seg s-warn" style="height:9px"></div><div class="seg s-new" style="height:3px"></div></div>
               </div>
               <div class="xlab"><span>07-09</span><span>07-10</span><span>07-11</span><span>07-12</span><span>07-13</span><span>07-14</span><span>07-15</span></div>
             </div>
@@ -3141,22 +3152,31 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         the space around content), the column and its cards, and the raised panel, for what floats and for the approval
         actions, with a line on top and the one shadow. Higher is lighter in dark and whiter in light. Text has two colors,
         ink and <code>--muted</code>: hierarchy below comes from size, weight and capitals, and <code>--faint</code> only draws
-        dots and rules. A control's edge is <code>--line-strong</code>, 3:1 or more on every level.</p>
-        <p style="margin-top:8px">One accent, the spark (decision 42): it fills one control per area, the primary action, and
-        marks links, focus, the selected tab or segment and a hovered edge, nothing else, so a list's rows take secondary
-        buttons and the numbered markers here are neutral. <code>--spark</code> means live, and only live. A state is never a
-        tinted fill: a chip, tag or counter is transparent on a <code>--line</code> edge, its words and its mark in the
-        state's color; a failed card, a flagged row or a notice carries a 3px inset bar; a state card names its state in a
-        mono-caps overline after its ring mark. Every state keeps its words, so it reads without color. The palette it
-        replaces drew three near-identical dark blues and told states by tinted blocks: neither the levels nor a state read
-        at a glance.</p>
-        <p style="margin-top:8px">Taken here: a recessed area (a code block, a well) drops to the page level in both themes,
-        never to the field, whose white would raise it in light, and a table header takes no fill. Disabled is
-        <code>--muted</code> words on a dashed <code>--line-strong</code> edge with no fill: it keeps 3:1 and stays visible
-        (decision 47), and the dash says it cannot be used. A diff line is marked in its gutter, a 3px bar and its sign in
-        ok or crit with the code in ink: no tinted line, so no exception. A chart takes the state's color for an outcome,
-        the spark for live work and the kit's steel for the rest, never the accent. In a list, live is the spark's dot
-        alone, with no halo: one glow per screen, kept for the raised panel's state mark.</p></div>
+        rules and marks. A control's edge is <code>--line-strong</code>, 3:1 or more on every level. On the raised level
+        <code>--line</code> is 1.07:1 in dark, so an edge or rule that sets something apart there takes <code>--faint</code>,
+        2.85:1 dark and 2.77:1 light. The veil behind a dialog is the page with 7% of its own ink: darker than the page in
+        light, and in dark, where nothing reads darker than the kit's darkest color, a haze just above it, always below the
+        dialog.</p>
+        <p style="margin-top:8px">One accent, the spark (decision 42). It fills the primary action, a checked box and an
+        active toggle, and colors links, focus, the selected tab or segment, a hovered edge and the running chip's words,
+        since the light spark is too faint for text; nothing else, so the numbered markers here are neutral. One filled
+        button per area: in a list or a table the rows take secondary buttons, and only the list's first item, the top of
+        its queue, may carry its action filled. <code>--spark</code> marks a turn running now, and only that: the running
+        chip's dot, a running tool call, the streaming caret. A boot, a model waiting on its probe and an active session in
+        a chart are in progress, not a running turn, and keep their state's color. A state is never a tinted fill: a chip,
+        tag or counter is transparent on a <code>--line</code> edge, its words and its mark in the state's color; a failed
+        card, a flagged row and a note carry a 3px inset bar, a note being a card on the column's level; a state card names
+        its state in a mono-caps overline after its ring mark. Every state keeps its words, so it reads without color. The
+        palette it replaces drew three near-identical dark blues and told states by tinted blocks: neither the levels nor a
+        state read at a glance.</p>
+        <p style="margin-top:8px">Taken here: a recessed area (a code block, a well, inline code) drops to the page level in
+        both themes, never to the field, whose white would raise it in light, so it only ever sits on a higher level; a
+        table header takes no fill. Disabled, and nothing else, is dashed: <code>--muted</code> words on a dashed
+        <code>--line-strong</code> edge with no fill, one class for every control, while an unchecked box is just an empty
+        box; the edge keeps 3:1, so the control stays visible (decision 47). A diff line is marked in its gutter, a 3px bar
+        and its sign in ok or crit with the code in ink: no tinted line, so no exception. A chart takes each outcome's or
+        state's color and the kit's steel for anything else, never the accent or the spark. In a list, a running turn is
+        the spark's dot alone, with no halo: one glow per screen, kept for the raised panel's state mark.</p></div>
     </div>
 
     <h2>Every screen</h2>
