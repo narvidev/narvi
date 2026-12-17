@@ -594,10 +594,17 @@ func PostReviewVerdict(
 		// existed did not, and only its findings may arrive without one
 		// (reviewpost.ErrInvalidFindingSource) -- read from the turn the
 		// request was attributed to, never from the payload, like
-		// reviewDepth.
+		// reviewDepth. The severity-rubric version (§26.1) is read the same
+		// way: a turn rendered before the rubric publishes its findings at
+		// version 0, whose low severities keep blocking.
+		severityRubric := 0
+		if dispatchedTurn.Prompt != nil {
+			severityRubric = review.PromptSeverityRubricVersion(*dispatchedTurn.Prompt)
+		}
 		input := verdictwire.ToVerdictInput(req, verdictwire.ServerFacts{
 			ReviewDepth:      reviewDepth,
 			SourceInstructed: dispatchedTurn.Prompt != nil && review.PromptInstructsFindingSource(*dispatchedTurn.Prompt),
+			SeverityRubric:   severityRubric,
 		})
 
 		// (§26.4/§7.1, extended by §26.6's amendment): post-hoc sub-task
@@ -872,6 +879,11 @@ func PostReviewVerdict(
 				ReportedSource: nonEmptyColumn(string(f.Source)),
 				AdditionCheck:  nonEmptyColumn(string(f.AdditionCheck)),
 				LiveReported:   !deliveredShadow,
+				// §26.1: the rubric this publication was rated under,
+				// and whether it rates the finding blocking under it
+				// (ORed in by the upsert, never cleared: sticky).
+				SeverityRubric: int32(input.SeverityRubric),
+				RubricBlocking: reviewpost.RatedBlockingUnderRubric(f.Severity, input.SeverityRubric),
 			}); upsertErr != nil {
 				logger.Error("httpapi: review-verdict: upsert review finding failed", "error", upsertErr)
 				writeError(w, http.StatusInternalServerError, "internal error")

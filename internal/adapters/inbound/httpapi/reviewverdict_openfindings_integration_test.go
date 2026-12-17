@@ -315,6 +315,101 @@ func TestPostReviewVerdict_HighCoverageFindingStillBlocks(t *testing.T) {
 	}
 }
 
+// seedRubricHeadTurn is seedHeadTurn for a turn whose stored prompt is the
+// current review instruction, so it carries the severity rubric
+// (review.PromptSeverityRubricVersion reads it back as rubric-rated).
+func seedRubricHeadTurn(ctx context.Context, t *testing.T, rig testRig, sessionID pgtype.UUID, headSHA string) {
+	t.Helper()
+	turn := seedHeadTurn(ctx, t, rig, sessionID, headSHA, autoapproval.CurrentPolicyVersion)
+	prompt := review.RenderTurnPrompt("Review this pull request.", review.PreFetchedContext{HeadSHA: headSHA})
+	if review.PromptSeverityRubricVersion(prompt) != review.SeverityRubricVersion {
+		t.Fatal("the current review instruction does not read back as rubric-rated")
+	}
+	if _, err := rig.pool.Exec(ctx, `UPDATE turns SET prompt = $1 WHERE id = $2`, prompt, turn.ID); err != nil {
+		t.Fatalf("store the turn's prompt: %v", err)
+	}
+}
+
+// latestVerdictOutboxBody is the comment body of the github_verdict outbox
+// row this session enqueued last. The outbox's id is a random UUID, so a
+// session that posts more than one verdict is read by created_at, each post
+// committing its own transaction.
+func latestVerdictOutboxBody(ctx context.Context, t *testing.T, rig testRig, sessionID pgtype.UUID) string {
+	t.Helper()
+	var raw []byte
+	if err := rig.pool.QueryRow(ctx, `SELECT payload FROM outbox WHERE session_id = $1 AND kind = $2 ORDER BY created_at DESC LIMIT 1`, sessionID, string(ports.NotificationKindGitHubVerdict)).Scan(&raw); err != nil {
+		t.Fatalf("query the latest verdict outbox row: %v", err)
+	}
+	var payload githubapi.VerdictPayload
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("unmarshal verdict outbox payload: %v", err)
+	}
+	return payload.Body
+}
+
+// TestPostReviewVerdict_RubricRatedLowIsOptional is the low half of the
+// severity rubric at the endpoint (§26.1): a turn whose prompt carried the
+// rubric publishes its findings at rubric version 1. A low finding it
+// reports is optional: the verdict is auto, the comment marks the finding
+// optional and not counted. Re-reported high, the same finding blocks and
+// the row records that a rubric-rated publication rated it blocking;
+// re-reported low again, it still blocks (sticky). A turn rendered before
+// the rubric is TestPostReviewVerdict_ReReportTakesLatestSeverity's: its
+// low finding blocks.
+func TestPostReviewVerdict_RubricRatedLowIsOptional(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	const prNumber = 2343
+	repoFullName := "acme/rubric-low"
+	session := setupReviewSessionWithSandbox(ctx, t, rig, repoFullName, prNumber)
+	seedRubricHeadTurn(ctx, t, rig, session.ID, "sha-rubric-low")
+	hash := reviewpost.ComputeFindingIdentity(nil, "internal/queue/queue.go", "Name the shutdown timeout.")
+	post := func(severity string) restdtos.PostReviewVerdictResponse {
+		t.Helper()
+		body := openFindingsVerdictJSON("low", "["+findingJSON(severity, "internal/queue/queue.go", "Name the shutdown timeout.")+"]", "")
+		status, resp := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", testDispatchMessageID, body)
+		if status != http.StatusCreated {
+			t.Fatalf("post at %s: status = %d, want %d", severity, status, http.StatusCreated)
+		}
+		return resp
+	}
+	stored := func() sqlcgen.ReviewFinding {
+		t.Helper()
+		row, err := narvipg.NewReviewFindingStore(rig.pool).Get(ctx, repoFullName, prNumber, hash)
+		if err != nil {
+			t.Fatalf("read the finding: %v", err)
+		}
+		return row
+	}
+
+	if resp := post("low"); resp.Shippable != restdtos.PostReviewVerdictResponseShippableAuto || resp.SyncedLabel != reviewpost.LabelLowRisk {
+		t.Errorf("a rubric-rated low: Shippable = %q, SyncedLabel = %q; want auto, %q", resp.Shippable, resp.SyncedLabel, reviewpost.LabelLowRisk)
+	}
+	if row := stored(); row.SeverityRubric != 1 || row.RubricBlocking {
+		t.Errorf("after the low: rubric %d, blocking %v; want 1, false", row.SeverityRubric, row.RubricBlocking)
+	}
+	if body := latestVerdictOutboxBody(ctx, t, rig, session.ID); !strings.Contains(body, "- [general/low] `internal/queue/queue.go`: Name the shutdown timeout. _(optional; not counted)_\n") {
+		t.Errorf("the comment does not mark the low finding optional:\n%s", body)
+	}
+
+	if resp := post("high"); resp.Shippable != restdtos.PostReviewVerdictResponseShippableNeedsHuman {
+		t.Errorf("re-reported high: Shippable = %q, want needs_human", resp.Shippable)
+	}
+	if row := stored(); row.SeverityRubric != 1 || !row.RubricBlocking {
+		t.Errorf("after the high: rubric %d, blocking %v; want 1, true", row.SeverityRubric, row.RubricBlocking)
+	}
+
+	if resp := post("low"); resp.Shippable != restdtos.PostReviewVerdictResponseShippableNeedsHuman {
+		t.Errorf("re-reported low after high: Shippable = %q, want needs_human (blocking is sticky)", resp.Shippable)
+	}
+	if row := stored(); row.Severity != "low" || !row.RubricBlocking {
+		t.Errorf("after the low again: severity %q, blocking %v; want low, true kept", row.Severity, row.RubricBlocking)
+	}
+	if body := latestVerdictOutboxBody(ctx, t, rig, session.ID); !strings.Contains(body, "    - open findings `1 low` (needs_human)\n") {
+		t.Errorf("the sticky low is not counted in the open-findings blocker:\n%s", body)
+	}
+}
+
 // TestPostReviewVerdict_RebuttedReReportNotCounted proves a re-reported
 // finding a maintainer rebutted earlier stays rebutted (the upsert keeps
 // its status) and is not counted: the verdict is auto, its risk is the

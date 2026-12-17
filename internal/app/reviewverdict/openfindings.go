@@ -50,7 +50,10 @@ func CountOpenFindings(ctx context.Context, store FindingsReader, repoFullName s
 // in order. A NULL column reads as its zero value: no sentinel kind, no
 // line, no suggested fix, no source recorded, no addition check, never
 // reported by a live verdict (live_seen_at, display only) -- the same
-// readings the verdict comment and the inbox already give those rows.
+// readings the verdict comment and the inbox already give those rows. The
+// severity-rubric version and the sticky rubric_blocking flag (§26.1) are
+// read as stored; a row written before migrations/000204 reads 0 and false,
+// rated before the rubric.
 func StoredFindingsFromRows(rows []sqlcgen.ReviewFinding) []reviewpost.StoredFinding {
 	out := make([]reviewpost.StoredFinding, 0, len(rows))
 	for _, r := range rows {
@@ -75,7 +78,13 @@ func StoredFindingsFromRows(rows []sqlcgen.ReviewFinding) []reviewpost.StoredFin
 		if r.AdditionCheck != nil {
 			f.AdditionCheck = reviewpost.AdditionCheck(*r.AdditionCheck)
 		}
-		out = append(out, reviewpost.StoredFinding{Finding: f, Status: reviewpost.FindingStatus(r.Status), LiveReported: r.LiveSeenAt.Valid})
+		out = append(out, reviewpost.StoredFinding{
+			Finding:        f,
+			Status:         reviewpost.FindingStatus(r.Status),
+			LiveReported:   r.LiveSeenAt.Valid,
+			SeverityRubric: int(r.SeverityRubric),
+			RubricBlocking: r.RubricBlocking,
+		})
 	}
 	return out
 }

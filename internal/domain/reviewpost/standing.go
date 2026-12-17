@@ -48,6 +48,18 @@ const (
 // severity means nothing stable, so it keeps blocking.
 const rubricRatedFrom = 1
 
+// RatedBlockingUnderRubric reports whether one publication of a finding --
+// at severity, by a turn whose prompt carried severity-rubric version
+// rubric -- rates it blocking under the rubric: rated under it, and at any
+// severity but low (an unrecognized one included, as the tally counts it
+// high). The verdict endpoint ORs it into review_findings.rubric_blocking
+// and never clears it, which is what makes blocking sticky
+// (StoredFinding.RubricBlocking): a later publication rating the same
+// finding low does not release it.
+func RatedBlockingUnderRubric(severity review.RiskLevel, rubric int) bool {
+	return rubric >= rubricRatedFrom && severity != review.RiskLevelLow
+}
+
 // Standing decides what f holds. The order is the precedence:
 //
 //   - resolved, when its status no longer blocks merge, whatever else it

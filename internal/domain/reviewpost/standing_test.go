@@ -128,3 +128,30 @@ func TestStanding_Precedence(t *testing.T) {
 		})
 	}
 }
+
+// TestRatedBlockingUnderRubric pins what one publication contributes to the
+// sticky flag (§26.1): only a publication rated under the rubric, at any
+// severity but low (an unrecognized one included), rates a finding
+// blocking; a publication before the rubric never does.
+func TestRatedBlockingUnderRubric(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		severity review.RiskLevel
+		rubric   int
+		want     bool
+	}{
+		{review.RiskLevelLow, 1, false},
+		{review.RiskLevelMedium, 1, true},
+		{review.RiskLevelHigh, 1, true},
+		{"critical", 1, true},
+		{review.RiskLevelHigh, 2, true},
+		{review.RiskLevelLow, 2, false},
+		{review.RiskLevelHigh, 0, false},
+		{review.RiskLevelMedium, 0, false},
+		{review.RiskLevelLow, 0, false},
+	} {
+		if got := reviewpost.RatedBlockingUnderRubric(tc.severity, tc.rubric); got != tc.want {
+			t.Errorf("RatedBlockingUnderRubric(%q, %d) = %v, want %v", tc.severity, tc.rubric, got, tc.want)
+		}
+	}
+}

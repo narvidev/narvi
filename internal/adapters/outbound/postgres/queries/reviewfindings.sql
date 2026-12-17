@@ -37,20 +37,32 @@
 -- is true, never cleared. It is display data only -- a live verdict's
 -- comment quotes a carried-over finding's text only when a live verdict
 -- reported it -- and no count, gate or status reads it.
+--
+-- severity_rubric and rubric_blocking (§26.1, migrations/000204):
+-- severity_rubric is the severity-rubric version of this, the latest,
+-- publication, like severity; rubric_blocking is ORed in and never cleared,
+-- so once a rubric-rated publication rated the finding above low, a later
+-- one rating it low does not release it (reviewpost.StoredFinding.Standing).
+-- A caller that names neither (a server-built finding) publishes at rubric
+-- 0 and leaves rubric_blocking as it was.
 INSERT INTO review_findings (
     repo_full_name, pr_number, identity_hash, sentinel_kind, severity,
     file_path, line, description, suggested_fix,
-    reported_source, addition_check, live_seen_at
+    reported_source, addition_check, live_seen_at,
+    severity_rubric, rubric_blocking
 )
 VALUES ($1, $2, $3, sqlc.narg('sentinel_kind'), $4, $5, sqlc.narg('line'), $6, sqlc.narg('suggested_fix'),
     sqlc.narg('reported_source'), sqlc.narg('addition_check'),
-    CASE WHEN sqlc.arg('live_reported')::bool THEN now() END)
+    CASE WHEN sqlc.arg('live_reported')::bool THEN now() END,
+    sqlc.arg('severity_rubric'), sqlc.arg('rubric_blocking'))
 ON CONFLICT (repo_full_name, pr_number, identity_hash)
 DO UPDATE SET last_seen_at = now(),
     severity = EXCLUDED.severity,
     reported_source = EXCLUDED.reported_source,
     addition_check = EXCLUDED.addition_check,
-    live_seen_at = COALESCE(EXCLUDED.live_seen_at, review_findings.live_seen_at)
+    live_seen_at = COALESCE(EXCLUDED.live_seen_at, review_findings.live_seen_at),
+    severity_rubric = EXCLUDED.severity_rubric,
+    rubric_blocking = review_findings.rubric_blocking OR EXCLUDED.rubric_blocking
 RETURNING *;
 
 -- name: GetReviewFinding :one

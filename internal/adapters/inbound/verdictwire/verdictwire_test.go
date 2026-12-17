@@ -76,6 +76,7 @@ func happyInput(facts verdictwire.ServerFacts) reviewpost.VerdictInput {
 		},
 		FactCheck:        reviewpost.FactCheckDone,
 		SourceInstructed: facts.SourceInstructed,
+		SeverityRubric:   facts.SeverityRubric,
 	}
 }
 
@@ -95,6 +96,12 @@ func TestToVerdictInput(t *testing.T) {
 			body:  happyBody,
 			facts: verdictwire.ServerFacts{ReviewDepth: reviewtriage.DepthLight, SourceInstructed: true},
 			want:  happyInput(verdictwire.ServerFacts{ReviewDepth: reviewtriage.DepthLight, SourceInstructed: true}),
+		},
+		{
+			name:  "happy path, light, prompt carried the severity rubric",
+			body:  happyBody,
+			facts: verdictwire.ServerFacts{ReviewDepth: reviewtriage.DepthLight, SourceInstructed: true, SeverityRubric: 1},
+			want:  happyInput(verdictwire.ServerFacts{ReviewDepth: reviewtriage.DepthLight, SourceInstructed: true, SeverityRubric: 1}),
 		},
 		{
 			name:  "happy path, no depth resolved, prompt predates sources",

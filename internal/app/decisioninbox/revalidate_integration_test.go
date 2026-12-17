@@ -903,6 +903,53 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		}
 	})
 
+	// §26.1: a low finding rated under the severity rubric is optional and
+	// holds nothing, an unverified one included; one a rubric-rated
+	// publication once rated higher keeps blocking (sticky), and so does a
+	// low finding rated before the rubric.
+	for _, tc := range []struct {
+		name           string
+		number         int
+		rubric         int32
+		rubricBlocking bool
+		wantOK         bool
+	}{
+		{"OnlyRubricRatedLowFindingsOpen_NotRefused", 113, 1, false, true},
+		{"AStickyLowFindingOpen_Refused", 114, 1, true, false},
+		{"APreRubricLowFindingOpen_Refused", 115, 0, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repoFullName := "acme/revalidate-rubric-low-" + strconv.Itoa(tc.number)
+			pr := rs.eligiblePR(ctx, t, pool, actorGitHubID, repoFullName, tc.number)
+			rs.replaceTargetPR(actorGitHubID, pr)
+			source, check := "counter_review", "not_found"
+			for _, hash := range []string{"low-primary", "low-unverified"} {
+				params := sqlcgen.UpsertReviewFindingParams{
+					RepoFullName: repoFullName, PrNumber: int32(pr.Number), IdentityHash: hash, Severity: "low",
+					FilePath: "internal/foo.go", Description: "a low finding " + hash,
+					SeverityRubric: tc.rubric, RubricBlocking: tc.rubricBlocking,
+				}
+				if hash == "low-unverified" {
+					params.ReportedSource, params.AdditionCheck = &source, &check
+				}
+				if _, err := narvipg.NewReviewFindingStore(pool).Upsert(ctx, params); err != nil {
+					t.Fatalf("seed %s: %v", hash, err)
+				}
+			}
+
+			ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+			if err != nil {
+				t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
+			}
+			if ok != tc.wantOK {
+				t.Fatalf("RevalidateForMerge() ok = %v (%q), want %v", ok, reason, tc.wantOK)
+			}
+			if !ok && !strings.Contains(reason, "unresolved review finding") {
+				t.Errorf("reason = %q, want it to name the open finding", reason)
+			}
+		})
+	}
+
 	// (§21.2) note: classifyPRLabels' own "most restrictive risk
 	// label wins" property is no longer
 	// observable through RevalidateForMerge's own ok/refused OUTCOME --
