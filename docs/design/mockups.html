@@ -40,46 +40,52 @@
     --glow:12%;
     --shadow:0 1px 2px rgba(0,0,0,.45),0 12px 32px rgba(0,0,0,.45);
   }
+  /* the type scale (decision 66): four sizes by role, never a fifth; a screen shows four at most */
+  :root{--text-label:12px; --text-body:14px; --text-title:17px; --text-display:22px}
 
   *{box-sizing:border-box}
   body{background:var(--ground);color:var(--ink);font-family:var(--sans);margin:0;
        -webkit-font-smoothing:antialiased;line-height:1.5}
   .wrap{max-width:1280px;margin:0 auto;padding:48px 32px 80px}
 
-  .eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase;
+  .eyebrow{font-family:var(--mono);font-size:var(--text-label);font-weight:700;letter-spacing:.12em;text-transform:uppercase;
            color:var(--muted);margin:0 0 10px}
-  h1{font-size:30px;font-weight:600;letter-spacing:-.01em;margin:0 0 8px;text-wrap:balance}
-  .lede{color:var(--muted);max-width:66ch;margin:0 0 24px;font-size:15.5px}
+  h1{font-size:var(--text-display);font-weight:750;line-height:1.2;letter-spacing:-.015em;margin:0 0 8px;text-wrap:balance}
+  .lede{color:var(--muted);max-width:66ch;margin:0 0 24px;font-size:var(--text-body)}
 
   /* tabs */
   .tabs{display:flex;gap:4px;margin-bottom:14px;flex-wrap:wrap}
   .tab{border:1px solid var(--line-strong);background:var(--field);color:var(--muted);
-       border-radius:99px;padding:6px 16px;font-size:13px;font-weight:600;cursor:pointer;font-family:var(--sans)}
+       border-radius:99px;padding:6px 16px;font-size:var(--text-body);font-weight:600;cursor:pointer;font-family:var(--sans)}
   .tab:hover{border-color:var(--accent);box-shadow:0 0 0 3px var(--hover-ring)}
   .tab.active{color:var(--ink);border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
   .tab:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
   .frame{background:var(--ground);border:1px solid var(--line);border-radius:10px;
          box-shadow:var(--shadow);overflow:hidden}
-  .frame,.frame *{font-size:13px}
+  /* the frame sets body text; an element with no size of its own takes its container's (decision 66) */
+  .frame{font-size:var(--text-body)}
+  .frame *{font-size:inherit}
   .view{display:none}
   .view.on{display:block}
-  .app{display:grid;grid-template-columns:248px 1fr 272px;min-height:660px}
+  .app{display:grid;grid-template-columns:268px 1fr 272px;min-height:660px}
   .app.two{grid-template-columns:1fr 288px}
   .app.one{grid-template-columns:1fr}
   @media (max-width:980px){
     .app,.app.two{grid-template-columns:1fr}
     .sidebar,.rail{display:none}
+    .who,.toolbar{flex-wrap:wrap}
+    .sess-head .verdict-head{grid-template-columns:1fr}
   }
 
-  .mk{display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;
+  .mk{display:inline-flex;align-items:center;justify-content:center;width:19px;height:19px;
       border-radius:50%;background:var(--muted);color:var(--ground);font-family:var(--mono);
-      font-size:10.5px;font-weight:700;flex:none;vertical-align:2px;cursor:default}
+      font-size:var(--text-label);font-weight:700;flex:none;vertical-align:2px;cursor:default}
 
   /* a state is a mark and words, never a fill (decision 65): a chip is transparent on a --line edge,
      its words and its dot in the state's color; running is the spark's dot, quiet, with no halo */
   .chip{display:inline-flex;align-items:center;gap:5px;padding:0 7px;border-radius:99px;border:1px solid var(--line);
-        background:transparent;font-family:var(--mono);font-size:10.5px;font-weight:600;letter-spacing:.02em;white-space:nowrap}
+        background:transparent;font-family:var(--mono);font-size:var(--text-label);font-weight:600;letter-spacing:.02em;white-space:nowrap}
   .chip .dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
   .chip.run{color:var(--accent)}
   .chip.run .dot{background:var(--spark);animation:pulse 1.6s ease-in-out infinite}
@@ -88,32 +94,32 @@
   .chip.crit{color:var(--crit)}
   .chip.neutral{color:var(--neutral)}
   /* a state card names its state in a mono-caps overline, after its mark (a ring with its glyph) */
-  .overline{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:10.5px;font-weight:700;
+  .overline{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:var(--text-label);font-weight:700;
             letter-spacing:.12em;text-transform:uppercase;white-space:nowrap}
   .overline.crit{color:var(--crit)}
   .smark{width:14px;height:14px;border-radius:50%;border:1.5px solid currentColor;display:inline-flex;align-items:center;
-         justify-content:center;font-size:9px;letter-spacing:0;flex:none}
+         justify-content:center;font-size:var(--text-label);letter-spacing:0;flex:none}
   @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
   @media (prefers-reduced-motion: reduce){.chip.run .dot,.caret{animation:none}}
 
   /* inbox */
   .inbox{padding:18px;display:flex;flex-direction:column;gap:18px;background:var(--ground);min-height:600px}
   .qhead{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
-  .qhead h4{margin:0;font-size:13px;font-weight:600;display:flex;align-items:center;gap:7px}
-  .qcount{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+  .qhead h4{margin:0;font-size:var(--text-body);font-weight:700;display:flex;align-items:center;gap:7px}
+  .qcount{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
   .qrows{display:flex;flex-direction:column;gap:8px;margin-top:8px}
   .qrow{display:flex;align-items:center;gap:10px;padding:10px 14px;border:1px solid var(--line);
         border-radius:8px;background:var(--surface);flex-wrap:wrap}
-  .qkind{font-family:var(--mono);font-size:10px;color:var(--muted);text-transform:uppercase;
-         letter-spacing:.08em;min-width:68px;flex:none}
-  .qt{font-weight:600;font-size:12.5px}
-  .qage{font-family:var(--mono);font-size:10.5px;color:var(--muted);margin-left:auto;font-variant-numeric:tabular-nums}
+  .qkind{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);text-transform:uppercase;
+         letter-spacing:.08em;min-width:82px;flex:none}
+  .qt{font-weight:600;font-size:var(--text-body)}
+  .qage{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);margin-left:auto;font-variant-numeric:tabular-nums}
   .qage.stale{color:var(--warn)}
-  .qwhy{font-family:var(--mono);font-size:10.5px;color:var(--muted);flex-basis:100%;padding-left:78px;
-        display:flex;align-items:center;gap:6px}
+  .qwhy{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);flex-basis:100%;padding-left:92px;
+        display:flex;align-items:center;gap:6px;overflow-wrap:anywhere}
 
   /* session source */
-  .srctag{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:11px;color:var(--muted);
+  .srctag{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:var(--text-label);color:var(--muted);
           border:1px solid var(--line);padding:1px 7px;border-radius:5px}
   .srctag svg{flex:none}
   .srcicon{display:inline-flex;align-items:center;color:var(--muted);flex:none}
@@ -122,77 +128,77 @@
   /* sidebar */
   .sidebar{border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:2px;background:var(--ground)}
   .side-head{display:flex;align-items:center;justify-content:space-between;padding:2px 8px 12px}
-  .logo{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px}
+  .logo{display:flex;align-items:center;gap:8px;font-weight:600;font-size:var(--text-body)}
   /* the logo's two drawings (decision 61): one shows, keyed on the same four states as the tokens */
   .narvi-logo-dark{display:none}
   @media (prefers-color-scheme: dark){.narvi-logo-light{display:none}.narvi-logo-dark{display:inline}}
   :root[data-theme="light"] .narvi-logo-light{display:inline} :root[data-theme="light"] .narvi-logo-dark{display:none}
   :root[data-theme="dark"] .narvi-logo-light{display:none} :root[data-theme="dark"] .narvi-logo-dark{display:inline}
   .newbtn{border:1px solid var(--line-strong);background:var(--field);color:var(--ink);
-          border-radius:6px;padding:3px 10px;font-size:12px;font-weight:600;cursor:pointer}
+          border-radius:6px;padding:3px 10px;font-size:var(--text-label);font-weight:600;cursor:pointer}
   .newbtn:not(:disabled):hover{border-color:var(--accent);box-shadow:0 0 0 3px var(--hover-ring)}
   .newbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   /* disabled (decision 65): --muted words, a dashed --line-strong edge that keeps 3:1, no fill */
   .newbtn:disabled{cursor:default;color:var(--muted);background:transparent;border-style:dashed}
-  .side-label{font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;
+  .side-label{font-family:var(--mono);font-size:var(--text-label);font-weight:700;letter-spacing:.12em;text-transform:uppercase;
               color:var(--muted);padding:10px 8px 6px;display:flex;align-items:center;gap:6px}
   .sess{display:flex;flex-direction:column;gap:3px;padding:8px;border-radius:7px;cursor:pointer;border:1px solid transparent}
   .sess:hover{background:var(--surface)}
   .sess.active{border-color:var(--line);box-shadow:inset 2px 0 0 var(--accent)}
-  .sess .t{font-weight:600;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .sess .m{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:11px}
+  .sess .t{font-weight:600;font-size:var(--text-body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sess .m{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:var(--text-label)}
   .boot-mini{height:3px;border-radius:2px;background:var(--line);margin-top:4px;overflow:hidden}
   .boot-mini i{display:block;height:100%;width:56%;background:var(--muted);border-radius:2px}
 
   /* main */
   .main{display:flex;flex-direction:column;min-width:0;background:var(--ground)}
   .sess-head{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--ground);flex-wrap:wrap}
-  .sess-head .title{font-weight:600;font-size:14px}
-  .sess-head .repo{font-family:var(--mono);font-size:11px;color:var(--muted);
+  .sess-head .title{font-weight:600;font-size:var(--text-title);letter-spacing:-.01em}
+  .sess-head .repo{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);
                    border:1px solid var(--line);padding:1px 7px;border-radius:5px}
   .sess-head .spacer{flex:1}
-  .cost{font-family:var(--mono);font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .cost{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);font-variant-numeric:tabular-nums}
   .verdict-head{flex-basis:100%;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 18px;align-items:start}
   .vh-class{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0}
   .vh-why{display:flex;align-items:flex-start;gap:10px;min-width:0}
   .vh-why .chip{flex:none}
-  .vh-why-line{margin:0;font-size:12.5px}
-  .vh-lead{display:flex;align-items:center;gap:7px;margin:0;font-family:var(--mono);font-size:10px;color:var(--muted)}
-  .vh-blockers ul{margin:4px 0 0;padding-left:14px;font-size:11.5px;color:var(--muted)}
-  .vh-blockers code{font-family:var(--mono);font-size:11px;color:var(--ink)}
-  .vh-level{margin-left:4px;font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+  .vh-why-line{margin:0;font-size:var(--text-body)}
+  .vh-lead{display:flex;align-items:center;gap:7px;margin:0;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .vh-blockers ul{margin:4px 0 0;padding-left:14px;font-size:var(--text-label);color:var(--muted)}
+  .vh-blockers code{font-family:var(--mono);font-size:var(--text-label);color:var(--ink)}
+  .vh-level{margin-left:4px;font-family:var(--mono);font-size:var(--text-label);color:var(--muted);white-space:nowrap}
 
   .timeline{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:12px;background:var(--surface)}
   .card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
   /* a person's message carries no bar: a bar is a note's (neutral), a state's, or a selection's (accent) */
   .who{display:flex;align-items:center;gap:8px;margin-bottom:6px}
   .avatar{width:20px;height:20px;border-radius:50%;background:var(--surface-2);color:var(--ink);border:1px solid var(--line-strong);
-          display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;flex:none}
-  .who b{font-size:12px}
-  .who time{color:var(--muted);font-size:11px;font-family:var(--mono)}
+          display:inline-flex;align-items:center;justify-content:center;font-size:var(--text-label);font-weight:700;flex:none}
+  .who b{font-size:var(--text-body)}
+  .who time{color:var(--muted);font-size:var(--text-label);font-family:var(--mono)}
 
   .steps{display:flex;flex-direction:column;padding:4px 0 0}
-  .tool{display:flex;align-items:center;gap:8px;padding:5px 2px;color:var(--muted);font-family:var(--mono);font-size:11.5px}
-  .tool .st{width:14px;height:14px;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;flex:none;font-size:9px;
+  .tool{display:flex;align-items:center;gap:8px;padding:5px 2px;color:var(--muted);font-family:var(--mono);font-size:var(--text-label);overflow-wrap:anywhere}
+  .tool .st{width:14px;height:14px;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;flex:none;font-size:var(--text-label);
             border:1px solid currentColor}
   .tool .st.done{color:var(--ok)}
   .tool .st.live{color:var(--spark)}
-  .tool .dur{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}
+  .tool .dur{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
   .step-sum{display:flex;align-items:center;gap:8px;border-top:1px dashed var(--line);margin-top:6px;
-            padding-top:8px;color:var(--muted);font-family:var(--mono);font-size:11px;font-variant-numeric:tabular-nums}
-  .fold{color:var(--accent);cursor:pointer;font-size:11.5px;font-family:var(--mono);background:none;border:none;padding:5px 2px;text-align:left}
-  .turnline{color:var(--muted);font-family:var(--mono);font-size:11px;padding:0 2px 6px;font-variant-numeric:tabular-nums}
+            padding-top:8px;color:var(--muted);font-family:var(--mono);font-size:var(--text-label);font-variant-numeric:tabular-nums}
+  .fold{color:var(--accent);cursor:pointer;font-size:var(--text-label);font-family:var(--mono);background:none;border:none;padding:5px 2px;text-align:left}
+  .turnline{color:var(--muted);font-family:var(--mono);font-size:var(--text-label);padding:0 2px 6px;font-variant-numeric:tabular-nums}
   .fold:hover{text-decoration:underline 2px var(--spark-core);text-underline-offset:3px}
   .fold:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
   .failcard{box-shadow:inset 3px 0 0 var(--crit)}
   .failcard .fh{display:flex;align-items:center;gap:8px;margin-bottom:4px}
-  .failcard .fh b{font-size:12.5px}
-  .failcard p{margin:2px 0 10px;color:var(--muted);font-size:12.5px}
-  .reason{font-family:var(--mono);font-size:11px;color:var(--crit);
+  .failcard .fh b{font-size:var(--text-body)}
+  .failcard p{margin:2px 0 10px;color:var(--muted);font-size:var(--text-body)}
+  .reason{font-family:var(--mono);font-size:var(--text-label);color:var(--crit);
           border:1px solid var(--line);padding:1px 7px;border-radius:5px}
   .btnrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-  .btn{border-radius:6px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer;border:1px solid var(--line-strong);background:var(--field);color:var(--ink)}
+  .btn{border-radius:6px;padding:5px 12px;font-size:var(--text-body);font-weight:600;cursor:pointer;border:1px solid var(--line-strong);background:var(--field);color:var(--ink)}
   .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
   .btn.danger{color:var(--crit);border-color:var(--crit)}
   .btn:hover{border-color:var(--accent);box-shadow:0 0 0 3px var(--hover-ring)}
@@ -206,67 +212,67 @@
   :root[data-theme="dark"] :is(.btn.primary,.ghbtn):hover{background:var(--spark-core);border-color:var(--spark-core)}
   :root[data-theme="dark"] :is(.art a,.wfdup,.fold):hover{color:var(--spark-core)}
   .btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-  .resumed-note{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:11.5px;font-family:var(--mono);padding:0 4px}
+  .resumed-note{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:var(--text-label);font-family:var(--mono);padding:0 4px}
   .resumed-note::before,.resumed-note::after{content:"";flex:1;height:1px;background:var(--line)}
 
-  .stream p{margin:6px 0 0;font-size:13px}
+  .stream p{margin:6px 0 0;font-size:var(--text-body)}
   .caret{display:inline-block;width:7px;height:14px;background:var(--spark);vertical-align:-2px;
          animation:blink 1s steps(1) infinite;border-radius:1px}
   @keyframes blink{50%{opacity:0}}
 
   .composer{border-top:1px solid var(--line);background:var(--surface);padding:12px 18px 14px}
   .composer textarea{width:100%;border:1px solid var(--line-strong);border-radius:8px;background:var(--field);
-                     color:var(--ink);font-family:var(--sans);font-size:13px;padding:10px 12px;resize:none;height:60px}
+                     color:var(--ink);font-family:var(--sans);font-size:var(--text-body);padding:10px 12px;resize:none;height:60px}
   .composer textarea::placeholder{color:var(--muted)}
   .composer textarea:focus{outline:2px solid var(--accent);outline-offset:-1px}
   .comp-row{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
   .sel{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line-strong);border-radius:6px;
-       padding:3px 9px;font-size:11.5px;color:var(--muted);cursor:pointer;background:var(--field)}
+       padding:3px 9px;font-size:var(--text-body);color:var(--muted);cursor:pointer;background:var(--field)}
   .sel:hover{border-color:var(--accent);box-shadow:0 0 0 3px var(--hover-ring)}
-  .toggle{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);cursor:pointer}
+  .toggle{display:inline-flex;align-items:center;gap:6px;font-size:var(--text-body);color:var(--muted);cursor:pointer}
   .tk{width:26px;height:15px;border-radius:99px;background:var(--line-strong);position:relative;flex:none}
   .tk::after{content:"";position:absolute;top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:var(--field)}
   .tk.on{background:var(--accent)}
   .tk.on::after{left:auto;right:2px}
   .warm{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);
-        font-size:10.5px;color:var(--ok)}
+        font-size:var(--text-label);color:var(--ok)}
   .warm .dot{width:6px;height:6px;border-radius:50%;background:var(--ok)}
 
   /* rail */
   .rail{border-left:1px solid var(--line);background:var(--ground);padding:14px;display:flex;flex-direction:column;gap:16px;overflow-y:auto}
-  .rail h3{font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;
+  .rail h3{font-family:var(--mono);font-size:var(--text-label);letter-spacing:.12em;text-transform:uppercase;
            color:var(--muted);margin:0 0 8px;display:flex;align-items:center;gap:6px}
-  .kv{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:11.5px}
-  .kv dt{color:var(--muted);font-family:var(--mono);font-size:10.5px;padding-top:1px}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:var(--text-body)}
+  .kv dt{color:var(--muted);font-family:var(--mono);font-size:var(--text-label);padding-top:1px}
   .kv dd{margin:0;font-family:var(--mono);font-variant-numeric:tabular-nums}
   .transitions{list-style:none;margin:10px 0 0;padding:0 0 0 5px;border-left:2px solid var(--line);
                display:flex;flex-direction:column;gap:7px}
-  .transitions li{font-family:var(--mono);font-size:10.5px;color:var(--muted);padding-left:12px;position:relative;font-variant-numeric:tabular-nums}
+  .transitions li{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);padding-left:12px;position:relative;font-variant-numeric:tabular-nums}
   .transitions li::before{content:"";position:absolute;left:-6.5px;top:4px;width:7px;height:7px;border-radius:50%;
                           background:var(--line-strong);border:2px solid var(--ground)}
   .transitions li.now::before{background:var(--ink)}
   .transitions li b{color:var(--ink);font-weight:600}
   .art{border:1px solid var(--line);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:5px}
-  .art .ttl{display:flex;align-items:center;gap:7px;font-weight:600;font-size:12px}
-  .art .sub{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
-  .art a{color:var(--accent);text-decoration:none;font-size:11.5px;font-weight:600}
+  .art .ttl{display:flex;align-items:center;gap:7px;font-weight:600;font-size:var(--text-body)}
+  .art .sub{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .art a{color:var(--accent);text-decoration:none;font-size:var(--text-body);font-weight:600;overflow-wrap:anywhere}
   .art a:hover{text-decoration:underline 2px var(--spark-core);text-underline-offset:3px}
 
   /* merge readout */
   .digest{margin-top:12px}
-  .digest h4{margin:0 0 6px;font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;
+  .digest h4{margin:0 0 6px;font-family:var(--mono);font-size:var(--text-label);letter-spacing:.1em;text-transform:uppercase;
              color:var(--muted);font-weight:600}
-  .digest p{margin:0;font-size:12.5px}
+  .digest p{margin:0;font-size:var(--text-body)}
   .arch{padding:8px 0;border-top:1px solid var(--line)}
   .arch:first-of-type{border-top:none;padding-top:0}
-  .arch dl{margin:4px 0 0;display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:11.5px}
-  .arch dt{color:var(--muted);font-family:var(--mono);font-size:10.5px}
+  .arch dl{margin:4px 0 0;display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:var(--text-body)}
+  .arch dt{color:var(--muted);font-family:var(--mono);font-size:var(--text-label)}
   .arch dd{margin:0;color:var(--muted)}
   .appendix{display:flex;align-items:center;gap:6px;width:100%;background:var(--field);border:1px solid var(--line-strong);
-            border-radius:7px;padding:8px 12px;color:var(--muted);font-family:var(--mono);font-size:12px;text-align:left}
+            border-radius:7px;padding:8px 12px;color:var(--muted);font-family:var(--mono);font-size:var(--text-label);text-align:left}
   /* a recessed area (a code block, a well, inline code) drops to the page level, --ground, in both themes (decision 65) */
   .snippet{margin:0 0 10px;padding:7px 9px;background:var(--ground);border:1px solid var(--line);border-radius:6px;font-family:var(--mono);
-           font-size:11px;color:var(--ink);white-space:pre-wrap}
+           font-size:var(--text-label);color:var(--ink);white-space:pre-wrap}
   /* a diff line is marked in its gutter, never tinted: a 3px bar and its sign in --ok (added) or --crit (removed) */
   .snippet.diff{display:flex;flex-direction:column}
   .snippet .dl{display:block;margin:0 -9px;padding:0 9px}
@@ -276,37 +282,37 @@
   .snippet .dl.del b{color:var(--crit)}
   .snippet .dl b{font-weight:700}
   .verdict-foot{display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:10px;
-                border-top:1px dashed var(--line);color:var(--muted);font-family:var(--mono);font-size:10.5px;flex-wrap:wrap}
+                border-top:1px dashed var(--line);color:var(--muted);font-family:var(--mono);font-size:var(--text-label);flex-wrap:wrap}
   .lock{display:inline-flex;align-items:center;gap:5px;color:var(--ink);font-weight:600}
 
   .finding{border-left:3px solid var(--warn)}
   .finding.high{border-left-color:var(--crit)}
-  .finding .loc{font-family:var(--mono);font-size:11px;color:var(--muted)}
-  .finding p{margin:6px 0 10px;color:var(--muted);font-size:12.5px}
+  .finding .loc{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .finding p{margin:6px 0 10px;color:var(--muted);font-size:var(--text-body)}
 
   /* plan */
   .planlist{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:10px;counter-reset:step}
   .planlist li{display:flex;gap:12px;counter-increment:step}
   .planlist li::before{content:counter(step);width:22px;height:22px;border-radius:50%;flex:none;
                        border:1.5px solid var(--line-strong);color:var(--muted);display:inline-flex;
-                       align-items:center;justify-content:center;font-family:var(--mono);font-size:11px;font-weight:700;margin-top:1px}
-  .planlist b{font-size:12.5px}
-  .planlist p{margin:2px 0 0;color:var(--muted);font-size:12px}
-  .planlist code{font-family:var(--mono);font-size:10.5px;background:var(--ground);padding:1px 5px;border-radius:4px}
+                       align-items:center;justify-content:center;font-family:var(--mono);font-size:var(--text-label);font-weight:700;margin-top:1px}
+  .planlist b{font-size:var(--text-body)}
+  .planlist p{margin:2px 0 0;color:var(--muted);font-size:var(--text-body)}
+  .planlist code{font-family:var(--mono);font-size:var(--text-label);background:var(--ground);padding:1px 5px;border-radius:4px}
   /* the approval actions are the raised panel: level 2, a --line on top and the shadow */
   .approvalbar{position:sticky;bottom:0;background:var(--surface-2);border-top:1px solid var(--line);box-shadow:var(--shadow);
                padding:12px 18px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .channels{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+  .channels{margin-left:auto;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
 
   /* automations */
   .toolbar{display:flex;align-items:center;gap:8px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--ground)}
   .atable{width:100%;border-collapse:collapse;background:var(--surface)}
-  .atable th{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);
+  .atable th{font-family:var(--mono);font-size:var(--text-label);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);
              text-align:left;padding:10px 14px;border-bottom:1px solid var(--line)}
-  .atable td{padding:11px 14px;border-bottom:1px solid var(--line);font-size:12.5px;vertical-align:middle}
-  .atable td b{font-size:12.5px}
-  .atable .trig{font-family:var(--mono);font-size:11px;color:var(--muted)}
-  .atable .num{font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--muted);font-size:11.5px}
+  .atable td{padding:11px 14px;border-bottom:1px solid var(--line);font-size:var(--text-body);vertical-align:middle}
+  .atable td b{font-size:var(--text-body)}
+  .atable .trig{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .atable .num{font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--muted);font-size:var(--text-label)}
   .runrow{background:var(--ground)}
   /* a flagged row is marked by a 3px bar in its state's color, its note says why; the open row by a 2px accent bar */
   .atable tr.flag-warn td:first-child{box-shadow:inset 3px 0 0 var(--warn)}
@@ -314,56 +320,59 @@
   .atable tr.open td:first-child{box-shadow:inset 2px 0 0 var(--accent)}
   .runrow td{padding:12px 14px 14px}
   .runs{display:flex;flex-direction:column;gap:7px}
-  .runs>.run{display:flex;align-items:center;gap:10px;font-size:12px}
-  .runs>.run .target{font-family:var(--mono);font-size:11px;color:var(--muted);min-width:180px}
+  .runs>.run{display:flex;align-items:center;gap:10px;font-size:var(--text-body)}
+  .runs>.run .target{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);min-width:180px}
   .runs>.run .sum{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .strike{font-family:var(--mono);font-size:10.5px;color:var(--warn)}
+  .strike{font-family:var(--mono);font-size:var(--text-label);color:var(--warn)}
 
   /* settings */
   .settings{display:grid;grid-template-columns:208px 1fr;min-height:660px;background:var(--ground)}
   @media (max-width:980px){.settings{grid-template-columns:1fr}.setnav{display:none}}
   .setnav{border-right:1px solid var(--line);background:var(--ground);padding:14px 10px;display:flex;flex-direction:column;gap:2px}
-  .setnav a{padding:7px 10px;border-radius:7px;color:var(--muted);font-size:12.5px;font-weight:600;text-decoration:none}
+  .setnav a{padding:7px 10px;border-radius:7px;color:var(--muted);font-size:var(--text-body);font-weight:600;text-decoration:none}
   .setnav a:hover{background:var(--surface);color:var(--ink)}
   .setnav a.on{color:var(--ink);box-shadow:inset 2px 0 0 var(--accent)}
   .setbody{padding:18px;display:flex;flex-direction:column;gap:14px;overflow-y:auto}
   .panel{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:14px 16px}
-  .panel>h4{margin:0 0 4px;font-size:13.5px;font-weight:600;display:flex;align-items:center;gap:8px}
-  .panel>.ph{color:var(--muted);font-size:11.5px;margin:0 0 12px;font-family:var(--mono)}
+  /* at one size, a heading is 700 and the rows it heads 600, as a workflow lane and its definitions are (decision 66) */
+  .panel>h4{margin:0 0 4px;font-size:var(--text-body);font-weight:700;display:flex;align-items:center;gap:8px}
+  .panel>.ph{color:var(--muted);font-size:var(--text-label);margin:0 0 12px;font-family:var(--mono)}
   .envcard{border:1px solid var(--line);border-radius:8px;padding:11px 13px;display:flex;flex-direction:column;gap:7px}
   .envcard+.envcard{margin-top:10px}
   .envcard .eh{display:flex;align-items:center;gap:8px}
-  .envcard .eh b{font-size:12.5px}
-  .repolist{display:flex;flex-direction:column;gap:3px;font-family:var(--mono);font-size:11px;color:var(--muted)}
-  .imgline{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:10.5px;color:var(--muted);
+  .envcard .eh b{font-size:var(--text-body);font-weight:600}
+  .repolist{display:flex;flex-direction:column;gap:3px;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .imgline{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:var(--text-label);color:var(--muted);
            border-top:1px dashed var(--line);padding-top:8px;flex-wrap:wrap}
   .sectable{width:100%;border-collapse:collapse}
-  .sectable th{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);
+  .sectable th{font-family:var(--mono);font-size:var(--text-label);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);
                text-align:left;padding:4px 10px 6px;border-bottom:1px solid var(--line)}
-  .sectable td{padding:8px 10px;border-bottom:1px solid var(--line);font-size:12px;vertical-align:middle}
+  /* where the views are drawn, the frame at its full 1216px, a table header keeps one line (decision 66) */
+  @media (min-width:1344px){.sectable th{white-space:nowrap}}
+  .sectable td{padding:8px 10px;border-bottom:1px solid var(--line);font-size:var(--text-body);vertical-align:middle}
   .sectable tr:last-child td{border-bottom:none}
-  .sectable td:first-child{font-family:var(--mono);font-size:11.5px;font-weight:600}
+  .sectable td:first-child{font-family:var(--mono);font-size:var(--text-label);font-weight:600}
   .masked{font-family:var(--mono);color:var(--muted);letter-spacing:.12em}
   .tplrow{display:flex;align-items:center;gap:10px;padding:9px 2px;border-bottom:1px solid var(--line)}
   .tplrow:last-child{border-bottom:none}
-  .tplrow b{font-size:12.5px}
-  .tplrow .meta{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+  .tplrow b{font-size:var(--text-body);font-weight:600}
+  .tplrow .meta{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
 
   /* analytics */
   .anav{display:flex;align-items:center;gap:8px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--ground)}
   .abody{padding:18px;display:flex;flex-direction:column;gap:14px;background:var(--ground)}
   .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
   .tile{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:12px 14px;display:flex;flex-direction:column;gap:2px}
-  .tile .tl{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:flex;align-items:center;gap:6px}
-  .tile .big{font-size:24px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-  .tile .delta{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+  .tile .tl{font-family:var(--mono);font-size:var(--text-label);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);display:flex;align-items:center;gap:6px}
+  .tile .big{font-size:var(--text-display);font-weight:750;line-height:1.2;letter-spacing:-.015em;font-variant-numeric:tabular-nums}
+  .tile .delta{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
   .charts2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
   @media (max-width:980px){.charts2{grid-template-columns:1fr}}
   .chart{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:14px 16px}
-  .chart h4{margin:0 0 2px;font-size:13px;font-weight:600}
-  .chart .ch{font-family:var(--mono);font-size:10.5px;color:var(--muted);margin:0 0 12px}
+  .chart h4{margin:0 0 2px;font-size:var(--text-body);font-weight:600}
+  .chart .ch{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);margin:0 0 12px}
   .legend{display:flex;gap:14px;margin:0 0 10px;flex-wrap:wrap}
-  .legend span{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
+  .legend span{display:inline-flex;align-items:center;gap:6px;font-size:var(--text-label);color:var(--muted)}
   .legend i{width:9px;height:9px;border-radius:3px;flex:none}
   .cols{display:flex;align-items:flex-end;gap:10px;height:150px;padding-top:4px}
   .col{flex:1;display:flex;flex-direction:column-reverse;align-items:stretch;gap:2px}
@@ -377,90 +386,90 @@
   .seg.s-new{background:var(--line-strong)}
   .col .seg:not(:first-child){border-radius:3px}
   .xlab{display:flex;gap:10px;margin-top:6px}
-  .xlab span{flex:1;text-align:center;font-family:var(--mono);font-size:10px;color:var(--muted)}
+  .xlab span{flex:1;text-align:center;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
   .hbars{display:flex;flex-direction:column;gap:9px;padding-top:4px}
   .hbar{display:grid;grid-template-columns:92px 1fr 58px;align-items:center;gap:10px}
-  .hbar .hl{font-family:var(--mono);font-size:11px;color:var(--muted);white-space:nowrap}
+  .hbar .hl{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);white-space:nowrap}
   .hbar .track{height:14px;display:flex}
   .hbar .fill{background:var(--muted);border-radius:0 4px 4px 0;height:100%}
   .hbar .fill.nr{background:var(--line-strong)}
-  .hbar .hv{font-family:var(--mono);font-size:11px;text-align:right;font-variant-numeric:tabular-nums}
+  .hbar .hv{font-family:var(--mono);font-size:var(--text-label);text-align:right;font-variant-numeric:tabular-nums}
   .outcomebar{display:flex;height:16px;gap:2px;border-radius:4px;overflow:hidden;margin:8px 0 6px}
   .outcomebar i{height:100%}
   .olabels{display:flex;gap:14px;flex-wrap:wrap}
-  .olabels span{font-size:11px;color:var(--muted);display:inline-flex;align-items:center;gap:6px}
+  .olabels span{font-size:var(--text-label);color:var(--muted);display:inline-flex;align-items:center;gap:6px}
   .olabels i{width:9px;height:9px;border-radius:3px}
   .ftable{width:100%;border-collapse:collapse;margin-top:4px}
-  .ftable td{padding:6px 4px;border-bottom:1px solid var(--line);font-size:12px}
+  .ftable td{padding:6px 4px;border-bottom:1px solid var(--line);font-size:var(--text-body)}
   .ftable tr:last-child td{border-bottom:none}
-  .ftable td:first-child{font-family:var(--mono);font-size:11px;color:var(--crit)}
+  .ftable td:first-child{font-family:var(--mono);font-size:var(--text-label);color:var(--crit)}
   .ftable td:last-child{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--muted)}
 
   /* sign-in */
   .signin{display:flex;align-items:center;justify-content:center;min-height:660px;background:var(--ground);padding:24px}
   .authcard{background:var(--surface-2);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);
             padding:34px 36px;width:380px;display:flex;flex-direction:column;gap:14px;text-align:center}
-  .authcard .logo{justify-content:center;font-size:16px}
-  .authcard>p{margin:0;color:var(--muted);font-size:12.5px}
+  .authcard .logo{justify-content:center;font-size:var(--text-title)}
+  .authcard>p{margin:0;color:var(--muted);font-size:var(--text-body)}
   .ghbtn{display:flex;align-items:center;justify-content:center;gap:9px;background:var(--accent);color:var(--on-accent);
-         border:none;border-radius:8px;padding:10px;font-size:13px;font-weight:600;cursor:pointer}
+         border:none;border-radius:8px;padding:10px;font-size:var(--text-body);font-weight:600;cursor:pointer}
   .ghbtn:hover{box-shadow:0 0 0 3px var(--hover-ring)}
   .ghbtn:focus-visible,.ssobtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-  .ordiv{display:flex;align-items:center;gap:10px;color:var(--muted);font-family:var(--mono);font-size:10px;
+  .ordiv{display:flex;align-items:center;gap:10px;color:var(--muted);font-family:var(--mono);font-size:var(--text-label);
          text-transform:uppercase;letter-spacing:.1em}
   .ordiv::before,.ordiv::after{content:"";flex:1;height:1px;background:var(--line)}
   .ssobtn{border:1px solid var(--line-strong);background:var(--field);border-radius:8px;padding:9px;
-          font-size:12.5px;font-weight:600;color:var(--ink);cursor:pointer}
+          font-size:var(--text-body);font-weight:600;color:var(--ink);cursor:pointer}
   .linknote{border:1px solid var(--line);background:var(--surface);box-shadow:inset 3px 0 0 var(--neutral);border-radius:8px;padding:11px 13px;display:flex;
             flex-direction:column;gap:7px;text-align:left}
-  .linknote .lt{font-weight:600;font-size:11.5px;display:flex;gap:7px;align-items:center}
-  .idrow{display:flex;align-items:center;gap:7px;font-family:var(--mono);font-size:10.5px;color:var(--muted)}
-  .allow{font-size:10.5px;color:var(--muted);margin:0}
+  .linknote .lt{font-weight:600;font-size:var(--text-body);display:flex;gap:7px;align-items:center}
+  .idrow{display:flex;align-items:center;gap:7px;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .authcard .allow{font-size:var(--text-label);color:var(--muted);margin:0}
 
   /* members */
-  .idchip{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:10px;padding:1px 7px;
+  .idchip{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:var(--text-label);padding:1px 7px;
           border-radius:99px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
   .idchip.ok{color:var(--ok)}
   .idchip.pend{color:var(--warn)}
 
   /* decisions */
   .decisions{margin-top:44px}
-  .decisions h2{font-size:19px;font-weight:600;margin:34px 0 6px;letter-spacing:-.01em}
+  .decisions h2{font-size:var(--text-title);font-weight:600;margin:34px 0 6px;letter-spacing:-.01em}
   .decisions h2:first-of-type{margin-top:0}
-  .decisions .sub{color:var(--muted);font-size:12.5px;margin:0 0 14px}
+  .decisions .sub{color:var(--muted);font-size:var(--text-body);margin:0 0 14px}
   .dgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
   .dcard{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:16px 18px}
   .dcard .dh{display:flex;align-items:center;gap:9px;margin-bottom:7px}
-  .dcard .dh b{font-size:13.5px}
-  .dcard p{margin:0;color:var(--muted);font-size:12.5px;line-height:1.55;max-width:58ch}
-  .dcard p code{font-family:var(--mono);font-size:11px;background:var(--ground);padding:1px 5px;border-radius:4px}
+  .dcard .dh b{font-size:var(--text-body)}
+  .dcard p{margin:0;color:var(--muted);font-size:var(--text-body);line-height:1.55;max-width:58ch}
+  .dcard p code{font-family:var(--mono);font-size:var(--text-label);background:var(--ground);padding:1px 5px;border-radius:4px}
 
   .footnote{margin-top:36px;padding-top:18px;border-top:1px solid var(--line);color:var(--muted);
-            font-size:12px;max-width:78ch}
-  .footnote code{font-family:var(--mono);font-size:11px}
+            font-size:var(--text-body);max-width:78ch}
+  .footnote code{font-family:var(--mono);font-size:var(--text-label)}
 
   .wftoolbar{display:flex;align-items:center;gap:8px;padding:12px 18px;border-bottom:1px solid var(--line);
              background:var(--ground);flex-wrap:wrap}
-  .wfdefname{font-size:13px;font-weight:600;color:var(--ink)}
+  .wfdefname{font-size:var(--text-title);font-weight:600;letter-spacing:-.01em;color:var(--ink)}
 
-  .wfshell{display:grid;grid-template-columns:248px 1fr 272px;min-height:660px}
+  .wfshell{display:grid;grid-template-columns:248px 1fr 297px;min-height:660px}
   @media (max-width:980px){.wfshell{grid-template-columns:1fr}.wflist,.wfrail{display:none}}
   .wflist{border-right:1px solid var(--line);background:var(--ground);padding:12px 8px;display:flex;
           flex-direction:column;gap:0;overflow-y:auto}
   .wflane{padding:2px 0 12px;margin-bottom:10px;border-bottom:1px dashed var(--line)}
   .wflane:last-child{border-bottom:none;margin-bottom:0}
-  .wflane-head{display:flex;justify-content:space-between;align-items:baseline;padding:2px 8px 6px;gap:8px}
-  .wflane-head b{font-size:12.5px}
-  .wflane-head .wm{font-family:var(--mono);font-size:10px;color:var(--muted);white-space:nowrap}
-  .wfdup{display:block;padding:4px 8px 0;color:var(--accent);font-size:11px;font-weight:600;
+  .wflane-head{display:flex;justify-content:space-between;align-items:baseline;padding:2px 8px 6px;gap:8px;flex-wrap:wrap}
+  .wflane-head b{font-size:var(--text-body)}
+  .wflane-head .wm{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);white-space:nowrap}
+  .wfdup{display:block;padding:4px 8px 0;color:var(--accent);font-size:var(--text-label);font-weight:600;
          text-decoration:none}
   .wfdup:hover{text-decoration:underline 2px var(--spark-core);text-underline-offset:3px}
   .wfitem{display:flex;flex-direction:column;gap:4px;padding:9px 10px;border-radius:8px;cursor:pointer;
           border:1px solid transparent}
   .wfitem:hover{background:var(--surface)}
   .wfitem.active{border-color:var(--line);box-shadow:inset 2px 0 0 var(--accent)}
-  .wfitem .wt{display:flex;align-items:center;gap:6px;font-weight:600;font-size:12.5px}
-  .wfitem .wm{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+  .wfitem .wt{display:flex;align-items:center;gap:6px;font-weight:600;font-size:var(--text-body)}
+  .wfitem .wm{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
   .lockicon{display:inline-flex;color:var(--muted);flex:none}
 
   .wfmain{overflow-x:auto;background:var(--surface)}
@@ -484,17 +493,17 @@
   .wfnode .nh{display:flex;align-items:center;gap:7px}
   .wfnode .nord{width:19px;height:19px;border-radius:50%;flex:none;border:1.5px solid var(--line-strong);
                 color:var(--muted);display:inline-flex;align-items:center;justify-content:center;
-                font-family:var(--mono);font-size:10.5px;font-weight:700}
-  .wfnode .nt{font-size:12.5px;font-weight:600}
-  .wfnode .nmodel{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:10.5px;
+                font-family:var(--mono);font-size:var(--text-label);font-weight:700}
+  .wfnode .nt{font-size:var(--text-body);font-weight:600}
+  .wfnode .nmodel{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:var(--text-label);
                   color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:1px 6px;
                   width:fit-content}
-  .wfnode .nmeta{font-family:var(--mono);font-size:10px;color:var(--muted)}
-  .wfnode .hitl{display:inline-flex;align-items:center;gap:4px;font-family:var(--mono);font-size:10px;
+  .wfnode .nmeta{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .wfnode .hitl{display:inline-flex;align-items:center;gap:4px;font-family:var(--mono);font-size:var(--text-label);
                 color:var(--warn);width:fit-content}
 
   /* an edge's label masks the edge with the canvas's own level, never a tint */
-  .flowtag{position:absolute;font-family:var(--mono);font-size:10px;padding:2px 7px;border-radius:6px;
+  .flowtag{position:absolute;font-family:var(--mono);font-size:var(--text-label);padding:2px 7px;border-radius:6px;
            border:1px solid var(--line);background:var(--surface);
            display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
   .flowtag.ok{color:var(--ok)}
@@ -506,7 +515,7 @@
 
   .wffield{display:flex;flex-direction:column;gap:5px;margin-bottom:11px}
   .wffield:last-child{margin-bottom:0}
-  .wffield label{font-family:var(--mono);font-size:10px;letter-spacing:.08em;text-transform:uppercase;
+  .wffield label{font-family:var(--mono);font-size:var(--text-label);letter-spacing:.08em;text-transform:uppercase;
                  color:var(--muted)}
   .wffield.row{flex-direction:row;gap:16px;align-items:center;flex-wrap:wrap}
   .wffield .sel{width:fit-content}
@@ -516,43 +525,43 @@
   .apphead{display:flex;align-items:center;gap:16px;padding:10px 18px;border-bottom:1px solid var(--line);
            background:var(--ground);flex-wrap:wrap}
   .appnav{display:flex;gap:2px;flex-wrap:wrap}
-  .appnav a{padding:6px 11px;border-radius:7px;color:var(--muted);font-size:12.5px;font-weight:600;text-decoration:none}
+  .appnav a{padding:6px 11px;border-radius:7px;color:var(--muted);font-size:var(--text-body);font-weight:600;text-decoration:none}
   .appnav a:hover{background:var(--surface);color:var(--ink)}
   /* selected: --ink words over a 2px accent underline, never a tinted fill */
   .appnav a.on{color:var(--ink);background:linear-gradient(var(--accent),var(--accent)) bottom/100% 2px no-repeat}
   .themeseg{display:inline-flex;border:1px solid var(--line-strong);border-radius:7px;overflow:hidden;flex:none}
-  .themeseg button{border:none;background:var(--field);color:var(--muted);font-family:var(--sans);font-size:11.5px;
+  .themeseg button{border:none;background:var(--field);color:var(--muted);font-family:var(--sans);font-size:var(--text-label);
                    font-weight:600;padding:4px 10px;cursor:pointer}
   .themeseg button+button{border-left:1px solid var(--line-strong)}
   .themeseg button[aria-pressed="true"]{color:var(--ink);background:linear-gradient(var(--accent),var(--accent)) bottom/100% 2px no-repeat var(--field)}
   .whoami{display:flex;align-items:center;gap:8px}
   .whoami .wn{display:flex;flex-direction:column;line-height:1.25}
-  .whoami .wn b{font-size:12px}
-  .whoami .wn span{font-family:var(--mono);font-size:10px;color:var(--muted)}
+  .whoami .wn b{font-size:var(--text-body)}
+  .whoami .wn span{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
   .outlet{padding:18px;background:var(--ground);min-height:420px;display:flex;flex-direction:column;gap:12px}
   .routerow{display:grid;grid-template-columns:110px 120px 1fr;gap:12px;align-items:baseline;padding:9px 2px;
             border-bottom:1px solid var(--line)}
   .routerow:last-child{border-bottom:none}
-  .routerow b{font-size:12.5px}
-  .routerow code{font-family:var(--mono);font-size:11px;color:var(--muted)}
-  .routerow span{color:var(--muted);font-size:12px}
+  .routerow b{font-size:var(--text-body);font-weight:600}
+  .routerow code{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .routerow span{color:var(--muted);font-size:var(--text-body)}
 
   /* settings scope and forms */
   .scope{display:flex;flex-direction:column;gap:6px;padding:2px 6px 12px;margin-bottom:6px;border-bottom:1px dashed var(--line)}
-  .scope>span:first-child{font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
+  .scope>span:first-child{font-family:var(--mono);font-size:var(--text-label);font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
                           display:flex;align-items:center;gap:6px}
   .scope .sel{width:fit-content}
   .scope .inps{display:flex;gap:5px}
   .inp{display:inline-flex;align-items:center;border:1px solid var(--line-strong);border-radius:6px;padding:3px 9px;
-       font-family:var(--mono);font-size:11.5px;color:var(--ink);background:var(--field);min-width:0}
+       font-family:var(--mono);font-size:var(--text-body);color:var(--ink);background:var(--field);min-width:0;overflow-wrap:anywhere}
   .inp.empty{color:var(--muted)}
   /* .dis is the one class for disabled, on every control; an unchecked box is only an empty box */
   .inp.dis,.sel.dis{color:var(--muted);background:transparent;border-style:dashed;cursor:default}
   .sel.dis:hover{border-color:var(--line-strong);box-shadow:none}
   .inp.area{display:block;white-space:pre-wrap;width:100%;padding:6px 9px}
-  .cb{display:flex;align-items:center;gap:8px;font-size:12px;padding:3px 0}
-  .cb i{width:13px;height:13px;border:1.5px solid var(--line-strong);border-radius:3px;flex:none;display:inline-flex;
-        align-items:center;justify-content:center;font-style:normal;font-size:9px;font-weight:700;color:var(--on-accent)}
+  .cb{display:flex;align-items:center;gap:8px;font-size:var(--text-body);padding:3px 0}
+  .cb i{width:15px;height:15px;border:1.5px solid var(--line-strong);border-radius:3px;flex:none;display:inline-flex;
+        align-items:center;justify-content:center;font-style:normal;font-size:var(--text-label);font-weight:700;color:var(--on-accent)}
   .cb i.on{background:var(--accent);border-color:var(--accent)}
   .cb.dis{color:var(--muted)}
   .cb.dis i{border-style:dashed}
@@ -560,13 +569,15 @@
   .cbs{display:flex;flex-wrap:wrap;gap:2px 16px}
   /* a note is a level-1 card with the neutral inset bar, never a dashed box: a dashed edge around a box or a control
      means disabled; a dashed rule between rows stays a separator */
-  .notav{margin:0;padding:8px 11px;border:1px solid var(--line);background:var(--surface);box-shadow:inset 3px 0 0 var(--neutral);border-radius:7px;color:var(--muted);font-size:12px}
+  .notav{margin:0;padding:8px 11px;border:1px solid var(--line);background:var(--surface);box-shadow:inset 3px 0 0 var(--neutral);border-radius:7px;color:var(--muted);font-size:var(--text-body)}
   .cards2{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
   @media (max-width:980px){.cards2{grid-template-columns:1fr}}
-  .sectable .num{font-family:var(--mono);font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
-  .sectable .idline{font-family:var(--sans);font-size:11px;font-weight:400;color:var(--muted)}
+  .sectable .num{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);font-variant-numeric:tabular-nums}
+  /* above the narrow layout, an age and a state chip's time keep one line (decision 66) */
+  @media (min-width:981px){.atable .num,.sectable td>.chip+.num{white-space:nowrap}}
+  .sectable .idline{font-family:var(--sans);font-size:var(--text-label);font-weight:400;color:var(--muted)}
   .fieldrow{display:flex;align-items:center;gap:10px;margin:6px 0;flex-wrap:wrap}
-  .fieldrow>label{font-family:var(--mono);font-size:10.5px;color:var(--muted);min-width:180px}
+  .fieldrow>label{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);min-width:180px}
 
   /* session sharing */
   /* the veil is the page with 7% of its own ink: darker than the page in light, and in dark, where nothing reads
@@ -575,41 +586,41 @@
   .dialog{background:var(--surface-2);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);
           padding:16px 18px;display:flex;flex-direction:column;gap:10px}
   .dialog .dlg-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .dialog .dlg-head b{font-size:14px}
-  .dialog .ph{color:var(--muted);font-size:11.5px;margin:0;font-family:var(--mono)}
-  .preview{border:1px solid var(--line-strong);border-radius:9px;background:var(--ground);height:430px;overflow:hidden;
+  .dialog .dlg-head b{font-size:var(--text-body)}
+  .dialog .ph{color:var(--muted);font-size:var(--text-label);margin:0;font-family:var(--mono)}
+  .preview{border:1px solid var(--line-strong);border-radius:9px;background:var(--ground);height:466px;overflow:hidden;
            display:flex;flex-direction:column}
-  .preview>.pvh{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);
+  .preview>.pvh{font-family:var(--mono);font-size:var(--text-label);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);
                 padding:7px 12px;border-bottom:1px solid var(--line)}
   .preview>.sharebody{padding:12px;gap:9px}
-  .facts{display:flex;flex-direction:column;gap:7px;border-top:1px dashed var(--line);padding-top:10px;font-size:12px;color:var(--muted)}
+  .facts{display:flex;flex-direction:column;gap:7px;border-top:1px dashed var(--line);padding-top:10px;font-size:var(--text-body);color:var(--muted)}
   .facts b{color:var(--ink);font-weight:600}
-  .wh{font-family:var(--mono);font-size:11px;color:var(--muted);background:var(--ground);padding:1px 5px;border-radius:4px}
+  .wh{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);background:var(--ground);padding:1px 5px;border-radius:4px;white-space:nowrap}
   .linkout{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .linkout .inp{flex:1;min-width:260px}
   .shrow{display:flex;flex-direction:column;gap:3px;padding:9px 0;border-top:1px solid var(--line)}
   .shrow:first-of-type{border-top:none;padding-top:0}
-  .shrow .sl{display:flex;align-items:center;gap:7px;font-weight:600;font-size:12px}
-  .shrow .sm{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+  .shrow .sl{display:flex;align-items:center;gap:7px;font-weight:600;font-size:var(--text-body)}
+  .shrow .sm{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
   .refusal{display:grid;grid-template-columns:200px 1fr;gap:12px;align-items:baseline;padding:9px 2px;border-bottom:1px solid var(--line)}
   .refusal:last-child{border-bottom:none}
-  .refusal b{font-size:12px}
-  .refusal>span{color:var(--muted);font-size:12px}
+  .refusal b{font-size:var(--text-body)}
+  .refusal>span{color:var(--muted);font-size:var(--text-body)}
   .tool .st.fail{color:var(--crit)}
   .tool .st.none{color:var(--neutral)}
   .lane{display:flex;align-items:center;gap:8px;margin:2px 0 4px 22px;padding:4px 10px;border-left:2px solid var(--line-strong);
-        font-family:var(--mono);font-size:11px;color:var(--muted)}
+        font-family:var(--mono);font-size:var(--text-label);color:var(--muted);overflow-wrap:anywhere}
 
   /* public share page */
   .sharepg{background:var(--ground);min-height:660px;display:flex;flex-direction:column}
   .sharehead{display:flex;align-items:center;gap:14px;padding:11px 22px;border-bottom:1px solid var(--line);
              background:var(--ground);flex-wrap:wrap}
-  .sharehead .sht{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+  .sharehead .sht{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
   .sharebody{max-width:780px;width:100%;margin:0 auto;padding:22px 18px 28px;display:flex;flex-direction:column;gap:12px}
   .sharetitle{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-  .sharetitle b{font-size:16px;font-weight:600}
+  .sharetitle b{font-size:var(--text-title);font-weight:600;letter-spacing:-.01em}
   .withheld{display:flex;align-items:flex-start;gap:8px;padding:9px 12px;border:1px solid var(--line);background:var(--surface);box-shadow:inset 3px 0 0 var(--neutral);border-radius:8px;
-            color:var(--muted);font-size:12px}
+            color:var(--muted);font-size:var(--text-body)}
   .gone{display:flex;align-items:center;justify-content:center;padding:40px 24px 48px;background:var(--ground)}
   .gone .authcard{width:420px}
 
@@ -617,30 +628,30 @@
   /* a banner is a card with the inset bar, never a tinted band: --neutral here, a fact with no one at fault */
   .banner{display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:8px;flex-wrap:wrap;
           border:1px solid var(--line);background:var(--surface);color:var(--ink);box-shadow:inset 3px 0 0 var(--neutral)}
-  .banner b{font-size:12.5px}
-  .banner span{font-size:12px}
+  .banner b{font-size:var(--text-body)}
+  .banner span{font-size:var(--text-body)}
   .banner span:not(.mk){color:var(--muted)}
-  .banner a{margin-left:auto;color:var(--accent);font-weight:600;font-size:12px}
+  .banner a{margin-left:auto;color:var(--accent);font-weight:600;font-size:var(--text-body)}
   .cklist{display:flex;flex-direction:column}
   .ckrow{display:grid;grid-template-columns:24px 150px 86px 1fr;gap:4px 12px;align-items:baseline;padding:11px 2px;
          border-bottom:1px solid var(--line)}
   .ckrow:last-child{border-bottom:none}
   .ckrow .n{width:20px;height:20px;border-radius:50%;border:1.5px solid var(--line-strong);color:var(--muted);display:inline-flex;
-            align-items:center;justify-content:center;font-family:var(--mono);font-size:10.5px;font-weight:700;align-self:start}
-  .ckrow>b{font-size:12.5px}
-  .ckrow .fact{font-size:12px;color:var(--ink)}
-  .ckrow .fact code{font-family:var(--mono);font-size:11px;background:var(--ground);padding:1px 5px;border-radius:4px}
-  .ckrow .src{grid-column:4;font-family:var(--mono);font-size:10.5px;color:var(--muted)}
-  .ckrow .fix{grid-column:4;font-size:11.5px;color:var(--muted);border-left:2px solid var(--warn);padding-left:8px}
-  .ckrow .fix code{font-family:var(--mono);font-size:11px}
-  .ckrow .only{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+            align-items:center;justify-content:center;font-family:var(--mono);font-size:var(--text-label);font-weight:700;align-self:start}
+  .ckrow>b{font-size:var(--text-body)}
+  .ckrow .fact{font-size:var(--text-body);color:var(--ink)}
+  .ckrow .fact code{font-family:var(--mono);font-size:var(--text-label);background:var(--ground);padding:1px 5px;border-radius:4px}
+  .ckrow .src{grid-column:4;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .ckrow .fix{grid-column:4;font-size:var(--text-label);color:var(--muted);border-left:2px solid var(--warn);padding-left:8px}
+  .ckrow .fix code{font-family:var(--mono);font-size:var(--text-label)}
+  .ckrow .only{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
   .ckgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 14px;margin:0 0 10px}
-  .ckgrid>span{display:flex;align-items:center;gap:7px;font-size:12px}
+  .ckgrid>span{display:flex;align-items:center;gap:7px;font-size:var(--text-body)}
   @media (max-width:980px){.ckrow{grid-template-columns:24px 1fr}.ckrow .fact,.ckrow .src,.ckrow .fix,.ckrow .only{grid-column:2}.ckgrid{grid-template-columns:1fr}}
-  .cmd{font-family:var(--mono);font-size:11px;background:var(--ground);padding:1px 6px;border-radius:4px;color:var(--ink)}
+  .cmd{font-family:var(--mono);font-size:var(--text-label);background:var(--ground);padding:1px 6px;border-radius:4px;color:var(--ink)}
   .specnote{padding:8px 18px;background:var(--ground);border-bottom:1px solid var(--line);font-family:var(--mono);
-            font-size:10.5px;color:var(--muted)}
-  .specnote code{font-family:var(--mono);font-size:10.5px;color:var(--ink)}
+            font-size:var(--text-label);color:var(--muted)}
+  .specnote code{font-family:var(--mono);font-size:var(--text-label);color:var(--ink)}
 </style>
 
 <!-- The logo's gradients, from the brand kit's transparent-light and transparent-dark horizontal logos
@@ -849,10 +860,10 @@
     <div class="app one">
       <section class="main">
         <div class="anav">
-          <span style="font-weight:600;font-size:13px">Everything waiting on you</span>
+          <span style="font-weight:600;font-size:var(--text-title);letter-spacing:-.01em">Everything waiting on you</span>
           <span class="sel">All repos ▾</span>
           <span style="flex:1"></span>
-          <span class="cost">median time-to-decision · 3.2 h</span>
+          <span class="cost">median time-to-decision · 3.2&nbsp;h</span>
         </div>
 
         <div class="inbox">
@@ -1056,7 +1067,7 @@
           <button class="newbtn" disabled title="Not available yet">New session</button>
         </div>
         <div class="side-label">Sessions <span class="mk" title="Decision 1">1</span>
-          <span class="sel" style="margin-left:auto;padding:1px 8px;font-size:10.5px;text-transform:none;letter-spacing:0"
+          <span class="sel" style="margin-left:auto;padding:1px 8px;font-size:var(--text-label);font-weight:400;text-transform:none;letter-spacing:0"
                 title="My sessions (created or joined) · All sessions">My sessions ▾</span>
         </div>
         <div class="sess active">
@@ -1069,7 +1080,7 @@
           <span class="t">Investigate slow boot on payroll monorepo</span>
           <span class="m"><span class="chip warn"><span class="dot"></span>booting 2/4</span>
             <span class="srcicon" title="Started from Slack"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.3 3.8c0-.83.67-1.5 1.5-1.5h6.4c.83 0 1.5.67 1.5 1.5v4.4c0 .83-.67 1.5-1.5 1.5H6l-2.4 2.1v-2.1H3.8c-.83 0-1.5-.67-1.5-1.5V3.8Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg></span>
-            acme/payroll · 1 min</span>
+            acme/payroll · 1&nbsp;min</span>
           <div class="boot-mini" role="progressbar" aria-valuenow="56" aria-valuemin="0" aria-valuemax="100"><i></i></div>
         </div>
         <div class="sess">
@@ -1242,7 +1253,7 @@
                 <div class="sharebody">
                 <div class="sharetitle"><b>Bump pgx to v5.6 across services</b>
                   <span class="chip ok"><span class="dot"></span>completed</span></div>
-                <div class="sht" style="font-family:var(--mono);font-size:10.5px;color:var(--muted)">frozen at the end of the turn that finished 2026-07-14 16:22Z · a copy: it does not change as the session goes on</div>
+                <div class="sht" style="font-family:var(--mono);font-size:var(--text-label);color:var(--muted)">frozen at the end of the turn that finished 2026-&#8288;07-&#8288;14&nbsp;16:22Z · a copy: it does not change as the session goes on</div>
                 <div class="withheld"><span class="mk" title="Decision 52">52</span>
                   <span>14 tool inputs and outputs, the cost and the sandbox panel are not shown on a shared page, and no one is named.</span></div>
 
@@ -1294,9 +1305,9 @@
                   <span class="inp">Contractor review, payroll team</span></div>
                 <div class="wffield"><label>Expires in</label>
                   <span class="sel">7 days (default) ▾</span>
-                  <span style="color:var(--muted);font-size:11.5px">at most 30 days: no link lives without an end</span></div>
+                  <span style="color:var(--muted);font-size:var(--text-label)">at most 30 days: no link lives without an end</span></div>
                 <div class="facts">
-                  <span><b>Cut</b> · the end of the turn that finished 2026-07-14 16:22Z. The session can go on; this link will not.</span>
+                  <span><b>Cut</b> · the end of the turn that finished 2026-&#8288;07-&#8288;14&nbsp;16:22Z. The session can go on; this link will not.</span>
                   <span><b>Withheld</b> · 14 tool inputs and outputs, the cost and the sandbox panel; no one is named. Plans and review readouts are never part of a share.</span>
                   <span><b>Scrubbed</b> · 1 replacement by <span class="wh">[withheld]</span>. Secret values of 8 characters or more that this session's scopes resolve, and known token shapes, are replaced; a shorter secret is left as it is, so read the preview.</span>
                   <span><b>Live links</b> · 2 of 5 on this session</span>
@@ -1312,24 +1323,24 @@
       <aside class="rail" aria-label="Session details">
         <div>
           <h3>Public links <span class="mk" title="Decision 55">55</span></h3>
-          <p style="margin:0 0 10px;color:var(--muted);font-size:11px;font-family:var(--mono)">2 of 5 live · every role that reads this session sees this list, never a token</p>
+          <p style="margin:0 0 10px;color:var(--muted);font-size:var(--text-label);font-family:var(--mono)">2 of 5 live · every role that reads this session sees this list, never a token</p>
           <div class="shrow">
             <span class="sl">Release notes, platform customers</span>
-            <span class="sm">by Benoît L. · created 2026-07-14 16:30Z</span>
+            <span class="sm">by Benoît L. · created 2026-&#8288;07-&#8288;14&nbsp;16:30Z</span>
             <span class="sm">expires 2026-07-21 16:30Z · 3 views</span>
-            <div class="btnrow" style="margin-top:4px"><button class="btn danger" style="padding:2px 9px;font-size:11px">Revoke</button></div>
+            <div class="btnrow" style="margin-top:4px"><button class="btn danger" style="padding:2px 9px;font-size:var(--text-label)">Revoke</button></div>
           </div>
           <div class="shrow">
             <span class="sl">Database vendor's support</span>
-            <span class="sm">by Benoît L. · created 2026-07-14 17:05Z</span>
+            <span class="sm">by Benoît L. · created 2026-&#8288;07-&#8288;14&nbsp;17:05Z</span>
             <span class="sm">expires 2026-08-13 17:05Z · 0 views</span>
-            <div class="btnrow" style="margin-top:4px"><button class="btn danger" style="padding:2px 9px;font-size:11px">Revoke</button></div>
+            <div class="btnrow" style="margin-top:4px"><button class="btn danger" style="padding:2px 9px;font-size:var(--text-label)">Revoke</button></div>
           </div>
-          <p style="margin:10px 0 0;color:var(--muted);font-size:11px">A revoked link stops at its next read. A view count says a link was opened, never by whom.</p>
+          <p style="margin:10px 0 0;color:var(--muted);font-size:var(--text-label)">A revoked link stops at its next read. A view count says a link was opened, never by whom.</p>
         </div>
         <div>
           <h3>Inside the deployment</h3>
-          <p style="margin:0;color:var(--muted);font-size:11.5px">Copy link copies this session's own address. Whoever follows it signs in first and reads the session live, as their role already allows: no token, nothing to revoke.</p>
+          <p style="margin:0;color:var(--muted);font-size:var(--text-body)">Copy link copies this session's own address. Whoever follows it signs in first and reads the session live, as their role already allows: no token, nothing to revoke.</p>
         </div>
       </aside>
     </div>
@@ -1351,7 +1362,7 @@
         <div class="refusal"><b>Off in configuration <span class="mk" title="Decision 56">56</span></b>
           <span>Sharing outside the deployment is off: <code class="cmd">NARVI_SESSION_SHARE_ENABLED</code> is not set. Turning it on is a deployment change.</span></div>
         <div class="refusal"><b>Off at runtime</b>
-          <span>Session share links are off since 2026-07-15 08:05 by Benoît L.: rotating the deployment's public address. This session's links are not served and none is revoked; they serve again once the switch is cleared, unless they expire first.</span></div>
+          <span>Session share links are off since 2026-&#8288;07-&#8288;15&nbsp;08:05 by Benoît L.: rotating the deployment's public address. This session's links are not served and none is revoked; they serve again once the switch is cleared, unless they expire first.</span></div>
         <div class="refusal"><b>No finished turn</b>
           <span>A session is shared up to the end of its last finished turn, and this one has none yet.</span></div>
         <div class="refusal"><b>Shadow session</b>
@@ -1364,16 +1375,16 @@
 
       <div class="resumed-note">as any other role sees it: Copy link, and the same list with no Revoke</div>
       <div class="panel">
-        <div class="btnrow" style="margin-bottom:10px"><span style="font-weight:600;font-size:13px">Bump pgx to v5.6 across services</span>
+        <div class="btnrow" style="margin-bottom:10px"><span style="font-weight:700;font-size:var(--text-body)">Bump pgx to v5.6 across services</span>
           <span class="chip ok"><span class="dot"></span>completed</span>
           <span style="flex:1"></span><button class="btn">Copy link</button></div>
         <div class="shrow" style="border-top:1px solid var(--line);padding-top:9px">
           <span class="sl">Release notes, platform customers</span>
-          <span class="sm">by Benoît L. · created 2026-07-14 16:30Z · expires 2026-07-21 16:30Z · 3 views</span>
+          <span class="sm">by Benoît L. · created 2026-&#8288;07-&#8288;14&nbsp;16:30Z · expires 2026-&#8288;07-&#8288;21&nbsp;16:30Z · 3 views</span>
         </div>
         <div class="shrow">
           <span class="sl">Database vendor's support</span>
-          <span class="sm">by Benoît L. · created 2026-07-14 17:05Z · expires 2026-08-13 17:05Z · 0 views</span>
+          <span class="sm">by Benoît L. · created 2026-&#8288;07-&#8288;14&nbsp;17:05Z · expires 2026-&#8288;08-&#8288;13&nbsp;17:05Z · 0 views</span>
         </div>
         <p class="ph" style="margin:10px 0 0">Admin only. Your role can see these links but not create or revoke one, enforced by the server, not merely hidden on this screen.</p>
       </div>
@@ -1432,7 +1443,7 @@
       <div class="sharebody">
           <div class="sharetitle"><b>Bump pgx to v5.6 across services</b>
             <span class="chip ok"><span class="dot"></span>completed</span></div>
-          <div class="sht" style="font-family:var(--mono);font-size:10.5px;color:var(--muted)">frozen at the end of the turn that finished 2026-07-14 16:22Z · a copy: it does not change as the session goes on</div>
+          <div class="sht" style="font-family:var(--mono);font-size:var(--text-label);color:var(--muted)">frozen at the end of the turn that finished 2026-&#8288;07-&#8288;14&nbsp;16:22Z · a copy: it does not change as the session goes on</div>
           <div class="withheld"><span class="mk" title="Decision 52">52</span>
             <span>14 tool inputs and outputs, the cost and the sandbox panel are not shown on a shared page, and no one is named.</span></div>
 
@@ -1524,7 +1535,7 @@
               </g>
             </svg>
           </span>
-          <p style="color:var(--ink);font-weight:600;font-size:14px">This link does not open anything</p>
+          <p style="color:var(--ink);font-weight:600;font-size:var(--text-body)">This link does not open anything</p>
           <p>It may have expired or been revoked, or sharing may be off. Ask whoever sent it for a new one.</p>
           <p class="allow">the same answer for an unknown, expired or revoked link, a link whose session is archived or whose creator may no longer share, and sharing turned off: the page cannot tell them apart, and says nothing about any session</p>
         </div>
@@ -1555,7 +1566,7 @@
               <dt>cost</dt><dd>$0.21</dd>
               <dt>outcome</dt><dd><span class="chip ok"><span class="dot"></span>ok</span></dd>
             </dl>
-            <p style="margin:6px 0 0;color:var(--muted);font-size:12.5px">Spec written: a per-repository token bucket on webhook intake, refused deliveries answered 429 and counted.</p>
+            <p style="margin:6px 0 0;color:var(--muted);font-size:var(--text-body)">Spec written: a per-repository token bucket on webhook intake, refused deliveries answered 429 and counted.</p>
           </div>
           <div class="resumed-note">ok → step 2</div>
           <div class="card">
@@ -1566,7 +1577,7 @@
               <dt>cost</dt><dd>$0.64</dd>
               <dt>outcome</dt><dd><span class="chip ok"><span class="dot"></span>ok</span></dd>
             </dl>
-            <p style="margin:6px 0 0;color:var(--muted);font-size:12.5px">Scaffolded internal/app/intake/ratelimit with its interface and a table-driven test skeleton.</p>
+            <p style="margin:6px 0 0;color:var(--muted);font-size:var(--text-body)">Scaffolded internal/app/intake/ratelimit with its interface and a table-driven test skeleton.</p>
           </div>
           <div class="resumed-note">ok → step 3</div>
           <div class="card">
@@ -1577,7 +1588,7 @@
               <dt>cost</dt><dd>$1.12</dd>
               <dt>outcome</dt><dd><span class="chip ok"><span class="dot"></span>ok</span></dd>
             </dl>
-            <p style="margin:6px 0 0;color:var(--muted);font-size:12.5px">Built the bucket and wired it in front of signature checking.</p>
+            <p style="margin:6px 0 0;color:var(--muted);font-size:var(--text-body)">Built the bucket and wired it in front of signature checking.</p>
           </div>
           <div class="resumed-note">ok → step 4</div>
           <div class="card">
@@ -1588,7 +1599,7 @@
               <dt>cost</dt><dd>$0.18</dd>
               <dt>outcome</dt><dd><span class="chip warn"><span class="dot"></span>needs fix</span></dd>
             </dl>
-            <p style="margin:6px 0 0;color:var(--muted);font-size:12.5px">Two requirements missed: refusals are not counted, and the bucket ignores the per-repository override.</p>
+            <p style="margin:6px 0 0;color:var(--muted);font-size:var(--text-body)">Two requirements missed: refusals are not counted, and the bucket ignores the per-repository override.</p>
           </div>
           <div class="resumed-note">needs fix → step 3 <span class="mk" title="Decision 38">38</span></div>
           <div class="card">
@@ -1599,7 +1610,7 @@
               <dt>cost</dt><dd>$0.47</dd>
               <dt>outcome</dt><dd><span class="chip ok"><span class="dot"></span>ok</span></dd>
             </dl>
-            <p style="margin:6px 0 0;color:var(--muted);font-size:12.5px">Counted refusals and read the per-repository override.</p>
+            <p style="margin:6px 0 0;color:var(--muted);font-size:var(--text-body)">Counted refusals and read the per-repository override.</p>
           </div>
           <div class="resumed-note">ok → step 4</div>
           <div class="card">
@@ -1610,7 +1621,7 @@
               <dt>cost</dt><dd>$0.16</dd>
               <dt>outcome</dt><dd><span class="chip ok"><span class="dot"></span>ok</span></dd>
             </dl>
-            <p style="margin:6px 0 0;color:var(--muted);font-size:12.5px">Every requirement met.</p>
+            <p style="margin:6px 0 0;color:var(--muted);font-size:var(--text-body)">Every requirement met.</p>
             <div class="verdict-foot"><span>revision requested by Benoît L. · 14:34</span></div>
           </div>
           <div class="resumed-note">revision requested → re-running step 4</div>
@@ -1622,7 +1633,7 @@
               <dt>cost</dt><dd>$0.14</dd>
               <dt>outcome</dt><dd><span class="chip ok"><span class="dot"></span>ok</span></dd>
             </dl>
-            <p style="margin:6px 0 0;color:var(--muted);font-size:12.5px">Every requirement met, and the 429 body now names the retry delay as asked.</p>
+            <p style="margin:6px 0 0;color:var(--muted);font-size:var(--text-body)">Every requirement met, and the 429 body now names the retry delay as asked.</p>
           </div>
         </div>
 
@@ -1725,7 +1736,7 @@
               <h4>Description adequacy</h4>
               <div class="btnrow">
                 <span class="chip ok"><span class="dot"></span>ok</span>
-                <span style="color:var(--muted);font-size:12.5px">The description matches what the diff does.</span>
+                <span style="color:var(--muted);font-size:var(--text-body)">The description matches what the diff does.</span>
               </div>
             </div>
             <div class="verdict-foot">
@@ -1774,7 +1785,7 @@
               <span class="chip neutral"><span class="dot"></span>rebutted</span></div>
             <span class="loc">docs/webhooks.md:12</span>
             <p>The signature header name is not documented in the webhook setup guide.</p>
-            <p style="color:var(--muted);font-size:11.5px">rebuttal: the guide is generated from the handler's
+            <p style="color:var(--muted);font-size:var(--text-label)">rebuttal: the guide is generated from the handler's
             constants and was regenerated in this PR.</p>
           </div>
 
@@ -1917,7 +1928,7 @@
             <div class="who"><b>Aggregate diff review</b>
               <span class="chip warn" style="margin-left:8px"><span class="dot"></span>triggered</span>
               <span style="margin-left:auto"><span class="mk" title="Decision 13">13</span></span></div>
-            <p style="margin:6px 0 0;color:var(--muted);font-size:12.5px">
+            <p style="margin:6px 0 0;color:var(--muted);font-size:var(--text-body)">
               Trigger: 3 or more pull requests in this release touched an overlapping subsystem
             </p>
           </div>
@@ -1926,7 +1937,7 @@
             <div class="who"><b>Composition findings</b>
               <span class="chip warn" style="margin-left:8px"><span class="dot"></span>2 findings</span>
               <span style="margin-left:auto"><span class="mk" title="Decision 14">14</span></span></div>
-            <p style="margin:2px 0 0;color:var(--muted);font-size:12.5px">Reviewed against <code>3f9c2a71b0e4</code>.</p>
+            <p style="margin:2px 0 0;color:var(--muted);font-size:var(--text-body)">Reviewed against <code>3f9c2a71b0e4</code>.</p>
             <div class="card" style="margin-top:8px">
               <div class="who"><span class="chip warn"><span class="dot"></span>conflict</span></div>
               <p style="margin:6px 0 0">PR #231 and PR #233 both landed a migration numbered <code>0047</code>. Neither
@@ -1981,7 +1992,7 @@
               <li><div><b>Tests</b>
                 <p>Scope-resolution table tests; e2e: automation run sees its own secret, sibling automation does not.</p></div></li>
             </ol>
-            <p style="margin:10px 0 0;font-size:13px">The environment fallback stays, as asked: an automation with no
+            <p style="margin:10px 0 0;font-size:var(--text-body)">The environment fallback stays, as asked: an automation with no
             secret of its own keeps reading its environment's. Only step 1 changes how an existing read resolves;
             the other steps are additive. One open question: should a repo-scoped secret outrank an environment's?</p>
             <div class="verdict-foot">
@@ -2041,7 +2052,7 @@
         </div>
         <div class="card" style="margin:12px 18px">
           <div class="who"><b>New automation</b></div>
-          <p style="margin:2px 0 10px;color:var(--muted);font-size:11.5px">Manual trigger only here: cron, GitHub and Linear trigger config, sandbox scoping and env vars are configured after creation.</p>
+          <p style="margin:2px 0 10px;color:var(--muted);font-size:var(--text-label)">Manual trigger only here: cron, GitHub and Linear trigger config, sandbox scoping and env vars are configured after creation.</p>
           <div class="fieldrow"><label>Name</label><span class="inp">Nightly flaky-test sweep</span></div>
           <div class="fieldrow"><label>Repo name</label><span class="inp">acme/narvi</span></div>
           <div class="fieldrow"><label>Repo URL</label><span class="inp">https://github.com/acme/narvi</span></div>
@@ -2050,10 +2061,10 @@
             <span class="sel" title="opencode (default) · pi">opencode (default) ▾</span></div>
           <div class="fieldrow"><label style="font-style:italic">as anyone else sees it</label>
             <span class="sel dis">opencode (default)</span>
-            <span style="color:var(--muted);font-size:11.5px;font-style:italic">and as an admin sees it on a deployment that offers one runtime</span></div>
+            <span style="color:var(--muted);font-size:var(--text-label);font-style:italic">and as an admin sees it on a deployment that offers one runtime</span></div>
           <div class="fieldrow"><label>Model <span class="mk" title="Decision 62">62</span></label>
             <span class="sel" title="the runtime's default · the catalogue's models · on pi, the models added in Settings and active">the runtime's default ▾</span>
-            <span style="color:var(--muted);font-size:11.5px">on pi, the list adds the models added in Settings and active, marked "added in Settings"</span></div>
+            <span style="color:var(--muted);font-size:var(--text-label)">on pi, the list adds the models added in Settings and active, marked "added in Settings"</span></div>
           <div class="btnrow" style="margin-top:10px">
             <button class="btn primary">Create automation</button>
             <button class="btn">Cancel</button>
@@ -2089,11 +2100,11 @@
                   <div class="run"><span class="chip ok"><span class="dot"></span>succeeded</span>
                     <span class="target">payroll-api</span>
                     <span class="sum">12 min ago</span>
-                    <a href="#" onclick="return false" style="margin-left:auto;color:var(--accent);font-size:11.5px;font-weight:600;text-decoration:none">session →</a></div>
+                    <a href="#" onclick="return false" style="margin-left:auto;color:var(--accent);font-size:var(--text-body);font-weight:600;text-decoration:none">session →</a></div>
                   <div class="run"><span class="chip ok"><span class="dot"></span>succeeded</span>
                     <span class="target">payroll-api</span>
                     <span class="sum">3 h ago</span>
-                    <a href="#" onclick="return false" style="margin-left:auto;color:var(--accent);font-size:11.5px;font-weight:600;text-decoration:none">session →</a></div>
+                    <a href="#" onclick="return false" style="margin-left:auto;color:var(--accent);font-size:var(--text-body);font-weight:600;text-decoration:none">session →</a></div>
                   <div class="run"><span class="chip crit"><span class="dot"></span>failed</span>
                     <span class="target">payroll-api</span>
                     <span class="sum">reason: runtime_unconfigured · 5 h ago <span class="mk" title="Decision 19">19</span></span>
@@ -2129,7 +2140,7 @@
               <td><span class="chip crit"><span class="dot"></span>failed</span> <span class="num">3 d ago</span>
                 <div class="trig">Failed: 1/1 target failed (narvi); 0 succeeded.</div></td>
               <td class="num">—</td>
-              <td><span class="chip neutral"><span class="dot"></span>auto-paused</span> <button class="btn" style="margin-left:6px;padding:2px 9px;font-size:11px">Resume</button></td>
+              <td><span class="chip neutral"><span class="dot"></span>auto-paused</span> <button class="btn" style="margin-left:6px;padding:2px 9px;font-size:var(--text-label)">Resume</button></td>
             </tr>
           </tbody>
         </table>
@@ -2239,8 +2250,8 @@
 
           <span class="flowtag ok" style="left:211px;top:84px">ok</span>
           <span class="flowtag ok" style="left:431px;top:84px">ok</span>
-          <span class="flowtag ok" style="left:562px;top:204px">ok</span>
-          <span class="flowtag fix" style="left:318px;top:214px">needs_fix <span class="mk" title="Decision 38">38</span></span>
+          <span class="flowtag ok" style="left:562px;top:216px">ok</span>
+          <span class="flowtag fix" style="left:300px;top:240px">needs_fix <span class="mk" title="Decision 38">38</span></span>
         </div>
       </section>
 
@@ -2273,9 +2284,9 @@
         <div>
           <h3>Selected step</h3>
           <div class="btnrow" style="margin-bottom:11px">
-            <button class="btn" style="padding:2px 9px;font-size:11px">↑ move earlier</button>
-            <button class="btn" style="padding:2px 9px;font-size:11px">↓ move later</button>
-            <button class="btn danger" style="padding:2px 9px;font-size:11px;margin-left:auto">Delete step</button>
+            <button class="btn" style="padding:2px 9px;font-size:var(--text-label)">↑ move earlier</button>
+            <button class="btn" style="padding:2px 9px;font-size:var(--text-label)">↓ move later</button>
+            <button class="btn danger" style="padding:2px 9px;font-size:var(--text-label);margin-left:auto">Delete step</button>
           </div>
           <div class="wffield">
             <label>Model</label>
@@ -2300,7 +2311,7 @@
           <div class="wffield row">
             <label class="toggle"><span class="tk on"></span>Requires an outcome report</label>
           </div>
-          <p style="margin:-6px 0 11px;color:var(--muted);font-size:11px">The step's agent is asked to report the step's
+          <p style="margin:-6px 0 11px;color:var(--muted);font-size:var(--text-label)">The step's agent is asked to report the step's
             outcome. If it ends without one, it is reminded once, then the step is marked blocked.</p>
           <div class="wffield">
             <label>Prompt template</label>
@@ -2309,12 +2320,12 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           </div>
           <div class="wffield">
             <label>Routing <span class="mk" title="Decision 36">36</span></label>
-            <p style="margin:0;color:var(--muted);font-size:11px">no explicit edge for a status: ok advances to the next
+            <p style="margin:0;color:var(--muted);font-size:var(--text-label)">no explicit edge for a status: ok advances to the next
               step in order; needs_fix/blocked escalate (fail-conservative)</p>
             <div class="btnrow"><span class="chip warn"><span class="dot"></span>needs_fix</span> → <span class="sel">step 3 ▾</span>
-              <button class="btn" style="padding:1px 7px;font-size:11px">remove</button></div>
+              <button class="btn" style="padding:1px 7px;font-size:var(--text-label)">remove</button></div>
             <div class="btnrow"><span class="sel">blocked ▾</span> → <span class="sel">step 1 ▾</span>
-              <button class="btn" style="padding:1px 7px;font-size:11px">+ add edge</button></div>
+              <button class="btn" style="padding:1px 7px;font-size:var(--text-label)">+ add edge</button></div>
           </div>
         </div>
       </aside>
@@ -2344,14 +2355,14 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           <div class="envcard">
             <div class="eh"><b>9c41d2e7</b>
               <span class="chip neutral"><span class="dot"></span>full repo access · docker required · egress: allowlist</span>
-              <button class="btn" style="margin-left:auto;padding:2px 9px;font-size:11px">Manage</button></div>
+              <button class="btn" style="margin-left:auto;padding:2px 9px;font-size:var(--text-label)">Manage</button></div>
             <div class="imgline"><span>created 2026-06-30 08:12:44Z</span></div>
           </div>
 
           <div class="envcard">
             <div class="eh"><b>4b7e0a19</b>
               <span class="chip neutral"><span class="dot"></span>full repo access</span>
-              <button class="btn" style="margin-left:auto;padding:2px 9px;font-size:11px">Manage</button></div>
+              <button class="btn" style="margin-left:auto;padding:2px 9px;font-size:var(--text-label)">Manage</button></div>
             <div class="imgline"><span>created 2026-07-03 14:05:10Z</span></div>
           </div>
 
@@ -2359,7 +2370,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
             <div class="eh"><b>d1f83c56</b>
               <span class="chip neutral"><span class="dot"></span>path-scoped (2 patterns) · mock configured</span>
               <span class="mk" title="Decision 21" style="margin-left:4px">21</span>
-              <button class="btn" style="margin-left:auto;padding:2px 9px;font-size:11px">Manage</button></div>
+              <button class="btn" style="margin-left:auto;padding:2px 9px;font-size:var(--text-label)">Manage</button></div>
             <div class="imgline">
               <span>created 2026-07-09 10:31:02Z</span><span>· contracts: contracts/api</span>
               <span>· path scope: <b>web/**</b>, <b>contracts/api/**</b></span>
@@ -2395,18 +2406,18 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
             <tbody>
               <tr><td>Benoît L.</td><td><span class="sel">admin ▾</span></td>
                   <td><span class="idchip ok">github ✓</span> <span class="idchip ok">slack ✓</span> <span class="idchip ok">linear ✓</span></td>
-                  <td style="text-align:right"><button class="btn" style="padding:2px 9px;font-size:11px">Connected apps</button> <button class="btn" style="padding:2px 9px;font-size:11px">Audit log</button></td></tr>
+                  <td style="text-align:right"><button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Connected apps</button> <button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Audit log</button></td></tr>
               <tr><td>Sarah K.</td><td><span class="sel">maintainer ▾</span></td>
                   <td><span class="idchip ok">github ✓</span> <span class="idchip ok">slack ✓</span></td>
-                  <td style="text-align:right"><button class="btn" style="padding:2px 9px;font-size:11px">Connected apps</button> <button class="btn" style="padding:2px 9px;font-size:11px">Audit log</button></td></tr>
+                  <td style="text-align:right"><button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Connected apps</button> <button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Audit log</button></td></tr>
               <tr><td>Marc D.</td><td><span class="sel">viewer ▾</span></td>
                   <td><span class="idchip ok">github ✓</span> <span class="idchip pend" title="Force-linked by an admin, not verified by the member">linear !</span></td>
-                  <td style="text-align:right"><button class="btn" style="padding:2px 9px;font-size:11px">Connected apps</button> <button class="btn" style="padding:2px 9px;font-size:11px">Audit log</button></td></tr>
+                  <td style="text-align:right"><button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Connected apps</button> <button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Audit log</button></td></tr>
             </tbody>
           </table>
           <div style="margin-top:12px">
-            <b style="font-size:11.5px">Pending identity links</b>
-            <p style="margin:2px 0 6px;color:var(--muted);font-family:var(--mono);font-size:11.5px">not yet matched to a member · resolves automatically once the verified email matches</p>
+            <b style="font-size:var(--text-label)">Pending identity links</b>
+            <p style="margin:2px 0 6px;color:var(--muted);font-family:var(--mono);font-size:var(--text-label)">not yet matched to a member · resolves automatically once the verified email matches</p>
             <span class="idchip pend">linear · pending (expires 2026-07-16 09:00:00Z)</span>
           </div>
         </div>
@@ -2416,18 +2427,18 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           <p class="ph">Editing a template takes effect immediately, on every session. There is no version history, staged rollout, or record of who last edited a template, so change these deliberately.</p>
           <div class="tplrow">
             <b>intent_classifier_system</b>
-            <span class="meta">updated 2026-07-11 16:40:12Z</span>
-            <span style="margin-left:auto"><button class="btn" style="padding:2px 9px;font-size:11px">Edit</button></span>
+            <span class="meta">updated 2026-&#8288;07-&#8288;11&nbsp;16:40:12Z</span>
+            <span style="margin-left:auto"><button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Edit</button></span>
           </div>
           <div class="tplrow">
             <b>intent_classifier_plan_followup</b>
-            <span class="meta">updated 2026-06-02 09:15:47Z</span>
-            <span style="margin-left:auto"><button class="btn" style="padding:2px 9px;font-size:11px">Edit</button></span>
+            <span class="meta">updated 2026-&#8288;06-&#8288;02&nbsp;09:15:47Z</span>
+            <span style="margin-left:auto"><button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Edit</button></span>
           </div>
           <div class="tplrow">
             <b>release_composition_review</b>
-            <span class="meta">updated 2026-07-08 13:02:31Z</span>
-            <span style="margin-left:auto"><button class="btn" style="padding:2px 9px;font-size:11px">Edit</button></span>
+            <span class="meta">updated 2026-&#8288;07-&#8288;08&nbsp;13:02:31Z</span>
+            <span style="margin-left:auto"><button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Edit</button></span>
           </div>
         </div>
       </div>
@@ -2453,11 +2464,11 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         <div class="panel">
           <h4>Autonomy freeze <span class="mk" title="Decision 48">48</span></h4>
           <p class="ph">platform-wide · audited · a person's own actions are never held</p>
-          <p style="margin:0 0 10px;color:var(--muted);font-size:12.5px">Freezing stops every automatic action at once, on every replica: auto-merge, sentinel auto-fix, description rewrites, automatic re-reviews, automation runs and workflow advances. Once the freeze is lifted, held actions start within about a minute. Three do not: a scheduled automation run held more than ten minutes waits for its next occurrence; a sentinel fix held from merging stays open for a person; and a pull request auto-approved more than seven days ago waits for a person's Merge click.</p>
+          <p style="margin:0 0 10px;color:var(--muted);font-size:var(--text-body)">Freezing stops every automatic action at once, on every replica: auto-merge, sentinel auto-fix, description rewrites, automatic re-reviews, automation runs and workflow advances. Once the freeze is lifted, held actions start within about a minute. Three do not: a scheduled automation run held more than ten minutes waits for its next occurrence; a sentinel fix held from merging stays open for a person; and a pull request auto-approved more than seven days ago waits for a person's Merge click.</p>
           <div class="btnrow"><span class="chip ok"><span class="dot"></span>not frozen</span>
-            <span style="color:var(--muted);font-size:12.5px">Automatic actions start as each repository and automation is configured.</span></div>
+            <span style="color:var(--muted);font-size:var(--text-body)">Automatic actions start as each repository and automation is configured.</span></div>
           <div style="margin-top:12px;display:flex;flex-direction:column;gap:6px">
-            <span class="meta" style="font-family:var(--mono);font-size:10.5px;color:var(--muted)">Reason (required, at most 500 characters)</span>
+            <span class="meta" style="font-family:var(--mono);font-size:var(--text-label);color:var(--muted)">Reason (required, at most 500 characters)</span>
             <span class="inp area empty">&nbsp;</span>
             <div class="btnrow"><button class="btn">Freeze autonomy</button></div>
           </div>
@@ -2467,35 +2478,35 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         <div class="panel">
           <h4>Platform switches</h4>
           <p class="ph">platform-wide · audited · turned off and cleared here, never on beyond the deployment's configuration</p>
-          <p style="margin:0 0 8px;color:var(--muted);font-size:12.5px">Turning a surface off stops it at once, on every replica, as if the deployment had it off, with no restart. Its webhooks are refused, and the messages Narvi queues for it wait and are sent once the switch is cleared; an automatic re-review that falls due meanwhile is dropped, so re-run it after clearing. Clearing returns a surface to its configured value, never beyond it.</p>
+          <p style="margin:0 0 8px;color:var(--muted);font-size:var(--text-body)">Turning a surface off stops it at once, on every replica, as if the deployment had it off, with no restart. Its webhooks are refused, and the messages Narvi queues for it wait and are sent once the switch is cleared; an automatic re-review that falls due meanwhile is dropped, so re-run it after clearing. Clearing returns a surface to its configured value, never beyond it.</p>
           <div class="tplrow">
             <div style="flex:1;min-width:0"><b>Slack ingress</b> <span class="chip ok"><span class="dot"></span>On</span>
               <div class="meta" style="margin-top:2px">Slack events, commands and buttons, and the messages Narvi posts in Slack</div></div>
-            <button class="btn" style="padding:2px 9px;font-size:11px">Turn off</button>
+            <button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Turn off</button>
           </div>
           <div class="tplrow" style="flex-wrap:wrap">
             <div style="flex:1;min-width:0"><b>Linear ingress</b> <span class="chip warn"><span class="dot"></span>Off</span>
-              <span style="font-size:12px"> since 2026-07-15 08:05 by Benoît L.: Linear signing secret rotated, waiting for the new one</span>
+              <span style="font-size:var(--text-body)"> since 2026-&#8288;07-&#8288;15&nbsp;08:05 by Benoît L.: Linear signing secret rotated, waiting for the new one</span>
               <div class="meta" style="margin-top:2px">Linear webhooks and installation, and the updates Narvi posts in Linear</div></div>
             <div style="flex-basis:100%;display:flex;flex-direction:column;gap:6px;margin-top:6px">
-              <span style="color:var(--muted);font-size:12px">Clearing turns Linear ingress back on.</span>
-              <div class="btnrow"><button class="btn danger" style="padding:2px 9px;font-size:11px">Confirm clear</button><button class="btn" style="padding:2px 9px;font-size:11px">Cancel</button></div>
+              <span style="color:var(--muted);font-size:var(--text-body)">Clearing turns Linear ingress back on.</span>
+              <div class="btnrow"><button class="btn danger" style="padding:2px 9px;font-size:var(--text-label)">Confirm clear</button><button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Cancel</button></div>
             </div>
           </div>
           <div class="tplrow">
             <div style="flex:1;min-width:0"><b>GitHub ingress</b> <span class="chip ok"><span class="dot"></span>On</span>
               <div class="meta" style="margin-top:2px">GitHub webhooks: mentions, labels, pushes and pull request events</div></div>
-            <button class="btn" style="padding:2px 9px;font-size:11px">Turn off</button>
+            <button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Turn off</button>
           </div>
           <div class="tplrow">
             <div style="flex:1;min-width:0"><b>GitHub outbound</b> <span class="chip ok"><span class="dot"></span>On</span>
               <div class="meta" style="margin-top:2px">everything Narvi does on GitHub as its bot: comments, reviews, checks, pull requests, merges and the reads behind them</div></div>
-            <button class="btn" style="padding:2px 9px;font-size:11px">Turn off</button>
+            <button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Turn off</button>
           </div>
           <div class="tplrow">
             <div style="flex:1;min-width:0"><b>MCP surface</b> <span class="chip ok"><span class="dot"></span>On</span>
               <div class="meta" style="margin-top:2px">agents connecting to Narvi over MCP, and their sign-in</div></div>
-            <button class="btn" style="padding:2px 9px;font-size:11px">Turn off</button>
+            <button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Turn off</button>
           </div>
           <div class="tplrow" style="padding-left:24px">
             <div style="flex:1;min-width:0"><b>Client metadata documents</b> <span class="chip neutral"><span class="dot"></span>Off in configuration</span>
@@ -2504,7 +2515,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           <div class="tplrow" style="padding-left:24px">
             <div style="flex:1;min-width:0"><b>Dynamic registration</b> <span class="chip ok"><span class="dot"></span>On</span>
               <div class="meta" style="margin-top:2px">MCP clients registering themselves</div></div>
-            <button class="btn" style="padding:2px 9px;font-size:11px">Turn off</button>
+            <button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Turn off</button>
           </div>
           <div class="tplrow">
             <div style="flex:1;min-width:0"><b>Session share links</b> <span class="chip neutral"><span class="dot"></span>Off in configuration</span> <span class="mk" title="Decision 56">56</span>
@@ -2528,7 +2539,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
             <span><span class="chip ok"><span class="dot"></span>present</span>8 · Optional surfaces</span>
             <span><span class="chip ok"><span class="dot"></span>present</span>9 · First session</span>
           </div>
-          <a href="#" onclick="return false" style="color:var(--accent);font-size:12px;font-weight:600;text-decoration:none">Open the setup checklist →</a>
+          <a href="#" onclick="return false" style="color:var(--accent);font-size:var(--text-body);font-weight:600;text-decoration:none">Open the setup checklist →</a>
         </div>
       </div>
     </div>
@@ -2554,18 +2565,18 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           <h4>Ingress integrations <span class="mk" title="Decision 49">49</span></h4>
           <p class="ph">Slack, Linear and GitHub connect by deployment configuration, not a button here. Each row is a fact with a timestamp, never a health verdict: a quiet surface and a broken one can look identical from here.</p>
           <table class="sectable">
-            <thead><tr><th>Surface</th><th>Status</th><th>Last inbound</th><th>Last outbound</th><th>Last outbound error</th></tr></thead>
+            <thead><tr><th>Surface</th><th>Status</th><th>Last inbound</th><th style="width:30%">Last outbound</th><th>Last outbound error</th></tr></thead>
             <tbody>
               <tr><td>Slack</td><td><span class="chip ok"><span class="dot"></span>configured</span></td>
                   <td class="num">2026-07-15 09:12:40Z</td>
-                  <td><span class="chip ok"><span class="dot"></span>delivered</span> <span class="num">2026-07-15 09:13:02Z</span></td><td style="color:var(--muted)">none</td></tr>
+                  <td><span class="chip ok"><span class="dot"></span>delivered</span> <span class="num">2026-07-15 09:13:02Z</span></td><td style="font-family:var(--mono);font-size:var(--text-label);color:var(--muted)">none</td></tr>
               <tr><td>Linear</td><td><span class="chip ok"><span class="dot"></span>configured</span></td>
                   <td class="num">2026-07-15 08:04:51Z</td>
-                  <td><span class="chip warn"><span class="dot"></span>pending</span> <span class="num">2026-07-15 08:06:30Z</span></td><td style="color:var(--muted)">none</td></tr>
+                  <td><span class="chip warn"><span class="dot"></span>pending</span> <span class="num">2026-07-15 08:06:30Z</span></td><td style="font-family:var(--mono);font-size:var(--text-label);color:var(--muted)">none</td></tr>
               <tr><td>GitHub</td><td><span class="chip ok"><span class="dot"></span>configured</span></td>
                   <td class="num">2026-07-15 09:14:03Z</td>
                   <td><span class="chip crit"><span class="dot"></span>dead_letter</span> <span class="num">2026-07-15 07:52:18Z</span></td>
-                  <td style="font-family:var(--mono);font-size:11px;color:var(--muted)">422 Validation Failed: pull request already exists</td></tr>
+                  <td style="font-family:var(--mono);font-size:var(--text-label);color:var(--muted)">422 Validation Failed: pull request already exists</td></tr>
             </tbody>
           </table>
         </div>
@@ -2585,15 +2596,15 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
               <tr><td>Terminal assistant<div class="idline">Registered by the app itself</div></td>
                   <td>Last approved: Read models and sessions, Act on sessions</td>
                   <td class="num">2026-07-02 10:14:09Z</td><td class="num">2026-07-15 09:02:47Z</td><td class="num">2026-08-01 10:14:09Z</td>
-                  <td style="text-align:right"><button class="btn danger" style="padding:2px 9px;font-size:11px">Revoke</button></td></tr>
+                  <td style="text-align:right"><button class="btn danger" style="padding:2px 9px;font-size:var(--text-label)">Revoke</button></td></tr>
               <tr><td>Team docs bot<div class="idline">Registered by an administrator of this deployment</div></td>
                   <td>Last approved: Read models and sessions</td>
                   <td class="num">2026-07-09 16:40:31Z</td><td class="num">never</td><td class="num">2026-08-08 16:40:31Z</td>
-                  <td style="text-align:right"><button class="btn danger" style="padding:2px 9px;font-size:11px">Revoke</button></td></tr>
+                  <td style="text-align:right"><button class="btn danger" style="padding:2px 9px;font-size:var(--text-label)">Revoke</button></td></tr>
               <tr><td>Notes app<div class="idline">Identified by notes.example.dev</div></td>
                   <td>Last approved: no tools</td>
                   <td class="num">2026-07-12 08:21:55Z</td><td class="num">2026-07-12 08:22:10Z</td><td class="num">2026-08-11 08:21:55Z</td>
-                  <td style="text-align:right"><button class="btn danger" style="padding:2px 9px;font-size:11px">Revoke</button></td></tr>
+                  <td style="text-align:right"><button class="btn danger" style="padding:2px 9px;font-size:var(--text-label)">Revoke</button></td></tr>
             </tbody>
           </table>
         </div>
@@ -2610,10 +2621,10 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           <table class="sectable">
             <thead><tr><th>Client</th><th>Client ID</th><th>Redirect URIs</th><th>Registered</th><th></th></tr></thead>
             <tbody>
-              <tr><td>Team docs bot</td><td style="font-family:var(--mono);font-size:11px">3f9a6c0e2b7d41c8</td>
-                  <td style="font-family:var(--mono);font-size:11px">https://docs-bot.example.dev/oauth/callback</td>
+              <tr><td>Team docs bot</td><td style="font-family:var(--mono);font-size:var(--text-label)">3f9a6c0e2b7d41c8</td>
+                  <td style="font-family:var(--mono);font-size:var(--text-label)">https://docs-bot.example.dev/oauth/callback</td>
                   <td class="num">2026-07-09 16:32:04Z</td>
-                  <td style="text-align:right;white-space:nowrap"><button class="btn danger" style="padding:2px 9px;font-size:11px">Disable</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Delete</button></td></tr>
+                  <td style="text-align:right;white-space:nowrap"><button class="btn danger" style="padding:2px 9px;font-size:var(--text-label)">Disable</button> <button class="btn danger" style="padding:2px 9px;font-size:var(--text-label)">Delete</button></td></tr>
             </tbody>
           </table>
         </div>
@@ -2645,46 +2656,46 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         <div class="panel">
           <h4>Models added in Settings <span class="mk" title="Decision 62">62</span></h4>
           <p class="ph">pi only · audited · the generated catalogue is never edited</p>
-          <p style="margin:0 0 10px;color:var(--muted);font-size:12.5px">A model pi's catalogue does not list yet can be added here, for pi sessions only. It serves once a probe has run a turn on it with a price, on a deployment credential, at the runtime version this server pins; until then a turn naming it is refused, naming why. Every change is one audited write and a new revision, probed again before it serves.</p>
+          <p style="margin:0 0 10px;color:var(--muted);font-size:var(--text-body)">A model pi's catalogue does not list yet can be added here, for pi sessions only. It serves once a probe has run a turn on it with a price, on a deployment credential, at the runtime version this server pins; until then a turn naming it is refused, naming why. Every change is one audited write and a new revision, probed again before it serves.</p>
           <table class="sectable">
             <thead><tr><th>Model</th><th>Efforts</th><th>Prices per million tokens</th><th>Status</th><th>Last probe</th></tr></thead>
             <tbody>
               <tr><td style="white-space:nowrap">anthropic/claude-next-1<div class="idline">Claude Next · 200,000 tokens · revision 2</div>
-                    <div class="btnrow" style="margin-top:6px;gap:4px"><button class="btn" style="padding:2px 9px;font-size:11px">Edit</button> <button class="btn" style="padding:2px 9px;font-size:11px">Probe again</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Retire</button></div></td>
+                    <div class="btnrow" style="margin-top:6px;gap:4px"><button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Edit</button> <button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Probe again</button> <button class="btn danger" style="padding:2px 9px;font-size:var(--text-label)">Retire</button></div></td>
                   <td class="num">low · <b>medium</b> · high</td>
                   <td class="num"><div style="white-space:nowrap">in $2.50 · out $10.00</div><div style="white-space:nowrap">cache read $0.25</div><div style="white-space:nowrap">cache write $3.00</div></td>
                   <td><span class="chip ok"><span class="dot"></span>active</span></td>
                   <td class="num"><div style="white-space:nowrap">passed · pi 1.8.0</div><div style="white-space:nowrap">2 h ago · <a href="#" onclick="return false" style="color:var(--accent);font-weight:600;text-decoration:none">session →</a></div></td></tr>
               <tr><td style="white-space:nowrap">anthropic/claude-next-2<div class="idline">200,000 tokens · revision 1</div>
-                    <div class="btnrow" style="margin-top:6px;gap:4px"><button class="btn" style="padding:2px 9px;font-size:11px">Confirm prices</button> <button class="btn" style="padding:2px 9px;font-size:11px">Edit</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Retire</button></div></td>
+                    <div class="btnrow" style="margin-top:6px;gap:4px"><button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Confirm prices</button> <button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Edit</button> <button class="btn danger" style="padding:2px 9px;font-size:var(--text-label)">Retire</button></div></td>
                   <td class="num">low · <b>medium</b> · high · max</td>
                   <td class="num"><div style="white-space:nowrap"><span style="color:var(--warn)">in $3,000.00</span> · out $15.00</div><div style="white-space:nowrap">cache read $0.30</div><div style="white-space:nowrap">cache write $3.75</div></td>
                   <td><span class="chip warn"><span class="dot"></span>awaiting confirmation</span>
                     <div class="idline">input $3,000.00 is outside $0.01 to $100.00. Another administrator must confirm these prices before the model is probed.</div></td>
                   <td class="num">none at this revision</td></tr>
               <tr><td style="white-space:nowrap">openai/gpt-next-mini<div class="idline">400,000 tokens · revision 1</div>
-                    <div class="btnrow" style="margin-top:6px;gap:4px"><span style="display:flex;gap:4px"><span class="sel">high ▾</span><button class="btn" style="padding:2px 9px;font-size:11px">Pick default</button></span> <button class="btn" style="padding:2px 9px;font-size:11px">Edit</button> <button class="btn" style="padding:2px 9px;font-size:11px">Probe again</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Retire</button></div></td>
+                    <div class="btnrow" style="margin-top:6px;gap:4px"><span style="display:flex;gap:4px"><span class="sel">high ▾</span><button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Pick default</button></span> <button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Edit</button> <button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Probe again</button> <button class="btn danger" style="padding:2px 9px;font-size:var(--text-label)">Retire</button></div></td>
                   <td class="num">low · medium · high · <s>xhigh</s><div style="color:var(--warn)">xhigh removed: refused</div></td>
                   <td class="num"><div style="white-space:nowrap">in $0.40 · out $1.60</div><div style="white-space:nowrap">cache read $0.10</div><div style="white-space:nowrap">cache write $0.00</div></td>
                   <td><span class="chip warn"><span class="dot"></span>default removed</span>
                     <div class="idline">The probe did not keep xhigh, the default. Pick one of low, medium, high.</div></td>
                   <td class="num"><div style="white-space:nowrap">passed · pi 1.8.0</div><div style="white-space:nowrap">5 h ago · <a href="#" onclick="return false" style="color:var(--accent);font-weight:600;text-decoration:none">session →</a></div></td></tr>
               <tr><td style="white-space:nowrap">openai/gpt-next<div class="idline">400,000 tokens · revision 3</div>
-                    <div class="btnrow" style="margin-top:6px;gap:4px"><button class="btn" style="padding:2px 9px;font-size:11px">Edit</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Retire</button></div></td>
+                    <div class="btnrow" style="margin-top:6px;gap:4px"><button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Edit</button> <button class="btn danger" style="padding:2px 9px;font-size:var(--text-label)">Retire</button></div></td>
                   <td class="num">low · <b>medium</b> · high · xhigh</td>
                   <td class="num"><div style="white-space:nowrap">in $2.00 · out $8.00</div><div style="white-space:nowrap">cache read $0.20</div><div style="white-space:nowrap">cache write $0.00</div></td>
                   <td><span class="chip warn"><span class="dot"></span>probe running</span>
                     <div class="idline">Its probe at this revision is running: one short turn per declared effort.</div></td>
                   <td class="num"><div style="white-space:nowrap">running · since 3 min</div><div><a href="#" onclick="return false" style="color:var(--accent);font-weight:600;text-decoration:none">session →</a></div></td></tr>
               <tr><td style="white-space:nowrap">google/gemini-next-flash<div class="idline">1,000,000 tokens · revision 1</div>
-                    <div class="btnrow" style="margin-top:6px;gap:4px"><button class="btn" style="padding:2px 9px;font-size:11px">Edit</button> <button class="btn" style="padding:2px 9px;font-size:11px">Probe again</button> <button class="btn danger" style="padding:2px 9px;font-size:11px">Retire</button></div></td>
+                    <div class="btnrow" style="margin-top:6px;gap:4px"><button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Edit</button> <button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Probe again</button> <button class="btn danger" style="padding:2px 9px;font-size:var(--text-label)">Retire</button></div></td>
                   <td class="num">off · low · <b>medium</b> · high</td>
                   <td class="num"><div style="white-space:nowrap">in $0.30 · out $2.50</div><div style="white-space:nowrap">cache read $0.03</div><div style="white-space:nowrap">cache write $0.00</div></td>
                   <td><span class="chip crit"><span class="dot"></span>probe failed</span>
                     <div class="idline">refused: the provider or pi refused the model. Edit it, or probe it again.</div></td>
                   <td class="num"><div style="white-space:nowrap">failed · pi 1.8.0</div><div style="white-space:nowrap">1 d ago · <a href="#" onclick="return false" style="color:var(--accent);font-weight:600;text-decoration:none">session →</a></div></td></tr>
               <tr><td style="white-space:nowrap">anthropic/claude-next-0<div class="idline">200,000 tokens · revision 4</div>
-                    <div class="btnrow" style="margin-top:6px;gap:4px"><button class="btn" style="padding:2px 9px;font-size:11px">Restore</button></div></td>
+                    <div class="btnrow" style="margin-top:6px;gap:4px"><button class="btn" style="padding:2px 9px;font-size:var(--text-label)">Restore</button></div></td>
                   <td class="num">low · <b>medium</b> · high</td>
                   <td class="num"><div style="white-space:nowrap">in $3.00 · out $15.00</div><div style="white-space:nowrap">cache read $0.30</div><div style="white-space:nowrap">cache write $3.75</div></td>
                   <td><span class="chip neutral"><span class="dot"></span>retired</span>
@@ -2701,21 +2712,21 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           <p class="ph">a new row beside pi's catalogue, never inside it · base prices, no tiers</p>
           <div class="fieldrow"><label>Provider</label><span class="sel">anthropic ▾</span></div>
           <div class="fieldrow"><label>Model id</label><span class="inp">claude-next-2</span>
-            <span style="color:var(--muted);font-size:11.5px">the provider's id, no prefix: a turn names it anthropic/claude-next-2</span></div>
+            <span style="color:var(--muted);font-size:var(--text-label)">the provider's id, no prefix: a turn names it anthropic/claude-next-2</span></div>
           <div class="fieldrow"><label>Name (optional)</label><span class="inp empty">Claude Next 2</span></div>
           <div class="fieldrow"><label>Efforts, in pi's order</label>
             <span class="cbs"><span class="cb"><i></i>off</span><span class="cb"><i></i>minimal</span><span class="cb"><i class="on">✓</i>low</span><span class="cb"><i class="on">✓</i>medium</span><span class="cb"><i class="on">✓</i>high</span><span class="cb"><i></i>xhigh</span><span class="cb"><i class="on">✓</i>max</span></span></div>
           <div class="fieldrow"><label>Default effort</label><span class="sel">medium ▾</span></div>
           <div class="fieldrow"><label>Context window (tokens)</label><span class="inp">200000</span>
-            <span style="color:var(--muted);font-size:11.5px">from 1,024 to 10,000,000</span></div>
+            <span style="color:var(--muted);font-size:var(--text-label)">from 1,024 to 10,000,000</span></div>
           <div class="fieldrow"><label>Prices (USD per million tokens)</label>
             <span class="inp">input 3000</span><span class="inp">output 15</span><span class="inp">cache read 0.3</span><span class="inp">cache write 3.75</span></div>
           <div class="fieldrow"><label>Probe repository</label><span class="inp">https://github.com/acme/narvi</span>
-            <span style="color:var(--muted);font-size:11.5px">the probe runs there, on the deployment's credentials only</span></div>
-          <p style="margin:8px 0;color:var(--muted);font-size:12.5px">Input and output must be above 0, cache prices 0 or more, at most six decimals. A price outside the band (from a tenth of the provider's lowest to ten times its highest price in pi's catalogue) waits for a second administrator's confirmation, and the model is never probed until then.</p>
+            <span style="color:var(--muted);font-size:var(--text-label)">the probe runs there, on the deployment's credentials only</span></div>
+          <p style="margin:8px 0;color:var(--muted);font-size:var(--text-label)">Input and output must be above 0, cache prices 0 or more, at most six decimals. A price outside the band (from a tenth of the provider's lowest to ten times its highest price in pi's catalogue) waits for a second administrator's confirmation, and the model is never probed until then.</p>
           <p class="ph" style="margin:0 0 8px"><i>on a deployment with one administrator, below it:</i> This deployment has one administrator, so a price outside the band can never be confirmed: such a model cannot be activated until a second administrator joins.</p>
           <div class="btnrow"><button class="btn primary">Add model</button><button class="btn">Cancel</button>
-            <span style="color:var(--crit);font-size:11.5px;font-family:var(--mono)"><i style="color:var(--muted)">a refusal shows the server's text:</i> modelId: must be 1 to 128 characters of a-z, 0-9, '.', '_', ':' or '-', starting with a letter or digit</span></div>
+            <span style="color:var(--crit);font-size:var(--text-label);font-family:var(--mono)"><i style="color:var(--muted)">a refusal shows the server's text:</i> modelId: must be 1 to 128 characters of a-z, 0-9, '.', '_', ':' or '-', starting with a letter or digit</span></div>
         </div>
       </div>
     </div>
@@ -2773,7 +2784,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           <h4>Auto-approval eligibility <span class="mk" title="Decision 47">47</span></h4>
           <p class="ph">Two of the criteria the automated approval engine checks, both against the server's own view of a pull request's diff, never a reviewing model's own self-report.</p>
           <div class="fieldrow"><label>Diff-size ceiling, in changed files</label><span class="inp" style="width:140px">12</span></div>
-          <p style="margin:8px 0 4px;color:var(--muted);font-size:12px">Sensitive paths that always block auto-approval. This selection is the <b>complete</b> list once you save it: it replaces the engine's defaults rather than adding to them, so keep migrations, auth and contracts checked unless you intend to drop them. Leave every box unchecked to fall back to those three defaults.</p>
+          <p style="margin:8px 0 4px;color:var(--muted);font-size:var(--text-label)">Sensitive paths that always block auto-approval. This selection is the <b>complete</b> list once you save it: it replaces the engine's defaults rather than adding to them, so keep migrations, auth and contracts checked unless you intend to drop them. Leave every box unchecked to fall back to those three defaults.</p>
           <div class="cbs"><label class="cb"><i class="on">✓</i>auth</label><label class="cb"><i class="on">✓</i>migrations</label><label class="cb"><i class="on">✓</i>contracts</label><label class="cb"><i class="on">✓</i>secrets</label><label class="cb"><i></i>infra</label><label class="cb"><i></i>public_api</label><label class="cb"><i></i>data_layer</label><label class="cb"><i></i>dependencies</label></div>
           <div class="btnrow" style="margin-top:10px"><button class="btn primary">Save</button></div>
         </div>
@@ -2795,15 +2806,15 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
             <h4>Review depth routing</h4>
             <p class="ph">Which review model/effort tier, and how much an automated review is allowed to cost, a pull request on this repository gets routed to.</p>
             <span class="sel dis">auto (routes each review by its own signals)</span>
-            <p style="margin:8px 0 4px;color:var(--muted);font-size:11.5px">Additional deep-routing path patterns, one per line, layered on top of the engine's own fixed sensitive-path set, never replacing it</p>
+            <p style="margin:8px 0 4px;color:var(--muted);font-size:var(--text-label)">Additional deep-routing path patterns, one per line, layered on top of the engine's own fixed sensitive-path set, never replacing it</p>
             <span class="inp area dis">internal/payroll/**</span>
             <p class="ph" style="margin:8px 0 0">Admin only. Your role can see these values but not change them here, enforced by the server, not merely hidden on this screen.</p>
           </div>
           <div class="panel">
             <h4>Review cost budget</h4>
             <p class="ph">A per-review spending ceiling, checked before each optional pass (fact-check, counter-review), never the primary pass a verdict depends on, and never the architecture recap, which always runs regardless of cost.</p>
-            <div class="fieldrow"><label>Light path, in USD</label><span class="inp dis" style="width:190px">engine default ($0.50)</span></div>
-            <div class="fieldrow"><label>Deep path, in USD</label><span class="inp dis" style="width:190px">8</span></div>
+            <div class="fieldrow"><label>Light path, in USD</label><span class="inp dis" style="width:206px">engine default ($0.50)</span></div>
+            <div class="fieldrow"><label>Deep path, in USD</label><span class="inp dis" style="width:206px">8</span></div>
             <p class="ph" style="margin:8px 0 0">Admin only. Your role can see these values but not change them here, enforced by the server, not merely hidden on this screen.</p>
           </div>
         </div>
@@ -2840,7 +2851,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
     <div class="app one">
       <section class="main">
         <div class="anav">
-          <span style="font-weight:600;font-size:13px">Last 30 days · all sessions, this deployment</span>
+          <span style="font-weight:600;font-size:var(--text-title);letter-spacing:-.01em">Last 30 days · all sessions, this deployment</span>
           <span style="flex:1"></span>
           <span class="cost">platform-wide, computed live · never cross-repository, never cross-deployment</span>
         </div>
@@ -3001,7 +3012,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
     <div class="app one">
       <section class="main">
         <div class="anav">
-          <span style="font-weight:600;font-size:13px">Everything waiting on you</span>
+          <span style="font-weight:600;font-size:var(--text-title);letter-spacing:-.01em">Everything waiting on you</span>
           <span class="sel">All repos ▾</span>
         </div>
         <div class="inbox">
@@ -3013,19 +3024,19 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           </div>
           <div>
             <div class="qhead"><h4>Ready to merge</h4><span class="qcount">0 · auto-approved by code review, CI green, assigned to you</span></div>
-            <p style="margin:8px 0 0;color:var(--muted);font-size:12px">Nothing here right now.</p>
+            <p style="margin:8px 0 0;color:var(--muted);font-size:var(--text-body)">Nothing here right now.</p>
           </div>
           <div>
             <div class="qhead"><h4>Needs your review</h4><span class="qcount">0 · human judgment required</span></div>
-            <p style="margin:8px 0 0;color:var(--muted);font-size:12px">Nothing here right now.</p>
+            <p style="margin:8px 0 0;color:var(--muted);font-size:var(--text-body)">Nothing here right now.</p>
           </div>
           <div>
             <div class="qhead"><h4>Awaiting your approval</h4><span class="qcount">0 · plans and handoffs you can act on</span></div>
-            <p style="margin:8px 0 0;color:var(--muted);font-size:12px">Nothing here right now.</p>
+            <p style="margin:8px 0 0;color:var(--muted);font-size:var(--text-body)">Nothing here right now.</p>
           </div>
           <div>
             <div class="qhead"><h4>Needs attention</h4><span class="qcount">0 · recoverable</span></div>
-            <p style="margin:8px 0 0;color:var(--muted);font-size:12px">Nothing here right now.</p>
+            <p style="margin:8px 0 0;color:var(--muted);font-size:var(--text-body)">Nothing here right now.</p>
           </div>
         </div>
       </section>
@@ -3038,7 +3049,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
     <div class="app one">
       <section class="main">
         <div class="toolbar">
-          <span style="font-weight:600;font-size:13px">Setup checklist</span>
+          <span style="font-weight:600;font-size:var(--text-title);letter-spacing:-.01em">Setup checklist</span>
           <span class="chip neutral">reads, never writes</span>
           <span class="mk" title="Decision 57">57</span>
           <span style="flex:1"></span>
@@ -3046,40 +3057,40 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         </div>
         <div class="setbody">
           <div class="panel">
-            <p style="margin:0 0 6px;color:var(--muted);font-size:12.5px">Each line is a fact this deployment read, with where and when; none of them says healthy, and present says what a line read, not that it works. Configuration lives in the deployment's environment and is changed there, never here. <code class="cmd">docs/SELF_HOST.md</code> walks through a first run, from the variables to the first admin. A process that refuses to start shows no page at all: <code class="cmd">control-plane check</code> prints each check it runs before serving.</p>
+            <p style="margin:0 0 6px;color:var(--muted);font-size:var(--text-body)">Each line is a fact this deployment read, with where and when; none of them says healthy, and present says what a line read, not that it works. Configuration lives in the deployment's environment and is changed there, never here. <code class="cmd">docs/SELF_HOST.md</code> walks through a first run, from the variables to the first admin. A process that refuses to start shows no page at all: <code class="cmd">control-plane check</code> prints each check it runs before serving.</p>
             <div class="cklist">
               <div class="ckrow"><span class="n">1</span><b>This process</b><span><span class="chip ok"><span class="dot"></span>present</span></span>
                 <span class="fact">stage <code>production</code> · this replica booted 2026-07-14 08:02:11Z · the binary's version is not read: the image carries it only as a label <span class="mk" title="Decision 59">59</span></span>
-                <span class="src">this replica's memory, from its boot · 2026-07-14 08:02:11Z</span></div>
+                <span class="src">this replica's memory, from its boot · 2026-&#8288;07-&#8288;14&nbsp;08:02:11Z</span></div>
               <div class="ckrow"><span class="n">2</span><b>Database</b><span><span class="chip ok"><span class="dot"></span>present</span></span>
                 <span class="fact">PostgreSQL 16.4, the floor is 16 · schema version 194, not dirty · the connection budget fits, as boot computed it</span>
-                <span class="src">boot's server read · schema_migrations · boot's budget check · 2026-07-14 08:02:10Z</span></div>
+                <span class="src">boot's server read · schema_migrations · boot's budget check · 2026-&#8288;07-&#8288;14&nbsp;08:02:10Z</span></div>
               <div class="ckrow"><span class="n">3</span><b>Sign-in</b><span><span class="chip ok"><span class="dot"></span>present</span></span>
-                <span class="fact">GitHub OAuth configured · callback to register: <code>https://narvi.example.dev/auth/github/callback</code> · OIDC not configured · allowlist: <code>NARVI_ALLOWED_EMAIL_DOMAINS</code> 1, <code>NARVI_ALLOWED_GITHUB_ORGS</code> 0, <code>NARVI_ALLOWED_EMAILS</code> 0 · newest sign-in 2026-07-14 08:14:52Z</span>
-                <span class="src">this process's configuration · sign-ins · 2026-07-14 08:20:03Z</span></div>
+                <span class="fact">GitHub OAuth configured · callback to register: <code>https://narvi.example.dev/auth/github/callback</code> · OIDC not configured · allowlist: <code>NARVI_ALLOWED_EMAIL_DOMAINS</code> 1, <code>NARVI_ALLOWED_GITHUB_ORGS</code> 0, <code>NARVI_ALLOWED_EMAILS</code> 0 · newest sign-in 2026-&#8288;07-&#8288;14&nbsp;08:14:52Z</span>
+                <span class="src">this process's configuration · sign-ins · 2026-&#8288;07-&#8288;14&nbsp;08:20:03Z</span></div>
               <div class="ckrow"><span class="n">4</span><b>Admins</b><span><span class="chip ok"><span class="dot"></span>present</span></span>
                 <span class="fact">1 admin · <code>NARVI_INITIAL_ADMIN_EMAILS</code> is set</span>
-                <span class="src">users · this process's configuration · 2026-07-14 08:20:03Z</span></div>
+                <span class="src">users · this process's configuration · 2026-&#8288;07-&#8288;14&nbsp;08:20:03Z</span></div>
               <div class="ckrow"><span class="n">5</span><b>GitHub App</b><span><span class="chip ok"><span class="dot"></span>present</span></span>
                 <span class="fact">read-only verified: Contents read, Metadata read · its installations and the repositories they reach are not read by this deployment: a repository the App does not reach fails at its first clone, and that session says so</span>
-                <span class="src">GitHub, read once at boot · 2026-07-14 08:02:09Z</span></div>
+                <span class="src">GitHub, read once at boot · 2026-&#8288;07-&#8288;14&nbsp;08:02:09Z</span></div>
               <div class="ckrow"><span class="n">6</span><b>Sandbox provider</b><span><span class="chip ok"><span class="dot"></span>present</span></span>
                 <span class="fact">Modal, the provider this binary constructs · no sandbox started yet: only a first session proves one starts</span>
-                <span class="src">this binary · sandboxes · 2026-07-14 08:20:03Z</span></div>
+                <span class="src">this binary · sandboxes · 2026-&#8288;07-&#8288;14&nbsp;08:20:03Z</span></div>
               <div class="ckrow"><span class="n">7</span><b>Repositories</b><span><span class="chip warn"><span class="dot"></span>missing</span></span>
                 <span class="fact"><code>NARVI_ROLLOUT_MODE</code> cohort · no repository enrolled, so every session is refused</span>
-                <span class="src">this process's configuration · repo_settings · 2026-07-14 08:20:03Z</span>
+                <span class="src">this process's configuration · repo_settings · 2026-&#8288;07-&#8288;14&nbsp;08:20:03Z</span>
                 <span class="fix">Enroll a repository: <code>docs/PRODUCTION_CHECKLIST.md</code>, item 1. Or leave cohort mode: <code>NARVI_ROLLOUT_MODE</code>.</span></div>
               <div class="ckrow"><span class="n">8</span><b>Optional surfaces</b><span><span class="chip ok"><span class="dot"></span>present</span></span>
                 <span class="fact">integrations: Slack and GitHub configured, Linear not configured · platform switches as configured, session share links off in configuration · uploads' object store not configured · <code>NARVI_SHADOW_MODE</code> not set</span>
-                <span class="src">GET /api/integrations · GET /api/platform-switches · this process's configuration · 2026-07-14 08:20:03Z</span></div>
+                <span class="src">GET /api/integrations · GET /api/platform-switches · this process's configuration · 2026-&#8288;07-&#8288;14&nbsp;08:20:03Z</span></div>
               <div class="ckrow"><span class="n">9</span><b>First session</b><span><span class="chip warn"><span class="dot"></span>missing</span></span>
                 <span class="fact">none yet</span>
-                <span class="src">sessions · 2026-07-14 08:20:03Z</span>
+                <span class="src">sessions · 2026-&#8288;07-&#8288;14&nbsp;08:20:03Z</span>
                 <span class="fix">The first sign-in, then a first session: <code>docs/SELF_HOST.md</code>. Only a first session proves that a sandbox starts.</span></div>
             </div>
           </div>
-          <p class="ph" style="margin:0;font-family:var(--mono);font-size:11px;color:var(--muted)">Opening this page calls no third party and writes nothing: no line has a test button, and no route here changes sign-in or makes an admin.</p>
+          <p class="ph" style="margin:0;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)">Opening this page calls no third party and writes nothing: no line has a test button, and no route here changes sign-in or makes an admin.</p>
         </div>
       </section>
     </div>
@@ -3091,13 +3102,13 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
     <div class="app one">
       <section class="main">
         <div class="toolbar">
-          <span style="font-weight:600;font-size:13px">Setup checklist</span>
+          <span style="font-weight:600;font-size:var(--text-title);letter-spacing:-.01em">Setup checklist</span>
           <span class="chip neutral">reads, never writes</span>
           <span class="mk" title="Decision 58">58</span>
         </div>
         <div class="setbody">
           <div class="panel">
-            <p style="margin:0 0 6px;color:var(--muted);font-size:12.5px">Each line is a fact this deployment read, with where and when; none of them says healthy, and present says what a line read, not that it works. Configuration lives in the deployment's environment and is changed there, never here. <code class="cmd">docs/SELF_HOST.md</code> walks through a first run, from the variables to the first admin. A process that refuses to start shows no page at all: <code class="cmd">control-plane check</code> prints each check it runs before serving.</p>
+            <p style="margin:0 0 6px;color:var(--muted);font-size:var(--text-body)">Each line is a fact this deployment read, with where and when; none of them says healthy, and present says what a line read, not that it works. Configuration lives in the deployment's environment and is changed there, never here. <code class="cmd">docs/SELF_HOST.md</code> walks through a first run, from the variables to the first admin. A process that refuses to start shows no page at all: <code class="cmd">control-plane check</code> prints each check it runs before serving.</p>
             <div class="cklist">
               <div class="ckrow"><span class="n">1</span><b>This process</b><span><span class="chip ok"><span class="dot"></span>present</span></span><span class="only">what it read, where, when, and its fix: an admin's</span></div>
               <div class="ckrow"><span class="n">2</span><b>Database</b><span><span class="chip ok"><span class="dot"></span>present</span></span><span class="only">what it read, where, when, and its fix: an admin's</span></div>
@@ -3121,7 +3132,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
   <!-- ================= DECISIONS ================= -->
   <div class="decisions">
     <h2>Brand</h2>
-    <p class="sub">The UI takes its palette from the logo.</p>
+    <p class="sub">The UI takes its palette from the logo, and sets its text in four sizes.</p>
     <div class="dgrid">
       <div class="dcard"><div class="dh"><span class="mk">42</span><b>One accent, and it is the logo's spark</b></div>
         <p>The accent is the sky blue of the spark under the logo's keystone, and the grounds are the logo's own, so
@@ -3182,6 +3193,48 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         in its gutter, a 3px bar and its sign in ok or crit with the code in ink: no tinted line, so no exception. A chart
         takes an outcome's state color and the kit's steel, from ink to <code>--line-strong</code>, for anything that is not
         an outcome (active and created sessions, cost bars); never the accent or the spark.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">66</span><b>Four text sizes, each a role</b></div>
+        <p>Decided by the owner on 2026-12-17: the text of every screen takes four sizes, 12, 14, 17 and 22px, in place of
+        the fifteen it used, from 9 to 30px.</p>
+        <p style="margin-top:8px">Taken here, for this page. Each size is a role. 12px is a label: a field's label,
+        metadata, a timestamp, code and ids, a chip or a tag, a count, a table header, a compact button, a segment, an
+        overline. It is also a hint, however long it runs: the caption under a heading (set in mono here), the remark after
+        a list or after a card's text, the line beside, above or under the field or the controls it qualifies. A state's
+        overline, this page's overline and the capitals heading of a sidebar or a side rail are mono, 700, in capitals with
+        0.12em tracking; the other labels in capitals (a table header, a tile's label, a field's label, a queue row's kind, a
+        section label inside a card, the preview's label, the "or" between two sign-in buttons) keep their own weight and
+        tracking. 14px is body: the sentences a panel, a card or a section exists to say, a value, a button or a link, an
+        input or a select, a table cell, a list row, a turn's text. It is sans, emphasis comes from weight, and a value or an
+        input these mockups set in mono keeps mono. 17px is the title of a page, once per view, with -0.01em tracking. 22px
+        is a display figure, one kind per view at most (the analytics figures, and this page's own heading), at 750 with a
+        1.2 line height and -0.015em tracking. A screen shows four sizes at most, and each is written once, as
+        <code>--text-label</code>, <code>--text-body</code>, <code>--text-title</code> and <code>--text-display</code>, in a
+        block of their own. The share view shows 17px twice, since its preview shows the shared page as served, title
+        included. Each former size maps by role: 9, 10, 10.5 and 11px to 12; 11.5px to 12 for a label, a hint or metadata,
+        and to 14 for an input, a select, a value, a link, a toggle's words, a note's title or a section's own text; 12px to
+        14, while an overline, a compact button and a mono disclosure row stay 12; 12.5, 13, 13.5, 14 and 15.5px to 14,
+        while a page's title takes 17; 16 and 19px to 17; 24 and 30px to 22. An element with no size of its own takes its
+        container's: until now each was 13px whatever its container, so a duration or a value inside an 11px line read
+        larger than its line.</p>
+        <p style="margin-top:8px">Also taken here. The fifteen sizes set many neighbors half a pixel apart, which told
+        nothing; what two neighbors told apart by a pixel or more, they now tell apart by weight, capitals, mono or
+        <code>--muted</code>. Where a heading and the rows it heads now share 14px (an inbox group and its rows, a panel and
+        its rows), the heading is 700 and its rows 600, as a workflow lane and its definitions already were. A caption and
+        the field labels or terms below it, both 12px mono in <code>--muted</code>, are told apart by their place alone. At
+        1440px, the width these views are drawn at, a date, a time, an age, a duration or an amount is never broken inside
+        itself, though a timestamp in a narrow table cell may put its time under its date; a state chip and its time share
+        a line; a table header keeps one line. These views are not drawn at narrower widths, and there the page promises
+        no more than no overflow the fifteen sizes did not have. A table keeps
+        14px cells and 12px mono values (ids, timestamps, counts, prices), with no denser pattern: at 1440px no view grows
+        by more than 15%. A queue row is a 12px mono-caps kind and a 14px title, with no 22px figure; a field's label, hint
+        and refusal are 12px and its value 14px. The larger text moves the layout only where it must, by the smallest step
+        measured to work: the session sidebar is 268px (was 248) and the workflow editor's rail 297px (was 272), so their
+        rows break where they did; the queue's kind column is 82px (was 68); the numbered marker is 19px (was 17) and a check
+        box 15px (was 13), to keep their glyphs' clearance, while the tool-status box and the state ring keep 14px; the share
+        preview's window is 466px (was 430), to show the same turn; two budget inputs are 206px (was 190); two edge labels of
+        the workflow graph sit lower, under taller nodes. A long path may break anywhere in a tool line, an input, a queue
+        row's reason, a link or a lane; a workflow lane's binding drops under its name when both do not fit; under 980px a
+        card's header line and a toolbar wrap, and a review verdict's two columns stack.</p></div>
     </div>
 
     <h2>Every screen</h2>
