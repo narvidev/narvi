@@ -655,10 +655,11 @@
   .btn.dis,.btn.dis:hover{color:var(--muted);background:transparent;border-color:var(--line-strong);border-style:dashed;box-shadow:none;cursor:default}
 
   /* the Session view (decisions 67 to 71) is drawn as the app at a window's width, 1440, 1280 or 390px, wider than the
-     page's frame: while it shows, the frame spans the window, up to 1440px, and the frame switch picks the width */
-  .frame:has(> #v-session.on){width:min(1440px,100vw);margin-left:calc(50% - min(720px,50vw));border:none;border-radius:0;
+     page's frame: while it shows, the frame spans the width the window leaves (the body's, scrollbar excluded), up to
+     1440px, and the frame switch picks the width */
+  body:has(#v-session.on){container-type:inline-size}
+  .frame:has(> #v-session.on){width:min(1440px,100cqw);margin-left:calc(50% - min(720px,50cqw));border:none;border-radius:0;
                               box-shadow:none;background:transparent;overflow:visible}
-  body:has(#v-session.on){overflow-x:clip}
   #v-session{--fw:1440px;--cw:900px}
   #v-session[data-frame="1280"]{--fw:1280px;--cw:1012px}
   #v-session[data-frame="390"]{--fw:390px;--cw:390px}
@@ -750,6 +751,11 @@
   .fl{margin:0;font-size:var(--text-body);color:var(--muted)}
   .fl b{color:var(--ink);font-weight:600}
   .r-tl .anch{box-shadow:inset 2px 0 0 var(--accent);padding-left:8px}
+  .r-sum details>summary,.r-tl details>summary{list-style:none;cursor:pointer;display:block;width:fit-content}
+  .r-sum details>summary::-webkit-details-marker,.r-tl details>summary::-webkit-details-marker{display:none}
+  .r-sum details>summary::before,.r-tl details>summary::before{content:"▸ "}
+  .r-sum details[open]>summary::before,.r-tl details[open]>summary::before{content:"▾ "}
+  .r-tl [tabindex="-1"]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .cstat{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
 
   /* the rail, in decision 71's order */
@@ -771,7 +777,7 @@
   .svsheet>h3{grid-column:1/-1;margin:0;font-size:var(--text-body);font-weight:700;text-align:center}
   .svsheet>h3+p{grid-column:1/-1;margin:-14px 0 0;text-align:center;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
   .svcase{display:flex;flex-direction:column;gap:6px;min-width:0}
-  .svcase>.cap{margin:0;display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .svcase>.cap{margin:0;line-height:1.7;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
   .svcase>.cap b{color:var(--ink);font-weight:600}
   .svcol{border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--ground)}
   .svcol>.frag{padding:12px 18px 14px;background:var(--surface);display:flex;flex-direction:column;gap:10px}
@@ -1268,8 +1274,8 @@
             </div>
             <div class="sp-next">
               <p>A reply can be sent once this turn ends; you can write it now.</p>
-              <span class="sp-who">Who may act: you, who started it, maintainers and admins</span>
-              <div class="btnrow"><button class="btn" data-read="timeline">Jump to live</button><span class="mk" title="Decision 67">67</span></div>
+              <span class="sp-who">Who may act: you, who started it, members who joined it, maintainers and admins</span>
+              <div class="btnrow"><button class="btn" data-anchor="tl-live">Jump to live</button><span class="mk" title="Decision 67">67</span></div>
             </div>
           </div>
         </section>
@@ -1309,30 +1315,42 @@
               CI flagged a data race in sweep_test.go. Fix it and push.
             </div>
             <ol class="slines">
-              <li><span class="st done" aria-label="done">✓</span><span class="sx">The race is on the fake clock both sweeps share.</span><button class="fold" data-read="timeline">4 calls →</button></li>
-              <li><span class="st done" aria-label="done">✓</span><span class="sx">Guarding the fake clock with a mutex, and giving each sweep its own.</span><button class="fold" data-read="timeline">3 calls →</button></li>
-              <li><span class="st live" aria-label="live"><i class="sdot"></i></span><span class="sx">Working: re-running the race suite.</span><button class="fold" data-read="timeline">2 calls so far →</button></li>
+              <li><span class="st done" aria-label="done">✓</span><span class="sx">The race is on the fake clock both sweeps share.</span><button class="fold" data-anchor="tl-t3-s1">4 calls →</button></li>
+              <li><span class="st done" aria-label="done">✓</span><span class="sx">Guarding the fake clock with a mutex, and giving each sweep its own.</span><button class="fold" data-anchor="tl-t3-s2">3 calls →</button></li>
+              <li><span class="st live" aria-label="live"><i class="sdot"></i></span><span class="sx">Working: re-running the race suite.</span><button class="fold" data-anchor="tl-t3-s3">2 calls so far →</button></li>
             </ol>
-            <footer class="tf"><button class="fold" data-read="timeline">Show the 9 calls of turn 3 →</button><span class="spacer"></span><span>anthropic/claude-sonnet-5 · medium</span><span class="mk" title="Decision 44">44</span></footer>
+            <footer class="tf"><button class="fold" data-anchor="tl-t3-s1 tl-t3-s2 tl-t3-s3">Show the 9 calls of turn 3 →</button><span class="spacer"></span><span>anthropic/claude-sonnet-5 · medium</span><span class="mk" title="Decision 44">44</span></footer>
           </article>
 
           <article class="card sturn">
             <header class="th"><b>Turn 2</b><time>14:20</time><span class="chip ok"><span class="dot"></span>completed</span><span class="cost">PR #1204</span><span class="spacer"></span><span class="cost">$0.31</span></header>
             <p class="fl"><b>Ana Ruiz</b> · Open the pull request.</p>
-            <p class="fl"><b>Agent</b> · Opened PR #1204 against main: backoff with full jitter, capped at 5&nbsp;min.</p>
-            <button class="fold">▸ Open turn 2</button>
+            <p class="fl"><b>Agent</b> · Committed on agent/scheduler-backoff: backoff with full jitter, capped at 5&nbsp;min, and a test for the cap.</p>
+            <details>
+              <summary class="fold">Open turn 2</summary>
+              <ol class="slines">
+                <li><span class="st done" aria-label="done">✓</span><span class="sx">Committed the change on agent/scheduler-backoff after a green suite.</span><button class="fold" data-anchor="tl-t2">5 calls →</button></li>
+              </ol>
+              <footer class="tf"><span>PR #1204 opened · review: needs a person · medium risk · current</span><span class="spacer"></span><span>anthropic/claude-sonnet-5 · medium</span></footer>
+            </details>
           </article>
 
           <article class="card sturn">
             <header class="th"><b>Turn 1</b><time>14:02</time><span class="chip ok"><span class="dot"></span>completed</span><span class="spacer"></span><span class="cost">$0.53</span></header>
             <p class="fl"><b>Ana Ruiz</b> · The scheduler recovery sweep hammers the DB when a batch of runs is orphaned.</p>
             <p class="fl"><b>Agent</b> · Backoff is in place with full jitter (base 5&nbsp;s, cap 5&nbsp;min), and sweep_test.go covers the cap.</p>
-            <button class="fold">▸ Open turn 1</button>
+            <details>
+              <summary class="fold">Open turn 1</summary>
+              <ol class="slines">
+                <li><span class="st done" aria-label="done">✓</span><span class="sx">Backoff with full jitter in sweep.go, and a test for the cap.</span><button class="fold" data-anchor="tl-t1">9 calls →</button></li>
+              </ol>
+              <footer class="tf"><span class="spacer"></span><span>anthropic/claude-sonnet-5 · medium</span></footer>
+            </details>
           </article>
         </div>
 
         <div class="timeline r-tl" aria-label="Timeline">
-          <button class="fold" data-read="summary">← Back to the summary</button>
+          <button class="fold back">← Back to the summary</button>
           <header class="th"><b>Turn 1</b><time>14:02</time><span class="chip ok"><span class="dot"></span>completed</span><span class="spacer"></span><span class="cost">$0.53</span></header>
           <div class="card usermsg">
             <div class="who"><span class="avatar">AR</span><b>Ana Ruiz</b><time>14:02</time></div>
@@ -1340,20 +1358,39 @@
             Add exponential backoff with jitter, cap at 5&nbsp;min, and cover it with a test.
           </div>
           <div class="turnline">pi 1.8.0 · anthropic/claude-sonnet-5 · medium <span class="mk" title="Decision 44">44</span></div>
-          <div class="card">
+          <div class="card" id="tl-t1" tabindex="-1">
             <div class="who"><span class="avatar b">A</span><b>Agent</b><time>14:02</time>
               <span style="margin-left:auto"><span class="mk" title="Decision 4">4</span></span></div>
             <div class="steps">
               <div class="tool"><span class="st done">✓</span>Read internal/app/scheduler/sweep.go<span class="dur">0.4s</span></div>
               <div class="tool"><span class="st done">✓</span>Grep "recovery" · 7 matches<span class="dur">0.2s</span></div>
-              <button class="fold">▸ 6 more tool calls</button>
+              <details>
+                <summary class="fold">6 more tool calls</summary>
+                <div class="tool"><span class="st done">✓</span>Read internal/app/scheduler/sweep_test.go<span class="dur">0.3s</span></div>
+                <div class="tool"><span class="st done">✓</span>Edit internal/app/scheduler/sweep.go<span class="dur">1.4s</span></div>
+                <div class="tool"><span class="st done">✓</span>Edit internal/app/scheduler/backoff.go<span class="dur">1.0s</span></div>
+                <div class="tool"><span class="st done">✓</span>Edit internal/app/scheduler/sweep_test.go<span class="dur">1.2s</span></div>
+                <div class="tool"><span class="st done">✓</span>Bash gofmt -l ./internal/app/scheduler · clean<span class="dur">0.3s</span></div>
+                <div class="tool"><span class="st done">✓</span>Bash go vet ./internal/app/scheduler/... · clean<span class="dur">2.6s</span></div>
+              </details>
               <div class="tool"><span class="st done">✓</span>Bash go test ./internal/app/scheduler/... · PASS<span class="dur">8.1s</span></div>
               <div class="step-sum">step 1 · 9 calls · 12.4k tokens · $0.53</div>
             </div>
             <p style="margin:8px 0 0">Backoff is in place with full jitter (base 5&nbsp;s, cap 5&nbsp;min), and sweep_test.go covers the cap.</p>
           </div>
           <header class="th"><b>Turn 2</b><time>14:20</time><span class="chip ok"><span class="dot"></span>completed</span><span class="cost">PR #1204</span><span class="spacer"></span><span class="cost">$0.31</span></header>
-          <button class="fold">▸ Ana Ruiz · Open the pull request. · 5 calls</button>
+          <details class="card" id="tl-t2" tabindex="-1">
+            <summary class="fold">Ana Ruiz · Open the pull request. · 5 calls</summary>
+            <div class="steps">
+              <div class="tool"><span class="st done">✓</span>Bash git status --short<span class="dur">0.1s</span></div>
+              <div class="tool"><span class="st done">✓</span>Bash go test ./... · PASS<span class="dur">41.2s</span></div>
+              <div class="tool"><span class="st done">✓</span>Bash git add internal/app/scheduler<span class="dur">0.1s</span></div>
+              <div class="tool"><span class="st done">✓</span>Bash git commit -m "scheduler: back off the recovery sweep"<span class="dur">0.2s</span></div>
+              <div class="tool"><span class="st done">✓</span>Bash git log -1 --stat<span class="dur">0.1s</span></div>
+              <div class="step-sum">step 1 · 5 calls · 7.9k tokens · $0.31</div>
+            </div>
+            <p style="margin:8px 0 0">Committed on agent/scheduler-backoff: backoff with full jitter, capped at 5&nbsp;min, and a test for the cap. The pull request opens when the branch is delivered.</p>
+          </details>
           <header class="th"><b>Turn 3</b><time>14:31</time><span class="chip run"><span class="dot"></span>running</span><span class="spacer"></span><span class="cost">$0.21 so far</span></header>
           <div class="card usermsg">
             <div class="who"><span class="avatar">AR</span><b>Ana Ruiz</b><time>14:31</time></div>
@@ -1363,9 +1400,25 @@
           <div class="card stream">
             <div class="who"><span class="avatar b">A</span><b>Agent</b><time>14:31</time></div>
             <div class="steps">
-              <button class="fold">▸ 7 tool calls, steps 1 and 2</button>
-              <div class="tool"><span class="st done">✓</span>Edit internal/app/scheduler/sweep_test.go<span class="dur">1.1s</span></div>
-              <div class="tool anch"><span class="st live" aria-label="running"><i class="sdot"></i></span>Bash go test -race ./internal/app/scheduler/... <span class="dur">running…</span></div>
+              <details id="tl-t3-s1" tabindex="-1">
+                <summary class="fold">Step 1 · 4 calls · The race is on the fake clock both sweeps share.</summary>
+                <div class="tool"><span class="st done">✓</span>Read internal/app/scheduler/sweep_test.go<span class="dur">0.3s</span></div>
+                <div class="tool"><span class="st done">✓</span>Grep "fakeClock" · 6 matches<span class="dur">0.2s</span></div>
+                <div class="tool"><span class="st done">✓</span>Bash go test -race ./internal/app/scheduler/... · FAIL<span class="dur">9.4s</span></div>
+                <div class="tool"><span class="st done">✓</span>Read internal/app/scheduler/clock.go<span class="dur">0.2s</span></div>
+                <div class="step-sum">step 1 · 4 calls · 6.1k tokens · $0.12</div>
+              </details>
+              <details id="tl-t3-s2" tabindex="-1">
+                <summary class="fold">Step 2 · 3 calls · Guarding the fake clock with a mutex, and giving each sweep its own.</summary>
+                <div class="tool"><span class="st done">✓</span>Edit internal/app/scheduler/clock.go<span class="dur">0.9s</span></div>
+                <div class="tool"><span class="st done">✓</span>Edit internal/app/scheduler/sweep.go<span class="dur">1.2s</span></div>
+                <div class="tool"><span class="st done">✓</span>Bash gofmt -l ./internal/app/scheduler · clean<span class="dur">0.3s</span></div>
+                <div class="step-sum">step 2 · 3 calls · 4.8k tokens · $0.09</div>
+              </details>
+              <div id="tl-t3-s3" tabindex="-1">
+                <div class="tool"><span class="st done">✓</span>Edit internal/app/scheduler/sweep_test.go<span class="dur">1.1s</span></div>
+                <div class="tool anch" id="tl-live" tabindex="-1"><span class="st live" aria-label="running"><i class="sdot"></i></span>Bash go test -race ./internal/app/scheduler/... <span class="dur">running…</span></div>
+              </div>
             </div>
             <p>Each sweep now has its own fake clock, and the shared one is behind a mutex. Re-running the race
             suite before pushing<span class="caret"></span></p>
@@ -1470,7 +1523,7 @@
       <h3>The panel in every state, at this window's centre column</h3>
       <p>each read by the reader it names · the header's chip beside it, from the same status read · decisions 67 and 68</p>
       <div class="svcase">
-        <p class="cap"><b>History loading</b> · read by Ana Ruiz, a member, who started it</p>
+        <p class="cap"><b>History loading</b> · chip <span class="chip run"><span class="dot"></span>running</span> (the status read has answered) · read by Ana Ruiz, a member, who started it</p>
         <div class="svcol">
           <section class="spanel">
             <div class="sp">
@@ -1487,7 +1540,7 @@
         </div>
       </div>
       <div class="svcase">
-        <p class="cap"><b>Status read failed</b> · read by Ana Ruiz, a member, who started it</p>
+        <p class="cap"><b>Status read failed</b> · chip <span class="chip ok"><span class="dot"></span>completed</span>: <code>Session.status</code>, since the status read failed · read by Ana Ruiz, a member, who started it</p>
         <div class="svcol">
           <section class="spanel">
             <div class="sp">
@@ -1515,7 +1568,7 @@
               </div>
               <div class="sp-next">
                 <p>The first message starts the sandbox.</p>
-                <span class="sp-who">Who may write: you, who started it, maintainers and admins</span>
+                <span class="sp-who">Who may write: you, who started it, members who joined it, maintainers and admins</span>
               </div>
             </div>
           </section>
@@ -1550,6 +1603,25 @@
         </div>
       </div>
       <div class="svcase">
+        <p class="cap"><b>queued, no event for 60 s</b> · chip <span class="chip warn"><span class="dot"></span>queued</span> · read by Ana Ruiz, a member, who started it</p>
+        <div class="svcol">
+          <section class="spanel">
+            <div class="sp">
+              <div class="sp-what">
+                <span class="overline warn"><span class="smark" aria-hidden="true">!</span>No recent event</span>
+                <p class="sp-fact">Turn 4 queued <span class="nw">4 min</span> ago, no event since</p>
+                <span class="sp-when">last boot phase: deps · <span class="nw">14:41:30</span></span>
+              </div>
+              <div class="sp-next">
+                <p>The sandbox has reported nothing since: the log alone does not say whether it will start.</p>
+                <span class="sp-who">Who may stop it: you, who started it, members who joined it, maintainers and admins</span>
+                <div class="btnrow"><button class="btn danger">Stop session</button></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="svcase">
         <p class="cap"><b>running</b> · chip <span class="chip run"><span class="dot"></span>running</span> · read by Ana Ruiz, a member, who started it</p>
         <div class="svcol">
           <section class="spanel">
@@ -1561,8 +1633,27 @@
               </div>
               <div class="sp-next">
                 <p>A reply can be sent once this turn ends; you can write it now.</p>
-                <span class="sp-who">Who may act: you, who started it, maintainers and admins</span>
+                <span class="sp-who">Who may act: you, who started it, members who joined it, maintainers and admins</span>
                 <div class="btnrow"><button class="btn">Jump to live</button></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>running, an escalation open</b> · chip <span class="chip run"><span class="dot"></span>running</span> · read by Ana Ruiz, a member, who started it</p>
+        <div class="svcol">
+          <section class="spanel">
+            <div class="sp">
+              <div class="sp-what">
+                <span class="overline live"><span class="smark spk" aria-hidden="true"><i class="sdot"></i></span>Live</span>
+                <p class="sp-fact">Turn 3 is running, 9 calls so far</p>
+                <span class="sp-when">last event <span class="nw">14:33:08</span> · <span class="nw">5 s ago</span></span>
+              </div>
+              <div class="sp-next">
+                <p>A workflow run escalated for review at <span class="nw">14:12</span>; new work sent after this turn answers it.</p>
+                <span class="sp-who">Who may answer: you, who started it, members who joined it, maintainers and admins</span>
+                <div class="btnrow"><button class="btn">Jump to live</button><button class="btn">Open runs</button></div>
               </div>
             </div>
           </section>
@@ -1580,8 +1671,46 @@
               </div>
               <div class="sp-next">
                 <p>The log alone does not say whether the agent is still working.</p>
-                <span class="sp-who">Who may act: you, who started it, maintainers and admins</span>
+                <span class="sp-who">Who may stop it: you, who started it, members who joined it, maintainers and admins</span>
                 <div class="btnrow"><button class="btn">Open call</button><button class="btn danger">Stop session</button><span class="mk" title="Decision 68">68</span></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>running, no event for 60 s, no call open</b> · chip <span class="chip run"><span class="dot"></span>running</span> · read by Ana Ruiz, a member, who started it</p>
+        <div class="svcol">
+          <section class="spanel">
+            <div class="sp">
+              <div class="sp-what">
+                <span class="overline warn"><span class="smark" aria-hidden="true">!</span>No recent event</span>
+                <p class="sp-fact">Turn 3 has sent nothing for <span class="nw">4 min</span></p>
+                <span class="sp-when">last event: the agent's text · <span class="nw">14:33:08</span></span>
+              </div>
+              <div class="sp-next">
+                <p>The log alone does not say whether the agent is still working.</p>
+                <span class="sp-who">Who may stop it: you, who started it, members who joined it, maintainers and admins</span>
+                <div class="btnrow"><button class="btn">Open turn</button><button class="btn danger">Stop session</button></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>running, the turns read truncated</b> · chip <span class="chip run"><span class="dot"></span>running</span> · read by Ana Ruiz, a member, who started it</p>
+        <div class="svcol">
+          <section class="spanel">
+            <div class="sp">
+              <div class="sp-what">
+                <span class="overline live"><span class="smark spk" aria-hidden="true"><i class="sdot"></i></span>Live</span>
+                <p class="sp-fact">The open turn is running, 9 calls so far</p>
+                <span class="sp-when">last event <span class="nw">14:33:08</span> · <span class="nw">5 s ago</span></span>
+              </div>
+              <div class="sp-next">
+                <p>A reply can be sent once this turn ends; you can write it now.</p>
+                <span class="sp-who">Who may act: you, who started it, members who joined it, maintainers and admins</span>
+                <div class="btnrow"><button class="btn">Jump to live</button></div>
               </div>
             </div>
           </section>
@@ -1621,8 +1750,16 @@
         </div>
       </div>
       <div class="svcase">
-        <p class="cap"><b>awaiting a plan's approval</b> · chip <span class="chip warn"><span class="dot"></span>awaiting</span> · read by Ana Ruiz, a member, who started it</p>
+        <p class="cap"><b>awaiting a plan's approval</b> · chip <span class="chip warn"><span class="dot"></span>awaiting</span>, and the header's plan link · read by Ana Ruiz, a member, who started it</p>
         <div class="svcol">
+          <header class="sess-head">
+            <div class="sh-meta">
+              <span class="repo">acme/narvi · agent/scheduler-backoff</span>
+              <span class="cost">$0.42</span>
+              <a href="#" onclick="return false">Plan v2 · awaiting approval</a>
+              <span class="mk" title="Decision 71">71</span>
+            </div>
+          </header>
           <section class="spanel">
             <div class="sp">
               <div class="sp-what">
@@ -1632,7 +1769,7 @@
               </div>
               <div class="sp-next">
                 <p>Approve &amp; build starts the build turn on anthropic/claude-opus-5 · high.</p>
-                <span class="sp-who">Who may approve: you, who started it, maintainers and admins</span>
+                <span class="sp-who">Who may approve: you, who started it, members who joined it, maintainers and admins</span>
                 <div class="btnrow"><button class="btn">Open plan v2</button><button class="btn primary">Approve &amp; build</button></div>
               </div>
             </div>
@@ -1651,7 +1788,7 @@
               </div>
               <div class="sp-next">
                 <p>The decision is taken in the workflow run.</p>
-                <span class="sp-who">Who may decide: you, who started it, maintainers and admins</span>
+                <span class="sp-who">Who may decide: you, who started it, members who joined it, maintainers and admins</span>
                 <div class="btnrow"><button class="btn">Open runs</button></div>
               </div>
             </div>
@@ -1670,7 +1807,7 @@
               </div>
               <div class="sp-next">
                 <p>New work sent to this session answers it.</p>
-                <span class="sp-who">Who may answer: you, who started it, maintainers and admins</span>
+                <span class="sp-who">Who may answer: you, who started it, members who joined it, maintainers and admins</span>
                 <div class="btnrow"><button class="btn">Open runs</button><button class="btn">Reply</button></div>
               </div>
             </div>
@@ -1689,7 +1826,7 @@
               </div>
               <div class="sp-next">
                 <p>Its code review asks for a person: medium risk, current.</p>
-                <span class="sp-who">Who may act: you, who started it, maintainers and admins</span>
+                <span class="sp-who">Who may act: you, who started it, members who joined it, maintainers and admins</span>
                 <div class="btnrow"><button class="btn">Open PR #1204</button><button class="btn">Reply</button></div>
               </div>
             </div>
@@ -1703,28 +1840,28 @@
             <article class="sturn">
               <header class="th"><b>Turn 2</b><time>14:20</time><span class="chip ok"><span class="dot"></span>completed</span><span class="cost">PR #1204</span><span class="spacer"></span><span class="cost">$0.31</span></header>
               <ol class="slines">
-                <li><span class="st done" aria-label="done">✓</span><span class="sx">Pushing agent/scheduler-backoff and opening the pull request.</span><button class="fold">5 calls →</button></li>
+                <li><span class="st done" aria-label="done">✓</span><span class="sx">Committed the change on agent/scheduler-backoff after a green suite.</span><button class="fold">5 calls →</button></li>
               </ol>
               <p class="fl">PR #1204 opened · review: needs a person · medium risk · current</p>
-              <p class="reply">Opened PR #1204 against main: backoff with full jitter, capped at 5&nbsp;min, and a test for the cap.</p>
+              <p class="reply">Committed on agent/scheduler-backoff: backoff with full jitter, capped at 5&nbsp;min, and a test for the cap. The pull request opens when the branch is delivered.</p>
               <footer class="tf"><button class="fold">Show the 5 calls of turn 2 →</button><span class="spacer"></span><span>anthropic/claude-sonnet-5 · medium</span></footer>
             </article>
           </div>
         </div>
       </div>
       <div class="svcase">
-        <p class="cap"><b>finished, the last run failed</b> · chip <span class="chip crit"><span class="dot"></span>failed</span> · read by Ana Ruiz, a member, who started it</p>
+        <p class="cap"><b>finished, the last run failed</b> · chip <span class="chip crit"><span class="dot"></span>failed · timeout</span> · read by Ana Ruiz, a member, who started it</p>
         <div class="svcol">
           <section class="spanel">
             <div class="sp">
               <div class="sp-what">
                 <span class="overline crit"><span class="smark" aria-hidden="true">✕</span>Failed</span>
-                <p class="sp-fact">Turn 3 lost its sandbox</p>
-                <span class="sp-when">reason: heartbeat_silence · <span class="nw">14:36:51</span></span>
+                <p class="sp-fact">Turn 3 ran out of time</p>
+                <span class="sp-when">reason: timeout · <span class="nw">14:36:51</span></span>
               </div>
               <div class="sp-next">
                 <p>Your conversation and branch are intact: Resume replays the conversation on a fresh sandbox.</p>
-                <span class="sp-who">Who may resume: you, who started it, maintainers and admins</span>
+                <span class="sp-who">Who may resume: you, who started it, members who joined it, maintainers and admins</span>
                 <div class="btnrow"><button class="btn primary">Resume turn</button><button class="btn">Open failure</button><span class="mk" title="Decision 3">3</span></div>
               </div>
             </div>
@@ -1743,7 +1880,7 @@
               </div>
               <div class="sp-next">
                 <p>Nothing is running: Resume or a reply starts a new turn.</p>
-                <span class="sp-who">Who may act: you, who started it, maintainers and admins</span>
+                <span class="sp-who">Who may act: you, who started it, members who joined it, maintainers and admins</span>
                 <div class="btnrow"><button class="btn">Resume turn</button><button class="btn">Reply</button></div>
               </div>
             </div>
@@ -1751,18 +1888,36 @@
         </div>
       </div>
       <div class="svcase">
-        <p class="cap"><b>failed, as a viewer</b> · chip <span class="chip crit"><span class="dot"></span>failed</span> · read by Lea Moreau, a viewer</p>
+        <p class="cap"><b>finished, no turn ran</b> · chip <span class="chip neutral"><span class="dot"></span>finished</span> · read by Ana Ruiz, a member, who started it</p>
+        <div class="svcol">
+          <section class="spanel">
+            <div class="sp">
+              <div class="sp-what">
+                <span class="overline neutral"><span class="smark" aria-hidden="true">∅</span>No run</span>
+                <p class="sp-fact">No turn has run</p>
+              </div>
+              <div class="sp-next">
+                <p>Turns were sent and each ended before it ran: one may have waited on a pull request that moved, or the session's spending cap refuses new turns.</p>
+                <span class="sp-who">Who may write: you, who started it, members who joined it, maintainers and admins</span>
+                <div class="btnrow"><button class="btn">Reply</button></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>failed, as a viewer</b> · chip <span class="chip crit"><span class="dot"></span>failed · timeout</span> · read by Lea Moreau, a viewer</p>
         <div class="svcol">
           <section class="spanel">
             <div class="sp">
               <div class="sp-what">
                 <span class="overline crit"><span class="smark" aria-hidden="true">✕</span>Failed</span>
-                <p class="sp-fact">Turn 3 lost its sandbox</p>
-                <span class="sp-when">reason: heartbeat_silence · <span class="nw">14:36:51</span></span>
+                <p class="sp-fact">Turn 3 ran out of time</p>
+                <span class="sp-when">reason: timeout · <span class="nw">14:36:51</span></span>
               </div>
               <div class="sp-next">
                 <p>The conversation and branch are intact.</p>
-                <span class="sp-who">You can read this session. Ana Ruiz, who started it, maintainers and admins may resume it.</span>
+                <span class="sp-who">You can read this session. Ana Ruiz, who started it, members who joined it, maintainers and admins may resume it.</span>
               </div>
             </div>
           </section>
@@ -1780,7 +1935,7 @@
               </div>
               <div class="sp-next">
                 <p>Approve &amp; build starts the build turn on anthropic/claude-opus-5 · high.</p>
-                <span class="sp-who">Who may approve: Ana Ruiz, who started it, maintainers and admins</span>
+                <span class="sp-who">Who may approve: Ana Ruiz, who started it, members who joined it, maintainers and admins; this view offers it to the member who started it</span>
                 <div class="btnrow"><button class="btn">Open plan v2</button></div>
               </div>
             </div>
@@ -1840,7 +1995,8 @@
         <div class="svcol">
           <div class="frag">
             <header class="th"><time>14:31</time><span class="chip run"><span class="dot"></span>running</span><span class="spacer"></span><span class="cost">$0.21 so far</span></header>
-            <p class="fl">once the turns read is truncated, a turn's header shows its time and no number</p>
+            <p class="fl">once the turns read is truncated, no turn shows a number: a header shows its time, and a turn is named by its time or as the open one or the last run</p>
+            <p class="sline">PR #1204 opened by the turn of <span class="nw">14:20</span> · <span class="nw">$0.21</span> so far in the open turn · rail: turns, the newest 500, 1 open</p>
             <p class="fl"><b>Agent</b> · No message</p>
             <p class="fl">12 earlier turns not shown · <button class="fold">Open the Timeline →</button></p>
             <p class="sline">Cost: <span class="nw">cost not reported yet</span> · or <span class="nw">$0.84</span> and <span class="nw">2 steps unpriced</span>, never <span class="nw">$0</span></p>
@@ -3860,8 +4016,8 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         card's header line and a toolbar wrap, and a review verdict's two columns stack.</p>
         <p style="margin-top:8px">Amended on 2026-12-17 by decision 70: the Session view is drawn at 1440, 1280 and 390px,
         and at each width these promises hold; at 1440px it spans the window rather than the 1216px frame. Its state panel's
-        fact is a display figure, one kind per view, at 22px on a desktop, and takes the title size on a phone, where the
-        title and the fact share 17px and the screen shows three sizes.</p></div>
+        fact is a display figure, one kind per view, at 22px on a desktop, and takes the title size in the one-column layout
+        under 981px, the phone's, where the title and the fact share 17px and the screen shows three sizes.</p></div>
     </div>
 
     <h2>Every screen</h2>
@@ -3926,15 +4082,24 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         semantic colors, four meanings. No more "Failed" badge on a session that was merely stopped — the top
         source of support tickets. Amended on 2026-12-17 by decision 71: in the Session view's header the chip's words
         come from the session's activity, <code>GET /api/<wbr>sessions/<wbr>{sessionID}/<wbr>status</code>: queued, running, delivering,
-        scheduled, awaiting, idle, and once finished how the last run ended, completed, failed with its reason, or cancelled.
-        <code>Session.status</code>, derived only when a turn ends, shows only until that read answers, so a first turn
-        running no longer reads as created (Step 314). The sessions list keeps its own chips.</p></div>
+        scheduled, awaiting, idle, and once finished how the last run ended, completed, failed with its reason
+        (<code>failed · timeout</code>) or cancelled, or finished when no turn ran. <code>Session.status</code>, derived only
+        when a turn ends, shows until that read answers, and still shows when the read fails, the panel then saying the state
+        could not be read; a first turn running no longer reads as created (Step 314). In the sessions list the open
+        session's row shows the header's chip, since the view holds that session's status read, and every other row the
+        list's own, <code>Session.status</code> and the sandbox's status as <code>GET /<wbr>api/<wbr>sessions</code> serves them
+        (Step 314).</p></div>
       <div class="dcard"><div class="dh"><span class="mk">2</span><b>Boot is a progression, not a spinner</b></div>
         <p>Cold starts can take minutes. Phases and real durations are shown — a slow boot is distinguishable
         from a dead one.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">3</span><b>Every failure is actionable</b></div>
         <p>Persisted reason (<code>heartbeat_silence</code>, not "something went wrong") and a one-click resume
-        that replays the same conversation on a fresh sandbox — work is never lost, and the UI says so.</p></div>
+        that replays the same conversation on a fresh sandbox — work is never lost, and the UI says so. Amended on 2026-12-17 by decision 67: the persisted reason is
+        <code>SessionActivity.lastRun.failureReason</code>, <code>failed</code>, <code>timeout</code> or
+        <code>never_started</code> for a failed run and <code>cancelled</code> for a stopped one, null when the session's
+        recorded reason cannot describe that run alone; <code>heartbeat_silence</code> above was never one of its values,
+        and a sandbox that stops mid-turn does not end the turn, the control plane sending it again to the sandbox that
+        replaces it (§35.4).</p></div>
       <div class="dcard"><div class="dh"><span class="mk">4</span><b>A timeline of typed events</b></div>
         <p>Tool calls collapsed with durations, per-step cost, streaming text. The UI merely renders the
         generated contracts — thin by construction. Amended on 2026-12-17 by decision 69: the timeline is the view's second reading,
@@ -3997,17 +4162,24 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         <code>lastRun.outcome</code>: <code>completed</code> with its pull requests (<code>SessionOutcome.pullRequests[]</code>),
         each review's state, risk and freshness, and a link to the pull request's <code>url</code>, since no route
         <code>main</code> serves names the session that reviews it; <code>failed</code> with
-        <code>lastRun.failureReason</code> and the headline its turn's <code>execution_complete</code> reason gives
-        (decision 3); <code>cancelled</code> as Stopped. While the history loads the panel concludes nothing; when the status
-        read fails it says State not available, never finished (decision 43). With a turn open and no event for 60s, a
-        default, it says No recent event, names the last call sent, and offers Stop session (decision 68). Step 309 adds the
-        question's state, Waiting for your answer.</p>
+        <code>lastRun.failureReason</code>, one of <code>failed</code>, <code>timeout</code> and <code>never_started</code>,
+        or null when the session's recorded reason cannot describe that run alone, the fact naming it (the turn ran out of
+        time, never started, or failed; decision 3); <code>cancelled</code> as Stopped. <code>finished</code> with
+        <code>lastRun</code> null, every turn having ended before it ran (a queued review whose pull request moved, or a turn
+        the session's spending cap refused), is No run. When <code>awaiting</code> names a gate while a turn runs, as an
+        escalation stays reported beside a turn created before it, the panel stays Live and its second half names the gate
+        and its action. While the history loads the panel concludes nothing; when the status read fails it says State not
+        available, never finished (decision 43). With a turn open, pending or running, and no event for 60s, a default, it
+        says No recent event, names the last event (a call sent with no result, the agent's text, or a queued turn's last
+        boot phase), and offers Stop session (decision 68). Once the turns read is truncated it names no turn by number
+        (decision 69). Step 309 adds the question's state, Waiting for your answer.</p>
         <p style="margin-top:8px">Who may act is the reader's role, from <code>GET /api/me</code>, against the session's
         creator, <code>Session.creator</code> (Step 316), whom the panel names. Approve &amp; build, by its route above, and
         Resume and Reply, by <code>POST /<wbr>api/<wbr>sessions/<wbr>{sessionID}/<wbr>turns</code>, are an admin's or a maintainer's on any session and a member's on a
-        session they started (<code>authz.ActionApprovePlan</code>, <code>authz.ActionPromptSession</code>): the web knows who
-        started a session, not who joined it, so a member who joined is offered none, and a viewer none. The server still
-        refuses what a role may not do, and a refusal, a 403 or a 409, shows with its text. Resume is offered only once the
+        session they started or joined (<code>authz.ActionApprovePlan</code>, <code>authz.ActionPromptSession</code>), and the
+        panel's line says so; the web knows who started a session, not who joined it, so it offers a member these actions on
+        a session they started only, and a viewer none. The server still refuses what a role may not do, and a refusal, a
+        403 or a 409, shows with its text. Resume is offered only once the
         status read has answered with no open question (§49.2, Step 311). Drawn under the frame in every state, each for the
         reader it names: the member who started the session, a member who did not, a viewer, a maintainer.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">68</span><b>Stop session asks first, and says what else it stops</b></div>
@@ -4019,7 +4191,8 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         <code>StopSessionResponse</code> lists the sessions it reached (<code>reachedSessionIds</code>) and counts the turns
         it flagged (<code>openTurns</code>); the panel reads the status again and says Stopped once the turn has ended. Who
         may stop is §13.3's, unchanged (<code>authz.ActionStopSession</code>): an admin or a maintainer on any session, a
-        member on a session they started, never a viewer. A pull request's review session
+        member on a session they started or joined, never a viewer; the web offers it to a member on a session they
+        started. A pull request's review session
         (<code>SessionOutcome.reviewedPullRequest</code> not null) takes an admin or a maintainer whoever started it, so
         until the result read answers, or when it fails, a member is offered no Stop.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">69</span><b>The Summary first, the timeline one gesture away</b></div>
@@ -4034,8 +4207,12 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         the rule <code>SessionOutcome.lastRun.summary</code> states, and a foot naming its model and effort (decision 44); the
         earlier turns folded to their header, the request's first line and the outcome's. No tool call, input or output shows
         in it. Each line opens the Timeline on its event, and Back to the summary returns to the line it left. "Turn N" is
-        the turn's rank in the turns read, which holds the newest 500: once its <code>truncated</code> is true a header shows
-        the turn's time and no number. Step 309 draws the request card's other variants and the question card, in both
+        the turn's rank in the turns read, which holds the newest 500: once its <code>truncated</code> is true no turn shows a
+        number, a turn's header showing its time, the panel's fact saying the open turn or the last run, the event's time
+        line and Results naming a turn by its time, Cost saying this turn, and the rail's Turns saying the newest 500, since
+        the read counts no further. On this page the switches, the folds and each line's link work, the link opening its
+        event in the Timeline with the focus on it and Back to the summary returning the focus to the line; the page does not
+        keep the reading across loads, nor put it in its address. Step 309 draws the request card's other variants and the question card, in both
         readings, and the answer under For you.</p>
         <p style="margin-top:8px">Decided by the owner on 2026-12-17: a pull request whose code review asks for a person is
         offered for review, under For you, to every member, maintainer and admin, saying why, and never to a viewer: while its
@@ -4047,14 +4224,15 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         <p>Decided by the owner on 2026-12-17: the sessions list stays, so the view keeps its three columns; and the view is
         drawn on a phone, at 390px, the rail's content under a third entry of the switch, Details, the composer's touch
         keyboard still deferred (§12.3). Taken here. The view is drawn as the app at a window's width: while it shows, this
-        page's frame widens to the window, up to 1440px, and the switch above it picks the width. At 1440px, the 268px list,
-        a 900px centre column and the 272px rail, the panel side by side. At 1280px, the
-        intermediate frame, the rail would leave the centre column 740px, under 760px, so its content moves under Details and
-        the list stays (a default); the centre column is 1012px and the panel side by side. The rail comes back from a 1300px
-        window (268, 760 and 272px), and from 981 to 1027px the centre column is under 760px and the panel stacks. Under
-        981px, the breakpoint the other views use, the view is one column: the header, the panel stacked with its fact at the
-        title size (decision 66), the switch, the reading and the composer, the list hidden. A window narrower than the width
-        picked shows the view at the window's width.</p></div>
+        page's frame takes the width the window leaves, its scrollbar excluded, up to 1440px, and the switch above it picks
+        the width. At 1440px, the 268px list, a 900px centre column and the 272px rail, the panel side by side. At 1280px,
+        the intermediate frame, the rail would leave the centre column 740px, under 760px, so its content moves under Details
+        and the list stays (a default); the centre column is 1012px and the panel side by side. Across the widths, the 760px
+        rule of decision 67 applies to the centre column: from a 1300px window (268, 760 and 272px), three columns; from 1028
+        to 1299px, the list and the centre column, the panel side by side; from 981 to 1027px, the same with the panel
+        stacked; under 981px, the breakpoint the other views use, one column, the list hidden and the panel's fact at the
+        title size (decision 66), the panel side by side down to a 760px window and stacked below it, as at 390px. A window
+        narrower than the width picked shows the view at the window's width.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">71</span><b>A header that names the session, a rail in the order of what it produced</b></div>
         <p>Taken here. The header, at the top of the centre column: the session's title (<code>Session.title</code>, else its
         <code>session_title</code> event) at the title size, once per view; the status chip, from the activity (decision 1);
@@ -4427,17 +4605,40 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
       document.getElementById(t.dataset.v).classList.add('on');
     });
   });
-  // the Session view: the window switch sets the frame's width, the reading switch the reading shown
-  document.querySelectorAll('#v-session .svbar button').forEach(function(b){
-    b.addEventListener('click',function(){
-      document.getElementById('v-session').dataset.frame=b.dataset.frame;
-      b.parentNode.querySelectorAll('button').forEach(function(x){x.setAttribute('aria-pressed',x===b?'true':'false')});
+  // the Session view (decisions 69 and 70): the window switch sets the frame's width; the reading switch, a Summary
+  // line and "Back to the summary" set the reading, open the event a line names and carry the focus there and back
+  (function(){
+    var view=document.getElementById('v-session'), sv=view.querySelector('.sv'), left=null;
+    function read(r){
+      sv.dataset.read=r;
+      view.querySelectorAll('.svswitch button').forEach(function(x){x.setAttribute('aria-pressed',x.dataset.read===r?'true':'false')});
+    }
+    function settle(){ // Details is an entry only while the rail's content sits under it
+      if(sv.dataset.read==='details'&&getComputedStyle(view.querySelector('.svswitch .det')).display==='none') read('summary');
+    }
+    view.querySelectorAll('.svbar button').forEach(function(b){
+      b.addEventListener('click',function(){
+        view.dataset.frame=b.dataset.frame;
+        b.parentNode.querySelectorAll('button').forEach(function(x){x.setAttribute('aria-pressed',x===b?'true':'false')});
+        settle();
+      });
     });
-  });
-  document.querySelectorAll('#v-session .sv button[data-read]').forEach(function(b){
-    b.addEventListener('click',function(){
-      var sv=b.closest('.sv');sv.dataset.read=b.dataset.read;
-      sv.querySelectorAll('.svswitch button').forEach(function(x){x.setAttribute('aria-pressed',x.dataset.read===b.dataset.read?'true':'false')});
+    window.addEventListener('resize',settle);
+    view.querySelectorAll('.svswitch button').forEach(function(b){b.addEventListener('click',function(){left=null;read(b.dataset.read)})});
+    sv.querySelectorAll('[data-anchor]').forEach(function(b){
+      b.addEventListener('click',function(){
+        var ids=b.dataset.anchor.split(' ');
+        left=b;read('timeline');
+        sv.querySelectorAll('.r-tl .anch').forEach(function(x){x.classList.remove('anch')});
+        ids.forEach(function(id){var t=document.getElementById(id);if(t.tagName==='DETAILS')t.open=true;t.classList.add('anch')});
+        document.getElementById(ids[0]).focus();
+      });
     });
-  });
+    sv.querySelector('.r-tl .back').addEventListener('click',function(){
+      read('summary');
+      var to=left||view.querySelector('.svswitch button[data-read="summary"]');left=null;
+      for(var d=to.parentElement;d&&d!==sv;d=d.parentElement){if(d.tagName==='DETAILS')d.open=true}
+      to.focus();
+    });
+  })();
 </script>
