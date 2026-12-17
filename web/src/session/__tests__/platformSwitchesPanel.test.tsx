@@ -28,6 +28,7 @@ import { ApiError } from '../../api/http'
 import { decisionInboxQueryKeys, platformSwitchQueryKeys } from '../../api/queryKeys'
 import { PlatformSwitchLine, PlatformSwitchesPanel } from '../PlatformSwitchesPanel'
 import { switchLines } from '../platformSwitchesFormat'
+import { formatLocalDateTime } from '../localTime'
 
 // A result the next useQuery reports instead of its own, when set: a
 // failed read never happens in a synchronous render.
@@ -239,7 +240,7 @@ describe('PlatformSwitchesPanel -- every line in its state, for every role', () 
       expect(chip('Linear ingress')).toBe('Off in configuration')
       expect(chip('GitHub ingress')).toBe('Off: GitHub outbound is off')
       expect(chip('GitHub outbound')).toBe('Off')
-      expect(textOf(rowOf(tree, 'GitHub outbound'))).toContain(`since ${new Date('2026-12-04T09:30:00Z').toLocaleString()} by Ada Admin: incident on outbound_github`)
+      expect(textOf(rowOf(tree, 'GitHub outbound'))).toContain(`since ${formatLocalDateTime('2026-12-04T09:30:00Z')} by Ada Admin: incident on outbound_github`)
       expect(textOf(rowOf(tree, 'MCP surface'))).toContain('incident on mcp (also off in configuration)')
       expect(chip('Client metadata documents')).toBe('On')
       expect(textOf(rowOf(tree, 'Client metadata documents'))).toContain('inactive while the MCP surface is off')

@@ -92,7 +92,7 @@ describe('cloudIdentityBindingSummary', () => {
 
 describe('formatDateTime', () => {
   it('renders a stable absolute string, not a relative one', () => {
-    expect(formatDateTime('2026-08-20T02:03:04Z')).toBe('2026-08-20 02:03:04Z')
+    expect(formatDateTime('2026-08-20T02:03:04Z')).toBe('2026-\u206008-\u206020 02:03:04Z')
   })
   it('returns the raw string for an unparseable value rather than throwing', () => {
     expect(formatDateTime('not-a-date')).toBe('not-a-date')

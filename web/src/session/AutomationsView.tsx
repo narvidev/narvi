@@ -119,7 +119,7 @@ export function HeldHealth({ automation }: { automation: Pick<Automation, 'heldM
       </span>
       <div className="trig">
         <T text={text} />{' '}
-        <Link to="/settings" search={{ tab: 'models' }} onClick={(e) => e.stopPropagation()} style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'none' }}>
+        <Link to="/settings" search={{ tab: 'models' }} onClick={(e) => e.stopPropagation()} style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'none', whiteSpace: 'nowrap' }}>
           Settings › Models →
         </Link>
       </div>

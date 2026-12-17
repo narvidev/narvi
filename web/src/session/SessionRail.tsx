@@ -34,6 +34,7 @@ import { runtimeLabel } from './sandboxRail'
 import type { BootPhase, SandboxRailModel } from './sandboxRail'
 import { formatUsd } from './money'
 import { isSafeHref } from './urlSafety'
+import { formatLocalTime } from './localTime'
 
 function formatTokenCount(n: number): string {
   if (n >= 1000) return `${(n / 1000).toFixed(1)}k`
@@ -89,15 +90,15 @@ export function SandboxPanel({ model, correlationId, sessionRuntime }: { model: 
         <dt>runtime</dt>
         <dd>{sessionRuntime}</dd>
         <dt>agent</dt>
-        <dd>{agent ?? 'not reported yet'}</dd>
+        <dd className="ident">{agent ?? 'not reported yet'}</dd>
         <dt>trace</dt>
-        <dd>{correlationId ?? 'not reported yet'}</dd>
+        <dd className="ident">{correlationId ?? 'not reported yet'}</dd>
       </dl>
       {model.transitions.length > 0 && (
         <ul className="transitions">
           {model.transitions.map((t, i) => (
             <li key={t.id} className={i === model.transitions.length - 1 ? `now tone-${t.tone}` : `tone-${t.tone}`}>
-              {t.label} · {new Date(t.at).toLocaleTimeString()}
+              {t.label} · {formatLocalTime(t.at)}
             </li>
           ))}
         </ul>

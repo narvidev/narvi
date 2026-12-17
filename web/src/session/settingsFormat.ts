@@ -54,11 +54,11 @@ export function cloudIdentityBindingSummary(binding: CloudIdentityBinding): stri
   return `${binding.kind} · aud ${binding.audience}`
 }
 
-/** formatDateTime renders an ISO timestamp as a stable, locale-independent absolute string (unlike relativeTime.ts's own decorative elapsed-time text) -- used for audit-log entries and secret createdAt/updatedAt, where an admin auditing a security-relevant surface needs the real instant, not "2 min ago". */
+/** formatDateTime renders an ISO timestamp as a stable, locale-independent absolute string (unlike relativeTime.ts's own decorative elapsed-time text) -- used for audit-log entries and secret createdAt/updatedAt, where an admin auditing a security-relevant surface needs the real instant, not "2 min ago". A word joiner follows each hyphen of its date, so the date is never broken inside itself (decision 66); the space before its time stays a break. */
 export function formatDateTime(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
-  return d.toISOString().replace('T', ' ').replace(/\.\d+Z$/, 'Z')
+  return d.toISOString().replace('T', ' ').replace(/\.\d+Z$/, 'Z').replace(/-/g, '-\u2060')
 }
 
 /** lookbackDaysLabel renders RepoDigestScope.lookbackDays as the mockup-style "last N days" window label. */

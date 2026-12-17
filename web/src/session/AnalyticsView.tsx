@@ -478,7 +478,7 @@ export function PlatformAnalyticsBody({ data }: { data: PlatformAnalytics }) {
         {data.bootP95Computed && data.bootP95Seconds !== null ? (
           <div className="tile">
             <span className="tl">Boot p95</span>
-            <span className="big">{data.bootP95Seconds.toFixed(0)} s</span>
+            <span className="big">{`${data.bootP95Seconds.toFixed(0)}\u00a0s`}</span>
             <span className="delta">n={data.bootP95SampleSize} successful boots</span>
           </div>
         ) : (

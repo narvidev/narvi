@@ -23,6 +23,7 @@ import { sessionListQueryKeys, sessionQueryKeys } from '../api/queryKeys'
 import { safeJsonPreview } from './textSafety'
 import type { StepNode, SubTaskNode, ToolCallNode, TurnNode } from './timelineModel'
 import { useSessionTurns } from './useSessionTurns'
+import { formatLocalTime } from './localTime'
 
 // The composer is what lets a person type their own follow-up; the
 // "one-click Resume" here (decision 3) has no text box to draw
@@ -161,13 +162,13 @@ function StepCard({ step, live, turnLive }: { step: StepNode; live: boolean; tur
       <div className="who">
         <span className="avatar b">A</span>
         <b>Agent</b>
-        {step.startedAt && <time>{new Date(step.startedAt).toLocaleTimeString()}</time>}
+        {step.startedAt && <time>{formatLocalTime(step.startedAt)}</time>}
       </div>
       <div className="steps">
         <ToolCallList toolCalls={step.toolCalls} turnLive={turnLive} />
         {step.cost && (
           <div className="step-sum">
-            {step.toolCalls.length} call{step.toolCalls.length === 1 ? '' : 's'} · {step.cost.inputTokens + step.cost.outputTokens} tokens
+            {step.toolCalls.length} call{step.toolCalls.length === 1 ? '' : 's'} · {`${step.cost.inputTokens + step.cost.outputTokens}\u00a0tokens`}
             {step.cost.usd !== null ? ` · ${formatUsd(step.cost.usd)}` : ''}
           </div>
         )}

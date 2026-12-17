@@ -1821,6 +1821,17 @@
 .modelstable .nowrap {
   white-space: nowrap;
 }
+/* below 1160px, where the table no longer fits with each line whole, a
+   price line or a probe line breaks between its values, each price kept
+   whole (decision 66) */
+@media (max-width: 1159px) {
+  .modelstable .nowrap {
+    white-space: normal;
+  }
+  .modelstable .nowrap > span {
+    white-space: nowrap;
+  }
+}
 .modelstable .outband,
 .modelstable .warntext {
   color: var(--warn);
@@ -2370,43 +2381,60 @@
 }
 
 /* A table's own action is a compact button, as the mockups draw every one
-   (decision 66: 12px, 2px 9px); a value, a header or a button keeps one
-   line from the desktop width down to the narrow layout, and below it a
-   header may break inside a word, as its cells already do, so the 12px
-   capitals never widen a table past a phone. */
+   (decision 66: 12px, 2px 9px); from the desktop width it keeps one line,
+   as an automation's age does. A table header keeps one line from 1160px,
+   the narrowest window where the widest table (Settings > Models) still
+   fits its panel with its headers whole (it leaves it by 4px at 1152), as
+   the mockups set it only where their views are drawn. */
 :is(.sectable, .atable, .rtable) td .btn {
   padding: 2px 9px;
   font-size: var(--text-label);
 }
 @media (min-width: 981px) {
-  :is(.sectable, .atable, .rtable) th,
   :is(.sectable, .atable, .rtable) td .btn,
   .atable .num {
     white-space: nowrap;
   }
 }
-@media (max-width: 980px) {
-  .sectable th {
-    overflow-wrap: anywhere;
+@media (min-width: 1160px) {
+  :is(.sectable, .atable, .rtable) th {
+    white-space: nowrap;
   }
 }
-/* .stamp is a timestamp (decision 66): a table cell never breaks it
-   anywhere, though a narrow one may put its time under its date, and from
-   1280px, where the widest settings table still fits (Integrations, whose
-   ingress table overflows by 56px at 1024 with its times kept whole), the
-   two keep one line. In a rail's two narrow columns it is a 12px mono
-   value, as a table's timestamp is, and keeps one line. */
+/* .stamp is a timestamp (decision 66): a 12px mono value, as a table's
+   timestamps and ids are; a table cell never breaks it anywhere, though a
+   narrow one may put its time under its date, and from 1280px, where the
+   Integrations tables still fit with their times whole, the two keep one
+   line. In a rail's two narrow columns it keeps one line. */
 .stamp,
 :is(.sectable, .atable, .rtable) td.stamp {
   overflow-wrap: normal;
 }
+:is(.sectable, .atable, .rtable) td.stamp,
 .kv dd.stamp {
+  font-family: var(--mono);
   font-size: var(--text-label);
+}
+.kv dd.stamp {
   white-space: nowrap;
 }
 @media (min-width: 1280px) {
   td.stamp {
     white-space: nowrap;
+  }
+}
+/* .ident is an id in a rail's value column (a trace id, an agent and its
+   image): a 12px mono value (decision 66) that wraps whole inside the rail
+   rather than being cut at its edge. */
+.kv dd.ident {
+  font-size: var(--text-label);
+  overflow-wrap: anywhere;
+}
+/* under 981px an environment's summary, a sentence in a chip, wraps inside
+   its card rather than leaving it */
+@media (max-width: 980px) {
+  .envcard .eh .chip {
+    white-space: normal;
   }
 }
 

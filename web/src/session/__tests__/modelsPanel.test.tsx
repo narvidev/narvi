@@ -105,7 +105,7 @@ describe('ModelsPanel -- what a row reads', () => {
     const html = renderRow(addedModel({ revision: 2 }))
     expect(html).toContain('anthropic/claude-next-1')
     expect(html).toContain('Claude Next · 200,000\u00a0tokens · revision 2')
-    expect(html).toContain('low</span><span> · <b>medium</b></span><span> · high')
+    expect(html).toContain('low</span><span> ·\u00a0<b>medium</b></span><span> ·\u00a0high')
     for (const price of ['in $2.50', 'out $10.00', 'cache read $0.25', 'cache write $3.00']) expect(html).toContain(price)
   })
 

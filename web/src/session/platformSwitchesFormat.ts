@@ -8,6 +8,7 @@
 // kind of off, so nothing here can show a surface as on that the server's
 // own gates read as off.
 import type { PlatformSwitch, PlatformSwitches } from '@narvi/contracts/rest-dtos'
+import { formatLocalDateTime } from './localTime'
 
 type SwitchName = PlatformSwitch['name']
 
@@ -110,7 +111,7 @@ export function chipClass(kind: SwitchLineKind): 'ok' | 'neutral' | 'warn' {
 
 function runtimeOffOf(sw: PlatformSwitch): RuntimeOff {
   return {
-    since: sw.turnedOffAt ? new Date(sw.turnedOffAt).toLocaleString() : 'a time not on record',
+    since: sw.turnedOffAt ? formatLocalDateTime(sw.turnedOffAt) : 'a time not on record',
     by: turnedOffByText(sw),
     reason: sw.reason ?? '',
     alsoOffInConfiguration: !sw.configured,

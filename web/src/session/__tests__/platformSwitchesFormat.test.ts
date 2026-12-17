@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import type { PlatformSwitch, PlatformSwitches } from '@narvi/contracts/rest-dtos'
 
 import { chipClass, clearOutcomeText, mcpInactive, reasonProblem, switchLines, turnOffEffectText, type SwitchLineKind } from '../platformSwitchesFormat'
+import { formatLocalDateTime } from '../localTime'
 
 const NAMES: PlatformSwitch['name'][] = ['ingress_slack', 'ingress_linear', 'ingress_github', 'outbound_github', 'mcp', 'mcp_cimd', 'mcp_dcr']
 
@@ -62,7 +63,7 @@ describe('switchLines -- one state per line, on only when the server reads it on
 
   it('a runtime off names when, by whom and why, and says when the configuration has it off too', () => {
     const line = lineOf(list(turnedOff('ingress_linear')), 'ingress_linear')
-    expect(line.runtimeOff).toEqual({ since: new Date('2026-12-04T09:30:00Z').toLocaleString(), by: 'Ada Admin', reason: 'a webhook storm', alsoOffInConfiguration: false })
+    expect(line.runtimeOff).toEqual({ since: formatLocalDateTime('2026-12-04T09:30:00Z'), by: 'Ada Admin', reason: 'a webhook storm', alsoOffInConfiguration: false })
     expect(lineOf(list(turnedOff('ingress_linear', { configured: false })), 'ingress_linear').runtimeOff?.alsoOffInConfiguration).toBe(true)
   })
 

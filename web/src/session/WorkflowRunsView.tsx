@@ -89,6 +89,7 @@ import {
   totalKnownCost,
   WORKFLOW_RUN_POLL_MS,
 } from './workflowRunFormat'
+import { formatLocalDateTime } from './localTime'
 
 const MAX_FIELD_CHARS = 2000
 
@@ -107,7 +108,7 @@ export function StepRunCard({ attempt }: { attempt: StepRunAttempt }) {
           Step {stepIndex}
           {attemptNumber > 1 ? ` · attempt ${attemptNumber}` : ''}
         </b>
-        <time>{new Date(stepRun.createdAt).toLocaleString()}</time>
+        <time>{formatLocalDateTime(stepRun.createdAt)}</time>
         <span className={`chip ${stepRunStatusTone(stepRun.status)}`} style={{ marginLeft: 'auto' }}>
           <span className="dot" />
           {stepRunStatusLabel(stepRun.status)}
@@ -149,7 +150,7 @@ export function StepRunCard({ attempt }: { attempt: StepRunAttempt }) {
             ) : (
               ''
             )}
-            {stepRun.decidedAt ? ` · ${new Date(stepRun.decidedAt).toLocaleString()}` : ''}
+            {stepRun.decidedAt ? ` · ${formatLocalDateTime(stepRun.decidedAt)}` : ''}
           </span>
         </div>
       )}
@@ -309,7 +310,7 @@ function RunHistoryPanel({ runs, featuredId, onSelect }: { runs: WorkflowRun[]; 
               <b>
                 {laneLabel(r.lane)} · {runStatusLabel(r.status)}
               </b>{' '}
-              · {new Date(r.createdAt).toLocaleString()}
+              · {formatLocalDateTime(r.createdAt)}
             </button>
           </li>
         ))}
@@ -484,11 +485,11 @@ export function WorkflowRunsView({ sessionId }: { sessionId: string }) {
               <dt>definition v</dt>
               <dd>{featured.definitionVersion}</dd>
               <dt>started</dt>
-              <dd className="stamp">{new Date(featured.createdAt).toLocaleString()}</dd>
+              <dd className="stamp">{formatLocalDateTime(featured.createdAt)}</dd>
               {featured.finishedAt && (
                 <>
                   <dt>finished</dt>
-                  <dd className="stamp">{new Date(featured.finishedAt).toLocaleString()}</dd>
+                  <dd className="stamp">{formatLocalDateTime(featured.finishedAt)}</dd>
                 </>
               )}
             </dl>

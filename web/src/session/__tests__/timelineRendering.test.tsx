@@ -264,7 +264,7 @@ describe('SessionHeader and CostPanel -- the rows one message leaves once stored
     expect(html).toContain('read')
     expect(html).toContain('task')
     expect(html).toContain('Second opinion')
-    expect(html).toContain('2 calls · 1280 tokens · $0.42')
+    expect(html).toContain('2 calls · 1280\u00a0tokens · $0.42')
   })
 })
 

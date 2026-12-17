@@ -111,6 +111,11 @@ label:has(> input[type='checkbox']:disabled) {
 :where(*) {
   font-size: inherit;
 }
+/* Code and ids are labels (decision 66): inline code, a client id, a
+   redirect URI, a preformatted block, 12px wherever no class sets it. */
+:where(code, pre, kbd, samp) {
+  font-size: var(--text-label);
+}
 
 /* A time is never broken inside itself (decision 66): every <time> the
    views render (a card's time, a verdict's, a plan's) keeps one line. */
@@ -259,10 +264,9 @@ body {
 }
 
 .boot-screen h1 {
-  font-size: var(--text-display);
-  font-weight: 750;
-  line-height: 1.2;
-  letter-spacing: -0.015em;
+  font-size: var(--text-title);
+  font-weight: 600;
+  letter-spacing: -0.01em;
   margin: 0 0 var(--space-5);
 }
 

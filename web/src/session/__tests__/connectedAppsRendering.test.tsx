@@ -81,8 +81,8 @@ describe('ConnectedAppRow', () => {
     expect(html).toContain('Editor Plugin')
     expect(html).toContain('Registered by an administrator of this deployment')
     expect(html).toContain('Read models and sessions')
-    expect(html).toContain('2026-09-21 08:30:00Z')
-    expect(html).toContain('2026-12-19 10:00:00Z')
+    expect(html).toContain('2026-\u206009-\u206021 08:30:00Z')
+    expect(html).toContain('2026-\u206012-\u206019 10:00:00Z')
   })
 
   it('a never-used authorization says never, not a fabricated date', () => {
@@ -140,7 +140,7 @@ describe('MCPClientRow', () => {
   })
 
   it('a disabled client says so', () => {
-    expect(renderClient(baseClient({ disabledAt: '2026-09-22T00:00:00Z' }))).toContain('disabled 2026-09-22 00:00:00Z')
+    expect(renderClient(baseClient({ disabledAt: '2026-09-22T00:00:00Z' }))).toContain('disabled 2026-\u206009-\u206022 00:00:00Z')
     expect(renderClient(baseClient())).not.toContain('disabled')
   })
 

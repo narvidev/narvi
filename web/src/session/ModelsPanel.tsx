@@ -354,7 +354,7 @@ export function AddedModelRow({ model, isAdmin, userId, adminCount, nowMs }: { m
         </td>
         <td className="num">
           {orderEfforts(model.declaredEfforts).map((level, i) => {
-            const sep = i > 0 ? ' · ' : ''
+            const sep = i > 0 ? ' ·\u00a0' : ''
             if (removed.some((r) => r.effort === level)) {
               return (
                 <span key={level}>
