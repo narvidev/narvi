@@ -57,7 +57,7 @@ import { applySuggestion, getReviewReadout, listFalsePositivePatterns, rebutRevi
 import { falsePositivePatternQueryKeys, reviewQueryKeys } from '../api/queryKeys'
 import { meQueryOptions } from '../auth/session'
 import { formatRelativeTime } from './relativeTime'
-import { additionCheckReason, additionsRunSummary, blockerNote, descriptionAdequacyTone, findingStatusLabel, findingStatusTone, isUnverifiedAddition, riskTone, sentinelFixLabel, sentinelFixTone, shippableInputLabel, shippableLabel, shippableTone, visualQaTone } from './reviewFormat'
+import { additionCheckReason, additionsRunSummary, blockerNote, couldNotReadKindLabel, descriptionAdequacyTone, findingStandingChip, findingStatusLabel, findingStatusTone, holdsForAuthor, isUnverifiedAddition, riskTone, sentinelFixLabel, sentinelFixTone, shippableInputLabel, shippableLabel, shippableTone, visualQaTone } from './reviewFormat'
 import { truncateForDisplay } from './textSafety'
 import { isSafeHref } from './urlSafety'
 import { LocalDateTime } from './Timestamp'
@@ -317,6 +317,11 @@ export function FindingCard({
   // the server's reason. Every other finding renders as before.
   const addition = finding.source === 'counter_review'
   const unverified = isUnverifiedAddition(finding)
+  // §26.1: what the finding holds, from the server's standing (mockups
+  // decision 72). A could-not-read finding names what the reviewer could
+  // not read; a person, not the author, decides it.
+  const standingChip = findingStandingChip(finding)
+  const couldNotRead = finding.standing === 'could_not_read' ? (finding.couldNotRead ?? null) : null
   const locLine = finding.startLine > 0 ? `${finding.startLine}${finding.endLine > finding.startLine ? `-${finding.endLine}` : ''}` : finding.line !== null && finding.line !== undefined ? String(finding.line) : null
 
   return (
@@ -333,6 +338,12 @@ export function FindingCard({
           <span className="dot" />
           {findingStatusLabel(finding.status)}
         </span>
+        {standingChip && (
+          <span className={`chip ${standingChip.tone}`} style={{ marginLeft: 6 }}>
+            <span className="dot" />
+            {standingChip.text}
+          </span>
+        )}
         {addition && (
           <span className={`chip ${unverified ? 'warn' : 'neutral'}`} style={{ marginLeft: 6 }}>
             <span className="dot" />
@@ -348,6 +359,11 @@ export function FindingCard({
       <p>
         <T text={finding.description} />
       </p>
+      {couldNotRead && (
+        <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>
+          Rests on <code>{truncateForDisplay(couldNotRead.reference, 512)}</code> ({couldNotReadKindLabel(couldNotRead.kind)}), which the reviewer could not read: a person decides, not the author.
+        </p>
+      )}
       {unverified && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>Added by the counter-review and not fact-checked: {additionCheckReason(finding.additionCheck)}.</p>}
       {finding.suggestedFix && <SuggestedFix text={truncateForDisplay(finding.suggestedFix, 8000)} />}
       {finding.status === 'rebutted' && finding.rebuttalText && (
@@ -397,7 +413,7 @@ export function FindingCard({
 /**
  * FindingsAppendix is the collapsed findings appendix. §26.6's amendment:
  * counter-review additions the server could not count as checked are
- * counted apart -- never in the total or the open count -- and listed
+ * counted apart -- never in the total or the blocking count -- and listed
  * apart, after the other findings, mirroring the posted comment.
  * defaultOpen renders it expanded (collapsed by default).
  */
@@ -408,12 +424,15 @@ export function FindingsAppendix({ findings, canAct, sessionId, defaultOpen = fa
   }
   const listed = findings.filter((f) => !isUnverifiedAddition(f))
   const unverified = findings.filter((f) => isUnverifiedAddition(f))
-  const openCount = listed.filter((f) => f.status === 'open').length
+  // §26.1: "N blocking" counts the author's findings by their standing,
+  // never by their status; a finding a person decides is counted apart.
+  const blockingCount = listed.filter(holdsForAuthor).length
+  const forPersonCount = listed.filter((f) => f.standing === 'could_not_read').length
   const leadHash = listed.find((f) => f.status === 'open')?.identityHash
   return (
     <div className="turn-block">
       <button type="button" className="appendix-toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
-        {open ? '▾' : '▸'} Findings ({listed.length} total{openCount > 0 ? `, ${openCount} open` : ''}){unverified.length > 0 ? ` · ${unverified.length} unverified, counted apart` : ''}
+        {open ? '▾' : '▸'} Findings ({listed.length} total{blockingCount > 0 ? `, ${blockingCount} blocking` : ''}{forPersonCount > 0 ? `, ${forPersonCount} for a person` : ''}){unverified.length > 0 ? ` · ${unverified.length} unverified, counted apart` : ''}
       </button>
       {open && (
         <div className="timeline" style={{ padding: 0, marginTop: 10 }}>

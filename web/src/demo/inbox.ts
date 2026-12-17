@@ -39,6 +39,7 @@ type RowFields = Omit<DecisionInboxItem, 'enteredQueueAt' | 'ageSeconds' | 'stal
  */
 export const UNMET_REASONS = {
   openFinding: 'this pull request has an open, unresolved review finding',
+  couldNotReadFinding: 'this pull request has an open review finding resting on what the reviewer could not read, which a person decides',
   notShippableAuto: "the verdict's shippable classification is not auto",
   staleVerdict: 'the verdict relied on was produced against an earlier commit',
   ciPending: 'CI is still running at the current head',
@@ -63,6 +64,7 @@ const NOT_A_PR = {
   ciGreen: null,
   findings: null,
   unverifiedAdditions: null,
+  couldNotReadFindings: null,
   isHandoff: null,
   hasApprovingReview: null,
   hasChangesRequested: null,
@@ -113,6 +115,7 @@ function prRow(kind: DecisionInboxItem['kind'], repo: string, number: number, ti
     ciGreen: true,
     findings: 0,
     unverifiedAdditions: 0,
+    couldNotReadFindings: 0,
     isHandoff: false,
     hasApprovingReview: false,
     hasChangesRequested: false,
@@ -163,10 +166,12 @@ export function seedInbox(): DemoInboxRow[] {
         provenanceRepoFullName: 'acme/storefront-web',
         riskLabel: 'review:high-risk',
         findings: 2,
+        couldNotReadFindings: 1,
         ciGreen: false,
         sessionId: SESSION_IDS.review,
         unmetCriteria: [
           unmet('open_findings', 'review', UNMET_REASONS.openFinding),
+          unmet('could_not_read_findings', 'needs_person', UNMET_REASONS.couldNotReadFinding),
           unmet('ci', 'waiting', UNMET_REASONS.ciPending),
           unmet('shippable', 'review', UNMET_REASONS.notShippableAuto),
         ],

@@ -102,6 +102,7 @@ describe('the decision inbox', () => {
     const row = items.find((i) => i.prNumber === 1187)
     expect(row?.unmetCriteria?.map((e) => [e.criterion, e.kind])).toEqual([
       ['open_findings', 'review'],
+      ['could_not_read_findings', 'needs_person'],
       ['ci', 'waiting'],
       ['shippable', 'review'],
     ])
@@ -208,6 +209,21 @@ describe('the decision inbox', () => {
     expect(resumed.status).toBe('active')
     await expect(endpoints.resumeAutomation(AUTOMATION_ID)).rejects.toMatchObject({ status: 409, message: 'automation is not paused' })
     expect((await endpoints.listDecisionInbox()).items.some((i) => i.automationId === AUTOMATION_ID)).toBe(false)
+  })
+
+  // §26.1 (mockups decision 72): the review carries one finding resting on
+  // what the reviewer could not read; its row counts it apart from the
+  // author's findings, and the verdict holds the pull request for a person.
+  it('shows one finding a person decides, in the review and on its row, apart from the author\'s findings', async () => {
+    open('admin')
+    const readout = await endpoints.getReviewReadout(SESSION_IDS.review)
+    const forPerson = readout.findings.filter((f) => f.standing === 'could_not_read')
+    expect(forPerson.map((f) => [f.severity, f.status, f.couldNotRead?.kind])).toEqual([['high', 'open', 'dependency_source']])
+    expect(forPerson[0]?.couldNotRead?.reference).toBeTruthy()
+    expect(readout.findings.filter((f) => f.standing === 'blocking')).toHaveLength(2)
+    expect(readout.latestVerdict?.blockers?.find((b) => b.input === 'could_not_read')).toEqual({ input: 'could_not_read', value: '1 high', level: 'needs_human' })
+    const row = (await endpoints.listDecisionInbox()).items.find((i) => i.prNumber === 1187)
+    expect([row?.findings, row?.couldNotReadFindings]).toEqual([2, 1])
   })
 })
 

@@ -693,21 +693,21 @@ describe('CodeReviewView -- counter-review additions (§26.6)', () => {
     }
   })
 
-  it('the appendix counts unverified additions apart from the total and the open count', () => {
+  it('the appendix counts unverified additions apart from the total and the blocking count', () => {
     const findings = [
       baseFinding({ identityHash: 'p1', source: 'primary' }),
-      baseFinding({ identityHash: 'p2', source: null, status: 'rebutted' }),
+      baseFinding({ identityHash: 'p2', source: null, status: 'rebutted', standing: 'resolved' }),
       baseFinding({ identityHash: 'c1', source: 'counter_review', additionCheck: 'checked' }),
       baseFinding({ identityHash: 'u1', source: 'counter_review', additionCheck: 'not_run' }),
       baseFinding({ identityHash: 'u2', source: 'counter_review', additionCheck: 'unconfirmed' }),
     ]
     const html = withQueryClient(<FindingsAppendix findings={findings} canAct={false} sessionId="s1" />)
-    expect(html).toContain('Findings (3 total, 2 open) · 2 unverified, counted apart')
+    expect(html).toContain('Findings (3 total, 2 blocking) · 2 unverified, counted apart')
   })
 
   it('the appendix shows no unverified count when there is none', () => {
     const html = withQueryClient(<FindingsAppendix findings={[baseFinding({ source: 'primary' })]} canAct={false} sessionId="s1" />)
-    expect(html).toContain('Findings (1 total, 1 open)')
+    expect(html).toContain('Findings (1 total, 1 blocking)')
     expect(html).not.toContain('unverified')
   })
 
@@ -898,5 +898,57 @@ describe('FindingsAppendix -- only the first open finding carries Apply filled',
     expect(html.match(/class="btn primary"[^>]*>Apply suggestion</g)).toHaveLength(1)
     expect(html.indexOf('class="btn primary"')).toBeGreaterThan(html.indexOf('First open.'))
     expect(html.indexOf('class="btn primary"')).toBeLessThan(html.indexOf('Second open.'))
+  })
+})
+
+// §26.1 (mockups decision 72): what a finding holds comes from the server's
+// standing, never from its status: the appendix counts the author's
+// findings by it, and each card says whom a non-blocking finding is for.
+describe("a finding's standing -- whether it holds the pull request, and for whom", () => {
+  const couldNotRead = { kind: 'dependency_source' as const, reference: '@acme/signing 3.2.0, src/hmac.ts' }
+
+  it('the appendix counts "N blocking" by standing, and those a person decides apart', () => {
+    const findings = [
+      baseFinding({ identityHash: 'b1', standing: 'blocking' }),
+      baseFinding({ identityHash: 'o1', severity: 'low', standing: 'optional' }),
+      baseFinding({ identityHash: 's1', severity: 'low', sentinelKind: 'coverage', standing: 'suggestion' }),
+      baseFinding({ identityHash: 'c1', severity: 'high', standing: 'could_not_read', couldNotRead }),
+      baseFinding({ identityHash: 'r1', status: 'rebutted', standing: 'resolved' }),
+    ]
+    const html = withQueryClient(<FindingsAppendix findings={findings} canAct={false} sessionId="s1" />)
+    expect(html).toContain('Findings (5 total, 1 blocking, 1 for a person)')
+  })
+
+  it('with a server that sends no standing, the appendix counts the open findings, and no card carries a standing chip', () => {
+    const older = [baseFinding({ identityHash: 'a' }), baseFinding({ identityHash: 'b', status: 'rebutted' })].map(({ standing: _standing, ...f }) => f as ReviewReadoutFinding)
+    const html = withQueryClient(<FindingsAppendix findings={older} canAct={false} sessionId="s1" defaultOpen />)
+    expect(html).toContain('Findings (2 total, 1 blocking)')
+    for (const text of ['optional', 'test suggestion', 'a person decides']) expect(html).not.toContain(text)
+  })
+
+  const chipRows: [string, Partial<ReviewReadoutFinding>, string | null][] = [
+    ['optional', { severity: 'low', standing: 'optional' }, 'optional'],
+    ['a test suggestion', { severity: 'low', sentinelKind: 'coverage', standing: 'suggestion' }, 'test suggestion'],
+    ['a person decides', { severity: 'high', standing: 'could_not_read', couldNotRead }, 'a person decides'],
+    ['an unknown standing, as it arrives', { standing: 'held_for_a_later_reason' as ReviewReadoutFinding['standing'] }, 'held_for_a_later_reason'],
+    ['blocking keeps its look', { standing: 'blocking' }, null],
+    ['resolved says it by its status', { status: 'rebutted', standing: 'resolved' }, null],
+  ]
+  it.each(chipRows)('FindingCard: %s', (_name, overrides, chip) => {
+    const html = withQueryClient(<FindingCard finding={baseFinding(overrides)} canAct={false} sessionId="s1" />)
+    const chips = [...html.matchAll(/<span class="chip [a-z]+"[^>]*><span class="dot"><\/span>([^<]*)<\/span>/g)].map((m) => m[1])
+    const standingChips = chips.slice(2)
+    expect(standingChips).toEqual(chip === null ? [] : [chip])
+  })
+
+  it('a could-not-read finding names what the reviewer could not read, and its kind, as text', () => {
+    const html = withQueryClient(<FindingCard finding={baseFinding({ standing: 'could_not_read', couldNotRead: { kind: 'runtime_setting', reference: `WEBHOOK_SECRET ${XSS_IMG}` } })} canAct={false} sessionId="s1" />)
+    expect(html).toContain('Rests on <code>WEBHOOK_SECRET &lt;img src=x onerror=alert(1)&gt;</code> (a runtime setting), which the reviewer could not read: a person decides, not the author.')
+    expect(html).not.toContain(XSS_IMG)
+  })
+
+  it('a kind this build does not know is shown as it arrives', () => {
+    const html = withQueryClient(<FindingCard finding={baseFinding({ standing: 'could_not_read', couldNotRead: { kind: 'generated_code' as 'other_repository', reference: 'gen/api.pb.go' } })} canAct={false} sessionId="s1" />)
+    expect(html).toContain('(generated_code)')
   })
 })

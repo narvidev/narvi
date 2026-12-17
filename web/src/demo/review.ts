@@ -83,6 +83,7 @@ function seedReviews(startMs: number): Map<string, StoredReview> {
     blockers: [
       { input: 'risk_level', value: 'medium', level: 'needs_human' },
       { input: 'open_findings', value: '1 high, 1 medium', level: 'needs_human' },
+      { input: 'could_not_read', value: '1 high', level: 'needs_human' },
     ],
   }
   const doneVerdict: ReviewReadoutVerdict = {
@@ -125,7 +126,7 @@ function seedReviews(startMs: number): Map<string, StoredReview> {
             filePath: 'src/webhooks/handler.ts',
             line: 31,
             description: 'The raw signature header was logged at debug level, which writes a valid signature for this body to the logs.',
-            sentinelKind: 'secret_in_log',
+            sentinelKind: null,
             status: 'fix_merged',
           }),
           finding({
@@ -156,6 +157,18 @@ function seedReviews(startMs: number): Map<string, StoredReview> {
             status: 'open',
             source: 'counter_review',
             additionCheck: 'checked',
+          }),
+          // §26.1: a finding resting on what the reviewer could not read keeps
+          // its severity and waits on a person, not the author.
+          finding({
+            identityHash: 'e81c5a7d3f92',
+            severity: 'high',
+            filePath: 'src/webhooks/verify.ts',
+            line: 7,
+            description: 'The check trusts the signing library to refuse an empty secret. If it does not, a deployment with no secret set accepts any signature.',
+            status: 'open',
+            standing: 'could_not_read',
+            couldNotRead: { kind: 'dependency_source', reference: '@acme/signing 3.2.0, src/hmac.ts' },
           }),
         ],
         history: [
@@ -305,27 +318,37 @@ export class ReviewState {
   /**
    * postVerdict records a re-run review's verdict at iso: the latest one
    * again, on the same head, now posted, its reviewer reporting low risk.
-   * As the server computes it, the open findings raise the risk and are
-   * the class's one blocker, which an auto verdict never has. The re-run
+   * As the server computes it, the author's open findings raise the risk
+   * and hold the class, those a person decides hold it apart without
+   * raising the risk, and an auto verdict has no blocker. The re-run
    * writes its own why-line, which says what it found: a verdict never
    * shows the reasons of the one before it.
    */
   postVerdict(sessionId: string, iso: string): void {
     const stored = this.reviews.get(sessionId)
     if (!stored?.latestVerdict) return
-    const open = stored.findings.filter((f) => f.status === 'open')
-    const risk = open.some((f) => f.severity === 'high') ? 'high' : open.some((f) => f.severity === 'medium') ? 'medium' : 'low'
-    const shippable = open.length === 0 ? 'auto' : 'needs_human'
-    const counts = (['high', 'medium', 'low'] as const)
-      .map((severity) => [open.filter((f) => f.severity === severity).length, severity] as const)
-      .filter(([n]) => n > 0)
-      .map(([n, severity]) => `${n} ${severity}`)
-      .join(', ')
-    const blockers: ReviewReadoutVerdict['blockers'] = open.length === 0 ? [] : [{ input: 'open_findings', value: counts, level: 'needs_human' }]
+    // §26.1: the author's findings and those a person decides are counted
+    // apart, by their standing; only the author's raise the risk.
+    const blocking = stored.findings.filter((f) => f.standing === 'blocking')
+    const forPerson = stored.findings.filter((f) => f.standing === 'could_not_read')
+    const risk = blocking.some((f) => f.severity === 'high') ? 'high' : blocking.some((f) => f.severity === 'medium') ? 'medium' : 'low'
+    const shippable = blocking.length === 0 && forPerson.length === 0 ? 'auto' : 'needs_human'
+    const counts = (findings: ReviewReadoutFinding[]) =>
+      (['high', 'medium', 'low'] as const)
+        .map((severity) => [findings.filter((f) => f.severity === severity).length, severity] as const)
+        .filter(([n]) => n > 0)
+        .map(([n, severity]) => `${n} ${severity}`)
+        .join(', ')
+    const blockers: ReviewReadoutVerdict['blockers'] = [
+      ...(blocking.length === 0 ? [] : [{ input: 'open_findings' as const, value: counts(blocking), level: 'needs_human' as const }]),
+      ...(forPerson.length === 0 ? [] : [{ input: 'could_not_read' as const, value: counts(forPerson), level: 'needs_human' as const }]),
+    ]
     const whyLine =
-      open.length === 0
-        ? 'Every finding of the earlier review is answered, and this pass found nothing new.'
-        : `This pass found nothing new, but findings of the earlier review are still open (${counts}).`
+      blocking.length > 0
+        ? `This pass found nothing new, but findings of the earlier review are still open (${counts(blocking)}).`
+        : forPerson.length > 0
+          ? `This pass found nothing new; a person decides the findings resting on what the reviewer could not read (${counts(forPerson)}).`
+          : 'Every finding of the earlier review is answered, and this pass found nothing new.'
     const verdict: ReviewReadoutVerdict = { ...stored.latestVerdict, riskLevel: risk, shippable, proposedShippable: shippable, postedAt: iso, blockers, whyLine }
     this.reviews.set(sessionId, { ...stored, latestVerdict: verdict, history: [{ postedAt: iso, riskLevel: risk, shippable, headSha: verdict.headSha }, ...stored.history] })
   }
