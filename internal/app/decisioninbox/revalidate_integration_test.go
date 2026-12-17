@@ -845,6 +845,64 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		}
 	})
 
+	// §26.1: a coverage finding rated low is a test that may help and holds
+	// nothing, an unverified one included -- a PR whose only open findings
+	// are such findings is not refused for them.
+	t.Run("OnlyLowCoverageFindingsOpen_NotRefused", func(t *testing.T) {
+		const repoFullName = "acme/revalidate-coverage-only"
+		pr := rs.eligiblePR(ctx, t, pool, actorGitHubID, repoFullName, 111)
+		rs.replaceTargetPR(actorGitHubID, pr)
+		coverage, source, check := "coverage", "counter_review", "not_found"
+		for _, hash := range []string{"coverage-high", "coverage-unverified"} {
+			params := sqlcgen.UpsertReviewFindingParams{
+				RepoFullName: repoFullName, PrNumber: int32(pr.Number), IdentityHash: hash, SentinelKind: &coverage,
+				Severity: "low", FilePath: "internal/foo_test.go", Description: "a test that may help " + hash,
+			}
+			if hash == "coverage-unverified" {
+				params.ReportedSource, params.AdditionCheck = &source, &check
+			}
+			if _, err := narvipg.NewReviewFindingStore(pool).Upsert(ctx, params); err != nil {
+				t.Fatalf("seed %s: %v", hash, err)
+			}
+		}
+
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		if err != nil {
+			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
+		}
+		if !ok {
+			t.Fatalf("RevalidateForMerge() ok = false (%q), want true: coverage findings rated low hold nothing", reason)
+		}
+	})
+
+	// §26.1, the owner's decision after review: the reviewing model chooses
+	// the kind, so a coverage finding rated high -- a defect labelled
+	// coverage -- blocks like any other open finding, and the Merge click is
+	// refused for it.
+	t.Run("AHighCoverageFindingOpen_Refused", func(t *testing.T) {
+		const repoFullName = "acme/revalidate-coverage-high"
+		pr := rs.eligiblePR(ctx, t, pool, actorGitHubID, repoFullName, 112)
+		rs.replaceTargetPR(actorGitHubID, pr)
+		coverage := "coverage"
+		if _, err := narvipg.NewReviewFindingStore(pool).Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
+			RepoFullName: repoFullName, PrNumber: int32(pr.Number), IdentityHash: "coverage-high", SentinelKind: &coverage,
+			Severity: "high", FilePath: "internal/retry/retry.go", Description: "The retry loop panics on a nil response.",
+		}); err != nil {
+			t.Fatalf("seed coverage-high: %v", err)
+		}
+
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		if err != nil {
+			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
+		}
+		if ok {
+			t.Fatal("RevalidateForMerge() ok = true, want false: a coverage finding rated high blocks like any other open finding")
+		}
+		if !strings.Contains(reason, "unresolved review finding") {
+			t.Errorf("reason = %q, want it to name the open finding", reason)
+		}
+	})
+
 	// (§21.2) note: classifyPRLabels' own "most restrictive risk
 	// label wins" property is no longer
 	// observable through RevalidateForMerge's own ok/refused OUTCOME --

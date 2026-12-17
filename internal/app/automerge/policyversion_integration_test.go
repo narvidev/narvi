@@ -36,6 +36,7 @@ func TestPumpOnce_Armed_VerdictRecordedBeforeTheFindingAwareClassNeverMerges(t *
 		wantMerges int
 	}{
 		{"recorded before the finding-aware class", 1, 0},
+		{"recorded before a finding's standing decided what it holds", 2, 0},
 		{"recorded under the current policy", autoapproval.CurrentPolicyVersion, 1},
 	} {
 		n := int32(41 + i)

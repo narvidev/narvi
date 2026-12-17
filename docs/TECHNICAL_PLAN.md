@@ -1055,6 +1055,18 @@ Problem this solves: coverage and doc-drift sentinel findings (§8.2) are almost
 ### 17.1 Trigger and scope
 Fires when a review verdict (§8.2) contains a finding from the test-coverage sentinel and/or the doc-drift sentinel — no other sentinel or finding type triggers this (in particular, the handoff-readiness sentinel, §14.4, is unrelated and unaffected). **Disabled by default**; a per-repo toggle enables it (Settings → Environments, §12.2 item 5), **admin-only** (§13.3) — a stricter gate than the criteria-driven auto-approval config (§21), which still defaults to a human Merge click and only merges unattended once an admin arms that repo's own auto-merge toggle after a calibration period, whereas this one has no such default and no calibration gate at all; the risk delta justifies the stricter row. **No recursion**: a PR opened by a sentinel-auto-fix child session is never itself eligible to trigger another sentinel auto-fix, regardless of what its own review verdict finds — this is an explicit rule, not a depth-counter side effect.
 
+**Coverage findings hold nothing (amendment, Step 234).** A coverage finding is a test that may
+help, not a defect: rated low, as the severity rubric rates every coverage gap, it never counts in
+the author's blocking count, and `testsCoverage: insufficient` no longer raises the class (§26.1's
+standing amendment). A coverage finding rated medium, high or anything else still counts and blocks
+like any other finding, since the reviewing model chooses the kind and a higher rating reads as a
+defect labelled coverage. It is still
+listed in the comment and still triggers this auto-fix when the toggle is on, since the trigger
+reads the verdict's reported findings, never the tally. A doc-drift finding is unchanged and still
+counts. So on a coverage gap this flow is an optional improvement the origin pull request does not
+wait for: the origin may merge before the fix pull request, which §17.4's failure path already
+covers.
+
 ### 17.2 Fix session
 On trigger, the review session spawns a child session (existing mechanism, §14.4 v2 — `parent_session_id`/`spawn_depth`) in the origin PR's own environment (full access — sentinel fixes touch test/doc files, never a scoped prototyping environment), pre-loaded with the origin diff and the specific sentinel finding(s), started directly in build mode (no plan-mode gate: this is mechanical remediation, not a design decision, and the safety net is downstream, §17.4). It pushes a branch and opens a PR **against the origin PR's own branch, not `main`** — a stacked PR, since the fix has to apply on top of the code it's fixing, and the origin PR hasn't merged yet when this happens. The child session's write/edit tool capability is additionally restricted server-side to test/doc path patterns — a capability restriction enforced at the `AgentRuntime`/sandbox-session level (§4.2, §7), distinct from §14.1's `path_scope` (which restricts what's physically on disk via git, not what a present file's own tool calls may target) — defense in depth alongside §17.4's post-hoc diff-scope check, never a prompt-only instruction to "only touch tests and docs."
 
@@ -2731,15 +2743,15 @@ out of the merge path: the comment, the label, the formal review and the inbox d
 verdict. The function now takes two more raise-only inputs. The first is the pull request's open
 findings by severity, read by the server from `review_findings` inside the verdict's own
 transaction, after this verdict's findings are upserted, through the one tally the decision inbox and
-the merge path read live (`reviewpost.TallyOpenFindings`, the only caller of
-`FindingStatus.BlocksMerge`): every finding still open counts, those this verdict reported and those
+the merge path read live (`reviewpost.TallyOpenFindings`, which reads each finding's standing, the
+amendment below): every finding still open counts, those this verdict reported and those
 an earlier verdict reported that a re-review was told not to re-report, each at the severity of its
 latest publication. Any open finding, low included, forces `needs_human`, never `block`, and names
 itself as a blocker with its counts (`open findings 1 high, 2 low`); a count not read forces
 `needs_human` too, so a caller that forgets it never gets `auto`. `block` keeps meaning code that is
 not reviewable, and a `REQUEST_CHANGES` would stay on the pull request until a person dismissed it,
-which nothing here does. Whether a low finding blocks waits for Step 234's severity rubric; when it
-changes, it changes in the one tally, for the class and eligibility together. The second input is
+which nothing here does. Whether a low finding blocks waited for Step 234's severity rubric, and it
+changed in the one tally, for the class and eligibility together (the amendment below). The second input is
 whether the digest carries contested points, non-blank after trimming, on either path: present
 forces `needs_human`, and the blocker reads `contested points present`, never the reviewer's text,
 which stays in its own section. The comment lists every finding its blocker counts: the findings
@@ -2753,6 +2765,34 @@ first in the verdict's transaction, so the later post counts the earlier one's f
 serializes verdict posts for one pull request and nothing else. Every open finding counts, shadow-era
 ones included; a comment delivered live quotes only those a live verdict has reported (§30.8). The
 decisions are recorded in `docs/DECISIONS.md`.
+
+**A finding's standing decides what it holds (amendment, Step 234).** Once severity decides the
+class it has to mean something stable, and a test gap alone must never hold a pull request through
+round after round of re-review. One predicate, `reviewpost.StoredFinding.Standing`
+(`internal/domain/reviewpost/standing.go`, the only caller of `FindingStatus.BlocksMerge`), says
+what each stored finding holds, in this precedence: `resolved` when its status no longer blocks
+merge; `suggestion` for a coverage finding (sentinel kind `coverage`) rated exactly low, the one
+severity the rubric gives a coverage gap (the kind is the reviewing model's choice, so a coverage
+finding rated anything else falls through and is judged like any other);
+`could_not_read` when it names what the reviewer could not read (a closed kind and a reference);
+`optional` for a low finding whose latest publication was rated under the severity rubric and that
+no rubric-rated publication ever gave medium or high (blocking is sticky); otherwise `blocking`.
+The tally counts `blocking` findings as the author's count, which the `open_findings` blocker and
+eligibility's open-findings criterion read, and `could_not_read` findings apart, under a seventh
+floor and its own blocker (`could_not_read`, `needs_human`, the counts by severity); a suggestion,
+an optional finding and a resolved one count nowhere. A could-not-read finding keeps its severity
+but never raises the verdict's derived risk, since a raised risk gives `REQUEST_CHANGES` under
+`blockOnHighRisk`, a demand the author cannot meet; a person decides, and the auto-merge worker
+never merges the pull request meanwhile, its class being `needs_human`. A count not read is named
+once, by `open_findings`. The verdict's class, the decision inbox, a person's Merge click and the
+auto-merge worker therefore agree on one answer per finding, and the comment marks each reported
+finding outside the author's count with its standing ("a test that may help", "optional", what was
+not read and that a person decides). The coverage floor changes too: `testsCoverage: insufficient`
+no longer raises the class, while a value nobody assessed still forces `needs_human`.
+`autoapproval.CurrentPolicyVersion` is 3. As of PR 1 of the Step, low coverage findings and the
+coverage floor take effect; a low finding stays blocking until the rubric's version is recorded per
+publication, and nothing yet produces a could-not-read finding. The decisions are recorded in
+`docs/DECISIONS.md`.
 
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the
 blockers.** Item 1's header is complete only on the posted comment. The why-line

@@ -1389,7 +1389,12 @@ func TestBuild_PRLabelVariations(t *testing.T) {
 // checked addition and two unverified ones, plus a rebutted unverified one
 // that counts nowhere; #31 has only an unverified addition, so it shows no
 // finding yet is still kept out of ready_to_merge; #32 has none, and is
-// ready to merge, so the fixture is otherwise eligible.
+// ready to merge, so the fixture is otherwise eligible; #33 has only
+// coverage findings rated low (§26.1), one of them an unverified addition:
+// they leave the author's count, so it shows no finding, lists no
+// open-findings criterion and is ready to merge; #34 has one coverage
+// finding rated high, which counts like any other finding and keeps it out
+// of ready_to_merge.
 func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 	pool := newTestPool(t)
 	ctx := context.Background()
@@ -1404,7 +1409,7 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 		t.Fatalf("create platform session: %v", err)
 	}
 	var openPRs []ports.OpenPR
-	for _, number := range []int{30, 31, 32} {
+	for _, number := range []int{30, 31, 32, 33, 34} {
 		htmlURL := fmt.Sprintf("https://github.com/acme/widgets/pull/%d", number)
 		headSHA := fmt.Sprintf("sha%d", number)
 		if _, err := artifacts.Create(ctx, sqlcgen.CreateArtifactParams{SessionID: platformSession.ID, Type: sqlcgen.ArtifactTypePr, Url: htmlURL, Metadata: []byte("{}")}); err != nil {
@@ -1443,6 +1448,22 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 		t.Fatalf("rebut finding: %v", err)
 	}
 	seed(31, "unverified-only", str("counter_review"), str("not_run"))
+	for _, c := range []struct {
+		pr             int32
+		hash, severity string
+		source, check  *string
+	}{
+		{33, "coverage-low", "low", str("primary"), nil},
+		{33, "coverage-unverified", "low", str("counter_review"), str("not_found")},
+		{34, "coverage-high", "high", str("primary"), nil},
+	} {
+		if _, err := reviewFindings.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
+			RepoFullName: repo, PrNumber: c.pr, IdentityHash: c.hash, SentinelKind: str("coverage"), Severity: c.severity,
+			FilePath: "internal/foo_test.go", Description: "a test that may help " + c.hash, ReportedSource: c.source, AdditionCheck: c.check,
+		}); err != nil {
+			t.Fatalf("seed coverage finding %s: %v", c.hash, err)
+		}
+	}
 
 	deps := decisioninbox.Deps{
 		GitHubOutbound: testBotOutbound,
@@ -1469,6 +1490,8 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 		{30, 3, 2, decisioninboxdomain.KindNeedsReview},
 		{31, 0, 1, decisioninboxdomain.KindNeedsReview},
 		{32, 0, 0, decisioninboxdomain.KindReadyToMerge},
+		{33, 0, 0, decisioninboxdomain.KindReadyToMerge},
+		{34, 1, 0, decisioninboxdomain.KindNeedsReview},
 	}
 	for _, tt := range tests {
 		item := findItemByPR(result.Items, tt.pr)
@@ -1484,6 +1507,11 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 		}
 		if item.Kind != tt.wantKind {
 			t.Errorf("PR #%d Kind = %s, want %s (the merge gate counts unverified additions like any open finding)", tt.pr, item.Kind, tt.wantKind)
+		}
+		for _, u := range item.UnmetCriteria {
+			if u.Criterion == autoapproval.CriterionOpenFindings && tt.wantFindings+tt.wantUnverified == 0 {
+				t.Errorf("PR #%d lists %+v, want no open-findings criterion: nothing in the author's count is open", tt.pr, u)
+			}
 		}
 	}
 }

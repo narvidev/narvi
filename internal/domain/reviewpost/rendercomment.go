@@ -394,9 +394,9 @@ func severityCounts(c review.OpenFindings) string {
 }
 
 // carriedOverNote is the server's note on a carried-over finding: whether
-// a fix was recorded without reaching the head, and whether it is a
-// counter-review addition, checked or not. An ordinary open finding gets
-// none.
+// a fix was recorded without reaching the head, whether it is a
+// counter-review addition, checked or not, and what it rests on that the
+// reviewer could not read. An ordinary open finding gets none.
 func carriedOverNote(f StoredFinding) string {
 	note := ""
 	if f.Source == FindingSourceCounterReview {
@@ -409,19 +409,60 @@ func carriedOverNote(f StoredFinding) string {
 	if f.Status == FindingStatusFixRecorded {
 		note += " _(a fix was recorded and has not reached the head; still counted)_"
 	}
+	if f.Standing() == StandingCouldNotRead {
+		note += couldNotReadNote(f.CouldNotRead)
+	}
 	return note
 }
 
-// notCountedNote marks a reported finding the tally does not count with
-// its stored status (§26.1), so a reader sees why the open-findings
-// blocker leaves it out: rebutted earlier, or a fix already on its way.
-// A counted finding gets no mark.
+// notCountedNote marks a reported finding outside the author's blocking
+// count with its standing (§26.1), so a reader sees why the
+// open-findings blocker leaves it out: rebutted earlier or a fix already on
+// its way, a test suggestion, an optional finding, or a claim resting on
+// what the reviewer could not read, which a person decides. A finding in
+// the author's count gets no mark.
 func (v FindingsView) notCountedNote(f Finding) string {
-	status, ok := v.NotCounted[f.IdentityHash]
+	row, ok := v.NotCounted[f.IdentityHash]
 	if !ok {
 		return ""
 	}
-	return " _(" + notCountedReason(status) + "; not counted)_"
+	switch row.Standing() {
+	case StandingSuggestion:
+		return " _(a test that may help; not counted)_"
+	case StandingOptional:
+		return " _(optional; not counted)_"
+	case StandingCouldNotRead:
+		return couldNotReadNote(row.CouldNotRead)
+	default:
+		return " _(" + notCountedReason(row.Status) + "; not counted)_"
+	}
+}
+
+// couldNotReadNote says what a finding's claim rests on that the reviewer
+// could not read, and that a person decides it (§26.1). The reference is
+// reviewer text: it is rendered in a code span, escaped as a file path is,
+// and a kind this build does not know is shown the same way.
+func couldNotReadNote(c *CouldNotRead) string {
+	if c == nil {
+		return ""
+	}
+	return " _(rests on `" + escapeFilePathForCodeSpan(c.Reference) + "`, " + couldNotReadKindLabel(c.Kind) + ", which the reviewer could not read; a person decides)_"
+}
+
+// couldNotReadKindLabel names a CouldNotReadKind in the comment's words.
+func couldNotReadKindLabel(k CouldNotReadKind) string {
+	switch k {
+	case CouldNotReadOtherRepository:
+		return "in another repository"
+	case CouldNotReadDependencySource:
+		return "a dependency's source"
+	case CouldNotReadRuntimeSetting:
+		return "a runtime setting"
+	case CouldNotReadExternalService:
+		return "an external service"
+	default:
+		return "`" + escapeFilePathForCodeSpan(string(k)) + "`"
+	}
 }
 
 // notCountedReason names a stored status the tally does not count.
@@ -616,6 +657,8 @@ func shippableInputLabel(input review.ShippableInput) string {
 		return "counter-review"
 	case review.ShippableInputOpenFindings:
 		return "open findings"
+	case review.ShippableInputCouldNotRead:
+		return "findings resting on what the reviewer could not read"
 	case review.ShippableInputContestedPoints:
 		return "contested points"
 	default:

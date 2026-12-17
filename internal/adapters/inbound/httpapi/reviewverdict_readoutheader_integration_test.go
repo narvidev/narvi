@@ -24,10 +24,10 @@ import (
 const readoutHeaderWhyLine = "Coverage is thin: the new retry path has no test of its own."
 
 // readoutHeaderVerdictJSON is openFindingsVerdictJSON at riskLevel low with
-// coverage, carrying findings and readoutHeaderWhyLine as its summary.
-func readoutHeaderVerdictJSON(coverage, findings string) string {
+// premise, carrying findings and readoutHeaderWhyLine as its summary.
+func readoutHeaderVerdictJSON(premise, findings string) string {
 	body := openFindingsVerdictJSON("low", findings, "")
-	body = strings.Replace(body, `"testsCoverage": "adequate"`, `"testsCoverage": "`+coverage+`"`, 1)
+	body = strings.Replace(body, `"premise": "ok"`, `"premise": "`+premise+`"`, 1)
 	return strings.Replace(body, `"summary": "Looks good overall, one minor nit below."`, `"summary": `+jsonString("  "+readoutHeaderWhyLine+"\n"), 1)
 }
 
@@ -67,15 +67,15 @@ func commentBlockerLines(body string) []string {
 }
 
 // TestReadoutHeader_StoredAsTheCommentRendersIt is the exit criterion at
-// the server: a verdict held above auto by a coverage gap serves its
-// why-line and the coverage gap, as its posted comment shows them; with an
+// the server: a verdict held above auto by a questionable premise serves
+// its why-line and that blocker, as its posted comment shows them; with an
 // open finding too, both blockers, in the comment's order; an auto verdict
 // serves its why-line and an empty list; and one stored before the columns
 // serves both as null.
 func TestReadoutHeader_StoredAsTheCommentRendersIt(t *testing.T) {
 	for i, tc := range []struct {
 		name         string
-		coverage     string
+		premise      string
 		findings     string
 		beforeColumn bool
 		wantClass    restdtos.ReviewReadoutVerdictShippable
@@ -83,22 +83,22 @@ func TestReadoutHeader_StoredAsTheCommentRendersIt(t *testing.T) {
 		wantComment  []string                    // the comment's blocker lines
 	}{
 		{
-			name: "held above auto by a coverage gap", coverage: "insufficient", wantClass: restdtos.ReviewReadoutVerdictShippableNeedsHuman,
-			wantBlockers: []restdtos.ShippableBlocker{{Input: "tests_coverage", Value: "insufficient", Level: "needs_human"}},
-			wantComment:  []string{"    - test coverage `insufficient` (needs_human)"},
+			name: "held above auto by a questionable premise", premise: "questionable", wantClass: restdtos.ReviewReadoutVerdictShippableNeedsHuman,
+			wantBlockers: []restdtos.ShippableBlocker{{Input: "premise", Value: "questionable", Level: "needs_human"}},
+			wantComment:  []string{"    - premise `questionable` (needs_human)"},
 		},
 		{
-			name: "a coverage gap and an open finding", coverage: "insufficient", findings: "[" + findingJSON("high", "internal/retry/retry.go", "Retries a non-idempotent write.") + "]", wantClass: restdtos.ReviewReadoutVerdictShippableNeedsHuman,
-			wantBlockers: []restdtos.ShippableBlocker{{Input: "tests_coverage", Value: "insufficient", Level: "needs_human"}, {Input: "open_findings", Value: "1 high", Level: "needs_human"}},
-			wantComment:  []string{"    - test coverage `insufficient` (needs_human)", "    - open findings `1 high` (needs_human)"},
+			name: "a questionable premise and an open finding", premise: "questionable", findings: "[" + findingJSON("high", "internal/retry/retry.go", "Retries a non-idempotent write.") + "]", wantClass: restdtos.ReviewReadoutVerdictShippableNeedsHuman,
+			wantBlockers: []restdtos.ShippableBlocker{{Input: "premise", Value: "questionable", Level: "needs_human"}, {Input: "open_findings", Value: "1 high", Level: "needs_human"}},
+			wantComment:  []string{"    - premise `questionable` (needs_human)", "    - open findings `1 high` (needs_human)"},
 		},
 		{
-			name: "auto", coverage: "adequate", wantClass: restdtos.ReviewReadoutVerdictShippableAuto,
+			name: "auto", premise: "ok", wantClass: restdtos.ReviewReadoutVerdictShippableAuto,
 			wantBlockers: []restdtos.ShippableBlocker{},
 		},
 		{
-			name: "stored before the columns", coverage: "insufficient", beforeColumn: true, wantClass: restdtos.ReviewReadoutVerdictShippableNeedsHuman,
-			wantComment: []string{"    - test coverage `insufficient` (needs_human)"},
+			name: "stored before the columns", premise: "questionable", beforeColumn: true, wantClass: restdtos.ReviewReadoutVerdictShippableNeedsHuman,
+			wantComment: []string{"    - premise `questionable` (needs_human)"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -108,7 +108,7 @@ func TestReadoutHeader_StoredAsTheCommentRendersIt(t *testing.T) {
 			session := setupReviewSessionWithSandbox(ctx, t, rig, repoFullName, int32(297+i))
 			seedHeadTurn(ctx, t, rig, session.ID, fmt.Sprintf("sha-readout-header-%d", i), autoapproval.CurrentPolicyVersion)
 
-			status, _ := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", testDispatchMessageID, readoutHeaderVerdictJSON(tc.coverage, tc.findings))
+			status, _ := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", testDispatchMessageID, readoutHeaderVerdictJSON(tc.premise, tc.findings))
 			if status != http.StatusCreated {
 				t.Fatalf("status = %d, want %d", status, http.StatusCreated)
 			}

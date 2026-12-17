@@ -688,10 +688,18 @@ func TestBuildVerdict_NamesItsBlockers(t *testing.T) {
 			wantBlockers: []review.Blocker{{Input: review.ShippableInputRiskLevel, Value: "medium", Level: review.ShippableNeedsHuman}},
 		},
 		{
-			name:         "a verdict floored by a coverage gap names the coverage gap",
+			name:         "a coverage gap alone names nothing: auto",
 			mutate:       func(in *reviewpost.VerdictInput) { in.TestsCoverage = review.TestsCoverageStateInsufficient },
+			wantClass:    review.ShippableAuto,
+			wantBlockers: nil,
+		},
+		{
+			name: "a finding resting on what the reviewer could not read is named apart, the risk not raised",
+			mutate: func(in *reviewpost.VerdictInput) {
+				in.OpenFindings = review.OpenFindings{Known: true, CouldNotRead: review.SeverityCounts{High: 1}}
+			},
 			wantClass:    review.ShippableNeedsHuman,
-			wantBlockers: []review.Blocker{{Input: review.ShippableInputTestsCoverage, Value: "insufficient", Level: review.ShippableNeedsHuman}},
+			wantBlockers: []review.Blocker{{Input: review.ShippableInputCouldNotRead, Value: "1 high", Level: review.ShippableNeedsHuman}},
 		},
 		{
 			name: "a misleading description is named from the digest",
@@ -1148,6 +1156,10 @@ func TestBuildVerdict_RiskIsRaisedNeverLowered(t *testing.T) {
 		{review.RiskLevelMedium, review.OpenFindings{Known: true, Low: 3}, review.RiskLevelMedium},
 		{review.RiskLevelHigh, review.OpenFindings{Known: true, Low: 1}, review.RiskLevelHigh},
 		{review.RiskLevelHigh, review.OpenFindings{Known: true}, review.RiskLevelHigh},
+		// §26.1: a finding resting on what the reviewer could not read
+		// never raises the risk, whatever its severity.
+		{review.RiskLevelLow, review.OpenFindings{Known: true, CouldNotRead: review.SeverityCounts{High: 2}}, review.RiskLevelLow},
+		{review.RiskLevelLow, review.OpenFindings{Known: true, Medium: 1, CouldNotRead: review.SeverityCounts{High: 1}}, review.RiskLevelMedium},
 	}
 	for _, tc := range tests {
 		in := validInput()

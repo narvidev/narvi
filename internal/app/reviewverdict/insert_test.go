@@ -26,7 +26,7 @@ import (
 // computed its class (insert_integration_test.go, httpapi's reviewverdict
 // tests), would fail if it refused any other.
 func TestInsert_RefusesBeforeTouchingTheStore(t *testing.T) {
-	needsHuman := review.ComputeShippable(review.RiskLevelLow, review.TestsCoverageStateInsufficient, review.PremiseStateOK, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone)
+	needsHuman := review.ComputeShippable(review.RiskLevelLow, review.TestsCoverageStateAdequate, review.PremiseStateQuestionable, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone)
 	tests := []struct {
 		name          string
 		headSHA       string
@@ -58,8 +58,8 @@ func TestInsert_RefusesBeforeTouchingTheStore(t *testing.T) {
 // of that same assessment -- an empty JSON array, never null, for an auto
 // verdict, so it reads back as recorded with nothing above auto.
 func TestHeaderColumns(t *testing.T) {
-	assess := func(risk review.RiskLevel, coverage review.TestsCoverageState) review.ShippableAssessment {
-		return review.ComputeShippable(risk, coverage, review.PremiseStateOK, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone)
+	assess := func(risk review.RiskLevel, premise review.PremiseState) review.ShippableAssessment {
+		return review.ComputeShippable(risk, review.TestsCoverageStateAdequate, premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone)
 	}
 	tests := []struct {
 		name         string
@@ -69,9 +69,9 @@ func TestHeaderColumns(t *testing.T) {
 		wantBlockers string
 	}{
 		{"zero header: not recorded", Header{}, review.ShippableNeedsHuman, nil, ""},
-		{"auto: the why-line and an empty list", Header{WhyLine: "  Bumps a patch version.\n", Assessment: assess(review.RiskLevelLow, review.TestsCoverageStateAdequate)}, review.ShippableAuto, ptr("Bumps a patch version."), `[]`},
-		{"held by a coverage gap: that blocker", Header{WhyLine: "Coverage is thin <here>.", Assessment: assess(review.RiskLevelLow, review.TestsCoverageStateInsufficient)}, review.ShippableNeedsHuman, ptr("Coverage is thin &lt;here&gt;."), `[{"input":"tests_coverage","value":"insufficient","level":"needs_human"}]`},
-		{"two inputs at one level: both, in order", Header{WhyLine: "Risky.", Assessment: assess(review.RiskLevelMedium, review.TestsCoverageStateInsufficient)}, review.ShippableNeedsHuman, ptr("Risky."), `[{"input":"risk_level","value":"medium","level":"needs_human"},{"input":"tests_coverage","value":"insufficient","level":"needs_human"}]`},
+		{"auto: the why-line and an empty list", Header{WhyLine: "  Bumps a patch version.\n", Assessment: assess(review.RiskLevelLow, review.PremiseStateOK)}, review.ShippableAuto, ptr("Bumps a patch version."), `[]`},
+		{"held by a questionable premise: that blocker", Header{WhyLine: "The premise is thin <here>.", Assessment: assess(review.RiskLevelLow, review.PremiseStateQuestionable)}, review.ShippableNeedsHuman, ptr("The premise is thin &lt;here&gt;."), `[{"input":"premise","value":"questionable","level":"needs_human"}]`},
+		{"two inputs at one level: both, in order", Header{WhyLine: "Risky.", Assessment: assess(review.RiskLevelMedium, review.PremiseStateQuestionable)}, review.ShippableNeedsHuman, ptr("Risky."), `[{"input":"risk_level","value":"medium","level":"needs_human"},{"input":"premise","value":"questionable","level":"needs_human"}]`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

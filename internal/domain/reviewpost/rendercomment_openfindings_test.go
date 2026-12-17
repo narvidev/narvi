@@ -246,3 +246,135 @@ func TestRenderVerdictComment_LiveDeliveryWithholdsShadowOnlyText(t *testing.T) 
 		t.Errorf("the shadow comment does not quote the finding:\n%s", shadow)
 	}
 }
+
+// TestRenderVerdictComment_StandingNotes pins the comment's notes by
+// standing (§26.1): a reported coverage finding is marked as a test that
+// may help and an optional finding as optional, neither counted nor raising
+// the class or the risk; a finding resting on what the reviewer could not
+// read, reported or carried over, says what was not read and that a person
+// decides, names its own blocker, and leaves the risk where the reviewer
+// put it.
+func TestRenderVerdictComment_StandingNotes(t *testing.T) {
+	coverage := reviewpost.SentinelKindCoverage
+	in := validInput()
+	in.Findings = []reviewpost.FindingInput{
+		{SentinelKind: &coverage, Severity: review.RiskLevelLow, FilePath: "retry_test.go", Description: "A test that retries twice would show the bound.", Source: reviewpost.FindingSourcePrimary},
+		{Severity: review.RiskLevelLow, FilePath: "a.go", Description: "Name the constant.", Source: reviewpost.FindingSourcePrimary},
+		{Severity: review.RiskLevelHigh, FilePath: "b.go", Description: "The client retries a non-idempotent call.", Source: reviewpost.FindingSourcePrimary},
+	}
+	findings := reviewpost.BuildFindings(in)
+	carried := stored("c1", reviewpost.FindingStatusOpen, review.RiskLevelMedium, "", "")
+	carried.CouldNotRead = &reviewpost.CouldNotRead{Kind: reviewpost.CouldNotReadOtherRepository, Reference: "acme/lib:pkg/retry.go"}
+	rows := []reviewpost.StoredFinding{
+		{Finding: findings[0], Status: reviewpost.FindingStatusOpen},
+		{Finding: findings[1], Status: reviewpost.FindingStatusOpen, SeverityRubric: 1},
+		{Finding: findings[2], Status: reviewpost.FindingStatusOpen},
+		carried,
+	}
+	rows[2].CouldNotRead = &reviewpost.CouldNotRead{Kind: reviewpost.CouldNotReadDependencySource, Reference: "example.com/client@v1.4.0"}
+
+	verdict, assessment, got := renderBuilt(in, rows)
+
+	if verdict.Shippable != review.ShippableNeedsHuman || verdict.RiskLevel != review.RiskLevelLow {
+		t.Errorf("Shippable %q, RiskLevel %q; want needs_human, low (a person decides, the risk is not raised)", verdict.Shippable, verdict.RiskLevel)
+	}
+	if want := []review.Blocker{{Input: review.ShippableInputCouldNotRead, Value: "1 high, 1 medium", Level: review.ShippableNeedsHuman}}; !reflectEqualBlockers(assessment.Blockers(), want) {
+		t.Errorf("Blockers() = %+v, want %+v", assessment.Blockers(), want)
+	}
+	for _, want := range []string{
+		"    - findings resting on what the reviewer could not read `1 high, 1 medium` (needs_human)\n",
+		"- [coverage/low] `retry_test.go`: A test that retries twice would show the bound. _(a test that may help; not counted)_\n",
+		"- [general/low] `a.go`: Name the constant. _(optional; not counted)_\n",
+		"- [general/high] `b.go`: The client retries a non-idempotent call. _(rests on `example.com/client@v1.4.0`, a dependency's source, which the reviewer could not read; a person decides)_\n",
+		"\n**Still open from earlier reviews (1):**\n\n" +
+			"- [general/medium] `c1.go`: finding c1 _(rests on `acme/lib:pkg/retry.go`, in another repository, which the reviewer could not read; a person decides)_\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("RenderVerdictComment() missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "open findings `") {
+		t.Errorf("no finding of the author's count is open, yet the open-findings blocker was named:\n%s", got)
+	}
+}
+
+// TestRenderVerdictComment_CoverageOnlyVerdictIsAuto is the exit fixture of
+// coverage findings in the class (§26.1): a verdict rated low whose only
+// finding is a coverage finding rated low, with testsCoverage insufficient,
+// renders auto with no blocker, and the finding is listed as a test that
+// may help.
+func TestRenderVerdictComment_CoverageOnlyVerdictIsAuto(t *testing.T) {
+	coverage := reviewpost.SentinelKindCoverage
+	in := validInput()
+	in.TestsCoverage = review.TestsCoverageStateInsufficient
+	in.Findings = []reviewpost.FindingInput{{SentinelKind: &coverage, Severity: review.RiskLevelLow, FilePath: "retry_test.go", Description: "No test drives the retry bound.", Source: reviewpost.FindingSourcePrimary}}
+
+	verdict, assessment, got := renderBuilt(in, nil)
+
+	if verdict.Shippable != review.ShippableAuto || len(assessment.Blockers()) != 0 || verdict.RiskLevel != review.RiskLevelLow {
+		t.Errorf("Shippable %q, blockers %+v, RiskLevel %q; want auto, none, low", verdict.Shippable, assessment.Blockers(), verdict.RiskLevel)
+	}
+	for _, want := range []string{
+		"- **Shippable**: auto (server-computed)\n\n",
+		"- **Test coverage**: insufficient\n",
+		"- [coverage/low] `retry_test.go`: No test drives the retry bound. _(a test that may help; not counted)_\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("RenderVerdictComment() missing %q in:\n%s", want, got)
+		}
+	}
+}
+
+// TestRenderVerdictComment_HighCoverageFindingStillBlocks is the
+// mislabelled-defect case (§26.1, the owner's decision after review): the
+// reviewing model chooses the kind, so a coverage finding rated high -- a
+// real defect labelled coverage -- is judged like any other finding. On a
+// verdict rated low it forces needs_human with the open-findings blocker,
+// raises the risk to high, takes the high-risk label, and its formal review
+// is REQUEST_CHANGES for a repository with blockOnHighRisk on, exactly as
+// before coverage findings could leave the count; the comment gives it no
+// suggestion note.
+func TestRenderVerdictComment_HighCoverageFindingStillBlocks(t *testing.T) {
+	coverage := reviewpost.SentinelKindCoverage
+	for _, severity := range []review.RiskLevel{review.RiskLevelMedium, review.RiskLevelHigh} {
+		t.Run(string(severity), func(t *testing.T) {
+			in := validInput()
+			in.Findings = []reviewpost.FindingInput{{SentinelKind: &coverage, Severity: severity, FilePath: "internal/retry/retry.go", Description: "The retry loop panics on a nil response.", Source: reviewpost.FindingSourcePrimary}}
+
+			verdict, assessment, got := renderBuilt(in, nil)
+
+			if verdict.Shippable != review.ShippableNeedsHuman || verdict.RiskLevel != severity {
+				t.Errorf("Shippable %q, RiskLevel %q; want needs_human, %q", verdict.Shippable, verdict.RiskLevel, severity)
+			}
+			if want := []review.Blocker{{Input: review.ShippableInputOpenFindings, Value: "1 " + string(severity), Level: review.ShippableNeedsHuman}}; !reflectEqualBlockers(assessment.Blockers(), want) {
+				t.Errorf("Blockers() = %+v, want %+v", assessment.Blockers(), want)
+			}
+			wantEvent := reviewpost.FormalReviewEventComment
+			if severity == review.RiskLevelHigh {
+				wantEvent = reviewpost.FormalReviewEventRequestChanges
+			}
+			if event := reviewpost.ComputeFormalReviewEvent(verdict.Shippable, verdict.RiskLevel, true); event != wantEvent {
+				t.Errorf("ComputeFormalReviewEvent(blockOnHighRisk) = %q, want %q", event, wantEvent)
+			}
+			if want := "- [coverage/" + string(severity) + "] `internal/retry/retry.go`: The retry loop panics on a nil response.\n"; !strings.Contains(got, want) {
+				t.Errorf("RenderVerdictComment() missing %q in:\n%s", want, got)
+			}
+			if strings.Contains(got, "a test that may help") {
+				t.Errorf("a coverage finding rated %s was marked as a suggestion:\n%s", severity, got)
+			}
+		})
+	}
+}
+
+// reflectEqualBlockers compares two blocker lists, nil and empty alike.
+func reflectEqualBlockers(a, b []review.Blocker) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
