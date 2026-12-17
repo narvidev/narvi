@@ -462,17 +462,20 @@ func MergePullRequest(deps decisioninbox.Deps, sourceControl ports.SourceControl
 		token := string(plaintextToken)
 
 		revalidateCtx, cancel := context.WithTimeout(ctx, deps.Timeouts.GitHubListOpenPRsForUserTimeout)
-		eligible, headSHA, reason, viaAcceptance, acceptanceID, err := decisioninbox.RevalidateForMerge(revalidateCtx, deps, sourceControl, identity.ExternalID, req.RepoFullName, req.PrNumber, token)
+		revalidated, err := decisioninbox.RevalidateForMerge(revalidateCtx, deps, sourceControl, identity.ExternalID, req.RepoFullName, req.PrNumber, token)
 		cancel()
 		if err != nil {
 			logger.Error("httpapi: revalidate pull request for merge failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
-		if !eligible {
-			writeError(w, http.StatusConflict, reason)
+		if !revalidated.OK {
+			// The refusal names every unmet criterion
+			// (decisioninbox.RevalidateResult.Reason).
+			writeError(w, http.StatusConflict, revalidated.Reason)
 			return
 		}
+		headSHA, viaAcceptance, acceptanceID := revalidated.HeadSHA, revalidated.ViaAcceptance, revalidated.AcceptanceID
 
 		// RBAC -- a DEFENSIVE re-assertion, NOT where a member's own PR
 		// ownership is actually enforced (second
@@ -495,7 +498,7 @@ func MergePullRequest(deps decisioninbox.Deps, sourceControl ports.SourceControl
 		// actor already happened above, inside RevalidateForMerge: it
 		// looks the PR up in sourceControl.ListOpenPRsForUser scoped to
 		// the actor's OWN decrypted GitHub identity, and returns
-		// eligible=false (a 409, this handler never reaches here) when
+		// a refusal (a 409, this handler never reaches here) when
 		// the PR is not in that actor's own assigned/requested-reviewer
 		// list. This call is kept anyway as defense in depth for a future
 		// edit that threads a REAL, per-call OwnedOrJoined value through

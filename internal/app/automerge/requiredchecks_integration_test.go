@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -205,6 +206,9 @@ func TestPumpOnce_RequiredChecks_EndToEnd(t *testing.T) {
 		rulesBody   string
 		wantMerged  bool
 		wantReason  string
+		// wantUnmet is an entry the refusal's log line must list, as
+		// criterion/kind.
+		wantUnmet string
 		// wantAppReads is every GET /apps/{app_slug} path requested.
 		wantAppReads []string
 	}{
@@ -249,7 +253,8 @@ func TestPumpOnce_RequiredChecks_EndToEnd(t *testing.T) {
 			checkRuns:   []map[string]any{checkRunJSON("ci/build", 1, "success"), checkRunJSON("security-scan", 1, "failure")},
 			branch:      protection(map[string]any{"context": "ci/build", "app_id": nil}),
 			rulesStatus: http.StatusOK, rulesBody: rulesJSON(),
-			wantReason: string(autoapproval.ReasonCINotGreen),
+			wantReason: string(autoapproval.ReasonCIFailed),
+			wantUnmet:  "ci/failed",
 		},
 		{
 			name:        "rulesets unavailable on the plan declare nothing, and the branch's own requirement is met",
@@ -403,6 +408,15 @@ func TestPumpOnce_RequiredChecks_EndToEnd(t *testing.T) {
 			if tc.wantReason != "" && !strings.Contains(logs.String(), tc.wantReason) {
 				t.Errorf("the worker's log does not carry the reason %q:\n%s", tc.wantReason, logs.String())
 			}
+			if !tc.wantMerged {
+				unmet := refusalUnmetCriteria(t, logs.String())
+				if len(unmet) == 0 {
+					t.Errorf("the worker's refusal line lists no unmet criterion:\n%s", logs.String())
+				}
+				if tc.wantUnmet != "" && !slices.Contains(unmet, tc.wantUnmet) {
+					t.Errorf("the worker's refusal line lists %v, want %q among them", unmet, tc.wantUnmet)
+				}
+			}
 			var appReads []string
 			for _, req := range requests {
 				if strings.HasPrefix(req, "GET /apps/") {
@@ -481,4 +495,28 @@ func TestPumpOnce_RequiredChecks_ReadOncePerBasePerTick(t *testing.T) {
 	if got := sc.mergeCallCount(); got != 0 {
 		t.Errorf("MergePR calls = %d, want 0 (every candidate's verdict is stale)", got)
 	}
+}
+
+// refusalUnmetCriteria is the unmet_criteria of the worker's refusal line
+// ("automerge: candidate no longer eligible") in a JSON log, each entry as
+// criterion/kind.
+func refusalUnmetCriteria(t *testing.T, logs string) []string {
+	t.Helper()
+	var out []string
+	for _, line := range strings.Split(logs, "\n") {
+		var record struct {
+			Msg   string              `json:"msg"`
+			Unmet []map[string]string `json:"unmet_criteria"`
+		}
+		if json.Unmarshal([]byte(line), &record) != nil || record.Msg != "automerge: candidate no longer eligible" {
+			continue
+		}
+		for _, entry := range record.Unmet {
+			if entry["criterion"] == "" || entry["kind"] == "" {
+				t.Errorf("unmet_criteria entry %v lacks its criterion or kind", entry)
+			}
+			out = append(out, entry["criterion"]+"/"+entry["kind"])
+		}
+	}
+	return out
 }

@@ -59,7 +59,8 @@ func TestPumpOnce_Armed_VerdictRecordedBeforeTheFindingAwareClassNeverMerges(t *
 
 			// The worker's own re-validation, called as the worker calls
 			// it, names why: the earlier policy, nothing else.
-			ok, _, reason, _, _, err := decisioninbox.RevalidateForAutoMerge(ctx, rig.deps(sc).DecisionInbox, sc, decisioninbox.NewRequiredChecksMemo(), repoFullName, int(n), "bot-token")
+			res, err := decisioninbox.RevalidateForAutoMerge(ctx, rig.deps(sc).DecisionInbox, sc, decisioninbox.NewRequiredChecksMemo(), repoFullName, int(n), "bot-token")
+			ok, reason := res.OK, res.Reason
 			if err != nil {
 				t.Fatalf("RevalidateForAutoMerge() error = %v, want nil", err)
 			}

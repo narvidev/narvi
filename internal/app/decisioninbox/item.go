@@ -3,6 +3,7 @@ package decisioninbox
 import (
 	"time"
 
+	"github.com/narvidev/narvi/internal/domain/autoapproval"
 	"github.com/narvidev/narvi/internal/domain/decisioninbox"
 	"github.com/narvidev/narvi/internal/domain/framecut"
 )
@@ -162,18 +163,17 @@ type Item struct {
 	// (409) -- indistinguishable, on this row, from a row an acceptance
 	// genuinely unblocks.
 	//
-	// buildPROpenItem computes this by calling computeRealEligibility a
-	// SECOND time, WITH accepted=true, reusing the identical mandatory-
-	// criteria set RevalidateForMerge itself enforces at click time (CI
-	// green, blast radius known, sensitive path, every freshness check)
-	// -- never a client-side or server-side heuristic re-deriving those
-	// criteria independently, which is exactly how this drifted from the
-	// real gate before. This SECOND call is PURELY a display computation
-	// (T1, round 4, adversarial review: computeRealEligibility itself no
-	// longer records anything -- see that function's own doc comment,
-	// aggregate.go, and recordContestedIfApplicable's own doc comment for
-	// why this call site must never be the one that does). Still
-	// best-effort/non-authoritative, exactly like Kind itself (§16.2: "the
+	// buildPROpenItem reads both from the row's one merge assessment
+	// (UnmetCriteria), made with the acceptance applied -- the SAME
+	// autoapproval.AssessMerge RevalidateForMerge asks at click time:
+	// AcceptanceMergeable when no entry refuses, and otherwise the
+	// reason of the first entry the acceptance does not waive -- never a
+	// client-side or server-side heuristic re-deriving those criteria
+	// independently, which is exactly how this drifted from the real
+	// gate before. The contested record never reads the acceptance (T1,
+	// round 4, adversarial review: recordContestedIfApplicable's own doc
+	// comment, aggregate.go). Still best-effort/non-authoritative,
+	// exactly like Kind itself (§16.2: "the
 	// rendered queue is never trusted as authority") -- RevalidateForMerge
 	// is re-run, unconditionally, at click time regardless of what this
 	// says; a false AcceptanceMergeable therefore only ever hides a
@@ -187,16 +187,21 @@ type Item struct {
 	// handoff sub-case of awaiting_approval -- never only needs_review as
 	// a previous version of this comment implied: a handoff PR is refused
 	// UNCONDITIONALLY by RevalidateForMerge regardless of any acceptance
-	// (buildPROpenItem's own isHandoffPR branch says so with its own
-	// fixed reason, no engine call needed), and a ready_to_merge row's own
-	// acceptance is (trivially) mergeable, since accepted only ever
+	// (its one-entry list names the handoff), and a ready_to_merge row's
+	// own acceptance is (trivially) mergeable, since accepted only ever
 	// RELAXES the criteria an already-passing row already cleared. A
-	// release cut's own isReleaseCut branch (buildPROpenItem) computes
-	// AcceptanceMergeBlockedReason exactly like isHandoffPR does; only
-	// AcceptanceMergeable itself stays unconditionally false there -- see
-	// that branch's own comment for why.
+	// release cut is refused the same way, on the click and in the
+	// auto-merge worker too, so AcceptanceMergeable stays false there.
 	AcceptanceMergeable          bool
 	AcceptanceMergeBlockedReason string
+
+	// UnmetCriteria lists every merge criterion a pull-request row leaves
+	// unmet (§21.2, autoapproval.AssessMerge), in the list's own order,
+	// with what each waits on; an entry an applicable acceptance waives is
+	// listed with Waived set. Empty exactly on a ready_to_merge row. A
+	// handoff or a release cut lists that one entry alone. Nil on rows
+	// that are not pull requests.
+	UnmetCriteria []autoapproval.UnmetCriterion
 
 	// MergeableIfRequiredChecksPass is set on an ordinary PR row (never a
 	// handoff or a release cut) when the only thing keeping it from a Merge

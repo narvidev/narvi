@@ -1044,6 +1044,53 @@ func TestMergePullRequest_RequiredCheckNotReported_409NamesIt(t *testing.T) {
 	}
 }
 
+// TestMergePullRequest_RefusalNamesEveryCriterion pins §21.2's merge
+// refusal: a pull request with changes requested, an open finding and CI
+// still running is refused with a 409 that names all three, in the
+// list's order, never only the first.
+func TestMergePullRequest_RefusalNamesEveryCriterion(t *testing.T) {
+	const htmlURL = "https://github.com/acme/widgets/pull/1232"
+	fakeSCM := &fakeMergeSourceControl{
+		openPRs: []ports.OpenPR{{
+			Owner: "acme", Repo: "widgets", Number: 1232, Title: "three things remain", HTMLURL: htmlURL,
+			HeadSHA: "headsha1232", BaseRef: testEligibleBaseRef, BaseSHA: testEligibleBaseSHA,
+			Assignees:    []ports.PRPerson{{ExternalID: "9032", Login: "octocat"}},
+			CIConclusion: ports.CIConclusionPending, HasChangesRequested: true, Labels: []string{"review:low-risk"},
+		}},
+	}
+	rig := newDecisionInboxTestRig(t, fakeSCM)
+	ctx := context.Background()
+
+	user, token := rig.createAuthenticatedUser(ctx, t, sqlcgen.UserRoleMember)
+	rig.linkGitHub(ctx, t, user.ID, "9032")
+	rig.markPlatformAuthored(ctx, t, user.ID, htmlURL)
+	rig.seedAutoApprovedVerdict(ctx, t, "acme/widgets", 1232, "headsha1232")
+	if _, err := narvipg.NewReviewFindingStore(rig.pool).Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
+		RepoFullName: "acme/widgets", PrNumber: 1232, IdentityHash: "open-1232",
+		Severity: "high", FilePath: "internal/foo.go", Description: "an open finding",
+	}); err != nil {
+		t.Fatalf("seed open finding: %v", err)
+	}
+
+	body, err := json.Marshal(restdtos.MergePullRequestRequest{RepoFullName: "acme/widgets", PrNumber: 1232})
+	if err != nil {
+		t.Fatalf("marshal request: %v", err)
+	}
+	var errBody map[string]string
+	if status := rig.doJSON(t, http.MethodPost, "/api/decision-inbox/merge", body, &errBody, token); status != http.StatusConflict {
+		t.Fatalf("status = %d, want %d (body: %+v)", status, http.StatusConflict, errBody)
+	}
+	want := "this pull request does not meet the merge criteria: " + strings.Join([]string{
+		string(autoapproval.ReasonChangesRequested), string(autoapproval.ReasonOpenFinding), string(autoapproval.ReasonCIPending),
+	}, "; ")
+	if errBody["error"] != want {
+		t.Errorf("409 error = %q, want %q", errBody["error"], want)
+	}
+	if len(fakeSCM.mergeCalls) != 0 {
+		t.Errorf("MergePR called %d times, want 0", len(fakeSCM.mergeCalls))
+	}
+}
+
 // TestDecisionInbox_GitHubOutboundOff_StableStateAndMergeStillWorks pins
 // §21.2 with GitHub outbound off (a deployment declaring
 // NARVI_OUTBOUND_ENABLED empty). The inbox reads no base branch's required

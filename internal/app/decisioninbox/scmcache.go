@@ -201,7 +201,7 @@ func (c *SCMCache) ResolveAppID(ctx context.Context, spec ports.ResolveAppIDSpec
 
 // FreshnessReads is this cache's view, as of now, of the two calls
 // reviewfreshness.ReadLive makes -- ResolveBranchSHA and IsAncestor below
-// -- which computeRealEligibility (aggregate.go) hands ReadLive, so the read
+// -- which assessRow (aggregate.go) hands ReadLive, so the read
 // model reads the live freshness facts through the one function the merge
 // path and a session's result read them through (§21.1b), and a list read
 // is still served from this cache (§16.2). An action endpoint never takes
@@ -258,7 +258,7 @@ func (r freshnessReads) IsAncestor(ctx context.Context, spec ports.IsAncestorSpe
 // A resolution failure is propagated as err, exactly like
 // ListOpenPRsForUser/ResolveCodeOwners above, and never cached:
 // ReadLive reports it as the step that failed, and the read model fails
-// the row closed and marks the read degraded (computeRealEligibility).
+// the row closed and marks the read degraded (assessRow).
 func (c *SCMCache) ResolveBranchSHA(ctx context.Context, spec ports.ResolveBranchSHASpec, now time.Time) (sha string, asOf time.Time, err error) {
 	key := branchSHACacheKey{owner: spec.Owner, repo: spec.Repo, branch: spec.Branch}
 	if cached, fetchedAt, ok := c.branchSHAs.get(key, now); ok {

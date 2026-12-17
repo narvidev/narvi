@@ -18,7 +18,6 @@ import (
 
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
-	"github.com/narvidev/narvi/internal/app/decisioninbox"
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/autoapproval"
 	"github.com/narvidev/narvi/internal/domain/review"
@@ -91,7 +90,7 @@ func TestRevalidateForMerge_AcceptedVerdict(t *testing.T) {
 	// Phase 1: the engine refuses -- ReasonNotShippableAuto, and ONLY
 	// that reason (proven by asserting the reason text names it, never a
 	// blanket "not eligible").
-	ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+	ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 	if err != nil {
 		t.Fatalf("RevalidateForMerge() (phase 1, before acceptance) error = %v, want nil", err)
 	}
@@ -149,7 +148,7 @@ func TestRevalidateForMerge_AcceptedVerdict(t *testing.T) {
 	// every OTHER criterion (CI green, blast radius known and clean,
 	// head/base/ancestor-chain freshness) still holds because nothing
 	// about the PR's own live facts changed.
-	ok, headSHA, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+	ok, headSHA, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 	if err != nil {
 		t.Fatalf("RevalidateForMerge() (phase 3, after acceptance) error = %v, want nil", err)
 	}
@@ -184,7 +183,7 @@ func TestRevalidateForMerge_AcceptedVerdict(t *testing.T) {
 	retargeted.BaseSHA = "sha-retargeted-base"
 	rs.replaceTargetPR(actorGitHubID, retargeted)
 
-	ok, _, reason, _, _, err = decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+	ok, _, reason, _, _, err = revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 	if err != nil {
 		t.Fatalf("RevalidateForMerge() (phase 4, after base moved) error = %v, want nil", err)
 	}
@@ -262,6 +261,10 @@ func TestRevalidateForMerge_AcceptedVerdict_MandatoryConditionsStillRefuse(t *te
 		Reason:        string(autoapproval.ReasonNotShippableAuto),
 		Justification: "Accepted despite the risk level -- but CI is red, so this must not merge.",
 		AcceptedBy:    maintainer.ID,
+		// The attempt the acceptance binds to: without one, no attempt can
+		// be confirmed current and the acceptance never applies, which
+		// would let this test pass without proving anything about it.
+		AttemptID: seedReviewAttemptTurn(ctx, t, pool),
 	}); err != nil {
 		t.Fatalf("Accept() error = %v, want nil", err)
 	}
@@ -271,15 +274,17 @@ func TestRevalidateForMerge_AcceptedVerdict_MandatoryConditionsStillRefuse(t *te
 	ciRed.CIConclusion = "failure"
 	rs.replaceTargetPR(actorGitHubID, ciRed)
 
-	ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+	ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 	if err != nil {
 		t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 	}
 	if ok {
 		t.Fatal("RevalidateForMerge() ok = true, want false: CI is red, which an acceptance must never waive, even with an otherwise-applicable acceptance for ReasonNotShippableAuto")
 	}
-	if !strings.Contains(reason, string(autoapproval.ReasonCINotGreen)) {
-		t.Fatalf("reason = %q, want it to name %q", reason, autoapproval.ReasonCINotGreen)
+	// The refusal names CI, and only CI: the acceptance applies and waives
+	// the class, which is therefore not among what refuses.
+	if want := "this pull request does not meet the merge criteria: " + string(autoapproval.ReasonCIFailed); reason != want {
+		t.Fatalf("reason = %q, want %q", reason, want)
 	}
 }
 
@@ -348,7 +353,7 @@ func TestRevalidateForMerge_AcceptedVerdict_NewAttemptInvalidatesAcceptance(t *t
 	// Confirm the acceptance genuinely authorises a merge of the first
 	// attempt, BEFORE the new attempt exists -- otherwise this test would
 	// prove nothing about which mechanism later refuses.
-	ok, _, reason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+	ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 	if err != nil {
 		t.Fatalf("RevalidateForMerge() (before new attempt) error = %v, want nil", err)
 	}
@@ -392,7 +397,7 @@ func TestRevalidateForMerge_AcceptedVerdict_NewAttemptInvalidatesAcceptance(t *t
 	// revalidateCore (accepted := acceptanceOK, with no Applicable call
 	// at all), this would incorrectly stay eligible=true, since
 	// GetActiveAcceptance still reports the old row as active.
-	ok, _, reason, _, _, err = decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+	ok, _, reason, _, _, err = revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 	if err != nil {
 		t.Fatalf("RevalidateForMerge() (after new attempt) error = %v, want nil", err)
 	}
@@ -527,7 +532,7 @@ func TestRevalidateForMerge_AcceptedVerdict_NotAssessedAttemptInvalidatesAccepta
 	// Confirm the acceptance genuinely authorises a merge BEFORE the
 	// second, not-assessed attempt exists -- otherwise this test would
 	// prove nothing about which mechanism later refuses.
-	ok, _, reason, viaAcceptance, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+	ok, _, reason, viaAcceptance, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 	if err != nil {
 		t.Fatalf("RevalidateForMerge() (before second attempt) error = %v, want nil", err)
 	}
@@ -579,7 +584,7 @@ func TestRevalidateForMerge_AcceptedVerdict_NotAssessedAttemptInvalidatesAccepta
 	// Acceptance.Applicable's own hasNewerAttempt parameter were ignored
 	// (the exact regression this test exists to catch), this would
 	// incorrectly stay eligible=true.
-	ok, _, reason, viaAcceptance, _, err = decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+	ok, _, reason, viaAcceptance, _, err = revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
 	if err != nil {
 		t.Fatalf("RevalidateForMerge() (after not-assessed attempt) error = %v, want nil", err)
 	}

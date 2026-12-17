@@ -15,7 +15,7 @@ import (
 // means the required checks, not the checks that reported") become the
 // fact the eligibility engine reads: autoapproval.EligibilityInput.
 // RequiredChecks. Both of this package's eligibility call sites -- the
-// read model (computeRealEligibility, aggregate.go) and the merge path
+// read model (assessRow, aggregate.go) and the merge path
 // (revalidateCore, revalidate.go, which the auto-merge worker shares) --
 // build the fact here, from the same ports.OpenPR the CI read came from,
 // and decide through the same engine.
@@ -238,22 +238,6 @@ func resolveStatusApps(ctx context.Context, required []ports.RequiredCheck, pr p
 		out[i].AppID = id
 	}
 	return out, nil
-}
-
-// probeRequiredChecks is the stand-in a probe uses for fact: fact itself
-// when the requirements were read, and "read, requiring nothing" when they
-// were not -- the most lenient value, like the probes' assumed base SHA.
-// An unread requirement can only refuse, never approve, so a probe that
-// refuses with this stand-in refuses with the real fact too, on its own
-// reason; and the final call, which gets the real fact, is the one that
-// refuses on the failed read -- only once every other criterion has
-// passed, so a transient failure never stands in for a pull request's
-// real, lasting reason.
-func probeRequiredChecks(fact autoapproval.RequiredChecks) autoapproval.RequiredChecks {
-	if fact.Known {
-		return fact
-	}
-	return autoapproval.ReadRequiredChecks(nil, nil, true)
 }
 
 func toDomainRequiredChecks(in []ports.RequiredCheck) []autoapproval.RequiredCheck {
