@@ -99,13 +99,14 @@ func Replay(set RecordedSet, current CurrentValues, cases []Case) []CaseReplay {
 }
 
 // ReplayFacts are the server facts a replayed payload is read under. The
-// endpoint reads SourceInstructed off the dispatched turn's stored prompt
-// (review.PromptInstructsFindingSource); a recorded run measures only
-// under the current prompts' hash, so replay reads it off the current
+// endpoint reads SourceInstructed and SeverityRubric off the dispatched
+// turn's stored prompt (review.PromptInstructsFindingSource,
+// review.PromptSeverityRubricVersion); a recorded run measures only under
+// the current prompts' hash, so replay reads both off the current
 // rendering of the instruction at the run's depth.
 func ReplayFacts(depth reviewtriage.ReviewDepth) verdictwire.ServerFacts {
 	prompt := review.RenderTurnPrompt("", review.PreFetchedContext{DeepPath: depth == reviewtriage.DepthDeep})
-	return verdictwire.ServerFacts{ReviewDepth: depth, SourceInstructed: review.PromptInstructsFindingSource(prompt)}
+	return verdictwire.ServerFacts{ReviewDepth: depth, SourceInstructed: review.PromptInstructsFindingSource(prompt), SeverityRubric: review.PromptSeverityRubricVersion(prompt)}
 }
 
 // ParseVerdict reads one posted payload the way the verdict endpoint does

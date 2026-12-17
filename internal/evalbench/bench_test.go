@@ -417,14 +417,19 @@ func TestExpectedDepth(t *testing.T) {
 }
 
 // TestReplayFacts pins where replay takes the server's facts: the run's
-// depth, and whether the current instruction asks for finding sources,
-// read the way the endpoint reads the stored prompt.
+// depth, whether the current instruction asks for finding sources, and the
+// severity-rubric version it carries, read the way the endpoint reads the
+// stored prompt.
 func TestReplayFacts(t *testing.T) {
 	for _, depth := range []reviewtriage.ReviewDepth{reviewtriage.DepthLight, reviewtriage.DepthDeep} {
 		facts := evalbench.ReplayFacts(depth)
-		want := review.PromptInstructsFindingSource(review.RenderTurnPrompt("", review.PreFetchedContext{DeepPath: depth == reviewtriage.DepthDeep}))
+		prompt := review.RenderTurnPrompt("", review.PreFetchedContext{DeepPath: depth == reviewtriage.DepthDeep})
+		want := review.PromptInstructsFindingSource(prompt)
 		if facts.ReviewDepth != depth || facts.SourceInstructed != want || !want {
 			t.Errorf("ReplayFacts(%s) = %+v, want depth %s and SourceInstructed %v (the current prompt asks for sources)", depth, facts, depth, want)
+		}
+		if wantRubric := review.PromptSeverityRubricVersion(prompt); facts.SeverityRubric != wantRubric || wantRubric != review.SeverityRubricVersion {
+			t.Errorf("ReplayFacts(%s).SeverityRubric = %d, want %d (the current prompt carries the rubric)", depth, facts.SeverityRubric, review.SeverityRubricVersion)
 		}
 	}
 }

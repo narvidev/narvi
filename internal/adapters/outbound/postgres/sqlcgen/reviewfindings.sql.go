@@ -12,7 +12,7 @@ import (
 )
 
 const getReviewFinding = `-- name: GetReviewFinding :one
-SELECT id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at FROM review_findings
+SELECT id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at, severity_rubric, rubric_blocking FROM review_findings
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
 `
 
@@ -49,12 +49,14 @@ func (q *Queries) GetReviewFinding(ctx context.Context, arg GetReviewFindingPara
 		&i.ReportedSource,
 		&i.AdditionCheck,
 		&i.LiveSeenAt,
+		&i.SeverityRubric,
+		&i.RubricBlocking,
 	)
 	return i, err
 }
 
 const listAllReviewFindingsForPR = `-- name: ListAllReviewFindingsForPR :many
-SELECT id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at FROM review_findings
+SELECT id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at, severity_rubric, rubric_blocking FROM review_findings
 WHERE repo_full_name = $1 AND pr_number = $2
 ORDER BY first_seen_at ASC
 `
@@ -102,6 +104,8 @@ func (q *Queries) ListAllReviewFindingsForPR(ctx context.Context, arg ListAllRev
 			&i.ReportedSource,
 			&i.AdditionCheck,
 			&i.LiveSeenAt,
+			&i.SeverityRubric,
+			&i.RubricBlocking,
 		); err != nil {
 			return nil, err
 		}
@@ -114,7 +118,7 @@ func (q *Queries) ListAllReviewFindingsForPR(ctx context.Context, arg ListAllRev
 }
 
 const listOpenAndRebuttedReviewFindings = `-- name: ListOpenAndRebuttedReviewFindings :many
-SELECT id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at FROM review_findings
+SELECT id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at, severity_rubric, rubric_blocking FROM review_findings
 WHERE repo_full_name = $1 AND pr_number = $2 AND status IN ('open', 'rebutted', 'fix_recorded')
 ORDER BY first_seen_at ASC
 `
@@ -174,6 +178,8 @@ func (q *Queries) ListOpenAndRebuttedReviewFindings(ctx context.Context, arg Lis
 			&i.ReportedSource,
 			&i.AdditionCheck,
 			&i.LiveSeenAt,
+			&i.SeverityRubric,
+			&i.RubricBlocking,
 		); err != nil {
 			return nil, err
 		}
@@ -238,7 +244,7 @@ const markReviewFindingFixApplied = `-- name: MarkReviewFindingFixApplied :one
 UPDATE review_findings
 SET status = 'fix_applied'
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
-RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at
+RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at, severity_rubric, rubric_blocking
 `
 
 type MarkReviewFindingFixAppliedParams struct {
@@ -275,6 +281,8 @@ func (q *Queries) MarkReviewFindingFixApplied(ctx context.Context, arg MarkRevie
 		&i.ReportedSource,
 		&i.AdditionCheck,
 		&i.LiveSeenAt,
+		&i.SeverityRubric,
+		&i.RubricBlocking,
 	)
 	return i, err
 }
@@ -283,7 +291,7 @@ const markReviewFindingFixOpen = `-- name: MarkReviewFindingFixOpen :one
 UPDATE review_findings
 SET status = 'fix_open', fix_pr_number = $2
 WHERE fix_child_session_id = $1 AND status = 'fix_pending'
-RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at
+RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at, severity_rubric, rubric_blocking
 `
 
 type MarkReviewFindingFixOpenParams struct {
@@ -318,6 +326,8 @@ func (q *Queries) MarkReviewFindingFixOpen(ctx context.Context, arg MarkReviewFi
 		&i.ReportedSource,
 		&i.AdditionCheck,
 		&i.LiveSeenAt,
+		&i.SeverityRubric,
+		&i.RubricBlocking,
 	)
 	return i, err
 }
@@ -327,7 +337,7 @@ UPDATE review_findings
 SET status = 'fix_pending', fix_child_session_id = $4
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
   AND status IN ('open', 'fix_pending')
-RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at
+RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at, severity_rubric, rubric_blocking
 `
 
 type MarkReviewFindingFixPendingParams struct {
@@ -386,6 +396,8 @@ func (q *Queries) MarkReviewFindingFixPending(ctx context.Context, arg MarkRevie
 		&i.ReportedSource,
 		&i.AdditionCheck,
 		&i.LiveSeenAt,
+		&i.SeverityRubric,
+		&i.RubricBlocking,
 	)
 	return i, err
 }
@@ -394,7 +406,7 @@ const markReviewFindingFixRecorded = `-- name: MarkReviewFindingFixRecorded :one
 UPDATE review_findings
 SET status = 'fix_recorded'
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
-RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at
+RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at, severity_rubric, rubric_blocking
 `
 
 type MarkReviewFindingFixRecordedParams struct {
@@ -440,6 +452,8 @@ func (q *Queries) MarkReviewFindingFixRecorded(ctx context.Context, arg MarkRevi
 		&i.ReportedSource,
 		&i.AdditionCheck,
 		&i.LiveSeenAt,
+		&i.SeverityRubric,
+		&i.RubricBlocking,
 	)
 	return i, err
 }
@@ -448,7 +462,7 @@ const markReviewFindingRebutted = `-- name: MarkReviewFindingRebutted :one
 UPDATE review_findings
 SET status = 'rebutted', rebuttal_text = $4, rebutted_by = $5, rebutted_at = now()
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
-RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at
+RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at, severity_rubric, rubric_blocking
 `
 
 type MarkReviewFindingRebuttedParams struct {
@@ -493,6 +507,8 @@ func (q *Queries) MarkReviewFindingRebutted(ctx context.Context, arg MarkReviewF
 		&i.ReportedSource,
 		&i.AdditionCheck,
 		&i.LiveSeenAt,
+		&i.SeverityRubric,
+		&i.RubricBlocking,
 	)
 	return i, err
 }
@@ -501,7 +517,7 @@ const markReviewFindingsFixMergedByFixSession = `-- name: MarkReviewFindingsFixM
 UPDATE review_findings
 SET status = 'fix_merged'
 WHERE fix_child_session_id = $1 AND status IN ('fix_pending', 'fix_open')
-RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at
+RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at, severity_rubric, rubric_blocking
 `
 
 // Merge-gating's own terminal write (§17.4, once all four checks pass and
@@ -538,6 +554,8 @@ func (q *Queries) MarkReviewFindingsFixMergedByFixSession(ctx context.Context, f
 			&i.ReportedSource,
 			&i.AdditionCheck,
 			&i.LiveSeenAt,
+			&i.SeverityRubric,
+			&i.RubricBlocking,
 		); err != nil {
 			return nil, err
 		}
@@ -554,18 +572,22 @@ const upsertReviewFinding = `-- name: UpsertReviewFinding :one
 INSERT INTO review_findings (
     repo_full_name, pr_number, identity_hash, sentinel_kind, severity,
     file_path, line, description, suggested_fix,
-    reported_source, addition_check, live_seen_at
+    reported_source, addition_check, live_seen_at,
+    severity_rubric, rubric_blocking
 )
 VALUES ($1, $2, $3, $7, $4, $5, $8, $6, $9,
     $10, $11,
-    CASE WHEN $12::bool THEN now() END)
+    CASE WHEN $12::bool THEN now() END,
+    $13, $14)
 ON CONFLICT (repo_full_name, pr_number, identity_hash)
 DO UPDATE SET last_seen_at = now(),
     severity = EXCLUDED.severity,
     reported_source = EXCLUDED.reported_source,
     addition_check = EXCLUDED.addition_check,
-    live_seen_at = COALESCE(EXCLUDED.live_seen_at, review_findings.live_seen_at)
-RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at
+    live_seen_at = COALESCE(EXCLUDED.live_seen_at, review_findings.live_seen_at),
+    severity_rubric = EXCLUDED.severity_rubric,
+    rubric_blocking = review_findings.rubric_blocking OR EXCLUDED.rubric_blocking
+RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at, severity_rubric, rubric_blocking
 `
 
 type UpsertReviewFindingParams struct {
@@ -581,6 +603,8 @@ type UpsertReviewFindingParams struct {
 	ReportedSource *string `json:"reported_source"`
 	AdditionCheck  *string `json:"addition_check"`
 	LiveReported   bool    `json:"live_reported"`
+	SeverityRubric int32   `json:"severity_rubric"`
+	RubricBlocking bool    `json:"rubric_blocking"`
 }
 
 // Queries backing ReviewFindingStore ("sentinels + suggestions",
@@ -620,6 +644,14 @@ type UpsertReviewFindingParams struct {
 // is true, never cleared. It is display data only -- a live verdict's
 // comment quotes a carried-over finding's text only when a live verdict
 // reported it -- and no count, gate or status reads it.
+//
+// severity_rubric and rubric_blocking (§26.1, migrations/000204):
+// severity_rubric is the severity-rubric version of this, the latest,
+// publication, like severity; rubric_blocking is ORed in and never cleared,
+// so once a rubric-rated publication rated the finding above low, a later
+// one rating it low does not release it (reviewpost.StoredFinding.Standing).
+// A caller that names neither (a server-built finding) publishes at rubric
+// 0 and leaves rubric_blocking as it was.
 func (q *Queries) UpsertReviewFinding(ctx context.Context, arg UpsertReviewFindingParams) (ReviewFinding, error) {
 	row := q.db.QueryRow(ctx, upsertReviewFinding,
 		arg.RepoFullName,
@@ -634,6 +666,8 @@ func (q *Queries) UpsertReviewFinding(ctx context.Context, arg UpsertReviewFindi
 		arg.ReportedSource,
 		arg.AdditionCheck,
 		arg.LiveReported,
+		arg.SeverityRubric,
+		arg.RubricBlocking,
 	)
 	var i ReviewFinding
 	err := row.Scan(
@@ -658,6 +692,8 @@ func (q *Queries) UpsertReviewFinding(ctx context.Context, arg UpsertReviewFindi
 		&i.ReportedSource,
 		&i.AdditionCheck,
 		&i.LiveSeenAt,
+		&i.SeverityRubric,
+		&i.RubricBlocking,
 	)
 	return i, err
 }

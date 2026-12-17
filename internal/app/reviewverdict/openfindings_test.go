@@ -74,6 +74,35 @@ func TestCountOpenFindings(t *testing.T) {
 	}
 }
 
+// TestStoredFindingsFromRows_SeverityRubric pins the two columns the
+// standing reads for a low finding (§26.1): the rubric version and the
+// sticky flag are carried as stored, and a row at their defaults (written
+// before migrations/000204, or by a binary that never named them) reads as
+// rated before the rubric, so its low severity keeps blocking.
+func TestStoredFindingsFromRows_SeverityRubric(t *testing.T) {
+	got := StoredFindingsFromRows([]sqlcgen.ReviewFinding{
+		{IdentityHash: "rated", Severity: "low", Status: "open", SeverityRubric: 1},
+		{IdentityHash: "sticky", Severity: "low", Status: "open", SeverityRubric: 1, RubricBlocking: true},
+		{IdentityHash: "before", Severity: "low", Status: "open"},
+	})
+	if len(got) != 3 {
+		t.Fatalf("got %d rows, want 3", len(got))
+	}
+	for i, want := range []struct {
+		rubric   int
+		blocking bool
+		standing reviewpost.Standing
+	}{
+		{1, false, reviewpost.StandingOptional},
+		{1, true, reviewpost.StandingBlocking},
+		{0, false, reviewpost.StandingBlocking},
+	} {
+		if got[i].SeverityRubric != want.rubric || got[i].RubricBlocking != want.blocking || got[i].Standing() != want.standing {
+			t.Errorf("%s: rubric %d, blocking %v, standing %q; want %d, %v, %q", got[i].IdentityHash, got[i].SeverityRubric, got[i].RubricBlocking, got[i].Standing(), want.rubric, want.blocking, want.standing)
+		}
+	}
+}
+
 // TestStoredFindingsFromRows_LiveReported pins the display flag: a row a
 // live verdict reported (live_seen_at set) reads LiveReported, a NULL does
 // not.

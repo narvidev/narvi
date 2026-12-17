@@ -52,6 +52,10 @@ type ServerFacts struct {
 	// SourceInstructed reports whether that turn's stored prompt asked
 	// every finding for a source (review.PromptInstructsFindingSource).
 	SourceInstructed bool
+	// SeverityRubric is the severity-rubric version that turn's stored
+	// prompt carried (review.PromptSeverityRubricVersion), 0 before the
+	// rubric existed.
+	SeverityRubric int
 }
 
 // ToVerdictInput converts a decoded request into reviewpost.VerdictInput,
@@ -71,6 +75,7 @@ func ToVerdictInput(req restdtos.PostReviewVerdictRequest, facts ServerFacts) re
 		FactCheck:         reviewpost.FactCheckStatus(req.FactCheck),
 		FactCheckKilled:   req.FactCheckKilled,
 		SourceInstructed:  facts.SourceInstructed,
+		SeverityRubric:    facts.SeverityRubric,
 	}
 	// §26.6's amendment: the second fact-check run, over what the
 	// counter-review added, as the reviewer reported it -- recorded apart

@@ -1394,7 +1394,11 @@ func TestBuild_PRLabelVariations(t *testing.T) {
 // they leave the author's count, so it shows no finding, lists no
 // open-findings criterion and is ready to merge; #34 has one coverage
 // finding rated high, which counts like any other finding and keeps it out
-// of ready_to_merge.
+// of ready_to_merge; #35 has only low findings rated under the severity
+// rubric, one of them an unverified addition: they are optional, so it
+// shows no finding and is ready to merge; #36 has one low finding a
+// rubric-rated publication once rated higher (sticky), and one low finding
+// rated before the rubric: both block.
 func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 	pool := newTestPool(t)
 	ctx := context.Background()
@@ -1409,7 +1413,7 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 		t.Fatalf("create platform session: %v", err)
 	}
 	var openPRs []ports.OpenPR
-	for _, number := range []int{30, 31, 32, 33, 34} {
+	for _, number := range []int{30, 31, 32, 33, 34, 35, 36} {
 		htmlURL := fmt.Sprintf("https://github.com/acme/widgets/pull/%d", number)
 		headSHA := fmt.Sprintf("sha%d", number)
 		if _, err := artifacts.Create(ctx, sqlcgen.CreateArtifactParams{SessionID: platformSession.ID, Type: sqlcgen.ArtifactTypePr, Url: htmlURL, Metadata: []byte("{}")}); err != nil {
@@ -1448,6 +1452,26 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 		t.Fatalf("rebut finding: %v", err)
 	}
 	seed(31, "unverified-only", str("counter_review"), str("not_run"))
+	for _, c := range []struct {
+		pr             int32
+		hash           string
+		source, check  *string
+		rubric         int32
+		rubricBlocking bool
+	}{
+		{35, "rubric-low", str("primary"), nil, 1, false},
+		{35, "rubric-low-unverified", str("counter_review"), str("not_found"), 1, false},
+		{36, "rubric-low-sticky", str("primary"), nil, 1, true},
+		{36, "pre-rubric-low", str("primary"), nil, 0, false},
+	} {
+		if _, err := reviewFindings.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
+			RepoFullName: repo, PrNumber: c.pr, IdentityHash: c.hash, Severity: "low",
+			FilePath: "internal/foo.go", Description: "a low finding " + c.hash, ReportedSource: c.source, AdditionCheck: c.check,
+			SeverityRubric: c.rubric, RubricBlocking: c.rubricBlocking,
+		}); err != nil {
+			t.Fatalf("seed low finding %s: %v", c.hash, err)
+		}
+	}
 	for _, c := range []struct {
 		pr             int32
 		hash, severity string
@@ -1492,6 +1516,8 @@ func TestBuild_UnverifiedAdditionsCountedApartFromFindings(t *testing.T) {
 		{32, 0, 0, decisioninboxdomain.KindReadyToMerge},
 		{33, 0, 0, decisioninboxdomain.KindReadyToMerge},
 		{34, 1, 0, decisioninboxdomain.KindNeedsReview},
+		{35, 0, 0, decisioninboxdomain.KindReadyToMerge},
+		{36, 2, 0, decisioninboxdomain.KindNeedsReview},
 	}
 	for _, tt := range tests {
 		item := findItemByPR(result.Items, tt.pr)

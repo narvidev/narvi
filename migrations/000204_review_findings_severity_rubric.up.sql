@@ -1,0 +1,54 @@
+-- Technical plan §26.1 (a finding's standing) and §26.2: which severity
+-- rubric each finding's latest publication was rated under, and whether a
+-- publication rated under the rubric ever gave it medium or high.
+--
+--   - severity_rubric: the severity-rubric version the publishing turn's
+--     stored prompt carried (review.PromptSeverityRubricVersion), 0 when it
+--     carried none. Like severity, it follows the finding's latest
+--     publication: the verdict endpoint's upsert overwrites it on a
+--     re-report.
+--   - rubric_blocking: true once a publication rated under the rubric gave
+--     the finding any severity but low
+--     (reviewpost.RatedBlockingUnderRubric). The upsert ORs it in and never
+--     clears it, so a later publication rating the finding low does not
+--     release it (the owner's decision of 2026-12-17: blocking is sticky).
+--
+-- reviewpost.StoredFinding.Standing reads both: an open low finding whose
+-- latest publication was rated under the rubric, and that no rubric-rated
+-- publication ever rated higher, is optional and holds nothing; every other
+-- open low finding keeps blocking.
+--
+-- # Existing rows
+--
+-- Every row that exists when this runs reads severity_rubric 0 and
+-- rubric_blocking false, the defaults: rated before the rubric, so its low
+-- severity means nothing stable and it keeps blocking until a verdict
+-- publishes it again. Nothing is backfilled.
+--
+-- # Locks
+--
+-- ADD COLUMN with a constant default rewrites no row (Postgres 11 and
+-- later store the default in the catalog), and the CHECK on the first
+-- column is validated by a scan of review_findings, a table bounded per
+-- pull request. All of it runs under ACCESS EXCLUSIVE on review_findings
+-- for the file's one implicit transaction; every read and upsert of the
+-- table waits for it. It names no other table.
+--
+-- # Rolling deploy
+--
+-- The previous binary names its columns (sqlc writes each SELECT * and
+-- RETURNING * out as a column list), so it neither reads nor writes these
+-- two; its inserts take the defaults and its re-reports leave them as they
+-- were. A finding only it publishes during the rollout therefore reads as
+-- rated before the rubric, and keeps blocking: the safe direction.
+--
+-- # Rolling back
+--
+-- The previous binary cannot boot on this version ("no migration found for
+-- version 204"). With the control plane scaled to zero, either keep the
+-- columns (`migrate force 203`; this file, run again, keeps their values)
+-- or run the down, which drops both: every low finding then blocks again,
+-- as it did before. Running this up again after the down does not restore
+-- the sticky flag (see the down).
+ALTER TABLE review_findings ADD COLUMN IF NOT EXISTS severity_rubric INTEGER NOT NULL DEFAULT 0 CHECK (severity_rubric >= 0);
+ALTER TABLE review_findings ADD COLUMN IF NOT EXISTS rubric_blocking BOOLEAN NOT NULL DEFAULT false;
