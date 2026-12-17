@@ -53,7 +53,9 @@ func CountOpenFindings(ctx context.Context, store FindingsReader, repoFullName s
 // readings the verdict comment and the inbox already give those rows. The
 // severity-rubric version and the sticky rubric_blocking flag (§26.1) are
 // read as stored; a row written before migrations/000204 reads 0 and false,
-// rated before the rubric.
+// rated before the rubric. The could-not-read kind and reference (§26.1)
+// read as a CouldNotRead when the kind is set, nil otherwise, as every row
+// written before migrations/000205 reads.
 func StoredFindingsFromRows(rows []sqlcgen.ReviewFinding) []reviewpost.StoredFinding {
 	out := make([]reviewpost.StoredFinding, 0, len(rows))
 	for _, r := range rows {
@@ -77,6 +79,16 @@ func StoredFindingsFromRows(rows []sqlcgen.ReviewFinding) []reviewpost.StoredFin
 		}
 		if r.AdditionCheck != nil {
 			f.AdditionCheck = reviewpost.AdditionCheck(*r.AdditionCheck)
+		}
+		// §26.1: both columns set, or both NULL (migrations/000205's
+		// CHECK); a row with no kind names nothing the reviewer could not
+		// read.
+		if r.CouldNotReadKind != nil {
+			reference := ""
+			if r.CouldNotReadReference != nil {
+				reference = *r.CouldNotReadReference
+			}
+			f.CouldNotRead = &reviewpost.CouldNotRead{Kind: reviewpost.CouldNotReadKind(*r.CouldNotReadKind), Reference: reference}
 		}
 		out = append(out, reviewpost.StoredFinding{
 			Finding:        f,

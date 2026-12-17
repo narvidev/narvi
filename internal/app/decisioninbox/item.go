@@ -65,6 +65,12 @@ type Item struct {
 	// rendered when FindingsUnknown is true. They block merge like any
 	// other open finding.
 	UnverifiedAdditions int
+	// CouldNotReadFindings counts the PR's still-open findings resting on
+	// what the reviewer could not read (§26.1): never in Findings (the
+	// author's count), never rendered when FindingsUnknown is true. Each
+	// holds the pull request for a person, through the verdict's
+	// could_not_read blocker, not through the open-findings criterion.
+	CouldNotReadFindings int
 	// FindingsUnknown is true iff Findings above could not actually be
 	// determined (countOpenFindings itself errored) -- buildPROpenItem
 	// still fails the ELIGIBILITY

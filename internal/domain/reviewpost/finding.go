@@ -229,6 +229,13 @@ type FindingInput struct {
 	// stored as "source not recorded". Never part of identity: the same issue
 	// re-reported by the other pass is the same finding.
 	Source FindingSource
+	// CouldNotRead names what the finding's claim rests on that the
+	// reviewer could not read (§26.1), nil when nothing. Optional, so a
+	// finding the server builds carries none; when present it is refused
+	// by ValidateFindingInput unless its kind is one of the four and its
+	// reference is non-blank and at most MaxCouldNotReadReferenceBytes.
+	// Never part of identity.
+	CouldNotRead *CouldNotRead
 }
 
 // Finding is FindingInput plus the ONE thing FindingInput can never carry:
@@ -309,6 +316,11 @@ var (
 	ErrEmptyFindingFilePath    = errors.New("reviewpost: finding filePath must not be empty")
 	ErrEmptyFindingDescription = errors.New("reviewpost: finding description must not be empty")
 	ErrInvalidFindingLine      = errors.New("reviewpost: finding line, if present, must be >= 1")
+
+	// The could-not-read field's refusals (§26.1), checked after the line.
+	ErrInvalidCouldNotReadKind      = errors.New("reviewpost: finding couldNotRead.kind must be one of other_repository/dependency_source/runtime_setting/external_service")
+	ErrEmptyCouldNotReadReference   = errors.New("reviewpost: finding couldNotRead.reference must not be blank")
+	ErrCouldNotReadReferenceTooLong = errors.New("reviewpost: finding couldNotRead.reference is too long")
 )
 
 // ValidateFindingInput rejects a malformed finding -- checked in a fixed
@@ -341,6 +353,22 @@ func ValidateFindingInput(in FindingInput) error {
 		return ErrInvalidFindingLine
 	}
 
+	if in.CouldNotRead != nil {
+		switch in.CouldNotRead.Kind {
+		case CouldNotReadOtherRepository, CouldNotReadDependencySource, CouldNotReadRuntimeSetting, CouldNotReadExternalService:
+		default:
+			return ErrInvalidCouldNotReadKind
+		}
+		// Blank as it would be stored: a reference that is only spaces,
+		// or only a placeholder token, names nothing.
+		if sanitizeCouldNotRead(in.CouldNotRead).Reference == "" {
+			return ErrEmptyCouldNotReadReference
+		}
+		if len(in.CouldNotRead.Reference) > MaxCouldNotReadReferenceBytes {
+			return ErrCouldNotReadReferenceTooLong
+		}
+	}
+
 	return nil
 }
 
@@ -360,7 +388,25 @@ func BuildFinding(in FindingInput) Finding {
 		Description:  in.Description,
 		SuggestedFix: in.SuggestedFix,
 		Source:       in.Source,
+		CouldNotRead: sanitizeCouldNotRead(in.CouldNotRead),
 	}
+}
+
+// MaxCouldNotReadReferenceBytes caps a could-not-read reference (§26.1),
+// raw bytes, as ValidateFindingInput reads it.
+const MaxCouldNotReadReferenceBytes = 512
+
+// sanitizeCouldNotRead copies c with its reference hardened as a stored
+// why-line is (SanitizeWhyLine: placeholder tokens stripped, '<' and '>'
+// entity-escaped), then trimmed again, since a stripped token can leave
+// space at an end: it is reviewer text written after reading
+// attacker-controlled content, stored and shown on the comment and the
+// web. nil stays nil.
+func sanitizeCouldNotRead(c *CouldNotRead) *CouldNotRead {
+	if c == nil {
+		return nil
+	}
+	return &CouldNotRead{Kind: c.Kind, Reference: strings.TrimSpace(SanitizeWhyLine(c.Reference))}
 }
 
 // UnverifiedAddition reports whether f is a counter-review addition the

@@ -881,6 +881,11 @@ func PostReviewVerdict(
 				// (ORed in by the upsert, never cleared: sticky).
 				SeverityRubric: int32(input.SeverityRubric),
 				RubricBlocking: reviewpost.RatedBlockingUnderRubric(f.Severity, input.SeverityRubric),
+				// §26.1: what the claim rests on that the reviewer could
+				// not read, as this, the latest, publication names it
+				// (both NULL when it names nothing).
+				CouldNotReadKind:      couldNotReadKindColumn(f.CouldNotRead),
+				CouldNotReadReference: couldNotReadReferenceColumn(f.CouldNotRead),
 			}); upsertErr != nil {
 				logger.Error("httpapi: review-verdict: upsert review finding failed", "error", upsertErr)
 				writeError(w, http.StatusInternalServerError, "internal error")
@@ -1208,6 +1213,25 @@ func resolveAttributedTurn(ctx context.Context, turns *postgres.TurnStore, sessi
 		return sqlcgen.Turn{}, errAttributedTurnUnknown
 	}
 	return reminded, nil
+}
+
+// couldNotReadKindColumn and couldNotReadReferenceColumn are a finding's
+// could-not-read field as review_findings stores it (§26.1, migrations/
+// 000205): both set, or both NULL.
+func couldNotReadKindColumn(c *reviewpost.CouldNotRead) *string {
+	if c == nil {
+		return nil
+	}
+	kind := string(c.Kind)
+	return &kind
+}
+
+func couldNotReadReferenceColumn(c *reviewpost.CouldNotRead) *string {
+	if c == nil {
+		return nil
+	}
+	reference := c.Reference
+	return &reference
 }
 
 // turnSeverityRubric is the severity-rubric version a verdict's findings

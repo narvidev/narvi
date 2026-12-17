@@ -10,6 +10,36 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.53.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §26.1): `FindingCouldNotRead`, what a finding's
+  claim rests on that the reviewer could not read: `kind`
+  (`other_repository`, `dependency_source`, `runtime_setting`,
+  `external_service`) and `reference` (non-empty: exactly what was not
+  read). `kind` is an open enum, listed in `manifest.json`'s `openEnums`:
+  the server refuses a kind it does not list on a posted finding, and a
+  later kind is added without a MAJOR.
+- Added: `PostedFinding.couldNotRead`, optional and nullable, a
+  `FindingCouldNotRead`. The server refuses a kind it does not list, a
+  reference blank after trimming and one over 512 bytes. Such a finding
+  keeps its severity, leaves the author's count and holds the pull request
+  for a person through the verdict's `could_not_read` blocker.
+- Added: `ReviewReadoutFinding.standing`, required: what the finding holds
+  (`blocking`, `could_not_read`, `optional`, `suggestion`, `resolved`), the
+  server's one answer for the class, the decision inbox, the Merge click and
+  the auto-merge worker. An open enum, listed in `openEnums`.
+- Added: `ReviewReadoutFinding.couldNotRead`, optional and nullable, as the
+  finding's latest publication named it.
+- Added: `DecisionInboxItem.couldNotReadFindings`, optional integer or null,
+  the open findings resting on what the reviewer could not read; they are
+  not in `findings`.
+- Added: `could_not_read` to `ShippableBlocker.input` (already an open
+  enum), the blocker a finding resting on what the reviewer could not read
+  raises. The server has emitted it since such a finding could be stored;
+  the contract now names it.
+
 ## [1.52.0]
 
 ### rest/v1/dtos.schema.json

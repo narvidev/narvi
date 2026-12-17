@@ -859,6 +859,84 @@ func TestPumpOnce_Armed_RubricRatedLowFindingsMerge(t *testing.T) {
 	}
 }
 
+// TestPumpOnce_Armed_CouldNotReadFindingNeverMerges is the worker half of
+// the could-not-read exit criterion (§26.1): an armed repository's
+// candidate whose latest verdict reports a high finding resting on a
+// dependency's source the reviewer could not read is needs_human -- a
+// person decides -- so the auto-merge worker never merges it, though the
+// finding leaves the author's count; the same candidate before that
+// verdict merges.
+func TestPumpOnce_Armed_CouldNotReadFindingNeverMerges(t *testing.T) {
+	for i, tc := range []struct {
+		name       string
+		notRead    bool
+		wantMerges int
+	}{
+		{"its auto verdict alone: merges", false, 1},
+		{"a later verdict reports a finding resting on what was not read: never merges", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newAutomergeTestRig(t)
+			ctx := context.Background()
+			n := 11 + i
+			repo := fmt.Sprintf("automerge-could-not-read-%d", n)
+			repoFullName := "acme/" + repo
+			head := fmt.Sprintf("sha-%d", n)
+
+			htmlURL := rig.seedEligiblePR(ctx, t, repoFullName, int32(n), head)
+			if _, err := rig.repoSettings.UpsertAutoMergeToggle(ctx, repoFullName, true); err != nil {
+				t.Fatalf("upsert auto-approval settings: %v", err)
+			}
+			if tc.notRead {
+				kind, reference := "dependency_source", "example.com/client@v1.4.0"
+				if _, err := narvipg.NewReviewFindingStore(rig.pool).Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
+					RepoFullName: repoFullName, PrNumber: int32(n), IdentityHash: "could-not-read", Severity: "high",
+					FilePath: "internal/client/client.go", Description: "The client retries a non-idempotent call.",
+					CouldNotReadKind: &kind, CouldNotReadReference: &reference,
+				}); err != nil {
+					t.Fatalf("seed the finding: %v", err)
+				}
+				rows, err := narvipg.NewReviewFindingStore(rig.pool).ListAllForPR(ctx, repoFullName, int32(n))
+				if err != nil {
+					t.Fatalf("read the findings: %v", err)
+				}
+				tally := reviewpost.TallyOpenFindings(appreviewverdict.StoredFindingsFromRows(rows))
+				assessment := review.ComputeShippable(review.RiskLevelLow, review.TestsCoverageStateAdequate, review.PremiseStateOK, review.DescriptionAdequacyOK, review.CounterReviewDone, tally.Open, review.ContestedPointsNone)
+				if assessment.Class() != review.ShippableNeedsHuman || tally.Blocking() != 0 {
+					t.Fatalf("class %q with %d blocking; want needs_human with none", assessment.Class(), tally.Blocking())
+				}
+				verdict := review.Verdict{
+					RiskLevel: assessment.Risk(), ReportedRiskLevel: review.RiskLevelLow, Premise: review.PremiseStateOK,
+					TestsCoverage: review.TestsCoverageStateAdequate, DocsDrift: review.DocsDriftStateNone,
+					ProposedShippable: review.ProposedShippableAuto, FilesChanged: 3, Shippable: assessment.Class(),
+				}
+				verdictContext := reviewverdict.Context{BaseRef: testEligibleBaseRef, BaseSHA: testEligibleBaseSHA, PolicyVersion: autoapproval.CurrentPolicyVersion}
+				if _, err := appreviewverdict.Insert(ctx, rig.reviewVerdict.ReviewVerdicts, rig.repoSettings, false, repoFullName, int32(n), head, pgtype.UUID{}, verdict, reviewpost.Digest{Summary: "Test-seeded verdict."}, "", review.CounterReviewDone, reviewpost.FactCheckDone, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, verdictContext, pgtype.UUID{}, reviewverdict.CounterReviewRecord{}, appreviewverdict.Header{WhyLine: "Rests on a dependency's source.", Assessment: assessment}); err != nil {
+					t.Fatalf("seed the could-not-read verdict: %v", err)
+				}
+			}
+
+			sc := &fakeAutoMergeSourceControl{
+				prsByKey: map[string]ports.OpenPR{
+					fmt.Sprintf("%s#%d", repoFullName, n): {
+						Owner: "acme", Repo: repo, Number: n, HTMLURL: htmlURL,
+						HeadSHA: head, BaseRef: testEligibleBaseRef, BaseSHA: testEligibleBaseSHA, CIConclusion: ports.CIConclusionSuccess,
+					},
+				},
+				mergeSHA: "merged-commit-sha",
+			}
+			worker := rig.newWorker(t, sc)
+
+			if err := worker.PumpOnce(ctx, time.Now()); err != nil {
+				t.Fatalf("PumpOnce() error = %v, want nil", err)
+			}
+			if got := sc.mergeCallCount(); got != tc.wantMerges {
+				t.Fatalf("MergePR call count = %d, want %d", got, tc.wantMerges)
+			}
+		})
+	}
+}
+
 // TestPumpOnce_Armed_AcceptanceNeverHonored_DiffTooLarge_NeverMerges pins
 // finding F4 (adversarial review) directly: the unattended auto-merge
 // worker must NEVER consult review_verdict_acceptances at all, even for

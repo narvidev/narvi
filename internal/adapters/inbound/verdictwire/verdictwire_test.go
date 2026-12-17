@@ -241,3 +241,50 @@ func TestDecode_CapsTheBody(t *testing.T) {
 		})
 	}
 }
+
+// TestDecode_CouldNotRead pins the wire half of a finding's could-not-read
+// field (§26.1): a well-formed one reaches FindingInput as posted; null and
+// absent read as none; the decoder refuses a kind the contract does not
+// list and an empty reference (a 400 before any validation); a reference of
+// spaces only decodes and is refused by ValidateVerdictInput with the
+// domain's own error.
+func TestDecode_CouldNotRead(t *testing.T) {
+	body := func(field string) string {
+		return strings.Replace(happyBody, `"factCheck": "done",`, `"findings": [{"severity": "high", "filePath": "a.go", "description": "d", "source": "primary"`+field+`}],
+		"factCheck": "done",`, 1)
+	}
+	facts := verdictwire.ServerFacts{ReviewDepth: reviewtriage.DepthLight, SourceInstructed: true}
+	tests := []struct {
+		name          string
+		field         string
+		wantDecodeErr bool
+		want          *reviewpost.CouldNotRead
+		wantValidate  error
+	}{
+		{"absent", "", false, nil, nil},
+		{"null", `, "couldNotRead": null`, false, nil, nil},
+		{"each part carried", `, "couldNotRead": {"kind": "dependency_source", "reference": "example.com/client@v1.4.0"}`, false, &reviewpost.CouldNotRead{Kind: reviewpost.CouldNotReadDependencySource, Reference: "example.com/client@v1.4.0"}, nil},
+		{"a kind the contract does not list", `, "couldNotRead": {"kind": "other", "reference": "x"}`, true, nil, nil},
+		{"an empty reference", `, "couldNotRead": {"kind": "runtime_setting", "reference": ""}`, true, nil, nil},
+		{"no reference", `, "couldNotRead": {"kind": "runtime_setting"}`, true, nil, nil},
+		{"a reference of spaces only", `, "couldNotRead": {"kind": "runtime_setting", "reference": "   "}`, false, &reviewpost.CouldNotRead{Kind: reviewpost.CouldNotReadRuntimeSetting, Reference: "   "}, reviewpost.ErrEmptyCouldNotReadReference},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := verdictwire.Decode(strings.NewReader(body(tc.field)))
+			if (err != nil) != tc.wantDecodeErr {
+				t.Fatalf("Decode() error = %v, want an error %v", err, tc.wantDecodeErr)
+			}
+			if err != nil {
+				return
+			}
+			in := verdictwire.ToVerdictInput(req, facts)
+			if got := in.Findings[0].CouldNotRead; !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("CouldNotRead = %+v, want %+v", got, tc.want)
+			}
+			if err := reviewpost.ValidateVerdictInput(in); !errors.Is(err, tc.wantValidate) || (tc.wantValidate == nil && err != nil) {
+				t.Errorf("ValidateVerdictInput() = %v, want %v", err, tc.wantValidate)
+			}
+		})
+	}
+}

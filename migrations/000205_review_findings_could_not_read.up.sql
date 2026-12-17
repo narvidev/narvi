@@ -1,0 +1,52 @@
+-- Technical plan §26.1 (a finding's standing): what a finding's claim rests
+-- on that the reviewer could not read, as its latest publication named it.
+--
+--   - could_not_read_kind: one of other_repository, dependency_source,
+--     runtime_setting, external_service (reviewpost.CouldNotReadKind; Go
+--     refuses any other before writing, so no CHECK lists them here and a
+--     later kind needs no migration).
+--   - could_not_read_reference: exactly what was not read, as the verdict
+--     endpoint stores it (trimmed, placeholder tokens stripped, '<' and '>'
+--     entity-escaped: reviewpost.BuildFinding).
+--
+-- Both NULL when the claim rests on nothing of the kind, both set otherwise
+-- (the CHECK below). Like severity, both follow the finding's latest
+-- publication: the verdict endpoint's upsert overwrites them on a re-report.
+-- reviewpost.StoredFinding.Standing reads them: an open finding naming what
+-- the reviewer could not read leaves the author's count of blocking
+-- findings and holds the pull request for a person, through the verdict's
+-- could_not_read blocker.
+--
+-- # Existing rows
+--
+-- Every row that exists when this runs reads both columns NULL: it names
+-- nothing the reviewer could not read, and stands as it did. Nothing is
+-- backfilled.
+--
+-- # Locks
+--
+-- ADD COLUMN with no default rewrites no row; the CHECK is validated by a
+-- scan of review_findings, a table bounded per pull request. All of it runs
+-- under ACCESS EXCLUSIVE on review_findings for the file's one implicit
+-- transaction; every read and upsert of the table waits for it. It names no
+-- other table.
+--
+-- # Rolling deploy
+--
+-- The previous binary names its columns, so it neither reads nor writes
+-- these two; its inserts leave them NULL and its re-reports leave them as
+-- they were. A finding it re-publishes during the rollout therefore keeps
+-- the could-not-read reference a newer publication recorded.
+--
+-- # Rolling back
+--
+-- The previous binary cannot boot on this version ("no migration found for
+-- version 205"). With the control plane scaled to zero, either keep the
+-- columns (`migrate force 204`; this file, run again, keeps their values)
+-- or run the down, which drops both: every finding that named what the
+-- reviewer could not read then counts in the author's count again.
+ALTER TABLE review_findings ADD COLUMN IF NOT EXISTS could_not_read_kind TEXT;
+ALTER TABLE review_findings ADD COLUMN IF NOT EXISTS could_not_read_reference TEXT;
+ALTER TABLE review_findings DROP CONSTRAINT IF EXISTS review_findings_could_not_read_pair;
+ALTER TABLE review_findings ADD CONSTRAINT review_findings_could_not_read_pair
+    CHECK ((could_not_read_kind IS NULL) = (could_not_read_reference IS NULL));

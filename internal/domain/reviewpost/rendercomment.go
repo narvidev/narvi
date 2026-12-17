@@ -306,14 +306,22 @@ func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment
 	// open-findings blocker counts and this verdict did not re-report --
 	// on a live delivery, those only shadow reviews recorded as one line
 	// of counts, never their text (§30.8, FindingsView.ForLiveDelivery).
+	// Those resting on what the reviewer could not read (§26.1) get a line
+	// of their own, saying a person decides them, as their quoted
+	// counterparts' note does.
 	withheld := findings.Withheld.High + findings.Withheld.Medium + findings.Withheld.Low
-	if len(findings.CarriedOver) > 0 || withheld > 0 {
-		fmt.Fprintf(&b, "\n"+carriedOverHeading+"\n\n", len(findings.CarriedOver)+withheld)
+	cnr := findings.Withheld.CouldNotRead
+	withheldCouldNotRead := cnr.High + cnr.Medium + cnr.Low
+	if len(findings.CarriedOver) > 0 || withheld > 0 || withheldCouldNotRead > 0 {
+		fmt.Fprintf(&b, "\n"+carriedOverHeading+"\n\n", len(findings.CarriedOver)+withheld+withheldCouldNotRead)
 		for _, f := range findings.CarriedOver {
 			b.WriteString(renderFindingLine(f.Finding, carriedOverNote(f)))
 		}
 		if withheld > 0 {
 			fmt.Fprintf(&b, withheldLine+"\n", withheld, severityCounts(findings.Withheld))
+		}
+		if withheldCouldNotRead > 0 {
+			fmt.Fprintf(&b, withheldCouldNotReadLine+"\n", withheldCouldNotRead, severityCounts(review.OpenFindings{High: cnr.High, Medium: cnr.Medium, Low: cnr.Low}))
 		}
 	}
 	b.WriteString("\n</details>\n\n")
@@ -377,6 +385,11 @@ const carriedOverHeading = "**Still open from earlier reviews (%d):**"
 // for the carried-over findings it counts without quoting (§30.8): server
 // text built from counts alone.
 const withheldLine = "- %d more counted in this verdict (%s); their text is not shown in this comment."
+
+// withheldCouldNotReadLine is withheldLine for carried-over findings resting
+// on what the reviewer could not read (§26.1): counted under their own
+// blocker, and decided by a person, as their note says when quoted.
+const withheldCouldNotReadLine = "- %d more resting on what the reviewer could not read (%s), counted in this verdict for a person to decide; their text is not shown in this comment."
 
 // severityCounts renders counts as their non-zero tiers, highest first
 // ("1 high, 2 low").

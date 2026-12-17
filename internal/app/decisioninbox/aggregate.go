@@ -754,6 +754,7 @@ func buildPROpenItem(ctx context.Context, deps Deps, pr ports.OpenPR, repoFullNa
 		CIGreen:                  ciGreen,
 		Findings:                 findingCounts.Displayed(),
 		UnverifiedAdditions:      findingCounts.UnverifiedAdditions,
+		CouldNotReadFindings:     findingCounts.CouldNotRead,
 		FindingsUnknown:          findingsUnknown,
 		IsHandoff:                isHandoffPR,
 		HasApprovingReview:       pr.HasApprovingReview,
@@ -1247,6 +1248,12 @@ type openFindingCounts struct {
 	// and the Code review view do. Display only: no eligibility input
 	// reads it.
 	UnverifiedAdditions int
+	// CouldNotRead counts the open findings resting on what the reviewer
+	// could not read (§26.1, reviewpost.StandingCouldNotRead): not in
+	// Blocking, since the author cannot settle them; each holds the pull
+	// request for a person through the verdict's could_not_read blocker.
+	// Display only: no eligibility input reads it.
+	CouldNotRead int
 }
 
 // Displayed is the findings count the inbox shows: Blocking without the
@@ -1259,7 +1266,8 @@ func (c openFindingCounts) Displayed() int {
 // finding it counts blocks merge, whatever its severity, and the unverified
 // additions among them are the display split.
 func openFindingCountsFrom(t reviewpost.OpenFindingTally) openFindingCounts {
-	return openFindingCounts{Blocking: t.Blocking(), UnverifiedAdditions: t.UnverifiedAdditions}
+	cnr := t.Open.CouldNotRead
+	return openFindingCounts{Blocking: t.Blocking(), UnverifiedAdditions: t.UnverifiedAdditions, CouldNotRead: cnr.High + cnr.Medium + cnr.Low}
 }
 
 // platformAuthorship answers whether SOME Narvi session pushed and

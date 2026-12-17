@@ -378,3 +378,37 @@ func reflectEqualBlockers(a, b []review.Blocker) bool {
 	}
 	return true
 }
+
+// TestRenderVerdictComment_LiveDeliveryWithholdsCouldNotReadApart pins the
+// live comment's account of carried-over findings only shadow reviews
+// recorded (§30.8, §26.1): a blocking one is counted in the usual withheld
+// line, and one resting on what the reviewer could not read in a line of
+// its own that says a person decides it, as its note says when quoted;
+// neither's text, nor the reference, is shown, and the heading counts both.
+func TestRenderVerdictComment_LiveDeliveryWithholdsCouldNotReadApart(t *testing.T) {
+	const secret = "acme/internal-lib:pkg/auth.go"
+	in := validInput()
+	blocking := stored("c1", reviewpost.FindingStatusOpen, review.RiskLevelMedium, "", "")
+	notRead := stored("c2", reviewpost.FindingStatusOpen, review.RiskLevelHigh, "", "")
+	notRead.CouldNotRead = &reviewpost.CouldNotRead{Kind: reviewpost.CouldNotReadOtherRepository, Reference: secret}
+	view := reviewpost.BuildFindingsView(nil, []reviewpost.StoredFinding{blocking, notRead})
+	live := view.ForLiveDelivery()
+	if want := (review.OpenFindings{Known: true, Medium: 1, CouldNotRead: review.SeverityCounts{High: 1}}); live.Withheld != want {
+		t.Errorf("Withheld = %+v, want %+v", live.Withheld, want)
+	}
+	in.OpenFindings = view.Tally.Open
+	verdict, assessment := reviewpost.BuildVerdict(in)
+	got := reviewpost.RenderVerdictComment(verdict, assessment, live, in.Digest, in.Summary, "narvi-bot", reviewpost.RiskLabel(verdict.RiskLevel), reviewpost.CounterReviewFamily{})
+	for _, want := range []string{
+		"**Still open from earlier reviews (2):**\n\n",
+		"- 1 more counted in this verdict (1 medium); their text is not shown in this comment.\n",
+		"- 1 more resting on what the reviewer could not read (1 high), counted in this verdict for a person to decide; their text is not shown in this comment.\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the live comment is missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, secret) {
+		t.Errorf("the live comment shows a shadow-only finding's reference:\n%s", got)
+	}
+}

@@ -216,12 +216,16 @@ func decisionInboxItemToDTO(it decisioninbox.Item) restdtos.DecisionInboxItem {
 		//
 		// unverifiedAdditions (§26.6's amendment) rides with findings: the
 		// counter-review additions the server could not count as checked,
-		// shown apart from it, null whenever findings is.
+		// shown apart from it, null whenever findings is. So does
+		// couldNotReadFindings (§26.1): the findings a person decides,
+		// never in findings.
 		if !it.FindingsUnknown {
 			findings := it.Findings
 			dto.Findings = &findings
 			unverifiedAdditions := it.UnverifiedAdditions
 			dto.UnverifiedAdditions = &unverifiedAdditions
+			couldNotReadFindings := it.CouldNotReadFindings
+			dto.CouldNotReadFindings = &couldNotReadFindings
 		}
 		isHandoff := it.IsHandoff
 		dto.IsHandoff = &isHandoff

@@ -77,6 +77,7 @@ function baseFinding(overrides: Partial<ReviewReadoutFinding> = {}): ReviewReado
     endLine: 10,
     source: null,
     additionCheck: null,
+    standing: 'blocking',
     ...overrides,
   }
 }

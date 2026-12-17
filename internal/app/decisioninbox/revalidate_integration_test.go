@@ -950,6 +950,30 @@ func TestRevalidateForMerge_NegativeCases(t *testing.T) {
 		})
 	}
 
+	// §26.1: a finding resting on what the reviewer could not read leaves
+	// the author's count but holds the pull request for a person: its
+	// verdict is needs_human, so a Merge click without an acceptance is
+	// refused for the class, never for an open finding.
+	t.Run("ACouldNotReadFindingOpen_RefusedForTheClass", func(t *testing.T) {
+		const repoFullName = "acme/revalidate-could-not-read"
+		pr := rs.eligiblePR(ctx, t, pool, actorGitHubID, repoFullName, 116)
+		rs.replaceTargetPR(actorGitHubID, pr)
+		if class := seedCouldNotReadVerdict(ctx, t, pool, repoFullName, int32(pr.Number), pr.HeadSHA); class != review.ShippableNeedsHuman {
+			t.Fatalf("the could-not-read verdict's class = %q, want needs_human", class)
+		}
+
+		ok, _, reason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actorGitHubID, repoFullName, pr.Number, "tok")
+		if err != nil {
+			t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
+		}
+		if ok {
+			t.Fatal("RevalidateForMerge() ok = true, want false: a person decides a claim resting on what the reviewer could not read")
+		}
+		if !strings.Contains(reason, string(autoapproval.ReasonNotShippableAuto)) || strings.Contains(reason, "unresolved review finding") {
+			t.Errorf("reason = %q, want the class named and no open finding", reason)
+		}
+	})
+
 	// (§21.2) note: classifyPRLabels' own "most restrictive risk
 	// label wins" property is no longer
 	// observable through RevalidateForMerge's own ok/refused OUTCOME --

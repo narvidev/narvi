@@ -1398,6 +1398,28 @@
             "null"
           ],
           "description": "\u00a726.6's amendment: the pass of the review that produced this finding -- 'primary' (the primary reviewer, put through the first fact-check run) or 'counter_review' (an addition the counter-reviewer surfaced on its own, deep path only, which the first fact-check run never saw). Optional in the schema; a value that is present must be 'primary' or 'counter_review' (internal/domain/reviewpost.ValidateVerdictInput's ErrInvalidFindingSource), and 'counter_review' is refused off the deep path (ErrCounterReviewAdditionOffDeepPath). An absent source is admitted in one case only: from a turn whose own stored prompt predates the source instruction (it carries no 'source' entry in its finding object), on a payload that reports no additionsFactCheck, a field only the current prompt names. The verdict body follows the review prompt, which is rendered once, when the turn is created, and re-sent as stored, so such a turn posts its findings without the field; its finding is stored with no source recorded -- read as neither primary nor an addition, exactly like a finding last published before sources were recorded. From any other turn an absent source is refused with 400, like a garbled one. Self-reported: the server records it as the payload states it (review_findings.reported_source). A 'counter_review' finding is published as checked only when the server finds, in the turn's own sub-task trace, a fact-check sub-task that started after the counter-review and completed; otherwise it is published marked unverified and counted apart."
+        },
+        "couldNotRead": {
+          "anyOf": [{ "$ref": "#/$defs/FindingCouldNotRead" }, { "type": "null" }],
+          "description": "Technical plan 26.1 (a finding's standing): what this finding's claim rests on that the reviewer could not read. OPTIONAL: absent or null when the claim rests on nothing of the kind. Such a finding keeps its severity, leaves the author's count of blocking findings and holds the pull request for a person instead (the could_not_read blocker); the author cannot settle it with another push. A kind outside the server's closed list, a blank reference or one over 512 bytes is refused."
+        }
+      }
+    },
+    "FindingCouldNotRead": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What a finding's claim rests on that the reviewer could not read (technical plan 26.1): its kind and a reference saying exactly what. Named for what was not read, never 'unverified'. Sent by the reviewer on a posted finding, and served back on the review readout's finding.",
+      "required": ["kind", "reference"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["other_repository", "dependency_source", "runtime_setting", "external_service"],
+          "description": "What kind of thing was not read. An open enum: the server refuses a kind it does not list on a posted finding, and a later kind is added without a MAJOR, so a consumer shows a kind it does not know as it arrives."
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exactly what was not read: a repository and path, a module and version, a setting's name, a service's address. Non-blank after trimming and at most 512 bytes, or the posted finding is refused; stored with placeholder tokens stripped and angle brackets escaped."
         }
       }
     },
@@ -1883,7 +1905,7 @@
       "properties": {
         "input": {
           "type": "string",
-          "enum": ["risk_level", "tests_coverage", "premise", "description_adequacy", "counter_review", "open_findings", "contested_points"],
+          "enum": ["risk_level", "tests_coverage", "premise", "description_adequacy", "counter_review", "open_findings", "could_not_read", "contested_points"],
           "description": "Which input of the class computation this is: the risk baseline or one of the floors raised on it. An open enum: a consumer must accept a value it does not recognise, which a later input adds, and may show it as it arrives."
         },
         "value": {
@@ -1914,7 +1936,8 @@
         "startLine",
         "endLine",
         "source",
-        "additionCheck"
+        "additionCheck",
+        "standing"
       ],
       "properties": {
         "identityHash": { "type": "string" },
@@ -1947,6 +1970,15 @@
         "additionCheck": {
           "type": ["string", "null"],
           "description": "\u00a726.6's amendment: for a 'counter_review' finding, the server's resolution at its latest publication -- 'checked', 'not_run', 'not_found' or 'unconfirmed' (see ReviewReadoutVerdict.additionsCheck); null for any other finding. A 'counter_review' finding whose additionCheck is anything but 'checked' is unverified, and a client marks it so and counts it apart from the other findings."
+        },
+        "standing": {
+          "type": "string",
+          "enum": ["blocking", "could_not_read", "optional", "suggestion", "resolved"],
+          "description": "Technical plan 26.1: what this finding holds, as the server's one predicate decides it (the same answer the verdict's class, the decision inbox, the Merge click and the auto-merge worker read): 'blocking' holds the pull request for its author; 'could_not_read' holds it for a person; 'optional' (a low finding rated under the severity rubric and never rated higher) and 'suggestion' (a coverage finding rated low and never rated higher) hold nothing; 'resolved' is rebutted or a fix that reached the head. An open enum: a consumer shows a value it does not know as it arrives."
+        },
+        "couldNotRead": {
+          "anyOf": [{ "$ref": "#/$defs/FindingCouldNotRead" }, { "type": "null" }],
+          "description": "Technical plan 26.1: what the finding's claim rests on that the reviewer could not read, as its latest publication named it; absent or null when nothing."
         }
       }
     },
@@ -5379,6 +5411,13 @@
             "null"
           ],
           "description": "\u00a726.6's amendment: count of still-open counter-review additions on this PR that the server could not count as checked -- shown apart from findings, never in it, as the posted comment, the readout and the Code review view count them. A display count: they block merge exactly like any other open finding (\u00a726.5). Set whenever findings is, on any PR-shaped row; null or absent when findings is null, and on a row that is not a pull request."
+        },
+        "couldNotReadFindings": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Technical plan 26.1: count of still-open findings on this PR whose claim rests on what the reviewer could not read. They are not in findings (the author's count): each holds the pull request for a person, through the verdict's could_not_read blocker. Optional; set when findings is, null when the count could not be determined."
         },
         "isHandoff": {
           "type": [

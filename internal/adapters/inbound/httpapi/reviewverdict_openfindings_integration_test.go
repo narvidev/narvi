@@ -410,6 +410,109 @@ func TestPostReviewVerdict_RubricRatedLowIsOptional(t *testing.T) {
 	}
 }
 
+// TestPostReviewVerdict_CouldNotReadHoldsForAPerson is the could-not-read
+// exit criterion at the endpoint (§26.1): a verdict rated low that reports a
+// high finding resting on a dependency's source the reviewer could not read
+// keeps the finding's severity, holds the pull request for a person and
+// asks the author for nothing. The verdict is needs_human with the
+// could_not_read blocker and no open-findings blocker; its risk stays low,
+// so its formal review is a COMMENT even with blockOnHighRisk on; the row
+// stores the severity, the kind and the hardened reference; and the review
+// readout serves each finding's standing as the shared tally decides it,
+// with the reference.
+func TestPostReviewVerdict_CouldNotReadHoldsForAPerson(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	const prNumber = 2344
+	repoFullName := "acme/could-not-read"
+	session := setupReviewSessionWithSandbox(ctx, t, rig, repoFullName, prNumber)
+	if _, err := rig.repoSettings.Upsert(ctx, repoFullName, true, false); err != nil {
+		t.Fatalf("upsert repo settings (blockOnHighRisk on): %v", err)
+	}
+	seedRubricHeadTurn(ctx, t, rig, session.ID, "sha-could-not-read")
+
+	finding := `{"severity": "high", "filePath": "internal/client/client.go", "description": "The client retries a call the dependency does not make idempotent.", "source": "primary", "couldNotRead": {"kind": "dependency_source", "reference": "example.com/client@v1.4.0 <pkg>"}}`
+	status, resp := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", testDispatchMessageID, openFindingsVerdictJSON("low", "["+finding+"]", ""))
+	if status != http.StatusCreated {
+		t.Fatalf("status = %d, want %d", status, http.StatusCreated)
+	}
+	if resp.Shippable != restdtos.PostReviewVerdictResponseShippableNeedsHuman || resp.SyncedLabel != reviewpost.LabelLowRisk || resp.FormalReviewEvent != restdtos.PostReviewVerdictResponseFormalReviewEventCOMMENT {
+		t.Errorf("Shippable = %q, SyncedLabel = %q, FormalReviewEvent = %q; want needs_human, %q, COMMENT", resp.Shippable, resp.SyncedLabel, resp.FormalReviewEvent, reviewpost.LabelLowRisk)
+	}
+	body := latestVerdictOutboxBody(ctx, t, rig, session.ID)
+	for _, want := range []string{
+		"    - findings resting on what the reviewer could not read `1 high` (needs_human)\n",
+		"- [general/high] `internal/client/client.go`: The client retries a call the dependency does not make idempotent. _(rests on `example.com/client@v1.4.0 &lt;pkg&gt;`, a dependency's source, which the reviewer could not read; a person decides)_\n",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("posted body missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "open findings `") {
+		t.Errorf("a finding resting on what the reviewer could not read was counted in the open-findings blocker:\n%s", body)
+	}
+	if risk, _, shippable, _ := latestVerdictRisks(ctx, t, rig, repoFullName, prNumber); risk != "low" || shippable != "needs_human" {
+		t.Errorf("review_verdicts row = risk_level %q, shippable %q; want low, needs_human", risk, shippable)
+	}
+	hash := reviewpost.ComputeFindingIdentity(nil, "internal/client/client.go", "The client retries a call the dependency does not make idempotent.")
+	row, err := narvipg.NewReviewFindingStore(rig.pool).Get(ctx, repoFullName, prNumber, hash)
+	if err != nil {
+		t.Fatalf("read the finding: %v", err)
+	}
+	if row.Severity != "high" || row.CouldNotReadKind == nil || *row.CouldNotReadKind != "dependency_source" || row.CouldNotReadReference == nil || *row.CouldNotReadReference != "example.com/client@v1.4.0 &lt;pkg&gt;" {
+		t.Errorf("stored severity %q, kind %v, reference %v; want high, dependency_source, the hardened reference", row.Severity, row.CouldNotReadKind, row.CouldNotReadReference)
+	}
+
+	// The readout serves every finding's standing as the shared tally reads
+	// it: seed one finding of each other standing beside it.
+	coverage, rebuttedSource := "coverage", "primary"
+	store := narvipg.NewReviewFindingStore(rig.pool)
+	for _, p := range []sqlcgen.UpsertReviewFindingParams{
+		{IdentityHash: "blocking", Severity: "medium", FilePath: "b.go", Description: "blocking"},
+		{IdentityHash: "optional", Severity: "low", FilePath: "c.go", Description: "optional", SeverityRubric: 2},
+		{IdentityHash: "suggestion", SentinelKind: &coverage, Severity: "low", FilePath: "d_test.go", Description: "suggestion"},
+		{IdentityHash: "resolved", Severity: "high", FilePath: "e.go", Description: "resolved", ReportedSource: &rebuttedSource},
+	} {
+		p.RepoFullName, p.PrNumber = repoFullName, prNumber
+		if _, err := store.Upsert(ctx, p); err != nil {
+			t.Fatalf("seed %s: %v", p.IdentityHash, err)
+		}
+	}
+	if _, err := store.MarkRebutted(ctx, repoFullName, prNumber, "resolved", "Not a defect.", pgtype.UUID{}); err != nil {
+		t.Fatalf("rebut: %v", err)
+	}
+	_, token := rig.createAuthenticatedUser(ctx, t)
+	var readout restdtos.ReviewReadout
+	if status := rig.doJSON(t, http.MethodGet, "/api/sessions/"+session.ID.String()+"/review", nil, &readout, token); status != http.StatusOK {
+		t.Fatalf("readout status = %d, want %d", status, http.StatusOK)
+	}
+	want := map[string]restdtos.ReviewReadoutFindingStanding{
+		hash:         restdtos.ReviewReadoutFindingStandingCouldNotRead,
+		"blocking":   restdtos.ReviewReadoutFindingStandingBlocking,
+		"optional":   restdtos.ReviewReadoutFindingStandingOptional,
+		"suggestion": restdtos.ReviewReadoutFindingStandingSuggestion,
+		"resolved":   restdtos.ReviewReadoutFindingStandingResolved,
+	}
+	if len(readout.Findings) != len(want) {
+		t.Fatalf("readout lists %d findings, want %d", len(readout.Findings), len(want))
+	}
+	for _, f := range readout.Findings {
+		if f.Standing != want[f.IdentityHash] {
+			t.Errorf("finding %s: standing %q, want %q", f.IdentityHash, f.Standing, want[f.IdentityHash])
+		}
+		if f.IdentityHash == hash {
+			if f.CouldNotRead == nil || string(f.CouldNotRead.Kind) != "dependency_source" || f.CouldNotRead.Reference != "example.com/client@v1.4.0 &lt;pkg&gt;" {
+				t.Errorf("the readout's couldNotRead = %+v, want the stored kind and reference", f.CouldNotRead)
+			}
+		} else if f.CouldNotRead != nil {
+			t.Errorf("finding %s: couldNotRead = %+v, want none", f.IdentityHash, f.CouldNotRead)
+		}
+	}
+	if readout.LatestVerdict == nil || readout.LatestVerdict.Blockers == nil || len(*readout.LatestVerdict.Blockers) != 1 || (*readout.LatestVerdict.Blockers)[0].Input != "could_not_read" {
+		t.Errorf("latestVerdict blockers = %+v, want the one could_not_read blocker", readout.LatestVerdict)
+	}
+}
+
 // TestPostReviewVerdict_RebuttedReReportNotCounted proves a re-reported
 // finding a maintainer rebutted earlier stays rebutted (the upsert keeps
 // its status) and is not counted: the verdict is auto, its risk is the

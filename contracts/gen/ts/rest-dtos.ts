@@ -700,6 +700,26 @@ export interface PostedFinding {
    * §26.6's amendment: the pass of the review that produced this finding -- 'primary' (the primary reviewer, put through the first fact-check run) or 'counter_review' (an addition the counter-reviewer surfaced on its own, deep path only, which the first fact-check run never saw). Optional in the schema; a value that is present must be 'primary' or 'counter_review' (internal/domain/reviewpost.ValidateVerdictInput's ErrInvalidFindingSource), and 'counter_review' is refused off the deep path (ErrCounterReviewAdditionOffDeepPath). An absent source is admitted in one case only: from a turn whose own stored prompt predates the source instruction (it carries no 'source' entry in its finding object), on a payload that reports no additionsFactCheck, a field only the current prompt names. The verdict body follows the review prompt, which is rendered once, when the turn is created, and re-sent as stored, so such a turn posts its findings without the field; its finding is stored with no source recorded -- read as neither primary nor an addition, exactly like a finding last published before sources were recorded. From any other turn an absent source is refused with 400, like a garbled one. Self-reported: the server records it as the payload states it (review_findings.reported_source). A 'counter_review' finding is published as checked only when the server finds, in the turn's own sub-task trace, a fact-check sub-task that started after the counter-review and completed; otherwise it is published marked unverified and counted apart.
    */
   source?: string | null;
+  /**
+   * Technical plan 26.1 (a finding's standing): what this finding's claim rests on that the reviewer could not read. OPTIONAL: absent or null when the claim rests on nothing of the kind. Such a finding keeps its severity, leaves the author's count of blocking findings and holds the pull request for a person instead (the could_not_read blocker); the author cannot settle it with another push. A kind outside the server's closed list, a blank reference or one over 512 bytes is refused.
+   */
+  couldNotRead?: FindingCouldNotRead | null;
+}
+/**
+ * What a finding's claim rests on that the reviewer could not read (technical plan 26.1): its kind and a reference saying exactly what. Named for what was not read, never 'unverified'. Sent by the reviewer on a posted finding, and served back on the review readout's finding.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "FindingCouldNotRead".
+ */
+export interface FindingCouldNotRead {
+  /**
+   * What kind of thing was not read. An open enum: the server refuses a kind it does not list on a posted finding, and a later kind is added without a MAJOR, so a consumer shows a kind it does not know as it arrives.
+   */
+  kind: 'other_repository' | 'dependency_source' | 'runtime_setting' | 'external_service';
+  /**
+   * Exactly what was not read: a repository and path, a module and version, a setting's name, a service's address. Non-blank after trimming and at most 512 bytes, or the posted finding is refused; stored with placeholder tokens stripped and angle brackets escaped.
+   */
+  reference: string;
 }
 /**
  * §26.1's own additive extension (§26.1, 'review digest: verdict as merge readout'): the merge-readout's typed content -- 'what this PR does', architecture choices, and risks to the stack -- that fronts the rendered verdict, ahead of the pre-existing findings/coverage/docs-drift content (now collapsed into an appendix, internal/domain/reviewpost.RenderVerdictComment). Extended by §26.2 (§26.2, 'description adequacy + graduated remediation') with descriptionAdequacy/adequacyExplanation/proposedBody below, and by §26.3 (§26.3, light/deep review-depth triage) with a CONDITIONAL requirement on three more fields. REQUIRED on the request as a whole (unlike findings above): summary/descriptionAdequacy/adequacyExplanation within it are ALWAYS hard-required (internal/domain/reviewpost.ValidateVerdictInput); archDecisions/stackRisks/unverifiedLimits are requested on every review (the review-turn prompt asks the agent to fill them, internal/domain/review.RenderTurnPrompt) and are ADDITIONALLY hard-required -- rejected when empty/blank -- whenever this session's own review-depth routing decision (turns.review_depth, resolved server-side, never a field on this request body) is 'deep'. This JSON Schema cannot express that condition itself (review-depth lives on the turn, not on this payload) -- see ValidateVerdictInput's own doc comment (validate.go) for the exact, application-level enforced rule. proposedBody remains requested but never required, on every path.
@@ -1057,6 +1077,7 @@ export interface ShippableBlocker {
     | 'description_adequacy'
     | 'counter_review'
     | 'open_findings'
+    | 'could_not_read'
     | 'contested_points';
   /**
    * The input's value as the server took it: the reported risk for risk_level ('medium'), the state for tests_coverage, premise, description_adequacy and counter_review ('insufficient'; 'uncorroborated' for a counter-review the reviewer reported done that the server could not confirm from the turn's trace when the verdict was posted), the counts for open_findings ('1 high, 2 low', or 'unread' when they were not read), 'present' for contested_points, never the reviewer's text. Empty for an input that arrived unset, which keeps the class above auto as well.
@@ -1099,6 +1120,14 @@ export interface ReviewReadoutFinding {
    * §26.6's amendment: for a 'counter_review' finding, the server's resolution at its latest publication -- 'checked', 'not_run', 'not_found' or 'unconfirmed' (see ReviewReadoutVerdict.additionsCheck); null for any other finding. A 'counter_review' finding whose additionCheck is anything but 'checked' is unverified, and a client marks it so and counts it apart from the other findings.
    */
   additionCheck: string | null;
+  /**
+   * Technical plan 26.1: what this finding holds, as the server's one predicate decides it (the same answer the verdict's class, the decision inbox, the Merge click and the auto-merge worker read): 'blocking' holds the pull request for its author; 'could_not_read' holds it for a person; 'optional' (a low finding rated under the severity rubric and never rated higher) and 'suggestion' (a coverage finding rated low and never rated higher) hold nothing; 'resolved' is rebutted or a fix that reached the head. An open enum: a consumer shows a value it does not know as it arrives.
+   */
+  standing: 'blocking' | 'could_not_read' | 'optional' | 'suggestion' | 'resolved';
+  /**
+   * Technical plan 26.1: what the finding's claim rests on that the reviewer could not read, as its latest publication named it; absent or null when nothing.
+   */
+  couldNotRead?: FindingCouldNotRead | null;
 }
 /**
  * One prior verdict on this PR, summarized for the merge readout's own 'History' rail (§26.1 item 5) -- never the full ReviewReadoutVerdict shape, which only the latest verdict needs in full.
@@ -3150,6 +3179,10 @@ export interface DecisionInboxItem {
    * §26.6's amendment: count of still-open counter-review additions on this PR that the server could not count as checked -- shown apart from findings, never in it, as the posted comment, the readout and the Code review view count them. A display count: they block merge exactly like any other open finding (§26.5). Set whenever findings is, on any PR-shaped row; null or absent when findings is null, and on a row that is not a pull request.
    */
   unverifiedAdditions?: number | null;
+  /**
+   * Technical plan 26.1: count of still-open findings on this PR whose claim rests on what the reviewer could not read. They are not in findings (the author's count): each holds the pull request for a person, through the verdict's could_not_read blocker. Optional; set when findings is, null when the count could not be determined.
+   */
+  couldNotReadFindings?: number | null;
   /**
    * True for a handoff-labeled PR (§14.4) riding kind=awaiting_approval instead of an ordinary code-review kind. Set (to true or false) for any PR-shaped row -- see ciGreen's own description; this is the field a client checks to tell a handoff PR apart from a plan awaiting approval within the SAME kind=awaiting_approval bucket.
    */
