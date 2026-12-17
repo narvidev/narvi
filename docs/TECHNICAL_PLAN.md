@@ -2801,8 +2801,18 @@ follow-up, the lower of its prompt's and the reminded review's, 0 when either is
 whether that publication rated the finding above low under the rubric (migration `000204`). From
 then on a low finding published under the rubric and never rated higher under it is optional,
 whatever its kind; a row stored before reads version 0 and keeps blocking until it is published
-again. A down and an up of `000204` resets both columns, and with them the sticky flag. Nothing yet
-produces a could-not-read finding. The decisions are recorded in `docs/DECISIONS.md`.
+again. A down and an up of `000204` resets both columns, and with them the sticky flag. PR 3 gives the field its producer: a posted finding may carry
+`couldNotRead` (`kind`, one of `other_repository`, `dependency_source`, `runtime_setting`,
+`external_service`, and a `reference`, non-blank and at most 512 bytes, hardened on write like a
+why-line), refused otherwise by `ValidateFindingInput`; it follows the finding's latest
+publication in `review_findings.could_not_read_kind` and `could_not_read_reference` (migration
+`000205`, both set or both NULL). The rubric becomes version 2, adding rule 7 (keep such a claim's
+severity and name what was not read, never lower or drop it) and leaving such findings out of
+`riskLevel`; a prompt stored under version 1 still reads back as version 1. The review readout
+serves each finding's `standing` and `couldNotRead`, the decision inbox row `couldNotReadFindings`,
+and a live comment counts a carried-over could-not-read finding only shadow reviews recorded on a
+line of its own that says a person decides it (contracts 1.53.0). The decisions are recorded in
+`docs/DECISIONS.md`.
 
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the
 blockers.** Item 1's header is complete only on the posted comment. The why-line
