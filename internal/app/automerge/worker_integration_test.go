@@ -730,6 +730,53 @@ func TestPumpOnce_Armed_MergesEligibleCandidate(t *testing.T) {
 	}
 }
 
+// TestPumpOnce_Armed_CoverageOnlyFindingsMerge proves the unattended path
+// reads the same count as the inbox and the Merge click (§26.1): an armed
+// repository's otherwise eligible candidate whose only open findings are
+// coverage findings -- a high one, and an unverified counter-review one --
+// merges, since a test gap alone never holds a pull request.
+func TestPumpOnce_Armed_CoverageOnlyFindingsMerge(t *testing.T) {
+	rig := newAutomergeTestRig(t)
+	ctx := context.Background()
+	const repoFullName = "acme/automerge-coverage-only"
+
+	htmlURL := rig.seedEligiblePR(ctx, t, repoFullName, 5, "sha-5")
+	if _, err := rig.repoSettings.UpsertAutoMergeToggle(ctx, repoFullName, true); err != nil {
+		t.Fatalf("upsert auto-approval settings: %v", err)
+	}
+	coverage, source, check := "coverage", "counter_review", "not_found"
+	for _, hash := range []string{"coverage-high", "coverage-unverified"} {
+		params := sqlcgen.UpsertReviewFindingParams{
+			RepoFullName: repoFullName, PrNumber: 5, IdentityHash: hash, SentinelKind: &coverage,
+			Severity: "high", FilePath: "internal/foo_test.go", Description: "a test that may help " + hash,
+		}
+		if hash == "coverage-unverified" {
+			params.ReportedSource, params.AdditionCheck = &source, &check
+		}
+		if _, err := narvipg.NewReviewFindingStore(rig.pool).Upsert(ctx, params); err != nil {
+			t.Fatalf("seed %s: %v", hash, err)
+		}
+	}
+
+	sc := &fakeAutoMergeSourceControl{
+		prsByKey: map[string]ports.OpenPR{
+			repoFullName + "#5": {
+				Owner: "acme", Repo: "automerge-coverage-only", Number: 5, HTMLURL: htmlURL,
+				HeadSHA: "sha-5", BaseRef: testEligibleBaseRef, BaseSHA: testEligibleBaseSHA, CIConclusion: ports.CIConclusionSuccess,
+			},
+		},
+		mergeSHA: "merged-commit-sha",
+	}
+	worker := rig.newWorker(t, sc)
+
+	if err := worker.PumpOnce(ctx, time.Now()); err != nil {
+		t.Fatalf("PumpOnce() error = %v, want nil", err)
+	}
+	if got := sc.mergeCallCount(); got != 1 {
+		t.Fatalf("MergePR call count = %d, want 1: coverage findings hold nothing", got)
+	}
+}
+
 // TestPumpOnce_Armed_AcceptanceNeverHonored_DiffTooLarge_NeverMerges pins
 // finding F4 (adversarial review) directly: the unattended auto-merge
 // worker must NEVER consult review_verdict_acceptances at all, even for

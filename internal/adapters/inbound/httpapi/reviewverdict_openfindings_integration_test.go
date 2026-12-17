@@ -216,6 +216,61 @@ func TestPostReviewVerdict_CarriedOverOpenFindingRaisesClass(t *testing.T) {
 	}
 }
 
+// TestPostReviewVerdict_CoverageOnlyVerdictIsAuto is the coverage half of
+// the severity rubric at the endpoint (§26.1): a verdict rated low with
+// testsCoverage insufficient whose only findings are coverage findings --
+// one it reports at high, one an earlier verdict left open -- is auto, its
+// risk stays low (so no REQUEST_CHANGES even with blockOnHighRisk on), the
+// reported one is marked as a test that may help and the carried-over one
+// is not listed as still open: a test gap alone never holds a pull request.
+func TestPostReviewVerdict_CoverageOnlyVerdictIsAuto(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	const prNumber = 2341
+	repoFullName := "acme/coverage-only"
+	session := setupReviewSessionWithSandbox(ctx, t, rig, repoFullName, prNumber)
+	if _, err := rig.repoSettings.Upsert(ctx, repoFullName, true, false); err != nil {
+		t.Fatalf("upsert repo settings (blockOnHighRisk on): %v", err)
+	}
+	coverage := string(reviewpost.SentinelKindCoverage)
+	coverageKind := reviewpost.SentinelKindCoverage
+	if _, err := narvipg.NewReviewFindingStore(rig.pool).Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
+		RepoFullName: repoFullName, PrNumber: prNumber,
+		IdentityHash: reviewpost.ComputeFindingIdentity(&coverageKind, "internal/cache/cache_test.go", "A test that evicts under load would show the bound."),
+		SentinelKind: &coverage, Severity: "medium", FilePath: "internal/cache/cache_test.go", Description: "A test that evicts under load would show the bound.",
+		LiveReported: true,
+	}); err != nil {
+		t.Fatalf("seed an earlier verdict's open coverage finding: %v", err)
+	}
+	seedHeadTurn(ctx, t, rig, session.ID, "sha-coverage-only", autoapproval.CurrentPolicyVersion)
+
+	finding := `{"sentinelKind": "coverage", "severity": "high", "filePath": "internal/retry/retry_test.go", "description": "No test drives the retry bound.", "source": "primary"}`
+	body := strings.Replace(openFindingsVerdictJSON("low", "["+finding+"]", ""), `"testsCoverage": "adequate"`, `"testsCoverage": "insufficient"`, 1)
+	status, resp := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", testDispatchMessageID, body)
+	if status != http.StatusCreated {
+		t.Fatalf("status = %d, want %d", status, http.StatusCreated)
+	}
+	if resp.Shippable != restdtos.PostReviewVerdictResponseShippableAuto || resp.SyncedLabel != reviewpost.LabelLowRisk || resp.FormalReviewEvent != restdtos.PostReviewVerdictResponseFormalReviewEventCOMMENT {
+		t.Errorf("Shippable = %q, SyncedLabel = %q, FormalReviewEvent = %q; want auto, %q, COMMENT", resp.Shippable, resp.SyncedLabel, resp.FormalReviewEvent, reviewpost.LabelLowRisk)
+	}
+	payload := verdictOutboxPayload(ctx, t, rig, session.ID)
+	for _, want := range []string{
+		"- **Shippable**: auto (server-computed)\n\n",
+		"- **Test coverage**: insufficient\n",
+		"- [coverage/high] `internal/retry/retry_test.go`: No test drives the retry bound. _(a test that may help; not counted)_\n",
+	} {
+		if !strings.Contains(payload.Body, want) {
+			t.Errorf("posted body missing %q:\n%s", want, payload.Body)
+		}
+	}
+	if strings.Contains(payload.Body, "Still open from earlier reviews") {
+		t.Errorf("a carried-over coverage finding was listed as still open:\n%s", payload.Body)
+	}
+	if risk, _, shippable, _ := latestVerdictRisks(ctx, t, rig, repoFullName, prNumber); risk != "low" || shippable != "auto" {
+		t.Errorf("review_verdicts row = risk_level %q, shippable %q; want low, auto", risk, shippable)
+	}
+}
+
 // TestPostReviewVerdict_RebuttedReReportNotCounted proves a re-reported
 // finding a maintainer rebutted earlier stays rebutted (the upsert keeps
 // its status) and is not counted: the verdict is auto, its risk is the

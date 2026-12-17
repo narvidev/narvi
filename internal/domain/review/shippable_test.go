@@ -66,7 +66,9 @@ func TestShippableRank_TotalOrder(t *testing.T) {
 	}{
 		// needs_human (from the coverage floor) beats auto (from a clean
 		// baseline and a clean premise floor).
-		{"coverage floor beats a clean baseline and clean premise", review.RiskLevelLow, review.TestsCoverageStateInsufficient, review.PremiseStateOK, review.ShippableNeedsHuman},
+		{"a coverage state nobody assessed beats a clean baseline and clean premise", review.RiskLevelLow, review.TestsCoverageState(""), review.PremiseStateOK, review.ShippableNeedsHuman},
+		// §26.1: a coverage gap alone no longer raises the class.
+		{"insufficient coverage beside a clean baseline and premise: auto", review.RiskLevelLow, review.TestsCoverageStateInsufficient, review.PremiseStateOK, review.ShippableAuto},
 		// block (from the premise floor) beats auto from everything else.
 		{"premise floor beats a clean baseline and clean coverage", review.RiskLevelLow, review.TestsCoverageStateAdequate, review.PremiseStateNotAPR, review.ShippableBlock},
 		// block (from the premise floor) beats needs_human (from the risk
@@ -491,10 +493,16 @@ func TestComputeShippable_NamesItsBlockers(t *testing.T) {
 			wantBlockers: []review.Blocker{{Input: review.ShippableInputRiskLevel, Value: "medium", Level: review.ShippableNeedsHuman}},
 		},
 		{
-			name: "a verdict floored by a coverage gap names the coverage gap",
-			risk: review.RiskLevelLow, coverage: review.TestsCoverageStateInsufficient, premise: review.PremiseStateOK, adequacy: review.DescriptionAdequacyOK, counterReview: review.CounterReviewDone,
+			name: "a verdict floored by an unassessed coverage state names it",
+			risk: review.RiskLevelLow, coverage: review.TestsCoverageState(""), premise: review.PremiseStateOK, adequacy: review.DescriptionAdequacyOK, counterReview: review.CounterReviewDone,
 			wantClass:    review.ShippableNeedsHuman,
-			wantBlockers: []review.Blocker{{Input: review.ShippableInputTestsCoverage, Value: "insufficient", Level: review.ShippableNeedsHuman}},
+			wantBlockers: []review.Blocker{{Input: review.ShippableInputTestsCoverage, Value: "", Level: review.ShippableNeedsHuman}},
+		},
+		{
+			name: "a coverage gap alone names nothing: auto",
+			risk: review.RiskLevelLow, coverage: review.TestsCoverageStateInsufficient, premise: review.PremiseStateOK, adequacy: review.DescriptionAdequacyOK, counterReview: review.CounterReviewDone,
+			wantClass:    review.ShippableAuto,
+			wantBlockers: nil,
 		},
 		{
 			name: "an auto verdict names none",
@@ -559,10 +567,11 @@ func TestComputeShippable_NamesItsBlockers(t *testing.T) {
 // TestComputeShippable_EveryRaisingInputIsABlocker is the property that
 // makes a floor unable to raise the class without being named, checked
 // over the risk baseline and every floor ComputeShippable composes: every
-// value under test of each of the seven inputs (the legal ones, the zero
-// value and an unrecognized one; for the open findings, nothing open, each
-// tier, a count not read and a negative count) crossed with every other,
-// 5^5 * 5 * 4 = 62500 combinations. For each one, the expected level of each input on its own
+// value under test of each of the eight inputs (the legal ones, the zero
+// value and an unrecognized one; for the open findings, which give both
+// the open-findings and the could-not-read inputs, nothing open, each tier
+// of each count, a count not read and a negative tier in either count)
+// crossed with every other, 5^5 * 8 * 4 = 100000 combinations. For each one, the expected level of each input on its own
 // comes from the exported floor functions and this file's own risk mirror,
 // never from ComputeShippable, and is confirmed against ComputeShippable
 // with every other input clean. Then:
@@ -589,6 +598,9 @@ func TestComputeShippable_EveryRaisingInputIsABlocker(t *testing.T) {
 		{Known: true, High: 1, Medium: 2},
 		{},
 		{Known: true, Medium: -1},
+		{Known: true, CouldNotRead: review.SeverityCounts{High: 1}},
+		{Known: true, Low: 2, CouldNotRead: review.SeverityCounts{Medium: 1, Low: 1}},
+		{Known: true, CouldNotRead: review.SeverityCounts{Low: -1}},
 	}
 	contestedValues := []review.ContestedPoints{review.ContestedPointsNone, review.ContestedPointsPresent, "", "bogus"}
 
@@ -625,14 +637,20 @@ func TestComputeShippable_EveryRaisingInputIsABlocker(t *testing.T) {
 									{review.ShippableInputPremise, string(p), review.PremiseFloor(p), review.ComputeShippable(cleanRisk, cleanCoverage, p, cleanAdequacy, cleanCounterReview, cleanFindings, cleanContested).Class()},
 									{review.ShippableInputDescriptionAdequacy, string(d), review.AdequacyFloor(d), review.ComputeShippable(cleanRisk, cleanCoverage, cleanPremise, d, cleanCounterReview, cleanFindings, cleanContested).Class()},
 									{review.ShippableInputCounterReview, string(cr), review.CounterReviewFloor(cr), review.ComputeShippable(cleanRisk, cleanCoverage, cleanPremise, cleanAdequacy, cr, cleanFindings, cleanContested).Class()},
-									{review.ShippableInputOpenFindings, openFindingsValue(of), openFindingsLevel(of), review.ComputeShippable(cleanRisk, cleanCoverage, cleanPremise, cleanAdequacy, cleanCounterReview, of, cleanContested).Class()},
+									// The open-findings count gives two inputs; their
+									// class on their own is checked together below.
+									{review.ShippableInputOpenFindings, openFindingsValue(of), openFindingsLevel(of), ""},
+									{review.ShippableInputCouldNotRead, couldNotReadValue(of), couldNotReadLevel(of), ""},
 									{review.ShippableInputContestedPoints, string(cp), contestedPointsLevel(cp), review.ComputeShippable(cleanRisk, cleanCoverage, cleanPremise, cleanAdequacy, cleanCounterReview, cleanFindings, cp).Class()},
 								}
 
 								var wantBlockers []review.Blocker
 								levels := make([]review.Shippable, 0, len(inputs))
+								if alone, want := review.ComputeShippable(cleanRisk, cleanCoverage, cleanPremise, cleanAdequacy, cleanCounterReview, of, cleanContested).Class(), composeExpected(openFindingsLevel(of), couldNotReadLevel(of)); alone != want {
+									t.Errorf("%s: the open findings on their own compute %q, want %q", name, alone, want)
+								}
 								for _, in := range inputs {
-									if in.alone != in.level {
+									if in.alone != "" && in.alone != in.level {
 										t.Errorf("%s: %s on its own computes %q, want its own level %q", name, in.input, in.alone, in.level)
 									}
 									levels = append(levels, in.level)
@@ -659,8 +677,8 @@ func TestComputeShippable_EveryRaisingInputIsABlocker(t *testing.T) {
 			}
 		}
 	}
-	if combinations != 62500 {
-		t.Fatalf("checked %d combinations, want 62500", combinations)
+	if combinations != 100000 {
+		t.Fatalf("checked %d combinations, want 100000", combinations)
 	}
 }
 
@@ -724,17 +742,45 @@ var (
 // (§26.1): nothing open is auto; any open finding, a count not read and
 // a negative count are needs_human -- never block, whatever the severity.
 func openFindingsLevel(f review.OpenFindings) review.Shippable {
-	if f.Known && f.High == 0 && f.Medium == 0 && f.Low == 0 {
+	if openFindingsRead(f) && f.High == 0 && f.Medium == 0 && f.Low == 0 {
 		return review.ShippableAuto
 	}
 	return review.ShippableNeedsHuman
+}
+
+// openFindingsRead is this test's own mirror of a count that was read:
+// Known, and no tier of either count negative.
+func openFindingsRead(f review.OpenFindings) bool {
+	c := f.CouldNotRead
+	return f.Known && f.High >= 0 && f.Medium >= 0 && f.Low >= 0 && c.High >= 0 && c.Medium >= 0 && c.Low >= 0
+}
+
+// couldNotReadLevel is this test's own mirror of the could-not-read
+// floor: needs_human when the count was read and any finding rests on what
+// the reviewer could not read; auto otherwise, a count not read included,
+// since the open-findings input already names that read.
+func couldNotReadLevel(f review.OpenFindings) review.Shippable {
+	c := f.CouldNotRead
+	if openFindingsRead(f) && c.High+c.Medium+c.Low > 0 {
+		return review.ShippableNeedsHuman
+	}
+	return review.ShippableAuto
+}
+
+// couldNotReadValue is this test's own mirror of the could-not-read
+// blocker's value, in openFindingsValue's format.
+func couldNotReadValue(f review.OpenFindings) string {
+	if !openFindingsRead(f) {
+		return "unread"
+	}
+	return openFindingsValue(review.OpenFindings{Known: true, High: f.CouldNotRead.High, Medium: f.CouldNotRead.Medium, Low: f.CouldNotRead.Low})
 }
 
 // openFindingsValue is this test's own mirror of the value an
 // open-findings blocker carries: the non-zero tiers, highest first, or
 // "unread" for a count not read or negative, "none" when nothing is open.
 func openFindingsValue(f review.OpenFindings) string {
-	if !f.Known || f.High < 0 || f.Medium < 0 || f.Low < 0 {
+	if !openFindingsRead(f) {
 		return "unread"
 	}
 	var parts []string
@@ -896,5 +942,76 @@ func TestShippableAssessment_ZeroValueRiskIsEmpty(t *testing.T) {
 	var a review.ShippableAssessment
 	if got := a.Risk(); got != "" {
 		t.Errorf("zero-value ShippableAssessment.Risk() = %q, want empty", got)
+	}
+}
+
+// TestComputeShippable_CouldNotReadIsItsOwnBlocker pins the could-not-read
+// input (§26.1) with every other input clean: a finding resting on what
+// the reviewer could not read forces needs_human, never block, names itself
+// with its counts apart from the open findings, and never raises the
+// verdict's risk, whatever its severity (a raised risk would give
+// REQUEST_CHANGES under blockOnHighRisk, a demand on the author); a count
+// not read is named once, by the open findings.
+func TestComputeShippable_CouldNotReadIsItsOwnBlocker(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		findings     review.OpenFindings
+		wantClass    review.Shippable
+		wantBlockers []review.Blocker
+		wantRisk     review.RiskLevel
+	}{
+		{
+			name:      "nothing open",
+			findings:  review.OpenFindings{Known: true},
+			wantClass: review.ShippableAuto, wantRisk: review.RiskLevelLow,
+		},
+		{
+			name:         "one high resting on what was not read: needs_human, risk not raised",
+			findings:     review.OpenFindings{Known: true, CouldNotRead: review.SeverityCounts{High: 1}},
+			wantClass:    review.ShippableNeedsHuman,
+			wantBlockers: []review.Blocker{{Input: review.ShippableInputCouldNotRead, Value: "1 high", Level: review.ShippableNeedsHuman}},
+			wantRisk:     review.RiskLevelLow,
+		},
+		{
+			name:      "beside a blocking medium: both named, the risk raised by the blocking one alone",
+			findings:  review.OpenFindings{Known: true, Medium: 1, CouldNotRead: review.SeverityCounts{High: 2, Low: 1}},
+			wantClass: review.ShippableNeedsHuman,
+			wantBlockers: []review.Blocker{
+				{Input: review.ShippableInputOpenFindings, Value: "1 medium", Level: review.ShippableNeedsHuman},
+				{Input: review.ShippableInputCouldNotRead, Value: "2 high, 1 low", Level: review.ShippableNeedsHuman},
+			},
+			wantRisk: review.RiskLevelMedium,
+		},
+		{
+			name:         "a count not read is named once",
+			findings:     review.OpenFindings{},
+			wantClass:    review.ShippableNeedsHuman,
+			wantBlockers: []review.Blocker{{Input: review.ShippableInputOpenFindings, Value: "unread", Level: review.ShippableNeedsHuman}},
+			wantRisk:     review.RiskLevelHigh,
+		},
+		{
+			name:         "a negative could-not-read tier is a count not read",
+			findings:     review.OpenFindings{Known: true, CouldNotRead: review.SeverityCounts{Medium: -1}},
+			wantClass:    review.ShippableNeedsHuman,
+			wantBlockers: []review.Blocker{{Input: review.ShippableInputOpenFindings, Value: "unread", Level: review.ShippableNeedsHuman}},
+			wantRisk:     review.RiskLevelHigh,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := review.ComputeShippable(review.RiskLevelLow, review.TestsCoverageStateAdequate, review.PremiseStateOK, review.DescriptionAdequacyOK, review.CounterReviewDone, tc.findings, review.ContestedPointsNone)
+			if got.Class() != tc.wantClass {
+				t.Errorf("Class() = %q, want %q", got.Class(), tc.wantClass)
+			}
+			if blockers := got.Blockers(); !reflect.DeepEqual(blockers, tc.wantBlockers) {
+				t.Errorf("Blockers() = %+v, want %+v", blockers, tc.wantBlockers)
+			}
+			if got.Risk() != tc.wantRisk {
+				t.Errorf("Risk() = %q, want %q", got.Risk(), tc.wantRisk)
+			}
+		})
 	}
 }

@@ -1,0 +1,122 @@
+package reviewpost_test
+
+import (
+	"testing"
+
+	"github.com/narvidev/narvi/internal/domain/review"
+	"github.com/narvidev/narvi/internal/domain/reviewpost"
+)
+
+// TestStanding is the one table for what a stored finding holds (§26.1):
+// every status crossed with its kind, whether it names what the
+// reviewer could not read, every severity, the rubric version of its latest
+// publication and whether a rubric-rated publication ever gave it medium or
+// high. The precedence is resolved, suggestion, could-not-read, optional,
+// blocking.
+func TestStanding(t *testing.T) {
+	t.Parallel()
+
+	coverage := reviewpost.SentinelKindCoverage
+	docsDrift := reviewpost.SentinelKindDocsDrift
+	notRead := &reviewpost.CouldNotRead{Kind: reviewpost.CouldNotReadRuntimeSetting, Reference: "RETRY_LIMIT"}
+
+	statuses := []struct {
+		status reviewpost.FindingStatus
+		open   bool
+	}{
+		{reviewpost.FindingStatusOpen, true},
+		{reviewpost.FindingStatusFixRecorded, true},
+		{reviewpost.FindingStatusRebutted, false},
+		{reviewpost.FindingStatusFixPending, false},
+		{reviewpost.FindingStatusFixOpen, false},
+		{reviewpost.FindingStatusFixMerged, false},
+		{reviewpost.FindingStatusFixApplied, false},
+		{"bogus", false},
+	}
+	kinds := []struct {
+		name string
+		kind *reviewpost.SentinelKind
+	}{{"ordinary", nil}, {"coverage", &coverage}, {"docs_drift", &docsDrift}}
+	severities := []review.RiskLevel{review.RiskLevelLow, review.RiskLevelMedium, review.RiskLevelHigh, "", "critical"}
+
+	for _, st := range statuses {
+		for _, k := range kinds {
+			for _, field := range []*reviewpost.CouldNotRead{nil, notRead} {
+				for _, sev := range severities {
+					for _, rubric := range []int{0, 1, 2} {
+						for _, sticky := range []bool{false, true} {
+							f := reviewpost.StoredFinding{
+								Finding:        reviewpost.Finding{IdentityHash: "h", SentinelKind: k.kind, Severity: sev, FilePath: "a.go", Description: "d", CouldNotRead: field},
+								Status:         st.status,
+								SeverityRubric: rubric,
+								RubricBlocking: sticky,
+							}
+							var want reviewpost.Standing
+							switch {
+							case !st.open:
+								want = reviewpost.StandingResolved
+							case k.kind != nil && *k.kind == coverage:
+								want = reviewpost.StandingSuggestion
+							case field != nil:
+								want = reviewpost.StandingCouldNotRead
+							case sev == review.RiskLevelLow && rubric >= 1 && !sticky:
+								want = reviewpost.StandingOptional
+							default:
+								want = reviewpost.StandingBlocking
+							}
+							if got := f.Standing(); got != want {
+								t.Errorf("status %q, %s, could-not-read %v, severity %q, rubric %d, sticky %v: Standing() = %q, want %q",
+									st.status, k.name, field != nil, sev, rubric, sticky, got, want)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestStanding_Precedence names, one by one, the cases the precedence
+// decides and that a reordering would get wrong.
+func TestStanding_Precedence(t *testing.T) {
+	t.Parallel()
+
+	coverage := reviewpost.SentinelKindCoverage
+	notRead := &reviewpost.CouldNotRead{Kind: reviewpost.CouldNotReadOtherRepository, Reference: "acme/lib:pkg/retry.go"}
+	tests := []struct {
+		name string
+		f    reviewpost.StoredFinding
+		want reviewpost.Standing
+	}{
+		{"a rebutted coverage finding is resolved, not a suggestion",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelLow}, Status: reviewpost.FindingStatusRebutted}, reviewpost.StandingResolved},
+		{"a rebutted finding naming what was not read is resolved",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{Severity: review.RiskLevelHigh, CouldNotRead: notRead}, Status: reviewpost.FindingStatusRebutted}, reviewpost.StandingResolved},
+		{"a coverage finding naming what was not read is still a suggestion",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelHigh, CouldNotRead: notRead}, Status: reviewpost.FindingStatusOpen}, reviewpost.StandingSuggestion},
+		{"a high coverage finding is a suggestion, whatever its severity",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelHigh}, Status: reviewpost.FindingStatusOpen}, reviewpost.StandingSuggestion},
+		{"a rubric-rated low naming what was not read holds for a person",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{Severity: review.RiskLevelLow, CouldNotRead: notRead}, Status: reviewpost.FindingStatusOpen, SeverityRubric: 1}, reviewpost.StandingCouldNotRead},
+		{"a low rated before the rubric keeps blocking",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{Severity: review.RiskLevelLow}, Status: reviewpost.FindingStatusOpen}, reviewpost.StandingBlocking},
+		{"a rubric-rated low is optional",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{Severity: review.RiskLevelLow}, Status: reviewpost.FindingStatusOpen, SeverityRubric: 1}, reviewpost.StandingOptional},
+		{"a rubric-rated low once rated medium or high keeps blocking",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{Severity: review.RiskLevelLow}, Status: reviewpost.FindingStatusOpen, SeverityRubric: 1, RubricBlocking: true}, reviewpost.StandingBlocking},
+		{"a fix recorded and not reached on a rubric-rated low is optional",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{Severity: review.RiskLevelLow}, Status: reviewpost.FindingStatusFixRecorded, SeverityRubric: 1}, reviewpost.StandingOptional},
+		{"a rubric-rated medium blocks",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{Severity: review.RiskLevelMedium}, Status: reviewpost.FindingStatusOpen, SeverityRubric: 1}, reviewpost.StandingBlocking},
+		{"an unrecognized severity blocks, rubric or not",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{Severity: "LOW"}, Status: reviewpost.FindingStatusOpen, SeverityRubric: 1}, reviewpost.StandingBlocking},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tc.f.Standing(); got != tc.want {
+				t.Errorf("Standing() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

@@ -465,15 +465,26 @@ func computeEligibleCases() []computeEligibleCase {
 			wantReason:   autoapproval.ReasonNotShippableAuto,
 		},
 		{
-			name: "the coverage floor alone (insufficient) prevents shippable=auto",
+			name: "the coverage floor alone (a state nobody assessed) prevents shippable=auto",
 			in: withVerdict(cleanInput(), func(v review.Verdict) review.Verdict {
-				v.TestsCoverage = review.TestsCoverageStateInsufficient
+				v.TestsCoverage = review.TestsCoverageState("")
 				v.Shippable = review.ComputeShippable(v.RiskLevel, v.TestsCoverage, v.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 				return v
 			}),
 			cfg:          cfg,
 			wantEligible: false,
 			wantReason:   autoapproval.ReasonNotShippableAuto,
+		},
+		{
+			name: "a coverage gap alone (insufficient) no longer prevents shippable=auto",
+			in: withVerdict(cleanInput(), func(v review.Verdict) review.Verdict {
+				v.TestsCoverage = review.TestsCoverageStateInsufficient
+				v.Shippable = review.ComputeShippable(v.RiskLevel, v.TestsCoverage, v.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
+				return v
+			}),
+			cfg:          cfg,
+			wantEligible: true,
+			wantReason:   "",
 		},
 		{
 			name: "the premise floor alone (questionable) prevents shippable=auto",

@@ -91,7 +91,7 @@ var stepRefPins = []stepRefPin{
 	{"docs/DECISIONS.md", "108", "mode B: index & retrieval — **routed out**"},
 	{"docs/DECISIONS.md", "141", "the broken-contract backstop (PRs 1-3 of 3 shipped: the backstop and the one reminder for the verdict contract, the narrowed request's answer; a workflow step that requires an outcome report, with the same one reminder; the canvas toggle that sets it) (shipped)"},
 	{"docs/DECISIONS.md", "233", "a verdict's class, its risk label and its formal review follow its own findings (PRs 1-2 of 2 shipped: the class, the risk and its label, and the formal review derived from the open findings, with the recorded policy version the older of the dispatch stamp and the binary's; the policy version bumped to 2, so a verdict recorded before is not eligible) (shipped)"},
-	{"docs/DECISIONS.md", "234", "what a finding's severity means"},
+	{"docs/DECISIONS.md", "234", "what a finding's severity means (PR 1 of 4 shipped: one predicate, `reviewpost.StoredFinding.Standing`, decides what each finding holds for the class, the inbox, the Merge click and the auto-merge worker, so coverage findings leave the author's count and `testsCoverage: insufficient` no longer raises the class; a finding resting on what the reviewer could not read raises its own `could_not_read` input, with no producer yet; the policy version bumped to 3. The rubric, its recorded version and with it low as optional, the typed field and the web follow; the decisions are in docs/DECISIONS.md)"},
 	{"docs/DECISIONS.md", "142", "base-branch gate, retarget lane, write-time refusals"},
 	{"docs/DECISIONS.md", "143", "outcome reporting and the structural cycle guard"},
 	{"docs/DECISIONS.md", "152", "no un-entitlement, ever"},

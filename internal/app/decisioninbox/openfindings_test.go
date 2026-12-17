@@ -56,6 +56,15 @@ func TestOpenFindingCounts(t *testing.T) {
 			wantBlocking: 1, wantUnverified: 1, wantDisplayed: 0,
 		},
 		{
+			name: "coverage findings count nowhere, an unverified one included, so nothing is shown below zero",
+			rows: []sqlcgen.ReviewFinding{
+				{Status: "open", Severity: "high", SentinelKind: str("coverage")},
+				{Status: "open", Severity: "medium", SentinelKind: str("coverage"), ReportedSource: str("counter_review"), AdditionCheck: str("not_found")},
+				finding("open", str("primary"), nil),
+			},
+			wantBlocking: 1, wantUnverified: 0, wantDisplayed: 1,
+		},
+		{
 			name: "a resolved finding counts nowhere, an unverified addition included",
 			rows: []sqlcgen.ReviewFinding{
 				finding("rebutted", str("counter_review"), str("not_found")),
@@ -76,9 +85,11 @@ func TestOpenFindingCounts(t *testing.T) {
 }
 
 // TestOpenFindingCounts_EverySeverityBlocks proves the inbox's merge gate
-// counts an open finding of every severity, an unrecognized one included:
-// severity decides the class's risk label, never whether a finding blocks
-// (§26.1, docs/DECISIONS.md).
+// counts an open finding of every severity, an unrecognized one included,
+// when it was rated before the severity rubric -- as every row the store
+// holds is until the rubric version is recorded: severity decides the
+// class's risk label, never whether such a finding blocks (§26.1,
+// docs/DECISIONS.md).
 func TestOpenFindingCounts_EverySeverityBlocks(t *testing.T) {
 	for _, severity := range []string{"low", "medium", "high", "", "critical"} {
 		rows := []sqlcgen.ReviewFinding{{Status: "open", Severity: severity}, {Status: "fix_recorded", Severity: severity}}
