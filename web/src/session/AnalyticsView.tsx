@@ -116,7 +116,7 @@ function NotAvailableTile({ label, detail }: { label: string; detail?: string })
   return (
     <div className="tile">
       <span className="tl">{label}</span>
-      <span className="big" style={{ color: 'var(--faint)', fontSize: 15 }}>
+      <span className="big" style={{ color: 'var(--muted)', fontSize: 15 }}>
         {detail ?? 'not available yet'}
       </span>
     </div>
@@ -174,13 +174,13 @@ export function FindingOutcomesChart({ data }: { data: ReviewAnalytics }) {
         <>
           <div className="outcomebar" role="img" aria-label="Finding outcome distribution">
             {outcomes.map((o) => (
-              <i key={o.status} style={{ width: `${(o.count / Math.max(1, totalOutcomes)) * 100}%`, background: 'var(--accent)' }} title={`${STATUS_LABEL[o.status] ?? o.status} · ${o.count}`} />
+              <i key={o.status} style={{ width: `${(o.count / Math.max(1, totalOutcomes)) * 100}%`, background: 'var(--muted)' }} title={`${STATUS_LABEL[o.status] ?? o.status} · ${o.count}`} />
             ))}
           </div>
           <div className="olabels">
             {outcomes.map((o) => (
               <span key={o.status}>
-                <i style={{ background: 'var(--accent)' }} />
+                <i style={{ background: 'var(--muted)' }} />
                 {STATUS_LABEL[o.status] ?? o.status} {o.count}
               </span>
             ))}
@@ -220,7 +220,7 @@ function ReviewRiskSection({ owner, repo }: { owner: string; repo: string }) {
     retry: false,
   })
 
-  if (!enabled) return <p style={{ color: 'var(--faint)', fontSize: 'var(--text-sm)' }}>Enter a repo above to load its review-risk analytics.</p>
+  if (!enabled) return <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>Enter a repo above to load its review-risk analytics.</p>
   if (query.isPending) return <p className="rail-empty">Loading…</p>
   if (query.isError && query.error instanceof ApiError && query.error.status === 404) return <p className="notavailable">Repo not known to this deployment yet.</p>
   if (query.isError) return <p className="rail-empty">Couldn't load review analytics.</p>
@@ -268,7 +268,7 @@ function ReviewRiskSection({ owner, repo }: { owner: string; repo: string }) {
         <h4>Top risk drivers</h4>
         <p className="ch">the top-risk-driver breakdown</p>
         {!data.topRiskDriversComputed && <p className="notavailable">Not available yet -- no review verdicts posted for this repo in the analytics window.</p>}
-        {data.topRiskDriversComputed && data.topRiskDrivers && data.topRiskDrivers.length === 0 && <p style={{ color: 'var(--faint)', fontSize: 'var(--text-sm)' }}>Verdicts exist, but none tagged a risk driver.</p>}
+        {data.topRiskDriversComputed && data.topRiskDrivers && data.topRiskDrivers.length === 0 && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>Verdicts exist, but none tagged a risk driver.</p>}
         {data.topRiskDriversComputed && data.topRiskDrivers && data.topRiskDrivers.length > 0 && (
           <div className="hbars">
             {data.topRiskDrivers.map((d) => (
@@ -321,7 +321,7 @@ function DigestScopeSection({ owner, repo }: { owner: string; repo: string }) {
         Sent daily on a fixed schedule. The recipients below are derived from which channels threaded a review session for this repository in the last {lookbackDaysLabel(data.lookbackDays)}; they are not configurable
         (§21.3).
       </p>
-      {data.slackChannelIds.length === 0 && data.linearOrganizationIds.length === 0 && <p style={{ color: 'var(--faint)', fontSize: 'var(--text-sm)' }}>No Slack channel or Linear organization has threaded a review session for this repository recently, so nothing is in scope to receive its digest.</p>}
+      {data.slackChannelIds.length === 0 && data.linearOrganizationIds.length === 0 && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>No Slack channel or Linear organization has threaded a review session for this repository recently, so nothing is in scope to receive its digest.</p>}
       {data.slackChannelIds.length > 0 && (
         <p>
           <b>Slack:</b> {data.slackChannelIds.map((id, i) => (
@@ -346,18 +346,20 @@ function DigestScopeSection({ owner, repo }: { owner: string; repo: string }) {
   )
 }
 
-// SESSION_STATUS_COLOR maps the five real session_status values onto this
-// app's own fixed 5-color semantic palette (tokens.css) -- completed=ok,
-// failed=crit, cancelled=neutral (a human decision, not a system
-// judgment -- the SAME reasoning successRate below excludes it for),
-// active=warn (work still in flight), created=faint (barely started,
-// the least prominent value on purpose). No new colors invented.
+// SESSION_STATUS_COLOR maps the five real session_status values onto the
+// mockups' series palette (decision 65): an outcome takes its state's
+// color -- completed=ok, failed=crit, cancelled=neutral (a human decision,
+// not a system judgment -- the SAME reasoning successRate below excludes it
+// for) -- and what is not an outcome takes the kit's steel, active=ink (work
+// still in flight) and created=line-strong (barely started, the least
+// prominent value on purpose). Never the accent, nor the spark, which marks
+// a turn running now.
 const SESSION_STATUS_COLOR: Record<string, string> = {
   completed: 'var(--ok)',
   failed: 'var(--crit)',
   cancelled: 'var(--neutral)',
-  active: 'var(--warn)',
-  created: 'var(--faint)',
+  active: 'var(--ink)',
+  created: 'var(--line-strong)',
 }
 const SESSION_STATUS_LABEL: Record<string, string> = {
   completed: 'completed',
@@ -555,14 +557,14 @@ export function PlatformAnalyticsBody({ data }: { data: PlatformAnalytics }) {
               {data.costByRuntime.map((r) => (
                 <div className="hbar" key={r.runtimeName ?? ''}>
                   {r.runtimeName === null ? (
-                    <span className="hl" style={{ color: 'var(--faint)' }}>
+                    <span className="hl" style={{ color: 'var(--muted)' }}>
                       not recorded
                     </span>
                   ) : (
                     <span className="hl">{r.runtimeName}</span>
                   )}
                   <span className="track">
-                    <span className="fill" style={{ width: `${(r.totalUsd / maxRuntimeCost) * 100}%` }} />
+                    <span className={r.runtimeName === null ? 'fill nr' : 'fill'} style={{ width: `${(r.totalUsd / maxRuntimeCost) * 100}%` }} />
                   </span>
                   <span className="hv">${r.totalUsd.toFixed(2)}</span>
                 </div>
@@ -575,7 +577,7 @@ export function PlatformAnalyticsBody({ data }: { data: PlatformAnalytics }) {
           <h4>Top failure reasons</h4>
           <p className="ch">{lookbackDaysLabel(data.windowDays)} · typed reasons</p>
           {!data.topFailureReasonsComputed && <p className="notavailable">Not available yet -- no sessions in this window.</p>}
-          {data.topFailureReasonsComputed && data.topFailureReasons && data.topFailureReasons.length === 0 && <p style={{ color: 'var(--faint)', fontSize: 'var(--text-sm)' }}>Sessions exist, none failed or were cancelled.</p>}
+          {data.topFailureReasonsComputed && data.topFailureReasons && data.topFailureReasons.length === 0 && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>Sessions exist, none failed or were cancelled.</p>}
           {data.topFailureReasonsComputed && data.topFailureReasons && data.topFailureReasons.length > 0 && (
             <table className="ftable">
               <tbody>

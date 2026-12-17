@@ -50,7 +50,9 @@ export function edgeStatusColorVar(status: string): string {
     case 'blocked':
       return 'var(--crit)'
     default:
-      return 'var(--faint)'
+      // The neutral tone's token, as edgeStatusTone gives: it also colors the
+      // edge's label, which is text, so never --faint (decision 65).
+      return 'var(--neutral)'
   }
 }
 

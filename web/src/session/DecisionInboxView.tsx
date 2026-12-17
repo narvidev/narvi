@@ -215,7 +215,7 @@ function ReleaseChips({ item }: { item: DecisionInboxItem }) {
  * hasChangesRequested's own doc comment is explicit this is the field a
  * client gates on).
  */
-function MergeButton({ item, canMerge }: { item: DecisionInboxItem; canMerge: boolean }) {
+function MergeButton({ item, canMerge, lead }: { item: DecisionInboxItem; canMerge: boolean; lead: boolean }) {
   const [confirming, setConfirming] = useState(false)
   const queryClient = useQueryClient()
   const mutation = useMutation({
@@ -265,7 +265,7 @@ function MergeButton({ item, canMerge }: { item: DecisionInboxItem; canMerge: bo
   return (
     <button
       type="button"
-      className="btn primary"
+      className={lead ? 'btn primary' : 'btn'}
       disabled={blockedByChangesRequested}
       title={blockedByChangesRequested ? 'A reviewer requested changes on this pull request -- merge is blocked until that is resolved.' : undefined}
       onClick={() => setConfirming(true)}
@@ -275,7 +275,7 @@ function MergeButton({ item, canMerge }: { item: DecisionInboxItem; canMerge: bo
   )
 }
 
-function ApprovePlanButton({ sessionId, planId }: { sessionId: string; planId: string }) {
+function ApprovePlanButton({ sessionId, planId, lead }: { sessionId: string; planId: string; lead: boolean }) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
     mutationFn: () => approvePlan(sessionId, planId),
@@ -286,7 +286,7 @@ function ApprovePlanButton({ sessionId, planId }: { sessionId: string; planId: s
   })
   return (
     <span className="btnrow" style={{ gap: 6, flex: 'none' }}>
-      <button type="button" className="btn primary" disabled={mutation.isPending} onClick={() => mutation.mutate()}>
+      <button type="button" className={lead ? 'btn primary' : 'btn'} disabled={mutation.isPending} onClick={() => mutation.mutate()}>
         {mutation.isPending ? 'Approving…' : 'Approve & build'}
       </button>
       <Link to="/session/$sessionId/plan" params={{ sessionId }} className="btn" style={{ textDecoration: 'none' }}>
@@ -322,7 +322,7 @@ function CutPlanNotice({ sessionId, cut }: { sessionId: string; cut: FrameCut })
 }
 
 /** ResumeSessionButton sends the exact same createTurn call Timeline.tsx's own FailureCard "Resume turn" action does (RESUME_PROMPT, imported from there rather than a second, drifting copy). */
-function ResumeSessionButton({ sessionId }: { sessionId: string }) {
+function ResumeSessionButton({ sessionId, lead }: { sessionId: string; lead: boolean }) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
     mutationFn: () => createTurn(sessionId, { prompt: RESUME_PROMPT, modelId: null, effort: null, planMode: false }),
@@ -335,7 +335,7 @@ function ResumeSessionButton({ sessionId }: { sessionId: string }) {
   })
   return (
     <span className="btnrow" style={{ gap: 6, flex: 'none' }}>
-      <button type="button" className="btn primary" disabled={mutation.isPending} onClick={() => mutation.mutate()}>
+      <button type="button" className={lead ? 'btn primary' : 'btn'} disabled={mutation.isPending} onClick={() => mutation.mutate()}>
         {mutation.isPending ? 'Resuming…' : 'Resume'}
       </button>
       {mutation.isError && (
@@ -347,7 +347,7 @@ function ResumeSessionButton({ sessionId }: { sessionId: string }) {
   )
 }
 
-function ResumeAutomationButton({ automationId }: { automationId: string }) {
+function ResumeAutomationButton({ automationId, lead }: { automationId: string; lead: boolean }) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
     mutationFn: () => resumeAutomation(automationId),
@@ -358,7 +358,7 @@ function ResumeAutomationButton({ automationId }: { automationId: string }) {
   })
   return (
     <span className="btnrow" style={{ gap: 6, flex: 'none' }}>
-      <button type="button" className="btn primary" disabled={mutation.isPending} onClick={() => mutation.mutate()}>
+      <button type="button" className={lead ? 'btn primary' : 'btn'} disabled={mutation.isPending} onClick={() => mutation.mutate()}>
         {mutation.isPending ? 'Resuming…' : 'Resume'}
       </button>
       {mutation.isError && (
@@ -377,7 +377,13 @@ function ResumeAutomationButton({ automationId }: { automationId: string }) {
  * decides which action/chip set applies -- see this file's own top doc
  * comment for the full field-provenance/rendering-safety accounting.
  */
-export function DecisionInboxRow({ item, canMerge }: { item: DecisionInboxItem; canMerge: boolean }) {
+/**
+ * lead marks the queue's first row: the only one whose action is the filled
+ * primary button. In a list the rows take secondary buttons, and only the
+ * list's first item may carry its action filled (mockups decision 65: one
+ * filled button per area).
+ */
+export function DecisionInboxRow({ item, canMerge, lead = false }: { item: DecisionInboxItem; canMerge: boolean; lead?: boolean }) {
   const kind = rowKind(item)
   const why = provenanceText(item)
   const held = isHeldAutomation(item)
@@ -471,7 +477,7 @@ export function DecisionInboxRow({ item, canMerge }: { item: DecisionInboxItem; 
       */}
       {(item.kind === 'ready_to_merge' ||
         (kind === 'pr' && item.kind === 'needs_review' && (canMergeViaAcceptance(item) || canMergeIfRequiredChecksPass(item)))) && (
-        <MergeButton item={item} canMerge={canMerge} />
+        <MergeButton item={item} canMerge={canMerge} lead={lead} />
       )}
       {kind === 'pr' && item.kind === 'needs_review' && !canMergeViaAcceptance(item) && canMergeIfRequiredChecksPass(item) && (
         <span className="qwhy" title="GitHub outbound is off, so this inbox does not read the checks the base branch requires">
@@ -555,10 +561,10 @@ export function DecisionInboxRow({ item, canMerge }: { item: DecisionInboxItem; 
         (item.planCutKept !== null && item.planCutTotal !== null ? (
           <CutPlanNotice sessionId={item.sessionId} cut={{ kept: item.planCutKept, total: item.planCutTotal }} />
         ) : (
-          <ApprovePlanButton sessionId={item.sessionId} planId={item.planId} />
+          <ApprovePlanButton sessionId={item.sessionId} planId={item.planId} lead={lead} />
         ))}
-      {kind === 'session' && item.sessionId !== null && <ResumeSessionButton sessionId={item.sessionId} />}
-      {kind === 'automation' && !held && item.automationId !== null && <ResumeAutomationButton automationId={item.automationId} />}
+      {kind === 'session' && item.sessionId !== null && <ResumeSessionButton sessionId={item.sessionId} lead={lead} />}
+      {kind === 'automation' && !held && item.automationId !== null && <ResumeAutomationButton automationId={item.automationId} lead={lead} />}
       {held && (
         <Link to="/settings" search={{ tab: 'models' }} className="btn" style={{ textDecoration: 'none' }}>
           Settings › Models →
@@ -676,7 +682,7 @@ export function DecisionInboxRow({ item, canMerge }: { item: DecisionInboxItem; 
   )
 }
 
-function Section({ kind, items, canMerge }: { kind: DecisionInboxItem['kind']; items: DecisionInboxItem[]; canMerge: boolean }) {
+function Section({ kind, items, canMerge, leadKey }: { kind: DecisionInboxItem['kind']; items: DecisionInboxItem[]; canMerge: boolean; leadKey: string | undefined }) {
   return (
     <div>
       <div className="qhead">
@@ -688,7 +694,7 @@ function Section({ kind, items, canMerge }: { kind: DecisionInboxItem['kind']; i
       {items.length > 0 ? (
         <div className="qrows">
           {items.map((item) => (
-            <DecisionInboxRow key={rowKeyFor(item)} item={item} canMerge={canMerge} />
+            <DecisionInboxRow key={rowKeyFor(item)} item={item} canMerge={canMerge} lead={rowKeyFor(item) === leadKey} />
           ))}
         </div>
       ) : (
@@ -872,6 +878,11 @@ export function DecisionInboxView() {
   const role = meQuery.data?.role
   const isAdmin = role === 'admin'
   const canMerge = canMergeDecisionInboxItem(role)
+  const shownSections = SECTION_ORDER.filter((kind) => kind !== 'needs_attention' || isAdmin || items.some((it) => it.kind === 'needs_attention'))
+  // The queue's first row, in the order the sections render it: the only
+  // one whose action is filled (DecisionInboxRow's lead).
+  const leadItem = shownSections.map((kind) => visibleItems.find((it) => it.kind === kind)).find((it) => it !== undefined)
+  const leadKey = leadItem ? rowKeyFor(leadItem) : undefined
 
   return (
     <div className="app one">
@@ -915,8 +926,8 @@ export function DecisionInboxView() {
         {inboxQuery.isSuccess && (
           <div className="inbox">
             <HeldWorkflowAdvancesSection held={inboxQuery.data.heldWorkflowAdvances ?? EMPTY_HELD} total={inboxQuery.data.heldWorkflowAdvancesTotal} />
-            {SECTION_ORDER.filter((kind) => kind !== 'needs_attention' || isAdmin || items.some((it) => it.kind === 'needs_attention')).map((kind) => (
-              <Section key={kind} kind={kind} items={visibleItems.filter((it) => it.kind === kind)} canMerge={canMerge} />
+            {shownSections.map((kind) => (
+              <Section key={kind} kind={kind} items={visibleItems.filter((it) => it.kind === kind)} canMerge={canMerge} leadKey={leadKey} />
             ))}
           </div>
         )}

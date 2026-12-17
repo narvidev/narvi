@@ -175,3 +175,24 @@ describe('Needs attention for a member', () => {
     expect(renderQueue(ADMIN, [])).toContain('Needs attention')
   })
 })
+
+// Mockups decision 65: one filled button per area. The queue's first row,
+// in the order its sections render, carries its action filled; every other
+// row's is secondary.
+describe('the queue fills only its first row\'s action', () => {
+  it('the first row carries Resume filled, the next one secondary', () => {
+    const second = item({ automationId: 'd3c9a5e1-7b4f-4c2a-8fcb-4a5b6c7d8e44', title: 'Weekly changelog draft' })
+    const html = renderQueue(ADMIN, [PAUSED, second])
+    expect(html.match(/>Resume<\/button>/g)).toHaveLength(2)
+    expect(html.match(/class="btn primary"[^>]*>Resume</g)).toHaveLength(1)
+    expect(html.indexOf('class="btn primary"')).toBeLessThan(html.indexOf('Weekly changelog draft'))
+  })
+
+  it('the first row is the first section\'s, not the first item the server sent', () => {
+    const pr = item({ kind: 'ready_to_merge', automationId: null, repoFullName: 'acme/widgets', prNumber: 7, htmlUrl: 'https://github.com/acme/widgets/pull/7', title: 'A PR', ciGreen: true, hasApprovingReview: true, hasChangesRequested: false, findings: 0, isHandoff: false })
+    const html = renderQueue(ADMIN, [PAUSED, pr])
+    expect(html).toMatch(/class="btn primary"[^>]*>Merge</)
+    expect(html).toMatch(/class="btn"[^>]*>Resume</)
+    expect(html.match(/class="btn primary"/g)).toHaveLength(1)
+  })
+})

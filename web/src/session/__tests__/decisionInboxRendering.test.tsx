@@ -917,3 +917,20 @@ describe('HeldWorkflowAdvancesSection -- the workflow runs the freeze holds', ()
     expect(html).not.toContain('<img')
   })
 })
+
+// Mockups decision 65: one filled button per area. In the queue the rows
+// take secondary buttons, and only the first row (lead) carries its action
+// filled.
+describe('DecisionInboxRow -- only the lead row carries its action filled', () => {
+  const rows: [string, DecisionInboxItem, string][] = [
+    ['a ready-to-merge PR', prItem(), 'Merge'],
+    ['a plan awaiting approval', baseItem({ kind: 'awaiting_approval', title: 'A plan', planId: 'p1', sessionId: 's1' }), 'Approve &amp; build'],
+    ['a failed session', baseItem({ kind: 'needs_attention', sessionId: 's1' }), 'Resume'],
+    ['a paused automation', baseItem({ kind: 'needs_attention', automationId: 'a1' }), 'Resume'],
+  ]
+  it.each(rows)('%s: filled as the lead, secondary otherwise', (_name, item, label) => {
+    const action = (html: string) => html.match(new RegExp(`<button type="button" class="([^"]*)"[^>]*>${label}</button>`))?.[1]
+    expect(action(withQueryClient(<DecisionInboxRow item={item} canMerge={true} lead />))).toBe('btn primary')
+    expect(action(withQueryClient(<DecisionInboxRow item={item} canMerge={true} />))).toBe('btn')
+  })
+})

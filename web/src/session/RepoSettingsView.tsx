@@ -177,7 +177,7 @@ export function RepoSettingsSummary({ settings }: { settings: RepoSettings }) {
 
   const row = (label: string, value: React.ReactNode) => (
     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 0', fontSize: 'var(--text-sm)', borderBottom: '1px solid var(--line)' }}>
-      <span style={{ color: 'var(--faint)' }}>{label}</span>
+      <span style={{ color: 'var(--muted)' }}>{label}</span>
       <span style={{ textAlign: 'right', overflowWrap: 'anywhere', maxWidth: '65%' }}>{value}</span>
     </div>
   )
@@ -321,17 +321,17 @@ export function ShadowLedgerEntryRow({ entry }: { entry: ShadowLedgerEntry }) {
       <td>
         <T text={entry.operation} />
       </td>
-      <td>{entry.target ? <T text={entry.target} /> : <span style={{ color: 'var(--faint)' }}>—</span>}</td>
+      <td>{entry.target ? <T text={entry.target} /> : <span style={{ color: 'var(--muted)' }}>—</span>}</td>
       <td>
         {entry.sessionId ? (
           <Link to="/session/$sessionId" params={{ sessionId: entry.sessionId }} style={{ textDecoration: 'none' }}>
             open session
           </Link>
         ) : (
-          <span style={{ color: 'var(--faint)' }}>—</span>
+          <span style={{ color: 'var(--muted)' }}>—</span>
         )}
       </td>
-      <td style={{ color: 'var(--faint)', fontSize: 'var(--text-sm)' }}>{new Date(entry.createdAt).toLocaleString()}</td>
+      <td style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>{new Date(entry.createdAt).toLocaleString()}</td>
     </tr>
   )
 }
@@ -384,7 +384,7 @@ function ShadowLedgerCard({ owner, repo, role }: { owner: string; repo: string; 
       {!forbidden && query.isSuccess && (
         <>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 0', fontSize: 'var(--text-sm)', borderBottom: '1px solid var(--line)' }}>
-            <span style={{ color: 'var(--faint)' }}>Egress mode</span>
+            <span style={{ color: 'var(--muted)' }}>Egress mode</span>
             <span>
               {query.data.liveEgressEnabled ? 'Live' : 'Shadow'}
               {query.data.liveEgressPromotedAt ? ` · promoted ${new Date(query.data.liveEgressPromotedAt).toLocaleString()}` : ''}
@@ -399,11 +399,11 @@ function ShadowLedgerCard({ owner, repo, role }: { owner: string; repo: string; 
               the exact drift money.ts exists to prevent, and this card had
               quietly reintroduced a fifth local formatter.
             */}
-            <span style={{ color: 'var(--faint)' }}>LLM spend (turns that reported a cost)</span>
+            <span style={{ color: 'var(--muted)' }}>LLM spend (turns that reported a cost)</span>
             <span>{query.data.llmSpendComputed && query.data.llmSpendUsd !== null ? formatUsd(query.data.llmSpendUsd) : 'no figure available yet'}</span>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 0', fontSize: 'var(--text-sm)', borderBottom: '1px solid var(--line)' }}>
-            <span style={{ color: 'var(--faint)' }}>Suppressed effects on record</span>
+            <span style={{ color: 'var(--muted)' }}>Suppressed effects on record</span>
             <span>{query.data.totalCount}</span>
           </div>
 
@@ -490,15 +490,15 @@ export function RepoEntitlementStatus({ entitlement }: { entitlement: RepoEntitl
         New sessions on this repository are revoked. No surface can start one, and the queued turns of its existing sessions are ended before they reach a sandbox; a turn already running finishes, unless its sandbox restarts or stops first, which ends it.
       </p>
       <div style={row}>
-        <span style={{ color: 'var(--faint)' }}>Revoked</span>
+        <span style={{ color: 'var(--muted)' }}>Revoked</span>
         <span>{entitlement.revokedAt ? new Date(entitlement.revokedAt).toLocaleString() : '—'}</span>
       </div>
       <div style={row}>
-        <span style={{ color: 'var(--faint)' }}>By</span>
+        <span style={{ color: 'var(--muted)' }}>By</span>
         <span>{entitlement.revokedByDisplayName ? <T text={entitlement.revokedByDisplayName} /> : 'a user who no longer exists'}</span>
       </div>
       <div style={row}>
-        <span style={{ color: 'var(--faint)' }}>Reason</span>
+        <span style={{ color: 'var(--muted)' }}>Reason</span>
         <span>
           <T text={entitlement.reason ?? ''} />
         </span>
@@ -824,7 +824,7 @@ function ReviewDepthCard({ owner, repo, settings, canEdit }: { owner: string; re
           ))}
         </select>
       </div>
-      <label htmlFor="deep-paths" style={{ display: 'block', fontSize: 'var(--text-sm)', margin: '8px 0 4px', color: 'var(--faint)' }}>
+      <label htmlFor="deep-paths" style={{ display: 'block', fontSize: 'var(--text-sm)', margin: '8px 0 4px', color: 'var(--muted)' }}>
         Additional deep-routing path patterns, one per line -- layered on top of the engine's own fixed sensitive-path set, never replacing it
       </label>
       <textarea
@@ -959,7 +959,7 @@ export function RepoSettingsView() {
             </div>
           </div>
 
-          {!enabled && <p style={{ color: 'var(--faint)', fontSize: 'var(--text-sm)' }}>Enter a repository above to load its settings.</p>}
+          {!enabled && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>Enter a repository above to load its settings.</p>}
           {enabled && query.isPending && <p className="rail-empty">Loading…</p>}
           {notFound && <p className="notavailable">Repo not known to this deployment yet -- it has never sent Narvi a pull-request session.</p>}
           {forbidden && <p className="notavailable">Your role cannot view settings for this repository.</p>}

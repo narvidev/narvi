@@ -212,8 +212,10 @@ function FailureCard({ sessionId, turn }: { sessionId: string; turn: TurnNode })
   return (
     <div className="card failcard">
       <div className="fh">
-        <span className="chip crit">
-          <span className="dot" />
+        <span className="overline crit">
+          <span className="smark" aria-hidden="true">
+            ✕
+          </span>
           turn {outcome.outcome}
         </span>
         <b>{headline}</b>

@@ -334,6 +334,13 @@ describe('Timeline -- a tool call without a result', () => {
     expect(html).toContain('turn failed')
   })
 
+  it('the failure card names its state in a crit overline after its ring mark, never a tinted chip (mockups decision 65)', () => {
+    const html = render([call('c1', 'bash'), ev('execution_complete', { turn_id: 't1', synthetic: true, dispatched: true, reason: 'timeout' })])
+    expect(html).toContain('<div class="card failcard">')
+    expect(html).toContain('<span class="overline crit"><span class="smark" aria-hidden="true">✕</span>turn failed</span>')
+    expect(html).not.toContain('chip crit')
+  })
+
   it('a stop\'s synthetic execution_complete ends the turn cancelled', () => {
     const html = render([call('c1', 'bash'), ev('execution_complete', { turn_id: 't1', synthetic: true, dispatched: true, reason: 'stopped' })])
     expect(rows(html, '–', 'none')).toBe(1)
