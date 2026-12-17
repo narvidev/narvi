@@ -116,7 +116,7 @@ var stepRefPins = []stepRefPin{
 	{"docs/DECISIONS.md", "214", "a delta re-review of a stack layer (experimental, shadow)"},
 	{"docs/DECISIONS.md", "215", "an unresolved review conversation blocks auto-merge"},
 	{"docs/DECISIONS.md", "238", "how a blocking finding stops blocking: fixed, or dismissed"},
-	{"docs/DECISIONS.md", "242", "eligibility names every unmet criterion"},
+	{"docs/DECISIONS.md", "242", "eligibility names every unmet criterion (PRs 1-5 of 5 shipped: one pure function lists every unmet merge criterion with its kind, the single-reason engine read off it, #492; the GitHub adapter reports CI still running at an open pull request's head as pending, #495; the Merge click, the inbox and the auto-merge worker each assess once and name every criterion, a release cut refused on every path, #496; the inbox row and the Merge refusal carry the list on the wire, contracts 1.52.0, #501; and the inbox row and a refused Merge list what remains, mockup decision 64 and the plan text, #502) (shipped)"},
 	{"docs/DECISIONS.md", "270", "every guard counts what it refused, and one that never refuses, or is never evaluated, is listed"},
 	{"docs/DECISIONS.md", "48", "sentinels + suggestions"},
 	{"docs/guides/README.md", "64", "plan mode: follow-up intent classification (amend vs answer)"},
