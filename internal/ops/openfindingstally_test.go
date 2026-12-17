@@ -13,14 +13,15 @@ var blocksMergeCall = regexp.MustCompile(`\.BlocksMerge\(\)`)
 
 // TestBlocksMergeHasOneHome pins §26.1's one definition of "a pull
 // request's open findings": FindingStatus.BlocksMerge is called from
-// internal/domain/reviewpost/findingtally.go alone (TallyOpenFindings and
-// BuildFindingsView), so the verdict's class, the decision inbox and the
-// merge path all count through one tally. A second call site anywhere in
-// the production Go source -- an inbox, a worker or an endpoint counting
-// open findings by itself again -- fails here.
+// internal/domain/reviewpost/standing.go alone (StoredFinding.Standing,
+// which TallyOpenFindings and BuildFindingsView read), so the verdict's
+// class, the decision inbox and the merge path all count through one
+// predicate. A second call site anywhere in the production Go source -- an
+// inbox, a worker or an endpoint counting open findings by its status
+// alone, which misses a finding's kind -- fails here.
 func TestBlocksMergeHasOneHome(t *testing.T) {
 	root := repoRoot(t)
-	const home = "internal/domain/reviewpost/findingtally.go"
+	const home = "internal/domain/reviewpost/standing.go"
 	var outside []string
 	inHome := 0
 	for _, dir := range []string{"internal", "cmd", "controlplane", "test", "tools"} {
@@ -59,7 +60,7 @@ func TestBlocksMergeHasOneHome(t *testing.T) {
 		}
 	}
 	if len(outside) > 0 {
-		t.Errorf("FindingStatus.BlocksMerge is called outside %s, in %v: count open findings through reviewpost.TallyOpenFindings (internal/app/reviewverdict.CountOpenFindings for a live count) instead", home, outside)
+		t.Errorf("FindingStatus.BlocksMerge is called outside %s, in %v: ask reviewpost.StoredFinding.Standing, and count open findings through reviewpost.TallyOpenFindings (internal/app/reviewverdict.CountOpenFindings for a live count) instead", home, outside)
 	}
 	if inHome == 0 {
 		t.Errorf("found no BlocksMerge call in %s: the scan is looking in the wrong place", home)

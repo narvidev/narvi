@@ -99,8 +99,12 @@
 //
 //   - RiskLevel: unrecognized ranks with RiskLevelHigh (baselineFromRisk,
 //     shippable.go).
-//   - TestsCoverageState: unrecognized ranks with
-//     TestsCoverageStateInsufficient (CoverageFloor, coverage.go).
+//   - TestsCoverageState: the one exception, by the owner's decision of
+//     2026-12-17 (§26.1). Every assessed state is auto since a test gap
+//     no longer holds a pull request, yet an unrecognized value still
+//     forces needs_human (CoverageFloor, coverage.go): "nobody assessed
+//     it" must never read as auto, and with no assessed state left above
+//     auto there is no worst-known value to rank with.
 //   - PremiseState: unrecognized ranks with PremiseStateNotAPR
 //     (PremiseFloor, premise.go).
 //   - DescriptionAdequacy: unrecognized ranks with

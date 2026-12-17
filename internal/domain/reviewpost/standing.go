@@ -1,0 +1,80 @@
+package reviewpost
+
+import "github.com/narvidev/narvi/internal/domain/review"
+
+// Standing is what one stored finding holds (§26.1): the pull request
+// for its author, the pull request for a person, or nothing. It is the one
+// answer every reader takes: the tally a verdict's class reads
+// (TallyOpenFindings, from BuildFindingsView inside the verdict's
+// transaction), the live count eligibility reads on the decision inbox, a
+// person's Merge click and the auto-merge worker
+// (internal/app/reviewverdict.CountOpenFindings, into
+// autoapproval.AssessMerge's open-findings criterion), and the comment's
+// notes. A finding's standing is a function of the finding, where
+// FindingStatus.BlocksMerge is a function of its status alone.
+type Standing string
+
+// The five Standing values.
+const (
+	// StandingBlocking is a finding in the author's blocking count: it
+	// holds the pull request until it is fixed or rebutted, and it raises
+	// the verdict's class and risk.
+	StandingBlocking Standing = "blocking"
+	// StandingCouldNotRead is an open finding whose claim rests on what
+	// the reviewer could not read (Finding.CouldNotRead): it leaves the
+	// author's count, keeps its severity, and holds the pull request for
+	// a person through its own blocker (review.ShippableInputCouldNotRead).
+	StandingCouldNotRead Standing = "could_not_read"
+	// StandingOptional is an open low finding rated under the severity
+	// rubric (StoredFinding.SeverityRubric) and never published at medium
+	// or high under it (StoredFinding.RubricBlocking): optional, holding
+	// nothing (the owner's decisions of 2026-12-17).
+	StandingOptional Standing = "optional"
+	// StandingSuggestion is an open coverage finding (SentinelKindCoverage)
+	// rated exactly low: a test that may help, holding nothing, and still
+	// the input of the optional sentinel auto-fix (§17). A coverage finding
+	// rated anything else is not a suggestion: the reviewing model chooses
+	// the kind, and under the rubric a coverage finding is always low, so a
+	// higher rating reads as a defect labelled coverage and keeps blocking
+	// (the owner's decision of 2026-12-17, after review).
+	StandingSuggestion Standing = "suggestion"
+	// StandingResolved is a finding whose status no longer blocks merge
+	// (FindingStatus.BlocksMerge): rebutted, or a fix that reached the head.
+	StandingResolved Standing = "resolved"
+)
+
+// rubricRatedFrom is the first severity-rubric version (§26.1). A
+// publication whose turn's prompt carried no rubric records 0, and its low
+// severity means nothing stable, so it keeps blocking.
+const rubricRatedFrom = 1
+
+// Standing decides what f holds. The order is the precedence:
+//
+//   - resolved, when its status no longer blocks merge, whatever else it
+//     says: a rebutted finding holds nothing;
+//   - suggestion, for a coverage finding rated exactly low: a test gap
+//     alone never holds a pull request, and such a finding naming what the
+//     reviewer could not read is still only a suggestion. The kind is the
+//     reviewing model's choice, so it is trusted only with the one severity
+//     the rubric gives a coverage gap: a coverage finding rated medium,
+//     high or anything else falls through and is judged like any other
+//     finding, its kind opening no way out of the author's count;
+//   - could_not_read, when it names what the reviewer could not read;
+//   - optional, for a severity of exactly low, rated under the rubric, and
+//     never published at medium or high under it: a later, lower rating
+//     never releases a finding that once blocked (blocking is sticky);
+//   - blocking otherwise, an unrecognized severity included.
+func (f StoredFinding) Standing() Standing {
+	switch {
+	case !f.Status.BlocksMerge():
+		return StandingResolved
+	case f.SentinelKind != nil && *f.SentinelKind == SentinelKindCoverage && f.Severity == review.RiskLevelLow:
+		return StandingSuggestion
+	case f.CouldNotRead != nil:
+		return StandingCouldNotRead
+	case f.Severity == review.RiskLevelLow && f.SeverityRubric >= rubricRatedFrom && !f.RubricBlocking:
+		return StandingOptional
+	default:
+		return StandingBlocking
+	}
+}

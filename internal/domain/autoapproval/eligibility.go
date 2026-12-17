@@ -50,11 +50,20 @@ const defaultMaxFilesChanged = 20
 //     recorded at 1 was classed reading no finding, so it may say auto
 //     beside an open finding; it stays ineligible until a review is
 //     re-run.
+//   - 3: a finding's standing decides what it holds (§26.1,
+//     reviewpost.StoredFinding.Standing): a coverage finding and a low
+//     finding rated under the severity rubric leave the author's count,
+//     a finding resting on what the reviewer could not read raises its
+//     own needs_human input (could_not_read) instead of the open-findings
+//     one and no longer raises the risk, and testsCoverage insufficient
+//     no longer raises the class. A verdict recorded at 2 was classed
+//     under the old count and floor; it stays ineligible until a review
+//     is re-run.
 //
 // A verdict records the older of the version stamped at dispatch and
 // this constant (RecordedPolicyVersion), so a bump merges only once that
 // rule runs on every replica.
-const CurrentPolicyVersion = 2
+const CurrentPolicyVersion = 3
 
 // DefaultSensitiveTags is DefaultEligibilityConfig's own sensitive-path
 // tag list -- §21.2's own named defaults, verbatim: "migrations, auth

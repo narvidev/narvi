@@ -584,8 +584,8 @@ func TestInsert_ReadoutHeaderRoundTrip(t *testing.T) {
 	repoSettings := narvipg.NewRepoSettingsStore(pool)
 	deps := appreviewverdict.Deps{ReviewVerdicts: reviewVerdicts}
 
-	assess := func(coverage review.TestsCoverageState, findings review.OpenFindings) review.ShippableAssessment {
-		return review.ComputeShippable(review.RiskLevelLow, coverage, review.PremiseStateOK, review.DescriptionAdequacyOK, review.CounterReviewDone, findings, review.ContestedPointsNone)
+	assess := func(premise review.PremiseState, findings review.OpenFindings) review.ShippableAssessment {
+		return review.ComputeShippable(review.RiskLevelLow, review.TestsCoverageStateAdequate, premise, review.DescriptionAdequacyOK, review.CounterReviewDone, findings, review.ContestedPointsNone)
 	}
 	for i, tc := range []struct {
 		name         string
@@ -593,10 +593,10 @@ func TestInsert_ReadoutHeaderRoundTrip(t *testing.T) {
 		whyLine      string
 		wantRecorded bool
 	}{
-		{"auto", assess(review.TestsCoverageStateAdequate, review.OpenFindings{Known: true}), "Bumps a patch version.", true},
-		{"held by a coverage gap", assess(review.TestsCoverageStateInsufficient, review.OpenFindings{Known: true}), "Coverage is thin.", true},
-		{"held by a coverage gap and an open finding", assess(review.TestsCoverageStateInsufficient, review.OpenFindings{Known: true, High: 1}), "Coverage is thin, and one finding is open.", true},
-		{"not recorded", assess(review.TestsCoverageStateInsufficient, review.OpenFindings{Known: true}), "", false},
+		{"auto", assess(review.PremiseStateOK, review.OpenFindings{Known: true}), "Bumps a patch version.", true},
+		{"held by a questionable premise", assess(review.PremiseStateQuestionable, review.OpenFindings{Known: true}), "The premise is thin.", true},
+		{"held by a questionable premise and an open finding", assess(review.PremiseStateQuestionable, review.OpenFindings{Known: true, High: 1}), "The premise is thin, and one finding is open.", true},
+		{"not recorded", assess(review.PremiseStateQuestionable, review.OpenFindings{Known: true}), "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repoFullName := "acme/readout-header-roundtrip"

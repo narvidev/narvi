@@ -41,6 +41,30 @@ const (
 	SentinelKindDocsDrift SentinelKind = "docs_drift"
 )
 
+// CouldNotRead is what a finding's claim depends on that the reviewer could
+// not read (§26.1): its kind, from a closed list, and a non-blank
+// reference saying exactly what (a repository and path, a module and
+// version, a setting's name, a service's address). The author cannot
+// settle such a claim with another push, and the server cannot check that
+// the reviewer really could not read it, so a person decides. Named for
+// what was not read, never "unverified", which names a human's ruling on a finding (§21.5).
+type CouldNotRead struct {
+	Kind      CouldNotReadKind
+	Reference string
+}
+
+// CouldNotReadKind is the closed list of what a reviewer may name as not
+// read (the owner's decision of 2026-12-17).
+type CouldNotReadKind string
+
+// The four CouldNotReadKind values.
+const (
+	CouldNotReadOtherRepository  CouldNotReadKind = "other_repository"
+	CouldNotReadDependencySource CouldNotReadKind = "dependency_source"
+	CouldNotReadRuntimeSetting   CouldNotReadKind = "runtime_setting"
+	CouldNotReadExternalService  CouldNotReadKind = "external_service"
+)
+
 // FindingStatus is a review_findings row's own mutable lifecycle state
 // (migrations/000046_review_findings.up.sql) -- persists ACROSS re-posted
 // verdicts (the whole reason review_findings is its own table rather than
@@ -138,7 +162,10 @@ func (s FindingStatus) EligibleForManualApply() bool {
 // promotion to live.
 //
 // Add a status, and this function is where you must decide what it means.
-// That is the point of it being here rather than at the call sites.
+// That is the point of it being here rather than at the call sites. It
+// answers for the status alone: whether a finding still open holds the
+// pull request, and for whom, is StoredFinding.Standing's, which reads
+// this first.
 func (s FindingStatus) BlocksMerge() bool {
 	switch s {
 	case FindingStatusOpen, FindingStatusFixRecorded:
@@ -231,6 +258,14 @@ type Finding struct {
 	// counter-review finding whose AdditionCheck is not Checked() is
 	// published marked unverified and counted apart.
 	AdditionCheck AdditionCheck
+
+	// CouldNotRead names what this finding's claim rests on that the
+	// reviewer could not read (§26.1); nil when it rests on nothing of
+	// the kind. Such a finding keeps its severity, leaves the author's
+	// blocking count and holds the pull request for a person instead
+	// (StoredFinding.Standing). Never part of identity: like severity, it
+	// follows the finding's latest publication.
+	CouldNotRead *CouldNotRead
 
 	// StartLine/EndLine are §22.1.1's own content-anchored position --
 	// computed server-side by MatchPosition (position.go), or by the

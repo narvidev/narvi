@@ -235,13 +235,14 @@ func TestCheckFreshness_EveryReason(t *testing.T) {
 	}
 }
 
-// TestCheckFreshness_PreBumpVersionMismatch pins the first bump of the
-// policy version (technical plan §21.1): a verdict recorded at version 1
-// was classed reading no open finding and no contested point, so on an
-// otherwise fresh context it refuses as produced under an earlier policy,
-// whatever else matches -- and so does one that recorded no version at
-// all. The refused versions are literals, never relative to
-// CurrentPolicyVersion, so that undoing the bump fails here.
+// TestCheckFreshness_PreBumpVersionMismatch pins the bumps of the policy
+// version (technical plan §21.1): a verdict recorded at version 1 was
+// classed reading no open finding and no contested point, and one recorded
+// at version 2 before a finding's standing decided what it holds (§26.1),
+// so on an otherwise fresh context each refuses as produced under an
+// earlier policy, whatever else matches -- and so does one that recorded
+// no version at all. The refused versions are literals, never relative to
+// CurrentPolicyVersion, so that undoing a bump fails here.
 func TestCheckFreshness_PreBumpVersionMismatch(t *testing.T) {
 	t.Parallel()
 
@@ -251,6 +252,7 @@ func TestCheckFreshness_PreBumpVersionMismatch(t *testing.T) {
 		want     autoapproval.Reason
 	}{
 		{"recorded before the finding-aware class", 1, autoapproval.ReasonPolicyVersionMismatch},
+		{"recorded before a finding's standing decided what it holds", 2, autoapproval.ReasonPolicyVersionMismatch},
 		{"recorded no policy version", 0, autoapproval.ReasonPolicyVersionMismatch},
 		{"recorded under the current policy", autoapproval.CurrentPolicyVersion, autoapproval.ReasonNone},
 	}

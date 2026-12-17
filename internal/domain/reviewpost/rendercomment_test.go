@@ -255,10 +255,9 @@ func TestRenderVerdictComment_NamesWhatKeepsTheClassAboveAuto(t *testing.T) {
 				"    - risk level `medium` (needs_human)\n\n",
 		},
 		{
-			name: "a verdict floored by a coverage gap names the coverage gap",
+			name: "a coverage gap alone names nothing and the verdict is auto",
 			risk: review.RiskLevelLow, coverage: review.TestsCoverageStateInsufficient, premise: review.PremiseStateOK, adequacy: review.DescriptionAdequacyOK, counterReview: review.CounterReviewDone,
-			wantBlock: "- **Shippable**: needs_human (server-computed)\n" + leadIn +
-				"    - test coverage `insufficient` (needs_human)\n\n",
+			wantBlock: "- **Shippable**: auto (server-computed)\n\n",
 		},
 		{
 			name: "an auto verdict names none and renders the header it always did",
@@ -285,10 +284,10 @@ func TestRenderVerdictComment_NamesWhatKeepsTheClassAboveAuto(t *testing.T) {
 		},
 		{
 			name: "every input above auto is named, each with the level it alone forces",
-			risk: review.RiskLevelHigh, coverage: review.TestsCoverageStateInsufficient, premise: review.PremiseStateNotAPR, adequacy: review.DescriptionAdequacyMisleading, counterReview: review.CounterReviewSkipped,
+			risk: review.RiskLevelHigh, coverage: review.TestsCoverageState("bogus"), premise: review.PremiseStateNotAPR, adequacy: review.DescriptionAdequacyMisleading, counterReview: review.CounterReviewSkipped,
 			wantBlock: "- **Shippable**: block (server-computed)\n" + leadIn +
 				"    - risk level `high` (needs_human)\n" +
-				"    - test coverage `insufficient` (needs_human)\n" +
+				"    - test coverage `bogus` (needs_human)\n" +
 				"    - premise `not_a_pr` (block)\n" +
 				"    - description adequacy `misleading` (needs_human)\n" +
 				"    - counter-review `skipped` (needs_human)\n\n",
@@ -369,7 +368,6 @@ func TestRenderVerdictComment_BlockerLinesAreTheOnlyAddition(t *testing.T) {
 	blockerLines := []string{
 		"  - Kept above auto by (decided by the server, not asserted by the reviewer):",
 		"    - risk level `medium` (needs_human)",
-		"    - test coverage `insufficient` (needs_human)",
 		"    - counter-review `uncorroborated` -- reported done, but the server could not confirm it from this turn's trace when the verdict was posted (needs_human)",
 	}
 	lines := strings.Split(got, "\n")
