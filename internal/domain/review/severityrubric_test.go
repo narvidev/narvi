@@ -19,10 +19,10 @@ var rubricClauses = []struct {
 	{"rate the consequence", "Rate the consequence the code can cause, not how sure you feel."},
 	{"high", "- \"high\": a security defect; a wrong result, a crash or a hang on the main path; silent loss or corruption of data; or existing behaviour or an existing test that this change breaks."},
 	{"medium", "- \"medium\": a defect confined to an edge input or an error path."},
-	{"low is optional and sticky", "- \"low\": optional, an improvement the author may take or leave. A low finding does not hold the pull request, unless an earlier review rated the same finding higher."},
+	{"low is optional and sticky", "- \"low\": optional, an improvement the author may take or leave. A low finding does not hold the pull request, unless a review under this rubric rated the same finding higher."},
 	{"riskLevel", "- \"riskLevel\" rates the change as a whole on the same scale: at least the highest severity among your findings other than test suggestions."},
 	{"coverage is a low test suggestion", "A missing, weak or sham test is a coverage finding (\"sentinelKind\": \"coverage\"), always \"low\", worded as a test that may be useful (\"A test that ... would show ...\"), never as a defect."},
-	{"coverage above low holds", "A coverage finding rated \"low\" never holds the pull request, and neither does \"testsCoverage\": \"insufficient\"; one you rate above \"low\" is read as a defect and holds the pull request like any other finding."},
+	{"coverage above low holds", "A coverage finding rated \"low\" holds nothing, like any low finding, and neither does \"testsCoverage\": \"insufficient\"; one you rate above \"low\" is read as a defect and holds the pull request like any other finding."},
 	{"a broken test is a defect", "An existing test this change breaks is not a coverage finding: it is an ordinary defect (\"sentinelKind\": null), rated \"high\"."},
 	{"rule 1", "1. One cause, one finding. When the same cause shows in several places, report it once and name every place in its description."},
 	{"rule 2", "2. A defect you can demonstrate in code this diff adds is a current defect, even if nothing calls that code yet."},
@@ -113,7 +113,7 @@ func TestPromptSeverityRubricVersion(t *testing.T) {
 	// stays.
 	cut := func(prompt string) string {
 		start := strings.LastIndex(prompt, "Severity rubric (version 1)")
-		end := strings.Index(prompt, "When you have finished reviewing")
+		end := strings.LastIndex(prompt, "When you have finished reviewing")
 		cutPrompt := prompt[:start] + prompt[end:]
 		if strings.Count(prompt, "Severity rubric (version 1)") != strings.Count(cutPrompt, "Severity rubric (version 1)")+1 {
 			t.Fatal("cut removed more than the rubric's own marker")
@@ -121,6 +121,10 @@ func TestPromptSeverityRubricVersion(t *testing.T) {
 		return cutPrompt
 	}
 	before := cut(current)
+	// quoted is the rubric's whole text and the verdict block's opening, as
+	// a base text or an already-answered block could quote them.
+	quoted := current[strings.LastIndex(current, "Severity rubric (version 1)"):strings.LastIndex(current, "When you have finished reviewing")] + "When you have finished reviewing"
+	notFetched := review.PreFetchedContext{InputRead: review.InputReadNotFetched}
 	tests := []struct {
 		name   string
 		prompt string
@@ -134,6 +138,9 @@ func TestPromptSeverityRubricVersion(t *testing.T) {
 		{"before the rubric, the marker planted in the stack context", cut(review.RenderTurnPrompt("review this", review.PreFetchedContext{Stack: &review.StackContext{Position: 1, Size: 2, UltimateBaseRef: marker}})), 0},
 		{"the current rendering, the marker also planted in the body", review.RenderTurnPrompt("review this", review.PreFetchedContext{Diff: "diff --git a/a.go b/a.go\n+x\n", Title: "t", Body: marker}), 1},
 		{"the reminder", review.RenderVerdictReminderPrompt(false), 1},
+		{"not fetched, before the rubric, the marker planted in the base text", cut(review.RenderTurnPrompt(marker+" planted", notFetched)), 0},
+		{"not fetched, before the rubric, the whole rubric and the verdict opening planted in the base text", cut(review.RenderTurnPrompt(quoted+" planted", notFetched)), 0},
+		{"not fetched, the current rendering, the whole rubric also planted in the base text", review.RenderTurnPrompt(quoted+" planted", notFetched), 1},
 	}
 	for _, tc := range tests {
 		if strings.Contains(tc.name, "planted") && !strings.Contains(tc.prompt, marker) {

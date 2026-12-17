@@ -4,6 +4,14 @@
 -- finding blocks again, as before the rubric. The rows, their statuses and
 -- their severities stay.
 --
+-- Running the up again after this down does NOT restore the sticky flag:
+-- every row comes back at severity_rubric 0 and rubric_blocking false. A
+-- finding that a rubric-rated publication had rated above low before the
+-- down, and that a later publication under the rubric rates low, is then
+-- optional, though the rubric tells the reviewer it stays blocking. Before
+-- a down meant to be rolled forward again, keep the columns instead
+-- (`migrate force 203`), which keeps their values.
+--
 -- RUN IT WITH THE CONTROL PLANE SCALED TO ZERO, then deploy a binary without
 -- this version. Do not run it against live pods of a binary that carries it:
 -- its upsert and every read that returns a whole finding row name the

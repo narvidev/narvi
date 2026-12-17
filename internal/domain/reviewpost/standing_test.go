@@ -55,7 +55,7 @@ func TestStanding(t *testing.T) {
 							switch {
 							case !st.open:
 								want = reviewpost.StandingResolved
-							case k.kind != nil && *k.kind == coverage && sev == review.RiskLevelLow:
+							case k.kind != nil && *k.kind == coverage && sev == review.RiskLevelLow && !sticky:
 								want = reviewpost.StandingSuggestion
 							case field != nil:
 								want = reviewpost.StandingCouldNotRead
@@ -102,6 +102,8 @@ func TestStanding_Precedence(t *testing.T) {
 			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelHigh}, Status: reviewpost.FindingStatusOpen}, reviewpost.StandingBlocking},
 		{"a medium coverage finding blocks, even rated under the rubric",
 			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelMedium}, Status: reviewpost.FindingStatusOpen, SeverityRubric: 1}, reviewpost.StandingBlocking},
+		{"a coverage finding rated low after a rubric-rated publication rated it higher blocks: sticky, whatever the kind",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelLow}, Status: reviewpost.FindingStatusOpen, SeverityRubric: 1, RubricBlocking: true}, reviewpost.StandingBlocking},
 		{"a coverage finding of an unrecognized severity blocks",
 			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: "LOW"}, Status: reviewpost.FindingStatusOpen}, reviewpost.StandingBlocking},
 		{"a rubric-rated low naming what was not read holds for a person",

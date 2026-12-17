@@ -724,7 +724,7 @@ func verdictToolBlock(deep bool) string {
 	}
 
 	return severityRubric() + "\n\n" +
-		"When you have finished reviewing (including the sub-task orchestration above), post your verdict by calling this system's own verdict-posting tool below -- a single authenticated HTTP request. Do NOT post an ordinary PR/issue comment yourself, do NOT submit a GitHub pull request review yourself (via `gh`, a direct GitHub API call, or any other means), and do NOT call any GitHub API directly to report your findings: the request below is the ONLY sanctioned way for this review to reach the pull request, and its typed fields -- never free text parsed back out of anything you post -- are the actual verdict of record.\n\n" +
+		verdictBlockOpening + " (including the sub-task orchestration above), post your verdict by calling this system's own verdict-posting tool below -- a single authenticated HTTP request. Do NOT post an ordinary PR/issue comment yourself, do NOT submit a GitHub pull request review yourself (via `gh`, a direct GitHub API call, or any other means), and do NOT call any GitHub API directly to report your findings: the request below is the ONLY sanctioned way for this review to reach the pull request, and its typed fields -- never free text parsed back out of anything you post -- are the actual verdict of record.\n\n" +
 		"POST " + VerdictToolURLPlaceholder + "\n" +
 		"Authorization: Bearer " + VerdictToolBearerPlaceholder + "\n" +
 		"X-Sandbox-Gen: " + VerdictToolGenPlaceholder + "\n" +

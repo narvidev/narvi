@@ -48,6 +48,7 @@
 -- version 204"). With the control plane scaled to zero, either keep the
 -- columns (`migrate force 203`; this file, run again, keeps their values)
 -- or run the down, which drops both: every low finding then blocks again,
--- as it did before.
+-- as it did before. Running this up again after the down does not restore
+-- the sticky flag (see the down).
 ALTER TABLE review_findings ADD COLUMN IF NOT EXISTS severity_rubric INTEGER NOT NULL DEFAULT 0 CHECK (severity_rubric >= 0);
 ALTER TABLE review_findings ADD COLUMN IF NOT EXISTS rubric_blocking BOOLEAN NOT NULL DEFAULT false;

@@ -112,18 +112,18 @@ func TestMigrationReviewFindingsSeverityRubric_UpAndDown(t *testing.T) {
 // columns (§26.1) and what the standing reads from them: the rubric
 // version follows the latest publication, like severity; rubric_blocking
 // is ORed in and never cleared, so a finding published high under the
-// rubric and then low keeps blocking; a finding published high before the
-// rubric and then low under it is optional; a server-built finding that
-// names neither column publishes at rubric 0 and leaves the flag as it
-// was. No status is rewritten.
+// rubric and then low keeps blocking, a coverage finding included; a
+// finding published high before the rubric and then low under it is
+// optional; a server-built finding that names neither column publishes at
+// rubric 0 and leaves the flag as it was. No status is rewritten.
 func TestUpsertReviewFinding_SeverityRubricSticky(t *testing.T) {
 	ctx := context.Background()
 	pool := newTestPool(t)
 	findings := narvipg.NewReviewFindingStore(pool)
-	publish := func(hash, severity string, rubric int32, blocking bool) sqlcgen.ReviewFinding {
+	publish := func(hash string, kind *string, severity string, rubric int32, blocking bool) sqlcgen.ReviewFinding {
 		t.Helper()
 		row, err := findings.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
-			RepoFullName: "acme/rubric-sticky", PrNumber: 7, IdentityHash: hash, Severity: severity, FilePath: "a.go", Description: "A finding " + hash + ".",
+			RepoFullName: "acme/rubric-sticky", PrNumber: 7, IdentityHash: hash, SentinelKind: kind, Severity: severity, FilePath: "a.go", Description: "A finding " + hash + ".",
 			SeverityRubric: rubric, RubricBlocking: blocking,
 		})
 		if err != nil {
@@ -139,26 +139,30 @@ func TestUpsertReviewFinding_SeverityRubricSticky(t *testing.T) {
 		severity string
 		rubric   int32
 	}
+	coverage := "coverage"
 	tests := []struct {
 		name         string
+		kind         *string
 		publications []publication
 		wantSeverity string
 		wantRubric   int32
 		wantBlocking bool
 		wantStanding reviewpost.Standing
 	}{
-		{"low under the rubric: optional", []publication{{"low", 1}}, "low", 1, false, reviewpost.StandingOptional},
-		{"high then low under the rubric: sticky, blocking", []publication{{"high", 1}, {"low", 1}}, "low", 1, true, reviewpost.StandingBlocking},
-		{"high before the rubric, then low under it: optional", []publication{{"high", 0}, {"low", 1}}, "low", 1, false, reviewpost.StandingOptional},
-		{"low under the rubric, then low before it: rated before the rubric, blocking", []publication{{"low", 1}, {"low", 0}}, "low", 0, false, reviewpost.StandingBlocking},
-		{"medium under the rubric, then a server-built publication: the flag kept", []publication{{"medium", 1}, {"low", 0}}, "low", 0, true, reviewpost.StandingBlocking},
+		{"low under the rubric: optional", nil, []publication{{"low", 1}}, "low", 1, false, reviewpost.StandingOptional},
+		{"high then low under the rubric: sticky, blocking", nil, []publication{{"high", 1}, {"low", 1}}, "low", 1, true, reviewpost.StandingBlocking},
+		{"high before the rubric, then low under it: optional", nil, []publication{{"high", 0}, {"low", 1}}, "low", 1, false, reviewpost.StandingOptional},
+		{"low under the rubric, then low before it: rated before the rubric, blocking", nil, []publication{{"low", 1}, {"low", 0}}, "low", 0, false, reviewpost.StandingBlocking},
+		{"medium under the rubric, then a server-built publication: the flag kept", nil, []publication{{"medium", 1}, {"low", 0}}, "low", 0, true, reviewpost.StandingBlocking},
+		{"coverage low under the rubric: a suggestion", &coverage, []publication{{"low", 1}}, "low", 1, false, reviewpost.StandingSuggestion},
+		{"coverage high then low under the rubric: sticky, blocking", &coverage, []publication{{"high", 1}, {"low", 1}}, "low", 1, true, reviewpost.StandingBlocking},
 	}
 	for i, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			hash := fmt.Sprintf("h%d", i)
 			var row sqlcgen.ReviewFinding
 			for _, p := range tc.publications {
-				row = publish(hash, p.severity, p.rubric, reviewpost.RatedBlockingUnderRubric(review.RiskLevel(p.severity), int(p.rubric)))
+				row = publish(hash, tc.kind, p.severity, p.rubric, reviewpost.RatedBlockingUnderRubric(review.RiskLevel(p.severity), int(p.rubric)))
 			}
 			if row.Severity != tc.wantSeverity || row.SeverityRubric != tc.wantRubric || row.RubricBlocking != tc.wantBlocking || row.Status != "open" {
 				t.Errorf("row = severity %q, rubric %d, blocking %v, status %q; want %q, %d, %v, open", row.Severity, row.SeverityRubric, row.RubricBlocking, row.Status, tc.wantSeverity, tc.wantRubric, tc.wantBlocking)

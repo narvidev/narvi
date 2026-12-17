@@ -2792,11 +2792,14 @@ coverage floor take effect. PR 2 puts the severity rubric and the reviewing rule
 instruction (`review.severityRubric`, at the head of the verdict-posting block, so the turn prompt
 and the verdict reminder carry it) and records, on every publication, the rubric version the
 publishing turn's stored prompt carried (`review.PromptSeverityRubricVersion`, which counts the
-marker only after the turn's last data block closes, so a title, body or diff quoting it cannot
-fake it) in `review_findings.severity_rubric`, and ORs into `review_findings.rubric_blocking`
+rubric only as the block opening the prompt's last verdict-posting block, which nothing untrusted
+follows, so no base text, prepended block, title, body or diff quoting it can fake it; for a
+follow-up, the lower of its prompt's and the reminded review's, 0 when either is not stored) in
+`review_findings.severity_rubric`, and ORs into `review_findings.rubric_blocking`
 whether that publication rated the finding above low under the rubric (migration `000204`). From
-then on a low finding published under the rubric and never rated higher under it is optional; a
-row stored before reads version 0 and keeps blocking until it is published again. Nothing yet
+then on a low finding published under the rubric and never rated higher under it is optional,
+whatever its kind; a row stored before reads version 0 and keeps blocking until it is published
+again. A down and an up of `000204` resets both columns, and with them the sticky flag. Nothing yet
 produces a could-not-read finding. The decisions are recorded in `docs/DECISIONS.md`.
 
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the
