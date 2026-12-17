@@ -48,7 +48,7 @@
        -webkit-font-smoothing:antialiased;line-height:1.5}
   .wrap{max-width:1280px;margin:0 auto;padding:48px 32px 80px}
 
-  .eyebrow{font-family:var(--mono);font-size:var(--text-label);letter-spacing:.14em;text-transform:uppercase;
+  .eyebrow{font-family:var(--mono);font-size:var(--text-label);font-weight:700;letter-spacing:.12em;text-transform:uppercase;
            color:var(--muted);margin:0 0 10px}
   h1{font-size:var(--text-display);font-weight:750;line-height:1.2;letter-spacing:-.015em;margin:0 0 8px;text-wrap:balance}
   .lede{color:var(--muted);max-width:66ch;margin:0 0 24px;font-size:var(--text-body)}
@@ -166,7 +166,7 @@
   .vh-lead{display:flex;align-items:center;gap:7px;margin:0;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
   .vh-blockers ul{margin:4px 0 0;padding-left:14px;font-size:var(--text-label);color:var(--muted)}
   .vh-blockers code{font-family:var(--mono);font-size:var(--text-label);color:var(--ink)}
-  .vh-level{margin-left:4px;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .vh-level{margin-left:4px;font-family:var(--mono);font-size:var(--text-label);color:var(--muted);white-space:nowrap}
 
   .timeline{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:12px;background:var(--surface)}
   .card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
@@ -183,7 +183,7 @@
             border:1px solid currentColor}
   .tool .st.done{color:var(--ok)}
   .tool .st.live{color:var(--spark)}
-  .tool .dur{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}
+  .tool .dur{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
   .step-sum{display:flex;align-items:center;gap:8px;border-top:1px dashed var(--line);margin-top:6px;
             padding-top:8px;color:var(--muted);font-family:var(--mono);font-size:var(--text-label);font-variant-numeric:tabular-nums}
   .fold{color:var(--accent);cursor:pointer;font-size:var(--text-label);font-family:var(--mono);background:none;border:none;padding:5px 2px;text-align:left}
@@ -312,7 +312,7 @@
   .atable td{padding:11px 14px;border-bottom:1px solid var(--line);font-size:var(--text-body);vertical-align:middle}
   .atable td b{font-size:var(--text-body)}
   .atable .trig{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
-  .atable .num{font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--muted);font-size:var(--text-label)}
+  .atable .num{font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--muted);font-size:var(--text-label);white-space:nowrap}
   .runrow{background:var(--ground)}
   /* a flagged row is marked by a 3px bar in its state's color, its note says why; the open row by a 2px accent bar */
   .atable tr.flag-warn td:first-child{box-shadow:inset 3px 0 0 var(--warn)}
@@ -345,7 +345,7 @@
   .imgline{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:var(--text-label);color:var(--muted);
            border-top:1px dashed var(--line);padding-top:8px;flex-wrap:wrap}
   .sectable{width:100%;border-collapse:collapse}
-  .sectable th{font-family:var(--mono);font-size:var(--text-label);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);
+  .sectable th{font-family:var(--mono);font-size:var(--text-label);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);white-space:nowrap;
                text-align:left;padding:4px 10px 6px;border-bottom:1px solid var(--line)}
   .sectable td{padding:8px 10px;border-bottom:1px solid var(--line);font-size:var(--text-body);vertical-align:middle}
   .sectable tr:last-child td{border-bottom:none}
@@ -571,6 +571,8 @@
   .cards2{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
   @media (max-width:980px){.cards2{grid-template-columns:1fr}}
   .sectable .num{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);font-variant-numeric:tabular-nums}
+  /* a state chip's time never breaks (decision 66) */
+  .sectable td>.chip+.num{white-space:nowrap}
   .sectable .idline{font-family:var(--sans);font-size:var(--text-label);font-weight:400;color:var(--muted)}
   .fieldrow{display:flex;align-items:center;gap:10px;margin:6px 0;flex-wrap:wrap}
   .fieldrow>label{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);min-width:180px}
@@ -591,13 +593,13 @@
   .preview>.sharebody{padding:12px;gap:9px}
   .facts{display:flex;flex-direction:column;gap:7px;border-top:1px dashed var(--line);padding-top:10px;font-size:var(--text-body);color:var(--muted)}
   .facts b{color:var(--ink);font-weight:600}
-  .wh{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);background:var(--ground);padding:1px 5px;border-radius:4px}
+  .wh{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);background:var(--ground);padding:1px 5px;border-radius:4px;white-space:nowrap}
   .linkout{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .linkout .inp{flex:1;min-width:260px}
   .shrow{display:flex;flex-direction:column;gap:3px;padding:9px 0;border-top:1px solid var(--line)}
   .shrow:first-of-type{border-top:none;padding-top:0}
   .shrow .sl{display:flex;align-items:center;gap:7px;font-weight:600;font-size:var(--text-body)}
-  .shrow .sm{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .shrow .sm{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);text-wrap:balance}
   .refusal{display:grid;grid-template-columns:200px 1fr;gap:12px;align-items:baseline;padding:9px 2px;border-bottom:1px solid var(--line)}
   .refusal:last-child{border-bottom:none}
   .refusal b{font-size:var(--text-body)}
@@ -637,7 +639,7 @@
   .ckrow>b{font-size:var(--text-body)}
   .ckrow .fact{font-size:var(--text-body);color:var(--ink)}
   .ckrow .fact code{font-family:var(--mono);font-size:var(--text-label);background:var(--ground);padding:1px 5px;border-radius:4px}
-  .ckrow .src{grid-column:4;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .ckrow .src{grid-column:4;font-family:var(--mono);font-size:var(--text-label);color:var(--muted);text-wrap:balance}
   .ckrow .fix{grid-column:4;font-size:var(--text-label);color:var(--muted);border-left:2px solid var(--warn);padding-left:8px}
   .ckrow .fix code{font-family:var(--mono);font-size:var(--text-label)}
   .ckrow .only{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
@@ -1322,13 +1324,13 @@
           <p style="margin:0 0 10px;color:var(--muted);font-size:var(--text-label);font-family:var(--mono)">2 of 5 live · every role that reads this session sees this list, never a token</p>
           <div class="shrow">
             <span class="sl">Release notes, platform customers</span>
-            <span class="sm">by Benoît L. · created 2026-07-14 16:30Z</span>
+            <span class="sm">by Benoît L. · created 2026-07-14&nbsp;16:30Z</span>
             <span class="sm">expires 2026-07-21 16:30Z · 3 views</span>
             <div class="btnrow" style="margin-top:4px"><button class="btn danger" style="padding:2px 9px;font-size:var(--text-label)">Revoke</button></div>
           </div>
           <div class="shrow">
             <span class="sl">Database vendor's support</span>
-            <span class="sm">by Benoît L. · created 2026-07-14 17:05Z</span>
+            <span class="sm">by Benoît L. · created 2026-07-14&nbsp;17:05Z</span>
             <span class="sm">expires 2026-08-13 17:05Z · 0 views</span>
             <div class="btnrow" style="margin-top:4px"><button class="btn danger" style="padding:2px 9px;font-size:var(--text-label)">Revoke</button></div>
           </div>
@@ -1336,7 +1338,7 @@
         </div>
         <div>
           <h3>Inside the deployment</h3>
-          <p style="margin:0;color:var(--muted);font-size:var(--text-label)">Copy link copies this session's own address. Whoever follows it signs in first and reads the session live, as their role already allows: no token, nothing to revoke.</p>
+          <p style="margin:0;color:var(--muted);font-size:var(--text-body)">Copy link copies this session's own address. Whoever follows it signs in first and reads the session live, as their role already allows: no token, nothing to revoke.</p>
         </div>
       </aside>
     </div>
@@ -2561,14 +2563,14 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           <h4>Ingress integrations <span class="mk" title="Decision 49">49</span></h4>
           <p class="ph">Slack, Linear and GitHub connect by deployment configuration, not a button here. Each row is a fact with a timestamp, never a health verdict: a quiet surface and a broken one can look identical from here.</p>
           <table class="sectable">
-            <thead><tr><th>Surface</th><th>Status</th><th>Last inbound</th><th>Last outbound</th><th>Last outbound error</th></tr></thead>
+            <thead><tr><th>Surface</th><th>Status</th><th>Last inbound</th><th style="width:30%">Last outbound</th><th>Last outbound error</th></tr></thead>
             <tbody>
               <tr><td>Slack</td><td><span class="chip ok"><span class="dot"></span>configured</span></td>
                   <td class="num">2026-07-15 09:12:40Z</td>
-                  <td><span class="chip ok"><span class="dot"></span>delivered</span> <span class="num">2026-07-15 09:13:02Z</span></td><td style="color:var(--muted)">none</td></tr>
+                  <td><span class="chip ok"><span class="dot"></span>delivered</span> <span class="num">2026-07-15 09:13:02Z</span></td><td style="font-family:var(--mono);font-size:var(--text-label);color:var(--muted)">none</td></tr>
               <tr><td>Linear</td><td><span class="chip ok"><span class="dot"></span>configured</span></td>
                   <td class="num">2026-07-15 08:04:51Z</td>
-                  <td><span class="chip warn"><span class="dot"></span>pending</span> <span class="num">2026-07-15 08:06:30Z</span></td><td style="color:var(--muted)">none</td></tr>
+                  <td><span class="chip warn"><span class="dot"></span>pending</span> <span class="num">2026-07-15 08:06:30Z</span></td><td style="font-family:var(--mono);font-size:var(--text-label);color:var(--muted)">none</td></tr>
               <tr><td>GitHub</td><td><span class="chip ok"><span class="dot"></span>configured</span></td>
                   <td class="num">2026-07-15 09:14:03Z</td>
                   <td><span class="chip crit"><span class="dot"></span>dead_letter</span> <span class="num">2026-07-15 07:52:18Z</span></td>
@@ -3060,7 +3062,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
                 <span class="src">this replica's memory, from its boot · 2026-07-14 08:02:11Z</span></div>
               <div class="ckrow"><span class="n">2</span><b>Database</b><span><span class="chip ok"><span class="dot"></span>present</span></span>
                 <span class="fact">PostgreSQL 16.4, the floor is 16 · schema version 194, not dirty · the connection budget fits, as boot computed it</span>
-                <span class="src">boot's server read · schema_migrations · boot's budget check · 2026-07-14 08:02:10Z</span></div>
+                <span class="src">boot's server read · schema_migrations · boot's budget check · 2026-07-14&nbsp;08:02:10Z</span></div>
               <div class="ckrow"><span class="n">3</span><b>Sign-in</b><span><span class="chip ok"><span class="dot"></span>present</span></span>
                 <span class="fact">GitHub OAuth configured · callback to register: <code>https://narvi.example.dev/auth/github/callback</code> · OIDC not configured · allowlist: <code>NARVI_ALLOWED_EMAIL_DOMAINS</code> 1, <code>NARVI_ALLOWED_GITHUB_ORGS</code> 0, <code>NARVI_ALLOWED_EMAILS</code> 0 · newest sign-in 2026-07-14 08:14:52Z</span>
                 <span class="src">this process's configuration · sign-ins · 2026-07-14 08:20:03Z</span></div>
@@ -3190,36 +3192,45 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         takes an outcome's state color and the kit's steel, from ink to <code>--line-strong</code>, for anything that is not
         an outcome (active and created sessions, cost bars); never the accent or the spark.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">66</span><b>Four text sizes, each a role</b></div>
-        <p>Decided by the owner on 2026-12-17: the text of every screen takes four sizes, 12, 14, 17 and 22px. The fifteen
-        sizes they replace ran from 9 to 30px, most of them between 10 and 12.5px, and set neighbors half a pixel apart.</p>
-        <p style="margin-top:8px">Taken here, for this page. Each size is a role. 12px is a label: an overline, a field's
-        label, metadata, a timestamp, code and ids, a chip or a tag, a count, a table header, a compact button, a segment;
-        an overline or a side-rail heading is mono, 700, in capitals with 0.12em tracking. 14px is body: prose, a value, a
-        button or a link, an input or a select, a table cell, a list row, a turn's text; it is sans, emphasis comes from
-        weight, and a value or an input these mockups set in mono keeps mono. 17px is the title of a page, once per view,
-        with -0.01em tracking. 22px is a display figure, one kind per view at most (the analytics figures, and this page's
-        own heading), at 750 with a 1.2 line height and -0.015em tracking. A screen shows four sizes at most, and each is written once, as
+        <p>Decided by the owner on 2026-12-17: the text of every screen takes four sizes, 12, 14, 17 and 22px, in place of
+        the fifteen it used, from 9 to 30px.</p>
+        <p style="margin-top:8px">Taken here, for this page. Each size is a role. 12px is a label: a field's label,
+        metadata, a timestamp, code and ids, a chip or a tag, a count, a table header, a compact button, a segment, an
+        overline. It is also a note, however long it runs: the caption under a heading (set in mono here), the remark after
+        a list or after a card's text, the hint beside, above or under the field or the controls it qualifies. A state's
+        overline, this page's overline and the capitals heading of a sidebar or a side rail are mono, 700, in capitals with
+        0.12em tracking; the other labels in capitals (a table header, a tile's label, a field's label, a queue row's kind, a
+        section label inside a card, the preview's label, the "or" between two sign-in buttons) keep their own weight and
+        tracking. 14px is body: the sentences a panel, a card or a section exists to say, a value, a button or a link, an
+        input or a select, a table cell, a list row, a turn's text. It is sans, emphasis comes from weight, and a value or an
+        input these mockups set in mono keeps mono. 17px is the title of a page, once per view, with -0.01em tracking. 22px
+        is a display figure, one kind per view at most (the analytics figures, and this page's own heading), at 750 with a
+        1.2 line height and -0.015em tracking. A screen shows four sizes at most, and each is written once, as
         <code>--text-label</code>, <code>--text-body</code>, <code>--text-title</code> and <code>--text-display</code>, in a
         block of their own. The share view shows 17px twice, since its preview shows the shared page as served, title
-        included. Each former size maps by role: 9, 10, 10.5 and 11px to 12; 11.5px to 12 for a label, a hint or metadata
-        and to 14 for an input, a select, a value, a link or a toggle's words; 12px to 14, while an overline, a compact
-        button and a mono disclosure row stay 12; 12.5, 13, 13.5, 14 and 15.5px to 14, while a page's title takes 17; 16
-        and 19px to 17; 24 and 30px to 22. An element with no size of its own takes its container's: until now each was
-        13px whatever its container, so a duration or a value inside an 11px line read larger than its line.</p>
-        <p style="margin-top:8px">Also taken here. What two neighbors told apart by size alone, they now tell apart by
-        weight, capitals, mono or <code>--muted</code>: where a heading and the rows it heads now share 14px (an inbox group
-        and its rows, a panel and its rows), the heading is 700 and its rows 600, as a workflow lane and its
-        definitions already were. A table keeps 14px cells and 12px mono values (ids, timestamps, counts, prices), with no
-        denser pattern: at 1440px no view grows by more than 15%. A queue row is a 12px mono-caps kind and a 14px title, with
-        no 22px figure; a field's label, hint and refusal are 12px and its value 14px. The larger text moves the layout only
-        where it must, by the smallest step measured to work: the session sidebar is 268px (was 248) and the workflow
-        editor's rail 297px (was 272), so their rows break where they did; the queue's kind column is 82px (was 68); the
-        numbered marker is 19px (was 17) and a check box 15px (was 13), to keep their glyphs' clearance, while the
-        tool-status box and the state ring keep 14px; the share preview's window is 466px (was 430), to show the same turn;
-        two budget inputs are 206px (was 190); two edge labels of the workflow graph sit lower, under taller nodes. A long
-        path may break anywhere in a tool line, an input, a queue row's reason, a link or a lane; a workflow lane's binding
-        drops under its name when both do not fit; under 980px a card's header line and a toolbar wrap, and a review
-        verdict's two columns stack.</p></div>
+        included. Each former size maps by role: 9, 10, 10.5 and 11px to 12; 11.5px to 12 for a label, a note or metadata,
+        and to 14 for an input, a select, a value, a link, a toggle's words, a note's title or a section's own text; 12px to
+        14, while an overline, a compact button and a mono disclosure row stay 12; 12.5, 13, 13.5, 14 and 15.5px to 14,
+        while a page's title takes 17; 16 and 19px to 17; 24 and 30px to 22. An element with no size of its own takes its
+        container's: until now each was 13px whatever its container, so a duration or a value inside an 11px line read
+        larger than its line.</p>
+        <p style="margin-top:8px">Also taken here. The fifteen sizes set many neighbors half a pixel apart, which told
+        nothing; what two neighbors told apart by a pixel or more, they now tell apart by weight, capitals, mono or
+        <code>--muted</code>. Where a heading and the rows it heads now share 14px (an inbox group and its rows, a panel and
+        its rows), the heading is 700 and its rows 600, as a workflow lane and its definitions already were. A caption and
+        the field labels or terms below it, both 12px mono in <code>--muted</code>, are told apart by their place alone. A
+        date, a time, an age, a duration or an amount never breaks, and a table header keeps one line: a state chip and its
+        time share a line, and a metadata line that must wrap is balanced, so it breaks between its parts. A table keeps
+        14px cells and 12px mono values (ids, timestamps, counts, prices), with no denser pattern: at 1440px no view grows
+        by more than 15%. A queue row is a 12px mono-caps kind and a 14px title, with no 22px figure; a field's label, hint
+        and refusal are 12px and its value 14px. The larger text moves the layout only where it must, by the smallest step
+        measured to work: the session sidebar is 268px (was 248) and the workflow editor's rail 297px (was 272), so their
+        rows break where they did; the queue's kind column is 82px (was 68); the numbered marker is 19px (was 17) and a check
+        box 15px (was 13), to keep their glyphs' clearance, while the tool-status box and the state ring keep 14px; the share
+        preview's window is 466px (was 430), to show the same turn; two budget inputs are 206px (was 190); two edge labels of
+        the workflow graph sit lower, under taller nodes. A long path may break anywhere in a tool line, an input, a queue
+        row's reason, a link or a lane; a workflow lane's binding drops under its name when both do not fit; under 980px a
+        card's header line and a toolbar wrap, and a review verdict's two columns stack.</p></div>
     </div>
 
     <h2>Every screen</h2>
