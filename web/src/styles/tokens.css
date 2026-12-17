@@ -137,31 +137,39 @@
 }
 
 /*
- * Type scale and spacing/radius scale: NOT declared as their own CSS
- * variables in the mockups (that file hard-codes each value per class), so
- * these are extracted by cataloguing every distinct value actually used
- * across docs/design/mockups.html's <style> block and naming the resulting
- * set -- not invented independently, but not a copy-paste of an existing
- * token block either, since the mockups never built one. The real views
- * that follow this bootstrap should use these rather than hard-coding a
- * font-size/spacing/radius literal again, so the set stays the single
- * place either scale can be checked against the visual spec.
+ * The type scale (decision 66): copied value for value from
+ * docs/design/mockups.html's own size block, the `:root` declared after its
+ * four theme blocks. The owner set the product's text in four sizes on
+ * 2026-12-17, each a role: 12px a label (a field's label, metadata, a
+ * timestamp, code and ids, a chip or a tag, a count, a table header, a
+ * compact button, a segment, an overline, a hint), 14px body (the sentences
+ * a panel or a card exists to say, a value, a button or a link, an input or
+ * a select, a table cell, a list row, a turn's text), 17px the title of a
+ * page, once per view, and 22px a display figure, one kind per view at
+ * most. Never a fifth: every font size in the web names one of these four.
+ * styles/__tests__/tokens.test.ts compares this block with the mockups'
+ * own, and fails on a size variable declared anywhere else or a former
+ * one still named.
  */
 :root {
-  /* Font sizes, smallest to largest -- every distinct font-size found in
-     mockups.html, e.g. --text-2xs is .side-label/.rtable th's 10px,
-     --text-2xl is h1's 30px. */
-  --text-2xs: 10px;
-  --text-xs: 10.5px;
-  --text-sm: 11px;
-  --text-sm-alt: 11.5px;
-  --text-base-sm: 12px;
-  --text-base: 12.5px;
-  --text-md: 13px;
-  --text-lg: 14px;
-  --text-xl: 15.5px;
-  --text-2xl: 30px;
+  --text-label: 12px;
+  --text-body: 14px;
+  --text-title: 17px;
+  --text-display: 22px;
+}
 
+/*
+ * Spacing and radius scales: NOT declared as their own CSS variables in the
+ * mockups (that file hard-codes each value per class), so these are
+ * extracted by cataloguing every distinct value actually used across
+ * docs/design/mockups.html's <style> block and naming the resulting set --
+ * not invented independently, but not a copy-paste of an existing token
+ * block either, since the mockups never built one. The real views that
+ * follow this bootstrap should use these rather than hard-coding a
+ * spacing/radius literal again, so the set stays the single place either
+ * scale can be checked against the visual spec.
+ */
+:root {
   /* Spacing -- every distinct gap/padding component found in mockups.html,
      from .chip's 1px vertical padding up to .wrap's 48px page margin. */
   --space-1: 2px;

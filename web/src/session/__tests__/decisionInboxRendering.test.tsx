@@ -20,6 +20,9 @@ import { AutonomyFreezeBanner, DecisionInboxRow, HeldWorkflowAdvancesSection, Re
 import { cutReason } from '../tokenCut'
 import { isSafeHref } from '../urlSafety'
 
+// withoutTags is rendered markup's text: a timestamp's date and time are each a span (Timestamp.tsx).
+const withoutTags = (html: string) => html.replace(/<[^>]*>/g, '')
+
 // A plan row links to its plan ("Open"), a TanStack Router <Link>, and a
 // static render has no router: Link renders as a bare anchor with no href
 // (workflowRunsViewWiring.test.tsx's own stand-in), so the plan row can be
@@ -337,7 +340,7 @@ describe('DecisionInboxRow -- an accepted-but-refused PR (§21.1b) gets a real s
     })
     const html = withQueryClient(<DecisionInboxRow item={item} canMerge={true} />)
     expect(html).toContain('11111111-1111-1111-1111-111111111111')
-    expect(html).toContain(new Date('2026-08-20T10:00:00Z').toLocaleString())
+    expect(withoutTags(html)).toContain(new Date('2026-08-20T10:00:00Z').toLocaleString())
   })
 
   it('a hostile acceptedBy renders as text, never markup (defense in depth -- a raw user id, never actually attacker-authored)', () => {
@@ -365,7 +368,7 @@ describe('DecisionInboxRow -- an accepted-but-refused PR (§21.1b) gets a real s
     })
     const html = withQueryClient(<DecisionInboxRow item={item} canMerge={true} />)
     expect(html).not.toContain(' by ')
-    expect(html).toContain(new Date('2026-08-20T10:00:00Z').toLocaleString())
+    expect(withoutTags(html)).toContain(new Date('2026-08-20T10:00:00Z').toLocaleString())
   })
 
   it('a hostile justification renders as text, never markup', () => {
@@ -819,7 +822,7 @@ describe('AutonomyFreezeBanner -- one banner while frozen, and an unread freeze 
     expect(html).toContain('role="status"')
     expect(html).toContain('sync-banner-warn')
     expect(html).toContain('Autonomy is frozen since')
-    expect(html).toContain(new Date('2026-10-07T09:30:00Z').toLocaleString())
+    expect(withoutTags(html)).toContain(new Date('2026-10-07T09:30:00Z').toLocaleString())
     expect(html).toContain('Ada Admin')
     expect(html).toContain('an incident: hold every automatic action')
     expect(html).toContain('Nothing automatic starts: no auto-merge, auto-fix, automatic re-review, automation run or workflow advance.')

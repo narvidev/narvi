@@ -246,7 +246,7 @@ describe('SessionHeader and CostPanel -- the rows one message leaves once stored
     const html = renderToStaticMarkup(<CostPanel cost={buildCostRollup(live)} />)
     expect(html).toContain('<dt>this turn</dt><dd>$0.42</dd>')
     expect(html).toContain('<dt>session</dt><dd>$0.42</dd>')
-    expect(html).toContain('<dt>tokens</dt><dd>1.2k in · 80 out</dd>')
+    expect(html).toContain('<dt>tokens</dt><dd class="count">1.2k in · 80 out</dd>')
   })
 
   it('the timeline draws a sub-task that found no call as a lane of its turn', () => {
@@ -264,7 +264,7 @@ describe('SessionHeader and CostPanel -- the rows one message leaves once stored
     expect(html).toContain('read')
     expect(html).toContain('task')
     expect(html).toContain('Second opinion')
-    expect(html).toContain('2 calls · 1280 tokens · $0.42')
+    expect(html).toContain('2 calls · 1280\u00a0tokens · $0.42')
   })
 })
 

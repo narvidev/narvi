@@ -116,7 +116,7 @@ function NotAvailableTile({ label, detail }: { label: string; detail?: string })
   return (
     <div className="tile">
       <span className="tl">{label}</span>
-      <span className="big" style={{ color: 'var(--muted)', fontSize: 15 }}>
+      <span className="big" style={{ color: 'var(--muted)', fontSize: 'var(--text-body)' }}>
         {detail ?? 'not available yet'}
       </span>
     </div>
@@ -226,7 +226,7 @@ function ReviewRiskSection({ owner, repo }: { owner: string; repo: string }) {
     retry: false,
   })
 
-  if (!enabled) return <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>Enter a repo above to load its review-risk analytics.</p>
+  if (!enabled) return <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>Enter a repo above to load its review-risk analytics.</p>
   if (query.isPending) return <p className="rail-empty">Loading…</p>
   if (query.isError && query.error instanceof ApiError && query.error.status === 404) return <p className="notavailable">Repo not known to this deployment yet.</p>
   if (query.isError) return <p className="rail-empty">Couldn't load review analytics.</p>
@@ -274,7 +274,7 @@ function ReviewRiskSection({ owner, repo }: { owner: string; repo: string }) {
         <h4>Top risk drivers</h4>
         <p className="ch">the top-risk-driver breakdown</p>
         {!data.topRiskDriversComputed && <p className="notavailable">Not available yet -- no review verdicts posted for this repo in the analytics window.</p>}
-        {data.topRiskDriversComputed && data.topRiskDrivers && data.topRiskDrivers.length === 0 && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>Verdicts exist, but none tagged a risk driver.</p>}
+        {data.topRiskDriversComputed && data.topRiskDrivers && data.topRiskDrivers.length === 0 && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>Verdicts exist, but none tagged a risk driver.</p>}
         {data.topRiskDriversComputed && data.topRiskDrivers && data.topRiskDrivers.length > 0 && (
           <div className="hbars">
             {data.topRiskDrivers.map((d) => (
@@ -327,7 +327,7 @@ function DigestScopeSection({ owner, repo }: { owner: string; repo: string }) {
         Sent daily on a fixed schedule. The recipients below are derived from which channels threaded a review session for this repository in the last {lookbackDaysLabel(data.lookbackDays)}; they are not configurable
         (§21.3).
       </p>
-      {data.slackChannelIds.length === 0 && data.linearOrganizationIds.length === 0 && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>No Slack channel or Linear organization has threaded a review session for this repository recently, so nothing is in scope to receive its digest.</p>}
+      {data.slackChannelIds.length === 0 && data.linearOrganizationIds.length === 0 && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>No Slack channel or Linear organization has threaded a review session for this repository recently, so nothing is in scope to receive its digest.</p>}
       {data.slackChannelIds.length > 0 && (
         <p>
           <b>Slack:</b> {data.slackChannelIds.map((id, i) => (
@@ -478,7 +478,7 @@ export function PlatformAnalyticsBody({ data }: { data: PlatformAnalytics }) {
         {data.bootP95Computed && data.bootP95Seconds !== null ? (
           <div className="tile">
             <span className="tl">Boot p95</span>
-            <span className="big">{data.bootP95Seconds.toFixed(0)} s</span>
+            <span className="big">{`${data.bootP95Seconds.toFixed(0)}\u00a0s`}</span>
             <span className="delta">n={data.bootP95SampleSize} successful boots</span>
           </div>
         ) : (
@@ -583,7 +583,7 @@ export function PlatformAnalyticsBody({ data }: { data: PlatformAnalytics }) {
           <h4>Top failure reasons</h4>
           <p className="ch">{lookbackDaysLabel(data.windowDays)} · typed reasons</p>
           {!data.topFailureReasonsComputed && <p className="notavailable">Not available yet -- no sessions in this window.</p>}
-          {data.topFailureReasonsComputed && data.topFailureReasons && data.topFailureReasons.length === 0 && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)' }}>Sessions exist, none failed or were cancelled.</p>}
+          {data.topFailureReasonsComputed && data.topFailureReasons && data.topFailureReasons.length === 0 && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>Sessions exist, none failed or were cancelled.</p>}
           {data.topFailureReasonsComputed && data.topFailureReasons && data.topFailureReasons.length > 0 && (
             <table className="ftable">
               <tbody>

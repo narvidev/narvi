@@ -119,7 +119,7 @@ export function HeldHealth({ automation }: { automation: Pick<Automation, 'heldM
       </span>
       <div className="trig">
         <T text={text} />{' '}
-        <Link to="/settings" search={{ tab: 'models' }} onClick={(e) => e.stopPropagation()} style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'none' }}>
+        <Link to="/settings" search={{ tab: 'models' }} onClick={(e) => e.stopPropagation()} style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'none', whiteSpace: 'nowrap' }}>
           Settings › Models →
         </Link>
       </div>
@@ -165,12 +165,12 @@ export function AutomationModelEditor({ automation }: { automation: Automation }
   const unchanged = modelId === (automation.modelId ?? '')
   return (
     <div className="formrow" style={{ padding: '4px 0 8px' }}>
-      <span style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-sm)', color: 'var(--muted)' }}>Model</span>
+      <span style={{ fontFamily: 'var(--mono)', fontSize: 'var(--text-label)', color: 'var(--muted)' }}>Model</span>
       <ModelSelect catalog={catalogQuery.data} runtime={automation.runtime} value={modelId} onChange={setModelId} label="Automation model" />
-      <button type="button" className="btn" style={{ padding: '2px 9px', fontSize: 11 }} disabled={unchanged || mutation.isPending} onClick={() => mutation.mutate(modelId)}>
+      <button type="button" className="btn" style={{ padding: '2px 9px', fontSize: 'var(--text-label)' }} disabled={unchanged || mutation.isPending} onClick={() => mutation.mutate(modelId)}>
         {mutation.isPending ? 'Saving…' : 'Save model'}
       </button>
-      <span style={{ color: 'var(--muted)', fontSize: 'var(--text-sm-alt)' }}>from the next launch; a session already created keeps its model</span>
+      <span style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>from the next launch; a session already created keeps its model</span>
       {mutation.isError && (
         <p className="sidebar-notice" role="alert" style={{ flexBasis: '100%' }}>
           {mutation.error instanceof ApiError ? <T text={mutation.error.message} /> : 'Saving the model failed. Try again.'}
@@ -196,7 +196,7 @@ export function RunRow({ invocation, run }: { invocation: AutomationInvocation; 
         {formatRelativeTime(run.completedAt ?? run.startedAt)} ago
       </span>
       {run.sessionId && (
-        <Link to="/session/$sessionId" params={{ sessionId: run.sessionId }} style={{ marginLeft: 'auto', color: 'var(--accent)', fontSize: '11.5px', fontWeight: 600, textDecoration: 'none' }}>
+        <Link to="/session/$sessionId" params={{ sessionId: run.sessionId }} style={{ marginLeft: 'auto', color: 'var(--accent)', fontSize: 'var(--text-body)', fontWeight: 600, textDecoration: 'none' }}>
           session →
         </Link>
       )}
@@ -308,7 +308,7 @@ export function AutomationRow({ automation, canManage }: { automation: Automatio
                 <button
                   type="button"
                   className="btn"
-                  style={{ marginLeft: 6, padding: '2px 9px', fontSize: 11 }}
+                  style={{ marginLeft: 6, padding: '2px 9px', fontSize: 'var(--text-label)' }}
                   disabled={resumeMutation.isPending}
                   onClick={(e) => {
                     e.stopPropagation()
@@ -356,7 +356,7 @@ function RuntimeSelect({ runtimes, value, onChange }: { runtimes: AgentRuntimesR
   }
   const selected = value === '' ? runtimes.defaultRuntime : value
   return (
-    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--text-sm-alt)', color: 'var(--muted)' }}>
+    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--text-label)', color: 'var(--muted)' }}>
       Runtime
       <select className="sel" aria-label="Runtime" value={selected} disabled={runtimes.runtimes.length < 2} onChange={(e) => onChange(e.target.value)}>
         {runtimes.runtimes.map((runtime) => (
@@ -401,7 +401,7 @@ export function NewAutomationForm({ onDone }: { onDone: () => void }) {
       <div className="who">
         <b>New automation</b>
       </div>
-      <p style={{ color: 'var(--muted)', fontSize: 'var(--text-sm-alt)', margin: '4px 0 10px' }}>
+      <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)', margin: '4px 0 10px' }}>
         Manual trigger only here -- cron/GitHub/Linear trigger config, sandbox scoping, and env vars are configured after creation.
       </p>
       <div className="btnrow" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
@@ -417,7 +417,7 @@ export function NewAutomationForm({ onDone }: { onDone: () => void }) {
             setModelId('')
           }}
         />
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--text-sm-alt)', color: 'var(--muted)' }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--text-label)', color: 'var(--muted)' }}>
           Model
           <ModelSelect catalog={catalogQuery.data} runtime={effectiveRuntime} value={modelId} onChange={setModelId} />
         </label>

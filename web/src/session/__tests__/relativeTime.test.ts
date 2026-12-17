@@ -10,15 +10,15 @@ describe('formatRelativeTime', () => {
   })
 
   it('renders whole minutes', () => {
-    expect(formatRelativeTime('2026-08-20T11:58:00Z', now)).toBe('2 min')
+    expect(formatRelativeTime('2026-08-20T11:58:00Z', now)).toBe('2\u00a0min')
   })
 
   it('renders whole hours once past 60 minutes', () => {
-    expect(formatRelativeTime('2026-08-20T10:00:00Z', now)).toBe('2 h')
+    expect(formatRelativeTime('2026-08-20T10:00:00Z', now)).toBe('2\u00a0h')
   })
 
   it('renders whole days once past 24 hours', () => {
-    expect(formatRelativeTime('2026-08-18T12:00:00Z', now)).toBe('2 d')
+    expect(formatRelativeTime('2026-08-18T12:00:00Z', now)).toBe('2\u00a0d')
   })
 
   it('never goes negative for a clock-skewed future timestamp', () => {

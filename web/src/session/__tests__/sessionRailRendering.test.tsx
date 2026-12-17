@@ -164,14 +164,14 @@ describe('SandboxPanel -- the session runtime and the agent', () => {
       <SandboxPanel model={baseSandboxRailModel({ agentVersion: 'v1.4.2', imageDigest: 'sha256:9f31c00' })} correlationId="cor_8f3ka91" sessionRuntime="pi" />,
     )
     expect(html).toContain('<dt>runtime</dt><dd>pi</dd>')
-    expect(html).toContain('<dt>agent</dt><dd>v1.4.2 · img 9f31c00</dd>')
+    expect(html).toContain('<dt>agent</dt><dd class="ident">v1.4.2 · img 9f31c00</dd>')
     expect(html.indexOf('<dt>runtime</dt>')).toBeLessThan(html.indexOf('<dt>agent</dt>'))
   })
 
   it('shows the session runtime before the sandbox has reported its agent', () => {
     const html = renderToStaticMarkup(<SandboxPanel model={baseSandboxRailModel({ agentVersion: null, imageDigest: null })} correlationId={null} sessionRuntime="opencode" />)
     expect(html).toContain('<dt>runtime</dt><dd>opencode</dd>')
-    expect(html).toContain('<dt>agent</dt><dd>not reported yet</dd>')
+    expect(html).toContain('<dt>agent</dt><dd class="ident">not reported yet</dd>')
   })
 
   it('a hostile runtime renders as text, never markup', () => {

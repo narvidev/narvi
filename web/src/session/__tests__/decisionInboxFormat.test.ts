@@ -355,13 +355,13 @@ describe('releaseChipData -- a release-cut row never fabricates an aggregate-fin
 
 describe('formatAgeSeconds', () => {
   it('renders minutes under an hour', () => {
-    expect(formatAgeSeconds(60 * 20)).toBe('20 min')
+    expect(formatAgeSeconds(60 * 20)).toBe('20\u00a0min')
   })
   it('renders hours under a day', () => {
-    expect(formatAgeSeconds(60 * 60 * 2)).toBe('2 h')
+    expect(formatAgeSeconds(60 * 60 * 2)).toBe('2\u00a0h')
   })
   it('renders days at or beyond 24h', () => {
-    expect(formatAgeSeconds(60 * 60 * 24 * 3)).toBe('3 d')
+    expect(formatAgeSeconds(60 * 60 * 24 * 3)).toBe('3\u00a0d')
   })
   it('renders "just now" for sub-minute ages', () => {
     expect(formatAgeSeconds(10)).toBe('just now')
@@ -370,13 +370,13 @@ describe('formatAgeSeconds', () => {
 
 describe('formatDecisionLatencySeconds -- one decimal once the unit is hours/days', () => {
   it('renders whole minutes under an hour', () => {
-    expect(formatDecisionLatencySeconds(60 * 45)).toBe('45 min')
+    expect(formatDecisionLatencySeconds(60 * 45)).toBe('45\u00a0min')
   })
   it('renders one decimal of hours (mockups.html: "3.2 h")', () => {
-    expect(formatDecisionLatencySeconds(60 * 60 * 3.2)).toBe('3.2 h')
+    expect(formatDecisionLatencySeconds(60 * 60 * 3.2)).toBe('3.2\u00a0h')
   })
   it('renders one decimal of days at or beyond 24h', () => {
-    expect(formatDecisionLatencySeconds(60 * 60 * 24 * 1.5)).toBe('1.5 d')
+    expect(formatDecisionLatencySeconds(60 * 60 * 24 * 1.5)).toBe('1.5\u00a0d')
   })
 })
 

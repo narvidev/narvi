@@ -89,6 +89,7 @@ import {
   totalKnownCost,
   WORKFLOW_RUN_POLL_MS,
 } from './workflowRunFormat'
+import { LocalDateTime } from './Timestamp'
 
 const MAX_FIELD_CHARS = 2000
 
@@ -107,7 +108,9 @@ export function StepRunCard({ attempt }: { attempt: StepRunAttempt }) {
           Step {stepIndex}
           {attemptNumber > 1 ? ` · attempt ${attemptNumber}` : ''}
         </b>
-        <time>{new Date(stepRun.createdAt).toLocaleString()}</time>
+        <time>
+          <LocalDateTime value={stepRun.createdAt} />
+        </time>
         <span className={`chip ${stepRunStatusTone(stepRun.status)}`} style={{ marginLeft: 'auto' }}>
           <span className="dot" />
           {stepRunStatusLabel(stepRun.status)}
@@ -149,7 +152,14 @@ export function StepRunCard({ attempt }: { attempt: StepRunAttempt }) {
             ) : (
               ''
             )}
-            {stepRun.decidedAt ? ` · ${new Date(stepRun.decidedAt).toLocaleString()}` : ''}
+            {stepRun.decidedAt ? (
+              <>
+                {' · '}
+                <LocalDateTime value={stepRun.decidedAt} />
+              </>
+            ) : (
+              ''
+            )}
           </span>
         </div>
       )}
@@ -309,7 +319,7 @@ function RunHistoryPanel({ runs, featuredId, onSelect }: { runs: WorkflowRun[]; 
               <b>
                 {laneLabel(r.lane)} · {runStatusLabel(r.status)}
               </b>{' '}
-              · {new Date(r.createdAt).toLocaleString()}
+              · <LocalDateTime value={r.createdAt} />
             </button>
           </li>
         ))}
@@ -484,11 +494,15 @@ export function WorkflowRunsView({ sessionId }: { sessionId: string }) {
               <dt>definition v</dt>
               <dd>{featured.definitionVersion}</dd>
               <dt>started</dt>
-              <dd>{new Date(featured.createdAt).toLocaleString()}</dd>
+              <dd className="stamp">
+                <LocalDateTime value={featured.createdAt} />
+              </dd>
               {featured.finishedAt && (
                 <>
                   <dt>finished</dt>
-                  <dd>{new Date(featured.finishedAt).toLocaleString()}</dd>
+                  <dd className="stamp">
+                    <LocalDateTime value={featured.finishedAt} />
+                  </dd>
                 </>
               )}
             </dl>

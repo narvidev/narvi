@@ -16,7 +16,7 @@
   align-items: center;
   gap: var(--space-2);
   font-family: var(--mono);
-  font-size: var(--text-2xs);
+  font-size: var(--text-label);
   padding: var(--space-1) var(--space-4);
   border-radius: var(--radius-pill);
   border: 1px solid var(--line);

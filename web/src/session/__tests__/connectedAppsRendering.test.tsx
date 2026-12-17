@@ -81,8 +81,8 @@ describe('ConnectedAppRow', () => {
     expect(html).toContain('Editor Plugin')
     expect(html).toContain('Registered by an administrator of this deployment')
     expect(html).toContain('Read models and sessions')
-    expect(html).toContain('2026-09-21 08:30:00Z')
-    expect(html).toContain('2026-12-19 10:00:00Z')
+    expect(html).toContain('<span class="nw">2026-09-21</span> <span class="nw">08:30:00Z</span>')
+    expect(html).toContain('<span class="nw">2026-12-19</span> <span class="nw">10:00:00Z</span>')
   })
 
   it('a never-used authorization says never, not a fabricated date', () => {

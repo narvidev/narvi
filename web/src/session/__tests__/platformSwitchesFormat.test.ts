@@ -62,7 +62,7 @@ describe('switchLines -- one state per line, on only when the server reads it on
 
   it('a runtime off names when, by whom and why, and says when the configuration has it off too', () => {
     const line = lineOf(list(turnedOff('ingress_linear')), 'ingress_linear')
-    expect(line.runtimeOff).toEqual({ since: new Date('2026-12-04T09:30:00Z').toLocaleString(), by: 'Ada Admin', reason: 'a webhook storm', alsoOffInConfiguration: false })
+    expect(line.runtimeOff).toEqual({ since: new Date('2026-12-04T09:30:00Z').toLocaleString(), at: '2026-12-04T09:30:00Z', by: 'Ada Admin', reason: 'a webhook storm', alsoOffInConfiguration: false })
     expect(lineOf(list(turnedOff('ingress_linear', { configured: false })), 'ingress_linear').runtimeOff?.alsoOffInConfiguration).toBe(true)
   })
 
