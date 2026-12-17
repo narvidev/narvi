@@ -69,7 +69,7 @@ var stepRefPins = []stepRefPin{
 	{"docs/DECISIONS.md", "309", "the request cards, the question card, the inbox's fifth family and the linked-sessions block, drawn"},
 	{"docs/DECISIONS.md", "310", "the timeline shows each turn's request"},
 	{"docs/DECISIONS.md", "311", "the question card, the answer mode and the inbox row; the question turns on"},
-	{"docs/DECISIONS.md", "313", "the Session view redrawn: a state panel above the conversation, and the Summary reading by default"},
+	{"docs/DECISIONS.md", "313", "the Session view redrawn: a state panel above the conversation, and the Summary reading by default (shipped)"},
 	{"docs/DECISIONS.md", "314", "the Session view's state panel, its header chip and Stop session"},
 	{"docs/DECISIONS.md", "315", "the Summary reading, with the timeline one gesture away"},
 	{"docs/DECISIONS.md", "107", "mode A: arch-decisions block, mode buffer, write hygiene"},
