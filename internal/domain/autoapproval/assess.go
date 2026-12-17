@@ -203,6 +203,13 @@ type PathFacts struct {
 	// question that does not need the live read, and this fact is
 	// listed only when it passes.
 	FreshnessUnread Reason
+	// VerdictUnread is set when the review verdict itself, or the
+	// repository's eligibility settings it is judged by, could not be
+	// read from the store, to the sentence naming which. verdict_current
+	// is then listed unread with it, in place of CheckFreshness's answer,
+	// and the verdict's class is not read. The Merge click answers such
+	// an error with a 500 instead; the decision inbox lists it.
+	VerdictUnread Reason
 }
 
 // MergeInput is AssessMerge's input. Accepted is the caller's own
@@ -263,7 +270,7 @@ func AssessMerge(in MergeInput, cfg EligibilityConfig) MergeAssessment {
 		return MergeAssessment{Unmet: []UnmetCriterion{entry}}
 	}
 	unmet := assessPath(in.Path)
-	unmet = append(unmet, assessEngine(in.Eligibility, in.Path.FreshnessUnread, cfg, in.Accepted)...)
+	unmet = append(unmet, assessEngine(in.Eligibility, in.Path.VerdictUnread, in.Path.FreshnessUnread, cfg, in.Accepted)...)
 	return MergeAssessment{Unmet: unmet}
 }
 
@@ -310,7 +317,7 @@ func assessPath(p PathFacts) []UnmetCriterion {
 // assessEngine lists ComputeEligible's unmet criteria, in its order.
 // ComputeEligible and ComputeEligibleWithAcceptance are this function's
 // first unwaived entry (legacyAnswer), so the two cannot disagree.
-func assessEngine(in EligibilityInput, freshnessUnread Reason, cfg EligibilityConfig, accepted bool) []UnmetCriterion {
+func assessEngine(in EligibilityInput, verdictUnread, freshnessUnread Reason, cfg EligibilityConfig, accepted bool) []UnmetCriterion {
 	var unmet []UnmetCriterion
 	add := func(c Criterion, kind CriterionKind, subject string, reason Reason) {
 		_, waivable, _ := criterionRow(c)
@@ -322,6 +329,8 @@ func assessEngine(in EligibilityInput, freshnessUnread Reason, cfg EligibilityCo
 	}
 	fresh := CheckFreshness(in.Freshness())
 	switch {
+	case verdictUnread != ReasonNone:
+		add(CriterionVerdictCurrent, CriterionKindUnread, "", verdictUnread)
 	case fresh != ReasonNone:
 		add(CriterionVerdictCurrent, freshnessKind(fresh), "", fresh)
 	case freshnessUnread != ReasonNone:
@@ -340,7 +349,7 @@ func assessEngine(in EligibilityInput, freshnessUnread Reason, cfg EligibilityCo
 	if kind, reason, unmetCI := ciEntry(in.CI, in.CIConclusionDegraded); unmetCI {
 		add(CriterionCI, kind, "", reason)
 	}
-	if verdictAboutThisHead(in) && in.Verdict.Shippable != review.ShippableAuto {
+	if verdictUnread == ReasonNone && verdictAboutThisHead(in) && in.Verdict.Shippable != review.ShippableAuto {
 		add(CriterionShippable, CriterionKindReview, "", ReasonNotShippableAuto)
 	}
 	if in.ChangedFileCount > cfg.MaxFilesChanged {
