@@ -2335,6 +2335,13 @@
   font-size: var(--text-sm-alt);
   margin: 0;
 }
+/* A .ph that reports an error is not a hint: it takes --crit (6.88:1 dark
+   and 6.00:1 light on the column, 7.60:1 and 5.20:1 on the page), its words
+   saying what failed. After every .ph rule, so it wins wherever the line
+   sits. */
+.ph:is([role='alert'], .fail) {
+  color: var(--crit);
+}
 
 /*
  * decision inbox (§16, decisions 32-34, mockups.html's own `v-inbox`) --

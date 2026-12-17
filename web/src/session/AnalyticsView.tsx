@@ -394,7 +394,7 @@ function PlatformAnalyticsSection() {
     return (
       <>
         <div className="anav">
-          <span className="ph">{query.isError ? "Couldn't load platform analytics" : 'Loading platform analytics…'}</span>
+          <span className={query.isError ? 'ph fail' : 'ph'}>{query.isError ? "Couldn't load platform analytics" : 'Loading platform analytics…'}</span>
         </div>
         <div className="kpis">
           <NotAvailableTile label="Sessions" />
