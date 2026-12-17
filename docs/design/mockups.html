@@ -164,7 +164,7 @@
 
   .timeline{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:12px;background:var(--surface)}
   .card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
-  .usermsg{border-left:3px solid var(--line-strong)}
+  /* a person's message carries no bar: a bar is a note's (neutral), a state's, or a selection's (accent) */
   .who{display:flex;align-items:center;gap:8px;margin-bottom:6px}
   .avatar{width:20px;height:20px;border-radius:50%;background:var(--surface-2);color:var(--ink);border:1px solid var(--line-strong);
           display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;flex:none}
@@ -371,9 +371,9 @@
   .seg.s-ok{background:var(--ok)}
   .seg.s-crit{background:var(--crit)}
   .seg.s-neu{background:var(--neutral)}
-  /* the series palette (decision 65): an outcome or a state takes its state's color, anything else the kit's steel,
-     --muted then --line-strong; a chart never uses the accent, nor the spark, which marks a turn running now */
-  .seg.s-warn{background:var(--warn)}
+  /* the series palette (decision 65): an outcome takes its state's color, anything else the kit's steel, from --ink
+     to --line-strong; a chart never uses the accent, nor the spark, which marks a turn running now */
+  .seg.s-act{background:var(--ink)}
   .seg.s-new{background:var(--line-strong)}
   .col .seg:not(:first-child){border-radius:3px}
   .xlab{display:flex;gap:10px;margin-top:6px}
@@ -558,7 +558,8 @@
   .cb.dis i{border-style:dashed}
   .cb.dis i.on{background:transparent;border-color:var(--line-strong);color:var(--muted)}
   .cbs{display:flex;flex-wrap:wrap;gap:2px 16px}
-  /* a note is a level-1 card with the neutral inset bar, never a dashed box: dashed means disabled */
+  /* a note is a level-1 card with the neutral inset bar, never a dashed box: a dashed edge around a box or a control
+     means disabled; a dashed rule between rows stays a separator */
   .notav{margin:0;padding:8px 11px;border:1px solid var(--line);background:var(--surface);box-shadow:inset 3px 0 0 var(--neutral);border-radius:7px;color:var(--muted);font-size:12px}
   .cards2{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
   @media (max-width:980px){.cards2{grid-template-columns:1fr}}
@@ -2478,7 +2479,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
               <div class="meta" style="margin-top:2px">Linear webhooks and installation, and the updates Narvi posts in Linear</div></div>
             <div style="flex-basis:100%;display:flex;flex-direction:column;gap:6px;margin-top:6px">
               <span style="color:var(--muted);font-size:12px">Clearing turns Linear ingress back on.</span>
-              <div class="btnrow"><button class="btn" style="padding:2px 9px;font-size:11px">Confirm clear</button><button class="btn" style="padding:2px 9px;font-size:11px">Cancel</button></div>
+              <div class="btnrow"><button class="btn danger" style="padding:2px 9px;font-size:11px">Confirm clear</button><button class="btn" style="padding:2px 9px;font-size:11px">Cancel</button></div>
             </div>
           </div>
           <div class="tplrow">
@@ -2861,7 +2862,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
                 <span><i style="background:var(--ok)"></i>completed</span>
                 <span><i style="background:var(--crit)"></i>failed</span>
                 <span><i style="background:var(--neutral)"></i>cancelled</span>
-                <span><i style="background:var(--warn)"></i>active</span>
+                <span><i style="background:var(--ink)"></i>active</span>
                 <span><i style="background:var(--line-strong)"></i>created</span>
               </div>
               <div class="cols" role="img" aria-label="Stacked daily sessions, mostly completed, failures rare">
@@ -2871,7 +2872,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
                 <div class="col" title="07-12 · 38 completed · 2 failed · 2 cancelled"><div class="seg s-ok" style="height:114px"></div><div class="seg s-crit" style="height:6px"></div><div class="seg s-neu" style="height:6px"></div></div>
                 <div class="col" title="07-13 · 9 completed"><div class="seg s-ok" style="height:27px"></div></div>
                 <div class="col" title="07-14 · 7 completed · 1 failed"><div class="seg s-ok" style="height:21px"></div><div class="seg s-crit" style="height:3px"></div></div>
-                <div class="col" title="07-15 · 37 completed · 2 failed · 1 cancelled · 3 active · 1 created"><div class="seg s-ok" style="height:111px"></div><div class="seg s-crit" style="height:6px"></div><div class="seg s-neu" style="height:3px"></div><div class="seg s-warn" style="height:9px"></div><div class="seg s-new" style="height:3px"></div></div>
+                <div class="col" title="07-15 · 37 completed · 2 failed · 1 cancelled · 3 active · 1 created"><div class="seg s-ok" style="height:111px"></div><div class="seg s-crit" style="height:6px"></div><div class="seg s-neu" style="height:3px"></div><div class="seg s-act" style="height:9px"></div><div class="seg s-new" style="height:3px"></div></div>
               </div>
               <div class="xlab"><span>07-09</span><span>07-10</span><span>07-11</span><span>07-12</span><span>07-13</span><span>07-14</span><span>07-15</span></div>
             </div>
@@ -3152,31 +3153,35 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         the space around content), the column and its cards, and the raised panel, for what floats and for the approval
         actions, with a line on top and the one shadow. Higher is lighter in dark and whiter in light. Text has two colors,
         ink and <code>--muted</code>: hierarchy below comes from size, weight and capitals, and <code>--faint</code> only draws
-        rules and marks. A control's edge is <code>--line-strong</code>, 3:1 or more on every level. On the raised level
-        <code>--line</code> is 1.07:1 in dark, so an edge or rule that sets something apart there takes <code>--faint</code>,
-        2.85:1 dark and 2.77:1 light. The veil behind a dialog is the page with 7% of its own ink: darker than the page in
-        light, and in dark, where nothing reads darker than the kit's darkest color, a haze just above it, always below the
-        dialog.</p>
-        <p style="margin-top:8px">One accent, the spark (decision 42). It fills the primary action, a checked box and an
-        active toggle, and colors links, focus, the selected tab or segment, a hovered edge and the running chip's words,
-        since the light spark is too faint for text; nothing else, so the numbered markers here are neutral. One filled
-        button per area: in a list or a table the rows take secondary buttons, and only the list's first item, the top of
-        its queue, may carry its action filled. <code>--spark</code> marks a turn running now, and only that: the running
-        chip's dot, a running tool call, the streaming caret. A boot, a model waiting on its probe and an active session in
-        a chart are in progress, not a running turn, and keep their state's color. A state is never a tinted fill: a chip,
-        tag or counter is transparent on a <code>--line</code> edge, its words and its mark in the state's color; a failed
-        card, a flagged row and a note carry a 3px inset bar, a note being a card on the column's level; a state card names
-        its state in a mono-caps overline after its ring mark. Every state keeps its words, so it reads without color. The
-        palette it replaces drew three near-identical dark blues and told states by tinted blocks: neither the levels nor a
-        state read at a glance.</p>
-        <p style="margin-top:8px">Taken here: a recessed area (a code block, a well, inline code) drops to the page level in
-        both themes, never to the field, whose white would raise it in light, so it only ever sits on a higher level; a
-        table header takes no fill. Disabled, and nothing else, is dashed: <code>--muted</code> words on a dashed
-        <code>--line-strong</code> edge with no fill, one class for every control, while an unchecked box is just an empty
-        box; the edge keeps 3:1, so the control stays visible (decision 47). A diff line is marked in its gutter, a 3px bar
-        and its sign in ok or crit with the code in ink: no tinted line, so no exception. A chart takes each outcome's or
-        state's color and the kit's steel for anything else, never the accent or the spark. In a list, a running turn is
-        the spark's dot alone, with no halo: one glow per screen, kept for the raised panel's state mark.</p></div>
+        rules and marks. A control's edge is <code>--line-strong</code>, 3:1 or more on every level. There is one accent, the
+        spark (decision 42), and <code>--spark</code> means live, and only live. A state is never a tinted fill: a chip, tag or
+        counter is transparent on a <code>--line</code> edge, its words and its mark in the state's color; a failed card
+        carries a 3px inset bar; a state card names its state in a mono-caps overline after its ring mark; every state keeps
+        its words, so it reads without color. The palette it replaces drew three near-identical dark blues and told states
+        by tinted blocks: neither the levels nor a state read at a glance.</p>
+        <p style="margin-top:8px">Taken here, for this page. The accent fills the primary action, a checked box and an active
+        toggle; it colors links, focus, a selected tab or segment (a 2px underline), a selected item (a 2px leading bar: a
+        session, a settings section, a workflow definition, an open row), the selected workflow node's edge, a hovered edge,
+        and the running chip's words, since the light spark is too faint for text; nothing else, so the numbered markers here
+        are neutral. One filled button per area: in a list or a table the rows take secondary buttons, and only the list's
+        first item may carry its action filled. A destructive action, or the confirmation of one, takes <code>--crit</code> on
+        its edge and words, never a fill. <code>--spark</code> marks a turn running now: the running chip's dot, alone and
+        with no halo in a list, since the glow is one per screen and kept for the raised panel's state mark; a running tool
+        call; the streaming caret. A boot and a model waiting on its probe are in progress, not a running turn, and keep
+        warn.</p>
+        <p style="margin-top:8px">Also taken here. A recessed area (a code block, a well, inline code) drops to the page level
+        in both themes, never to the field, whose white would raise it in light, so it only ever sits on a higher level; a
+        table header takes no fill. On the raised level <code>--line</code> is 1.07:1 in dark, so an edge or rule that sets
+        something apart there takes <code>--faint</code>, 2.85:1 dark and 2.77:1 light. The veil behind a dialog is the page
+        with 7% of its own ink: darker than the page in light, and in dark, where nothing reads darker than the kit's darkest
+        color, a haze just above it, always below the dialog. A note is a card on the column's level with a 3px neutral inset
+        bar, like the first-run banner, while a person's message carries no bar. A dashed edge around a control or a box
+        means disabled, and nothing else: <code>--muted</code> words, a dashed <code>--line-strong</code> edge that keeps 3:1
+        so the control stays visible (decision 47), no fill, one class for every control; an unchecked box is an empty box,
+        and a dashed rule between rows or a dashed workflow edge is a separator or a route, not a box. A diff line is marked
+        in its gutter, a 3px bar and its sign in ok or crit with the code in ink: no tinted line, so no exception. A chart
+        takes an outcome's state color and the kit's steel, from ink to <code>--line-strong</code>, for anything that is not
+        an outcome (active and created sessions, cost bars); never the accent or the spark.</p></div>
     </div>
 
     <h2>Every screen</h2>
