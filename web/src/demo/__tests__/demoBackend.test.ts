@@ -93,6 +93,46 @@ describe('the decision inbox', () => {
     expect(await hasPlan('viewer')).toBe(false)
   })
 
+  it('lists what remains on every pull-request row: empty exactly when ready to merge, absent on any other row', async () => {
+    const items = await visible('admin')
+    for (const item of items) {
+      if (item.repoFullName === null) expect(item.unmetCriteria, item.title).toBeUndefined()
+      else expect(item.unmetCriteria?.length === 0, item.title).toBe(item.kind === 'ready_to_merge')
+    }
+    const row = items.find((i) => i.prNumber === 1187)
+    expect(row?.unmetCriteria?.map((e) => [e.criterion, e.kind])).toEqual([
+      ['open_findings', 'review'],
+      ['ci', 'waiting'],
+      ['shippable', 'review'],
+    ])
+  })
+
+  it('refuses a Merge the criteria refuse with the list beside the text, the server\'s 409', async () => {
+    open('admin')
+    const refused = await endpoints.mergePullRequest({ repoFullName: 'acme/storefront-web', prNumber: 1187 }).catch((e: unknown) => e)
+    expect(refused).toBeInstanceOf(ApiError)
+    const { status, message, body } = refused as ApiError
+    const row = (await endpoints.listDecisionInbox()).items.find((i) => i.prNumber === 1187)
+    expect(status).toBe(409)
+    expect(message).toBe(`this pull request does not meet the merge criteria: ${(row?.unmetCriteria ?? []).map((e) => e.reason).join('; ')}`)
+    expect(body).toEqual({ error: message, unmetCriteria: row?.unmetCriteria })
+  })
+
+  it('refuses a pull request that moved since the inbox read it, and the next read lists it as it stands', async () => {
+    open('admin')
+    const before = (await endpoints.listDecisionInbox()).items.find((i) => i.prNumber === 1209)
+    expect([before?.kind, before?.unmetCriteria]).toEqual(['ready_to_merge', []])
+    const refused = await endpoints.mergePullRequest({ repoFullName: 'acme/storefront-web', prNumber: 1209 }).catch((e: unknown) => e)
+    expect((refused as ApiError).status).toBe(409)
+    const listed = ((refused as ApiError).body as { unmetCriteria: { criterion: string; kind: string }[] }).unmetCriteria
+    expect(listed.map((e) => [e.criterion, e.kind])).toEqual([
+      ['verdict_current', 'review'],
+      ['ci', 'waiting'],
+    ])
+    const after = (await endpoints.listDecisionInbox()).items.find((i) => i.prNumber === 1209)
+    expect([after?.kind, after?.ciGreen, after?.unmetCriteria]).toEqual(['needs_review', false, listed])
+  })
+
   it('drops a merged pull request and an approved plan from the next read', async () => {
     open('admin')
     await endpoints.mergePullRequest({ repoFullName: 'acme/payroll-api', prNumber: 1204 })

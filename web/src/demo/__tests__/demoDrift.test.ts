@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { DEMO_AUTHZ_MATRIX } from '../authz'
+import { seedInbox, UNMET_REASONS } from '../inbox'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const webRoot = path.resolve(here, '../../..')
@@ -65,5 +66,26 @@ describe('the demo sandbox fingerprint', () => {
       $defs: { SessionConfig: { properties: { imageDigest: { pattern: string } } } }
     }
     expect(constant('IMAGE_DIGEST')).toMatch(new RegExp(schema.$defs.SessionConfig.properties.imageDigest.pattern))
+  })
+})
+
+describe("the demo inbox's unmet criteria", () => {
+  // Every sentence the demo lists is one the server writes: a Reason
+  // constant of the merge assessment (internal/domain/autoapproval), read
+  // from the Go source.
+  const reasons = new Set(
+    ['assess.go', 'eligibility.go']
+      .map((file) => readFileSync(path.join(repoRoot, 'internal/domain/autoapproval', file), 'utf8'))
+      .flatMap((src) => [...src.matchAll(/\bReason\w*\s+Reason\s*=\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1] ?? '')),
+  )
+
+  it.each(Object.entries(UNMET_REASONS))('%s is a sentence the server writes', (_name, reason) => {
+    expect(reasons.has(reason), reason).toBe(true)
+  })
+
+  it('lists only those sentences, on every row and wherever a row moves', () => {
+    const listed = seedInbox().flatMap((row) => [...(row.item.unmetCriteria ?? []), ...(row.movedSinceRead?.unmetCriteria ?? [])])
+    expect(listed.length).toBeGreaterThan(0)
+    for (const entry of listed) expect(Object.values(UNMET_REASONS), entry.reason).toContain(entry.reason)
   })
 })

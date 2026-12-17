@@ -74,6 +74,13 @@
 // ArtifactRow precedent, including its identical "link unavailable"
 // fallback text for a rejected URL.
 //
+// The unmet merge criteria (technical plan §21.2) add two more, each through
+// T: UnmetCriteriaLine's labels, which carry MergeCriterion.subject (a
+// required check's name, repository-controlled) and, for a criterion or a
+// kind this bundle does not know, MergeCriterion.reason, whose tooltip is
+// MergeCriterion.reason bounded by truncateForDisplay; and MergeRefusal's
+// lines, MergeCriterion.reason read from ApiError.body (refusedCriteria).
+//
 // The autonomy freeze (technical plan §40.2) adds four more, each through
 // T: AutonomyFreezeBanner's freeze.reason (an administrator's free text)
 // and freeze.frozenByDisplayName (a user-chosen name), and
@@ -111,12 +118,15 @@ import {
   isHeldAutomation,
   prChipData,
   provenanceText,
+  refusalLines,
+  refusedCriteria,
   releaseChipData,
   rowKeyFor,
   rowKind,
   SECTION_ORDER,
   sectionBlurb,
   sectionTitle,
+  unmetCriteriaLine,
 } from './decisionInboxFormat'
 import { frozenByText, heldAdvancesCountText, heldAgoText } from './autonomyFreezeFormat'
 import { formatRelativeTime } from './relativeTime'
@@ -189,6 +199,59 @@ function PrChips({ item }: { item: DecisionInboxItem }) {
   )
 }
 
+/**
+ * UnmetCriteriaLine is a pull-request row's one muted line of what remains
+ * before a merge (technical plan §21.2, mockups decision 64): the labels of
+ * unmetCriteriaLine, a kind's joined by ", " and the kinds by " · ", each
+ * with the server's sentence as its tooltip. Nothing renders when the row
+ * lists nothing or carries no list, so a ready row keeps its height.
+ */
+export function UnmetCriteriaLine({ item }: { item: DecisionInboxItem }) {
+  const line = unmetCriteriaLine(item)
+  if (line.length === 0) return null
+  return (
+    <span className="qwhy">
+      <span>
+        {line.map((group, g) => (
+          <span key={g}>
+            {g > 0 && ' · '}
+            {group.map((entry, e) => (
+              <span key={e}>
+                {e > 0 && ', '}
+                <span title={truncateForDisplay(entry.reason, MAX_FIELD_CHARS)}>
+                  <T text={entry.label} />
+                </span>
+              </span>
+            ))}
+          </span>
+        ))}
+      </span>
+    </span>
+  )
+}
+
+/**
+ * MergeRefusal is what a failed Merge says under its buttons. A refusal
+ * that carries the merge criteria (the 409's unmetCriteria) lists every one
+ * that refused, a line each, in the row's kind order; any other failure,
+ * or a server that predates the list, shows the error text as before.
+ */
+export function MergeRefusal({ error }: { error: unknown }) {
+  if (!(error instanceof ApiError)) return <>Merge failed. Try again.</>
+  const lines = refusalLines(refusedCriteria(error.body))
+  if (lines === null) return <T text={error.message} />
+  return (
+    <>
+      <span>Not merged. What remains:</span>
+      {lines.map((line, i) => (
+        <span key={i}>
+          <T text={line} />
+        </span>
+      ))}
+    </>
+  )
+}
+
 function ReleaseChips({ item }: { item: DecisionInboxItem }) {
   return (
     <>
@@ -213,7 +276,8 @@ function ReleaseChips({ item }: { item: DecisionInboxItem }) {
  * hasChangesRequested pre-disables the button with an explanation (never
  * hasApprovingReview, which is display-only -- DecisionInboxItem.
  * hasChangesRequested's own doc comment is explicit this is the field a
- * client gates on).
+ * client gates on). A refused click lists under the buttons every criterion
+ * that refused it (MergeRefusal), in place of the one error sentence.
  */
 function MergeButton({ item, canMerge, lead }: { item: DecisionInboxItem; canMerge: boolean; lead: boolean }) {
   const [confirming, setConfirming] = useState(false)
@@ -254,8 +318,8 @@ function MergeButton({ item, canMerge, lead }: { item: DecisionInboxItem; canMer
           Cancel
         </button>
         {mutation.isError && (
-          <span className="qwhy" role="alert" style={{ flexBasis: '100%', paddingLeft: 0 }}>
-            {mutation.error instanceof ApiError ? <T text={mutation.error.message} /> : 'Merge failed. Try again.'}
+          <span className="qwhy" role="alert" style={{ flexBasis: '100%', paddingLeft: 0, flexDirection: 'column', alignItems: 'flex-start' }}>
+            <MergeRefusal error={mutation.error} />
           </span>
         )}
       </span>
@@ -586,6 +650,13 @@ export function DecisionInboxRow({ item, canMerge, lead = false }: { item: Decis
           <T text={why} />
         </span>
       )}
+      {/*
+        What remains before a merge, under the provenance line (owner's
+        decision 18, mockups decision 64). An ordinary pull-request row
+        only: a handoff or a release cut lists its exclusion alone, which
+        its kind tag already says.
+      */}
+      {kind === 'pr' && <UnmetCriteriaLine item={item} />}
       {/*
         finding F5 (adversarial review): the accepting maintainer+'s own
         free-text justification (§21.1b: "carries author, justification")

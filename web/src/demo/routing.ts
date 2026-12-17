@@ -19,7 +19,7 @@ export type EndpointName = {
 
 export type ResponseOf<E extends EndpointName> = Awaited<ReturnType<EndpointModule[E]>>
 
-export type Reply<T> = { kind: 'json'; status: number; body: T } | { kind: 'empty' } | { kind: 'error'; status: number; message: string }
+export type Reply<T> = { kind: 'json'; status: number; body: T } | { kind: 'empty' } | { kind: 'error'; status: number; message: string; fields?: Record<string, unknown> }
 
 export function ok<T>(body: T, status = 200): Reply<T> {
   return { kind: 'json', status, body }
@@ -29,6 +29,10 @@ export function noContent(): Reply<undefined> {
 }
 export function fail(status: number, message: string): Reply<never> {
   return { kind: 'error', status, message }
+}
+/** failWith is fail for an error body that carries more beside its error text, as the Merge refusal's unmetCriteria (httpapi's decisioninbox.go). */
+export function failWith(status: number, message: string, fields: Record<string, unknown>): Reply<never> {
+  return { kind: 'error', status, message, fields }
 }
 
 /** The reply to a request no route answers: what a route the server does not implement amounts to here. */

@@ -43,7 +43,7 @@ function toResponse(reply: Reply<unknown>): Response {
     case 'json':
       return new Response(JSON.stringify(reply.body), { status: reply.status, headers: { 'Content-Type': 'application/json' } })
     case 'error':
-      return new Response(JSON.stringify({ error: reply.message }), { status: reply.status, headers: { 'Content-Type': 'application/json' } })
+      return new Response(JSON.stringify({ error: reply.message, ...reply.fields }), { status: reply.status, headers: { 'Content-Type': 'application/json' } })
   }
 }
 
