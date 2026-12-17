@@ -213,7 +213,9 @@ func TestListOpenPRsForUser_OneQueryFailingDoesNotBlankTheOther(t *testing.T) {
 // lenient "any confirmed success, no confirmed failure" rule: a live, pre-merge read must never report CIConclusionSuccess
 // while a required check is still queued/in_progress (Conclusion == nil)
 // or was cancelled -- "some check finished green" must never stand in for
-// "the whole suite is green" while other checks are still outstanding.
+// "the whole suite is green" while other checks are still outstanding. A
+// queued check reads as pending (it finishes by itself), a cancelled one
+// as unknown (it does not).
 func TestListOpenPRsForUser_QueuedOrCancelledCheckIsNotGreen(t *testing.T) {
 	t.Parallel()
 
@@ -228,7 +230,7 @@ func TestListOpenPRsForUser_QueuedOrCancelledCheckIsNotGreen(t *testing.T) {
 				{"conclusion": "success"},
 				{"conclusion": nil},
 			},
-			want: ports.CIConclusionUnknown,
+			want: ports.CIConclusionPending,
 		},
 		{
 			name: "one success, one cancelled",
@@ -330,7 +332,7 @@ func TestListOpenPRsForUser_QueuedOrCancelledCheckIsNotGreen(t *testing.T) {
 // (the previous test suite's own stub, which the review correctly called
 // out as unrealistic). Before the fix, fetchCIConclusionLive read
 // state=="pending" alone as "a legacy status is still in flight"
-// (sawIncomplete=true), which outranks sawSuccess in the final switch --
+// (an incomplete signal), which outranks sawSuccess in the final switch --
 // so CIConclusion could NEVER be Success on such a repo no matter how
 // green every real check-run was: ciGreen would always be false
 // (aggregate.go), ComputeAutoApprovalEligible would always refuse, and
@@ -361,7 +363,7 @@ func TestListOpenPRsForUser_PendingCombinedStatusRequiresARealStatus(t *testing.
 			checkRuns: []map[string]any{
 				{"conclusion": "success"},
 			},
-			want: ports.CIConclusionUnknown,
+			want: ports.CIConclusionPending,
 		},
 	}
 

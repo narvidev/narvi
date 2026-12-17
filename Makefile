@@ -1,7 +1,7 @@
 .PHONY: build vet fmt tidy lint lint-web-assets test test-integration \
 	test-integration-group-1 test-integration-group-2 test-integration-group-3 test-integration-group-4 \
 	test-integration-postgres test-integration-postgres-floor \
-	contracts-generate contracts-check contracts-compat eval-triage lint-skills pi-catalog \
+	contracts-generate contracts-check contracts-compat eval-triage eval-live-import lint-skills pi-catalog \
 	pi-extension-data pi-extension-test dev \
 	web-typecheck web-lint web-check-dto-types web-test web-build web-check dist \
 	verify-control-plane-image
@@ -450,6 +450,31 @@ eval-triage:
 	if [ $$status -eq 0 ]; then \
 		go run ./cmd/narvi-eval triage -diffs "$$tmp" $${EVAL_TRIAGE_UPDATE:+-update}; status=$$?; \
 	fi; \
+	rm -rf "$$tmp"; \
+	exit $$status
+
+# eval-live-import (evals/README.md, "Running a live run") takes the set
+# the eval-live workflow's run RUN uploaded into evals/recorded/, for a
+# person to commit into the pull request whose head the run measured: gh
+# reads GitHub's record of the run and downloads its eval-live-set
+# artifact into a temp dir, and narvi-eval live import checks both (the
+# run, its workflow, its repository and commit, the set's stamp against
+# the current values, the set's files) before replacing evals/recorded/,
+# byte for byte. The repository is go.mod's module path, named to both gh
+# calls and to the import, never what gh would resolve from the checkout
+# (GH_REPO, a remote, a default repository). RUN is read from the
+# environment make gives the recipe, never pasted into it, and must be
+# digits. gh runs here, never in the Go command
+# (tools/lint/narvichecks/execimportban).
+eval-live-import:
+	@case "$${RUN:-}" in ''|*[!0-9]*) echo "eval-live-import: RUN=<the eval-live workflow run's id> is required, digits only" >&2; exit 2;; esac; \
+	repo="$$(sed -n 's|^module github\.com/\([A-Za-z0-9_.-]*/[A-Za-z0-9_.-]*\)$$|\1|p' go.mod)"; \
+	[ -n "$$repo" ] || { echo "eval-live-import: go.mod names no github.com/OWNER/NAME module" >&2; exit 2; }; \
+	tmp="$$(mktemp -d)"; status=0; \
+	gh api "repos/$$repo/actions/runs/$$RUN" > "$$tmp/run.json" \
+		&& gh run download "$$RUN" -R "$$repo" -n eval-live-set -D "$$tmp/artifact" \
+		&& go run ./cmd/narvi-eval live import -from "$$tmp/artifact" -run "$$RUN" -run-json "$$tmp/run.json" -repo "$$repo" \
+		|| status=$$?; \
 	rm -rf "$$tmp"; \
 	exit $$status
 

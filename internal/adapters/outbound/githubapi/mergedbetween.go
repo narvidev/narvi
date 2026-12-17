@@ -414,7 +414,11 @@ var ciFailureConclusions = map[string]bool{
 // otherwise (no signal from either, or either call itself failed)
 // review.CIConclusionUnknown -- see review.CIConclusionUnknown's own doc
 // comment (internal/domain/review/manifestcheck.go) for why this is
-// deliberately NOT treated as a failure.
+// deliberately NOT treated as a failure. It never returns
+// ports.CIConclusionPending, which only the live read of an open pull
+// request's head produces: a check still running at a merged commit
+// contributes nothing here, and this value lands in the release
+// manifest, whose CI enum has no pending.
 //
 // # §15.2 RETROSPECTIVE AUDIT ONLY -- never a live pre-merge gate
 //

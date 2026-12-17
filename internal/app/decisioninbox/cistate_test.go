@@ -9,7 +9,8 @@ import (
 
 // TestCIStateFrom pins the port-to-domain CI mapping: only success
 // passes, so the engine's answer is the one CI == success gave before
-// the state replaced the boolean, and a value the port never produces
+// the state replaced the boolean; CI still running reads as pending,
+// apart from a read with no result; and a value the port never produces
 // fails closed as not read.
 func TestCIStateFrom(t *testing.T) {
 	t.Parallel()
@@ -19,6 +20,7 @@ func TestCIStateFrom(t *testing.T) {
 	}{
 		{ports.CIConclusionSuccess, autoapproval.CIPassed},
 		{ports.CIConclusionFailure, autoapproval.CIFailed},
+		{ports.CIConclusionPending, autoapproval.CIPending},
 		{ports.CIConclusionUnknown, autoapproval.CINoResult},
 		{"", autoapproval.CIUnread},
 		{"a value this build does not know", autoapproval.CIUnread},

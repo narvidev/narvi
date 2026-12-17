@@ -315,16 +315,21 @@ func toDomainMergedPR(m ports.MergedPR) review.MergedPR {
 // toDomainCIConclusion converts ports.CIConclusion into
 // review.CIConclusion -- a direct, exhaustive mapping; any unrecognized
 // ports.CIConclusion value (there should never be one -- githubapi's own
-// ListMergedBetween implementation only ever produces one of the three
+// ListMergedBetween implementation only ever produces one of three
 // named constants) maps to review.CIConclusionUnknown, matching that
 // type's own "never asserted without positive confirmation" discipline
-// (internal/domain/review/manifestcheck.go).
+// (internal/domain/review/manifestcheck.go). CIConclusionPending, which
+// only an open pull request's head carries, is named here so it can
+// never pass through: the manifest's persisted value and its wire enum
+// have no pending.
 func toDomainCIConclusion(c ports.CIConclusion) review.CIConclusion {
 	switch c {
 	case ports.CIConclusionSuccess:
 		return review.CIConclusionSuccess
 	case ports.CIConclusionFailure:
 		return review.CIConclusionFailure
+	case ports.CIConclusionPending:
+		return review.CIConclusionUnknown
 	default:
 		return review.CIConclusionUnknown
 	}
