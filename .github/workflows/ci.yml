@@ -1042,11 +1042,24 @@ jobs:
           # docs/design/mockups.html is here for the same reason: the web
           # tests compare tokens.css with the mockups' theme blocks, so a
           # palette change made in the mockups alone must run this job.
-          if git diff --name-only "$BASE" "$HEAD" -- web/ contracts/ docs/design/brand/ docs/design/mockups.html .github/workflows/ci.yml | grep -q .; then
+          # The Go files and the Dockerfile below are here for the same
+          # reason: a web test reads each of them. shippable.go and
+          # rendercomment.go hold the blocker inputs and the labels the posted
+          # comment gives them, which the Code review view must match; the
+          # demo's drift tests read the role matrix from action.go and
+          # authorize.go, the merge assessment's reasons from assess.go and
+          # eligibility.go, and the commit check from the sandbox image's
+          # Dockerfile. A change to one of them alone must run this job, or
+          # main goes red on the next pull request that touches web/.
+          if git diff --name-only "$BASE" "$HEAD" -- web/ contracts/ docs/design/brand/ docs/design/mockups.html .github/workflows/ci.yml \
+            internal/domain/review/shippable.go internal/domain/reviewpost/rendercomment.go \
+            internal/domain/authz/action.go internal/domain/authz/authorize.go \
+            internal/domain/autoapproval/assess.go internal/domain/autoapproval/eligibility.go \
+            deploy/sandbox-image/Dockerfile | grep -q .; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"
-            echo "No changes under web/, contracts/, docs/design/brand/ or docs/design/mockups.html -- skipping typecheck/lint/build."
+            echo "No changes under web/, contracts/, docs/design/brand/, docs/design/mockups.html or the files the web tests read -- skipping typecheck/lint/build."
           fi
 
       - name: Set up Node
