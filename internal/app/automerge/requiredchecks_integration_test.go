@@ -207,7 +207,8 @@ func TestPumpOnce_RequiredChecks_EndToEnd(t *testing.T) {
 		wantMerged  bool
 		wantReason  string
 		// wantUnmet is an entry the refusal's log line must list, as
-		// criterion/kind.
+		// criterion/kind, with [subject] when it names one (a required
+		// check's name).
 		wantUnmet string
 		// wantAppReads is every GET /apps/{app_slug} path requested.
 		wantAppReads []string
@@ -225,6 +226,7 @@ func TestPumpOnce_RequiredChecks_EndToEnd(t *testing.T) {
 			branch:      protection(),
 			rulesStatus: http.StatusOK, rulesBody: rulesJSON(map[string]any{"context": "ci/slow-external"}),
 			wantReason: `required check \"ci/slow-external\" has not reported at the current head`,
+			wantUnmet:  "required_check/waiting[ci/slow-external]",
 		},
 		{
 			name:        "a failing check beside a passing status of the same name never merges",
@@ -233,6 +235,7 @@ func TestPumpOnce_RequiredChecks_EndToEnd(t *testing.T) {
 			branch:      protection(map[string]any{"context": "ci/build", "app_id": nil}),
 			rulesStatus: http.StatusOK, rulesBody: rulesJSON(),
 			wantReason: `required check \"ci/build\" did not pass at the current head`,
+			wantUnmet:  "required_check/failed[ci/build]",
 		},
 		{
 			name:        "a required check satisfied by another App than the one named never merges",
@@ -499,7 +502,7 @@ func TestPumpOnce_RequiredChecks_ReadOncePerBasePerTick(t *testing.T) {
 
 // refusalUnmetCriteria is the unmet_criteria of the worker's refusal line
 // ("automerge: candidate no longer eligible") in a JSON log, each entry as
-// criterion/kind.
+// criterion/kind, followed by [subject] when the entry names one.
 func refusalUnmetCriteria(t *testing.T, logs string) []string {
 	t.Helper()
 	var out []string
@@ -515,7 +518,11 @@ func refusalUnmetCriteria(t *testing.T, logs string) []string {
 			if entry["criterion"] == "" || entry["kind"] == "" {
 				t.Errorf("unmet_criteria entry %v lacks its criterion or kind", entry)
 			}
-			out = append(out, entry["criterion"]+"/"+entry["kind"])
+			listed := entry["criterion"] + "/" + entry["kind"]
+			if subject := entry["subject"]; subject != "" {
+				listed += "[" + subject + "]"
+			}
+			out = append(out, listed)
 		}
 	}
 	return out

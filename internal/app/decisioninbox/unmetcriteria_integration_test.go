@@ -85,6 +85,18 @@ func listedCriteria(unmet []autoapproval.UnmetCriterion) []string {
 	return out
 }
 
+// closedPool is a pool on the test database, already closed: a store
+// built on it fails every read.
+func closedPool(ctx context.Context, t *testing.T, pool *pgxpool.Pool) *pgxpool.Pool {
+	t.Helper()
+	closed, err := pgxpool.New(ctx, pool.Config().ConnString())
+	if err != nil {
+		t.Fatalf("open a second pool: %v", err)
+	}
+	closed.Close()
+	return closed
+}
+
 func seedOpenFinding(ctx context.Context, t *testing.T, pool *pgxpool.Pool, repoFullName string, prNumber int) {
 	t.Helper()
 	if _, err := narvipg.NewReviewFindingStore(pool).Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
@@ -231,12 +243,7 @@ func TestBuild_UnmetCriteria(t *testing.T) {
 	t.Run("PlatformAuthorshipStoreErrorIsUnread", func(t *testing.T) {
 		r := newUnmetRig(ctx, t, pool, "authorship-store-error")
 		pr := r.eligiblePR(ctx, t, pool, r.actorGitHubID, r.repoFullName, 5)
-		closed, err := pgxpool.New(ctx, pool.Config().ConnString())
-		if err != nil {
-			t.Fatalf("open a second pool: %v", err)
-		}
-		closed.Close()
-		r.deps.Artifacts = narvipg.NewArtifactStore(closed)
+		r.deps.Artifacts = narvipg.NewArtifactStore(closedPool(ctx, t, pool))
 
 		item := r.row(t, r.build(ctx, t, r.sourceControl), pr.Number)
 		if got, want := listedCriteria(item.UnmetCriteria), []string{"platform_authored/unread"}; !slices.Equal(got, want) {
@@ -244,8 +251,28 @@ func TestBuild_UnmetCriteria(t *testing.T) {
 		}
 	})
 
+	// A store error counting the open findings fails closed: on a row
+	// that is otherwise ready, the count is listed as not read, alone,
+	// and the row is never offered as ready to merge.
+	t.Run("FindingsCountStoreErrorIsListedUnread", func(t *testing.T) {
+		r := newUnmetRig(ctx, t, pool, "findings-store-error")
+		pr := r.eligiblePR(ctx, t, pool, r.actorGitHubID, r.repoFullName, 15)
+		r.deps.ReviewFindings = narvipg.NewReviewFindingStore(closedPool(ctx, t, pool))
+
+		item := r.row(t, r.build(ctx, t, r.sourceControl), pr.Number)
+		if got, want := listedCriteria(item.UnmetCriteria), []string{"open_findings/unread"}; !slices.Equal(got, want) {
+			t.Errorf("UnmetCriteria = %v, want %v", got, want)
+		}
+		if item.Kind != decisioninboxdomain.KindNeedsReview {
+			t.Errorf("Kind = %s, want needs_review", item.Kind)
+		}
+	})
+
 	// A store error reading the verdict, or the settings it is judged
-	// by, is listed as the verdict not read, never as "no verdict".
+	// by, is listed as the verdict not read, never as "no verdict". With
+	// the settings unread, the built-in settings judge the size and the
+	// paths, for the display only: a pull request with a few files under
+	// the built-in threshold lists the verdict alone, never its size.
 	t.Run("VerdictStoreErrorIsListedUnread", func(t *testing.T) {
 		for _, tc := range []struct {
 			name       string
@@ -262,12 +289,10 @@ func TestBuild_UnmetCriteria(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				r := newUnmetRig(ctx, t, pool, "store-error-"+strings.ReplaceAll(tc.name, " ", "-"))
 				pr := r.eligiblePR(ctx, t, pool, r.actorGitHubID, r.repoFullName, 9)
-				closed, err := pgxpool.New(ctx, pool.Config().ConnString())
-				if err != nil {
-					t.Fatalf("open a second pool: %v", err)
-				}
-				closed.Close()
-				tc.breakStore(r, closed)
+				pr.ChangedFiles = []string{"internal/foo/foo.go", "internal/foo/foo_test.go", "docs/notes.md"}
+				pr.ChangedFilesCount = len(pr.ChangedFiles)
+				r.replaceTargetPR(r.actorGitHubID, pr)
+				tc.breakStore(r, closedPool(ctx, t, pool))
 
 				item := r.row(t, r.build(ctx, t, r.sourceControl), pr.Number)
 				if len(item.UnmetCriteria) != 1 || item.UnmetCriteria[0].Criterion != autoapproval.CriterionVerdictCurrent ||
@@ -429,6 +454,79 @@ func TestRevalidate_UnmetCriteria(t *testing.T) {
 		}
 		if got, want := listedCriteria(res.Assessment.Unmet), []string{"verdict_current/unread", "ci/waiting"}; res.OK || !slices.Equal(got, want) {
 			t.Errorf("OK = %v, listed %v; want refused, %v", res.OK, got, want)
+		}
+	})
+
+	// A store error reading whether the pull request is a release cut
+	// fails closed on the click and on the worker: an error, never read
+	// as "not a release cut".
+	t.Run("ReleaseCutStoreErrorFailsClosed", func(t *testing.T) {
+		r := newUnmetRig(ctx, t, pool, "release-cut-store-error")
+		pr := r.eligiblePR(ctx, t, pool, r.actorGitHubID, r.repoFullName, 16)
+		r.deps.ReleaseManifestChecks = narvipg.NewReleaseManifestCheckStore(closedPool(ctx, t, pool))
+
+		click, clickErr := decisioninbox.RevalidateForMerge(ctx, r.deps, r.sourceControl, r.actorGitHubID, r.repoFullName, pr.Number, "tok")
+		worker, workerErr := decisioninbox.RevalidateForAutoMerge(ctx, r.deps, getOpenPRHost{r.sourceControl}, nil, r.repoFullName, pr.Number, testBotToken)
+		if clickErr == nil || click.OK {
+			t.Errorf("the click: OK = %v, err %v; want an error", click.OK, clickErr)
+		}
+		if workerErr == nil || worker.OK {
+			t.Errorf("the worker: OK = %v, err %v; want an error", worker.OK, workerErr)
+		}
+	})
+
+	// A store error reading platform authorship refuses on the click and
+	// on the worker, listed as not read, never read as authored.
+	t.Run("PlatformAuthorshipStoreErrorRefusesOnClickAndWorker", func(t *testing.T) {
+		r := newUnmetRig(ctx, t, pool, "authorship-store-error-merge")
+		pr := r.eligiblePR(ctx, t, pool, r.actorGitHubID, r.repoFullName, 17)
+		r.deps.Artifacts = narvipg.NewArtifactStore(closedPool(ctx, t, pool))
+
+		click, err := decisioninbox.RevalidateForMerge(ctx, r.deps, r.sourceControl, r.actorGitHubID, r.repoFullName, pr.Number, "tok")
+		if err != nil {
+			t.Fatalf("RevalidateForMerge() error = %v", err)
+		}
+		worker, err := decisioninbox.RevalidateForAutoMerge(ctx, r.deps, getOpenPRHost{r.sourceControl}, nil, r.repoFullName, pr.Number, testBotToken)
+		if err != nil {
+			t.Fatalf("RevalidateForAutoMerge() error = %v", err)
+		}
+		for name, res := range map[string]decisioninbox.RevalidateResult{"the click": click, "the worker": worker} {
+			if got, want := listedCriteria(res.Assessment.Unmet), []string{"platform_authored/unread"}; res.OK || !slices.Equal(got, want) {
+				t.Errorf("%s: OK = %v, listed %v; want refused, %v", name, res.OK, got, want)
+			}
+		}
+	})
+
+	// A verdict about another head has no base worth comparing: neither
+	// the click nor the worker's tick reads the live base for it.
+	t.Run("NoLiveFreshnessReadForStaleVerdict", func(t *testing.T) {
+		r := newUnmetRig(ctx, t, pool, "stale-merge")
+		pr := r.eligiblePR(ctx, t, pool, r.actorGitHubID, r.repoFullName, 18)
+		pr.HeadSHA = "sha-pushed-since-the-verdict"
+		r.replaceTargetPR(r.actorGitHubID, pr)
+
+		r.sourceControl.resolveBranchSHACalls, r.sourceControl.isAncestorCalls = nil, nil
+		worker, err := decisioninbox.RevalidateForAutoMerge(ctx, r.deps, getOpenPRHost{r.sourceControl}, nil, r.repoFullName, pr.Number, testBotToken)
+		if err != nil {
+			t.Fatalf("RevalidateForAutoMerge() error = %v", err)
+		}
+		if got, want := listedCriteria(worker.Assessment.Unmet), []string{"verdict_current/review"}; worker.OK || !slices.Equal(got, want) {
+			t.Errorf("the worker: OK = %v, listed %v; want refused, %v", worker.OK, got, want)
+		}
+		if n, m := len(r.sourceControl.resolveBranchSHACalls), len(r.sourceControl.isAncestorCalls); n != 0 || m != 0 {
+			t.Errorf("the worker: ResolveBranchSHA called %d times, IsAncestor %d; want none for a verdict about another head", n, m)
+		}
+
+		r.sourceControl.resolveBranchSHACalls, r.sourceControl.isAncestorCalls = nil, nil
+		click, err := decisioninbox.RevalidateForMerge(ctx, r.deps, r.sourceControl, r.actorGitHubID, r.repoFullName, pr.Number, "tok")
+		if err != nil {
+			t.Fatalf("RevalidateForMerge() error = %v", err)
+		}
+		if click.OK {
+			t.Errorf("the click: OK = true, want refused for a verdict about another head")
+		}
+		if n, m := len(r.sourceControl.resolveBranchSHACalls), len(r.sourceControl.isAncestorCalls); n != 0 || m != 0 {
+			t.Errorf("the click: ResolveBranchSHA called %d times, IsAncestor %d; want none for a verdict about another head", n, m)
 		}
 	})
 
