@@ -37,6 +37,8 @@ func buildEntry(k autoapproval.CriterionKind, r autoapproval.Reason) autoapprova
 
 const liveReadFailed autoapproval.Reason = "this pull request's base commit could not be confirmed (a live check failed) -- try again shortly"
 
+const verdictReadFailed autoapproval.Reason = "this pull request's review verdict could not be read"
+
 // TestAssessMerge_RunningCIAndOpenFindingListsBoth is the row's exit:
 // a pull request with CI still running and an open finding lists both,
 // the finding from the review and CI as waiting, never only the first.
@@ -101,6 +103,7 @@ func TestAssessMerge_Kinds(t *testing.T) {
 			m.Eligibility.CurrentAncestorChain = []review.AncestorLink{{Ref: "parent"}}
 		}, entry(autoapproval.CriterionVerdictCurrent, unread, autoapproval.ReasonAncestorChainUnknown)},
 		{"live base read failed", func(m *autoapproval.MergeInput) { m.Path.FreshnessUnread = liveReadFailed }, entry(autoapproval.CriterionVerdictCurrent, unread, liveReadFailed)},
+		{"verdict not read from the store", func(m *autoapproval.MergeInput) { m.Path.VerdictUnread = verdictReadFailed }, entry(autoapproval.CriterionVerdictCurrent, unread, verdictReadFailed)},
 		{"CI read degraded", func(m *autoapproval.MergeInput) { m.Eligibility.CIConclusionDegraded = true }, entry(autoapproval.CriterionCIRead, unread, autoapproval.ReasonCIConclusionDegraded)},
 		{"requirements not read", func(m *autoapproval.MergeInput) { m.Eligibility.RequiredChecks = autoapproval.RequiredChecks{} }, entry(autoapproval.CriterionRequiredChecksRead, unread, autoapproval.ReasonRequiredChecksUnknown)},
 		{"required check running", func(m *autoapproval.MergeInput) {
@@ -599,5 +602,30 @@ func TestComputeEligible_EveryCIStateReadsNotGreen(t *testing.T) {
 		if eligible || reason != autoapproval.ReasonCINotGreen {
 			t.Errorf("CI %q: ComputeEligible = (%v, %q), want (false, %q)", state, eligible, reason, autoapproval.ReasonCINotGreen)
 		}
+	}
+}
+
+// TestAssessMerge_VerdictUnreadStandsForTheVerdict pins the store-error
+// fact: a verdict that could not be read is listed unread in place of
+// whatever freshness or class the input carries, and every other
+// criterion is still read.
+func TestAssessMerge_VerdictUnreadStandsForTheVerdict(t *testing.T) {
+	t.Parallel()
+	in := clearMerge()
+	in.Path.VerdictUnread = verdictReadFailed
+	in.Path.FreshnessUnread = liveReadFailed
+	in.Eligibility.CurrentHeadSHA = "def456"
+	in.Eligibility.Verdict.Shippable = review.ShippableNeedsHuman
+	in.Eligibility.CI = autoapproval.CIPending
+	got := autoapproval.AssessMerge(in, autoapproval.DefaultEligibilityConfig())
+	want := []autoapproval.UnmetCriterion{
+		entry(autoapproval.CriterionVerdictCurrent, autoapproval.CriterionKindUnread, verdictReadFailed),
+		entry(autoapproval.CriterionCI, autoapproval.CriterionKindWaiting, autoapproval.ReasonCIPending),
+	}
+	if !slices.Equal(got.Unmet, want) {
+		t.Errorf("listed %+v, want %+v", got.Unmet, want)
+	}
+	if got.EngineClearIgnoringLabel() {
+		t.Error("EngineClearIgnoringLabel() = true with the verdict unread, want false")
 	}
 }

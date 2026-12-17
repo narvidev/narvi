@@ -64,7 +64,7 @@ func TestRevalidateForMerge_RefusesAVerdictRecordedBeforeTheFindingAwareClass(t 
 			seedPRWithVerdictContext(ctx, t, pool, rs, actor, repoFullName, n,
 				reviewverdict.Context{BaseRef: testEligibleBaseRef, BaseSHA: testEligibleBaseSHA, PolicyVersion: tc.policy})
 
-			ok, _, reason, viaAcceptance, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actor, repoFullName, n, "tok")
+			ok, _, reason, viaAcceptance, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actor, repoFullName, n, "tok")
 			if err != nil {
 				t.Fatalf("RevalidateForMerge() error = %v, want nil", err)
 			}

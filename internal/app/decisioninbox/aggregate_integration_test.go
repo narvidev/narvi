@@ -4100,22 +4100,15 @@ func TestBuild_IsAncestorLookupFails_MarksSCMFetchFailed(t *testing.T) {
 	}
 }
 
-// TestBuild_BaseBranchAdvanced_ButAlreadyIneligibleForAnotherReason is
-// G10's own regression test (fourth adversarial-review round): this PR's
-// CI is red (a criterion computeRealEligibility's own probe checks
-// WITHOUT any live SCM call) AND its base SHA has moved in a way whose
-// live ancestor confirmation would fail if it were ever attempted.
-// Before this fix, computeRealEligibility called ResolveBranchSHA/
-// IsAncestor unconditionally, so a live-call failure marked
-// Result.SCMFetchFailed degraded even though CI-red alone already
-// guaranteed this row could never render ready_to_merge -- exactly the
-// "base-SHA lookups that could not have affected the row" producer (6)'s
-// own doc comment now says must not raise this signal. isAncestorErr is
-// set specifically so that if the probe is ever bypassed or removed, the
-// live call would fail and mark SCMFetchFailed=true instead of this
-// test's own expected false, making a regression to the pre-G10
-// behavior visible as a wrong degraded signal, not merely a silent
-// behavior change.
+// TestBuild_BaseBranchAdvanced_ButAlreadyIneligibleForAnotherReason:
+// this PR's CI is red AND its base SHA has moved in a way whose live
+// ancestor confirmation fails. The merge assessment reads every fact
+// (§21.2), so the live call runs and the row lists both: CI failed and
+// the base not confirmed. G10's own property (fourth adversarial-review
+// round) still holds through the degraded rule: CI red alone already
+// refuses this row whatever a retry of the live read says, so the failed
+// read does not mark Result.SCMFetchFailed -- "base-SHA lookups that
+// could not have affected the row" must not raise that signal.
 func TestBuild_BaseBranchAdvanced_ButAlreadyIneligibleForAnotherReason(t *testing.T) {
 	pool := newTestPool(t)
 	ctx := context.Background()
@@ -4156,47 +4149,38 @@ func TestBuild_BaseBranchAdvanced_ButAlreadyIneligibleForAnotherReason(t *testin
 		t.Error("Kind = ready_to_merge, want needs_review -- CI is red")
 	}
 	if result.SCMFetchFailed {
-		t.Error("SCMFetchFailed = true, want false -- G10: CI-red alone already refuses this PR, independent of the base-SHA question, so the live ResolveBranchSHA/IsAncestor calls could never have changed this row's own fate; their failure must not raise the inbox-wide degraded signal")
+		t.Error("SCMFetchFailed = true, want false -- G10: CI-red alone already refuses this PR, independent of the base-SHA question, so a retry of the failed live read could never change this row's own fate; it must not raise the inbox-wide degraded signal")
 	}
-	if len(fakeSCM.isAncestorCalls) != 0 {
-		t.Errorf("IsAncestor called %d times, want 0 -- G10: a PR already ineligible on an independent, fully-known criterion must never spend a live ancestor-confirmation call that could not have changed the outcome", len(fakeSCM.isAncestorCalls))
+	if len(fakeSCM.isAncestorCalls) != 1 {
+		t.Errorf("IsAncestor called %d times, want 1 -- every fact is read, so the row names the base it could not confirm", len(fakeSCM.isAncestorCalls))
 	}
+	assertListed(t, item, autoapproval.CriterionVerdictCurrent, autoapproval.CriterionKindUnread)
+	assertListed(t, item, autoapproval.CriterionCI, autoapproval.CriterionKindFailed)
 }
 
-// TestBuild_CIConclusionDegraded_ProbeCatchesItBeforeAnyLiveCall is
-// G10's own regression shape (immediately above), applied to
-// ports.OpenPR.CIConclusionDegraded specifically: computeRealEligibility
-// builds TWO EligibilityInput literals from the identical pr (the probe,
-// checked before any live SCM call, and the final literal, checked
-// after) -- both must carry CIConclusionDegraded, mirroring
-// revalidateCore's own identical two-literal shape
-// (revalidate_integration_test.go's own
-// TestRevalidateForMerge_CIConclusionDegraded_ProbeCatchesItBeforeAnyLiveCall).
-// CIConclusion is left at its own confirmed CIConclusionSuccess (the
-// fixture's baseline) so this test isolates CIConclusionDegraded alone,
-// exactly like that sibling test does. resolveBranchSHAErr forces the
-// LIVE base-branch-tip resolution to fail -- if the probe does not ALSO
-// carry CIConclusionDegraded, that live call actually runs.
-//
-// F2/F4 changed what this test can observe: buildPRItems
-// now ALSO raises Result.SCMFetchFailed directly off pr.CIConclusionDegraded
-// (producer (7) on that field's own doc comment), independent of whether
-// computeRealEligibility's probe/final calls ever run at all -- so
-// SCMFetchFailed reads true in this test regardless of the mutation below,
-// and can no longer be the signal that proves the probe's own
-// short-circuit. Mutation-test target, EXECUTION-VERIFIED (dropping
-// CIConclusionDegraded from the probe literal specifically, aggregate.go,
-// leaving the final literal and buildPRItems' own producer-(7) check
-// untouched): item.Kind stays needs_review (the FINAL literal still
-// carries pr.CIConclusionDegraded=true and refuses on its own) and
-// SCMFetchFailed stays true (producer (7) fires independently of either
-// EligibilityInput literal) -- neither flips. Only the ResolveBranchSHA
-// call-count assertion below turns from a pass into a failure: the probe
-// no longer refuses on CIConclusionDegraded, so its own early return
-// (autoapproval.ComputeEligible(probe, cfg) with CIConclusionDegraded
-// unset) no longer fires, and the LIVE base-branch-tip resolution
-// actually runs.
-func TestBuild_CIConclusionDegraded_ProbeCatchesItBeforeAnyLiveCall(t *testing.T) {
+// assertListed fails unless item lists criterion, unwaived, with kind.
+func assertListed(t *testing.T, item *decisioninbox.Item, criterion autoapproval.Criterion, kind autoapproval.CriterionKind) {
+	t.Helper()
+	for _, u := range item.UnmetCriteria {
+		if u.Criterion == criterion && !u.Waived {
+			if u.Kind != kind {
+				t.Errorf("%s listed as %s, want %s (%+v)", criterion, u.Kind, kind, item.UnmetCriteria)
+			}
+			return
+		}
+	}
+	t.Errorf("%s not listed in %+v", criterion, item.UnmetCriteria)
+}
+
+// TestBuild_CIConclusionDegraded_ListedBesideAFailedLiveRead pins
+// ports.OpenPR.CIConclusionDegraded on the read model: a half-read CI
+// composite is listed as CI not read (ci_read), and the live base read,
+// which fails here, is still made and listed beside it -- the merge
+// assessment reads every fact. CIConclusion is left at the fixture's
+// confirmed success, isolating CIConclusionDegraded. Result.SCMFetchFailed
+// reads true through buildPRItems' own producer (7), whatever the live
+// read does.
+func TestBuild_CIConclusionDegraded_ListedBesideAFailedLiveRead(t *testing.T) {
 	pool := newTestPool(t)
 	ctx := context.Background()
 	tokenKey := []byte("01234567890123456789012345678901")
@@ -4237,7 +4221,7 @@ func TestBuild_CIConclusionDegraded_ProbeCatchesItBeforeAnyLiveCall(t *testing.T
 	// F2/F4: SCMFetchFailed must now read true -- pr.
 	// CIConclusionDegraded IS itself an incomplete-SCM-read fact
 	// (buildPRItems' own producer (7), aggregate.go), independent of
-	// whatever computeRealEligibility's own live calls do or don't do.
+	// whatever assessRow's own live calls do or don't do.
 	// Before F2/F4, this assertion read the OPPOSITE way ("want false"),
 	// on the reasoning that the live ResolveBranchSHA call never ran so
 	// nothing degraded the read -- true as far as it went, but conflated
@@ -4247,19 +4231,11 @@ func TestBuild_CIConclusionDegraded_ProbeCatchesItBeforeAnyLiveCall(t *testing.T
 	if !result.SCMFetchFailed {
 		t.Error("SCMFetchFailed = false, want true -- pr.CIConclusionDegraded is itself an incomplete-SCM-read fact and must raise this field regardless of what the live base-branch lookup below does")
 	}
-	// The ORIGINAL property this test exists for -- the probe refuses
-	// BEFORE ever attempting the live ResolveBranchSHA call -- is now
-	// proven by the call count directly, since SCMFetchFailed's own value
-	// can no longer distinguish it (it is true either way after the fix
-	// above). resolveBranchSHAErr is still armed: if the probe did NOT
-	// carry CIConclusionDegraded, this call would still run and its
-	// failure would fail the row closed (ReadLive's StepResolveBase) but
-	// would NOT be observable via SCMFetchFailed anymore either (masked by
-	// producer (7)) -- this call count is now the ONLY way to prove the
-	// probe's own short-circuit still holds.
-	if len(fakeSCM.resolveBranchSHACalls) != 0 {
-		t.Errorf("ResolveBranchSHA called %d times, want 0 -- the probe's own CIConclusionDegraded refusal already refuses this PR, independent of the base-SHA question, so the live ResolveBranchSHA call could never have changed this row's own fate", len(fakeSCM.resolveBranchSHACalls))
+	if len(fakeSCM.resolveBranchSHACalls) != 1 {
+		t.Errorf("ResolveBranchSHA called %d times, want 1 -- every fact is read, the live base included", len(fakeSCM.resolveBranchSHACalls))
 	}
+	assertListed(t, item, autoapproval.CriterionCIRead, autoapproval.CriterionKindUnread)
+	assertListed(t, item, autoapproval.CriterionVerdictCurrent, autoapproval.CriterionKindUnread)
 }
 
 // TestBuild_CIConclusionDegraded_FinalLiteralWiredFromRealValue is F3/F9's

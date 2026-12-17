@@ -104,14 +104,14 @@ func TestRevalidateCore_ReadsLiveFactsOnlyThroughReviewFreshness(t *testing.T) {
 	assertReadsLiveFactsOnlyThroughReviewFreshness(t, "revalidate.go", "revalidateCore")
 }
 
-// TestComputeRealEligibility_ReadsLiveFactsOnlyThroughReviewFreshness pins
+// TestAssessRow_ReadsLiveFactsOnlyThroughReviewFreshness pins
 // the decision inbox's side (§21.1b, row 220): the read model establishes
 // the live freshness facts only through reviewfreshness.ReadLive, as the
 // merge path does, handing it the cache's view of the calls rather than
 // making them itself.
-func TestComputeRealEligibility_ReadsLiveFactsOnlyThroughReviewFreshness(t *testing.T) {
+func TestAssessRow_ReadsLiveFactsOnlyThroughReviewFreshness(t *testing.T) {
 	t.Parallel()
-	assertReadsLiveFactsOnlyThroughReviewFreshness(t, "aggregate.go", "computeRealEligibility")
+	assertReadsLiveFactsOnlyThroughReviewFreshness(t, "aggregate.go", "assessRow")
 }
 
 // cacheReadMethods are the only functions in this package allowed to name

@@ -19,7 +19,6 @@ import (
 
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
-	"github.com/narvidev/narvi/internal/app/decisioninbox"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reviewfreshness"
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
@@ -119,7 +118,7 @@ func TestAssess_AgreesWithTheMergePathOnRecordDecidedVerdicts(t *testing.T) {
 				}
 				rs.replaceTargetPR(actor, pr)
 
-				ok, _, mergeReason, _, _, err := decisioninbox.RevalidateForMerge(ctx, rs.deps, rs.sourceControl, actor, repoFullName, n, "tok")
+				ok, _, mergeReason, _, _, err := revalidateForMerge(ctx, rs.deps, rs.sourceControl, actor, repoFullName, n, "tok")
 				if err != nil || ok {
 					t.Fatalf("merge path: ok %v err %v (%q), want a refusal", ok, err, mergeReason)
 				}
