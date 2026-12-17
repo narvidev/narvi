@@ -12557,7 +12557,10 @@ through that tool; the provider keys sit in OpenCode's environment alone, and ev
 scanned for them before anything is written. The profile is checked on the running binary before
 each prompt, and its hash joins the stamp. It measures OpenCode for Step 272's flip and goes with
 OpenCode; the `eval-live` workflow runs it, and a person imports its set into the pull request whose
-head it measured, which CI checks against the run's record and artifact.
+head it measured, which CI checks against the run's record and artifact. No live run is made on this
+repository, and neither key is kept as its secret (the owner's decision of 2026-12-17,
+docs/DECISIONS.md): the live path stays in the code, dormant, for a deployment that brings its own
+keys and its own copy of the workflow.
 
 ### 46.8 The judge
 
