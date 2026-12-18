@@ -1,0 +1,46 @@
+-- Technical plan §26.6 and §21.5 (each measure recorded where it happens):
+-- whether the turn's own trace shows the primary fact-check run its verdict
+-- reported done.
+--
+--   - review_verdicts.fact_check_corroborated: true when the turn's
+--     sub-task trace holds a fact-check sub-task that completed and started
+--     before the first counter-reviewer start (the deep path) or anywhere
+--     in the turn (the light path); false when the trace, read in full,
+--     holds none; NULL when the reviewer reported the run skipped, or the
+--     trace could not show it (not read in full, a sub-task finish with no
+--     start, or a read cut at the next turn's dispatch that cannot rule a
+--     run out), and on every row written before the column. Written by the
+--     verdict endpoint with the row (reviewverdict.FactCheckInTrace).
+--     Recorded only: no class, count, status or eligibility answer reads
+--     it, since a fact-check only removes findings and a skipped one never
+--     raises the class.
+--
+-- # Existing rows
+--
+-- Every row that exists when this runs reads NULL, "not measured": the
+-- trace a verdict was posted against is not re-read, since a turn's trace
+-- is only bounded as the endpoint bounds it while the verdict is posted.
+--
+-- # Locks
+--
+-- ADD COLUMN with no default rewrites no row and takes ACCESS EXCLUSIVE on
+-- review_verdicts for the file's one implicit transaction, a catalog
+-- change: it waits behind any open transaction that has read or written
+-- review_verdicts (a verdict post holds its insert until it commits), and
+-- every new read and insert queues behind it, an instant once granted. It
+-- names no other table.
+--
+-- # Rolling deploy
+--
+-- The previous binary names its columns (sqlc writes each SELECT * and
+-- RETURNING * out as a column list), so it neither reads nor writes this
+-- one: a verdict it posts during the rollout reads NULL, not measured.
+--
+-- # Rolling back
+--
+-- The previous binary cannot boot on this version ("no migration found for
+-- version 210"). With the control plane scaled to zero, either keep the
+-- column (`migrate force 209`; this file, run again, keeps its values) or
+-- run the down, which drops it: the trace is not re-read, so every verdict
+-- posted before the down reads NULL after a re-up.
+ALTER TABLE review_verdicts ADD COLUMN IF NOT EXISTS fact_check_corroborated BOOLEAN;

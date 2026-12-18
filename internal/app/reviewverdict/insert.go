@@ -160,7 +160,14 @@ import (
 // kind (§21.1b, §21.5) is the verdict's kind, reviewverdict.KindOf of the
 // turn the verdict is attributed to, persisted onto review_verdicts.kind
 // (migrations/000207); empty persists NULL, "recorded before the column".
-func Insert(ctx context.Context, store *postgres.ReviewVerdictStore, repoSettings *postgres.RepoSettingsStore, platformShadow bool, repoFullName string, prNumber int32, headSHA string, sessionID pgtype.UUID, verdict review.Verdict, digest reviewpost.Digest, reviewPath reviewtriage.ReviewDepth, counterReview review.CounterReviewStatus, factCheck reviewpost.FactCheckStatus, factCheckKilled int, secondFactCheck reviewpost.SecondFactCheck, archDecisionTags, archDecisionRoots []string, knowledgeMode string, knowledgeInfluenced bool, verdictContext reviewverdict.Context, attemptID pgtype.UUID, counterReviewRecord reviewverdict.CounterReviewRecord, header Header, kind reviewverdict.Kind) (reviewverdict.Record, error) {
+//
+// opts carries what is recorded beyond the parameters above (InsertOptions);
+// only the first is read, and none records nothing more.
+func Insert(ctx context.Context, store *postgres.ReviewVerdictStore, repoSettings *postgres.RepoSettingsStore, platformShadow bool, repoFullName string, prNumber int32, headSHA string, sessionID pgtype.UUID, verdict review.Verdict, digest reviewpost.Digest, reviewPath reviewtriage.ReviewDepth, counterReview review.CounterReviewStatus, factCheck reviewpost.FactCheckStatus, factCheckKilled int, secondFactCheck reviewpost.SecondFactCheck, archDecisionTags, archDecisionRoots []string, knowledgeMode string, knowledgeInfluenced bool, verdictContext reviewverdict.Context, attemptID pgtype.UUID, counterReviewRecord reviewverdict.CounterReviewRecord, header Header, kind reviewverdict.Kind, opts ...InsertOptions) (reviewverdict.Record, error) {
+	var opt InsertOptions
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
 	if headSHA == "" {
 		return reviewverdict.Record{}, fmt.Errorf("reviewverdict: insert: refusing to persist a verdict with no known head sha for %s#%d", repoFullName, prNumber)
 	}
@@ -276,11 +283,27 @@ func Insert(ctx context.Context, store *postgres.ReviewVerdictStore, repoSetting
 		ShippableBlockers: blockersJSON,
 		// §21.5: the verdict's kind, NULL when the caller names none.
 		Kind: nonEmptyStringPtr(string(kind)),
+		// §26.6, §21.5: the primary fact-check run read from the trace,
+		// NULL when not measured. Recorded only.
+		FactCheckCorroborated: opt.FactCheckCorroborated,
 	})
 	if err != nil {
 		return reviewverdict.Record{}, err
 	}
 	return recordFromRow(row), nil
+}
+
+// InsertOptions is what Insert records beyond its parameters, a trailing
+// options value so that a measure the verdict endpoint adds needs no change
+// at Insert's many other call sites, which record none of it. Its zero
+// value records nothing more.
+type InsertOptions struct {
+	// FactCheckCorroborated (§26.6, §21.5) is reviewverdict.FactCheckInTrace
+	// of the posting turn's trace, persisted onto
+	// review_verdicts.fact_check_corroborated (migrations/000210): nil,
+	// NULL, when the reviewer reported the run skipped or the trace could
+	// not show it. A measurement only: nothing that decides reads it.
+	FactCheckCorroborated *bool
 }
 
 // nonEmptyStringPtr returns nil for an empty string, or a pointer to s
