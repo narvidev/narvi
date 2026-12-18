@@ -636,3 +636,59 @@ func TestInsert_ReadoutHeaderRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+// TestInsert_FactCheckCorroboratedRoundTrip (§26.6, §21.5): the primary
+// fact-check run's corroboration, given through InsertOptions, is stored
+// and read back verbatim -- true, false or nil (NULL, not measured) -- and
+// a caller that gives no options, as every caller but the verdict endpoint
+// does, stores NULL.
+func TestInsert_FactCheckCorroboratedRoundTrip(t *testing.T) {
+	pool := newTestPool(t)
+	ctx := context.Background()
+	reviewVerdicts := narvipg.NewReviewVerdictStore(pool)
+	repoSettings := narvipg.NewRepoSettingsStore(pool)
+	deps := appreviewverdict.Deps{ReviewVerdicts: reviewVerdicts}
+	verdict := review.Verdict{
+		RiskLevel:         review.RiskLevelLow,
+		Premise:           review.PremiseStateOK,
+		TestsCoverage:     review.TestsCoverageStateAdequate,
+		DocsDrift:         review.DocsDriftStateNone,
+		ProposedShippable: review.ProposedShippableAuto,
+		Shippable:         review.ShippableAuto,
+	}
+	yes, no := true, false
+	for i, tc := range []struct {
+		name string
+		opts []appreviewverdict.InsertOptions
+		want *bool
+	}{
+		{"corroborated", []appreviewverdict.InsertOptions{{FactCheckCorroborated: &yes}}, &yes},
+		{"not corroborated", []appreviewverdict.InsertOptions{{FactCheckCorroborated: &no}}, &no},
+		{"not measured", []appreviewverdict.InsertOptions{{}}, nil},
+		{"no options", nil, nil},
+	} {
+		repo, pr := "acme/fact-check-round-trip", int32(70+i)
+		if _, err := appreviewverdict.Insert(ctx, reviewVerdicts, repoSettings, false, repo, pr, "sha-round-trip", pgtype.UUID{}, verdict, reviewpost.Digest{Summary: "s", DescriptionAdequacy: review.DescriptionAdequacyOK, AdequacyExplanation: "e"}, reviewtriage.DepthLight, "", reviewpost.FactCheckDone, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, reviewverdict.Context{}, pgtype.UUID{}, reviewverdict.CounterReviewRecord{}, appreviewverdict.Header{}, "", tc.opts...); err != nil {
+			t.Fatalf("%s: Insert: %v", tc.name, err)
+		}
+		record, ok, err := appreviewverdict.GetLatest(ctx, deps, repo, pr)
+		if err != nil || !ok {
+			t.Fatalf("%s: GetLatest = %v, %v", tc.name, ok, err)
+		}
+		got := record.FactCheckCorroborated
+		if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+			t.Errorf("%s: FactCheckCorroborated read back %s, want %s", tc.name, nullableBool(got), nullableBool(tc.want))
+		}
+	}
+}
+
+// nullableBool prints a nullable column's value: NULL, true or false.
+func nullableBool(p *bool) string {
+	if p == nil {
+		return "NULL"
+	}
+	if *p {
+		return "true"
+	}
+	return "false"
+}

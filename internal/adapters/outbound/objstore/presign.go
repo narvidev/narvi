@@ -19,6 +19,9 @@ import (
 // failure is always classified permanent (presignError) -- §28.1: "a
 // presign cannot meaningfully fail transiently".
 func (s *Store) PresignPut(ctx context.Context, spec ports.PresignPutSpec) (ports.PresignedURL, error) {
+	if spec.Key == "" {
+		return ports.PresignedURL{}, emptyKeyError(ports.BlobOpPresignPut)
+	}
 	input := &s3.PutObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(string(spec.Key)),
@@ -62,6 +65,9 @@ func (s *Store) PresignPut(ctx context.Context, spec ports.PresignPutSpec) (port
 // backslashes, non-ASCII falls back to RFC 2231 percent-encoding) rather
 // than hand-built into a header-shaped string.
 func (s *Store) PresignGet(ctx context.Context, spec ports.PresignGetSpec) (ports.PresignedURL, error) {
+	if spec.Key == "" {
+		return ports.PresignedURL{}, emptyKeyError(ports.BlobOpPresignGet)
+	}
 	input := &s3.GetObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(string(spec.Key)),

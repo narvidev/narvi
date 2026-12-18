@@ -172,12 +172,15 @@ func jsonEscapedLen(s string) int {
 // escapedRuneLen is the encoded length of one rune of a JSON string, size
 // the bytes it took in the string: a two-byte escape for '"', '\\' and the
 // control characters that have one; a six-byte \u escape for every other
-// control character, for '<', '>' and '&' (HTML escaping), for U+2028 and
-// U+2029, and for each byte of invalid UTF-8; otherwise its own bytes.
+// control character, for '<', '>' and '&' (HTML escaping), and for U+2028
+// and U+2029; U+FFFD as itself, three bytes, for each byte of invalid
+// UTF-8 (since Go 1.27, whose encoding/json writes the replacement
+// character unescaped where Go 1.26's wrote �); otherwise its own
+// bytes.
 func escapedRuneLen(r rune, size int) int {
 	switch {
 	case r == utf8.RuneError && size == 1:
-		return 6
+		return utf8.RuneLen(utf8.RuneError)
 	case r == '"' || r == '\\' || r == '\n' || r == '\r' || r == '\t' || r == '\b' || r == '\f':
 		return 2
 	case r < 0x20 || r == '<' || r == '>' || r == '&' || r == '\u2028' || r == '\u2029':

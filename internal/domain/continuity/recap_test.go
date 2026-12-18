@@ -77,8 +77,10 @@ func assertQuotedOrTemplate(t *testing.T, text string) {
 }
 
 // TestEncodedLen pins EncodedLen to encoding/json's defaults, which the
-// prompt is encoded with: HTML characters, U+2028 and every byte of
-// invalid UTF-8 escaped to six bytes, the short escapes to two.
+// prompt is encoded with: HTML characters and U+2028 escaped to six bytes,
+// the short escapes to two, and every byte of invalid UTF-8 written as
+// U+FFFD, three bytes (Go 1.27's encoding/json; Go 1.26's escaped it to
+// six).
 func TestEncodedLen(t *testing.T) {
 	t.Parallel()
 
@@ -96,7 +98,7 @@ func TestEncodedLen(t *testing.T) {
 		{"a control character with no short escape", "\x01", 6},
 		{"a quote and a backslash", `"\`, 4},
 		{"two- and three-byte characters as they are", "é€", 5},
-		{"a byte of invalid UTF-8", "\xff", 6},
+		{"a byte of invalid UTF-8", "\xff", 3},
 		{"a line separator", "\u2028", 6},
 	}
 	for _, tc := range tests {

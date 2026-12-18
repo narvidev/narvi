@@ -51,8 +51,8 @@ var errNoCreateBrake = errors.New("mcp: Config.CreateBrake is required: narvi_cr
 
 // crossOriginProtection builds the *http.CrossOriginProtection value
 // trusting cfg.PublicBaseURL's own origin, for NewHandler's own SECOND,
-// defense-in-depth Origin layer (its returned handler's own
-// StreamableHTTPOptions.CrossOriginProtection field, below) -- NOT for
+// defense-in-depth Origin layer (the middleware newHandler wraps around
+// the SDK's own handler, below) -- NOT for
 // RequireTrustedOrigin, which performs its own explicit comparison
 // instead of delegating to this type (see that function's own doc
 // comment for why). Kept as a second, independent layer in case a future
@@ -80,8 +80,8 @@ const originForbiddenBody = `{"error":"cross-origin request denied"}`
 // group's own chain (technical plan §43.2; controlplane/serve.go),
 // BEFORE RequireEnabled, auth.RequireMCPBearer, or NewHandler's own returned
 // handler (which also carries a SEPARATE, defense-in-depth Origin check,
-// wired into the SDK's own StreamableHTTPOptions -- kept there too, but
-// no longer the check that determines what a client actually observes).
+// wrapped around the SDK's own handler -- kept there too, but no longer
+// the check that determines what a client actually observes).
 //
 // This performs its OWN explicit comparison -- an Origin header, if
 // present, must resolve to EXACTLY cfg.PublicBaseURL's own origin, or the
@@ -243,8 +243,7 @@ func newHandler(cfg Config, twins Twins, inputSchemas map[string]*jsonschema.Sch
 			// plain application/json response avoids SSE plumbing and
 			// keep-alive timers entirely, so no new platform/timeouts.go
 			// constant is needed for this Step.
-			JSONResponse:          true,
-			CrossOriginProtection: protection,
+			JSONResponse: true,
 			// The SAME 1 MiB cap httpapi.MaxRequestBodyBytes already
 			// enforces on every REST body this codebase decodes.
 			MaxRequestBodyBytes: MaxRequestBodyBytes,
@@ -255,7 +254,16 @@ func newHandler(cfg Config, twins Twins, inputSchemas map[string]*jsonschema.Sch
 		},
 	)
 
-	return rejectBatches(versionGate(sdkHandler)), nil
+	// The defense-in-depth Origin layer wraps the SDK's handler directly,
+	// the form the SDK documents in place of its deprecated
+	// StreamableHTTPOptions.CrossOriginProtection field: the same
+	// http.CrossOriginProtection.Check, at the same place in this chain.
+	// No deny handler is ever set, so a refused request gets net/http's
+	// own http.Error 403 carrying the check's error, the response that
+	// field gave. The one ordering change: this check now runs before the
+	// SDK's loopback Host check rather than after it, so a request both
+	// refuse gets this 403's body instead of that one's.
+	return rejectBatches(versionGate(protection.Handler(sdkHandler))), nil
 }
 
 // copyCompleteInputSchemas returns a fresh map holding inputSchemas'

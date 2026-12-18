@@ -203,6 +203,8 @@ func recordFromRow(row sqlcgen.ReviewVerdict) reviewverdict.Record {
 		AttemptID:       attemptIDFromRow(row.AttemptID),
 		Header:          readoutHeaderFromRow(row),
 		Kind:            kindFromRow(row),
+		// §26.6: NULL, not measured, reads back nil.
+		FactCheckCorroborated: row.FactCheckCorroborated,
 	}
 }
 

@@ -299,6 +299,11 @@ var matrix = map[Action]actionRule{
 	// own/joined carve-out (a deployment's model is not a session anyone
 	// owns).
 	ActionManageAddedModels: {allow: roles(RoleAdmin)},
+
+	// Row 8 (§13.3's admin row, §50.1): setting the model router's trigger,
+	// saving a version of its parameters and activating one -- admin only,
+	// no own/joined carve-out (the router is the deployment's).
+	ActionManageModelRouter: {allow: roles(RoleAdmin)},
 }
 
 // Authorize renders the §13.3 verdict for actor attempting action against
