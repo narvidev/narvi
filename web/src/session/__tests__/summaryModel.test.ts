@@ -395,16 +395,21 @@ describe("the reply by the server's rule (plan.FinalText)", () => {
     expect(replyFromLog(log.events, turn, undefined)).toEqual({ text: '   ', truncated: false, cut: false })
   })
 
+  // MUTATION TEST: order the parts by their newest frame in replyFromLog
+  // (firstId the latest frame's id) and re-run -- the first part, grown
+  // after the rival opened, is read as the reply.
   it('orders parts by their first frame, not their newest, and passes over a part with no text', () => {
     const log = new SessionLog()
-    log.turn([{ text: 'Second part opened later.' }], { open: true })
-    log.event('token', { messageId: 'empty', text: '' })
-    // A later frame of an earlier part does not make it the last part.
+    log.turn([{ text: 'The first part.' }], { open: true })
     const firstPart = log.events.find((e) => e.type === 'token')
     if (firstPart === undefined) throw new Error('no token in the log')
-    log.event('token', { messageId: (firstPart.payload as { messageId: string }).messageId, text: 'Second part opened later, grown.' })
+    // A rival part opens after the first part's first frame and before its later one.
+    log.event('token', { messageId: 'rival', text: 'A rival part, opened second.' })
+    log.event('token', { messageId: (firstPart.payload as { messageId: string }).messageId, text: 'The first part, grown last.' })
+    log.event('token', { messageId: 'empty', text: '' })
     const turn = buildTimelineModel(log.events).turns[0]!
-    expect(replyFromLog(log.events, turn, undefined).text).toBe('Second part opened later, grown.')
+    // The rival's first frame is the newest first frame: it is the reply, though the first part grew after it.
+    expect(replyFromLog(log.events, turn, undefined).text).toBe('A rival part, opened second.')
     log.event('token', { messageId: 'third', text: 'A newer part.' })
     expect(replyFromLog(log.events, turn, undefined).text).toBe('A newer part.')
   })
