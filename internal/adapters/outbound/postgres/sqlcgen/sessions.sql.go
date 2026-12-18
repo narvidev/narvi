@@ -722,7 +722,7 @@ type GetSessionWithCreatorRow struct {
 // flag.
 //
 // The model router's record of the session (technical plan §50.6,
-// migrations/000212) comes in the same statement: NULL columns when the
+// migrations/000213) comes in the same statement: NULL columns when the
 // router never considered it.
 func (q *Queries) GetSessionWithCreator(ctx context.Context, id pgtype.UUID) (GetSessionWithCreatorRow, error) {
 	row := q.db.QueryRow(ctx, getSessionWithCreator, id)

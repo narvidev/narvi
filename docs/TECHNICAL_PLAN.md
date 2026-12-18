@@ -14204,12 +14204,12 @@ Words used in this section:
   records a turn's tokens.
 
 - **As shipped (the Step's third pull request):** `session_routing` and the turns' `router_*`
-  columns (migration `000212`); the consideration runs inside the dispatch evaluation's transaction,
+  columns (migration `000213`); the consideration runs inside the dispatch evaluation's transaction,
   after its read of the turns, under a savepoint, and no active version is tried before a person's
   credential, so a session no version could route reads no credential; the decision's deadline runs
   from the session's first dispatch (`ready_at`); a turn dispatched before its session's decision
   lands gets the pick written when it lands; a calibration label's columns come with the readout.
-  `Session.routing` and `SessionTurn.router` serve the records (contracts 1.58.0).
+  `Session.routing` and `SessionTurn.router` serve the records (contracts 1.59.0).
 
 ### 50.7 What a person sees
 

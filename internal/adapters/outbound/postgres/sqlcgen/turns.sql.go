@@ -1326,7 +1326,7 @@ type ListSessionTurnsRow struct {
 // through turns_session_id_dispatched_message_id_idx's leading session_id,
 // as ListTurnsForSession finds them on every round of the session's actor.
 //
-// Each turn's model router record (technical plan §50.6, migrations/000212)
+// Each turn's model router record (technical plan §50.6, migrations/000213)
 // comes with it, the version it names read by its id, NULL for a turn that
 // recorded none.
 func (q *Queries) ListSessionTurns(ctx context.Context, arg ListSessionTurnsParams) ([]ListSessionTurnsRow, error) {
@@ -1715,7 +1715,7 @@ type RecordTurnRouterParams struct {
 	ID                 pgtype.UUID `json:"id"`
 }
 
-// A turn's model router record (technical plan §50.6, migrations/000212),
+// A turn's model router record (technical plan §50.6, migrations/000213),
 // written once at its first dispatch, in the dispatch round's transaction:
 // a re-send or a re-enqueue keeps the first.
 func (q *Queries) RecordTurnRouter(ctx context.Context, arg RecordTurnRouterParams) error {

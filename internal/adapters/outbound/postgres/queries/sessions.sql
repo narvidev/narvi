@@ -87,7 +87,7 @@ WHERE id = $1;
 -- flag.
 --
 -- The model router's record of the session (technical plan §50.6,
--- migrations/000212) comes in the same statement: NULL columns when the
+-- migrations/000213) comes in the same statement: NULL columns when the
 -- router never considered it.
 SELECT sqlc.embed(s), u.display_name AS creator_display_name,
     r.mode AS routing_mode,

@@ -61,8 +61,8 @@
 -- # Rolling back
 --
 -- The previous binary cannot boot on this version ("no migration found for
--- version 212"). With the control plane scaled to zero, either keep the
--- table and the columns (`migrate force 211`; this file, run again, keeps
+-- version 213"). With the control plane scaled to zero, either keep the
+-- table and the columns (`migrate force 212`; this file, run again, keeps
 -- them and their values) or run the down, which drops them with every
 -- record.
 CREATE TABLE IF NOT EXISTS session_routing (
