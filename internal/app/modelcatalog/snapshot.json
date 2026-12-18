@@ -1,8 +1,8 @@
 {
   "source": {
-    "dataGeneratedAt": "2026-12-03T12:16:54.054Z",
+    "dataGeneratedAt": "2026-12-11T22:05:30.887Z",
     "package": "@earendil-works/pi-ai",
-    "version": "1.8.0"
+    "version": "1.10.0"
   },
   "providers": [
     {
@@ -1512,7 +1512,7 @@
             "tiers": [
               {
                 "cacheRead": 4,
-                "cacheWrite": 25,
+                "cacheWrite": 50,
                 "input": 40,
                 "inputTokensAbove": 272000,
                 "output": 150
@@ -1795,6 +1795,36 @@
           "defaultLevel": "medium",
           "id": "gpt-6.2-sol-healthcare",
           "name": "GPT-6.2 Sol Healthcare",
+          "reasoning": true,
+          "toolCall": true,
+          "variants": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        {
+          "contextWindow": 272000,
+          "cost": {
+            "cacheRead": 0.4,
+            "cacheWrite": 10,
+            "input": 8,
+            "output": 40,
+            "tiers": [
+              {
+                "cacheRead": 0.8,
+                "cacheWrite": 20,
+                "input": 16,
+                "inputTokensAbove": 272000,
+                "output": 60
+              }
+            ]
+          },
+          "defaultLevel": "medium",
+          "id": "gpt-6.3-astra",
+          "name": "GPT-6.3 Astra",
           "reasoning": true,
           "toolCall": true,
           "variants": [

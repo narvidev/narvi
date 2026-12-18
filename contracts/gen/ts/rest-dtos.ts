@@ -5090,6 +5090,225 @@ export interface TurnPlatformSwitchOffRequest {
   reason: string;
 }
 /**
+ * GET /api/model-router's response body, and the body PUT /api/model-router/mode and POST /api/model-router/parameters/{versionID}/activate return on success (technical plan §50.1, §50.2): the model router's trigger and every version of its parameters. Readable by every role that reads the analytics (authz.ActionViewAnalytics); changing the trigger, saving a version and activating one are admin only (authz.ActionManageModelRouter), from an interactive session, never through an agent-held credential. Until enforcing exists the trigger cannot be set to enforcing (409).
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouter".
+ */
+export interface ModelRouter {
+  /**
+   * The trigger (§50.1): off, the router does nothing, records nothing and calls nothing; shadow, the default, it decides and records, and every turn runs on the model it would have run; enforcing, a routed turn runs on the router's pick. An open enum.
+   */
+  mode: 'off' | 'shadow' | 'enforcing';
+  /**
+   * Who last changed the trigger, when and why. Null until an administrator first changes it: the mode is then its default, shadow.
+   */
+  modeChange: ModelRouterLastChange | null;
+  /**
+   * The id of the active version, one of versions. Null while no version is active: the router then records that it has no parameters and calls nothing.
+   */
+  activeVersionId: string | null;
+  /**
+   * Every version ever saved, the newest first. A version is never edited or deleted: a change is a new version.
+   */
+  versions: ModelRouterVersion[];
+}
+/**
+ * The last change of the model router's trigger (technical plan §50.1), also written to the audit log as model_router.mode_changed.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterLastChange".
+ */
+export interface ModelRouterLastChange {
+  /**
+   * When the trigger was set to its present mode.
+   */
+  changedAt: string;
+  /**
+   * The administrator who set it. Null when that user no longer exists.
+   */
+  changedByUserId: string | null;
+  /**
+   * That administrator's display name. Null when that user no longer exists.
+   */
+  changedByDisplayName: string | null;
+  /**
+   * Why it was set, as the administrator wrote it, trimmed.
+   */
+  reason: string;
+}
+/**
+ * One version of the model router's parameters (technical plan §50.2): immutable, named by the hash of its content. POST /api/model-router/parameters answers 201 with it.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterVersion".
+ */
+export interface ModelRouterVersion {
+  /**
+   * The version's id, which POST /api/model-router/parameters/{versionID}/activate names.
+   */
+  id: string;
+  /**
+   * The version's name: rp- and the first 12 hexadecimal characters of the SHA-256 of its parameters' canonical JSON (keys sorted, no space). It is the policy version a bench run's stamp carries, so a run made elsewhere is matched to a version by its content.
+   */
+  version: string;
+  /**
+   * What the administrator wrote about the version, trimmed. Null for none.
+   */
+  note: string | null;
+  /**
+   * When it was saved.
+   */
+  createdAt: string;
+  /**
+   * The administrator who saved it. Null when that user no longer exists.
+   */
+  createdByUserId: string | null;
+  /**
+   * That administrator's display name. Null when that user no longer exists.
+   */
+  createdByDisplayName: string | null;
+  /**
+   * Whether it is the active version.
+   */
+  active: boolean;
+  parameters: ModelRouterParameters;
+}
+/**
+ * The model router's parameters (technical plan §50.2, §50.4, §50.5): the rater, its calibration, the upper-tail thresholds, the level taken without a usable rating, and what each level picks. Saved as a version, checked against the catalogue when saved: a model or a fallback that is not active and priced on pi, that pi cannot run, or an effort the model does not serve, is refused 422 naming the field.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterParameters".
+ */
+export interface ModelRouterParameters {
+  rater: ModelRouterRater;
+  /**
+   * One factor per level each rated probability is multiplied by before renormalising. Null for an uncalibrated rater: a session is then routed at noRatingLevel.
+   */
+  calibration: ModelRouterCalibration | null;
+  thresholds: ModelRouterThresholds;
+  /**
+   * The level a session is routed at when no usable rating exists: late, failed, invalid or uncalibrated. L by default.
+   */
+  noRatingLevel: 'XS' | 'S' | 'M' | 'L' | 'XL';
+  levels: ModelRouterLevels;
+}
+/**
+ * The rating call (technical plan §50.4): a call of the control plane's model port, on the deployment's key, never a person's.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterRater".
+ */
+export interface ModelRouterRater {
+  /**
+   * "provider/model": the model the control plane's port calls to rate a session's first prompt. Its provider must be one the port runs.
+   */
+  model: string;
+  /**
+   * The instruction the rater is given: 1 to 8,000 characters, no NUL. The first prompt is passed to it apart, as data.
+   */
+  instruction: string;
+  /**
+   * How many characters of the first prompt the rater is shown: 1 to 32,000.
+   */
+  maxInputChars: number;
+}
+/**
+ * One calibration factor per level, each above 0 and at most 100 (technical plan §50.4).
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterCalibration".
+ */
+export interface ModelRouterCalibration {
+  XS: number;
+  S: number;
+  M: number;
+  L: number;
+  XL: number;
+}
+/**
+ * The upper-tail rule's thresholds (technical plan §50.4), each strictly between 0 and 1: the rule stops at the first level, from XS, whose calibrated probability that the work is harder is at most its threshold, and at XL when none does.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterThresholds".
+ */
+export interface ModelRouterThresholds {
+  XS: number;
+  S: number;
+  M: number;
+  L: number;
+}
+/**
+ * What each level picks (technical plan §50.5). A level left out is unmapped: a session rated at it runs on the model it would have run.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterLevels".
+ */
+export interface ModelRouterLevels {
+  XS?: ModelRouterLevelPick;
+  S?: ModelRouterLevelPick;
+  M?: ModelRouterLevelPick;
+  L?: ModelRouterLevelPick;
+  XL?: ModelRouterLevelPick;
+}
+/**
+ * One level's pick (technical plan §50.5): a model, active and priced on pi, and its starting effort, the effort range a later per-turn move stays within, and a fallback tried when the model cannot be picked.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterLevelPick".
+ */
+export interface ModelRouterLevelPick {
+  /**
+   * "provider/model", a model pi's generated catalogue lists with a price, or a model added in Settings and active.
+   */
+  model: string;
+  /**
+   * The effort a routed turn starts at: one the model serves.
+   */
+  effort: string;
+  /**
+   * The range's low end: an effort the model serves, not above effort in pi's order.
+   */
+  effortMin: string;
+  /**
+   * The range's high end: an effort the model serves, not below effort in pi's order.
+   */
+  effortMax: string;
+  /**
+   * "provider/model", another model held to the same checks, tried when the model cannot be picked. Null for none.
+   */
+  fallback: string | null;
+}
+/**
+ * PUT /api/model-router/mode's request body (technical plan §50.1; admin only, authz.ActionManageModelRouter, from an interactive session). reason is trimmed and must be 1 to 500 characters: blank is refused 400 "reason is required", longer 400 "reason must be at most 500 characters", one holding a NUL 400. The mode the trigger already has is refused 409, and so is enforcing until it exists. Answers 200 with the ModelRouter; the change and its model_router.mode_changed audit row commit together.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "SetModelRouterModeRequest".
+ */
+export interface SetModelRouterModeRequest {
+  /**
+   * The mode to set.
+   */
+  mode: 'off' | 'shadow' | 'enforcing';
+  /**
+   * Why: 1 to 500 characters after trimming, kept with the change and written to the audit log.
+   */
+  reason: string;
+}
+/**
+ * POST /api/model-router/parameters's request body (technical plan §50.2; admin only, authz.ActionManageModelRouter, from an interactive session): saves a version, not active until it is activated. A key the schema does not name is refused 400. A field the catalogue or the checks refuse is 422 naming it (parameters.levels.M.model). Content already saved is refused 409 naming its version: the same content always has the same name. Answers 201 with the ModelRouterVersion; the version and its model_router.parameters_created audit row commit together.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "CreateModelRouterVersionRequest".
+ */
+export interface CreateModelRouterVersionRequest {
+  parameters: ModelRouterParameters;
+  /**
+   * Optional: what the version is for, 1 to 500 characters after trimming, no NUL. Absent, null or blank for none. Not part of the content its name is derived from.
+   */
+  note?: string | null;
+}
+/**
  * Technical plan §46.4, §46.5: the facts of one ended turn, as the turn itself records them at dispatch and as its events land: what it was for, what ran it, which skills it was given and activated, its tokens, its cost, its duration and how it ended. It carries no content: every string is an enum, an identifier bound by a pattern (anchored at both ends, identifier characters only, its length bounded), a uuid carrying such a pattern, or a hash, never a prompt, a response, a file, a tool's input or output, a secret or a skill's description, and contractstest walks this definition and refuses any other string, any keyword it does not understand and any $ref it cannot resolve as written. Each property names the OTel attribute it maps to. Exported metrics carry only narvi.runtime.name, gen_ai.request.model, narvi.turn.purpose, narvi.skill.trigger and narvi.turn.end_state as attributes, never a repository, a session, a skill's name or a version (§46.5). It names no consumer (§46.9): whoever reads it, reads it as published here.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema

@@ -2300,6 +2300,32 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		r.Post("/{addedModelID}/restore", httpapi.RestoreAddedModel(addedModelsDeps))
 	})
 
+	// /api/model-router[/mode|/parameters[/{versionID}/activate]]
+	// (technical plan §50.1, §50.2): the model router's trigger and its
+	// parameter versions -- see httpapi/modelrouter.go's own doc comment.
+	// Gated like /api/platform-switches above, behind the cookie-only
+	// auth.Middleware, each handler rendering its own verdict: every role
+	// that reads the analytics reads it (authz.ActionViewAnalytics); every
+	// write is admin only (authz.ActionManageModelRouter), refused with an
+	// MCP grant on the request, audited in its own transaction. A version
+	// is judged through the session store's resolver, at this binary's
+	// pin. Nothing else reads the trigger yet.
+	modelRouterDeps := httpapi.ModelRouterDeps{
+		Pool:           pool,
+		Settings:       platformSettingsStore,
+		AuditLog:       auditLogStore,
+		Added:          postgres.NewAddedModelStore(pool),
+		Resolver:       sessionStore.ModelResolver(),
+		RaterProviders: []string{llm.ProviderAnthropic},
+	}
+	router.Route("/api/model-router", func(r chi.Router) {
+		r.Use(auth.Middleware(userSessionStore, userStore))
+		r.Get("/", httpapi.GetModelRouter(modelRouterDeps))
+		r.Put("/mode", httpapi.PutModelRouterMode(modelRouterDeps))
+		r.Post("/parameters", httpapi.CreateModelRouterVersion(modelRouterDeps))
+		r.Post("/parameters/{versionID}/activate", httpapi.ActivateModelRouterVersion(modelRouterDeps))
+	})
+
 	// /api/admin/shadow-compare ("shadow-comparison tooling for
 	// review", §9.4/§18.5) -- mounted exactly like /api/members above:
 	// gated behind auth.Middleware, with the handler itself rendering the

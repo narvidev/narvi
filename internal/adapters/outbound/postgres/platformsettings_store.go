@@ -89,3 +89,57 @@ func (s *PlatformSettingsStore) TurnSwitchOff(ctx context.Context, sw string, tu
 func (s *PlatformSettingsStore) ClearSwitch(ctx context.Context, sw string) (sqlcgen.ClearPlatformSwitchRow, error) {
 	return s.q.ClearPlatformSwitch(ctx, sw)
 }
+
+// ModelRouter returns the model router's trigger and the active version's
+// id (technical plan §50.1), with the display name of the administrator
+// who last changed the trigger. pgx.ErrNoRows when the row is missing,
+// which reads as shadow, never changed, no active version.
+func (s *PlatformSettingsStore) ModelRouter(ctx context.Context) (sqlcgen.GetModelRouterRow, error) {
+	return s.q.GetModelRouter(ctx)
+}
+
+// LockModelRouter locks the one row for a change of the trigger or of the
+// active version, inserting it at its defaults when it is missing, and
+// returns what is in force. Run it in the change's transaction (WithTx).
+func (s *PlatformSettingsStore) LockModelRouter(ctx context.Context) (sqlcgen.LockModelRouterRow, error) {
+	return s.q.LockModelRouter(ctx)
+}
+
+// SetModelRouterMode sets the trigger to mode, recording changedBy
+// (invalid for no user) and reason. Run under LockModelRouter's lock;
+// which modes may be set is the caller's question, the column's CHECK
+// refuses an unknown one.
+func (s *PlatformSettingsStore) SetModelRouterMode(ctx context.Context, mode string, changedBy pgtype.UUID, reason string) error {
+	return s.q.SetModelRouterMode(ctx, sqlcgen.SetModelRouterModeParams{Mode: mode, ChangedBy: changedBy, Reason: &reason})
+}
+
+// SetModelRouterParameters makes the version id the active one. Run under
+// LockModelRouter's lock.
+func (s *PlatformSettingsStore) SetModelRouterParameters(ctx context.Context, id pgtype.UUID) error {
+	return s.q.SetModelRouterParameters(ctx, id)
+}
+
+// InsertModelRouterParameters saves a version (technical plan §50.2).
+// pgx.ErrNoRows when a version with the same content digest exists: it
+// writes nothing, and ModelRouterParametersBySHA names that version.
+func (s *PlatformSettingsStore) InsertModelRouterParameters(ctx context.Context, arg sqlcgen.InsertModelRouterParametersParams) (sqlcgen.ModelRouterParameter, error) {
+	return s.q.InsertModelRouterParameters(ctx, arg)
+}
+
+// ModelRouterParametersBySHA returns the version whose content has the
+// digest sha. pgx.ErrNoRows when none does.
+func (s *PlatformSettingsStore) ModelRouterParametersBySHA(ctx context.Context, sha string) (sqlcgen.ModelRouterParameter, error) {
+	return s.q.GetModelRouterParametersBySHA(ctx, sha)
+}
+
+// ModelRouterParameters returns the version id, with its creator's display
+// name. pgx.ErrNoRows when none.
+func (s *PlatformSettingsStore) ModelRouterParameters(ctx context.Context, id pgtype.UUID) (sqlcgen.GetModelRouterParametersRow, error) {
+	return s.q.GetModelRouterParameters(ctx, id)
+}
+
+// ListModelRouterParameters returns every version, the newest first, with
+// its creator's display name.
+func (s *PlatformSettingsStore) ListModelRouterParameters(ctx context.Context) ([]sqlcgen.ListModelRouterParametersRow, error) {
+	return s.q.ListModelRouterParameters(ctx)
+}

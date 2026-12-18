@@ -942,6 +942,8 @@ Freezing autonomy platform-wide and lifting the freeze (§40.2) are one admin-on
 
 Turning a platform switch off at runtime and clearing it (§40.2's amendment) are one admin-only action (`manage_platform_switches`), audited as `platform_switch.turned_off` and `platform_switch.cleared` in the change's own transaction. The routes take only a cookie session, and refuse a request carrying an MCP grant, so an agent-held administrator credential never changes a switch. Reading the switches is not this action: every role reads them (`view_sessions`), so anyone can see why a surface is quiet.
 
+Setting the model router's trigger, saving a version of its parameters and activating one (§50.1, §50.2) are one admin-only action (`manage_model_router`), audited as `model_router.mode_changed`, `model_router.parameters_created` and `model_router.parameters_activated` in the change's own transaction. The routes take only a cookie session, and refuse a request carrying an MCP grant, so an agent-held administrator credential never moves the deployment's spend. Reading the router is not this action: every role that reads the analytics reads it (`view_analytics`).
+
 Setting, raising, lowering and clearing a session spend cap (§40.1) are one admin-only action (`set_session_spend_cap`), for a repository's cap (`PUT /api/repos/{owner}/{repo}/session-spend-cap`) and an automation's (`PUT /api/automations/{automationID}/session-spend-cap`) alike, each write audited as `session_spend_cap.set`, naming the cap it replaced, in its own transaction. The automation's cap is stricter than the automation's other writes, which a maintainer may make: it takes precedence over its repositories' caps, so a maintainer who could set it could lift a cap an administrator set.
 
 Choosing an agent runtime other than the deployment's default (§45.3) is one admin-only action (`choose_agent_runtime`, the owner's decision 15 of Step 211), checked when a session is created, by `POST /api/sessions` and so by MCP `narvi_create_session`, which reaches that route as the user who approved the client, and when an automation is created (`POST /api/automations`) or its runtime set (`PUT /api/automations/{automationID}/runtime`, audited as `automation_runtime.set`, naming the runtime it replaced, in its own transaction). Naming no runtime, or naming the default, needs nothing beyond the route's own permission (creating a session; managing automations). Any other role is refused with `403` naming the runtime, before the runtime is resolved against what the deployment offers and, on a session create, before an idempotency key is looked up, so the refusal says nothing about which runtimes are offered and writes nothing. An automation's runs launch on its runtime with no role checked: the choice was authorised when it was made. `GET /api/agent-runtimes` tells an administrator every offered runtime, and anyone else the default alone.
@@ -12664,15 +12666,32 @@ and offers an administrator the form and the row actions the server accepts in e
 session's composer offers the active ones, marked "added in Settings", at their kept efforts, never
 an OpenCode session's; the automation form offers a model beside its runtime, and a held
 automation's Health and its decision-inbox row name the model and why. **Not checked**: the
-provider's own billed cost. None of the three providers reports one to pi-ai 1.8.0, which reads one
-only from a provider Narvi delivers no key for, and `StepFinish` has no field for it, so the probe
-records none; comparing it with the computed cost is filed for the day such a provider is added.
+provider's own billed cost. None of the three providers reports one to the pinned pi-ai (1.8.0, then
+1.10.0), which reads one only from a provider Narvi delivers no key for, and `StepFinish` has no
+field for it, so the probe records none; comparing it with the computed cost is filed for the day
+such a provider is added.
 **Known limits**: activation is proven on the probe repository's deployment credential, and a
 session in another repository may resolve another; an id the provider resolves as an alias of
 another model runs at the row's prices, undetected; base prices undercount a model priced higher
 above a prompt size; a provider's transient final error removes an effort until the next passing
 probe; a sandbox whose agent predates the models file refuses turns on added models until the
 session's next sandbox; an added model takes text input only.
+
+**Amendment (2026-12-18, the owner, docs/DECISIONS.md): pi replaces OpenCode at a parity proven
+by tests, and nothing measured gates it.** The replacement is settled. No live run of Step 267's
+bench, no threshold and no case read "not measured" gates the flip of the default or OpenCode's
+removal, and the review's move to the engine (Step 281) waits on none either; the bench stays a
+tool in its own right. What the flip and the removal wait on is parity, Step 272's goal and its
+exit, and the removal follows as soon as parity is proven, with no window after the flip:
+OpenCode is removed from Narvi completely, and every capability and behaviour it serves has
+its equivalent on pi, proven by tests before its code is removed, among them pi declaring every
+capability §45.2 lists, §7's contract tests, Step 175's preservation criteria and the real-binary
+exit tests of Steps 139, 236, 253 and 257. A real-binary test runs the pinned pi in CI with no
+provider key, a loopback fake provider standing in for the model where a turn needs one, as the pi
+adapter's own real-binary tests already do. Then OpenCode goes in full: its adapter, its process
+supervisor, its config delivery, its hand-kept catalogue snapshot, its CI installs, its place in
+the sandbox image, the bench's read-only OpenCode executor, and every section that names it as
+the runtime.
 
 ### 45.4 Phasing
 
@@ -12901,9 +12920,11 @@ reading the case's exported tree and one tool of the bench's, and nothing else (
 web); the verdict, which the prompt has the reviewer post itself, reaches a recorder on loopback
 through that tool; the provider keys sit in OpenCode's environment alone, and every output is
 scanned for them before anything is written. The profile is checked on the running binary before
-each prompt, and its hash joins the stamp. It measures OpenCode for Step 272's flip and goes with
-OpenCode; the `eval-live` workflow runs it, and a person imports its set into the pull request whose
-head it measured, which CI checks against the run's record and artifact. No live run is made on this
+each prompt, and its hash joins the stamp. It measures OpenCode, gating no flip (OpenCode's
+replacement by pi waits on no measurement, its parity proven by tests: the owner's decision of
+2026-12-18, docs/DECISIONS.md), and goes with OpenCode at its removal (Step 272); the `eval-live`
+workflow runs it, and a person imports its set into the pull request whose head it measured, which
+CI checks against the run's record and artifact. No live run is made on this
 repository, and neither key is kept as its secret (the owner's decision of 2026-12-17,
 docs/DECISIONS.md): the live path stays in the code, dormant, for a deployment that brings its own
 keys and its own copy of the workflow.
@@ -14052,6 +14073,12 @@ Words used in this section:
   instruction at most 8,000.
 - No version ships. With none active the router records `no_parameters` and calls nothing, so the
   default, `shadow`, costs nothing until an administrator saves one.
+- **As shipped (the Step's second pull request):** the routes are `GET /api/model-router`, `PUT
+  /api/model-router/mode`, `POST /api/model-router/parameters` and `POST
+  /api/model-router/parameters/{versionID}/activate`; a version's id is a uuid; saving content already
+  saved writes nothing and answers 409 naming its version; activating a version runs the checks again,
+  so one whose model went inactive since it was saved answers 422 and is not activated; a key the
+  contract does not name is refused 400; and `enforcing` answers 409 until the fourth pull request.
 
 ### 50.3 Which sessions it routes
 

@@ -10,7 +10,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
-## [1.56.0]
+## [1.57.0]
 
 ### sandbox-ws/v1/events.schema.json
 
@@ -49,6 +49,56 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   MINOR (row 41).
 
 No MCP tool's schema changed: none embeds a turn's steps.
+
+## [1.56.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §50.1, §50.2): `ModelRouter`, the body of
+  `GET /api/model-router`, and of a successful `PUT /api/model-router/mode`
+  or `POST /api/model-router/parameters/{versionID}/activate`: the model
+  router's trigger (`mode`: `off`, `shadow`, the default, or `enforcing`, an
+  open enum listed in `manifest.json`'s `openEnums`), its last change
+  (`modeChange`, a `ModelRouterLastChange` or null: when, by whom, why), the
+  active version's id (`activeVersionId`, null for none), and every version
+  saved, the newest first.
+- Added: `ModelRouterVersion`, one immutable version: its id, its name
+  (`version`, `rp-` and the first 12 hexadecimal characters of the SHA-256
+  of its parameters' canonical JSON, the policy version a bench run's stamp
+  carries), its note, when and by whom it was saved, whether it is active,
+  and its `parameters`. `POST /api/model-router/parameters` answers `201`
+  with it.
+- Added: `ModelRouterParameters` and its parts, `ModelRouterRater`,
+  `ModelRouterCalibration`, `ModelRouterThresholds`, `ModelRouterLevels` and
+  `ModelRouterLevelPick`: the rater's model, instruction and input cap; one
+  calibration factor per level, or null for an uncalibrated rater; the
+  upper-tail thresholds of XS, S, M and L; the level taken without a usable
+  rating; and, for each level that is mapped, a model, its starting effort,
+  an effort range and a fallback (null for none). Reachable from a request
+  and a response, so a later change must be compatible both ways.
+- Added: `SetModelRouterModeRequest`, the trigger's body (`mode`, and a
+  `reason` of 1 to 500 characters after trimming), and
+  `CreateModelRouterVersionRequest`, a version's body (`parameters`, and an
+  optional `note`).
+- Eleven `$defs` entries added, referenced by no existing schema, grade
+  MINOR (row 32); the one `openEnums` entry relaxes only later additions.
+
+### controlplane/testdata/routes.golden
+
+- Added: `GET /api/model-router` (every role that reads the analytics),
+  `PUT /api/model-router/mode`, `POST /api/model-router/parameters` and
+  `POST /api/model-router/parameters/{versionID}/activate` (admin only,
+  cookie sessions only, refused `403` with an agent-held credential; `409`
+  for the mode the trigger already has, for `enforcing`, which the router
+  cannot apply yet, for content already saved, naming its version, and for
+  the active version activated again; `422` naming the first field a
+  version's checks refuse, on save and on activation; `404` for an unknown
+  version). Four routes added grade MINOR (row 41).
+
+### manifest.json
+
+- Changed: `ModelRouter.mode` joins `openEnums`, so a later mode is a MINOR
+  change.
 
 ## [1.55.1]
 
