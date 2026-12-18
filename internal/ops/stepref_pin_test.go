@@ -64,7 +64,7 @@ var stepRefPins = []stepRefPin{
 	{"docs/DECISIONS.md", "295", "a case controls its tools and injects failures"},
 	{"docs/DECISIONS.md", "296", "a blind judge, counted only once calibrated"},
 	{"docs/DECISIONS.md", "300", "every turn records its origin, and every person lane its request and author"},
-	{"docs/DECISIONS.md", "302", "two enums opened before a value is added"},
+	{"docs/DECISIONS.md", "302", "two enums opened before a value is added (shipped)"},
 	{"docs/DECISIONS.md", "303", "an agent declares a question, dark"},
 	{"docs/DECISIONS.md", "304", "an open question in the session's activity, and its event"},
 	{"docs/DECISIONS.md", "305", "an open question in the decision inbox"},
