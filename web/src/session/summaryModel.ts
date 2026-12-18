@@ -162,6 +162,11 @@ export interface SummaryInput {
 
 const ROLES_OFFERED_REVIEW = new Set(['member', 'maintainer', 'admin'])
 
+/** mayBeOfferedReview says whether a reader of this role is offered a pull request's review: a member, a maintainer or an admin, never a viewer nor a role this client predates. */
+export function mayBeOfferedReview(role: Reader['role']): boolean {
+  return ROLES_OFFERED_REVIEW.has(role)
+}
+
 /**
  * reviewAsksForAPerson is the review item's rule (mockups decision 69; the
  * owner's, 2026-12-17): the newest attempt posted a verdict (assessed, never
@@ -175,7 +180,7 @@ export function reviewAsksForAPerson(review: SessionOutcomeReview): boolean {
 
 /** The pull requests this session opened or reviews whose code review asks for a person, offered for review to a member, a maintainer or an admin, never to a viewer. */
 export function reviewItems(outcome: SessionOutcome, reader: Reader | null, inbox: ListDecisionInboxResponse | undefined): ForYouItem[] {
-  if (reader === null || !ROLES_OFFERED_REVIEW.has(reader.role)) return []
+  if (reader === null || !mayBeOfferedReview(reader.role)) return []
   const listed = (repo: string, number: number) => (inbox?.items ?? []).some((item) => item.repoFullName !== null && item.repoFullName.toLowerCase() === repo.toLowerCase() && item.prNumber === number)
   const items: ForYouItem[] = []
   const seen = new Set<string>()

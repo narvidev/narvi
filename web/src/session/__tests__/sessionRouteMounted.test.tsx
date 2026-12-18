@@ -334,3 +334,19 @@ describe('For you waits on who the reader is, as the route reads it (GET /api/me
     expect(forYouWords()).toContain('Nothing waits on you.')
   })
 })
+
+describe('the decision inbox is read only for a role the review is offered to', () => {
+  // MUTATION TEST: drop the role from the route's offersReview (or test
+  // `!== 'viewer'` alone) and re-run -- the inbox is read for a viewer, or
+  // for a role this client predates, neither ever offered the review.
+  it.each([
+    ['a viewer', 'viewer'],
+    ['a role this client predates', 'auditor'],
+  ])('never asks GET /api/decision-inbox for %s', async (_who, role) => {
+    seed(twoTurns(), outcome({ reviewScope: 'produced', pullRequests: [pullRequest()] }))
+    client.setQueryData(authQueryKeys.me(), { ...ANA, id: 'u-lea', role: role as Member['role'] })
+    await show(['SessionTimelineBody'])
+    expect(listDecisionInbox).not.toHaveBeenCalled()
+    expect(drawn.tree.map(textOf).join(' ')).not.toContain('its code review asks for a person')
+  })
+})

@@ -59,7 +59,7 @@ import { headerChip, isStillBooting } from '../../session/sessionStatus'
 import { derivePanel, lastProgressEvent, timelineAnchor, type LogOpenTurn } from '../../session/statePanelModel'
 import { StatePanelView, StopSessionControl } from '../../session/StatePanel'
 import { ReadingSwitch, SessionSummary } from '../../session/SessionSummary'
-import { buildSummary, replyFromLog, reviewAsksForAPerson, stepCosts } from '../../session/summaryModel'
+import { buildSummary, mayBeOfferedReview, replyFromLog, reviewAsksForAPerson, stepCosts } from '../../session/summaryModel'
 import { Timeline, type TimelineResume } from '../../session/Timeline'
 import { buildTimelineModel, type TimelineModel } from '../../session/timelineModel'
 import { usePanelActions, useStopSession } from '../../session/useSessionActions'
@@ -319,12 +319,13 @@ function SessionWorkspaceOf({ sessionId, railUnderDetails }: { sessionId: string
   const backToSummary = anchored === null ? null : (): void => goBack(backStep(anchored, fromLine.current))
 
   // Whether a pull request offered for review is in the reader's queue is
-  // the decision inbox's to say: read only when one is offered.
+  // the decision inbox's to say: read only when one is offered, to a role
+  // the review is offered to (mayBeOfferedReview, the review item's rule).
   const outcomeNow = reads.result.state === 'answered' ? reads.result.outcome : null
   const offersReview =
     outcomeNow !== null &&
     reader !== null &&
-    reader.role !== 'viewer' &&
+    mayBeOfferedReview(reader.role) &&
     [...outcomeNow.pullRequests.map((pr) => pr.review), ...(outcomeNow.reviewedPullRequest === null ? [] : [outcomeNow.reviewedPullRequest.review])].some(reviewAsksForAPerson)
   const inboxQuery = useQuery({ queryKey: decisionInboxQueryKeys.list(), queryFn: ({ signal }) => listDecisionInbox(signal), enabled: offersReview })
   const costs = useMemo(() => stepCosts(stream.events), [stream.events])
