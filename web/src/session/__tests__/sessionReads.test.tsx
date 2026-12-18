@@ -300,7 +300,7 @@ describe('useStopSession -- asked first, sent only once confirmed', () => {
     await act(async () => latest('stop').confirm())
     await advance(0)
     expect(stopSession).toHaveBeenCalledTimes(1)
-    expect(stopSession).toHaveBeenCalledWith(SESSION)
+    expect(stopSession).toHaveBeenCalledWith(SESSION, expect.anything())
     expect(latest('stop').confirming).toBeNull()
     expect(latest('stop').reached).toBe(2)
     expect(latest('stop').askedAt).toBe('rail')
@@ -330,7 +330,7 @@ describe("usePanelActions -- the server's refusal in its own words, and a read a
     await show(<ActionsProbe />)
     await act(async () => latest('actions').approve('p2'))
     await advance(0)
-    expect(approvePlan).toHaveBeenCalledWith(SESSION, 'p2')
+    expect(approvePlan).toHaveBeenCalledWith(SESSION, 'p2', expect.anything())
     expect(latest('actions').refusal).toBe('Refused: a turn is already pending, dispatched, or processing for this session')
   })
 

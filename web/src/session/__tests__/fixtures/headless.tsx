@@ -5,7 +5,8 @@
 // DOM by resolving it inline -- every function component called in the
 // probe's own render, so its hooks are the probe's -- and calling a button's
 // real onClick, as decisionInboxRendering.test.tsx does; a component named
-// opaque stays one node, its props kept, its hooks never run.
+// opaque, by itself or by its name, stays one node, its props and its key
+// kept, its hooks never run.
 import { isValidElement, type ReactElement, type ReactNode } from 'react'
 
 export function headlessContainer(): { container: Element; view: object } {
@@ -17,7 +18,7 @@ export function headlessContainer(): { container: Element; view: object } {
   return { container: container as unknown as Element, view }
 }
 
-export type Host = { tag: string; props: Record<string, unknown>; children: Resolved[] }
+export type Host = { tag: string; props: Record<string, unknown>; children: Resolved[]; key?: string | null }
 export type Resolved = string | Host
 
 export function resolve(node: ReactNode, opaque: ReadonlySet<unknown> = new Set()): Resolved[] {
@@ -27,7 +28,8 @@ export function resolve(node: ReactNode, opaque: ReadonlySet<unknown> = new Set(
   if (!isValidElement(node)) throw new Error('resolve: a node that is neither text, a list nor an element')
   const { type, props } = node as ReactElement<Record<string, unknown> & { children?: ReactNode }>
   if (typeof type === 'function') {
-    if (opaque.has(type)) return [{ tag: (type as { name: string }).name, props, children: [] }]
+    const name = (type as { name: string }).name
+    if (opaque.has(type) || opaque.has(name)) return [{ tag: name, props, children: [], key: node.key }]
     return resolve((type as (p: typeof props) => ReactNode)(props), opaque)
   }
   if (typeof type === 'string') return [{ tag: type, props, children: resolve(props.children, opaque) }]

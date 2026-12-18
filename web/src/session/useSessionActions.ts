@@ -13,17 +13,18 @@ import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-q
 
 import type { CreateTurnRequest } from '@narvi/contracts/rest-dtos'
 
-import { approvePlan, createTurn, stopSession } from '../api/endpoints'
+import { approvePlan, createTurn, retriggerReview, stopSession } from '../api/endpoints'
 import { ApiError } from '../api/http'
 import { planQueryKeys, sessionListQueryKeys, sessionQueryKeys } from '../api/queryKeys'
 import { RESUME_PROMPT } from './resume'
-import { settleSessionAction, startSessionAction } from './useSessionReads'
+import { RequestTimeoutError, settleSessionAction, startSessionAction, withinTimeout } from './useSessionReads'
 
 /** The statuses that are a refusal: the role's (403) and the session's state (409, a turn already open, a plan awaiting approval, the session guard). */
 const REFUSALS = new Set([403, 409])
 
 /** errorText is how a failed action reads: a refusal, a 403 or a 409, as "Refused:" and the server's own text; any other error with its own text. */
 export function errorText(error: unknown): string {
+  if (error instanceof RequestTimeoutError) return `No answer: ${error.message}. The session's state is read again.`
   if (error instanceof ApiError) return REFUSALS.has(error.status) ? `Refused: ${error.message}` : error.message
   return `Not sent: ${error instanceof Error ? error.message : String(error)}`
 }
@@ -65,7 +66,7 @@ export function useStopSession(sessionId: string): StopSessionState {
   const [asked, setAsked] = useState<{ sessionId: string; place: StopPlace; open: boolean } | null>(null)
   const sending = useRef<string | null>(null)
   const mutation = useMutation({
-    mutationFn: (id: string) => stopSession(id),
+    mutationFn: (id: string) => withinTimeout((signal) => stopSession(id, signal)),
     onMutate: (id) => startSessionAction(queryClient, id),
     onSuccess: (_answer, id) => setAsked((a) => (a !== null && a.sessionId === id ? { ...a, open: false } : a)),
     onSettled: (_answer, _error, id) => {
@@ -105,7 +106,7 @@ export interface ResumeState {
 export function useResume(sessionId: string): ResumeState & { reset: () => void } {
   const queryClient = useQueryClient()
   const mutation = useMutation({
-    mutationFn: (id: string) => createTurn(id, { prompt: RESUME_PROMPT, modelId: null, effort: null, planMode: false }),
+    mutationFn: (id: string) => withinTimeout((signal) => createTurn(id, { prompt: RESUME_PROMPT, modelId: null, effort: null, planMode: false }, signal)),
     onMutate: (id) => startSessionAction(queryClient, id),
     onSettled: (_answer, _error, id) => afterAction(queryClient, id),
   })
@@ -129,7 +130,7 @@ export interface PanelActionsState {
 export function usePanelActions(sessionId: string): PanelActionsState {
   const queryClient = useQueryClient()
   const approve = useMutation({
-    mutationFn: (v: { sessionId: string; planId: string }) => approvePlan(v.sessionId, v.planId),
+    mutationFn: (v: { sessionId: string; planId: string }) => withinTimeout((signal) => approvePlan(v.sessionId, v.planId, signal)),
     onMutate: (v) => startSessionAction(queryClient, v.sessionId),
     onSettled: (_answer, _error, v) => afterAction(queryClient, v.sessionId),
   })
@@ -161,7 +162,7 @@ export interface SendTurnState {
 export function useSendTurn(sessionId: string): SendTurnState {
   const queryClient = useQueryClient()
   const mutation = useMutation({
-    mutationFn: (v: { sessionId: string; body: CreateTurnRequest }) => createTurn(v.sessionId, v.body),
+    mutationFn: (v: { sessionId: string; body: CreateTurnRequest }) => withinTimeout((signal) => createTurn(v.sessionId, v.body, signal)),
     onMutate: (v) => startSessionAction(queryClient, v.sessionId),
     onSettled: (_answer, _error, v) => {
       afterAction(queryClient, v.sessionId)
@@ -174,4 +175,14 @@ export function useSendTurn(sessionId: string): SendTurnState {
     refusal: mine && mutation.isError ? errorText(mutation.error) : null,
     send: (body, onSent) => mutation.mutate({ sessionId, body }, { onSuccess: onSent }),
   }
+}
+
+/** useRetriggerReview re-runs a pull request's review (POST /api/sessions/{sessionID}/review/retrigger), a new turn, marked and read back as every other action is. */
+export function useRetriggerReview(sessionId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => withinTimeout((signal) => retriggerReview(sessionId, signal)),
+    onMutate: () => startSessionAction(queryClient, sessionId),
+    onSettled: () => settleSessionAction(queryClient, sessionId),
+  })
 }

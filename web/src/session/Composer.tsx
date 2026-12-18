@@ -87,7 +87,7 @@ export function Composer({
   sandboxStatus,
   hasOpenTurn,
   historyLoading = false,
-  openTurnLabel = null,
+  lockLine = null,
   mayPrompt,
   mayNotWrite = null,
 }: {
@@ -97,8 +97,8 @@ export function Composer({
   hasOpenTurn: boolean
   /** True until the session's history has been read to its end. */
   historyLoading?: boolean
-  /** How the status line names the open turn ("Turn 3 is open", "A turn is queued"); null for a plain "A turn is open". */
-  openTurnLabel?: string | null
+  /** Why Send is locked while hasOpenTurn, in the status line's words ("Turn 3 is open: Send unlocks when it ends"); null for a plain one. */
+  lockLine?: string | null
   /** Whether the view offers this reader a reply: POST /api/sessions/{sessionID}/turns' rule (sessionRights.ts). */
   mayPrompt: boolean
   /** The panel's line saying who may write, shown when the reader may not. */
@@ -181,7 +181,7 @@ export function Composer({
     mayNotWrite: mayPrompt ? null : mayNotWrite,
     historyLoading,
     hasOpenTurn,
-    openTurnLabel,
+    lockLine,
     sandboxStatus,
   })
 

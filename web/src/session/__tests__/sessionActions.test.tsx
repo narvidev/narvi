@@ -20,22 +20,44 @@ import { createRoot, type Root } from 'react-dom/client'
 import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import type * as Endpoints from '../../api/endpoints'
+import type * as ReactRouter from '@tanstack/react-router'
 import type { CreateTurnResponse, StopSessionResponse } from '@narvi/contracts/rest-dtos'
-import { createTurn, getSessionActivity, getSessionResult, stopSession } from '../../api/endpoints'
+import { approvePlan, createTurn, decideWorkflowStep, getSessionActivity, getSessionResult, retriggerReview, stopSession } from '../../api/endpoints'
 import { ApiError } from '../../api/http'
+import { sessionQueryKeys } from '../../api/queryKeys'
+import { DecisionInboxRow } from '../DecisionInboxView'
+import { ApprovalBar } from '../PlanModeView'
+import { DecisionGate } from '../WorkflowRunsView'
 import { headerChip } from '../sessionStatus'
 import { StatePanelView, StopConfirm, StopSessionControl } from '../StatePanel'
 import { derivePanel } from '../statePanelModel'
 import { Timeline } from '../Timeline'
 import { buildTimelineModel } from '../timelineModel'
-import { errorText, useResume, useSendTurn, useStopSession, usePanelActions, type PanelActionsState, type ResumeState, type SendTurnState, type StopSessionState } from '../useSessionActions'
-import { useSessionReads, type SessionReads } from '../useSessionReads'
+import { errorText, useResume, useRetriggerReview, useSendTurn, useStopSession, usePanelActions, type PanelActionsState, type ResumeState, type SendTurnState, type StopSessionState } from '../useSessionActions'
+import { REQUEST_TIMEOUT_MS, useSessionReads, type SessionActionMark, type SessionReads } from '../useSessionReads'
 import { activity, outcome, QUIET_FOR_PANEL } from './fixtures/statePanel'
 import { buttonNamed, click, headlessContainer, nodesIn, resolve, type Resolved } from './fixtures/headless'
 
 vi.mock('../../api/endpoints', async (importOriginal) => {
   const actual = await importOriginal<typeof Endpoints>()
-  return { ...actual, getSessionActivity: vi.fn(), getSessionResult: vi.fn(), stopSession: vi.fn(), createTurn: vi.fn(), approvePlan: vi.fn(), listSessionTurns: vi.fn(() => new Promise(() => {})) }
+  return {
+    ...actual,
+    getSessionActivity: vi.fn(),
+    getSessionResult: vi.fn(),
+    stopSession: vi.fn(),
+    createTurn: vi.fn(),
+    approvePlan: vi.fn(),
+    decideWorkflowStep: vi.fn(),
+    retriggerReview: vi.fn(),
+    listSessionTurns: vi.fn(() => new Promise(() => {})),
+  }
+})
+
+// A link renders as a bare anchor: the views clicked here have no router.
+vi.mock('@tanstack/react-router', async (importOriginal) => {
+  const actual = await importOriginal<typeof ReactRouter>()
+  const { createElement } = await import('react')
+  return { ...actual, Link: ({ children }: { children?: ReactNode }) => createElement('a', null, children) }
 })
 
 const A = 'sess-a'
@@ -52,7 +74,7 @@ beforeEach(() => {
   host.window = view
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   root = createRoot(container)
-  for (const fn of [getSessionActivity, getSessionResult, stopSession, createTurn]) vi.mocked(fn).mockReset()
+  for (const fn of [getSessionActivity, getSessionResult, stopSession, createTurn, approvePlan, decideWorkflowStep, retriggerReview]) vi.mocked(fn).mockReset()
   vi.mocked(getSessionResult).mockResolvedValue(outcome({ suggestedDelaySeconds: 300 }))
 })
 
@@ -239,7 +261,7 @@ describe('Stop session asks first, on each of its buttons, and sends once', () =
     await act(async () => onConfirm())
     await advance(0)
     expect(stopSession).toHaveBeenCalledTimes(1)
-    expect(stopSession).toHaveBeenCalledWith(A)
+    expect(stopSession).toHaveBeenCalledWith(A, expect.anything())
   })
 
   it.each([
@@ -345,5 +367,155 @@ describe('errorText -- only a 403 and a 409 are refusals', () => {
 
   it('a request that never reached the server says it was not sent', () => {
     expect(errorText(new TypeError('Failed to fetch'))).toBe('Not sent: Failed to fetch')
+  })
+})
+
+describe('the mark: no earlier answer is the state until a read after the action answers', () => {
+  function MarkProbe() {
+    useSeen('reads', useSessionReads(A, 1, true))
+    useSeen('send', useSendTurn(A))
+    return null
+  }
+
+  // MUTATION TEST: ignore the mark's inFlight and re-run -- an answer that
+  // lands while the action is in flight is shown as the state.
+  it('an answer that lands while the action is in flight is not the state', async () => {
+    vi.mocked(getSessionActivity).mockResolvedValueOnce(activity({ ...COMPLETED, suggestedDelaySeconds: 2 })).mockResolvedValue(activity({ ...COMPLETED, suggestedDelaySeconds: 2 }))
+    vi.mocked(createTurn).mockReturnValue(new Promise(() => {}))
+    await show(<MarkProbe />)
+    await act(async () => latest('send').send({ prompt: 'x', modelId: null, effort: null, planMode: false }, () => {}))
+    await advance(0)
+    const before = statusReads()
+    await advance(2_000)
+    await advance(0)
+    expect(statusReads()).toBeGreaterThan(before)
+    // Rendered again with that answer in the cache: still not the state.
+    await show(<MarkProbe />)
+    expect(latest('reads').status.state).toBe('pending')
+  })
+
+  // MUTATION TEST: compare the answers with < instead of <= and re-run --
+  // the answer from before the action is shown once it settles.
+  it('once the action answers, the state waits for the read made after it', async () => {
+    const reread = deferred<ReturnType<typeof activity>>()
+    vi.mocked(getSessionActivity).mockResolvedValueOnce(COMPLETED).mockReturnValueOnce(reread.promise)
+    vi.mocked(createTurn).mockResolvedValue({ id: 't2', status: 'pending' } as CreateTurnResponse)
+    await show(<MarkProbe />)
+    await act(async () => latest('send').send({ prompt: 'x', modelId: null, effort: null, planMode: false }, () => {}))
+    await advance(0)
+    await advance(0)
+    expect(latest('reads').status.state).toBe('pending')
+    reread.resolve(RUNNING)
+    await advance(0)
+    expect(headerChip(latest('reads').status).label).toBe('running')
+  })
+
+  // MUTATION TEST: never hold the result during the action and re-run --
+  // the result read before it stays the answer, and a member's Stop with it.
+  it('the result is held too, so whether the session reviews a pull request is not taken from before the action', async () => {
+    vi.mocked(getSessionActivity).mockResolvedValue(COMPLETED)
+    vi.mocked(createTurn).mockReturnValue(new Promise(() => {}))
+    await show(<MarkProbe />)
+    expect(latest('reads').result.state).toBe('answered')
+    await act(async () => latest('send').send({ prompt: 'x', modelId: null, effort: null, planMode: false }, () => {}))
+    await advance(0)
+    expect(latest('reads').result.state).toBe('pending')
+  })
+})
+
+describe('every site that acts on a session marks it, from the send to the answer', () => {
+  const markOf = () => client.getQueryData<SessionActionMark>(sessionQueryKeys.action(A)) ?? null
+  const plan = { id: 'p2', sessionId: A, version: 2, status: 'awaiting_approval', planModelId: null, createdAt: '2026-12-18T14:00:00Z', decidedAt: null, decidedBy: null, content: 'A plan.', structured: null, cut: null } as const
+  const stepRun = { id: 'sr1', workflowRunId: 'run1', stepDefinitionId: 'step-a', turnId: null, status: 'awaiting_decision', outcomeStatus: null, outcomeSummary: null, decision: null, decidedAt: null, decidedBy: null, createdAt: '2026-12-18T14:00:00Z', finishedAt: null, modelId: null, costUsd: null } as const
+  const inboxItem = {
+    kind: 'needs_attention', heldByFreeze: false, heldModelId: null, heldReason: null, title: 'A failed session', enteredQueueAt: '2026-12-18T14:00:00Z', ageSeconds: 60, stale: false,
+    repoFullName: null, prNumber: null, htmlUrl: null, headSha: null, provenanceKind: null, provenanceRepoFullName: null, provenancePattern: null, riskLabel: null, ciGreen: null, findings: null,
+    isHandoff: null, hasApprovingReview: null, hasChangesRequested: null, verdictId: null, acceptanceId: null, acceptanceJustification: null, acceptanceMergeable: null, acceptanceMergeBlockedReason: null,
+    acceptedAt: null, acceptedBy: null, isRelease: null, manifestFindingsCount: null, manifestCoveragePartial: null, aggregateReviewTriggered: null, planId: null, planCutKept: null, planCutTotal: null,
+    sessionId: A, failureReason: 'timeout', automationId: null, artifactSummary: null, outboxId: null, outboxKind: null, lastError: null,
+  } as const
+
+  function SiteDriver({ site }: { site: ReactNode }) {
+    useSeen('tree', resolve(site))
+    return null
+  }
+  function RerunProbe() {
+    const rerun = useRetriggerReview(A)
+    useSeen('tree', [{ tag: 'button', props: { onClick: () => rerun.mutate() }, children: ['Re-run review'] }])
+    return null
+  }
+  function PanelApproveProbe() {
+    const actions = usePanelActions(A)
+    useSeen('tree', [{ tag: 'button', props: { onClick: () => actions.approve('p2') }, children: ['Approve & build'] }])
+    return null
+  }
+
+  // MUTATION TEST: drop the mark from any one site (the plan's Approve &
+  // build, the runs' Approve, the inbox's Resume, the review's re-run, the
+  // panel's Approve & build) and re-run -- its case finds no mark in flight.
+  it.each([
+    ["the plan view's Approve & build", () => <SiteDriver site={<ApprovalBar sessionId={A} plan={plan as never} canAct />} />, 'Approve & build', approvePlan],
+    ["the runs view's Approve", () => <SiteDriver site={<DecisionGate sessionId={A} runId="run1" stepRun={stepRun as never} canAct />} />, 'Approve', decideWorkflowStep],
+    ["the decision inbox's Resume", () => <SiteDriver site={<DecisionInboxRow item={inboxItem as never} canMerge={false} lead />} />, 'Resume', createTurn],
+    ["the review's re-run", () => <RerunProbe />, 'Re-run review', retriggerReview],
+    ["the panel's Approve & build", () => <PanelApproveProbe />, 'Approve & build', approvePlan],
+  ] as const)('%s', async (_site, Probe, label, endpoint) => {
+    vi.mocked(getSessionActivity).mockResolvedValue(COMPLETED)
+    const sent = deferred<never>()
+    vi.mocked(endpoint).mockReturnValue(sent.promise)
+    await show(<Probe />)
+    const reads = statusReads()
+    await act(async () => click(buttonNamed(latest('tree'), label)))
+    await advance(0)
+    expect(endpoint).toHaveBeenCalledTimes(1)
+    expect(markOf()?.inFlight).toBe(1)
+    sent.reject(new ApiError(409, 'refused', null))
+    await advance(0)
+    expect(markOf()?.inFlight).toBe(0)
+    expect(statusReads()).toBeGreaterThanOrEqual(reads)
+  })
+})
+
+describe('a request with no answer is given up after a named delay', () => {
+  function TimeoutProbe() {
+    useSeen('reads', useSessionReads(A, 1, true))
+    useSeen('send', useSendTurn(A))
+    return null
+  }
+
+  // MUTATION TEST: drop withinTimeout from the status read and re-run --
+  // a read that never answers reads "reading status" for good.
+  it('a status read that never answers is said as failed after REQUEST_TIMEOUT_MS, and Read again reads it again', async () => {
+    vi.mocked(getSessionActivity).mockReturnValueOnce(new Promise(() => {})).mockResolvedValue(COMPLETED)
+    await show(<TimeoutProbe />)
+    expect(latest('reads').status.state).toBe('pending')
+    await advance(REQUEST_TIMEOUT_MS - 1)
+    expect(latest('reads').status.state).toBe('pending')
+    await advance(1)
+    await advance(0)
+    // The read is given up as failed; the view's next render says so (an
+    // error landing later is told to the observer, as above).
+    expect(String(client.getQueryState(sessionQueryKeys.activity(A))?.error)).toBe(`RequestTimeoutError: no answer within ${REQUEST_TIMEOUT_MS / 1000} s`)
+    await show(<TimeoutProbe />)
+    expect(latest('reads').status.state).toBe('failed')
+    await act(async () => latest('reads').readAgain())
+    await advance(0)
+    expect(latest('reads').status.state).toBe('answered')
+  })
+
+  it('an action that never answers is said so after REQUEST_TIMEOUT_MS, its mark released and the session read again', async () => {
+    vi.mocked(getSessionActivity).mockResolvedValueOnce(COMPLETED).mockResolvedValue(RUNNING)
+    vi.mocked(createTurn).mockReturnValue(new Promise(() => {}))
+    await show(<TimeoutProbe />)
+    await act(async () => latest('send').send({ prompt: 'x', modelId: null, effort: null, planMode: false }, () => {}))
+    await advance(0)
+    expect(latest('reads').awaitingAction).toBe(true)
+    await advance(REQUEST_TIMEOUT_MS)
+    await advance(0)
+    await advance(0)
+    await show(<TimeoutProbe />)
+    expect(latest('send').refusal).toBe(`No answer: no answer within ${REQUEST_TIMEOUT_MS / 1000} s. The session's state is read again.`)
+    expect(latest('reads').awaitingAction).toBe(false)
+    expect(headerChip(latest('reads').status).label).toBe('running')
   })
 })

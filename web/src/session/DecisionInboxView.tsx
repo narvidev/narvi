@@ -131,7 +131,7 @@ import {
 import { frozenByText, heldAdvancesCountText, heldAgoText } from './autonomyFreezeFormat'
 import { formatRelativeTime } from './relativeTime'
 import { RESUME_EXPLANATION, RESUME_PROMPT } from './resume'
-import { sessionActionCallbacks } from './useSessionReads'
+import { sessionActionCallbacks, withinTimeout } from './useSessionReads'
 import { truncateForDisplay } from './textSafety'
 import { cutReason, type FrameCut } from './tokenCut'
 import { isSafeHref } from './urlSafety'
@@ -344,7 +344,7 @@ function MergeButton({ item, canMerge, lead }: { item: DecisionInboxItem; canMer
 function ApprovePlanButton({ sessionId, planId, lead }: { sessionId: string; planId: string; lead: boolean }) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
-    mutationFn: () => approvePlan(sessionId, planId),
+    mutationFn: () => withinTimeout((signal) => approvePlan(sessionId, planId, signal)),
     // Marked and read back on the session, as every action on it is (useSessionReads).
     ...sessionActionCallbacks(queryClient, sessionId),
     onSuccess: () => {
@@ -393,7 +393,7 @@ function CutPlanNotice({ sessionId, cut }: { sessionId: string; cut: FrameCut })
 function ResumeSessionButton({ sessionId, lead }: { sessionId: string; lead: boolean }) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
-    mutationFn: () => createTurn(sessionId, { prompt: RESUME_PROMPT, modelId: null, effort: null, planMode: false }),
+    mutationFn: () => withinTimeout((signal) => createTurn(sessionId, { prompt: RESUME_PROMPT, modelId: null, effort: null, planMode: false }, signal)),
     ...sessionActionCallbacks(queryClient, sessionId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: sessionQueryKeys.detail(sessionId) })

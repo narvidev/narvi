@@ -48,7 +48,7 @@ import { StatePanelView, StopSessionControl } from '../../session/StatePanel'
 import { Timeline, type TimelineResume } from '../../session/Timeline'
 import { buildTimelineModel, type TimelineModel } from '../../session/timelineModel'
 import { usePanelActions, useStopSession } from '../../session/useSessionActions'
-import { useQuietTurn, useSessionReads } from '../../session/useSessionReads'
+import { useCachedStatusRead, useQuietTurn, useSessionReads } from '../../session/useSessionReads'
 import { useSessionStream } from '../../session/useSessionStream'
 import '../../styles/session.css'
 
@@ -88,14 +88,23 @@ function latest(...isoTimes: (string | null | undefined)[]): number | null {
 }
 
 /**
- * SessionWorkspace mounts one session's view at a time, keyed by its id: a
- * move to another session in the sidebar starts every local state afresh,
- * an open confirmation, a stop's answer, an action in flight and the
- * composer's draft included, so none of it shows on the next session.
+ * SessionWorkspace lays out the view: the sessions list stays mounted as the
+ * view moves from one session to the next (its filter and its scroll kept),
+ * and the session's own part is mounted afresh for each, keyed by its id,
+ * so an open confirmation, a stop's answer, an action in flight and the
+ * composer's draft never show on the next session. The list's open row
+ * shows the header's chip, read from the session's reads in the cache.
  */
 function SessionWorkspace() {
   const { sessionId } = Route.useParams()
-  return <SessionWorkspaceOf key={sessionId} sessionId={sessionId} />
+  const loaded = useQuery({ queryKey: sessionQueryKeys.detail(sessionId), queryFn: ({ signal }) => getSession(sessionId, signal), enabled: false }).isSuccess
+  const openChip = headerChip(useCachedStatusRead(sessionId))
+  return (
+    <div className={loaded ? 'app' : 'app no-rail'}>
+      <SessionSidebar openChip={openChip} />
+      <SessionWorkspaceOf key={sessionId} sessionId={sessionId} />
+    </div>
+  )
 }
 
 function SessionWorkspaceOf({ sessionId }: { sessionId: string }) {
@@ -220,19 +229,39 @@ function SessionWorkspaceOf({ sessionId }: { sessionId: string }) {
   // an action's send until a read after it answers: never less locked than
   // the log alone would leave it.
   const logTurnLive = model.turns.length > 0 && (model.turns[model.turns.length - 1]?.live ?? false)
-  const hasOpenTurn = logTurnLive || turnIsOpen || reads.awaitingAction
+  // A read after an action still awaited, unless that read has failed: the
+  // panel then says so and offers Read again, and Send follows the log.
+  const readingAfterAction = reads.awaitingAction && reads.status.state !== 'failed'
+  const hasOpenTurn = logTurnLive || turnIsOpen || readingAfterAction
   const creatorName = creator?.displayName ?? null
-  const resume: TimelineResume = { allowed: rights.prompt, who: rights.prompt ? null : whoMayLine('resume', reader, creatorName, rights, false) }
-  const openTurnLabel =
+  // The failed turn's card offers Resume as the panel does: to a reader the
+  // rule of POST /turns allows, and only while no turn is open, the server
+  // refusing a second open turn.
+  const resume: TimelineResume = !rights.prompt
+    ? { allowed: false, who: whoMayLine('resume', reader, creatorName, rights, false) }
+    : hasOpenTurn
+      ? { allowed: false, who: 'Resume is offered once no turn is open.' }
+      : { allowed: true, who: null }
+  // What the composer's status line says locks Send: the open turn the
+  // status read names, a read after an action still awaited, or the turn the
+  // log shows running; never a turn open the status read has not said.
+  const turnLabel =
     activity === null || !turnIsOpen
       ? null
       : activity.inFlightTurn !== null
         ? `${turnRank(activity.inFlightTurn.turnId) === null ? 'The open turn' : `Turn ${turnRank(activity.inFlightTurn.turnId)}`} is open`
         : `${oldestPending !== null && turnRank(oldestPending.id) !== null ? `Turn ${turnRank(oldestPending.id)}` : 'A turn'} is queued`
+  const lockLine =
+    turnLabel !== null
+      ? `${turnLabel}: Send unlocks when it ends`
+      : readingAfterAction
+        ? "Reading the session's state: Send unlocks once it is read"
+        : logTurnLive
+          ? 'The log shows a turn running: Send unlocks when it ends'
+          : null
 
   return (
-    <div className={sessionQuery.isSuccess ? 'app' : 'app no-rail'}>
-      <SessionSidebar openChip={chip} />
+    <>
       <section className="main">
         {sessionQuery.isPending && (
           <div className="session-state" aria-live="polite">
@@ -297,7 +326,7 @@ function SessionWorkspaceOf({ sessionId }: { sessionId: string }) {
               mayPrompt={rights.prompt}
               mayNotWrite={rights.prompt ? null : whoMayLine('write', reader, creatorName, rights, false)}
               historyLoading={!historyLoaded}
-              openTurnLabel={openTurnLabel}
+              lockLine={lockLine}
             />
           </>
         )}
@@ -312,7 +341,7 @@ function SessionWorkspaceOf({ sessionId }: { sessionId: string }) {
           stopControl={turnIsOpen && rights.stop ? <StopSessionControl stop={stop} /> : null}
         />
       )}
-    </div>
+    </>
   )
 }
 

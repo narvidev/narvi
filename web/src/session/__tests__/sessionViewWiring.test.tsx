@@ -15,10 +15,11 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type * as ReactRouter from '@tanstack/react-router'
 
-import type { Member, Session, SessionActivity, SessionOutcome } from '@narvi/contracts/rest-dtos'
+import type { Member, Plan, Session, SessionActivity, SessionOutcome } from '@narvi/contracts/rest-dtos'
 
 import { ApiError } from '../../api/http'
-import { authQueryKeys, sessionListQueryKeys, sessionQueryKeys } from '../../api/queryKeys'
+import { authQueryKeys, planQueryKeys, sessionListQueryKeys, sessionQueryKeys } from '../../api/queryKeys'
+import type { SessionActionMark } from '../useSessionReads'
 // Types only: the route's createFileRoute call needs the route tree's
 // FileRoutesByPath, which only the app's own program includes otherwise.
 import type {} from '../../routeTree.gen'
@@ -92,6 +93,9 @@ interface Reads {
   result?: SessionOutcome
   me?: Member
   list?: Session[]
+  /** The session's action mark: an action in flight, or settled with no read after it yet. */
+  mark?: SessionActionMark
+  plans?: Plan[]
 }
 
 function render(reads: Reads): string {
@@ -107,6 +111,8 @@ function render(reads: Reads): string {
   if (reads.result !== undefined) client.setQueryData(sessionQueryKeys.result(SESSION), reads.result)
   if (reads.me !== undefined) client.setQueryData(authQueryKeys.me(), reads.me)
   if (reads.list !== undefined) client.setQueryData(sessionListQueryKeys.list('mine'), { sessions: reads.list })
+  if (reads.mark !== undefined) client.setQueryData(sessionQueryKeys.action(SESSION), reads.mark)
+  if (reads.plans !== undefined) client.setQueryData(planQueryKeys.list(SESSION), { plans: reads.plans })
   const Workspace = Route.options.component
   if (!Workspace) throw new Error('the session route has no component')
   return renderToStaticMarkup(
@@ -256,16 +262,6 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-describe('one session at a time: the view is mounted afresh for each', () => {
-  // MUTATION TEST: render SessionWorkspaceOf without its key and re-run --
-  // the element carries no key, and a move to another session would keep
-  // this one's confirmation, stop answer and action in flight.
-  it('keys the workspace by the session id', () => {
-    const Workspace = Route.options.component as () => { key: string | null }
-    expect(Workspace().key).toBe(SESSION)
-  })
-})
-
 const failedTurnEvents = (): EventEnvelope[] => [
   { id: 1, type: 'tool_call', payload: { messageId: 'm1', callId: 'c1', toolName: 'read', input: {} }, createdAt: '2026-12-18T14:00:00Z' },
   { id: 2, type: 'execution_complete', payload: { messageId: 'm2', outcome: 'failed', reason: 'timeout' }, createdAt: '2026-12-18T14:01:00Z' },
@@ -319,7 +315,7 @@ describe("the composer's Send follows the rule of POST /turns: a viewer and anot
   it('Send stays locked while the log shows a turn open, whatever an earlier status answer says', () => {
     stream.events = [{ id: 1, type: 'tool_call', payload: { messageId: 'm1', callId: 'c1', toolName: 'read', input: {} }, createdAt: '2026-12-18T14:00:00Z' }]
     const html = composer(render({ status: COMPLETED_RUN, result: outcome(), me: member('member') }))
-    expect(html).toContain('A turn is open: Send unlocks when it ends')
+    expect(html).toContain('The log shows a turn running: Send unlocks when it ends')
   })
 })
 
@@ -387,5 +383,55 @@ describe('the queued turn named by its rank in the turns read', () => {
     )
     expect(html).toContain('Turn 2 is queued, not started')
     expect(html).toContain('Turn 2 is queued: Send unlocks when it ends')
+  })
+})
+
+describe("the failed turn's card withdraws Resume while a turn is open, as the panel does", () => {
+  const running = activity({ activity: 'running', settled: false, inFlightTurn: { turnId: 't2', state: 'processing', dispatchedAt: '2026-12-18T14:05:00Z' }, suggestedDelaySeconds: 5 })
+
+  // MUTATION TEST: offer the card's Resume on rights alone and re-run --
+  // Resume shows, live, beside a turn already open.
+  it('no Resume on the card while the status read says a turn is open', () => {
+    stream.events = failedTurnEvents()
+    const failcard = card(render({ status: running, result: outcome({ activity: 'running' }), me: member('member') }))
+    expect(failcard).toContain('This turn ran out of time')
+    expect(failcard).not.toContain('Resume turn')
+    expect(failcard).toContain('Resume is offered once no turn is open.')
+  })
+
+  it('no Resume on the card while a read after an action is awaited', () => {
+    stream.events = failedTurnEvents()
+    const failcard = card(render({ status: FAILED, result: outcome(), me: member('member'), mark: { inFlight: 1, statusAnswers: 1, resultAnswers: 1 } }))
+    expect(failcard).not.toContain('Resume turn')
+  })
+
+  it('Resume on the card once no turn is open', () => {
+    stream.events = failedTurnEvents()
+    expect(card(render({ status: FAILED, result: outcome(), me: member('member') }))).toContain('Resume turn')
+  })
+})
+
+describe("the composer's status line never says a turn is open that the status read has not said", () => {
+  // MUTATION TEST: leave the awaited read out of Send's lock and re-run --
+  // the line says the sandbox's warmth while the action is read back.
+  it('while a read after an action is awaited, it says the state is being read, and Send locks', () => {
+    const html = composer(render({ status: COMPLETED_RUN, result: outcome(), me: member('member'), mark: { inFlight: 1, statusAnswers: 1, resultAnswers: 1 } }))
+    expect(html).toContain("Reading the session&#x27;s state: Send unlocks once it is read")
+    expect(html).not.toContain('A turn is open')
+  })
+
+  it('when the status read failed and the log shows no turn, Send is not locked', () => {
+    const html = composer(render({ status: 'failed', result: outcome(), me: member('member'), mark: { inFlight: 0, statusAnswers: 5, resultAnswers: 5 } }))
+    expect(html).not.toContain('Send unlocks')
+  })
+})
+
+describe("the rail's Plan names the build model (decision 71)", () => {
+  // MUTATION TEST: drop the build row and re-run -- this fails.
+  it('shows the plan, the model that wrote it and the build model', () => {
+    const plan: Plan = { id: 'p2', sessionId: SESSION, version: 2, status: 'awaiting_approval', planModelId: 'anthropic/claude-opus-5', createdAt: '2026-12-18T14:00:00Z', decidedAt: null, decidedBy: null, content: 'A plan.', structured: null, cut: null }
+    const html = render({ session: session({ buildModelId: 'anthropic/claude-sonnet-5', buildEffort: 'medium' }), status: COMPLETED_RUN, plans: [plan] })
+    const rail = /<h3>Plan<\/h3>([\s\S]*?)<h3>Turns<\/h3>/.exec(html)?.[1] ?? ''
+    expect(rail).toContain('<dt>build</dt><dd><span class="nw">anthropic/claude-sonnet-5</span> · medium</dd>')
   })
 })

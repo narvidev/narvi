@@ -90,7 +90,7 @@ import {
   WORKFLOW_RUN_POLL_MS,
 } from './workflowRunFormat'
 import { LocalDateTime } from './Timestamp'
-import { sessionActionCallbacks } from './useSessionReads'
+import { sessionActionCallbacks, withinTimeout } from './useSessionReads'
 
 const MAX_FIELD_CHARS = 2000
 
@@ -203,7 +203,7 @@ export function ReviseBox({ runId, stepRunId, sessionId, onDone }: { runId: stri
   const queryClient = useQueryClient()
   const [text, setText] = useState('')
   const reviseMutation = useMutation({
-    mutationFn: () => decideWorkflowStep(runId, stepRunId, { verdict: 'revise', text }),
+    mutationFn: () => withinTimeout((signal) => decideWorkflowStep(runId, stepRunId, { verdict: 'revise', text }, signal)),
     // Marked and read back on the session, as every action on it is (useSessionReads).
     ...sessionActionCallbacks(queryClient, sessionId),
     onSuccess: () => {
@@ -244,17 +244,17 @@ export function ReviseBox({ runId, stepRunId, sessionId, onDone }: { runId: stri
 }
 
 /** DecisionGate renders approve/reject/revise for ONE attempt currently awaiting_decision -- §25.9's HITL gate, the same three verdicts as PlanModeView.tsx's own ApprovalBar. revise ALWAYS re-runs this same step with the human's text as an extra instruction (never a structured substitution, decideWorkflowStep's own doc comment) -- there is no "approve with edits" affordance because there is no such verdict on the wire. */
-function DecisionGate({ sessionId, runId, stepRun, canAct }: { sessionId: string; runId: string; stepRun: WorkflowStepRun; canAct: boolean }) {
+export function DecisionGate({ sessionId, runId, stepRun, canAct }: { sessionId: string; runId: string; stepRun: WorkflowStepRun; canAct: boolean }) {
   const queryClient = useQueryClient()
   const [revising, setRevising] = useState(false)
 
   const approveMutation = useMutation({
-    mutationFn: () => decideWorkflowStep(runId, stepRun.id, { verdict: 'approve', text: null }),
+    mutationFn: () => withinTimeout((signal) => decideWorkflowStep(runId, stepRun.id, { verdict: 'approve', text: null }, signal)),
     ...sessionActionCallbacks(queryClient, sessionId),
     onSuccess: () => invalidateAfterDecision(queryClient, sessionId, runId),
   })
   const rejectMutation = useMutation({
-    mutationFn: () => decideWorkflowStep(runId, stepRun.id, { verdict: 'reject', text: null }),
+    mutationFn: () => withinTimeout((signal) => decideWorkflowStep(runId, stepRun.id, { verdict: 'reject', text: null }, signal)),
     ...sessionActionCallbacks(queryClient, sessionId),
     onSuccess: () => invalidateAfterDecision(queryClient, sessionId, runId),
   })
