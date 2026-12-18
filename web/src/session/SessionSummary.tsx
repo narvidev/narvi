@@ -298,8 +298,10 @@ function TurnCard({ turn, focusAnchor, onOpenEvent }: { turn: SummaryTurn; focus
 export interface SessionSummaryProps {
   model: SummaryModel
   run: ForYouActions
-  /** The line to give the focus back to: the anchor the route's search parameters name; null for none. */
+  /** The line to give the focus back to: the anchor the route's search parameters name; null for none. Its fold opens whatever landReady says. */
   focusAnchor: string | null
+  /** Whether the view above has settled, so the focus may be given back now (the route's settled); true by default. */
+  landReady?: boolean
   /** False until the history has been read to its end once: no turn is said missing before. */
   historyLoaded: boolean
   /** The errors the log reports (timelineModel.ts), shown above the turns as the Timeline shows them. */
@@ -311,8 +313,8 @@ export interface SessionSummaryProps {
 }
 
 /** SessionSummary is the Summary reading: For you, Results and Cost, the queued turns, then the turns latest first, the last one open. */
-export function SessionSummary({ model, run, focusAnchor, historyLoaded, notices, onOpenEvent, onOpenTimeline, focusDocument = browserDocument }: SessionSummaryProps) {
-  useLandOnce(focusAnchor === null ? null : summaryLineId(focusAnchor), focusDocument)
+export function SessionSummary({ model, run, focusAnchor, landReady = true, historyLoaded, notices, onOpenEvent, onOpenTimeline, focusDocument = browserDocument }: SessionSummaryProps) {
+  useLandOnce(focusAnchor === null || !landReady ? null : summaryLineId(focusAnchor), focusDocument)
   return (
     <div className="r-sum" aria-label="Summary">
       {notices.map((e) => (

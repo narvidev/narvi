@@ -317,6 +317,14 @@ function SessionWorkspaceOf({ sessionId, railUnderDetails }: { sessionId: string
     void navigate({ search: { reading: 'timeline', event: anchor }, resetScroll: false })
   }
   const backToSummary = anchored === null ? null : (): void => goBack(backStep(anchored, fromLine.current))
+  // A reading lands on its anchored event, or gives the focus back to a
+  // line, once the view above it has its first answered state: the history
+  // read to its end, the status and the result reads past pending. The
+  // state panel then has the height of a known state, and the end of the
+  // loading no longer moves the reader. Latched for this session's view: a
+  // read made again later lands nothing anew.
+  const [settled, setSettled] = useState(false)
+  if (!settled && historyLoaded && reads.status.state !== 'pending' && reads.result.state !== 'pending') setSettled(true)
 
   // Whether a pull request offered for review is in the reader's queue is
   // the decision inbox's to say: read only when one is offered, to a role
@@ -439,13 +447,14 @@ function SessionWorkspaceOf({ sessionId, railUnderDetails }: { sessionId: string
                 rollout={{ serverReportsSandbox: stream.serverReportsSandbox, sawAgentReady: model.sawAgentReady }}
                 sessionStatus={sessionQuery.data.status}
                 resume={resume}
-                anchor={anchored}
+                anchor={settled ? anchored : null}
               />
             ) : (
               <SessionSummary
                 model={summary}
                 run={{ sessionId, targets, actions, stop, onReadAgain: reads.readAgain, onOpen: openInTimeline }}
                 focusAnchor={search.event ?? null}
+                landReady={settled}
                 historyLoaded={historyLoaded}
                 notices={model.errors}
                 onOpenEvent={openEvent}

@@ -63,12 +63,12 @@ vi.mock('../../api/endpoints', async (importOriginal) => {
   return { ...actual, listDecisionInbox: vi.fn(never), getSessionActivity: vi.fn(never), getSessionResult: vi.fn(never), listSessionTurns: vi.fn(never), listPlans: vi.fn(never), getSession: vi.fn(never), getMe: vi.fn(never) }
 })
 
-const stream = vi.hoisted(() => ({ events: [] as EventEnvelope[] }))
+const stream = vi.hoisted(() => ({ events: [] as EventEnvelope[], syncing: false }))
 vi.mock('../useSessionStream', async () => {
   const { initialSessionActivityState } = await import('../../ws/reducer')
   const snapshot = (): SessionStreamSnapshot => ({
     connectionStatus: 'open',
-    syncState: 'complete',
+    syncState: stream.syncing ? 'syncing' : 'complete',
     events: stream.events,
     activity: initialSessionActivityState,
     lastError: null,
@@ -119,6 +119,7 @@ beforeEach(() => {
   history.back.mockReset()
   routeSearch.value = {}
   routeSearch.navigations = []
+  stream.syncing = false
   vi.mocked(listDecisionInbox).mockClear()
 })
 
@@ -348,5 +349,49 @@ describe('the decision inbox is read only for a role the review is offered to', 
     await show(['SessionTimelineBody'])
     expect(listDecisionInbox).not.toHaveBeenCalled()
     expect(drawn.tree.map(textOf).join(' ')).not.toContain('its code review asks for a person')
+  })
+})
+
+describe('a reading lands once the view above it has settled', () => {
+  // MUTATION TEST: land whatever the history and the reads say (settled
+  // set at once) and re-run -- the landing happens while the history
+  // loads or the status read is pending, and the state panel growing
+  // after it moves the reader.
+  it('lands on the anchored event only once the history is read and the status and result reads answered, then never again', async () => {
+    const log = twoTurns()
+    seed(log)
+    client.removeQueries({ queryKey: sessionQueryKeys.activity(SESSION) })
+    stream.syncing = true
+    const anchor = `step-${log.events.filter((e) => e.type === 'step_start')[1]?.id}`
+    routeSearch.value = { reading: 'timeline', event: anchor }
+    await show(['SessionSummary'])
+    expect(landings).toEqual([])
+    // The history read to its end; the status read still pending.
+    stream.syncing = false
+    await show(['SessionSummary'])
+    expect(landings).toEqual([])
+    // The status read answers: the view has settled, and lands.
+    client.setQueryData(sessionQueryKeys.activity(SESSION), FINISHED)
+    await show(['SessionSummary'])
+    expect(landings).toEqual([`scroll ${anchor}`, `focus ${anchor}`])
+    // A read made again later lands nothing anew.
+    await act(async () => client.removeQueries({ queryKey: sessionQueryKeys.activity(SESSION) }))
+    await show(['SessionSummary'])
+    client.setQueryData(sessionQueryKeys.activity(SESSION), FINISHED)
+    await show(['SessionSummary'])
+    expect(landings).toHaveLength(2)
+  })
+
+  it('gives the focus back to a Summary line only once the view has settled', async () => {
+    const log = twoTurns()
+    seed(log)
+    client.removeQueries({ queryKey: sessionQueryKeys.result(SESSION) })
+    const anchor = `step-${log.events.filter((e) => e.type === 'step_start')[0]?.id}`
+    routeSearch.value = { reading: 'summary', event: anchor }
+    await show(['SessionTimelineBody'])
+    expect(landings).toEqual([])
+    client.setQueryData(sessionQueryKeys.result(SESSION), outcome())
+    await show(['SessionTimelineBody'])
+    expect(landings).toEqual([`scroll sum-${anchor}`, `focus sum-${anchor}`])
   })
 })
