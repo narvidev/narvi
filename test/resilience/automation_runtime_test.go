@@ -278,7 +278,16 @@ func TestAutomation_PinnedToPiRunsThere(t *testing.T) {
 	if turn.RuntimeName == nil || *turn.RuntimeName != "pi" || turn.RuntimeVersion == nil || *turn.RuntimeVersion != pin.PiVersion {
 		t.Fatalf("the turn was dispatched on %v %v, want pi %s", turn.RuntimeName, turn.RuntimeVersion, pin.PiVersion)
 	}
-	if agent := provider.agent.Load(); agent == nil || agent.seenPrompts() != 1 {
-		t.Fatalf("the agent was sent %v prompts, want the run's turn", agent)
+	// The turn is recorded dispatched when the control plane sends its
+	// prompt; the agent's bridge delivers it on its own goroutine, so wait
+	// for the agent to see it before counting, and print the count, never
+	// the agent, whose bridge that goroutine is still writing.
+	agent := provider.agent.Load()
+	if agent == nil {
+		t.Fatal("no agent was started for the run's turn")
+	}
+	waitUntil(t, automationRuntimeWait, func() bool { return agent.seenPrompts() >= 1 })
+	if n := agent.seenPrompts(); n != 1 {
+		t.Fatalf("the agent was sent %d prompts, want the run's turn", n)
 	}
 }
