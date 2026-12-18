@@ -21,6 +21,16 @@
 // conversation (statePanel.ts, StatePanel.tsx); the rail follows mockups
 // decision 71's order, with Stop session while a turn is open; and the
 // composer's status line sits above its field.
+//
+// Two readings sit under a switch (mockups decisions 69 and 70): the
+// Summary, by default (SessionSummary.tsx, summaryModel.ts), and the
+// Timeline, one gesture away; the reading and an anchored event are named
+// in the route's search parameters (readingState.ts), and the reader's
+// choice is remembered in this browser. Whenever keeping the rail would
+// leave the centre column under 760 px, measured on the view's grid
+// (railPlacement.ts), the rail's content moves under a third entry,
+// Details, the sessions list kept; under the 981 px breakpoint the view is
+// one column, the list hidden, Details still reachable.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -29,14 +39,17 @@ import type { Session } from '@narvi/contracts/rest-dtos'
 
 import { requireAuth } from '../../auth/requireAuth'
 import { meQueryOptions } from '../../auth/session'
-import { getSession, listPlans, listSessionTurns } from '../../api/endpoints'
+import { getSession, listDecisionInbox, listPlans, listSessionTurns } from '../../api/endpoints'
 import { ApiError } from '../../api/http'
-import { planQueryKeys, sessionQueryKeys } from '../../api/queryKeys'
+import { decisionInboxQueryKeys, planQueryKeys, sessionQueryKeys } from '../../api/queryKeys'
+import { browserDocument, landOn } from '../../session/anchorFocus'
 import { buildCostRollup } from '../../session/costRollup'
 import { Composer } from '../../session/Composer'
 import { parseParticipants } from '../../session/participants'
 import { parseSandboxSnapshot } from '../../session/sandboxSnapshot'
 import { parseSessionCorrelationId } from '../../session/sessionCorrelationId'
+import { useRailPlacement } from '../../session/railPlacement'
+import { backStep, browserStorage, isAnchor, lineNavigation, rememberReading, shownReading, storedReading, switchStep, validateSessionSearch, type Reading, type SessionSearch } from '../../session/readingState'
 import { buildSandboxRailModel } from '../../session/sandboxRail'
 import { SessionHeader } from '../../session/SessionHeader'
 import { SessionRail } from '../../session/SessionRail'
@@ -45,6 +58,8 @@ import { SessionSidebar } from '../../session/SessionSidebar'
 import { headerChip, isStillBooting } from '../../session/sessionStatus'
 import { derivePanel, lastProgressEvent, timelineAnchor, type LogOpenTurn } from '../../session/statePanelModel'
 import { StatePanelView, StopSessionControl } from '../../session/StatePanel'
+import { ReadingSwitch, SessionSummary } from '../../session/SessionSummary'
+import { buildSummary, mayBeOfferedReview, replyFromLog, reviewAsksForAPerson, stepCosts } from '../../session/summaryModel'
 import { Timeline, type TimelineResume } from '../../session/Timeline'
 import { buildTimelineModel, type TimelineModel } from '../../session/timelineModel'
 import { usePanelActions, useStopSession } from '../../session/useSessionActions'
@@ -54,6 +69,8 @@ import '../../styles/session.css'
 
 export const Route = createFileRoute('/session/$sessionId')({
   beforeLoad: requireAuth,
+  // The reading and an anchored event (readingState.ts): a link opens the Timeline on its event; anything else is dropped.
+  validateSearch: (search: Record<string, unknown>): SessionSearch => validateSessionSearch(search),
   component: SessionWorkspace,
 })
 
@@ -99,15 +116,22 @@ function SessionWorkspace() {
   const { sessionId } = Route.useParams()
   const loaded = useQuery({ queryKey: sessionQueryKeys.detail(sessionId), queryFn: ({ signal }) => getSession(sessionId, signal), enabled: false }).isSuccess
   const openChip = headerChip(useCachedStatusRead(sessionId))
+  // Where the rail goes, measured on this grid and its list as drawn, again
+  // whenever either changes size: the rail stays beside the centre column
+  // until keeping it would leave that column under 760 px. A grid not laid
+  // out yet moves nothing.
+  const { ref: grid, underDetails: railUnderDetails } = useRailPlacement()
   return (
-    <div className={loaded ? 'app' : 'app no-rail'}>
+    <div ref={grid} className={loaded && !railUnderDetails ? 'app' : 'app no-rail'}>
       <SessionSidebar openChip={openChip} />
-      <SessionWorkspaceOf key={sessionId} sessionId={sessionId} />
+      <SessionWorkspaceOf key={sessionId} sessionId={sessionId} railUnderDetails={railUnderDetails} />
     </div>
   )
 }
 
-function SessionWorkspaceOf({ sessionId }: { sessionId: string }) {
+function SessionWorkspaceOf({ sessionId, railUnderDetails }: { sessionId: string; railUnderDetails: boolean }) {
+  const search = Route.useSearch()
+  const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
 
   const sessionQuery = useQuery({
@@ -251,6 +275,88 @@ function SessionWorkspaceOf({ sessionId }: { sessionId: string }) {
       : activity.inFlightTurn !== null
         ? `${turnRank(activity.inFlightTurn.turnId) === null ? 'The open turn' : `Turn ${turnRank(activity.inFlightTurn.turnId)}`} is open`
         : `${oldestPending !== null && turnRank(oldestPending.id) !== null ? `Turn ${turnRank(oldestPending.id)}` : 'A turn'} is queued`
+  // The readings (readingState.ts): the one the URL names, else the one
+  // this browser remembers, the Summary by default; Details only while the
+  // rail's content is under it. A move between readings never resets the
+  // page's scroll (resetScroll: false): the reading lands on its anchored
+  // element itself, and the router's reset to the top would undo it.
+  const [remembered, setRemembered] = useState(() => storedReading(browserStorage()))
+  const reading = shownReading(search, remembered, railUnderDetails)
+  // The anchored event: only a well-formed anchor, whatever the URL carries.
+  const anchored = reading === 'timeline' && isAnchor(search.event) ? search.event : null
+  // A Summary line opens the Timeline on its event: the Summary's entry is
+  // first rewritten to name the line, so the browser's back button, as Back
+  // to the summary, returns to it with the focus on it.
+  const fromLine = useRef<string | null>(null)
+  // The switch names the reading in place of the current entry; choosing
+  // the Summary from an anchored Timeline is Back to the summary (switchStep).
+  const goBack = (step: ReturnType<typeof backStep>): void => {
+    fromLine.current = null
+    if (step.kind === 'history_back') window.history.back()
+    else void navigate({ search: step.search, replace: true, resetScroll: false })
+  }
+  const choose = (next: Reading): void => {
+    if (next !== 'details') {
+      rememberReading(browserStorage(), next)
+      setRemembered(next)
+    }
+    goBack(switchStep(next, anchored, fromLine.current))
+  }
+  const openEvent = (anchor: string): void => {
+    fromLine.current = anchor
+    const step = lineNavigation(anchor)
+    void navigate({ search: step.replace, replace: true, resetScroll: false }).then(() => navigate({ search: step.push, resetScroll: false }))
+  }
+  // The panel's Jump to live, Open call, Open turn and Open failure open the Timeline on their element.
+  const openInTimeline = (anchor: string): void => {
+    if (reading === 'timeline' && search.event === anchor) {
+      landOn(browserDocument(), anchor)
+      return
+    }
+    fromLine.current = null
+    void navigate({ search: { reading: 'timeline', event: anchor }, resetScroll: false })
+  }
+  const backToSummary = anchored === null ? null : (): void => goBack(backStep(anchored, fromLine.current))
+  // A reading lands on its anchored event, or gives the focus back to a
+  // line, once the view above it has its first answered state: the history
+  // read to its end, the status and the result reads past pending. The
+  // state panel then has the height of a known state, and the end of the
+  // loading no longer moves the reader. Latched for this session's view: a
+  // read made again later lands nothing anew.
+  const [settled, setSettled] = useState(false)
+  if (!settled && historyLoaded && reads.status.state !== 'pending' && reads.result.state !== 'pending') setSettled(true)
+
+  // Whether a pull request offered for review is in the reader's queue is
+  // the decision inbox's to say: read only when one is offered, to a role
+  // the review is offered to (mayBeOfferedReview, the review item's rule).
+  const outcomeNow = reads.result.state === 'answered' ? reads.result.outcome : null
+  const offersReview =
+    outcomeNow !== null &&
+    reader !== null &&
+    mayBeOfferedReview(reader.role) &&
+    [...outcomeNow.pullRequests.map((pr) => pr.review), ...(outcomeNow.reviewedPullRequest === null ? [] : [outcomeNow.reviewedPullRequest.review])].some(reviewAsksForAPerson)
+  const inboxQuery = useQuery({ queryKey: decisionInboxQueryKeys.list(), queryFn: ({ signal }) => listDecisionInbox(signal), enabled: offersReview })
+  const costs = useMemo(() => stepCosts(stream.events), [stream.events])
+  const newestTurn = model.turns[model.turns.length - 1]
+  const summary = buildSummary({
+    historyLoaded,
+    model,
+    turnsRead,
+    status: reads.status,
+    result: reads.result,
+    reader,
+    readerRead: meQuery.data !== undefined ? 'answered' : meQuery.isError ? 'failed' : 'pending',
+    panel,
+    rights,
+    inbox: inboxQuery.isError ? undefined : inboxQuery.data,
+    headerChip: chip,
+    sessionUsd: costs.sessionUsd,
+    unpricedSteps: costs.unpricedSteps,
+    openTurnUsd: newestTurn?.live ? costs.turnUsd(newestTurn, undefined) : null,
+    turnUsd: costs.turnUsd,
+    replyOf: (turn, next) => replyFromLog(stream.events, turn, next),
+  })
+
   const lockLine =
     turnLabel !== null
       ? `${turnLabel}: Send unlocks when it ends`
@@ -259,6 +365,20 @@ function SessionWorkspaceOf({ sessionId }: { sessionId: string }) {
         : logTurnLive
           ? 'The log shows a turn running: Send unlocks when it ends'
           : null
+
+  // The rail: beside the centre column, or its content under Details (railPlacement.ts).
+  const rail = (placement: 'beside' | 'details') =>
+    sessionQuery.isSuccess ? (
+      <SessionRail
+        session={sessionQuery.data}
+        sandbox={sandboxModel}
+        cost={costModel}
+        correlationId={correlationId}
+        result={reads.result}
+        stopControl={turnIsOpen && rights.stop ? <StopSessionControl stop={stop} /> : null}
+        placement={placement}
+      />
+    ) : null
 
   return (
     <>
@@ -297,27 +417,50 @@ function SessionWorkspaceOf({ sessionId }: { sessionId: string }) {
               outcome={reads.result.state === 'answered' ? reads.result.outcome : null}
               plan={newestPlan === null ? null : { version: newestPlan.version, awaitingApproval: newestPlan.status === 'awaiting_approval' }}
             />
-            <StatePanelView sessionId={sessionId} model={panel} targets={targets} actions={actions} stop={stop} onReadAgain={reads.readAgain} />
-            {stream.syncState === 'syncing' && (
-              <div className="sync-banner" role="status">
-                Syncing session history…
+            <StatePanelView sessionId={sessionId} model={panel} targets={targets} actions={actions} stop={stop} onReadAgain={reads.readAgain} onOpen={openInTimeline} />
+            {/* The sync and connection banners overlay the top of the reading
+                (session.css's .sync-overlay): they take no height, so their
+                coming and going never moves a reader on an anchored event. */}
+            <div className="svswitch-wrap">
+              <div className="sync-overlay">
+                {stream.syncState === 'syncing' && (
+                  <div className="sync-banner" role="status">
+                    Syncing session history…
+                  </div>
+                )}
+                {(stream.connectionStatus === 'reconnecting' || stream.connectionStatus === 'closed') && (
+                  <div className="sync-banner sync-banner-warn" role="status">
+                    {stream.connectionStatus === 'reconnecting' ? 'Reconnecting…' : 'Disconnected — reconnecting shortly.'}
+                  </div>
+                )}
               </div>
+              <ReadingSwitch reading={reading} detailsOffered={railUnderDetails} onChoose={choose} onBack={backToSummary} />
+            </div>
+            {reading === 'details' ? (
+              rail('details')
+            ) : reading === 'timeline' ? (
+              <SessionTimelineBody
+                sessionId={sessionId}
+                model={model}
+                bootPhase={model.latestBootPhase}
+                sandboxStatus={sandboxSnapshot?.status ?? null}
+                rollout={{ serverReportsSandbox: stream.serverReportsSandbox, sawAgentReady: model.sawAgentReady }}
+                sessionStatus={sessionQuery.data.status}
+                resume={resume}
+                anchor={settled ? anchored : null}
+              />
+            ) : (
+              <SessionSummary
+                model={summary}
+                run={{ sessionId, targets, actions, stop, onReadAgain: reads.readAgain, onOpen: openInTimeline }}
+                focusAnchor={search.event ?? null}
+                landReady={settled}
+                historyLoaded={historyLoaded}
+                notices={model.errors}
+                onOpenEvent={openEvent}
+                onOpenTimeline={() => void navigate({ search: { reading: 'timeline' }, resetScroll: false })}
+              />
             )}
-            {(stream.connectionStatus === 'reconnecting' || stream.connectionStatus === 'closed') && (
-              <div className="sync-banner sync-banner-warn" role="status">
-                {stream.connectionStatus === 'reconnecting' ? 'Reconnecting…' : 'Disconnected — reconnecting shortly.'}
-              </div>
-            )}
-
-            <SessionTimelineBody
-              sessionId={sessionId}
-              model={model}
-              bootPhase={model.latestBootPhase}
-              sandboxStatus={sandboxSnapshot?.status ?? null}
-              rollout={{ serverReportsSandbox: stream.serverReportsSandbox, sawAgentReady: model.sawAgentReady }}
-              sessionStatus={sessionQuery.data.status}
-              resume={resume}
-            />
             <Composer
               sessionId={sessionId}
               sessionRuntime={sessionQuery.data.runtime}
@@ -331,16 +474,7 @@ function SessionWorkspaceOf({ sessionId }: { sessionId: string }) {
           </>
         )}
       </section>
-      {sessionQuery.isSuccess && (
-        <SessionRail
-          session={sessionQuery.data}
-          sandbox={sandboxModel}
-          cost={costModel}
-          correlationId={correlationId}
-          result={reads.result}
-          stopControl={turnIsOpen && rights.stop ? <StopSessionControl stop={stop} /> : null}
-        />
-      )}
+      {sessionQuery.isSuccess && !railUnderDetails && rail('beside')}
     </>
   )
 }
@@ -353,6 +487,7 @@ function SessionTimelineBody({
   rollout,
   sessionStatus,
   resume,
+  anchor,
 }: {
   sessionId: string
   model: ReturnType<typeof buildTimelineModel>
@@ -364,6 +499,8 @@ function SessionTimelineBody({
   sessionStatus: Session['status']
   /** Whether the failed turn's card offers Resume, as the panel's does (§13.3). */
   resume: TimelineResume
+  /** The element the route's search parameters anchor, which gets the focus once drawn. */
+  anchor: string | null
 }) {
   const hasContent = model.turns.length > 0 || model.warnings.length > 0 || model.errors.length > 0
 
@@ -406,7 +543,7 @@ function SessionTimelineBody({
           {w.message}
         </div>
       ))}
-      <Timeline sessionId={sessionId} turns={model.turns} resume={resume} />
+      <Timeline sessionId={sessionId} turns={model.turns} resume={resume} anchor={anchor} />
     </>
   )
 }

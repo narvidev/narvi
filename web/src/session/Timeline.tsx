@@ -15,11 +15,13 @@
 // a URL (artifact links live in the rail -- this file renders no
 // href from event content at all).
 import { useState } from 'react'
+
+import { browserDocument, useLandOnce, type FocusDocument } from './anchorFocus'
 import { formatUsd } from './money'
 
 import { RESUME_EXPLANATION } from './resume'
 import { safeJsonPreview } from './textSafety'
-import type { StepNode, SubTaskNode, ToolCallNode, TurnNode } from './timelineModel'
+import { MAX_RENDERED_TURNS, type StepNode, type SubTaskNode, type ToolCallNode, type TurnNode } from './timelineModel'
 import { useResume } from './useSessionActions'
 import { useSessionTurns } from './useSessionTurns'
 import { LocalTime } from './Timestamp'
@@ -34,8 +36,10 @@ export { RESUME_EXPLANATION, RESUME_PROMPT } from './resume'
 // are mounted, with an honest count of what's hidden above them. A full
 // virtualized scroller is a reasonable future enhancement; this fixed cap
 // is the simplest thing that keeps a pathologically long history from
-// ever reaching the DOM at all.
-const MAX_RENDERED_TURNS = 30
+// ever reaching the DOM at all. The Summary shows the same turns and says
+// how many it does not (summaryModel.ts); the value lives beside the model
+// both read (timelineModel.ts).
+export { MAX_RENDERED_TURNS } from './timelineModel'
 
 function formatDuration(startIso: string, endIso: string): string {
   const ms = new Date(endIso).getTime() - new Date(startIso).getTime()
@@ -146,7 +150,8 @@ function ToolCallList({ toolCalls, turnLive }: { toolCalls: ToolCallNode[]; turn
 function StepCard({ step, live, turnLive }: { step: StepNode; live: boolean; turnLive: boolean }) {
   const tokenText = step.tokens.map((t) => t.text).join('\n\n')
   return (
-    <div className={`card${live ? ' stream' : ''}`}>
+    // The id is where the Summary's line for this step opens the Timeline (summaryModel.ts's anchorOf).
+    <div className={`card${live ? ' stream' : ''}`} id={`step-${step.firstEventId}`} tabIndex={-1}>
       <div className="who">
         <span className="avatar b">A</span>
         <b>Agent</b>
@@ -249,7 +254,26 @@ export interface TimelineResume {
   who: string | null
 }
 
-export function Timeline({ sessionId, turns, resume }: { sessionId: string; turns: TurnNode[]; resume: TimelineResume }) {
+/**
+ * Timeline draws the newest MAX_RENDERED_TURNS turns. `anchor`, the event the
+ * route's search parameters name, gets the focus once it is drawn, and once
+ * only (anchorFocus.ts): a live event arriving after moves nothing.
+ */
+export function Timeline({
+  sessionId,
+  turns,
+  resume,
+  anchor = null,
+  focusDocument = browserDocument,
+}: {
+  sessionId: string
+  turns: TurnNode[]
+  resume: TimelineResume
+  anchor?: string | null
+  /** The document the anchor is looked up in: the browser's. */
+  focusDocument?: () => FocusDocument | undefined
+}) {
+  useLandOnce(anchor, focusDocument)
   const runtimeLine = useSessionTurns(sessionId, turns)
   const shown = turns.slice(-MAX_RENDERED_TURNS)
   const hiddenCount = turns.length - shown.length

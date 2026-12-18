@@ -3,7 +3,7 @@
 // with a mark and a word, not by the color of its bar alone (mockups
 // decision 65: a state reads without color, and two states never look the
 // same).
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -21,12 +21,15 @@ import type { EventEnvelope } from '../../ws/types'
 
 const SESSION = vi.hoisted(() => 'sess-banners')
 
+// The route's search parameters (readingState.ts): none, the Summary by default, unless a test names a reading.
+const routeSearch = vi.hoisted(() => ({ value: {} as { reading?: 'summary' | 'timeline' | 'details'; event?: string }, navigate: (() => Promise.resolve()) as (options: unknown) => Promise<void> }))
+
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof ReactRouter>()
   const { createElement } = await import('react')
   return {
     ...actual,
-    createFileRoute: () => (options: object) => ({ options, useParams: () => ({ sessionId: SESSION }) }),
+    createFileRoute: () => (options: object) => ({ options, useParams: () => ({ sessionId: SESSION }), useSearch: () => routeSearch.value, useNavigate: () => routeSearch.navigate }),
     useParams: () => ({ sessionId: SESSION }),
     Link: ({ children }: { children?: ReactNode }) => createElement('a', null, children),
   }
@@ -83,6 +86,13 @@ function renderSession(): string {
 }
 
 describe('the session route -- an error and a warning each name their state', () => {
+  // The banners as the Timeline draws them: the reader has chosen that reading.
+  beforeEach(() => {
+    routeSearch.value = { reading: 'timeline' }
+  })
+  afterEach(() => {
+    routeSearch.value = {}
+  })
   it('marks the error with a crit ring and the word "error", the warning with a warn ring and the word "warning"', () => {
     const html = renderSession()
     expect(html).toContain(

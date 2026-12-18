@@ -8,7 +8,8 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 import type { EventEnvelope } from '../../ws/types'
-import { buildCostRollup } from '../costRollup'
+import { buildCostRollup, classifyStepCost } from '../costRollup'
+import { stepCosts } from '../summaryModel'
 
 function stepFinish(id: number, usd: number | null, input: number, output: number, subTaskId?: string): EventEnvelope {
   return {
@@ -140,5 +141,35 @@ describe('buildCostRollup -- the rows one message leaves once stored', () => {
   it('once the turn has ended, the session keeps them', () => {
     const rollup = buildCostRollup(rows())
     expect([rollup.sessionUsd, rollup.sessionInputTokens, rollup.sessionOutputTokens]).toEqual([0.42, 1200, 80])
+  })
+})
+
+describe('classifyStepCost: the control plane\'s one rule for a step\'s cost (turn.ClassifyStepCost, §25.15)', () => {
+  // The cases of internal/domain/turn/stepcost_test.go, one for one.
+  // MUTATION TEST: read a zero usd with tokens as priced and re-run.
+  it.each([
+    ['tokens, positive', 10, 20, 0.42, 'priced'],
+    ['tokens, a sub-cent figure', 1, 0, 0.000001, 'priced'],
+    ["tokens, null (pi's unpriced model)", 10, 20, null, 'unpriced'],
+    ["tokens, zero (OpenCode's unpriced model)", 10, 20, 0, 'unpriced'],
+    ['tokens, negative', 10, 20, -0.5, 'unpriced'],
+    ['input tokens only, zero', 7, 0, 0, 'unpriced'],
+    ['output tokens only, null', 0, 7, null, 'unpriced'],
+    ['no tokens, positive', 0, 0, 0.1, 'priced'],
+    ['no tokens, zero (a true $0)', 0, 0, 0, 'priced'],
+    ['no tokens, null', 0, 0, null, 'nothing'],
+    ['no tokens, negative', 0, 0, -0.5, 'nothing'],
+    ['negative token counts are no tokens', -3, -1, 0, 'priced'],
+  ] as const)('%s', (_name, input, output, usd, kind) => {
+    expect(classifyStepCost({ tokens: { input, output }, usd }).kind).toBe(kind)
+  })
+
+  it('the header and the rail (this rollup) and the Summary (stepCosts) read a zero cost for tokens alike: unpriced, never $0.00', () => {
+    const events = [
+      { id: 1, type: 'step_finish', payload: { messageId: 'm1', stepId: 's1', cost: { tokens: { input: 10, output: 20 }, usd: 0 } }, createdAt: '2026-12-18T14:00:00Z' },
+    ]
+    expect(buildCostRollup(events).sessionUsd).toBeNull()
+    expect(buildCostRollup(events).turnUsd).toBeNull()
+    expect(stepCosts(events)).toMatchObject({ sessionUsd: null, unpricedSteps: 1 })
   })
 })
