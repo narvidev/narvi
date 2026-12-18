@@ -87,10 +87,9 @@ func TestPresignPut_ErrorIsPermanent(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	// An empty Key is a local, no-network serialization validation failure
-	// (verified directly: "input member Key must not be empty") -- the
-	// simplest deterministic way to force PresignPut to fail without any
-	// real network call.
+	// An empty Key is refused locally, before any signing (emptyKeyError)
+	// -- the simplest deterministic way to force PresignPut to fail
+	// without any real network call.
 	_, err = s.PresignPut(context.Background(), ports.PresignPutSpec{Key: "", TTL: time.Minute})
 	if err == nil {
 		t.Fatal("PresignPut() error = nil, want an error for an empty Key")
