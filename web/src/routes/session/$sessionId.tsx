@@ -49,7 +49,7 @@ import { parseParticipants } from '../../session/participants'
 import { parseSandboxSnapshot } from '../../session/sandboxSnapshot'
 import { parseSessionCorrelationId } from '../../session/sessionCorrelationId'
 import { useRailPlacement } from '../../session/railPlacement'
-import { backStep, browserStorage, lineNavigation, rememberReading, shownReading, storedReading, validateSessionSearch, type Reading, type SessionSearch } from '../../session/readingState'
+import { backStep, browserStorage, isAnchor, lineNavigation, rememberReading, shownReading, storedReading, switchStep, validateSessionSearch, type Reading, type SessionSearch } from '../../session/readingState'
 import { buildSandboxRailModel } from '../../session/sandboxRail'
 import { SessionHeader } from '../../session/SessionHeader'
 import { SessionRail } from '../../session/SessionRail'
@@ -282,17 +282,26 @@ function SessionWorkspaceOf({ sessionId, railUnderDetails }: { sessionId: string
   // element itself, and the router's reset to the top would undo it.
   const [remembered, setRemembered] = useState(() => storedReading(browserStorage()))
   const reading = shownReading(search, remembered, railUnderDetails)
+  // The anchored event: only a well-formed anchor, whatever the URL carries.
+  const anchored = reading === 'timeline' && isAnchor(search.event) ? search.event : null
+  // A Summary line opens the Timeline on its event: the Summary's entry is
+  // first rewritten to name the line, so the browser's back button, as Back
+  // to the summary, returns to it with the focus on it.
+  const fromLine = useRef<string | null>(null)
+  // The switch names the reading in place of the current entry; choosing
+  // the Summary from an anchored Timeline is Back to the summary (switchStep).
+  const goBack = (step: ReturnType<typeof backStep>): void => {
+    fromLine.current = null
+    if (step.kind === 'history_back') window.history.back()
+    else void navigate({ search: step.search, replace: true, resetScroll: false })
+  }
   const choose = (next: Reading): void => {
     if (next !== 'details') {
       rememberReading(browserStorage(), next)
       setRemembered(next)
     }
-    void navigate({ search: { reading: next }, replace: true, resetScroll: false })
+    goBack(switchStep(next, anchored, fromLine.current))
   }
-  // A Summary line opens the Timeline on its event: the Summary's entry is
-  // first rewritten to name the line, so the browser's back button, as Back
-  // to the summary, returns to it with the focus on it.
-  const fromLine = useRef<string | null>(null)
   const openEvent = (anchor: string): void => {
     fromLine.current = anchor
     const step = lineNavigation(anchor)
@@ -307,16 +316,7 @@ function SessionWorkspaceOf({ sessionId, railUnderDetails }: { sessionId: string
     fromLine.current = null
     void navigate({ search: { reading: 'timeline', event: anchor }, resetScroll: false })
   }
-  const anchored = reading === 'timeline' ? (search.event ?? null) : null
-  const backToSummary =
-    anchored === null
-      ? null
-      : (): void => {
-          const step = backStep(anchored, fromLine.current)
-          fromLine.current = null
-          if (step.kind === 'history_back') window.history.back()
-          else void navigate({ search: step.search, replace: true, resetScroll: false })
-        }
+  const backToSummary = anchored === null ? null : (): void => goBack(backStep(anchored, fromLine.current))
 
   // Whether a pull request offered for review is in the reader's queue is
   // the decision inbox's to say: read only when one is offered.

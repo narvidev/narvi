@@ -16,8 +16,8 @@ export type RememberedReading = 'summary' | 'timeline'
 
 /** The route's search parameters: the reading, and the anchored event (an element of the Timeline, by its id). */
 export interface SessionSearch {
-  reading?: Reading
-  event?: string
+  reading?: Reading | undefined
+  event?: string | undefined
 }
 
 /** The localStorage key the reader's choice is kept under, per browser. */
@@ -30,16 +30,19 @@ export function isAnchor(value: unknown): value is string {
   return typeof value === 'string' && ANCHOR.test(value)
 }
 
-function isReading(value: unknown): value is Reading {
+export function isReading(value: unknown): value is Reading {
   return value === 'summary' || value === 'timeline' || value === 'details'
 }
 
-/** validateSessionSearch keeps a known reading and a well-formed anchor, and drops anything else. */
+/**
+ * validateSessionSearch keeps a known reading and a well-formed anchor, and
+ * drops anything else. It names both keys, a rejected value as undefined:
+ * the router lays the validated search over the raw one it parsed
+ * (router-core's `{ ...parentSearch, ...strictSearch }`), so a key left out
+ * would keep its raw value.
+ */
 export function validateSessionSearch(search: Record<string, unknown>): SessionSearch {
-  const out: SessionSearch = {}
-  if (isReading(search.reading)) out.reading = search.reading
-  if (isAnchor(search.event)) out.event = search.event
-  return out
+  return { reading: isReading(search.reading) ? search.reading : undefined, event: isAnchor(search.event) ? search.event : undefined }
 }
 
 /** storedReading is the reader's remembered choice in this browser: the Summary when none is kept or storage cannot be read. */
@@ -66,7 +69,7 @@ export function rememberReading(storage: Pick<Storage, 'setItem'> | undefined, r
  * (detailsOffered), the remembered reading otherwise.
  */
 export function shownReading(search: SessionSearch, remembered: RememberedReading, detailsOffered: boolean): Reading {
-  const asked = search.reading ?? remembered
+  const asked = isReading(search.reading) ? search.reading : remembered
   if (asked === 'details' && !detailsOffered) return remembered
   return asked
 }
@@ -88,6 +91,18 @@ export type BackStep = { kind: 'history_back' } | { kind: 'replace'; search: Ses
 /** backStep says how Back to the summary returns to the line of the anchored event: the step back when the reader came from that line, the Summary with the line otherwise (a link opened in a new tab, a reload). */
 export function backStep(anchored: string, cameFromLine: string | null): BackStep {
   return cameFromLine === anchored ? { kind: 'history_back' } : { kind: 'replace', search: { reading: 'summary', event: anchored } }
+}
+
+/**
+ * switchStep is what choosing a reading in the switch does: on the Timeline
+ * anchored on an event, choosing the Summary is Back to the summary (the
+ * step back when the reader came from that line, so no entry is left
+ * behind; the Summary on that line otherwise); any other choice names the
+ * reading in place of the current entry.
+ */
+export function switchStep(next: Reading, anchored: string | null, cameFromLine: string | null): BackStep {
+  if (next === 'summary' && anchored !== null) return backStep(anchored, cameFromLine)
+  return { kind: 'replace', search: { reading: next } }
 }
 
 /** The browser's localStorage, or undefined where there is none (a test, a sandboxed frame). */

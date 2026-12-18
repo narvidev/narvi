@@ -110,7 +110,7 @@ const RESULT: SessionOutcome = outcome({
   lastRun: { turnId: 't1', outcome: 'completed', failureReason: null, startedAt: '2026-12-18T14:00:00.500Z', finishedAt: '2026-12-18T14:01:00Z', costUsd: 0.02, planMode: false, summary: { text: 'Opened the pull request.', truncated: false, cut: null } },
 })
 
-function render(options: { me?: Member; inbox?: ReturnType<typeof inboxListing>; status?: SessionActivity; result?: SessionOutcome } = {}): string {
+function render(options: { me?: Member; inbox?: ReturnType<typeof inboxListing>; inboxFailed?: boolean; status?: SessionActivity; result?: SessionOutcome } = {}): string {
   stream.events = log.events
   const client = new QueryClient()
   client.setQueryData(sessionQueryKeys.detail(SESSION), session())
@@ -119,6 +119,8 @@ function render(options: { me?: Member; inbox?: ReturnType<typeof inboxListing>;
   client.setQueryData(sessionQueryKeys.turns(SESSION), log.read())
   client.setQueryData(authQueryKeys.me(), options.me ?? member('member', 'u-ana'))
   if (options.inbox !== undefined) client.setQueryData(decisionInboxQueryKeys.list(), options.inbox)
+  // A later read of the inbox that failed, its earlier answer still cached.
+  if (options.inboxFailed === true) client.getQueryCache().find({ queryKey: decisionInboxQueryKeys.list() })?.setState({ status: 'error', error: new Error('inbox read failed'), fetchStatus: 'idle' })
   const Workspace = Route.options.component
   if (!Workspace) throw new Error('the session route has no component')
   return renderToStaticMarkup(
@@ -231,5 +233,38 @@ describe('one story per frame: the Summary, the panel and the header tell one st
     const html = render({ me: member('viewer', 'u-lea') })
     expect(html).not.toContain('its code review asks for a person: ')
     expect(html).toContain('Nothing waits on you.')
+  })
+})
+
+describe('a URL carrying a value the view does not know', () => {
+  // MUTATION TEST: read search.reading as given in shownReading (no
+  // isReading check) and re-run -- ?reading=foo shows the Summary with no
+  // entry pressed, the remembered reading ignored.
+  it('?reading=foo shows the remembered reading, its entry pressed', () => {
+    const kept = new Map([[READING_STORAGE_KEY, 'timeline']])
+    host.window = { localStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) } }
+    routeSearch.value = { reading: 'foo' as unknown as 'summary' }
+    const html = render()
+    expect(switchEntries(html)).toEqual(['Summary', 'Timeline*'])
+    expect(hasTimeline(html)).toBe(true)
+  })
+
+  // MUTATION TEST: take search.event as the anchor whatever its form and
+  // re-run -- a malformed event offers Back to a line that does not exist.
+  it('a malformed ?event= anchors nothing and offers no Back', () => {
+    routeSearch.value = { reading: 'timeline', event: '<script>' }
+    const html = render()
+    expect(hasTimeline(html)).toBe(true)
+    expect(html).not.toContain('Back to the summary')
+  })
+})
+
+describe('the decision inbox, when its read failed', () => {
+  // MUTATION TEST: pass inboxQuery.data whatever isError says and re-run --
+  // an inbox read that failed still says "in your queue".
+  it('says nothing of the queue, even with an earlier answer that listed the pull request', () => {
+    const html = render({ inbox: inboxListing({ repo: 'acme/narvi', number: 1204 }), inboxFailed: true })
+    expect(html).toContain('its code review asks for a person')
+    expect(html).not.toContain('in your queue')
   })
 })
