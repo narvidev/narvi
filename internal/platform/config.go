@@ -1276,13 +1276,11 @@ const licenseKeyEnvVarName = "NARVI_LICENSE_KEY"
 
 // InvalidOTLPEndpointError is returned by Load when NARVI_OTLP_ENDPOINT is
 // set but is not a well-formed absolute http(s) URL with no path/query/
-// fragment -- platform.SetupOTel's own OTLP exporters each use their own
-// fixed "/v1/traces"/"/v1/metrics" route as the DEFAULT for this SAME base
-// URL (the OTel spec's own "general endpoint" behavior: the exporter's
-// cleanPath step REPLACES whatever path it is given with that default, it
-// does not append to it), so a value already carrying a path would not
-// double up against that route -- it would silently override it and send
-// telemetry somewhere the real collector is not listening.
+// fragment -- the value names the collector's root, and platform.SetupOTel
+// joins each signal's fixed "/v1/traces"/"/v1/metrics" route onto it
+// (otlpSignalURL), so a value already carrying a path would move both
+// routes under that path, somewhere a collector serving the standard
+// routes is not listening.
 type InvalidOTLPEndpointError struct {
 	Value  string
 	Reason string
@@ -1663,24 +1661,16 @@ func canonicalCloudIdentityIssuerURL(raw string) (string, error) {
 }
 
 // canonicalOTLPEndpointURL enforces the URL shape Config.OTLPEndpoint needs
-// to be safely usable as the shared base URL platform.SetupOTel hands to
-// BOTH otlptracehttp.WithEndpointURL and otlpmetrichttp.WithEndpointURL
-// (§33): a well-formed absolute URL, http or https scheme (which also
-// selects TLS vs. plaintext for the exporter's own HTTP client), non-empty
-// host, and no path of its own -- not even a bare trailing slash. UNLIKE
-// canonicalCloudIdentityIssuerURL's own neighboring reasoning (that
-// function's own doc comment), this is not a concatenation hazard: each
-// OTLP HTTP exporter's own cleanPath step REPLACES whatever path its base
-// URL carries with its fixed "/v1/traces"/"/v1/metrics" default when none
-// was supplied, it does not append to one that was (internal/oconf's own
-// cleanPath -- see the inline comment on the Path-rejection check below
-// for the full mechanism). So a value already carrying a path -- including
-// a trailing slash, a real path segment as far as that logic is concerned
-// -- would not double up against the exporter's own route; it would
-// silently OVERRIDE it instead, and never reach a real collector's actual
-// route either way. Rejecting it here is still correct; only the
-// mechanism differs from canonicalCloudIdentityIssuerURL's own genuine
-// concatenation case. Returns the canonicalized "scheme://host" string
+// to be safely usable as the shared base URL platform.SetupOTel builds
+// BOTH the otlptracehttp and the otlpmetrichttp endpoint from (§33): a
+// well-formed absolute URL, http or https scheme (which also selects TLS
+// vs. plaintext for the exporter's own HTTP client), non-empty host, and
+// no path of its own -- not even a bare trailing slash. The value names
+// the collector's root: SetupOTel joins each signal's fixed "/v1/traces"
+// or "/v1/metrics" route onto it (otlpSignalURL), so a value carrying a
+// path would move both routes under that path, where a collector serving
+// the standard routes is not listening (see the inline comment on the
+// Path-rejection check below). Returns the canonicalized "scheme://host" string
 // built from parsed.Scheme/parsed.Host alone, exactly like canonicalCloudIdentityIssuerURL,
 // so the raw env value never reaches Config.OTLPEndpoint and no downstream
 // caller needs to remember to normalize it itself.
@@ -1704,14 +1694,12 @@ func canonicalOTLPEndpointURL(raw string) (string, error) {
 		return "", &InvalidOTLPEndpointError{Value: raw, Reason: "must include a host (a port-only value like \"http://:4318\" names no host and would export to the local machine)"}
 	}
 	if parsed.Path != "" {
-		// The exporters do NOT concatenate: internal/oconf's own cleanPath
-		// REPLACES the signal path, using its default (/v1/traces,
-		// /v1/metrics) only when none was supplied. So a path here does not
-		// double up -- it silently overrides the signal route and sends
-		// telemetry somewhere the collector is not listening. Rejecting it
-		// is still right; the reason an operator reads must describe the
-		// mechanism that actually applies.
-		return "", &InvalidOTLPEndpointError{Value: raw, Reason: "must not carry a path, including a bare trailing slash -- each OTLP exporter uses its own fixed /v1/traces or /v1/metrics route, and a path supplied here REPLACES that route rather than being appended to it"}
+		// SetupOTel joins each signal's route onto this value, so a path
+		// here would prefix both routes and send telemetry somewhere a
+		// collector serving the standard routes is not listening. A bare
+		// trailing slash is refused too, so the canonical value stays the
+		// one "scheme://host" form.
+		return "", &InvalidOTLPEndpointError{Value: raw, Reason: "must not carry a path, including a bare trailing slash -- it names the collector's root, and each OTLP exporter sends to that root's fixed /v1/traces or /v1/metrics route"}
 	}
 	if parsed.RawQuery != "" || parsed.Fragment != "" {
 		return "", &InvalidOTLPEndpointError{Value: raw, Reason: "must not carry a query string or fragment"}

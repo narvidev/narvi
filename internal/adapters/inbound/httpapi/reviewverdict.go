@@ -615,28 +615,48 @@ func PostReviewVerdict(
 		// AdditionsTrace and reviewpost.BuildVerdict's own "Second
 		// substitution" doc comment for what this feeds and why. The turn's
 		// sub-task trace is read once (readSubTaskTrace) and feeds both
-		// checks; it is read ONLY when one of them could possibly matter --
-		// deep path AND the reviewer reports the counter-review done, or the
-		// second fact-check run done -- so every light-path verdict, and
-		// every deep-path verdict reporting neither, pays no extra DB
-		// round-trip at all: CounterReviewCorroborated stays false and
-		// AdditionsTrace stays AdditionsTraceUnread, their zero values, and
-		// neither can then count as confirmed.
+		// checks and the fact-check measurement below; it is read ONLY when
+		// one of them could possibly matter -- deep path AND the reviewer
+		// reports the counter-review done, or the second fact-check run
+		// done, or, on either path, the primary fact-check run done -- so a
+		// verdict reporting none of these pays no extra DB round-trip at
+		// all. Wherever a check's condition does not hold,
+		// CounterReviewCorroborated stays false and AdditionsTrace stays
+		// AdditionsTraceUnread, their zero values, and neither can then
+		// count as confirmed.
 		//
 		// The ordering check for the second run (a fact-check that started
 		// after the counter-review) is reviewverdict.AdditionsFactCheckInTrace,
 		// over the persisted events' own ids -- never anything the payload
 		// claims. A trace not read in full resolves the additions to
 		// unconfirmed, "could not be confirmed", never "none ran".
+		//
+		// The same trace also measures the primary fact-check run (§26.6,
+		// §21.5): for a verdict reporting it done, on either path,
+		// reviewverdict.FactCheckInTrace says whether the trace shows it,
+		// stored on the verdict row and read by nothing that decides. A
+		// verdict reporting it skipped, or one whose trace could not show
+		// it, records NULL. This is why a light-path verdict reporting the
+		// run done now reads the trace too; it changes nothing the two
+		// checks above see, since each is set only under its own condition.
 		checkCounterReview := reviewDepth == reviewtriage.DepthDeep && input.CounterReview == review.CounterReviewDone
 		checkAdditions := reviewDepth == reviewtriage.DepthDeep && input.AdditionsFactCheck == reviewpost.FactCheckDone
-		if checkCounterReview || checkAdditions {
+		checkFactCheck := input.FactCheck == reviewpost.FactCheckDone
+		var factCheckCorroborated *bool
+		if checkCounterReview || checkAdditions || checkFactCheck {
 			trace := readSubTaskTrace(ctx, logger, events, turns, sessionID, attributed.ID, dispatchedSandboxGen, dispatchedEventID)
 			if checkCounterReview {
 				input.CounterReviewCorroborated = reviewverdict.CounterReviewCorroborated(trace.Starts, trace.Finishes)
 			}
 			if checkAdditions {
 				input.AdditionsTrace = reviewverdict.AdditionsFactCheckInTrace(trace)
+			}
+			if checkFactCheck {
+				// The deep path's bound applies unless the path is light:
+				// a verdict whose depth is unknown is read with the
+				// stricter bound, so a run over the counter-review's
+				// additions is never taken for the primary one.
+				factCheckCorroborated = reviewverdict.FactCheckInTrace(trace, reviewDepth != reviewtriage.DepthLight)
 			}
 		}
 
@@ -1022,7 +1042,8 @@ func PostReviewVerdict(
 			logger.Warn("httpapi: review-verdict: no review head sha on record, skipping review_verdicts insert", "repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
 		} else {
 			kind := reviewverdict.KindOf("", attributed.IsReviewAttempt)
-			record, insertErr := appreviewverdict.Insert(ctx, reviewVerdicts.WithTx(tx), repoSettings.WithTx(tx), platformShadow, prSession.RepoFullName, prSession.PrNumber, verdictHeadSHA, sessionID, verdict, input.Digest, reviewDepth, input.CounterReview, input.FactCheck, input.FactCheckKilled, secondFactCheck, archDecisionTags, archDecisionRoots, knowledgeMode, knowledgeInfluenced, verdictContext, attemptID, counterReviewRecord, verdictHeader, kind)
+			record, insertErr := appreviewverdict.Insert(ctx, reviewVerdicts.WithTx(tx), repoSettings.WithTx(tx), platformShadow, prSession.RepoFullName, prSession.PrNumber, verdictHeadSHA, sessionID, verdict, input.Digest, reviewDepth, input.CounterReview, input.FactCheck, input.FactCheckKilled, secondFactCheck, archDecisionTags, archDecisionRoots, knowledgeMode, knowledgeInfluenced, verdictContext, attemptID, counterReviewRecord, verdictHeader, kind,
+				appreviewverdict.InsertOptions{FactCheckCorroborated: factCheckCorroborated})
 			if insertErr != nil {
 				logger.Error("httpapi: review-verdict: insert review_verdicts row failed", "error", insertErr)
 				writeError(w, http.StatusInternalServerError, "internal error")
