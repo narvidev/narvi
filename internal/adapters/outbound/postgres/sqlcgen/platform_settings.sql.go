@@ -58,7 +58,7 @@ SET autonomy_frozen = true,
     autonomy_freeze_reason = EXCLUDED.autonomy_freeze_reason,
     updated_at = now()
 WHERE NOT platform_settings.autonomy_frozen
-RETURNING id, autonomy_frozen, autonomy_frozen_at, autonomy_frozen_by, autonomy_freeze_reason, updated_at
+RETURNING id, autonomy_frozen, autonomy_frozen_at, autonomy_frozen_by, autonomy_freeze_reason, updated_at, model_router_mode, model_router_mode_changed_at, model_router_mode_changed_by, model_router_mode_reason, model_router_parameters_id
 `
 
 type FreezeAutonomyParams struct {
@@ -80,6 +80,11 @@ func (q *Queries) FreezeAutonomy(ctx context.Context, arg FreezeAutonomyParams) 
 		&i.AutonomyFrozenBy,
 		&i.AutonomyFreezeReason,
 		&i.UpdatedAt,
+		&i.ModelRouterMode,
+		&i.ModelRouterModeChangedAt,
+		&i.ModelRouterModeChangedBy,
+		&i.ModelRouterModeReason,
+		&i.ModelRouterParametersID,
 	)
 	return i, err
 }
@@ -145,6 +150,120 @@ func (q *Queries) GetAutonomyFrozen(ctx context.Context) (bool, error) {
 	return autonomy_frozen, err
 }
 
+const getModelRouter = `-- name: GetModelRouter :one
+
+SELECT
+    p.model_router_mode,
+    p.model_router_mode_changed_at,
+    p.model_router_mode_changed_by,
+    p.model_router_mode_reason,
+    p.model_router_parameters_id,
+    u.display_name AS model_router_mode_changed_by_display_name
+FROM platform_settings p
+LEFT JOIN users u ON u.id = p.model_router_mode_changed_by
+WHERE p.id = 1
+`
+
+type GetModelRouterRow struct {
+	ModelRouterMode                     string             `json:"model_router_mode"`
+	ModelRouterModeChangedAt            pgtype.Timestamptz `json:"model_router_mode_changed_at"`
+	ModelRouterModeChangedBy            pgtype.UUID        `json:"model_router_mode_changed_by"`
+	ModelRouterModeReason               *string            `json:"model_router_mode_reason"`
+	ModelRouterParametersID             pgtype.UUID        `json:"model_router_parameters_id"`
+	ModelRouterModeChangedByDisplayName *string            `json:"model_router_mode_changed_by_display_name"`
+}
+
+// The model router's trigger and its parameter versions (technical plan
+// §50.1 and §50.2, migrations/000211): the trigger is a column set of the
+// one platform_settings row, the versions rows of model_router_parameters,
+// which no query here updates or deletes
+// (TestModelRouterParametersAreAppendOnly). Only /api/model-router reads
+// or writes them.
+// The trigger and the active version's id, with the display name of the
+// administrator who last changed the trigger (NULL once that user is
+// deleted, or before anyone changed it). pgx.ErrNoRows when the row is
+// missing, which reads as the columns' defaults: shadow, never changed, no
+// active version.
+func (q *Queries) GetModelRouter(ctx context.Context) (GetModelRouterRow, error) {
+	row := q.db.QueryRow(ctx, getModelRouter)
+	var i GetModelRouterRow
+	err := row.Scan(
+		&i.ModelRouterMode,
+		&i.ModelRouterModeChangedAt,
+		&i.ModelRouterModeChangedBy,
+		&i.ModelRouterModeReason,
+		&i.ModelRouterParametersID,
+		&i.ModelRouterModeChangedByDisplayName,
+	)
+	return i, err
+}
+
+const getModelRouterParameters = `-- name: GetModelRouterParameters :one
+SELECT
+    v.id,
+    v.version,
+    v.content_sha256,
+    v.content,
+    v.note,
+    v.created_by,
+    v.created_at,
+    u.display_name AS created_by_display_name
+FROM model_router_parameters v
+LEFT JOIN users u ON u.id = v.created_by
+WHERE v.id = $1
+`
+
+type GetModelRouterParametersRow struct {
+	ID                   pgtype.UUID        `json:"id"`
+	Version              string             `json:"version"`
+	ContentSha256        string             `json:"content_sha256"`
+	Content              []byte             `json:"content"`
+	Note                 *string            `json:"note"`
+	CreatedBy            pgtype.UUID        `json:"created_by"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	CreatedByDisplayName *string            `json:"created_by_display_name"`
+}
+
+// One version by id, with its creator's display name (NULL once that user
+// is deleted). pgx.ErrNoRows when none.
+func (q *Queries) GetModelRouterParameters(ctx context.Context, id pgtype.UUID) (GetModelRouterParametersRow, error) {
+	row := q.db.QueryRow(ctx, getModelRouterParameters, id)
+	var i GetModelRouterParametersRow
+	err := row.Scan(
+		&i.ID,
+		&i.Version,
+		&i.ContentSha256,
+		&i.Content,
+		&i.Note,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.CreatedByDisplayName,
+	)
+	return i, err
+}
+
+const getModelRouterParametersBySHA = `-- name: GetModelRouterParametersBySHA :one
+SELECT id, version, content_sha256, content, note, created_by, created_at
+FROM model_router_parameters
+WHERE content_sha256 = $1
+`
+
+// The version whose content has this digest. pgx.ErrNoRows when none.
+func (q *Queries) GetModelRouterParametersBySHA(ctx context.Context, contentSha256 string) (ModelRouterParameter, error) {
+	row := q.db.QueryRow(ctx, getModelRouterParametersBySHA, contentSha256)
+	var i ModelRouterParameter
+	err := row.Scan(
+		&i.ID,
+		&i.Version,
+		&i.ContentSha256,
+		&i.Content,
+		&i.Note,
+		&i.CreatedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getPlatformSwitchOffs = `-- name: GetPlatformSwitchOffs :many
 SELECT
     o.switch,
@@ -193,6 +312,102 @@ func (q *Queries) GetPlatformSwitchOffs(ctx context.Context) ([]GetPlatformSwitc
 	return items, nil
 }
 
+const insertModelRouterParameters = `-- name: InsertModelRouterParameters :one
+INSERT INTO model_router_parameters (version, content_sha256, content, note, created_by)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (content_sha256) DO NOTHING
+RETURNING id, version, content_sha256, content, note, created_by, created_at
+`
+
+type InsertModelRouterParametersParams struct {
+	Version       string      `json:"version"`
+	ContentSha256 string      `json:"content_sha256"`
+	Content       []byte      `json:"content"`
+	Note          *string     `json:"note"`
+	CreatedBy     pgtype.UUID `json:"created_by"`
+}
+
+// Saves a version. When a version with the same content digest exists, it
+// writes nothing and matches no row (pgx.ErrNoRows): the content already
+// has a name.
+func (q *Queries) InsertModelRouterParameters(ctx context.Context, arg InsertModelRouterParametersParams) (ModelRouterParameter, error) {
+	row := q.db.QueryRow(ctx, insertModelRouterParameters,
+		arg.Version,
+		arg.ContentSha256,
+		arg.Content,
+		arg.Note,
+		arg.CreatedBy,
+	)
+	var i ModelRouterParameter
+	err := row.Scan(
+		&i.ID,
+		&i.Version,
+		&i.ContentSha256,
+		&i.Content,
+		&i.Note,
+		&i.CreatedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const listModelRouterParameters = `-- name: ListModelRouterParameters :many
+SELECT
+    v.id,
+    v.version,
+    v.content_sha256,
+    v.content,
+    v.note,
+    v.created_by,
+    v.created_at,
+    u.display_name AS created_by_display_name
+FROM model_router_parameters v
+LEFT JOIN users u ON u.id = v.created_by
+ORDER BY v.created_at DESC, v.id
+`
+
+type ListModelRouterParametersRow struct {
+	ID                   pgtype.UUID        `json:"id"`
+	Version              string             `json:"version"`
+	ContentSha256        string             `json:"content_sha256"`
+	Content              []byte             `json:"content"`
+	Note                 *string            `json:"note"`
+	CreatedBy            pgtype.UUID        `json:"created_by"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	CreatedByDisplayName *string            `json:"created_by_display_name"`
+}
+
+// Every version, the newest first, with its creator's display name (NULL
+// once that user is deleted).
+func (q *Queries) ListModelRouterParameters(ctx context.Context) ([]ListModelRouterParametersRow, error) {
+	rows, err := q.db.Query(ctx, listModelRouterParameters)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListModelRouterParametersRow
+	for rows.Next() {
+		var i ListModelRouterParametersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Version,
+			&i.ContentSha256,
+			&i.Content,
+			&i.Note,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.CreatedByDisplayName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPlatformSwitchOffs = `-- name: ListPlatformSwitchOffs :many
 
 SELECT switch FROM platform_switch_off ORDER BY switch
@@ -223,6 +438,64 @@ func (q *Queries) ListPlatformSwitchOffs(ctx context.Context) ([]string, error) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockModelRouter = `-- name: LockModelRouter :one
+INSERT INTO platform_settings (id) VALUES (1)
+ON CONFLICT (id) DO UPDATE SET id = platform_settings.id
+RETURNING model_router_mode, model_router_parameters_id
+`
+
+type LockModelRouterRow struct {
+	ModelRouterMode         string      `json:"model_router_mode"`
+	ModelRouterParametersID pgtype.UUID `json:"model_router_parameters_id"`
+}
+
+// Locks the one platform_settings row for a change of the trigger or of the
+// active version, inserting it at its defaults when it is missing, and
+// returns what is in force. Of two changes at once, the second waits on the
+// first's row lock and then reads what the first committed.
+func (q *Queries) LockModelRouter(ctx context.Context) (LockModelRouterRow, error) {
+	row := q.db.QueryRow(ctx, lockModelRouter)
+	var i LockModelRouterRow
+	err := row.Scan(&i.ModelRouterMode, &i.ModelRouterParametersID)
+	return i, err
+}
+
+const setModelRouterMode = `-- name: SetModelRouterMode :exec
+UPDATE platform_settings
+SET model_router_mode = $1,
+    model_router_mode_changed_at = now(),
+    model_router_mode_changed_by = $2,
+    model_router_mode_reason = $3,
+    updated_at = now()
+WHERE id = 1
+`
+
+type SetModelRouterModeParams struct {
+	Mode      string      `json:"mode"`
+	ChangedBy pgtype.UUID `json:"changed_by"`
+	Reason    *string     `json:"reason"`
+}
+
+// Sets the trigger, recording who (NULL for no user), when and why. Run
+// under LockModelRouter's lock, by a caller that checked the mode changes.
+func (q *Queries) SetModelRouterMode(ctx context.Context, arg SetModelRouterModeParams) error {
+	_, err := q.db.Exec(ctx, setModelRouterMode, arg.Mode, arg.ChangedBy, arg.Reason)
+	return err
+}
+
+const setModelRouterParameters = `-- name: SetModelRouterParameters :exec
+UPDATE platform_settings
+SET model_router_parameters_id = $1,
+    updated_at = now()
+WHERE id = 1
+`
+
+// Makes a version the active one. Run under LockModelRouter's lock.
+func (q *Queries) SetModelRouterParameters(ctx context.Context, parametersID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, setModelRouterParameters, parametersID)
+	return err
 }
 
 const turnPlatformSwitchOff = `-- name: TurnPlatformSwitchOff :one
