@@ -103,6 +103,13 @@
 -- the verdict's kind, reviewverdict.KindOf of the turn the verdict is
 -- attributed to: whole, narrowed, delta or unknown. NULL, "recorded before
 -- the column", on a row written without it. No gate reads it yet.
+--
+-- fact_check_corroborated (§26.6, §21.5, migrations/
+-- 000210_review_verdicts_fact_check_corroborated.up.sql) is whether the
+-- turn's own trace shows the primary fact-check run the verdict reported
+-- done (reviewverdict.FactCheckInTrace): NULL when the run was reported
+-- skipped, the trace could not show it, or the row was written without it.
+-- Recorded only: no gate reads it.
 INSERT INTO review_verdicts (
     repo_full_name, pr_number, head_sha,
     risk_level, premise, blast_radius, files_changed, tests_coverage, docs_drift,
@@ -119,12 +126,14 @@ INSERT INTO review_verdicts (
     reported_risk_level,
     counter_review_pin, counter_reviewer_model,
     why_line, shippable_blockers,
-    kind
+    kind,
+    fact_check_corroborated
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, sqlc.narg('reported_risk_level'),
     sqlc.narg('counter_review_pin'), sqlc.narg('counter_reviewer_model'),
     sqlc.narg('why_line'), sqlc.narg('shippable_blockers'),
-    sqlc.narg('kind'))
+    sqlc.narg('kind'),
+    sqlc.narg('fact_check_corroborated'))
 RETURNING *;
 
 -- name: LockReviewVerdictPullRequest :exec

@@ -1,0 +1,13 @@
+-- Reverses the review_verdicts_fact_check_corroborated up. With the column
+-- goes whether each verdict's trace showed its primary fact-check run; the
+-- verdicts and their reported fact_check and fact_check_killed stay.
+--
+-- RUN IT WITH THE CONTROL PLANE SCALED TO ZERO, then deploy a binary without
+-- this version. Do not run it against live pods of a binary that carries it:
+-- its verdict insert and every read that returns a whole verdict row name
+-- the column, so each fails with SQLSTATE 42703 until the older binary
+-- replaces the pod; and a pod that restarts first applies this version again
+-- at boot. Guarded: IF EXISTS, so it also runs when the column is already
+-- gone. A catalog change that rewrites nothing, under ACCESS EXCLUSIVE on
+-- review_verdicts for the file's one implicit transaction.
+ALTER TABLE review_verdicts DROP COLUMN IF EXISTS fact_check_corroborated;
