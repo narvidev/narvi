@@ -14,7 +14,7 @@ import "github.com/narvidev/narvi/internal/domain/review"
 // FindingStatus.BlocksMerge is a function of its status alone.
 type Standing string
 
-// The five Standing values.
+// The six Standing values.
 const (
 	// StandingBlocking is a finding in the author's blocking count: it
 	// holds the pull request until it is fixed or rebutted, and it raises
@@ -40,8 +40,17 @@ const (
 	// (the owner's decision of 2026-12-17, after review).
 	StandingSuggestion Standing = "suggestion"
 	// StandingResolved is a finding whose status no longer blocks merge
-	// (FindingStatus.BlocksMerge): rebutted, or a fix that reached the head.
+	// (FindingStatus.BlocksMerge) because a fix reached the head, or is
+	// owned by the path that will land it.
 	StandingResolved Standing = "resolved"
+	// StandingDismissed is a rebutted finding (FindingStatusRebutted): a
+	// person answered it, and it is out of the author's count as a resolved
+	// one is, though nothing showed the defect gone. The tally lists it
+	// apart, by identity (OpenFindingTally.Dismissed); the verdict's class
+	// and every merge criterion read it exactly as a resolved finding. It
+	// stays dismissed while its status is rebutted: a push alone changes
+	// nothing (docs/DECISIONS.md).
+	StandingDismissed Standing = "dismissed"
 )
 
 // rubricRatedFrom is the first severity-rubric version (§26.1). A
@@ -63,8 +72,9 @@ func RatedBlockingUnderRubric(severity review.RiskLevel, rubric int) bool {
 
 // Standing decides what f holds. The order is the precedence:
 //
-//   - resolved, when its status no longer blocks merge, whatever else it
-//     says: a rebutted finding holds nothing;
+//   - dismissed when its status is rebutted, and resolved for every other
+//     status that no longer blocks merge, whatever else it says: neither
+//     is in the author's count;
 //   - suggestion, for a coverage finding rated exactly low that no
 //     rubric-rated publication ever rated higher: a test gap alone never
 //     holds a pull request, and such a finding naming what the reviewer
@@ -83,6 +93,9 @@ func RatedBlockingUnderRubric(severity review.RiskLevel, rubric int) bool {
 func (f StoredFinding) Standing() Standing {
 	switch {
 	case !f.Status.BlocksMerge():
+		if f.Status == FindingStatusRebutted {
+			return StandingDismissed
+		}
 		return StandingResolved
 	case f.SentinelKind != nil && *f.SentinelKind == SentinelKindCoverage && f.Severity == review.RiskLevelLow && !f.RubricBlocking:
 		return StandingSuggestion

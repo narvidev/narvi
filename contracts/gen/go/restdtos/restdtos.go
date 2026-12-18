@@ -12792,7 +12792,9 @@ type ReviewAnalyticsFindingSourceCount struct {
 	// ReviewReadoutVerdict.counterReview, so a later bucket is not a breaking change.
 	Source string `json:"source" yaml:"source" mapstructure:"source"`
 
-	// Status corresponds to the JSON schema field "status".
+	// A reviewpost.FindingStatus. An open enum (manifest.json's openEnums): a later
+	// status is added without a MAJOR, and a consumer shows a value it does not know
+	// as it arrives.
 	Status ReviewAnalyticsFindingSourceCountStatus `json:"status" yaml:"status" mapstructure:"status"`
 }
 
@@ -12867,7 +12869,9 @@ type ReviewAnalyticsFindingStatusCount struct {
 	// Count corresponds to the JSON schema field "count".
 	Count int `json:"count" yaml:"count" mapstructure:"count"`
 
-	// Status corresponds to the JSON schema field "status".
+	// A reviewpost.FindingStatus. An open enum (manifest.json's openEnums): a later
+	// status is added without a MAJOR, and a consumer shows a value it does not know
+	// as it arrives.
 	Status ReviewAnalyticsFindingStatusCountStatus `json:"status" yaml:"status" mapstructure:"status"`
 }
 
@@ -13093,7 +13097,9 @@ type ReviewFinding struct {
 	// Severity corresponds to the JSON schema field "severity".
 	Severity ReviewFindingSeverity `json:"severity" yaml:"severity" mapstructure:"severity"`
 
-	// Matches internal/domain/reviewpost.FindingStatus exactly.
+	// Matches internal/domain/reviewpost.FindingStatus exactly. An open enum
+	// (manifest.json's openEnums): a later status is added without a MAJOR, and a
+	// consumer shows a value it does not know as it arrives.
 	Status ReviewFindingStatus `json:"status" yaml:"status" mapstructure:"status"`
 
 	// SuggestedFix corresponds to the JSON schema field "suggestedFix".
@@ -13363,8 +13369,10 @@ type ReviewReadoutFinding struct {
 	// its author; 'could_not_read' holds it for a person; 'optional' (a low finding
 	// rated under the severity rubric and never rated higher) and 'suggestion' (a
 	// coverage finding rated low and never rated higher) hold nothing; 'resolved' is
-	// rebutted or a fix that reached the head. An open enum: a consumer shows a value
-	// it does not know as it arrives.
+	// a fix that reached the head or is in flight; 'dismissed' is a finding a person
+	// rebutted (status 'rebutted'): in no count, as a resolved one, though nothing
+	// showed the defect gone. An open enum: a consumer shows a value it does not know
+	// as it arrives.
 	Standing ReviewReadoutFindingStanding `json:"standing" yaml:"standing" mapstructure:"standing"`
 
 	// §22.1.1's own content-anchored position, re-resolved at read time against the
@@ -13373,7 +13381,10 @@ type ReviewReadoutFinding struct {
 	// match, never silently as line 0.
 	StartLine int `json:"startLine" yaml:"startLine" mapstructure:"startLine"`
 
-	// Status corresponds to the JSON schema field "status".
+	// The finding's stored lifecycle status
+	// (internal/domain/reviewpost.FindingStatus). An open enum (manifest.json's
+	// openEnums): a later status is added without a MAJOR, and a consumer shows a
+	// value it does not know as it arrives.
 	Status ReviewReadoutFindingStatus `json:"status" yaml:"status" mapstructure:"status"`
 
 	// SuggestedFix corresponds to the JSON schema field "suggestedFix".
@@ -13476,6 +13487,7 @@ type ReviewReadoutFindingStanding string
 
 const ReviewReadoutFindingStandingBlocking ReviewReadoutFindingStanding = "blocking"
 const ReviewReadoutFindingStandingCouldNotRead ReviewReadoutFindingStanding = "could_not_read"
+const ReviewReadoutFindingStandingDismissed ReviewReadoutFindingStanding = "dismissed"
 const ReviewReadoutFindingStandingOptional ReviewReadoutFindingStanding = "optional"
 const ReviewReadoutFindingStandingResolved ReviewReadoutFindingStanding = "resolved"
 const ReviewReadoutFindingStandingSuggestion ReviewReadoutFindingStanding = "suggestion"
@@ -13486,6 +13498,7 @@ var enumValues_ReviewReadoutFindingStanding = []interface{}{
 	"optional",
 	"suggestion",
 	"resolved",
+	"dismissed",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.

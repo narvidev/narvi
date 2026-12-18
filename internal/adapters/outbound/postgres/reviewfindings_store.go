@@ -88,17 +88,27 @@ func (s *ReviewFindingStore) ListAllForPR(ctx context.Context, repoFullName stri
 	})
 }
 
-// MarkRebutted records a maintainer+'s explicit dismissal (§22.1) --
-// pgx.ErrNoRows (unwrapped) means no finding with this identity hash
-// exists on this PR at all.
-func (s *ReviewFindingStore) MarkRebutted(ctx context.Context, repoFullName string, prNumber int32, identityHash, rebuttalText string, rebuttedBy pgtype.UUID) (sqlcgen.ReviewFinding, error) {
+// MarkRebuttedAt records a maintainer+'s explicit dismissal (§22.1) made
+// at headSHA, the head of the pull request's latest verdict when the person
+// rebutted it (review_findings.rebutted_head_sha, §26.1), nil when it had
+// none. Every rebuttal rewrites the head. pgx.ErrNoRows (unwrapped) means
+// no finding with this identity hash exists on this PR at all.
+func (s *ReviewFindingStore) MarkRebuttedAt(ctx context.Context, repoFullName string, prNumber int32, identityHash, rebuttalText string, rebuttedBy pgtype.UUID, headSHA *string) (sqlcgen.ReviewFinding, error) {
 	return s.q.MarkReviewFindingRebutted(ctx, sqlcgen.MarkReviewFindingRebuttedParams{
-		RepoFullName: repoFullName,
-		PrNumber:     prNumber,
-		IdentityHash: identityHash,
-		RebuttalText: &rebuttalText,
-		RebuttedBy:   rebuttedBy,
+		RepoFullName:    repoFullName,
+		PrNumber:        prNumber,
+		IdentityHash:    identityHash,
+		RebuttalText:    &rebuttalText,
+		RebuttedBy:      rebuttedBy,
+		RebuttedHeadSha: headSHA,
 	})
+}
+
+// MarkRebutted is MarkRebuttedAt with no head: a rebuttal whose head is not
+// known, recorded as every rebuttal made before the column was (NULL). The
+// rebut endpoint always calls MarkRebuttedAt.
+func (s *ReviewFindingStore) MarkRebutted(ctx context.Context, repoFullName string, prNumber int32, identityHash, rebuttalText string, rebuttedBy pgtype.UUID) (sqlcgen.ReviewFinding, error) {
+	return s.MarkRebuttedAt(ctx, repoFullName, prNumber, identityHash, rebuttalText, rebuttedBy, nil)
 }
 
 // MarkFixPending records that a sentinel-auto-fix child session has been

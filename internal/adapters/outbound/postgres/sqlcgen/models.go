@@ -2364,6 +2364,7 @@ type ReviewFinding struct {
 	CouldNotReadKind      *string            `json:"could_not_read_kind"`
 	CouldNotReadReference *string            `json:"could_not_read_reference"`
 	LastSeenHeadSha       *string            `json:"last_seen_head_sha"`
+	RebuttedHeadSha       *string            `json:"rebutted_head_sha"`
 }
 
 type ReviewVerdict struct {

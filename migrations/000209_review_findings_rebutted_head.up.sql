@@ -1,0 +1,42 @@
+-- Technical plan §26.1 and §22.1.2 (Step 238): the head each rebuttal was
+-- made at.
+--
+--   - rebutted_head_sha: the head of the pull request's latest verdict
+--     when a person rebutted the finding (review_verdicts.head_sha of the
+--     row appreviewverdict.GetLatest returns, the verdict whose findings
+--     the person was shown), NULL when the pull request had no verdict.
+--     Written by the rebut endpoint with the status, the rebuttal's text,
+--     author and time, in the same UPDATE, and rewritten by every
+--     rebuttal. It is the baseline a later rule compares the finding's
+--     code against before a whole verdict may confirm a rebutted finding
+--     fixed; NULL is an unreadable baseline, and such a rebuttal is never
+--     confirmed.
+--
+-- # Existing rows
+--
+-- Every row that exists when this runs reads NULL, a rebuttal whose head
+-- was never recorded. Nothing is backfilled: no record says which verdict
+-- a person was looking at when they rebutted a finding.
+--
+-- # Locks
+--
+-- ADD COLUMN with no default rewrites no row and takes ACCESS EXCLUSIVE on
+-- review_findings for the file's one implicit transaction, a catalog
+-- change; every read and write of the table waits for it. It names no
+-- other table.
+--
+-- # Rolling deploy
+--
+-- The previous binary names its columns (sqlc writes each SELECT * and
+-- RETURNING * out as a column list), so it neither reads nor writes this
+-- one: a rebuttal it records during the rollout leaves the column as it
+-- was, NULL for a finding never rebutted before, and the head of an
+-- earlier rebuttal otherwise.
+--
+-- # Rolling back
+--
+-- The previous binary cannot boot on this version ("no migration found for
+-- version 209"). With the control plane scaled to zero, either keep the
+-- column (`migrate force 208`; this file, run again, keeps its values) or
+-- run the down, which drops it. Every status stays as it was either way.
+ALTER TABLE review_findings ADD COLUMN IF NOT EXISTS rebutted_head_sha TEXT;
