@@ -36,6 +36,7 @@ const (
 	openPlanActionStatus  = "rest/v1/dtos.schema.json#/$defs/PlanActionResponse/properties/status"
 	openCreateTurnStatus  = "rest/v1/dtos.schema.json#/$defs/CreateTurnResponse/properties/status"
 	openDropReason        = "rest/v1/dtos.schema.json#/$defs/SessionActivity/properties/reviewRetriggerDropped/properties/reason"
+	openAwaitingKind      = "rest/v1/dtos.schema.json#/$defs/SessionActivity/properties/awaiting/properties/kind"
 	openEnumTestSessionID = "5b1c1e2e-6b1a-4b1a-9b1a-6b1a4b1a9b1a"
 	openEnumTestPlanID    = "6c2d2f3f-7c2b-4c2b-8c2b-7c2b5c2b8c2b"
 	openEnumTestTurnID    = "7d3e3a4a-8d3c-4d3c-9d3c-8d3c6d3c9d3c"
@@ -141,16 +142,21 @@ var openEnumBodies = map[string]struct {
 			"/reviewedPullRequest/review/verdict/blockers/0/input": openBlockerInput,
 		},
 	},
-	// The status and the wait (technical plan §43.20), on a session whose
-	// automatic re-review gave up (§24.9).
+	// The status and the wait (technical plan §43.20), on a session that
+	// awaits its plan's approval and whose automatic re-review gave up
+	// (§24.9).
 	"SessionActivity": {
 		body: `{
 			"sessionId": "` + openEnumTestSessionID + `",
-			"activity": "finished",
+			"activity": "awaiting_approval",
 			"settled": true,
 			"pendingTurns": 0,
 			"inFlightTurn": null,
-			"awaiting": null,
+			"awaiting": {
+				"kind": "plan",
+				"id": "` + openEnumTestPlanID + `",
+				"since": "2026-01-01T00:00:00Z"
+			},
 			"escalation": null,
 			"lastRun": null,
 			"reviewRetriggerDropped": {
@@ -164,6 +170,7 @@ var openEnumBodies = map[string]struct {
 			"observedAt": "2026-01-01T00:00:00Z"
 		}`,
 		at: map[string]string{
+			"/awaiting/kind":                 openAwaitingKind,
 			"/reviewRetriggerDropped/reason": openDropReason,
 		},
 	},
