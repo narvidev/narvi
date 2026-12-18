@@ -63,6 +63,11 @@ func loadRealSchemaFiles(t *testing.T, dir string) (map[string][]byte, error) {
 		if err != nil {
 			return err
 		}
+		// node_modules is skipped as loadSchemaFiles skips it: contracts/'s
+		// installed npm packages are no contract surface.
+		if d.IsDir() && d.Name() == "node_modules" {
+			return filepath.SkipDir
+		}
 		if d.IsDir() || !strings.HasSuffix(path, ".schema.json") {
 			return nil
 		}
