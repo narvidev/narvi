@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 
 import { canSubmitComposer, type ComposerSubmitState, shouldSubmitOnKeyDown } from '../canSubmit'
 
-const BASE: ComposerSubmitState = { promptText: 'fix the bug', isSubmitting: false, hasInFlightAttachment: false, hasOpenTurn: false }
+const BASE: ComposerSubmitState = { promptText: 'fix the bug', isSubmitting: false, hasInFlightAttachment: false, hasOpenTurn: false, mayPrompt: true }
 
 describe('canSubmitComposer', () => {
   it('is true for a non-empty prompt with nothing blocking it', () => {
@@ -29,6 +29,11 @@ describe('canSubmitComposer', () => {
   })
   it('is false while the session already has an open (pending/dispatched/processing) turn', () => {
     expect(canSubmitComposer({ ...BASE, hasOpenTurn: true })).toBe(false)
+  })
+  // MUTATION TEST: drop the mayPrompt guard and re-run -- a viewer's typed
+  // reply is sendable.
+  it('is false for a reader the view offers no reply (a viewer, a member on a session they did not start), whatever they typed', () => {
+    expect(canSubmitComposer({ ...BASE, mayPrompt: false })).toBe(false)
   })
 })
 
@@ -54,6 +59,7 @@ describe('shouldSubmitOnKeyDown / canSubmitComposer parity (mutation-tested)', (
     { name: 'submit already in flight', state: { ...BASE, isSubmitting: true } },
     { name: 'attachment in flight', state: { ...BASE, hasInFlightAttachment: true } },
     { name: 'turn already open', state: { ...BASE, hasOpenTurn: true } },
+    { name: 'a reader the view offers no reply', state: { ...BASE, mayPrompt: false } },
   ]
 
   for (const { name, state } of cases) {

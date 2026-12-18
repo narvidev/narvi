@@ -84,10 +84,13 @@ function base(id: string, title: string | null, repoName: string, createdBy: str
   }
 }
 
-/** The session that runs live from the moment the demo opens: a boot, three steps of tool calls with a sub-agent lane, a pull request. */
-export function liveSessionScript(b: ScriptBuilder): void {
+/** The live session's first turn: the model and effort it asks for, queued when the demo opens (DemoBackend), as the server holds a turn pending until its sandbox takes it. */
+export const LIVE_TURN = { modelId: 'anthropic/claude-sonnet-5', effort: 'high', planMode: false } as const
+
+/** The session that runs live from the moment the demo opens (t, its queued turn): a boot, three steps of tool calls with a sub-agent lane, a pull request. */
+export function liveSessionScript(b: ScriptBuilder, t: DemoTurn): void {
   b.wait(1_500).boot(BOOT)
-  b.dispatch(turn('claude-sonnet-5', 'high'))
+  b.dispatch(t)
   b.message().stepStart()
   b.say("I'll start with the export handler and the middleware it sits behind, then put a per-tenant token bucket in front of it.")
   b.tool('read', { filePath: 'internal/export/handler.go' }, 'package export\n\n// Handler streams one tenant\'s payroll export as CSV.\nfunc (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {', { ms: 700 })

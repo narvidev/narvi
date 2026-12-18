@@ -137,7 +137,7 @@ function renderSession(turns: ListSessionTurnsResponse | undefined): string {
 // Each turn block's runtime line, in order, "" for a block without one.
 function lines(html: string): string[] {
   return html
-    .split('<div class="turn-block">')
+    .split(/<div class="turn-block"[^>]*>/)
     .slice(1)
     .map((block) => /^<div class="turn-runtime">([^<]*)<\/div>/.exec(block)?.[1] ?? '')
 }

@@ -21,10 +21,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Session } from '@narvi/contracts/rest-dtos'
 
 import { SessionHeader } from '../SessionHeader'
+import { READING_STATUS_CHIP } from '../sessionStatus'
 import { CostPanel } from '../SessionRail'
 import { Timeline } from '../Timeline'
 import { buildTimelineModel } from '../timelineModel'
 import type { EventEnvelope } from '../../ws/types'
+
+// The reader may resume (sessionRights.ts's prompt): the card offers Resume.
+const RESUME_OFFERED = { allowed: true, who: null }
 
 const XSS_PAYLOAD = '<img src=x onerror=alert(1)>'
 const SCRIPT_PAYLOAD = '<script>alert(document.cookie)</script>'
@@ -60,7 +64,7 @@ describe('Timeline rendering -- adversarial content stays text, never markup', (
       { id: 1, type: 'tool_call', payload: { messageId: 'm1', callId: 'c1', toolName: XSS_PAYLOAD, input: {} }, createdAt: '2026-08-20T10:00:00Z' },
     ]
     const model = buildTimelineModel(events)
-    const html = withQueryClient(<Timeline sessionId="s1" turns={model.turns} />)
+    const html = withQueryClient(<Timeline sessionId="s1" turns={model.turns} resume={RESUME_OFFERED} />)
     expect(html).not.toContain('<img')
     expect(html).toContain('&lt;img')
   })
@@ -90,7 +94,7 @@ describe('Timeline rendering -- adversarial content stays text, never markup', (
       { id: 2, type: 'execution_complete', payload: { messageId: 'm2', outcome: 'failed', reason: SCRIPT_PAYLOAD }, createdAt: '2026-08-20T10:00:05Z' },
     ]
     const model = buildTimelineModel(events)
-    const html = withQueryClient(<Timeline sessionId="s1" turns={model.turns} />)
+    const html = withQueryClient(<Timeline sessionId="s1" turns={model.turns} resume={RESUME_OFFERED} />)
     expect(html).not.toContain('<script>')
     expect(html).toContain('&lt;script&gt;')
     expect(html).toContain('Resume turn')
@@ -107,7 +111,7 @@ describe('Timeline rendering -- adversarial content stays text, never markup', (
       },
     ]
     const model = buildTimelineModel(events)
-    const html = withQueryClient(<Timeline sessionId="s1" turns={model.turns} />)
+    const html = withQueryClient(<Timeline sessionId="s1" turns={model.turns} resume={RESUME_OFFERED} />)
     expect(html).not.toContain('<img')
     expect(html).toContain('&lt;img')
   })
@@ -123,7 +127,7 @@ describe('Timeline rendering -- adversarial content stays text, never markup', (
     ]
     const model = buildTimelineModel(events)
     const start = Date.now()
-    expect(() => withQueryClient(<Timeline sessionId="s1" turns={model.turns} />)).not.toThrow()
+    expect(() => withQueryClient(<Timeline sessionId="s1" turns={model.turns} resume={RESUME_OFFERED} />)).not.toThrow()
     expect(Date.now() - start).toBeLessThan(2000)
   })
 })
@@ -139,7 +143,7 @@ describe('SessionHeader cost -- one session, one total', () => {
     const session = baseSession({})
     const model = buildTimelineModel([])
     const cost = buildCostRollup([])
-    const html = renderToStaticMarkup(<SessionHeader session={session} model={model} cost={{ ...cost, sessionUsd: 0.75 }} participants={[]} />)
+    const html = renderToStaticMarkup(<SessionHeader chip={READING_STATUS_CHIP} session={session} model={model} cost={{ ...cost, sessionUsd: 0.75 }} participants={[]} />)
     expect(html).toContain('$0.75')
   })
 
@@ -147,7 +151,7 @@ describe('SessionHeader cost -- one session, one total', () => {
     const session = baseSession({})
     const model = buildTimelineModel([])
     const cost = buildCostRollup([])
-    const html = renderToStaticMarkup(<SessionHeader session={session} model={model} cost={{ ...cost, sessionUsd: null }} participants={[]} />)
+    const html = renderToStaticMarkup(<SessionHeader chip={READING_STATUS_CHIP} session={session} model={model} cost={{ ...cost, sessionUsd: null }} participants={[]} />)
     expect(html).not.toContain('$0.00')
   })
 })
@@ -156,7 +160,7 @@ describe('SessionHeader rendering -- a hostile session title stays text', () => 
   it('escapes a hostile session title', () => {
     const session = baseSession({ title: XSS_PAYLOAD })
     const model = buildTimelineModel([])
-    const html = renderToStaticMarkup(<SessionHeader session={session} model={model} cost={buildCostRollup([])} participants={[]} />)
+    const html = renderToStaticMarkup(<SessionHeader chip={READING_STATUS_CHIP} session={session} model={model} cost={buildCostRollup([])} participants={[]} />)
     expect(html).not.toContain('<img')
     expect(html).toContain('&lt;img')
   })
@@ -164,7 +168,7 @@ describe('SessionHeader rendering -- a hostile session title stays text', () => 
   it('escapes a hostile repo name', () => {
     const session = baseSession({ repos: [{ name: SCRIPT_PAYLOAD, url: 'https://example.invalid/x.git', branch: null }] })
     const model = buildTimelineModel([])
-    const html = renderToStaticMarkup(<SessionHeader session={session} model={model} cost={buildCostRollup([])} participants={[]} />)
+    const html = renderToStaticMarkup(<SessionHeader chip={READING_STATUS_CHIP} session={session} model={model} cost={buildCostRollup([])} participants={[]} />)
     expect(html).not.toContain('<script>')
     expect(html).toContain('&lt;script&gt;')
   })
@@ -182,18 +186,19 @@ describe('SessionHeader presence -- multiplayer indicator (§8.11)', () => {
   const cost = buildCostRollup([])
 
   it('renders nothing when nobody else is live (0 participants)', () => {
-    const html = renderToStaticMarkup(<SessionHeader session={session} model={model} cost={cost} participants={[]} />)
+    const html = renderToStaticMarkup(<SessionHeader chip={READING_STATUS_CHIP} session={session} model={model} cost={cost} participants={[]} />)
     expect(html).not.toContain('watching')
   })
 
   it('renders nothing for a solo viewer (1 participant) -- the common case', () => {
-    const html = renderToStaticMarkup(<SessionHeader session={session} model={model} cost={cost} participants={[{ userId: 'u1', displayName: 'Solo Viewer' }]} />)
+    const html = renderToStaticMarkup(<SessionHeader chip={READING_STATUS_CHIP} session={session} model={model} cost={cost} participants={[{ userId: 'u1', displayName: 'Solo Viewer' }]} />)
     expect(html).not.toContain('watching')
   })
 
   it('renders an avatar per participant plus the live count for 2+ participants', () => {
     const html = renderToStaticMarkup(
       <SessionHeader
+        chip={READING_STATUS_CHIP}
         session={session}
         model={model}
         cost={cost}
@@ -211,6 +216,7 @@ describe('SessionHeader presence -- multiplayer indicator (§8.11)', () => {
   it('escapes a hostile participant display name, never renders it as markup', () => {
     const html = renderToStaticMarkup(
       <SessionHeader
+        chip={READING_STATUS_CHIP}
         session={session}
         model={model}
         cost={cost}
@@ -237,7 +243,7 @@ describe('SessionHeader and CostPanel -- the rows one message leaves once stored
 
   it('the header shows the cost and the call count', () => {
     const events = rows()
-    const html = renderToStaticMarkup(<SessionHeader session={baseSession()} model={buildTimelineModel(events)} cost={buildCostRollup(events)} participants={[]} />)
+    const html = renderToStaticMarkup(<SessionHeader chip={READING_STATUS_CHIP} session={baseSession()} model={buildTimelineModel(events)} cost={buildCostRollup(events)} participants={[]} />)
     expect(html).toContain('$0.42 · 2 tool calls')
   })
 
@@ -255,12 +261,12 @@ describe('SessionHeader and CostPanel -- the rows one message leaves once stored
       { id: 2, type: 'sub_task_start', payload: { messageId: 's1', subTaskId: 'st1', label: 'Orphan lane', parentMessageId: 'msg_1', parentCallId: 'c_never' }, createdAt: '2026-10-03T10:00:01Z' },
       { id: 3, type: 'execution_complete', payload: { messageId: 'done', outcome: 'completed', reason: null }, createdAt: '2026-10-03T10:00:02Z' },
     ]
-    const html = withQueryClient(<Timeline sessionId="s1" turns={buildTimelineModel(events).turns} />)
+    const html = withQueryClient(<Timeline sessionId="s1" turns={buildTimelineModel(events).turns} resume={RESUME_OFFERED} />)
     expect(html).toContain('Orphan lane')
   })
 
   it('the timeline draws each tool call and the step\'s cost', () => {
-    const html = withQueryClient(<Timeline sessionId="s1" turns={buildTimelineModel(rows()).turns} />)
+    const html = withQueryClient(<Timeline sessionId="s1" turns={buildTimelineModel(rows()).turns} resume={RESUME_OFFERED} />)
     expect(html).toContain('read')
     expect(html).toContain('task')
     expect(html).toContain('Second opinion')
@@ -278,7 +284,7 @@ describe('Timeline -- a tool call without a result', () => {
   let id = 1
   const ev = (type: string, payload: unknown): EventEnvelope => ({ id: id++, type, payload, createdAt: '2026-10-03T10:00:00Z' })
   const call = (callId: string, toolName: string) => ev('tool_call', { messageId: 'msg_1', callId, toolName, input: {} })
-  const render = (events: EventEnvelope[]) => withQueryClient(<Timeline sessionId="s1" turns={buildTimelineModel(events).turns} />)
+  const render = (events: EventEnvelope[]) => withQueryClient(<Timeline sessionId="s1" turns={buildTimelineModel(events).turns} resume={RESUME_OFFERED} />)
   const rows = (html: string, glyph: string, cls: string) => html.split(`<span class="st ${cls}">${glyph}</span>`).length - 1
 
   it('two parallel calls of a live turn both read running, the first as well as the last', () => {
@@ -377,7 +383,7 @@ describe('Timeline -- the turn a synthetic end ends', () => {
     ev('token', { messageId: 'prtA_text', text: 'working on it, done' }),
     ev('step_finish', { messageId: 'msgA', stepId: 'prtA_finish', cost: { tokens: { input: 10, output: 5 }, usd: 0.5 } }),
   ]
-  const render = (events: EventEnvelope[]) => withQueryClient(<Timeline sessionId="s1" turns={buildTimelineModel(events).turns} />)
+  const render = (events: EventEnvelope[]) => withQueryClient(<Timeline sessionId="s1" turns={buildTimelineModel(events).turns} resume={RESUME_OFFERED} />)
   const count = (html: string, needle: string) => html.split(needle).length - 1
 
   it('S1: a queued turn stopped, the running turn completes anyway: no failure card, its call ✓', () => {

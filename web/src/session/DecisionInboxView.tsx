@@ -130,7 +130,8 @@ import {
 } from './decisionInboxFormat'
 import { frozenByText, heldAdvancesCountText, heldAgoText } from './autonomyFreezeFormat'
 import { formatRelativeTime } from './relativeTime'
-import { RESUME_PROMPT } from './Timeline'
+import { RESUME_EXPLANATION, RESUME_PROMPT } from './resume'
+import { sessionActionCallbacks, withinTimeout } from './useSessionReads'
 import { truncateForDisplay } from './textSafety'
 import { cutReason, type FrameCut } from './tokenCut'
 import { isSafeHref } from './urlSafety'
@@ -343,7 +344,9 @@ function MergeButton({ item, canMerge, lead }: { item: DecisionInboxItem; canMer
 function ApprovePlanButton({ sessionId, planId, lead }: { sessionId: string; planId: string; lead: boolean }) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
-    mutationFn: () => approvePlan(sessionId, planId),
+    mutationFn: () => withinTimeout((signal) => approvePlan(sessionId, planId, signal)),
+    // Marked and read back on the session, as every action on it is (useSessionReads).
+    ...sessionActionCallbacks(queryClient, sessionId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: planQueryKeys.list(sessionId) })
       void queryClient.invalidateQueries({ queryKey: decisionInboxQueryKeys.list() })
@@ -386,11 +389,12 @@ function CutPlanNotice({ sessionId, cut }: { sessionId: string; cut: FrameCut })
   )
 }
 
-/** ResumeSessionButton sends the exact same createTurn call Timeline.tsx's own FailureCard "Resume turn" action does (RESUME_PROMPT, imported from there rather than a second, drifting copy). */
+/** ResumeSessionButton sends the exact same createTurn call the failed turn's card's "Resume turn" action does (RESUME_PROMPT, from resume.ts rather than a second, drifting copy). */
 function ResumeSessionButton({ sessionId, lead }: { sessionId: string; lead: boolean }) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
-    mutationFn: () => createTurn(sessionId, { prompt: RESUME_PROMPT, modelId: null, effort: null, planMode: false }),
+    mutationFn: () => withinTimeout((signal) => createTurn(sessionId, { prompt: RESUME_PROMPT, modelId: null, effort: null, planMode: false }, signal)),
+    ...sessionActionCallbacks(queryClient, sessionId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: sessionQueryKeys.detail(sessionId) })
       void queryClient.invalidateQueries({ queryKey: sessionListQueryKeys.list('mine') })
@@ -740,7 +744,7 @@ export function DecisionInboxRow({ item, canMerge, lead = false }: { item: Decis
             The resume semantics below are true regardless of owner, which is
             the part worth saying.
           */}
-          Conversation and branch are intact -- resuming replays the same conversation on a fresh sandbox.
+          {RESUME_EXPLANATION}
         </span>
       )}
       {held && (
