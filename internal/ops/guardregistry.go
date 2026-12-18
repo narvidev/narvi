@@ -131,8 +131,8 @@ type GuardCallSite struct {
 var GuardCallSites = []GuardCallSite{
 	{
 		File: "internal/adapters/inbound/httpapi/reviewverdict.go", Function: "PostReviewVerdict", Callee: guardCalleeBuildVerdict, Calls: 1,
-		Role: GuardRoleHost, Hosts: []guard.Host{guard.HostVerdictPosted}, Records: 0,
-		Reason: "the verdict endpoint computes the class once, in the transaction that stores the verdict",
+		Role: GuardRoleHost, Hosts: []guard.Host{guard.HostVerdictPosted}, Records: 1,
+		Reason: "the verdict endpoint computes the class once, in the transaction that stores the verdict, and records its floors after the commit",
 	},
 	{
 		File: "internal/app/decisioninbox/revalidate.go", Function: "revalidateCore", Callee: guardCalleeAssessMerge, Calls: 2,
@@ -213,16 +213,17 @@ type GuardRefusalTest struct {
 // GuardRefusalTests is rule (e)'s list, one entry per registered guard.
 var GuardRefusalTests = func() []GuardRefusalTest {
 	const (
-		outcomes = "internal/domain/guard/outcomes_test.go"
-		floors   = "TestFloorOutcomes_EachFloorRefuses"
-		criteria = "TestCriterionOutcomes_EachCriterionRefuses"
-		bounds   = "TestSessionBoundOutcomes_EachBoundRefuses"
+		outcomes     = "internal/domain/guard/outcomes_test.go"
+		verdictFloor = "internal/adapters/inbound/httpapi/guardcount_integration_test.go"
+		floors       = "TestPostReviewVerdict_EachFloorRefusesOnce"
+		criteria     = "TestCriterionOutcomes_EachCriterionRefuses"
+		bounds       = "TestSessionBoundOutcomes_EachBoundRefuses"
 	)
 	var out []GuardRefusalTest
 	for _, g := range guard.Registry() {
 		switch g.Family {
 		case guard.FamilyFloor:
-			out = append(out, GuardRefusalTest{Guard: g.Key, File: outcomes, Function: floors})
+			out = append(out, GuardRefusalTest{Guard: g.Key, File: verdictFloor, Function: floors})
 		case guard.FamilyCriterion:
 			out = append(out, GuardRefusalTest{Guard: g.Key, File: outcomes, Function: criteria})
 		case guard.FamilySessionBound:

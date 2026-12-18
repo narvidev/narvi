@@ -72,11 +72,13 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/findingposition"
+	"github.com/narvidev/narvi/internal/app/guardcount"
 	appplatformswitch "github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/autoapproval"
+	"github.com/narvidev/narvi/internal/domain/guard"
 	"github.com/narvidev/narvi/internal/domain/knowledge"
 	"github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/domain/provenance"
@@ -223,6 +225,10 @@ func PostReviewVerdict(
 	// cmd/control-plane/main.go's own outboxStore/registry construction
 	// already receives it.
 	platformShadow bool,
+	// guardCount (§33.6) records the floors this verdict evaluated, once
+	// per pull request and head, after the transaction commits. Nil
+	// records nothing.
+	guardCount *guardcount.Recorder,
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -1175,6 +1181,20 @@ func PostReviewVerdict(
 			logger.Error("httpapi: review-verdict: commit tx failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
+		}
+
+		// §33.6: the floors this verdict evaluated, recorded once per pull
+		// request and head -- a re-post at the same head counts nothing
+		// again. After the commit and on the pool, never in the verdict's
+		// transaction: a verdict that rolled back evaluated nothing anyone
+		// acts on, and no recording statement can abort the verdict's own.
+		// The recorder logs its own failure and returns nothing, so the
+		// answer below is the same whether it worked, failed or is absent.
+		// Skipped with no head, as the review_verdicts insert is.
+		if verdictHeadSHA != "" {
+			guardCount.RecordAndCount(ctx, guard.HostVerdictPosted,
+				guard.PullRequestSubject(prSession.RepoFullName, int(prSession.PrNumber), verdictHeadSHA),
+				guard.FloorOutcomes(shippable, reviewpost.CounterReviewEvaluated(input)))
 		}
 
 		writeJSON(w, http.StatusCreated, restdtos.PostReviewVerdictResponse{
