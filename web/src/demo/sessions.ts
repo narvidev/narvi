@@ -19,7 +19,17 @@ export const SESSION_IDS = {
   cancelled: 'e7a3c9f6-1b8d-4c5e-9f76-8a9b0c1d2e77',
   mcp: 'f8b4d0a7-2c9e-4d6f-8a87-9b0c1d2e3f88',
   workflow: 'a9c5e1b8-3d0f-4e7a-9b98-0c1d2e3f4a99',
+  /** A turn of eight steps, which the Summary folds, whose pull request's code review asks for a person and is in nobody's decision inbox. */
+  folded: '4b7e2d91-6a3c-4f8e-9d10-7c2b5e8f1a24',
+  /** More turns than GET /api/sessions/:id/turns lists (platform.MaxTurnsListed): its read is truncated, so no turn is named by its number. */
+  long: '5c8f3ea2-7b4d-4a9f-8e21-8d3c6f9a2b35',
 } as const
+
+/** The folded session's pull request head, which its stored review was posted against (./review.ts). */
+export const FOLDED_HEAD = '6e2b9d4f1a7c30e5b8d2f6a9c4e1b7d03f5a8c62'
+
+/** How many turns the long session ran: one more than the turns read lists. */
+export const LONG_SESSION_TURNS = 501
 
 export const PLAN_ID = 'a9e5c199-3d0b-4e8a-8b98-0c1d2e3f4a99'
 export const FAILED_TURN_ID = 'b0f6d2a8-4e1c-4f9b-9ca9-1d2e3f4a5b10'
@@ -46,6 +56,7 @@ function repo(name: string): Session['repos'][number] {
 const COST_SMALL: StepCostSpec = { input: 9_400, output: 520, cached: 6_100, usd: 0.0384 }
 const COST_MEDIUM: StepCostSpec = { input: 21_800, output: 1_460, cached: 15_200, usd: 0.1026 }
 const COST_LARGE: StepCostSpec = { input: 34_600, output: 2_910, cached: 24_800, usd: 0.1873 }
+const COST_TINY: StepCostSpec = { input: 3_100, output: 140, cached: 2_600, usd: 0.0031 }
 
 /** A turn of a session's history or of its live script: the model and effort it ran with (the catalogue the demo serves names them). */
 function turn(modelId: string, effort: string | null, options: { turnId?: string; planMode?: boolean } = {}): DemoTurn {
@@ -220,6 +231,61 @@ export function reviewRerunScript(b: ScriptBuilder, t: DemoTurn, sandbox: Sandbo
   b.end('completed')
 }
 
+/** The folded session's one turn: eight steps, a failed test run among them, and the pull request at the end (the Summary keeps the first step, the last two, the failure and the pull request). */
+function foldedSessionHistory(b: ScriptBuilder): void {
+  b.boot(BOOT)
+  b.dispatch(turn('claude-sonnet-5', 'medium'))
+  b.message().stepStart()
+  b.say('Reading how the payroll export calls the provider, and what it does when a call times out.')
+  b.tool('read', { filePath: 'internal/export/provider.go' }, 'func (c *Client) Export(ctx context.Context, run Run) error {', { ms: 600 })
+  b.stepFinish(COST_SMALL)
+  b.stepStart()
+  b.say('A timed-out call is reported as failed and never tried again, so one slow answer fails the whole run.')
+  b.tool('grep', { pattern: 'context.DeadlineExceeded', path: 'internal/export/' }, '2 matches in 1 file', { ms: 400 })
+  b.stepFinish(COST_SMALL)
+  b.stepStart()
+  b.say('Retrying once on a timeout, with the idempotency key of the first call, so the provider never runs an export twice.')
+  b.tool('edit', { filePath: 'internal/export/provider.go', change: 'retry once on a timeout' }, 'Applied 1 edit (+24 -3)', { ms: 900 })
+  b.stepFinish(COST_MEDIUM)
+  b.stepStart()
+  b.say('Running the export tests.')
+  b.tool('bash', { command: 'go test ./internal/export/...' }, '--- FAIL: TestExportRetry (0.31s)\n    retry_test.go:42: want 2 calls, got 3\nFAIL', { ms: 3_100, isError: true })
+  b.stepFinish(COST_SMALL)
+  b.stepStart()
+  b.say('The retry counted the first call twice: the attempt counter starts at one now.')
+  b.tool('edit', { filePath: 'internal/export/provider.go', change: 'count attempts from one' }, 'Applied 1 edit (+1 -1)', { ms: 600 })
+  b.stepFinish(COST_SMALL)
+  b.stepStart()
+  b.say('Running the export tests again.')
+  b.tool('bash', { command: 'go test ./internal/export/...' }, 'ok  \tacme/payroll-api/internal/export\t1.204s', { ms: 2_800 })
+  b.stepFinish(COST_SMALL)
+  b.stepStart()
+  b.say('Running the whole suite once, since the client is shared with the payout service.')
+  b.tool('bash', { command: 'go test ./...' }, 'ok  \tacme/payroll-api/...\t41.880s', { ms: 6_000 })
+  b.stepFinish(COST_MEDIUM)
+  b.stepStart()
+  b.tool('bash', { command: 'git push -u origin narvi/export-retry-on-timeout' }, "branch 'narvi/export-retry-on-timeout' set up to track 'origin/narvi/export-retry-on-timeout'.", { ms: 1_500 })
+  b.pullRequest('acme/payroll-api', 1221, 'narvi/export-retry-on-timeout', FOLDED_HEAD)
+  b.say('Opened acme/payroll-api#1221: a timed-out export call is tried once more with the same idempotency key, and the tests cover a timeout followed by a success and two timeouts in a row.')
+  b.stepFinish(COST_SMALL)
+  b.end('completed')
+  b.wait(10 * MINUTE).sandbox('stopped')
+}
+
+/** The long session's history: LONG_SESSION_TURNS short turns, one a minute, on one warm sandbox. */
+function longSessionHistory(b: ScriptBuilder): void {
+  b.boot(BOOT)
+  for (let i = 1; i <= LONG_SESSION_TURNS; i += 1) {
+    b.dispatch(turn('claude-haiku-4-5', 'low'))
+    b.message().stepStart()
+    b.say(i === LONG_SESSION_TURNS ? 'Sweep done: the export retry test failed once in 40 runs.' : `Sweep ${i} done: no flaky test.`, { wordsPerFrame: 20 })
+    b.stepFinish(COST_TINY)
+    b.end('completed')
+    b.wait(MINUTE)
+  }
+  b.wait(10 * MINUTE).sandbox('stopped')
+}
+
 export const SESSION_SEEDS: readonly DemoSessionSeed[] = [
   {
     // Starts live (liveSessionScript): nothing has happened yet.
@@ -391,5 +457,17 @@ export const SESSION_SEEDS: readonly DemoSessionSeed[] = [
       b.stepFinish(COST_MEDIUM)
       b.end('completed')
     },
+  },
+  {
+    session: base(SESSION_IDS.folded, 'Retry the payroll export on a provider timeout', 'acme/payroll-api', PERSONAS.member.id, 'web', 'completed'),
+    startedAgoMs: 2 * HOUR,
+    correlationId: '7d1f4b8e2a6c093f5e8b1d4a7c2f6e90',
+    history: foldedSessionHistory,
+  },
+  {
+    session: base(SESSION_IDS.long, 'Nightly flaky-test sweep', 'acme/payroll-api', PERSONAS.admin.id, 'slack', 'completed'),
+    startedAgoMs: (LONG_SESSION_TURNS + 30) * MINUTE,
+    correlationId: '9e3a6c1f4b8d257a0c3e6f9b2d5a8c14',
+    history: longSessionHistory,
   },
 ]

@@ -22,9 +22,14 @@ import { RequestTimeoutError, settleSessionAction, startSessionAction, withinTim
 /** The statuses that are a refusal: the role's (403) and the session's state (409, a turn already open, a plan awaiting approval, the session guard). */
 const REFUSALS = new Set([403, 409])
 
-/** errorText is how a failed action reads: a refusal, a 403 or a 409, as "Refused:" and the server's own text; any other error with its own text. */
+/**
+ * errorText is how a failed action reads: a refusal, a 403 or a 409, as
+ * "Refused:" and the server's own text; an action given up after
+ * REQUEST_TIMEOUT_MS as its own words, once ("No answer within 15 s"); any
+ * other error with its own text.
+ */
 export function errorText(error: unknown): string {
-  if (error instanceof RequestTimeoutError) return `No answer: ${error.message}. The session's state is read again.`
+  if (error instanceof RequestTimeoutError) return `${error.message.charAt(0).toUpperCase()}${error.message.slice(1)}. The session's state is read again.`
   if (error instanceof ApiError) return REFUSALS.has(error.status) ? `Refused: ${error.message}` : error.message
   return `Not sent: ${error instanceof Error ? error.message : String(error)}`
 }
