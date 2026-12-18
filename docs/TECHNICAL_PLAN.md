@@ -13427,13 +13427,15 @@ What exists today, read in the code:
 - **The domain.** `internal/domain/turn` gains `Origin`, `Origin.IsPersonLane()` and
   `RequestView(origin, requestTrigger, requestText, requestedBy)`, pure and table-driven: the one place
   that says what a turn's request card shows. A person lane shows its author and its words, or, for a
-  click with no words, a line naming the act (an approved plan or step, a re-review asked for); the
-  automation lane shows its configured prompt and names the automation; a system turn never shows
+  click with no words, a line naming the act its origin gives (an approved plan or step); the review
+  button and a GitHub label record their words, which stay in `TurnRequest.text`, as a resumed turn's
+  do; the automation lane shows its configured prompt and names the automation; a system turn never shows
   text, only a fixed line built from its origin. `TurnRequest` does not carry the trigger, so the web
   draws a click's card from what it carries: the act its origin names when it has no text (an approved
   plan or step), and otherwise the words recorded under the person who clicked, the review button's
   and a GitHub label's fixed lines among them, as for a resumed turn. A line naming the act from its
-  trigger would need a field, which Step 310 would add with its MINOR change (mockups decision 73).
+  trigger would need a field on this DTO, a MINOR change to Step 301's route or a later Step's, not
+  Step 310's, which touches only the web (mockups decision 73).
 - **The routes.** One MINOR `/contracts` change (`contracts/COMPATIBILITY.md` rows 32 and 41):
 
 ```

@@ -1632,6 +1632,7 @@
               slack<span class="mk" title="Decision 31" style="margin-left:2px">31</span>
             </span>
             <span class="cost">$0.97</span>
+            <a href="#" onclick="return false">PR #1211</a>
             <span class="mk" title="Decision 71">71</span>
           </div>
         </header>
@@ -1670,7 +1671,7 @@
             </div>
             <div>
               <h4 class="lbl">Results</h4>
-              <p class="sline">Nothing delivered yet: no pull request, no artifact</p>
+              <p class="sline">PR #1211 opened in turn 1, its branch pushed again by turn 3 · <span class="num">acme/narvi</span></p>
             </div>
             <div>
               <h4 class="lbl">Cost</h4>
@@ -1713,7 +1714,7 @@
           </article>
 
           <article class="card sturn">
-            <header class="th"><b>Turn 1</b><time>13:10</time><span class="chip ok"><span class="dot"></span>completed</span><span class="spacer"></span><span class="cost">$0.30</span></header>
+            <header class="th"><b>Turn 1</b><time>13:10</time><span class="chip ok"><span class="dot"></span>completed</span><span class="cost">PR #1211</span><span class="spacer"></span><span class="cost">$0.30</span></header>
             <p class="fl"><b>Ana Ruiz</b> <span class="srctag" title="Came in from Slack"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.3 3.8c0-.83.67-1.5 1.5-1.5h6.4c.83 0 1.5.67 1.5 1.5v4.4c0 .83-.67 1.5-1.5 1.5H6l-2.4 2.1v-2.1H3.8c-.83 0-1.5-.67-1.5-1.5V3.8Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>slack</span> · The plan-mode e2e suite never approves a plan.</p>
             <p class="fl"><b>Agent</b> · Added approve_plan.spec.ts: it approves plan v1 and waits for the build turn to start. The suite passes.</p>
             <details>
@@ -1728,7 +1729,7 @@
 
         <div class="timeline r-tl" aria-label="Timeline">
           <button class="fold back">← Back to the summary</button>
-          <header class="th"><b>Turn 1</b><time>13:10</time><span class="chip ok"><span class="dot"></span>completed</span><span class="spacer"></span><span class="cost">$0.30</span></header>
+          <header class="th"><b>Turn 1</b><time>13:10</time><span class="chip ok"><span class="dot"></span>completed</span><span class="cost">PR #1211</span><span class="spacer"></span><span class="cost">$0.30</span></header>
           <div class="card usermsg">
             <div class="who"><span class="avatar">AR</span><b>Ana Ruiz</b><span class="srctag" title="Came in from Slack"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.3 3.8c0-.83.67-1.5 1.5-1.5h6.4c.83 0 1.5.67 1.5 1.5v4.4c0 .83-.67 1.5-1.5 1.5H6l-2.4 2.1v-2.1H3.8c-.83 0-1.5-.67-1.5-1.5V3.8Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>slack</span><time>13:10</time>
               <span style="margin-left:auto"><span class="mk" title="Decision 73">73</span></span></div>
@@ -1816,7 +1817,12 @@
       <aside class="rail" aria-label="Session details">
         <div>
           <h3>Result</h3>
-          <p class="rnote">Nothing delivered yet</p>
+          <div class="art">
+            <span class="ttl">PR #1211</span>
+            <span class="sub">acme/narvi · opened in turn 1</span>
+            <span class="rv">no review yet</span>
+            <a href="#" onclick="return false">View on GitHub →</a>
+          </div>
         </div>
         <div>
           <h3>Cost</h3>
@@ -4863,7 +4869,8 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         rows. A row is the kind question, the session's title (<code>DecisionInboxItem.title</code>), the chip awaiting · answer
         (decision 77), its age (<code>ageSeconds</code>, stale past the threshold as every row), and Open session, a link to the
         session (<code>sessionId</code>): the question, its options and the answer are there, and whoever may prompt the session
-        answers it, rights unchanged (§13.3), so the line names who answers rather than promising the reader does: a member
+        answers it, rights unchanged (§13.3), so the line names no one as answering and sends the reader to the session, whose
+        panel says who may answer: a member
         listed as an automation's creator may not prompt that run's session, which no person created, and reads the question
         there without answering it, a limit of §49.2 as it stands. Its line says what happened and what the action does, as a
         failed session's does (decision 34). The row shows no question text, since <code>DecisionInboxItem</code> carries none and Step 305 adds no
@@ -5081,8 +5088,8 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         (<code>GET /<wbr>api/<wbr>sessions/<wbr>{sessionID}/<wbr>workflow-runs</code>); and the Session: repository, branch, source, who started
         it (<code>Session.creator</code>, Step 316) and when, with Stop session while a turn is open (decision 68). The
         composer's status line sits above its field (decision 5). Amended on 2026-12-18 by decisions 77 and 78: the header's chip
-        reads awaiting · answer while <code>awaiting.kind</code> is <code>question</code> and no turn is open or queued, and
-        Linked sessions lists each link, what it is and the other session's status as recorded, or says No linked
+        reads awaiting · answer when <code>activity</code> is <code>awaiting_approval</code>, <code>awaiting.kind</code> is
+        <code>question</code> and no turn is open or queued, as decision 1 has it, and Linked sessions lists each link, what it is and the other session's status as recorded, or says No linked
         session.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">73</span><b>A turn opens with its request, as it was recorded where it came in</b></div>
         <p>Specified by §49.1 (Steps 300, 301 and 310), drawn here. Each turn's head, in the Timeline and in the Summary's open
@@ -5099,7 +5106,8 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         <code>RequestView</code> reads one on the server, the contract does not serve it, so the web draws a click's card from
         what it carries, and a click that records a line, the review button (<code>web</code>) and a GitHub label
         (<code>github</code>), shows that line as its words under the person who clicked, as a resumed turn does; a line naming
-        the act would need a field, which Step 310 would add with its MINOR change. The automation lane shows its configured prompt as text under the automation's name
+        the act would need a field on <code>TurnRequest</code>, a MINOR change to Step 301's route or a later Step's, never
+        Step 310's, which touches only the web. The automation lane shows its configured prompt as text under the automation's name
         (<code>automation.name</code>), a ↻ in place of an avatar, no person, and automation not found once its run is gone. A
         system turn shows no card and no text: a system tag and a line fixed by its <code>origin</code>, each a default: Next step
         of the workflow (<code>workflow_step</code>), Re-review after a push (<code>review_auto</code>), Reminder: the last turn
