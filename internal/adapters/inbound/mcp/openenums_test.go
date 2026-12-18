@@ -37,6 +37,7 @@ const (
 	openCreateTurnStatus  = "rest/v1/dtos.schema.json#/$defs/CreateTurnResponse/properties/status"
 	openDropReason        = "rest/v1/dtos.schema.json#/$defs/SessionActivity/properties/reviewRetriggerDropped/properties/reason"
 	openAwaitingKind      = "rest/v1/dtos.schema.json#/$defs/SessionActivity/properties/awaiting/properties/kind"
+	openListAwaitingKind  = "rest/v1/dtos.schema.json#/$defs/SessionListActivity/properties/awaiting/properties/kind"
 	openEnumTestSessionID = "5b1c1e2e-6b1a-4b1a-9b1a-6b1a4b1a9b1a"
 	openEnumTestPlanID    = "6c2d2f3f-7c2b-4c2b-8c2b-7c2b5c2b8c2b"
 	openEnumTestTurnID    = "7d3e3a4a-8d3c-4d3c-9d3c-8d3c6d3c9d3c"
@@ -77,6 +78,32 @@ const openEnumTestSession = `{
 	"runtime": "opencode"
 }`
 
+// openEnumTestListedSession is openEnumTestSession as the list serves it:
+// with its activity (technical plan §43.20), a plan awaiting approval, so
+// the list's open awaiting.kind is exercised. Every tool whose output is a
+// Session publishes the field, which only the list sets.
+const openEnumTestListedSession = `{
+	"id": "` + openEnumTestSessionID + `",
+	"title": null,
+	"status": "completed",
+	"failureReason": null,
+	"archived": false,
+	"spawnSource": "web",
+	"createdBy": null,
+	"createdAt": "2026-01-01T00:00:00Z",
+	"updatedAt": "2026-01-01T00:00:00Z",
+	"repos": [{"name": "repo", "url": "https://example.com/repo", "branch": null}],
+	"sandboxStatus": null,
+	"buildModelId": null,
+	"buildEffort": null,
+	"runtime": "opencode",
+	"activity": {
+		"activity": "awaiting_approval",
+		"awaiting": {"kind": "plan"},
+		"lastRun": {"outcome": "completed", "failureReason": null}
+	}
+}`
+
 // openEnumBodies holds, per output $def, a real-shaped body that
 // validates against the contract, and where in it each open enum the
 // $def reaches appears: an instance JSON Pointer, mapped to the manifest
@@ -87,18 +114,20 @@ var openEnumBodies = map[string]struct {
 	at   map[string]string
 }{
 	"Session": {
-		body: openEnumTestSession,
+		body: openEnumTestListedSession,
 		at: map[string]string{
-			"/status":      openSessionStatus,
-			"/spawnSource": openSessionSource,
+			"/status":                 openSessionStatus,
+			"/spawnSource":            openSessionSource,
+			"/activity/awaiting/kind": openListAwaitingKind,
 		},
 	},
 	"ListSessionsResponse": {
-		body: `{"sessions": [` + openEnumTestSession + `, ` + openEnumTestSession + `]}`,
+		body: `{"sessions": [` + openEnumTestListedSession + `, ` + openEnumTestSession + `]}`,
 		at: map[string]string{
-			"/sessions/0/status":      openSessionStatus,
-			"/sessions/0/spawnSource": openSessionSource,
-			"/sessions/1/spawnSource": openSessionSource,
+			"/sessions/0/status":                 openSessionStatus,
+			"/sessions/0/spawnSource":            openSessionSource,
+			"/sessions/1/spawnSource":            openSessionSource,
+			"/sessions/0/activity/awaiting/kind": openListAwaitingKind,
 		},
 	},
 	"SessionOutcome": {

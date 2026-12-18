@@ -15015,7 +15015,18 @@ func (j *SendPromptToolRequest) UnmarshalJSON(value []byte) error {
 // to a DTO that predates it, sourced from a column that already existed. creator
 // (§13.3) is a fourth addition, optional: the single read names who started the
 // session, and the other responses leave the key out (see its own description).
+// activity (§43.20) is a fifth, optional: the list carries each row's activity,
+// and the other responses leave the key out (see its own description).
 type Session struct {
+	// What this session's work is doing now, as GET /api/sessions/{sessionID}/status
+	// answers for it at the list's own snapshot (technical plan §43.20, §12.2 item
+	// 1): the status chip's inputs, SessionListActivity. Carried by GET /api/sessions
+	// and its MCP twin narvi_list_sessions alone, on every row. Every other response
+	// that carries a Session leaves the key out: GET /api/sessions/{sessionID} and
+	// narvi_get_session, POST /api/sessions and narvi_create_session, a replayed
+	// create included; what one session is doing is its status route's to say.
+	Activity *SessionListActivity `json:"activity,omitempty,omitzero" yaml:"activity,omitempty" mapstructure:"activity,omitempty"`
+
 	// Archived corresponds to the JSON schema field "archived".
 	Archived bool `json:"archived" yaml:"archived" mapstructure:"archived"`
 
@@ -15099,7 +15110,8 @@ type Session struct {
 	// turn can sit under any of the five values: a first turn runs its whole life
 	// under 'created', and a follow-up under whatever the last derivation left. What
 	// the session is doing now is SessionActivity.activity, GET
-	// /api/sessions/{sessionID}/status.
+	// /api/sessions/{sessionID}/status, and on GET /api/sessions each row's activity
+	// (Session.activity).
 	Status SessionStatus `json:"status" yaml:"status" mapstructure:"status"`
 
 	// Null until the session_title WS event (§6.1) sets it.
@@ -15955,6 +15967,262 @@ func (j *SessionFailureReason) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionFailureReason, v.Value)
 	}
 	*j = SessionFailureReason(v)
+	return nil
+}
+
+// A listed session's activity (technical plan §43.20, §12.2 item 1): the status
+// chip's inputs and nothing else, each with the values and the rule of the
+// SessionActivity field of the same name, and equal to what GET
+// /api/sessions/{sessionID}/status answers for that session at the list's own
+// snapshot. The list reads its page and the activity facts of the page's sessions
+// in one read-only transaction at repeatable read, through the status route's own
+// statement and derivation, two queries whatever the page's size. Its enums are
+// the twins of SessionActivity's: the same values, and awaiting.kind open
+// (manifest.json's openEnums) as its twin is, the other three closed as theirs
+// are. A named definition rather than an inline object: an inline one would
+// generate a type named as SessionActivity's.
+type SessionListActivity struct {
+	// SessionActivity.activity for this session, by its rule: never Session.status,
+	// which is not re-derived when a turn is queued or dispatched.
+	Activity SessionListActivityActivity `json:"activity" yaml:"activity" mapstructure:"activity"`
+
+	// The human gate open on this session, if any, whatever activity says, as
+	// SessionActivity.awaiting reports it, its kind alone; null when
+	// SessionActivity.awaiting is null.
+	Awaiting *SessionListActivityAwaiting `json:"awaiting" yaml:"awaiting" mapstructure:"awaiting"`
+
+	// The session's last run as SessionActivity.lastRun reports it, its outcome and
+	// failure reason alone; null when SessionActivity.lastRun is null.
+	LastRun *SessionListActivityLastRun `json:"lastRun" yaml:"lastRun" mapstructure:"lastRun"`
+}
+
+type SessionListActivityActivity string
+
+const SessionListActivityActivityAwaitingApproval SessionListActivityActivity = "awaiting_approval"
+const SessionListActivityActivityDelivering SessionListActivityActivity = "delivering"
+const SessionListActivityActivityFinished SessionListActivityActivity = "finished"
+const SessionListActivityActivityIdle SessionListActivityActivity = "idle"
+const SessionListActivityActivityQueued SessionListActivityActivity = "queued"
+const SessionListActivityActivityRunning SessionListActivityActivity = "running"
+const SessionListActivityActivityScheduled SessionListActivityActivity = "scheduled"
+
+var enumValues_SessionListActivityActivity = []interface{}{
+	"idle",
+	"queued",
+	"running",
+	"delivering",
+	"scheduled",
+	"awaiting_approval",
+	"finished",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionListActivityActivity) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SessionListActivityActivity {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionListActivityActivity, v)
+	}
+	*j = SessionListActivityActivity(v)
+	return nil
+}
+
+// The human gate open on this session, if any, whatever activity says, as
+// SessionActivity.awaiting reports it, its kind alone; null when
+// SessionActivity.awaiting is null.
+type SessionListActivityAwaiting struct {
+	// SessionActivity.awaiting.kind for this session, by its rule. An OPEN enum
+	// (manifest.json's openEnums), as its twin is: a consumer MUST tolerate a value
+	// it does not recognise.
+	Kind SessionListActivityAwaitingKind `json:"kind" yaml:"kind" mapstructure:"kind"`
+}
+
+type SessionListActivityAwaitingKind string
+
+const SessionListActivityAwaitingKindPlan SessionListActivityAwaitingKind = "plan"
+const SessionListActivityAwaitingKindWorkflowEscalation SessionListActivityAwaitingKind = "workflow_escalation"
+const SessionListActivityAwaitingKindWorkflowStep SessionListActivityAwaitingKind = "workflow_step"
+
+var enumValues_SessionListActivityAwaitingKind = []interface{}{
+	"plan",
+	"workflow_step",
+	"workflow_escalation",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionListActivityAwaitingKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SessionListActivityAwaitingKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionListActivityAwaitingKind, v)
+	}
+	*j = SessionListActivityAwaitingKind(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionListActivityAwaiting) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in SessionListActivityAwaiting: required")
+	}
+	type Plain SessionListActivityAwaiting
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = SessionListActivityAwaiting(plain)
+	return nil
+}
+
+// The session's last run as SessionActivity.lastRun reports it, its outcome and
+// failure reason alone; null when SessionActivity.lastRun is null.
+type SessionListActivityLastRun struct {
+	// SessionActivity.lastRun.failureReason for this session, by its rule: the
+	// session's recorded reason, given only when it can describe nothing but this run
+	// (the run is the session's newest turn, did not complete, and the session's
+	// recorded outcome is this run's); null otherwise, and always null when the run
+	// completed.
+	FailureReason *SessionListActivityLastRunFailureReason `json:"failureReason" yaml:"failureReason" mapstructure:"failureReason"`
+
+	// SessionActivity.lastRun.outcome for this session.
+	Outcome SessionListActivityLastRunOutcome `json:"outcome" yaml:"outcome" mapstructure:"outcome"`
+}
+
+type SessionListActivityLastRunFailureReason struct {
+	Value interface{}
+}
+
+// MarshalJSON implements json.Marshaler.
+func (j *SessionListActivityLastRunFailureReason) MarshalJSON() ([]byte, error) {
+	return json.Marshal(j.Value)
+}
+
+var enumValues_SessionListActivityLastRunFailureReason = []interface{}{
+	"cancelled",
+	"failed",
+	"timeout",
+	"never_started",
+	nil,
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionListActivityLastRunFailureReason) UnmarshalJSON(value []byte) error {
+	var v struct {
+		Value interface{}
+	}
+	if err := json.Unmarshal(value, &v.Value); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SessionListActivityLastRunFailureReason {
+		if reflect.DeepEqual(v.Value, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionListActivityLastRunFailureReason, v.Value)
+	}
+	*j = SessionListActivityLastRunFailureReason(v)
+	return nil
+}
+
+type SessionListActivityLastRunOutcome string
+
+const SessionListActivityLastRunOutcomeCancelled SessionListActivityLastRunOutcome = "cancelled"
+const SessionListActivityLastRunOutcomeCompleted SessionListActivityLastRunOutcome = "completed"
+const SessionListActivityLastRunOutcomeFailed SessionListActivityLastRunOutcome = "failed"
+
+var enumValues_SessionListActivityLastRunOutcome = []interface{}{
+	"completed",
+	"failed",
+	"cancelled",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionListActivityLastRunOutcome) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SessionListActivityLastRunOutcome {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionListActivityLastRunOutcome, v)
+	}
+	*j = SessionListActivityLastRunOutcome(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionListActivityLastRun) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["failureReason"]; raw != nil && !ok {
+		return fmt.Errorf("field failureReason in SessionListActivityLastRun: required")
+	}
+	if _, ok := raw["outcome"]; raw != nil && !ok {
+		return fmt.Errorf("field outcome in SessionListActivityLastRun: required")
+	}
+	type Plain SessionListActivityLastRun
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = SessionListActivityLastRun(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionListActivity) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["activity"]; raw != nil && !ok {
+		return fmt.Errorf("field activity in SessionListActivity: required")
+	}
+	if _, ok := raw["awaiting"]; raw != nil && !ok {
+		return fmt.Errorf("field awaiting in SessionListActivity: required")
+	}
+	if _, ok := raw["lastRun"]; raw != nil && !ok {
+		return fmt.Errorf("field lastRun in SessionListActivity: required")
+	}
+	type Plain SessionListActivity
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = SessionListActivity(plain)
 	return nil
 }
 

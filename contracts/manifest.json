@@ -1,5 +1,5 @@
 {
-  "version": "1.55.1",
+  "version": "1.56.0",
   "surfaces": [
     {
       "path": "rest/v1/dtos.schema.json",
@@ -70,6 +70,7 @@
     "rest/v1/dtos.schema.json#/$defs/Session/properties/spawnSource",
     "rest/v1/dtos.schema.json#/$defs/SessionActivity/properties/reviewRetriggerDropped/properties/reason",
     "rest/v1/dtos.schema.json#/$defs/SessionActivity/properties/awaiting/properties/kind",
+    "rest/v1/dtos.schema.json#/$defs/SessionListActivity/properties/awaiting/properties/kind",
     "rest/v1/dtos.schema.json#/$defs/DecisionInboxItem/properties/kind",
     "sandbox-ws/v1/events.schema.json#/$defs/CheckoutResult/properties/repos/items/properties/outcome",
     "sandbox-ws/v1/events.schema.json#/$defs/ExecutionComplete/properties/interruption",
