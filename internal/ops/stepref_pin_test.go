@@ -140,6 +140,8 @@ var stepRefPins = []stepRefPin{
 	{"docs/DECISIONS.md", "327", "the exact provider request of each step, kept 14 days on a repository's opt-in"},
 	{"docs/DECISIONS.md", "329", "the feasibility measure, run once against its written thresholds"},
 	{"docs/DECISIONS.md", "331", "an administrator measures what weighed on one decision"},
+	{"docs/DECISIONS.md", "333", "a repository's hooks run as the runtime's user, as its services do (shipped)"},
+	{"docs/DECISIONS.md", "334", "Docker in a session, under the runtime's user, designed later"},
 	{"docs/DECISIONS.md", "48", "sentinels + suggestions"},
 	{"docs/guides/README.md", "64", "plan mode: follow-up intent classification (amend vs answer)"},
 	{"docs/guides/README.md", "77", "ops"},

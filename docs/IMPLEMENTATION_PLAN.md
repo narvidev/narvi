@@ -1521,3 +1521,27 @@ feasibility measure continues, an administrator measures, on one recorded decisi
 an instruction or an ADR weighed on it, at a cost estimated and confirmed first, each result with its
 interval and the drop it could detect, beside a deployment's aggregate of what is present and, where
 measured, what weighed.
+
+## Phase 31: Adopted on 2026-12-18 (2 Steps, additive)
+
+Adopted by the owner on 2026-12-18. §30.5 runs the agent runtime, and the commands a repository's
+`.narvi/services.yml` declares, under the runtime's uid, but a repository's hooks still ran as
+sandbox-agent, a gap `RunBoot` recorded in its own documentation. The owner decided that every hook
+runs as the runtime, in every boot mode, an image build's `setup.sh` included, with what that costs a
+repository's authors (system packages only through the base image, the build cache moved under the
+runtime's home and started afresh), and that hooks do not reach Docker, whose use by a session's own
+code is designed later. Filed as a phase of its own under its adoption date, as Phases 21 to 30 were.
+Step 333 is the change; Step 334 files the design Docker in a session needs. §6.4, §19.1, §19.4,
+§27.5 and §30.5 are amended, and docs/DECISIONS.md records the owner's two decisions.
+
+Execution order: **333** first; **334** any time, its design before its code.
+
+| Step | Title | Content | Ref. |
+|---|---|---|---|
+| 333 | a repository's hooks run as the runtime's user, as its services do (shipped) | §6.4, §30.5. §30.5 runs the agent runtime and the commands `.narvi/services.yml` declares under the runtime's uid (`runtimeCredentialFor`, `cmd/sandbox-agent/main.go`), and that function's comment counted the setup hooks among them; `runHook` (`internal/sandboxagent/boot/hooks.go`) still spawned `setup.sh`, `sync.sh` and `start.sh` with no credential, as sandbox-agent, which `RunBoot`'s `runtimeCredential` parameter recorded as a gap. The rule: every hook spawn, the setup-rerun ladder's included, carries the runtime's credential, in every boot mode, an image build included; `RunBoot` and `RunHooks` take one `boot.RepoCodeIdentity` (the credential, the runtime's home, an image build's cache directories) and refuse to run a repository's code without a credential and a home; hooks and `services.yml` commands share one environment (`boot.RepoCodeEnv`: no session configuration, the sandbox secrets, the runtime's home as `HOME`, last); `RunBoot` re-owns a repository to the runtime before its hooks, as before its services; an image build's cache paths (`imagebuild.WellKnownCachePaths`) move under the runtime's home, sandbox-agent gives the runtime each directory down to them before the build's hooks (`boot.PrepareRuntimeCacheDirs`), and `CacheVolumeKey` hashes the layout, so every cache lineage starts afresh. docs/environments.md says what a hook may do as the runtime (no system package, no port below 1024, no Docker). A step of the required `checks` job (`make test-two-uid`, `internal/sandboxagent/twouid`) runs the tests that need root and the runtime's uid, failing instead of skipping. Exit: the two-user tests record each hook's uid, gid and HOME as the runtime's in every boot mode, show a hook reading no root-owned file and not sandbox-agent's environment while the same script with no credential does, a process a `start.sh` leaves running as the runtime, and an image build's cache directories given to the runtime; a same-uid test fails if any hook spawn drops the credential; §6.4, §19.1, §19.4, §27.5, §30.5 and docs/environments.md updated | §6.4, §19.1, §27.5, §30.5 |
+| 334 | Docker in a session, under the runtime's user, designed later | §27.5, §30.5. `dockerd` runs as sandbox-agent and its socket is sandbox-agent's, so nothing that runs as the runtime reaches it: not the agent, not a repository's `services.yml` commands and, since Step 333, not its hooks. A session whose Environment requires Docker therefore starts a daemon its own code cannot use. The rule, designed before it is built: which code in a session may use Docker, and through what, without making whatever reaches the daemon as powerful as sandbox-agent (§30.5), on the substrates §27.5 names (a daemon run under the runtime's uid in a user namespace the substrate provides, or a narrower interface than the daemon's socket); the design lands first as a `docs(plan)` change with the owner's decisions, then the code. Exit: the design recorded in §27.5 and its decisions in docs/DECISIONS.md; until then the flag keeps starting a daemon nothing in the session uses, and docs/environments.md says hooks cannot reach Docker | §27.5, §30.5 |
+
+**Phase 31 milestone**: no repository's code runs as sandbox-agent at boot: every hook, in every boot
+mode, an image build's `setup.sh` included, runs with the runtime's credential and home, as its
+`services.yml` commands do, and a CI step proves it with two users; and the design of Docker for a
+session's own code is filed, to be decided before it is built.
