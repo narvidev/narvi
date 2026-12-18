@@ -9,6 +9,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/reviewfreshness"
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/autoapproval"
+	"github.com/narvidev/narvi/internal/domain/guard"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/reviewverdict"
 	"github.com/narvidev/narvi/internal/platform"
@@ -85,7 +86,7 @@ func RevalidateForMerge(ctx context.Context, deps Deps, sourceControl ports.Sour
 		return RevalidateResult{Reason: "this pull request is no longer open, or no longer assigned to you"}, nil
 	}
 
-	return revalidateCore(ctx, deps, sourceControl, nil, token, repoFullName, prNumber, *target, true)
+	return revalidateCore(ctx, deps, sourceControl, nil, token, repoFullName, prNumber, *target, true, guard.HostMergeClick)
 }
 
 // RevalidateForAutoMerge is RevalidateForMerge's own machine-initiated
@@ -189,7 +190,7 @@ func RevalidateForAutoMerge(ctx context.Context, deps Deps, sourceControl ports.
 		return RevalidateResult{Reason: "this pull request is no longer open"}, nil
 	}
 
-	return revalidateCore(ctx, deps, sourceControl, memo, botToken, repoFullName, prNumber, target, false)
+	return revalidateCore(ctx, deps, sourceControl, memo, botToken, repoFullName, prNumber, target, false, guard.HostAutoMergeTick)
 }
 
 // RevalidateResult is a revalidation's answer. OK is true only when the
@@ -289,7 +290,11 @@ const (
 // ineligible only through a waivable criterion (§21.1b: the verdict's
 // class, the diff size) never merges unattended on the strength of an
 // acceptance nobody re-confirmed at click time.
-func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceControl, memo *RequiredChecksMemo, token string, repoFullName string, prNumber int, target ports.OpenPR, honorAcceptance bool) (RevalidateResult, error) {
+//
+// host is the counted host the re-validation runs for (§33.6): the Merge
+// click or the auto-merge tick, under which deps.GuardCount records the
+// criteria each assessment read.
+func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceControl, memo *RequiredChecksMemo, token string, repoFullName string, prNumber int, target ports.OpenPR, honorAcceptance bool, host guard.Host) (RevalidateResult, error) {
 	hasNeedsHuman, _, isHandoffPR := classifyPRLabels(target.Labels)
 	path := autoapproval.PathFacts{Draft: target.Draft, Handoff: isHandoffPR}
 	if !path.Draft {
@@ -307,7 +312,14 @@ func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceCo
 		path.ReleaseCut = releaseCut
 	}
 	if path.Draft || path.SentinelFixFollowUp || path.Handoff || path.ReleaseCut {
-		return refusal(autoapproval.AssessMerge(autoapproval.MergeInput{Path: path}, autoapproval.EligibilityConfig{})), nil
+		excluded := autoapproval.AssessMerge(autoapproval.MergeInput{Path: path}, autoapproval.EligibilityConfig{})
+		// §33.6: the criteria this re-validation read, recorded once per
+		// pull request and live head under the host that ran it -- a tick
+		// repeated on the same head records nothing again. The recorder
+		// logs its own failure and returns nothing, so the answer below is
+		// the same whether it worked, failed or is absent.
+		deps.GuardCount.RecordAndCount(ctx, host, guard.PullRequestSubject(repoFullName, prNumber, target.HeadSHA), guard.CriterionOutcomes(excluded))
+		return refusal(excluded), nil
 	}
 
 	// A degraded review-decision read (GitHub's reviews endpoint failed)
@@ -402,6 +414,8 @@ func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceCo
 	}
 
 	assessment := autoapproval.AssessMerge(autoapproval.MergeInput{Eligibility: in, Path: path, Accepted: accepted}, cfg)
+	// §33.6, as for an exclusion above.
+	deps.GuardCount.RecordAndCount(ctx, host, guard.PullRequestSubject(repoFullName, prNumber, target.HeadSHA), guard.CriterionOutcomes(assessment))
 	if !assessment.Eligible() {
 		return refusal(assessment), nil
 	}
