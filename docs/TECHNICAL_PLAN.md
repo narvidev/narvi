@@ -12677,6 +12677,22 @@ above a prompt size; a provider's transient final error removes an effort until 
 probe; a sandbox whose agent predates the models file refuses turns on added models until the
 session's next sandbox; an added model takes text input only.
 
+**Amendment (2026-12-18, the owner, docs/DECISIONS.md): pi replaces OpenCode at a parity proven
+by tests, and nothing measured gates it.** The replacement is settled. No live run of Step 267's
+bench, no threshold and no case read "not measured" gates the flip of the default or OpenCode's
+removal, and the review's move to the engine (Step 281) waits on none either; the bench stays a
+tool in its own right. What the flip and the removal wait on is parity, Step 272's goal and its
+exit, and the removal follows as soon as parity is proven, with no window after the flip:
+OpenCode is removed from Narvi completely, and every capability and behaviour it serves has
+its equivalent on pi, proven by tests before its code is removed, among them pi declaring every
+capability §45.2 lists, §7's contract tests, Step 175's preservation criteria and the real-binary
+exit tests of Steps 139, 236, 253 and 257. A real-binary test runs the pinned pi in CI with no
+provider key, a loopback fake provider standing in for the model where a turn needs one, as the pi
+adapter's own real-binary tests already do. Then OpenCode goes in full: its adapter, its process
+supervisor, its config delivery, its hand-kept catalogue snapshot, its CI installs, its place in
+the sandbox image, the bench's read-only OpenCode executor, and every section that names it as
+the runtime.
+
 ### 45.4 Phasing
 
 Steps 209-211, Phase 21: accounts and the adapter in either order, then the choice. Step 210 comes after Step 271 (Phase 23, D-14).
@@ -12904,9 +12920,11 @@ reading the case's exported tree and one tool of the bench's, and nothing else (
 web); the verdict, which the prompt has the reviewer post itself, reaches a recorder on loopback
 through that tool; the provider keys sit in OpenCode's environment alone, and every output is
 scanned for them before anything is written. The profile is checked on the running binary before
-each prompt, and its hash joins the stamp. It measures OpenCode for Step 272's flip and goes with
-OpenCode; the `eval-live` workflow runs it, and a person imports its set into the pull request whose
-head it measured, which CI checks against the run's record and artifact. No live run is made on this
+each prompt, and its hash joins the stamp. It measures OpenCode, gating no flip (OpenCode's
+replacement by pi waits on no measurement, its parity proven by tests: the owner's decision of
+2026-12-18, docs/DECISIONS.md), and goes with OpenCode at its removal (Step 272); the `eval-live`
+workflow runs it, and a person imports its set into the pull request whose head it measured, which
+CI checks against the run's record and artifact. No live run is made on this
 repository, and neither key is kept as its secret (the owner's decision of 2026-12-17,
 docs/DECISIONS.md): the live path stays in the code, dormant, for a deployment that brings its own
 keys and its own copy of the workflow.
