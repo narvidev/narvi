@@ -100,10 +100,19 @@ func parseContract(data []byte) (Contract, []contractProblem) {
 		return c, []contractProblem{{at(dec.InputOffset()), "the contract is not a JSON object"}}
 	}
 	seen := map[string]int{}
-	for dec.More() {
+	// Each member is read from its key's token until the token is the
+	// object's closing brace. dec.More() is not the loop's test: since Go
+	// 1.27 it answers true at the end of an input that stops inside the
+	// object, and the Token after it then reports a syntax error where a
+	// Token read directly reports io.EOF, the error syntax maps to the
+	// contract ending before its object closes.
+	for {
 		keyTok, err := dec.Token()
 		if err != nil {
 			return c, syntax(err, dec.InputOffset())
+		}
+		if keyTok == json.Delim('}') {
+			break
 		}
 		key, _ := keyTok.(string)
 		line := at(dec.InputOffset())
@@ -134,9 +143,6 @@ func parseContract(data []byte) (Contract, []contractProblem) {
 		for _, m := range msgs {
 			problems = append(problems, contractProblem{line, m})
 		}
-	}
-	if _, err := dec.Token(); err != nil {
-		return c, syntax(err, dec.InputOffset())
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		problems = append(problems, contractProblem{at(dec.InputOffset()), "data follows the contract's object"})

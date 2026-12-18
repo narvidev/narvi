@@ -17,7 +17,7 @@ package mcp
 
 import (
 	"github.com/narvidev/narvi/internal/adapters/inbound/httpapix" // want `importing "github.com/narvidev/narvi/internal/adapters/inbound/httpapix" is not on the allow-list for internal/adapters/inbound/mcp`
-	"github.com/narvidev/narvi/internal/adapters/inbound/wshub"     // want `importing "github.com/narvidev/narvi/internal/adapters/inbound/wshub" is not on the allow-list for internal/adapters/inbound/mcp`
+	"github.com/narvidev/narvi/internal/adapters/inbound/wshub"    // want `importing "github.com/narvidev/narvi/internal/adapters/inbound/wshub" is not on the allow-list for internal/adapters/inbound/mcp`
 )
 
 // reachThroughNearMisses stands for the same mistake bad.go's own
