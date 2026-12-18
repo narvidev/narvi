@@ -1,0 +1,217 @@
+package gitdir
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/narvidev/narvi/internal/domain/reposource"
+	"github.com/narvidev/narvi/internal/sandboxagent/githarden"
+	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
+)
+
+// storeFetchRefspec is the store's remote.origin.fetch: what a network
+// fetch of origin writes, origin's branches as remote-tracking refs, the
+// value the shared agent git-dir (Seed) carried too.
+const storeFetchRefspec = "+refs/heads/*:refs/remotes/origin/*"
+
+// storeConfig is every key a store's config holds, in order; EnsureStore
+// writes them into a fresh file at every boot, so a key from an image, a
+// snapshot or an earlier binary never survives. core.sharedRepository
+// 0600 makes git create the store's own files owner-only; hooks are
+// pointed at nothing, no reflog is kept (nobody reads root's), and no
+// automatic gc or maintenance runs inside a boot step. repoURL fills
+// remote.origin.url.
+func storeConfig(repoURL string) [][2]string {
+	return [][2]string{
+		{"core.repositoryformatversion", "0"},
+		{"core.filemode", "true"},
+		{"core.bare", "true"},
+		{"core.sharedRepository", "0600"},
+		{"core.logAllRefUpdates", "false"},
+		{"core.hooksPath", "/dev/null"},
+		{"gc.auto", "0"},
+		{"maintenance.auto", "false"},
+		{"remote.origin.url", repoURL},
+		{"remote.origin.fetch", storeFetchRefspec},
+	}
+}
+
+// EnsureStore makes store a private repository for the session repo whose
+// clone URL is repoURL, and reports whether it already holds a ref (a
+// store a warm boot can fetch into incrementally, rather than one it must
+// first fill).
+//
+// store's parent is the git-dir root, which EnsureRoot has checked is a
+// real directory owned by this process with no group or other write bit;
+// EnsureStore checks it again, so a store is never built under a directory
+// another uid controls. Then:
+//
+//   - An existing store is kept when it is a real directory whose entries
+//     are none of them symlinks, whose objects and refs are directories,
+//     and which git reads as a bare repository. Anything else at that path
+//     is removed (os.RemoveAll, which removes a symlink without following
+//     it) and a store is built in its place: notably a shared agent
+//     git-dir, whose objects, refs, logs, info, packed-refs and index are
+//     symlinks into the runtime's tree. No git command runs against such a
+//     directory: the symlink check comes first.
+//   - A new store is `git init --bare --template= --shared=0600`, chmod
+//     0700.
+//   - The config is rewritten whole from storeConfig at every call.
+//
+// Every git command here is local; none reaches the network.
+func EnsureStore(ctx context.Context, sup *supervisor.Supervisor, store githarden.Store, repoURL string, timeout, stopGrace time.Duration) (bool, error) {
+	if err := reposource.ValidateRepoURL(repoURL); err != nil {
+		return false, fmt.Errorf("gitdir: ensure store: invalid repo url: %w", err)
+	}
+	if !filepath.IsAbs(store.GitDir) {
+		return false, fmt.Errorf("gitdir: ensure store: %q is not an absolute path", store.GitDir)
+	}
+	if err := assertDirIsOurs(filepath.Dir(store.GitDir)); err != nil {
+		return false, fmt.Errorf("gitdir: ensure store: %w", err)
+	}
+
+	keep, err := isStore(ctx, sup, store, timeout, stopGrace)
+	if err != nil {
+		return false, err
+	}
+	if !keep {
+		if err := os.RemoveAll(store.GitDir); err != nil {
+			return false, fmt.Errorf("gitdir: ensure store: remove %s: %w", store.GitDir, err)
+		}
+		if _, err := storeGit(ctx, sup, filepath.Dir(store.GitDir), timeout, stopGrace,
+			"init", "-q", "--bare", "--template=", "--shared=0600", store.GitDir); err != nil {
+			return false, fmt.Errorf("gitdir: ensure store: %w", err)
+		}
+	}
+	if err := os.Chmod(store.GitDir, 0o700); err != nil {
+		return false, fmt.Errorf("gitdir: ensure store: chmod %s: %w", store.GitDir, err)
+	}
+	if err := writeStoreConfig(ctx, sup, store, repoURL, timeout, stopGrace); err != nil {
+		return false, err
+	}
+
+	out, err := storeGit(ctx, sup, store.GitDir, timeout, stopGrace,
+		store.Args("for-each-ref", "--count=1", "--format=%(refname)")...)
+	if err != nil {
+		return false, fmt.Errorf("gitdir: ensure store: %w", err)
+	}
+	return strings.TrimSpace(out) != "", nil
+}
+
+// isStore reports whether store.GitDir already is a store EnsureStore
+// keeps. A path that does not exist is not one, and is not an error.
+func isStore(ctx context.Context, sup *supervisor.Supervisor, store githarden.Store, timeout, stopGrace time.Duration) (bool, error) {
+	info, err := os.Lstat(store.GitDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("gitdir: ensure store: stat %s: %w", store.GitDir, err)
+	}
+	if !info.IsDir() {
+		return false, nil
+	}
+	entries, err := os.ReadDir(store.GitDir)
+	if err != nil {
+		return false, fmt.Errorf("gitdir: ensure store: list %s: %w", store.GitDir, err)
+	}
+	dirs := map[string]bool{}
+	for _, entry := range entries {
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return false, nil
+		}
+		dirs[entry.Name()] = entry.IsDir()
+	}
+	if !dirs["objects"] || !dirs["refs"] {
+		return false, nil
+	}
+	out, err := storeGit(ctx, sup, store.GitDir, timeout, stopGrace,
+		store.Args("rev-parse", "--is-bare-repository")...)
+	if err != nil {
+		// git does not read it as a repository at all: rebuild it.
+		return false, nil
+	}
+	return strings.TrimSpace(out) == "true", nil
+}
+
+// writeStoreConfig writes storeConfig into a fresh file beside the
+// store's config, through git (which quotes every value), and renames it
+// into place, so no key outside storeConfig survives and a half-written
+// config is never the store's.
+func writeStoreConfig(ctx context.Context, sup *supervisor.Supervisor, store githarden.Store, repoURL string, timeout, stopGrace time.Duration) error {
+	fresh := filepath.Join(store.GitDir, "config.narvi-new")
+	if err := os.Remove(fresh); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("gitdir: ensure store: remove %s: %w", fresh, err)
+	}
+	for _, kv := range storeConfig(repoURL) {
+		if _, err := storeGit(ctx, sup, store.GitDir, timeout, stopGrace,
+			"config", "--file", fresh, kv[0], kv[1]); err != nil {
+			return fmt.Errorf("gitdir: ensure store: write %s: %w", kv[0], err)
+		}
+	}
+	if err := os.Chmod(fresh, 0o600); err != nil {
+		return fmt.Errorf("gitdir: ensure store: chmod %s: %w", fresh, err)
+	}
+	if err := os.Rename(fresh, filepath.Join(store.GitDir, "config")); err != nil {
+		return fmt.Errorf("gitdir: ensure store: replace config: %w", err)
+	}
+	return nil
+}
+
+// storeGit runs one local git command as sandbox-agent in dir (the store,
+// or its parent for init), with sandbox-agent's environment less the
+// session config, which no local command needs, and returns its stdout.
+// A non-zero exit is an error carrying the tail of stderr.
+func storeGit(ctx context.Context, sup *supervisor.Supervisor, dir string, timeout, stopGrace time.Duration, args ...string) (string, error) {
+	var stdout bytes.Buffer
+	stderr := newTail(stderrTailBytes)
+	spec := supervisor.Spec{
+		Path:   "git",
+		Args:   args,
+		Dir:    dir,
+		Env:    githarden.Env(supervisor.EnvWithout(sessionConfigEnvVar)),
+		Stdout: &stdout,
+		Stderr: stderr,
+	}
+	proc, err := sup.Spawn(spec)
+	if err != nil {
+		return "", fmt.Errorf("spawn git %s: %w", gitCommandName(args), err)
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	result, waitErr := proc.Wait(runCtx)
+	if waitErr != nil {
+		_ = proc.Stop(ctx, stopGrace)
+		return "", fmt.Errorf("git %s did not complete within %s: %w", gitCommandName(args), timeout, waitErr)
+	}
+	if result.Err != nil {
+		return "", fmt.Errorf("git %s: %w", gitCommandName(args), result.Err)
+	}
+	if result.ExitCode != 0 {
+		return "", fmt.Errorf("git %s: exited %d: %s", gitCommandName(args), result.ExitCode, stderr.String())
+	}
+	return stdout.String(), nil
+}
+
+// gitCommandName is the subcommand in args, the first argument that is
+// not an option or an option's value, for an error message that never
+// repeats a whole command line.
+func gitCommandName(args []string) string {
+	for i := 0; i < len(args); i++ {
+		switch arg := args[i]; {
+		case arg == "-c" || arg == "-C":
+			i++
+		case strings.HasPrefix(arg, "-"):
+		default:
+			return arg
+		}
+	}
+	return "(no subcommand)"
+}
