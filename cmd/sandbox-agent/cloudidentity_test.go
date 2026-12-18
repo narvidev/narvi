@@ -594,8 +594,8 @@ func TestRunCloudIdentityRefreshLoop_EmptyStatesBlocksThenReturnsOnCtxDone(t *te
 	})
 
 	select {
-	case <-done:
-		t.Fatal("runCloudIdentityRefreshLoop returned before ctx was done, with zero states")
+	case err := <-done:
+		t.Fatalf("runCloudIdentityRefreshLoop returned before ctx was done, with zero states (error = %v)", err)
 	case <-time.After(20 * time.Millisecond):
 	}
 
