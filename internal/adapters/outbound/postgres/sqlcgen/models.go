@@ -2677,6 +2677,29 @@ type TurnStepCost struct {
 	SessionID pgtype.UUID        `json:"session_id"`
 }
 
+type TurnStepManifest struct {
+	SessionID        pgtype.UUID        `json:"session_id"`
+	StepID           string             `json:"step_id"`
+	TurnID           pgtype.UUID        `json:"turn_id"`
+	Lane             string             `json:"lane"`
+	StepIndex        int32              `json:"step_index"`
+	Capture          string             `json:"capture"`
+	Segmented        bool               `json:"segmented"`
+	Rebased          bool               `json:"rebased"`
+	Entered          []byte             `json:"entered"`
+	LeftOrdinals     []int32            `json:"left_ordinals"`
+	Decision         []byte             `json:"decision"`
+	KeyID            *string            `json:"key_id"`
+	ResponseModel    *string            `json:"response_model"`
+	Effort           *string            `json:"effort"`
+	StopReason       *string            `json:"stop_reason"`
+	InputTransformed bool               `json:"input_transformed"`
+	ServerTools      bool               `json:"server_tools"`
+	PayloadSha256    *string            `json:"payload_sha256"`
+	PayloadBytes     *int64             `json:"payload_bytes"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+}
+
 type User struct {
 	ID           pgtype.UUID        `json:"id"`
 	PrimaryEmail string             `json:"primary_email"`

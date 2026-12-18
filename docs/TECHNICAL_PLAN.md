@@ -14527,6 +14527,32 @@ whether provider-executed tools were declared, the key's id and the payload's sh
 (`ActionViewSessions`). A manifest is kept as long as its turn (the owner's decision): sessions are
 archived, never deleted (§47.6), and the session's own events already keep the same paths and more.
 
+**As built (Step 322's first pull request, the control plane's half; no agent sends the event
+yet).** The domain is `internal/domain/decisiontrace`: `Normalize` (pi's `read`, `bash`, `edit`,
+`write`, `grep`, `find`, `ls` and Narvi's `narvi_task` read by their input; any other tool, or an
+input that does not read, is `other` with a digest of its whole input), `Key` (the decision's
+digests and the version of every unit whose kind is not public replaced by an HMAC, or dropped
+with no key; an unknown kind's version is keyed as content), `Fold` and `Manifest.Validate`. The
+key: `NARVI_TRACE_KEY`, 32 bytes base64, optional; HKDF-SHA256 derives the HMAC key and a
+16-hex-character key id, and the stored request's key will be derived under another label. The
+event is `StepManifest` (sandbox-ws), its items `TraceUnit` and `TraceAction`; `capture`, `kind`
+and `class` are strings bound by a pattern rather than enums, because a generated decoder refuses
+an enum value it does not know and a later kind must be read, never refused. A path is bounded to
+1000 bytes (a repetition bound the schemas' regular expressions can express). The session actor
+consumes the event after the gen fence (`stepmanifest.go`), validates it, keys it and writes it in
+the event's transaction (`RecordTurnStepManifest`); one that does not decode or validate is logged
+and records nothing, and the turn goes on. `turn_step_manifests` is migration 000212. The read,
+`GET /api/sessions/{sessionID}/turns/{turnID}/steps`, serves each step's delta as stored, with
+`complete` from `Fold` over its lane, the first `platform.MaxTurnStepsListed` (1000) steps, rather
+than each step's full listing: a full listing per step grows with steps times units. §46.5's
+checks are extended: `TestStepManifestsCarryNoTextButPaths` walks the event and the response as a
+turn's facts are walked, and admits text only in the two path fields, with their one pattern;
+`TestTurnFactsReachNoStepManifest` holds a turn's facts off every manifest definition;
+`traceimportban` (narvichecks) allows `internal/domain/decisiontrace` to be imported only by the
+composition root, the store, the session actor and the HTTP adapter, so a projection, a feed or
+the MCP bridge that imports it fails the build; and the actor's tests plant a command line and
+find neither it nor its wire digest in the stored row, nor anything in the session's events.
+
 ### 52.4 The stored request
 
 - **Who turns it on.** A repository's maintainer: `repo_settings.request_store_enabled`, off by

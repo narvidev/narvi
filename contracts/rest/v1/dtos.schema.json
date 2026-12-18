@@ -508,6 +508,259 @@
         }
       }
     },
+    "ListTurnStepsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "GET /api/sessions/{sessionID}/turns/{turnID}/steps (technical plan §52.3): the manifest of each model step of the turn, as the pi adapter recorded it -- what was in the step's request, unit by unit, and the decision it took, with no text. Behind the same gate as GET /api/sessions/{sessionID}: whoever may read the session may read its steps. Ordered by lane (the main lane, null, first, then each sub-task lane by id) and by index. Presence is served as each step's delta (entered and left), the way it is stored, so a turn's response grows with its units rather than with steps times units; a reader folds a lane's deltas in index order, a rebased step replacing the listing. Bounded by platform.MaxTurnStepsListed: past it the response holds the first MaxTurnStepsListed steps and truncated is true. A turn on a runtime that records no manifest (OpenCode) has no step here.",
+      "required": [
+        "steps",
+        "truncated"
+      ],
+      "properties": {
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TurnStep"
+          }
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "True when the turn has more recorded steps than platform.MaxTurnStepsListed, and the last are left out."
+        }
+      }
+    },
+    "TurnStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Technical plan §52.3: one model step's manifest (turn_step_manifests). Every digest of content it held arrived as a hex sha256 and was stored as an HMAC under the deployment's trace key, or dropped when no key was configured (keyed false).",
+      "required": [
+        "stepId",
+        "lane",
+        "index",
+        "capture",
+        "segmented",
+        "rebased",
+        "complete",
+        "entered",
+        "left",
+        "decision",
+        "keyed",
+        "keyId",
+        "responseModel",
+        "effort",
+        "stopReason",
+        "inputTransformed",
+        "serverTools",
+        "payloadSha256",
+        "payloadBytes",
+        "recordedAt"
+      ],
+      "properties": {
+        "stepId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:/@+-]{1,256}$",
+          "description": "The step's id, the key turn_step_costs uses for its cost."
+        },
+        "lane": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z0-9._:/@+-]{1,256}$",
+          "description": "The sub-task lane's id, or null for the turn's main lane."
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The step's position in its lane, from 1."
+        },
+        "capture": {
+          "type": "string",
+          "pattern": "^[a-z_]{1,32}$",
+          "description": "recorded, or missing: the runtime opened the step with no request recorded for it, and its listing is empty, never guessed. A pattern, not an enum: a reader shows a value it does not know as is."
+        },
+        "segmented": {
+          "type": "boolean",
+          "description": "Whether the request was cut into labelled spans."
+        },
+        "rebased": {
+          "type": "boolean",
+          "description": "True when entered is the step's full listing; false when entered and left are a delta against the lane's previous step."
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "Whether this step's listing can be rebuilt: false when the lane has no rebased step before it, or a step is missing since the last one. An incomplete listing is never presented as whole."
+        },
+        "entered": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TurnStepUnit"
+          },
+          "description": "The units that entered at this step, or the full listing when rebased."
+        },
+        "left": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "The ordinals of the units that left at this step."
+        },
+        "decision": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TurnStepAction"
+          },
+          "description": "The step's decision: one action per tool call, normalised, as a multiset; one respond action when the step called no tool."
+        },
+        "keyed": {
+          "type": "boolean",
+          "description": "Whether digests of content were keyed with the trace key; false means they were dropped (no key configured)."
+        },
+        "keyId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{16}$",
+          "description": "The id of the trace key the step was keyed with; null when unkeyed. Two steps keyed under different keys are never compared."
+        },
+        "responseModel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z0-9._:/@+-]{1,128}$",
+          "description": "The model that answered, as the response named it."
+        },
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z0-9._:/@+-]{1,128}$",
+          "description": "The effort the provider applied."
+        },
+        "stopReason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z0-9._:/@+-]{1,128}$",
+          "description": "Why the response stopped."
+        },
+        "inputTransformed": {
+          "type": "boolean",
+          "description": "The provider reported transforming the request's input."
+        },
+        "serverTools": {
+          "type": "boolean",
+          "description": "The request declared a tool the provider executes itself."
+        },
+        "payloadSha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The hex sha256 of the request's bytes."
+        },
+        "payloadBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The request's size in bytes."
+        },
+        "recordedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the control plane recorded the manifest."
+        }
+      }
+    },
+    "TurnStepUnit": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Technical plan §52.3: one span of a step's request with one origin. Its kind is one of runtime_prompt, narvi_instructions, tool_declarations, skill_listing, skill_body, skill_file, instruction_file, adr, file, turn_prompt, tool_result, subagent_result, assistant, thinking or background; a pattern, not an enum, so a later kind is shown as is.",
+      "required": [
+        "ordinal",
+        "kind"
+      ],
+      "properties": {
+        "ordinal": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The unit's number in its lane's listing."
+        },
+        "kind": {
+          "type": "string",
+          "pattern": "^[a-z_]{1,32}$"
+        },
+        "origin": {
+          "type": "string",
+          "pattern": "^[^\\x00-\\x1f\\x7f]{1,1000}$",
+          "description": "A path relative to its repository, a skill's name, a section's name, or a tool's name and call id; a path is kept in clear."
+        },
+        "repo": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,100}$",
+          "description": "The repository a file belongs to."
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+          "description": "A git blob or tree id, a hex sha256 of pi's or Narvi's own text, or, for content (a tool's result, a sub-agent's answer, the turn's prompt), an HMAC under the trace key; absent for content when unkeyed."
+        },
+        "partial": {
+          "type": "boolean",
+          "description": "Only part of the file was read."
+        },
+        "heuristic": {
+          "type": "boolean",
+          "description": "Recognised in a bash command by the read heuristic."
+        }
+      }
+    },
+    "TurnStepAction": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Technical plan §52.3: one tool call of a step, normalised by its class (read, search, list, edit, write, execute, delegate, other, or respond for a step with no call; a pattern, not an enum) and its target. Two decisions are the same at the exact level when their actions match in every field but heuristic, and at the class level when their classes and paths match.",
+      "required": [
+        "class"
+      ],
+      "properties": {
+        "class": {
+          "type": "string",
+          "pattern": "^[a-z_]{1,32}$"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^[^\\x00-\\x1f\\x7f]{1,1000}$",
+          "description": "The path the call named, relative to the workspace when inside it."
+        },
+        "program": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._+-]{1,64}$",
+          "description": "An executed command's program, or other."
+        },
+        "tool": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+          "description": "A sub-agent's type, or another tool's name, or other."
+        },
+        "heuristic": {
+          "type": "boolean",
+          "description": "A read recognised in a bash command."
+        },
+        "hmac": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The HMAC, under the trace key, of the call's free text (its command line, edit, content, search pattern, sub-agent prompt or other input); absent when unkeyed."
+        }
+      }
+    },
     "WSTokenResponse": {
       "type": "object",
       "additionalProperties": false,

@@ -409,6 +409,18 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 			}
 		}
 
+		// Technical plan §52.3 (stepmanifest.go): a step's manifest is
+		// consumed into turn_step_manifests, on the turn processing now, and
+		// never stored in the session's events nor relayed to a page.
+		if cmd.Type == stepManifestEventType {
+			if err := a.recordStepManifest(ctx, tx, cmd.Raw); err != nil {
+				return err
+			}
+			outcome.Persisted = true
+			outcome.AckID = peekAckID(cmd.Raw)
+			return nil
+		}
+
 		// Persist ALWAYS, for every recognized event type -- this is the
 		// append-only per-session event log §6.2's client hub will
 		// replay from, not limited to the 6 critical types. inserted (an
