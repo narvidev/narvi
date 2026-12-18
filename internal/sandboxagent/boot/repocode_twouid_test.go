@@ -54,8 +54,8 @@ func (b twoUIDBoot) chown(dir string) error {
 
 // TestTwoUID_EveryHookRunsAsTheRuntime: in every combination in which a
 // boot runs a repository's hook -- an image build's setup.sh included --
-// the hook runs with the runtime's uid and gid and the runtime's home as
-// HOME.
+// the hook runs with the runtime's uid and gid, no other group (root's
+// supplementary groups dropped), and the runtime's home as HOME.
 func TestTwoUID_EveryHookRunsAsTheRuntime(t *testing.T) {
 	for _, cell := range hookCells {
 		t.Run(cell.name, func(t *testing.T) {
@@ -65,7 +65,7 @@ func TestTwoUID_EveryHookRunsAsTheRuntime(t *testing.T) {
 			if err := bootCell(t, b.workspaceDir, cell, b.identity, b.chown); err != nil {
 				t.Fatalf("RunBoot = %v, want nil", err)
 			}
-			want := fmt.Sprintf("%d %d %s", b.runtime.UID, b.runtime.GID, b.identity.Home)
+			want := fmt.Sprintf("%d %d %d %s", b.runtime.UID, b.runtime.GID, b.runtime.GID, b.identity.Home)
 			for _, script := range cell.ran {
 				got, err := os.ReadFile(filepath.Join(repoDir, recordName(script)))
 				if err != nil {
@@ -79,10 +79,12 @@ func TestTwoUID_EveryHookRunsAsTheRuntime(t *testing.T) {
 	}
 }
 
-// probeScript tries three things only root may do -- read a root-owned
-// 0600 file, create a file in a root-owned 0700 directory, read the
-// environment of the process that spawned it -- and appends, to
-// results, "yes" or "no" for each.
+// probeScript tries three things only root, or a member of root's
+// group, may do -- read a root:root 0640 file, create a file in a
+// root:root 0770 directory, read the environment of the process that
+// spawned it -- and appends, to results, "yes" or "no" for each. The
+// group bits mean a hook that kept root's supplementary group would
+// succeed at the first two.
 func probeScript(secretFile, privateDir, results string) string {
 	try := func(label, cmd string) string {
 		return fmt.Sprintf("if %s >/dev/null 2>&1; then echo '%s yes'; else echo '%s no'; fi >> '%s'", cmd, label, label, results)
@@ -112,19 +114,24 @@ func readProbe(t *testing.T, results string) map[string]string {
 }
 
 // TestTwoUID_AHookReachesNothingOnlyRootMay: a hook a boot runs reads no
-// root-owned file, writes in no root-owned directory and does not read
-// sandbox-agent's own environment. The same script spawned with no
+// root-owned file, writes in no root-owned directory -- not even through
+// root's group -- and does not read sandbox-agent's own environment. The same script spawned with no
 // credential, as this process, does all three, so each probe is live on
 // this machine.
 func TestTwoUID_AHookReachesNothingOnlyRootMay(t *testing.T) {
 	b := newTwoUIDBoot(t)
 	private := twouid.Dir(t)
-	if err := os.Chmod(private, 0o700); err != nil {
+	secretFile := filepath.Join(twouid.Dir(t), "credential")
+	if err := os.WriteFile(secretFile, []byte("root only"), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	secretFile := filepath.Join(twouid.Dir(t), "credential")
-	if err := os.WriteFile(secretFile, []byte("root only"), 0o600); err != nil {
-		t.Fatal(err)
+	for path, mode := range map[string]os.FileMode{private: 0o770, secretFile: 0o640} {
+		if err := os.Lchown(path, 0, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
 	}
 	results := filepath.Join(twouid.Dir(t), "results")
 	repoDir := filepath.Join(b.workspaceDir, "repo")

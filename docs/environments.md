@@ -15,7 +15,7 @@ Both are optional, closed-vocabulary hook names (`internal/domain/sandboxboot.Ho
 
 Every hook (`setup.sh`, `start.sh` and the optional `sync.sh` below) runs as the sandbox's agent runtime user, never as root, in every boot mode, an image build included: the same user as the agent itself and as the commands a `.narvi/services.yml` declares (`docs/TECHNICAL_PLAN.md` §6.4, §30.5). In practice:
 
-- A hook can write its own repository, the rest of the workspace's repositories, and its home directory (`$HOME`), where package managers keep their caches. Installing into a project directory or a virtual environment works: `npm ci`, `pnpm install`, `pip install` into a venv, `cargo build`, `go build`, code generation.
+- A hook can write its own repository and its home directory (`$HOME`), where package managers keep their caches. Installing into a project directory or a virtual environment works: `npm ci`, `pnpm install`, `pip install` into a venv, `cargo build`, `go build`, code generation.
 - A hook cannot install system packages, write under `/usr/local` or `/etc`, bind a port below 1024, or start a service that needs root. System packages and system services belong in the sandbox's base image, not in a hook.
 - A hook cannot reach Docker, even in a session that asks for it: the Docker daemon's socket is not the runtime user's. Docker for a session's own code is designed separately.
 - Whatever a hook leaves running, a `start.sh`'s background services for instance, keeps running as that same user.

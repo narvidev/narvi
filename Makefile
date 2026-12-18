@@ -41,14 +41,14 @@ test:
 # test-two-uid runs the tests that need two users (TestTwoUID_*,
 # internal/sandboxagent/twouid): this process as root, as sandbox-agent
 # runs in production, and the agent runtime as another uid (technical
-# plan §30.5). Each package in TWO_UID_PACKAGES is compiled as the
-# invoking user into TWO_UID_BIN_DIR, a directory every user can enter,
-# and its TestTwoUID_ tests run as root through sudo, with
-# NARVI_TEST_REQUIRE_TWO_UIDS=1 so a test that cannot get two users fails
-# instead of skipping. The target fails unless each package passed at
+# plan §30.5). Each package in TWO_UID_PACKAGES is compiled, with the
+# integration build tag, as the invoking user into TWO_UID_BIN_DIR, a
+# directory every user can enter, and its TestTwoUID_ tests run as root
+# through sudo, with NARVI_TEST_REQUIRE_TWO_UIDS=1 so a test that cannot
+# get two users fails instead of skipping. The target fails unless each package passed at
 # least one TestTwoUID_ test and failed or skipped none. CI's checks job
 # runs it on Linux; a package with such tests adds itself to the list.
-TWO_UID_PACKAGES := ./internal/sandboxagent/boot
+TWO_UID_PACKAGES := ./internal/sandboxagent/boot ./cmd/sandbox-agent
 TWO_UID_BIN_DIR ?= /tmp/narvi-two-uid
 
 test-two-uid:
@@ -56,7 +56,7 @@ test-two-uid:
 	mkdir -p "$(TWO_UID_BIN_DIR)/root-home"; chmod 0755 "$(TWO_UID_BIN_DIR)"; \
 	for pkg in $(TWO_UID_PACKAGES); do \
 		bin="$(TWO_UID_BIN_DIR)/$$(echo "$$pkg" | tr '/.' '__').test"; \
-		go test -c -race -o "$$bin" "$$pkg"; \
+		go test -c -race -tags=integration -o "$$bin" "$$pkg"; \
 		chmod 0755 "$$bin"; \
 		status=0; \
 		( cd "$$pkg" && sudo env NARVI_TEST_REQUIRE_TWO_UIDS=1 HOME="$(TWO_UID_BIN_DIR)/root-home" PATH="$$PATH" \

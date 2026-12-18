@@ -54,12 +54,12 @@ var hookCells = []hookCell{
 func recordName(script string) string { return script + ".record" }
 
 // writeRecordingHooks writes cell's scripts into repoDir. Each records
-// "<uid> <gid> <HOME>" into recordName(script); the repo image's setup.sh
-// fails its first attempt, so the record is its retry's.
+// "<uid> <gid> <groups> <HOME>" into recordName(script); the repo image's
+// setup.sh fails its first attempt, so the record is its retry's.
 func writeRecordingHooks(t *testing.T, repoDir string, cell hookCell) {
 	t.Helper()
 	for _, script := range cell.scripts {
-		record := `printf '%s %s %s' "$(id -u)" "$(id -g)" "$HOME" > ` + recordName(script)
+		record := `printf '%s %s %s %s' "$(id -u)" "$(id -g)" "$(id -G)" "$HOME" > ` + recordName(script)
 		body := record
 		if cell.mode == sandboxboot.BootModeRepoImage && script == "setup.sh" {
 			body = "if [ -f setup.first ]; then " + record + "; else touch setup.first; exit 1; fi"
@@ -136,8 +136,9 @@ func TestRunBoot_EveryHookRunsWithTheRuntimesCredential(t *testing.T) {
 	}
 }
 
-// TestRunBoot_RefusesRepositoryCodeWithoutAnIdentity: with no credential
-// or no home to run it under, no repository code runs -- neither a hook
+// TestRunBoot_RefusesRepositoryCodeWithoutAnIdentity: with no credential,
+// a credential naming uid or gid 0, or no home to run it under, no
+// repository code runs -- neither a hook
 // nor a service -- and the boot says why; with no repository, nothing is
 // asked of the identity.
 func TestRunBoot_RefusesRepositoryCodeWithoutAnIdentity(t *testing.T) {
@@ -147,6 +148,8 @@ func TestRunBoot_RefusesRepositoryCodeWithoutAnIdentity(t *testing.T) {
 	}{
 		{name: "no credential", identity: boot.RepoCodeIdentity{Home: "/home"}},
 		{name: "no home", identity: boot.RepoCodeIdentity{Credential: testIdentity().Credential}},
+		{name: "uid 0", identity: boot.RepoCodeIdentity{Credential: &syscall.Credential{Uid: 0, Gid: 4242}, Home: "/home"}},
+		{name: "gid 0", identity: boot.RepoCodeIdentity{Credential: &syscall.Credential{Uid: 4242, Gid: 0}, Home: "/home"}},
 		{name: "neither"},
 	}
 	for _, tc := range cases {

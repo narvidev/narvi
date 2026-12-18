@@ -547,9 +547,13 @@ func hookScriptPresent(scriptPath string) (bool, error) {
 // secrets of §27.1, the runtime's home as HOME), the same for every hook
 // of the boot, whatever its mode, and the same as a services.yml
 // command's. Every hook spawn goes through here, the setup-rerun
-// ladder's included, so none can run as this process.
+// ladder's included, and one with no credential is refused rather than
+// run as this process.
 func runHook(ctx context.Context, sup *supervisor.Supervisor, scriptPath, dir string, as hookRunAs, hookTimeout, stopGrace time.Duration) (*outputTail, error) {
 	tail := newOutputTail()
+	if as.cred == nil {
+		return tail, fmt.Errorf("spawn %s: %w", scriptPath, ErrNoRepoCodeIdentity)
+	}
 
 	proc, err := sup.Spawn(supervisor.Spec{
 		Path:       scriptPath,

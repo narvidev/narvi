@@ -33,14 +33,17 @@ type RepoCodeIdentity struct {
 	CacheDirs  []string
 }
 
-// ErrNoRepoCodeIdentity is what RunBoot and RunHooks return when asked to
-// run repository code with no credential or no home to run it under.
+// ErrNoRepoCodeIdentity is what RunBoot, RunHooks and every hook spawn
+// return when asked to run repository code with no credential, a
+// credential naming uid or gid 0, or no home to run it under.
 var ErrNoRepoCodeIdentity = errors.New("boot: no runtime identity to run repository code under")
 
 // validate reports ErrNoRepoCodeIdentity for an identity with no
-// credential or no home.
+// credential, a credential naming uid or gid 0, or no home. boot.Load
+// already refuses a runtime uid or gid of 0; this holds the line at the
+// spawn's own door too.
 func (id RepoCodeIdentity) validate() error {
-	if id.Credential == nil || id.Home == "" {
+	if id.Credential == nil || id.Credential.Uid == 0 || id.Credential.Gid == 0 || id.Home == "" {
 		return ErrNoRepoCodeIdentity
 	}
 	return nil
