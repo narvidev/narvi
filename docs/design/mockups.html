@@ -242,7 +242,7 @@
 
   /* rail */
   .rail{border-left:1px solid var(--line);background:var(--ground);padding:14px;display:flex;flex-direction:column;gap:16px;overflow-y:auto}
-  .rail h3{font-family:var(--mono);font-size:var(--text-label);letter-spacing:.12em;text-transform:uppercase;
+  .rail h3,.railcase h3{font-family:var(--mono);font-size:var(--text-label);letter-spacing:.12em;text-transform:uppercase;
            color:var(--muted);margin:0 0 8px;display:flex;align-items:center;gap:6px}
   .kv{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:var(--text-body)}
   .kv dt{color:var(--muted);font-family:var(--mono);font-size:var(--text-label);padding-top:1px}
@@ -784,6 +784,40 @@
   .svcol{border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--ground)}
   .svcol>.frag{padding:12px 18px 14px;background:var(--surface);display:flex;flex-direction:column;gap:10px}
   .svcol>.dialog{margin:14px 18px;border-color:var(--faint)}
+  /* the second frame (decision 75): one session's story at a time, picked above the frame */
+  #v-session:not([data-story="question"]) .sv[data-story="question"],#v-session[data-story="question"] .sv[data-story="live"]{display:none}
+  /* a turn's request (decision 73): the words as recorded, a lane chip, an act, an automation, a system line */
+  .rq-text{margin:0;font-size:var(--text-body);white-space:pre-wrap;overflow-wrap:anywhere}
+  .rq-act{margin:0;font-size:var(--text-body);color:var(--muted)}
+  .who .srctag,.fl .srctag,.sysline .srctag{padding:0 6px}
+  .who b.none{color:var(--muted);font-weight:600}
+  .avatar.auto{border-radius:5px}
+  .rq-cut{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line);
+          font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .rq-cut .btn{padding:1px 9px;font-size:var(--text-label)}
+  .sysline{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;margin:0;padding:2px;font-size:var(--text-body);color:var(--muted)}
+  .sysline time{font-family:var(--mono);font-size:var(--text-label);white-space:nowrap}
+  /* a question waiting on a person (decision 74): a state card under the agent's last message, its options filling the reply */
+  .qcard{display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-width:0}
+  .qcard.open{box-shadow:inset 3px 0 0 var(--warn)}
+  .sturn .qcard{background:var(--ground)}
+  .qx{margin:0;font-size:var(--text-body);white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%}
+  .optrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%}
+  .opt{padding:4px 11px;white-space:normal;text-align:left;overflow-wrap:anywhere;max-width:100%}
+  .optlist{margin:0;padding-left:18px;font-size:var(--text-body);color:var(--muted)}
+  .qwhen{margin:0;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .failcard .noresume{margin:8px 0 0}
+  /* linked sessions (decision 78): what the link is, the other session as a link, how its last turn ended */
+  .links{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+  .links li{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0}
+  .lk-kind,.lk-meta{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .links a{color:var(--accent);font-weight:600;text-decoration:none;font-size:var(--text-body);overflow-wrap:anywhere}
+  .links a.untitled{color:var(--muted)}
+  .links a:hover{text-decoration:underline 2px var(--spark-core);text-underline-offset:3px}
+  .links a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .svcol>.railcase{width:min(272px,100%);padding:14px;display:flex;flex-direction:column;gap:8px}
+  .railcase h3{margin:0}
+  .svcol>.composer{border-top:none}
 </style>
 
 <!-- The logo's gradients, from the brand kit's transparent-light and transparent-dark horizontal logos
@@ -989,6 +1023,7 @@
 
     <!-- ================= VIEW 0 : INBOX (HOME) ================= -->
     <div class="view on" id="v-inbox">
+    <div class="specnote">its second family, a question waiting for an answer, specified in §16.1 and §49.2 (Steps 305 and 311) and drawn by Step 309, not built · the web lists four families until Step 311 ships</div>
     <div class="app one">
       <section class="main">
         <div class="anav">
@@ -1029,6 +1064,21 @@
                 <span class="qage stale" title="Older than the staleness threshold">3 d — stale</span>
                 <button class="btn">Merge</button>
                 <span class="qwhy">yours via CODEOWNERS · docs/**</span>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="qhead"><h4>Waiting for your answer <span class="mk" title="Decision 79">79</span></h4>
+              <span class="qcount">1 · agents waiting on your answer</span></div>
+            <div class="qrows">
+              <div class="qrow">
+                <span class="qkind">question</span>
+                <span class="qt">Split the outbox worker's retry queue</span>
+                <span class="chip warn"><span class="dot"></span>awaiting · answer</span>
+                <span class="qage">25 min</span>
+                <a href="#" onclick="return false" class="btn" style="text-decoration:none">Open session →</a>
+                <span class="qwhy">An agent asked a question in this session and waits: Open session shows it, and a message there from whoever may write in the session answers it.</span>
               </div>
             </div>
           </div>
@@ -1196,19 +1246,23 @@
     </div>
 
     <!-- ================= VIEW 1 : SESSION ================= -->
-    <div class="view" id="v-session" data-frame="1440">
-    <div class="specnote">specified in §12.2 item 1 as Phase 28 amends it (Steps 313 to 316, with Steps 317 and 319 for the sidebar's chips), not built · drawn ahead of the code from its routes and wording · the web shows the session as decision 4 did until Steps 314 and 315 ship</div>
+    <div class="view" id="v-session" data-frame="1440" data-story="live">
+    <div class="specnote">specified in §12.2 item 1 as Phase 28 amends it (Steps 313 to 316, with Steps 317 and 319 for the sidebar's chips), and in §49 for each turn's request, a question waiting on a person and the linked sessions (Steps 309 to 312), not built · drawn ahead of the code from its routes and wording · the web shows the session as decision 4 did until Steps 314 and 315 ship, and no request, question or link until Steps 310 to 312 do</div>
     <div class="svbar">
       <span>window</span>
       <span class="themeseg" role="group" aria-label="Window width">
         <button type="button" data-frame="1440" aria-pressed="true">1440 px</button><button type="button" data-frame="1280" aria-pressed="false">1280 px</button><button type="button" data-frame="390" aria-pressed="false">390 px</button>
       </span>
       <span class="mk" title="Decision 70">70</span>
+      <span class="themeseg" role="group" aria-label="Session shown">
+        <button type="button" data-story="live" aria-pressed="true">A turn running</button><button type="button" data-story="question" aria-pressed="false">A question open</button>
+      </span>
+      <span class="mk" title="Decision 75">75</span>
       <span>read by Ana Ruiz, a member, who started this session</span>
     </div>
 
     <div class="svdev">
-    <div class="sv" data-read="summary">
+    <div class="sv" data-story="live" data-read="summary">
       <nav class="sidebar" aria-label="Sessions">
         <div class="side-head">
           <button class="newbtn" disabled title="Not available yet">New session</button>
@@ -1310,8 +1364,8 @@
           <article class="card sturn">
             <header class="th"><b>Turn 3</b><time>14:31</time><span class="chip run"><span class="dot"></span>running</span><span class="spacer"></span><span class="cost">$0.21 so far</span></header>
             <div class="card usermsg">
-              <div class="who"><span class="avatar">AR</span><b>Ana Ruiz</b><time>14:31</time></div>
-              CI flagged a data race in sweep_test.go. Fix it and push.
+              <div class="who"><span class="avatar">AR</span><b>Ana Ruiz</b><time>14:31</time><span style="margin-left:auto"><span class="mk" title="Decision 73">73</span></span></div>
+              <p class="rq-text">CI flagged a data race in sweep_test.go. Fix it and push.</p>
             </div>
             <ol class="slines">
               <li><span class="st done" aria-label="done">✓</span><span class="sx">The race is on the fake clock both sweeps share.</span><button class="fold" data-anchor="tl-t3-s1">4 calls →</button></li>
@@ -1474,8 +1528,10 @@
           </dl>
         </div>
         <div>
-          <h3>Linked sessions</h3>
-          <p class="notav">Step 309 draws this block here, from Step 308's route (§49.3).</p>
+          <h3>Linked sessions <span class="mk" title="Decision 78">78</span></h3>
+          <ul class="links">
+            <li><span class="lk-kind">Review of the pull request this session opened</span><a href="#" onclick="return false">Review: backoff on the recovery sweep</a><span class="lk-meta">last turn completed · via <span class="nw">PR #1204</span></span></li>
+          </ul>
         </div>
         <details>
           <summary><span class="rh">Sandbox</span><span class="chip ok"><span class="dot"></span>ready</span>gen 3 · seen 2 s ago <span class="mk" title="Decision 6">6</span><span class="mk" title="Decision 2">2</span></summary>
@@ -1516,11 +1572,300 @@
         </div>
       </aside>
     </div>
+    <div class="sv" data-story="question" data-read="summary">
+      <nav class="sidebar" aria-label="Sessions">
+        <div class="side-head">
+          <button class="newbtn" disabled title="Not available yet">New session</button>
+        </div>
+        <div class="side-label">Sessions <span class="mk" title="Decision 1">1</span>
+          <span class="sel" style="margin-left:auto;padding:1px 8px;font-size:var(--text-label);font-weight:400;text-transform:none;letter-spacing:0"
+                title="My sessions (created or joined) · All sessions">My sessions ▾</span>
+        </div>
+        <div class="sess active">
+          <span class="t">Test plan approval end to end</span>
+          <span class="m"><span class="mg"><span class="chip warn"><span class="dot"></span>awaiting · answer</span><span>6 min</span></span>
+            <span class="mg"><span class="srcicon" title="Started from Slack"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.3 3.8c0-.83.67-1.5 1.5-1.5h6.4c.83 0 1.5.67 1.5 1.5v4.4c0 .83-.67 1.5-1.5 1.5H6l-2.4 2.1v-2.1H3.8c-.83 0-1.5-.67-1.5-1.5V3.8Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg></span>acme/narvi</span></span>
+        </div>
+        <div class="sess">
+          <span class="t">Add retry with backoff to scheduler sweep</span>
+          <span class="m"><span class="mg"><span class="chip run"><span class="dot"></span>running</span><span>2 min</span></span>
+            <span class="mg"><span class="srcicon" title="Started from the web app"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="5.6" stroke="currentColor" stroke-width="1.2"/><path d="M1.6 7h10.8M7 1.4c1.8 1.8 1.8 9.4 0 11.2M7 1.4c-1.8 1.8-1.8 9.4 0 11.2" stroke="currentColor" stroke-width="1.1"/></svg></span>acme/narvi</span></span>
+        </div>
+        <div class="sess">
+          <span class="t">Investigate slow boot on payroll monorepo</span>
+          <span class="m"><span class="mg"><span class="chip warn"><span class="dot"></span>queued</span><span>1 min</span></span>
+            <span class="mg"><span class="srcicon" title="Started from Slack"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.3 3.8c0-.83.67-1.5 1.5-1.5h6.4c.83 0 1.5.67 1.5 1.5v4.4c0 .83-.67 1.5-1.5 1.5H6l-2.4 2.1v-2.1H3.8c-.83 0-1.5-.67-1.5-1.5V3.8Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg></span>acme/payroll</span></span>
+          <div class="boot-mini" role="progressbar" aria-label="Sandbox boot" title="Sandbox boot: stage 2 of 4" aria-valuenow="2" aria-valuemin="0" aria-valuemax="4"><i style="width:50%"></i></div>
+        </div>
+        <div class="sess">
+          <span class="t">Bump pgx to v5.6 across services</span>
+          <span class="m"><span class="mg"><span class="chip ok"><span class="dot"></span>completed</span><span>1 d</span></span>
+            <span class="mg"><span class="srcicon" title="Started from Linear"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><rect x="1.8" y="2.4" width="10.4" height="9.2" rx="1.4" stroke="currentColor" stroke-width="1.1"/><path d="M4 5.8h6M4 8.2h3.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg></span>acme/narvi</span></span>
+        </div>
+        <div class="sess">
+          <span class="t">Refactor webhook dedupe claims</span>
+          <span class="m"><span class="mg"><span class="chip neutral"><span class="dot"></span>cancelled</span><span>1 h</span></span>
+            <span class="mg"><span class="srcicon" title="Started from GitHub"><svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></span>acme/narvi</span></span>
+        </div>
+        <div class="sess">
+          <span class="t">Add e2e coverage for plan mode</span>
+          <span class="m"><span class="mg"><span class="chip crit"><span class="dot"></span>failed · timeout</span><span>3 h</span></span>
+            <span class="mg"><span class="srcicon" title="Started from the web app"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="5.6" stroke="currentColor" stroke-width="1.2"/><path d="M1.6 7h10.8M7 1.4c1.8 1.8 1.8 9.4 0 11.2M7 1.4c-1.8 1.8-1.8 9.4 0 11.2" stroke="currentColor" stroke-width="1.1"/></svg></span>acme/narvi</span></span>
+        </div>
+      </nav>
+
+      <section class="sv-main" aria-label="Session">
+        <header class="sess-head">
+          <span class="title">Test plan approval end to end</span>
+          <span class="chip warn"><span class="dot"></span>awaiting · answer</span><span class="mk" title="Decision 77">77</span>
+          <span class="spacer"></span>
+          <span class="presence" title="Ana Ruiz"><span class="avatar">AR</span>1 watching</span>
+          <div class="sh-meta">
+            <span class="repo">acme/narvi · agent/plan-e2e</span>
+            <span class="srctag" title="Started from Slack">
+              <svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.3 3.8c0-.83.67-1.5 1.5-1.5h6.4c.83 0 1.5.67 1.5 1.5v4.4c0 .83-.67 1.5-1.5 1.5H6l-2.4 2.1v-2.1H3.8c-.83 0-1.5-.67-1.5-1.5V3.8Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>
+              slack<span class="mk" title="Decision 31" style="margin-left:2px">31</span>
+            </span>
+            <span class="cost">$0.97</span>
+            <span class="mk" title="Decision 71">71</span>
+          </div>
+        </header>
+
+        <section class="spanel" aria-label="Where the session stands">
+          <div class="sp">
+            <div class="sp-what">
+              <span class="overline warn"><span class="smark" aria-hidden="true">✎</span>Waiting for your answer</span>
+              <p class="sp-fact">The agent asked a question</p>
+              <span class="sp-when">since <span class="nw">14:52:10</span> · <span class="nw">6 min</span> ago</span>
+            </div>
+            <div class="sp-next">
+              <p>Your next message answers it; an option only fills the message, and nothing is sent until you send it.</p>
+              <span class="sp-who">Who may answer: you, who started it, members who joined it, maintainers and admins</span>
+              <div class="btnrow"><button class="btn" data-anchor="q-tl-ask">Go to the question</button><span class="mk" title="Decision 75">75</span></div>
+            </div>
+          </div>
+        </section>
+
+        <div class="svswitch">
+          <span class="themeseg" role="group" aria-label="Reading">
+            <button type="button" data-read="summary" aria-pressed="true">Summary</button><button type="button" data-read="timeline" aria-pressed="false">Timeline</button><button type="button" class="det" data-read="details" aria-pressed="false">Details</button>
+          </span>
+          <span class="mk" title="Decision 69">69</span>
+        </div>
+
+        <div class="r-sum" aria-label="Summary">
+          <section class="card stand">
+            <div>
+              <h4 class="lbl">For you</h4>
+              <div class="fy">
+                <span>Answer the agent's question</span>
+                <button class="btn" data-anchor="q-tl-ask">Go to the question</button>
+                <span class="why">your next message in this session answers it <span class="mk" title="Decision 75">75</span></span>
+              </div>
+            </div>
+            <div>
+              <h4 class="lbl">Results</h4>
+              <p class="sline">Nothing delivered yet: no pull request, no artifact</p>
+            </div>
+            <div>
+              <h4 class="lbl">Cost</h4>
+              <p class="sline"><span class="nw">$0.97</span> this session · <span class="nw">$0.29</span> in turn 3</p>
+            </div>
+          </section>
+
+          <article class="card sturn">
+            <header class="th"><b>Turn 3</b><time>14:20</time><span class="chip ok"><span class="dot"></span>completed</span><span class="spacer"></span><span class="cost">$0.29</span></header>
+            <div class="card usermsg">
+              <div class="who"><span class="avatar">AR</span><b>Ana Ruiz</b><time>14:20</time><span style="margin-left:auto"><span class="mk" title="Decision 73">73</span></span></div>
+              <p class="rq-text">Resume &mdash; continue exactly where the previous turn left off.</p>
+            </div>
+            <ol class="slines">
+              <li><span class="st done" aria-label="done">✓</span><span class="sx">Picked up the reject test where turn 2 stopped.</span><button class="fold" data-anchor="q-tl-t3-s1">6 calls →</button></li>
+              <li><span class="st done" aria-label="done">✓</span><span class="sx">Rejecting plan v1 leaves the session awaiting a new plan, and no build turn starts.</span><button class="fold" data-anchor="q-tl-t3-s2">4 calls →</button></li>
+            </ol>
+            <p class="reply">The reject test is in place: rejecting plan v1 leaves the session awaiting a new plan, and no build turn starts. The suite passes.</p>
+            <section class="card qcard open" aria-label="A question waiting for an answer">
+              <span class="overline warn"><span class="smark" aria-hidden="true">✎</span>Waiting for your answer</span>
+              <p class="qx">Should the reject test also assert that the agent drafts plan v2 after the rejection, or only that no build turn starts?</p>
+              <div class="optrow"><button class="btn opt">Assert both</button><button class="btn opt">Only that no build turn starts</button><button class="btn opt">Leave the reject test out for now</button><span class="mk" title="Decision 74">74</span></div>
+              <span class="qwhen">asked <span class="nw">14:52</span> · an option fills your message and sends nothing</span>
+            </section>
+            <footer class="tf"><button class="fold" data-anchor="q-tl-t3-s1 q-tl-t3-s2">Show the 10 calls of turn 3 →</button><span class="spacer"></span><span>anthropic/claude-sonnet-5 · medium</span></footer>
+          </article>
+
+          <article class="card sturn">
+            <header class="th"><b>Turn 2</b><time>13:41</time><span class="chip crit"><span class="dot"></span>failed · timeout</span><span class="spacer"></span><span class="cost">$0.38</span></header>
+            <p class="fl"><b>Ana Ruiz</b> · Also cover the reject path.</p>
+            <p class="fl">Ran out of time at <span class="nw">14:11:40</span> · no Resume while the question is open</p>
+            <details>
+              <summary class="fold">Open turn 2</summary>
+              <ol class="slines">
+                <li><span class="st done" aria-label="done">✓</span><span class="sx">Drafted reject_plan.spec.ts beside the approve test.</span><button class="fold" data-anchor="q-tl-t2">7 calls →</button></li>
+                <li><span class="st fail" aria-label="failed">✕</span><span class="sx">Ran out of time waiting on the suite.</span><button class="fold" data-anchor="q-tl-t2-fail">failure →</button></li>
+              </ol>
+              <footer class="tf"><span class="spacer"></span><span>anthropic/claude-sonnet-5 · medium</span></footer>
+            </details>
+          </article>
+
+          <article class="card sturn">
+            <header class="th"><b>Turn 1</b><time>13:10</time><span class="chip ok"><span class="dot"></span>completed</span><span class="spacer"></span><span class="cost">$0.30</span></header>
+            <p class="fl"><b>Ana Ruiz</b> <span class="srctag" title="Came in from Slack"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.3 3.8c0-.83.67-1.5 1.5-1.5h6.4c.83 0 1.5.67 1.5 1.5v4.4c0 .83-.67 1.5-1.5 1.5H6l-2.4 2.1v-2.1H3.8c-.83 0-1.5-.67-1.5-1.5V3.8Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>slack</span> · The plan-mode e2e suite never approves a plan.</p>
+            <p class="fl"><b>Agent</b> · Added approve_plan.spec.ts: it approves plan v1 and waits for the build turn to start. The suite passes.</p>
+            <details>
+              <summary class="fold">Open turn 1</summary>
+              <ol class="slines">
+                <li><span class="st done" aria-label="done">✓</span><span class="sx">Added approve_plan.spec.ts and ran the suite.</span><button class="fold" data-anchor="q-tl-t1">8 calls →</button></li>
+              </ol>
+              <footer class="tf"><span class="spacer"></span><span>anthropic/claude-sonnet-5 · medium</span></footer>
+            </details>
+          </article>
+        </div>
+
+        <div class="timeline r-tl" aria-label="Timeline">
+          <button class="fold back">← Back to the summary</button>
+          <header class="th"><b>Turn 1</b><time>13:10</time><span class="chip ok"><span class="dot"></span>completed</span><span class="spacer"></span><span class="cost">$0.30</span></header>
+          <div class="card usermsg">
+            <div class="who"><span class="avatar">AR</span><b>Ana Ruiz</b><span class="srctag" title="Came in from Slack"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.3 3.8c0-.83.67-1.5 1.5-1.5h6.4c.83 0 1.5.67 1.5 1.5v4.4c0 .83-.67 1.5-1.5 1.5H6l-2.4 2.1v-2.1H3.8c-.83 0-1.5-.67-1.5-1.5V3.8Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>slack</span><time>13:10</time>
+              <span style="margin-left:auto"><span class="mk" title="Decision 73">73</span></span></div>
+            <p class="rq-text">The plan-mode e2e suite never approves a plan. Add a test that approves one and checks that the build turn starts.</p>
+          </div>
+          <div class="turnline">pi 1.8.0 · anthropic/claude-sonnet-5 · medium</div>
+          <details class="card" id="q-tl-t1" tabindex="-1">
+            <summary class="fold">Agent · Added approve_plan.spec.ts · 8 calls</summary>
+            <div class="steps">
+              <div class="tool"><span class="st done">✓</span>Read web/e2e/plan_mode.spec.ts<span class="dur">0.3s</span></div>
+              <div class="tool"><span class="st done">✓</span>Edit web/e2e/approve_plan.spec.ts<span class="dur">1.6s</span></div>
+              <div class="tool"><span class="st done">✓</span>Bash npm run e2e -- approve_plan · PASS<span class="dur">48.2s</span></div>
+              <div class="step-sum">step 1 · 8 calls · 9.6k tokens · $0.30</div>
+            </div>
+            <p style="margin:8px 0 0">Added approve_plan.spec.ts: it approves plan v1 and waits for the build turn to start. The suite passes.</p>
+          </details>
+
+          <header class="th"><b>Turn 2</b><time>13:41</time><span class="chip crit"><span class="dot"></span>failed · timeout</span><span class="spacer"></span><span class="cost">$0.38</span></header>
+          <div class="card usermsg">
+            <div class="who"><span class="avatar">AR</span><b>Ana Ruiz</b><time>13:41</time></div>
+            <p class="rq-text">Also cover the reject path.</p>
+          </div>
+          <div class="turnline">pi 1.8.0 · anthropic/claude-sonnet-5 · medium</div>
+          <details class="card" id="q-tl-t2" tabindex="-1">
+            <summary class="fold">Agent · Drafted reject_plan.spec.ts · 7 calls</summary>
+            <div class="steps">
+              <div class="tool"><span class="st done">✓</span>Edit web/e2e/reject_plan.spec.ts<span class="dur">1.9s</span></div>
+              <div class="tool"><span class="st done">✓</span>Bash npm run e2e -- reject_plan<span class="dur">no result</span></div>
+              <div class="step-sum">step 1 · 7 calls · 11.0k tokens · $0.38</div>
+            </div>
+          </details>
+          <div class="card failcard" id="q-tl-t2-fail" tabindex="-1">
+            <div class="fh"><span class="overline crit"><span class="smark" aria-hidden="true">✕</span>turn failed</span><b>Turn 2 ran out of time</b></div>
+            <p>Your conversation and branch are intact.</p>
+            <div class="btnrow"><span class="reason">reason: timeout</span><span class="mk" title="Decision 75">75</span></div>
+            <p class="noresume">No Resume while the agent's question is open: a Resume sends its fixed line, which would answer it. Answer the question, or wait until it closes.</p>
+          </div>
+
+          <header class="th"><b>Turn 3</b><time>14:20</time><span class="chip ok"><span class="dot"></span>completed</span><span class="spacer"></span><span class="cost">$0.29</span></header>
+          <div class="card usermsg">
+            <div class="who"><span class="avatar">AR</span><b>Ana Ruiz</b><time>14:20</time></div>
+            <p class="rq-text">Resume &mdash; continue exactly where the previous turn left off.</p>
+          </div>
+          <div class="turnline">pi 1.8.0 · anthropic/claude-sonnet-5 · medium</div>
+          <div class="card">
+            <div class="who"><span class="avatar b">A</span><b>Agent</b><time>14:20</time></div>
+            <div class="steps">
+              <details id="q-tl-t3-s1" tabindex="-1">
+                <summary class="fold">Step 1 · 6 calls · Picked up the reject test where turn 2 stopped.</summary>
+                <div class="tool"><span class="st done">✓</span>Read web/e2e/reject_plan.spec.ts<span class="dur">0.2s</span></div>
+                <div class="tool"><span class="st done">✓</span>Bash npm run e2e -- reject_plan · FAIL<span class="dur">51.0s</span></div>
+                <div class="step-sum">step 1 · 6 calls · 7.4k tokens · $0.17</div>
+              </details>
+              <details id="q-tl-t3-s2" tabindex="-1">
+                <summary class="fold">Step 2 · 4 calls · Rejecting plan v1 leaves the session awaiting a new plan, and no build turn starts.</summary>
+                <div class="tool"><span class="st done">✓</span>Edit web/e2e/reject_plan.spec.ts<span class="dur">1.1s</span></div>
+                <div class="tool"><span class="st done">✓</span>Bash npm run e2e · PASS<span class="dur">96.4s</span></div>
+                <div class="step-sum">step 2 · 4 calls · 5.2k tokens · $0.12</div>
+              </details>
+            </div>
+            <p style="margin:8px 0 0">The reject test is in place: rejecting plan v1 leaves the session awaiting a new plan, and no build turn starts. The suite passes.</p>
+          </div>
+          <section class="card qcard open" id="q-tl-ask" tabindex="-1" aria-label="A question waiting for an answer">
+            <span class="overline warn"><span class="smark" aria-hidden="true">✎</span>Waiting for your answer</span>
+            <p class="qx">Should the reject test also assert that the agent drafts plan v2 after the rejection, or only that no build turn starts?</p>
+            <div class="optrow"><button class="btn opt">Assert both</button><button class="btn opt">Only that no build turn starts</button><button class="btn opt">Leave the reject test out for now</button><span class="mk" title="Decision 74">74</span></div>
+            <span class="qwhen">asked <span class="nw">14:52</span> · an option fills your message and sends nothing</span>
+          </section>
+        </div>
+
+        <div class="composer">
+          <p class="cstat">A question is open: what you send answers it <span class="mk" title="Decision 76">76</span></p>
+          <textarea aria-label="Answer" placeholder="Answer…"></textarea>
+          <div class="comp-row">
+            <span class="sel" title="On a pi session the list adds the models added in Settings and active, each marked &quot;added in Settings&quot;, at the efforts its probe kept; never on an OpenCode session">Claude Sonnet 5 ▾</span>
+            <span class="sel">Effort · medium ▾</span>
+            <label class="toggle"><span class="tk"></span>Plan mode</label>
+            <button class="btn" aria-label="Attach a file">Attach</button>
+            <span class="spacer" style="flex:1"></span>
+            <button class="btn dis" disabled title="Write a message first">Send</button>
+          </div>
+        </div>
+      </section>
+
+      <aside class="rail" aria-label="Session details">
+        <div>
+          <h3>Result</h3>
+          <p class="rnote">Nothing delivered yet</p>
+        </div>
+        <div>
+          <h3>Cost</h3>
+          <dl class="kv">
+            <dt>last turn</dt><dd>$0.29</dd>
+            <dt>session</dt><dd>$0.97</dd>
+            <dt>tokens</dt><dd>33.2k in · 9.1k out</dd>
+          </dl>
+        </div>
+        <div>
+          <h3>Plan</h3>
+          <p class="rnote">No plan in this session</p>
+        </div>
+        <div>
+          <h3>Turns</h3>
+          <dl class="kv">
+            <dt>turns</dt><dd>3 · none open</dd>
+            <dt>last</dt><dd>pi 1.8.0</dd>
+            <dt>model</dt><dd>claude-sonnet-5 · medium</dd>
+          </dl>
+        </div>
+        <div>
+          <h3>Linked sessions <span class="mk" title="Decision 78">78</span></h3>
+          <p class="rnote">No linked session</p>
+        </div>
+        <details>
+          <summary><span class="rh">Sandbox</span><span class="chip ok"><span class="dot"></span>ready</span>gen 2 · seen 3 s ago</summary>
+          <dl class="kv" style="margin-top:8px">
+            <dt>status</dt><dd>ready</dd>
+            <dt>gen</dt><dd>2</dd>
+            <dt>last seen</dt><dd>3 s ago</dd>
+            <dt>runtime</dt><dd>pi</dd>
+            <dt>agent</dt><dd>dev · img unknown</dd>
+            <dt>trace</dt><dd>cor_2bq7c4e</dd>
+          </dl>
+        </details>
+        <div><a class="wl" href="#" onclick="return false">Workflow runs →</a></div>
+        <div>
+          <h3>Session</h3>
+          <dl class="kv">
+            <dt>repo</dt><dd>acme/narvi</dd>
+            <dt>branch</dt><dd>agent/plan-e2e</dd>
+            <dt>source</dt><dd>slack</dd>
+            <dt>started by</dt><dd>Ana Ruiz</dd>
+            <dt>created</dt><dd>13:10</dd>
+          </dl>
+        </div>
+      </aside>
+    </div>
     </div>
 
     <div class="svsheet">
       <h3>The panel in every state, at this window's centre column</h3>
-      <p>each read by the reader it names · the header's chip beside it, from the same status read · decisions 67 and 68</p>
+      <p>each read by the reader it names · the header's chip beside it, from the same status read · decisions 67, 68 and 75</p>
       <div class="svcase">
         <p class="cap"><b>History loading</b> · chip <span class="chip neutral"><span class="dot"></span>reading status</span> (the status read has not answered yet) · read by Ana Ruiz, a member, who started it</p>
         <div class="svcol">
@@ -1814,6 +2159,116 @@
         </div>
       </div>
       <div class="svcase">
+        <p class="cap"><b>awaiting your answer</b> · chip <span class="chip warn"><span class="dot"></span>awaiting · answer</span>, the answer under For you · read by Ana Ruiz, a member, who started it</p>
+        <div class="svcol">
+          <section class="spanel">
+            <div class="sp">
+              <div class="sp-what">
+                <span class="overline warn"><span class="smark" aria-hidden="true">✎</span>Waiting for your answer</span>
+                <p class="sp-fact">The agent asked a question</p>
+                <span class="sp-when">since <span class="nw">14:52:10</span></span>
+              </div>
+              <div class="sp-next">
+                <p>Your next message answers it; an option only fills the message, and nothing is sent until you send it.</p>
+                <span class="sp-who">Who may answer: you, who started it, members who joined it, maintainers and admins</span>
+                <div class="btnrow"><button class="btn">Go to the question</button><span class="mk" title="Decision 75">75</span></div>
+              </div>
+            </div>
+          </section>
+          <div class="frag">
+            <div class="fy">
+              <span>Answer the agent's question</span>
+              <button class="btn">Go to the question</button>
+              <span class="why">your next message in this session answers it</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>awaiting your answer, the last run never started</b> · chip <span class="chip warn"><span class="dot"></span>awaiting · answer</span> · a turn queued before the question never started (<code>lastRun</code> failed, <code>never_started</code>), so the question stays open and the panel shows it, not Failed · read by Ana Ruiz, a member, who started it</p>
+        <div class="svcol">
+          <section class="spanel">
+            <div class="sp">
+              <div class="sp-what">
+                <span class="overline warn"><span class="smark" aria-hidden="true">✎</span>Waiting for your answer</span>
+                <p class="sp-fact">The agent asked a question</p>
+                <span class="sp-when">since <span class="nw">14:52:10</span></span>
+              </div>
+              <div class="sp-next">
+                <p>Your next message answers it; an option only fills the message, and nothing is sent until you send it.</p>
+                <span class="sp-who">Who may answer: you, who started it, members who joined it, maintainers and admins</span>
+                <div class="btnrow"><button class="btn">Go to the question</button></div>
+              </div>
+            </div>
+          </section>
+          <div class="frag">
+            <div class="card failcard">
+              <div class="fh"><span class="overline crit"><span class="smark" aria-hidden="true">✕</span>turn failed</span><b>Turn 4 never started</b></div>
+              <p>Your conversation and branch are intact.</p>
+              <div class="btnrow"><span class="reason">reason: never_started</span><span class="mk" title="Decision 75">75</span></div>
+              <p class="noresume">No Resume while the agent's question is open: a Resume sends its fixed line, which would answer it. Answer the question, or wait until it closes.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>a question behind a plan</b> · chip <span class="chip warn"><span class="dot"></span>awaiting</span>: <code>awaiting.kind</code> names the plan first, <code>awaiting.question</code> the question · read by Ana Ruiz, a member, who started it</p>
+        <div class="svcol">
+          <section class="spanel">
+            <div class="sp">
+              <div class="sp-what">
+                <span class="overline warn"><span class="smark" aria-hidden="true">→</span>Awaiting your approval</span>
+                <p class="sp-fact">Plan v2 is awaiting approval</p>
+                <span class="sp-when">since <span class="nw">14:12</span></span>
+              </div>
+              <div class="sp-next">
+                <p>Approve &amp; build starts the build turn on anthropic/claude-opus-5 · high. The agent also asked a question, under its last message: your next message answers it.</p>
+                <span class="sp-who">Who may approve or answer: you, who started it, members who joined it, maintainers and admins</span>
+                <div class="btnrow"><button class="btn">Open plan v2</button><button class="btn primary">Approve &amp; build</button><span class="mk" title="Decision 75">75</span></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>delivering, a question open</b> · chip <span class="chip warn"><span class="dot"></span>delivering</span>: the work under way comes first · read by Ana Ruiz, a member, who started it</p>
+        <div class="svcol">
+          <section class="spanel">
+            <div class="sp">
+              <div class="sp-what">
+                <span class="overline warn"><span class="smark" aria-hidden="true">↑</span>Delivering</span>
+                <p class="sp-fact">Turn 3 completed, pushing the branch</p>
+                <span class="sp-when">finished <span class="nw">14:52:10</span></span>
+              </div>
+              <div class="sp-next">
+                <p>The pull request opens with no new input. The agent also asked a question, under its last message: your next message answers it.</p>
+                <span class="sp-who">Who may answer: you, who started it, members who joined it, maintainers and admins</span>
+                <div class="btnrow"><button class="btn">Go to the question</button></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>a question, as a viewer</b> · chip <span class="chip warn"><span class="dot"></span>awaiting · answer</span> · read by Lea Moreau, a viewer</p>
+        <div class="svcol">
+          <section class="spanel">
+            <div class="sp">
+              <div class="sp-what">
+                <span class="overline warn"><span class="smark" aria-hidden="true">✎</span>Waiting for an answer</span>
+                <p class="sp-fact">The agent asked a question</p>
+                <span class="sp-when">since <span class="nw">14:52:10</span></span>
+              </div>
+              <div class="sp-next">
+                <p>The question and its options are under the agent's last message.</p>
+                <span class="sp-who">You can read this session. Ana Ruiz, who started it, members who joined it, maintainers and admins may answer it.</span>
+                <div class="btnrow"><button class="btn">Go to the question</button></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="svcase">
         <p class="cap"><b>finished, the last run completed</b> · chip <span class="chip ok"><span class="dot"></span>completed</span> · read by Ana Ruiz, a member, who started it</p>
         <div class="svcol">
           <section class="spanel">
@@ -2001,6 +2456,297 @@
             <p class="sline">Cost: <span class="nw">cost not reported yet</span> · or <span class="nw">$0.84</span> and <span class="nw">2 steps unpriced</span>, never <span class="nw">$0</span></p>
           </div>
         </div>
+      </div>
+    </div>
+
+    <div class="svsheet">
+      <h3>A turn's request in every variant, at the head of its turn</h3>
+      <p>the card the Timeline and the Summary's open turn show, read from <code>TurnRequest</code>, never the stored prompt · the Summary's earlier turns fold it to one line, last · decision 73</p>
+      <div class="svcase">
+        <p class="cap"><b>a person, in the web</b> · <code>origin</code> web: no lane chip · <code>author</code>, <code>createdAt</code>, <code>text</code></p>
+        <div class="svcol"><div class="frag">
+          <div class="card usermsg">
+            <div class="who"><span class="avatar">AR</span><b>Ana Ruiz</b><time>14:31</time></div>
+            <p class="rq-text">CI flagged a data race in sweep_test.go. Fix it and push.</p>
+          </div>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>from Slack, its text holding markup</b> · <code>origin</code> slack · a third party's words, drawn as typed and never interpreted</p>
+        <div class="svcol"><div class="frag">
+          <div class="card usermsg">
+            <div class="who"><span class="avatar">KM</span><b>Kofi Mensah</b><span class="srctag" title="Came in from Slack"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.3 3.8c0-.83.67-1.5 1.5-1.5h6.4c.83 0 1.5.67 1.5 1.5v4.4c0 .83-.67 1.5-1.5 1.5H6l-2.4 2.1v-2.1H3.8c-.83 0-1.5-.67-1.5-1.5V3.8Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>slack</span><time>09:12</time>
+              <span style="margin-left:auto"><span class="mk" title="Decision 73">73</span></span></div>
+            <p class="rq-text">&lt;!channel&gt; the deploy hook fires twice on staging, &lt;b&gt;urgent&lt;/b&gt;
+&lt;img src="x" onerror="alert(1)"&gt;</p>
+          </div>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>through MCP</b> · <code>origin</code> mcp · the person whose grant acted, under that person's rights</p>
+        <div class="svcol"><div class="frag">
+          <div class="card usermsg">
+            <div class="who"><span class="avatar">SO</span><b>Sam Okafor</b><span class="srctag" title="Came in through MCP"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M5 1.6v3.2M9 1.6v3.2M3.4 4.8h7.2v2.3a3.6 3.6 0 0 1-7.2 0V4.8ZM7 10.7v1.9" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>mcp</span><time>15:40</time></div>
+            <p class="rq-text">Rebase agent/scheduler-backoff on main and run the suite again.</p>
+          </div>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>from GitHub</b> · <code>origin</code> github · a mention on a review session, the comment as written</p>
+        <div class="svcol"><div class="frag">
+          <div class="card usermsg">
+            <div class="who"><span class="avatar">SO</span><b>Sam Okafor</b><span class="srctag" title="Came in from GitHub"><svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>github</span><time>16:02</time></div>
+            <p class="rq-text">@narvi the retry cap moved to 10 min in the last push, check it again.</p>
+          </div>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>from Linear, delegated without a message</b> · <code>origin</code> linear, <code>text</code> null</p>
+        <div class="svcol"><div class="frag">
+          <div class="card usermsg">
+            <div class="who"><span class="avatar">KM</span><b>Kofi Mensah</b><span class="srctag" title="Came in from Linear"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><rect x="1.8" y="2.4" width="10.4" height="9.2" rx="1.4" stroke="currentColor" stroke-width="1.1"/><path d="M4 5.8h6M4 8.2h3.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>linear</span><time>10:02</time></div>
+            <p class="rq-act">delegated without a message</p>
+          </div>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>a click with no words</b> · <code>plan_approval</code>, a <code>workflow_decision</code> approve, the review button (<code>web</code>, trigger <code>button</code>): the author and the act</p>
+        <div class="svcol"><div class="frag">
+          <div class="card usermsg">
+            <div class="who"><span class="avatar">AR</span><b>Ana Ruiz</b><time>14:30</time></div>
+            <p class="rq-act">approved the plan</p>
+          </div>
+          <div class="card usermsg">
+            <div class="who"><span class="avatar">SO</span><b>Sam Okafor</b><time>11:05</time></div>
+            <p class="rq-act">approved the step</p>
+          </div>
+          <div class="card usermsg">
+            <div class="who"><span class="avatar">SO</span><b>Sam Okafor</b><time>11:20</time></div>
+            <p class="rq-act">asked for a re-review</p>
+          </div>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>an automation</b> · <code>origin</code> automation: its configured prompt, never its env vars, no person · <code>automation.name</code>, or automation not found once its run is gone</p>
+        <div class="svcol"><div class="frag">
+          <div class="card usermsg">
+            <div class="who"><span class="avatar auto" aria-hidden="true">↻</span><b>Nightly flaky-test sweep</b><span class="srctag">automation</span><time>02:00</time></div>
+            <p class="rq-text">Run the flaky-test sweep over the last 50 CI runs and open one issue per test that failed, then passed.</p>
+          </div>
+          <div class="card usermsg">
+            <div class="who"><span class="avatar auto" aria-hidden="true">↻</span><b class="none">automation not found</b><span class="srctag">automation</span><time>02:00</time></div>
+            <p class="rq-text">Run the flaky-test sweep over the last 50 CI runs and open one issue per test that failed, then passed.</p>
+          </div>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>a system turn</b> · no card, no text: one line fixed by its <code>origin</code>, in this order <code>workflow_step</code>, <code>review_auto</code>, <code>reminder</code>, <code>composition_review</code>, <code>model_probe</code>, <code>sentinel_fix</code>, and one this page does not know</p>
+        <div class="svcol"><div class="frag">
+          <p class="sysline"><span class="srctag">system</span>Next step of the workflow<time>14:44</time></p>
+          <p class="sysline"><span class="srctag">system</span>Re-review after a push<time>16:10</time></p>
+          <p class="sysline"><span class="srctag">system</span>Reminder: the last turn ended without its result<time>14:58</time></p>
+          <p class="sysline"><span class="srctag">system</span>Composition review of the release<time>09:30</time></p>
+          <p class="sysline"><span class="srctag">system</span>Check of an added model<time>08:15</time></p>
+          <p class="sysline"><span class="srctag">system</span>Fix of a review's findings<time>17:21</time></p>
+          <p class="sysline"><span class="srctag">system</span>other<time>12:00</time></p>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>not recorded, or no author</b> · <code>origin</code> null: never a person's words · a person lane whose <code>author</code> is null</p>
+        <div class="svcol"><div class="frag">
+          <p class="sysline">Request not recorded<time>09:12</time></p>
+          <div class="card usermsg">
+            <div class="who"><span class="avatar" aria-hidden="true">?</span><b class="none">unknown author</b><span class="srctag" title="Came in from Slack"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.3 3.8c0-.83.67-1.5 1.5-1.5h6.4c.83 0 1.5.67 1.5 1.5v4.4c0 .83-.67 1.5-1.5 1.5H6l-2.4 2.1v-2.1H3.8c-.83 0-1.5-.67-1.5-1.5V3.8Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>slack</span><time>09:20</time></div>
+            <p class="rq-text">Can the sweep skip archived sessions?</p>
+          </div>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>a long request, cut</b> · <code>truncated</code> true: the list cut it on a character boundary; Show all reads the turn's own request route, its size <code>textBytes</code></p>
+        <div class="svcol"><div class="frag">
+          <div class="card usermsg">
+            <div class="who"><span class="avatar">AR</span><b>Ana Ruiz</b><time>11:48</time></div>
+            <p class="rq-text">Here is the failing run's log, from the first sweep to the crash. The sweep starts at 03:00:00.112 and claims 412 orphaned runs in one batch; each claim reads the run row, then its turns, then its sandbox…</p>
+            <div class="rq-cut"><span>cut here · <span class="nw">41.3 KiB</span> in all</span><button class="btn">Show all</button></div>
+          </div>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>a resumed turn</b> · a <code>web</code> turn: the line the Resume button sent, as recorded, under the person who clicked</p>
+        <div class="svcol"><div class="frag">
+          <div class="card usermsg">
+            <div class="who"><span class="avatar">AR</span><b>Ana Ruiz</b><time>14:20</time></div>
+            <p class="rq-text">Resume &mdash; continue exactly where the previous turn left off.</p>
+          </div>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>folded in the Summary</b> · an earlier turn names the author and the request's first line, the act, the automation, the system line or Request not recorded</p>
+        <div class="svcol"><div class="frag">
+          <p class="fl"><b>Ana Ruiz</b> · CI flagged a data race in sweep_test.go. Fix it and push.</p>
+          <p class="fl"><b>Kofi Mensah</b> <span class="srctag">slack</span> · &lt;!channel&gt; the deploy hook fires twice on staging, &lt;b&gt;urgent&lt;/b&gt;</p>
+          <p class="fl"><b>Ana Ruiz</b> · approved the plan</p>
+          <p class="fl"><b>Nightly flaky-test sweep</b> <span class="srctag">automation</span> · Run the flaky-test sweep over the last 50 CI runs</p>
+          <p class="fl"><span class="srctag">system</span> Re-review after a push</p>
+          <p class="fl">Request not recorded</p>
+        </div></div>
+      </div>
+    </div>
+
+    <div class="svsheet">
+      <h3>A question in every state, under the agent's last message</h3>
+      <p>the same card in the Timeline and at the end of the Summary's open turn, placed from the <code>question</code> event · decisions 74 and 76</p>
+      <div class="svcase">
+        <p class="cap"><b>open, a long text and four options</b> · <code>options</code>: four at most, 80 characters each, wrapped and never scrolled · read by Ana Ruiz, a member, who started it</p>
+        <div class="svcol"><div class="frag">
+          <section class="card qcard open">
+            <span class="overline warn"><span class="smark" aria-hidden="true">✎</span>Waiting for your answer</span>
+            <p class="qx">The last push raised the retry cap from 5 to 10 min, and the cap's test now passes only because it waits for the longer cap. Before I change anything: the sweep runs every 30 s, so a 10 min cap means an orphaned batch can wait twenty sweeps before its last retry, and the recovery alert fires after 15 min, so a run that needs its last retry would alert before it is retried. Which way should the cap go?</p>
+            <div class="optrow"><button class="btn opt">Keep the retry cap at 5 min and document why the sweep never needs more</button><button class="btn opt">Raise the cap to 10 min, as the last push did, and update the test</button><button class="btn opt">Make the cap a setting in platform/timeouts.go, defaulting to 5 min</button><button class="btn opt">Leave the cap alone and ask the reviewer who changed it</button><span class="mk" title="Decision 74">74</span></div>
+            <span class="qwhen">asked <span class="nw">16:31</span> · an option fills your message and sends nothing</span>
+          </section>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>open, no option</b> · <code>options</code> absent or empty · read by Ana Ruiz, a member, who started it</p>
+        <div class="svcol"><div class="frag">
+          <section class="card qcard open">
+            <span class="overline warn"><span class="smark" aria-hidden="true">✎</span>Waiting for your answer</span>
+            <p class="qx">Which staging database should the e2e suite use?</p>
+            <span class="qwhen">asked <span class="nw">14:52</span> · write your answer in the message box below</span>
+          </section>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>open, read by a viewer</b> · the options as text, no button: a viewer has nothing to fill · read by Lea Moreau, a viewer</p>
+        <div class="svcol"><div class="frag">
+          <section class="card qcard open">
+            <span class="overline warn"><span class="smark" aria-hidden="true">✎</span>Waiting for an answer</span>
+            <p class="qx">Should the reject test also assert that the agent drafts plan v2 after the rejection, or only that no build turn starts?</p>
+            <ul class="optlist"><li>Assert both</li><li>Only that no build turn starts</li><li>Leave the reject test out for now</li></ul>
+            <span class="qwhen">asked <span class="nw">14:52</span> · whoever may write in this session answers it</span>
+          </section>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>an option clicked</b> · the message filled with its words, nothing sent: Send sends it, edited or not · decision 76</p>
+        <div class="svcol">
+          <div class="composer">
+            <p class="cstat">A question is open: what you send answers it <span class="mk" title="Decision 76">76</span></p>
+            <textarea aria-label="Answer" placeholder="Answer…">Assert both</textarea>
+            <div class="comp-row">
+              <span class="sel">Claude Sonnet 5 ▾</span>
+              <span class="sel">Effort · medium ▾</span>
+              <label class="toggle"><span class="tk"></span>Plan mode</label>
+              <button class="btn" aria-label="Attach a file">Attach</button>
+              <span class="spacer" style="flex:1"></span>
+              <button class="btn primary">Send</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>answered</b> · closed by the next message carrying a person's own words · the chip, the panel and the composer no longer show it</p>
+        <div class="svcol"><div class="frag">
+          <section class="card qcard">
+            <span class="overline neutral"><span class="smark" aria-hidden="true">↵</span>Answered</span>
+            <p class="qx">Should the reject test also assert that the agent drafts plan v2 after the rejection, or only that no build turn starts?</p>
+            <ul class="optlist"><li>Assert both</li><li>Only that no build turn starts</li><li>Leave the reject test out for now</li></ul>
+            <span class="qwhen">asked <span class="nw">14:52</span> · answered <span class="nw">15:01</span></span>
+          </section>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>superseded</b> · another turn moved the session on without answering: a click with no words, a system turn, the automation lane, or a turn queued before it starting</p>
+        <div class="svcol"><div class="frag">
+          <section class="card qcard">
+            <span class="overline neutral"><span class="smark" aria-hidden="true">↷</span>Superseded</span>
+            <p class="qx">Should the reject test also assert that the agent drafts plan v2 after the rejection, or only that no build turn starts?</p>
+            <ul class="optlist"><li>Assert both</li><li>Only that no build turn starts</li><li>Leave the reject test out for now</li></ul>
+            <span class="qwhen">asked <span class="nw">14:52</span> · superseded <span class="nw">15:04</span>: another turn moved the session on without answering it</span>
+          </section>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>expired</b> · no answer within the question's lifetime, seven days by default</p>
+        <div class="svcol"><div class="frag">
+          <section class="card qcard">
+            <span class="overline neutral"><span class="smark" aria-hidden="true">◷</span>Expired</span>
+            <p class="qx">Which staging database should the e2e suite use?</p>
+            <span class="qwhen">asked <span class="nw">18 Dec, 14:52</span> · expired <span class="nw">25 Dec, 14:52</span>, unanswered</span>
+          </section>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>withdrawn</b> · the session was stopped while the question was open</p>
+        <div class="svcol"><div class="frag">
+          <section class="card qcard">
+            <span class="overline neutral"><span class="smark" aria-hidden="true">■</span>Withdrawn</span>
+            <p class="qx">Which staging database should the e2e suite use?</p>
+            <span class="qwhen">asked <span class="nw">14:52</span> · withdrawn <span class="nw">15:10</span>: the session was stopped</span>
+          </section>
+        </div></div>
+      </div>
+    </div>
+
+    <div class="svsheet">
+      <h3>Linked sessions, in the rail</h3>
+      <p>one row per <code>SessionLink</code>: what the link is, the other session as a link, how its last turn ended · decision 78</p>
+      <div class="svcase">
+        <p class="cap"><b>the session that opened a pull request</b> · <code>review</code> · as the first frame's rail</p>
+        <div class="svcol"><div class="railcase">
+          <h3>Linked sessions</h3>
+          <ul class="links">
+            <li><span class="lk-kind">Review of the pull request this session opened</span><a href="#" onclick="return false">Review: backoff on the recovery sweep</a><span class="lk-meta">last turn completed · via <span class="nw">PR #1204</span></span></li>
+          </ul>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>a pull request's review session</b> · <code>reviews_work_of</code> and <code>fix</code> · the first session runs a turn now: its sidebar chip says running, its link how its last turn ended</p>
+        <div class="svcol"><div class="railcase">
+          <h3>Linked sessions</h3>
+          <ul class="links">
+            <li><span class="lk-kind">Session that opened the pull request this one reviews</span><a href="#" onclick="return false">Add retry with backoff to scheduler sweep</a><span class="lk-meta">last turn completed · via <span class="nw">PR #1204</span></span></li>
+            <li><span class="lk-kind">Fix session for this review</span><a href="#" onclick="return false">Fix two findings on the recovery sweep</a><span class="lk-meta">last turn failed · via <span class="nw">PR #1204</span></span></li>
+          </ul>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>a fix session</b> · <code>fix_of</code></p>
+        <div class="svcol"><div class="railcase">
+          <h3>Linked sessions</h3>
+          <ul class="links">
+            <li><span class="lk-kind">Review whose findings this session fixes</span><a href="#" onclick="return false">Review: backoff on the recovery sweep</a><span class="lk-meta">last turn completed · via <span class="nw">PR #1204</span></span></li>
+          </ul>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>a kind this page does not know, and the two other statuses</b> · <code>kind</code> outside the four · <code>status</code> active and created · a null <code>title</code></p>
+        <div class="svcol"><div class="railcase">
+          <h3>Linked sessions</h3>
+          <ul class="links">
+            <li><span class="lk-kind">linked session</span><a href="#" onclick="return false">Release train 2026.12</a><span class="lk-meta">last turn ended, another open</span></li>
+            <li><span class="lk-kind">linked session</span><a href="#" onclick="return false" class="untitled">(untitled session)</a><span class="lk-meta">no turn ended yet</span></li>
+          </ul>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>no link</b> · <code>links</code> empty: the block stays, in its place</p>
+        <div class="svcol"><div class="railcase">
+          <h3>Linked sessions</h3>
+          <p class="rnote">No linked session</p>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>the list cut</b> · <code>truncated</code> true: readable links past the route's bound were left out</p>
+        <div class="svcol"><div class="railcase">
+          <h3>Linked sessions</h3>
+          <ul class="links">
+            <li><span class="lk-kind">Fix session for this review</span><a href="#" onclick="return false">Fix two findings on the recovery sweep</a><span class="lk-meta">last turn failed · via <span class="nw">PR #1204</span></span></li>
+            <li><span class="lk-kind">Fix session for this review</span><a href="#" onclick="return false">Fix the cap's test on the recovery sweep</a><span class="lk-meta">last turn completed · via <span class="nw">PR #1204</span></span></li>
+          </ul>
+          <p class="rhint">The list is cut: some linked sessions are not shown.</p>
+        </div></div>
       </div>
     </div>
     </div>
@@ -3823,6 +4569,10 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
             <p style="margin:8px 0 0;color:var(--muted);font-size:var(--text-body)">Nothing here right now.</p>
           </div>
           <div>
+            <div class="qhead"><h4>Waiting for your answer</h4><span class="qcount">0 · agents waiting on your answer</span></div>
+            <p style="margin:8px 0 0;color:var(--muted);font-size:var(--text-body)">Nothing here right now.</p>
+          </div>
+          <div>
             <div class="qhead"><h4>Needs your review</h4><span class="qcount">0 · human judgment required</span></div>
             <p style="margin:8px 0 0;color:var(--muted);font-size:var(--text-body)">Nothing here right now.</p>
           </div>
@@ -4066,7 +4816,8 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         <p>Agents parallelize production; the human is the serial bottleneck. So the home screen is a queue of
         pending decisions — merge, review, approve, resume — each with its action inline, ranked by decision
         cost then age (quick confirmations first, stale items flagged). Watching sessions run stays one click
-        away; it's just no longer the default job.</p></div>
+        away; it's just no longer the default job. Amended on 2026-12-18 by decision 79: answer joins them, ranked second,
+        right after merge.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">33</span><b>Auto-approved still means human-merged</b></div>
         <p>Code review's low-risk auto-approval clears the review, not the accountability: merging stays a human
         click — made a ten-second one. The Merge button re-validates CI, approval state, and RBAC
@@ -4077,7 +4828,8 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         through the identity graph. A plan, a failed session or a paused automation says instead what happened and what its
         action will do. A queue whose origin you can't trust becomes a queue you ignore; provenance is what makes this an
         inbox rather than a feed. Age is the server's: a row past the staleness threshold reads <code>stale</code>, never
-        "going stale".</p></div>
+        "going stale". Amended on 2026-12-18 by decision 79: a question's row, like a failed session's, says what happened and
+        what Open session does.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">64</span><b>A row says what remains, and whether it is waiting or refused</b></div>
         <p>A pull-request row not ready to merge lists, on one muted line under its provenance, every merge criterion it does
         not meet, as the server's one assessment lists them: grouped by what each waits on, in a fixed order (failed, needs a
@@ -4089,6 +4841,20 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         criteria that refused it, a line each under the buttons, in place of the one sentence. A line, not one chip per
         criterion: the chips already carry risk, findings, CI and changes requested, and a row with nothing unmet keeps its
         height.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">79</span><b>A question waiting on you is the inbox's second family</b></div>
+        <p>Decided by the owner on 2026-12-15 (§49.8): a fifth kind, <code>awaiting_answer</code>, ranked right after
+        <code>ready_to_merge</code>, since an answer is usually a sentence and it blocks an agent; listed to the session's
+        creator and its joined participants, and for an automation run's session to the automation's creator, never to every
+        admin or maintainer (§16.1, Step 305). Drawn here: the group Waiting for your answer, second, its count the number of its
+        rows. A row is the kind question, the session's title (<code>DecisionInboxItem.title</code>), the chip awaiting · answer
+        (decision 77), its age (<code>ageSeconds</code>, stale past the threshold as every row), and Open session, a link to the
+        session (<code>sessionId</code>): the question, its options and the answer are there, and whoever may prompt the session
+        answers it, rights unchanged (§13.3), so the line names who answers rather than promising the reader does: a member
+        listed as an automation's creator may not prompt that run's session, which no person created, and reads the question
+        there without answering it, a limit of §49.2 as it stands. Its line says what happened and what the action does, as a
+        failed session's does (decision 34). The row shows no question text, since <code>DecisionInboxItem</code> carries none and Step 305 adds no
+        field; the session holds it. A Resume on this page, a failed session's row, reads the session's status at the click and,
+        while a question is open, sends nothing and links the session (decision 75).</p></div>
     </div>
 
     <h2>Session</h2>
@@ -4114,7 +4880,10 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         (Step 319), the open session's row the header's own chip (Step 314); no row shows <code>Session.status</code>, and a row
         served without the activity says status not read (Step 319). A session with no turn reads idle, never created, a word
         the activity never gives; a session whose sandbox boots reads queued, as its header does, the boot's progression kept
-        as the row's bar (decision 2) and never in the chip's words, so <code>booting</code> above is no longer a chip.</p></div>
+        as the row's bar (decision 2) and never in the chip's words, so <code>booting</code> above is no longer a chip. Amended on
+        2026-12-18 by decision 77: an open question reads awaiting · answer, in the header and on every row, when
+        <code>activity</code> is <code>awaiting_approval</code> and <code>awaiting.kind</code> is <code>question</code>; a plan,
+        a workflow step and an escalation keep awaiting.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">2</span><b>Boot is a progression, not a spinner</b></div>
         <p>Cold starts can take minutes. Phases and real durations are shown — a slow boot is distinguishable
         from a dead one. Amended on 2026-12-18 by Step 318, which adds no decision: in the sessions list the progression is
@@ -4129,12 +4898,17 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         and a sandbox that stops mid-turn does not end the turn, the control plane sending it again to the sandbox that
         replaces it (§35.4). And Resume starts a new turn with the same conversation, on a fresh sandbox only when the old
         one is gone: a turn that reaches its deadline on its first dispatch keeps its sandbox (§3.3's stated limit), so the
-        view promises only that the conversation and the branch are intact.</p></div>
+        view promises only that the conversation and the branch are intact. Amended on 2026-12-18 by decision 75: no Resume is
+        offered while the session has an open question, whose answer its fixed line would be (§49.2); a failure card says so in
+        place of its button.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">4</span><b>A timeline of typed events</b></div>
         <p>Tool calls collapsed with durations, per-step cost, streaming text. The UI merely renders the
         generated contracts — thin by construction. Amended on 2026-12-17 by decision 69: the timeline is the view's second reading,
         Timeline, one gesture from the Summary it opens on, with a header per turn (its rank, time, status and cost) and the
-        person's request at the turn's head; a line of the Summary opens it on that line's event, shown open.</p></div>
+        person's request at the turn's head; a line of the Summary opens it on that line's event, shown open. Amended on
+        2026-12-18 by decisions 73 and 74: the request is <code>TurnRequest</code>'s card, the person's words or the variant its
+        origin gives (a lane chip, an act, an automation, a system line, Request not recorded), and an open or closed question
+        sits under the agent's last message.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">5</span><b>A composer that says how warm the sandbox is</b></div>
         <p>Model, effort, plan mode and attachments are first-class: no more scattered state, the source of the repeated plan-mode
         regressions. The warmth line reads the server's sandbox status, "sandbox warm · 0s to dispatch" when it is ready and
@@ -4143,7 +4917,8 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         it belongs to the session (decision 44). Amended on 2026-12-17 by decision 71: the warmth line becomes a status line above the
         field, saying one thing at a time: sending, a refusal with its text, the history still loading, a turn queued or open
         (Send unlocks when it ends, since the server refuses a second open turn), or the sandbox's warmth as above. Step 309
-        adds the answer mode.</p></div>
+        adds the answer mode. Amended on 2026-12-18 by decision 76: while a question is open the field reads Answer… and the
+        status line says that what is sent answers it; an option fills the field and sends nothing.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">6</span><b>"What happened?" as self-service</b></div>
         <p>Timestamped state transitions as the server reported them, generation, the session's runtime, the agent fingerprint its
         sandbox reported (agent version · image digest) and the latest turn's correlation id: everything you'd otherwise dig
@@ -4156,7 +4931,8 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         <p>A session started from Slack, Linear, or a GitHub mention carries that origin through its entire
         lifecycle — it's what tells the outbox which thread, activity, or comment to deliver the completion
         notification to. A session opened directly in the web app has no callback channel; showing that
-        plainly is itself useful, not just decorative.</p></div>
+        plainly is itself useful, not just decorative. Amended on 2026-12-18 by decision 73: the same icons and words mark the
+        lane each turn's request came in by, which can differ from the session's source.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">44</span><b>The runtime is a fact of the session</b></div>
         <p>Every session records the agent runtime it runs on when it is created: the deployment's default (opencode unless the
         deployment names pi), or another an administrator chose (decision 51). It records it again on each turn beside the model,
@@ -4203,7 +4979,9 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         available, never finished (decision 43). With a turn open, pending or running, and no event for 60s, a default, it
         says No recent event, names the last event (a call sent with no result, the agent's text, or a queued turn's last
         boot phase), and offers Stop session (decision 68). Once the turns read is truncated it names no turn by number
-        (decision 69). Step 309 adds the question's state, Waiting for your answer.</p>
+        (decision 69). Step 309 adds the question's state, Waiting for your answer. Amended on 2026-12-18 by decision 75: an open
+        question is the panel's state when <code>awaiting.kind</code> is <code>question</code>, and a line of its second half
+        behind a plan, a step, an escalation or work under way.</p>
         <p style="margin-top:8px">Who may act is the reader's role, from <code>GET /api/me</code>, against the session's
         creator, <code>Session.creator</code> (Step 316), whom the panel names. Approve &amp; build, by its route above, and
         Resume and Reply, by <code>POST /<wbr>api/<wbr>sessions/<wbr>{sessionID}/<wbr>turns</code>, are an admin's or a maintainer's on any session and a member's on a
@@ -4212,7 +4990,8 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         a session they started only, and a viewer none. The server still refuses what a role may not do, and a refusal, a
         403 or a 409, shows with its text. Resume is offered only once the
         status read has answered with no open question (§49.2, Step 311). Drawn under the frame in every state, each for the
-        reader it names: the member who started the session, a member who did not, a viewer, a maintainer.</p></div>
+        reader it names: the member who started the session, a member who did not, a viewer, a maintainer. Amended on
+        2026-12-18 by decision 75: no failure card offers Resume while a question is open either.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">68</span><b>Stop session asks first, and says what else it stops</b></div>
         <p>Decided by the owner on 2026-12-17: the web stops a session through a secondary action whose confirmation says it
         also stops every session this one started, with no server change. Taken here: Stop session takes <code>--crit</code>
@@ -4244,7 +5023,9 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         the read counts no further. On this page the switches, the folds and each line's link work, the link opening its
         event in the Timeline with the focus on it and Back to the summary returning the focus to the line; the page does not
         keep the reading across loads, nor put it in its address. Step 309 draws the request card's other variants and the question card, in both
-        readings, and the answer under For you.</p>
+        readings, and the answer under For you. Amended on 2026-12-18 by decisions 73 to 75: the request card heads each turn,
+        the question card ends the open turn after its reply, and Answer the agent's question stands under For you; a folded turn
+        names its request's first line or its variant.</p>
         <p style="margin-top:8px">Decided by the owner on 2026-12-17: a pull request whose code review asks for a person is
         offered for review, under For you, to every member, maintainer and admin, saying why, and never to a viewer: while its
         <code>review.state</code> is <code>assessed</code>, its <code>review.verdict.shippable</code> <code>needs_human</code>
@@ -4277,7 +5058,105 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         draws from Step 308's route; the sandbox panel, folded (decisions 2 and 6); Workflow runs
         (<code>GET /<wbr>api/<wbr>sessions/<wbr>{sessionID}/<wbr>workflow-runs</code>); and the Session: repository, branch, source, who started
         it (<code>Session.creator</code>, Step 316) and when, with Stop session while a turn is open (decision 68). The
-        composer's status line sits above its field (decision 5).</p></div>
+        composer's status line sits above its field (decision 5). Amended on 2026-12-18 by decisions 77 and 78: the header's chip
+        reads awaiting · answer while a question is open, and Linked sessions lists each link, what it is and how the other
+        session's last turn ended, or says No linked session.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">73</span><b>A turn opens with its request, as it was recorded where it came in</b></div>
+        <p>Specified by §49.1 (Steps 300, 301 and 310), drawn here. Each turn's head, in the Timeline and in the Summary's open
+        turn, shows one card read from <code>TurnRequest</code> (<code>GET /<wbr>api/<wbr>sessions/<wbr>{sessionID}/<wbr>requests</code>,
+        newest first, 30 at most, <code>nextBefore</code> for more), never from the stored prompt. A person lane shows its author
+        (<code>author.displayName</code>, its initials in the avatar), the time (<code>createdAt</code>) and the words
+        (<code>text</code>), drawn as typed: a third party's markup shows as text and is never interpreted (§49.1's lens). When
+        <code>origin</code> is not <code>web</code>, a lane chip follows the name: decision 31's icon and word for
+        <code>slack</code>, <code>linear</code> and <code>github</code>, and a plug with the word mcp for <code>mcp</code>, so
+        the chip names the lane this turn came in by, which can differ from the session's source. A person lane with no words
+        (<code>text</code> null, as <code>RequestView</code> gives it) shows its author and the act in muted words: approved the
+        plan (<code>plan_approval</code>), approved the step (a <code>workflow_decision</code> approve, a revise showing its
+        feedback as words), asked for a re-review (the review button, trigger <code>button</code>), delegated without a message
+        (<code>linear</code>). The automation lane shows its configured prompt as text under the automation's name
+        (<code>automation.name</code>), a ↻ in place of an avatar, no person, and automation not found once its run is gone. A
+        system turn shows no card and no text: a system tag and a line fixed by its <code>origin</code>, each a default: Next step
+        of the workflow (<code>workflow_step</code>), Re-review after a push (<code>review_auto</code>), Reminder: the last turn
+        ended without its result (<code>reminder</code>), Composition review of the release (<code>composition_review</code>),
+        Check of an added model (<code>model_probe</code>), Fix of a review's findings (<code>sentinel_fix</code>), and other for
+        an origin this page does not know. A turn whose <code>origin</code> is null reads Request not recorded, never a person's
+        words; a person lane with no author, unknown author. A text the list cut (<code>truncated</code>) ends on a line giving
+        its whole size (<code>textBytes</code>) and Show all, which reads
+        <code>GET /<wbr>api/<wbr>sessions/<wbr>{sessionID}/<wbr>turns/<wbr>{turnID}/<wbr>request</code>. A resumed turn is a
+        <code>web</code> turn: its card shows the line the Resume button sent, under the name of the person who clicked, a
+        default (<code>docs/DECISIONS.md</code>). An earlier turn folded in the Summary names the author and the request's first
+        line, or the act, the automation, the system line or Request not recorded. Drawn in the second frame and, every variant,
+        in the sheet under it.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">74</span><b>A question waits under the agent's message, and an option only fills the reply</b></div>
+        <p>Specified by §49.2 (Steps 303, 304 and 311), drawn here. The card sits under the agent's last message: in the Timeline
+        after the turn that asked, at the Summary's open turn's end after its reply. It is placed and replayed from the
+        <code>question</code> event (<code>{question: {questionId, state, text, options}}</code>), its times the events' own.
+        Open, it is a state card: a 3px warn bar, the ring mark ✎ and Waiting for your answer, the text (<code>text</code>, up to
+        4,000 characters) as text, never HTML, then each option (<code>options</code>, four at most, 80 characters each) as a
+        secondary button that fills the message with its words and sends nothing, so one click never sends words a third party
+        may have planted; the options keep one row while they fit and wrap otherwise, each button wrapping its own words, never
+        scrolling sideways. With no option the card says the answer is written below. A reader who may not prompt the session (a
+        viewer, or a member on a session they did not start, as the panel's rule tells them) reads Waiting for an answer and the
+        options as a list, with no button. Closed, the card keeps the text and lists the options with no button, and its overline
+        says how it closed, from the closing event's <code>state</code> and time: Answered (↵), by the next message carrying a
+        person's own words; Superseded (↷), another turn having moved the session on without answering; Expired (◷), with when
+        it was asked, the lifetime being seven days by default (<code>docs/DECISIONS.md</code>); Withdrawn (■), the session having
+        been stopped. A question that never opened has no event and no card. Each mark and overline is a default.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">75</span><b>The question is a state of the panel, after a plan, a step and an escalation, and no Resume shows while it is open</b></div>
+        <p>Specified by §49.2 as Phase 28 amends it (Steps 304 and 311), drawn here. When <code>activity</code> is
+        <code>awaiting_approval</code> and <code>awaiting.kind</code> is <code>question</code>, the panel reads Waiting for your
+        answer after the ring mark ✎ in warn, the fact The agent asked a question, since <code>awaiting.since</code>, that the
+        next message answers it and an option only fills it, who may answer, and Go to the question; For you lists Answer the
+        agent's question with the same action. Who may answer is who may prompt the session
+        (<code>authz.ActionPromptSession</code>): an admin or a maintainer on any session, a member on a session they started or
+        joined, never a viewer, unchanged (§13.3). <code>DeriveActivity</code> reports a plan, then a workflow step, then an
+        escalation before a question (Step 304): when <code>awaiting.kind</code> names one of them, the panel shows that gate as
+        decision 67 does and its second half names the question as well, read from <code>awaiting.question</code>, set whenever a
+        question is open; when a turn is queued, a delivery runs or work is scheduled, the panel shows that activity and names
+        the question the same way. While <code>awaiting.question</code> is set no Resume is offered anywhere: not in the panel,
+        not on any failed or cancelled turn's failure card, an older one included, which says why in place of its button, and
+        the inbox's Resume reads the session's status at the click and links the session instead (Step 311): a Resume sends its
+        fixed line through the turns route, and by §49.2's rule that line would answer the question. Drawn in the second frame,
+        whose turn 2 failed and whose turn 3, resumed, ended with the question, and in the sheet: the question alone, with a last
+        run that never started, behind a plan, during a delivery, and for a viewer.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">76</span><b>The composer's answer mode</b></div>
+        <p>Specified by §49.2 (Step 311), drawn here. While <code>awaiting.kind</code> is <code>question</code> the field reads
+        Answer… and the status line says a question is open and that what is sent answers it, decision 5's one thing at a time,
+        after sending, a refusal and the history loading and before the sandbox's warmth. An option fills the field with its
+        words, the cursor at their end, and nothing is sent: Send sends them, edited or not, through
+        <code>POST /<wbr>api/<wbr>sessions/<wbr>{sessionID}/<wbr>turns</code> under its rights, unchanged. Behind a plan, a step
+        or an escalation the composer keeps its usual mode, since <code>awaiting.kind</code> names that gate. On this page an
+        option fills the frame's own field.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">77</span><b>An open question has its chip: awaiting · answer</b></div>
+        <p>Taken here, a default, as Step 311 adds <code>awaiting.kind</code> to the chip's inputs and Step 319 gives every row of
+        the sessions list the header's derivation: when <code>activity</code> is <code>awaiting_approval</code> and
+        <code>awaiting.kind</code> is <code>question</code>, the chip reads awaiting · answer in warn, the gate after the word as a
+        failure's reason is; a plan, a workflow step and an escalation keep awaiting. Work under way comes first: while a turn is
+        queued or running, a delivery runs or work is scheduled, the chip says that, and the panel names the question. The
+        header, the open session's row and every other row of the list take it from the same four inputs, the list's rows from
+        <code>Session.activity.awaiting.kind</code> (Step 317), so the open row and the header cannot differ; the inbox's row
+        reads the same words (decision 79). A question is the one gate answered by writing in the session itself, and the list
+        is where a person sees which session waits on words. Rejected: awaiting alone, which tells a question from a plan only
+        once the session is open.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">78</span><b>Linked sessions: what each link is, the other session, how its last turn ended</b></div>
+        <p>Specified by §49.3 (Steps 308 and 312), drawn here, in decision 71's place in the rail, after Turns. One row per
+        <code>SessionLink</code> of <code>GET /<wbr>api/<wbr>sessions/<wbr>{sessionID}/<wbr>links</code>, in the route's order:
+        what the link is, from <code>kind</code>, Fix session for this review (<code>fix</code>), Review whose findings this
+        session fixes (<code>fix_of</code>), Review of the pull request this session opened (<code>review</code>), Session that
+        opened the pull request this one reviews (<code>reviews_work_of</code>), and linked session for a kind this page does not
+        know; then the other session's title (<code>session.title</code>, (untitled session) when null) as a link to it; then
+        its status and the pull request's number, from <code>via.pullRequestUrl</code>. The status is
+        <code>session.status</code>, <code>Session.status</code>, derived when a turn ends and never when one is queued or
+        dispatched (§43.20), so it says how that session's last turn ended and never what it does now. It is written so, in muted
+        words and never as a chip, a default: last turn completed, last turn failed, last turn stopped, last turn ended, another
+        open (<code>active</code>), no turn ended yet (<code>created</code>). A chip says what a session does now, from its
+        activity (decision 1), so a sidebar row that reads running and a link that reads last turn completed, for the same
+        session, never disagree. With no link the block says No linked session and keeps its place, a default: the rail keeps
+        decision 71's order, and the line tells an empty answer from one not loaded (decision 43); the route leaves out, without
+        a trace, a link whose other session the reader may not read, so the line counts nothing it does not show. When
+        <code>truncated</code> is true a line says the list is cut. Rejected: a chip from <code>session.status</code>, which reads
+        completed for a session running a turn; a status read per link, up to 50 reads at each load, which Step 312 does not
+        name.</p></div>
     </div>
 
     <h2>Session sharing</h2>
@@ -4647,40 +5526,56 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
       document.getElementById(t.dataset.v).classList.add('on');
     });
   });
-  // the Session view (decisions 69 and 70): the window switch sets the frame's width; the reading switch, a Summary
-  // line and "Back to the summary" set the reading, open the event a line names and carry the focus there and back
+  // the Session view (decisions 69, 70, 74 and 75): the window switch sets the frame's width, the session switch which
+  // session's story it shows; in each, the reading switch, a Summary line and "Back to the summary" set the reading, open
+  // the event a line names and carry the focus there and back, and an option fills that frame's message field, unsent
   (function(){
-    var view=document.getElementById('v-session'), sv=view.querySelector('.sv'), left=null;
-    function read(r){
-      sv.dataset.read=r;
-      view.querySelectorAll('.svswitch button').forEach(function(x){x.setAttribute('aria-pressed',x.dataset.read===r?'true':'false')});
-    }
+    var view=document.getElementById('v-session'), svs=[].slice.call(view.querySelectorAll('.sv'));
+    svs.forEach(function(sv){
+      var left=null;
+      function read(r){
+        sv.dataset.read=r;
+        sv.querySelectorAll('.svswitch button').forEach(function(x){x.setAttribute('aria-pressed',x.dataset.read===r?'true':'false')});
+      }
+      sv.svRead=read;
+      sv.querySelectorAll('.svswitch button').forEach(function(b){b.addEventListener('click',function(){left=null;read(b.dataset.read)})});
+      sv.querySelectorAll('[data-anchor]').forEach(function(b){
+        b.addEventListener('click',function(){
+          var ids=b.dataset.anchor.split(' ');
+          left=b;read('timeline');
+          sv.querySelectorAll('.r-tl .anch').forEach(function(x){x.classList.remove('anch')});
+          ids.forEach(function(id){var t=document.getElementById(id);if(t.tagName==='DETAILS')t.open=true;t.classList.add('anch')});
+          document.getElementById(ids[0]).focus();
+        });
+      });
+      sv.querySelector('.r-tl .back').addEventListener('click',function(){
+        read('summary');
+        var to=left||sv.querySelector('.svswitch button[data-read="summary"]');left=null;
+        for(var d=to.parentElement;d&&d!==sv;d=d.parentElement){if(d.tagName==='DETAILS')d.open=true}
+        to.focus();
+      });
+      sv.querySelectorAll('.opt').forEach(function(o){
+        o.addEventListener('click',function(){
+          var f=sv.querySelector('.composer textarea');
+          f.value=o.textContent.trim();f.focus();f.setSelectionRange(f.value.length,f.value.length);
+        });
+      });
+    });
     function settle(){ // Details is an entry only while the rail's content sits under it
-      if(sv.dataset.read==='details'&&getComputedStyle(view.querySelector('.svswitch .det')).display==='none') read('summary');
+      svs.forEach(function(sv){
+        if(sv.dataset.read==='details'&&getComputedStyle(sv.querySelector('.svswitch .det')).display==='none') sv.svRead('summary');
+      });
     }
-    view.querySelectorAll('.svbar button').forEach(function(b){
-      b.addEventListener('click',function(){
-        view.dataset.frame=b.dataset.frame;
-        b.parentNode.querySelectorAll('button').forEach(function(x){x.setAttribute('aria-pressed',x===b?'true':'false')});
-        settle();
+    function pick(attr){
+      view.querySelectorAll('.svbar button[data-'+attr+']').forEach(function(b){
+        b.addEventListener('click',function(){
+          view.dataset[attr]=b.dataset[attr];
+          b.parentNode.querySelectorAll('button').forEach(function(x){x.setAttribute('aria-pressed',x===b?'true':'false')});
+          settle();
+        });
       });
-    });
+    }
+    pick('frame');pick('story');
     window.addEventListener('resize',settle);
-    view.querySelectorAll('.svswitch button').forEach(function(b){b.addEventListener('click',function(){left=null;read(b.dataset.read)})});
-    sv.querySelectorAll('[data-anchor]').forEach(function(b){
-      b.addEventListener('click',function(){
-        var ids=b.dataset.anchor.split(' ');
-        left=b;read('timeline');
-        sv.querySelectorAll('.r-tl .anch').forEach(function(x){x.classList.remove('anch')});
-        ids.forEach(function(id){var t=document.getElementById(id);if(t.tagName==='DETAILS')t.open=true;t.classList.add('anch')});
-        document.getElementById(ids[0]).focus();
-      });
-    });
-    sv.querySelector('.r-tl .back').addEventListener('click',function(){
-      read('summary');
-      var to=left||view.querySelector('.svswitch button[data-read="summary"]');left=null;
-      for(var d=to.parentElement;d&&d!==sv;d=d.parentElement){if(d.tagName==='DETAILS')d.open=true}
-      to.focus();
-    });
   })();
 </script>
