@@ -603,7 +603,8 @@ and automations.
 **Phase 23: Adopted on 2026-12-02 (Steps 267-275; additive)**
 An evaluation bench; a runtime off for the platform switches; a finding's repair scope and defect
 class; a count of what every guard refuses; pi pinned, offline and catalogued, replacing OpenCode
-(D-14); a catalogue managed from Settings and a model router in shadow; and one formal model of a turn.
+(D-14); a catalogue managed from Settings and a model router in shadow, switched to enforcing by one
+trigger (§50); and one formal model of a turn.
 *Exit: as the implementation plan's Phase 23 milestone states.*
 
 **Phase 24: Adopted on 2026-12-02 (Steps 276-285; additive)**
@@ -665,7 +666,7 @@ Design mockups of twenty-two views exist (app shell, decision inbox/home, sessio
 5. **Settings**: sectioned nav (general, environments, members & access, secrets, integrations, models, prompt templates, image builds). Environments: ordered repo cards with prebuilt-image status (fingerprint, build duration, drift-check countdown, failed-rebuild state showing backoff + base-image fallback + reason), and a sentinel auto-fix toggle (per repo, off by default, §17). Members & access (§13): role management per member, linked-identity chips (github/slack/linear with pending + resend), audit-log view. Secrets: table with scope chips and per-target resolution display (order: automation → environment → repo → global, "this value wins"). Prompt templates: versioned classifier templates, editable, assembled-prompt preview, shadow-mode divergence metric + Activate.
 6. **Analytics**: my-sessions/all + date-range filters; KPI tiles (sessions, success rate, **false failures** = watchdog kills later proven alive with target 0, cost + median per session, boot p95 with sparkline); sessions-per-day stacked by outcome (status colors, legend + hover, 2px spacers); cost-by-model horizontal bars, and cost-by-runtime bars beside them, turns with no recorded runtime as "not recorded" (§45.3), every cost figure priced spend only: a step recorded unpriced is in none of them, never as $0 (§40.1's fourth item; owner, 2026-12-14); Review finding outcomes (accepted/rebutted/dismissed — fed by §21's read model; precision computed only over definitively-resolved findings, dismiss-rate reported separately); top typed failure reasons linked to sessions.
 7. **Sign-in** (§13.1): "Continue with GitHub" primary + "Continue with SSO (OIDC)" secondary; identity auto-link status panel (github/slack verified, linear pending with in-channel link); allowlist note; mention that the GitHub token also drives PR attribution.
-8. **Decision inbox — the home view** (§16): sectioned queue (Ready to merge / Needs your review / Awaiting your approval / Needs attention) with per-row inline actions: Merge on a ready-to-merge row, and on a needs-review row that an acceptance or the base branch's required checks let through; Open review on a needs-review row, or Open release review on a release cut, when its review session is known, and Open on GitHub otherwise; Open on GitHub on a handoff row (§14.4), its only action, since no endpoint assigns a handoff to engineering (Step 124 left "Assign to engineering" unbuilt: the domain has no engineering queue for it to target); Approve & build on a plan, or Open when its text was cut on its way from the sandbox; Resume on a failed session or an auto-paused automation; and a dead-lettered delivery shows its last error. Assignment provenance printed on every row, age with stale highlighting, repo filter only (the inbox is inherently scoped to the signed-in user — a "Mine" filter there would be redundant), median time-to-decision in the toolbar. Sessions list becomes the second tab.
+8. **Decision inbox — the home view** (§16): sectioned queue (Ready to merge / Needs your review / Awaiting your approval / Needs attention) with per-row inline actions: Merge on a ready-to-merge row, and on a needs-review row that an acceptance or the base branch's required checks let through; Open review on a needs-review row, or Open release review on a release cut, when its review session is known, and Open on GitHub otherwise; Open on GitHub on a handoff row (§14.4), its only action, since no endpoint assigns a handoff to engineering (Step 124 left "Assign to engineering" unbuilt: the domain has no engineering queue for it to target); Approve & build on a plan, or Open when its text was cut on its way from the sandbox; Resume on a failed session or an auto-paused automation; and a dead-lettered delivery shows its last error. Assignment provenance printed on every row, age with stale highlighting, repo filter only (the inbox is inherently scoped to the signed-in user — a "Mine" filter there would be redundant), median time-to-decision in the toolbar. Sessions list becomes the second tab. **Amended (Phase 27, §49.2):** a fifth section, Waiting for your answer (`awaiting_answer`), ranked right after Ready to merge, drawn in the mockups by Step 309 (decision 79) and built by Step 311.
 9. **Release review** (§15): manifest table of constituent PRs (review state, CI at merge SHA, flags for admin overrides / red-at-merge / unreviewed reverts), aggregate-diff trigger banner showing why the conditional pass fired, composition findings with Block release / Acknowledge & ship actions.
 
 ### 12.3 UX items to land with the UI
@@ -2700,7 +2701,7 @@ per-model attribution inside a sub-task fan-out, which remains §7.1's open debt
 
 **Amendment (§46.4):** tokens join cost on this path, on the same `stepId` key and in the same
 transaction, and so do a turn's skill activations, keyed on their call id. The turn also records its
-delivered skill set, its purpose and, from Step 274, the router's shadow record. Skill telemetry and
+delivered skill set, its purpose and, from Step 274, the router's record (§50). Skill telemetry and
 the router read one attribution, this one.
 
 ## 26. Review as a merge readout (new capability)
@@ -7583,6 +7584,25 @@ whose evaluation does not wait on an operator's setting; everything else appears
 read (the owner's decisions of 2026-12-18). Counting is where the measure starts: whether a
 refusal was right stays a person's reading.
 
+**Guard readout.** Three counters carry the count, meter `narvi/guardcount`, unit `{case}`:
+`guard_host_cases_total{host}`, the cases each host ran, the denominator;
+`guard_cases_evaluated_total{guard, host, readout}`; and `guard_cases_refused_total{guard, host,
+reason, readout}`, each added at a case's first evaluation or first refusal, every registered series
+starting at 0. The case itself lives in `guard_cases`, one row per host, case and guard beside the
+host's own row. `deploy/observability/` holds the readout: the alert `GuardNeverEvaluated`
+(`alerts/guards.json`, warning), which fires for a guard whose registry readout is `alert` when its
+host ran at least 20 cases in 7 days and the guard was evaluated in none; a dashboard
+(`dashboards/guards.json`) plotting each case counter by guard and host, the share of its evaluated
+cases each guard refused, and each switch's event counter; and the case query
+(`queries/guard-cases.sql`), which reads `guard_cases` over the window and the minimum it is given,
+classifies every registered guard at each host by `guard.Classify` and lists its last refused cases,
+the one place a person reads which pull request or session a guard refused. The query counts the
+cases first evaluated in the window and the refusals of those cases alone, so it is exact where a
+counter's increase over the same window is not; `docs/runbooks/guard-readout.md` says how to read
+each state. Its list of registered guards is read against the registry by `internal/ops`'
+`TestGuardReadout_CoversRegistry`, so a guard the registry gains fails the build until the readout
+reads it.
+
 Phasing: Step 270. The registry and the build-time check come first, counting nothing; then the case
 record (`guard_cases`), written by a verdict posted right after its transaction commits, never inside
 it, so no recording can fail a verdict; then the merge criteria, recorded by the Merge click and the
@@ -8896,6 +8916,13 @@ not change. The adapter-local review budget (§26.7) reads OpenCode's in-sandbox
 step leaves at zero, and is outside this item. None of the four is closed here, the fourth is only
 told; each is named so nobody reads the cap as a hard ceiling on a bill.
 
+**Counted as guards.** The cap and the no-progress budget (§40.3) are two of §33.6's registered
+guards, `session.spend_cap` and `session.no_progress`, whose host is a turn admitted: each is
+counted once per session in `guard_cases`, an admission's in the admitting transaction and a
+refusal's where every refusal is recorded, each in a savepoint, while `session_guard_refused_total`
+keeps counting every refusal. The budget's "never evaluated" alerts; the cap only appears on the
+guard readout, since no cap is set by default and its evaluation waits on an operator's setting.
+
 ### 40.2 The freeze: no new automatic action starts
 
 **What exists.** `auto_merge_enabled` is per repository (§21.2). `NARVI_ROLLOUT_MODE` (§32) gates the
@@ -9055,6 +9082,10 @@ configuration, off since when, by whom and why, or off because GitHub outbound i
 cannot read as every surface off, never on; an administrator turns off a switch that is on, with a
 required reason, and clears a runtime off after a confirmation naming what clearing returns to. A previous binary never reads the table: a rolling
 deploy's old replicas ignore a runtime off, and a rollback lifts every one.
+
+**Counted as a switch.** The freeze is one of §33.6's registered switches, `switch.autonomy_freeze`:
+its refusals stay counted per held action by `autonomy_freeze_skip_total`, it is never counted by
+case, and it only appears on the guard readout, since it refuses exactly while an operator holds it.
 
 ### 40.3 Session bounds: turns and wall-clock
 
@@ -12699,9 +12730,9 @@ request):** the runtime and its version are read back as written, a NULL as "not
   attempt, a workflow step, an automation's turn, a plan, an answer, a work turn. Whether the turn is
   a reminder is recorded apart, since a reminder takes the reminded turn's kind (§36) and its
   purpose; "kind" already names a verdict's whole, narrowed or delta (§21.1b) and is not reused here.
-  Step 274's router keys its policy on this purpose and writes its shadow record on the same row;
-  whichever of Steps 274 and 291 lands first adds the derivation, a pure function, and the other
-  reuses it.
+  Step 274's router writes its record on the same row (§50). **Amended (2026-12-18, the owner's
+  choice of router):** it rates a session's first prompt and does not key on the purpose, so Step
+  291 adds the derivation, a pure function.
 - **As events land.** An activation for each `read` of a delivered skill's `SKILL.md`, written in the
   event's transaction and idempotent on its call id, since the wire replays. It names a skill of the
   delivered set, taken from the set, never from the path the agent read. Its trigger is
@@ -13427,9 +13458,15 @@ What exists today, read in the code:
 - **The domain.** `internal/domain/turn` gains `Origin`, `Origin.IsPersonLane()` and
   `RequestView(origin, requestTrigger, requestText, requestedBy)`, pure and table-driven: the one place
   that says what a turn's request card shows. A person lane shows its author and its words, or, for a
-  click with no words, a line naming the act (an approved plan or step, a re-review asked for); the
-  automation lane shows its configured prompt and names the automation; a system turn never shows
-  text, only a fixed line built from its origin.
+  click with no words, a line naming the act its origin gives (an approved plan or step); the review
+  button and a GitHub label record their words, which stay in `TurnRequest.text`, as a resumed turn's
+  do; the automation lane shows its configured prompt and names the automation; a system turn never shows
+  text, only a fixed line built from its origin. `TurnRequest` does not carry the trigger, so the web
+  draws a click's card from what it carries: the act its origin names when it has no text (an approved
+  plan or step), and otherwise the words recorded under the person who clicked, the review button's
+  and a GitHub label's fixed lines among them, as for a resumed turn. A line naming the act from its
+  trigger would need a field on this DTO, a MINOR change to Step 301's route or a later Step's, not
+  Step 310's, which touches only the web (mockups decision 73).
 - **The routes.** One MINOR `/contracts` change (`contracts/COMPATIBILITY.md` rows 32 and 41):
 
 ```
@@ -13492,8 +13529,8 @@ Rights and the security lens:
 What consumes it: the Session view's timeline, one request card per mounted turn with the author, the
 time and the text, a lane chip when the origin is not `web`, the system line for a system turn,
 "request not recorded" for an older turn, and "Show all" on a truncated text, which reads the
-per-turn route. The mockups draw only the person's card; the other variants are drawn first
-(Step 309). Once Phase 28 redraws the view, the card heads each turn in both of its readings, the
+per-turn route. Step 309 drew the other variants in the mockups beside the person's card (mockups
+decision 73), not built. Once Phase 28 redraws the view, the card heads each turn in both of its readings, the
 Summary and the timeline (Steps 309, 310).
 
 ### 49.2 A question waiting on a person
@@ -13674,7 +13711,8 @@ Rights and the security lens:
 
 What consumes it: the Session view, with a question card under the agent's last message ("Waiting for
 your answer", the text, the option buttons), the composer's placeholder reading "Answer" and the
-header's activity chip; and the inbox's fifth family. None is drawn yet (Step 309). Once Phase 28
+header's activity chip; and the inbox's fifth family. Step 309 drew them in the mockups (decisions 74 to
+77 and 79), not built. Once Phase 28
 redraws the view, the question is also a state of its panel, reported after a plan, a workflow step
 and an escalation, and an answer under the Summary's For you (Steps 309, 311).
 
@@ -13742,7 +13780,7 @@ Rights and the security lens:
 
 What consumes it: a "Linked sessions" block in the Session view's rail ("Fix session for this review",
 "Review of the pull request this session opened", and their reverses), each a link to the other
-session with its status. Not drawn yet (Step 309).
+session with its status. Drawn in the mockups by Step 309 (decision 78), not built.
 
 ### 49.4 The agent's reply at a turn's end on Slack and Linear
 
@@ -13885,3 +13923,227 @@ surface that reports it does so from the first open question. Amended by Phase 2
 after Step 313, into the redrawn view; Step 310 waits on Step 315, Step 311 on Steps 314, 315 and 319,
 and Step 312 on Step 314; and the rule that no Resume sends while a question is open (§49.2) joins
 Steps 304, 310 and 311.
+
+## 50. The model router (new capability)
+
+Problem this solves: a session that names no model runs on its runtime's default model, whatever it
+is asked to do, so a one-line question and a migration across packages run on the same model at the
+same price per token. Step 274 adds a router that picks a session's model and effort from the work it
+is asked to do. As first written, its row routed only a session that asked for `auto`, turn by turn,
+by a fixed policy keyed by the turn's size and kind, and left shadow only once a live run of Step
+267's bench had measured that policy; no live run is made on this repository (docs/DECISIONS.md,
+2026-12-17), so the router could never have left shadow here. The owner decided on 2026-12-18 that one
+simple trigger switches the router between shadow and enforcing, so that its parameters are tuned in
+shadow before it is turned on, and chose, of the two designs put to them, the one below (§50.9). Every
+column, table, route, action, constant and test named below as new is **specified** here, not built.
+
+Words used in this section:
+
+- **Routable**: a session the router decides for (§50.3).
+- **The decision**: what the router decides for a session, once: its level, its pick and why.
+- **The pick**: a model and an effort.
+- **A version**: one immutable set of the router's parameters (§50.2).
+
+### 50.1 The trigger
+
+- One deployment-wide mode, a column of the `platform_settings` row that holds the freeze (§40.2):
+  `model_router_mode`, `off`, `shadow` or `enforcing`, NOT NULL, default `shadow`, beside who changed
+  it, when and why. `off`: the router does nothing, records nothing and calls nothing, today's
+  behaviour exactly. `shadow`: it decides and records, and every turn runs on the model it would have
+  run without it. `enforcing`: a routed turn runs on the pick.
+- Changed by an administrator alone, through a new action, `ActionManageModelRouter`
+  (`manage_model_router`), from an interactive session: the route sits behind the cookie-only
+  middleware and also refuses a request carrying an MCP grant, as a platform switch's write does
+  (§40.2's amendment). A reason of 1 to 500 characters is required; the change and its `audit_log` row
+  (`model_router.mode_changed`, resource `platform/model_router`, the old and the new mode) commit
+  together (§13.3); setting the mode the trigger already has answers 409. Every role that reads the
+  analytics reads it.
+- Read at each decision, in the transaction that decides, with no cache, so a flip needs no restart.
+  A read that fails fails that dispatch round as the dispatch gate's other reads do, and is never read
+  as enforcing.
+- Not a platform switch: Step 268's switches turn a surface off and never on beyond the environment's
+  configuration, a row meaning off and nothing else, while enforcing turns something on. Not an
+  environment variable: a flip would then be a restart, which the trigger exists to avoid.
+- One per deployment. A per-repository override can be added later as a `repo_settings` column
+  without changing this one.
+- Nothing else gates enforcing: no live run, no measured purpose, no measured skill set. A live run
+  of the bench stamped with the active version (§50.2), once a run environment exists to make one, is
+  information to show beside the trigger, never a gate; until then the Settings card says the version
+  was not measured by a live run and names its stamp value, so a run made elsewhere can be matched to
+  it.
+
+### 50.2 The parameters and their versions
+
+- `model_router_parameters`: append-only rows (an id, the content as JSON, the content's hash, a
+  note, who created it and when); a row is never updated or deleted.
+  `platform_settings.model_router_parameters_id` names the active one, NULL while none is.
+- A version is named `rp-` followed by the first 12 hexadecimal characters of the SHA-256 of its
+  canonical JSON (keys sorted, no spaces). That is the policy version Step 267's stamp carries, so a
+  live run made elsewhere is matched to a version by its content, not by a deployment's numbering.
+- Its content: the rater's model, instruction and input cap (§50.4); five calibration factors, or
+  none; four thresholds (XS, S, M, L); the level taken without a usable rating (L by default); and,
+  for each level, a model, a starting effort, an effort range and an optional fallback model. A level
+  may be left unmapped.
+- An administrator creates and activates a version, under the trigger's action, interactive only,
+  each write audited (`model_router.parameters_created`, `model_router.parameters_activated`). One pure
+  function validates a version against the catalogue when it is saved: a model or a fallback that is
+  not active and priced on pi (a generated model with a price, or a model added in Settings and active
+  at the binary's pin, §45.3), that the arms of Step 211's check that read no credential refuse on pi,
+  or an effort the model does not serve, is refused with 422 naming the field, and nothing is written.
+  Thresholds lie strictly between 0 and 1, factors above 0 and at most 100; an effort range is ordered
+  in pi's levels around its starting effort; the input cap is at most 32,000 characters and the
+  instruction at most 8,000.
+- No version ships. With none active the router records `no_parameters` and calls nothing, so the
+  default, `shadow`, costs nothing until an administrator saves one.
+
+### 50.3 Which sessions it routes
+
+- Decided once per session, at its first turn, when nobody chose a model: the first turn names
+  neither a model nor an effort. A person's pick, an MCP caller's argument, an automation's configured
+  model copied onto its first turn, a workflow step's model and a probe's model all name one.
+- Never routed, each recorded with its reason: a review session, its first turn a review attempt
+  (§26.3's triage is the review's router, and §26.9 keeps the light path exactly today's review); a
+  child session (a choice never passes to a child, §45.1; it runs the default, as today); a session on
+  a runtime other than pi, `runtime_not_routed` (OpenCode's catalogue is a hand-kept snapshot whose
+  prices are not checked rows, and it leaves at Step 272); a session whose model's provider resolves a
+  person's own credential (the router never moves spend onto a person's account).
+- The later turns: the pick applies to every later turn naming neither model nor effort, a
+  plan-approved build turn with no build model and a workflow step with no model included; a turn
+  naming either runs its own choice, and the next turn naming none returns to the pick. No sticky
+  session model is added (§29.8): the pick is written on each turn (§50.5).
+- Unattended sessions, Slack, Linear and GitHub work sessions and automations naming no model, are
+  routed like any other.
+
+### 50.4 The rating
+
+- A call through the control plane's model port (§18.1), the one the intent classifier uses, on the
+  deployment's key, never a person's; the rater's model is a parameter. Its inputs: the first turn's
+  stored prompt, cut at the version's input cap, inside a delimited block the instruction calls data
+  and never instructions; the session's origin; its repositories' names. The instruction is a
+  parameter, its shipped default carrying the five levels and the rule "rate how hard the requested
+  work is, not how many tool calls it might take"; the answer's shape is code, one number per level.
+- The five levels: **XS**, a question or a trivial edit in one place; **S**, a small, well-located
+  change in one or two files; **M**, a feature or a fix over a few files, with tests; **L**, work
+  across packages, a migration, concurrency, authentication or security, or a cause not yet known;
+  **XL**, an ambiguous goal or a redesign that needs a plan.
+- The port returns a JSON body and no token probabilities, and its one adapter's provider reports
+  none, so the distribution is the one the rater states: the self-report §18.2 warns about.
+  Calibration corrects each level's bias, and the labels measure whether that is enough (§50.6). A
+  provider that reports probabilities would come through a second adapter of the port.
+- Calibration multiplies each level's probability by its factor and renormalises; a version with no
+  factors is uncalibrated. The upper-tail rule walks XS, S, M and L and stops at the first level whose
+  calibrated probability that the work is harder is at most that level's threshold; when none stops,
+  XL. It goes low only when fairly sure.
+- No usable rating takes the version's no-rating level, L by default, with its reason:
+  `rating_late`, `rating_failed`, `rating_invalid` (a level missing, a value negative or not finite,
+  a sum outside 0.98 to 1.02) or `uncalibrated`.
+- Timing: the session actor starts the rating when it plans the first turn's sandbox, so it runs
+  while the sandbox boots, bounded by the port's own timeout, `ModelRouterRatingTimeout` (10 s, as the
+  intent classifier's); its answer comes back to the actor's mailbox. The decision's deadline is the
+  sandbox's readiness plus `ModelRouterRatingGrace` (600 ms), both in `platform/timeouts.go`. In
+  enforcing, the first turn waits for the rating until that deadline and no longer; in shadow nothing
+  waits, and the router records what enforcing would have decided at that same instant. A rating that
+  arrives late is recorded and never applied. An actor that takes a session over with no rating and
+  the deadline past decides at once.
+- The rating's cost and latency are recorded on the session's decision. The deployment pays for it,
+  and it is never counted in the session's spend (§40.1), as the intent classifier's call is not.
+
+### 50.5 The pick, and enforcing
+
+- The level gives its model and starting effort. Every candidate is checked again when picked:
+  active and priced at the binary's pin, every arm of Step 211's check with the session's credential
+  resolution, and its provider's credential not a person's own. A candidate that fails gives way to
+  the level's fallback (at the fallback's default effort when it does not serve the level's), then to
+  the model the turn would have run, the runtime's default; an unmapped level goes straight to that
+  default. A session never fails for want of a model: if the dispatch gate refuses the default, that
+  is Step 211's refusal, as today. An unpriced model is never picked and never compared.
+- A routed session changes model only when a person names one, or once when enforcing is turned off,
+  so no bound on model changes is added. The effort range each level keeps is for a later per-turn
+  move this section does not build.
+- Enforcing writes the pick into the turn's `model_id` and `effort` in the dispatch round, before the
+  dispatch gate's checks, so the gate checks the routed model, the prompt carries it, and every reader
+  (the spend cap, the analytics, the turns read) keeps reading `turns.model_id` (§11's single path);
+  the turns read marks such a turn as routed.
+- A session takes the mode in force when it is decided. A turn applies the pick when its session was
+  decided while enforcing and the trigger reads enforcing now. A flip to enforcing therefore applies to
+  sessions decided after it, and a running session never changes model for it; a flip to shadow or off
+  applies at the next dispatched turn of every session, which runs what it would have run.
+- A pick never changes a model in the middle of a turn: it is decided at the turn's first dispatch
+  and written once; a receipt's re-send, a re-enqueue on a new sandbox generation and an interruption's
+  re-send read it and never decide again; the turn's sub-agents run its model.
+
+### 50.6 What is recorded, and the readout
+
+- On the session, `session_routing`, one row written when the decision is made, then a late answer
+  and a label: the mode, the version, the reason, the rater's model, the stated and the calibrated
+  distributions, the level, the pick and whether it came from the level, its fallback or the default,
+  when the rating started and was answered, its latency and cost, and whether it was late. On each
+  turn, at its first dispatch (§46.4): the mode, whether the pick was applied, the pick, the reason
+  (`session_pick`, `explicit_choice`, `session_not_routed`, `decided_in_shadow`), the version and the
+  model the turn was dispatched with. Every session and turn while the trigger is not off, with no
+  sample. The record joins the turn's facts once their reader ships.
+- Calibration labels: an administrator labels a rated session's level from its chip, each label
+  audited. The readout suggests factors over the labelled sessions of one rater and one instruction,
+  each level's labelled share over its mean stated probability, beside the number of labels (about 80
+  is a useful start), and an administrator can save them as a new version.
+- The readout, `GET /api/model-router/readout`, for every role that reads the analytics, carries no
+  content: per version, the sessions by reason, the rated sessions by level, the late, failed and
+  invalid ratings, the ratings' total cost and their median and 95th-percentile latency, the picks by
+  model and source, the share of turns whose pick equals the model that ran, the labels against the
+  levels and the suggested factors; and a replay of another version over the same sessions' stated
+  distributions (with the same rater and instruction, otherwise "not comparable"), so two settings are
+  compared on like sessions. What the picks would have cost reads "not measured" until Step 291
+  records a turn's tokens.
+
+### 50.7 What a person sees
+
+- Settings, Models, gains a model router card: the three-state trigger, with a reason and a
+  confirmation for enforcing; the active version, its stamp value, its author and note, and "not
+  measured by a live run"; the versions, each with an Activate action; a form for a new version,
+  prefilled from the active one, offering for each level the active priced models and the efforts
+  each serves; and the readout, with a version to compare and the suggested factors.
+- The Session view's header carries a chip, for everyone: in enforcing "Routed · M · `<model>`
+  `<effort>`", in shadow "Router (shadow) · M · would run `<model>` `<effort>`", and none for a
+  session the router did not consider. Its popover gives the reason, the version and the calibrated
+  distribution and, to an administrator, the label select. The chip is drawn in the mockups first,
+  under the next free decision number.
+
+### 50.8 What the shipped code does not give, and what this does not do
+
+- No token probabilities from the model port (§50.4).
+- No purpose derivation and no size of a turn; the router needs neither, and Step 291 adds the
+  purpose (§46.4).
+- No repository or channel model pin: the explicit choices are a turn's model, an automation's, a
+  workflow step's, a build model and an MCP argument.
+- A child session is not routed and does not inherit its parent's model (§45.1).
+- Not built: a per-repository trigger, a per-turn effort move, routing on OpenCode, and a lookup of
+  the bench's results.
+
+### 50.9 Decisions and defaults
+
+- **Decided by the owner on 2026-12-18: one trigger decides whether the router enforces** (§50.1), so
+  that its parameters are tuned in shadow first. **Rejected: a live run of the bench as the gate**,
+  which no run made here can provide; the rule that a purpose no live run measured is never enforced
+  and the `skills_not_measured` rule (row 274's Phase 25 amendment, docs/DECISIONS.md) are superseded
+  with it.
+- **Decided by the owner on 2026-12-18: the router routes a session that names no model, and rates
+  its first prompt once** (§50.3, §50.4). **Rejected: row 274 as first written**: only on `auto` asked
+  explicitly with a fallback, a pick per turn from a policy keyed by the turn's purpose and size, a
+  bounded number of model changes per session, and `never_started` when no model is eligible. It gave
+  shadow data only on sessions that opted in, and its size of a turn, the request's length, is a weak
+  measure of difficulty.
+- **Decided by the owner on 2026-12-18: everyone sees the decision's chip**, in shadow and in
+  enforcing. **Rejected: the chip in shadow for administrators only.**
+- Accepted with the design on 2026-12-18, each recorded in docs/DECISIONS.md by the pull request
+  that builds it: three states, `shadow` the default; one trigger per deployment; immutable versions
+  named by their content's hash, none shipped; every candidate checked when saved and again when
+  picked; pi only; the pick written once per turn; the exclusions of §50.3; the rater on the
+  deployment's key, its cost outside the session's spend; the no-rating level L; the fallback chain to
+  the default; the flip's asymmetry; no bound on model changes; every turn recorded, with no sample;
+  labels from the chip; the readout.
+
+### 50.10 Phasing
+
+Step 274, Phase 23, after Steps 273 and 211, in six pull requests: this section and the plan's
+amendments; the trigger and the versions, `enforcing` refused until the fourth; the rating and the
+shadow record; enforcing; the readout and the labels; the Settings card and the chip.
