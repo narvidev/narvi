@@ -272,7 +272,7 @@ func TestModelRouter_ShadowRecordsAndChangesNothing(t *testing.T) {
 				row.Level == nil || *row.Level != string(tc.wantLevel) || row.PickModel == nil || *row.PickModel != tc.wantModel ||
 				row.PickEffort == nil || *row.PickEffort != tc.wantEffort || !row.RatingStartedAt.Valid || !row.ReadyAt.Valid {
 				t.Fatalf("routing = %+v (reason %v, level %v, pick %v %v); want shadow under the version, %s, %s, %s at %s, started and ready",
-					row, deref(row.Reason), deref(row.Level), deref(row.PickModel), deref(row.PickEffort), tc.wantReason, tc.wantLevel, tc.wantModel, tc.wantEffort)
+					row, orNil(row.Reason), orNil(row.Level), orNil(row.PickModel), orNil(row.PickEffort), tc.wantReason, tc.wantLevel, tc.wantModel, tc.wantEffort)
 			}
 			if tc.late != row.Late {
 				t.Fatalf("late = %v, want %v", row.Late, tc.late)
@@ -300,13 +300,13 @@ func TestModelRouter_ShadowRecordsAndChangesNothing(t *testing.T) {
 			if mode != "shadow" || applied || reason != string(modelrouter.TurnSessionPick) || *pick != tc.wantModel || effort == nil || *effort != tc.wantEffort ||
 				params != versionID || ran != runtimeTestPiModel {
 				t.Fatalf("turn record = %s, applied %v, %s, %v %v, %v, ran %s; want shadow, not applied, session_pick, the pick, the version, ran %s",
-					mode, applied, reason, *pick, deref(effort), params, ran, runtimeTestPiModel)
+					mode, applied, reason, *pick, orNil(effort), params, ran, runtimeTestPiModel)
 			}
 		})
 	}
 }
 
-func deref(s *string) string {
+func orNil(s *string) string {
 	if s == nil {
 		return "<nil>"
 	}
@@ -408,7 +408,7 @@ func TestModelRouter_ExclusionsAreRecorded(t *testing.T) {
 
 			row, ok := readRouting(ctx, t, pool, sessionID)
 			if !ok || row.Reason == nil || *row.Reason != string(tc.wantReason) || !row.DecidedAt.Valid || row.RatingStartedAt.Valid || row.PickModel != nil {
-				t.Fatalf("routing = %+v (present %v, reason %v); want decided at once, %s, no rating, no pick", row, ok, deref(row.Reason), tc.wantReason)
+				t.Fatalf("routing = %+v (present %v, reason %v); want decided at once, %s, no rating, no pick", row, ok, orNil(row.Reason), tc.wantReason)
 			}
 			if llm.callCount() != 0 {
 				t.Fatalf("%d rating calls for an excluded session, want none", llm.callCount())
@@ -421,7 +421,7 @@ func TestModelRouter_ExclusionsAreRecorded(t *testing.T) {
 			// first turn is dispatched, and records why it follows no pick.
 			held := tc.wantReason == modelrouter.ReasonReview && got.Status == sqlcgen.TurnStatusPending
 			if !held && (got.RouterReason == nil || *got.RouterReason != string(tc.wantTurn)) || got.RouterPickModel != nil {
-				t.Fatalf("turn record = reason %v, pick %v; want %s, no pick", deref(got.RouterReason), deref(got.RouterPickModel), tc.wantTurn)
+				t.Fatalf("turn record = reason %v, pick %v; want %s, no pick", orNil(got.RouterReason), orNil(got.RouterPickModel), tc.wantTurn)
 			}
 			if got.ModelID != nil && tc.wantTurn != modelrouter.TurnExplicitChoice {
 				t.Fatalf("the turn's model became %v; want none, as on main", *got.ModelID)
@@ -449,7 +449,7 @@ func TestModelRouter_LostAnswerIsDecidedLate(t *testing.T) {
 	assertRunsAsOnMain(ctx, t, pool, rig, first.ID)
 	row, ok := readRouting(ctx, t, pool, sessionID)
 	if !ok || row.Reason == nil || *row.Reason != string(modelrouter.ReasonRatingLate) || row.PickModel == nil || *row.PickModel != "anthropic/claude-sonnet-5" || row.AnsweredAt.Valid {
-		t.Fatalf("routing = %+v (reason %v); want decided late at L's pick, no answer recorded", row, deref(row.Reason))
+		t.Fatalf("routing = %+v (reason %v); want decided late at L's pick, no answer recorded", row, orNil(row.Reason))
 	}
 	if llm.callCount() != 0 {
 		t.Fatalf("%d rating calls for a session considered already, want none", llm.callCount())
@@ -459,7 +459,7 @@ func TestModelRouter_LostAnswerIsDecidedLate(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.RouterPickModel == nil || *got.RouterPickModel != "anthropic/claude-sonnet-5" {
-		t.Fatalf("turn pick = %v, want L's", deref(got.RouterPickModel))
+		t.Fatalf("turn pick = %v, want L's", orNil(got.RouterPickModel))
 	}
 }
 
