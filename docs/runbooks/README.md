@@ -27,6 +27,7 @@ automated outbox dead-letter replay) is stated as a gap, not glossed over.
 | [signing-key-rotation.md](signing-key-rotation.md) | none (routine admin procedure, not a failure) | n/a |
 | [mcp-client-cutoff.md](mcp-client-cutoff.md) | none (routine admin procedure, not a failure) | n/a |
 | [autonomy-freeze.md](autonomy-freeze.md) | none (an operator control, not a failure — see entry) | #20 (its freeze half) |
+| [guard-readout.md](guard-readout.md) | `GuardNeverEvaluated` | none (see entry) |
 
 ## Cross-references, not duplicated here
 

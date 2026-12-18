@@ -7565,6 +7565,25 @@ whose evaluation does not wait on an operator's setting; everything else appears
 read (the owner's decisions of 2026-12-18). Counting is where the measure starts: whether a
 refusal was right stays a person's reading.
 
+**Guard readout.** Three counters carry the count, meter `narvi/guardcount`, unit `{case}`:
+`guard_host_cases_total{host}`, the cases each host ran, the denominator;
+`guard_cases_evaluated_total{guard, host, readout}`; and `guard_cases_refused_total{guard, host,
+reason, readout}`, each added at a case's first evaluation or first refusal, every registered series
+starting at 0. The case itself lives in `guard_cases`, one row per host, case and guard beside the
+host's own row. `deploy/observability/` holds the readout: the alert `GuardNeverEvaluated`
+(`alerts/guards.json`, warning), which fires for a guard whose registry readout is `alert` when its
+host ran at least 20 cases in 7 days and the guard was evaluated in none; a dashboard
+(`dashboards/guards.json`) plotting each case counter by guard and host, the share of its evaluated
+cases each guard refused, and each switch's event counter; and the case query
+(`queries/guard-cases.sql`), which reads `guard_cases` over the window and the minimum it is given,
+classifies every registered guard at each host by `guard.Classify` and lists its last refused cases,
+the one place a person reads which pull request or session a guard refused. The query counts the
+cases first evaluated in the window and the refusals of those cases alone, so it is exact where a
+counter's increase over the same window is not; `docs/runbooks/guard-readout.md` says how to read
+each state. Its list of registered guards is read against the registry by `internal/ops`'
+`TestGuardReadout_CoversRegistry`, so a guard the registry gains fails the build until the readout
+reads it.
+
 Phasing: Step 270. The registry and the build-time check come first, counting nothing; then the case
 record (`guard_cases`), written by a verdict posted right after its transaction commits, never inside
 it, so no recording can fail a verdict; then the merge criteria, recorded by the Merge click and the
@@ -8878,6 +8897,13 @@ not change. The adapter-local review budget (§26.7) reads OpenCode's in-sandbox
 step leaves at zero, and is outside this item. None of the four is closed here, the fourth is only
 told; each is named so nobody reads the cap as a hard ceiling on a bill.
 
+**Counted as guards.** The cap and the no-progress budget (§40.3) are two of §33.6's registered
+guards, `session.spend_cap` and `session.no_progress`, whose host is a turn admitted: each is
+counted once per session in `guard_cases`, an admission's in the admitting transaction and a
+refusal's where every refusal is recorded, each in a savepoint, while `session_guard_refused_total`
+keeps counting every refusal. The budget's "never evaluated" alerts; the cap only appears on the
+guard readout, since no cap is set by default and its evaluation waits on an operator's setting.
+
 ### 40.2 The freeze: no new automatic action starts
 
 **What exists.** `auto_merge_enabled` is per repository (§21.2). `NARVI_ROLLOUT_MODE` (§32) gates the
@@ -9037,6 +9063,10 @@ configuration, off since when, by whom and why, or off because GitHub outbound i
 cannot read as every surface off, never on; an administrator turns off a switch that is on, with a
 required reason, and clears a runtime off after a confirmation naming what clearing returns to. A previous binary never reads the table: a rolling
 deploy's old replicas ignore a runtime off, and a rollback lifts every one.
+
+**Counted as a switch.** The freeze is one of §33.6's registered switches, `switch.autonomy_freeze`:
+its refusals stay counted per held action by `autonomy_freeze_skip_total`, it is never counted by
+case, and it only appears on the guard readout, since it refuses exactly while an operator holds it.
 
 ### 40.3 Session bounds: turns and wall-clock
 
