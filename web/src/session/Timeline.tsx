@@ -99,7 +99,8 @@ function ToolCallRow({ tc, turnLive }: { tc: ToolCallNode; turnLive: boolean }) 
   const state = toolCallState(tc, turnLive)
   const { className, glyph } = TOOL_CALL_GLYPH[state]
   return (
-    <div className="tool-block">
+    // The id is where the state panel's Open call goes (StatePanel.tsx).
+    <div className="tool-block" id={tc.callId ? `call-${tc.callId}` : undefined} tabIndex={-1}>
       <button type="button" className="tool tool-toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
         <span className={`st ${className}`}>{glyph}</span>
         {tc.toolName}
@@ -267,7 +268,8 @@ export function Timeline({ sessionId, turns }: { sessionId: string; turns: TurnN
     <div className="timeline">
       {hiddenCount > 0 && <div className="resumed-note">{hiddenCount} earlier turns not shown in this view</div>}
       {shown.map((turn) => (
-        <div key={turn.firstEventId} className="turn-block">
+        // The id is where the state panel's Jump to live, Open turn and Open failure go (StatePanel.tsx).
+        <div key={turn.firstEventId} className="turn-block" id={`turn-${turn.firstEventId}`} tabIndex={-1}>
           <TurnRuntimeLine line={runtimeLine(turn)} />
           {turn.steps.map((step, i) => (
             <StepCard key={step.stepId} step={step} live={turn.live && i === turn.steps.length - 1} turnLive={turn.live} />

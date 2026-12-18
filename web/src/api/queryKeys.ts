@@ -17,6 +17,8 @@ export const sessionQueryKeys = {
   artifacts: (sessionId: string) => ['session', sessionId, 'artifacts'] as const,
   /** GET /api/sessions/:id/status (SessionActivity, technical plan §43.20). */
   activity: (sessionId: string) => ['session', sessionId, 'activity'] as const,
+  /** GET /api/sessions/:id/result (SessionOutcome, technical plan §43.20): the last run, the pull requests the session opened, and the one it reviews. */
+  result: (sessionId: string) => ['session', sessionId, 'result'] as const,
   /** GET /api/sessions/:id/turns (ListSessionTurnsResponse, technical plan §45.3): each turn's runtime, model and effort, the timeline's per-turn line. */
   turns: (sessionId: string) => ['session', sessionId, 'turns'] as const,
 }

@@ -1,0 +1,25 @@
+// composerStatus.ts -- the composer's status line, above its field (mockups
+// decision 5 as decision 71 amends it, §12.2 item 1).
+
+/**
+ * composerStatusLine is the one thing the composer's status line says, above
+ * its field (mockups decision 5 as decision 71 amends it), in this order:
+ * sending, a refusal with the server's text, the history still loading, a
+ * turn queued or open (Send unlocks when it ends, since the server refuses a
+ * second open turn), or the sandbox's warmth.
+ */
+export function composerStatusLine(state: { sending: boolean; refusal: string | null; historyLoading: boolean; hasOpenTurn: boolean; openTurnLabel: string | null; sandboxStatus: string | null }): { text: string; alert: boolean } {
+  if (state.sending) return { text: 'Sending…', alert: false }
+  if (state.refusal !== null) return { text: state.refusal, alert: true }
+  if (state.historyLoading) return { text: "The session's history is still loading", alert: false }
+  if (state.hasOpenTurn) return { text: `${state.openTurnLabel ?? 'A turn is open'}: Send unlocks when it ends`, alert: false }
+  return { text: warmIndicator(state.sandboxStatus), alert: false }
+}
+
+/** warmIndicator says the sandbox's warmth as the server reports it (decision 5): it never fakes a warm-up. */
+function warmIndicator(sandboxStatus: string | null): string {
+  if (sandboxStatus === 'ready') return 'sandbox warm · 0s to dispatch'
+  if (sandboxStatus === null) return 'sandbox will start when you send'
+  if (sandboxStatus === 'pending' || sandboxStatus === 'spawning' || sandboxStatus === 'connecting' || sandboxStatus === 'booting') return 'sandbox warming up…'
+  return `sandbox ${sandboxStatus}`
+}

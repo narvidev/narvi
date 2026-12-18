@@ -1,17 +1,25 @@
-// SessionHeader.tsx -- the session workspace's own `.sess-head` (title,
-// repo/branch, source tag, status chip, presence, cost) -- decision 31's
-// own "source stays attached to the session" applies here too (the
-// `.srctag` next to the title), alongside decision 1's status chip.
-import type { Session } from '@narvi/contracts/rest-dtos'
+// SessionHeader.tsx -- the session workspace's own `.sess-head`, as
+// mockups decision 71 draws it (§12.2 item 1): the title, the status
+// chip, who is here; then the repository and branch, the source (decision
+// 31), the cost, the plan's link and each pull request's with its review
+// beside it. The chip comes from the session's activity (the status read,
+// decision 1), never from Session.status, which is derived only when a turn
+// ends and can read completed while a turn runs: until the read answers, or
+// when it fails, the chip claims no state (sessionStatus.ts's headerChip).
+import { Link } from '@tanstack/react-router'
+
+import type { Session, SessionOutcome } from '@narvi/contracts/rest-dtos'
 
 import type { CostRollup } from './costRollup'
 import { formatUsd } from './money'
 import type { Participant } from './participants'
 import { initials } from './participants'
-import { deriveStatusChip } from './sessionStatus'
+import type { StatusChip } from './sessionStatus'
+import { reviewChip } from './statePanelModel'
 import { SourceIcon } from './SourceIcon'
 import { sourceTagLabel } from './sourceLabel'
 import type { TimelineModel } from './timelineModel'
+import { isSafeHref } from './urlSafety'
 
 /**
  * PresenceIndicator renders §8.11's own "multiplayer presence" (§12.2
@@ -39,8 +47,31 @@ function PresenceIndicator({ participants }: { participants: Participant[] }) {
   )
 }
 
-export function SessionHeader({ session, model, cost, participants }: { session: Session; model: TimelineModel; cost: CostRollup; participants: Participant[] }) {
-  const chip = deriveStatusChip(session)
+export interface HeaderPlan {
+  version: number
+  awaitingApproval: boolean
+}
+
+export function SessionHeader({
+  session,
+  chip,
+  model,
+  cost,
+  participants,
+  outcome = null,
+  plan = null,
+}: {
+  session: Session
+  /** The status chip: headerChip over the status read (sessionStatus.ts). */
+  chip: StatusChip
+  model: TimelineModel
+  cost: CostRollup
+  participants: Participant[]
+  /** The result read's answer, for the pull requests' links; null before it answers or when it failed. */
+  outcome?: SessionOutcome | null
+  /** The newest plan, for the plan's link; null when the session has none or the plans read has not answered. */
+  plan?: HeaderPlan | null
+}) {
   const title = model.latestTitle ?? session.title ?? '(untitled session)'
   const primaryRepo = session.repos[0]
 
@@ -63,28 +94,54 @@ export function SessionHeader({ session, model, cost, participants }: { session:
   return (
     <header className="sess-head">
       <span className="title">{title}</span>
-      {primaryRepo && (
-        <span className="repo">
-          {primaryRepo.name}
-          {primaryRepo.branch ? ` · ${primaryRepo.branch}` : ''}
-        </span>
-      )}
-      <span className="srctag">
-        <SourceIcon source={session.spawnSource} />
-        {sourceTagLabel(session.spawnSource)}
-      </span>
       <span className={`chip ${chip.tone}`}>
         <span className="dot" />
         {chip.label}
       </span>
-      <PresenceIndicator participants={participants} />
       <span className="spacer" />
-      {(totalCost !== null || toolCalls > 0) && (
-        <span className="cost">
-          {totalCost !== null ? `${formatUsd(totalCost)} · ` : ''}
-          {toolCalls} tool call{toolCalls === 1 ? '' : 's'}
+      <PresenceIndicator participants={participants} />
+      <div className="sh-meta">
+        {primaryRepo && (
+          <span className="repo">
+            {primaryRepo.name}
+            {primaryRepo.branch ? ` · ${primaryRepo.branch}` : ''}
+          </span>
+        )}
+        <span className="srctag">
+          <SourceIcon source={session.spawnSource} />
+          {sourceTagLabel(session.spawnSource)}
         </span>
-      )}
+        {(totalCost !== null || toolCalls > 0) && (
+          <span className="cost">
+            {totalCost !== null ? `${formatUsd(totalCost)} · ` : ''}
+            {toolCalls} tool call{toolCalls === 1 ? '' : 's'}
+          </span>
+        )}
+        {plan !== null && (
+          <Link to="/session/$sessionId/plan" params={{ sessionId: session.id }}>
+            Plan v{plan.version}
+            {plan.awaitingApproval ? ' · awaiting approval' : ''}
+          </Link>
+        )}
+        {outcome?.pullRequests.map((pr) => {
+          const review = reviewChip(pr.review)
+          return (
+            <span key={`${pr.repoFullName}#${pr.number}`} className="sh-pr">
+              {isSafeHref(pr.url) ? (
+                <a href={pr.url} target="_blank" rel="noreferrer noopener">
+                  PR #{pr.number}
+                </a>
+              ) : (
+                <span>PR #{pr.number}</span>
+              )}
+              <span className={`chip ${review.tone}`}>
+                <span className="dot" />
+                {review.label}
+              </span>
+            </span>
+          )
+        })}
+      </div>
     </header>
   )
 }

@@ -71,6 +71,8 @@ const CALLS: Record<EndpointName, () => Promise<unknown>> = {
   createSession: () =>
     endpoints.createSession({ spawnSource: 'web', title: 'Tidy the README', prompt: 'Tidy the README', repos: [{ name: 'acme/narvi', url: 'https://github.example/acme/narvi', branch: null }], modelId: null, effort: null, planMode: false }),
   getSessionActivity: () => endpoints.getSessionActivity(SESSION_IDS.workflow),
+  getSessionResult: () => endpoints.getSessionResult(SESSION_IDS.done),
+  stopSession: () => endpoints.stopSession(S),
   getAutomation: () => endpoints.getAutomation(AUTOMATION_ID),
   pauseAutomation: () => endpoints.pauseAutomation(ADDED_MODEL_AUTOMATION_ID),
   // review and release review

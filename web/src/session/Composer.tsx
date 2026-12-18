@@ -50,6 +50,8 @@ import { modelCatalogQueryKeys, sessionListQueryKeys, sessionQueryKeys } from '.
 import type { Attachment } from './attachments'
 import { isAttachmentInFlight, putFileToStorage, readyAttachmentIds, runUpload } from './attachments'
 import { canSubmitComposer, shouldSubmitOnKeyDown } from './canSubmit'
+import { composerStatusLine } from './composerStatus'
+import { COMPOSER_FIELD_ID } from './statePanelModel'
 import { modelWireId, selectableModel, settingsModelsFor } from './composerModels'
 
 let attachmentSeq = 0
@@ -78,16 +80,23 @@ function AttachmentChip({ attachment, onRemove }: { attachment: Attachment; onRe
   )
 }
 
-function warmIndicator(sandboxStatus: string | null): { label: string; tone: 'ok' | 'neutral' } {
-  if (sandboxStatus === 'ready') return { label: 'sandbox warm · 0s to dispatch', tone: 'ok' }
-  if (sandboxStatus === null) return { label: 'sandbox will start when you send', tone: 'neutral' }
-  if (sandboxStatus === 'pending' || sandboxStatus === 'spawning' || sandboxStatus === 'connecting' || sandboxStatus === 'booting') {
-    return { label: 'sandbox warming up…', tone: 'neutral' }
-  }
-  return { label: `sandbox ${sandboxStatus}`, tone: 'neutral' }
-}
-
-export function Composer({ sessionId, sessionRuntime, sandboxStatus, hasOpenTurn }: { sessionId: string; sessionRuntime: string; sandboxStatus: string | null; hasOpenTurn: boolean }) {
+export function Composer({
+  sessionId,
+  sessionRuntime,
+  sandboxStatus,
+  hasOpenTurn,
+  historyLoading = false,
+  openTurnLabel = null,
+}: {
+  sessionId: string
+  sessionRuntime: string
+  sandboxStatus: string | null
+  hasOpenTurn: boolean
+  /** True until the session's history has been read to its end. */
+  historyLoading?: boolean
+  /** How the status line names the open turn ("Turn 3 is open", "A turn is queued"); null for a plain "A turn is open". */
+  openTurnLabel?: string | null
+}) {
   const queryClient = useQueryClient()
   const [promptText, setPromptText] = useState('')
   const [modelId, setModelId] = useState<string | null>(null)
@@ -172,11 +181,22 @@ export function Composer({ sessionId, sessionRuntime, sandboxStatus, hasOpenTurn
     setAttachments((prev) => prev.filter((a) => a.localId !== localId))
   }
 
-  const warm = warmIndicator(sandboxStatus)
+  const statusLine = composerStatusLine({
+    sending: mutation.isPending,
+    refusal: mutation.isError ? (mutation.error instanceof Error ? mutation.error.message : 'Could not send. Try again.') : null,
+    historyLoading,
+    hasOpenTurn,
+    openTurnLabel,
+    sandboxStatus,
+  })
 
   return (
     <div className="composer">
+      <p className="cstat" role={statusLine.alert ? 'alert' : 'status'}>
+        {statusLine.text}
+      </p>
       <textarea
+        id={COMPOSER_FIELD_ID}
         aria-label="Prompt"
         placeholder="Follow up — the sandbox is kept warm while you type…"
         value={promptText}
@@ -240,19 +260,11 @@ export function Composer({ sessionId, sessionRuntime, sandboxStatus, hasOpenTurn
         <button type="button" className="btn" onClick={() => fileInputRef.current?.click()} aria-label="Attach a file">
           Attach
         </button>
-        <span className={`warm warm-${warm.tone}`}>
-          <span className="dot" />
-          {warm.label}
-        </span>
+        <span className="spacer" />
         <button type="button" className="btn primary" disabled={!canSend} onClick={submit}>
           {mutation.isPending ? 'Sending…' : 'Send'}
         </button>
       </div>
-      {mutation.isError && (
-        <p className="sidebar-notice" role="alert">
-          {mutation.error instanceof Error ? mutation.error.message : 'Could not send. Try again.'}
-        </p>
-      )}
     </div>
   )
 }

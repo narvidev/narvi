@@ -17,6 +17,7 @@ export const DEMO_AUTHZ_MATRIX = {
   revoke_own_mcp_authorization: { allow: ['admin', 'maintainer', 'member', 'viewer'], allowIfOwned: [] },
   create_session: { allow: ['admin', 'maintainer', 'member'], allowIfOwned: [] },
   prompt_session: { allow: ['admin', 'maintainer'], allowIfOwned: ['member'] },
+  stop_session: { allow: ['admin', 'maintainer'], allowIfOwned: ['member'] },
   approve_plan: { allow: ['admin', 'maintainer'], allowIfOwned: ['member'] },
   decide_workflow_step: { allow: ['admin', 'maintainer'], allowIfOwned: ['member'] },
   upload_to_session: { allow: ['admin', 'maintainer'], allowIfOwned: ['member'] },

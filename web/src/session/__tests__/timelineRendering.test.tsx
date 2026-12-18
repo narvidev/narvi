@@ -21,6 +21,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Session } from '@narvi/contracts/rest-dtos'
 
 import { SessionHeader } from '../SessionHeader'
+import { READING_STATUS_CHIP } from '../sessionStatus'
 import { CostPanel } from '../SessionRail'
 import { Timeline } from '../Timeline'
 import { buildTimelineModel } from '../timelineModel'
@@ -139,7 +140,7 @@ describe('SessionHeader cost -- one session, one total', () => {
     const session = baseSession({})
     const model = buildTimelineModel([])
     const cost = buildCostRollup([])
-    const html = renderToStaticMarkup(<SessionHeader session={session} model={model} cost={{ ...cost, sessionUsd: 0.75 }} participants={[]} />)
+    const html = renderToStaticMarkup(<SessionHeader chip={READING_STATUS_CHIP} session={session} model={model} cost={{ ...cost, sessionUsd: 0.75 }} participants={[]} />)
     expect(html).toContain('$0.75')
   })
 
@@ -147,7 +148,7 @@ describe('SessionHeader cost -- one session, one total', () => {
     const session = baseSession({})
     const model = buildTimelineModel([])
     const cost = buildCostRollup([])
-    const html = renderToStaticMarkup(<SessionHeader session={session} model={model} cost={{ ...cost, sessionUsd: null }} participants={[]} />)
+    const html = renderToStaticMarkup(<SessionHeader chip={READING_STATUS_CHIP} session={session} model={model} cost={{ ...cost, sessionUsd: null }} participants={[]} />)
     expect(html).not.toContain('$0.00')
   })
 })
@@ -156,7 +157,7 @@ describe('SessionHeader rendering -- a hostile session title stays text', () => 
   it('escapes a hostile session title', () => {
     const session = baseSession({ title: XSS_PAYLOAD })
     const model = buildTimelineModel([])
-    const html = renderToStaticMarkup(<SessionHeader session={session} model={model} cost={buildCostRollup([])} participants={[]} />)
+    const html = renderToStaticMarkup(<SessionHeader chip={READING_STATUS_CHIP} session={session} model={model} cost={buildCostRollup([])} participants={[]} />)
     expect(html).not.toContain('<img')
     expect(html).toContain('&lt;img')
   })
@@ -164,7 +165,7 @@ describe('SessionHeader rendering -- a hostile session title stays text', () => 
   it('escapes a hostile repo name', () => {
     const session = baseSession({ repos: [{ name: SCRIPT_PAYLOAD, url: 'https://example.invalid/x.git', branch: null }] })
     const model = buildTimelineModel([])
-    const html = renderToStaticMarkup(<SessionHeader session={session} model={model} cost={buildCostRollup([])} participants={[]} />)
+    const html = renderToStaticMarkup(<SessionHeader chip={READING_STATUS_CHIP} session={session} model={model} cost={buildCostRollup([])} participants={[]} />)
     expect(html).not.toContain('<script>')
     expect(html).toContain('&lt;script&gt;')
   })
@@ -182,18 +183,19 @@ describe('SessionHeader presence -- multiplayer indicator (§8.11)', () => {
   const cost = buildCostRollup([])
 
   it('renders nothing when nobody else is live (0 participants)', () => {
-    const html = renderToStaticMarkup(<SessionHeader session={session} model={model} cost={cost} participants={[]} />)
+    const html = renderToStaticMarkup(<SessionHeader chip={READING_STATUS_CHIP} session={session} model={model} cost={cost} participants={[]} />)
     expect(html).not.toContain('watching')
   })
 
   it('renders nothing for a solo viewer (1 participant) -- the common case', () => {
-    const html = renderToStaticMarkup(<SessionHeader session={session} model={model} cost={cost} participants={[{ userId: 'u1', displayName: 'Solo Viewer' }]} />)
+    const html = renderToStaticMarkup(<SessionHeader chip={READING_STATUS_CHIP} session={session} model={model} cost={cost} participants={[{ userId: 'u1', displayName: 'Solo Viewer' }]} />)
     expect(html).not.toContain('watching')
   })
 
   it('renders an avatar per participant plus the live count for 2+ participants', () => {
     const html = renderToStaticMarkup(
       <SessionHeader
+        chip={READING_STATUS_CHIP}
         session={session}
         model={model}
         cost={cost}
@@ -211,6 +213,7 @@ describe('SessionHeader presence -- multiplayer indicator (§8.11)', () => {
   it('escapes a hostile participant display name, never renders it as markup', () => {
     const html = renderToStaticMarkup(
       <SessionHeader
+        chip={READING_STATUS_CHIP}
         session={session}
         model={model}
         cost={cost}
@@ -237,7 +240,7 @@ describe('SessionHeader and CostPanel -- the rows one message leaves once stored
 
   it('the header shows the cost and the call count', () => {
     const events = rows()
-    const html = renderToStaticMarkup(<SessionHeader session={baseSession()} model={buildTimelineModel(events)} cost={buildCostRollup(events)} participants={[]} />)
+    const html = renderToStaticMarkup(<SessionHeader chip={READING_STATUS_CHIP} session={baseSession()} model={buildTimelineModel(events)} cost={buildCostRollup(events)} participants={[]} />)
     expect(html).toContain('$0.42 · 2 tool calls')
   })
 
