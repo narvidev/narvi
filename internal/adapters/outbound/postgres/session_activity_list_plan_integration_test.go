@@ -42,7 +42,10 @@ var factsLookupRelations = []string{
 // pages, where each id costs a descent of sessions_pkey of its own;
 // sandboxes, joined plainly, which a custom plan may hash;
 // repo_entitlement_revocations, a handful of rows -- only while that costs
-// less than probing it once per session named.
+// less than probing it once per session named. A read that names one
+// session never reads sessions whole: it finds its session by
+// sessions_pkey, so a statement that cannot use that index fails there,
+// whatever 200 ids cost.
 const factsProbeBuffers = 3
 
 // TestSessionActivityFacts_ManyIDsPlanOnIndexes: the facts statement over
@@ -53,8 +56,9 @@ const factsProbeBuffers = 3
 // pgx's statement cache lets Postgres settle on from a statement's sixth
 // run; any other relation it reads whole costs less than one probe per
 // session named; and the whole read costs no more buffers than the 200
-// one-session reads the status route would make. The plan's scans are
-// logged, the evidence a reader asks for.
+// one-session reads the status route would make, each of which finds its
+// session by sessions_pkey and reads each lookup's relation through its
+// index. The plan's scans are logged, the evidence a reader asks for.
 //
 // Every relation the statement reads holds rows for every session, so that
 // no lookup can be cheaper as a scan than on its index: each session a
@@ -212,9 +216,14 @@ func TestSessionActivityFacts_ManyIDsPlanOnIndexes(t *testing.T) {
 			}
 			var singles float64
 			for _, id := range ids {
-				one, err := planBuffers(explainPlan(ctx, t, tx, "GetSessionActivityFacts", fmt.Sprintf("%d, ARRAY['%s'::uuid]", sessionactor.ReviewAutoRetriggerBudget, id.String())))
+				oneScans, one, err := planScans(explainPlan(ctx, t, tx, "GetSessionActivityFacts", fmt.Sprintf("%d, ARRAY['%s'::uuid]", sessionactor.ReviewAutoRetriggerBudget, id.String())), "")
 				if err != nil {
 					t.Fatalf("read a one-session plan: %v", err)
+				}
+				for _, s := range oneScans {
+					if s.Node == "Seq Scan" && (s.Relation == "sessions" || slices.Contains(factsLookupRelations, s.Relation)) {
+						t.Fatalf("%s: the read of session %s alone scans %s whole: %s", mode, id.String(), s.Relation, s)
+					}
 				}
 				singles += one
 			}
@@ -224,12 +233,6 @@ func TestSessionActivityFacts_ManyIDsPlanOnIndexes(t *testing.T) {
 			t.Logf("%s, %d ids, %.0f buffers (their %d one-session reads: %.0f):\n%s", mode, len(ids), buffers, len(ids), singles, strings.Join(lines, "\n"))
 		})
 	}
-}
-
-// planBuffers is what the whole statement of plan, EXPLAIN's JSON, read.
-func planBuffers(plan string) (float64, error) {
-	_, buffers, err := planScans(plan, "")
-	return buffers, err
 }
 
 // TestSessionActivityFactsFor_OneRowPerSessionNamed: the read over a list
