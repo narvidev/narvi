@@ -11,6 +11,7 @@ import type { Session } from '@narvi/contracts/rest-dtos'
 
 import { buildCostRollup } from '../costRollup'
 import { SessionHeader } from '../SessionHeader'
+import { READING_STATUS_CHIP } from '../sessionStatus'
 import { SourceIcon } from '../SourceIcon'
 import { buildTimelineModel } from '../timelineModel'
 
@@ -37,7 +38,7 @@ function session(spawnSource: Session['spawnSource']): Session {
 }
 
 function header(spawnSource: Session['spawnSource']): string {
-  return renderToStaticMarkup(<SessionHeader session={session(spawnSource)} model={buildTimelineModel([])} cost={buildCostRollup([])} participants={[]} />)
+  return renderToStaticMarkup(<SessionHeader chip={READING_STATUS_CHIP} session={session(spawnSource)} model={buildTimelineModel([])} cost={buildCostRollup([])} participants={[]} />)
 }
 
 describe('SourceIcon -- an unknown source', () => {

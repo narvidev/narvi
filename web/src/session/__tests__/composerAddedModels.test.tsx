@@ -28,7 +28,7 @@ function render(runtime: string): string {
   client.setQueryData(modelCatalogQueryKeys.all(), CATALOG)
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <Composer sessionId="s1" sessionRuntime={runtime} sandboxStatus="ready" hasOpenTurn={false} />
+      <Composer sessionId="s1" sessionRuntime={runtime} sandboxStatus="ready" hasOpenTurn={false} mayPrompt />
     </QueryClientProvider>,
   )
 }
@@ -62,7 +62,7 @@ describe('Composer -- models added in Settings', () => {
     client.setQueryData(modelCatalogQueryKeys.all(), both)
     const html = renderToStaticMarkup(
       <QueryClientProvider client={client}>
-        <Composer sessionId="s1" sessionRuntime="pi" sandboxStatus="ready" hasOpenTurn={false} />
+        <Composer sessionId="s1" sessionRuntime="pi" sandboxStatus="ready" hasOpenTurn={false} mayPrompt />
       </QueryClientProvider>,
     )
     expect(html.split('value="anthropic/claude-next-1"').length - 1).toBe(1)

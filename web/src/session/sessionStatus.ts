@@ -8,7 +8,7 @@
 // never carries it) -- both the sidebar (SessionSidebar.tsx) and the
 // session header consume this SAME function, so the two can never drift
 // into showing a different chip for the same session.
-import type { Session } from '@narvi/contracts/rest-dtos'
+import type { Session, SessionActivity } from '@narvi/contracts/rest-dtos'
 
 export type StatusTone = 'run' | 'ok' | 'warn' | 'crit' | 'neutral'
 
@@ -131,4 +131,79 @@ export function deriveStatusChip(session: Pick<Session, 'status' | 'failureReaso
       // something honest rather than throwing past the whole sidebar.
       return { tone: 'neutral', label: String(session.status) }
   }
+}
+
+/**
+ * ActivityChipInputs are the status chip's inputs and nothing else (§12.2
+ * item 1; mockups decision 1 as decision 71 amends it): the session's
+ * activity, the human gate it awaits, and how its last run
+ * ended, with the values and rules of the fields of the same names on
+ * GET /api/sessions/{sessionID}/status (SessionActivity, technical plan
+ * §43.20). The four fields, not a whole SessionActivity: the list read
+ * will carry exactly these on every row (Session.activity, §43.20), so
+ * every row can take this derivation over the same inputs. The
+ * sandbox's status takes no part, and neither does Session.status, which
+ * is derived only when a turn ends and can read completed while a turn
+ * runs.
+ */
+export interface ActivityChipInputs {
+  activity: SessionActivity['activity']
+  /** For the open question's chip (§49.2); no chip word comes from it yet. */
+  awaiting: { kind: NonNullable<SessionActivity['awaiting']>['kind'] } | null
+  lastRun: { outcome: NonNullable<SessionActivity['lastRun']>['outcome']; failureReason: NonNullable<SessionActivity['lastRun']>['failureReason'] } | null
+}
+
+/** The chip while the status read has not answered: it claims no state (decision 1). */
+export const READING_STATUS_CHIP: StatusChip = { tone: 'neutral', label: 'reading status' }
+
+/** The chip when the status read failed: it claims no state, never finished (decisions 1 and 43). */
+export const STATUS_NOT_READ_CHIP: StatusChip = { tone: 'neutral', label: 'status not read' }
+
+/**
+ * deriveActivityChip is the ONE derivation of a session's status chip from
+ * its activity, in decision 1's words: queued, running, delivering,
+ * scheduled, awaiting, idle, and once finished how the last run ended,
+ * completed, failed with its reason, cancelled, or finished when no turn
+ * ran. The Session view's header and its open row use it, and every row of
+ * the sessions list is to (§12.2 item 1).
+ */
+export function deriveActivityChip(inputs: ActivityChipInputs): StatusChip {
+  switch (inputs.activity) {
+    case 'queued':
+      return { tone: 'warn', label: 'queued' }
+    case 'running':
+      return { tone: 'run', label: 'running' }
+    case 'delivering':
+      return { tone: 'warn', label: 'delivering' }
+    case 'scheduled':
+      return { tone: 'neutral', label: 'scheduled' }
+    case 'awaiting_approval':
+      return { tone: 'warn', label: 'awaiting' }
+    case 'idle':
+      return { tone: 'neutral', label: 'idle' }
+    case 'finished': {
+      const last = inputs.lastRun
+      if (last === null) return { tone: 'neutral', label: 'finished' }
+      if (last.outcome === 'completed') return { tone: 'ok', label: 'completed' }
+      if (last.outcome === 'cancelled') return { tone: 'neutral', label: 'cancelled' }
+      // An outcome this client predates: said as sent, never read as failed.
+      if (last.outcome !== 'failed') return { tone: 'neutral', label: String(last.outcome) }
+      const reason = last.failureReason
+      return { tone: 'crit', label: reason === null || reason === 'failed' ? 'failed' : `failed · ${reason}` }
+    }
+    default:
+      // A value this client predates: said as the server sent it, never a
+      // state guessed for it.
+      return { tone: 'neutral', label: String(inputs.activity) }
+  }
+}
+
+/** What the view knows of the status read: not answered yet, failed, or its answer. */
+export type StatusReadState = { state: 'pending' } | { state: 'failed' } | { state: 'answered'; activity: ActivityChipInputs }
+
+/** headerChip is the chip the header and the open session's row show: the activity's once the status read answers, and one that claims no state before that or when the latest read failed. */
+export function headerChip(read: StatusReadState): StatusChip {
+  if (read.state === 'pending') return READING_STATUS_CHIP
+  if (read.state === 'failed') return STATUS_NOT_READ_CHIP
+  return deriveActivityChip(read.activity)
 }

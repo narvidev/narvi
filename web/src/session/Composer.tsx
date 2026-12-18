@@ -43,14 +43,17 @@
 // Settings", and the effort select offers the efforts its probe kept;
 // never on an OpenCode session, where a turn naming one would be refused.
 import { useMemo, useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 
-import { confirmUpload, createTurn, getModelCatalog, mintUpload } from '../api/endpoints'
-import { modelCatalogQueryKeys, sessionListQueryKeys, sessionQueryKeys } from '../api/queryKeys'
+import { confirmUpload, getModelCatalog, mintUpload } from '../api/endpoints'
+import { modelCatalogQueryKeys } from '../api/queryKeys'
 import type { Attachment } from './attachments'
 import { isAttachmentInFlight, putFileToStorage, readyAttachmentIds, runUpload } from './attachments'
 import { canSubmitComposer, shouldSubmitOnKeyDown } from './canSubmit'
+import { composerStatusLine } from './composerStatus'
+import { COMPOSER_FIELD_ID } from './statePanelModel'
 import { modelWireId, selectableModel, settingsModelsFor } from './composerModels'
+import { useSendTurn } from './useSessionActions'
 
 let attachmentSeq = 0
 function nextLocalId(): string {
@@ -78,17 +81,29 @@ function AttachmentChip({ attachment, onRemove }: { attachment: Attachment; onRe
   )
 }
 
-function warmIndicator(sandboxStatus: string | null): { label: string; tone: 'ok' | 'neutral' } {
-  if (sandboxStatus === 'ready') return { label: 'sandbox warm · 0s to dispatch', tone: 'ok' }
-  if (sandboxStatus === null) return { label: 'sandbox will start when you send', tone: 'neutral' }
-  if (sandboxStatus === 'pending' || sandboxStatus === 'spawning' || sandboxStatus === 'connecting' || sandboxStatus === 'booting') {
-    return { label: 'sandbox warming up…', tone: 'neutral' }
-  }
-  return { label: `sandbox ${sandboxStatus}`, tone: 'neutral' }
-}
-
-export function Composer({ sessionId, sessionRuntime, sandboxStatus, hasOpenTurn }: { sessionId: string; sessionRuntime: string; sandboxStatus: string | null; hasOpenTurn: boolean }) {
-  const queryClient = useQueryClient()
+export function Composer({
+  sessionId,
+  sessionRuntime,
+  sandboxStatus,
+  hasOpenTurn,
+  historyLoading = false,
+  lockLine = null,
+  mayPrompt,
+  mayNotWrite = null,
+}: {
+  sessionId: string
+  sessionRuntime: string
+  sandboxStatus: string | null
+  hasOpenTurn: boolean
+  /** True until the session's history has been read to its end. */
+  historyLoading?: boolean
+  /** Why Send is locked while hasOpenTurn, in the status line's words ("Turn 3 is open: Send unlocks when it ends"); null for a plain one. */
+  lockLine?: string | null
+  /** Whether the view offers this reader a reply: POST /api/sessions/{sessionID}/turns' rule (sessionRights.ts). */
+  mayPrompt: boolean
+  /** The panel's line saying who may write, shown when the reader may not. */
+  mayNotWrite?: string | null
+}) {
   const [promptText, setPromptText] = useState('')
   const [modelId, setModelId] = useState<string | null>(null)
   const [effort, setEffort] = useState<string | null>(null)
@@ -103,32 +118,20 @@ export function Composer({ sessionId, sessionRuntime, sandboxStatus, hasOpenTurn
   const addedModels = settingsModelsFor(catalogQuery.data, sessionRuntime)
   const addedWireIds = new Set(addedModels.map((m) => modelWireId(m.provider, m.id)))
 
-  const mutation = useMutation({
-    mutationFn: () =>
-      createTurn(sessionId, {
-        prompt: promptText.trim(),
-        modelId,
-        effort,
-        planMode,
-        attachmentIds: readyAttachmentIds(attachments),
-      }),
-    onSuccess: () => {
-      setPromptText('')
-      setAttachments([])
-      void queryClient.invalidateQueries({ queryKey: sessionQueryKeys.detail(sessionId) })
-      void queryClient.invalidateQueries({ queryKey: sessionQueryKeys.events(sessionId) })
-      void queryClient.invalidateQueries({ queryKey: sessionListQueryKeys.list('mine') })
-      void queryClient.invalidateQueries({ queryKey: sessionListQueryKeys.list('all') })
-    },
-  })
+  // Sent through the one path every action on the session takes: marked,
+  // then read back (useSendTurn, useSessionReads).
+  const sendTurn = useSendTurn(sessionId)
 
   const hasInFlightAttachment = attachments.some(isAttachmentInFlight)
-  const submitState = { promptText, isSubmitting: mutation.isPending, hasInFlightAttachment, hasOpenTurn }
+  const submitState = { promptText, isSubmitting: sendTurn.pending, hasInFlightAttachment, hasOpenTurn, mayPrompt }
   const canSend = canSubmitComposer(submitState)
 
   function submit(): void {
     if (!canSubmitComposer(submitState)) return
-    mutation.mutate()
+    sendTurn.send({ prompt: promptText.trim(), modelId, effort, planMode, attachmentIds: readyAttachmentIds(attachments) }, () => {
+      setPromptText('')
+      setAttachments([])
+    })
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>): void {
@@ -172,12 +175,25 @@ export function Composer({ sessionId, sessionRuntime, sandboxStatus, hasOpenTurn
     setAttachments((prev) => prev.filter((a) => a.localId !== localId))
   }
 
-  const warm = warmIndicator(sandboxStatus)
+  const statusLine = composerStatusLine({
+    sending: sendTurn.pending,
+    refusal: sendTurn.refusal,
+    mayNotWrite: mayPrompt ? null : mayNotWrite,
+    historyLoading,
+    hasOpenTurn,
+    lockLine,
+    sandboxStatus,
+  })
 
   return (
     <div className="composer">
+      <p className="cstat" role={statusLine.alert ? 'alert' : 'status'}>
+        {statusLine.text}
+      </p>
       <textarea
+        id={COMPOSER_FIELD_ID}
         aria-label="Prompt"
+        disabled={!mayPrompt}
         placeholder="Follow up — the sandbox is kept warm while you type…"
         value={promptText}
         onChange={(e) => setPromptText(e.target.value)}
@@ -237,22 +253,14 @@ export function Composer({ sessionId, sessionRuntime, sandboxStatus, hasOpenTurn
           Plan mode
         </button>
         <input ref={fileInputRef} type="file" multiple hidden onChange={(e) => { attachFiles(e.target.files); e.target.value = '' }} />
-        <button type="button" className="btn" onClick={() => fileInputRef.current?.click()} aria-label="Attach a file">
+        <button type="button" className="btn" disabled={!mayPrompt} onClick={() => fileInputRef.current?.click()} aria-label="Attach a file">
           Attach
         </button>
-        <span className={`warm warm-${warm.tone}`}>
-          <span className="dot" />
-          {warm.label}
-        </span>
+        <span className="spacer" />
         <button type="button" className="btn primary" disabled={!canSend} onClick={submit}>
-          {mutation.isPending ? 'Sending…' : 'Send'}
+          {sendTurn.pending ? 'Sending…' : 'Send'}
         </button>
       </div>
-      {mutation.isError && (
-        <p className="sidebar-notice" role="alert">
-          {mutation.error instanceof Error ? mutation.error.message : 'Could not send. Try again.'}
-        </p>
-      )}
     </div>
   )
 }

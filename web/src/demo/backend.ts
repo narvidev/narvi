@@ -8,7 +8,7 @@
 // screen (./review.ts, ./plans.ts, ./workflows.ts, ./platform.ts,
 // ./access.ts, ./secrets.ts, ./repos.ts), which this one holds and their
 // routes read. Nothing persists: a reload starts over.
-import type { AddedModel, AddedModelList, AddedModelProbe, Automation, AutomationInvocation, CreateSessionRequest, DecisionInboxItem, ListDecisionInboxResponse, ListSessionTurnsResponse, Member, ModelCatalogSettingsModel, Session, SessionActivity, SessionTurn } from '@narvi/contracts/rest-dtos'
+import type { AddedModel, AddedModelList, AddedModelProbe, Automation, AutomationInvocation, CreateSessionRequest, DecisionInboxItem, ListDecisionInboxResponse, ListSessionTurnsResponse, Member, ModelCatalogSettingsModel, Session, SessionActivity, SessionOutcome, SessionOutcomeReview, SessionTurn, StopSessionResponse } from '@narvi/contracts/rest-dtos'
 import type { FetchHistoryResponse, SubscribedPayload } from '@narvi/contracts/client-ws'
 
 import type { ParsedArtifact } from '../session/artifactPayloads'
@@ -26,7 +26,7 @@ import { ReviewState } from './review'
 import type { DemoScheduler } from './scheduler'
 import { ScriptBuilder, type DemoAppend, type DemoTurn, type ScriptedEmission } from './script'
 import { SecretsState } from './secrets'
-import { SESSION_IDS, SESSION_SEEDS, approvedPlanBuildScript, followUpScript, liveSessionScript, planSteps, resumeFailedScript, reviewRerunScript, type SandboxState } from './sessions'
+import { LIVE_TURN, SESSION_IDS, SESSION_SEEDS, approvedPlanBuildScript, followUpScript, liveSessionScript, planSteps, resumeFailedScript, reviewRerunScript, type SandboxState } from './sessions'
 import { WorkflowState } from './workflows'
 
 /** What the subscribe reply and fetch_history replay at most per frame (wshub/client.go's initialReplayLimit; fetch_history's default page). */
@@ -56,6 +56,10 @@ interface SessionRecord {
   scripts: number
   playing: boolean
   queue: QueuedScript[]
+  /** Bumped by a stop: a script that started under an earlier value applies nothing more. */
+  epoch: number
+  /** When each ended turn reached its terminal state, by turn id: the status and result reads' finishedAt. */
+  finishedAt: Map<string, string>
 }
 
 export type BroadcastListener = (frame: unknown) => void
@@ -140,11 +144,17 @@ export class DemoBackend {
         scripts: 0,
         playing: false,
         queue: [],
+        epoch: 0,
+        finishedAt: new Map(),
       }
       this.records.set(rec.session.id, rec)
       this.layHistory(rec, seed.history, startMs)
     }
-    if (options.startLive) this.enqueue(SESSION_IDS.live, (b) => liveSessionScript(b))
+    if (options.startLive) {
+      // Its first turn is queued, a pending row, until the script dispatches it.
+      const turn = this.queueTurn(SESSION_IDS.live, { ...LIVE_TURN })
+      this.enqueue(SESSION_IDS.live, (b) => liveSessionScript(b, turn))
+    }
   }
 
   /** The signed-in member as the members table holds them now (a role changed in Settings applies at once); null once signed out. */
@@ -226,7 +236,9 @@ export class DemoBackend {
     const plan = this.plans.awaiting(sessionId)
     const step = this.workflows.awaiting(sessionId)
     const awaiting: SessionActivity['awaiting'] = plan ? { kind: 'plan', id: plan.id, since: plan.createdAt } : step ? { kind: 'workflow_step', id: step.id, since: step.createdAt } : null
-    const activity: SessionActivity['activity'] = inFlight || this.busy(sessionId) ? 'running' : pending > 0 ? 'queued' : awaiting ? 'awaiting_approval' : rec.turns.length === 0 ? 'idle' : 'finished'
+    // session.DeriveActivity's precedence (technical plan §43.20): a turn dispatched or processing runs; else one pending is
+    // queued, which covers a whole sandbox cold start: every script queues its turn's row before it plays.
+    const activity: SessionActivity['activity'] = inFlight ? 'running' : pending > 0 ? 'queued' : awaiting ? 'awaiting_approval' : rec.turns.length === 0 ? 'idle' : 'finished'
     const last = [...rec.turns].reverse().find((t) => t.status === 'completed' || t.status === 'failed' || t.status === 'cancelled')
     const settled = activity === 'idle' || activity === 'awaiting_approval' || activity === 'finished'
     const delays: Record<SessionActivity['activity'], number> = { running: 5, queued: 10, delivering: 10, scheduled: 30, awaiting_approval: 60, idle: 300, finished: 300 }
@@ -239,7 +251,7 @@ export class DemoBackend {
       awaiting,
       escalation: null,
       lastRun: last
-        ? { turnId: last.id, outcome: last.status as 'completed' | 'failed' | 'cancelled', failureReason: last.status !== 'completed' && last === rec.turns[rec.turns.length - 1] ? rec.session.failureReason : null, finishedAt: null }
+        ? { turnId: last.id, outcome: last.status as 'completed' | 'failed' | 'cancelled', failureReason: last.status !== 'completed' && last === rec.turns[rec.turns.length - 1] ? rec.session.failureReason : null, finishedAt: rec.finishedAt.get(last.id) ?? null }
         : null,
       sandboxStatus: rec.session.sandboxStatus,
       archived: rec.session.archived,
@@ -344,8 +356,12 @@ export class DemoBackend {
 
   private play(rec: SessionRecord, emissions: readonly ScriptedEmission[], done: () => void): void {
     const start = this.scheduler.now()
+    const epoch = rec.epoch
     let next = 0
     const step = (): void => {
+      // A stop since this script started: it applies nothing more, and the
+      // stop has already ended its turn.
+      if (rec.epoch !== epoch) return
       const elapsed = this.scheduler.now() - start
       while (next < emissions.length && (emissions[next]?.at ?? 0) <= elapsed) {
         const emission = emissions[next]
@@ -377,7 +393,7 @@ export class DemoBackend {
         this.store(rec, event.type, event, iso)
         if (event.type === 'execution_complete' && !event.subTaskId && event.promptMessageId) {
           const promptMessageId = event.promptMessageId
-          this.endTurn(rec, (t) => t.dispatchedMessageId === promptMessageId, event.outcome)
+          this.endTurn(rec, (t) => t.dispatchedMessageId === promptMessageId, event.outcome, iso)
         }
         return
       }
@@ -397,7 +413,7 @@ export class DemoBackend {
       case 'turn_end_by_control_plane': {
         this.store(rec, 'execution_complete', append.payload, iso)
         const turnId = append.payload.turn_id
-        this.endTurn(rec, (t) => t.id === turnId, append.payload.reason === 'stopped' ? 'cancelled' : 'failed')
+        this.endTurn(rec, (t) => t.id === turnId, append.payload.reason === 'stopped' ? 'cancelled' : 'failed', iso)
         return
       }
       case 'session':
@@ -430,8 +446,118 @@ export class DemoBackend {
     rec.turns = created ? rec.turns.map((t) => (t === created ? row : t)) : [...rec.turns, row]
   }
 
-  private endTurn(rec: SessionRecord, match: (t: SessionTurn) => boolean, status: 'completed' | 'failed' | 'cancelled'): void {
-    rec.turns = rec.turns.map((t) => (match(t) ? { ...t, status } : t))
+  private endTurn(rec: SessionRecord, match: (t: SessionTurn) => boolean, status: 'completed' | 'failed' | 'cancelled', iso: string): void {
+    rec.turns = rec.turns.map((t) => {
+      if (!match(t)) return t
+      rec.finishedAt.set(t.id, iso)
+      return { ...t, status }
+    })
+  }
+
+  // -- the result, and a person's stop ----------------------------------
+
+  /**
+   * reviewedPullRequest is the pull request sessionId is the review session
+   * of: a session holding a pull request's review that opened no pull
+   * request of that name (the review session's claim, in the demo's
+   * tables); null otherwise.
+   */
+  reviewedPullRequest(sessionId: string): { repoFullName: string; number: number } | null {
+    const stored = this.reviews.stored(sessionId)
+    if (stored === null) return null
+    const opened = (this.records.get(sessionId)?.artifacts ?? []).some((a) => a.type === 'pr' && a.metadata.repo === stored.repoFullName && a.metadata.number === stored.prNumber)
+    return opened ? null : { repoFullName: stored.repoFullName, number: stored.prNumber }
+  }
+
+  /** outcomeReview is a pull request's review as the result read reports it: the stored verdict, current, or absent when none was posted. */
+  private outcomeReview(repoFullName: string, number: number): SessionOutcomeReview {
+    for (const id of this.records.keys()) {
+      const stored = this.reviews.stored(id)
+      const verdict = stored?.latestVerdict ?? null
+      if (stored === null || verdict === null || stored.repoFullName !== repoFullName || stored.prNumber !== number) continue
+      return {
+        state: 'assessed',
+        verdict: {
+          verdictId: `${id.slice(0, 24)}${String(number).padStart(12, '0')}`,
+          attemptId: null,
+          headSha: verdict.headSha,
+          riskLevel: verdict.riskLevel,
+          shippable: verdict.shippable,
+          postedAt: verdict.postedAt,
+          context: { baseRef: 'main', baseSha: null, policyVersion: 1, ancestorChainLength: 0 },
+          whyLine: verdict.whyLine ?? null,
+          blockers: verdict.blockers ?? null,
+        },
+        supersededVerdict: null,
+        freshness: { state: 'current', reason: null },
+      }
+    }
+    return { state: 'absent', verdict: null, supersededVerdict: null, freshness: { state: 'not_applicable', reason: null } }
+  }
+
+  /**
+   * result is GET /api/sessions/:id/result: the last run the status read
+   * names, the pull requests the session opened with their reviews, and
+   * the one it reviews; null for an unknown session. Read from the same
+   * rows as activity, so the two never disagree on the last run.
+   */
+  result(sessionId: string): SessionOutcome | null {
+    const rec = this.records.get(sessionId)
+    const activity = this.activity(sessionId)
+    if (!rec || activity === null) return null
+    const lastRow = activity.lastRun === null ? null : (rec.turns.find((t) => t.id === activity.lastRun?.turnId) ?? null)
+    const pullRequests = rec.artifacts.flatMap((a) => {
+      const repo = a.metadata.repo
+      const number = a.metadata.number
+      if (a.type !== 'pr' || typeof repo !== 'string' || typeof number !== 'number') return []
+      return [{ repoFullName: repo, number, url: a.url, createdAt: a.createdAt, review: this.outcomeReview(repo, number) }]
+    })
+    const reviewed = this.reviewedPullRequest(sessionId)
+    return {
+      sessionId,
+      activity: activity.activity,
+      lastRun:
+        activity.lastRun === null
+          ? null
+          : {
+              turnId: activity.lastRun.turnId,
+              outcome: activity.lastRun.outcome,
+              failureReason: activity.lastRun.failureReason,
+              startedAt: lastRow?.dispatchedAt ?? null,
+              finishedAt: activity.lastRun.finishedAt,
+              costUsd: null,
+              planMode: lastRow?.planMode ?? false,
+              summary: { text: null, truncated: false, cut: null },
+            },
+      reviewScope: reviewed !== null ? 'reviewed' : pullRequests.length > 0 ? 'produced' : 'none',
+      pullRequests,
+      excludedPullRequests: [],
+      reviewedPullRequest: reviewed === null ? null : { ...reviewed, review: this.outcomeReview(reviewed.repoFullName, reviewed.number) },
+      suggestedDelaySeconds: activity.settled ? 300 : 30,
+    }
+  }
+
+  /**
+   * stop is POST /api/sessions/:id/stop once authorized: every open turn
+   * ends cancelled, the one in flight with the control plane's synthetic
+   * end, a queued one with none (technical plan §3.3), and the script
+   * playing applies nothing more. The demo starts no child session, so the
+   * request reaches this session alone. Null for an unknown session.
+   */
+  stop(sessionId: string): StopSessionResponse | null {
+    const rec = this.records.get(sessionId)
+    if (!rec) return null
+    const iso = this.iso()
+    const open = rec.turns.filter((t) => t.status === 'pending' || t.status === 'dispatched' || t.status === 'processing')
+    rec.epoch += 1
+    rec.queue = []
+    rec.playing = false
+    for (const t of open) {
+      if (t.status !== 'pending') this.store(rec, 'execution_complete', { turn_id: t.id, synthetic: true, reason: 'stopped', dispatched: true }, iso)
+      this.endTurn(rec, (x) => x.id === t.id, 'cancelled', iso)
+    }
+    if (open.length > 0) rec.session = { ...rec.session, status: 'cancelled', failureReason: 'cancelled', updatedAt: iso }
+    return { sessionId, requestedAt: iso, reachedSessionIds: [sessionId], openTurns: open.length }
   }
 
   /** queueTurn writes a turn's row before it runs: pending, nothing dispatched yet. */
@@ -674,7 +800,7 @@ export class DemoBackend {
       runtime: req.runtime ?? 'opencode',
       sandboxStatus: null,
     }
-    this.records.set(id, { session, events: [], sandbox: null, artifacts: [], turns: [], correlationId: null, scripts: 0, playing: false, queue: [] })
+    this.records.set(id, { session, events: [], sandbox: null, artifacts: [], turns: [], correlationId: null, scripts: 0, playing: false, queue: [], epoch: 0, finishedAt: new Map() })
     if (req.prompt) this.startTurn(id, req.prompt, req.planMode, req.modelId, req.effort)
     return { ...session }
   }

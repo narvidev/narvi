@@ -162,8 +162,25 @@ const CORE_ROUTES: readonly DemoRoute[] = [
   }),
   route('getSession', 'GET', '/api/sessions/:sessionId', (ctx) => {
     const session = ctx.backend.session(ctx.params.sessionId ?? '')
+    if (session === null) return fail(404, SESSION_NOT_FOUND)
     // GET /api/sessions/:id never carries the sandbox status: the session view reads it from the WebSocket (Session.sandboxStatus's own doc comment).
-    return session === null ? fail(404, SESSION_NOT_FOUND) : ok({ ...session, sandboxStatus: null })
+    // It names the creator, as the members table reads them now, and null for a session no person started (technical plan §13.3).
+    const member = session.createdBy === null ? null : ctx.backend.access.member(session.createdBy)
+    return ok({ ...session, sandboxStatus: null, creator: member === null ? null : { userId: member.id, displayName: member.displayName } })
+  }),
+  // Gated as the session read is: any signed-in member, 404 for an unknown session.
+  route('getSessionResult', 'GET', '/api/sessions/:sessionId/result', (ctx) => {
+    const result = ctx.backend.result(ctx.params.sessionId ?? '')
+    return result === null ? fail(404, SESSION_NOT_FOUND) : ok(result)
+  }),
+  // 404 before 403, as the server answers. A member stops a session they started, never a pull request's review session, which takes an administrator or a maintainer (isPRReviewSession, httpapi/stop.go).
+  route('stopSession', 'POST', '/api/sessions/:sessionId/stop', (ctx) => {
+    const sessionId = ctx.params.sessionId ?? ''
+    if (ctx.backend.session(sessionId) === null) return fail(404, SESSION_NOT_FOUND)
+    const refused = forbidden(ctx, 'stop_session', ctx.backend.ownsOrJoined(sessionId) && ctx.backend.reviewedPullRequest(sessionId) === null)
+    if (refused) return refused
+    const answer = ctx.backend.stop(sessionId)
+    return answer === null ? fail(404, SESSION_NOT_FOUND) : ok(answer, 202)
   }),
   route('listSessionEvents', 'GET', '/api/sessions/:sessionId/events', (ctx) => {
     const sessionId = ctx.params.sessionId ?? ''

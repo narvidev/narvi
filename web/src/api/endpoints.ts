@@ -104,7 +104,9 @@ import type {
   SetAddedModelDefaultRequest,
   SetAutomationModelRequest,
   SessionActivity,
+  SessionOutcome,
   ShadowLedgerSummary,
+  StopSessionResponse,
   TurnPlatformSwitchOffRequest,
   UpdateAddedModelRequest,
   UpdateAutoApprovalSettingsRequest,
@@ -198,6 +200,16 @@ export function getSession(sessionId: string, signal?: AbortSignal): Promise<Ses
 /** getSessionActivity calls GET /api/sessions/:id/status (technical plan §43.20) -- what the session's work is doing now, derived by the server in one snapshot, including the workflow escalation still open (`escalation`), which the run view features by. Same gate as getSession. */
 export function getSessionActivity(sessionId: string, signal?: AbortSignal): Promise<SessionActivity> {
   return request<SessionActivity>(`/api/sessions/${encodeURIComponent(sessionId)}/status`, { signal })
+}
+
+/** getSessionResult calls GET /api/sessions/:id/result (technical plan §43.20) -- what the session has produced: its last run, the pull requests it opened, each one's review with its freshness, and the pull request it reviews (`reviewedPullRequest`, null when it reviews none). Same gate as getSession. */
+export function getSessionResult(sessionId: string, signal?: AbortSignal): Promise<SessionOutcome> {
+  return request<SessionOutcome>(`/api/sessions/${encodeURIComponent(sessionId)}/result`, { signal })
+}
+
+/** stopSession calls POST /api/sessions/:id/stop (technical plan §3.3) -- stops the session and every session it started, answering 202 with the sessions it reached. Who may stop is §13.3's (authz.ActionStopSession): a 403 ApiError carries the server's refusal. */
+export function stopSession(sessionId: string, signal?: AbortSignal): Promise<StopSessionResponse> {
+  return request<StopSessionResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/stop`, { method: 'POST', signal })
 }
 
 // -- §12.2 item 1: the session workspace sidebar's own list. --

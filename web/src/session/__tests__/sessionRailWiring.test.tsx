@@ -99,8 +99,9 @@ function render(node: ReactNode, client = new QueryClient()): string {
 describe('SessionRail -- hands the session runtime to its sandbox panel', () => {
   // MUTATION TEST: pass SandboxPanel sessionRuntime="opencode" in
   // SessionRail and re-run -- the runtime row reads opencode, not pi.
+  // SessionRail reads the runtime from the session it is given.
   it('shows the runtime it is given under "runtime", beside the agent', () => {
-    const html = render(<SessionRail sessionId={SESSION} sessionRuntime="pi" sandbox={sandbox()} cost={buildCostRollup([])} correlationId={null} />)
+    const html = render(<SessionRail session={session('pi')} sandbox={sandbox()} cost={buildCostRollup([])} correlationId={null} result={{ state: 'pending' }} />)
     expect(html).toContain('<dt>runtime</dt><dd>pi</dd>')
     expect(html).toContain('<dt>agent</dt><dd class="ident">v1.4.2 · img 9f31c00</dd>')
   })

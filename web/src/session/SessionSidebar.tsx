@@ -4,20 +4,24 @@
 // view) -- status chips, session-source icons, the My sessions/All
 // creator filter (§12.2 item 1: "'My sessions' = created or joined /
 // 'All sessions'; no 'Team' option"), and the compact "booting n/m"
-// indicator.
+// indicator. The open session's row shows the header's own chip, from
+// that session's activity (§12.2 item 1): the view holds its status
+// read. Every other row still shows Session.status and the sandbox's
+// status as GET /api/sessions serves them, until the list read carries
+// each session's activity (§43.20).
 import { useState } from 'react'
 import { Link, useParams } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 
 import { listSessions } from '../api/endpoints'
 import { sessionListQueryKeys } from '../api/queryKeys'
-import { deriveBootProgress, deriveStatusChip } from './sessionStatus'
+import { deriveBootProgress, deriveStatusChip, type StatusChip } from './sessionStatus'
 import { formatRelativeTime } from './relativeTime'
 import { SourceIcon } from './SourceIcon'
 
 type Filter = 'mine' | 'all'
 
-export function SessionSidebar() {
+export function SessionSidebar({ openChip = null }: { openChip?: StatusChip | null } = {}) {
   const [filter, setFilter] = useState<Filter>('mine')
   const params = useParams({ strict: false })
   const activeSessionId = params.sessionId
@@ -70,7 +74,7 @@ export function SessionSidebar() {
 
       {query.isSuccess &&
         query.data.sessions.map((session) => {
-          const chip = deriveStatusChip(session, session.sandboxStatus)
+          const chip = session.id === activeSessionId && openChip !== null ? openChip : deriveStatusChip(session, session.sandboxStatus)
           const boot = deriveBootProgress(session.sandboxStatus)
           const primaryRepo = session.repos[0]
           return (
