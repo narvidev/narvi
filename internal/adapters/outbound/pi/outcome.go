@@ -93,12 +93,12 @@ func nonEmpty(s string) *string {
 
 // finalize ends the turn once: its sub-agents drained first (every one
 // exited, or killed at the drain's bound, its spend recorded), then a
-// step still held for its tools released, the spend of an assistant
-// message that never ended recorded unpriced (decision 18), the extra
-// steps still waiting filed, then the one execution_complete. It reports
-// whether this call ended the turn. A sub-agent's lane ends the same way,
-// with its sub_task_finish, sent only after its sub_task_start, in place
-// of an execution_complete.
+// step still held for its tools released, the text of an assistant
+// message that never ended sent whole and its spend recorded unpriced
+// (decision 18), the extra steps still waiting filed, then the one
+// execution_complete. It reports whether this call ended the turn. A
+// sub-agent's lane ends the same way, with its sub_task_finish, sent only
+// after its sub_task_start, in place of an execution_complete.
 //
 // A message that never ended and never reported usage has no spend to
 // record: its step stays unfinished, so the extra steps waiting are not
@@ -115,6 +115,9 @@ func (ts *turnState) finalize(out outcome) bool {
 	}
 	ts.releaseHeld()
 	if ts.cur != nil {
+		// A part the turn's end cut short (an abort) is sent whole once,
+		// so no text is lost (token).
+		ts.flushTexts()
 		if ts.cur.lastUsage != nil {
 			cost := stepCost(*ts.cur.lastUsage, ts.provider, ts.model, true, ts.models)
 			ts.spend(cost)

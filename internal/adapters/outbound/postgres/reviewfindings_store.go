@@ -88,6 +88,16 @@ func (s *ReviewFindingStore) ListAllForPR(ctx context.Context, repoFullName stri
 	})
 }
 
+// ListRebuttedWithRebutter returns one pull request's dismissed findings
+// (status rebutted, §26.1), oldest first, each with who rebutted it: the
+// decision inbox's Merge confirmation lists them. Display data only.
+func (s *ReviewFindingStore) ListRebuttedWithRebutter(ctx context.Context, repoFullName string, prNumber int32) ([]sqlcgen.ListRebuttedReviewFindingsWithRebutterRow, error) {
+	return s.q.ListRebuttedReviewFindingsWithRebutter(ctx, sqlcgen.ListRebuttedReviewFindingsWithRebutterParams{
+		RepoFullName: repoFullName,
+		PrNumber:     prNumber,
+	})
+}
+
 // MarkRebuttedAt records a maintainer+'s explicit dismissal (§22.1) made
 // at headSHA, the head of the pull request's latest verdict when the person
 // rebutted it (review_findings.rebutted_head_sha, §26.1), nil when it had

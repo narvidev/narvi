@@ -10,7 +10,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
-## [1.57.0]
+## [1.58.0]
 
 ### sandbox-ws/v1/events.schema.json
 
@@ -49,6 +49,38 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   MINOR (row 41).
 
 No MCP tool's schema changed: none embeds a turn's steps.
+
+## [1.57.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §26.1, §21.2): `dismissed_findings` to
+  `MergeCriterion.criterion` (already an open enum): the dismissed findings
+  (rebutted by a person) the merge does not name, kind `needs_person`,
+  waivable by an applicable acceptance like `could_not_read_findings`. The
+  auto-merge worker names none and honours no acceptance, so it never merges
+  a pull request that has one. An enum value added to an open enum: MINOR
+  (row 11).
+- Added: `MergePullRequestRequest.dismissedFindings`, optional array of
+  identity hashes or null (the server refuses more than 1000 with a 400): the dismissed findings a person's
+  Merge click names after confirming each. A click that does not name every
+  dismissed finding is refused (409, `dismissed_findings` listed) unless an
+  applicable acceptance waives it. A request property added, not required:
+  MINOR (row 2).
+- Added: `DismissedFinding` (`identityHash`, `filePath`, `description`,
+  `rebuttalText`, `rebuttedBy`, `rebuttedByName`), one dismissed finding as
+  the Merge confirmation lists it. A definition added: MINOR (row 32).
+- Added: `DecisionInboxItem.dismissedFindings`, optional array of
+  `DismissedFinding` or null, and `DecisionInboxItem.dismissedMergeable`,
+  optional boolean or null: the row's dismissed findings for the
+  confirmation, and whether naming them is all a Merge click needs.
+  Response properties added, not required: MINOR (row 2).
+- Changed (descriptions): `DecisionInboxItem.mergeableIfRequiredChecksPass`
+  is set with the row's dismissed findings aside, which the click names
+  through its confirmation; `MergePullRequestRequest.dismissedFindings`
+  says each name is a 64-character lowercase hex identity hash and that
+  the audit records the names that matched a dismissed finding. Row 35,
+  PATCH.
 
 ## [1.56.0]
 

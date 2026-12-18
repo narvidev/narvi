@@ -214,13 +214,30 @@ type Item struct {
 	// click is what the read model does not read: with GitHub outbound off
 	// (Result.RequiredChecksNotRead), the checks its base branch requires
 	// (§21.2). Every other criterion -- the mandatory ones and the engine's,
-	// with the row's acceptance applied when it carries one -- holds. The
+	// with the row's acceptance applied when it carries one -- holds, the
+	// dismissed findings aside (§26.1), which the click names through its
+	// confirmation (DismissedFindings). The
 	// row stays needs_review, since the inbox cannot call it ready to
 	// merge; a client offers Merge on it, and the click reads the base's
 	// requirements itself, with the person's own token, and refuses,
 	// naming the check, when one is not met (RevalidateForMerge). False on
 	// every other row, and whenever GitHub outbound is on.
 	MergeableIfRequiredChecksPass bool
+
+	// DismissedFindings are the pull request's dismissed findings (§26.1:
+	// rebutted by a person), in the store's order, for the confirmation a
+	// person's Merge click opens: each is named back on the click
+	// (MergePullRequestRequest.dismissedFindings), and while one is not,
+	// the criterion dismissed_findings refuses. Display data read beside
+	// the count: a failed read of the details leaves this empty and the
+	// criterion still lists them. Nil on every other row.
+	DismissedFindings []DismissedFinding
+	// DismissedMergeable is set on an ordinary PR row when every entry
+	// that refuses it is dismissed_findings: a Merge click that names each
+	// of DismissedFindings would merge it. The row stays needs_review; a
+	// client offers Merge through the confirmation, and the click re-checks
+	// everything live (RevalidateForMergeNaming). False on every other row.
+	DismissedMergeable bool
 
 	// HeldByFreeze is true on a ready_to_merge row whose repository has
 	// auto-merge armed while autonomy is frozen (technical plan §40.2,
@@ -340,4 +357,19 @@ type Item struct {
 	OutboxID   string
 	OutboxKind string
 	LastError  string
+}
+
+// DismissedFinding is one dismissed finding as the Merge confirmation lists
+// it: what it says, the person's rebuttal and who made it.
+type DismissedFinding struct {
+	IdentityHash string
+	FilePath     string
+	Description  string
+	// RebuttalText is the rebuttal's text, empty when none was recorded.
+	RebuttalText string
+	// RebuttedBy is the rebutting user's id, empty when none was recorded
+	// (or the account was deleted); RebuttedByName is that user's display
+	// name as it reads now, empty with it.
+	RebuttedBy     string
+	RebuttedByName string
 }
