@@ -16,30 +16,17 @@
 // href from event content at all).
 import { useState } from 'react'
 import { formatUsd } from './money'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 
-import { createTurn } from '../api/endpoints'
-import { sessionListQueryKeys, sessionQueryKeys } from '../api/queryKeys'
+import { RESUME_EXPLANATION } from './resume'
 import { safeJsonPreview } from './textSafety'
 import type { StepNode, SubTaskNode, ToolCallNode, TurnNode } from './timelineModel'
+import { useResume } from './useSessionActions'
 import { useSessionTurns } from './useSessionTurns'
 import { LocalTime } from './Timestamp'
 
-// The composer is what lets a person type their own follow-up; the
-// "one-click Resume" here (decision 3) has no text box to draw
-// a prompt from, so it sends this fixed, honestly-generic continuation
-// instead -- CreateTurnRequest.prompt is required/non-null (unlike
-// CreateSessionRequest.prompt), and the OpenCode conversation itself is
-// what actually carries context forward on a live or restored sandbox
-// (sessions.opencode_conversation_id, threaded automatically server-side,
-// CreateTurnRequest's own doc comment), or, on a sandbox spawned fresh, the
-// recap of the session's earlier turns the server prepends (technical plan
-// §35.5) -- this string only needs to nudge the model to continue, not
-// restate anything. Exported so DecisionInboxView.tsx's own needs_attention
-// "Resume" action (a failed-session row, decision inbox §16.1) sends the
-// exact same createTurn call this file's own FailureCard does, rather than
-// a second, independently-drifting copy of this string.
-export const RESUME_PROMPT = 'Resume — continue exactly where the previous turn left off.'
+// Resume's prompt and what Resume does live in resume.ts, re-exported here
+// for the views that import them from the timeline.
+export { RESUME_EXPLANATION, RESUME_PROMPT } from './resume'
 
 // MAX_RENDERED_TURNS -- the "very long timeline must stay readable and
 // must not hang the tab" requirement: rather than rendering every turn a
@@ -82,7 +69,8 @@ function ToolCallRow({ tc, turnLive }: { tc: ToolCallNode; turnLive: boolean }) 
   const state = toolCallState(tc, turnLive)
   const { className, glyph } = TOOL_CALL_GLYPH[state]
   return (
-    <div className="tool-block">
+    // The id is where the state panel's Open call goes (StatePanel.tsx).
+    <div className="tool-block" id={tc.callId ? `call-${tc.callId}` : undefined} tabIndex={-1}>
       <button type="button" className="tool tool-toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
         <span className={`st ${className}`}>{glyph}</span>
         {tc.toolName}
@@ -199,18 +187,20 @@ function TurnRuntimeLine({ line }: { line: string | null }) {
   return <div className="turn-runtime">{line}</div>
 }
 
-function FailureCard({ sessionId, turn }: { sessionId: string; turn: TurnNode }) {
-  const queryClient = useQueryClient()
-  const mutation = useMutation({
-    mutationFn: () => createTurn(sessionId, { prompt: RESUME_PROMPT, modelId: null, effort: null, planMode: false }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: sessionQueryKeys.detail(sessionId) })
-      void queryClient.invalidateQueries({ queryKey: sessionListQueryKeys.list('mine') })
-      void queryClient.invalidateQueries({ queryKey: sessionListQueryKeys.list('all') })
-    },
-  })
-  const outcome = turn.outcome
-  if (!outcome || outcome.outcome === 'completed') return null
+/** FailureCardView is the failed or stopped turn's card (decision 3): its reason, what Resume does, and Resume to a reader the view offers it, the rule of POST /api/sessions/{sessionID}/turns, or who may resume to any other; a refusal shows the server's text. */
+export function FailureCardView({
+  outcome,
+  resume,
+  pending,
+  refusal,
+  onResume,
+}: {
+  outcome: NonNullable<TurnNode['outcome']>
+  resume: TimelineResume
+  pending: boolean
+  refusal: string | null
+  onResume: () => void
+}) {
   const headline = (outcome.reason && OUTCOME_HEADLINE[outcome.reason]) || 'This turn did not complete'
   // A cancelled turn was stopped, not failed: the neutral mark, a square, as
   // the charts and a cancelled session's chip draw it (mockups decision 65).
@@ -226,23 +216,40 @@ function FailureCard({ sessionId, turn }: { sessionId: string; turn: TurnNode })
         </span>
         <b>{headline}</b>
       </div>
-      <p>Your conversation and branch are intact -- resuming replays the same conversation on a fresh sandbox.</p>
+      <p>{RESUME_EXPLANATION}</p>
+      {!resume.allowed && resume.who !== null && <p className="fc-who">{resume.who}</p>}
       <div className="btnrow">
-        <button type="button" className="btn primary" disabled={mutation.isPending} onClick={() => mutation.mutate()}>
-          {mutation.isPending ? 'Resuming…' : 'Resume turn'}
-        </button>
+        {resume.allowed && (
+          <button type="button" className="btn primary" disabled={pending} onClick={onResume}>
+            {pending ? 'Resuming…' : 'Resume turn'}
+          </button>
+        )}
         <span className="reason">reason: {outcome.reason ?? 'not provided'}</span>
       </div>
-      {mutation.isError && (
-        <p className="sidebar-notice" role="alert">
-          Resume failed. Try again.
+      {refusal !== null && (
+        <p className="sp-refusal" role="alert">
+          {refusal}
         </p>
       )}
     </div>
   )
 }
 
-export function Timeline({ sessionId, turns }: { sessionId: string; turns: TurnNode[] }) {
+function FailureCard({ sessionId, turn, resume }: { sessionId: string; turn: TurnNode; resume: TimelineResume }) {
+  // The panel's own Resume: marked, read back, its refusal in the server's words.
+  const action = useResume(sessionId)
+  const outcome = turn.outcome
+  if (!outcome || outcome.outcome === 'completed') return null
+  return <FailureCardView outcome={outcome} resume={resume} pending={action.pending} refusal={action.refusal} onResume={action.resume} />
+}
+
+/** Whether the view offers the reader Resume (sessionRights.ts's prompt), and the line saying who may resume when it does not. */
+export interface TimelineResume {
+  allowed: boolean
+  who: string | null
+}
+
+export function Timeline({ sessionId, turns, resume }: { sessionId: string; turns: TurnNode[]; resume: TimelineResume }) {
   const runtimeLine = useSessionTurns(sessionId, turns)
   const shown = turns.slice(-MAX_RENDERED_TURNS)
   const hiddenCount = turns.length - shown.length
@@ -250,14 +257,15 @@ export function Timeline({ sessionId, turns }: { sessionId: string; turns: TurnN
     <div className="timeline">
       {hiddenCount > 0 && <div className="resumed-note">{hiddenCount} earlier turns not shown in this view</div>}
       {shown.map((turn) => (
-        <div key={turn.firstEventId} className="turn-block">
+        // The id is where the state panel's Jump to live, Open turn and Open failure go (StatePanel.tsx).
+        <div key={turn.firstEventId} className="turn-block" id={`turn-${turn.firstEventId}`} tabIndex={-1}>
           <TurnRuntimeLine line={runtimeLine(turn)} />
           {turn.steps.map((step, i) => (
             <StepCard key={step.stepId} step={step} live={turn.live && i === turn.steps.length - 1} turnLive={turn.live} />
           ))}
           {/* Sub-tasks that found no spawning tool call: lanes of the turn itself, never dropped (timelineModel.ts). */}
           {turn.subTasks.length > 0 && <SubTaskLanes subTasks={turn.subTasks} />}
-          <FailureCard sessionId={sessionId} turn={turn} />
+          <FailureCard sessionId={sessionId} turn={turn} resume={resume} />
         </div>
       ))}
     </div>

@@ -23,9 +23,11 @@
 
 /* ---- layout (mockup, adapted: min-height:660px -> height:100% to fill
    the real app-shell's own <main>, not a fixed preview-frame height) ---- */
+/* The centre track is minmax(0, 1fr), as v-session's grid is (mockups
+   decision 70): its content never widens it past the window. */
 .app {
   display: grid;
-  grid-template-columns: 268px 1fr 272px;
+  grid-template-columns: 268px minmax(0, 1fr) 272px;
   height: 100%;
   min-height: 0;
 }
@@ -620,6 +622,11 @@
   color: var(--muted);
   font-size: var(--text-body);
 }
+/* who may resume, to a reader the card offers no Resume (§13.3) */
+.failcard .fc-who {
+  font-size: var(--text-label);
+  color: var(--muted);
+}
 .reason {
   font-family: var(--mono);
   font-size: var(--text-label);
@@ -923,30 +930,19 @@
   left: auto;
   right: 2px;
 }
-.warm {
-  margin-left: auto;
-  display: inline-flex;
+/* the composer's status line, above its field (decisions 5 and 71): one
+   thing at a time, in the label size (mockup) */
+.cstat {
+  display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-4);
+  margin: 0 0 var(--space-4);
   font-family: var(--mono);
   font-size: var(--text-label);
-  color: var(--ok);
-}
-.warm .dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--ok);
-}
-/* new: warm-neutral -- the mockup's own .warm only ever shows the
-   "sandbox warm" case (a fixed --ok color); a not-yet-warm/booting/no-
-   sandbox-yet indicator (warmIndicator(), Composer.tsx) needs an honest
-   neutral tone the mockup's own static demo never had to draw. */
-.warm-neutral {
   color: var(--muted);
 }
-.warm-neutral .dot {
-  background: var(--neutral);
+.comp-row .spacer {
+  flex: 1;
 }
 
 /* new: a native <select> restyled to match .sel's own look exactly
@@ -2913,4 +2909,249 @@
    (decision 65). */
 :is(.wfnode, .approvalbar) :is(.chip, .nmodel, .notavailable, .idchip, .heads-up, .reason) {
   border-color: var(--faint);
+}
+
+/* ---- the Session view as §12.2 item 1 redraws it (mockups decisions
+   65 to 68 and 71, v-session): the header's second line, the
+   state panel, Stop session's confirmation, and the rail in decision 71's
+   order (mockup) ---- */
+.sh-meta {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+}
+.sh-meta a {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+/* new: a pull request's link and its review chip, kept together */
+.sh-pr {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* the state panel (decision 67): the raised level, a line on top and the
+   one shadow; its mark carries the one glow. Its halves sit side by side
+   from a centre column of 760px and stack below (a default,
+   docs/DECISIONS.md): the panel spans the centre column, so its own width
+   is that column's. */
+.spanel {
+  container: spanel / inline-size;
+  position: relative;
+  background: var(--surface-2);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+.sp {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 14px 18px;
+}
+@container spanel (min-width: 760px) {
+  .sp {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px 28px;
+  }
+}
+.sp-what,
+.sp-next {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+}
+.sp .smark {
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor var(--glow), transparent);
+}
+.overline.ok {
+  color: var(--ok);
+}
+.overline.live {
+  color: var(--accent);
+}
+.smark.spk {
+  color: var(--spark);
+}
+/* the spark is a mark, never text: a dot drawn in its color (decision 65) */
+.sdot {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.sp-fact {
+  margin: 0;
+  font-size: var(--text-display);
+  font-weight: 750;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+.sp-when {
+  font-family: var(--mono);
+  font-size: var(--text-label);
+  color: var(--muted);
+}
+.sp-next > p {
+  margin: 0;
+  font-size: var(--text-body);
+}
+.sp-next > .sp-who {
+  font-size: var(--text-label);
+  color: var(--muted);
+}
+.sp .btnrow {
+  margin-top: 4px;
+}
+.sp .btn {
+  padding: 4px 11px;
+  text-decoration: none;
+  /* a link drawn as a button (Open PR, Open plan, Open runs) takes the same
+     box as a button beside it, so the row's actions stay on one line */
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.43;
+}
+/* new: a refusal the server answered, in its own words, and what a stop
+   request reached */
+.sp-refusal {
+  margin: 0;
+  font-size: var(--text-body);
+  color: var(--crit);
+}
+.sp-note {
+  margin: 0;
+  font-size: var(--text-label);
+  color: var(--muted);
+}
+/* under 981px, the phone's one column, the fact takes the title size
+   (decision 66 as decision 70 amends it) */
+@media (max-width: 980px) {
+  .sp-fact {
+    font-size: var(--text-title);
+  }
+}
+
+/* Stop session's confirmation (decision 68): a card on the raised level,
+   its edge --faint, since --line is 1.07:1 there in dark (decision 65) */
+.dialog {
+  background: var(--surface-2);
+  border: 1px solid var(--faint);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-self: stretch;
+}
+.dialog .dlg-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dialog .dlg-head b {
+  font-size: var(--text-body);
+}
+.dialog .ph {
+  color: var(--muted);
+  font-size: var(--text-label);
+  margin: 0;
+  font-family: var(--mono);
+}
+
+/* the rail, in decision 71's order: the sandbox panel folded */
+.rail details > summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-family: var(--mono);
+  font-size: var(--text-label);
+  color: var(--muted);
+}
+.rail details > summary::-webkit-details-marker {
+  display: none;
+}
+.rail details > summary::before {
+  content: '▸';
+  color: var(--accent);
+}
+.rail details[open] > summary::before {
+  content: '▾';
+}
+.rail details > summary .rh {
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-weight: 700;
+}
+.rail details > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.rail-fold > .kv,
+.rail-fold > .transitions {
+  margin-top: 8px;
+}
+.rail-fold > .rail-phases {
+  margin-top: 10px;
+}
+.rail .art .rv {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-family: var(--mono);
+  font-size: var(--text-label);
+  color: var(--muted);
+}
+.rnote {
+  margin: 0;
+  font-size: var(--text-body);
+  color: var(--muted);
+}
+.wl {
+  color: var(--accent);
+  font-weight: 600;
+  font-size: var(--text-body);
+  text-decoration: none;
+}
+.wl:hover {
+  text-decoration: underline 2px var(--spark-core);
+  text-underline-offset: 3px;
+}
+/* new: the Result block's cards and its two review views' links */
+.rail-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rail-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 10px;
+}
+.rail-stop {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rhint {
+  margin: 0;
+  font-size: var(--text-label);
+  color: var(--muted);
 }

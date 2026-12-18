@@ -110,7 +110,7 @@ Two-phase terminalization's reconciliation above is scoped to a late signal that
 
 **Review checkout.** A turn of a pull request's review session that records a head (`turns.review_head_sha`, a full commit id) reads that commit's tree, checked out in its sandbox before its prompt is sent (§21.1, Step 204): a warm sandbox holds what the previous turn left, a restored one the snapshot's, a fresh one the ref's tip at boot. The checkout is data on the pending turn, as the receipt above is, never a state or an edge: the turn stays `pending` -- its status reads `queued` -- while the dispatch evaluation that would send it records, in its own commit, a `checkout` command for the live gen (`turns.checkout_message_id`, `checkout_gen`, the first request's instant on that gen, the send's instant and `ready_seq`, the sends and the failed replies, migration `000167`), arms the `dispatch` timer at a future instant on the database's clock (`ArmSessionDispatchTimerAfter`, which keeps a sooner arm), writes the command after the commit, and returns -- the actor never waits. The agent fetches the pull request's ref from the base repository and answers with a `checkout_result` whose `messageId` is `checkout_result:{command messageId}`; the stored row is the reply, found by that key whichever binary stored it, and its own post-commit evaluation decides (`turn.DecideReviewCheckout`). Only a reply holding the recorded head sends the prompt, and the dispatching commit records it (`turns.checked_out_sha`). The turns checked out are those of a session that claims a pull request whose primary repo's url names the claim's repository -- the rule SESSION_CONFIG's `ref` is set by -- and whose head is a full commit id; every other turn dispatches as before. The GitHub ingress writes the base repository for every pull request, a fork's included (§30.4), so every pull request's review turn that records a head is checked out. A session opened before it did names the fork, and its gens cloned the fork, whose origin holds no pull ref; since this rule reads the spec as the one the live gen booted with, such a session moves onto the base only when no gen holds its old spec -- migration `000172` moved every one with no live gen, and the actor moves the rest in the transaction that spawns or restores the next gen, before that gen's SESSION_CONFIG is assembled, never on a resume, which delivers none -- and until it moves, its review turns dispatch unchecked, as before, on the gen that cloned the fork. A command lost with its socket is sent again on the gen's reconnect (`ready_seq` grown since the send); a reply saying the head is not in the ref yet is fetched again every `ReviewCheckoutRefetchInterval` (10 s) within `ReviewCheckoutRefLagWindow` (1 min), and so, on an attempt a lane asks for again, is one holding the head while the ref's tip is another commit -- a fresh boot clones every branch, so the head can be in the clone while the pull request's ref still lags the push; a fetch failure or a busy sandbox is tried again, the spacing doubling with each send, and a failed checkout, the spacing doubling with each failed reply, so the gen's third failure comes 30 s after its first whatever sends came before, until `ReviewCheckoutTimeout` (15 min, from the first request on the gen; a new gen starts it again), when the turn is refused naming the agent's error, as one that never answered is. A fetch failure's warning names the App on the base repository only when the agent's error says the code host refused the read; any other names the cause it reported. A head that moved past the recorded one -- the ref's tip still another commit, or the head still absent, past the lag window -- ends a pending attempt a lane asks for again (§24.9's `turn.ContextCheckedAtDispatch`: the automatic re-review, the label, the button) `context_moved`, through §24.9's own end, and its request is asked again; any other turn -- a mention-opened first review, a follow-up mention -- runs on the head it recorded, checked out exactly, its verdict anchored there and read as stale, and one whose head is gone from the ref is refused. A gen that has sent no `ready` yet -- one that went suspect while still spawning or connecting, a restore slow to connect -- is no old agent: its turn waits, looked at again every `ReviewCheckoutRefetchInterval`, until it connects or is replaced. A gen whose latest `ready` did not advertise `capabilities.reviewCheckout` (`sandboxes.review_checkout_gen`, migration `000168`) is never sent the command: with a snapshot, whose restore may have brought an older agent back, the gen is retired -- the machine's two edges to `stopped`, as a stop's retirement takes -- and the snapshot cleared in one transaction, with a session warning naming it (§35.5b), so the next gen boots fresh; without one the turn is refused, naming the remedy (rebuild the image). `ReviewCheckoutFailuresBeforeRetire` (3) failed replies on one gen retire it the same way, once per turn (`turns.checkout_retired_gen`), and at the bound a gen that answered failed at least once is retired the same way rather than its turn refused: a git killed mid-command leaves a stale `index.lock` or a broken index in the worktree, which fails every later checkout there and which the snapshot holds too. A refused pending turn ends as one refused before it started (the abandon edge, `OnTurnRefused`, a synthetic end marked `"delivered": false`, a session warning, a review attempt's check closed not assessed with `review_checkout_unsupported` or `review_checkout_failed`), and the next turn is evaluated at once. A turn re-sent to a new gen (turn recovery) is checked out there first, a moved head never ending it, since its run had started on that head; a refusal fails it forward, unmarked, since an earlier gen received the prompt. Every step is counted on `review_checkout_total{outcome}`.
 
-**Stop.** `POST /api/sessions/{sessionID}/stop` stops a session and every session it started, through this machine's own `cancel` edge (legal from `pending`, `dispatched` and `processing`) — there is no second stop, and no new turn state, trigger or session status. An MCP client's stop is this same route, called through `narvi_stop_session` (§43.22), and the web's Session view is specified to call it too, behind a confirmation that says it also stops every session this one started (Step 314, not built); who may stop is §13.3's rule, unchanged. The request is data (§2): the turns open at that instant are flagged (`turns.stop_requested_at`), the session is flagged (`sessions.stop_requested_at`), and its `stop` timer is armed for now. A repeated request flags whatever is open by then; each turn keeps its first flag, and the session takes the latest request's instant. The actor then:
+**Stop.** `POST /api/sessions/{sessionID}/stop` stops a session and every session it started, through this machine's own `cancel` edge (legal from `pending`, `dispatched` and `processing`) — there is no second stop, and no new turn state, trigger or session status. An MCP client's stop is this same route, called through `narvi_stop_session` (§43.22), and the web's Session view calls it too (Step 314), behind a confirmation that says it also stops every session this one started, in its state panel once no event has come for 60 s on an open turn and in its rail while a turn is open; who may stop is §13.3's rule, unchanged. The request is data (§2): the turns open at that instant are flagged (`turns.stop_requested_at`), the session is flagged (`sessions.stop_requested_at`), and its `stop` timer is armed for now. A repeated request flags whatever is open by then; each turn keeps its first flag, and the session takes the latest request's instant. The actor then:
 
 - cancels every flagged `pending` turn with a synthetic `execution_complete` — from the `stop` timer, or from the dispatch gate, whichever runs first: planning a dispatch cancels a flagged pending turn instead of dispatching it, and never re-sends a flagged turn in flight to a respawned sandbox;
 - sends a flagged turn in flight the sandbox `stop{gen}` command after its commit, and re-arms `stop` for the end of that turn's `StopGrace` (30s, measured from its flag on the database's clock). The agent's `execution_complete{cancelled}` takes the ordinary path: cancelled, nothing pushed, and the sandbox is kept. If the timer fires again with the turn still in flight — the agent stayed silent, or there was no sandbox to tell — the actor cancels it with a synthetic `execution_complete`, as `turn_deadline` ends a turn, and **retires the sandbox generation the turn ran on**. An `execution_complete` names a gen, never a turn, and the agent may still be running the stopped work: left live, the sandbox would take the next turn at that gen, and the stopped work's late end would be booked against it. So, in the same transaction, the sandbox takes the machine's own two edges to `stopped` (its live state → `suspect` → `stopped`, the `grace_expired` outcome §3.2 reserves for an explicit stop); after the commit its provider object is stopped, and when that call cannot be made or fails the reconciler reaps it, since a `stopped` row no longer claims it; and the next turn is dispatched to a new gen, restored from the last snapshot or freshly spawned, whose gen fence (§3.2) drops everything the old gen still sends — with no effect at all: an event the fence drops is not stored, moves no liveness, is not acked, and starts nothing after its commit (no snapshot, no dispatch). The cost is that respawn, and whatever the stopped turn changed in the workspace since the last snapshot. Nothing is retired when the agent confirms the turn's end within the grace, or when the sandbox's gen has already moved past the turn's own dispatch. The retirement waits for a delivery, and the cancel does not: while the gen it would retire is still delivering a completed turn's push and pull request (`sandboxes.pr_delivery_started_at`, §43.20), stopping its sandbox would kill that delivery. So the turn is cancelled at its grace's end all the same, with its synthetic `execution_complete`, and only the retirement is left owed (`sandboxes.stop_retire_gen`): nothing is dispatched to that gen and no snapshot of it is started meanwhile, since the agent may still be running the stopped work there — it runs a prompt while it handles a push, and a gen that takes no snapshot (a Docker-required session's, §27.8) is sent the next turn's prompt before the previous turn's push. The stopped work's own late `execution_complete` then finds nothing processing, so nothing is completed or pushed for it, and what it changed goes with the gen. The timer looks again every `StopGrace`, never past `MCPStatusDeliveryWindow` from the delivery's start, and its first fire after the delivery ends, or after its window has run, retires the gen and dispatches what is queued to a new one;
@@ -603,7 +603,8 @@ and automations.
 **Phase 23: Adopted on 2026-12-02 (Steps 267-275; additive)**
 An evaluation bench; a runtime off for the platform switches; a finding's repair scope and defect
 class; a count of what every guard refuses; pi pinned, offline and catalogued, replacing OpenCode
-(D-14); a catalogue managed from Settings and a model router in shadow; and one formal model of a turn.
+(D-14); a catalogue managed from Settings and a model router in shadow, switched to enforcing by one
+trigger (§50); and one formal model of a turn.
 *Exit: as the implementation plan's Phase 23 milestone states.*
 
 **Phase 24: Adopted on 2026-12-02 (Steps 276-285; additive)**
@@ -658,7 +659,7 @@ Design mockups of twenty-two views exist (app shell, decision inbox/home, sessio
 - **Theming**: light/dark via CSS custom properties, `prefers-color-scheme` + explicit toggle.
 
 ### 12.2 View inventory
-1. **Session workspace**: sidebar with status taxonomy chips (running / booting n/m with progress / completed / cancelled / failed·reason), session-source icons (web/Slack/Linear/GitHub), and a creator filter with explicit labels ("My sessions" = created or joined / "All sessions"; no "Team" option — the domain has roles and identities but no team entity), typed-event timeline (collapsed tool calls with durations -- a call without a result running while its turn runs, whatever its place, and marked "no result", never as succeeded, once the turn has ended, whether the agent's `execution_complete` or the control plane's own synthetic one ended it -- per-step cost, streaming text; one quiet line per turn naming the runtime and its version, the model and the effort it was dispatched with, read from `GET /api/sessions/{sessionID}/turns` (§45.3); sub-task fan-out, §7.1, as collapsed labeled sub-lanes nested under the spawning tool call — paired by the `sub_task_start`'s `parentCallId`, or without it by a `task` call of its message, and a sub-task that found no call shown as a lane of its turn, never dropped, §6.1 — never interleaved, with a live count while active and a distinct color/icon for a failed or cancelled sub-lane vs. completed; a real runtime's tool calls, per-step costs and sub-lanes reach it since Step 229 stored the events they come from, a step closing at its `step_finish`, paired with its `step_start` by their shared `messageId`), failure cards with persisted reason + one-click Resume (conversation replay), composer (model / effort / plan-mode toggle, warm-on-type indicator), right rail (sandbox panel: status — the server's, §3.2 — gen, last-seen, runtime fingerprint, correlation id, timestamped state transitions; boot phases with durations; artifacts: PR / preview / uploads; cost breakdown, inclusive of sub-task spend, §7.1 — which the page sums from the stored `step_finish` events alone, of which a real runtime's session had none until Step 229 stored them, §6.1). Multiplayer presence. **Amended (Phase 28, Steps 313 to 316; drawn in the mockups by Step 313, decisions 67 to 71, and not built):** the Session workspace keeps its three columns and its sidebar, and gains a header at the top of the conversation whose status chip reads the session's activity (§43.20), never `Session.status` alone; a state panel above the conversation saying what happened, what happens next, who may act and the action, read from `GET /api/sessions/{sessionID}/status` and `GET /api/sessions/{sessionID}/result`, each action a route's own, Stop session among them (§3.3); two readings, a Summary by default, latest first, each of its lines opening on its event the typed-event timeline this item describes, which stays one gesture away; under the Summary's For you, a pull request whose code review asks for a person offered for review to every member, maintainer and admin, which the decision inbox's own rule does not do (§16.1); the right rail reordered, the sandbox panel folded in it; and a phone layout, one column, the rail's content under a Details tab (§12.3). **Amended again (Phase 28, Steps 317 to 319; specified, not built):** every row of the sidebar and of the Sessions list view shows the chip the header shows, by one derivation over the same inputs (`activity`, `awaiting.kind`, the last run's outcome and reason), which `GET /api/sessions` carries (§43.20), the open session's row the header's, a booting sandbox's progression as the row's bar (decision 2), and no row `Session.status`, which is derived when a turn ends or a sandbox's terminal grace expires, never when a turn is created or dispatched, so it can read created while a first turn runs. Until those Steps ship, the view is as this item describes it.
+1. **Session workspace**: sidebar with status taxonomy chips (running / booting n/m with progress / completed / cancelled / failed·reason), session-source icons (web/Slack/Linear/GitHub), and a creator filter with explicit labels ("My sessions" = created or joined / "All sessions"; no "Team" option — the domain has roles and identities but no team entity), typed-event timeline (collapsed tool calls with durations -- a call without a result running while its turn runs, whatever its place, and marked "no result", never as succeeded, once the turn has ended, whether the agent's `execution_complete` or the control plane's own synthetic one ended it -- per-step cost, streaming text; one quiet line per turn naming the runtime and its version, the model and the effort it was dispatched with, read from `GET /api/sessions/{sessionID}/turns` (§45.3); sub-task fan-out, §7.1, as collapsed labeled sub-lanes nested under the spawning tool call — paired by the `sub_task_start`'s `parentCallId`, or without it by a `task` call of its message, and a sub-task that found no call shown as a lane of its turn, never dropped, §6.1 — never interleaved, with a live count while active and a distinct color/icon for a failed or cancelled sub-lane vs. completed; a real runtime's tool calls, per-step costs and sub-lanes reach it since Step 229 stored the events they come from, a step closing at its `step_finish`, paired with its `step_start` by their shared `messageId`), failure cards with persisted reason + one-click Resume (a new turn asking the agent to continue where the last turn left off, on the session's sandbox if it can still take the turn, on a new one otherwise: no sandbox is promised fresh, nor the conversation or the branch intact, §3.3, §35.5), composer (model / effort / plan-mode toggle, warm-on-type indicator), right rail (sandbox panel: status — the server's, §3.2 — gen, last-seen, runtime fingerprint, correlation id, timestamped state transitions; boot phases with durations; artifacts: PR / preview / uploads; cost breakdown, inclusive of sub-task spend, §7.1 — which the page sums from the stored `step_finish` events alone, of which a real runtime's session had none until Step 229 stored them, §6.1). Multiplayer presence. **Amended (Phase 28, Steps 313 to 316; drawn in the mockups by Step 313, decisions 67 to 71; the header and its chip, the state panel, Stop session, the rail's order and the composer's status line built by Step 314; the readings, Details and the phone layout Step 315's, not built):** the Session workspace keeps its three columns and its sidebar, and gains a header at the top of the conversation whose status chip reads the session's activity (§43.20), never `Session.status` alone; a state panel above the conversation saying what happened, what happens next, who may act and the action, read from `GET /api/sessions/{sessionID}/status` and `GET /api/sessions/{sessionID}/result`, each action a route's own, Stop session among them (§3.3); two readings, a Summary by default, latest first, each of its lines opening on its event the typed-event timeline this item describes, which stays one gesture away; under the Summary's For you, a pull request whose code review asks for a person offered for review to every member, maintainer and admin, which the decision inbox's own rule does not do (§16.1); the right rail reordered, the sandbox panel folded in it; and a phone layout, one column, the rail's content under a Details tab (§12.3). As built by Step 314, the header's chip and the open session's row in the sidebar show the session's activity, and claim no state until the status read answers or when it fails; the panel and the header read the status and the result again at each turn's end, after each answer's `suggestedDelaySeconds`, and after each action that creates a turn or changes the session's state, wherever it is sent (the panel, the rail, the composer, the failed turn's card, the plan, runs and review views, the decision inbox), presenting no earlier answer as the session's state from the action's send until a read after it answers, and giving up a read or an action with no answer after a named delay (`REQUEST_TIMEOUT_MS`, 15 s), a read then said as failed with Read again; the failed turn's card offering Resume, as the panel does, only while no turn is open; who may act comes from `GET /api/me`'s role, `Session.creator` and `SessionOutcome.reviewedPullRequest`, a member offered the actions on a session they started and Stop only once the result read says it reviews no pull request, the composer's Send and the failed turn's card's Resume under the same rule as the panel's Reply and Resume; a heartbeat is not counted as progress for the panel's 60 s, a default (docs/DECISIONS.md); and the rail stays beside the centre column at every desktop width until Step 315 moves its content under Details. **Amended again (Phase 28, Steps 317 to 319; specified, not built):** every row of the sidebar and of the Sessions list view shows the chip the header shows, by one derivation over the same inputs (`activity`, `awaiting.kind`, the last run's outcome and reason), which `GET /api/sessions` carries (§43.20), the open session's row the header's, a booting sandbox's progression as the row's bar (decision 2), and no row `Session.status`, which is derived when a turn ends or a sandbox's terminal grace expires, never when a turn is created or dispatched, so it can read created while a first turn runs. Until those Steps ship, every row but the open session's shows `Session.status` and the sandbox's status.
 2. **Code review**: risk-map verdict table (area × severity × assessment) editable by maintainers, "posted via server-side verdict tool" indicator, per-sentinel status (coverage / doc-drift / visual-QA: pass/fail/skipped), finding cards (severity, file:line, failure scenario, Apply-suggestion via validated endpoint, Dismiss-with-rebuttal feeding re-review reconciliation, auto-fix PR link + merge-gated status when a coverage/doc-drift finding triggered one, §17), review history, coalesced-mention + session-reuse info, re-run action.
 3. **Plan mode**: persistent versioned plan document (numbered steps with file refs, scope estimate, v1→v2 history), approval bar (Approve & build / Request changes / Reject), cross-channel awaiting indicator (web/Slack/Linear, first verdict wins), plan-model vs build-model split visible in header.
 4. **Automations**: table with health column (success ratio, strike counter "n/3 before auto-pause", auto-paused chip + Resume), expandable invocation → runs rows (per-target status, typed failure reason, artifact_summary one-liner, link to session), triggers/targets/next-run, my-automations/status filters.
@@ -2700,7 +2701,7 @@ per-model attribution inside a sub-task fan-out, which remains §7.1's open debt
 
 **Amendment (§46.4):** tokens join cost on this path, on the same `stepId` key and in the same
 transaction, and so do a turn's skill activations, keyed on their call id. The turn also records its
-delivered skill set, its purpose and, from Step 274, the router's shadow record. Skill telemetry and
+delivered skill set, its purpose and, from Step 274, the router's record (§50). Skill telemetry and
 the router read one attribution, this one.
 
 ## 26. Review as a merge readout (new capability)
@@ -12716,9 +12717,9 @@ request):** the runtime and its version are read back as written, a NULL as "not
   attempt, a workflow step, an automation's turn, a plan, an answer, a work turn. Whether the turn is
   a reminder is recorded apart, since a reminder takes the reminded turn's kind (§36) and its
   purpose; "kind" already names a verdict's whole, narrowed or delta (§21.1b) and is not reused here.
-  Step 274's router keys its policy on this purpose and writes its shadow record on the same row;
-  whichever of Steps 274 and 291 lands first adds the derivation, a pure function, and the other
-  reuses it.
+  Step 274's router writes its record on the same row (§50). **Amended (2026-12-18, the owner's
+  choice of router):** it rates a session's first prompt and does not key on the purpose, so Step
+  291 adds the derivation, a pure function.
 - **As events land.** An activation for each `read` of a delivered skill's `SKILL.md`, written in the
   event's transaction and idempotent on its call id, since the wire replays. It names a skill of the
   delivered set, taken from the set, never from the path the agent read. Its trigger is
@@ -13902,3 +13903,227 @@ surface that reports it does so from the first open question. Amended by Phase 2
 after Step 313, into the redrawn view; Step 310 waits on Step 315, Step 311 on Steps 314, 315 and 319,
 and Step 312 on Step 314; and the rule that no Resume sends while a question is open (§49.2) joins
 Steps 304, 310 and 311.
+
+## 50. The model router (new capability)
+
+Problem this solves: a session that names no model runs on its runtime's default model, whatever it
+is asked to do, so a one-line question and a migration across packages run on the same model at the
+same price per token. Step 274 adds a router that picks a session's model and effort from the work it
+is asked to do. As first written, its row routed only a session that asked for `auto`, turn by turn,
+by a fixed policy keyed by the turn's size and kind, and left shadow only once a live run of Step
+267's bench had measured that policy; no live run is made on this repository (docs/DECISIONS.md,
+2026-12-17), so the router could never have left shadow here. The owner decided on 2026-12-18 that one
+simple trigger switches the router between shadow and enforcing, so that its parameters are tuned in
+shadow before it is turned on, and chose, of the two designs put to them, the one below (§50.9). Every
+column, table, route, action, constant and test named below as new is **specified** here, not built.
+
+Words used in this section:
+
+- **Routable**: a session the router decides for (§50.3).
+- **The decision**: what the router decides for a session, once: its level, its pick and why.
+- **The pick**: a model and an effort.
+- **A version**: one immutable set of the router's parameters (§50.2).
+
+### 50.1 The trigger
+
+- One deployment-wide mode, a column of the `platform_settings` row that holds the freeze (§40.2):
+  `model_router_mode`, `off`, `shadow` or `enforcing`, NOT NULL, default `shadow`, beside who changed
+  it, when and why. `off`: the router does nothing, records nothing and calls nothing, today's
+  behaviour exactly. `shadow`: it decides and records, and every turn runs on the model it would have
+  run without it. `enforcing`: a routed turn runs on the pick.
+- Changed by an administrator alone, through a new action, `ActionManageModelRouter`
+  (`manage_model_router`), from an interactive session: the route sits behind the cookie-only
+  middleware and also refuses a request carrying an MCP grant, as a platform switch's write does
+  (§40.2's amendment). A reason of 1 to 500 characters is required; the change and its `audit_log` row
+  (`model_router.mode_changed`, resource `platform/model_router`, the old and the new mode) commit
+  together (§13.3); setting the mode the trigger already has answers 409. Every role that reads the
+  analytics reads it.
+- Read at each decision, in the transaction that decides, with no cache, so a flip needs no restart.
+  A read that fails fails that dispatch round as the dispatch gate's other reads do, and is never read
+  as enforcing.
+- Not a platform switch: Step 268's switches turn a surface off and never on beyond the environment's
+  configuration, a row meaning off and nothing else, while enforcing turns something on. Not an
+  environment variable: a flip would then be a restart, which the trigger exists to avoid.
+- One per deployment. A per-repository override can be added later as a `repo_settings` column
+  without changing this one.
+- Nothing else gates enforcing: no live run, no measured purpose, no measured skill set. A live run
+  of the bench stamped with the active version (§50.2), once a run environment exists to make one, is
+  information to show beside the trigger, never a gate; until then the Settings card says the version
+  was not measured by a live run and names its stamp value, so a run made elsewhere can be matched to
+  it.
+
+### 50.2 The parameters and their versions
+
+- `model_router_parameters`: append-only rows (an id, the content as JSON, the content's hash, a
+  note, who created it and when); a row is never updated or deleted.
+  `platform_settings.model_router_parameters_id` names the active one, NULL while none is.
+- A version is named `rp-` followed by the first 12 hexadecimal characters of the SHA-256 of its
+  canonical JSON (keys sorted, no spaces). That is the policy version Step 267's stamp carries, so a
+  live run made elsewhere is matched to a version by its content, not by a deployment's numbering.
+- Its content: the rater's model, instruction and input cap (§50.4); five calibration factors, or
+  none; four thresholds (XS, S, M, L); the level taken without a usable rating (L by default); and,
+  for each level, a model, a starting effort, an effort range and an optional fallback model. A level
+  may be left unmapped.
+- An administrator creates and activates a version, under the trigger's action, interactive only,
+  each write audited (`model_router.parameters_created`, `model_router.parameters_activated`). One pure
+  function validates a version against the catalogue when it is saved: a model or a fallback that is
+  not active and priced on pi (a generated model with a price, or a model added in Settings and active
+  at the binary's pin, §45.3), that the arms of Step 211's check that read no credential refuse on pi,
+  or an effort the model does not serve, is refused with 422 naming the field, and nothing is written.
+  Thresholds lie strictly between 0 and 1, factors above 0 and at most 100; an effort range is ordered
+  in pi's levels around its starting effort; the input cap is at most 32,000 characters and the
+  instruction at most 8,000.
+- No version ships. With none active the router records `no_parameters` and calls nothing, so the
+  default, `shadow`, costs nothing until an administrator saves one.
+
+### 50.3 Which sessions it routes
+
+- Decided once per session, at its first turn, when nobody chose a model: the first turn names
+  neither a model nor an effort. A person's pick, an MCP caller's argument, an automation's configured
+  model copied onto its first turn, a workflow step's model and a probe's model all name one.
+- Never routed, each recorded with its reason: a review session, its first turn a review attempt
+  (§26.3's triage is the review's router, and §26.9 keeps the light path exactly today's review); a
+  child session (a choice never passes to a child, §45.1; it runs the default, as today); a session on
+  a runtime other than pi, `runtime_not_routed` (OpenCode's catalogue is a hand-kept snapshot whose
+  prices are not checked rows, and it leaves at Step 272); a session whose model's provider resolves a
+  person's own credential (the router never moves spend onto a person's account).
+- The later turns: the pick applies to every later turn naming neither model nor effort, a
+  plan-approved build turn with no build model and a workflow step with no model included; a turn
+  naming either runs its own choice, and the next turn naming none returns to the pick. No sticky
+  session model is added (§29.8): the pick is written on each turn (§50.5).
+- Unattended sessions, Slack, Linear and GitHub work sessions and automations naming no model, are
+  routed like any other.
+
+### 50.4 The rating
+
+- A call through the control plane's model port (§18.1), the one the intent classifier uses, on the
+  deployment's key, never a person's; the rater's model is a parameter. Its inputs: the first turn's
+  stored prompt, cut at the version's input cap, inside a delimited block the instruction calls data
+  and never instructions; the session's origin; its repositories' names. The instruction is a
+  parameter, its shipped default carrying the five levels and the rule "rate how hard the requested
+  work is, not how many tool calls it might take"; the answer's shape is code, one number per level.
+- The five levels: **XS**, a question or a trivial edit in one place; **S**, a small, well-located
+  change in one or two files; **M**, a feature or a fix over a few files, with tests; **L**, work
+  across packages, a migration, concurrency, authentication or security, or a cause not yet known;
+  **XL**, an ambiguous goal or a redesign that needs a plan.
+- The port returns a JSON body and no token probabilities, and its one adapter's provider reports
+  none, so the distribution is the one the rater states: the self-report §18.2 warns about.
+  Calibration corrects each level's bias, and the labels measure whether that is enough (§50.6). A
+  provider that reports probabilities would come through a second adapter of the port.
+- Calibration multiplies each level's probability by its factor and renormalises; a version with no
+  factors is uncalibrated. The upper-tail rule walks XS, S, M and L and stops at the first level whose
+  calibrated probability that the work is harder is at most that level's threshold; when none stops,
+  XL. It goes low only when fairly sure.
+- No usable rating takes the version's no-rating level, L by default, with its reason:
+  `rating_late`, `rating_failed`, `rating_invalid` (a level missing, a value negative or not finite,
+  a sum outside 0.98 to 1.02) or `uncalibrated`.
+- Timing: the session actor starts the rating when it plans the first turn's sandbox, so it runs
+  while the sandbox boots, bounded by the port's own timeout, `ModelRouterRatingTimeout` (10 s, as the
+  intent classifier's); its answer comes back to the actor's mailbox. The decision's deadline is the
+  sandbox's readiness plus `ModelRouterRatingGrace` (600 ms), both in `platform/timeouts.go`. In
+  enforcing, the first turn waits for the rating until that deadline and no longer; in shadow nothing
+  waits, and the router records what enforcing would have decided at that same instant. A rating that
+  arrives late is recorded and never applied. An actor that takes a session over with no rating and
+  the deadline past decides at once.
+- The rating's cost and latency are recorded on the session's decision. The deployment pays for it,
+  and it is never counted in the session's spend (§40.1), as the intent classifier's call is not.
+
+### 50.5 The pick, and enforcing
+
+- The level gives its model and starting effort. Every candidate is checked again when picked:
+  active and priced at the binary's pin, every arm of Step 211's check with the session's credential
+  resolution, and its provider's credential not a person's own. A candidate that fails gives way to
+  the level's fallback (at the fallback's default effort when it does not serve the level's), then to
+  the model the turn would have run, the runtime's default; an unmapped level goes straight to that
+  default. A session never fails for want of a model: if the dispatch gate refuses the default, that
+  is Step 211's refusal, as today. An unpriced model is never picked and never compared.
+- A routed session changes model only when a person names one, or once when enforcing is turned off,
+  so no bound on model changes is added. The effort range each level keeps is for a later per-turn
+  move this section does not build.
+- Enforcing writes the pick into the turn's `model_id` and `effort` in the dispatch round, before the
+  dispatch gate's checks, so the gate checks the routed model, the prompt carries it, and every reader
+  (the spend cap, the analytics, the turns read) keeps reading `turns.model_id` (§11's single path);
+  the turns read marks such a turn as routed.
+- A session takes the mode in force when it is decided. A turn applies the pick when its session was
+  decided while enforcing and the trigger reads enforcing now. A flip to enforcing therefore applies to
+  sessions decided after it, and a running session never changes model for it; a flip to shadow or off
+  applies at the next dispatched turn of every session, which runs what it would have run.
+- A pick never changes a model in the middle of a turn: it is decided at the turn's first dispatch
+  and written once; a receipt's re-send, a re-enqueue on a new sandbox generation and an interruption's
+  re-send read it and never decide again; the turn's sub-agents run its model.
+
+### 50.6 What is recorded, and the readout
+
+- On the session, `session_routing`, one row written when the decision is made, then a late answer
+  and a label: the mode, the version, the reason, the rater's model, the stated and the calibrated
+  distributions, the level, the pick and whether it came from the level, its fallback or the default,
+  when the rating started and was answered, its latency and cost, and whether it was late. On each
+  turn, at its first dispatch (§46.4): the mode, whether the pick was applied, the pick, the reason
+  (`session_pick`, `explicit_choice`, `session_not_routed`, `decided_in_shadow`), the version and the
+  model the turn was dispatched with. Every session and turn while the trigger is not off, with no
+  sample. The record joins the turn's facts once their reader ships.
+- Calibration labels: an administrator labels a rated session's level from its chip, each label
+  audited. The readout suggests factors over the labelled sessions of one rater and one instruction,
+  each level's labelled share over its mean stated probability, beside the number of labels (about 80
+  is a useful start), and an administrator can save them as a new version.
+- The readout, `GET /api/model-router/readout`, for every role that reads the analytics, carries no
+  content: per version, the sessions by reason, the rated sessions by level, the late, failed and
+  invalid ratings, the ratings' total cost and their median and 95th-percentile latency, the picks by
+  model and source, the share of turns whose pick equals the model that ran, the labels against the
+  levels and the suggested factors; and a replay of another version over the same sessions' stated
+  distributions (with the same rater and instruction, otherwise "not comparable"), so two settings are
+  compared on like sessions. What the picks would have cost reads "not measured" until Step 291
+  records a turn's tokens.
+
+### 50.7 What a person sees
+
+- Settings, Models, gains a model router card: the three-state trigger, with a reason and a
+  confirmation for enforcing; the active version, its stamp value, its author and note, and "not
+  measured by a live run"; the versions, each with an Activate action; a form for a new version,
+  prefilled from the active one, offering for each level the active priced models and the efforts
+  each serves; and the readout, with a version to compare and the suggested factors.
+- The Session view's header carries a chip, for everyone: in enforcing "Routed · M · `<model>`
+  `<effort>`", in shadow "Router (shadow) · M · would run `<model>` `<effort>`", and none for a
+  session the router did not consider. Its popover gives the reason, the version and the calibrated
+  distribution and, to an administrator, the label select. The chip is drawn in the mockups first,
+  under the next free decision number.
+
+### 50.8 What the shipped code does not give, and what this does not do
+
+- No token probabilities from the model port (§50.4).
+- No purpose derivation and no size of a turn; the router needs neither, and Step 291 adds the
+  purpose (§46.4).
+- No repository or channel model pin: the explicit choices are a turn's model, an automation's, a
+  workflow step's, a build model and an MCP argument.
+- A child session is not routed and does not inherit its parent's model (§45.1).
+- Not built: a per-repository trigger, a per-turn effort move, routing on OpenCode, and a lookup of
+  the bench's results.
+
+### 50.9 Decisions and defaults
+
+- **Decided by the owner on 2026-12-18: one trigger decides whether the router enforces** (§50.1), so
+  that its parameters are tuned in shadow first. **Rejected: a live run of the bench as the gate**,
+  which no run made here can provide; the rule that a purpose no live run measured is never enforced
+  and the `skills_not_measured` rule (row 274's Phase 25 amendment, docs/DECISIONS.md) are superseded
+  with it.
+- **Decided by the owner on 2026-12-18: the router routes a session that names no model, and rates
+  its first prompt once** (§50.3, §50.4). **Rejected: row 274 as first written**: only on `auto` asked
+  explicitly with a fallback, a pick per turn from a policy keyed by the turn's purpose and size, a
+  bounded number of model changes per session, and `never_started` when no model is eligible. It gave
+  shadow data only on sessions that opted in, and its size of a turn, the request's length, is a weak
+  measure of difficulty.
+- **Decided by the owner on 2026-12-18: everyone sees the decision's chip**, in shadow and in
+  enforcing. **Rejected: the chip in shadow for administrators only.**
+- Accepted with the design on 2026-12-18, each recorded in docs/DECISIONS.md by the pull request
+  that builds it: three states, `shadow` the default; one trigger per deployment; immutable versions
+  named by their content's hash, none shipped; every candidate checked when saved and again when
+  picked; pi only; the pick written once per turn; the exclusions of §50.3; the rater on the
+  deployment's key, its cost outside the session's spend; the no-rating level L; the fallback chain to
+  the default; the flip's asymmetry; no bound on model changes; every turn recorded, with no sample;
+  labels from the chip; the readout.
+
+### 50.10 Phasing
+
+Step 274, Phase 23, after Steps 273 and 211, in six pull requests: this section and the plan's
+amendments; the trigger and the versions, `enforcing` refused until the fourth; the rating and the
+shadow record; enforcing; the readout and the labels; the Settings card and the chip.
