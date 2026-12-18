@@ -27,6 +27,9 @@ import (
 //     latest probe kept;
 //   - otherwise it is found nowhere.
 //
+// Both levels are read through the resolver (Facts.Levels), the one
+// source the dispatch gate's and the entries' effort check reads too.
+//
 // Refusal is the runtime's check (agentruntime.CheckModel, the arms that
 // read no credential) on a model found and active. A read that fails is
 // returned, never taken as a verdict.
@@ -44,9 +47,9 @@ func Facts(ctx context.Context, resolver modelcatalog.Resolver, rows modelcatalo
 		var f domain.CandidateFacts
 		provider, id, _ := strings.Cut(model, "/")
 		if generated, listed := modelcatalog.PiModelOf(provider, id); listed {
-			f = domain.CandidateFacts{Found: true, Active: true, Priced: generated.Cost != nil, Efforts: generated.Variants}
+			f = domain.CandidateFacts{Found: true, Active: true, Priced: generated.Cost != nil, Efforts: res.Facts.Levels}
 		} else if res.Facts.Added != nil {
-			f = domain.CandidateFacts{Found: true, Active: res.Facts.Added.Active, Inactive: res.Facts.Added.Inactive, Priced: true, Efforts: res.Efforts}
+			f = domain.CandidateFacts{Found: true, Active: res.Facts.Added.Active, Inactive: res.Facts.Added.Inactive, Priced: true, Efforts: res.Facts.Levels}
 		}
 		if f.Found && f.Active {
 			if refusal, refused := agentruntime.CheckModel(have, res.Facts); refused {

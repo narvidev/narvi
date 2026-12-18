@@ -1282,6 +1282,9 @@ func TestOAuth_ProductionRouter(t *testing.T) {
 	t.Run("SendPrompt_RuntimeRefusedLikeREST_SDKClient", func(t *testing.T) {
 		sdkSendPromptRuntimeRefused(t, piRig)
 	})
+	t.Run("Effort_RefusedLikeREST_SDKClient", func(t *testing.T) {
+		sdkEffortRefusedLikeREST(t, piRig)
+	})
 	t.Run("CreateSession_RuntimeNotOffered_SDKClient", func(t *testing.T) {
 		sdkCreateSessionRuntimeNotOffered(t, createRig)
 	})
