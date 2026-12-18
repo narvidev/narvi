@@ -14209,7 +14209,7 @@ Words used in this section:
   credential, so a session no version could route reads no credential; the decision's deadline runs
   from the session's first dispatch (`ready_at`); a turn dispatched before its session's decision
   lands gets the pick written when it lands; a calibration label's columns come with the readout.
-  `Session.routing` and `SessionTurn.router` serve the records (contracts 1.57.0).
+  `Session.routing` and `SessionTurn.router` serve the records (contracts 1.58.0).
 
 ### 50.7 What a person sees
 
