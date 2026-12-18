@@ -52,7 +52,7 @@ func TestVerdictFindings(t *testing.T) {
 		{IdentityHash: "f1", Presence: reviewpost.PresenceReported, Severity: review.RiskLevelHigh, Status: status(reviewpost.FindingStatusOpen), Standing: standing(reviewpost.StandingBlocking), Source: reviewpost.FindingSourcePrimary, FirstPublication: true},
 		{IdentityHash: "f2", Presence: reviewpost.PresenceReported, Severity: review.RiskLevelMedium, Status: status(reviewpost.FindingStatusOpen), Standing: standing(reviewpost.StandingBlocking), Source: reviewpost.FindingSourcePrimary},
 		{IdentityHash: "f3", Presence: reviewpost.PresenceReported, Severity: review.RiskLevelHigh, Status: status(reviewpost.FindingStatusOpen), Standing: standing(reviewpost.StandingBlocking), Source: reviewpost.FindingSourceCounterReview, AdditionCheck: reviewpost.AdditionNotFound},
-		{IdentityHash: "f4", Presence: reviewpost.PresenceReported, Severity: review.RiskLevelHigh, Status: status(reviewpost.FindingStatusRebutted), Standing: standing(reviewpost.StandingResolved), Source: reviewpost.FindingSourcePrimary},
+		{IdentityHash: "f4", Presence: reviewpost.PresenceReported, Severity: review.RiskLevelHigh, Status: status(reviewpost.FindingStatusRebutted), Standing: standing(reviewpost.StandingDismissed), Source: reviewpost.FindingSourcePrimary},
 		{IdentityHash: "f9", Presence: reviewpost.PresenceReported, Severity: review.RiskLevelLow},
 		{IdentityHash: "f5", Presence: reviewpost.PresenceCarriedOver, Severity: review.RiskLevelMedium, Status: status(reviewpost.FindingStatusFixRecorded), Standing: standing(reviewpost.StandingBlocking)},
 		{IdentityHash: "f6", Presence: reviewpost.PresenceCarriedOver, Severity: review.RiskLevelHigh, Status: status(reviewpost.FindingStatusOpen), Standing: standing(reviewpost.StandingCouldNotRead)},

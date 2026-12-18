@@ -2882,6 +2882,24 @@ author's findings (`findings`), "1 for a person" beside it when `couldNotReadFin
 and its line of unmet criteria names `could_not_read_findings` "1 finding for a person". The
 decisions are recorded in `docs/DECISIONS.md`.
 
+**A rebutted finding reads as dismissed, and a rebuttal records its head (amendment, Step 238).**
+`StoredFinding.Standing` gives a sixth standing, `dismissed`, to a finding whose status is `rebutted`;
+`resolved` keeps every other status that no longer blocks merge, a fix that reached the head or is
+in flight. A dismissed finding is in no count, as a resolved one is: the tally lists it apart, by
+identity (`OpenFindingTally.Dismissed`), the verdict's class does not read it, and the comment's
+appendix gives the dismissed findings one line with their number ("Dismissed (N): rebutted by a
+person; not counted in this verdict"), never their text. The rebut endpoint records, in the
+rebuttal's own write, the head of the pull request's latest verdict, the verdict whose findings the
+person was shown (`review_findings.rebutted_head_sha`, migration `000209`), NULL when the pull
+request has none; a failed read of it refuses the rebuttal, and every rebuttal rewrites it. The
+review readout serves `dismissed`, and the four finding-status enums are open, so a status added
+later is a MINOR (contracts 1.55.0). This first part decides nothing: the class, the decision inbox,
+a person's Merge click and the auto-merge worker answer for a pull request with a rebutted finding
+exactly as before. The later parts keep a dismissed finding's pull request from the auto-merge
+worker until a person's click names the finding, and let a later whole verdict confirm a finding
+fixed, the head recorded here being one of that confirmation's baselines. The decisions are recorded
+in `docs/DECISIONS.md`.
+
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the
 blockers.** Item 1's header is complete only on the posted comment. The why-line
 (`PostReviewVerdictRequest.summary`) is stored nowhere, `review_verdicts` having no column for it,

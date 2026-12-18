@@ -21,7 +21,9 @@ func stored(hash string, status reviewpost.FindingStatus, severity review.RiskLe
 // every status crossed with every severity, and the sources that make an
 // unverified addition. Only open and fix_recorded count; each counts at
 // its severity, an unrecognized severity as high; the unverified
-// additions are counted apart within the total; Known is always true.
+// additions are counted apart within the total; a rebutted finding is in
+// no count and listed apart, by identity, as dismissed; Known is always
+// true.
 func TestTallyOpenFindings(t *testing.T) {
 	t.Parallel()
 
@@ -72,7 +74,10 @@ func TestTallyOpenFindings(t *testing.T) {
 						want.UnverifiedAdditions = 1
 					}
 				}
-				if got != want {
+				if st.status == reviewpost.FindingStatusRebutted {
+					want.Dismissed = []string{"a"}
+				}
+				if !reflect.DeepEqual(got, want) {
 					t.Errorf("%s: TallyOpenFindings() = %+v, want %+v", name, got, want)
 				}
 				if wantBlocking := map[bool]int{true: 1, false: 0}[st.counts]; got.Blocking() != wantBlocking {
@@ -84,7 +89,7 @@ func TestTallyOpenFindings(t *testing.T) {
 
 	t.Run("no rows is a count of nothing, still read", func(t *testing.T) {
 		got := reviewpost.TallyOpenFindings(nil)
-		if want := (reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true}}); got != want {
+		if want := (reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true}}); !reflect.DeepEqual(got, want) {
 			t.Errorf("TallyOpenFindings(nil) = %+v, want %+v", got, want)
 		}
 	})
@@ -96,8 +101,8 @@ func TestTallyOpenFindings(t *testing.T) {
 			stored("d", reviewpost.FindingStatusOpen, review.RiskLevelLow, "", ""),
 			stored("e", reviewpost.FindingStatusOpen, review.RiskLevelMedium, reviewpost.FindingSourceCounterReview, reviewpost.AdditionChecked),
 		})
-		want := reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, High: 1, Medium: 1, Low: 2}, UnverifiedAdditions: 1}
-		if got != want || got.Blocking() != 4 {
+		want := reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, High: 1, Medium: 1, Low: 2}, UnverifiedAdditions: 1, Dismissed: []string{"c"}}
+		if !reflect.DeepEqual(got, want) || got.Blocking() != 4 {
 			t.Errorf("TallyOpenFindings() = %+v (blocking %d), want %+v (blocking 4)", got, got.Blocking(), want)
 		}
 	})
@@ -158,7 +163,7 @@ func TestTallyOpenFindings_ByStanding(t *testing.T) {
 				with(stored("c", reviewpost.FindingStatusOpen, "critical", "", ""), func(f *reviewpost.StoredFinding) { f.CouldNotRead = notRead }),
 				with(stored("d", reviewpost.FindingStatusRebutted, review.RiskLevelHigh, "", ""), func(f *reviewpost.StoredFinding) { f.CouldNotRead = notRead }),
 			},
-			want: reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, CouldNotRead: review.SeverityCounts{High: 2, Low: 1}}},
+			want: reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, CouldNotRead: review.SeverityCounts{High: 2, Low: 1}}, Dismissed: []string{"d"}},
 		},
 		{
 			name: "a rubric-rated low is optional; one rated before, or once rated higher, blocks",
@@ -176,16 +181,26 @@ func TestTallyOpenFindings_ByStanding(t *testing.T) {
 				with(stored("suggestion", reviewpost.FindingStatusOpen, review.RiskLevelLow, reviewpost.FindingSourceCounterReview, reviewpost.AdditionNotFound), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
 				with(stored("could-not-read", reviewpost.FindingStatusOpen, review.RiskLevelMedium, "", ""), func(f *reviewpost.StoredFinding) { f.CouldNotRead = notRead }),
 				with(stored("optional", reviewpost.FindingStatusOpen, review.RiskLevelLow, "", ""), func(f *reviewpost.StoredFinding) { f.SeverityRubric = 1 }),
-				stored("resolved", reviewpost.FindingStatusRebutted, review.RiskLevelHigh, "", ""),
+				stored("resolved", reviewpost.FindingStatusFixApplied, review.RiskLevelHigh, "", ""),
+				stored("dismissed", reviewpost.FindingStatusRebutted, review.RiskLevelHigh, "", ""),
 			},
-			want: reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, Medium: 1, CouldNotRead: review.SeverityCounts{Medium: 1}}, UnverifiedAdditions: 1},
+			want: reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, Medium: 1, CouldNotRead: review.SeverityCounts{Medium: 1}}, UnverifiedAdditions: 1, Dismissed: []string{"dismissed"}},
+		},
+		{
+			name: "dismissed findings are listed in the store's order, whatever their severity, kind or source",
+			rows: []reviewpost.StoredFinding{
+				with(stored("d2", reviewpost.FindingStatusRebutted, review.RiskLevelLow, reviewpost.FindingSourceCounterReview, reviewpost.AdditionNotFound), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
+				stored("open", reviewpost.FindingStatusOpen, review.RiskLevelHigh, "", ""),
+				stored("d1", reviewpost.FindingStatusRebutted, "critical", "", ""),
+			},
+			want: reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, High: 1}, Dismissed: []string{"d2", "d1"}},
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := reviewpost.TallyOpenFindings(tc.rows)
-			if got != tc.want {
+			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("TallyOpenFindings() = %+v, want %+v", got, tc.want)
 			}
 			if got.UnverifiedAdditions > got.Blocking() {
@@ -241,6 +256,7 @@ func TestBuildFindingsView(t *testing.T) {
 		wantNotCounted  map[string]reviewpost.Standing
 		wantCarriedOver []string
 		wantOpen        review.OpenFindings
+		wantDismissed   []string
 	}{
 		{
 			name:     "nothing reported, nothing stored",
@@ -250,15 +266,17 @@ func TestBuildFindingsView(t *testing.T) {
 			name:            "a re-review that reported some, with others still open from before",
 			reported:        []reviewpost.Finding{reportedOpen, reportedRebutted, reportedFixOpen},
 			stored:          rows,
-			wantNotCounted:  map[string]reviewpost.Standing{"r2": reviewpost.StandingResolved, "r3": reviewpost.StandingResolved},
+			wantNotCounted:  map[string]reviewpost.Standing{"r2": reviewpost.StandingDismissed, "r3": reviewpost.StandingResolved},
 			wantCarriedOver: []string{"c1", "c3"},
 			wantOpen:        review.OpenFindings{Known: true, High: 1, Medium: 1, Low: 1},
+			wantDismissed:   []string{"c2", "r2"},
 		},
 		{
 			name:            "a re-review that reported nothing still counts what is open",
 			stored:          rows,
 			wantCarriedOver: []string{"c1", "r1", "c3"},
 			wantOpen:        review.OpenFindings{Known: true, High: 1, Medium: 1, Low: 1},
+			wantDismissed:   []string{"c2", "r2"},
 		},
 		{
 			name:     "a reported finding with no stored row counts as open",
@@ -313,6 +331,9 @@ func TestBuildFindingsView(t *testing.T) {
 			if view.Tally.Open != tc.wantOpen {
 				t.Errorf("Tally.Open = %+v, want %+v", view.Tally.Open, tc.wantOpen)
 			}
+			if !reflect.DeepEqual(view.Tally.Dismissed, tc.wantDismissed) {
+				t.Errorf("Tally.Dismissed = %v, want %v", view.Tally.Dismissed, tc.wantDismissed)
+			}
 		})
 	}
 }
@@ -345,7 +366,7 @@ func TestFindingsView_ForLiveDelivery(t *testing.T) {
 	if want := (review.OpenFindings{Known: true, High: 2, Low: 1}); live.Withheld != want {
 		t.Errorf("live view withholds %+v, want %+v", live.Withheld, want)
 	}
-	if live.Tally != view.Tally || live.Tally.Blocking() != 4 {
+	if !reflect.DeepEqual(live.Tally, view.Tally) || live.Tally.Blocking() != 4 {
 		t.Errorf("live view tally = %+v, want the shadow view's, every open finding counted", live.Tally)
 	}
 }

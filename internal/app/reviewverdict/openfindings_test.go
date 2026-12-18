@@ -61,7 +61,7 @@ func TestCountOpenFindings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CountOpenFindings() error = %v", err)
 	}
-	if want := (reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, High: 1, Medium: 1}}); got != want {
+	if want := (reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, High: 1, Medium: 1}, Dismissed: []string{"b"}}); !reflect.DeepEqual(got, want) {
 		t.Errorf("CountOpenFindings() = %+v, want %+v", got, want)
 	}
 	if want := []any{"o/r", int32(9)}; !reflect.DeepEqual(reader.got, want) {
