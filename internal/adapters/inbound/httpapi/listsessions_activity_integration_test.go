@@ -349,38 +349,45 @@ func TestListSessions_EachRowCarriesTheStatusRoutesActivity(t *testing.T) {
 }
 
 // statementTrace is a pgx.QueryTracer that records each statement a pool
-// sends and its arguments.
+// sends, its arguments and the backend process that ran it (the
+// connection's PID): two statements read one transaction's snapshot only if
+// one connection sent both.
 type statementTrace struct {
 	mu   sync.Mutex
 	sql  []string
 	args [][]any
+	pids []uint32
 }
 
-func (l *statementTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+func (l *statementTrace) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.sql = append(l.sql, data.SQL)
 	l.args = append(l.args, data.Args)
+	l.pids = append(l.pids, conn.PgConn().PID())
 	return ctx
 }
 
 func (l *statementTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-func (l *statementTrace) take() ([]string, [][]any) {
+func (l *statementTrace) take() ([]string, [][]any, []uint32) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	sql, args := l.sql, l.args
-	l.sql, l.args = nil, nil
-	return sql, args
+	sql, args, pids := l.sql, l.args, l.pids
+	l.sql, l.args, l.pids = nil, nil, nil
+	return sql, args, pids
 }
 
 // TestListSessions_ReadsOneSnapshotInFourStatements: a page of one session
 // and a page of 50 each send the same four statements, in order, on the
 // routes' pool -- a BEGIN naming repeatable read and read only, the page,
-// the facts of exactly the page's ids, COMMIT -- never one per row; and the
-// facts statement's text is the very one statement the status route sends
-// for one session. Sign-in reads the shared pool, so only the routes' own
-// statements are counted.
+// the facts of exactly the page's ids, COMMIT -- never one per row, all four
+// on one connection, so the facts are read inside the transaction and at its
+// snapshot; and the facts statement's text is the very one statement the
+// status route sends for one session. The traced pool holds two
+// connections, so a statement sent outside the transaction while it holds
+// one runs on the other, under another PID. Sign-in reads the shared pool,
+// so only the routes' own statements are counted.
 func TestListSessions_ReadsOneSnapshotInFourStatements(t *testing.T) {
 	ctx := context.Background()
 	r := newListActivityRig(t)
@@ -413,11 +420,11 @@ func TestListSessions_ReadsOneSnapshotInFourStatements(t *testing.T) {
 	server := httptest.NewServer(r.router(traced))
 	t.Cleanup(server.Close)
 
-	_, _ = trace.take()
+	_, _, _ = trace.take()
 	if code, body := creatorReadGet(t, server, "/api/sessions/"+onlySession.String()+"/status", oneCookie); code != http.StatusOK {
 		t.Fatalf("GET status = %d %s", code, body)
 	}
-	statusSQL, _ := trace.take()
+	statusSQL, _, _ := trace.take()
 	if len(statusSQL) != 1 || !strings.HasPrefix(statusSQL[0], "-- name: GetSessionActivityFacts :many") {
 		t.Fatalf("the status route sent %q, want the one facts statement", statusSQL)
 	}
@@ -431,14 +438,19 @@ func TestListSessions_ReadsOneSnapshotInFourStatements(t *testing.T) {
 		{name: "a page of 50", cookie: fiftyCookie, size: 50},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _ = trace.take()
+			_, _, _ = trace.take()
 			rows := listRows(t, server, "/api/sessions", tc.cookie)
 			if len(rows) != tc.size {
 				t.Fatalf("the page holds %d sessions, want %d", len(rows), tc.size)
 			}
-			sql, args := trace.take()
+			sql, args, pids := trace.take()
 			if len(sql) != 4 {
 				t.Fatalf("sent %d statements, want 4 (BEGIN, the page, the facts, COMMIT): %q", len(sql), sql)
+			}
+			for i, pid := range pids {
+				if pid != pids[0] {
+					t.Fatalf("statement %d ran on backend %d, BEGIN on %d: the four statements must share the transaction's connection (PIDs %v)", i, pid, pids[0], pids)
+				}
 			}
 			if begin := strings.ToLower(sql[0]); !strings.HasPrefix(begin, "begin") || !strings.Contains(begin, "isolation level repeatable read") || !strings.Contains(begin, "read only") {
 				t.Fatalf("statement 0 = %q, want a BEGIN naming repeatable read and read only", sql[0])
