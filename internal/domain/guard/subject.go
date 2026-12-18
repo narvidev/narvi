@@ -34,6 +34,12 @@ func PullRequestSubject(repoFullName string, prNumber int, headSHA string) Subje
 	return Subject{Kind: SubjectPullRequest, Ref: repoFullName + "#" + strconv.Itoa(prNumber), Rev: headSHA}
 }
 
+// SessionSubject is the case of the session sessionID, its canonical id:
+// every turn the session guard decides for it is one case.
+func SessionSubject(sessionID string) Subject {
+	return Subject{Kind: SubjectSession, Ref: sessionID}
+}
+
 // Valid reports whether s names a case: a known kind and a reference, and
 // a head for a pull request.
 func (s Subject) Valid() bool {

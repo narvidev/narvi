@@ -12,12 +12,16 @@
 //
 // Counting never decides. A host records after it has answered for itself;
 // a failed record is logged and changes nothing the host does or returns.
+// A host that records in its own transaction (Record) writes in a savepoint
+// of it, so a record that fails rolls back alone and the host's
+// transaction carries on as if nothing had been recorded.
 package guardcount
 
 import (
 	"context"
 	"sync"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -81,19 +85,26 @@ var counters = sync.OnceValue(func() instruments {
 // records nothing.
 type Recorder struct {
 	store Store
+	// inTx is store bound to a host's transaction (Record): a savepoint of
+	// it, in production.
+	inTx func(pgx.Tx) Store
 }
 
 // NewRecorder builds a Recorder on pool.
 func NewRecorder(pool *pgxpool.Pool) *Recorder {
-	return NewRecorderWithStore(postgres.NewGuardCaseStore(pool))
+	store := postgres.NewGuardCaseStore(pool)
+	r := NewRecorderWithStore(store)
+	r.inTx = func(tx pgx.Tx) Store { return store.WithTx(tx) }
+	return r
 }
 
 // NewRecorderWithStore builds a Recorder on store, and starts every
 // registered series at 0: each case-counted guard at each of its hosts,
-// each of its reasons there, and each counted host.
+// each of its reasons there, and each counted host. Record writes through
+// store too, whatever the transaction it is given.
 func NewRecorderWithStore(store Store) *Recorder {
 	seedZeroSeries(context.Background())
-	return &Recorder{store: store}
+	return &Recorder{store: store, inTx: func(pgx.Tx) Store { return store }}
 }
 
 func seedZeroSeries(ctx context.Context) {
@@ -121,17 +132,52 @@ func seedZeroSeries(ctx context.Context) {
 }
 
 // RecordAndCount records that host evaluated outcomes in subject's case,
-// and counts the rows the record changed. It never fails its caller: an
-// invalid subject, an outcome the registry does not let host count, or a
-// store error is logged, and nothing it could not record is counted.
+// in a transaction of its own, and counts the rows the record changed. It
+// never fails its caller: an invalid subject, an outcome the registry does
+// not let host count, or a store error is logged, and nothing it could not
+// record is counted.
 func (r *Recorder) RecordAndCount(ctx context.Context, host guard.Host, subject guard.Subject, outcomes []guard.Outcome) {
 	if r == nil {
 		return
 	}
+	r.write(ctx, r.store, host, subject, outcomes).Count(ctx)
+}
+
+// Record records that host evaluated outcomes in subject's case, in a
+// savepoint of tx, the host's own transaction: the case commits with tx, or
+// rolls back with it. It returns what the record changed, for the host to
+// count (Pending.Count) once tx commits, or right after the record when
+// its commit is its caller's. It never fails tx: an invalid subject or an
+// outcome the registry does not let host count is logged and not written,
+// as RecordAndCount says, and a statement that fails is logged and rolled
+// back to the savepoint, nothing then counted and tx carrying on as if
+// nothing had been recorded. A nil Recorder records nothing.
+func (r *Recorder) Record(ctx context.Context, tx pgx.Tx, host guard.Host, subject guard.Subject, outcomes []guard.Outcome) Pending {
+	if r == nil {
+		return Pending{}
+	}
+	return r.write(ctx, r.inTx(tx), host, subject, outcomes)
+}
+
+// Pending is what a record changed, not counted yet. Its zero value counts
+// nothing.
+type Pending struct {
+	host    guard.Host
+	changes []postgres.GuardCaseChange
+}
+
+// Count adds one for each row the record changed (count).
+func (p Pending) Count(ctx context.Context) {
+	count(ctx, p.host, p.changes)
+}
+
+// write records outcomes in subject's case through store, and returns what
+// it changed; see RecordAndCount for what it logs instead of failing.
+func (r *Recorder) write(ctx context.Context, store Store, host guard.Host, subject guard.Subject, outcomes []guard.Outcome) Pending {
 	logger := platform.Logger(ctx)
 	if !subject.Valid() {
 		logger.Warn("guardcount: a case with no subject is not recorded", "host", string(host), "subject_kind", string(subject.Kind), "subject_ref", subject.Ref)
-		return
+		return Pending{}
 	}
 	writes := []postgres.GuardCaseWrite{{Guard: guard.HostCaseGuard}}
 	for _, o := range outcomes {
@@ -146,7 +192,7 @@ func (r *Recorder) RecordAndCount(ctx context.Context, host guard.Host, subject 
 		}
 		writes = append(writes, w)
 	}
-	changes, err := r.store.Record(ctx, postgres.GuardCase{
+	changes, err := store.Record(ctx, postgres.GuardCase{
 		Host:        string(host),
 		SubjectKind: string(subject.Kind),
 		SubjectRef:  subject.Ref,
@@ -156,9 +202,9 @@ func (r *Recorder) RecordAndCount(ctx context.Context, host guard.Host, subject 
 	if err != nil {
 		logger.Warn("guardcount: recording the case failed; nothing is counted and the host's answer stands",
 			"host", string(host), "subject_ref", subject.Ref, "subject_rev", subject.Rev, "error", err)
-		return
+		return Pending{}
 	}
-	count(ctx, host, changes)
+	return Pending{host: host, changes: changes}
 }
 
 // count adds one for each row a record changed: a host row inserted is a
