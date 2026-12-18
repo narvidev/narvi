@@ -1694,6 +1694,35 @@ Findings already reported and reconciled on a prior pass are re-supplied to the 
 
 **Adversarial-review hardening (post-shipment): the changed-path list is authoritative-or-absent, never partial.** "Absent from `ChangedPaths`" is not, by itself, the determinable fact this subsection licenses retirement on — three gaps between the two let a LIVE finding retire silently, closed together on the same governing principle: `reviewcontext.Fetch`'s own diff fetch is capped in size and can return a byte *prefix* with `DiffTruncated=true`; a `ChangedPaths` built from that prefix is genuine but incomplete, and is now treated identically to no data at all — retirement is skipped whenever the diff was truncated, not just when the fetch failed outright. Second, `reviewtriage.ExtractChangedPaths` now recognizes the diff-header shapes that used to contribute no path (a binary file's own "Binary files ... differ" section, a mode-only change, a git-C-style-quoted non-ASCII path), closing the same class of false-negative gap the prior rename/deletion fix already closed for this function. Third, a finding's own self-reported `FilePath` and `ChangedPaths`' own git-derived vocabulary are reconciled before comparison (stripping a diff-header `a/`/`b/` prefix, a leading `/`, and normalizing separators) — and where reconciliation still cannot confidently resolve membership either way (a case-only difference, ambiguous on a case-insensitive filesystem), retirement is withheld rather than guessed, the identical fail-safe posture `reviewpost.MatchPosition` (§22.1.1) already applies to its own file-path comparison.
 
+**A finding restated after its fix landed reopens (amendment, Step 237).** A finding's status
+survives a re-report, which keeps a rebuttal answered and a fix in flight owned (`UpsertReviewFinding`,
+`internal/adapters/outbound/postgres/queries/reviewfindings.sql`). Two statuses claim a fix that
+reached the head and never block (`FindingStatus.BlocksMerge`): `fix_applied` (apply-suggestion
+committed the suggested fix) and `fix_merged` (the sentinel fix merged, §17.4). Kept through a
+re-report, an applied suggestion that did not fix the defect, or a fix later reverted or dropped by a
+force push, never blocked again however often a verdict restated it. So a verdict that restates a
+`fix_applied` or `fix_merged` finding under the same identity returns it to `open`, in the upsert,
+atomically with the stored status, and it then stands as a fresh finding does
+(`StoredFinding.Standing`: blocking, optional, a suggestion or could-not-read, the rubric's blocking
+still sticky). `fix_pending` and `fix_open` are kept, their fix not having landed; so are
+`fix_recorded`, which already blocks, and `rebutted`. A verdict that does not restate a finding writes
+nothing to its row: silence reopens nothing. Every verdict that restates it reopens it, whatever its
+turn: the endpoint cannot yet tell a whole re-review from a narrowed one (a follow-up mention's turn is
+never a review attempt, whether it asks for the whole pull request or a part; the verdict kind of
+§21.1b is Step 212's), reading the unknown as narrowed would leave a reverted fix non-blocking, and a
+narrowed verdict's findings weigh for eligibility like a whole one's. A counter-review addition is
+part of its verdict, and a shadow verdict's findings count like a live one's (§30.8). Each
+publication records the head its verdict's turn was reviewed at, `review_findings.last_seen_head_sha`
+(migration `000206`, NULL when the turn recorded none, overwritten by every re-report like severity):
+the head that reopened a finding, and the head where it was last raised. A late status write for the
+fix that preceded the reopen matches no row (`MarkReviewFindingFixOpen` and
+`MarkReviewFindingsFixMergedByFixSession` are guarded on the status they move from); a later
+apply-suggestion commits a new fix and records it. Two residuals, named: a review that started before
+the fix landed and posts after it restates the finding at its own, older head and reopens it, which
+the recorded head shows and which holds the pull request until a person rebuts it; and no path writes
+`fix_merged` to a finding yet (the merge gate marks the `sentinel_fixes` row only), so that half of
+the rule waits for a writer.
+
 ### 22.2 Repo-scoped learned patterns
 A repo-scoped table holds maintainer-taught false-positive descriptions: free-text patterns a maintainer teaches once, so the same class of non-issue doesn't need re-litigating on every subsequent review. Capture is via an explicit `false positive: <reason>` command on a PR thread, **dispatch-before-router** — it reuses the existing `Authorize` write-permission gate (§13.3, Step 39) directly, the same check any other state-changing actor command goes through, rather than inventing a parallel permission model for this one command.
 
