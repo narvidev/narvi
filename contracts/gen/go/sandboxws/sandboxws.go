@@ -2556,6 +2556,172 @@ func (j *StepFinish) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// Technical plan §52.2, §52.3: one model step's manifest -- what was in its
+// request, unit by unit, and the decision it took, with no text. Sent by the pi
+// adapter after the step's step_finish, keyed by the same stepId. The control
+// plane consumes it into turn_step_manifests on §25.15's key and attribution (the
+// turn processing when it lands, idempotent on (sessionId, stepId)) and never
+// stores it in the session's events nor relays it to a page; a control plane that
+// predates it stores it as a raw event, which nothing reads. Every digest it
+// carries is a hex sha256 of text the sandbox read, never the text: the control
+// plane keys each with an HMAC under the deployment's trace key before storing it,
+// or drops it when no key is configured. Not critical: it carries no ackId.
+type StepManifest struct {
+	// recorded: the step's request was seen; missing: the runtime opened the step
+	// with no request recorded for it, so entered and left are empty and the listing
+	// is never guessed. A pattern, not an enum: a later value is read, never refused.
+	Capture string `json:"capture" yaml:"capture" mapstructure:"capture"`
+
+	// The step's decision: one action per tool call, normalised, as a multiset; one
+	// respond action when the step called no tool.
+	Decision []TraceAction `json:"decision" yaml:"decision" mapstructure:"decision"`
+
+	// The effort the provider applied, as the response named it.
+	Effort StepManifestEffort `json:"effort,omitempty,omitzero" yaml:"effort,omitempty" mapstructure:"effort,omitempty"`
+
+	// The units that entered at this step, or the full listing when rebased.
+	Entered []TraceUnit `json:"entered" yaml:"entered" mapstructure:"entered"`
+
+	// Gen corresponds to the JSON schema field "gen".
+	Gen int `json:"gen" yaml:"gen" mapstructure:"gen"`
+
+	// The step's position in its lane of the turn, from 1. Presence is folded in this
+	// order; a gap makes the listings after it incomplete until a rebased one.
+	Index int `json:"index" yaml:"index" mapstructure:"index"`
+
+	// The provider reported transforming the request's input: the request recorded is
+	// not exactly what the model read. Absent reads as false.
+	InputTransformed *bool `json:"inputTransformed,omitempty,omitzero" yaml:"inputTransformed,omitempty" mapstructure:"inputTransformed,omitempty"`
+
+	// The ordinals of the units that left at this step.
+	Left []int `json:"left" yaml:"left" mapstructure:"left"`
+
+	// MessageId corresponds to the JSON schema field "messageId".
+	MessageId string `json:"messageId" yaml:"messageId" mapstructure:"messageId"`
+
+	// The request's size in bytes.
+	PayloadBytes StepManifestPayloadBytes `json:"payloadBytes,omitempty,omitzero" yaml:"payloadBytes,omitempty" mapstructure:"payloadBytes,omitempty"`
+
+	// The hex sha256 of the request's bytes as the provider client sends them.
+	PayloadSha256 StepManifestPayloadSha256 `json:"payloadSha256,omitempty,omitzero" yaml:"payloadSha256,omitempty" mapstructure:"payloadSha256,omitempty"`
+
+	// True when entered is the step's full listing (the lane's first step, after a
+	// compaction or a fresh process): left is then empty. False when entered and left
+	// are a delta against the lane's previous step.
+	Rebased bool `json:"rebased" yaml:"rebased" mapstructure:"rebased"`
+
+	// The model that answered, as the response named it.
+	ResponseModel StepManifestResponseModel `json:"responseModel,omitempty,omitzero" yaml:"responseModel,omitempty" mapstructure:"responseModel,omitempty"`
+
+	// Whether the request was cut into labelled spans; false for a provider API the
+	// extension does not label, whose request is one background unit.
+	Segmented bool `json:"segmented" yaml:"segmented" mapstructure:"segmented"`
+
+	// The request declared a tool the provider executes itself. Absent reads as
+	// false.
+	ServerTools *bool `json:"serverTools,omitempty,omitzero" yaml:"serverTools,omitempty" mapstructure:"serverTools,omitempty"`
+
+	// SessionId corresponds to the JSON schema field "sessionId".
+	SessionId string `json:"sessionId" yaml:"sessionId" mapstructure:"sessionId"`
+
+	// The step's id, as the step's step_start and step_finish carry it.
+	StepId string `json:"stepId" yaml:"stepId" mapstructure:"stepId"`
+
+	// Why the response stopped.
+	StopReason StepManifestStopReason `json:"stopReason,omitempty,omitzero" yaml:"stopReason,omitempty" mapstructure:"stopReason,omitempty"`
+
+	// §6.1/§7.1 sub-task fan-out: OPTIONAL -- absent or null means this step belongs
+	// to the turn's main lane; a non-null value is the sub-task lane's id. Units are
+	// numbered per lane.
+	SubTaskId StepManifestSubTaskId `json:"subTaskId,omitempty,omitzero" yaml:"subTaskId,omitempty" mapstructure:"subTaskId,omitempty"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type string `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// The effort the provider applied, as the response named it.
+type StepManifestEffort *string
+
+// The request's size in bytes.
+type StepManifestPayloadBytes *int
+
+// The hex sha256 of the request's bytes as the provider client sends them.
+type StepManifestPayloadSha256 *string
+
+// The model that answered, as the response named it.
+type StepManifestResponseModel *string
+
+// Why the response stopped.
+type StepManifestStopReason *string
+
+// §6.1/§7.1 sub-task fan-out: OPTIONAL -- absent or null means this step belongs
+// to the turn's main lane; a non-null value is the sub-task lane's id. Units are
+// numbered per lane.
+type StepManifestSubTaskId *string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *StepManifest) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["capture"]; raw != nil && !ok {
+		return fmt.Errorf("field capture in StepManifest: required")
+	}
+	if _, ok := raw["decision"]; raw != nil && !ok {
+		return fmt.Errorf("field decision in StepManifest: required")
+	}
+	if _, ok := raw["entered"]; raw != nil && !ok {
+		return fmt.Errorf("field entered in StepManifest: required")
+	}
+	if _, ok := raw["gen"]; raw != nil && !ok {
+		return fmt.Errorf("field gen in StepManifest: required")
+	}
+	if _, ok := raw["index"]; raw != nil && !ok {
+		return fmt.Errorf("field index in StepManifest: required")
+	}
+	if _, ok := raw["left"]; raw != nil && !ok {
+		return fmt.Errorf("field left in StepManifest: required")
+	}
+	if _, ok := raw["messageId"]; raw != nil && !ok {
+		return fmt.Errorf("field messageId in StepManifest: required")
+	}
+	if _, ok := raw["rebased"]; raw != nil && !ok {
+		return fmt.Errorf("field rebased in StepManifest: required")
+	}
+	if _, ok := raw["segmented"]; raw != nil && !ok {
+		return fmt.Errorf("field segmented in StepManifest: required")
+	}
+	if _, ok := raw["sessionId"]; raw != nil && !ok {
+		return fmt.Errorf("field sessionId in StepManifest: required")
+	}
+	if _, ok := raw["stepId"]; raw != nil && !ok {
+		return fmt.Errorf("field stepId in StepManifest: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in StepManifest: required")
+	}
+	type Plain StepManifest
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[a-z_]{1,32}$`, string(plain.Capture)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Capture", `^[a-z_]{1,32}$`)
+	}
+	if 1 > plain.Index {
+		return fmt.Errorf("field %s: must be >= %v", "index", 1)
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9._:/@+-]{1,256}$`, string(plain.StepId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "StepId", `^[A-Za-z0-9._:/@+-]{1,256}$`)
+	}
+	if plain.Type != "step_manifest" {
+		return fmt.Errorf("field %s: must be equal to %s", "type", "step_manifest")
+	}
+	*j = StepManifest(plain)
+	return nil
+}
+
 type StepStart struct {
 	// Gen corresponds to the JSON schema field "gen".
 	Gen int `json:"gen" yaml:"gen" mapstructure:"gen"`
@@ -3249,6 +3415,146 @@ func (j *ToolResult) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("field %s: must be equal to %s", "type", "tool_result")
 	}
 	*j = ToolResult(plain)
+	return nil
+}
+
+// Technical plan §52.3: one tool call of a step, normalised by its class (read,
+// search, list, edit, write, execute, delegate, other, or respond for a step with
+// no call; a pattern, not an enum) and its target. Free text is never carried:
+// digest is the hex sha256 of the call's command line, edit, content, search
+// pattern, sub-agent prompt or other input.
+type TraceAction struct {
+	// Class corresponds to the JSON schema field "class".
+	Class string `json:"class" yaml:"class" mapstructure:"class"`
+
+	// Digest corresponds to the JSON schema field "digest".
+	Digest *string `json:"digest,omitempty,omitzero" yaml:"digest,omitempty" mapstructure:"digest,omitempty"`
+
+	// A read recognised in a bash command.
+	Heuristic *bool `json:"heuristic,omitempty,omitzero" yaml:"heuristic,omitempty" mapstructure:"heuristic,omitempty"`
+
+	// The path the call named, relative to the workspace when inside it.
+	Path *string `json:"path,omitempty,omitzero" yaml:"path,omitempty" mapstructure:"path,omitempty"`
+
+	// An executed command's program, or other.
+	Program *string `json:"program,omitempty,omitzero" yaml:"program,omitempty" mapstructure:"program,omitempty"`
+
+	// A sub-agent's type, or another tool's name, or other.
+	Tool *string `json:"tool,omitempty,omitzero" yaml:"tool,omitempty" mapstructure:"tool,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TraceAction) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["class"]; raw != nil && !ok {
+		return fmt.Errorf("field class in TraceAction: required")
+	}
+	type Plain TraceAction
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[a-z_]{1,32}$`, string(plain.Class)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Class", `^[a-z_]{1,32}$`)
+	}
+	if plain.Digest != nil {
+		if matched, _ := regexp.MatchString(`^[0-9a-f]{64}$`, string(*plain.Digest)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Digest", `^[0-9a-f]{64}$`)
+		}
+	}
+	if plain.Path != nil {
+		if matched, _ := regexp.MatchString(`^[^\x00-\x1f\x7f]{1,1000}$`, string(*plain.Path)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Path", `^[^\x00-\x1f\x7f]{1,1000}$`)
+		}
+	}
+	if plain.Program != nil {
+		if matched, _ := regexp.MatchString(`^[A-Za-z0-9._+-]{1,64}$`, string(*plain.Program)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Program", `^[A-Za-z0-9._+-]{1,64}$`)
+		}
+	}
+	if plain.Tool != nil {
+		if matched, _ := regexp.MatchString(`^[A-Za-z0-9._:-]{1,64}$`, string(*plain.Tool)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Tool", `^[A-Za-z0-9._:-]{1,64}$`)
+		}
+	}
+	*j = TraceAction(plain)
+	return nil
+}
+
+// Technical plan §52.3: one span of a step's request with one origin. Its kind is
+// one of runtime_prompt, narvi_instructions, tool_declarations, skill_listing,
+// skill_body, skill_file, instruction_file, adr, file, turn_prompt, tool_result,
+// subagent_result, assistant, thinking or background; a pattern, not an enum, so a
+// later kind is read, never refused.
+type TraceUnit struct {
+	// Recognised in a bash command by the read heuristic, not read by the read tool.
+	Heuristic *bool `json:"heuristic,omitempty,omitzero" yaml:"heuristic,omitempty" mapstructure:"heuristic,omitempty"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind string `json:"kind" yaml:"kind" mapstructure:"kind"`
+
+	// The unit's number in its lane's listing, kept for the whole lane.
+	Ordinal int `json:"ordinal" yaml:"ordinal" mapstructure:"ordinal"`
+
+	// The unit's origin: a path relative to its repository, a skill's name, a
+	// section's name, a tool's name and call id. A path is kept in clear (the owner's
+	// decision of 2026-12-18); at most 1000 bytes, no control character.
+	Origin *string `json:"origin,omitempty,omitzero" yaml:"origin,omitempty" mapstructure:"origin,omitempty"`
+
+	// Only part of the file was read.
+	Partial *bool `json:"partial,omitempty,omitzero" yaml:"partial,omitempty" mapstructure:"partial,omitempty"`
+
+	// The repository a file belongs to.
+	Repo *string `json:"repo,omitempty,omitzero" yaml:"repo,omitempty" mapstructure:"repo,omitempty"`
+
+	// A git blob or tree id, a hex sha256 of pi's or Narvi's own text, or, for
+	// content (a tool's result, a sub-agent's answer, the turn's prompt), a hex
+	// sha256 the control plane keys before storing it.
+	Version *string `json:"version,omitempty,omitzero" yaml:"version,omitempty" mapstructure:"version,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TraceUnit) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in TraceUnit: required")
+	}
+	if _, ok := raw["ordinal"]; raw != nil && !ok {
+		return fmt.Errorf("field ordinal in TraceUnit: required")
+	}
+	type Plain TraceUnit
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[a-z_]{1,32}$`, string(plain.Kind)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Kind", `^[a-z_]{1,32}$`)
+	}
+	if 1 > plain.Ordinal {
+		return fmt.Errorf("field %s: must be >= %v", "ordinal", 1)
+	}
+	if plain.Origin != nil {
+		if matched, _ := regexp.MatchString(`^[^\x00-\x1f\x7f]{1,1000}$`, string(*plain.Origin)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Origin", `^[^\x00-\x1f\x7f]{1,1000}$`)
+		}
+	}
+	if plain.Repo != nil {
+		if matched, _ := regexp.MatchString(`^[A-Za-z0-9._-]{1,100}$`, string(*plain.Repo)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Repo", `^[A-Za-z0-9._-]{1,100}$`)
+		}
+	}
+	if plain.Version != nil {
+		if matched, _ := regexp.MatchString(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`, string(*plain.Version)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Version", `^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+		}
+	}
+	*j = TraceUnit(plain)
 	return nil
 }
 
