@@ -409,18 +409,24 @@ function SessionWorkspaceOf({ sessionId, railUnderDetails }: { sessionId: string
               plan={newestPlan === null ? null : { version: newestPlan.version, awaitingApproval: newestPlan.status === 'awaiting_approval' }}
             />
             <StatePanelView sessionId={sessionId} model={panel} targets={targets} actions={actions} stop={stop} onReadAgain={reads.readAgain} onOpen={openInTimeline} />
-            {stream.syncState === 'syncing' && (
-              <div className="sync-banner" role="status">
-                Syncing session history…
+            {/* The sync and connection banners overlay the top of the reading
+                (session.css's .sync-overlay): they take no height, so their
+                coming and going never moves a reader on an anchored event. */}
+            <div className="svswitch-wrap">
+              <div className="sync-overlay">
+                {stream.syncState === 'syncing' && (
+                  <div className="sync-banner" role="status">
+                    Syncing session history…
+                  </div>
+                )}
+                {(stream.connectionStatus === 'reconnecting' || stream.connectionStatus === 'closed') && (
+                  <div className="sync-banner sync-banner-warn" role="status">
+                    {stream.connectionStatus === 'reconnecting' ? 'Reconnecting…' : 'Disconnected — reconnecting shortly.'}
+                  </div>
+                )}
               </div>
-            )}
-            {(stream.connectionStatus === 'reconnecting' || stream.connectionStatus === 'closed') && (
-              <div className="sync-banner sync-banner-warn" role="status">
-                {stream.connectionStatus === 'reconnecting' ? 'Reconnecting…' : 'Disconnected — reconnecting shortly.'}
-              </div>
-            )}
-
-            <ReadingSwitch reading={reading} detailsOffered={railUnderDetails} onChoose={choose} onBack={backToSummary} />
+              <ReadingSwitch reading={reading} detailsOffered={railUnderDetails} onChoose={choose} onBack={backToSummary} />
+            </div>
             {reading === 'details' ? (
               rail('details')
             ) : reading === 'timeline' ? (

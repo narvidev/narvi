@@ -3363,3 +3363,17 @@
   border-left: none;
   background: var(--surface);
 }
+
+/* the sync and connection banners overlay the top of the reading: they
+   take no height, so their coming and going never moves a reader on an
+   anchored event (§12.2 item 1); the banner keeps its own look */
+.svswitch-wrap {
+  position: relative;
+}
+.sync-overlay {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 2;
+}

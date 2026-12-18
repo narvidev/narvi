@@ -11,6 +11,8 @@
 // ones against a cache holding each read's answer; the router, the
 // session's stream and the grid's measure (useRailPlacement, which
 // railPlacement.test.ts covers) are replaced.
+import { readFileSync } from 'node:fs'
+
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -44,12 +46,12 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
   }
 })
 
-const stream = vi.hoisted(() => ({ events: [] as EventEnvelope[] }))
+const stream = vi.hoisted(() => ({ events: [] as EventEnvelope[], syncing: false }))
 vi.mock('../useSessionStream', async () => {
   const { initialSessionActivityState } = await import('../../ws/reducer')
   const snapshot = (): SessionStreamSnapshot => ({
     connectionStatus: 'open',
-    syncState: 'complete',
+    syncState: stream.syncing ? 'syncing' : 'complete',
     events: stream.events,
     activity: initialSessionActivityState,
     lastError: null,
@@ -74,6 +76,7 @@ afterEach(() => {
   routeSearch.value = {}
   placement.underDetails = false
   stream.events = []
+  stream.syncing = false
   delete host.window
 })
 
@@ -266,5 +269,22 @@ describe('the decision inbox, when its read failed', () => {
     const html = render({ inbox: inboxListing({ repo: 'acme/narvi', number: 1204 }), inboxFailed: true })
     expect(html).toContain('its code review asks for a person')
     expect(html).not.toContain('in your queue')
+  })
+})
+
+describe('the sync banner takes no height over the reading', () => {
+  // MUTATION TEST: draw the banners above the switch again, outside the
+  // overlay, and re-run -- their coming and going moves the reading.
+  it('draws the banner inside the overlay under the switch, never in the column above the reading', () => {
+    stream.syncing = true
+    const html = render()
+    expect(html).toMatch(/<div class="svswitch-wrap"><div class="sync-overlay"><div class="sync-banner" role="status">Syncing session history…<\/div><\/div><div class="svswitch">/)
+  })
+
+  // MUTATION TEST: drop position: absolute from .sync-overlay and re-run.
+  it('lays the overlay out of the flow, under the switch', () => {
+    const css = readFileSync(new URL('../../styles/session.css', import.meta.url), 'utf8')
+    expect(/\.svswitch-wrap \{[^}]*position: relative;/.test(css)).toBe(true)
+    expect(/\.sync-overlay \{[^}]*position: absolute;[^}]*top: 100%;/.test(css)).toBe(true)
   })
 })
