@@ -46,9 +46,9 @@
 // module in go.mod at all. SetupOTel now takes an otlpEndpoint parameter --
 // empty (the default, every existing deployment) keeps the ORIGINAL stdout
 // behavior byte-identical; a real value swaps in otlptracehttp/
-// otlpmetrichttp instead, both pointed at the same base URL (see each
-// exporter's own construction below for why one shared value is sound: they
-// append different well-known suffixes to it). cmd/control-plane/main.go is
+// otlpmetrichttp instead, both built from the same base URL (see each
+// exporter's own construction below for why one shared value is sound: each
+// gets it with its own well-known route joined on). cmd/control-plane/main.go is
 // the only caller ever given a real value -- cmd/sandbox-agent shares this
 // function but hardcodes an empty string at its own call site, structurally
 // unable to reach an operator's collector even by accident (see that call
@@ -86,6 +86,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
@@ -111,15 +112,14 @@ import (
 // every deployment before §33, dev and CI included. A non-empty value (a
 // validated absolute http(s) URL with no path of its own, guaranteed by
 // Config.OTLPEndpoint's own boot-time validation, never accepted raw from a
-// caller) swaps in otlptracehttp/otlpmetrichttp instead, both pointed at
-// the SAME base URL: each OTLP/HTTP exporter's own cleanPath step uses its
-// well-known "/v1/traces" or "/v1/metrics" route as the default for a base
-// URL carrying no path of its own (the OTel spec's own "general endpoint"
-// behavior; that default REPLACES rather than appends -- Config.
-// OTLPEndpoint's own boot-time validation is what guarantees this base URL
-// never carries a path for it to replace), so one shared value correctly
-// reaches both routes on one collector rather than needing two
-// separately-configured endpoints.
+// caller) swaps in otlptracehttp/otlpmetrichttp instead, both built from
+// the SAME base URL: this function joins each signal's well-known
+// "/v1/traces" or "/v1/metrics" route onto it (otlpSignalURL) and hands
+// each exporter that full URL, so one shared value reaches both routes on
+// one collector rather than needing two separately-configured endpoints.
+// The join is explicit because WithEndpointURL takes its URL as-is: given
+// a URL with no path it sends to the collector's root ("/"), never to the
+// signal's route.
 //
 // Every batching/export timing and retry knob -- the batch span
 // processor's own flush interval, each OTLP exporter's own per-batch
@@ -158,11 +158,19 @@ func SetupOTel(ctx context.Context, serviceName, otlpEndpoint string) (func(cont
 			return nil, err
 		}
 	} else {
-		traceExporter, err = otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(otlpEndpoint))
+		tracesURL, err := otlpSignalURL(otlpEndpoint, "/v1/traces")
+		if err != nil {
+			return nil, err
+		}
+		metricsURL, err := otlpSignalURL(otlpEndpoint, "/v1/metrics")
+		if err != nil {
+			return nil, err
+		}
+		traceExporter, err = otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(tracesURL))
 		if err != nil {
 			return nil, fmt.Errorf("construct otlp trace exporter: %w", err)
 		}
-		metricExporter, err = otlpmetrichttp.New(ctx, otlpmetrichttp.WithEndpointURL(otlpEndpoint))
+		metricExporter, err = otlpmetrichttp.New(ctx, otlpmetrichttp.WithEndpointURL(metricsURL))
 		if err != nil {
 			return nil, fmt.Errorf("construct otlp metric exporter: %w", err)
 		}
@@ -211,4 +219,15 @@ func SetupOTel(ctx context.Context, serviceName, otlpEndpoint string) (func(cont
 	}
 
 	return shutdown, nil
+}
+
+// otlpSignalURL joins one signal's OTLP/HTTP route ("/v1/traces",
+// "/v1/metrics") onto the collector's base URL, Config.OTLPEndpoint's
+// canonical "scheme://host" form.
+func otlpSignalURL(base, route string) (string, error) {
+	u, err := url.JoinPath(base, route)
+	if err != nil {
+		return "", fmt.Errorf("build otlp %s url: %w", route, err)
+	}
+	return u, nil
 }

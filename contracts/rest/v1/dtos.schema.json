@@ -8156,6 +8156,173 @@
         }
       }
     },
+    "ModelRouter": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "GET /api/model-router's response body, and the body PUT /api/model-router/mode and POST /api/model-router/parameters/{versionID}/activate return on success (technical plan §50.1, §50.2): the model router's trigger and every version of its parameters. Readable by every role that reads the analytics (authz.ActionViewAnalytics); changing the trigger, saving a version and activating one are admin only (authz.ActionManageModelRouter), from an interactive session, never through an agent-held credential. Until enforcing exists the trigger cannot be set to enforcing (409).",
+      "required": ["mode", "modeChange", "activeVersionId", "versions"],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["off", "shadow", "enforcing"],
+          "description": "The trigger (§50.1): off, the router does nothing, records nothing and calls nothing; shadow, the default, it decides and records, and every turn runs on the model it would have run; enforcing, a routed turn runs on the router's pick. An open enum."
+        },
+        "modeChange": {
+          "anyOf": [{ "$ref": "#/$defs/ModelRouterLastChange" }, { "type": "null" }],
+          "description": "Who last changed the trigger, when and why. Null until an administrator first changes it: the mode is then its default, shadow."
+        },
+        "activeVersionId": {
+          "type": ["string", "null"],
+          "format": "uuid",
+          "description": "The id of the active version, one of versions. Null while no version is active: the router then records that it has no parameters and calls nothing."
+        },
+        "versions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ModelRouterVersion" },
+          "description": "Every version ever saved, the newest first. A version is never edited or deleted: a change is a new version."
+        }
+      }
+    },
+    "ModelRouterLastChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The last change of the model router's trigger (technical plan §50.1), also written to the audit log as model_router.mode_changed.",
+      "required": ["changedAt", "changedByUserId", "changedByDisplayName", "reason"],
+      "properties": {
+        "changedAt": { "type": "string", "format": "date-time", "description": "When the trigger was set to its present mode." },
+        "changedByUserId": {
+          "type": ["string", "null"],
+          "format": "uuid",
+          "description": "The administrator who set it. Null when that user no longer exists."
+        },
+        "changedByDisplayName": {
+          "type": ["string", "null"],
+          "description": "That administrator's display name. Null when that user no longer exists."
+        },
+        "reason": { "type": "string", "description": "Why it was set, as the administrator wrote it, trimmed." }
+      }
+    },
+    "ModelRouterVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One version of the model router's parameters (technical plan §50.2): immutable, named by the hash of its content. POST /api/model-router/parameters answers 201 with it.",
+      "required": ["id", "version", "note", "createdAt", "createdByUserId", "createdByDisplayName", "active", "parameters"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid", "description": "The version's id, which POST /api/model-router/parameters/{versionID}/activate names." },
+        "version": {
+          "type": "string",
+          "pattern": "^rp-[0-9a-f]{12}$",
+          "description": "The version's name: rp- and the first 12 hexadecimal characters of the SHA-256 of its parameters' canonical JSON (keys sorted, no space). It is the policy version a bench run's stamp carries, so a run made elsewhere is matched to a version by its content."
+        },
+        "note": { "type": ["string", "null"], "description": "What the administrator wrote about the version, trimmed. Null for none." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "When it was saved." },
+        "createdByUserId": { "type": ["string", "null"], "format": "uuid", "description": "The administrator who saved it. Null when that user no longer exists." },
+        "createdByDisplayName": { "type": ["string", "null"], "description": "That administrator's display name. Null when that user no longer exists." },
+        "active": { "type": "boolean", "description": "Whether it is the active version." },
+        "parameters": { "$ref": "#/$defs/ModelRouterParameters" }
+      }
+    },
+    "ModelRouterParameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The model router's parameters (technical plan §50.2, §50.4, §50.5): the rater, its calibration, the upper-tail thresholds, the level taken without a usable rating, and what each level picks. Saved as a version, checked against the catalogue when saved: a model or a fallback that is not active and priced on pi, that pi cannot run, or an effort the model does not serve, is refused 422 naming the field.",
+      "required": ["rater", "calibration", "thresholds", "noRatingLevel", "levels"],
+      "properties": {
+        "rater": { "$ref": "#/$defs/ModelRouterRater" },
+        "calibration": {
+          "anyOf": [{ "$ref": "#/$defs/ModelRouterCalibration" }, { "type": "null" }],
+          "description": "One factor per level each rated probability is multiplied by before renormalising. Null for an uncalibrated rater: a session is then routed at noRatingLevel."
+        },
+        "thresholds": { "$ref": "#/$defs/ModelRouterThresholds" },
+        "noRatingLevel": {
+          "type": "string",
+          "enum": ["XS", "S", "M", "L", "XL"],
+          "description": "The level a session is routed at when no usable rating exists: late, failed, invalid or uncalibrated. L by default."
+        },
+        "levels": { "$ref": "#/$defs/ModelRouterLevels" }
+      }
+    },
+    "ModelRouterRater": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The rating call (technical plan §50.4): a call of the control plane's model port, on the deployment's key, never a person's.",
+      "required": ["model", "instruction", "maxInputChars"],
+      "properties": {
+        "model": { "type": "string", "minLength": 1, "description": "\"provider/model\": the model the control plane's port calls to rate a session's first prompt. Its provider must be one the port runs." },
+        "instruction": { "type": "string", "minLength": 1, "description": "The instruction the rater is given: 1 to 8,000 characters, no NUL. The first prompt is passed to it apart, as data." },
+        "maxInputChars": { "type": "integer", "minimum": 1, "description": "How many characters of the first prompt the rater is shown: 1 to 32,000." }
+      }
+    },
+    "ModelRouterCalibration": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One calibration factor per level, each above 0 and at most 100 (technical plan §50.4).",
+      "required": ["XS", "S", "M", "L", "XL"],
+      "properties": {
+        "XS": { "type": "number" },
+        "S": { "type": "number" },
+        "M": { "type": "number" },
+        "L": { "type": "number" },
+        "XL": { "type": "number" }
+      }
+    },
+    "ModelRouterThresholds": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The upper-tail rule's thresholds (technical plan §50.4), each strictly between 0 and 1: the rule stops at the first level, from XS, whose calibrated probability that the work is harder is at most its threshold, and at XL when none does.",
+      "required": ["XS", "S", "M", "L"],
+      "properties": {
+        "XS": { "type": "number" },
+        "S": { "type": "number" },
+        "M": { "type": "number" },
+        "L": { "type": "number" }
+      }
+    },
+    "ModelRouterLevels": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What each level picks (technical plan §50.5). A level left out is unmapped: a session rated at it runs on the model it would have run.",
+      "properties": {
+        "XS": { "$ref": "#/$defs/ModelRouterLevelPick" },
+        "S": { "$ref": "#/$defs/ModelRouterLevelPick" },
+        "M": { "$ref": "#/$defs/ModelRouterLevelPick" },
+        "L": { "$ref": "#/$defs/ModelRouterLevelPick" },
+        "XL": { "$ref": "#/$defs/ModelRouterLevelPick" }
+      }
+    },
+    "ModelRouterLevelPick": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One level's pick (technical plan §50.5): a model, active and priced on pi, and its starting effort, the effort range a later per-turn move stays within, and a fallback tried when the model cannot be picked.",
+      "required": ["model", "effort", "effortMin", "effortMax", "fallback"],
+      "properties": {
+        "model": { "type": "string", "minLength": 1, "description": "\"provider/model\", a model pi's generated catalogue lists with a price, or a model added in Settings and active." },
+        "effort": { "type": "string", "minLength": 1, "description": "The effort a routed turn starts at: one the model serves." },
+        "effortMin": { "type": "string", "minLength": 1, "description": "The range's low end: an effort the model serves, not above effort in pi's order." },
+        "effortMax": { "type": "string", "minLength": 1, "description": "The range's high end: an effort the model serves, not below effort in pi's order." },
+        "fallback": { "type": ["string", "null"], "description": "\"provider/model\", another model held to the same checks, tried when the model cannot be picked. Null for none." }
+      }
+    },
+    "SetModelRouterModeRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "PUT /api/model-router/mode's request body (technical plan §50.1; admin only, authz.ActionManageModelRouter, from an interactive session). reason is trimmed and must be 1 to 500 characters: blank is refused 400 \"reason is required\", longer 400 \"reason must be at most 500 characters\", one holding a NUL 400. The mode the trigger already has is refused 409, and so is enforcing until it exists. Answers 200 with the ModelRouter; the change and its model_router.mode_changed audit row commit together.",
+      "required": ["mode", "reason"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["off", "shadow", "enforcing"], "description": "The mode to set." },
+        "reason": { "type": "string", "minLength": 1, "description": "Why: 1 to 500 characters after trimming, kept with the change and written to the audit log." }
+      }
+    },
+    "CreateModelRouterVersionRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "POST /api/model-router/parameters's request body (technical plan §50.2; admin only, authz.ActionManageModelRouter, from an interactive session): saves a version, not active until it is activated. A key the schema does not name is refused 400. A field the catalogue or the checks refuse is 422 naming it (parameters.levels.M.model). Content already saved is refused 409 naming its version: the same content always has the same name. Answers 201 with the ModelRouterVersion; the version and its model_router.parameters_created audit row commit together.",
+      "required": ["parameters"],
+      "properties": {
+        "parameters": { "$ref": "#/$defs/ModelRouterParameters" },
+        "note": { "type": ["string", "null"], "description": "Optional: what the version is for, 1 to 500 characters after trimming, no NUL. Absent, null or blank for none. Not part of the content its name is derived from." }
+      }
+    },
     "DecisionInboxHeldWorkflowAdvance": {
       "type": "object",
       "additionalProperties": false,

@@ -123,6 +123,13 @@ type Record struct {
 	// recorded it (KindOf, migrations/000207). Empty for a row stored
 	// before the column, "recorded before the column".
 	Kind Kind
+	// FactCheckCorroborated (§26.6, §21.5) is whether the turn's own trace
+	// showed the primary fact-check run the verdict reported done, as the
+	// verdict endpoint read it (FactCheckInTrace, migrations/000210): nil
+	// when the run was reported skipped, the trace could not show it, or
+	// the row was stored before the column. Recorded only: no gate reads
+	// it.
+	FactCheckCorroborated *bool
 }
 
 // Context is the review-context snapshot (§21.1's amendment) a review

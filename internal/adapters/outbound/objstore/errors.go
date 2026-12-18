@@ -209,3 +209,18 @@ func networkErrorCode(err error) string {
 func presignError(op ports.BlobOp, err error) *ports.BlobStoreError {
 	return &ports.BlobStoreError{Transient: false, Code: "PRESIGN_ERROR", Op: op, Err: err}
 }
+
+// errEmptyKey is what every operation refuses an empty BlobKey with. An
+// empty key addresses the bucket itself, not an object ("/bucket/" under
+// path-style addressing: a DELETE there is a bucket deletion), and only
+// BuildBlobKey produces keys, never an empty one. The SDK's serializer
+// refused it until its schema-based serialization (s3 v1.119.0) and
+// sends it now, so the adapter refuses it itself, before building any
+// request.
+var errEmptyKey = errors.New("objstore: empty blob key")
+
+// emptyKeyError wraps errEmptyKey as a permanent *ports.BlobStoreError:
+// an empty key never succeeds on retry.
+func emptyKeyError(op ports.BlobOp) *ports.BlobStoreError {
+	return &ports.BlobStoreError{Transient: false, Code: "EMPTY_KEY", Op: op, Err: errEmptyKey}
+}

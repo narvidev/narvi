@@ -700,6 +700,51 @@ confirm them (`403`), and confirming prices that are all in band answers
 is audited (`added_model.create`, `.update`, `.confirm_prices`,
 `.set_default`, `.probe`, `.retire`, `.restore`) in its own transaction.
 
+**The model router's trigger and parameters.** The model router (technical
+plan §50) has one trigger for the deployment: `off` (it does nothing),
+`shadow` (the default: it decides and records, and every turn runs on the
+model it would have run) or `enforcing` (a routed turn runs on its pick).
+Its parameters are saved as versions, each named `rp-` and the first 12
+hexadecimal characters of the SHA-256 of its content, and one of them is
+active. A version is never edited or deleted: a change is a new version, and
+saving the same content again answers `409` naming the version that holds
+it. A version names the rater's model and instruction, how much of a
+session's first prompt the rater is shown, the calibration factors (or none),
+the thresholds, the level taken without a usable rating, and for each level a
+model, an effort, an effort range and a fallback. It is checked against the
+catalogue when it is saved and again when it is activated. Nothing routes a
+session yet: the trigger and the versions are written and read by these
+routes alone.
+
+```json narvi-command
+{"name": "Read the model router", "route": "GET /api/model-router"}
+```
+
+```json narvi-command
+{"name": "Set the model router's trigger", "route": "PUT /api/model-router/mode"}
+```
+
+```json narvi-command
+{"name": "Save a version of the model router's parameters", "route": "POST /api/model-router/parameters"}
+```
+
+```json narvi-command
+{"name": "Activate a version of the model router's parameters", "route": "POST /api/model-router/parameters/{versionID}/activate"}
+```
+
+**Negative.** Every write is **admin-only** (`manage_model_router`, §13.3),
+from an interactive session: a maintainer, member or viewer gets `403`, and
+so does a request carrying an agent's MCP grant. Reading is open to every
+role that reads the analytics. Setting the trigger needs a reason of 1 to
+500 characters (`400` otherwise); setting the mode it already has answers
+`409`, and so does `enforcing` until the router can enforce. A version naming
+a model that is not active and priced on pi, that pi cannot run, or an effort
+the model does not serve answers `422` naming the field, and so does
+activating a version whose checks no longer pass; activating the active
+version answers `409`. Each write is audited (`model_router.mode_changed`,
+`model_router.parameters_created`, `model_router.parameters_activated`) in
+its own transaction.
+
 ## Members, identities, and audit log
 
 ```json narvi-command
