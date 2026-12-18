@@ -2,6 +2,8 @@ package pi
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -372,6 +374,11 @@ func (ts *turnState) messageStart(rec record) {
 	if json.Unmarshal(rec.Message, &m) != nil || m.Role != "assistant" {
 		return
 	}
+	if ts.cur != nil {
+		// A message pi started anew before the last one ended: its text
+		// is sent whole before its state is replaced.
+		ts.flushTexts()
+	}
 	ts.releaseHeld()
 	ts.openStep()
 }
@@ -386,7 +393,17 @@ func (ts *turnState) openStep() {
 	ts.emit(sandboxws.StepStart{Type: "step_start", MessageId: id, SessionId: ts.cmd.SessionId, Gen: ts.cmd.Gen, StepId: id + ".s"})
 }
 
-// token emits a text block's cumulative text when it changed.
+// token emits a text block's cumulative text when it changed; the caller
+// holds mu.
+//
+// A text part reaches the control plane in at most two frames, as
+// OpenCode's adapter sends it (§6.1, "Stored `token` frames"; docs/
+// DECISIONS.md): its text at its first non-empty delta, so the part is
+// placed where it opens, then its whole text at text_end. The control
+// plane stores every distinct frame as a row, so a frame per delta would
+// make a part's rows grow with every delta and its bytes quadratically.
+// A part whose text_end never comes has its text sent once more when its
+// message ends or is left unended (flushTexts).
 func (ts *turnState) token(index int, text string) {
 	if ts.cur == nil || text == "" || ts.cur.sent[index] == text {
 		return
@@ -396,6 +413,17 @@ func (ts *turnState) token(index int, text string) {
 	ts.emit(sandboxws.Token{
 		Type: "token", MessageId: ts.cur.id + ".t" + strconv.Itoa(index), SessionId: ts.cmd.SessionId, Gen: ts.cmd.Gen, Text: text,
 	})
+}
+
+// flushTexts emits, in content order, each text block's text the control
+// plane does not hold whole yet: the message in flight is ending, or is
+// left unended (an abort, or a message pi started anew), and a part whose
+// text_end never came would otherwise end on its first delta's frame. The
+// caller holds mu.
+func (ts *turnState) flushTexts() {
+	for _, i := range slices.Sorted(maps.Keys(ts.cur.texts)) {
+		ts.token(i, ts.cur.texts[i])
+	}
 }
 
 func (ts *turnState) messageUpdate(rec record) {
@@ -413,7 +441,9 @@ func (ts *turnState) messageUpdate(rec record) {
 	switch ev.Type {
 	case "text_delta":
 		ts.cur.texts[ev.ContentIndex] += ev.Delta
-		ts.token(ev.ContentIndex, ts.cur.texts[ev.ContentIndex])
+		if _, opened := ts.cur.sent[ev.ContentIndex]; !opened {
+			ts.token(ev.ContentIndex, ts.cur.texts[ev.ContentIndex])
+		}
 	case "text_end":
 		ts.cur.texts[ev.ContentIndex] = ev.Content
 		ts.token(ev.ContentIndex, ev.Content)
@@ -438,7 +468,9 @@ func (ts *turnState) messageEnd(rec record) {
 		for i, b := range blocks {
 			switch b.Type {
 			case "text":
-				ts.token(i, b.Text)
+				if b.Text != "" {
+					ts.cur.texts[i] = b.Text
+				}
 			case "toolCall":
 				ts.hasOutput = true
 				if b.ID != "" {
@@ -446,6 +478,7 @@ func (ts *turnState) messageEnd(rec record) {
 				}
 			}
 		}
+		ts.flushTexts()
 		u := usage{}
 		if m.Usage != nil {
 			u = *m.Usage

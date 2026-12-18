@@ -5240,6 +5240,7 @@
             "platform_authored",
             "open_findings",
             "could_not_read_findings",
+            "dismissed_findings",
             "needs_human_label",
             "verdict_current",
             "ci_read",
@@ -5520,12 +5521,21 @@
           ],
           "description": "A short, human-readable explanation of why acceptanceMergeable is false: the reason of the first unmetCriteria entry the acceptance does not waive -- null whenever acceptanceMergeable is null or true. Never itself an instruction; display only, mirroring failureReason/lastError's own identical 'echo a short reason string, never markup' discipline."
         },
+        "dismissedFindings": {
+          "type": ["array", "null"],
+          "items": { "$ref": "#/$defs/DismissedFinding" },
+          "description": "Technical plan 26.1: this pull request's dismissed findings (rebutted by a person), oldest first, for the confirmation its Merge opens: a person merges past them by naming each (MergePullRequestRequest.dismissedFindings). While one is not named, the merge criterion dismissed_findings refuses the click, and the auto-merge worker, which names none, never merges the pull request. Null on a row with none, on every row that is not an ordinary pull request, and when the details could not be read (the criterion still lists them)."
+        },
+        "dismissedMergeable": {
+          "type": ["boolean", "null"],
+          "description": "Technical plan 26.1: true on a pull-request row with dismissed findings when every merge criterion that refuses it is dismissed_findings: a Merge click that names each of dismissedFindings would merge it. The row stays needs_review; a client offers Merge through the confirmation, and the click re-checks everything. False or null otherwise; null from a server that predates it."
+        },
         "mergeableIfRequiredChecksPass": {
           "type": [
             "boolean",
             "null"
           ],
-          "description": "Technical plan \u00a721.2: true on an ordinary pull-request row (never a handoff or a release cut) when the only thing keeping it from a Merge click is what the inbox does not read -- with this deployment's GitHub outbound off (ListDecisionInboxResponse.requiredChecksNotRead), the checks its base branch requires. Every other criterion holds, the row's acceptance applied when it carries one (acceptanceMergeable itself stays false, acceptanceMergeBlockedReason naming the unread requirements). The row stays needs_review, since the inbox cannot call it ready to merge; a client offers Merge on it, and the Merge endpoint reads the base's requirements itself, with the acting person's own GitHub credential, and refuses with 409, naming the check, when one is not met. False on every other pull-request row, and always false while GitHub outbound is on; null on a row that is not a pull request."
+          "description": "Technical plan \u00a721.2: true on an ordinary pull-request row (never a handoff or a release cut) when the only thing keeping it from a Merge click is what the inbox does not read -- with this deployment's GitHub outbound off (ListDecisionInboxResponse.requiredChecksNotRead), the checks its base branch requires. Every other criterion holds, the row's acceptance applied when it carries one (acceptanceMergeable itself stays false, acceptanceMergeBlockedReason naming the unread requirements), the dismissed findings (dismissed_findings) aside: the click names those through its confirmation (dismissedFindings). The row stays needs_review, since the inbox cannot call it ready to merge; a client offers Merge on it, and the Merge endpoint reads the base's requirements itself, with the acting person's own GitHub credential, and refuses with 409, naming the check, when one is not met. False on every other pull-request row, and always false while GitHub outbound is on; null on a row that is not a pull request."
         },
         "unmetCriteria": {
           "type": [
@@ -5754,6 +5764,45 @@
         }
       }
     },
+    "DismissedFinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Technical plan 26.1: one dismissed finding (rebutted by a person) as the decision inbox's Merge confirmation lists it.",
+      "required": [
+        "identityHash",
+        "filePath",
+        "description",
+        "rebuttalText",
+        "rebuttedBy",
+        "rebuttedByName"
+      ],
+      "properties": {
+        "identityHash": {
+          "type": "string",
+          "description": "The finding's identity hash, the name a Merge click sends back (MergePullRequestRequest.dismissedFindings)."
+        },
+        "filePath": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string",
+          "description": "The finding's text as last published: reviewer text, shown as plain text."
+        },
+        "rebuttalText": {
+          "type": ["string", "null"],
+          "description": "The rebuttal's text, null when none was recorded."
+        },
+        "rebuttedBy": {
+          "type": ["string", "null"],
+          "format": "uuid",
+          "description": "The rebutting user's id, null when none was recorded or the account is gone."
+        },
+        "rebuttedByName": {
+          "type": ["string", "null"],
+          "description": "The rebutting user's display name as their account reads now, null with rebuttedBy."
+        }
+      }
+    },
     "MergePullRequestRequest": {
       "type": "object",
       "additionalProperties": false,
@@ -5768,6 +5817,11 @@
         },
         "prNumber": {
           "type": "integer"
+        },
+        "dismissedFindings": {
+          "type": ["array", "null"],
+          "items": { "type": "string" },
+          "description": "Technical plan 26.1: the identity hashes of the dismissed findings (rebutted by a person) this click names, from the row's dismissedFindings, after a person confirmed merging past each: each a 64-character lowercase hex identity hash, at most 1000, the server answering 400 to any other shape or count, and a name repeated counting once. The merge's audit records the names that matched a dismissed finding. While one of the pull request's dismissed findings is not named, the merge criterion dismissed_findings refuses the click (409, the criterion listed), unless an applicable acceptance waives it. A hash that matches no dismissed finding names nothing. Absent or null names none, as a client that predates it sends."
         }
       }
     },

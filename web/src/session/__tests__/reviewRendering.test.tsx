@@ -932,6 +932,7 @@ describe("a finding's standing -- whether it holds the pull request, and for who
     ['a person decides', { severity: 'high', standing: 'could_not_read', couldNotRead }, 'a person decides'],
     ['an unknown standing, as it arrives', { standing: 'held_for_a_later_reason' as ReviewReadoutFinding['standing'] }, 'held_for_a_later_reason'],
     ['blocking keeps its look', { standing: 'blocking' }, null],
+    ['a rebutted finding, dismissed: it holds auto-merge', { status: 'rebutted', standing: 'dismissed' }, 'dismissed: holds auto-merge'],
     ['resolved says it by its status', { status: 'rebutted', standing: 'resolved' }, null],
   ]
   it.each(chipRows)('FindingCard: %s', (_name, overrides, chip) => {
