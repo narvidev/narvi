@@ -1085,7 +1085,7 @@
 
           <div>
             <div class="qhead"><h4>Needs your review</h4>
-              <span class="qcount">2 · human judgment required</span></div>
+              <span class="qcount">3 · human judgment required</span></div>
             <div class="qrows">
               <div class="qrow">
                 <span class="qkind">pr</span>
@@ -1097,6 +1097,27 @@
                 <button class="btn">Open review →</button>
                 <span class="qwhy">requested reviewer · acme/payroll-api</span>
                 <span class="qwhy"><span><span title="this pull request has an open review finding resting on what the reviewer could not read, which a person decides">1 finding for a person</span> · <span title="this pull request has an open, unresolved review finding">2 open findings</span>, <span title="the verdict's shippable classification is not auto">not auto-approved</span> · <span title="CI is still running at the current head">CI running</span></span> <span class="mk" title="Decision 64">64</span> <span class="mk" title="Decision 72">72</span></span>
+              </div>
+              <div class="qrow">
+                <span class="qkind">pr</span>
+                <span class="qt">#1192 rotate the session cookie key on deploy</span>
+                <span class="chip ok"><span class="dot"></span>review: low risk</span>
+                <span class="chip ok"><span class="dot"></span>CI green</span>
+                <span class="qage">2 h</span>
+                <button class="btn">Merge</button>
+                <span class="qwhy">assigned to you directly · acme/payroll-api</span>
+                <span class="qwhy"><span><span title="this pull request has a dismissed review finding the merge does not name: the auto-merge worker never merges it, and a person merges it by naming each dismissed finding">2 dismissed findings</span></span> <span class="mk" title="Decision 80">80</span></span>
+                <div class="dialog" role="dialog" aria-label="Merge past 2 dismissed findings?" style="flex-basis:100%;margin-left:92px">
+                  <div class="dlg-head"><b>Merge past 2 dismissed findings?</b> <span class="chip warn"><span class="dot"></span>auto-merge held</span></div>
+                  <p class="ph">A person rebutted each of them; nothing showed the defect gone. The auto-merge worker never merges this pull request: you merge it by naming them.</p>
+                  <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:var(--text-label)">
+                    <li><code>internal/session/cookie.go</code> The old key is dropped before every replica reloads, so a request in flight fails.
+                      <span style="display:block;color:var(--muted);font-family:var(--mono)">rebutted by Ana Ruiz: replicas reload the keyring before the old key is removed.</span></li>
+                    <li><code>internal/session/rotate_test.go</code> No test covers a rotation during an open request.
+                      <span style="display:block;color:var(--muted);font-family:var(--mono)">rebutted by Sam Okafor: covered by the rollout suite.</span></li>
+                  </ul>
+                  <div class="btnrow"><button class="btn">Cancel</button><button class="btn primary">Merge with these 2 findings dismissed</button><span class="mk" title="Decision 80">80</span></div>
+                </div>
               </div>
               <div class="qrow">
                 <span class="qkind">release</span>
@@ -3327,7 +3348,9 @@
           <div class="card finding">
             <div class="who"><b>The signature header name is not documented in the webhook setup guide.</b>
               <span class="chip warn" style="margin-left:auto"><span class="dot"></span>medium</span>
-              <span class="chip neutral"><span class="dot"></span>rebutted</span></div>
+              <span class="chip neutral"><span class="dot"></span>rebutted</span>
+              <span class="chip warn"><span class="dot"></span>dismissed: holds auto-merge</span>
+              <span class="mk" title="Decision 80">80</span></div>
             <span class="loc">docs/webhooks.md:12</span>
             <p>The signature header name is not documented in the webhook setup guide.</p>
             <p style="color:var(--muted);font-size:var(--text-label)">rebuttal: the guide is generated from the handler's
@@ -4876,6 +4899,19 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         failed session's does (decision 34). The row shows no question text, since <code>DecisionInboxItem</code> carries none and Step 305 adds no
         field; the session holds it. A Resume on this page, a failed session's row, reads the session's status at the click and,
         while a question is open, sends nothing and links the session (decision 75).</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">80</span><b>A rebutted finding holds auto-merge until a person names it</b></div>
+        <p>Decided by the owner on 2026-12-18 (Step 238). A finding a person rebutted is dismissed, not fixed: nothing showed
+        the defect gone. While a pull request has one, the auto-merge worker never merges it, and the row's line names the
+        merge criterion <code>dismissed_findings</code> ("2 dismissed findings"). Its Merge opens a confirmation under the
+        row listing each dismissed finding, its file, its text, the rebuttal and who made it, with one button, "Merge with
+        these 2 findings dismissed", whose click names each by its identity; the server refuses a click that leaves one
+        unnamed (a finding rebutted after the confirmation opened, say), and the person opens it again. An acceptance of
+        the current verdict lets the click merge without naming the rebuttals recorded before it, never a later one; it
+        never lets the worker. A rebutted finding that held nothing open (optional, a test suggestion) keeps its chip
+        and holds nothing. On the Code review view a
+        dismissed finding carries one chip beside its status, "dismissed: holds auto-merge"; the posted comment counts
+        them on one line that says the worker will not merge the pull request. Every string in the confirmation is shown
+        as text.</p></div>
     </div>
 
     <h2>Session</h2>

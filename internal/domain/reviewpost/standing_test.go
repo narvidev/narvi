@@ -11,9 +11,10 @@ import (
 // every status crossed with its kind, whether it names what the
 // reviewer could not read, every severity, the rubric version of its latest
 // publication and whether a rubric-rated publication ever gave it medium or
-// high. The precedence is dismissed (a rebutted finding) or resolved (any
-// other status that no longer blocks merge), suggestion (a coverage finding
-// rated exactly low), could-not-read, optional, blocking.
+// high. A rebutted finding stands as it would open, dismissed in place of
+// blocking or could-not-read; any other status that no longer blocks merge
+// is resolved; then the precedence is suggestion (a coverage finding rated
+// exactly low), could-not-read, optional, blocking.
 func TestStanding(t *testing.T) {
 	t.Parallel()
 
@@ -52,20 +53,25 @@ func TestStanding(t *testing.T) {
 								SeverityRubric: rubric,
 								RubricBlocking: sticky,
 							}
-							var want reviewpost.Standing
+							var asOpen reviewpost.Standing
+							switch {
+							case k.kind != nil && *k.kind == coverage && sev == review.RiskLevelLow && !sticky:
+								asOpen = reviewpost.StandingSuggestion
+							case field != nil:
+								asOpen = reviewpost.StandingCouldNotRead
+							case sev == review.RiskLevelLow && rubric >= 1 && !sticky:
+								asOpen = reviewpost.StandingOptional
+							default:
+								asOpen = reviewpost.StandingBlocking
+							}
+							want := asOpen
 							switch {
 							case st.status == reviewpost.FindingStatusRebutted:
-								want = reviewpost.StandingDismissed
+								if asOpen == reviewpost.StandingBlocking || asOpen == reviewpost.StandingCouldNotRead {
+									want = reviewpost.StandingDismissed
+								}
 							case !st.open:
 								want = reviewpost.StandingResolved
-							case k.kind != nil && *k.kind == coverage && sev == review.RiskLevelLow && !sticky:
-								want = reviewpost.StandingSuggestion
-							case field != nil:
-								want = reviewpost.StandingCouldNotRead
-							case sev == review.RiskLevelLow && rubric >= 1 && !sticky:
-								want = reviewpost.StandingOptional
-							default:
-								want = reviewpost.StandingBlocking
 							}
 							if got := f.Standing(); got != want {
 								t.Errorf("status %q, %s, could-not-read %v, severity %q, rubric %d, sticky %v: Standing() = %q, want %q",
@@ -91,8 +97,14 @@ func TestStanding_Precedence(t *testing.T) {
 		f    reviewpost.StoredFinding
 		want reviewpost.Standing
 	}{
-		{"a rebutted coverage finding is dismissed, not a suggestion",
-			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelLow}, Status: reviewpost.FindingStatusRebutted}, reviewpost.StandingDismissed},
+		{"a rebutted low coverage finding stays a suggestion: open, it held nothing",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelLow}, Status: reviewpost.FindingStatusRebutted}, reviewpost.StandingSuggestion},
+		{"a rebutted rubric-rated low stays optional: open, it held nothing",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{Severity: review.RiskLevelLow}, Status: reviewpost.FindingStatusRebutted, SeverityRubric: 2}, reviewpost.StandingOptional},
+		{"a rebutted low rated before the rubric is dismissed: open, it blocked",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{Severity: review.RiskLevelLow}, Status: reviewpost.FindingStatusRebutted}, reviewpost.StandingDismissed},
+		{"a rebutted high coverage finding is dismissed: open, it blocked",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelHigh}, Status: reviewpost.FindingStatusRebutted}, reviewpost.StandingDismissed},
 		{"a rebutted finding naming what was not read is dismissed",
 			reviewpost.StoredFinding{Finding: reviewpost.Finding{Severity: review.RiskLevelHigh, CouldNotRead: notRead}, Status: reviewpost.FindingStatusRebutted}, reviewpost.StandingDismissed},
 		{"a rebutted high finding is dismissed, whatever the sticky flag",

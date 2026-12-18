@@ -55,7 +55,8 @@ func CountOpenFindings(ctx context.Context, store FindingsReader, repoFullName s
 // read as stored; a row written before migrations/000204 reads 0 and false,
 // rated before the rubric. The could-not-read kind and reference (§26.1)
 // read as a CouldNotRead when the kind is set, nil otherwise, as every row
-// written before migrations/000205 reads.
+// written before migrations/000205 reads. The rebuttal's time reads zero
+// when none was recorded.
 func StoredFindingsFromRows(rows []sqlcgen.ReviewFinding) []reviewpost.StoredFinding {
 	out := make([]reviewpost.StoredFinding, 0, len(rows))
 	for _, r := range rows {
@@ -96,6 +97,7 @@ func StoredFindingsFromRows(rows []sqlcgen.ReviewFinding) []reviewpost.StoredFin
 			LiveReported:   r.LiveSeenAt.Valid,
 			SeverityRubric: int(r.SeverityRubric),
 			RubricBlocking: r.RubricBlocking,
+			RebuttedAt:     r.RebuttedAt.Time,
 		})
 	}
 	return out

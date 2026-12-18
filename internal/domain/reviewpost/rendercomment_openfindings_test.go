@@ -198,7 +198,7 @@ func TestRenderVerdictComment_DismissedFindingsCounted(t *testing.T) {
 		{Finding: restated, Status: reviewpost.FindingStatusRebutted, LiveReported: true},
 		stored("c4", reviewpost.FindingStatusFixApplied, review.RiskLevelHigh, "", ""),
 	}
-	const line = "\n**Dismissed (2):** rebutted by a person; not counted in this verdict.\n\n</details>\n"
+	const line = "\n**Dismissed (2):** rebutted by a person; not counted in this verdict. The auto-merge worker will not merge this pull request; a person merges it naming them.\n\n</details>\n"
 
 	verdict, _, got := renderBuilt(in, rows)
 	if verdict.Shippable != review.ShippableNeedsHuman || verdict.RiskLevel != review.RiskLevelLow {

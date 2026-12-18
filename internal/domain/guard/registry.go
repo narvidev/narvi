@@ -35,6 +35,7 @@ const (
 	CriterionPlatformAuthored     Key = "criterion.platform_authored"
 	CriterionOpenFindings         Key = "criterion.open_findings"
 	CriterionCouldNotReadFindings Key = "criterion.could_not_read_findings"
+	CriterionDismissedFindings    Key = "criterion.dismissed_findings"
 	CriterionNeedsHumanLabel      Key = "criterion.needs_human_label"
 	CriterionVerdictCurrent       Key = "criterion.verdict_current"
 	CriterionCIRead               Key = "criterion.ci_read"
@@ -246,6 +247,7 @@ var registry = []Guard{
 	criterionEntry(CriterionPlatformAuthored, autoapproval.CriterionPlatformAuthored, Reason(autoapproval.CriterionKindNeedsPerson), ReasonUnread),
 	criterionEntry(CriterionOpenFindings, autoapproval.CriterionOpenFindings, ReasonUnread, Reason(autoapproval.CriterionKindReview)),
 	criterionEntry(CriterionCouldNotReadFindings, autoapproval.CriterionCouldNotReadFindings, needsPerson...),
+	criterionEntry(CriterionDismissedFindings, autoapproval.CriterionDismissedFindings, needsPerson...),
 	criterionEntry(CriterionNeedsHumanLabel, autoapproval.CriterionNeedsHumanLabel, needsPerson...),
 	criterionEntry(CriterionVerdictCurrent, autoapproval.CriterionVerdictCurrent, ReasonUnread, Reason(autoapproval.CriterionKindReview)),
 	criterionEntry(CriterionCIRead, autoapproval.CriterionCIRead, criterionRead...),

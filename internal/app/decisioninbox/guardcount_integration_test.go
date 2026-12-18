@@ -175,6 +175,9 @@ func TestRevalidateForMerge_EachCriterionRefusesOnce(t *testing.T) {
 		{guard.CriterionCouldNotReadFindings, needsPerson, func(ctx context.Context, t *testing.T, r *unmetRig, pr *ports.OpenPR) {
 			seedCouldNotReadVerdict(ctx, t, pool, r.repoFullName, int32(pr.Number), pr.HeadSHA)
 		}},
+		{guard.CriterionDismissedFindings, needsPerson, func(ctx context.Context, t *testing.T, r *unmetRig, pr *ports.OpenPR) {
+			seedDismissedFinding(ctx, t, pool, r.repoFullName, pr.Number, "guard-dismissed", pr.HeadSHA, r.actor.ID)
+		}},
 		{guard.CriterionNeedsHumanLabel, needsPerson, func(_ context.Context, _ *testing.T, _ *unmetRig, pr *ports.OpenPR) {
 			pr.Labels = []string{"review:low-risk", reviewpost.LabelNeedsHuman}
 		}},

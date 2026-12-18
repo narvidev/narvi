@@ -2,7 +2,9 @@ package autoapproval_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/narvidev/narvi/internal/domain/autoapproval"
 	"github.com/narvidev/narvi/internal/domain/review"
@@ -92,6 +94,10 @@ func TestAssessMerge_Kinds(t *testing.T) {
 		{"a finding resting on what the reviewer could not read", func(m *autoapproval.MergeInput) { m.Path.OpenFindings.CouldNotRead = 1 }, entry(autoapproval.CriterionCouldNotReadFindings, person, autoapproval.ReasonCouldNotReadFinding)},
 		{"a could-not-read count not read is open_findings' alone", func(m *autoapproval.MergeInput) {
 			m.Path.OpenFindings = autoapproval.FindingsFact{CouldNotRead: 3}
+		}, entry(autoapproval.CriterionOpenFindings, unread, autoapproval.ReasonOpenFindingsUnread)},
+		{"a dismissed finding the merge does not name", func(m *autoapproval.MergeInput) { m.Path.OpenFindings.DismissedUnnamed = 1 }, entry(autoapproval.CriterionDismissedFindings, person, autoapproval.ReasonDismissedFinding)},
+		{"a dismissed count not read is open_findings' alone", func(m *autoapproval.MergeInput) {
+			m.Path.OpenFindings = autoapproval.FindingsFact{DismissedUnnamed: 2}
 		}, entry(autoapproval.CriterionOpenFindings, unread, autoapproval.ReasonOpenFindingsUnread)},
 		{"needs-human label", func(m *autoapproval.MergeInput) { m.Eligibility.HasNeedsHumanLabel = true }, entry(autoapproval.CriterionNeedsHumanLabel, person, autoapproval.ReasonNeedsHumanLabel)},
 		{"no verdict", func(m *autoapproval.MergeInput) { m.Eligibility.VerdictAssessed = false }, entry(autoapproval.CriterionVerdictCurrent, rev, autoapproval.ReasonNotAssessed)},
@@ -283,6 +289,7 @@ func TestAssessMerge_WaiverLiftsExactlyTheTable(t *testing.T) {
 		autoapproval.CriterionShippable:            true,
 		autoapproval.CriterionDiffSize:             true,
 		autoapproval.CriterionCouldNotReadFindings: true,
+		autoapproval.CriterionDismissedFindings:    true,
 	}
 	// A: a current verdict, so the class is read, and every other
 	// criterion that can stand beside it.
@@ -293,6 +300,7 @@ func TestAssessMerge_WaiverLiftsExactlyTheTable(t *testing.T) {
 	a.Path.PlatformAuthored = autoapproval.FactNo
 	a.Path.OpenFindings.Blocking = 1
 	a.Path.OpenFindings.CouldNotRead = 1
+	a.Path.OpenFindings.DismissedUnnamed = 1
 	a.Eligibility.HasNeedsHumanLabel = true
 	a.Eligibility.RequiredChecks = autoapproval.RequiredChecks{}
 	a.Eligibility.CI = autoapproval.CIPending
@@ -540,7 +548,7 @@ func TestCriteria_OrderIsListOrder(t *testing.T) {
 	want := []autoapproval.Criterion{
 		"draft", "sentinel_fix_follow_up", "handoff", "release_cut",
 		"review_decision", "changes_requested", "platform_authored", "open_findings", "could_not_read_findings",
-		"needs_human_label", "verdict_current", "ci_read", "required_checks_read", "required_check", "ci",
+		"dismissed_findings", "needs_human_label", "verdict_current", "ci_read", "required_checks_read", "required_check", "ci",
 		"shippable", "diff_size", "blast_radius_read", "sensitive_path",
 	}
 	got := autoapproval.Criteria()
@@ -658,5 +666,104 @@ func TestAssessMerge_CouldNotReadFindingsWaitOnAPerson(t *testing.T) {
 	accepted := autoapproval.AssessMerge(in, cfg)
 	if !accepted.Eligible() || !accepted.ViaAcceptance() || accepted.Empty() {
 		t.Errorf("with an acceptance: Eligible %v, ViaAcceptance %v, Empty %v; want true, true, false (%+v)", accepted.Eligible(), accepted.ViaAcceptance(), accepted.Empty(), accepted.Unmet)
+	}
+}
+
+// TestAssessMerge_DismissedFindingsWaitOnANamingPerson pins the live
+// criterion for the dismissed findings (§26.1, a person's rebuttal): on an
+// auto verdict with nothing else unmet, a dismissed finding the merge does
+// not name alone refuses, as needs_person; once the merge names every one
+// (DismissedUnnamed 0, a person's click) nothing is listed; an applicable
+// acceptance waives it, so a person's click without names goes through as
+// an acceptance; and the auto-merge worker, which names none and passes no
+// acceptance, is refused.
+func TestAssessMerge_DismissedFindingsWaitOnANamingPerson(t *testing.T) {
+	t.Parallel()
+	cfg := autoapproval.DefaultEligibilityConfig()
+	dismissed := []string{"h1", "h2"}
+	acceptedAt := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	rebuttedAt := map[string]time.Time{"h1": acceptedAt.Add(-time.Hour), "h2": acceptedAt.Add(time.Minute)}
+	for _, tc := range []struct {
+		name         string
+		named        []string
+		accepted     bool
+		wantListed   bool
+		wantEligible bool
+		wantVia      bool
+	}{
+		{"the worker: none named, no acceptance", nil, false, true, false, false},
+		{"a click naming one of two", []string{"h2"}, false, true, false, false},
+		{"a click naming both", []string{"h1", "h2"}, false, false, true, false},
+		{"a click naming both, and a name that matches none", []string{"h2", "h9", "h1"}, false, false, true, false},
+		{"a click naming none, with an applicable acceptance", nil, true, true, true, true},
+		{"a click naming none, with an acceptance recorded before h2's rebuttal", nil, true, true, false, false},
+		{"a click naming h2, with an acceptance recorded before h2's rebuttal", []string{"h2"}, true, true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			in := clearMerge()
+			in.Accepted = tc.accepted
+			in.Path.OpenFindings.DismissedUnnamed = autoapproval.UnnamedDismissed(dismissed, tc.named)
+			wantWaived := tc.accepted
+			if strings.Contains(tc.name, "before h2's rebuttal") {
+				in.Path.OpenFindings.DismissedAfterAcceptance = autoapproval.UnnamedDismissedAfter(dismissed, tc.named, rebuttedAt, acceptedAt)
+				wantWaived = tc.wantEligible
+			}
+			got := autoapproval.AssessMerge(in, cfg)
+			listed := len(got.Unmet) == 1 && got.Unmet[0].Criterion == autoapproval.CriterionDismissedFindings &&
+				got.Unmet[0].Kind == autoapproval.CriterionKindNeedsPerson && got.Unmet[0].Waived == wantWaived
+			if listed != tc.wantListed || (!tc.wantListed && !got.Empty()) || got.Eligible() != tc.wantEligible || got.ViaAcceptance() != tc.wantVia {
+				t.Errorf("listed %+v: Eligible %v, ViaAcceptance %v; want listed %v, eligible %v, via acceptance %v",
+					got.Unmet, got.Eligible(), got.ViaAcceptance(), tc.wantListed, tc.wantEligible, tc.wantVia)
+			}
+		})
+	}
+}
+
+// TestUnnamedDismissed pins the click's count of the dismissed findings it
+// does not name: each by its own hash, a name matching none naming nothing,
+// a prefix naming nothing.
+func TestUnnamedDismissed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		dismissed, named []string
+		want             int
+	}{
+		{nil, nil, 0},
+		{[]string{"a"}, nil, 1},
+		{[]string{"a", "b"}, []string{"b"}, 1},
+		{[]string{"a", "b"}, []string{"b", "a"}, 0},
+		{[]string{"a", "b"}, []string{"c"}, 2},
+		{[]string{"abc"}, []string{"ab"}, 1},
+		{nil, []string{"a"}, 0},
+	} {
+		if got := autoapproval.UnnamedDismissed(tc.dismissed, tc.named); got != tc.want {
+			t.Errorf("UnnamedDismissed(%v, %v) = %d, want %d", tc.dismissed, tc.named, got, tc.want)
+		}
+	}
+}
+
+// TestUnnamedDismissedAfter pins which unnamed rebuttals an acceptance
+// cannot have seen: one recorded after it, or with no time recorded; one
+// recorded at its instant or before it can be waived, and a named one is
+// never counted.
+func TestUnnamedDismissedAfter(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	rebutted := map[string]time.Time{"before": at.Add(-time.Second), "same": at, "after": at.Add(time.Second), "zero": {}}
+	for _, tc := range []struct {
+		dismissed, named []string
+		want             int
+	}{
+		{[]string{"before", "same"}, nil, 0},
+		{[]string{"after"}, nil, 1},
+		{[]string{"zero"}, nil, 1},
+		{[]string{"missing"}, nil, 1},
+		{[]string{"after", "before"}, []string{"after"}, 0},
+		{[]string{"after", "zero", "before"}, []string{"zero"}, 1},
+	} {
+		if got := autoapproval.UnnamedDismissedAfter(tc.dismissed, tc.named, rebutted, at); got != tc.want {
+			t.Errorf("UnnamedDismissedAfter(%v, %v) = %d, want %d", tc.dismissed, tc.named, got, tc.want)
+		}
 	}
 }

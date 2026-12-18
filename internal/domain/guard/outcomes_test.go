@@ -182,6 +182,7 @@ func TestCriterionOutcomes_EachCriterionRefuses(t *testing.T) {
 		{guard.CriterionOpenFindings, reviewKind, func(m *autoapproval.MergeInput) { m.Path.OpenFindings.Blocking = 1 }},
 		{guard.CriterionOpenFindings, guard.ReasonUnread, func(m *autoapproval.MergeInput) { m.Path.OpenFindings = autoapproval.FindingsFact{} }},
 		{guard.CriterionCouldNotReadFindings, needsPerson, func(m *autoapproval.MergeInput) { m.Path.OpenFindings.CouldNotRead = 1 }},
+		{guard.CriterionDismissedFindings, needsPerson, func(m *autoapproval.MergeInput) { m.Path.OpenFindings.DismissedUnnamed = 1 }},
 		{guard.CriterionNeedsHumanLabel, needsPerson, func(m *autoapproval.MergeInput) { m.Eligibility.HasNeedsHumanLabel = true }},
 		{guard.CriterionVerdictCurrent, reviewKind, func(m *autoapproval.MergeInput) { m.Eligibility.CurrentHeadSHA = "head-2" }},
 		{guard.CriterionVerdictCurrent, guard.ReasonUnread, func(m *autoapproval.MergeInput) { m.Path.VerdictUnread = "the verdict could not be read" }},

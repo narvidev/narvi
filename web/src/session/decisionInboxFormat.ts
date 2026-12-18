@@ -277,7 +277,7 @@ export interface UnmetCriterionLabel {
  * criterion or kind this bundle does not know, or a required check with no
  * name, is labelled by its reason.
  */
-export function unmetCriterionLabel(entry: MergeCriterion, counts: Partial<Pick<DecisionInboxItem, 'findings' | 'unverifiedAdditions' | 'couldNotReadFindings'>> = {}): string {
+export function unmetCriterionLabel(entry: MergeCriterion, counts: Partial<Pick<DecisionInboxItem, 'findings' | 'unverifiedAdditions' | 'couldNotReadFindings' | 'dismissedFindings'>> = {}): string {
   const kind = entry.kind as string
   if (!UNMET_KIND_ORDER.includes(kind)) return entry.reason
   const check = entry.subject ?? ''
@@ -300,6 +300,8 @@ export function unmetCriterionLabel(entry: MergeCriterion, counts: Partial<Pick<
       return kind === 'unread' ? 'open findings not counted' : openFindingsLabel(counts)
     case 'could_not_read_findings':
       return forPersonFindingsLabel(counts)
+    case 'dismissed_findings':
+      return dismissedFindingsLabel(counts)
     case 'needs_human_label':
       return 'needs-human label'
     case 'verdict_current':
@@ -345,6 +347,30 @@ function forPersonFindingsLabel(counts: Partial<Pick<DecisionInboxItem, 'couldNo
   return `${n} finding${n === 1 ? '' : 's'} for a person`
 }
 
+/** dismissedFindingsLabel labels dismissed_findings (technical plan §26.1): the row's count of dismissed findings a person names to merge, a label without a number when the row sent no list. */
+function dismissedFindingsLabel(counts: Partial<Pick<DecisionInboxItem, 'dismissedFindings'>>): string {
+  const n = counts.dismissedFindings?.length ?? 0
+  if (n <= 0) return 'dismissed findings'
+  return `${n} dismissed finding${n === 1 ? '' : 's'}`
+}
+
+/**
+ * canMergeNamingDismissed reads DecisionInboxItem.dismissedMergeable
+ * (technical plan §26.1): the server's own answer that every merge
+ * criterion refusing the row is dismissed_findings, so a Merge click that
+ * names each dismissed finding would merge it. Like canMergeViaAcceptance,
+ * this client never infers it: only the server's own true counts, and an
+ * absent or null field reads false.
+ */
+export function canMergeNamingDismissed(item: Partial<Pick<DecisionInboxItem, 'dismissedMergeable'>>): boolean {
+  return item.dismissedMergeable === true
+}
+
+/** dismissedMergeButtonText is the confirmation's one button (mockups decision 80): it says how many dismissed findings the merge names. */
+export function dismissedMergeButtonText(n: number): string {
+  return n === 1 ? 'Merge with this finding dismissed' : `Merge with these ${n} findings dismissed`
+}
+
 /**
  * groupUnmetCriteria orders entries by UNMET_KIND_ORDER, keeping the
  * server's order within a kind; an entry of a kind this bundle does not
@@ -365,7 +391,7 @@ export function groupUnmetCriteria(entries: readonly MergeCriterion[]): { groups
  * or carries no list (a server that predates it), so the row keeps its
  * height.
  */
-export function unmetCriteriaLine(item: Pick<DecisionInboxItem, 'findings' | 'unverifiedAdditions'> & Partial<Pick<DecisionInboxItem, 'unmetCriteria' | 'couldNotReadFindings'>>): UnmetCriterionLabel[][] {
+export function unmetCriteriaLine(item: Pick<DecisionInboxItem, 'findings' | 'unverifiedAdditions'> & Partial<Pick<DecisionInboxItem, 'unmetCriteria' | 'couldNotReadFindings' | 'dismissedFindings'>>): UnmetCriterionLabel[][] {
   const { groups, waived } = groupUnmetCriteria(item.unmetCriteria ?? [])
   const label = (entry: MergeCriterion) => ({ label: unmetCriterionLabel(entry, item), reason: entry.reason })
   const line = groups.map((group) => group.map(label))
