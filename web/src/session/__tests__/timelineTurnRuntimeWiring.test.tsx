@@ -11,7 +11,7 @@
 // session and its turns read; what a static render cannot have is
 // replaced: the router (the route's params, and <Link>) and the session's
 // WebSocket stream, which here holds a fixed log.
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -29,12 +29,15 @@ import type { EventEnvelope } from '../../ws/types'
 
 const SESSION = vi.hoisted(() => 'sess-turns')
 
+// The route's search parameters (readingState.ts): none, the Summary by default, unless a test names a reading.
+const routeSearch = vi.hoisted(() => ({ value: {} as { reading?: 'summary' | 'timeline' | 'details'; event?: string }, navigate: (() => Promise.resolve()) as (options: unknown) => Promise<void> }))
+
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof ReactRouter>()
   const { createElement } = await import('react')
   return {
     ...actual,
-    createFileRoute: () => (options: object) => ({ options, useParams: () => ({ sessionId: SESSION }) }),
+    createFileRoute: () => (options: object) => ({ options, useParams: () => ({ sessionId: SESSION }), useSearch: () => routeSearch.value, useNavigate: () => routeSearch.navigate }),
     useParams: () => ({ sessionId: SESSION }),
     Link: ({ children }: { children?: ReactNode }) => createElement('a', null, children),
   }
@@ -143,6 +146,13 @@ function lines(html: string): string[] {
 }
 
 describe('the session route -- one runtime line per turn, from the turns read', () => {
+  // The lines are the Timeline's: the reader has chosen that reading.
+  beforeEach(() => {
+    routeSearch.value = { reading: 'timeline' }
+  })
+  afterEach(() => {
+    routeSearch.value = {}
+  })
   // MUTATION TEST: render the line from the first turn of the read, or
   // join a card on its first receipt, and re-run -- the lines no longer
   // follow the cards.

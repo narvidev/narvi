@@ -103,6 +103,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/uploadsweep"
 	"github.com/narvidev/narvi/internal/app/workflowengine"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
+	"github.com/narvidev/narvi/internal/domain/decisiontrace"
 	"github.com/narvidev/narvi/internal/domain/integrations"
 	"github.com/narvidev/narvi/internal/domain/mcpclient"
 	"github.com/narvidev/narvi/internal/domain/mcpscope"
@@ -795,6 +796,15 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	if err != nil {
 		return nil, err
 	}
+	// traceKeyer (technical plan §52.3) keys every digest of content a
+	// step's manifest carries before the session actors store it; nil when
+	// NARVI_TRACE_KEY is unset, and manifests are then stored unkeyed.
+	var traceKeyer *decisiontrace.Keyer
+	if len(cfg.TraceKey) > 0 {
+		if traceKeyer, err = decisiontrace.NewKeyer(cfg.TraceKey); err != nil {
+			return nil, err
+		}
+	}
 	// guardCount (§33.6) records, once per case, the guards each host
 	// evaluates: the session guard's bounds, in the actors' guard (through
 	// RegistryOptions below) and the control plane's own (sessionGuard);
@@ -836,6 +846,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 			// an OpenCode turn records the second as the version it was
 			// dispatched to.
 			RuntimeOffer:           runtimeOffer,
+			TraceKeyer:             traceKeyer,
 			OpenCodeRuntimeVersion: cfg.OpenCodeRuntimeVersion,
 			SandboxBaseImage:       cfg.SandboxBaseImage,
 			// GuardCount (§33.6): the actors' session guard counts its
@@ -2576,6 +2587,10 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		// bounded by platform.MaxTurnsListed -- GetSession's own gate, the
 		// web timeline's per-turn runtime line its reader.
 		r.Get("/{sessionID}/turns", httpapi.ListSessionTurns(sessionStore, turnStore))
+		// a turn's steps (technical plan §52.3): each model step's manifest,
+		// what was in its request and the decision it took, with no text --
+		// GetSession's own gate, bounded by platform.MaxTurnStepsListed.
+		r.Get("/{sessionID}/turns/{turnID}/steps", httpapi.ListTurnSteps(sessionStore, turnStore))
 		// result (technical plan §43.20, row 182's result): the last run and
 		// its bounded summary, the pull requests the session opened or
 		// reviews, and each one's verdict with its freshness or its absence

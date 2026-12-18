@@ -9,7 +9,7 @@
 // hooks are the real ones, against a QueryClient whose cache holds each
 // read's answer; what a static render cannot have is replaced: the router
 // (the route's params, and <Link>) and the session's WebSocket stream.
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -30,12 +30,15 @@ import { activity, outcome, REVIEWED } from './fixtures/statePanel'
 
 const SESSION = vi.hoisted(() => 'sess-open')
 
+// The route's search parameters (readingState.ts): none, the Summary by default, unless a test names a reading.
+const routeSearch = vi.hoisted(() => ({ value: {} as { reading?: 'summary' | 'timeline' | 'details'; event?: string }, navigate: (() => Promise.resolve()) as (options: unknown) => Promise<void> }))
+
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof ReactRouter>()
   const { createElement } = await import('react')
   return {
     ...actual,
-    createFileRoute: () => (options: object) => ({ options, useParams: () => ({ sessionId: SESSION }) }),
+    createFileRoute: () => (options: object) => ({ options, useParams: () => ({ sessionId: SESSION }), useSearch: () => routeSearch.value, useNavigate: () => routeSearch.navigate }),
     useParams: () => ({ sessionId: SESSION }),
     Link: ({ children, className }: { children?: ReactNode; className?: string }) => createElement('a', { className }, children),
   }
@@ -259,6 +262,7 @@ describe('Stop session in the rail (decision 68)', () => {
 
 afterEach(() => {
   stream.events = []
+  routeSearch.value = {}
   vi.useRealTimers()
 })
 
@@ -274,6 +278,10 @@ function card(html: string): string {
 }
 
 describe("the failed turn's card offers Resume by the rule of POST /turns, as the panel does", () => {
+  // The card is the Timeline's: the reader has chosen that reading.
+  beforeEach(() => {
+    routeSearch.value = { reading: 'timeline' }
+  })
   // MUTATION TEST: offer Resume on the card whatever resume.allowed says and
   // re-run -- a viewer and another member get Resume.
   it.each([
@@ -387,6 +395,10 @@ describe('the queued turn named by its rank in the turns read', () => {
 })
 
 describe("the failed turn's card withdraws Resume while a turn is open, as the panel does", () => {
+  // The card is the Timeline's: the reader has chosen that reading.
+  beforeEach(() => {
+    routeSearch.value = { reading: 'timeline' }
+  })
   const running = activity({ activity: 'running', settled: false, inFlightTurn: { turnId: 't2', state: 'processing', dispatchedAt: '2026-12-18T14:05:00Z' }, suggestedDelaySeconds: 5 })
 
   // MUTATION TEST: offer the card's Resume on rights alone and re-run --

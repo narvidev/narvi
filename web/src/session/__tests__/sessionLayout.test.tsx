@@ -30,12 +30,15 @@ import { headlessContainer, nodesIn, resolve, type Resolved } from './fixtures/h
 
 const params = vi.hoisted(() => ({ sessionId: 'sess-a' }))
 
+// The route's search parameters (readingState.ts): none, the Summary by default, unless a test names a reading.
+const routeSearch = vi.hoisted(() => ({ value: {} as { reading?: 'summary' | 'timeline' | 'details'; event?: string }, navigate: (() => Promise.resolve()) as (options: unknown) => Promise<void> }))
+
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof ReactRouter>()
   const { createElement } = await import('react')
   return {
     ...actual,
-    createFileRoute: () => (options: object) => ({ options, useParams: () => ({ sessionId: params.sessionId }) }),
+    createFileRoute: () => (options: object) => ({ options, useParams: () => ({ sessionId: params.sessionId }), useSearch: () => routeSearch.value, useNavigate: () => routeSearch.navigate }),
     useParams: () => ({ sessionId: params.sessionId }),
     Link: ({ children }: { children?: ReactNode }) => createElement('a', null, children),
   }
