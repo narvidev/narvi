@@ -141,8 +141,8 @@ var GuardCallSites = []GuardCallSite{
 	},
 	{
 		File: "internal/app/turnguard/guard.go", Function: "admit", Callee: guardCalleeDecide, Calls: 1,
-		Role: GuardRoleHost, Hosts: []guard.Host{guard.HostTurnAdmitted}, Records: 0,
-		Reason: "the session guard decides every turn of every stage here, in the caller's transaction",
+		Role: GuardRoleHost, Hosts: []guard.Host{guard.HostTurnAdmitted}, Records: 1,
+		Reason: "the session guard decides every turn of every stage here, in the caller's transaction, and records an admission's bounds in a savepoint of it; a refusal's are recorded by Bound.record, which every refusal path reaches",
 	},
 	{
 		File: "internal/domain/reviewpost/validate.go", Function: "BuildVerdict", Callee: guardCalleeComputeShippable, Calls: 1,
@@ -213,12 +213,12 @@ type GuardRefusalTest struct {
 // GuardRefusalTests is rule (e)'s list, one entry per registered guard.
 var GuardRefusalTests = func() []GuardRefusalTest {
 	const (
-		outcomes     = "internal/domain/guard/outcomes_test.go"
 		verdictFloor = "internal/adapters/inbound/httpapi/guardcount_integration_test.go"
 		floors       = "TestPostReviewVerdict_EachFloorRefusesOnce"
 		revalidation = "internal/app/decisioninbox/guardcount_integration_test.go"
 		criteria     = "TestRevalidateForMerge_EachCriterionRefusesOnce"
-		bounds       = "TestSessionBoundOutcomes_EachBoundRefuses"
+		admission    = "internal/app/turnguard/guardcount_integration_test.go"
+		bounds       = "TestCreateLockedTurn_EachBoundRefusesOnce"
 	)
 	var out []GuardRefusalTest
 	for _, g := range guard.Registry() {
@@ -228,7 +228,7 @@ var GuardRefusalTests = func() []GuardRefusalTest {
 		case guard.FamilyCriterion:
 			out = append(out, GuardRefusalTest{Guard: g.Key, File: revalidation, Function: criteria})
 		case guard.FamilySessionBound:
-			out = append(out, GuardRefusalTest{Guard: g.Key, File: outcomes, Function: bounds})
+			out = append(out, GuardRefusalTest{Guard: g.Key, File: admission, Function: bounds})
 		}
 	}
 	return append(out,

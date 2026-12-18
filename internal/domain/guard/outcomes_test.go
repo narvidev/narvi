@@ -411,3 +411,69 @@ func TestSessionBoundOutcomes_AgreeWithDecide(t *testing.T) {
 		}
 	}
 }
+
+// TestRefusalOutcomes_AgreeWithDecide: a refusal recorded apart from its
+// decision, with the session's facts and no origin, reads the outcomes the
+// decision evaluated -- over every cap, origin and window Decide refuses,
+// RefusalOutcomes is SessionBoundOutcomes with the origin Decide was given.
+func TestRefusalOutcomes_AgreeWithDecide(t *testing.T) {
+	t.Parallel()
+	limit := sessionguard.MicroUSD(10_000_000)
+	caps := []struct {
+		name  string
+		facts sessionguard.Facts
+	}{
+		{"no cap", sessionguard.Facts{SpentUSD: 99_000_000}},
+		{"under the repo cap", sessionguard.Facts{SpentUSD: 1, RepoCap: &limit}},
+		{"at the repo cap", sessionguard.Facts{SpentUSD: limit, RepoCap: &limit}},
+		{"under the automation cap", sessionguard.Facts{SpentUSD: 1, AutomationCap: &limit}},
+		{"over the automation cap", sessionguard.Facts{SpentUSD: limit + 1, AutomationCap: &limit}},
+	}
+	windows := []sessionguard.Window{{}, {Turns: 40}, {Active: 5 * time.Hour}, {Spent: 50_000_000}}
+	refused := 0
+	for _, c := range caps {
+		for _, origin := range []sessionguard.Origin{sessionguard.OriginPerson, sessionguard.OriginAutomatic, sessionguard.OriginDispatch} {
+			for _, w := range windows {
+				f := c.facts
+				f.Window = w
+				_, refusal := sessionguard.Decide(f, origin, budget)
+				if refusal == nil {
+					continue
+				}
+				refused++
+				if got, want := guard.RefusalOutcomes(f, refusal), guard.SessionBoundOutcomes(f, origin, refusal); !reflect.DeepEqual(got, want) {
+					t.Errorf("%s, origin %s, window %+v: RefusalOutcomes %+v, want %+v (Decide refused %+v)", c.name, origin, w, got, want, refusal)
+				}
+			}
+		}
+	}
+	if refused == 0 {
+		t.Fatal("no fixture was refused")
+	}
+}
+
+// TestRefusalOutcomes_TheRefusalStands: the refusing bound is always among
+// the outcomes, even when the facts read again no longer show the cap that
+// refused; no refusal has no outcomes.
+func TestRefusalOutcomes_TheRefusalStands(t *testing.T) {
+	t.Parallel()
+	limit := sessionguard.MicroUSD(10_000_000)
+	for _, tc := range []struct {
+		name  string
+		facts sessionguard.Facts
+		r     *sessionguard.Refusal
+		want  []guard.Outcome
+	}{
+		{"no refusal", sessionguard.Facts{RepoCap: &limit}, nil, nil},
+		{"a cap refusal, the cap since removed", sessionguard.Facts{}, &sessionguard.Refusal{Reason: sessionguard.ReasonSpendCap},
+			[]guard.Outcome{{Guard: guard.SessionSpendCap, Refused: true, Reason: guard.Reason(sessionguard.ReasonSpendCap)}}},
+		{"a no-progress refusal, uncapped", sessionguard.Facts{}, &sessionguard.Refusal{Reason: sessionguard.ReasonNoProgress},
+			[]guard.Outcome{{Guard: guard.SessionNoProgress, Refused: true, Reason: guard.Reason(sessionguard.ReasonNoProgress)}}},
+		{"a no-progress refusal, capped", sessionguard.Facts{AutomationCap: &limit}, &sessionguard.Refusal{Reason: sessionguard.ReasonNoProgress},
+			[]guard.Outcome{{Guard: guard.SessionSpendCap}, {Guard: guard.SessionNoProgress, Refused: true, Reason: guard.Reason(sessionguard.ReasonNoProgress)}}},
+	} {
+		if got := guard.RefusalOutcomes(tc.facts, tc.r); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+}
