@@ -189,11 +189,20 @@ func TestTallyOpenFindings_ByStanding(t *testing.T) {
 		{
 			name: "dismissed findings are listed in the store's order, whatever their severity, kind or source",
 			rows: []reviewpost.StoredFinding{
-				with(stored("d2", reviewpost.FindingStatusRebutted, review.RiskLevelLow, reviewpost.FindingSourceCounterReview, reviewpost.AdditionNotFound), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
+				with(stored("d2", reviewpost.FindingStatusRebutted, review.RiskLevelMedium, reviewpost.FindingSourceCounterReview, reviewpost.AdditionNotFound), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
 				stored("open", reviewpost.FindingStatusOpen, review.RiskLevelHigh, "", ""),
 				stored("d1", reviewpost.FindingStatusRebutted, "critical", "", ""),
 			},
 			want: reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true, High: 1}, Dismissed: []string{"d2", "d1"}},
+		},
+		{
+			name: "a rebutted finding that held nothing open is not dismissed: an optional finding, a suggestion",
+			rows: []reviewpost.StoredFinding{
+				with(stored("optional", reviewpost.FindingStatusRebutted, review.RiskLevelLow, "", ""), func(f *reviewpost.StoredFinding) { f.SeverityRubric = 2 }),
+				with(stored("suggestion", reviewpost.FindingStatusRebutted, review.RiskLevelLow, "", ""), func(f *reviewpost.StoredFinding) { f.SentinelKind = &coverage }),
+				with(stored("sticky", reviewpost.FindingStatusRebutted, review.RiskLevelLow, "", ""), func(f *reviewpost.StoredFinding) { f.SeverityRubric = 2; f.RubricBlocking = true }),
+			},
+			want: reviewpost.OpenFindingTally{Open: review.OpenFindings{Known: true}, Dismissed: []string{"sticky"}},
 		},
 	}
 	for _, tc := range tests {

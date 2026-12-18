@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reviewfreshness"
@@ -57,6 +58,17 @@ import (
 // The answer is a RevalidateResult (see its doc comment): OK with the
 // head to merge, or a refusal naming every unmet criterion.
 func RevalidateForMerge(ctx context.Context, deps Deps, sourceControl ports.SourceControl, actorGitHubID, repoFullName string, prNumber int, token string) (RevalidateResult, error) {
+	return RevalidateForMergeNaming(ctx, deps, sourceControl, actorGitHubID, repoFullName, prNumber, token, nil)
+}
+
+// RevalidateForMergeNaming is RevalidateForMerge for a click that names
+// dismissedFindings, the identity hashes of the dismissed findings (§26.1)
+// the person confirmed merging past. A dismissed finding the click does
+// not name refuses it (autoapproval.CriterionDismissedFindings), unless an
+// applicable acceptance waives that criterion; a name that matches no
+// dismissed finding names nothing. RevalidateForMerge names none, as a
+// click from a client that predates the confirmation does.
+func RevalidateForMergeNaming(ctx context.Context, deps Deps, sourceControl ports.SourceControl, actorGitHubID, repoFullName string, prNumber int, token string, dismissedFindings []string) (RevalidateResult, error) {
 	prs, truncated, err := sourceControl.ListOpenPRsForUser(ctx, ports.ListOpenPRsForUserSpec{GitHubExternalID: actorGitHubID, Token: token})
 	if err != nil {
 		return RevalidateResult{}, err
@@ -86,7 +98,7 @@ func RevalidateForMerge(ctx context.Context, deps Deps, sourceControl ports.Sour
 		return RevalidateResult{Reason: "this pull request is no longer open, or no longer assigned to you"}, nil
 	}
 
-	return revalidateCore(ctx, deps, sourceControl, nil, token, repoFullName, prNumber, *target, true, guard.HostMergeClick)
+	return revalidateCore(ctx, deps, sourceControl, nil, token, repoFullName, prNumber, *target, true, dismissedFindings, guard.HostMergeClick)
 }
 
 // RevalidateForAutoMerge is RevalidateForMerge's own machine-initiated
@@ -190,7 +202,9 @@ func RevalidateForAutoMerge(ctx context.Context, deps Deps, sourceControl ports.
 		return RevalidateResult{Reason: "this pull request is no longer open"}, nil
 	}
 
-	return revalidateCore(ctx, deps, sourceControl, memo, botToken, repoFullName, prNumber, target, false, guard.HostAutoMergeTick)
+	// The worker names no dismissed finding: a pull request that has one
+	// never merges unattended (§26.1).
+	return revalidateCore(ctx, deps, sourceControl, memo, botToken, repoFullName, prNumber, target, false, nil, guard.HostAutoMergeTick)
 }
 
 // RevalidateResult is a revalidation's answer. OK is true only when the
@@ -212,13 +226,18 @@ func RevalidateForAutoMerge(ctx context.Context, deps Deps, sourceControl ports.
 // is not evidence the engine's own judgment stood, and the caller must
 // record it as a different outcome than a clean auto-approval (§21.2).
 // AcceptanceID is "" whenever ViaAcceptance is false.
+//
+// NamedDismissed is the click's names that matched one of the dismissed
+// findings this revalidation read (§26.1), in the store's order: what the
+// merge's audit row records. Empty when the click named none of them.
 type RevalidateResult struct {
-	OK            bool
-	HeadSHA       string
-	Reason        string
-	Assessment    autoapproval.MergeAssessment
-	ViaAcceptance bool
-	AcceptanceID  string
+	OK             bool
+	HeadSHA        string
+	Reason         string
+	Assessment     autoapproval.MergeAssessment
+	ViaAcceptance  bool
+	AcceptanceID   string
+	NamedDismissed []string
 }
 
 // reasonDoesNotMeetCriteria opens every refusal the merge assessment
@@ -291,10 +310,14 @@ const (
 // class, the diff size) never merges unattended on the strength of an
 // acceptance nobody re-confirmed at click time.
 //
+// named is the dismissed findings the person's click names
+// (RevalidateForMergeNaming): nil from the worker, which names none, so a
+// pull request with a dismissed finding never merges unattended.
+//
 // host is the counted host the re-validation runs for (§33.6): the Merge
 // click or the auto-merge tick, under which deps.GuardCount records the
 // criteria each assessment read.
-func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceControl, memo *RequiredChecksMemo, token string, repoFullName string, prNumber int, target ports.OpenPR, honorAcceptance bool, host guard.Host) (RevalidateResult, error) {
+func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceControl, memo *RequiredChecksMemo, token string, repoFullName string, prNumber int, target ports.OpenPR, honorAcceptance bool, named []string, host guard.Host) (RevalidateResult, error) {
 	hasNeedsHuman, _, isHandoffPR := classifyPRLabels(target.Labels)
 	path := autoapproval.PathFacts{Draft: target.Draft, Handoff: isHandoffPR}
 	if !path.Draft {
@@ -336,10 +359,6 @@ func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceCo
 	if err != nil {
 		return RevalidateResult{}, fmt.Errorf("decisioninbox: revalidate for merge: count open findings: %w", err)
 	}
-	// The merge gate's own counts (openFindingCounts.fact): an unverified
-	// addition blocks merge like any other open finding, and a finding
-	// resting on what the reviewer could not read holds it for a person.
-	path.OpenFindings = findingCounts.fact(true)
 
 	record, hasVerdict, err := appreviewverdict.GetLatest(ctx, deps.ReviewVerdict, repoFullName, int32(prNumber))
 	if err != nil {
@@ -356,6 +375,7 @@ func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceCo
 	// here, since the base refuses whether or not the acceptance applies.
 	var accepted bool
 	var acceptanceID string
+	var acceptedAt time.Time
 	if hasVerdict && honorAcceptance {
 		acceptance, acceptanceOK, acceptanceErr := appreviewverdict.GetActiveAcceptance(ctx, deps.ReviewVerdict.Acceptances, repoFullName, int32(prNumber))
 		if acceptanceErr != nil {
@@ -369,9 +389,17 @@ func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceCo
 			if acceptance.Applicable(record.ID, hasNewerAttempt) {
 				accepted = true
 				acceptanceID = acceptance.ID
+				acceptedAt = acceptance.AcceptedAt
 			}
 		}
 	}
+
+	// The merge gate's own counts (openFindingCounts.fact): an unverified
+	// addition blocks merge like any other open finding, a finding resting
+	// on what the reviewer could not read holds it for a person, and a
+	// dismissed finding the click does not name holds it too, unless the
+	// applicable acceptance was recorded after its rebuttal.
+	path.OpenFindings = findingCounts.fact(true, named, acceptedAt)
 
 	// The repo's own configured policy (its diff-size threshold, its
 	// sensitive-tag list): a read error never falls back to the engine's
@@ -414,6 +442,7 @@ func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceCo
 	}
 
 	assessment := autoapproval.AssessMerge(autoapproval.MergeInput{Eligibility: in, Path: path, Accepted: accepted}, cfg)
+	namedDismissed := namedAmong(findingCounts.Dismissed, named)
 	// §33.6, as for an exclusion above.
 	deps.GuardCount.RecordAndCount(ctx, host, guard.PullRequestSubject(repoFullName, prNumber, target.HeadSHA), guard.CriterionOutcomes(assessment))
 	if !assessment.Eligible() {
@@ -423,7 +452,27 @@ func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceCo
 	if !viaAcceptance {
 		acceptanceID = ""
 	}
-	return RevalidateResult{OK: true, HeadSHA: target.HeadSHA, Assessment: assessment, ViaAcceptance: viaAcceptance, AcceptanceID: acceptanceID}, nil
+	return RevalidateResult{OK: true, HeadSHA: target.HeadSHA, Assessment: assessment, ViaAcceptance: viaAcceptance, AcceptanceID: acceptanceID, NamedDismissed: namedDismissed}, nil
+}
+
+// namedAmong is the hashes of dismissed that named lists, in dismissed's
+// order: the dismissed findings a click named, a name matching none left
+// out.
+func namedAmong(dismissed, named []string) []string {
+	if len(named) == 0 {
+		return nil
+	}
+	set := make(map[string]bool, len(named))
+	for _, h := range named {
+		set[h] = true
+	}
+	var out []string
+	for _, h := range dismissed {
+		if set[h] {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // headFacts is the engine's input as far as target alone answers it:

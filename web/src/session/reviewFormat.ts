@@ -115,7 +115,8 @@ export function holdsForAuthor(finding: StandingOf): boolean {
 
 /**
  * findingStandingChip is a finding's standing chip: "optional", "test
- * suggestion" or "a person decides". None for `blocking`, which keeps the
+ * suggestion", "a person decides" or, for a finding a person rebutted,
+ * "dismissed: holds auto-merge" (mockups decision 80). None for `blocking`, which keeps the
  * card's look, nor for `resolved`, which the status chip already says, nor
  * when the server sent no standing. A standing this build does not know is
  * shown as it arrives, never hidden.
@@ -134,6 +135,8 @@ export function findingStandingChip(finding: StandingOf): { tone: ChipTone; text
       return { tone: 'neutral', text: 'test suggestion' }
     case 'could_not_read':
       return { tone: 'warn', text: 'a person decides' }
+    case 'dismissed':
+      return { tone: 'warn', text: 'dismissed: holds auto-merge' }
     default:
       return { tone: 'neutral', text: finding.standing }
   }

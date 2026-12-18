@@ -153,6 +153,20 @@ SELECT * FROM review_findings
 WHERE repo_full_name = $1 AND pr_number = $2
 ORDER BY first_seen_at ASC;
 
+-- name: ListRebuttedReviewFindingsWithRebutter :many
+-- The dismissed findings of one pull request (§26.1: status rebutted, the
+-- dismissed standing), with who rebutted each, for the confirmation the
+-- decision inbox's Merge opens: the rebutting user's display name as it
+-- reads now, NULL when no user is recorded or the account is gone. Display
+-- data only; the merge criterion reads the count (ListAllReviewFindingsForPR).
+-- Oldest first, as the tally lists them.
+SELECT f.identity_hash, f.file_path, f.description, f.rebuttal_text, f.rebutted_by,
+       u.display_name AS rebutted_by_name
+FROM review_findings f
+LEFT JOIN users u ON u.id = f.rebutted_by
+WHERE f.repo_full_name = $1 AND f.pr_number = $2 AND f.status = 'rebutted'
+ORDER BY f.first_seen_at ASC;
+
 -- name: MarkReviewFindingRebutted :one
 -- The rebuttal endpoint's own write (POST .../findings/{identityHash}/rebut,
 -- maintainer+ only, authz.ActionEditReviewVerdict) -- sets status,

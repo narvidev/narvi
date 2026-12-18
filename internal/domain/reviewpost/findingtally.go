@@ -1,6 +1,10 @@
 package reviewpost
 
-import "github.com/narvidev/narvi/internal/domain/review"
+import (
+	"time"
+
+	"github.com/narvidev/narvi/internal/domain/review"
+)
 
 // StoredFinding is one review_findings row as the open-findings tally reads
 // it: the finding as last published, and its stored lifecycle status.
@@ -24,6 +28,11 @@ type StoredFinding struct {
 	// gave the finding medium or high (§26.1). It is never cleared, so
 	// a later, lower rating does not release a finding that once blocked.
 	RubricBlocking bool
+	// RebuttedAt is when its latest rebuttal was recorded
+	// (review_findings.rebutted_at), zero when none was. An acceptance
+	// waives the dismissed findings rebutted at or before it, never one
+	// rebutted after (autoapproval.UnnamedDismissedAfter).
+	RebuttedAt time.Time
 }
 
 // OpenFindingTally is TallyOpenFindings' result: the open findings by

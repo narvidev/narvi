@@ -3109,6 +3109,7 @@ export interface MergeCriterion {
     | 'platform_authored'
     | 'open_findings'
     | 'could_not_read_findings'
+    | 'dismissed_findings'
     | 'needs_human_label'
     | 'verdict_current'
     | 'ci_read'
@@ -3247,7 +3248,15 @@ export interface DecisionInboxItem {
    */
   acceptanceMergeBlockedReason?: string | null;
   /**
-   * Technical plan §21.2: true on an ordinary pull-request row (never a handoff or a release cut) when the only thing keeping it from a Merge click is what the inbox does not read -- with this deployment's GitHub outbound off (ListDecisionInboxResponse.requiredChecksNotRead), the checks its base branch requires. Every other criterion holds, the row's acceptance applied when it carries one (acceptanceMergeable itself stays false, acceptanceMergeBlockedReason naming the unread requirements). The row stays needs_review, since the inbox cannot call it ready to merge; a client offers Merge on it, and the Merge endpoint reads the base's requirements itself, with the acting person's own GitHub credential, and refuses with 409, naming the check, when one is not met. False on every other pull-request row, and always false while GitHub outbound is on; null on a row that is not a pull request.
+   * Technical plan 26.1: this pull request's dismissed findings (rebutted by a person), oldest first, for the confirmation its Merge opens: a person merges past them by naming each (MergePullRequestRequest.dismissedFindings). While one is not named, the merge criterion dismissed_findings refuses the click, and the auto-merge worker, which names none, never merges the pull request. Null on a row with none, on every row that is not an ordinary pull request, and when the details could not be read (the criterion still lists them).
+   */
+  dismissedFindings?: DismissedFinding[] | null;
+  /**
+   * Technical plan 26.1: true on a pull-request row with dismissed findings when every merge criterion that refuses it is dismissed_findings: a Merge click that names each of dismissedFindings would merge it. The row stays needs_review; a client offers Merge through the confirmation, and the click re-checks everything. False or null otherwise; null from a server that predates it.
+   */
+  dismissedMergeable?: boolean | null;
+  /**
+   * Technical plan §21.2: true on an ordinary pull-request row (never a handoff or a release cut) when the only thing keeping it from a Merge click is what the inbox does not read -- with this deployment's GitHub outbound off (ListDecisionInboxResponse.requiredChecksNotRead), the checks its base branch requires. Every other criterion holds, the row's acceptance applied when it carries one (acceptanceMergeable itself stays false, acceptanceMergeBlockedReason naming the unread requirements), the dismissed findings (dismissed_findings) aside: the click names those through its confirmation (dismissedFindings). The row stays needs_review, since the inbox cannot call it ready to merge; a client offers Merge on it, and the Merge endpoint reads the base's requirements itself, with the acting person's own GitHub credential, and refuses with 409, naming the check, when one is not met. False on every other pull-request row, and always false while GitHub outbound is on; null on a row that is not a pull request.
    */
   mergeableIfRequiredChecksPass?: boolean | null;
   /**
@@ -3320,6 +3329,35 @@ export interface DecisionInboxItem {
    * Why heldModelId is not active (Automation.heldReason), set exactly when heldModelId is; null on every other row.
    */
   heldReason: string | null;
+}
+/**
+ * Technical plan 26.1: one dismissed finding (rebutted by a person) as the decision inbox's Merge confirmation lists it.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "DismissedFinding".
+ */
+export interface DismissedFinding {
+  /**
+   * The finding's identity hash, the name a Merge click sends back (MergePullRequestRequest.dismissedFindings).
+   */
+  identityHash: string;
+  filePath: string;
+  /**
+   * The finding's text as last published: reviewer text, shown as plain text.
+   */
+  description: string;
+  /**
+   * The rebuttal's text, null when none was recorded.
+   */
+  rebuttalText: string | null;
+  /**
+   * The rebutting user's id, null when none was recorded or the account is gone.
+   */
+  rebuttedBy: string | null;
+  /**
+   * The rebutting user's display name as their account reads now, null with rebuttedBy.
+   */
+  rebuttedByName: string | null;
 }
 /**
  * GET /api/decision-inbox's own response body (§16.2/§16.3 -- Phase 5 half: read model + endpoints; the UI is Phase 7).
@@ -3429,6 +3467,10 @@ export interface DecisionInboxHeldWorkflowAdvance {
 export interface MergePullRequestRequest {
   repoFullName: string;
   prNumber: number;
+  /**
+   * Technical plan 26.1: the identity hashes of the dismissed findings (rebutted by a person) this click names, from the row's dismissedFindings, after a person confirmed merging past each: each a 64-character lowercase hex identity hash, at most 1000, the server answering 400 to any other shape or count, and a name repeated counting once. The merge's audit records the names that matched a dismissed finding. While one of the pull request's dismissed findings is not named, the merge criterion dismissed_findings refuses the click (409, the criterion listed), unless an applicable acceptance waives it. A hash that matches no dismissed finding names nothing. Absent or null names none, as a client that predates it sends.
+   */
+  dismissedFindings?: string[] | null;
 }
 /**
  * 200 response body for POST /api/decision-inbox/merge -- returned only once the endpoint's own server-side re-validation (CI green, approval state, Authorize) passed AND the SourceControl.MergePR call itself succeeded.
