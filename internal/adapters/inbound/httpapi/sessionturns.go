@@ -14,10 +14,11 @@ import (
 // mode and the runtime it was dispatched to, as the turn recorded them at
 // dispatch. The web timeline's per-turn runtime line reads it.
 //
-// Its gate is GetSession's own, readableSession, behind the same route
-// group's sign-in (auth.Middleware, 401): a malformed id is 400 and an
-// unknown session 404, and nothing else is refused -- whoever may read the
-// session may read its turns.
+// Its gate is GetSession's own, sessionReadGate, run through
+// readableSession over the session alone, behind the same route group's
+// sign-in (auth.Middleware, 401): a malformed id is 400 and an unknown
+// session 404, and nothing else is refused -- whoever may read the session
+// may read its turns.
 //
 // A runtime recorded as NULL stays null on the wire: a turn dispatched
 // before migration 000190, or by a control plane that predates it, is "not

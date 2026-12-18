@@ -328,6 +328,12 @@ The BFF-facing routes: sessions CRUD/create, events, artifacts, secrets, environ
 **Amendment (§46.5):** `GET /api/turn-facts?after=<cursor>` serves a turn's facts (§46.9),
 read-only, under an RBAC action and a token scope of their own, with no content.
 
+**Amendment (§13.3, Step 316):** `GET /api/sessions/:id` names the session's creator:
+`Session.creator`, `{ userId, displayName }`, read with the session in one statement, the key always
+present there and null when `created_by` is NULL (a session no person started, or one whose creator
+was deleted). Every other response that carries a `Session` (the list, the create and its replay,
+and their MCP twins) leaves the key out.
+
 ### 6.4 Sandbox boot contract
 Boot modes: `build | fresh | repo_image | snapshot_restore` (env `NARVI_BOOT_MODE`). Hook policy: `setup.sh` runs only in fresh/build (fatal only in build); `start.sh` runs in all non-build modes (primary repo fatal, secondaries warn). Multi-repo ordered clones under `/workspace/{name}` + generated `AGENTS.md` manifest. Tunnel URLs delivered via provider; sandbox env persisted to `/workspace/.env.sandbox`.
 
@@ -908,6 +914,8 @@ Roles (global, one per user): **admin > maintainer > member > viewer**.
 | Edit review verdicts; re-trigger reviews; auto-approval eligibility config (§21) | ✓ | ✓ | — | — |
 | Integrations, global secrets, prompt-template activation, members & roles, per-repo auto-merge toggle (§21), sentinel auto-fix toggle (§17 — stricter than auto-merge since it ends in an unattended merge with no per-repo arming step, not a human Merge click), per-repo automatic re-review opt-in toggle (§24 — off by default, same admin-only row as the other automation-enabling toggles here), and — §40 — the per-repo autonomy level, spend cap and session-bound extension, and the platform-wide freeze (the level is a ceiling on the toggles in this row, so it is gated at least as strictly as any of them) | ✓ | — | — | — |
 | Revoke a repository's eligibility for new sessions, and restore it (§31.4) | ✓ | — | — | — |
+
+Reading a session names its creator (§6.3): `GET /api/sessions/:id`, and so MCP `narvi_get_session`, serves the creator's user id and display name, and nothing else of their account, to every role, a viewer included, whether or not the creator is connected and when their account is disabled. It shows no reader a kind of data it could not already see: every role that reads a session already sees, through its presence, the display names of the people connected to it (§6.2), and the creator's user id as `Session.createdBy`; what is new is the creator's name when they are not connected.
 
 Revoking a repository's eligibility and restoring it are one admin-only action (`manage_repo_entitlement`), its status read included; a revocation binds every session-creation surface, pull-request mentions included, and the pending turns of the repository's existing sessions. It names the repository by its name, so a rename or transfer on the code host needs the new name revoked too (§31.4).
 

@@ -7,7 +7,7 @@
     "Session": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Mirrors the sessions table (migrations/000004_sessions.up.sql). status/failureReason/spawnSource enums match session_status/session_failure_reason/session_spawn_source exactly. repos/sandboxStatus (\u00a712.2 item 1's own GET /api/sessions list endpoint) are two additions to a DTO that otherwise predates them. buildModelId/buildEffort (\u00a712.2 item 3, the plan-mode UI) are a THIRD, read-only addition: sessions.build_model_id/build_effort (migrations/000034_plan_mode.up.sql, 000063_turn_session_effort.up.sql) were write-only via CreateSessionRequest before this -- set once at session-creation time (meaningful only when planMode was true) and never surfaced back on any GET response, which left the plan-mode view (\u00a712.2 item 3's own \"plan-model vs build-model split visible in header\") with no way to ever read back what CreateSessionRequest.buildModelId/buildEffort had written. This is the exact same shape as createdBy/repos above: an addition to a DTO that predates it, sourced from a column that already existed.",
+      "description": "Mirrors the sessions table (migrations/000004_sessions.up.sql). status/failureReason/spawnSource enums match session_status/session_failure_reason/session_spawn_source exactly. repos/sandboxStatus (\u00a712.2 item 1's own GET /api/sessions list endpoint) are two additions to a DTO that otherwise predates them. buildModelId/buildEffort (\u00a712.2 item 3, the plan-mode UI) are a THIRD, read-only addition: sessions.build_model_id/build_effort (migrations/000034_plan_mode.up.sql, 000063_turn_session_effort.up.sql) were write-only via CreateSessionRequest before this -- set once at session-creation time (meaningful only when planMode was true) and never surfaced back on any GET response, which left the plan-mode view (\u00a712.2 item 3's own \"plan-model vs build-model split visible in header\") with no way to ever read back what CreateSessionRequest.buildModelId/buildEffort had written. This is the exact same shape as createdBy/repos above: an addition to a DTO that predates it, sourced from a column that already existed. creator (\u00a713.3) is a fourth addition, optional: the single read names who started the session, and the other responses leave the key out (see its own description).",
       "required": [
         "id",
         "title",
@@ -135,6 +135,29 @@
           "type": "string",
           "pattern": "^[a-z0-9](-?[a-z0-9]){0,31}$",
           "description": "The agent runtime this session runs on (technical plan \u00a745.3, sessions.agent_runtime), resolved once when the session is created and never changed: the runtime POST /api/sessions or narvi_create_session named (CreateSessionRequest.runtime, an administrator's choice when it is not the default), and otherwise the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT). Every session has one: a session created before migration 000190 ran on OpenCode and reads as opencode (migration 000191). A pattern, not an enum, as TurnFacts.runtimeName, so a runtime added or removed changes no schema; this release's runtimes are opencode and pi."
+        },
+        "creator": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "userId",
+            "displayName"
+          ],
+          "properties": {
+            "userId": {
+              "type": "string",
+              "format": "uuid",
+              "description": "The creator's user id, createdBy's value."
+            },
+            "displayName": {
+              "type": "string",
+              "description": "The creator's display name as their account reads now (users.display_name), whether or not they are connected to the session, and also when their account is disabled: they did start the session."
+            }
+          },
+          "description": "Who started this session (technical plan §13.3, §6.3): the creator's user id and display name, and nothing else about their account (no email, role or disabled flag), read with the session in one statement. Every role that may read a session reads it, a viewer included, as a session's presence already names the people connected to it (§6.2). Carried by GET /api/sessions/{sessionID} and its MCP twin narvi_get_session alone, where the key is always present: null when createdBy is null, a session no person started or one whose creator's account was deleted (sessions.created_by is ON DELETE SET NULL, migrations/000004_sessions.up.sql). Every other response that carries a Session leaves the key out: GET /api/sessions and narvi_list_sessions, POST /api/sessions and narvi_create_session, a replayed create included."
         }
       }
     },

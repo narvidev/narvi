@@ -115,6 +115,59 @@ func TestSessionRoundTrip(t *testing.T) {
 			})
 		}
 	})
+
+	// creator (technical plan §13.3, §6.3) is optional: absent from every
+	// response but the single read, null there when no person is named,
+	// otherwise a user id and a display name and nothing else -- an email
+	// or a role beside them is refused, as is a creator missing either.
+	t.Run("Creator", func(t *testing.T) {
+		createdBy := testSessionID
+		named := restdtos.Session{
+			Id: testSessionID, Status: restdtos.SessionStatusActive, SpawnSource: restdtos.SessionSpawnSourceWeb,
+			CreatedBy: &createdBy, CreatedAt: createdAt, UpdatedAt: updatedAt, Repos: []restdtos.AutomationReposElem{}, Runtime: "opencode",
+			Creator: &restdtos.SessionCreator{UserId: testSessionID, DisplayName: "Ada Lovelace"},
+		}
+		roundTrip(t, sch, named)
+
+		valid, err := json.Marshal(named)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name    string
+			creator any
+			absent  bool
+			wantErr bool
+		}{
+			{name: "named", creator: map[string]any{"userId": testSessionID, "displayName": "Ada Lovelace"}},
+			{name: "null", creator: nil},
+			{name: "absent", absent: true},
+			{name: "an email beside the name", creator: map[string]any{"userId": testSessionID, "displayName": "Ada Lovelace", "email": "ada@example.com"}, wantErr: true},
+			{name: "a role beside the name", creator: map[string]any{"userId": testSessionID, "displayName": "Ada Lovelace", "role": "admin"}, wantErr: true},
+			{name: "no display name", creator: map[string]any{"userId": testSessionID}, wantErr: true},
+			{name: "no user id", creator: map[string]any{"displayName": "Ada Lovelace"}, wantErr: true},
+			{name: "a user id that is not a uuid", creator: map[string]any{"userId": "ada", "displayName": "Ada Lovelace"}, wantErr: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var doc map[string]any
+				if err := json.Unmarshal(valid, &doc); err != nil {
+					t.Fatal(err)
+				}
+				if tc.absent {
+					delete(doc, "creator")
+				} else {
+					doc["creator"] = tc.creator
+				}
+				data, err := json.Marshal(doc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := validateJSON(t, sch, data); (err != nil) != tc.wantErr {
+					t.Fatalf("schema: %v, want an error: %v\n%s", err, tc.wantErr, data)
+				}
+			})
+		}
+	})
 }
 
 func TestCreateSessionRequestRoundTrip(t *testing.T) {
