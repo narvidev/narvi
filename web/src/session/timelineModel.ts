@@ -105,6 +105,9 @@ import { asSandboxStatusChange, endsBootPhase } from './sandboxSnapshot'
 import { type CutFrame, type FrameCut, partText } from './tokenCut'
 import type { TurnRef } from './turnRuntime'
 
+/** The turns the Timeline mounts, the newest (Timeline.tsx's MAX_RENDERED_TURNS); the Summary shows the same ones. */
+export const MAX_RENDERED_TURNS = 30
+
 export interface SubTaskNode {
   subTaskId: string
   label: string
@@ -141,14 +144,26 @@ export interface StepCost {
   usd: number | null
 }
 
+/** A pull request the agent reported opening (its `artifact` event of type pr), on the step that was open when it came. */
+export interface StepPullRequest {
+  url: string
+  /** The repository and number its metadata names; null when the metadata names none. */
+  repo: string | null
+  number: number | null
+}
+
 export interface StepNode {
   stepId: string
+  /** The id of the event that opened this step in the log: where the Summary's line for it, and a link to it, lands in the timeline. */
+  firstEventId: number
   toolCalls: ToolCallNode[]
   tokens: TokenStream[]
   cost: StepCost | null
   startedAt: string | null
   finishedAt: string | null
   live: boolean
+  /** The pull requests reported while this step was open, in log order: rendered by the rail, read by the Summary's folding rule. */
+  pullRequests: StepPullRequest[]
 }
 
 export interface TurnOutcome {
@@ -324,12 +339,14 @@ export function buildTimelineModel(events: readonly EventEnvelope[]): TimelineMo
     // anyway) -- synthesize one so this event is never silently dropped.
     const implicit: StepNode = {
       stepId: `implicit:${event.id}`,
+      firstEventId: event.id,
       toolCalls: [],
       tokens: [],
       cost: null,
       startedAt: event.createdAt,
       finishedAt: null,
       live: true,
+      pullRequests: [],
     }
     stepsByStepId.set(implicit.stepId, implicit)
     turn.steps.push(implicit)
@@ -441,10 +458,25 @@ export function buildTimelineModel(events: readonly EventEnvelope[]): TimelineMo
     }
     // Artifact events (pr/preview/upload) are the rail's own content
     // (§12.2 item 1's own "right rail... artifacts: PR / preview /
-    // uploads", built out fully in a later Step) -- parsed here only to
-    // recognize and skip them explicitly, never falling through to the
-    // "unrecognized event type" no-op below by coincidence.
-    if (asArtifact(event) !== null) continue
+    // uploads"), never drawn in the timeline. A pull request is noted on
+    // the step open when it came, for the Summary's folding rule, which
+    // keeps a step that opened one (§12.2 item 1, mockups decision 69); it
+    // opens no turn and no step of its own.
+    const artifact = asArtifact(event)
+    if (artifact !== null) {
+      // currentTurn is set by ensureTurn, a closure, so read through its declared type.
+      const turnNow = currentTurn as TurnNode | null
+      if (artifact.artifactType === 'pr' && turnNow !== null) {
+        const open = openStepId === null ? undefined : stepsByStepId.get(openStepId)
+        const step = open ?? turnNow.steps[turnNow.steps.length - 1]
+        if (step !== undefined) {
+          const repo = artifact.metadata.repo
+          const number = artifact.metadata.number
+          step.pullRequests.push({ url: artifact.url, repo: typeof repo === 'string' ? repo : null, number: typeof number === 'number' ? number : null })
+        }
+      }
+      continue
+    }
 
     const subTaskStart = asSubTaskStart(event)
     if (subTaskStart !== null) {
@@ -557,7 +589,7 @@ export function buildTimelineModel(events: readonly EventEnvelope[]): TimelineMo
       if (stepStart.subTaskId) continue
       let step = stepsByStepId.get(stepStart.stepId)
       if (!step) {
-        step = { stepId: stepStart.stepId, toolCalls: [], tokens: [], cost: null, startedAt: event.createdAt, finishedAt: null, live: true }
+        step = { stepId: stepStart.stepId, firstEventId: event.id, toolCalls: [], tokens: [], cost: null, startedAt: event.createdAt, finishedAt: null, live: true, pullRequests: [] }
         stepsByStepId.set(step.stepId, step)
         const ofMessage = stepsByMessageId.get(stepStart.messageId) ?? []
         ofMessage.push(step)
@@ -580,7 +612,7 @@ export function buildTimelineModel(events: readonly EventEnvelope[]): TimelineMo
         // step_finish with no matching step_start -- still surfaced, not
         // dropped (this module's own top comment on honest handling of
         // out-of-order/adversarial input).
-        step = { stepId: stepFinish.stepId, toolCalls: [], tokens: [], cost: null, startedAt: null, finishedAt: null, live: true }
+        step = { stepId: stepFinish.stepId, firstEventId: event.id, toolCalls: [], tokens: [], cost: null, startedAt: null, finishedAt: null, live: true, pullRequests: [] }
         stepsByStepId.set(step.stepId, step)
         turn.steps.push(step)
       }

@@ -4809,6 +4809,58 @@ func TestValidate_PiTimeouts(t *testing.T) {
 	}
 }
 
+// TestValidate_ProcessOutputWaitDelay: the bound on a credentialed
+// process's output is 2s by default, positive, and strictly below the
+// stop's grace, so a stop that kills such a process sees it reaped within
+// that grace.
+func TestValidate_ProcessOutputWaitDelay(t *testing.T) {
+	t.Parallel()
+
+	if got := platform.DefaultTimeouts().ProcessOutputWaitDelay; got != 2*time.Second {
+		t.Errorf("ProcessOutputWaitDelay = %v, want 2s", got)
+	}
+	const chain = "ProcessStopGracePeriod > ProcessOutputWaitDelay"
+	for _, tc := range []struct {
+		name      string
+		edit      func(*platform.Timeouts)
+		wantField string
+		wantChain string
+	}{
+		{name: "the default", edit: func(*platform.Timeouts) {}},
+		{name: "a second below the grace", edit: func(to *platform.Timeouts) {
+			to.ProcessOutputWaitDelay = to.ProcessStopGracePeriod - time.Second
+		}},
+		{name: "as long as the grace", edit: func(to *platform.Timeouts) {
+			to.ProcessOutputWaitDelay = to.ProcessStopGracePeriod
+		}, wantChain: chain},
+		{name: "a grace shorter than the bound", edit: func(to *platform.Timeouts) {
+			to.ProcessStopGracePeriod = to.ProcessOutputWaitDelay - time.Millisecond
+		}, wantChain: chain},
+		{name: "no bound", edit: func(to *platform.Timeouts) { to.ProcessOutputWaitDelay = 0 }, wantField: "ProcessOutputWaitDelay"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			to := platform.DefaultTimeouts()
+			tc.edit(&to)
+			err := to.Validate()
+			switch {
+			case tc.wantField != "":
+				var pos *platform.TimeoutMustBePositiveError
+				if !errors.As(err, &pos) || pos.Field != tc.wantField {
+					t.Fatalf("Validate() = %v, want %s refused as non-positive", err, tc.wantField)
+				}
+			case tc.wantChain != "":
+				var inv *platform.TimeoutInvariantError
+				if !errors.As(err, &inv) || inv.Chain != tc.wantChain {
+					t.Fatalf("Validate() = %v, want the broken link %q", err, tc.wantChain)
+				}
+			case err != nil:
+				t.Fatalf("Validate() = %v, want nil", err)
+			}
+		})
+	}
+}
+
 // TestValidate_AddedModelProbe pins the probe's bounds (technical plan
 // §45.3): its deadline outlasts a first turn's boot and own deadline by
 // MinTimeoutMargin, its retry cap is at least one, its pump interval and

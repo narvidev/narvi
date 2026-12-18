@@ -1,4 +1,4 @@
-.PHONY: build vet fmt tidy lint lint-web-assets test test-two-uid test-integration \
+.PHONY: build vet fmt tidy lint lint-web-assets test test-two-uids test-integration \
 	test-integration-group-1 test-integration-group-2 test-integration-group-3 test-integration-group-4 \
 	test-integration-postgres test-integration-postgres-floor \
 	contracts-generate contracts-check contracts-compat eval-triage eval-live-import lint-skills pi-catalog \
@@ -38,33 +38,37 @@ lint:
 test:
 	go test -race ./...
 
-# test-two-uid runs the tests that need two users (TestTwoUID_*,
-# internal/sandboxagent/twouid): this process as root, as sandbox-agent
-# runs in production, and the agent runtime as another uid (technical
-# plan §30.5). Each package in TWO_UID_PACKAGES is compiled, with the
-# integration build tag, as the invoking user into TWO_UID_BIN_DIR, a
-# directory every user can enter, and its TestTwoUID_ tests run as root
-# through sudo, with NARVI_TEST_REQUIRE_TWO_UIDS=1 so a test that cannot
-# get two users fails instead of skipping. The target fails unless each package passed at
-# least one TestTwoUID_ test and failed or skipped none. CI's checks job
-# runs it on Linux; a package with such tests adds itself to the list.
-TWO_UID_PACKAGES := ./internal/sandboxagent/boot ./cmd/sandbox-agent
-TWO_UID_BIN_DIR ?= /tmp/narvi-two-uid
+# test-two-uids runs, as root, the tests that need sandbox-agent (root)
+# and the agent runtime (another uid) to be two users (technical plan
+# §30.5): only then can a test tell a write sandbox-agent's git made from
+# one the runtime's made, or a hook that ran as root from one that ran as
+# the runtime. Each package's test binary is built, with the integration
+# build tag, as the invoking user and run under sudo with
+# NARVI_TEST_REQUIRE_TWO_UIDS=1, so a test that cannot get two uids fails
+# instead of skipping. The binary
+# lists the tests TWO_UID_TESTS names (-test.list): none is a failure, and
+# so is any of them that did not print its own PASS line, a SKIP
+# included. CI's checks job runs it on Linux; under a plain `go test`
+# those tests skip.
+TWO_UID_PACKAGES := ./internal/sandboxagent/gitdir ./internal/sandboxagent/boot ./cmd/sandbox-agent
+TWO_UID_TESTS := ^(TestPlantedSymlink_|TestTwoUID_)
 
-test-two-uid:
-	@set -eu; \
-	mkdir -p "$(TWO_UID_BIN_DIR)/root-home"; chmod 0755 "$(TWO_UID_BIN_DIR)"; \
+test-two-uids:
+	@set -eu; dir="$$(mktemp -d)"; trap 'sudo rm -rf "$$dir"' EXIT; \
+	mkdir "$$dir/home"; \
 	for pkg in $(TWO_UID_PACKAGES); do \
-		bin="$(TWO_UID_BIN_DIR)/$$(echo "$$pkg" | tr '/.' '__').test"; \
+		bin="$$dir/$$(basename "$$pkg").test"; \
 		go test -c -race -tags=integration -o "$$bin" "$$pkg"; \
-		chmod 0755 "$$bin"; \
+		names="$$("$$bin" -test.list '$(TWO_UID_TESTS)')"; \
+		if [ -z "$$names" ]; then echo "$$pkg: no test matches $(TWO_UID_TESTS)"; exit 1; fi; \
 		status=0; \
-		( cd "$$pkg" && sudo env NARVI_TEST_REQUIRE_TWO_UIDS=1 HOME="$(TWO_UID_BIN_DIR)/root-home" PATH="$$PATH" \
-			"$$bin" -test.run '^TestTwoUID_' -test.v -test.count=1 ) > "$$bin.log" 2>&1 || status=$$?; \
+		(cd "$$pkg" && sudo env NARVI_TEST_REQUIRE_TWO_UIDS=1 HOME="$$dir/home" PATH="$$PATH" \
+			"$$bin" -test.run '$(TWO_UID_TESTS)' -test.v -test.count=1) > "$$bin.log" 2>&1 || status=$$?; \
 		cat "$$bin.log"; \
-		if [ "$$status" -ne 0 ]; then echo "$$pkg: the two-user tests failed"; exit 1; fi; \
-		if ! grep -q -- '--- PASS: TestTwoUID_' "$$bin.log"; then echo "$$pkg: no TestTwoUID_ test passed"; exit 1; fi; \
-		if grep -q -E -- '--- (FAIL|SKIP)' "$$bin.log"; then echo "$$pkg: a two-user test failed or skipped"; exit 1; fi; \
+		if [ "$$status" -ne 0 ]; then echo "$$pkg: the two-uid tests failed"; exit 1; fi; \
+		for name in $$names; do \
+			grep -q "^--- PASS: $$name (" "$$bin.log" || { echo "$$pkg: $$name did not pass"; exit 1; }; \
+		done; \
 	done
 
 # test-integration runs with -p 1 (serialize package test binaries) --

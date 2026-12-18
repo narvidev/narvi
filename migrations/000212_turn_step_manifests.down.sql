@@ -1,0 +1,13 @@
+-- Reverses the turn_step_manifests up. With the table goes every step
+-- manifest recorded: what was in each model step's context and the
+-- decision it took. Nothing else reads it; the turns, their costs and the
+-- session's events stay.
+--
+-- RUN IT WITH THE CONTROL PLANE SCALED TO ZERO, then deploy a binary without
+-- this version. Against live pods of a binary that carries it, every
+-- step_manifest fails to record with SQLSTATE 42P01 and is logged, and the
+-- read of a turn's steps answers 500, until the older binary replaces the
+-- pod; a pod that restarts first applies this version again at boot.
+-- Guarded: IF EXISTS, so it also runs when the table is already gone. It
+-- takes locks on this table alone.
+DROP TABLE IF EXISTS turn_step_manifests;
