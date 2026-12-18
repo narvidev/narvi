@@ -237,22 +237,71 @@ func (a *Adapter) needs(cmd sandboxws.Prompt) []agentruntime.Capability {
 	return agentruntime.Needs(agentruntime.TurnFacts{PlanMode: cmd.PlanMode, SentinelFix: a.cfg.CapabilityRestricted})
 }
 
-// turnModel is the turn's provider, model and effort: the turn's own, or
-// the session's default model; an empty effort is the catalogue's default
-// level for the model.
-func (a *Adapter) turnModel(cmd sandboxws.Prompt) (provider, model, effort string, err error) {
+// turnModel is the turn's provider and model: the turn's own, or the
+// session's default model.
+func (a *Adapter) turnModel(cmd sandboxws.Prompt) (provider, model string, err error) {
 	raw := a.cfg.DefaultModel
 	if cmd.Model != nil && *cmd.Model != "" {
 		raw = *cmd.Model
 	}
 	provider, model, ok := strings.Cut(raw, "/")
 	if !ok || provider == "" || model == "" {
-		return "", "", "", fmt.Errorf("pi: the turn names no provider/model and the session's default %q is not one", a.cfg.DefaultModel)
+		return "", "", fmt.Errorf("pi: the turn names no provider/model and the session's default %q is not one", a.cfg.DefaultModel)
 	}
-	if cmd.Effort != nil {
-		effort = *cmd.Effort
+	return provider, model, nil
+}
+
+// effortRefusal is why a turn's effort ends it before pi starts: the
+// reason it names and the refusal the wire carries.
+type effortRefusal struct {
+	reason  string
+	refusal sandboxws.ExecutionCompleteRefusal
+}
+
+// turnEffort resolves the turn's effort on provider/model before pi
+// starts, with the one rule the control plane's gate and entries apply
+// (agentruntime.ResolveEffort), over the levels pi serves for the model:
+// the generated catalogue's, or, for a model the turn declares, its
+// entry's. No effort is the model's default level; an OpenCode name with
+// an equivalent the model serves is translated (none is off); anything
+// else, the empty string included, is refused effort_not_applied, naming
+// the effort, the model and the levels it serves. A model in neither is
+// refused model_refused. The effort it returns is always a level, so
+// SetModel never falls back on a level the pi process or its session file
+// kept from an earlier turn.
+func turnEffort(provider, model string, requested *string, entries []piruntime.ModelEntry) (string, *effortRefusal) {
+	levels, defaultLevel, known := modelLevels(provider, model, entries)
+	name := provider + "/" + model
+	if !known {
+		return "", &effortRefusal{
+			reason:  fmt.Sprintf("pi: model %s is in neither pi's catalogue nor the turn's declared models", name),
+			refusal: sandboxws.ExecutionCompleteRefusalModelRefused,
+		}
 	}
-	return provider, model, effort, nil
+	effort, refusal, refused := agentruntime.ResolveEffort(name, levels, requested, defaultLevel)
+	if refused {
+		return "", &effortRefusal{
+			reason:  fmt.Sprintf("pi: model %s %s", name, strings.TrimPrefix(refusal.Why(), "it ")),
+			refusal: sandboxws.ExecutionCompleteRefusalEffortNotApplied,
+		}
+	}
+	return effort, nil
+}
+
+// modelLevels is the levels pi serves for provider/model and the default
+// among them: the generated catalogue's for a model it lists, the declared
+// entry's for one the turn declares (declaredModels leaves out an entry
+// the catalogue lists); false for neither.
+func modelLevels(provider, model string, entries []piruntime.ModelEntry) (levels []string, defaultLevel string, ok bool) {
+	if m, listed := modelcatalog.PiModelOf(provider, model); listed {
+		return m.Variants, m.DefaultLevel, true
+	}
+	for _, e := range entries {
+		if e.Provider == provider && e.ID == model {
+			return e.Levels, e.DefaultLevel, true
+		}
+	}
+	return nil, "", false
 }
 
 // StartTurn implements ports.AgentRuntime (package doc's steps).
@@ -262,8 +311,13 @@ func (a *Adapter) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink port
 
 	id, idOK := conversationID((*string)(cmd.ConversationId))
 	named := cmd.ConversationId != nil && *cmd.ConversationId != ""
-	provider, model, effort, modelErr := a.turnModel(cmd)
+	provider, model, modelErr := a.turnModel(cmd)
 	entries := a.declaredModels(cmd)
+	var effort string
+	var effortErr *effortRefusal
+	if modelErr == nil {
+		effort, effortErr = turnEffort(provider, model, cmd.Effort, entries)
+	}
 	ts := newTurnState(cmd, sink, provider, model)
 	ts.effort, ts.bounds, ts.drain, ts.models = effort, a.cfg.SubAgents, a.drainSubAgents, entries
 	if !idOK {
@@ -297,6 +351,12 @@ func (a *Adapter) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink port
 	if modelErr != nil {
 		ts.finalize(failed(modelErr.Error()))
 		return id, nil
+	}
+	// The effort is resolved before pi starts: a refused one ends the turn
+	// with no process started and nothing sent.
+	if effortErr != nil {
+		refusal := effortErr.refusal
+		return id, a.endRefused(ctx, ts, effortErr.reason, &refusal)
 	}
 	models, err := modelsDigest(entries)
 	if err != nil {

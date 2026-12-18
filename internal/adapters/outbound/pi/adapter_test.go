@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
+	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/sandboxagent/piproc"
 	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
 	"github.com/narvidev/narvi/piruntime"
@@ -455,7 +456,7 @@ func TestStartTurn_RefusedBeforeAnythingIsSent(t *testing.T) {
 	}{
 		{"a refused conversation id", nil, nil, "is not a session id pi accepts", 0, "not a session id"},
 		{"no model", func(c *Config) { c.DefaultModel = "" }, nil, "names no provider/model", 0, ""},
-		{"a refused model", nil, func(f *fakeProc) { f.setModelErr = errors.New("Model not found") }, "model anthropic/claude-haiku-4-5 at effort \"\" was refused", 1, ""},
+		{"a refused model", nil, func(f *fakeProc) { f.setModelErr = errors.New("Model not found") }, "model anthropic/claude-haiku-4-5 at effort \"medium\" was refused", 1, ""},
 		{"a queued prompt", nil, func(f *fakeProc) { f.disposition = "queued" }, reasonQueued, 1, ""},
 		{"a handled prompt", nil, func(f *fakeProc) { f.disposition = "handled" }, reasonHandled, 1, ""},
 	}
@@ -677,8 +678,9 @@ func TestStartTurn_NothingAfterComplete(t *testing.T) {
 }
 
 // TestStartTurn_ModelAndEffort: the turn's own model and effort, or the
-// session's default model at the catalogue's default level (an empty
-// effort), are set before every prompt.
+// session's default model at the catalogue's default level when the turn
+// names no effort, resolved before pi starts, are set before every prompt:
+// SetModel is always given a level, never an empty one.
 func TestStartTurn_ModelAndEffort(t *testing.T) {
 	r := newFakeRig(t, okScript)
 	cmd := turnCmd(nil)
@@ -698,8 +700,114 @@ func TestStartTurn_ModelAndEffort(t *testing.T) {
 			}
 		}
 	}
-	if strings.Join(sets, "|") != "set_model openai/gpt-5@high|set_model anthropic/claude-haiku-4-5@" {
-		t.Errorf("set_model calls = %v", sets)
+	if want := "set_model openai/gpt-5@high|set_model anthropic/claude-haiku-4-5@" + piDefaultLevel(t, "anthropic/claude-haiku-4-5"); strings.Join(sets, "|") != want {
+		t.Errorf("set_model calls = %v, want %s", sets, want)
+	}
+}
+
+// piDefaultLevel is model's default level in pi's generated catalogue,
+// read from it, never written here.
+func piDefaultLevel(t *testing.T, model string) string {
+	t.Helper()
+	provider, id, _ := strings.Cut(model, "/")
+	level, ok := modelcatalog.PiDefaultLevel(provider, id)
+	if !ok {
+		t.Fatalf("pi's catalogue does not list %s", model)
+	}
+	return level
+}
+
+// piLevels is model's levels in pi's generated catalogue.
+func piLevels(t *testing.T, model string) []string {
+	t.Helper()
+	provider, id, _ := strings.Cut(model, "/")
+	m, ok := modelcatalog.PiModelOf(provider, id)
+	if !ok {
+		t.Fatalf("pi's catalogue does not list %s", model)
+	}
+	return m.Variants
+}
+
+// TestStartTurn_EffortResolvedBeforePiStarts: the turn's effort is
+// resolved before pi starts, by the rule the control plane applies
+// (agentruntime.ResolveEffort). OpenCode's none runs off on a model that
+// serves off; a level a declared model serves runs; an effort the model
+// does not serve, the empty one included, ends the turn failed
+// effort_not_applied, naming the effort, the model and the levels it
+// serves, and a model pi knows from neither its catalogue nor the turn's
+// declared models ends it model_refused, each with no process started and
+// nothing sent.
+func TestStartTurn_EffortResolvedBeforePiStarts(t *testing.T) {
+	const listed = "anthropic/claude-haiku-4-5"
+	levels := piLevels(t, listed)
+	if !slices.Contains(levels, "off") || slices.Contains(levels, "max") {
+		t.Fatalf("%s serves %v: the rows need off and no max", listed, levels)
+	}
+	str := func(s string) *string { return &s }
+	effortNotApplied, modelRefused := sandboxws.ExecutionCompleteRefusalEffortNotApplied, sandboxws.ExecutionCompleteRefusalModelRefused
+	tests := []struct {
+		name     string
+		model    string
+		effort   *string
+		declared []sandboxws.ModelsFileEntry
+		// wantSet is the one set_model call; "" when the turn is refused.
+		wantSet     string
+		wantRefusal *sandboxws.ExecutionCompleteRefusal
+		wantReason  []string
+	}{
+		{name: "none runs off", model: listed, effort: str("none"), wantSet: "set_model " + listed + "@off"},
+		{name: "a served level runs as named", model: listed, effort: str("high"), wantSet: "set_model " + listed + "@high"},
+		{name: "no effort runs the default", model: listed, wantSet: "set_model " + listed + "@" + piDefaultLevel(t, listed)},
+		{name: "a declared model's level", model: "anthropic/claude-next-2", effort: str("low"), declared: []sandboxws.ModelsFileEntry{addedModel("claude-next-2", 3)},
+			wantSet: "set_model anthropic/claude-next-2@low"},
+		{name: "a declared model's default", model: "anthropic/claude-next-2", declared: []sandboxws.ModelsFileEntry{addedModel("claude-next-2", 3)},
+			wantSet: "set_model anthropic/claude-next-2@high"},
+		{name: "an unserved level", model: listed, effort: str("max"), wantRefusal: &effortNotApplied,
+			wantReason: []string{"model " + listed, "the effort `max`", "(it serves " + strings.Join(levels, ", ") + ")"}},
+		{name: "the empty effort", model: listed, effort: str(""), wantRefusal: &effortNotApplied,
+			wantReason: []string{"model " + listed, `the effort ""`}},
+		{name: "a level a declared model does not serve", model: "anthropic/claude-next-2", effort: str("medium"), declared: []sandboxws.ModelsFileEntry{addedModel("claude-next-2", 3)},
+			wantRefusal: &effortNotApplied, wantReason: []string{"model anthropic/claude-next-2", "the effort `medium`", "(it serves low, high)"}},
+		{name: "a model pi does not know", model: "anthropic/claude-nonexistent-9", effort: str("high"), wantRefusal: &modelRefused,
+			wantReason: []string{"anthropic/claude-nonexistent-9", "in neither pi's catalogue nor the turn's declared models"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newFakeRig(t, okScript)
+			cmd := turnCmd(nil)
+			cmd.Model, cmd.Effort, cmd.Models = &tc.model, tc.effort, tc.declared
+			events, _, err := r.run(context.Background(), t, cmd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ec := lastComplete(t, events)
+			if tc.wantRefusal == nil {
+				var sets []string
+				for _, p := range r.procs() {
+					for _, c := range p.calls {
+						if strings.HasPrefix(c, "set_model") {
+							sets = append(sets, c)
+						}
+					}
+				}
+				if len(sets) != 1 || sets[0] != tc.wantSet || ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+					t.Fatalf("set_model calls %v, outcome %s; want %s and a completed turn", sets, ec.Outcome, tc.wantSet)
+				}
+				return
+			}
+			if ec.Outcome != sandboxws.ExecutionCompleteOutcomeFailed || ec.Refusal == nil || *ec.Refusal != *tc.wantRefusal || ec.Reason == nil {
+				t.Fatalf("execution_complete %+v, want failed %s", ec, *tc.wantRefusal)
+			}
+			for _, want := range tc.wantReason {
+				if !strings.Contains(*ec.Reason, want) {
+					t.Errorf("reason %q does not name %q", *ec.Reason, want)
+				}
+			}
+			assertEndNamesPrompt(t, ec, testCmd().MessageId)
+			if got := len(r.procs()); got != 0 {
+				t.Errorf("%d processes started, want none: the effort is refused before pi starts", got)
+			}
+		})
 	}
 }
 
