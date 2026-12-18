@@ -369,3 +369,113 @@ func TestCounterReviewCorroborated_CutReadStillProvesARunInsideTheWindow(t *test
 		t.Errorf("AdditionsFactCheckInTrace() = %q for the same cut window, want %q", got, reviewpost.AdditionsTraceUnread)
 	}
 }
+
+// TestFactCheckInTrace: the primary fact-check run is read from the trace's
+// order -- on the deep path a fact-check that started before the first
+// counter-reviewer start and completed, on the light path any that
+// completed -- and a trace that cannot show it, read in part or missing a
+// start, is not measured (nil), never false.
+func TestFactCheckInTrace(t *testing.T) {
+	const (
+		fc = review.FactCheckAgentName
+		cr = review.CounterReviewerAgentName
+	)
+	yes, no := true, false
+	cut := func(trace reviewverdict.SubTaskTrace) reviewverdict.SubTaskTrace {
+		trace.CutAtNextTurn = true
+		return trace
+	}
+	unread := func(trace reviewverdict.SubTaskTrace) reviewverdict.SubTaskTrace {
+		trace.ReadInFull = false
+		return trace
+	}
+	tests := []struct {
+		name  string
+		trace reviewverdict.SubTaskTrace
+		deep  bool
+		want  *bool
+	}{
+		{"deep: a fact-check before the counter-review completed", traceOf(
+			start(1, "fc1", fc), finish(2, "fc1", "completed"),
+			start(3, "cr1", cr), finish(4, "cr1", "completed"),
+		), true, &yes},
+		{"deep: only the run over the additions, after the counter-review", traceOf(
+			start(1, "cr1", cr), finish(2, "cr1", "completed"),
+			start(3, "fc2", fc), finish(4, "fc2", "completed"),
+		), true, &no},
+		{"deep: a fact-check started while the counter-review ran is after its start", traceOf(
+			start(1, "cr1", cr), start(2, "fc1", fc), finish(3, "fc1", "completed"), finish(4, "cr1", "completed"),
+		), true, &no},
+		{"deep: the bound is the first counter-reviewer start, a retry moves nothing", traceOf(
+			start(1, "cr1", cr), finish(2, "cr1", "failed"),
+			start(3, "fc1", fc), finish(4, "fc1", "completed"),
+			start(5, "cr2", cr), finish(6, "cr2", "completed"),
+		), true, &no},
+		{"deep: the primary run failed", traceOf(
+			start(1, "fc1", fc), finish(2, "fc1", "failed"),
+			start(3, "cr1", cr), finish(4, "cr1", "completed"),
+		), true, &no},
+		{"deep: the primary run cancelled, then completed on a retry before the counter-review", traceOf(
+			start(1, "fc1", fc), finish(2, "fc1", "cancelled"),
+			start(3, "fc2", fc), finish(4, "fc2", "completed"),
+			start(5, "cr1", cr), finish(6, "cr1", "completed"),
+		), true, &yes},
+		{"deep: a primary run whose finish has not landed", traceOf(
+			start(1, "fc1", fc),
+			start(2, "cr1", cr), finish(3, "cr1", "completed"),
+		), true, &no},
+		{"deep: no counter-review in the trace bounds nothing", traceOf(
+			start(1, "fc1", fc), finish(2, "fc1", "completed"),
+		), true, &yes},
+		{"deep: a completed finish belongs to another sub-task", traceOf(
+			start(1, "fc1", fc), start(2, "other", "architecture-scribe"), finish(3, "other", "completed"),
+			start(4, "cr1", cr), finish(5, "cr1", "completed"),
+		), true, &no},
+		{"deep: nothing in the trace", traceOf(), true, &no},
+		{"light: any completed fact-check of the turn", traceOf(
+			start(1, "fc1", fc), finish(2, "fc1", "completed"),
+		), false, &yes},
+		{"light: a fact-check after a counter-reviewer still counts, no bound applies", traceOf(
+			start(1, "cr1", cr), finish(2, "cr1", "completed"),
+			start(3, "fc1", fc), finish(4, "fc1", "completed"),
+		), false, &yes},
+		{"light: the run failed", traceOf(start(1, "fc1", fc), finish(2, "fc1", "failed")), false, &no},
+		{"light: nothing in the trace", traceOf(), false, &no},
+		{"a trace not read in full, with a run in what was read", unread(traceOf(
+			start(1, "fc1", fc), finish(2, "fc1", "completed"),
+		)), false, nil},
+		{"a trace not read in full, deep", unread(traceOf()), true, nil},
+		{"a finish with no start in the trace", traceOf(
+			finish(1, "lost", "completed"),
+			start(2, "fc1", fc), finish(3, "fc1", "completed"),
+		), true, nil},
+		{"cut at the next turn, a run found: the window proves it", cut(traceOf(
+			start(1, "fc1", fc), finish(2, "fc1", "completed"),
+		)), false, &yes},
+		{"cut at the next turn, light, none found: it may lie past the cut", cut(traceOf()), false, nil},
+		{"cut at the next turn, deep, no counter-review read: none found is not known", cut(traceOf()), true, nil},
+		{"cut at the next turn, deep, the counter-review read: none before it is known", cut(traceOf(
+			start(1, "cr1", cr), finish(2, "cr1", "completed"),
+		)), true, &no},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := reviewverdict.FactCheckInTrace(tc.trace, tc.deep)
+			switch {
+			case got == nil && tc.want == nil:
+			case got == nil || tc.want == nil || *got != *tc.want:
+				t.Errorf("FactCheckInTrace = %s, want %s", boolPtrString(got), boolPtrString(tc.want))
+			}
+		})
+	}
+}
+
+func boolPtrString(p *bool) string {
+	if p == nil {
+		return "nil (not measured)"
+	}
+	if *p {
+		return "true"
+	}
+	return "false"
+}
