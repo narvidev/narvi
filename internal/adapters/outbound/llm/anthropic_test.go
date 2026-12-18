@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,12 +69,74 @@ func anthropicMessageResponse(text string) string {
 	return string(raw)
 }
 
+// wireRequest is the part of a Messages request body the adapter shapes:
+// each message's role, the system prompt and the structured-output format.
+type wireRequest struct {
+	Model    string `json:"model"`
+	Messages []struct {
+		Role    string `json:"role"`
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	} `json:"messages"`
+	System []struct {
+		Text string `json:"text"`
+	} `json:"system"`
+	OutputConfig struct {
+		Format struct {
+			Type   string          `json:"type"`
+			Schema json.RawMessage `json:"schema"`
+		} `json:"format"`
+	} `json:"output_config"`
+}
+
 func TestAnthropicAdapter_Complete_Success(t *testing.T) {
 	wantJSON := `{"target":"review","mode":"build","confidence":"high","reasoning":"a direct ask to review"}`
 
+	req := testRequest()
+	req.Messages = append(req.Messages,
+		ports.CompletionMessage{Role: "assistant", Content: "which PR?"},
+		ports.CompletionMessage{Role: "user", Content: "the open one"},
+	)
+
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("x-api-key") != "test-api-key" {
-			t.Errorf("x-api-key header = %q, want %q", r.Header.Get("x-api-key"), "test-api-key")
+		// The API version the SDK speaks, and how it sends the key: a
+		// Bearer token, with no x-api-key header beside it.
+		for _, h := range []struct{ name, want string }{
+			{"Authorization", "Bearer test-api-key"},
+			{"X-Api-Key", ""},
+			{"Anthropic-Version", "2026-10-21"},
+		} {
+			if got := r.Header.Get(h.name); got != h.want {
+				t.Errorf("%s header = %q, want %q", h.name, got, h.want)
+			}
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/messages" {
+			t.Errorf("request = %s %s, want POST /v1/messages", r.Method, r.URL.Path)
+		}
+		var body wireRequest
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request body: %v", err)
+		}
+		var roles []string
+		for _, m := range body.Messages {
+			roles = append(roles, m.Role)
+			if len(m.Content) != 1 || m.Content[0].Type != "text" {
+				t.Errorf("message %q content = %+v, want one text block", m.Role, m.Content)
+			}
+		}
+		if got, want := strings.Join(roles, ","), "user,assistant,user"; got != want {
+			t.Errorf("message roles = %s, want %s", got, want)
+		}
+		if body.Model != req.Model {
+			t.Errorf("model = %q, want %q", body.Model, req.Model)
+		}
+		if len(body.System) != 1 || body.System[0].Text != req.System {
+			t.Errorf("system = %+v, want one block %q", body.System, req.System)
+		}
+		if body.OutputConfig.Format.Type != "json_schema" || len(body.OutputConfig.Format.Schema) == 0 {
+			t.Errorf("output_config.format = %+v, want a json_schema format carrying the schema", body.OutputConfig.Format)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
@@ -88,7 +151,7 @@ func TestAnthropicAdapter_Complete_Success(t *testing.T) {
 		Timeout:  5 * time.Second,
 	})
 
-	got, err := adapter.Complete(context.Background(), testRequest())
+	got, err := adapter.Complete(context.Background(), req)
 	if err != nil {
 		t.Fatalf("Complete() error = %v, want nil", err)
 	}
