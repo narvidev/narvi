@@ -424,6 +424,7 @@ export function SessionRail({
   correlationId,
   result,
   stopControl = null,
+  placement = 'beside',
 }: {
   session: Session
   sandbox: SandboxRailModel
@@ -432,10 +433,12 @@ export function SessionRail({
   result: ResultRead
   /** Stop session, offered while a turn is open to a reader who may stop (decision 68); null otherwise. */
   stopControl?: ReactNode | null
+  /** Beside the centre column, or its content under the reading switch's Details (mockups decision 70, railPlacement.ts). */
+  placement?: 'beside' | 'details'
 }) {
   const sessionId = session.id
   return (
-    <aside className="rail" aria-label="Session details">
+    <aside className={placement === 'details' ? 'rail rail-details' : 'rail'} aria-label="Session details">
       <ResultPanel sessionId={sessionId} result={result} />
       <CostPanel cost={cost} />
       <PlanPanel sessionId={sessionId} build={{ modelId: session.buildModelId, effort: session.buildEffort }} />

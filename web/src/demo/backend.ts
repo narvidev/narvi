@@ -12,6 +12,9 @@ import type { AddedModel, AddedModelList, AddedModelProbe, Automation, Automatio
 import type { FetchHistoryResponse, SubscribedPayload } from '@narvi/contracts/client-ws'
 
 import type { ParsedArtifact } from '../session/artifactPayloads'
+import { replyFromLog, stepCosts } from '../session/summaryModel'
+import { buildTimelineModel } from '../session/timelineModel'
+import { indexSessionTurns } from '../session/turnRuntime'
 import type { Participant } from '../session/participants'
 import type { SandboxSnapshot } from '../session/sandboxSnapshot'
 import type { EventEnvelope } from '../ws/types'
@@ -35,6 +38,8 @@ const WS_TOKEN_TTL_MS = 5 * 60_000
 const STALE_AFTER_SECONDS = 48 * 3600
 /** The most turns GET /api/sessions/:id/turns lists, the newest (platform.MaxTurnsListed). */
 const MAX_TURNS_LISTED = 500
+/** The most characters of a run's text the result read returns (SessionOutcome.lastRun.summary.text). */
+const SUMMARY_MAX_CHARS = 4_000
 
 /** The version this release pins for each runtime, which a dispatch records on its turn (technical plan §46.4, sessionactor's pinnedRuntimeVersion): OpenCode's default NARVI_OPENCODE_RUNTIME_VERSION, pi's pinned version. */
 const RUNTIME_VERSIONS: Readonly<Record<string, string>> = { opencode: '1.17.15', pi: '1.8.0' }
@@ -525,15 +530,39 @@ export class DemoBackend {
               failureReason: activity.lastRun.failureReason,
               startedAt: lastRow?.dispatchedAt ?? null,
               finishedAt: activity.lastRun.finishedAt,
-              costUsd: null,
+              ...this.lastRunReading(rec, activity.lastRun.turnId),
               planMode: lastRow?.planMode ?? false,
-              summary: { text: null, truncated: false, cut: null },
             },
       reviewScope: reviewed !== null ? 'reviewed' : pullRequests.length > 0 ? 'produced' : 'none',
       pullRequests,
       excludedPullRequests: [],
       reviewedPullRequest: reviewed === null ? null : { ...reviewed, review: this.outcomeReview(reviewed.repoFullName, reviewed.number) },
       suggestedDelaySeconds: activity.settled ? 300 : 30,
+    }
+  }
+
+  /**
+   * lastRunReading is what the result read says of a run from the rows the
+   * server reads it from: its cost, the priced step_finish events of the
+   * turn (turns.cost_usd), null when none was priced; and its summary, the
+   * last text part it streamed, by the one rule the server reads a turn's
+   * final text with, cut at SUMMARY_MAX_CHARS.
+   */
+  private lastRunReading(rec: SessionRecord, turnId: string): { costUsd: number | null; summary: NonNullable<SessionOutcome['lastRun']>['summary'] } {
+    const model = buildTimelineModel(rec.events)
+    const rowOf = indexSessionTurns(rec.turns)
+    const index = model.turns.findIndex((t) => rowOf(t.turnRef)?.id === turnId)
+    const turn = model.turns[index]
+    if (turn === undefined) return { costUsd: null, summary: { text: null, truncated: false, cut: null } }
+    const reply = replyFromLog(turn)
+    const chars = reply.text === null ? [] : [...reply.text]
+    return {
+      costUsd: stepCosts(rec.events).turnUsd(turn, model.turns[index + 1]),
+      summary: {
+        text: reply.text === null ? null : chars.slice(0, SUMMARY_MAX_CHARS).join(''),
+        truncated: chars.length > SUMMARY_MAX_CHARS,
+        cut: reply.cut ? { kept: -1, total: -1 } : null,
+      },
     }
   }
 

@@ -12,7 +12,7 @@ import type { FalsePositivePattern, ReleaseManifestReadout, ReviewReadout, Revie
 
 import type { DemoBackend } from './backend'
 import { body, caller, fail, forbidden, now, ok, route, type DemoRoute, type Reply, type RouteContext } from './routing'
-import { SESSION_IDS } from './sessions'
+import { FOLDED_HEAD, SESSION_IDS } from './sessions'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -110,7 +110,49 @@ function seedReviews(startMs: number): Map<string, StoredReview> {
     whyLine: 'A patch-level bump: nothing this service calls changed, and every suite passes.',
     blockers: [],
   }
+  // The folded session's pull request: its code review asks for a person, and no decision inbox lists it.
+  const foldedVerdict: ReviewReadoutVerdict = {
+    riskLevel: 'medium',
+    premise: 'ok',
+    blastRadius: ['public_api'],
+    filesChanged: 2,
+    testsCoverage: 'adequate',
+    docsDrift: 'none',
+    proposedShippable: 'needs_human',
+    shippable: 'needs_human',
+    digest: {
+      summary: 'Retries a timed-out export call once, with the idempotency key of the first call, and tests a timeout followed by a success and two timeouts in a row.',
+      descriptionAdequacy: 'ok',
+      adequacyExplanation: 'The description names the retry, its bound and the key it reuses, which is what the diff does.',
+    },
+    reviewPath: 'light',
+    counterReview: null,
+    factCheck: 'done',
+    factCheckKilled: 0,
+    headSha: FOLDED_HEAD,
+    postedAt: iso(70 * 60_000),
+    sessionId: SESSION_IDS.folded,
+    whyLine: 'A retry on a money path: it reads right, and a person should confirm the provider honours a reused key.',
+    blockers: [{ input: 'risk_level', value: 'medium', level: 'needs_human' }],
+  }
   return new Map<string, StoredReview>([
+    [
+      SESSION_IDS.folded,
+      {
+        repoFullName: 'acme/payroll-api',
+        prNumber: 1221,
+        prTitle: 'retry the payroll export on a provider timeout',
+        prState: 'open',
+        latestVerdict: foldedVerdict,
+        findings: [],
+        history: [{ postedAt: foldedVerdict.postedAt, riskLevel: 'medium', shippable: 'needs_human', headSha: FOLDED_HEAD }],
+        epistemicOutcome: null,
+        sessionReuse: { mentionCount: 1, claimedAt: iso(80 * 60_000) },
+        visualQa: null,
+        sentinelFix: null,
+        handoffReadiness: null,
+      },
+    ],
     [
       SESSION_IDS.review,
       {
