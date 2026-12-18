@@ -300,3 +300,37 @@ describe('choosing the Summary from a Timeline anchored by a line is Back to the
     expect(routeSearch.navigations).toEqual([{ search: { reading: 'summary', event: 'step-9' }, replace: true, resetScroll: false }])
   })
 })
+
+describe('For you waits on who the reader is, as the route reads it (GET /api/me)', () => {
+  /** The words For you says, as the route draws them. */
+  function forYouWords(): string {
+    return drawn.tree.map(textOf).join(' ')
+  }
+
+  // MUTATION TEST: pass readerRead 'answered' whatever GET /api/me says
+  // and re-run -- with the reader not read yet, For you says nothing waits.
+  it('reads while GET /api/me has not answered, never saying nothing waits', async () => {
+    seed(twoTurns())
+    client.removeQueries({ queryKey: authQueryKeys.me() })
+    await show(['SessionTimelineBody'])
+    expect(forYouWords()).toContain('Reading where the session stands…')
+    expect(forYouWords()).not.toContain('Nothing waits on you.')
+  })
+
+  // MUTATION TEST: read GET /api/me's failure as pending (drop isError from
+  // readerRead) and re-run -- For you reads for good when the read failed.
+  it('names who the reader is as not read when GET /api/me failed, and stops reading', async () => {
+    seed(twoTurns())
+    client.removeQueries({ queryKey: authQueryKeys.me() })
+    client.getQueryCache().build(client, { queryKey: authQueryKeys.me() }).setState({ status: 'error', error: new Error('me read failed'), fetchStatus: 'idle', data: undefined })
+    await show(['SessionTimelineBody'])
+    expect(forYouWords()).toContain('Who you are could not be read: nothing here says what waits on you.')
+    expect(forYouWords()).not.toContain('Reading where the session stands…')
+  })
+
+  it('says nothing waits once GET /api/me, the status and the result answered', async () => {
+    seed(twoTurns())
+    await show(['SessionTimelineBody'])
+    expect(forYouWords()).toContain('Nothing waits on you.')
+  })
+})
