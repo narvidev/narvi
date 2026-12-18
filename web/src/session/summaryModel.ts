@@ -120,6 +120,8 @@ export interface SummaryModel {
 }
 
 export interface SummaryInput {
+  /** True once the history has been read to its end: until then the log is partial, and the Summary concludes nothing from it, as the panel concludes nothing. */
+  historyLoaded: boolean
   model: TimelineModel
   /** The turns read; undefined before it answers or when it failed. */
   turnsRead: ListSessionTurnsResponse | undefined
@@ -214,10 +216,10 @@ function forYouOf(input: SummaryInput): ForYouState {
   return { state: 'answered', items: [...panelItems(input.panel, input.rights), ...reviews] }
 }
 
-/** The first sentence of a text, on one line: a step's line. */
+/** The first sentence of a text, on one line: a step's line. A full stop after a digit ends no sentence: it numbers a list ("1. add a scope"). */
 export function firstSentence(text: string): string {
   const line = text.replace(/\s+/g, ' ').trim()
-  const end = /[.!?](\s|$)/.exec(line)
+  const end = /(?<![0-9])[.!?](\s|$)/.exec(line)
   const sentence = end === null ? line : line.slice(0, end.index + 1)
   return sentence.length > 200 ? `${sentence.slice(0, 199)}…` : sentence
 }
@@ -311,7 +313,8 @@ export function buildSummary(input: SummaryInput): SummaryModel {
   const outcome = input.result.state === 'answered' ? input.result.outcome : null
   const lastRunId = outcome?.lastRun?.turnId ?? null
 
-  const all = input.model.turns
+  // A partial log names neither the newest turn nor the session's spend.
+  const all = input.historyLoaded ? input.model.turns : []
   const shown = all.slice(-MAX_RENDERED_TURNS)
   const turns: SummaryTurn[] = []
   for (let i = shown.length - 1; i >= 0; i -= 1) {
@@ -395,6 +398,7 @@ function resultsOf(input: SummaryInput, rows: readonly SessionTurn[], rankOf: (i
 }
 
 function costOf(input: SummaryInput, rankOf: (id: string) => number | null): Seg[] {
+  if (!input.historyLoaded) return ["Reading the session's history…"]
   const out: Seg[] = input.sessionUsd === null ? [{ nw: 'cost not reported yet' }] : [{ nw: formatUsd(input.sessionUsd) }, ' this session']
   if (input.unpricedSteps > 0) out.push(' and ', { nw: `${input.unpricedSteps} step${input.unpricedSteps === 1 ? '' : 's'} unpriced` })
   const status = input.status

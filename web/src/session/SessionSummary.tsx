@@ -125,8 +125,9 @@ function ForYou({ model, run }: { model: SummaryModel['forYou']; run: ForYouActi
             <span>
               <Segs segs={item.text} />
             </span>
+            {/* Secondary here: the panel above carries the act's one filled action (mockups decision 65, one filled button per area). */}
             {item.actions.map((a) => (
-              <PanelActionButton key={a.kind} action={a} sessionId={run.sessionId} targets={run.targets} actions={run.actions} stop={run.stop} onReadAgain={run.onReadAgain} onOpen={run.onOpen} />
+              <PanelActionButton key={a.kind} action={{ ...a, filled: false }} sessionId={run.sessionId} targets={run.targets} actions={run.actions} stop={run.stop} onReadAgain={run.onReadAgain} onOpen={run.onOpen} />
             ))}
           </div>
         ),

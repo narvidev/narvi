@@ -140,6 +140,13 @@ describe("For you's actions are the panel's own, run through the panel's handler
     expect(shown).toContain('<p class="sp-refusal" role="alert">Refused: not authorized</p>')
   })
 
+  it("draws For you's actions as secondary: the panel above carries the act's one filled action", () => {
+    const model = summaryOf(log, { status: { state: 'answered', activity: plan }, reader: READERS.creator })
+    const shown = renderToStaticMarkup(view(model))
+    expect(shown).toContain('>Approve &amp; build</button>')
+    expect(shown).not.toContain('btn primary')
+  })
+
   it('offers a viewer nothing that writes', () => {
     const model = summaryOf(log, { status: { state: 'answered', activity: plan }, reader: READERS.viewer })
     const shown = text(renderToStaticMarkup(view(model)))

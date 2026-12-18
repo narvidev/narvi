@@ -213,10 +213,12 @@ describe('the turns, latest first, the last one open', () => {
     expect(model.turns[0]?.rows).toEqual([{ kind: 'step', step: { anchor: expect.stringMatching(/^step-\d+$/), state: 'done', text: 'Ran the suite.', calls: 3 } }])
   })
 
-  it('takes a step line from the first sentence of its text', () => {
+  it('takes a step line from the first sentence of its text, a numbered list never ending it', () => {
     const log = new SessionLog()
-    log.turn([{ text: 'The race is on the fake clock both sweeps share. Fixing it next.' }])
-    expect(summaryOf(log).turns[0]?.rows[0]).toMatchObject({ step: { text: 'The race is on the fake clock both sweeps share.' } })
+    log.turn([{ text: 'The race is on the fake clock both sweeps share. Fixing it next.' }, { text: 'Plan v2, after your note on v1: 1. add a scope; 2. copy the secrets. Nothing is deleted.' }])
+    const rows = summaryOf(log).turns[0]?.rows ?? []
+    expect(rows[0]).toMatchObject({ step: { text: 'The race is on the fake clock both sweeps share.' } })
+    expect(rows[1]).toMatchObject({ step: { text: 'Plan v2, after your note on v1: 1. add a scope; 2. copy the secrets.' } })
   })
 })
 
@@ -308,5 +310,20 @@ describe('stepCosts: priced spend and unpriced steps from the stored step_finish
     const [t1] = buildTimelineModel(log.events).turns
     expect(stepCosts(log.events).turnUsd(t1!, undefined)).toBeNull()
     expect(stepCosts(log.events).sessionUsd).toBeNull()
+  })
+})
+
+describe('while the history loads, the Summary concludes nothing from the log', () => {
+  // MUTATION TEST: build the turns and the cost whether or not the history
+  // is loaded and re-run -- a partial log's last turn reads as the newest.
+  it('draws no turn and no spend until the history is read to its end, as the panel concludes nothing', () => {
+    const log = new SessionLog()
+    log.turn([{ text: 'One.', usd: 0.5 }])
+    log.turn([{ text: 'Two, its end not read yet.', usd: 0.25 }], { open: true })
+    const loading = summaryOf(log, { historyLoaded: false })
+    expect(loading.turns).toEqual([])
+    expect(loading.hiddenTurns).toBe(0)
+    expect(segText(loading.cost)).toBe("Reading the session's history…")
+    expect(summaryOf(log).turns).toHaveLength(2)
   })
 })

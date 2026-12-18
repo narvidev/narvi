@@ -330,6 +330,7 @@ function SessionWorkspaceOf({ sessionId, railUnderDetails }: { sessionId: string
   const costs = useMemo(() => stepCosts(stream.events), [stream.events])
   const newestTurn = model.turns[model.turns.length - 1]
   const summary = buildSummary({
+    historyLoaded,
     model,
     turnsRead,
     status: reads.status,
