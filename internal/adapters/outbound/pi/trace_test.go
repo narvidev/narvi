@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
 	"github.com/narvidev/narvi/internal/domain/decisiontrace"
 )
@@ -713,8 +715,11 @@ func TestBlobIn(t *testing.T) {
 	if got := gitBlobID([]byte("hello\n")); got != "ce013625030ba8dba906f756967f9e9ca394464a" {
 		t.Errorf("gitBlobID(hello) = %s, not git's", got)
 	}
+	// On a goroutine of its own, so a blobIn waiting on the FIFO fails the
+	// test instead of hanging it; that goroutine is then left blocked.
 	done := make(chan []string, 1)
-	go func() {
+	var g errgroup.Group
+	g.Go(func() error {
 		var got []string
 		for _, p := range []string{"repo", "repo/out", "repo/big.bin", "repo/fifo", "repo/missing", "../ws/repo/AGENTS.md"} {
 			if id := blobIn(ws, p); id != "" {
@@ -722,12 +727,14 @@ func TestBlobIn(t *testing.T) {
 			}
 		}
 		done <- got
-	}()
+		return nil
+	})
 	select {
 	case got := <-done:
 		if len(got) != 0 {
 			t.Errorf("blobIn hashed %q", got)
 		}
+		_ = g.Wait()
 	case <-time.After(10 * time.Second):
 		t.Fatal("blobIn waited on a FIFO")
 	}

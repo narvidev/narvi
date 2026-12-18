@@ -18,6 +18,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/inbound/auth"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/decisiontrace"
 )
 
@@ -43,8 +44,10 @@ func TestListTurnSteps(t *testing.T) {
 
 	creator, _ := r.person(ctx, t, sqlcgen.UserRoleMember, "Creator", false)
 	_, viewer := r.person(ctx, t, sqlcgen.UserRoleViewer, "Viewer", true)
+	// A deployment that offers both runtimes, OpenCode its default.
+	offering := r.sessions.WithRuntimeOffer(runtimeTestOffer(t, agentruntime.OpenCode, true, nil))
 	onRuntime := func(runtime string) pgtype.UUID {
-		row, err := r.sessions.Create(ctx, sqlcgen.CreateSessionParams{SpawnSource: sqlcgen.SessionSpawnSourceWeb, CreatedBy: creator.ID, Repos: []byte("[]"), AgentRuntime: runtime})
+		row, err := offering.Create(ctx, sqlcgen.CreateSessionParams{SpawnSource: sqlcgen.SessionSpawnSourceWeb, CreatedBy: creator.ID, Repos: []byte("[]"), AgentRuntime: runtime})
 		if err != nil {
 			t.Fatalf("create a session on %s: %v", runtime, err)
 		}

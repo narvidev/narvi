@@ -544,7 +544,7 @@ func TestTrace_DeltaFoldsToTheFullListing_RealPi(t *testing.T) {
 }
 
 // TestTrace_RebuiltPayloadIsTheOneRecorded: the provider refuses the first
-// send for its strict tools, as Claude refuses one over its limits, and pi
+// send for its strict tools, as the provider refuses one over its limits, and pi
 // rebuilds the request without them and sends it again: one step, whose
 // manifest records the second payload, the one that was answered.
 func TestTrace_RebuiltPayloadIsTheOneRecorded(t *testing.T) {
