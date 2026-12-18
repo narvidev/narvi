@@ -1936,6 +1936,17 @@ type GithubPrSession struct {
 	HeadInBase                      *bool              `json:"head_in_base"`
 }
 
+type GuardCase struct {
+	Host             string             `json:"host"`
+	SubjectKind      string             `json:"subject_kind"`
+	SubjectRef       string             `json:"subject_ref"`
+	SubjectRev       string             `json:"subject_rev"`
+	Guard            string             `json:"guard"`
+	FirstEvaluatedAt pgtype.Timestamptz `json:"first_evaluated_at"`
+	RefusedAt        pgtype.Timestamptz `json:"refused_at"`
+	RefusedReason    *string            `json:"refused_reason"`
+}
+
 type HandoffSentinelRun struct {
 	ID                   pgtype.UUID        `json:"id"`
 	RepoFullName         string             `json:"repo_full_name"`

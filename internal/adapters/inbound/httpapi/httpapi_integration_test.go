@@ -50,6 +50,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/chatgptlink"
 	"github.com/narvidev/narvi/internal/app/findingposition"
+	"github.com/narvidev/narvi/internal/app/guardcount"
 	apppa "github.com/narvidev/narvi/internal/app/platformanalytics"
 	appplatformswitch "github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
@@ -220,6 +221,12 @@ type testRig struct {
 	// own mutate func, mirroring diffFetcher's identical precedent
 	// immediately above.
 	positionResolver *findingposition.Resolver
+
+	// guardCount (§33.6) is review/verdict's case recorder: a real one on
+	// this rig's pool by default, so every verdict a test posts records
+	// its floors as production does. A test that proves counting never
+	// decides overrides it through newTestRig's mutate func.
+	guardCount *guardcount.Recorder
 
 	// repoSettings/botHandle ("server-side verdict", §8.2/§21.2)
 	// back this rig's own verdict-posting-tool route (review/verdict,
@@ -463,6 +470,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 
 	rig := testRig{
 		pool:                  pool,
+		guardCount:            guardcount.NewRecorder(pool),
 		sessions:              narvipg.NewSessionStore(pool),
 		turns:                 narvipg.NewTurnStore(pool),
 		sandboxes:             narvipg.NewSandboxStore(pool),
@@ -813,7 +821,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	// review/verdict ("server-side verdict", §8.2/§5.2) is mounted
 	// the SAME way -- see reviewverdict.go's own doc comment.
 	router.Post("/sessions/{sessionID}/review/verdict",
-		httpapi.PostReviewVerdict(rig.pool, rig.sandboxes, rig.sessions, rig.prSessions, rig.repoSettings, rig.reviewFindings, rig.sentinelFixes, rig.outbox, rig.reviewVerdicts, rig.turns, rig.events, rig.botHandle, rig.outbound, rig.githubSwitches, rig.diffFetcher, rig.positionResolver, platform.DefaultTimeouts(), false))
+		httpapi.PostReviewVerdict(rig.pool, rig.sandboxes, rig.sessions, rig.prSessions, rig.repoSettings, rig.reviewFindings, rig.sentinelFixes, rig.outbox, rig.reviewVerdicts, rig.turns, rig.events, rig.botHandle, rig.outbound, rig.githubSwitches, rig.diffFetcher, rig.positionResolver, platform.DefaultTimeouts(), false, rig.guardCount))
 	// workflow/step-outcome ("workflow execution engine", §25.6)
 	// is mounted the SAME way -- see workflowstepoutcome.go's own doc
 	// comment.

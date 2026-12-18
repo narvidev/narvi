@@ -7583,8 +7583,9 @@ whose evaluation does not wait on an operator's setting; everything else appears
 read (the owner's decisions of 2026-12-18). Counting is where the measure starts: whether a
 refusal was right stays a person's reading.
 
-Phasing: Step 270. The registry and the build-time check come first, counting nothing; the case
-record, its counting at each host and the readout files follow.
+Phasing: Step 270. The registry and the build-time check come first, counting nothing; then the case
+record (`guard_cases`), written by a verdict posted right after its transaction commits, never inside
+it, so no recording can fail a verdict; then the other hosts and the readout files.
 
 ## 34. Extension & licensing boundaries
 

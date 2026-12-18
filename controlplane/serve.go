@@ -79,6 +79,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/digest"
 	"github.com/narvidev/narvi/internal/app/egressmode"
 	"github.com/narvidev/narvi/internal/app/findingposition"
+	"github.com/narvidev/narvi/internal/app/guardcount"
 	"github.com/narvidev/narvi/internal/app/identitylink"
 	"github.com/narvidev/narvi/internal/app/imagebuild"
 	"github.com/narvidev/narvi/internal/app/intentclassifier"
@@ -1622,7 +1623,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// every finding unanchored with no GitHub call, and the route stays
 	// mounted.
 	router.Post("/sessions/{sessionID}/review/verdict",
-		httpapi.PostReviewVerdict(pool, sandboxStore, sessionStore, githubPRSessionStore, repoSettingsStore, reviewFindingStore, sentinelFixStore, outboxStore, reviewVerdictStore, turnStore, eventStore, cfg.GitHubBotHandle, cfg.GitHubOutbound, platformSwitches, sourceControl, findingRelocationResolver, cfg.Timeouts, cfg.ShadowMode))
+		httpapi.PostReviewVerdict(pool, sandboxStore, sessionStore, githubPRSessionStore, repoSettingsStore, reviewFindingStore, sentinelFixStore, outboxStore, reviewVerdictStore, turnStore, eventStore, cfg.GitHubBotHandle, cfg.GitHubOutbound, platformSwitches, sourceControl, findingRelocationResolver, cfg.Timeouts, cfg.ShadowMode, guardcount.NewRecorder(pool)))
 
 	// workflow/step-outcome ("workflow execution engine", §25.6):
 	// the GENERIC step-outcome-posting tool -- deliberately mounted
