@@ -855,6 +855,28 @@ func (e *InvalidTokenEncryptionKeyError) Error() string {
 	return fmt.Sprintf("invalid %s: %s", tokenEncryptionKeyEnvVarName, e.Reason)
 }
 
+// traceKeyEnvVarName is the env var Load reads for the deployment's trace
+// key (technical plan §52.3): the HMAC that keys every digest of content a
+// step's manifest records is derived from it, and the stored request's
+// encryption will be (§52.4). Optional: unset, manifests record classes,
+// paths and public versions only (unkeyed). Set, it must base64-decode to
+// exactly traceKeyByteLength bytes.
+const traceKeyEnvVarName = "NARVI_TRACE_KEY"
+
+// traceKeyByteLength is the trace key's exact decoded length.
+const traceKeyByteLength = 32
+
+// InvalidTraceKeyError is returned by Load when NARVI_TRACE_KEY is set and
+// is not valid base64, or does not decode to exactly traceKeyByteLength
+// bytes. Reason names which check failed.
+type InvalidTraceKeyError struct {
+	Reason string
+}
+
+func (e *InvalidTraceKeyError) Error() string {
+	return fmt.Sprintf("invalid %s: %s", traceKeyEnvVarName, e.Reason)
+}
+
 // allowedEmailDomainsEnvVarName, allowedGitHubOrgsEnvVarName, and
 // allowedEmailsEnvVarName are the 3 signup-allowlist mechanisms §13.1
 // names ("allowlist of email domains / GitHub orgs / explicit users").
@@ -2060,6 +2082,11 @@ type Config struct {
 	// EncryptToken/DecryptToken take this value directly).
 	TokenEncryptionKey []byte
 
+	// TraceKey is the already-decoded, exactly-32-byte trace key (technical
+	// plan §52.3), read from NARVI_TRACE_KEY, or nil when it is unset: then
+	// a step's manifest keeps no digest of content (unkeyed).
+	TraceKey []byte
+
 	// AllowedEmailDomains, AllowedGitHubOrgs, and AllowedEmails are the 3
 	// signup-allowlist mechanisms §13.1 names, each parsed from a
 	// comma-separated env var (NARVI_ALLOWED_EMAIL_DOMAINS /
@@ -2848,6 +2875,21 @@ func load(lookupEnv func(string) (string, bool)) (*Config, error) {
 		}
 	}
 
+	var traceKey []byte
+	if rawTraceKey := getenv(traceKeyEnvVarName); rawTraceKey != "" {
+		decoded, decodeErr := base64.StdEncoding.DecodeString(rawTraceKey)
+		switch {
+		case decodeErr != nil:
+			errs = append(errs, &InvalidTraceKeyError{Reason: fmt.Sprintf("not valid base64: %v", decodeErr)})
+		case len(decoded) != traceKeyByteLength:
+			errs = append(errs, &InvalidTraceKeyError{
+				Reason: fmt.Sprintf("must base64-decode to exactly %d bytes, got %d", traceKeyByteLength, len(decoded)),
+			})
+		default:
+			traceKey = decoded
+		}
+	}
+
 	allowedEmailDomains := parseCommaSeparatedList(getenv(allowedEmailDomainsEnvVarName))
 	allowedGitHubOrgs := parseCommaSeparatedList(getenv(allowedGitHubOrgsEnvVarName))
 	allowedEmails := parseCommaSeparatedList(getenv(allowedEmailsEnvVarName))
@@ -3265,6 +3307,7 @@ func load(lookupEnv func(string) (string, bool)) (*Config, error) {
 		ReviewSizeExcludedPaths:    reviewSizeExcludedPaths,
 		PublicBaseURL:              publicBaseURL,
 		TokenEncryptionKey:         tokenEncryptionKey,
+		TraceKey:                   traceKey,
 		AllowedEmailDomains:        allowedEmailDomains,
 		AllowedGitHubOrgs:          allowedGitHubOrgs,
 		AllowedEmails:              allowedEmails,
