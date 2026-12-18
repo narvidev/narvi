@@ -136,8 +136,8 @@ var GuardCallSites = []GuardCallSite{
 	},
 	{
 		File: "internal/app/decisioninbox/revalidate.go", Function: "revalidateCore", Callee: guardCalleeAssessMerge, Calls: 2,
-		Role: GuardRoleHost, Hosts: []guard.Host{guard.HostMergeClick, guard.HostAutoMergeTick}, Records: 0,
-		Reason: "the Merge click and the auto-merge worker's live re-validation share this core, an exclusion's assessment and the full one",
+		Role: GuardRoleHost, Hosts: []guard.Host{guard.HostMergeClick, guard.HostAutoMergeTick}, Records: 2,
+		Reason: "the Merge click and the auto-merge worker's live re-validation share this core, an exclusion's assessment and the full one, each recorded under the host that ran it",
 	},
 	{
 		File: "internal/app/turnguard/guard.go", Function: "admit", Callee: guardCalleeDecide, Calls: 1,
@@ -216,7 +216,8 @@ var GuardRefusalTests = func() []GuardRefusalTest {
 		outcomes     = "internal/domain/guard/outcomes_test.go"
 		verdictFloor = "internal/adapters/inbound/httpapi/guardcount_integration_test.go"
 		floors       = "TestPostReviewVerdict_EachFloorRefusesOnce"
-		criteria     = "TestCriterionOutcomes_EachCriterionRefuses"
+		revalidation = "internal/app/decisioninbox/guardcount_integration_test.go"
+		criteria     = "TestRevalidateForMerge_EachCriterionRefusesOnce"
 		bounds       = "TestSessionBoundOutcomes_EachBoundRefuses"
 	)
 	var out []GuardRefusalTest
@@ -225,7 +226,7 @@ var GuardRefusalTests = func() []GuardRefusalTest {
 		case guard.FamilyFloor:
 			out = append(out, GuardRefusalTest{Guard: g.Key, File: verdictFloor, Function: floors})
 		case guard.FamilyCriterion:
-			out = append(out, GuardRefusalTest{Guard: g.Key, File: outcomes, Function: criteria})
+			out = append(out, GuardRefusalTest{Guard: g.Key, File: revalidation, Function: criteria})
 		case guard.FamilySessionBound:
 			out = append(out, GuardRefusalTest{Guard: g.Key, File: outcomes, Function: bounds})
 		}

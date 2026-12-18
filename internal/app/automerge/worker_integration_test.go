@@ -21,6 +21,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/automerge"
 	"github.com/narvidev/narvi/internal/app/autonomy"
 	"github.com/narvidev/narvi/internal/app/decisioninbox"
+	"github.com/narvidev/narvi/internal/app/guardcount"
 	appplatformswitch "github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
@@ -481,6 +482,9 @@ type automergeTestRig struct {
 	auditLog      *narvipg.AuditLogStore
 	autonomy      *autonomy.Gate
 	switches      *appplatformswitch.Reader
+	// guardCount (§33.6) records the criteria each tick's re-validation
+	// evaluated; nil, as by default, records nothing.
+	guardCount *guardcount.Recorder
 }
 
 func newAutomergeTestRig(t *testing.T) *automergeTestRig {
@@ -536,6 +540,7 @@ func (rs *automergeTestRig) deps(sourceControl ports.SourceControl) automerge.De
 			Identities:     narvipg.NewIdentityStore(rs.pool),
 			Timeouts:       platform.DefaultTimeouts(),
 			ReviewVerdict:  rs.reviewVerdict,
+			GuardCount:     rs.guardCount,
 		},
 		SourceControl: sourceControl,
 		AuditLog:      rs.auditLog,
