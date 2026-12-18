@@ -27,16 +27,19 @@ const (
 )
 
 // factsLookupRelations are the relations GetSessionActivityFacts' lateral
-// lookups read, and sessions, which it reads by primary key: each is read
-// through an index however many sessions a read names, never scanned whole.
+// lookups read: each is read through an index however many sessions a read
+// names, never scanned whole.
 var factsLookupRelations = []string{
-	"sessions", "turns", "plans", "workflow_runs", "workflow_step_runs", "workflow_definitions",
+	"turns", "plans", "workflow_runs", "workflow_step_runs", "workflow_definitions",
 	"session_timers", "github_pr_sessions", "repo_settings", "release_manifest_pending", "release_manifest_checks_running",
 	"workflow_advance_holds",
 }
 
 // factsProbeBuffers is about what one index probe reads (a descent and a
 // heap page): a relation outside factsLookupRelations may be read whole --
+// sessions, which the statement finds by the ids it names, and which on
+// Postgres 16 a custom plan reads whole when the ids reach most of its
+// pages, where each id costs a descent of sessions_pkey of its own;
 // sandboxes, joined plainly, which a custom plan may hash;
 // repo_entitlement_revocations, a handful of rows -- only while that costs
 // less than probing it once per session named.
@@ -44,9 +47,9 @@ const factsProbeBuffers = 3
 
 // TestSessionActivityFacts_ManyIDsPlanOnIndexes: the facts statement over
 // the list's largest page, 200 session ids among 4,000, reads each lateral
-// lookup's relation through its index -- the sessions by their primary
-// key, each lookup by session_id on its own index, the escalation's
-// follow-up checks by key -- under a custom plan and under the generic plan
+// lookup's relation through its index -- each lookup by session_id on its
+// own index, the escalation's follow-up checks by key -- under a custom
+// plan and under the generic plan
 // pgx's statement cache lets Postgres settle on from a statement's sixth
 // run; any other relation it reads whole costs less than one probe per
 // session named; and the whole read costs no more buffers than the 200
