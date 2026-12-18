@@ -456,6 +456,7 @@ func (a *Actor) insertOwedReviewRequestTurn(ctx context.Context, tx pgx.Tx, sess
 		ReviewKnowledgeMode:     &knowledgeMode,
 		ReviewKnowledgeDecision: composed.knowledgeDecisionJSON,
 		ReviewVerdictContext:    verdictContextJSON,
+		ReviewGivenFindings:     composed.givenFindings,
 		IsReviewAttempt:         owed.IsReviewAttempt,
 		CorrelationID:           correlationID,
 		RequestTrigger:          &trigger,

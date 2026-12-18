@@ -1703,7 +1703,10 @@ one row per finding the verdict reported and per stored finding it counted witho
 tally read then, a reported finding's source and addition check, and whether this verdict first
 published the finding. A finding neither reported nor held has no row, never a "dropped" one, since a
 verdict is told not to restate an open finding; Step 238's typed outcome adds what a verdict says of
-a finding it does not report. Every verdict with a row records both, shadow, reminder and
+a finding it does not report: each row carries the outcome the verdict stated for its finding
+(`outcome`, migration `000212`), and a finding the verdict's turn was given in its already-answered
+block, that it stated an outcome for and neither reported nor carried over, gets a row of a third
+presence, `answered` (§22.1.2). Every verdict with a row records both, shadow, reminder and
 counter-review additions included, each marked by its row or its source; a verdict whose turn
 recorded no head gets no row and records neither. Nothing is backfilled, and a finding's history is
 complete exactly when it holds the finding's first publication. Nothing that decides or answers reads
@@ -1784,6 +1787,32 @@ the fix landed and posts after it restates the finding at its own, older head an
 the recorded head shows and which holds the pull request until a person rebuts it; and no path writes
 `fix_merged` to a finding yet (the merge gate marks the `sentinel_fixes` row only), so that half of
 the rule waits for a writer.
+
+**A review states which answered findings it found fixed (amendment, Step 238).** The
+already-answered block opens with one rule: for each finding it lists, whatever its status, a review
+that checked at its head that the defect is gone states it in the verdict's `findingOutcomes`
+(`PostReviewVerdictRequest.findingOutcomes`, contracts 1.58.0), each entry the 12-character id the
+block shows the finding with and the outcome `fixed`, the list's one value; it never states `fixed`
+without checking, states nothing for a finding still present, and checks again a finding an earlier
+review found fixed, reporting it again if the defect is back. The verdict tool's JSON body names the
+field, optional, on both paths and in the verdict reminder; the severity rubric is not bumped, since
+it versions what a severity means and this changes none. What a turn was given is a structured
+record, never parsed back out of its prompt, whose block carries reviewer text that can hold a line
+shaped like an entry: every lane that composes the block into a review turn's prompt records the
+identities it lists, in its order, on the turn (`turns.review_given_findings`, migration `000212`),
+an empty array when it lists none; a turn no lane composed, a verdict reminder's among them, and
+every turn inserted before the column record none (NULL). The verdict endpoint refuses
+`findingOutcomes` only when malformed (an id that is not 12 lowercase hexadecimal characters, an
+outcome other than `fixed`, an id named twice, more than 200 entries), never for being absent; it
+matches each id against the set of the turn the verdict is attributed to (the reminded turn's for a
+reminder), and an id naming none of them, or two, is ignored, logged with the id, and recorded
+nowhere. A matched outcome is recorded in the verdict's finding history (§21.5). Outcomes are
+recorded, never acted on: no status, standing, class, count, eligibility answer or comment reads
+them, and a verdict answers and stores the same with them as without, but for the recorded outcomes.
+A later part lets a whole verdict's confirmation move a finding to a status of its own, `fixed`,
+under guards of its own. No live run measured the prompt change on this repository (the owner's
+decision of 2026-12-17); its hashes are in `evals/prompt-hashes.json`. The decisions are recorded in
+`docs/DECISIONS.md`.
 
 ### 22.2 Repo-scoped learned patterns
 A repo-scoped table holds maintainer-taught false-positive descriptions: free-text patterns a maintainer teaches once, so the same class of non-issue doesn't need re-litigating on every subsequent review. Capture is via an explicit `false positive: <reason>` command on a PR thread, **dispatch-before-router** — it reuses the existing `Authorize` write-permission gate (§13.3, Step 39) directly, the same check any other state-changing actor command goes through, rather than inventing a parallel permission model for this one command.

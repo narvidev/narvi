@@ -430,6 +430,17 @@ type CreateTurnOptions struct {
 	// own identical convention.
 	ReviewVerdictContext []byte
 
+	// ReviewGivenFindings (§22.1.2's amendment) is the identity hashes the
+	// turn's already-answered block lists, in its order
+	// (reviewcontext.FetchAlreadyAnswered's second result, an empty slice
+	// when the block lists none): set by the review lanes that compose the
+	// block into the prompt (reviewretrigger.go's button, the GitHub
+	// mention and label through CreateTurnForBot), nil for every other
+	// caller. Stored verbatim onto turns.review_given_findings
+	// (migrations/000212) at INSERT time below, nil as NULL; the verdict
+	// endpoint matches the outcomes this turn's verdict states against it.
+	ReviewGivenFindings []string
+
 	// IsReviewAttempt (migrations/000133_turns_is_review_attempt.up.sql,
 	// finding A4) is DELIBERATELY narrower than "ReviewHeadSHA != nil":
 	// every GitHub-origin turn this core ever creates carries a
@@ -706,6 +717,7 @@ func createTurnLocked(ctx context.Context, pool *pgxpool.Pool, sessions *postgre
 	var reviewKnowledgeMode *string
 	var reviewKnowledgeDecision []byte
 	var reviewVerdictContext []byte
+	var reviewGivenFindings []string
 	var isReviewAttempt bool
 	var requestTrigger, requestText *string
 	var checkSessionRuntime bool
@@ -720,6 +732,7 @@ func createTurnLocked(ctx context.Context, pool *pgxpool.Pool, sessions *postgre
 		reviewKnowledgeMode = opts[0].ReviewKnowledgeMode
 		reviewKnowledgeDecision = opts[0].ReviewKnowledgeDecision
 		reviewVerdictContext = opts[0].ReviewVerdictContext
+		reviewGivenFindings = opts[0].ReviewGivenFindings
 		isReviewAttempt = opts[0].IsReviewAttempt
 		requestTrigger = opts[0].RequestTrigger
 		requestText = opts[0].RequestText
@@ -1148,6 +1161,7 @@ func createTurnLocked(ctx context.Context, pool *pgxpool.Pool, sessions *postgre
 		ReviewKnowledgeMode:     reviewKnowledgeMode,
 		ReviewKnowledgeDecision: reviewKnowledgeDecision,
 		ReviewVerdictContext:    reviewVerdictContext,
+		ReviewGivenFindings:     reviewGivenFindings,
 		IsReviewAttempt:         isReviewAttempt,
 		// answerOnly (§23.2) is nil ("classification did not
 		// apply") for every turn that predates this Step, or that never hit

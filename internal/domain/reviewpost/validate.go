@@ -177,6 +177,17 @@ type VerdictInput struct {
 	// which BuildVerdict's class treats as an open high finding, so a
 	// caller that forgets it gets needs_human, never auto.
 	OpenFindings review.OpenFindings
+
+	// FindingOutcomes (§22.1.2's amendment, §21.5) is what the reviewer
+	// states about findings its turn's already-answered block listed, after
+	// checking at its head: each entry the identifier the block showed and
+	// an outcome (findingoutcome.go). Optional: nil is a verdict that states
+	// none, never refused. ValidateVerdictInput refuses only a malformed
+	// list; MatchOutcomes resolves the rest against the set the turn was
+	// given, and the verdict endpoint records the matches in the verdict's
+	// history. Nothing that decides reads it: no status, standing, class or
+	// count changes with it.
+	FindingOutcomes []FindingOutcome
 }
 
 // MaxDigestSummaryBytes/MaxDigestAdequacyExplanationBytes/
@@ -685,6 +696,15 @@ func ValidateVerdictInput(in VerdictInput) error {
 	}
 	if in.AdditionsFactCheck != FactCheckDone && in.AdditionsFactCheckKilled != 0 {
 		return ErrAdditionsFactCheckKilledWithoutRun
+	}
+
+	// Finding outcomes (§22.1.2's amendment) -- appended last, so a payload
+	// that already fails an earlier check keeps reporting the same first
+	// error. Only a malformed list is refused (validateFindingOutcomes); an
+	// absent one never is, and an outcome naming a finding the turn was not
+	// given is the endpoint's to ignore, never a refusal.
+	if err := validateFindingOutcomes(in.FindingOutcomes); err != nil {
+		return err
 	}
 
 	return nil

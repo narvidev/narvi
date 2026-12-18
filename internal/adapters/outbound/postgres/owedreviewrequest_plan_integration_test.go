@@ -230,13 +230,14 @@ func TestOwedReviewRequest_PlansReadTheSessionsOwnRows(t *testing.T) {
 				return err
 			},
 			args: func(p holdPlanProbe) string {
-				return createArgs(p) + ", 'button', NULL, 'Manual re-review requested via the web review button.', 1, NULL"
+				return createArgs(p) + ", 'button', NULL, 'Manual re-review requested via the web review button.', 1, NULL, NULL"
 			},
 		},
 		// main's text before 000160 named neither 000160's columns nor
-		// 000185's reminder_of (inserted and returned alike).
+		// 000185's reminder_of nor 000212's review_given_findings (inserted
+		// and returned alike).
 		before: preparedStatement160("CreateTurn",
-			before160(t, createTurn, "CreateTurn", []textEdit{{old: ", reminder_of", n: 2}, {old: ", requested_by, request_text, context_moves", n: 2}, {old: ", $17, $18, $19, $20", n: 1}}),
+			before160(t, createTurn, "CreateTurn", []textEdit{{old: ", review_given_findings", n: 2}, {old: ", reminder_of", n: 2}, {old: ", requested_by, request_text, context_moves", n: 2}, {old: ", $17, $18, $19, $20, $21", n: 1}}),
 			func(p holdPlanProbe) []any {
 				prompt, head, trigger := "review", "sha-rerun", "button"
 				return []any{p.sessionID, "pending", &prompt, nil, false, nil, &head, nil, nil, nil, nil, nil, nil, nil, true, &trigger}

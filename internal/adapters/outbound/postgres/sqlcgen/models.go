@@ -2461,6 +2461,7 @@ type ReviewVerdictFinding struct {
 	Source           *string     `json:"source"`
 	AdditionCheck    *string     `json:"addition_check"`
 	FirstPublication bool        `json:"first_publication"`
+	Outcome          *string     `json:"outcome"`
 }
 
 type Sandbox struct {
@@ -2682,6 +2683,7 @@ type Turn struct {
 	RuntimeName               *string               `json:"runtime_name"`
 	RuntimeVersion            *string               `json:"runtime_version"`
 	UnpricedSteps             int32                 `json:"unpriced_steps"`
+	ReviewGivenFindings       []string              `json:"review_given_findings"`
 }
 
 type TurnStepCost struct {

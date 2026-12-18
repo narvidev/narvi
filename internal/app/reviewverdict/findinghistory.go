@@ -46,6 +46,9 @@ func InsertVerdictFindings(ctx context.Context, store *postgres.ReviewVerdictSto
 			Source:           nonEmptyStringPtr(string(r.Source)),
 			AdditionCheck:    nonEmptyStringPtr(string(r.AdditionCheck)),
 			FirstPublication: r.FirstPublication,
+			// §22.1.2's amendment: what the verdict stated about the
+			// finding, NULL when it stated none.
+			Outcome: nonEmptyStringPtr(string(r.Outcome)),
 		}); err != nil {
 			return fmt.Errorf("reviewverdict: insert finding history: %w", err)
 		}
