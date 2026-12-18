@@ -1,0 +1,13 @@
+{
+  "alerts": [
+    {
+      "name": "GuardNeverEvaluated",
+      "description": "A registered guard whose readout alerts was evaluated in none of the cases its host ran over the last 7 days, while that host ran at least 20 (technical plan §33.6): the path that reaches the guard is no longer taken, so it protects nothing, while its tests, which build the configuration that reaches it, stay green. Read per guard and host: every case-counted guard of internal/domain/guard's registry carries readout=\"alert\" or readout=\"appear\" on its series, and only readout=\"alert\" fires. A guard whose evaluation waits on an operator's setting (the session spend cap, no cap being set by default), a backstop that cannot refuse through its caller and the operator switches carry readout=\"appear\" or are not counted by case, and never fire.",
+      "metrics": ["guard_host_cases_total", "guard_cases_evaluated_total"],
+      "condition": "for each guard and host with readout=\"alert\": increase(guard_host_cases_total{host}[7d]) >= 20 and increase(guard_cases_evaluated_total{guard, host}[7d]) == 0",
+      "severity": "warning",
+      "thresholdDerivation": "The window and the minimum are the owner's decisions of 2026-12-18 (docs/DECISIONS.md, the guard readout's window and minimum; guard.ReadoutWindowDays and guard.ReadoutMinimumCases): 7 days, because a guard refusing a few times a week reads silent on most 24-hour windows, and it matches the auto-merge worker's own candidate lookback (AutoMergeCandidateLookback); 20 cases of the host, because a handful of quiet verdicts says nothing about a guard, and below it the guard is not measured rather than never evaluated (guard.Classify). Only \"never evaluated\" alerts (the owner's decision of the same day, whether a listed guard alerts or only appears): a guard its host stopped evaluating is a code defect with no right answer but a fix, while whether a guard that never refuses, or one that refuses every case, is right stays a person's reading of the dashboard and the case query (deploy/observability/queries/guard-cases.sql). Every registered series starts at 0 when the recorder is built, so a guard never evaluated reads 0, not an absent series a collector cannot tell from a missing process. The counters count cases (a pull request at one head, or a session), once each, so a worker tick repeated on one head is one case; at the window's edge the counters' increase can differ from the case record, which the query reads exactly.",
+      "runbook": "docs/runbooks/guard-readout.md"
+    }
+  ]
+}

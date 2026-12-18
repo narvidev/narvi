@@ -1,0 +1,54 @@
+{
+  "title": "Narvi: Guards",
+  "description": "Every registered guard (technical plan §33.6, internal/domain/guard's registry): the verdict floors, the merge criteria and the session guard's bounds, counted once per case (a pull request at one head, or a session) under the host that evaluated them -- a verdict posted, the Merge click, the auto-merge worker's tick, a turn admitted -- and the two operator switches, counted by their own event counters. Read each case-counted guard over the owner's 7-day window: never evaluated while its host ran at least 20 cases (the GuardNeverEvaluated alert), never refusing, or always refusing; below 20 it is not measured. The exact per-case reading, with the cases each guard refused, is deploy/observability/queries/guard-cases.sql; docs/runbooks/guard-readout.md says how to read each state. Every metric name below is checked against the real registered OTel instruments by internal/ops's own drift test.",
+  "panels": [
+    {
+      "id": "guard-host-cases-rate",
+      "title": "Cases each host ran (rate)",
+      "description": "Rate of guard_host_cases_total by host: the cases each counted host ran (verdict_posted, merge_click, auto_merge_tick, turn_admitted), each counted once whichever guards it read. The denominator every guard below is read against: a guard whose host ran no case is not measured, never never evaluated.",
+      "type": "counter_rate",
+      "metrics": ["guard_host_cases_total"],
+      "unit": "{case}/day"
+    },
+    {
+      "id": "guard-cases-evaluated-rate",
+      "title": "Cases each guard was evaluated in (rate)",
+      "description": "Rate of guard_cases_evaluated_total by guard and host: the cases in which each registered guard was first evaluated. A series at 0 over 7 days while its host's series is at 20 or more is a guard never evaluated: its host stopped taking the path that reaches it (alerting when its readout label is alert). A guard is evaluated only where its host read it: the counter-review floor of a light review, the spend cap of a session with no cap and the criteria after an exclusion are not.",
+      "type": "counter_rate",
+      "metrics": ["guard_cases_evaluated_total"],
+      "unit": "{case}/day"
+    },
+    {
+      "id": "guard-cases-refused-rate",
+      "title": "Cases each guard refused (rate)",
+      "description": "Rate of guard_cases_refused_total by guard, host and reason: the cases each guard refused, counted at the case's first refusal with that refusal's reason. A floor refuses above the class the reported risk alone gives; a criterion when unmet, unwaived and not waiting; a session bound when the session guard refuses for its reason.",
+      "type": "counter_rate",
+      "metrics": ["guard_cases_refused_total"],
+      "unit": "{case}/day"
+    },
+    {
+      "id": "guard-refusal-ratio",
+      "title": "Share of evaluated cases each guard refused",
+      "description": "guard_cases_refused_total over guard_cases_evaluated_total, by guard and host, over the 7-day window: 0 with at least 20 evaluations is a guard never refusing, 1 a guard always refusing. Neither alerts: whether a guard that never refuses protects against something that does not happen here, or one that always refuses blocks every case it sees, is a person's reading of the cases it refused (the case query's last_refused). Near the window's edge the ratio can stray from the case record, since a refusal counted in the window may belong to a case first evaluated before it.",
+      "type": "ratio",
+      "metrics": ["guard_cases_refused_total", "guard_cases_evaluated_total"],
+      "unit": "ratio"
+    },
+    {
+      "id": "switch-autonomy-freeze-rate",
+      "title": "Autonomy freeze: actions held (rate)",
+      "description": "Rate of autonomy_freeze_skip_total by site and reason (frozen, freeze_unreadable): every automatic action the autonomy freeze held (technical plan §40.2), one per event. A registered switch: it refuses exactly while an operator holds the freeze, so it is never counted by case and never read as never refusing or always refusing; ScanAutonomyFreezeSites checks every site reads it.",
+      "type": "counter_rate",
+      "metrics": ["autonomy_freeze_skip_total"],
+      "unit": "{action}/day"
+    },
+    {
+      "id": "switch-rollout-cohort-rate",
+      "title": "Rollout cohort: refusals (rate)",
+      "description": "Rate of session_rollout_refused_total by spawn_source: every session creation, spawn or dispatch the rollout cohort gate refused for a repository not enrolled (technical plan §32.7), one per event. A registered switch: it refuses only in cohort mode for a repository an operator did not enroll, so it is never counted by case.",
+      "type": "counter_rate",
+      "metrics": ["session_rollout_refused_total"],
+      "unit": "{refusal}/day"
+    }
+  ]
+}
