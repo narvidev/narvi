@@ -303,6 +303,169 @@ export interface ListSessionTurnsResponse {
   truncated: boolean;
 }
 /**
+ * GET /api/sessions/{sessionID}/turns/{turnID}/steps (technical plan §52.3): the manifest of each model step of the turn, as the pi adapter recorded it -- what was in the step's request, unit by unit, and the decision it took, with no text. Behind the same gate as GET /api/sessions/{sessionID}: whoever may read the session may read its steps. Ordered by lane (the main lane, null, first, then each sub-task lane by id) and by index. Presence is served as each step's delta (entered and left), the way it is stored, so a turn's response grows with its units rather than with steps times units; a reader folds a lane's deltas in index order, a rebased step replacing the listing. Bounded by platform.MaxTurnStepsListed: past it the response holds the first MaxTurnStepsListed steps and truncated is true. A turn on a runtime that records no manifest (OpenCode) has no step here.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ListTurnStepsResponse".
+ */
+export interface ListTurnStepsResponse {
+  steps: TurnStep[];
+  /**
+   * True when the turn has more recorded steps than platform.MaxTurnStepsListed, and the last are left out.
+   */
+  truncated: boolean;
+}
+/**
+ * Technical plan §52.3: one model step's manifest (turn_step_manifests). Every digest of content it held arrived as a hex sha256 and was stored as an HMAC under the deployment's trace key, or dropped when no key was configured (keyed false).
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "TurnStep".
+ */
+export interface TurnStep {
+  /**
+   * The step's id, the key turn_step_costs uses for its cost.
+   */
+  stepId: string;
+  /**
+   * The sub-task lane's id, or null for the turn's main lane.
+   */
+  lane: string | null;
+  /**
+   * The step's position in its lane, from 1.
+   */
+  index: number;
+  /**
+   * recorded, or missing: the runtime opened the step with no request recorded for it, and its listing is empty, never guessed. A pattern, not an enum: a reader shows a value it does not know as is.
+   */
+  capture: string;
+  /**
+   * Whether the request was cut into labelled spans.
+   */
+  segmented: boolean;
+  /**
+   * True when entered is the step's full listing; false when entered and left are a delta against the lane's previous step.
+   */
+  rebased: boolean;
+  /**
+   * Whether this step's listing can be rebuilt: false when the lane has no rebased step before it, or a step is missing since the last one. An incomplete listing is never presented as whole.
+   */
+  complete: boolean;
+  /**
+   * The units that entered at this step, or the full listing when rebased.
+   */
+  entered: TurnStepUnit[];
+  /**
+   * The ordinals of the units that left at this step.
+   */
+  left: number[];
+  /**
+   * The step's decision: one action per tool call, normalised, as a multiset; one respond action when the step called no tool.
+   */
+  decision: TurnStepAction[];
+  /**
+   * Whether digests of content were keyed with the trace key; false means they were dropped (no key configured).
+   */
+  keyed: boolean;
+  /**
+   * The id of the trace key the step was keyed with; null when unkeyed. Two steps keyed under different keys are never compared.
+   */
+  keyId: string | null;
+  /**
+   * The model that answered, as the response named it.
+   */
+  responseModel: string | null;
+  /**
+   * The effort the provider applied.
+   */
+  effort: string | null;
+  /**
+   * Why the response stopped.
+   */
+  stopReason: string | null;
+  /**
+   * The provider reported transforming the request's input.
+   */
+  inputTransformed: boolean;
+  /**
+   * The request declared a tool the provider executes itself.
+   */
+  serverTools: boolean;
+  /**
+   * The hex sha256 of the request's bytes.
+   */
+  payloadSha256: string | null;
+  /**
+   * The request's size in bytes.
+   */
+  payloadBytes: number | null;
+  /**
+   * When the control plane recorded the manifest.
+   */
+  recordedAt: string;
+}
+/**
+ * Technical plan §52.3: one span of a step's request with one origin. Its kind is one of runtime_prompt, narvi_instructions, tool_declarations, skill_listing, skill_body, skill_file, instruction_file, adr, file, turn_prompt, tool_result, subagent_result, assistant, thinking or background; a pattern, not an enum, so a later kind is shown as is.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "TurnStepUnit".
+ */
+export interface TurnStepUnit {
+  /**
+   * The unit's number in its lane's listing.
+   */
+  ordinal: number;
+  kind: string;
+  /**
+   * A path relative to its repository, a skill's name, a section's name, or a tool's name and call id; a path is kept in clear.
+   */
+  origin?: string;
+  /**
+   * The repository a file belongs to.
+   */
+  repo?: string;
+  /**
+   * A git blob or tree id, a hex sha256 of pi's or Narvi's own text, or, for content (a tool's result, a sub-agent's answer, the turn's prompt), an HMAC under the trace key; absent for content when unkeyed.
+   */
+  version?: string;
+  /**
+   * Only part of the file was read.
+   */
+  partial?: boolean;
+  /**
+   * Recognised in a bash command by the read heuristic.
+   */
+  heuristic?: boolean;
+}
+/**
+ * Technical plan §52.3: one tool call of a step, normalised by its class (read, search, list, edit, write, execute, delegate, other, or respond for a step with no call; a pattern, not an enum) and its target. Two decisions are the same at the exact level when their actions match in every field but heuristic, and at the class level when their classes and paths match.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "TurnStepAction".
+ */
+export interface TurnStepAction {
+  class: string;
+  /**
+   * The path the call named, relative to the workspace when inside it.
+   */
+  path?: string;
+  /**
+   * An executed command's program, or other.
+   */
+  program?: string;
+  /**
+   * A sub-agent's type, or another tool's name, or other.
+   */
+  tool?: string;
+  /**
+   * A read recognised in a bash command.
+   */
+  heuristic?: boolean;
+  /**
+   * The HMAC, under the trace key, of the call's free text (its command line, edit, content, search pattern, sub-agent prompt or other input); absent when unkeyed.
+   */
+  hmac?: string;
+}
+/**
  * §6.2: per-participant, hashed at rest, short-lived (expiresAt states when; mint one right before each connection), minted via POST /api/sessions/:id/ws-token.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema

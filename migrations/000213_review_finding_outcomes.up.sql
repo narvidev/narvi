@@ -53,8 +53,8 @@
 -- # Rolling back
 --
 -- The previous binary cannot boot on this version ("no migration found for
--- version 212"). With the control plane scaled to zero, either keep both
--- columns (`migrate force 211`; this file, run again, keeps them and their
+-- version 213"). With the control plane scaled to zero, either keep both
+-- columns (`migrate force 212`; this file, run again, keeps them and their
 -- values) or run the down, which drops both with what they recorded; no
 -- status, standing or verdict changes either way.
 ALTER TABLE turns ADD COLUMN IF NOT EXISTS review_given_findings TEXT[];

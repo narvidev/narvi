@@ -163,7 +163,7 @@ type CreateTurnParams struct {
 // follow-up reminds: set only by the session actor's verdict reminder
 // (sessionactor's artifactend.go), nil for every other call site.
 //
-// review_given_findings (migrations/000212, technical plan §22.1.2) is the
+// review_given_findings (migrations/000213, technical plan §22.1.2) is the
 // identity hashes the turn's already-answered block listed, in its order:
 // set by every lane that composes a review turn's prompt with that block
 // (reviewcontext.FetchAlreadyAnswered's second result), an empty array when

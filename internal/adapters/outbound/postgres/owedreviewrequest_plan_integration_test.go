@@ -234,7 +234,7 @@ func TestOwedReviewRequest_PlansReadTheSessionsOwnRows(t *testing.T) {
 			},
 		},
 		// main's text before 000160 named neither 000160's columns nor
-		// 000185's reminder_of nor 000212's review_given_findings (inserted
+		// 000185's reminder_of nor 000213's review_given_findings (inserted
 		// and returned alike).
 		before: preparedStatement160("CreateTurn",
 			before160(t, createTurn, "CreateTurn", []textEdit{{old: ", review_given_findings", n: 2}, {old: ", reminder_of", n: 2}, {old: ", requested_by, request_text, context_moves", n: 2}, {old: ", $17, $18, $19, $20, $21", n: 1}}),

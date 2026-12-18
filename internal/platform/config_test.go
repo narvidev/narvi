@@ -1,6 +1,8 @@
 package platform_test
 
 import (
+	"bytes"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -1345,6 +1347,45 @@ func TestLoadTokenEncryptionKey(t *testing.T) {
 			t.Fatalf("len(Load().TokenEncryptionKey) = %d, want 32", len(cfg.TokenEncryptionKey))
 		}
 	})
+}
+
+// TestLoadTraceKey covers NARVI_TRACE_KEY (technical plan §52.3): optional,
+// so unset loads with no key; set, it must be valid base64 decoding to
+// exactly 32 bytes (*platform.InvalidTraceKeyError otherwise), and the
+// decoded bytes are what Load threads through.
+func TestLoadTraceKey(t *testing.T) {
+	valid := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+	tests := []struct {
+		name    string
+		value   string
+		wantErr bool
+		wantLen int
+	}{
+		{"unset loads unkeyed", "", false, 0},
+		{"not valid base64", "not-valid-base64!!!", true, 0},
+		{"wrong decoded length", base64.StdEncoding.EncodeToString([]byte("tooshort")), true, 0},
+		{"a 32-byte key", valid, false, 32},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			setRequiredEnv(t)
+			t.Setenv("NARVI_TRACE_KEY", tc.value)
+			cfg, err := platform.Load()
+			var keyErr *platform.InvalidTraceKeyError
+			if tc.wantErr {
+				if !errors.As(err, &keyErr) {
+					t.Fatalf("Load() error = %v, want *platform.InvalidTraceKeyError", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() error = %v, want nil", err)
+			}
+			if len(cfg.TraceKey) != tc.wantLen {
+				t.Fatalf("len(Load().TraceKey) = %d, want %d", len(cfg.TraceKey), tc.wantLen)
+			}
+		})
+	}
 }
 
 // TestLoadGitHubAppConfig covers §30.4's own required GitHub App plumbing:

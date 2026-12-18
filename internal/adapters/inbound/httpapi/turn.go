@@ -437,7 +437,7 @@ type CreateTurnOptions struct {
 	// block into the prompt (reviewretrigger.go's button, the GitHub
 	// mention and label through CreateTurnForBot), nil for every other
 	// caller. Stored verbatim onto turns.review_given_findings
-	// (migrations/000212) at INSERT time below, nil as NULL; the verdict
+	// (migrations/000213) at INSERT time below, nil as NULL; the verdict
 	// endpoint matches the outcomes this turn's verdict states against it.
 	ReviewGivenFindings []string
 

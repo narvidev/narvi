@@ -10,7 +10,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
-## [1.58.0]
+## [1.59.0]
 
 ### rest/v1/dtos.schema.json
 
@@ -29,6 +29,46 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   of that list; `outcome` is an unconstrained string whose closed list
   (`fixed`) the server enforces, so a later value is MINOR. A definition
   added: MINOR (row 32).
+
+## [1.58.0]
+
+### sandbox-ws/v1/events.schema.json
+
+- Added (technical plan §52.2, §52.3): `StepManifest`, the new
+  `step_manifest` event, appended to the root `oneOf`, with its two item
+  definitions `TraceUnit` and `TraceAction`. One per model step, keyed by
+  the step's `stepId`: the units of the step's request that entered and
+  left (or the full listing when `rebased`), each by `kind`, `origin`,
+  `repo` and `version`; the step's `decision`, its tool calls normalised to
+  a `class` and a target, free text only as a hex sha256 `digest`; and the
+  response's `responseModel`, `effort`, `stopReason`, `inputTransformed`,
+  `serverTools`, `payloadSha256` and `payloadBytes`. `capture`, `kind` and
+  `class` are strings bound by a pattern, not enums, so a later value is
+  read and never refused. Not critical: it carries no `ackId`, and the six
+  critical types are unchanged. The control plane consumes it into
+  `turn_step_manifests` and never stores it in a session's events; no agent
+  sends it yet (the pi adapter's, Step 322's second pull request). A new
+  `$defs` entry grades MINOR (row 32), and a discriminated variant added
+  under shape A grades MINOR (row 28); `step_manifest` was never assigned in
+  an earlier release, so row 46 does not apply.
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §52.3): `ListTurnStepsResponse`, `TurnStep`,
+  `TurnStepUnit` and `TurnStepAction`, the response of
+  `GET /api/sessions/{sessionID}/turns/{turnID}/steps`: each model step's
+  manifest as stored, its presence as a delta with `complete` saying
+  whether its listing can be rebuilt, its decision with each free text as
+  an `hmac` under the trace key (absent when `keyed` is false), and the
+  key's `keyId`. New `$defs` entries grade MINOR (row 32).
+
+### controlplane/testdata/routes.golden
+
+- Added `GET /api/sessions/{sessionID}/turns/{turnID}/steps`, behind the
+  session read gate of `GET /api/sessions/{sessionID}`. A route added grades
+  MINOR (row 41).
+
+No MCP tool's schema changed: none embeds a turn's steps.
 
 ## [1.57.0]
 

@@ -42,7 +42,7 @@ type InsertReviewVerdictFindingParams struct {
 // its review_verdicts row, one call per reported or carried-over finding
 // (reviewpost.VerdictFindings). Append-only: nothing updates or deletes a
 // row; it goes with its verdict (ON DELETE CASCADE). outcome (migrations/
-// 000212, technical plan §22.1.2) is what the verdict stated about the
+// 000213, technical plan §22.1.2) is what the verdict stated about the
 // finding, matched against the set its turn was given; NULL when it stated
 // none.
 func (q *Queries) InsertReviewVerdictFinding(ctx context.Context, arg InsertReviewVerdictFindingParams) error {
