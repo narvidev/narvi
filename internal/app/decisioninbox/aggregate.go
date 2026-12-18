@@ -75,6 +75,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/app/guardcount"
 	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reviewfreshness"
@@ -182,6 +183,14 @@ type Deps struct {
 	// ComputeAutoApprovalEligible, deleted by this Step -- see
 	// buildPROpenItem/revalidateCore below for the two call sites.
 	ReviewVerdict appreviewverdict.Deps
+
+	// GuardCount (§33.6) records the merge criteria each live
+	// re-validation evaluated, once per pull request and live head, under
+	// the host that ran it: the Merge click (RevalidateForMerge) or the
+	// auto-merge worker's tick (RevalidateForAutoMerge). The inbox's own
+	// rows, which refuse no action, are never recorded. Nil records
+	// nothing.
+	GuardCount *guardcount.Recorder
 }
 
 // Result is Build's own return shape.

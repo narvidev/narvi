@@ -7567,7 +7567,9 @@ refusal was right stays a person's reading.
 
 Phasing: Step 270. The registry and the build-time check come first, counting nothing; then the case
 record (`guard_cases`), written by a verdict posted right after its transaction commits, never inside
-it, so no recording can fail a verdict; then the other hosts and the readout files.
+it, so no recording can fail a verdict; then the merge criteria, recorded by the Merge click and the
+auto-merge worker's tick right after each re-validation's assessment, a tick repeated on one head
+being one case; then the session bounds and the readout files.
 
 ## 34. Extension & licensing boundaries
 
