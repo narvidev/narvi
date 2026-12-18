@@ -41,6 +41,23 @@ import { LocalTime } from './Timestamp'
 // a second, independently-drifting copy of this string.
 export const RESUME_PROMPT = 'Resume — continue exactly where the previous turn left off.'
 
+// RESUME_EXPLANATION is what Resume does, said alike for every reason a
+// turn fails or is stopped, and so never "on a fresh sandbox": Resume sends
+// a new turn (POST /api/sessions/{sessionID}/turns), which the session's
+// actor dispatches to its sandbox while that sandbox can take it, and to a
+// new one, restored or spawned fresh, otherwise (technical plan §3.3).
+// After a timeout the sandbox generation is retired only when the timed-out
+// turn had been re-sent to it (retireGenOfResentTurn, internal/app/
+// sessionactor/timerfired.go): a turn its first dispatch's generation ran
+// to its deadline leaves that sandbox live, and the next turn runs there. A
+// stop retires the generation only when the agent did not confirm the
+// turn's end within its grace (§3.3). Nor does it promise the conversation
+// or the branch intact: a fresh sandbox clones the repository again and
+// opens an empty conversation, its first prompt carrying a recap of the
+// earlier turns, and the work not pushed is gone (§35.5,
+// internal/app/sessionactor/continuity.go).
+export const RESUME_EXPLANATION = "Resume sends a new turn asking the agent to continue where the last turn left off, on the session's sandbox if it can still take the turn, on a new one otherwise."
+
 // MAX_RENDERED_TURNS -- the "very long timeline must stay readable and
 // must not hang the tab" requirement: rather than rendering every turn a
 // long-lived session ever ran, only the most recent MAX_RENDERED_TURNS
@@ -226,7 +243,7 @@ function FailureCard({ sessionId, turn }: { sessionId: string; turn: TurnNode })
         </span>
         <b>{headline}</b>
       </div>
-      <p>Your conversation and branch are intact -- resuming replays the same conversation on a fresh sandbox.</p>
+      <p>{RESUME_EXPLANATION}</p>
       <div className="btnrow">
         <button type="button" className="btn primary" disabled={mutation.isPending} onClick={() => mutation.mutate()}>
           {mutation.isPending ? 'Resuming…' : 'Resume turn'}

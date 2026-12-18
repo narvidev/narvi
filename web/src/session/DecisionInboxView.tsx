@@ -130,7 +130,7 @@ import {
 } from './decisionInboxFormat'
 import { frozenByText, heldAdvancesCountText, heldAgoText } from './autonomyFreezeFormat'
 import { formatRelativeTime } from './relativeTime'
-import { RESUME_PROMPT } from './Timeline'
+import { RESUME_EXPLANATION, RESUME_PROMPT } from './Timeline'
 import { truncateForDisplay } from './textSafety'
 import { cutReason, type FrameCut } from './tokenCut'
 import { isSafeHref } from './urlSafety'
@@ -740,7 +740,7 @@ export function DecisionInboxRow({ item, canMerge, lead = false }: { item: Decis
             The resume semantics below are true regardless of owner, which is
             the part worth saying.
           */}
-          Conversation and branch are intact -- resuming replays the same conversation on a fresh sandbox.
+          {RESUME_EXPLANATION}
         </span>
       )}
       {held && (
