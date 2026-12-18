@@ -24,6 +24,15 @@ import (
 //     was given, for a finding a verdict recorded after it (a late post of
 //     an older attempt). frozenMergeDecision gains that condition, and
 //     the grid a dimension that decides it.
+//   - §26.1, the dismissed findings (a person's rebuttal): a path
+//     condition after those, refusing while any dismissed finding is one
+//     the merge does not name, lifted by an applicable acceptance as the
+//     class is, but only for the rebuttals recorded at or before it (the
+//     owner's decision of 2026-12-18). The auto-merge worker names none and honours no
+//     acceptance, so it never merges such a pull request; a person's click
+//     merges it by naming every one. frozenMergeDecision gains that
+//     condition, and the grid a dimension that decides it; every case
+//     without a dismissed finding decides as before.
 
 // frozenEngine is computeEligibleCore as it stood before AssessMerge,
 // verbatim but for its comments and CI: `!in.CIGreen` reads
@@ -116,6 +125,12 @@ func frozenMergeDecision(in MergeInput, cfg EligibilityConfig) (eligible, viaAcc
 	if couldNotRead && !in.Accepted {
 		return false, false, CriterionCouldNotReadFindings
 	}
+	// §26.1 (on purpose, see the file's comment): a dismissed finding the
+	// merge does not name waits on a person who names it.
+	dismissed := p.OpenFindings.DismissedUnnamed > 0
+	if dismissed && (!in.Accepted || p.OpenFindings.DismissedAfterAcceptance > 0) {
+		return false, false, CriterionDismissedFindings
+	}
 	if !e.VerdictAssessed {
 		return false, false, CriterionVerdictCurrent
 	}
@@ -137,7 +152,7 @@ func frozenMergeDecision(in MergeInput, cfg EligibilityConfig) (eligible, viaAcc
 	if !ok {
 		return false, false, criterionOfLegacyReason(reason)
 	}
-	return true, via || couldNotRead, ""
+	return true, via || couldNotRead || dismissed, ""
 }
 
 // criterionOfLegacyReason names the criterion a single-reason refusal
@@ -207,6 +222,14 @@ func gridDimensions() []gridDimension {
 		{ // §26.1: the findings resting on what the reviewer could not read
 			{"none resting on what was not read", func(*MergeInput) {}},
 			{"one resting on what was not read", func(m *MergeInput) { m.Path.OpenFindings.CouldNotRead = 1 }},
+		},
+		{ // §26.1: the dismissed findings the merge does not name
+			{"none dismissed and unnamed", func(*MergeInput) {}},
+			{"one dismissed and unnamed", func(m *MergeInput) { m.Path.OpenFindings.DismissedUnnamed = 1 }},
+			{"one dismissed and unnamed, rebutted after the acceptance", func(m *MergeInput) {
+				m.Path.OpenFindings.DismissedUnnamed = 1
+				m.Path.OpenFindings.DismissedAfterAcceptance = 1
+			}},
 		},
 		{ // CI
 			{"CI passed", func(*MergeInput) {}},

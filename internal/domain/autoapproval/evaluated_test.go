@@ -120,7 +120,7 @@ func TestAssessMerge_Evaluated(t *testing.T) {
 			m.Path.Draft = true
 			m.Path.Handoff = true
 		}, want: exclusions[:1]},
-		{name: "findings not counted: no could-not-read criterion", edit: func(m *MergeInput) { m.Path.OpenFindings = FindingsFact{} }, want: without(CriterionCouldNotReadFindings)},
+		{name: "findings not counted: no could-not-read or dismissed criterion", edit: func(m *MergeInput) { m.Path.OpenFindings = FindingsFact{} }, want: without(CriterionCouldNotReadFindings, CriterionDismissedFindings)},
 		{name: "requirements not read: no required check", edit: func(m *MergeInput) { m.Eligibility.RequiredChecks = RequiredChecks{} }, want: without(CriterionRequiredCheck)},
 		{name: "a verdict about another head: no class", edit: func(m *MergeInput) { m.Eligibility.CurrentHeadSHA = "head-2" }, want: without(CriterionShippable)},
 		{name: "no verdict: no class", edit: func(m *MergeInput) { m.Eligibility.VerdictAssessed = false }, want: without(CriterionShippable)},

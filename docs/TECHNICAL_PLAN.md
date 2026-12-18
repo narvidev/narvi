@@ -847,8 +847,9 @@ exactly:
   instructions, and its findings still show in the review readout. The decision inbox reads no base
   branch's required checks without the bot (§21.2), so it shows no pull request as ready to merge and
   says so (`requiredChecksNotRead`) without reporting a failure; it still offers Merge on a row that
-  meets every other criterion (`mergeableIfRequiredChecksPass`), and the click reads the requirements,
-  and merges, with that person's own GitHub token.
+  meets every other criterion, its dismissed findings aside, which the click names through its
+  confirmation (`mergeableIfRequiredChecksPass`), and the click reads the requirements, and merges,
+  with that person's own GitHub token.
 - `NARVI_OUTBOUND_ENABLED=github` with a real token keeps all of the above working and also posts as the
   bot -- verdicts and risk labels, the review check run, turn-outcome, handoff and release-manifest
   comments, the preview commit status with RWX, sentinel fix branches and pull requests, description
@@ -1605,8 +1606,9 @@ read too, a waived entry, a path criterion or the needs-human label, never when 
 check running or failed already refuses it. With GitHub outbound off the read model reads nothing: its rows are not ready to
 merge, the inbox is not degraded, and its response says so (`requiredChecksNotRead`), a configuration
 rather than a failure to retry. A row that meets every other criterion (its acceptance applied, when it
-carries one) still offers Merge (`mergeableIfRequiredChecksPass`), since the click reads the
-requirements itself and refuses, naming the check, when one is unmet. The row's kind is where
+carries one), its dismissed findings aside (§26.1: the click names those through its confirmation),
+still offers Merge (`mergeableIfRequiredChecksPass`), since the click reads the requirements itself and
+refuses, naming the check, when one is unmet. The row's kind is where
 eligibility shows, and its list (below) what remains; its CI chip follows the list's CI entry.
 
 **Every unmet criterion, named (amendment, Step 242).** A merge decision is one pure function,
@@ -2931,12 +2933,34 @@ rebuttal's own write, the head of the pull request's latest verdict, the verdict
 person was shown (`review_findings.rebutted_head_sha`, migration `000209`), NULL when the pull
 request has none; a failed read of it refuses the rebuttal, and every rebuttal rewrites it. The
 review readout serves `dismissed`, and the four finding-status enums are open, so a status added
-later is a MINOR (contracts 1.55.0). This first part decides nothing: the class, the decision inbox,
-a person's Merge click and the auto-merge worker answer for a pull request with a rebutted finding
-exactly as before. The later parts keep a dismissed finding's pull request from the auto-merge
-worker until a person's click names the finding, and let a later whole verdict confirm a finding
-fixed, the head recorded here being one of that confirmation's baselines. The decisions are recorded
-in `docs/DECISIONS.md`.
+later is a MINOR (contracts 1.55.0). That first part decided nothing: the class, the decision inbox,
+a person's Merge click and the auto-merge worker answered for a pull request with a rebutted finding
+exactly as before.
+
+The second part makes a dismissal hold the pull request, and narrows it (the owner's decisions of
+2026-12-18): only a rebutted finding that would hold the pull request were it open, blocking or
+resting on what the reviewer could not read, is `dismissed`; a rebutted optional finding or test
+suggestion keeps that standing and holds nothing. A merge criterion, `dismissed_findings` (a
+path criterion after `could_not_read_findings`, `needs_person`, waivable by an applicable acceptance),
+is unmet while the live tally lists a dismissed finding the merge does not name
+(`FindingsFact.DismissedUnnamed`, from `autoapproval.UnnamedDismissed`); a count not read is named
+once, by `open_findings`. The auto-merge worker and the inbox name none, so the worker never merges
+such a pull request, and the acceptance it never honours cannot change that. A person's Merge click
+names them (`MergePullRequestRequest.dismissedFindings`, `RevalidateForMergeNaming`): a click that
+leaves one unnamed is refused with a 409 listing the criterion, a click naming each merges, and an
+applicable acceptance lets the click merge without naming the rebuttals recorded at or before it,
+never one recorded after (`DismissedAfterAcceptance`); each name is an identity hash, and the
+merge's audit row records the names that matched a dismissed finding.
+The inbox row lists the criterion ("N dismissed findings"), serves the dismissed findings with their
+rebuttal and its author (`DecisionInboxItem.dismissedFindings`), and says whether naming them is all
+the click needs (`dismissedMergeable`); its Merge opens a confirmation listing each, with one button,
+"Merge with these N findings dismissed", and the Code review view gives a dismissed finding the chip
+"dismissed: holds auto-merge" (mockups decision 80). The comment's line adds that the worker will not
+merge the pull request. Step 270's registry counts the criterion at both merge hosts
+(`criterion.dismissed_findings`). Every other answer of the class, the inbox, the click and the worker
+is unchanged (contracts 1.57.0). A later part lets a whole verdict confirm a finding fixed, the head a
+rebuttal records being one of that confirmation's baselines. The decisions are recorded in
+`docs/DECISIONS.md`.
 
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the
 blockers.** Item 1's header is complete only on the posted comment. The why-line

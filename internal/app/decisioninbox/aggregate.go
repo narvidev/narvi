@@ -811,7 +811,10 @@ func buildPROpenItem(ctx context.Context, deps Deps, pr ports.OpenPR, repoFullNa
 			ChangesRequested:   pr.HasChangesRequested,
 			PlatformAuthored:   platformAuthorship(ctx, deps, pr.HTMLURL),
 			// A count that could not be read fails closed, listed unread.
-			OpenFindings: findingCounts.fact(findingsErr == nil),
+			// The inbox names no dismissed finding: each is listed until a
+			// person's click names it, or the row's acceptance waives the
+			// rebuttals recorded at or before it.
+			OpenFindings: findingCounts.fact(findingsErr == nil, nil, acceptedAt),
 		}
 		row := assessRow(ctx, deps, repoFullName, pr, path, hasNeedsHuman, verdict, acceptanceID != "", token, now, appReads)
 		// T1 (round 4, adversarial review): the ONLY call to
@@ -831,6 +834,12 @@ func buildPROpenItem(ctx context.Context, deps Deps, pr ports.OpenPR, repoFullNa
 		// requirements are met, which a Merge click reads with the
 		// person's own token.
 		item.MergeableIfRequiredChecksPass = row.RequiredChecksNotRead && onlyRequirementsUnread(row.Assessment)
+		// §26.1: the dismissed findings, for the confirmation a Merge click
+		// opens, and whether naming them is all the click needs.
+		if len(findingCounts.Dismissed) > 0 {
+			item.DismissedFindings = dismissedFindingDetails(ctx, deps, repoFullName, pr.Number, findingCounts.Dismissed)
+			item.DismissedMergeable = onlyDismissedRefuses(row.Assessment)
+		}
 		if acceptanceID != "" {
 			if row.Assessment.Eligible() {
 				item.AcceptanceMergeable = true
@@ -1005,12 +1014,64 @@ func firstRefusingReason(assessment autoapproval.MergeAssessment) string {
 	return ""
 }
 
-// onlyRequirementsUnread reports whether the one entry that refuses is
-// the base branch's requirements not read.
-func onlyRequirementsUnread(assessment autoapproval.MergeAssessment) bool {
+// onlyDismissedRefuses reports whether every entry that refuses is
+// dismissed_findings, and one does: a click naming each dismissed finding
+// would merge the row.
+func onlyDismissedRefuses(assessment autoapproval.MergeAssessment) bool {
 	refusing := 0
 	for _, u := range assessment.Unmet {
 		if u.Waived {
+			continue
+		}
+		if u.Criterion != autoapproval.CriterionDismissedFindings {
+			return false
+		}
+		refusing++
+	}
+	return refusing > 0
+}
+
+// dismissedFindingDetails reads what the Merge confirmation lists of each
+// dismissed finding in hashes, in hashes' order: display data, read only
+// for a row that has one. A failed read is logged and gives none: the
+// criterion still lists them from the count, and a click that names none
+// is refused.
+func dismissedFindingDetails(ctx context.Context, deps Deps, repoFullName string, prNumber int, hashes []string) []DismissedFinding {
+	rows, err := deps.ReviewFindings.ListRebuttedWithRebutter(ctx, repoFullName, int32(prNumber))
+	if err != nil {
+		platform.Logger(ctx).Warn("decisioninbox: read the dismissed findings' details failed -- the row lists them without details", "error", err, "repo", repoFullName, "pr_number", prNumber)
+		return nil
+	}
+	byHash := make(map[string]DismissedFinding, len(rows))
+	for _, r := range rows {
+		d := DismissedFinding{IdentityHash: r.IdentityHash, FilePath: r.FilePath, Description: r.Description}
+		if r.RebuttalText != nil {
+			d.RebuttalText = *r.RebuttalText
+		}
+		if r.RebuttedBy.Valid {
+			d.RebuttedBy = r.RebuttedBy.String()
+		}
+		if r.RebuttedByName != nil {
+			d.RebuttedByName = *r.RebuttedByName
+		}
+		byHash[r.IdentityHash] = d
+	}
+	out := make([]DismissedFinding, 0, len(hashes))
+	for _, h := range hashes {
+		if d, ok := byHash[h]; ok {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// onlyRequirementsUnread reports whether the one entry that refuses is
+// the base branch's requirements not read, the dismissed findings aside:
+// the click names those through the confirmation the row's Merge opens.
+func onlyRequirementsUnread(assessment autoapproval.MergeAssessment) bool {
+	refusing := 0
+	for _, u := range assessment.Unmet {
+		if u.Waived || u.Criterion == autoapproval.CriterionDismissedFindings {
 			continue
 		}
 		refusing++
@@ -1236,11 +1297,23 @@ func (b *codeOwnersBudget) take(ctx context.Context) bool {
 // eligibility input; UnverifiedAdditions is the display split of it
 // (openFindingCounts).
 func countOpenFindings(ctx context.Context, deps Deps, repoFullName string, prNumber int) (openFindingCounts, error) {
-	tally, err := appreviewverdict.CountOpenFindings(ctx, deps.ReviewFindings, repoFullName, int32(prNumber))
+	// appreviewverdict.CountOpenFindings' own read and tally, keeping the
+	// rows' rebuttal times for the dismissed findings an acceptance may
+	// waive (openFindingCounts.fact).
+	stored, err := appreviewverdict.ReadStoredFindings(ctx, deps.ReviewFindings, repoFullName, int32(prNumber))
 	if err != nil {
 		return openFindingCounts{}, err
 	}
-	return openFindingCountsFrom(tally), nil
+	counts := openFindingCountsFrom(reviewpost.TallyOpenFindings(stored))
+	if len(counts.Dismissed) > 0 {
+		counts.DismissedAt = make(map[string]time.Time, len(counts.Dismissed))
+		for _, s := range stored {
+			if !s.RebuttedAt.IsZero() {
+				counts.DismissedAt[s.IdentityHash] = s.RebuttedAt
+			}
+		}
+	}
+	return counts, nil
 }
 
 // openFindingCounts is countOpenFindings' result.
@@ -1263,16 +1336,33 @@ type openFindingCounts struct {
 	// request for a person through the verdict's could_not_read blocker.
 	// Display only: no eligibility input reads it.
 	CouldNotRead int
+	// Dismissed lists, by identity hash in the store's order, the
+	// dismissed findings (§26.1, reviewpost.StandingDismissed): in no
+	// count above, and the dismissed_findings criterion's input, which a
+	// person's click lifts by naming each one (fact).
+	Dismissed []string
+	// DismissedAt is when each dismissed finding was rebutted, by identity
+	// hash: an acceptance waives only the rebuttals recorded at or before
+	// it. A hash missing reads as rebutted after any acceptance.
+	DismissedAt map[string]time.Time
 }
 
 // fact is the counts as AssessMerge reads them (autoapproval.FindingsFact),
 // the one conversion the decision inbox, a person's Merge click and the
 // auto-merge worker share: the author's blocking count for open_findings,
-// and the could-not-read count for could_not_read_findings (§26.1), which
+// the could-not-read count for could_not_read_findings (§26.1), which
 // holds the pull request live, whatever class the latest verdict was
-// given. known is false when the count could not be read; it fails closed.
-func (c openFindingCounts) fact(known bool) autoapproval.FindingsFact {
-	return autoapproval.FindingsFact{Known: known, Blocking: c.Blocking, CouldNotRead: c.CouldNotRead}
+// given, and the dismissed findings named does not name for
+// dismissed_findings, with those rebutted after acceptedAt, the applicable
+// acceptance's time (zero when none applies), which it cannot waive.
+// named is the click's list; the inbox and the worker name none. known is
+// false when the count could not be read; it fails closed.
+func (c openFindingCounts) fact(known bool, named []string, acceptedAt time.Time) autoapproval.FindingsFact {
+	f := autoapproval.FindingsFact{Known: known, Blocking: c.Blocking, CouldNotRead: c.CouldNotRead, DismissedUnnamed: autoapproval.UnnamedDismissed(c.Dismissed, named)}
+	if !acceptedAt.IsZero() {
+		f.DismissedAfterAcceptance = autoapproval.UnnamedDismissedAfter(c.Dismissed, named, c.DismissedAt, acceptedAt)
+	}
+	return f
 }
 
 // Displayed is the findings count the inbox shows: Blocking without the
@@ -1286,7 +1376,7 @@ func (c openFindingCounts) Displayed() int {
 // additions among them are the display split.
 func openFindingCountsFrom(t reviewpost.OpenFindingTally) openFindingCounts {
 	cnr := t.Open.CouldNotRead
-	return openFindingCounts{Blocking: t.Blocking(), UnverifiedAdditions: t.UnverifiedAdditions, CouldNotRead: cnr.High + cnr.Medium + cnr.Low}
+	return openFindingCounts{Blocking: t.Blocking(), UnverifiedAdditions: t.UnverifiedAdditions, CouldNotRead: cnr.High + cnr.Medium + cnr.Low, Dismissed: t.Dismissed}
 }
 
 // platformAuthorship answers whether SOME Narvi session pushed and

@@ -43,13 +43,18 @@ const (
 	// (FindingStatus.BlocksMerge) because a fix reached the head, or is
 	// owned by the path that will land it.
 	StandingResolved Standing = "resolved"
-	// StandingDismissed is a rebutted finding (FindingStatusRebutted): a
-	// person answered it, and it is out of the author's count as a resolved
-	// one is, though nothing showed the defect gone. The tally lists it
-	// apart, by identity (OpenFindingTally.Dismissed); the verdict's class
-	// and every merge criterion read it exactly as a resolved finding. It
-	// stays dismissed while its status is rebutted: a push alone changes
-	// nothing (docs/DECISIONS.md).
+	// StandingDismissed is a rebutted finding (FindingStatusRebutted) that
+	// would hold the pull request were it open -- blocking, or resting on
+	// what the reviewer could not read: a person answered it, and it is out
+	// of the author's count as a resolved one is, though nothing showed the
+	// defect gone. The tally lists it apart, by identity
+	// (OpenFindingTally.Dismissed); the verdict's class does not read it,
+	// and the merge criterion dismissed_findings keeps the pull request
+	// from the auto-merge worker until a person's click names it. A
+	// rebutted finding that would hold nothing open (optional, or a
+	// suggestion) keeps that standing and holds nothing (the owner's
+	// decision of 2026-12-18). It stays dismissed while its status is
+	// rebutted: a push alone changes nothing (docs/DECISIONS.md).
 	StandingDismissed Standing = "dismissed"
 )
 
@@ -72,9 +77,12 @@ func RatedBlockingUnderRubric(severity review.RiskLevel, rubric int) bool {
 
 // Standing decides what f holds. The order is the precedence:
 //
-//   - dismissed when its status is rebutted, and resolved for every other
-//     status that no longer blocks merge, whatever else it says: neither
-//     is in the author's count;
+//   - for a rebutted finding, the standing it would have open, dismissed
+//     in place of blocking or could_not_read: a rebuttal of a finding that
+//     held something holds the worker, and one of a finding that held
+//     nothing (optional, a suggestion) leaves it holding nothing;
+//   - resolved for every other status that no longer blocks merge,
+//     whatever else it says;
 //   - suggestion, for a coverage finding rated exactly low that no
 //     rubric-rated publication ever rated higher: a test gap alone never
 //     holds a pull request, and such a finding naming what the reviewer
@@ -92,10 +100,16 @@ func RatedBlockingUnderRubric(severity review.RiskLevel, rubric int) bool {
 //   - blocking otherwise, an unrecognized severity included.
 func (f StoredFinding) Standing() Standing {
 	switch {
-	case !f.Status.BlocksMerge():
-		if f.Status == FindingStatusRebutted {
+	case f.Status == FindingStatusRebutted:
+		open := f
+		open.Status = FindingStatusOpen
+		switch standing := open.Standing(); standing {
+		case StandingBlocking, StandingCouldNotRead:
 			return StandingDismissed
+		default:
+			return standing
 		}
+	case !f.Status.BlocksMerge():
 		return StandingResolved
 	case f.SentinelKind != nil && *f.SentinelKind == SentinelKindCoverage && f.Severity == review.RiskLevelLow && !f.RubricBlocking:
 		return StandingSuggestion
