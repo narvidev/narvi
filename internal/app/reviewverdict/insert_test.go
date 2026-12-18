@@ -44,7 +44,7 @@ func TestInsert_RefusesBeforeTouchingTheStore(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := Insert(context.Background(), nil, nil, false, "acme/widgets", 7, tc.headSHA, pgtype.UUID{},
 				review.Verdict{Shippable: tc.shippable}, reviewpost.Digest{}, reviewtriage.DepthDeep, tc.counterReview, reviewpost.FactCheckDone, 0, reviewpost.SecondFactCheck{},
-				nil, nil, "", false, reviewverdict.Context{}, pgtype.UUID{}, reviewverdict.CounterReviewRecord{}, tc.header)
+				nil, nil, "", false, reviewverdict.Context{}, pgtype.UUID{}, reviewverdict.CounterReviewRecord{}, tc.header, "")
 			if err == nil || !strings.Contains(err.Error(), tc.wantRefusal) {
 				t.Fatalf("Insert() error = %v, want a refusal mentioning %q", err, tc.wantRefusal)
 			}

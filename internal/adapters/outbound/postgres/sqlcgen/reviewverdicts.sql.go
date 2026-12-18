@@ -76,7 +76,7 @@ func (q *Queries) GetLatestFloorReviewPath(ctx context.Context, arg GetLatestFlo
 }
 
 const getLatestNonShadowReviewVerdict = `-- name: GetLatestNonShadowReviewVerdict :one
-SELECT rv.id, rv.repo_full_name, rv.pr_number, rv.head_sha, rv.risk_level, rv.premise, rv.blast_radius, rv.files_changed, rv.tests_coverage, rv.docs_drift, rv.proposed_shippable, rv.shippable, rv.session_id, rv.created_at, rv.digest_summary, rv.digest_arch_decisions, rv.digest_stack_risks, rv.digest_unverified_limits, rv.digest_description_adequacy, rv.digest_adequacy_explanation, rv.digest_proposed_body, rv.review_path, rv.counter_review, rv.fact_check, rv.fact_check_killed, rv.digest_contested_points, rv.suppressed_in_shadow, rv.arch_decision_tags, rv.arch_decision_roots, rv.knowledge_mode, rv.knowledge_influenced, rv.base_ref, rv.base_sha, rv.ancestor_chain, rv.policy_version, rv.attempt_id, rv.additions_fact_check, rv.additions_fact_check_killed, rv.additions_check, rv.reported_risk_level, rv.counter_review_pin, rv.counter_reviewer_model, rv.why_line, rv.shippable_blockers FROM review_verdicts rv
+SELECT rv.id, rv.repo_full_name, rv.pr_number, rv.head_sha, rv.risk_level, rv.premise, rv.blast_radius, rv.files_changed, rv.tests_coverage, rv.docs_drift, rv.proposed_shippable, rv.shippable, rv.session_id, rv.created_at, rv.digest_summary, rv.digest_arch_decisions, rv.digest_stack_risks, rv.digest_unverified_limits, rv.digest_description_adequacy, rv.digest_adequacy_explanation, rv.digest_proposed_body, rv.review_path, rv.counter_review, rv.fact_check, rv.fact_check_killed, rv.digest_contested_points, rv.suppressed_in_shadow, rv.arch_decision_tags, rv.arch_decision_roots, rv.knowledge_mode, rv.knowledge_influenced, rv.base_ref, rv.base_sha, rv.ancestor_chain, rv.policy_version, rv.attempt_id, rv.additions_fact_check, rv.additions_fact_check_killed, rv.additions_check, rv.reported_risk_level, rv.counter_review_pin, rv.counter_reviewer_model, rv.why_line, rv.shippable_blockers, rv.kind FROM review_verdicts rv
 LEFT JOIN turns t ON t.id = rv.attempt_id
 WHERE rv.repo_full_name = $1 AND rv.pr_number = $2
     AND NOT rv.suppressed_in_shadow
@@ -160,12 +160,13 @@ func (q *Queries) GetLatestNonShadowReviewVerdict(ctx context.Context, arg GetLa
 		&i.CounterReviewerModel,
 		&i.WhyLine,
 		&i.ShippableBlockers,
+		&i.Kind,
 	)
 	return i, err
 }
 
 const getLatestReviewVerdict = `-- name: GetLatestReviewVerdict :one
-SELECT rv.id, rv.repo_full_name, rv.pr_number, rv.head_sha, rv.risk_level, rv.premise, rv.blast_radius, rv.files_changed, rv.tests_coverage, rv.docs_drift, rv.proposed_shippable, rv.shippable, rv.session_id, rv.created_at, rv.digest_summary, rv.digest_arch_decisions, rv.digest_stack_risks, rv.digest_unverified_limits, rv.digest_description_adequacy, rv.digest_adequacy_explanation, rv.digest_proposed_body, rv.review_path, rv.counter_review, rv.fact_check, rv.fact_check_killed, rv.digest_contested_points, rv.suppressed_in_shadow, rv.arch_decision_tags, rv.arch_decision_roots, rv.knowledge_mode, rv.knowledge_influenced, rv.base_ref, rv.base_sha, rv.ancestor_chain, rv.policy_version, rv.attempt_id, rv.additions_fact_check, rv.additions_fact_check_killed, rv.additions_check, rv.reported_risk_level, rv.counter_review_pin, rv.counter_reviewer_model, rv.why_line, rv.shippable_blockers FROM review_verdicts rv
+SELECT rv.id, rv.repo_full_name, rv.pr_number, rv.head_sha, rv.risk_level, rv.premise, rv.blast_radius, rv.files_changed, rv.tests_coverage, rv.docs_drift, rv.proposed_shippable, rv.shippable, rv.session_id, rv.created_at, rv.digest_summary, rv.digest_arch_decisions, rv.digest_stack_risks, rv.digest_unverified_limits, rv.digest_description_adequacy, rv.digest_adequacy_explanation, rv.digest_proposed_body, rv.review_path, rv.counter_review, rv.fact_check, rv.fact_check_killed, rv.digest_contested_points, rv.suppressed_in_shadow, rv.arch_decision_tags, rv.arch_decision_roots, rv.knowledge_mode, rv.knowledge_influenced, rv.base_ref, rv.base_sha, rv.ancestor_chain, rv.policy_version, rv.attempt_id, rv.additions_fact_check, rv.additions_fact_check_killed, rv.additions_check, rv.reported_risk_level, rv.counter_review_pin, rv.counter_reviewer_model, rv.why_line, rv.shippable_blockers, rv.kind FROM review_verdicts rv
 LEFT JOIN turns t ON t.id = rv.attempt_id
 WHERE rv.repo_full_name = $1 AND rv.pr_number = $2
 ORDER BY COALESCE(t.created_at, rv.created_at) DESC, rv.created_at DESC, rv.id DESC
@@ -290,6 +291,7 @@ func (q *Queries) GetLatestReviewVerdict(ctx context.Context, arg GetLatestRevie
 		&i.CounterReviewerModel,
 		&i.WhyLine,
 		&i.ShippableBlockers,
+		&i.Kind,
 	)
 	return i, err
 }
@@ -311,12 +313,14 @@ INSERT INTO review_verdicts (
     additions_fact_check, additions_fact_check_killed, additions_check,
     reported_risk_level,
     counter_review_pin, counter_reviewer_model,
-    why_line, shippable_blockers
+    why_line, shippable_blockers,
+    kind
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38,
     $39, $40,
-    $41, $42)
-RETURNING id, repo_full_name, pr_number, head_sha, risk_level, premise, blast_radius, files_changed, tests_coverage, docs_drift, proposed_shippable, shippable, session_id, created_at, digest_summary, digest_arch_decisions, digest_stack_risks, digest_unverified_limits, digest_description_adequacy, digest_adequacy_explanation, digest_proposed_body, review_path, counter_review, fact_check, fact_check_killed, digest_contested_points, suppressed_in_shadow, arch_decision_tags, arch_decision_roots, knowledge_mode, knowledge_influenced, base_ref, base_sha, ancestor_chain, policy_version, attempt_id, additions_fact_check, additions_fact_check_killed, additions_check, reported_risk_level, counter_review_pin, counter_reviewer_model, why_line, shippable_blockers
+    $41, $42,
+    $43)
+RETURNING id, repo_full_name, pr_number, head_sha, risk_level, premise, blast_radius, files_changed, tests_coverage, docs_drift, proposed_shippable, shippable, session_id, created_at, digest_summary, digest_arch_decisions, digest_stack_risks, digest_unverified_limits, digest_description_adequacy, digest_adequacy_explanation, digest_proposed_body, review_path, counter_review, fact_check, fact_check_killed, digest_contested_points, suppressed_in_shadow, arch_decision_tags, arch_decision_roots, knowledge_mode, knowledge_influenced, base_ref, base_sha, ancestor_chain, policy_version, attempt_id, additions_fact_check, additions_fact_check_killed, additions_check, reported_risk_level, counter_review_pin, counter_reviewer_model, why_line, shippable_blockers, kind
 `
 
 type InsertReviewVerdictParams struct {
@@ -362,6 +366,7 @@ type InsertReviewVerdictParams struct {
 	CounterReviewerModel      *string     `json:"counter_reviewer_model"`
 	WhyLine                   *string     `json:"why_line"`
 	ShippableBlockers         []byte      `json:"shippable_blockers"`
+	Kind                      *string     `json:"kind"`
 }
 
 // Queries backing ReviewVerdictStore (§21.1) -- see
@@ -462,6 +467,11 @@ type InsertReviewVerdictParams struct {
 // that one assessment by the caller (internal/app/reviewverdict's Insert);
 // NULL, "not recorded", on a row written without them. Display data: no
 // gate reads them.
+//
+// kind (§21.5, §21.1b, migrations/000207_review_verdict_findings.up.sql) is
+// the verdict's kind, reviewverdict.KindOf of the turn the verdict is
+// attributed to: whole, narrowed, delta or unknown. NULL, "recorded before
+// the column", on a row written without it. No gate reads it yet.
 func (q *Queries) InsertReviewVerdict(ctx context.Context, arg InsertReviewVerdictParams) (ReviewVerdict, error) {
 	row := q.db.QueryRow(ctx, insertReviewVerdict,
 		arg.RepoFullName,
@@ -506,6 +516,7 @@ func (q *Queries) InsertReviewVerdict(ctx context.Context, arg InsertReviewVerdi
 		arg.CounterReviewerModel,
 		arg.WhyLine,
 		arg.ShippableBlockers,
+		arg.Kind,
 	)
 	var i ReviewVerdict
 	err := row.Scan(
@@ -553,12 +564,13 @@ func (q *Queries) InsertReviewVerdict(ctx context.Context, arg InsertReviewVerdi
 		&i.CounterReviewerModel,
 		&i.WhyLine,
 		&i.ShippableBlockers,
+		&i.Kind,
 	)
 	return i, err
 }
 
 const listGatedArchDecisions = `-- name: ListGatedArchDecisions :many
-SELECT rv.id, rv.repo_full_name, rv.pr_number, rv.head_sha, rv.risk_level, rv.premise, rv.blast_radius, rv.files_changed, rv.tests_coverage, rv.docs_drift, rv.proposed_shippable, rv.shippable, rv.session_id, rv.created_at, rv.digest_summary, rv.digest_arch_decisions, rv.digest_stack_risks, rv.digest_unverified_limits, rv.digest_description_adequacy, rv.digest_adequacy_explanation, rv.digest_proposed_body, rv.review_path, rv.counter_review, rv.fact_check, rv.fact_check_killed, rv.digest_contested_points, rv.suppressed_in_shadow, rv.arch_decision_tags, rv.arch_decision_roots, rv.knowledge_mode, rv.knowledge_influenced, rv.base_ref, rv.base_sha, rv.ancestor_chain, rv.policy_version, rv.attempt_id, rv.additions_fact_check, rv.additions_fact_check_killed, rv.additions_check, rv.reported_risk_level, rv.counter_review_pin, rv.counter_reviewer_model, rv.why_line, rv.shippable_blockers FROM review_verdicts rv
+SELECT rv.id, rv.repo_full_name, rv.pr_number, rv.head_sha, rv.risk_level, rv.premise, rv.blast_radius, rv.files_changed, rv.tests_coverage, rv.docs_drift, rv.proposed_shippable, rv.shippable, rv.session_id, rv.created_at, rv.digest_summary, rv.digest_arch_decisions, rv.digest_stack_risks, rv.digest_unverified_limits, rv.digest_description_adequacy, rv.digest_adequacy_explanation, rv.digest_proposed_body, rv.review_path, rv.counter_review, rv.fact_check, rv.fact_check_killed, rv.digest_contested_points, rv.suppressed_in_shadow, rv.arch_decision_tags, rv.arch_decision_roots, rv.knowledge_mode, rv.knowledge_influenced, rv.base_ref, rv.base_sha, rv.ancestor_chain, rv.policy_version, rv.attempt_id, rv.additions_fact_check, rv.additions_fact_check_killed, rv.additions_check, rv.reported_risk_level, rv.counter_review_pin, rv.counter_reviewer_model, rv.why_line, rv.shippable_blockers, rv.kind FROM review_verdicts rv
 WHERE rv.repo_full_name = $1
     AND rv.pr_number <> $2
     AND rv.digest_arch_decisions IS NOT NULL
@@ -703,6 +715,7 @@ func (q *Queries) ListGatedArchDecisions(ctx context.Context, arg ListGatedArchD
 			&i.CounterReviewerModel,
 			&i.WhyLine,
 			&i.ShippableBlockers,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}
@@ -715,8 +728,8 @@ func (q *Queries) ListGatedArchDecisions(ctx context.Context, arg ListGatedArchD
 }
 
 const listLatestAutoApprovedInRepo = `-- name: ListLatestAutoApprovedInRepo :many
-SELECT id, repo_full_name, pr_number, head_sha, risk_level, premise, blast_radius, files_changed, tests_coverage, docs_drift, proposed_shippable, shippable, session_id, created_at, digest_summary, digest_arch_decisions, digest_stack_risks, digest_unverified_limits, digest_description_adequacy, digest_adequacy_explanation, digest_proposed_body, review_path, counter_review, fact_check, fact_check_killed, digest_contested_points, suppressed_in_shadow, arch_decision_tags, arch_decision_roots, knowledge_mode, knowledge_influenced, base_ref, base_sha, ancestor_chain, policy_version, attempt_id, additions_fact_check, additions_fact_check_killed, additions_check, reported_risk_level, counter_review_pin, counter_reviewer_model, why_line, shippable_blockers FROM (
-    SELECT DISTINCT ON (rv.repo_full_name, rv.pr_number) rv.id, rv.repo_full_name, rv.pr_number, rv.head_sha, rv.risk_level, rv.premise, rv.blast_radius, rv.files_changed, rv.tests_coverage, rv.docs_drift, rv.proposed_shippable, rv.shippable, rv.session_id, rv.created_at, rv.digest_summary, rv.digest_arch_decisions, rv.digest_stack_risks, rv.digest_unverified_limits, rv.digest_description_adequacy, rv.digest_adequacy_explanation, rv.digest_proposed_body, rv.review_path, rv.counter_review, rv.fact_check, rv.fact_check_killed, rv.digest_contested_points, rv.suppressed_in_shadow, rv.arch_decision_tags, rv.arch_decision_roots, rv.knowledge_mode, rv.knowledge_influenced, rv.base_ref, rv.base_sha, rv.ancestor_chain, rv.policy_version, rv.attempt_id, rv.additions_fact_check, rv.additions_fact_check_killed, rv.additions_check, rv.reported_risk_level, rv.counter_review_pin, rv.counter_reviewer_model, rv.why_line, rv.shippable_blockers
+SELECT id, repo_full_name, pr_number, head_sha, risk_level, premise, blast_radius, files_changed, tests_coverage, docs_drift, proposed_shippable, shippable, session_id, created_at, digest_summary, digest_arch_decisions, digest_stack_risks, digest_unverified_limits, digest_description_adequacy, digest_adequacy_explanation, digest_proposed_body, review_path, counter_review, fact_check, fact_check_killed, digest_contested_points, suppressed_in_shadow, arch_decision_tags, arch_decision_roots, knowledge_mode, knowledge_influenced, base_ref, base_sha, ancestor_chain, policy_version, attempt_id, additions_fact_check, additions_fact_check_killed, additions_check, reported_risk_level, counter_review_pin, counter_reviewer_model, why_line, shippable_blockers, kind FROM (
+    SELECT DISTINCT ON (rv.repo_full_name, rv.pr_number) rv.id, rv.repo_full_name, rv.pr_number, rv.head_sha, rv.risk_level, rv.premise, rv.blast_radius, rv.files_changed, rv.tests_coverage, rv.docs_drift, rv.proposed_shippable, rv.shippable, rv.session_id, rv.created_at, rv.digest_summary, rv.digest_arch_decisions, rv.digest_stack_risks, rv.digest_unverified_limits, rv.digest_description_adequacy, rv.digest_adequacy_explanation, rv.digest_proposed_body, rv.review_path, rv.counter_review, rv.fact_check, rv.fact_check_killed, rv.digest_contested_points, rv.suppressed_in_shadow, rv.arch_decision_tags, rv.arch_decision_roots, rv.knowledge_mode, rv.knowledge_influenced, rv.base_ref, rv.base_sha, rv.ancestor_chain, rv.policy_version, rv.attempt_id, rv.additions_fact_check, rv.additions_fact_check_killed, rv.additions_check, rv.reported_risk_level, rv.counter_review_pin, rv.counter_reviewer_model, rv.why_line, rv.shippable_blockers, rv.kind
     FROM review_verdicts rv
     LEFT JOIN turns t ON t.id = rv.attempt_id
     WHERE rv.repo_full_name = $1 AND rv.created_at > $2
@@ -848,6 +861,7 @@ func (q *Queries) ListLatestAutoApprovedInRepo(ctx context.Context, arg ListLate
 			&i.CounterReviewerModel,
 			&i.WhyLine,
 			&i.ShippableBlockers,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}
@@ -860,7 +874,7 @@ func (q *Queries) ListLatestAutoApprovedInRepo(ctx context.Context, arg ListLate
 }
 
 const listNonShadowReviewVerdictsInWindow = `-- name: ListNonShadowReviewVerdictsInWindow :many
-SELECT rv.id, rv.repo_full_name, rv.pr_number, rv.head_sha, rv.risk_level, rv.premise, rv.blast_radius, rv.files_changed, rv.tests_coverage, rv.docs_drift, rv.proposed_shippable, rv.shippable, rv.session_id, rv.created_at, rv.digest_summary, rv.digest_arch_decisions, rv.digest_stack_risks, rv.digest_unverified_limits, rv.digest_description_adequacy, rv.digest_adequacy_explanation, rv.digest_proposed_body, rv.review_path, rv.counter_review, rv.fact_check, rv.fact_check_killed, rv.digest_contested_points, rv.suppressed_in_shadow, rv.arch_decision_tags, rv.arch_decision_roots, rv.knowledge_mode, rv.knowledge_influenced, rv.base_ref, rv.base_sha, rv.ancestor_chain, rv.policy_version, rv.attempt_id, rv.additions_fact_check, rv.additions_fact_check_killed, rv.additions_check, rv.reported_risk_level, rv.counter_review_pin, rv.counter_reviewer_model, rv.why_line, rv.shippable_blockers FROM review_verdicts rv
+SELECT rv.id, rv.repo_full_name, rv.pr_number, rv.head_sha, rv.risk_level, rv.premise, rv.blast_radius, rv.files_changed, rv.tests_coverage, rv.docs_drift, rv.proposed_shippable, rv.shippable, rv.session_id, rv.created_at, rv.digest_summary, rv.digest_arch_decisions, rv.digest_stack_risks, rv.digest_unverified_limits, rv.digest_description_adequacy, rv.digest_adequacy_explanation, rv.digest_proposed_body, rv.review_path, rv.counter_review, rv.fact_check, rv.fact_check_killed, rv.digest_contested_points, rv.suppressed_in_shadow, rv.arch_decision_tags, rv.arch_decision_roots, rv.knowledge_mode, rv.knowledge_influenced, rv.base_ref, rv.base_sha, rv.ancestor_chain, rv.policy_version, rv.attempt_id, rv.additions_fact_check, rv.additions_fact_check_killed, rv.additions_check, rv.reported_risk_level, rv.counter_review_pin, rv.counter_reviewer_model, rv.why_line, rv.shippable_blockers, rv.kind FROM review_verdicts rv
 WHERE rv.repo_full_name = $1 AND rv.created_at > $2
     AND NOT rv.suppressed_in_shadow
     AND rv.created_at > COALESCE(
@@ -943,6 +957,7 @@ func (q *Queries) ListNonShadowReviewVerdictsInWindow(ctx context.Context, arg L
 			&i.CounterReviewerModel,
 			&i.WhyLine,
 			&i.ShippableBlockers,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}
@@ -955,7 +970,7 @@ func (q *Queries) ListNonShadowReviewVerdictsInWindow(ctx context.Context, arg L
 }
 
 const listRecentArchDecisions = `-- name: ListRecentArchDecisions :many
-SELECT rv.id, rv.repo_full_name, rv.pr_number, rv.head_sha, rv.risk_level, rv.premise, rv.blast_radius, rv.files_changed, rv.tests_coverage, rv.docs_drift, rv.proposed_shippable, rv.shippable, rv.session_id, rv.created_at, rv.digest_summary, rv.digest_arch_decisions, rv.digest_stack_risks, rv.digest_unverified_limits, rv.digest_description_adequacy, rv.digest_adequacy_explanation, rv.digest_proposed_body, rv.review_path, rv.counter_review, rv.fact_check, rv.fact_check_killed, rv.digest_contested_points, rv.suppressed_in_shadow, rv.arch_decision_tags, rv.arch_decision_roots, rv.knowledge_mode, rv.knowledge_influenced, rv.base_ref, rv.base_sha, rv.ancestor_chain, rv.policy_version, rv.attempt_id, rv.additions_fact_check, rv.additions_fact_check_killed, rv.additions_check, rv.reported_risk_level, rv.counter_review_pin, rv.counter_reviewer_model, rv.why_line, rv.shippable_blockers FROM review_verdicts rv
+SELECT rv.id, rv.repo_full_name, rv.pr_number, rv.head_sha, rv.risk_level, rv.premise, rv.blast_radius, rv.files_changed, rv.tests_coverage, rv.docs_drift, rv.proposed_shippable, rv.shippable, rv.session_id, rv.created_at, rv.digest_summary, rv.digest_arch_decisions, rv.digest_stack_risks, rv.digest_unverified_limits, rv.digest_description_adequacy, rv.digest_adequacy_explanation, rv.digest_proposed_body, rv.review_path, rv.counter_review, rv.fact_check, rv.fact_check_killed, rv.digest_contested_points, rv.suppressed_in_shadow, rv.arch_decision_tags, rv.arch_decision_roots, rv.knowledge_mode, rv.knowledge_influenced, rv.base_ref, rv.base_sha, rv.ancestor_chain, rv.policy_version, rv.attempt_id, rv.additions_fact_check, rv.additions_fact_check_killed, rv.additions_check, rv.reported_risk_level, rv.counter_review_pin, rv.counter_reviewer_model, rv.why_line, rv.shippable_blockers, rv.kind FROM review_verdicts rv
 WHERE rv.repo_full_name = $1
     AND rv.pr_number <> $2
     AND rv.digest_arch_decisions IS NOT NULL
@@ -1053,6 +1068,7 @@ func (q *Queries) ListRecentArchDecisions(ctx context.Context, arg ListRecentArc
 			&i.CounterReviewerModel,
 			&i.WhyLine,
 			&i.ShippableBlockers,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}
@@ -1065,7 +1081,7 @@ func (q *Queries) ListRecentArchDecisions(ctx context.Context, arg ListRecentArc
 }
 
 const listReviewVerdictsForPR = `-- name: ListReviewVerdictsForPR :many
-SELECT id, repo_full_name, pr_number, head_sha, risk_level, premise, blast_radius, files_changed, tests_coverage, docs_drift, proposed_shippable, shippable, session_id, created_at, digest_summary, digest_arch_decisions, digest_stack_risks, digest_unverified_limits, digest_description_adequacy, digest_adequacy_explanation, digest_proposed_body, review_path, counter_review, fact_check, fact_check_killed, digest_contested_points, suppressed_in_shadow, arch_decision_tags, arch_decision_roots, knowledge_mode, knowledge_influenced, base_ref, base_sha, ancestor_chain, policy_version, attempt_id, additions_fact_check, additions_fact_check_killed, additions_check, reported_risk_level, counter_review_pin, counter_reviewer_model, why_line, shippable_blockers FROM review_verdicts
+SELECT id, repo_full_name, pr_number, head_sha, risk_level, premise, blast_radius, files_changed, tests_coverage, docs_drift, proposed_shippable, shippable, session_id, created_at, digest_summary, digest_arch_decisions, digest_stack_risks, digest_unverified_limits, digest_description_adequacy, digest_adequacy_explanation, digest_proposed_body, review_path, counter_review, fact_check, fact_check_killed, digest_contested_points, suppressed_in_shadow, arch_decision_tags, arch_decision_roots, knowledge_mode, knowledge_influenced, base_ref, base_sha, ancestor_chain, policy_version, attempt_id, additions_fact_check, additions_fact_check_killed, additions_check, reported_risk_level, counter_review_pin, counter_reviewer_model, why_line, shippable_blockers, kind FROM review_verdicts
 WHERE repo_full_name = $1 AND pr_number = $2
 ORDER BY created_at DESC
 LIMIT $3
@@ -1137,6 +1153,7 @@ func (q *Queries) ListReviewVerdictsForPR(ctx context.Context, arg ListReviewVer
 			&i.CounterReviewerModel,
 			&i.WhyLine,
 			&i.ShippableBlockers,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}
@@ -1149,7 +1166,7 @@ func (q *Queries) ListReviewVerdictsForPR(ctx context.Context, arg ListReviewVer
 }
 
 const listReviewVerdictsInWindow = `-- name: ListReviewVerdictsInWindow :many
-SELECT id, repo_full_name, pr_number, head_sha, risk_level, premise, blast_radius, files_changed, tests_coverage, docs_drift, proposed_shippable, shippable, session_id, created_at, digest_summary, digest_arch_decisions, digest_stack_risks, digest_unverified_limits, digest_description_adequacy, digest_adequacy_explanation, digest_proposed_body, review_path, counter_review, fact_check, fact_check_killed, digest_contested_points, suppressed_in_shadow, arch_decision_tags, arch_decision_roots, knowledge_mode, knowledge_influenced, base_ref, base_sha, ancestor_chain, policy_version, attempt_id, additions_fact_check, additions_fact_check_killed, additions_check, reported_risk_level, counter_review_pin, counter_reviewer_model, why_line, shippable_blockers FROM review_verdicts
+SELECT id, repo_full_name, pr_number, head_sha, risk_level, premise, blast_radius, files_changed, tests_coverage, docs_drift, proposed_shippable, shippable, session_id, created_at, digest_summary, digest_arch_decisions, digest_stack_risks, digest_unverified_limits, digest_description_adequacy, digest_adequacy_explanation, digest_proposed_body, review_path, counter_review, fact_check, fact_check_killed, digest_contested_points, suppressed_in_shadow, arch_decision_tags, arch_decision_roots, knowledge_mode, knowledge_influenced, base_ref, base_sha, ancestor_chain, policy_version, attempt_id, additions_fact_check, additions_fact_check_killed, additions_check, reported_risk_level, counter_review_pin, counter_reviewer_model, why_line, shippable_blockers, kind FROM review_verdicts
 WHERE repo_full_name = $1 AND created_at > $2
 ORDER BY created_at ASC
 LIMIT $3
@@ -1223,6 +1240,7 @@ func (q *Queries) ListReviewVerdictsInWindow(ctx context.Context, arg ListReview
 			&i.CounterReviewerModel,
 			&i.WhyLine,
 			&i.ShippableBlockers,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}

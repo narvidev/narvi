@@ -2400,6 +2400,7 @@ type ReviewVerdict struct {
 	CounterReviewerModel      *string            `json:"counter_reviewer_model"`
 	WhyLine                   *string            `json:"why_line"`
 	ShippableBlockers         []byte             `json:"shippable_blockers"`
+	Kind                      *string            `json:"kind"`
 }
 
 type ReviewVerdictAcceptance struct {
@@ -2420,6 +2421,18 @@ type ReviewVerdictAcceptance struct {
 	RevokedAt        pgtype.Timestamptz `json:"revoked_at"`
 	RevokedBy        pgtype.UUID        `json:"revoked_by"`
 	RevocationReason *string            `json:"revocation_reason"`
+}
+
+type ReviewVerdictFinding struct {
+	VerdictID        pgtype.UUID `json:"verdict_id"`
+	IdentityHash     string      `json:"identity_hash"`
+	Presence         string      `json:"presence"`
+	Severity         string      `json:"severity"`
+	Status           *string     `json:"status"`
+	Standing         *string     `json:"standing"`
+	Source           *string     `json:"source"`
+	AdditionCheck    *string     `json:"addition_check"`
+	FirstPublication bool        `json:"first_publication"`
 }
 
 type Sandbox struct {

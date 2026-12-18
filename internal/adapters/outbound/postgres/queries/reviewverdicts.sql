@@ -98,6 +98,11 @@
 -- that one assessment by the caller (internal/app/reviewverdict's Insert);
 -- NULL, "not recorded", on a row written without them. Display data: no
 -- gate reads them.
+--
+-- kind (§21.5, §21.1b, migrations/000207_review_verdict_findings.up.sql) is
+-- the verdict's kind, reviewverdict.KindOf of the turn the verdict is
+-- attributed to: whole, narrowed, delta or unknown. NULL, "recorded before
+-- the column", on a row written without it. No gate reads it yet.
 INSERT INTO review_verdicts (
     repo_full_name, pr_number, head_sha,
     risk_level, premise, blast_radius, files_changed, tests_coverage, docs_drift,
@@ -113,11 +118,13 @@ INSERT INTO review_verdicts (
     additions_fact_check, additions_fact_check_killed, additions_check,
     reported_risk_level,
     counter_review_pin, counter_reviewer_model,
-    why_line, shippable_blockers
+    why_line, shippable_blockers,
+    kind
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, sqlc.narg('reported_risk_level'),
     sqlc.narg('counter_review_pin'), sqlc.narg('counter_reviewer_model'),
-    sqlc.narg('why_line'), sqlc.narg('shippable_blockers'))
+    sqlc.narg('why_line'), sqlc.narg('shippable_blockers'),
+    sqlc.narg('kind'))
 RETURNING *;
 
 -- name: LockReviewVerdictPullRequest :exec

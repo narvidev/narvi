@@ -135,7 +135,7 @@ func seedArchDecisionVerdict(ctx context.Context, t *testing.T, pool *pgxpool.Po
 		AdequacyExplanation: "matches the diff",
 		ArchDecisions:       []reviewpost.ArchDecision{decision},
 	}
-	if _, err := appreviewverdict.Insert(ctx, narvipg.NewReviewVerdictStore(pool), narvipg.NewRepoSettingsStore(pool), false, repoFullName, prNumber, "sha-prior-verdict", pgtype.UUID{}, verdict, digest, domainreviewtriage.DepthDeep, review.CounterReviewDone, reviewpost.FactCheckDone, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, reviewverdict.Context{}, pgtype.UUID{}, reviewverdict.CounterReviewRecord{}, appreviewverdict.Header{}); err != nil {
+	if _, err := appreviewverdict.Insert(ctx, narvipg.NewReviewVerdictStore(pool), narvipg.NewRepoSettingsStore(pool), false, repoFullName, prNumber, "sha-prior-verdict", pgtype.UUID{}, verdict, digest, domainreviewtriage.DepthDeep, review.CounterReviewDone, reviewpost.FactCheckDone, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, reviewverdict.Context{}, pgtype.UUID{}, reviewverdict.CounterReviewRecord{}, appreviewverdict.Header{}, ""); err != nil {
 		t.Fatalf("seed prior verdict with an architecture decision: %v", err)
 	}
 }

@@ -78,6 +78,11 @@
 -- could_not_read_kind and could_not_read_reference (§26.1, migrations/
 -- 000205) follow the latest publication, like severity: both set when it
 -- named what the reviewer could not read, both NULL when it named nothing.
+--
+-- inserted (§21.5, migrations/000207) is true exactly when this call created
+-- the row, the "(xmax = 0) AS inserted" idiom of
+-- queries/automationinvocations.sql: the verdict endpoint records it as the
+-- finding's first publication in its history (review_verdict_findings).
 INSERT INTO review_findings (
     repo_full_name, pr_number, identity_hash, sentinel_kind, severity,
     file_path, line, description, suggested_fix,
@@ -104,7 +109,7 @@ DO UPDATE SET last_seen_at = now(),
     rubric_blocking = review_findings.rubric_blocking OR EXCLUDED.rubric_blocking,
     could_not_read_kind = EXCLUDED.could_not_read_kind,
     could_not_read_reference = EXCLUDED.could_not_read_reference
-RETURNING *;
+RETURNING sqlc.embed(review_findings), (xmax = 0)::bool AS inserted;
 
 -- name: GetReviewFinding :one
 -- Looked up by the rebut/apply-suggestion endpoints (identityHash comes
