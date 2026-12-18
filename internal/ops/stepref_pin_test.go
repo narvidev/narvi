@@ -77,6 +77,7 @@ var stepRefPins = []stepRefPin{
 	{"docs/DECISIONS.md", "317", "the sessions list carries each session's activity"},
 	{"docs/DECISIONS.md", "318", "the sessions list drawn with each session's activity (shipped)"},
 	{"docs/DECISIONS.md", "319", "every row of the sessions list shows its session's activity"},
+	{"docs/DECISIONS.md", "320", "telemetry an operator can act on: every instrument read, every sensitive write audited, every stall and failure share counted"},
 	{"docs/DECISIONS.md", "107", "mode A: arch-decisions block, mode buffer, write hygiene"},
 	{"docs/DECISIONS.md", "57", "RWX provider + previews"},
 	{"docs/DECISIONS.md", "43", "warm boot: dependency-work reduction (3 PRs — (a)+(b)+(c) all shipped)"},
