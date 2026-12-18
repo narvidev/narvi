@@ -112,6 +112,7 @@ describe('unmetCriterionLabel -- a short label per criterion and kind', () => {
     ['authorship unread', entry('platform_authored', 'unread', 'r'), 'authorship not read'],
     ['open findings uncounted', entry('open_findings', 'unread', 'r'), 'open findings not counted'],
     ['findings a person decides', entry('could_not_read_findings', 'needs_person', 'r'), 'findings for a person'],
+    ['dismissed findings', entry('dismissed_findings', 'needs_person', 'r'), 'dismissed findings'],
     ['needs-human label', entry('needs_human_label', 'needs_person', 'r'), 'needs-human label'],
     ['verdict not current', entry('verdict_current', 'review', 'r'), 'verdict not current'],
     ['verdict freshness unread', entry('verdict_current', 'unread', 'r'), 'verdict freshness not read'],
@@ -141,6 +142,14 @@ describe('unmetCriterionLabel -- a short label per criterion and kind', () => {
     expect(unmetCriterionLabel(forPerson, { couldNotReadFindings: 1 })).toBe('1 finding for a person')
     expect(unmetCriterionLabel(forPerson, { couldNotReadFindings: 2 })).toBe('2 findings for a person')
     expect(unmetCriterionLabel(forPerson, { couldNotReadFindings: null })).toBe('findings for a person')
+  })
+
+  it('counts the dismissed findings a person names from the row', () => {
+    const dismissed = entry('dismissed_findings', 'needs_person', 'r')
+    const finding = (identityHash: string) => ({ identityHash, filePath: 'a.go', description: 'd', rebuttalText: null, rebuttedBy: null, rebuttedByName: null })
+    expect(unmetCriterionLabel(dismissed, { dismissedFindings: [finding('h1')] })).toBe('1 dismissed finding')
+    expect(unmetCriterionLabel(dismissed, { dismissedFindings: [finding('h1'), finding('h2')] })).toBe('2 dismissed findings')
+    expect(unmetCriterionLabel(dismissed, { dismissedFindings: null })).toBe('dismissed findings')
   })
 
   it('counts open findings as the gate does: the findings and the unverified additions', () => {
