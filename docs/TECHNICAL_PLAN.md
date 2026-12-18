@@ -12664,9 +12664,10 @@ and offers an administrator the form and the row actions the server accepts in e
 session's composer offers the active ones, marked "added in Settings", at their kept efforts, never
 an OpenCode session's; the automation form offers a model beside its runtime, and a held
 automation's Health and its decision-inbox row name the model and why. **Not checked**: the
-provider's own billed cost. None of the three providers reports one to pi-ai 1.8.0, which reads one
-only from a provider Narvi delivers no key for, and `StepFinish` has no field for it, so the probe
-records none; comparing it with the computed cost is filed for the day such a provider is added.
+provider's own billed cost. None of the three providers reports one to the pinned pi-ai (1.8.0, then
+1.10.0), which reads one only from a provider Narvi delivers no key for, and `StepFinish` has no
+field for it, so the probe records none; comparing it with the computed cost is filed for the day
+such a provider is added.
 **Known limits**: activation is proven on the probe repository's deployment credential, and a
 session in another repository may resolve another; an id the provider resolves as an alias of
 another model runs at the row's prices, undetected; base prices undercount a model priced higher
