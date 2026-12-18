@@ -87,6 +87,33 @@ describe('the demo status route, in session.DeriveActivity\'s precedence', () =>
   })
 })
 
+describe("the demo's live session queues a real turn, which a stop cancels", () => {
+  it('lists its first turn pending before the script dispatches it', async () => {
+    const harness = open('member', true)
+    await harness.scheduler.advance(500)
+    const turns = (await endpoints.listSessionTurns(SESSION_IDS.live)).turns
+    expect(turns.map((t) => t.status)).toEqual(['pending'])
+    expect((await endpoints.getSessionActivity(SESSION_IDS.live)).pendingTurns).toBe(1)
+  })
+
+  // MUTATION TEST: leave a stopped pending turn pending and re-run -- the status reads queued, or no turn yet.
+  it('a stop while it is queued cancels that turn, and the next status says it was stopped', async () => {
+    const harness = open('member', true)
+    await harness.scheduler.advance(500)
+    const answer = await endpoints.stopSession(SESSION_IDS.live)
+    expect(answer.openTurns).toBe(1)
+    const status = await endpoints.getSessionActivity(SESSION_IDS.live)
+    expect(status.activity).toBe('finished')
+    expect(status.lastRun).toMatchObject({ outcome: 'cancelled', failureReason: 'cancelled' })
+    expect((await endpoints.getSessionResult(SESSION_IDS.live)).lastRun).toMatchObject({ outcome: 'cancelled' })
+    // The script it would have run applies nothing.
+    await harness.scheduler.advance(60_000)
+    await settle()
+    expect((await endpoints.getSessionActivity(SESSION_IDS.live)).activity).toBe('finished')
+    expect((await endpoints.listSessionTurns(SESSION_IDS.live)).turns.map((t) => t.status)).toEqual(['cancelled'])
+  })
+})
+
 describe('the demo session read names its creator', () => {
   it('names the member who started the session, by the members table', async () => {
     open('viewer')

@@ -19,6 +19,9 @@ import { DecisionInboxRow } from '../DecisionInboxView'
 import { RESUME_EXPLANATION, Timeline } from '../Timeline'
 import { buildTimelineModel } from '../timelineModel'
 
+// The reader may resume (sessionRights.ts's prompt): the card offers Resume.
+const RESUME_OFFERED = { allowed: true, who: null }
+
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof ReactRouter>()
   const { createElement } = await import('react')
@@ -49,7 +52,7 @@ describe('the failed turn card -- what Resume does, for every reason', () => {
     ['failed', null],
     ['cancelled', 'cancelled'],
   ] as const)('a %s turn (reason %s) says Resume runs on the sandbox while it can take the turn, never a fresh one', (outcome, reason) => {
-    const html = render(<Timeline sessionId="s1" turns={buildTimelineModel(endedTurn(outcome, reason)).turns} />)
+    const html = render(<Timeline sessionId="s1" turns={buildTimelineModel(endedTurn(outcome, reason)).turns} resume={RESUME_OFFERED} />)
     expect(html).toContain('Resume turn')
     expect(html).toContain(escaped(RESUME_EXPLANATION))
     expect(html).not.toContain('fresh sandbox')

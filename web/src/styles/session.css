@@ -622,6 +622,11 @@
   color: var(--muted);
   font-size: var(--text-body);
 }
+/* who may resume, to a reader the card offers no Resume (§13.3) */
+.failcard .fc-who {
+  font-size: var(--text-label);
+  color: var(--muted);
+}
 .reason {
   font-family: var(--mono);
   font-size: var(--text-label);

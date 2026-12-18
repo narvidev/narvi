@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type * as ReactRouter from '@tanstack/react-router'
 
 import { StatePanelView } from '../StatePanel'
-import { derivePanel, NO_RECENT_EVENT_MS, segText, STOP_CONFIRM_TEXT, STOP_CONFIRM_TITLE, type PanelInput, type PanelModel } from '../statePanelModel'
+import { derivePanel, lastProgressEvent, NO_RECENT_EVENT_MS, segText, STOP_CONFIRM_TEXT, STOP_CONFIRM_TITLE, type PanelInput, type PanelModel } from '../statePanelModel'
 import type { PanelActionsState, StopSessionState } from '../useSessionActions'
 import { RESUME_EXPLANATION } from '../Timeline'
 import { ABSENT_REVIEW, activity, NOW, outcome, panelInput, pullRequest, READERS, REVIEWED } from './fixtures/statePanel'
@@ -457,5 +457,43 @@ describe('a refusal shows with the server\'s text (403, 409)', () => {
     const refused = { ...IDLE_STOP, refusal: 'Refused: not authorized to perform this action', askedAt: 'panel' as const }
     expect(text(model, { stop: refused })).toContain('Refused: not authorized to perform this action')
     expect(text(model, { stop: { ...refused, askedAt: 'rail' } })).not.toContain('Refused')
+  })
+})
+
+describe('values this view does not know', () => {
+  // MUTATION TEST: let an unknown awaiting.kind fall into the escalation and
+  // re-run -- it offers Reply.
+  it('an awaiting.kind it does not know is neutral, with no action', () => {
+    const status = answered({ activity: 'awaiting_approval', awaiting: { kind: 'question' as never, id: 'q1', since: '2026-12-18T14:12:00Z' } })
+    for (const reader of Object.values(READERS)) {
+      const model = derivePanel(panelInput(status, { reader }))
+      expect(model.key).toBe('awaiting_unknown')
+      expect(model.tone).toBe('neutral')
+      expect(model.actions).toEqual([])
+    }
+  })
+
+  // MUTATION TEST: read an unknown outcome as failed and re-run -- it reads Failed and offers Resume.
+  it('a lastRun.outcome it does not know is never read as failed', () => {
+    const model = derivePanel(panelInput(answered({ activity: 'finished', lastRun: { turnId: 't3', outcome: 'abandoned' as never, failureReason: null, finishedAt: null } })))
+    expect(model.key).toBe('unknown_outcome')
+    expect(model.tone).toBe('neutral')
+    expect(model.overline).not.toBe('Failed')
+    expect(model.actions).toEqual([])
+  })
+})
+
+describe('a heartbeat is not progress (a default, docs/DECISIONS.md)', () => {
+  const env = (id: number, type: string, at: string) => ({ id, type, payload: {}, createdAt: at })
+  it('names the latest event that is not a heartbeat', () => {
+    expect(lastProgressEvent([env(1, 'tool_call', '2026-12-18T14:30:00Z'), env(2, 'heartbeat', '2026-12-18T14:30:30Z'), env(3, 'heartbeat', '2026-12-18T14:31:00Z')])).toEqual({ type: 'tool_call', at: '2026-12-18T14:30:00Z' })
+    expect(lastProgressEvent([env(1, 'heartbeat', '2026-12-18T14:30:30Z')])).toBeNull()
+    expect(lastProgressEvent([env(1, 'heartbeat', '2026-12-18T14:30:30Z'), env(2, 'token', '2026-12-18T14:31:00Z')])).toEqual({ type: 'token', at: '2026-12-18T14:31:00Z' })
+  })
+
+  it('a queued turn with no progress says no progress came, never that the sandbox reported nothing', () => {
+    const next = segText(derivePanel(everyState(READERS.creator).queuedQuiet).next)
+    expect(next).toBe('No progress has come since: the log alone does not say whether the turn will start.')
+    expect(next).not.toContain('reported nothing')
   })
 })

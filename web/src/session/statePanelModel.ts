@@ -15,7 +15,7 @@ import { formatUsd } from './money'
 import type { BootPhase } from './sandboxRail'
 import { whoMayLine, whoMayStopLine, type Reader, type ReviewSessionKnowledge, type SessionRights } from './sessionRights'
 import type { StatusChip, StatusTone } from './sessionStatus'
-import { RESUME_EXPLANATION } from './Timeline'
+import { RESUME_EXPLANATION } from './resume'
 
 /**
  * NO_RECENT_EVENT_MS: after this long with no event while a turn is open,
@@ -75,6 +75,7 @@ export type PanelStateKey =
   | 'stopped'
   | 'no_run'
   | 'unknown_activity'
+  | 'unknown_outcome'
 
 export interface PanelModel {
   key: PanelStateKey
@@ -174,7 +175,6 @@ const EVENT_WORDS: Record<string, string> = {
   step_start: 'a step starting',
   step_finish: 'a step ending',
   boot_progress: 'a boot phase',
-  heartbeat: "the sandbox's heartbeat",
   ready: 'the agent connecting',
   sandbox_status: "the sandbox's status",
   sub_task_start: 'a sub-task starting',
@@ -343,7 +343,7 @@ export function derivePanel(input: PanelInput): PanelModel {
           overline: 'No recent event',
           fact: since === null ? [`${queuedName} is queued, no event since`] : [`${queuedName} queued `, { nw: ago(since) }, ' ago, no event since'],
           when,
-          next: ['The sandbox has reported nothing since: the log alone does not say whether it will start.'],
+          next: ['No progress has come since: the log alone does not say whether the turn will start.'],
           who: stopWho,
           actions: stopAction,
         }
@@ -467,9 +467,9 @@ export function derivePanel(input: PanelInput): PanelModel {
 
     case 'awaiting_approval': {
       const gate = activity.awaiting
-      if (gate === null) {
-        return { key: 'awaiting_unknown', tone: 'warn', mark: '→', overline: 'Awaiting a person', fact: ['The session is awaiting a person'], when: null, next: null, who: null, actions: [] }
-      }
+      // A gate this view does not know, or none named: said as neutral, and offered no action.
+      const unknownGate: PanelModel = { key: 'awaiting_unknown', tone: 'neutral', mark: '→', overline: 'Awaiting a person', fact: ['The session is awaiting a person'], when: null, next: ['This view does not know that gate yet.'], who: null, actions: [] }
+      if (gate === null) return unknownGate
       const since: Seg[] = ['since ', { nw: hoursMinutes(gate.since) }]
       if (gate.kind === 'plan') {
         const planLabel = input.plan === null ? 'Open plan' : `Open plan v${input.plan.version}`
@@ -499,6 +499,7 @@ export function derivePanel(input: PanelInput): PanelModel {
           actions: [action('open_runs', 'Open runs')],
         }
       }
+      if (gate.kind !== 'workflow_escalation') return unknownGate
       return {
         key: 'awaiting_escalation',
         tone: 'warn',
@@ -562,6 +563,20 @@ export function derivePanel(input: PanelInput): PanelModel {
           actions: rights.prompt ? [action('resume', 'Resume turn'), action('reply', 'Reply')] : [],
         }
       }
+      if (last.outcome !== 'failed') {
+        // An outcome this view does not know: never read as failed.
+        return {
+          key: 'unknown_outcome',
+          tone: 'neutral',
+          mark: '·',
+          overline: 'Finished',
+          fact: [`${name} ended: ${String(last.outcome)}`],
+          when: finishedAt === null ? null : ['finished ', { nw: timeOfDay(finishedAt) }],
+          next: ['This view does not know how that run ended.'],
+          who: null,
+          actions: [],
+        }
+      }
       const reason = last.failureReason
       const when: Seg[] = [`reason: ${reason ?? 'not recorded'}`]
       if (finishedAt !== null) when.push(' · ', { nw: timeOfDay(finishedAt) })
@@ -591,6 +606,20 @@ export function derivePanel(input: PanelInput): PanelModel {
         actions: [],
       }
   }
+}
+
+/**
+ * lastProgressEvent is the log's latest event that says the work moved, for
+ * the panel's quiet threshold and its last-event line: every type but the
+ * sandbox's heartbeat, which the agent sends every 30 s while its sandbox
+ * lives and which says nothing of the turn (a default, docs/DECISIONS.md).
+ */
+export function lastProgressEvent(events: readonly { type: string; createdAt: string }[]): { type: string; at: string } | null {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const e = events[i]
+    if (e !== undefined && e.type !== 'heartbeat') return { type: e.type, at: e.createdAt }
+  }
+  return null
 }
 
 /** segText flattens a run of segments to plain text, for a label or a test. */

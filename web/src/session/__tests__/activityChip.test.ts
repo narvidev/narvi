@@ -37,6 +37,10 @@ describe("deriveActivityChip -- decision 1's words, from the activity alone", ()
     expect(deriveActivityChip(inputs('finished', { outcome: 'failed', failureReason: 'failed' }))).toEqual({ tone: 'crit', label: 'failed' })
   })
 
+  it('a last run outcome it does not know is said as sent, never failed', () => {
+    expect(deriveActivityChip(inputs('finished', { outcome: 'abandoned' as never, failureReason: null }))).toEqual({ tone: 'neutral', label: 'abandoned' })
+  })
+
   it('a finished session with no run reads finished', () => {
     expect(deriveActivityChip(inputs('finished', null))).toEqual({ tone: 'neutral', label: 'finished' })
   })

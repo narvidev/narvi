@@ -43,16 +43,17 @@
 // Settings", and the effort select offers the efforts its probe kept;
 // never on an OpenCode session, where a turn naming one would be refused.
 import { useMemo, useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 
-import { confirmUpload, createTurn, getModelCatalog, mintUpload } from '../api/endpoints'
-import { modelCatalogQueryKeys, sessionListQueryKeys, sessionQueryKeys } from '../api/queryKeys'
+import { confirmUpload, getModelCatalog, mintUpload } from '../api/endpoints'
+import { modelCatalogQueryKeys } from '../api/queryKeys'
 import type { Attachment } from './attachments'
 import { isAttachmentInFlight, putFileToStorage, readyAttachmentIds, runUpload } from './attachments'
 import { canSubmitComposer, shouldSubmitOnKeyDown } from './canSubmit'
 import { composerStatusLine } from './composerStatus'
 import { COMPOSER_FIELD_ID } from './statePanelModel'
 import { modelWireId, selectableModel, settingsModelsFor } from './composerModels'
+import { useSendTurn } from './useSessionActions'
 
 let attachmentSeq = 0
 function nextLocalId(): string {
@@ -87,6 +88,8 @@ export function Composer({
   hasOpenTurn,
   historyLoading = false,
   openTurnLabel = null,
+  mayPrompt,
+  mayNotWrite = null,
 }: {
   sessionId: string
   sessionRuntime: string
@@ -96,8 +99,11 @@ export function Composer({
   historyLoading?: boolean
   /** How the status line names the open turn ("Turn 3 is open", "A turn is queued"); null for a plain "A turn is open". */
   openTurnLabel?: string | null
+  /** Whether the view offers this reader a reply: POST /api/sessions/{sessionID}/turns' rule (sessionRights.ts). */
+  mayPrompt: boolean
+  /** The panel's line saying who may write, shown when the reader may not. */
+  mayNotWrite?: string | null
 }) {
-  const queryClient = useQueryClient()
   const [promptText, setPromptText] = useState('')
   const [modelId, setModelId] = useState<string | null>(null)
   const [effort, setEffort] = useState<string | null>(null)
@@ -112,32 +118,20 @@ export function Composer({
   const addedModels = settingsModelsFor(catalogQuery.data, sessionRuntime)
   const addedWireIds = new Set(addedModels.map((m) => modelWireId(m.provider, m.id)))
 
-  const mutation = useMutation({
-    mutationFn: () =>
-      createTurn(sessionId, {
-        prompt: promptText.trim(),
-        modelId,
-        effort,
-        planMode,
-        attachmentIds: readyAttachmentIds(attachments),
-      }),
-    onSuccess: () => {
-      setPromptText('')
-      setAttachments([])
-      void queryClient.invalidateQueries({ queryKey: sessionQueryKeys.detail(sessionId) })
-      void queryClient.invalidateQueries({ queryKey: sessionQueryKeys.events(sessionId) })
-      void queryClient.invalidateQueries({ queryKey: sessionListQueryKeys.list('mine') })
-      void queryClient.invalidateQueries({ queryKey: sessionListQueryKeys.list('all') })
-    },
-  })
+  // Sent through the one path every action on the session takes: marked,
+  // then read back (useSendTurn, useSessionReads).
+  const sendTurn = useSendTurn(sessionId)
 
   const hasInFlightAttachment = attachments.some(isAttachmentInFlight)
-  const submitState = { promptText, isSubmitting: mutation.isPending, hasInFlightAttachment, hasOpenTurn }
+  const submitState = { promptText, isSubmitting: sendTurn.pending, hasInFlightAttachment, hasOpenTurn, mayPrompt }
   const canSend = canSubmitComposer(submitState)
 
   function submit(): void {
     if (!canSubmitComposer(submitState)) return
-    mutation.mutate()
+    sendTurn.send({ prompt: promptText.trim(), modelId, effort, planMode, attachmentIds: readyAttachmentIds(attachments) }, () => {
+      setPromptText('')
+      setAttachments([])
+    })
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>): void {
@@ -182,8 +176,9 @@ export function Composer({
   }
 
   const statusLine = composerStatusLine({
-    sending: mutation.isPending,
-    refusal: mutation.isError ? (mutation.error instanceof Error ? mutation.error.message : 'Could not send. Try again.') : null,
+    sending: sendTurn.pending,
+    refusal: sendTurn.refusal,
+    mayNotWrite: mayPrompt ? null : mayNotWrite,
     historyLoading,
     hasOpenTurn,
     openTurnLabel,
@@ -198,6 +193,7 @@ export function Composer({
       <textarea
         id={COMPOSER_FIELD_ID}
         aria-label="Prompt"
+        disabled={!mayPrompt}
         placeholder="Follow up — the sandbox is kept warm while you type…"
         value={promptText}
         onChange={(e) => setPromptText(e.target.value)}
@@ -257,12 +253,12 @@ export function Composer({
           Plan mode
         </button>
         <input ref={fileInputRef} type="file" multiple hidden onChange={(e) => { attachFiles(e.target.files); e.target.value = '' }} />
-        <button type="button" className="btn" onClick={() => fileInputRef.current?.click()} aria-label="Attach a file">
+        <button type="button" className="btn" disabled={!mayPrompt} onClick={() => fileInputRef.current?.click()} aria-label="Attach a file">
           Attach
         </button>
         <span className="spacer" />
         <button type="button" className="btn primary" disabled={!canSend} onClick={submit}>
-          {mutation.isPending ? 'Sending…' : 'Send'}
+          {sendTurn.pending ? 'Sending…' : 'Send'}
         </button>
       </div>
     </div>

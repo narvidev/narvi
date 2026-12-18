@@ -90,6 +90,7 @@ import {
   WORKFLOW_RUN_POLL_MS,
 } from './workflowRunFormat'
 import { LocalDateTime } from './Timestamp'
+import { sessionActionCallbacks } from './useSessionReads'
 
 const MAX_FIELD_CHARS = 2000
 
@@ -203,6 +204,8 @@ export function ReviseBox({ runId, stepRunId, sessionId, onDone }: { runId: stri
   const [text, setText] = useState('')
   const reviseMutation = useMutation({
     mutationFn: () => decideWorkflowStep(runId, stepRunId, { verdict: 'revise', text }),
+    // Marked and read back on the session, as every action on it is (useSessionReads).
+    ...sessionActionCallbacks(queryClient, sessionId),
     onSuccess: () => {
       setText('')
       onDone()
@@ -247,10 +250,12 @@ function DecisionGate({ sessionId, runId, stepRun, canAct }: { sessionId: string
 
   const approveMutation = useMutation({
     mutationFn: () => decideWorkflowStep(runId, stepRun.id, { verdict: 'approve', text: null }),
+    ...sessionActionCallbacks(queryClient, sessionId),
     onSuccess: () => invalidateAfterDecision(queryClient, sessionId, runId),
   })
   const rejectMutation = useMutation({
     mutationFn: () => decideWorkflowStep(runId, stepRun.id, { verdict: 'reject', text: null }),
+    ...sessionActionCallbacks(queryClient, sessionId),
     onSuccess: () => invalidateAfterDecision(queryClient, sessionId, runId),
   })
 

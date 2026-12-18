@@ -186,6 +186,8 @@ export function deriveActivityChip(inputs: ActivityChipInputs): StatusChip {
       if (last === null) return { tone: 'neutral', label: 'finished' }
       if (last.outcome === 'completed') return { tone: 'ok', label: 'completed' }
       if (last.outcome === 'cancelled') return { tone: 'neutral', label: 'cancelled' }
+      // An outcome this client predates: said as sent, never read as failed.
+      if (last.outcome !== 'failed') return { tone: 'neutral', label: String(last.outcome) }
       const reason = last.failureReason
       return { tone: 'crit', label: reason === null || reason === 'failed' ? 'failed' : `failed · ${reason}` }
     }

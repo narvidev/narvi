@@ -20,6 +20,8 @@ export interface ComposerSubmitState {
   hasInFlightAttachment: boolean
   /** True while this session's own most recent turn has no outcome yet (timelineModel.ts's own TurnNode.live) -- mirrors the server's own hasOpenTurn/RejectIfOpen precondition (turn.go: "a turn is already pending, dispatched, or processing for this session") client-side, so Send is disabled instead of guaranteed to 409. */
   hasOpenTurn: boolean
+  /** True when the view offers the reader a reply at all: the rule of POST /api/sessions/{sessionID}/turns (authz.ActionPromptSession), as sessionRights.ts's prompt says it -- a viewer, or a member on a session they did not start, sends nothing. */
+  mayPrompt: boolean
 }
 
 /**
@@ -29,6 +31,7 @@ export interface ComposerSubmitState {
  * re-implemented, only called.
  */
 export function canSubmitComposer(state: ComposerSubmitState): boolean {
+  if (!state.mayPrompt) return false
   if (state.isSubmitting) return false
   if (state.hasInFlightAttachment) return false
   if (state.hasOpenTurn) return false

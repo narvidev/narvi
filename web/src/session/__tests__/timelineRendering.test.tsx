@@ -27,6 +27,9 @@ import { Timeline } from '../Timeline'
 import { buildTimelineModel } from '../timelineModel'
 import type { EventEnvelope } from '../../ws/types'
 
+// The reader may resume (sessionRights.ts's prompt): the card offers Resume.
+const RESUME_OFFERED = { allowed: true, who: null }
+
 const XSS_PAYLOAD = '<img src=x onerror=alert(1)>'
 const SCRIPT_PAYLOAD = '<script>alert(document.cookie)</script>'
 
@@ -61,7 +64,7 @@ describe('Timeline rendering -- adversarial content stays text, never markup', (
       { id: 1, type: 'tool_call', payload: { messageId: 'm1', callId: 'c1', toolName: XSS_PAYLOAD, input: {} }, createdAt: '2026-08-20T10:00:00Z' },
     ]
     const model = buildTimelineModel(events)
-    const html = withQueryClient(<Timeline sessionId="s1" turns={model.turns} />)
+    const html = withQueryClient(<Timeline sessionId="s1" turns={model.turns} resume={RESUME_OFFERED} />)
     expect(html).not.toContain('<img')
     expect(html).toContain('&lt;img')
   })
@@ -91,7 +94,7 @@ describe('Timeline rendering -- adversarial content stays text, never markup', (
       { id: 2, type: 'execution_complete', payload: { messageId: 'm2', outcome: 'failed', reason: SCRIPT_PAYLOAD }, createdAt: '2026-08-20T10:00:05Z' },
     ]
     const model = buildTimelineModel(events)
-    const html = withQueryClient(<Timeline sessionId="s1" turns={model.turns} />)
+    const html = withQueryClient(<Timeline sessionId="s1" turns={model.turns} resume={RESUME_OFFERED} />)
     expect(html).not.toContain('<script>')
     expect(html).toContain('&lt;script&gt;')
     expect(html).toContain('Resume turn')
@@ -108,7 +111,7 @@ describe('Timeline rendering -- adversarial content stays text, never markup', (
       },
     ]
     const model = buildTimelineModel(events)
-    const html = withQueryClient(<Timeline sessionId="s1" turns={model.turns} />)
+    const html = withQueryClient(<Timeline sessionId="s1" turns={model.turns} resume={RESUME_OFFERED} />)
     expect(html).not.toContain('<img')
     expect(html).toContain('&lt;img')
   })
@@ -124,7 +127,7 @@ describe('Timeline rendering -- adversarial content stays text, never markup', (
     ]
     const model = buildTimelineModel(events)
     const start = Date.now()
-    expect(() => withQueryClient(<Timeline sessionId="s1" turns={model.turns} />)).not.toThrow()
+    expect(() => withQueryClient(<Timeline sessionId="s1" turns={model.turns} resume={RESUME_OFFERED} />)).not.toThrow()
     expect(Date.now() - start).toBeLessThan(2000)
   })
 })
@@ -258,12 +261,12 @@ describe('SessionHeader and CostPanel -- the rows one message leaves once stored
       { id: 2, type: 'sub_task_start', payload: { messageId: 's1', subTaskId: 'st1', label: 'Orphan lane', parentMessageId: 'msg_1', parentCallId: 'c_never' }, createdAt: '2026-10-03T10:00:01Z' },
       { id: 3, type: 'execution_complete', payload: { messageId: 'done', outcome: 'completed', reason: null }, createdAt: '2026-10-03T10:00:02Z' },
     ]
-    const html = withQueryClient(<Timeline sessionId="s1" turns={buildTimelineModel(events).turns} />)
+    const html = withQueryClient(<Timeline sessionId="s1" turns={buildTimelineModel(events).turns} resume={RESUME_OFFERED} />)
     expect(html).toContain('Orphan lane')
   })
 
   it('the timeline draws each tool call and the step\'s cost', () => {
-    const html = withQueryClient(<Timeline sessionId="s1" turns={buildTimelineModel(rows()).turns} />)
+    const html = withQueryClient(<Timeline sessionId="s1" turns={buildTimelineModel(rows()).turns} resume={RESUME_OFFERED} />)
     expect(html).toContain('read')
     expect(html).toContain('task')
     expect(html).toContain('Second opinion')
@@ -281,7 +284,7 @@ describe('Timeline -- a tool call without a result', () => {
   let id = 1
   const ev = (type: string, payload: unknown): EventEnvelope => ({ id: id++, type, payload, createdAt: '2026-10-03T10:00:00Z' })
   const call = (callId: string, toolName: string) => ev('tool_call', { messageId: 'msg_1', callId, toolName, input: {} })
-  const render = (events: EventEnvelope[]) => withQueryClient(<Timeline sessionId="s1" turns={buildTimelineModel(events).turns} />)
+  const render = (events: EventEnvelope[]) => withQueryClient(<Timeline sessionId="s1" turns={buildTimelineModel(events).turns} resume={RESUME_OFFERED} />)
   const rows = (html: string, glyph: string, cls: string) => html.split(`<span class="st ${cls}">${glyph}</span>`).length - 1
 
   it('two parallel calls of a live turn both read running, the first as well as the last', () => {
@@ -380,7 +383,7 @@ describe('Timeline -- the turn a synthetic end ends', () => {
     ev('token', { messageId: 'prtA_text', text: 'working on it, done' }),
     ev('step_finish', { messageId: 'msgA', stepId: 'prtA_finish', cost: { tokens: { input: 10, output: 5 }, usd: 0.5 } }),
   ]
-  const render = (events: EventEnvelope[]) => withQueryClient(<Timeline sessionId="s1" turns={buildTimelineModel(events).turns} />)
+  const render = (events: EventEnvelope[]) => withQueryClient(<Timeline sessionId="s1" turns={buildTimelineModel(events).turns} resume={RESUME_OFFERED} />)
   const count = (html: string, needle: string) => html.split(needle).length - 1
 
   it('S1: a queued turn stopped, the running turn completes anyway: no failure card, its call ✓', () => {

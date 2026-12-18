@@ -303,8 +303,8 @@ export function CostPanel({ cost }: { cost: CostRollup }) {
   )
 }
 
-/** PlanPanel is decision 71's Plan: the newest plan's version, its state and its models, from the plans read, and its link. */
-function PlanPanel({ sessionId }: { sessionId: string }) {
+/** PlanPanel is decision 71's Plan: the newest plan's version, its state and its models, the plan's from the plans read and the build's from the session (decision 17), and its link. */
+function PlanPanel({ sessionId, build }: { sessionId: string; build: { modelId: string | null; effort: string | null } }) {
   const query = useQuery({ queryKey: planQueryKeys.list(sessionId), queryFn: ({ signal }) => listPlans(sessionId, signal) })
   const plans = query.data?.plans ?? []
   const newest = plans.reduce<(typeof plans)[number] | null>((best, p) => (best === null || p.version > best.version ? p : best), null)
@@ -326,6 +326,11 @@ function PlanPanel({ sessionId }: { sessionId: string }) {
             </dd>
             <dt>by</dt>
             <dd>{newest.planModelId ?? 'default model'}</dd>
+            <dt>build</dt>
+            <dd>
+              <span className="nw">{build.modelId ?? 'default model'}</span>
+              {build.effort ? ` · ${build.effort}` : ''}
+            </dd>
           </dl>
           <Link to="/session/$sessionId/plan" params={{ sessionId }} className="wl">
             Open plan v{newest.version} →
@@ -433,7 +438,7 @@ export function SessionRail({
     <aside className="rail" aria-label="Session details">
       <ResultPanel sessionId={sessionId} result={result} />
       <CostPanel cost={cost} />
-      <PlanPanel sessionId={sessionId} />
+      <PlanPanel sessionId={sessionId} build={{ modelId: session.buildModelId, effort: session.buildEffort }} />
       <TurnsPanel sessionId={sessionId} />
       <SandboxPanel model={sandbox} correlationId={correlationId} sessionRuntime={session.runtime} />
       <div>

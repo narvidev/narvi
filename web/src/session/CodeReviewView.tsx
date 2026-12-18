@@ -61,6 +61,7 @@ import { additionCheckReason, additionsRunSummary, blockerNote, couldNotReadKind
 import { truncateForDisplay } from './textSafety'
 import { isSafeHref } from './urlSafety'
 import { LocalDateTime } from './Timestamp'
+import { sessionActionCallbacks } from './useSessionReads'
 
 const MAX_FIELD_CHARS = 4000
 
@@ -703,6 +704,7 @@ function FalsePositivePatternsPanel({ repoFullName }: { repoFullName: string }) 
 }
 
 export function CodeReviewView({ sessionId }: { sessionId: string }) {
+  const queryClient = useQueryClient()
   const meQuery = useQuery(meQueryOptions)
   const canAct = isMaintainerPlus(meQuery.data?.role)
 
@@ -713,6 +715,8 @@ export function CodeReviewView({ sessionId }: { sessionId: string }) {
 
   const retriggerMutation = useMutation({
     mutationFn: () => retriggerReview(sessionId),
+    // A re-run is a new turn: marked and read back on the session, as every action on it is (useSessionReads).
+    ...sessionActionCallbacks(queryClient, sessionId),
   })
 
   if (readoutQuery.isPending) {

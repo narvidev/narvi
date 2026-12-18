@@ -40,12 +40,12 @@ import { parseSessionCorrelationId } from '../../session/sessionCorrelationId'
 import { buildSandboxRailModel } from '../../session/sandboxRail'
 import { SessionHeader } from '../../session/SessionHeader'
 import { SessionRail } from '../../session/SessionRail'
-import { deriveSessionRights, reviewSessionKnowledge } from '../../session/sessionRights'
+import { deriveSessionRights, reviewSessionKnowledge, whoMayLine } from '../../session/sessionRights'
 import { SessionSidebar } from '../../session/SessionSidebar'
 import { headerChip, isStillBooting } from '../../session/sessionStatus'
-import { derivePanel, timelineAnchor, type LogOpenTurn } from '../../session/statePanelModel'
+import { derivePanel, lastProgressEvent, timelineAnchor, type LogOpenTurn } from '../../session/statePanelModel'
 import { StatePanelView, StopSessionControl } from '../../session/StatePanel'
-import { Timeline } from '../../session/Timeline'
+import { Timeline, type TimelineResume } from '../../session/Timeline'
 import { buildTimelineModel, type TimelineModel } from '../../session/timelineModel'
 import { usePanelActions, useStopSession } from '../../session/useSessionActions'
 import { useQuietTurn, useSessionReads } from '../../session/useSessionReads'
@@ -72,6 +72,11 @@ function logOpenTurn(model: TimelineModel): LogOpenTurn | null {
   return { firstEventId: last.firstEventId, calls, openCall }
 }
 
+/** nowOnThisClock is this browser's clock, read when the view first sees a turn open. */
+function nowOnThisClock(): number {
+  return Date.now()
+}
+
 function latest(...isoTimes: (string | null | undefined)[]): number | null {
   let best: number | null = null
   for (const iso of isoTimes) {
@@ -82,8 +87,18 @@ function latest(...isoTimes: (string | null | undefined)[]): number | null {
   return best
 }
 
+/**
+ * SessionWorkspace mounts one session's view at a time, keyed by its id: a
+ * move to another session in the sidebar starts every local state afresh,
+ * an open confirmation, a stop's answer, an action in flight and the
+ * composer's draft included, so none of it shows on the next session.
+ */
 function SessionWorkspace() {
   const { sessionId } = Route.useParams()
+  return <SessionWorkspaceOf key={sessionId} sessionId={sessionId} />
+}
+
+function SessionWorkspaceOf({ sessionId }: { sessionId: string }) {
   const queryClient = useQueryClient()
 
   const sessionQuery = useQuery({
@@ -156,12 +171,20 @@ function SessionWorkspace() {
   const newestPlan = plans.reduce<(typeof plans)[number] | null>((best, p) => (best === null || p.version > best.version ? p : best), null)
 
   const openTurn = logOpenTurn(model)
-  const lastEnvelope = stream.events[stream.events.length - 1]
-  const lastEvent = lastEnvelope === undefined ? null : { type: lastEnvelope.type, at: lastEnvelope.createdAt }
+  // The latest event that says the work moved: a heartbeat says the sandbox
+  // lives, not that the turn progressed (a default, docs/DECISIONS.md).
+  const lastEvent = useMemo(() => lastProgressEvent(stream.events), [stream.events])
   const turnIsOpen = activity !== null && (activity.inFlightTurn !== null || activity.pendingTurns > 0)
   // Quiet since the later of the log's last event and the open turn's start:
   // an event before the turn opened says nothing about it.
-  const quietSinceMs = latest(lastEvent?.at, activity?.inFlightTurn?.dispatchedAt, oldestPending?.createdAt)
+  // The open turn's start: its dispatch, else its row's creation, else, while
+  // no read says yet when it began (a turn just sent), the moment this view
+  // first saw it open; the quiet is never counted from before it.
+  const openKey = turnIsOpen ? `${activity?.inFlightTurn?.turnId ?? 'queued'}:${activity?.pendingTurns ?? 0}` : null
+  const [openSeen, setOpenSeen] = useState<{ key: string; at: number } | null>(null)
+  if (openKey !== null && openSeen?.key !== openKey) setOpenSeen({ key: openKey, at: reads.clockOffsetMs + nowOnThisClock() })
+  const openStart = latest(activity?.inFlightTurn?.dispatchedAt, oldestPending?.createdAt) ?? (openSeen !== null && openSeen.key === openKey ? openSeen.at : null)
+  const quietSinceMs = openStart === null ? null : Math.max(openStart, latest(lastEvent?.at) ?? openStart)
   const quiet = useQuietTurn(turnIsOpen, quietSinceMs, reads.clockOffsetMs)
 
   const stop = useStopSession(sessionId)
@@ -193,8 +216,13 @@ function SessionWorkspace() {
 
   // The composer locks Send while the status read says a turn is open; until
   // it answers, while the log shows the last turn live.
+  // Send locks while the status read or the log shows a turn open, and from
+  // an action's send until a read after it answers: never less locked than
+  // the log alone would leave it.
   const logTurnLive = model.turns.length > 0 && (model.turns[model.turns.length - 1]?.live ?? false)
-  const hasOpenTurn = activity !== null ? turnIsOpen : logTurnLive
+  const hasOpenTurn = logTurnLive || turnIsOpen || reads.awaitingAction
+  const creatorName = creator?.displayName ?? null
+  const resume: TimelineResume = { allowed: rights.prompt, who: rights.prompt ? null : whoMayLine('resume', reader, creatorName, rights, false) }
   const openTurnLabel =
     activity === null || !turnIsOpen
       ? null
@@ -259,12 +287,15 @@ function SessionWorkspace() {
               sandboxStatus={sandboxSnapshot?.status ?? null}
               rollout={{ serverReportsSandbox: stream.serverReportsSandbox, sawAgentReady: model.sawAgentReady }}
               sessionStatus={sessionQuery.data.status}
+              resume={resume}
             />
             <Composer
               sessionId={sessionId}
               sessionRuntime={sessionQuery.data.runtime}
               sandboxStatus={sandboxModel.status}
               hasOpenTurn={hasOpenTurn}
+              mayPrompt={rights.prompt}
+              mayNotWrite={rights.prompt ? null : whoMayLine('write', reader, creatorName, rights, false)}
               historyLoading={!historyLoaded}
               openTurnLabel={openTurnLabel}
             />
@@ -292,6 +323,7 @@ function SessionTimelineBody({
   sandboxStatus,
   rollout,
   sessionStatus,
+  resume,
 }: {
   sessionId: string
   model: ReturnType<typeof buildTimelineModel>
@@ -301,6 +333,8 @@ function SessionTimelineBody({
   /** Rollout compatibility: whether the control plane reports the sandbox row, and whether the agent's `ready` was seen -- see isStillBooting. */
   rollout: { serverReportsSandbox: boolean; sawAgentReady: boolean }
   sessionStatus: Session['status']
+  /** Whether the failed turn's card offers Resume, as the panel's does (§13.3). */
+  resume: TimelineResume
 }) {
   const hasContent = model.turns.length > 0 || model.warnings.length > 0 || model.errors.length > 0
 
@@ -343,7 +377,7 @@ function SessionTimelineBody({
           {w.message}
         </div>
       ))}
-      <Timeline sessionId={sessionId} turns={model.turns} />
+      <Timeline sessionId={sessionId} turns={model.turns} resume={resume} />
     </>
   )
 }

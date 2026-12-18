@@ -130,7 +130,8 @@ import {
 } from './decisionInboxFormat'
 import { frozenByText, heldAdvancesCountText, heldAgoText } from './autonomyFreezeFormat'
 import { formatRelativeTime } from './relativeTime'
-import { RESUME_EXPLANATION, RESUME_PROMPT } from './Timeline'
+import { RESUME_EXPLANATION, RESUME_PROMPT } from './resume'
+import { sessionActionCallbacks } from './useSessionReads'
 import { truncateForDisplay } from './textSafety'
 import { cutReason, type FrameCut } from './tokenCut'
 import { isSafeHref } from './urlSafety'
@@ -344,6 +345,8 @@ function ApprovePlanButton({ sessionId, planId, lead }: { sessionId: string; pla
   const queryClient = useQueryClient()
   const mutation = useMutation({
     mutationFn: () => approvePlan(sessionId, planId),
+    // Marked and read back on the session, as every action on it is (useSessionReads).
+    ...sessionActionCallbacks(queryClient, sessionId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: planQueryKeys.list(sessionId) })
       void queryClient.invalidateQueries({ queryKey: decisionInboxQueryKeys.list() })
@@ -386,11 +389,12 @@ function CutPlanNotice({ sessionId, cut }: { sessionId: string; cut: FrameCut })
   )
 }
 
-/** ResumeSessionButton sends the exact same createTurn call Timeline.tsx's own FailureCard "Resume turn" action does (RESUME_PROMPT, imported from there rather than a second, drifting copy). */
+/** ResumeSessionButton sends the exact same createTurn call the failed turn's card's "Resume turn" action does (RESUME_PROMPT, from resume.ts rather than a second, drifting copy). */
 function ResumeSessionButton({ sessionId, lead }: { sessionId: string; lead: boolean }) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
     mutationFn: () => createTurn(sessionId, { prompt: RESUME_PROMPT, modelId: null, effort: null, planMode: false }),
+    ...sessionActionCallbacks(queryClient, sessionId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: sessionQueryKeys.detail(sessionId) })
       void queryClient.invalidateQueries({ queryKey: sessionListQueryKeys.list('mine') })

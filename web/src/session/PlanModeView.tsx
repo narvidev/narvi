@@ -124,6 +124,7 @@ import { canActOnPlan, latestPlan, modelLabel, planStatusLabel, planStatusTone, 
 import { truncateForDisplay } from './textSafety'
 import { cutReason } from './tokenCut'
 import { LocalDateTime } from './Timestamp'
+import { sessionActionCallbacks } from './useSessionReads'
 
 const MAX_CONTENT_CHARS = 8000
 
@@ -220,6 +221,8 @@ function ReviseBox({ sessionId, onDone }: { sessionId: string; onDone: () => voi
   const [feedback, setFeedback] = useState('')
   const reviseMutation = useMutation({
     mutationFn: () => createTurn(sessionId, { prompt: feedback, modelId: null, effort: null, planMode: true }),
+    // Marked and read back on the session, as every action on it is (useSessionReads).
+    ...sessionActionCallbacks(queryClient, sessionId),
     onSuccess: () => {
       setFeedback('')
       onDone()
@@ -273,6 +276,7 @@ export function ApprovalBar({ sessionId, plan, canAct }: { sessionId: string; pl
 
   const approveMutation = useMutation({
     mutationFn: () => approvePlan(sessionId, plan.id),
+    ...sessionActionCallbacks(queryClient, sessionId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: planQueryKeys.list(sessionId) })
       void queryClient.invalidateQueries({ queryKey: sessionQueryKeys.detail(sessionId) })
@@ -285,6 +289,7 @@ export function ApprovalBar({ sessionId, plan, canAct }: { sessionId: string; pl
   })
   const rejectMutation = useMutation({
     mutationFn: () => rejectPlan(sessionId, plan.id),
+    ...sessionActionCallbacks(queryClient, sessionId),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: planQueryKeys.list(sessionId) }),
   })
 

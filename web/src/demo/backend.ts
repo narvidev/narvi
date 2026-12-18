@@ -26,7 +26,7 @@ import { ReviewState } from './review'
 import type { DemoScheduler } from './scheduler'
 import { ScriptBuilder, type DemoAppend, type DemoTurn, type ScriptedEmission } from './script'
 import { SecretsState } from './secrets'
-import { SESSION_IDS, SESSION_SEEDS, approvedPlanBuildScript, followUpScript, liveSessionScript, planSteps, resumeFailedScript, reviewRerunScript, type SandboxState } from './sessions'
+import { LIVE_TURN, SESSION_IDS, SESSION_SEEDS, approvedPlanBuildScript, followUpScript, liveSessionScript, planSteps, resumeFailedScript, reviewRerunScript, type SandboxState } from './sessions'
 import { WorkflowState } from './workflows'
 
 /** What the subscribe reply and fetch_history replay at most per frame (wshub/client.go's initialReplayLimit; fetch_history's default page). */
@@ -150,7 +150,11 @@ export class DemoBackend {
       this.records.set(rec.session.id, rec)
       this.layHistory(rec, seed.history, startMs)
     }
-    if (options.startLive) this.enqueue(SESSION_IDS.live, (b) => liveSessionScript(b))
+    if (options.startLive) {
+      // Its first turn is queued, a pending row, until the script dispatches it.
+      const turn = this.queueTurn(SESSION_IDS.live, { ...LIVE_TURN })
+      this.enqueue(SESSION_IDS.live, (b) => liveSessionScript(b, turn))
+    }
   }
 
   /** The signed-in member as the members table holds them now (a role changed in Settings applies at once); null once signed out. */
@@ -232,10 +236,9 @@ export class DemoBackend {
     const plan = this.plans.awaiting(sessionId)
     const step = this.workflows.awaiting(sessionId)
     const awaiting: SessionActivity['awaiting'] = plan ? { kind: 'plan', id: plan.id, since: plan.createdAt } : step ? { kind: 'workflow_step', id: step.id, since: step.createdAt } : null
-    // session.DeriveActivity's precedence (technical plan §43.20): a turn dispatched or processing runs; else one queued, which
-    // covers a whole sandbox cold start -- a script still booting before it dispatches is such a turn, which the server holds pending.
-    const queuedScript = inFlight === undefined && this.busy(sessionId)
-    const activity: SessionActivity['activity'] = inFlight ? 'running' : pending > 0 || queuedScript ? 'queued' : awaiting ? 'awaiting_approval' : rec.turns.length === 0 ? 'idle' : 'finished'
+    // session.DeriveActivity's precedence (technical plan §43.20): a turn dispatched or processing runs; else one pending is
+    // queued, which covers a whole sandbox cold start: every script queues its turn's row before it plays.
+    const activity: SessionActivity['activity'] = inFlight ? 'running' : pending > 0 ? 'queued' : awaiting ? 'awaiting_approval' : rec.turns.length === 0 ? 'idle' : 'finished'
     const last = [...rec.turns].reverse().find((t) => t.status === 'completed' || t.status === 'failed' || t.status === 'cancelled')
     const settled = activity === 'idle' || activity === 'awaiting_approval' || activity === 'finished'
     const delays: Record<SessionActivity['activity'], number> = { running: 5, queued: 10, delivering: 10, scheduled: 30, awaiting_approval: 60, idle: 300, finished: 300 }
@@ -243,7 +246,7 @@ export class DemoBackend {
       sessionId,
       activity,
       settled,
-      pendingTurns: queuedScript ? Math.max(pending, 1) : pending,
+      pendingTurns: pending,
       inFlightTurn: inFlight ? { turnId: inFlight.id, state: inFlight.status === 'dispatched' ? 'dispatched' : 'processing', dispatchedAt: inFlight.dispatchedAt } : null,
       awaiting,
       escalation: null,

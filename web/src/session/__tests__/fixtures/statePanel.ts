@@ -98,3 +98,9 @@ export function panelInput(status: PanelInput['status'], options: { reader?: Rea
     ...options.extra,
   }
 }
+
+/** A turn running with no event for 4 min, read by the member who started a session that reviews nothing: the panel offers Stop session. */
+export const QUIET_FOR_PANEL: PanelInput = panelInput(
+  { state: 'answered', activity: activity({ activity: 'running', settled: false, inFlightTurn: { turnId: 't3', state: 'processing', dispatchedAt: '2026-12-18T14:31:00Z' }, suggestedDelaySeconds: 5 }) },
+  { extra: { quiet: { stale: true, sinceMs: Date.parse('2026-12-18T14:36:00Z') }, log: { openTurn: { firstEventId: 1, calls: 1, openCall: null }, lastEvent: { type: 'token', at: '2026-12-18T14:36:00Z' }, bootPhases: [] } } },
+)
