@@ -26,6 +26,10 @@ const (
 	// list the model, which was added in Settings and is not active, or
 	// cannot reach the sandbox that would run it (technical plan §45.3).
 	RefusalModelInactive ModelRefusalReason = "model_inactive"
+	// RefusalEffortNotServed: the runtime's catalogue is closed, and the
+	// effort the turn names is not one the model serves, nor an OpenCode
+	// name for one it serves (ResolveEffort).
+	RefusalEffortNotServed ModelRefusalReason = "effort_not_served"
 )
 
 // SandboxPredatesAddedModels is AddedFacts.Inactive for a model added in
@@ -65,18 +69,28 @@ type ModelFacts struct {
 	// runtime's catalogue is closed and does not list it; nil when it was
 	// not read or no such model exists.
 	Added *AddedFacts
+	// Effort is the effort the turn names; nil when it names none, which
+	// is the model's default level and always served.
+	Effort *string
+	// Levels are the levels the runtime serves for Model, in its
+	// catalogue's order (modelcatalog.Resolver: a generated model's
+	// variants, an active model added in Settings' kept efforts). Read
+	// only for a runtime whose catalogue is closed.
+	Levels []string
 }
 
 // ModelRefusal is why a runtime cannot run a model: the reason, the model,
 // its provider as the model names it, for RefusalCredentialKind the kind
-// the session resolves, and for RefusalModelInactive why the model added
-// in Settings may not serve (AddedFacts.Inactive).
+// the session resolves, for RefusalModelInactive why the model added in
+// Settings may not serve (AddedFacts.Inactive), and for
+// RefusalEffortNotServed the effort and the levels the model serves.
 type ModelRefusal struct {
 	Reason   ModelRefusalReason
 	Model    string
 	Provider providercredential.Provider
 	Kind     providercredential.Kind
 	Inactive string
+	Effort   *EffortRefusal
 }
 
 // CheckModel is the one check of a turn's effective model against the
@@ -93,7 +107,11 @@ type ModelRefusal struct {
 //     RefusalProviderNotRun;
 //  5. a resolved credential of a kind the runtime does not accept for
 //     that provider is refused RefusalCredentialKind;
-//  6. anything else passes. No resolved credential is not this check's
+//  6. on a closed catalogue, an effort the model does not serve
+//     (ResolveEffort over Levels) is refused RefusalEffortNotServed; no
+//     effort is the model's default level, always served, and an open
+//     catalogue's runtime reads its own effort names;
+//  7. anything else passes. No resolved credential is not this check's
 //     business: a runtime may hold a key Narvi does not deliver.
 func CheckModel(have Capabilities, f ModelFacts) (ModelRefusal, bool) {
 	if f.Model == "" {
@@ -121,6 +139,11 @@ func CheckModel(have Capabilities, f ModelFacts) (ModelRefusal, bool) {
 	}
 	if f.ResolvedKind != "" && !slices.Contains(kinds, f.ResolvedKind) {
 		return ModelRefusal{Reason: RefusalCredentialKind, Model: f.Model, Provider: provider, Kind: f.ResolvedKind}, true
+	}
+	if have.ClosedCatalogue && f.Effort != nil {
+		if _, effort, refused := ResolveEffort(f.Model, f.Levels, f.Effort, ""); refused {
+			return ModelRefusal{Reason: RefusalEffortNotServed, Model: f.Model, Provider: provider, Effort: &effort}, true
+		}
 	}
 	return ModelRefusal{}, false
 }
@@ -187,6 +210,11 @@ func (r ModelRefusal) Why(name Name, have Capabilities) string {
 		}
 		return "the credential this session resolves for `" + string(r.Provider) + "` is `" + string(r.Kind) +
 			"`, and `" + string(name) + "` accepts only " + strings.Join(accepted, " or ") + " for it"
+	case RefusalEffortNotServed:
+		if r.Effort == nil {
+			return "it does not serve the effort asked for"
+		}
+		return r.Effort.Why()
 	default:
 		return ""
 	}
