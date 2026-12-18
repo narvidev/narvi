@@ -1700,6 +1700,18 @@ complete exactly when it holds the finding's first publication. Nothing that dec
 either yet. Each fact-check run's counts and the counter-review's removals come later, from the
 engine's run record (Steps 276 and 278).
 
+**The primary fact-check run, read in the trace (amendment, Step 207).** For a verdict whose
+reviewer reported the primary fact-check run done, the verdict endpoint reads the turn's own
+sub-task trace, the one §26.4 corroborates the counter-review from, and records on the verdict's row
+whether it shows that run (`review_verdicts.fact_check_corroborated`, migration `000210`,
+`reviewverdict.FactCheckInTrace`): true when a fact-check sub-task completed that started before the
+first counter-reviewer start on the deep path, or anywhere in the turn on the light path; false when
+the trace, read in full, shows none; NULL when the run was reported skipped, when the trace could
+not show it (not read in full, a sub-task finish whose start is missing, or a read cut at the next
+turn's dispatch that cannot rule the run out), and on every row recorded before the column. It is a
+measurement only: a fact-check only removes findings, so its absence never raises the class (§26.6),
+and no class, count, status, eligibility answer or response reads it.
+
 **Amendment (§46.6):** the bench that measures a review prompt, model or runtime (Step 267) also
 measures skills. There is one bench, one stamp and one rule for what is not measured.
 
@@ -3553,7 +3565,8 @@ As shipped:
   the sub-task's own `tool_result`, stored since Step 229, has no fixed format until Step 236's,
   which closes inside Step 278, whose run record Step 207 reads for each run's counts. So "an
   addition the diff disproves is not published" rests on the instruction, with the reviewer's
-  reported kill count recorded beside the run.
+  reported kill count recorded beside the run. Whether the trace shows the first run is recorded
+  beside its report (`review_verdicts.fact_check_corroborated`, §21.5), read by nothing that decides.
 
 ### 26.7 Per-review cost budget with look-ahead (Step 69 design, Step 70 wiring)
 

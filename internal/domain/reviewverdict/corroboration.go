@@ -297,3 +297,93 @@ func hasFinishWithoutStart(trace SubTaskTrace) bool {
 	}
 	return false
 }
+
+// FactCheckInTrace (§26.6, §21.5) reads the primary fact-check run, the
+// first one, back from the same trace: whether a fact-check sub-task
+// (review.FactCheckAgentName) that the trace shows completed was dispatched
+// as the primary run. It is a measurement, recorded on the verdict
+// (review_verdicts.fact_check_corroborated) and read by nothing that
+// decides: a fact-check only removes findings, so its absence never raises
+// the class (reviewpost.FactCheckSkipped), and whether it ran changes
+// nothing the verdict answers. The caller asks only for a verdict whose
+// reviewer reported the run done; a run reported skipped is not
+// corroborated at all (NULL).
+//
+// Which run is the primary one is the trace's order, as for the additions
+// run (AdditionsFactCheckInTrace): on the deep path the primary run starts
+// before the counter-review by the funnel's design (§26.6), so it is a
+// fact-check that started before the first counter-reviewer start; one
+// that started after it is the run over the counter-review's additions,
+// never the primary. On the light path no counter-review runs, so any
+// fact-check of the turn is the primary run. A deep-path trace with no
+// counter-reviewer start in it bounds nothing, and any fact-check counts.
+//
+// Returns:
+//   - nil when !trace.ReadInFull, or when a finish in the trace has no
+//     start in it: a lost start can hide a counter-review that would move
+//     the bound, or a fact-check that completed (AdditionsFactCheckInTrace
+//     says why a start can be lost while its finish is not). Not measured.
+//   - true when a fact-check that qualifies completed: a positive claim,
+//     which the rows read prove whatever lies past a cut at the next
+//     turn's dispatch (SubTaskTrace.CutAtNextTurn).
+//   - nil when none qualifies and the read was cut at the next turn's
+//     dispatch, unless the deep path's bound lies inside the read: past
+//     the cut, this turn's own run may have started, and a "false" would
+//     say it did not. A counter-reviewer start inside the read closes the
+//     primary run's span, so its absence there is known.
+//   - false otherwise: the trace, read in full, shows no such run --
+//     which includes one whose finish had not landed when the verdict was
+//     posted (§26.4's accepted race).
+//
+// Pure: zero I/O, zero time.Now(), like CounterReviewCorroborated.
+func FactCheckInTrace(trace SubTaskTrace, deep bool) *bool {
+	if !trace.ReadInFull || hasFinishWithoutStart(trace) {
+		return nil
+	}
+	bound, bounded := firstCounterReviewStart(trace)
+	if !deep {
+		bounded = false
+	}
+
+	completed := make(map[string]bool, len(trace.Finishes))
+	for _, f := range trace.Finishes {
+		if f.Outcome == counterReviewFinishOutcomeCompleted {
+			completed[f.SubTaskID] = true
+		}
+	}
+	found := false
+	for _, s := range trace.Starts {
+		if s.SubAgentType != review.FactCheckAgentName || (bounded && s.EventID >= bound) {
+			continue
+		}
+		if completed[s.SubTaskID] {
+			found = true
+			break
+		}
+	}
+
+	switch {
+	case found:
+		return &found
+	case trace.CutAtNextTurn && !bounded:
+		return nil
+	default:
+		return &found
+	}
+}
+
+// firstCounterReviewStart is the EventID of the first counter-reviewer
+// start in trace, and whether there is one.
+func firstCounterReviewStart(trace SubTaskTrace) (int64, bool) {
+	var first int64
+	found := false
+	for _, s := range trace.Starts {
+		if s.SubAgentType != review.CounterReviewerAgentName {
+			continue
+		}
+		if !found || s.EventID < first {
+			first, found = s.EventID, true
+		}
+	}
+	return first, found
+}

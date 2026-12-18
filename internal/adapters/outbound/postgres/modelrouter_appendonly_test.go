@@ -9,7 +9,7 @@ import (
 )
 
 // TestModelRouterParametersAreAppendOnly pins the model router's versions
-// as append-only (technical plan §50.2, migrations/000210): no query
+// as append-only (technical plan §50.2, migrations/000211): no query
 // updates, deletes or truncates model_router_parameters, and its one
 // insert writes nothing for content already saved rather than overwriting
 // it. A version a shadow record names must keep meaning what it meant.

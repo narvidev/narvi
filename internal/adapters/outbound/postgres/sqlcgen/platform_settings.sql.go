@@ -174,7 +174,7 @@ type GetModelRouterRow struct {
 }
 
 // The model router's trigger and its parameter versions (technical plan
-// §50.1 and §50.2, migrations/000210): the trigger is a column set of the
+// §50.1 and §50.2, migrations/000211): the trigger is a column set of the
 // one platform_settings row, the versions rows of model_router_parameters,
 // which no query here updates or deletes
 // (TestModelRouterParametersAreAppendOnly). Only /api/model-router reads

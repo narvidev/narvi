@@ -67,8 +67,8 @@
 -- # Rolling back
 --
 -- The previous binary cannot boot on this version ("no migration found for
--- version 210"). With the control plane scaled to zero, either keep the
--- table and the columns (`migrate force 209`; this file, run again, keeps
+-- version 211"). With the control plane scaled to zero, either keep the
+-- table and the columns (`migrate force 210`; this file, run again, keeps
 -- them and their values) or run the down, which drops them with every
 -- version and the trigger's state; record them first (the query above,
 -- and SELECT version, content, note, created_by, created_at FROM
@@ -99,7 +99,7 @@ ALTER TABLE platform_settings
     ADD COLUMN IF NOT EXISTS model_router_mode_reason TEXT,
     ADD COLUMN IF NOT EXISTS model_router_parameters_id UUID REFERENCES model_router_parameters(id);
 
--- Dropped first so this file runs again after `migrate force 209`.
+-- Dropped first so this file runs again after `migrate force 210`.
 ALTER TABLE platform_settings DROP CONSTRAINT IF EXISTS platform_settings_model_router_mode_shape;
 ALTER TABLE platform_settings
     ADD CONSTRAINT platform_settings_model_router_mode_shape CHECK (

@@ -2428,6 +2428,7 @@ type ReviewVerdict struct {
 	WhyLine                   *string            `json:"why_line"`
 	ShippableBlockers         []byte             `json:"shippable_blockers"`
 	Kind                      *string            `json:"kind"`
+	FactCheckCorroborated     *bool              `json:"fact_check_corroborated"`
 }
 
 type ReviewVerdictAcceptance struct {
