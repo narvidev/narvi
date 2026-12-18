@@ -268,12 +268,19 @@ func TestDispatch_ProbeTurnNeedsAGenThatDeclaresModels(t *testing.T) {
 // medium and high, a turn posted in its probe session on the probed model
 // is no probe turn: it is served as any turn on an active model is,
 // declaring the efforts the probe kept, never every declared one, with an
-// explicit effort -- the turn's, or the default when it names none.
+// explicit effort -- the turn's, or the default when it names none. A turn
+// naming an effort the probe removed is refused at the gate, naming the
+// effort and the one level the model serves (Step 272's effort arm), where
+// it was dispatched before for the sandbox to refuse.
 func TestDispatch_ProbeSessionAfterItsProbePassedServesTheKeptEfforts(t *testing.T) {
 	for _, tc := range []struct {
 		name, effort, wantEffort string
+		// wantRefused is the gate's refusal; "" dispatches.
+		wantRefused string
 	}{
-		{name: "an effort the probe removed, named", effort: "high", wantEffort: "high"},
+		{name: "an effort the probe kept, named", effort: "medium", wantEffort: "medium"},
+		{name: "an effort the probe removed, named", effort: "high",
+			wantRefused: "this session's runtime `pi` cannot run the model `" + probedModelName + "`: it does not serve the effort `high` (it serves medium)"},
 		{name: "no effort named: the default, sent", wantEffort: "medium"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -291,6 +298,18 @@ func TestDispatch_ProbeSessionAfterItsProbePassedServesTheKeptEfforts(t *testing
 			got, err := narvipg.NewTurnStore(pool).Get(ctx, target.ID)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tc.wantRefused != "" {
+				if got.Status != sqlcgen.TurnStatusFailed || got.DispatchedAt.Valid {
+					t.Fatalf("turn %s, dispatched %v; want refused before it started", got.Status, got.DispatchedAt.Valid)
+				}
+				if reason := terminalReason(ctx, t, pool, sessionID, target.ID); reason != tc.wantRefused {
+					t.Fatalf("refusal %q, want %q", reason, tc.wantRefused)
+				}
+				if n := len(sentPayloads(rig.commander)); n != 0 {
+					t.Fatalf("%d commands sent, want none for a refused turn", n)
+				}
+				return
 			}
 			if got.Status != sqlcgen.TurnStatusProcessing {
 				t.Fatalf("turn %s, want dispatched: its model is active", got.Status)
