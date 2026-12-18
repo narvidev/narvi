@@ -225,6 +225,30 @@ func (a ShippableAssessment) Blockers() []Blocker {
 	return append([]Blocker(nil), a.blockers...)
 }
 
+// AboveBaseline returns the floors whose level ranks above the model's
+// baseline, in ComputeShippable's parameter order: the refusals a floor
+// made on its own (technical plan §33.6). The baseline is the class the
+// reported risk alone gives (baselineFromRisk), read as the risk-level
+// blocker's level, or auto when there is none. Every such floor is listed,
+// not only the highest; a floor at the baseline's level changed nothing
+// and is left out, and the risk level, being the baseline, never is one.
+// The zero value has none.
+func (a ShippableAssessment) AboveBaseline() []Blocker {
+	baseline := ShippableAuto
+	for _, b := range a.blockers {
+		if b.Input == ShippableInputRiskLevel {
+			baseline = b.Level
+		}
+	}
+	var out []Blocker
+	for _, b := range a.blockers {
+		if b.Input != ShippableInputRiskLevel && rank(b.Level) > rank(baseline) {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
 // Risk is the verdict's risk (§26.2 as amended): the risk the
 // reviewer reported, raised to the highest severity among the open
 // findings ComputeShippable was given, and never lowered. An unrecognized

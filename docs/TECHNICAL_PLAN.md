@@ -7516,6 +7516,50 @@ query time, not a defect, but it is a difference from the single-process recordi
 export. Their metric attributes exclude the repository, the session, a skill's name and a version,
 for §33.3's cardinality reason, and nothing about a skill leaves the sandbox through OTLP.
 
+### 33.6 Every guard is registered and counted
+
+A guard is anything that refuses or holds an action: a verdict floor (§26.1), a merge criterion
+(§21.2), a session bound (§40.1, §40.3) or an operator switch (§40.2, §32). Some already count their
+refusals (`autonomy_freeze_skip_total`, `session_guard_refused_total`,
+`session_rollout_refused_total`); the floors and the criteria left a log line at most. A guard that
+never fires protects nothing anyone can see, and one whose path the code stopped taking is never
+evaluated while its tests stay green. Three rules close that.
+
+- **One registry names every guard.** `internal/domain/guard` lists each guard once: its family,
+  the domain value it registers, the host operation that evaluates it (a verdict posted, the Merge
+  click, the auto-merge worker's re-validation, a turn admitted), its closed reasons, the event
+  counter it already has, whether it is counted by case or by event, and whether its readout alerts
+  or only appears. It is pure: it turns the domain's own results into outcomes, which guard was
+  evaluated and which refused and why.
+- **A refusal is defined once per family.** A floor refuses when its level ranks above the class
+  the reported risk alone gives, every such floor and never the risk level itself. A criterion
+  refuses when it is listed unmet, not waived and not waiting; an unread fact is a refusal. A
+  session bound refuses when the session guard refuses for its reason. A guard is evaluated only
+  where its host read it: the counter-review floor of a light review, the spend cap of a session
+  with no cap and the criteria after an exclusion are not evaluated, which is what tells "never
+  evaluated" from "never refusing".
+- **The build fails when the code and the registry part ways.** `internal/ops`'s
+  `ScanGuardRegistry`, a name-based check on syntax like `ScanAutonomyFreezeSites`, fails the
+  build on a floor, criterion or bound the domain declares with no entry; on a floor or criterion
+  built outside its registered producers; on a production caller of the evaluating functions that
+  is neither a registered host nor a registered reader (no production code calls
+  `ComputeEligible`); on a switch's counting site that stops counting; and on a guard with no
+  refusal test.
+
+Counting is by case, not by event: a pull request and its head, or a session, recorded once in
+Postgres so that a re-validation repeated on every worker tick is one case; the metric labels stay
+bounded (guard, host, reason, readout), for §33.3's cardinality reason. The switches keep their own
+event counters and are never counted by case: a switch refuses exactly when an operator sets it.
+The readout reads each guard over a 7-day window: "never evaluated" when its host ran at least 20
+cases and the guard was evaluated in none, "never refusing" or "always refusing" when it was
+evaluated in at least 20, all apart from "not measured". Only "never evaluated" alerts, for a guard
+whose evaluation does not wait on an operator's setting; everything else appears for a person to
+read (the owner's decisions of 2026-12-18). Counting is where the measure starts: whether a
+refusal was right stays a person's reading.
+
+Phasing: Step 270. The registry and the build-time check come first, counting nothing; the case
+record, its counting at each host and the readout files follow.
+
 ## 34. Extension & licensing boundaries
 
 Narvi is source-available under the Elastic License 2.0. Two companion projects are
