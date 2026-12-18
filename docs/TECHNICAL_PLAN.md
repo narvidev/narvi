@@ -924,6 +924,8 @@ Freezing autonomy platform-wide and lifting the freeze (§40.2) are one admin-on
 
 Turning a platform switch off at runtime and clearing it (§40.2's amendment) are one admin-only action (`manage_platform_switches`), audited as `platform_switch.turned_off` and `platform_switch.cleared` in the change's own transaction. The routes take only a cookie session, and refuse a request carrying an MCP grant, so an agent-held administrator credential never changes a switch. Reading the switches is not this action: every role reads them (`view_sessions`), so anyone can see why a surface is quiet.
 
+Setting the model router's trigger, saving a version of its parameters and activating one (§50.1, §50.2) are one admin-only action (`manage_model_router`), audited as `model_router.mode_changed`, `model_router.parameters_created` and `model_router.parameters_activated` in the change's own transaction. The routes take only a cookie session, and refuse a request carrying an MCP grant, so an agent-held administrator credential never moves the deployment's spend. Reading the router is not this action: every role that reads the analytics reads it (`view_analytics`).
+
 Setting, raising, lowering and clearing a session spend cap (§40.1) are one admin-only action (`set_session_spend_cap`), for a repository's cap (`PUT /api/repos/{owner}/{repo}/session-spend-cap`) and an automation's (`PUT /api/automations/{automationID}/session-spend-cap`) alike, each write audited as `session_spend_cap.set`, naming the cap it replaced, in its own transaction. The automation's cap is stricter than the automation's other writes, which a maintainer may make: it takes precedence over its repositories' caps, so a maintainer who could set it could lift a cap an administrator set.
 
 Choosing an agent runtime other than the deployment's default (§45.3) is one admin-only action (`choose_agent_runtime`, the owner's decision 15 of Step 211), checked when a session is created, by `POST /api/sessions` and so by MCP `narvi_create_session`, which reaches that route as the user who approved the client, and when an automation is created (`POST /api/automations`) or its runtime set (`PUT /api/automations/{automationID}/runtime`, audited as `automation_runtime.set`, naming the runtime it replaced, in its own transaction). Naming no runtime, or naming the default, needs nothing beyond the route's own permission (creating a session; managing automations). Any other role is refused with `403` naming the runtime, before the runtime is resolved against what the deployment offers and, on a session create, before an idempotency key is looked up, so the refusal says nothing about which runtimes are offered and writes nothing. An automation's runs launch on its runtime with no role checked: the choice was authorised when it was made. `GET /api/agent-runtimes` tells an administrator every offered runtime, and anyone else the default alone.
@@ -13958,6 +13960,12 @@ Words used in this section:
   instruction at most 8,000.
 - No version ships. With none active the router records `no_parameters` and calls nothing, so the
   default, `shadow`, costs nothing until an administrator saves one.
+- **As shipped (the Step's second pull request):** the routes are `GET /api/model-router`, `PUT
+  /api/model-router/mode`, `POST /api/model-router/parameters` and `POST
+  /api/model-router/parameters/{versionID}/activate`; a version's id is a uuid; saving content already
+  saved writes nothing and answers 409 naming its version; activating a version runs the checks again,
+  so one whose model went inactive since it was saved answers 422 and is not activated; a key the
+  contract does not name is refused 400; and `enforcing` answers 409 until the fourth pull request.
 
 ### 50.3 Which sessions it routes
 

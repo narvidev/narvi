@@ -273,6 +273,23 @@ func PiDefaultLevel(provider, id string) (level string, ok bool) {
 	return "", false
 }
 
+// PiModelOf returns the generated catalogue's model provider/id, a copy;
+// ok is false for a model it does not list. The model router reads its
+// price and its levels from it (technical plan §50.2).
+func PiModelOf(provider, id string) (model PiModel, ok bool) {
+	for _, p := range piParsed.Providers {
+		if p.ID != provider {
+			continue
+		}
+		for _, m := range p.Models {
+			if m.ID == id {
+				return copyPiModel(m), true
+			}
+		}
+	}
+	return PiModel{}, false
+}
+
 // PiProviderAPI returns the API pi serves provider's chat models through,
 // as the generated catalogue records it; ok is false for a provider it
 // does not hold.

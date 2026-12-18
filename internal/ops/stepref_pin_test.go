@@ -52,6 +52,7 @@ var stepRefPins = []stepRefPin{
 	{"docs/DECISIONS.md", "269", "a finding says how wide its fix must be, and a defect class that comes back asks for a rethink"},
 	{"docs/DECISIONS.md", "275", "one formal model of a turn and its timers, checked in CI"},
 	{"docs/DECISIONS.md", "274", "a model router, in shadow first"},
+	{"migrations/000210_model_router.up.sql", "274", "a model router, in shadow first"},
 	{"docs/DECISIONS.md", "286", "the contracts of a skill and of a turn's facts"},
 	{"docs/DECISIONS.md", "287", "a skill is linted: its format, its budgets, its links"},
 	{"docs/DECISIONS.md", "288", "a procedure says how each step is checked and how a failure is recovered"},

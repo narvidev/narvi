@@ -447,6 +447,14 @@ func TestAuthorize_ExhaustiveMatrix(t *testing.T) {
 		{"member cannot manage added models even if ownedOrJoined", authz.RoleMember, authz.ActionManageAddedModels, true, false},
 		{"viewer cannot manage added models", authz.RoleViewer, authz.ActionManageAddedModels, false, false},
 		{"viewer cannot manage added models even if ownedOrJoined", authz.RoleViewer, authz.ActionManageAddedModels, true, false},
+		{"admin manages the model router", authz.RoleAdmin, authz.ActionManageModelRouter, false, true},
+		{"admin manages the model router if ownedOrJoined", authz.RoleAdmin, authz.ActionManageModelRouter, true, true},
+		{"maintainer cannot manage the model router", authz.RoleMaintainer, authz.ActionManageModelRouter, false, false},
+		{"maintainer cannot manage the model router even if ownedOrJoined", authz.RoleMaintainer, authz.ActionManageModelRouter, true, false},
+		{"member cannot manage the model router", authz.RoleMember, authz.ActionManageModelRouter, false, false},
+		{"member cannot manage the model router even if ownedOrJoined", authz.RoleMember, authz.ActionManageModelRouter, true, false},
+		{"viewer cannot manage the model router", authz.RoleViewer, authz.ActionManageModelRouter, false, false},
+		{"viewer cannot manage the model router even if ownedOrJoined", authz.RoleViewer, authz.ActionManageModelRouter, true, false},
 	}
 
 	for _, tc := range tests {
