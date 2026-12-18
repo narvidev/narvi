@@ -1,4 +1,4 @@
-.PHONY: build vet fmt tidy lint lint-web-assets test test-integration \
+.PHONY: build vet fmt tidy lint lint-web-assets test test-two-uids test-integration \
 	test-integration-group-1 test-integration-group-2 test-integration-group-3 test-integration-group-4 \
 	test-integration-postgres test-integration-postgres-floor \
 	contracts-generate contracts-check contracts-compat eval-triage eval-live-import lint-skills pi-catalog \
@@ -37,6 +37,32 @@ lint:
 
 test:
 	go test -race ./...
+
+# test-two-uids runs, as root, the tests that need sandbox-agent (root)
+# and the agent runtime (another uid) to be two users (technical plan
+# §30.5): only then can a test tell a write sandbox-agent's git made from
+# one the runtime's made. Each package's test binary is built as the
+# invoking user and run under sudo with NARVI_TEST_REQUIRE_TWO_UIDS=1, so
+# a test that cannot get two uids fails instead of skipping; a run that
+# printed a SKIP or no PASS fails too. CI's checks job runs it on Linux;
+# under a plain `go test` those tests skip.
+TWO_UID_PACKAGES := ./internal/sandboxagent/gitdir
+TWO_UID_TESTS := ^(TestPlantedSymlink_|TestTwoUID_)
+
+test-two-uids:
+	@set -eu; dir="$$(mktemp -d)"; trap 'sudo rm -rf "$$dir"' EXIT; \
+	mkdir "$$dir/home"; \
+	for pkg in $(TWO_UID_PACKAGES); do \
+		bin="$$dir/$$(basename "$$pkg").test"; \
+		go test -c -race -o "$$bin" "$$pkg"; \
+		status=0; \
+		(cd "$$pkg" && sudo env NARVI_TEST_REQUIRE_TWO_UIDS=1 HOME="$$dir/home" PATH="$$PATH" \
+			"$$bin" -test.run '$(TWO_UID_TESTS)' -test.v -test.count=1) > "$$bin.log" 2>&1 || status=$$?; \
+		cat "$$bin.log"; \
+		if [ "$$status" -ne 0 ]; then echo "$$pkg: the two-uid tests failed"; exit 1; fi; \
+		if grep -q -- '--- SKIP' "$$bin.log"; then echo "$$pkg: a two-uid test skipped"; exit 1; fi; \
+		if ! grep -q -- '^--- PASS' "$$bin.log"; then echo "$$pkg: no two-uid test ran"; exit 1; fi; \
+	done
 
 # test-integration runs with -p 1 (serialize package test binaries) --
 # deliberately, not for correctness but for HOST RESOURCE CONTENTION: every
