@@ -31,7 +31,8 @@ export type SandboxEvent =
   | SubTaskStart
   | SubTaskFinish
   | PromptReceived
-  | CheckoutResult;
+  | CheckoutResult
+  | StepManifest;
 
 /**
  * First event on a fresh WS connection, once the agent is ready to receive commands.
@@ -604,4 +605,130 @@ export interface CheckoutResult {
       error: string | null;
     }[]
   ];
+}
+/**
+ * Technical plan §52.2, §52.3: one model step's manifest -- what was in its request, unit by unit, and the decision it took, with no text. Sent by the pi adapter after the step's step_finish, keyed by the same stepId. The control plane consumes it into turn_step_manifests on §25.15's key and attribution (the turn processing when it lands, idempotent on (sessionId, stepId)) and never stores it in the session's events nor relays it to a page; a control plane that predates it stores it as a raw event, which nothing reads. Every digest it carries is a hex sha256 of text the sandbox read, never the text: the control plane keys each with an HMAC under the deployment's trace key before storing it, or drops it when no key is configured. Not critical: it carries no ackId.
+ */
+export interface StepManifest {
+  type: 'step_manifest';
+  messageId: string;
+  sessionId: string;
+  gen: number;
+  /**
+   * The step's id, as the step's step_start and step_finish carry it.
+   */
+  stepId: string;
+  /**
+   * §6.1/§7.1 sub-task fan-out: OPTIONAL -- absent or null means this step belongs to the turn's main lane; a non-null value is the sub-task lane's id. Units are numbered per lane.
+   */
+  subTaskId?: string | null;
+  /**
+   * The step's position in its lane of the turn, from 1. Presence is folded in this order; a gap makes the listings after it incomplete until a rebased one.
+   */
+  index: number;
+  /**
+   * recorded: the step's request was seen; missing: the runtime opened the step with no request recorded for it, so entered and left are empty and the listing is never guessed. A pattern, not an enum: a later value is read, never refused.
+   */
+  capture: string;
+  /**
+   * Whether the request was cut into labelled spans; false for a provider API the extension does not label, whose request is one background unit.
+   */
+  segmented: boolean;
+  /**
+   * True when entered is the step's full listing (the lane's first step, after a compaction or a fresh process): left is then empty. False when entered and left are a delta against the lane's previous step.
+   */
+  rebased: boolean;
+  /**
+   * The units that entered at this step, or the full listing when rebased.
+   */
+  entered: TraceUnit[];
+  /**
+   * The ordinals of the units that left at this step.
+   */
+  left: number[];
+  /**
+   * The step's decision: one action per tool call, normalised, as a multiset; one respond action when the step called no tool.
+   */
+  decision: TraceAction[];
+  /**
+   * The model that answered, as the response named it.
+   */
+  responseModel?: string | null;
+  /**
+   * The effort the provider applied, as the response named it.
+   */
+  effort?: string | null;
+  /**
+   * Why the response stopped.
+   */
+  stopReason?: string | null;
+  /**
+   * The provider reported transforming the request's input: the request recorded is not exactly what the model read. Absent reads as false.
+   */
+  inputTransformed?: boolean;
+  /**
+   * The request declared a tool the provider executes itself. Absent reads as false.
+   */
+  serverTools?: boolean;
+  /**
+   * The hex sha256 of the request's bytes as the provider client sends them.
+   */
+  payloadSha256?: string | null;
+  /**
+   * The request's size in bytes.
+   */
+  payloadBytes?: number | null;
+}
+/**
+ * Technical plan §52.3: one span of a step's request with one origin. Its kind is one of runtime_prompt, narvi_instructions, tool_declarations, skill_listing, skill_body, skill_file, instruction_file, adr, file, turn_prompt, tool_result, subagent_result, assistant, thinking or background; a pattern, not an enum, so a later kind is read, never refused.
+ */
+export interface TraceUnit {
+  /**
+   * The unit's number in its lane's listing, kept for the whole lane.
+   */
+  ordinal: number;
+  kind: string;
+  /**
+   * The unit's origin: a path relative to its repository, a skill's name, a section's name, a tool's name and call id. A path is kept in clear (the owner's decision of 2026-12-18); at most 1000 bytes, no control character.
+   */
+  origin?: string;
+  /**
+   * The repository a file belongs to.
+   */
+  repo?: string;
+  /**
+   * A git blob or tree id, a hex sha256 of pi's or Narvi's own text, or, for content (a tool's result, a sub-agent's answer, the turn's prompt), a hex sha256 the control plane keys before storing it.
+   */
+  version?: string;
+  /**
+   * Only part of the file was read.
+   */
+  partial?: boolean;
+  /**
+   * Recognised in a bash command by the read heuristic, not read by the read tool.
+   */
+  heuristic?: boolean;
+}
+/**
+ * Technical plan §52.3: one tool call of a step, normalised by its class (read, search, list, edit, write, execute, delegate, other, or respond for a step with no call; a pattern, not an enum) and its target. Free text is never carried: digest is the hex sha256 of the call's command line, edit, content, search pattern, sub-agent prompt or other input.
+ */
+export interface TraceAction {
+  class: string;
+  /**
+   * The path the call named, relative to the workspace when inside it.
+   */
+  path?: string;
+  /**
+   * An executed command's program, or other.
+   */
+  program?: string;
+  /**
+   * A sub-agent's type, or another tool's name, or other.
+   */
+  tool?: string;
+  /**
+   * A read recognised in a bash command.
+   */
+  heuristic?: boolean;
+  digest?: string;
 }

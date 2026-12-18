@@ -7544,6 +7544,48 @@ func (j *ListSessionsToolRequest) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// GET /api/sessions/{sessionID}/turns/{turnID}/steps (technical plan §52.3): the
+// manifest of each model step of the turn, as the pi adapter recorded it -- what
+// was in the step's request, unit by unit, and the decision it took, with no text.
+// Behind the same gate as GET /api/sessions/{sessionID}: whoever may read the
+// session may read its steps. Ordered by lane (the main lane, null, first, then
+// each sub-task lane by id) and by index. Presence is served as each step's delta
+// (entered and left), the way it is stored, so a turn's response grows with its
+// units rather than with steps times units; a reader folds a lane's deltas in
+// index order, a rebased step replacing the listing. Bounded by
+// platform.MaxTurnStepsListed: past it the response holds the first
+// MaxTurnStepsListed steps and truncated is true. A turn on a runtime that records
+// no manifest (OpenCode) has no step here.
+type ListTurnStepsResponse struct {
+	// Steps corresponds to the JSON schema field "steps".
+	Steps []TurnStep `json:"steps" yaml:"steps" mapstructure:"steps"`
+
+	// True when the turn has more recorded steps than platform.MaxTurnStepsListed,
+	// and the last are left out.
+	Truncated bool `json:"truncated" yaml:"truncated" mapstructure:"truncated"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ListTurnStepsResponse) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["steps"]; raw != nil && !ok {
+		return fmt.Errorf("field steps in ListTurnStepsResponse: required")
+	}
+	if _, ok := raw["truncated"]; raw != nil && !ok {
+		return fmt.Errorf("field truncated in ListTurnStepsResponse: required")
+	}
+	type Plain ListTurnStepsResponse
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ListTurnStepsResponse(plain)
+	return nil
+}
+
 // 200 response for GET /api/workflow-bindings (§25.10) -- every (lane, repo)
 // binding, the 3 seeded global rows always included (§25.4: the global binding is
 // never absent). Gated by authz.ActionManageWorkflowDefinitions (§25.11) -- the
@@ -20424,6 +20466,326 @@ func (j *TurnRouterRecord) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// Technical plan §52.3: one model step's manifest (turn_step_manifests). Every
+// digest of content it held arrived as a hex sha256 and was stored as an HMAC
+// under the deployment's trace key, or dropped when no key was configured (keyed
+// false).
+type TurnStep struct {
+	// recorded, or missing: the runtime opened the step with no request recorded for
+	// it, and its listing is empty, never guessed. A pattern, not an enum: a reader
+	// shows a value it does not know as is.
+	Capture string `json:"capture" yaml:"capture" mapstructure:"capture"`
+
+	// Whether this step's listing can be rebuilt: false when the lane has no rebased
+	// step before it, or a step is missing since the last one. An incomplete listing
+	// is never presented as whole.
+	Complete bool `json:"complete" yaml:"complete" mapstructure:"complete"`
+
+	// The step's decision: one action per tool call, normalised, as a multiset; one
+	// respond action when the step called no tool.
+	Decision []TurnStepAction `json:"decision" yaml:"decision" mapstructure:"decision"`
+
+	// The effort the provider applied.
+	Effort TurnStepEffort `json:"effort" yaml:"effort" mapstructure:"effort"`
+
+	// The units that entered at this step, or the full listing when rebased.
+	Entered []TurnStepUnit `json:"entered" yaml:"entered" mapstructure:"entered"`
+
+	// The step's position in its lane, from 1.
+	Index int `json:"index" yaml:"index" mapstructure:"index"`
+
+	// The provider reported transforming the request's input.
+	InputTransformed bool `json:"inputTransformed" yaml:"inputTransformed" mapstructure:"inputTransformed"`
+
+	// The id of the trace key the step was keyed with; null when unkeyed. Two steps
+	// keyed under different keys are never compared.
+	KeyId TurnStepKeyId `json:"keyId" yaml:"keyId" mapstructure:"keyId"`
+
+	// Whether digests of content were keyed with the trace key; false means they were
+	// dropped (no key configured).
+	Keyed bool `json:"keyed" yaml:"keyed" mapstructure:"keyed"`
+
+	// The sub-task lane's id, or null for the turn's main lane.
+	Lane TurnStepLane `json:"lane" yaml:"lane" mapstructure:"lane"`
+
+	// The ordinals of the units that left at this step.
+	Left []int `json:"left" yaml:"left" mapstructure:"left"`
+
+	// The request's size in bytes.
+	PayloadBytes TurnStepPayloadBytes `json:"payloadBytes" yaml:"payloadBytes" mapstructure:"payloadBytes"`
+
+	// The hex sha256 of the request's bytes.
+	PayloadSha256 TurnStepPayloadSha256 `json:"payloadSha256" yaml:"payloadSha256" mapstructure:"payloadSha256"`
+
+	// True when entered is the step's full listing; false when entered and left are a
+	// delta against the lane's previous step.
+	Rebased bool `json:"rebased" yaml:"rebased" mapstructure:"rebased"`
+
+	// When the control plane recorded the manifest.
+	RecordedAt time.Time `json:"recordedAt" yaml:"recordedAt" mapstructure:"recordedAt"`
+
+	// The model that answered, as the response named it.
+	ResponseModel TurnStepResponseModel `json:"responseModel" yaml:"responseModel" mapstructure:"responseModel"`
+
+	// Whether the request was cut into labelled spans.
+	Segmented bool `json:"segmented" yaml:"segmented" mapstructure:"segmented"`
+
+	// The request declared a tool the provider executes itself.
+	ServerTools bool `json:"serverTools" yaml:"serverTools" mapstructure:"serverTools"`
+
+	// The step's id, the key turn_step_costs uses for its cost.
+	StepId string `json:"stepId" yaml:"stepId" mapstructure:"stepId"`
+
+	// Why the response stopped.
+	StopReason TurnStepStopReason `json:"stopReason" yaml:"stopReason" mapstructure:"stopReason"`
+}
+
+// Technical plan §52.3: one tool call of a step, normalised by its class (read,
+// search, list, edit, write, execute, delegate, other, or respond for a step with
+// no call; a pattern, not an enum) and its target. Two decisions are the same at
+// the exact level when their actions match in every field but heuristic, and at
+// the class level when their classes and paths match.
+type TurnStepAction struct {
+	// Class corresponds to the JSON schema field "class".
+	Class string `json:"class" yaml:"class" mapstructure:"class"`
+
+	// A read recognised in a bash command.
+	Heuristic *bool `json:"heuristic,omitempty,omitzero" yaml:"heuristic,omitempty" mapstructure:"heuristic,omitempty"`
+
+	// The HMAC, under the trace key, of the call's free text (its command line, edit,
+	// content, search pattern, sub-agent prompt or other input); absent when unkeyed.
+	Hmac *string `json:"hmac,omitempty,omitzero" yaml:"hmac,omitempty" mapstructure:"hmac,omitempty"`
+
+	// The path the call named, relative to the workspace when inside it.
+	Path *string `json:"path,omitempty,omitzero" yaml:"path,omitempty" mapstructure:"path,omitempty"`
+
+	// An executed command's program, or other.
+	Program *string `json:"program,omitempty,omitzero" yaml:"program,omitempty" mapstructure:"program,omitempty"`
+
+	// A sub-agent's type, or another tool's name, or other.
+	Tool *string `json:"tool,omitempty,omitzero" yaml:"tool,omitempty" mapstructure:"tool,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnStepAction) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["class"]; raw != nil && !ok {
+		return fmt.Errorf("field class in TurnStepAction: required")
+	}
+	type Plain TurnStepAction
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[a-z_]{1,32}$`, string(plain.Class)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Class", `^[a-z_]{1,32}$`)
+	}
+	if plain.Hmac != nil {
+		if matched, _ := regexp.MatchString(`^[0-9a-f]{64}$`, string(*plain.Hmac)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Hmac", `^[0-9a-f]{64}$`)
+		}
+	}
+	if plain.Path != nil {
+		if matched, _ := regexp.MatchString(`^[^\x00-\x1f\x7f]{1,1000}$`, string(*plain.Path)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Path", `^[^\x00-\x1f\x7f]{1,1000}$`)
+		}
+	}
+	if plain.Program != nil {
+		if matched, _ := regexp.MatchString(`^[A-Za-z0-9._+-]{1,64}$`, string(*plain.Program)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Program", `^[A-Za-z0-9._+-]{1,64}$`)
+		}
+	}
+	if plain.Tool != nil {
+		if matched, _ := regexp.MatchString(`^[A-Za-z0-9._:-]{1,64}$`, string(*plain.Tool)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Tool", `^[A-Za-z0-9._:-]{1,64}$`)
+		}
+	}
+	*j = TurnStepAction(plain)
+	return nil
+}
+
+// The effort the provider applied.
+type TurnStepEffort *string
+
+// The id of the trace key the step was keyed with; null when unkeyed. Two steps
+// keyed under different keys are never compared.
+type TurnStepKeyId *string
+
+// The sub-task lane's id, or null for the turn's main lane.
+type TurnStepLane *string
+
+// The request's size in bytes.
+type TurnStepPayloadBytes *int
+
+// The hex sha256 of the request's bytes.
+type TurnStepPayloadSha256 *string
+
+// The model that answered, as the response named it.
+type TurnStepResponseModel *string
+
+// Why the response stopped.
+type TurnStepStopReason *string
+
+// Technical plan §52.3: one span of a step's request with one origin. Its kind is
+// one of runtime_prompt, narvi_instructions, tool_declarations, skill_listing,
+// skill_body, skill_file, instruction_file, adr, file, turn_prompt, tool_result,
+// subagent_result, assistant, thinking or background; a pattern, not an enum, so a
+// later kind is shown as is.
+type TurnStepUnit struct {
+	// Recognised in a bash command by the read heuristic.
+	Heuristic *bool `json:"heuristic,omitempty,omitzero" yaml:"heuristic,omitempty" mapstructure:"heuristic,omitempty"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind string `json:"kind" yaml:"kind" mapstructure:"kind"`
+
+	// The unit's number in its lane's listing.
+	Ordinal int `json:"ordinal" yaml:"ordinal" mapstructure:"ordinal"`
+
+	// A path relative to its repository, a skill's name, a section's name, or a
+	// tool's name and call id; a path is kept in clear.
+	Origin *string `json:"origin,omitempty,omitzero" yaml:"origin,omitempty" mapstructure:"origin,omitempty"`
+
+	// Only part of the file was read.
+	Partial *bool `json:"partial,omitempty,omitzero" yaml:"partial,omitempty" mapstructure:"partial,omitempty"`
+
+	// The repository a file belongs to.
+	Repo *string `json:"repo,omitempty,omitzero" yaml:"repo,omitempty" mapstructure:"repo,omitempty"`
+
+	// A git blob or tree id, a hex sha256 of pi's or Narvi's own text, or, for
+	// content (a tool's result, a sub-agent's answer, the turn's prompt), an HMAC
+	// under the trace key; absent for content when unkeyed.
+	Version *string `json:"version,omitempty,omitzero" yaml:"version,omitempty" mapstructure:"version,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnStepUnit) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in TurnStepUnit: required")
+	}
+	if _, ok := raw["ordinal"]; raw != nil && !ok {
+		return fmt.Errorf("field ordinal in TurnStepUnit: required")
+	}
+	type Plain TurnStepUnit
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[a-z_]{1,32}$`, string(plain.Kind)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Kind", `^[a-z_]{1,32}$`)
+	}
+	if 1 > plain.Ordinal {
+		return fmt.Errorf("field %s: must be >= %v", "ordinal", 1)
+	}
+	if plain.Origin != nil {
+		if matched, _ := regexp.MatchString(`^[^\x00-\x1f\x7f]{1,1000}$`, string(*plain.Origin)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Origin", `^[^\x00-\x1f\x7f]{1,1000}$`)
+		}
+	}
+	if plain.Repo != nil {
+		if matched, _ := regexp.MatchString(`^[A-Za-z0-9._-]{1,100}$`, string(*plain.Repo)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Repo", `^[A-Za-z0-9._-]{1,100}$`)
+		}
+	}
+	if plain.Version != nil {
+		if matched, _ := regexp.MatchString(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`, string(*plain.Version)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Version", `^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+		}
+	}
+	*j = TurnStepUnit(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnStep) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["capture"]; raw != nil && !ok {
+		return fmt.Errorf("field capture in TurnStep: required")
+	}
+	if _, ok := raw["complete"]; raw != nil && !ok {
+		return fmt.Errorf("field complete in TurnStep: required")
+	}
+	if _, ok := raw["decision"]; raw != nil && !ok {
+		return fmt.Errorf("field decision in TurnStep: required")
+	}
+	if _, ok := raw["effort"]; raw != nil && !ok {
+		return fmt.Errorf("field effort in TurnStep: required")
+	}
+	if _, ok := raw["entered"]; raw != nil && !ok {
+		return fmt.Errorf("field entered in TurnStep: required")
+	}
+	if _, ok := raw["index"]; raw != nil && !ok {
+		return fmt.Errorf("field index in TurnStep: required")
+	}
+	if _, ok := raw["inputTransformed"]; raw != nil && !ok {
+		return fmt.Errorf("field inputTransformed in TurnStep: required")
+	}
+	if _, ok := raw["keyId"]; raw != nil && !ok {
+		return fmt.Errorf("field keyId in TurnStep: required")
+	}
+	if _, ok := raw["keyed"]; raw != nil && !ok {
+		return fmt.Errorf("field keyed in TurnStep: required")
+	}
+	if _, ok := raw["lane"]; raw != nil && !ok {
+		return fmt.Errorf("field lane in TurnStep: required")
+	}
+	if _, ok := raw["left"]; raw != nil && !ok {
+		return fmt.Errorf("field left in TurnStep: required")
+	}
+	if _, ok := raw["payloadBytes"]; raw != nil && !ok {
+		return fmt.Errorf("field payloadBytes in TurnStep: required")
+	}
+	if _, ok := raw["payloadSha256"]; raw != nil && !ok {
+		return fmt.Errorf("field payloadSha256 in TurnStep: required")
+	}
+	if _, ok := raw["rebased"]; raw != nil && !ok {
+		return fmt.Errorf("field rebased in TurnStep: required")
+	}
+	if _, ok := raw["recordedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field recordedAt in TurnStep: required")
+	}
+	if _, ok := raw["responseModel"]; raw != nil && !ok {
+		return fmt.Errorf("field responseModel in TurnStep: required")
+	}
+	if _, ok := raw["segmented"]; raw != nil && !ok {
+		return fmt.Errorf("field segmented in TurnStep: required")
+	}
+	if _, ok := raw["serverTools"]; raw != nil && !ok {
+		return fmt.Errorf("field serverTools in TurnStep: required")
+	}
+	if _, ok := raw["stepId"]; raw != nil && !ok {
+		return fmt.Errorf("field stepId in TurnStep: required")
+	}
+	if _, ok := raw["stopReason"]; raw != nil && !ok {
+		return fmt.Errorf("field stopReason in TurnStep: required")
+	}
+	type Plain TurnStep
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[a-z_]{1,32}$`, string(plain.Capture)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Capture", `^[a-z_]{1,32}$`)
+	}
+	if 1 > plain.Index {
+		return fmt.Errorf("field %s: must be >= %v", "index", 1)
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9._:/@+-]{1,256}$`, string(plain.StepId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "StepId", `^[A-Za-z0-9._:/@+-]{1,256}$`)
+	}
+	*j = TurnStep(plain)
+	return nil
+}
+
 // PUT /api/models/added/{addedModelID}'s request body: replaces every field but
 // the provider and the model id, as a new revision (admin only,
 // authz.ActionManageAddedModels). Refused 409 when revision is not the row's
@@ -22384,26 +22746,17 @@ type WorkflowStepRunDecision struct {
 	Value interface{}
 }
 
-type PostedFindingCouldNotRead_0 = FindingCouldNotRead
+// MarshalJSON implements json.Marshaler.
+func (j *WorkflowStepRunDecision) MarshalJSON() ([]byte, error) {
+	return json.Marshal(j.Value)
+}
 
-var enumValues_WorkflowStepRunOutcomeStatus = []interface{}{
-	"ok",
-	"needs_fix",
-	"blocked",
+var enumValues_WorkflowStepRunDecision = []interface{}{
+	"approve",
+	"reject",
+	"revise",
 	nil,
 }
-
-type WorkflowStepRunOutcomeStatus struct {
-	Value interface{}
-}
-
-// §25.15: this attempt's own dispatched model, joined from turns.model_id through
-// turnId -- not a new fact, since §25.6 makes a workflow step an ordinary turn and
-// turns.model_id has persisted the dispatched model since migration 000018. Null
-// means 'inherited whatever the session would use today' (the step definition's
-// own model_id was NULL, §25.8's zero-config default), or that turnId itself is
-// still null -- never a placeholder for 'not loaded yet'.
-type WorkflowStepRunModelId *string
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRunDecision) UnmarshalJSON(value []byte) error {
@@ -22427,15 +22780,27 @@ func (j *WorkflowStepRunDecision) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// §25.15: this attempt's own dispatched model, joined from turns.model_id through
+// turnId -- not a new fact, since §25.6 makes a workflow step an ordinary turn and
+// turns.model_id has persisted the dispatched model since migration 000018. Null
+// means 'inherited whatever the session would use today' (the step definition's
+// own model_id was NULL, §25.8's zero-config default), or that turnId itself is
+// still null -- never a placeholder for 'not loaded yet'.
+type WorkflowStepRunModelId *string
+
+type WorkflowStepRunOutcomeStatus struct {
+	Value interface{}
+}
+
 // MarshalJSON implements json.Marshaler.
-func (j *WorkflowStepRunDecision) MarshalJSON() ([]byte, error) {
+func (j *WorkflowStepRunOutcomeStatus) MarshalJSON() ([]byte, error) {
 	return json.Marshal(j.Value)
 }
 
-var enumValues_WorkflowStepRunDecision = []interface{}{
-	"approve",
-	"reject",
-	"revise",
+var enumValues_WorkflowStepRunOutcomeStatus = []interface{}{
+	"ok",
+	"needs_fix",
+	"blocked",
 	nil,
 }
 
@@ -22460,6 +22825,52 @@ func (j *WorkflowStepRunOutcomeStatus) UnmarshalJSON(value []byte) error {
 	*j = WorkflowStepRunOutcomeStatus(v)
 	return nil
 }
+
+// The posted outcome's advisory free-text summary -- never re-parsed as structured
+// data once posted (§25.6), same discipline as PostReviewVerdictRequest.summary.
+type WorkflowStepRunOutcomeSummary *string
+
+type WorkflowStepRunStatus string
+
+const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
+const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
+const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
+const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
+const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
+
+var enumValues_WorkflowStepRunStatus = []interface{}{
+	"awaiting_decision",
+	"running",
+	"completed",
+	"failed",
+	"cancelled",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepRunStatus {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunStatus, v)
+	}
+	*j = WorkflowStepRunStatus(v)
+	return nil
+}
+
+type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
+
+type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
+
+type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
@@ -22523,68 +22934,18 @@ func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 // exists before any turn does.
 type WorkflowStepRunTurnId *string
 
+type SessionRoutingCalibrated_0 = ModelRouterCalibration
+
+type PostedFindingCouldNotRead_0 = FindingCouldNotRead
+
 type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
 
-type ModelRouterParametersCalibration_0 = ModelRouterCalibration
-
-type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
+type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
 
 type ModelRouterModeChange_0 = ModelRouterLastChange
 
-// MarshalJSON implements json.Marshaler.
-func (j *WorkflowStepRunOutcomeStatus) MarshalJSON() ([]byte, error) {
-	return json.Marshal(j.Value)
-}
-
-const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
-const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
-const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
-
-type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
-
-type SessionTurnRouter_0 = TurnRouterRecord
-
-const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
-const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowStepRunStatus {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunStatus, v)
-	}
-	*j = WorkflowStepRunStatus(v)
-	return nil
-}
-
-var enumValues_WorkflowStepRunStatus = []interface{}{
-	"awaiting_decision",
-	"running",
-	"completed",
-	"failed",
-	"cancelled",
-}
-
-type WorkflowStepRunStatus string
-
-// The posted outcome's advisory free-text summary -- never re-parsed as structured
-// data once posted (§25.6), same discipline as PostReviewVerdictRequest.summary.
-type WorkflowStepRunOutcomeSummary *string
-
-type SessionRoutingCalibrated_0 = ModelRouterCalibration
+type ModelRouterParametersCalibration_0 = ModelRouterCalibration
 
 type SessionRouting_0 = SessionRoutingDecision
 
-type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
-
-type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
+type SessionTurnRouter_0 = TurnRouterRecord

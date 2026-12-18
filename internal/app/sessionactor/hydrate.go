@@ -139,6 +139,7 @@ func (r *Registry) hydrateAndAcquire(ctx context.Context, sessionID pgtype.UUID)
 		reviewSizeExclusions:    r.reviewSizeExclusions,
 		runtimeOffer:            r.runtimeOffer,
 		openCodeRuntimeVersion:  r.openCodeRuntimeVersion,
+		traceKeyer:              r.traceKeyer,
 		contractDriftDetected:   r.contractDriftDetected,
 		opsMetrics:              r.opsMetrics,
 		repoAccess:              r.repoAccess,

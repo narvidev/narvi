@@ -25,6 +25,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	"github.com/narvidev/narvi/internal/app/turnguard"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
+	"github.com/narvidev/narvi/internal/domain/decisiontrace"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -393,6 +394,9 @@ type Registry struct {
 	runtimeOffer           agentruntime.Offer
 	openCodeRuntimeVersion string
 
+	// traceKeyer -- see RegistryOptions.TraceKeyer's own doc comment.
+	traceKeyer *decisiontrace.Keyer
+
 	// diffFetcher is §14.4's ("handoff-readiness sentinel", §14.4) own
 	// addition, threaded through to every Actor this Registry hydrates
 	// exactly like the fields above: handoffsentinel.go's own
@@ -694,6 +698,7 @@ func NewRegistry(
 		reviewSizeExclusions:    opt.ReviewSizeExclusions,
 		runtimeOffer:            opt.RuntimeOffer,
 		openCodeRuntimeVersion:  opt.OpenCodeRuntimeVersion,
+		traceKeyer:              opt.TraceKeyer,
 		rolloutMode:             opt.RolloutMode,
 		contractDriftDetected:   contractDriftDetected,
 		opsMetrics:              opsMetrics,
@@ -786,6 +791,13 @@ type RegistryOptions struct {
 	// Empty reads as platform.DefaultOpenCodeRuntimeVersion, Load's own
 	// default.
 	OpenCodeRuntimeVersion string
+
+	// TraceKeyer keys every digest of content a step's manifest carries
+	// (technical plan §52.3) before the manifest is stored, from
+	// platform.Config.TraceKey (NARVI_TRACE_KEY). Nil, the zero value, is a
+	// deployment with no trace key: manifests are stored unkeyed, their
+	// digests of content dropped (decisiontrace.Key), never stored as sent.
+	TraceKeyer *decisiontrace.Keyer
 
 	// SandboxBaseImage is platform.Config.SandboxBaseImage
 	// (NARVI_SANDBOX_BASE_IMAGE): the image reference every spawn and
