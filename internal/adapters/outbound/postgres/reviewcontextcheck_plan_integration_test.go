@@ -560,8 +560,8 @@ func TestReviewContextCheck_PlansReadTheSessionsOwnTurns(t *testing.T) {
 			before: preparedStatement("GetSessionActivityFacts",
 				before159(t, facts, "GetSessionActivityFacts", map[string]int{
 					" AND t.end_reason IS NULL": 2,
-					"    reretrigger.dropped_at::timestamptz AS review_retrigger_dropped_at,\n":                    1,
-					"    COALESCE(reretrigger.dropped_head_sha, '')::text AS review_retrigger_dropped_head_sha,\n": 1,
+					"    reretrigger.dropped_at::timestamptz AS review_retrigger_dropped_at,\n":                                                                                                                                        1,
+					"    COALESCE(reretrigger.dropped_head_sha, '')::text AS review_retrigger_dropped_head_sha,\n":                                                                                                                     1,
 					",\n    max(gps.auto_retrigger_dropped_at) AS dropped_at,\n    (array_agg(gps.auto_retrigger_dropped_head_sha ORDER BY gps.auto_retrigger_dropped_at DESC NULLS LAST, gps.pr_number DESC))[1] AS dropped_head_sha": 1,
 				}),
 				func(p holdPlanProbe) []any { return []any{budget, p.sessionID} },

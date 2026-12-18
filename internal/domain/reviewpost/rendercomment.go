@@ -399,8 +399,10 @@ const withheldCouldNotReadLine = "- %d more resting on what the reviewer could n
 
 // dismissedLine is the comment's one line for the pull request's dismissed
 // findings (StandingDismissed, §26.1), with their number: server text built
-// from a count alone.
-const dismissedLine = "**Dismissed (%d):** rebutted by a person; not counted in this verdict."
+// from a count alone. It says what they hold: the merge criterion
+// dismissed_findings keeps the pull request from the auto-merge worker, and
+// a person's Merge click merges it by naming each one.
+const dismissedLine = "**Dismissed (%d):** rebutted by a person; not counted in this verdict. The auto-merge worker will not merge this pull request; a person merges it naming them."
 
 // severityCounts renders counts as their non-zero tiers, highest first
 // ("1 high, 2 low").

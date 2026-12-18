@@ -64,6 +64,8 @@ WITH registered (guard, host, readout) AS (
         ('criterion.open_findings', 'auto_merge_tick', 'alert'),
         ('criterion.could_not_read_findings', 'merge_click', 'alert'),
         ('criterion.could_not_read_findings', 'auto_merge_tick', 'alert'),
+        ('criterion.dismissed_findings', 'merge_click', 'alert'),
+        ('criterion.dismissed_findings', 'auto_merge_tick', 'alert'),
         ('criterion.needs_human_label', 'merge_click', 'alert'),
         ('criterion.needs_human_label', 'auto_merge_tick', 'alert'),
         ('criterion.verdict_current', 'merge_click', 'alert'),

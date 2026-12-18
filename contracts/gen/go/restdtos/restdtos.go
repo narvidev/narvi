@@ -4985,6 +4985,22 @@ type DecisionInboxItem struct {
 	// could not be determined.
 	CouldNotReadFindings DecisionInboxItemCouldNotReadFindings `json:"couldNotReadFindings,omitempty,omitzero" yaml:"couldNotReadFindings,omitempty" mapstructure:"couldNotReadFindings,omitempty"`
 
+	// Technical plan 26.1: this pull request's dismissed findings (rebutted by a
+	// person), oldest first, for the confirmation its Merge opens: a person merges
+	// past them by naming each (MergePullRequestRequest.dismissedFindings). While one
+	// is not named, the merge criterion dismissed_findings refuses the click, and the
+	// auto-merge worker, which names none, never merges the pull request. Null on a
+	// row with none, on every row that is not an ordinary pull request, and when the
+	// details could not be read (the criterion still lists them).
+	DismissedFindings *DecisionInboxItemDismissedFindings `json:"dismissedFindings,omitempty,omitzero" yaml:"dismissedFindings,omitempty" mapstructure:"dismissedFindings,omitempty"`
+
+	// Technical plan 26.1: true on a pull-request row with dismissed findings when
+	// every merge criterion that refuses it is dismissed_findings: a Merge click that
+	// names each of dismissedFindings would merge it. The row stays needs_review; a
+	// client offers Merge through the confirmation, and the click re-checks
+	// everything. False or null otherwise; null from a server that predates it.
+	DismissedMergeable DecisionInboxItemDismissedMergeable `json:"dismissedMergeable,omitempty,omitzero" yaml:"dismissedMergeable,omitempty" mapstructure:"dismissedMergeable,omitempty"`
+
 	// When this row first became a pending decision -- the ranking (§16.1: 'by
 	// decision cost then age') and staleness reference point. For a PR row this is an
 	// APPROXIMATION (the PR's own GitHub creation time, not the instant it became
@@ -5113,12 +5129,14 @@ type DecisionInboxItem struct {
 	// (ListDecisionInboxResponse.requiredChecksNotRead), the checks its base branch
 	// requires. Every other criterion holds, the row's acceptance applied when it
 	// carries one (acceptanceMergeable itself stays false,
-	// acceptanceMergeBlockedReason naming the unread requirements). The row stays
-	// needs_review, since the inbox cannot call it ready to merge; a client offers
-	// Merge on it, and the Merge endpoint reads the base's requirements itself, with
-	// the acting person's own GitHub credential, and refuses with 409, naming the
-	// check, when one is not met. False on every other pull-request row, and always
-	// false while GitHub outbound is on; null on a row that is not a pull request.
+	// acceptanceMergeBlockedReason naming the unread requirements), the dismissed
+	// findings (dismissed_findings) aside: the click names those through its
+	// confirmation (dismissedFindings). The row stays needs_review, since the inbox
+	// cannot call it ready to merge; a client offers Merge on it, and the Merge
+	// endpoint reads the base's requirements itself, with the acting person's own
+	// GitHub credential, and refuses with 409, naming the check, when one is not met.
+	// False on every other pull-request row, and always false while GitHub outbound
+	// is on; null on a row that is not a pull request.
 	MergeableIfRequiredChecksPass DecisionInboxItemMergeableIfRequiredChecksPass `json:"mergeableIfRequiredChecksPass,omitempty,omitzero" yaml:"mergeableIfRequiredChecksPass,omitempty" mapstructure:"mergeableIfRequiredChecksPass,omitempty"`
 
 	// kind=needs_attention, a dead-lettered outbox delivery, only.
@@ -5347,6 +5365,22 @@ type DecisionInboxItemCompositionReviewed *bool
 // could not be determined.
 type DecisionInboxItemCouldNotReadFindings *int
 
+// Technical plan 26.1: this pull request's dismissed findings (rebutted by a
+// person), oldest first, for the confirmation its Merge opens: a person merges
+// past them by naming each (MergePullRequestRequest.dismissedFindings). While one
+// is not named, the merge criterion dismissed_findings refuses the click, and the
+// auto-merge worker, which names none, never merges the pull request. Null on a
+// row with none, on every row that is not an ordinary pull request, and when the
+// details could not be read (the criterion still lists them).
+type DecisionInboxItemDismissedFindings []DismissedFinding
+
+// Technical plan 26.1: true on a pull-request row with dismissed findings when
+// every merge criterion that refuses it is dismissed_findings: a Merge click that
+// names each of dismissedFindings would merge it. The row stays needs_review; a
+// client offers Merge through the confirmation, and the click re-checks
+// everything. False or null otherwise; null from a server that predates it.
+type DecisionInboxItemDismissedMergeable *bool
+
 // Matches Postgres session_failure_reason -- kind=needs_attention, a failed
 // session, only.
 type DecisionInboxItemFailureReason *string
@@ -5480,12 +5514,14 @@ type DecisionInboxItemManifestFindingsCount *int
 // (ListDecisionInboxResponse.requiredChecksNotRead), the checks its base branch
 // requires. Every other criterion holds, the row's acceptance applied when it
 // carries one (acceptanceMergeable itself stays false,
-// acceptanceMergeBlockedReason naming the unread requirements). The row stays
-// needs_review, since the inbox cannot call it ready to merge; a client offers
-// Merge on it, and the Merge endpoint reads the base's requirements itself, with
-// the acting person's own GitHub credential, and refuses with 409, naming the
-// check, when one is not met. False on every other pull-request row, and always
-// false while GitHub outbound is on; null on a row that is not a pull request.
+// acceptanceMergeBlockedReason naming the unread requirements), the dismissed
+// findings (dismissed_findings) aside: the click names those through its
+// confirmation (dismissedFindings). The row stays needs_review, since the inbox
+// cannot call it ready to merge; a client offers Merge on it, and the Merge
+// endpoint reads the base's requirements itself, with the acting person's own
+// GitHub credential, and refuses with 409, naming the check, when one is not met.
+// False on every other pull-request row, and always false while GitHub outbound is
+// on; null on a row that is not a pull request.
 type DecisionInboxItemMergeableIfRequiredChecksPass *bool
 
 // kind=needs_attention, a dead-lettered outbox delivery, only.
@@ -5912,6 +5948,73 @@ func (j *Digest) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("field %s length: must be >= %d", "summary", 1)
 	}
 	*j = Digest(plain)
+	return nil
+}
+
+// Technical plan 26.1: one dismissed finding (rebutted by a person) as the
+// decision inbox's Merge confirmation lists it.
+type DismissedFinding struct {
+	// The finding's text as last published: reviewer text, shown as plain text.
+	Description string `json:"description" yaml:"description" mapstructure:"description"`
+
+	// FilePath corresponds to the JSON schema field "filePath".
+	FilePath string `json:"filePath" yaml:"filePath" mapstructure:"filePath"`
+
+	// The finding's identity hash, the name a Merge click sends back
+	// (MergePullRequestRequest.dismissedFindings).
+	IdentityHash string `json:"identityHash" yaml:"identityHash" mapstructure:"identityHash"`
+
+	// The rebuttal's text, null when none was recorded.
+	RebuttalText DismissedFindingRebuttalText `json:"rebuttalText" yaml:"rebuttalText" mapstructure:"rebuttalText"`
+
+	// The rebutting user's id, null when none was recorded or the account is gone.
+	RebuttedBy DismissedFindingRebuttedBy `json:"rebuttedBy" yaml:"rebuttedBy" mapstructure:"rebuttedBy"`
+
+	// The rebutting user's display name as their account reads now, null with
+	// rebuttedBy.
+	RebuttedByName DismissedFindingRebuttedByName `json:"rebuttedByName" yaml:"rebuttedByName" mapstructure:"rebuttedByName"`
+}
+
+// The rebuttal's text, null when none was recorded.
+type DismissedFindingRebuttalText *string
+
+// The rebutting user's id, null when none was recorded or the account is gone.
+type DismissedFindingRebuttedBy *string
+
+// The rebutting user's display name as their account reads now, null with
+// rebuttedBy.
+type DismissedFindingRebuttedByName *string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DismissedFinding) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["description"]; raw != nil && !ok {
+		return fmt.Errorf("field description in DismissedFinding: required")
+	}
+	if _, ok := raw["filePath"]; raw != nil && !ok {
+		return fmt.Errorf("field filePath in DismissedFinding: required")
+	}
+	if _, ok := raw["identityHash"]; raw != nil && !ok {
+		return fmt.Errorf("field identityHash in DismissedFinding: required")
+	}
+	if _, ok := raw["rebuttalText"]; raw != nil && !ok {
+		return fmt.Errorf("field rebuttalText in DismissedFinding: required")
+	}
+	if _, ok := raw["rebuttedBy"]; raw != nil && !ok {
+		return fmt.Errorf("field rebuttedBy in DismissedFinding: required")
+	}
+	if _, ok := raw["rebuttedByName"]; raw != nil && !ok {
+		return fmt.Errorf("field rebuttedByName in DismissedFinding: required")
+	}
+	type Plain DismissedFinding
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = DismissedFinding(plain)
 	return nil
 }
 
@@ -7924,6 +8027,7 @@ const MergeCriterionCriterionCi MergeCriterionCriterion = "ci"
 const MergeCriterionCriterionCiRead MergeCriterionCriterion = "ci_read"
 const MergeCriterionCriterionCouldNotReadFindings MergeCriterionCriterion = "could_not_read_findings"
 const MergeCriterionCriterionDiffSize MergeCriterionCriterion = "diff_size"
+const MergeCriterionCriterionDismissedFindings MergeCriterionCriterion = "dismissed_findings"
 const MergeCriterionCriterionDraft MergeCriterionCriterion = "draft"
 const MergeCriterionCriterionHandoff MergeCriterionCriterion = "handoff"
 const MergeCriterionCriterionNeedsHumanLabel MergeCriterionCriterion = "needs_human_label"
@@ -7948,6 +8052,7 @@ var enumValues_MergeCriterionCriterion = []interface{}{
 	"platform_authored",
 	"open_findings",
 	"could_not_read_findings",
+	"dismissed_findings",
 	"needs_human_label",
 	"verdict_current",
 	"ci_read",
@@ -8054,12 +8159,36 @@ func (j *MergeCriterion) UnmarshalJSON(value []byte) error {
 // mockups.html decision 33: 'Auto-approved still means human-merged...
 // re-validates CI, approval state, and RBAC server-side at click time').
 type MergePullRequestRequest struct {
+	// Technical plan 26.1: the identity hashes of the dismissed findings (rebutted by
+	// a person) this click names, from the row's dismissedFindings, after a person
+	// confirmed merging past each: each a 64-character lowercase hex identity hash,
+	// at most 1000, the server answering 400 to any other shape or count, and a name
+	// repeated counting once. The merge's audit records the names that matched a
+	// dismissed finding. While one of the pull request's dismissed findings is not
+	// named, the merge criterion dismissed_findings refuses the click (409, the
+	// criterion listed), unless an applicable acceptance waives it. A hash that
+	// matches no dismissed finding names nothing. Absent or null names none, as a
+	// client that predates it sends.
+	DismissedFindings *MergePullRequestRequestDismissedFindings `json:"dismissedFindings,omitempty,omitzero" yaml:"dismissedFindings,omitempty" mapstructure:"dismissedFindings,omitempty"`
+
 	// PrNumber corresponds to the JSON schema field "prNumber".
 	PrNumber int `json:"prNumber" yaml:"prNumber" mapstructure:"prNumber"`
 
 	// RepoFullName corresponds to the JSON schema field "repoFullName".
 	RepoFullName string `json:"repoFullName" yaml:"repoFullName" mapstructure:"repoFullName"`
 }
+
+// Technical plan 26.1: the identity hashes of the dismissed findings (rebutted by
+// a person) this click names, from the row's dismissedFindings, after a person
+// confirmed merging past each: each a 64-character lowercase hex identity hash, at
+// most 1000, the server answering 400 to any other shape or count, and a name
+// repeated counting once. The merge's audit records the names that matched a
+// dismissed finding. While one of the pull request's dismissed findings is not
+// named, the merge criterion dismissed_findings refuses the click (409, the
+// criterion listed), unless an applicable acceptance waives it. A hash that
+// matches no dismissed finding names nothing. Absent or null names none, as a
+// client that predates it sends.
+type MergePullRequestRequestDismissedFindings []string
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *MergePullRequestRequest) UnmarshalJSON(value []byte) error {
@@ -22255,17 +22384,26 @@ type WorkflowStepRunDecision struct {
 	Value interface{}
 }
 
-// MarshalJSON implements json.Marshaler.
-func (j *WorkflowStepRunDecision) MarshalJSON() ([]byte, error) {
-	return json.Marshal(j.Value)
-}
+type PostedFindingCouldNotRead_0 = FindingCouldNotRead
 
-var enumValues_WorkflowStepRunDecision = []interface{}{
-	"approve",
-	"reject",
-	"revise",
+var enumValues_WorkflowStepRunOutcomeStatus = []interface{}{
+	"ok",
+	"needs_fix",
+	"blocked",
 	nil,
 }
+
+type WorkflowStepRunOutcomeStatus struct {
+	Value interface{}
+}
+
+// §25.15: this attempt's own dispatched model, joined from turns.model_id through
+// turnId -- not a new fact, since §25.6 makes a workflow step an ordinary turn and
+// turns.model_id has persisted the dispatched model since migration 000018. Null
+// means 'inherited whatever the session would use today' (the step definition's
+// own model_id was NULL, §25.8's zero-config default), or that turnId itself is
+// still null -- never a placeholder for 'not loaded yet'.
+type WorkflowStepRunModelId *string
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRunDecision) UnmarshalJSON(value []byte) error {
@@ -22289,27 +22427,15 @@ func (j *WorkflowStepRunDecision) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// §25.15: this attempt's own dispatched model, joined from turns.model_id through
-// turnId -- not a new fact, since §25.6 makes a workflow step an ordinary turn and
-// turns.model_id has persisted the dispatched model since migration 000018. Null
-// means 'inherited whatever the session would use today' (the step definition's
-// own model_id was NULL, §25.8's zero-config default), or that turnId itself is
-// still null -- never a placeholder for 'not loaded yet'.
-type WorkflowStepRunModelId *string
-
-type WorkflowStepRunOutcomeStatus struct {
-	Value interface{}
-}
-
 // MarshalJSON implements json.Marshaler.
-func (j *WorkflowStepRunOutcomeStatus) MarshalJSON() ([]byte, error) {
+func (j *WorkflowStepRunDecision) MarshalJSON() ([]byte, error) {
 	return json.Marshal(j.Value)
 }
 
-var enumValues_WorkflowStepRunOutcomeStatus = []interface{}{
-	"ok",
-	"needs_fix",
-	"blocked",
+var enumValues_WorkflowStepRunDecision = []interface{}{
+	"approve",
+	"reject",
+	"revise",
 	nil,
 }
 
@@ -22334,74 +22460,6 @@ func (j *WorkflowStepRunOutcomeStatus) UnmarshalJSON(value []byte) error {
 	*j = WorkflowStepRunOutcomeStatus(v)
 	return nil
 }
-
-// The posted outcome's advisory free-text summary -- never re-parsed as structured
-// data once posted (§25.6), same discipline as PostReviewVerdictRequest.summary.
-type WorkflowStepRunOutcomeSummary *string
-
-type WorkflowStepRunStatus string
-
-type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
-
-const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
-
-type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
-
-const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
-const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
-const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
-const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowStepRunStatus {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunStatus, v)
-	}
-	*j = WorkflowStepRunStatus(v)
-	return nil
-}
-
-type SessionRoutingCalibrated_0 = ModelRouterCalibration
-
-type SessionRouting_0 = SessionRoutingDecision
-
-type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
-
-var enumValues_WorkflowStepRunStatus = []interface{}{
-	"awaiting_decision",
-	"running",
-	"completed",
-	"failed",
-	"cancelled",
-}
-
-// The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
-// sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
-// exists before any turn does.
-type WorkflowStepRunTurnId *string
-
-type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
-
-type SessionTurnRouter_0 = TurnRouterRecord
-
-type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
-
-type ModelRouterModeChange_0 = ModelRouterLastChange
-
-type ModelRouterParametersCalibration_0 = ModelRouterCalibration
-
-type PostedFindingCouldNotRead_0 = FindingCouldNotRead
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
@@ -22459,3 +22517,74 @@ func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 	*j = WorkflowStepRun(plain)
 	return nil
 }
+
+// The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
+// sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
+// exists before any turn does.
+type WorkflowStepRunTurnId *string
+
+type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
+
+type ModelRouterParametersCalibration_0 = ModelRouterCalibration
+
+type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
+
+type ModelRouterModeChange_0 = ModelRouterLastChange
+
+// MarshalJSON implements json.Marshaler.
+func (j *WorkflowStepRunOutcomeStatus) MarshalJSON() ([]byte, error) {
+	return json.Marshal(j.Value)
+}
+
+const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
+const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
+const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
+
+type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
+
+type SessionTurnRouter_0 = TurnRouterRecord
+
+const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
+const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepRunStatus {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunStatus, v)
+	}
+	*j = WorkflowStepRunStatus(v)
+	return nil
+}
+
+var enumValues_WorkflowStepRunStatus = []interface{}{
+	"awaiting_decision",
+	"running",
+	"completed",
+	"failed",
+	"cancelled",
+}
+
+type WorkflowStepRunStatus string
+
+// The posted outcome's advisory free-text summary -- never re-parsed as structured
+// data once posted (§25.6), same discipline as PostReviewVerdictRequest.summary.
+type WorkflowStepRunOutcomeSummary *string
+
+type SessionRoutingCalibrated_0 = ModelRouterCalibration
+
+type SessionRouting_0 = SessionRoutingDecision
+
+type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
+
+type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
