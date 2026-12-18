@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -263,5 +264,48 @@ func TestCLIExitNonZeroOnReadError(t *testing.T) {
 	})
 	if code == 0 {
 		t.Fatalf("want a non-zero exit for a base routes/schema read error, got 0; stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+// TestLoadSchemaFilesSkipsNodeModules pins that a schema file an npm
+// package ships under contracts/node_modules (TypeScript 7.1 ships one)
+// is never read as a contract surface, while a schema file outside the
+// manifest's layout still is, so the manifest guard keeps catching it.
+func TestLoadSchemaFilesSkipsNodeModules(t *testing.T) {
+	tests := []struct {
+		name  string
+		files []string
+		want  []string
+	}{
+		{"a surface", []string{"rest/v1/dtos.schema.json"}, []string{"rest/v1/dtos.schema.json"}},
+		{"a package's schema under node_modules", []string{"rest/v1/dtos.schema.json", "node_modules/typescript/schemas/contentmapper.schema.json"}, []string{"rest/v1/dtos.schema.json"}},
+		{"a nested node_modules", []string{"rest/v1/dtos.schema.json", "scripts/node_modules/x/a.schema.json"}, []string{"rest/v1/dtos.schema.json"}},
+		{"a stray schema outside node_modules", []string{"rest/v1/dtos.schema.json", "rest/stray.schema.json"}, []string{"rest/stray.schema.json", "rest/v1/dtos.schema.json"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, f := range tt.files {
+				p := filepath.Join(dir, filepath.FromSlash(f))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte("{}"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := loadSchemaFiles(dir)
+			if err != nil {
+				t.Fatalf("loadSchemaFiles() error = %v", err)
+			}
+			keys := make([]string, 0, len(got))
+			for k := range got {
+				keys = append(keys, k)
+			}
+			slices.Sort(keys)
+			if !slices.Equal(keys, tt.want) {
+				t.Errorf("loadSchemaFiles() read %v, want %v", keys, tt.want)
+			}
+		})
 	}
 }

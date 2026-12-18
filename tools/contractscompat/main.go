@@ -228,7 +228,10 @@ func loadInput(baseDir, headDir, routesBasePath, routesHeadPath string) (compat.
 // loadSchemaFiles walks dir for every *.schema.json file under a
 // "<surface>/v<N>/" layout and returns them keyed by their path relative
 // to dir, e.g. "rest/v1/dtos.schema.json" -- exactly the form
-// manifest.json's own "path" field uses.
+// manifest.json's own "path" field uses. A node_modules directory is
+// skipped: contracts/ is also the codegen's npm project, and a package
+// installed there may ship *.schema.json files of its own (TypeScript
+// 7.1 does), which are no contract surface.
 func loadSchemaFiles(dir string) (map[string][]byte, error) {
 	out := map[string][]byte{}
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -236,6 +239,9 @@ func loadSchemaFiles(dir string) (map[string][]byte, error) {
 			return err
 		}
 		if d.IsDir() {
+			if d.Name() == "node_modules" {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if !strings.HasSuffix(path, ".schema.json") {
