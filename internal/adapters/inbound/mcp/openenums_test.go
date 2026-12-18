@@ -37,6 +37,9 @@ const (
 	openCreateTurnStatus  = "rest/v1/dtos.schema.json#/$defs/CreateTurnResponse/properties/status"
 	openDropReason        = "rest/v1/dtos.schema.json#/$defs/SessionActivity/properties/reviewRetriggerDropped/properties/reason"
 	openAwaitingKind      = "rest/v1/dtos.schema.json#/$defs/SessionActivity/properties/awaiting/properties/kind"
+	openRoutingMode       = "rest/v1/dtos.schema.json#/$defs/SessionRoutingDecision/properties/mode"
+	openRoutingReason     = "rest/v1/dtos.schema.json#/$defs/SessionRoutingDecision/properties/reason"
+	openRoutingSource     = "rest/v1/dtos.schema.json#/$defs/SessionRoutingDecision/properties/source"
 	openEnumTestSessionID = "5b1c1e2e-6b1a-4b1a-9b1a-6b1a4b1a9b1a"
 	openEnumTestPlanID    = "6c2d2f3f-7c2b-4c2b-8c2b-7c2b5c2b8c2b"
 	openEnumTestTurnID    = "7d3e3a4a-8d3c-4d3c-9d3c-8d3c6d3c9d3c"
@@ -74,7 +77,18 @@ const openEnumTestSession = `{
 	"sandboxStatus": null,
 	"buildModelId": null,
 	"buildEffort": null,
-	"runtime": "opencode"
+	"runtime": "opencode",
+	"routing": {
+		"mode": "shadow",
+		"reason": "rated",
+		"level": "M",
+		"pickModel": "anthropic/claude-fable-5",
+		"pickEffort": null,
+		"source": "level",
+		"parametersVersion": "rp-0123456789ab",
+		"calibrated": null,
+		"late": false
+	}
 }`
 
 // openEnumBodies holds, per output $def, a real-shaped body that
@@ -89,16 +103,22 @@ var openEnumBodies = map[string]struct {
 	"Session": {
 		body: openEnumTestSession,
 		at: map[string]string{
-			"/status":      openSessionStatus,
-			"/spawnSource": openSessionSource,
+			"/status":         openSessionStatus,
+			"/spawnSource":    openSessionSource,
+			"/routing/mode":   openRoutingMode,
+			"/routing/reason": openRoutingReason,
+			"/routing/source": openRoutingSource,
 		},
 	},
 	"ListSessionsResponse": {
 		body: `{"sessions": [` + openEnumTestSession + `, ` + openEnumTestSession + `]}`,
 		at: map[string]string{
-			"/sessions/0/status":      openSessionStatus,
-			"/sessions/0/spawnSource": openSessionSource,
-			"/sessions/1/spawnSource": openSessionSource,
+			"/sessions/0/status":         openSessionStatus,
+			"/sessions/0/spawnSource":    openSessionSource,
+			"/sessions/1/spawnSource":    openSessionSource,
+			"/sessions/0/routing/mode":   openRoutingMode,
+			"/sessions/1/routing/reason": openRoutingReason,
+			"/sessions/1/routing/source": openRoutingSource,
 		},
 	},
 	"SessionOutcome": {

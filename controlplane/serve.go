@@ -804,6 +804,16 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	registry, err := sessionactor.NewRegistry(ctx, pool, cfg.Timeouts, hub, commander, sandboxProvider, cfg.PublicBaseURL,
 		sourceControl, cfg.TokenEncryptionKey, cfg.ImageRuntimeIdentity, sourceControl, cfg.EpistemicCheckDefault,
 		sessionactor.RegistryOptions{
+			// ModelRouterRater (technical plan §50.4): the model router's
+			// rating calls, on the deployment's key, through a client of
+			// their own bounded by ModelRouterRatingTimeout. A version's
+			// rater names a provider this port runs (the model router's
+			// routes refuse any other when it is saved).
+			ModelRouterRater: llm.New(llm.Config{
+				Provider: llm.ProviderAnthropic,
+				APIKey:   cfg.AnthropicAPIKey,
+				Timeout:  cfg.Timeouts.ModelRouterRatingTimeout,
+			}),
 			GitHubOutbound:    cfg.GitHubOutbound,
 			Switches:          platformSwitches,
 			GitHubBotHandle:   cfg.GitHubBotHandle,

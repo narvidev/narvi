@@ -263,6 +263,16 @@ type Actor struct {
 	// (handleSandboxEvent). Single-goroutine, like pendingBroadcast.
 	heldBehindDelivery bool
 
+	// routingConsidered is whether the model router has considered this
+	// session (modelrouter.go's considerRouting), or never will: once true,
+	// a dispatch evaluation reads nothing more for it. Single-goroutine,
+	// like pendingBroadcast; a successor actor reads it again once.
+	routingConsidered bool
+	// pendingRouting is what the evaluation in flight considered, applied
+	// once it commits (settleRouting) and dropped otherwise
+	// (discardRouting). Single-goroutine, like pendingBroadcast.
+	pendingRouting pendingRouting
+
 	// turnEnded is whether the CURRENT transact attempt wrote a terminal
 	// turn status through turnWrites (turnstatus.go): transact then wakes
 	// the re-review debounce in the same transaction, before it commits

@@ -22,19 +22,20 @@ import (
 
 // guardPlanLatestVersion is the migration the session guard's plan test
 // migrates to: the latest whose columns, tables or indexes the statements
-// it measures depend on -- the guard's read of the session's no-progress
-// window from sessions.progress_observed_at
-// (sessionProgressObservedMigration), which comes after its read of
-// unpriced steps through turn_step_costs_unpriced_session_idx
-// (unpricedStepsIndexMigration), which comes after turns.unpriced_steps
-// (turnUnpricedStepsMigration), the latest
-// column of turns, which ListTurnsForSession's whole turn rows name, and
+// it measures depend on -- the model router's columns of turns
+// (sessionRoutingMigration), the latest columns of turns, which
+// ListTurnsForSession's whole turn rows name, which come after the guard's
+// read of the session's no-progress window from
+// sessions.progress_observed_at (sessionProgressObservedMigration), which
+// comes after its read of unpriced steps through
+// turn_step_costs_unpriced_session_idx (unpricedStepsIndexMigration),
+// which comes after turns.unpriced_steps (turnUnpricedStepsMigration), and
 // after workflow_advance_holds, which GetSessionActivityFacts reads, and
 // the review checkout's columns (reviewCheckoutGenMigration) -- which is
 // past the one that builds turns_session_dispatched_idx
 // (sessionDispatchedMigration), so the test takes that index away and
 // builds it again itself. A migration that adds a column to turns moves it.
-const guardPlanLatestVersion = sessionProgressObservedMigration
+const guardPlanLatestVersion = sessionRoutingMigration
 
 // guardReadFixedBuffers and guardReadBuffersPerTurn bound what the session
 // guard's read (GetSessionGuardFacts) reads: a fixed number of key and claim

@@ -95,6 +95,10 @@ export interface Session {
      */
     displayName: string;
   } | null;
+  /**
+   * OPTIONAL (technical plan §50.3 to §50.6): what the model router decided for this session, carried by GET /api/sessions/{sessionID} and its MCP twin narvi_get_session alone, where the key is always present, null when the router never considered the session (the trigger was off at its first turn). The other responses leave the key out. Readable by every role that may read the session.
+   */
+  routing?: SessionRoutingDecision | null;
 }
 /**
  * Same shape as CreateSessionRequest's own inline repos item (name/url/branch) -- a REAL top-level $def here (unlike CreateSessionRequest.repos' own inline item schema, which go-jsonschema cannot be $ref'd across sibling $defs) so Automation/CreateAutomationRequest can both reference it directly.
@@ -109,6 +113,75 @@ export interface AutomationReposElem {
    * Null means create runs from the repo's default base branch.
    */
   branch: string | null;
+}
+/**
+ * What the model router decided for a session (technical plan §50.3 to §50.5), considered once at its first turn.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "SessionRoutingDecision".
+ */
+export interface SessionRoutingDecision {
+  /**
+   * The trigger when the session was considered. An open enum.
+   */
+  mode: 'shadow' | 'enforcing';
+  /**
+   * Why the session was routed as it was, or not routed: review, child_session, explicit_choice, runtime_not_routed, no_parameters and personal_credential are not routed; rated, rating_late, rating_failed, rating_invalid and uncalibrated are routed. Null while its rating is in flight. An open enum.
+   */
+  reason:
+    | 'review'
+    | 'child_session'
+    | 'explicit_choice'
+    | 'runtime_not_routed'
+    | 'no_parameters'
+    | 'personal_credential'
+    | 'rated'
+    | 'rating_late'
+    | 'rating_failed'
+    | 'rating_invalid'
+    | 'uncalibrated'
+    | null;
+  /**
+   * The level the session was rated at, or taken without a usable rating; null when it was not routed, or is not decided yet.
+   */
+  level: 'XS' | 'S' | 'M' | 'L' | 'XL' | null;
+  /**
+   * The model the session's turns naming none follow, "provider/model": the level's, its fallback's, or the default the turn would have run; null when not routed or not decided yet.
+   */
+  pickModel: string | null;
+  /**
+   * The pick's effort; null for the runtime's default level, or no pick.
+   */
+  pickEffort: string | null;
+  /**
+   * Where the pick came from; null when there is no pick. An open enum.
+   */
+  source: 'level' | 'fallback' | 'default' | null;
+  /**
+   * The version the session was considered under; null when none was active.
+   */
+  parametersVersion: string | null;
+  /**
+   * The calibrated distribution the level was read from; null when the rating was not usable.
+   */
+  calibrated: ModelRouterCalibration | null;
+  /**
+   * Whether the rating answered after the decision's deadline, and was recorded but not applied.
+   */
+  late: boolean;
+}
+/**
+ * One calibration factor per level, each above 0 and at most 100 (technical plan §50.4).
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterCalibration".
+ */
+export interface ModelRouterCalibration {
+  XS: number;
+  S: number;
+  M: number;
+  L: number;
+  XL: number;
 }
 /**
  * The one CreateSessionRequest shape used by every ingress surface (§10 Phase-3 milestone: 'atomic dedupe, one CreateSessionRequest').
@@ -288,6 +361,46 @@ export interface SessionTurn {
    * That runtime's version as the control plane pinned it at dispatch (turns.runtime_version, §45.3), never a version the sandbox reports, TurnFacts.runtimeVersion's pattern. Null whenever runtimeName is, and when no version was pinned for the runtime.
    */
   runtimeVersion: string | null;
+  /**
+   * OPTIONAL (technical plan §50.6): what the model router recorded of this turn at its first dispatch, absent when it recorded nothing (the trigger was off, or the turn has not been dispatched, or it was dispatched before the router existed). In shadow it never changes what the turn ran: compare pickModel with ranModel.
+   */
+  router?: TurnRouterRecord | null;
+}
+/**
+ * What the model router recorded of one turn at its first dispatch (technical plan §50.6), written once: a re-send keeps it.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "TurnRouterRecord".
+ */
+export interface TurnRouterRecord {
+  /**
+   * The trigger when the turn was dispatched. An open enum.
+   */
+  mode: 'shadow' | 'enforcing';
+  /**
+   * Whether the turn ran on the router's pick. Always false in shadow.
+   */
+  applied: boolean;
+  /**
+   * session_pick: the turn named neither model nor effort and follows its session's pick; explicit_choice: it named one and ran it; session_not_routed: its session was not routed, or was never considered. An open enum.
+   */
+  reason: 'session_pick' | 'explicit_choice' | 'session_not_routed';
+  /**
+   * For session_pick, the session's pick, "provider/model"; null otherwise, or while the session is not decided yet.
+   */
+  pickModel: string | null;
+  /**
+   * The pick's effort; null for the runtime's default level, or no pick.
+   */
+  pickEffort: string | null;
+  /**
+   * The version the session was decided under (ModelRouterVersion.version); null when no version was active.
+   */
+  parametersVersion: string | null;
+  /**
+   * The model the turn was dispatched with, its own or the runtime's default the control plane knows; null when the runtime picks its own.
+   */
+  ranModel: string | null;
 }
 /**
  * GET /api/sessions/{sessionID}/turns (technical plan §45.3): the session's turns, oldest first (created_at, then id), behind the same gate as GET /api/sessions/{sessionID}. Bounded by platform.MaxTurnsListed: past it the response holds the newest MaxTurnsListed turns, still oldest first, and truncated is true.
@@ -5049,19 +5162,6 @@ export interface ModelRouterRater {
    * How many characters of the first prompt the rater is shown: 1 to 32,000.
    */
   maxInputChars: number;
-}
-/**
- * One calibration factor per level, each above 0 and at most 100 (technical plan §50.4).
- *
- * This interface was referenced by `RestDtos`'s JSON-Schema
- * via the `definition` "ModelRouterCalibration".
- */
-export interface ModelRouterCalibration {
-  XS: number;
-  S: number;
-  M: number;
-  L: number;
-  XL: number;
 }
 /**
  * The upper-tail rule's thresholds (technical plan §50.4), each strictly between 0 and 1: the rule stops at the first level, from XS, whose calibrated probability that the work is harder is at most its threshold, and at XL when none does.

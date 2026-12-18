@@ -4874,6 +4874,56 @@ func TestValidate_AddedModelProbe(t *testing.T) {
 	}
 }
 
+// TestValidate_ModelRouterRating pins the model router's two rating
+// bounds (technical plan §50.4): both positive, the grace below the call's
+// own timeout, and 10 s and 600 ms by default.
+func TestValidate_ModelRouterRating(t *testing.T) {
+	t.Parallel()
+
+	const chain = "ModelRouterRatingTimeout > ModelRouterRatingGrace"
+	for _, tc := range []struct {
+		name      string
+		edit      func(*platform.Timeouts)
+		wantField string
+		wantChain string
+	}{
+		{name: "the default", edit: func(*platform.Timeouts) {}},
+		{name: "GraceJustBelowTheTimeout", edit: func(to *platform.Timeouts) {
+			to.ModelRouterRatingGrace = to.ModelRouterRatingTimeout - time.Millisecond
+		}},
+		{name: "GraceEqualToTheTimeout", edit: func(to *platform.Timeouts) { to.ModelRouterRatingGrace = to.ModelRouterRatingTimeout }, wantChain: chain},
+		{name: "GraceAboveTheTimeout", edit: func(to *platform.Timeouts) { to.ModelRouterRatingGrace = 2 * to.ModelRouterRatingTimeout }, wantChain: chain},
+		{name: "NoTimeout", edit: func(to *platform.Timeouts) { to.ModelRouterRatingTimeout = 0 }, wantField: "ModelRouterRatingTimeout"},
+		{name: "NoGrace", edit: func(to *platform.Timeouts) { to.ModelRouterRatingGrace = 0 }, wantField: "ModelRouterRatingGrace"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			to := platform.DefaultTimeouts()
+			tc.edit(&to)
+			err := to.Validate()
+			switch {
+			case tc.wantField != "":
+				var pos *platform.TimeoutMustBePositiveError
+				if !errors.As(err, &pos) || pos.Field != tc.wantField {
+					t.Fatalf("Validate() = %v, want %s refused as non-positive", err, tc.wantField)
+				}
+			case tc.wantChain != "":
+				var inv *platform.TimeoutInvariantError
+				if !errors.As(err, &inv) || inv.Chain != tc.wantChain {
+					t.Fatalf("Validate() = %v, want the broken link %q", err, tc.wantChain)
+				}
+			case err != nil:
+				t.Fatalf("Validate() = %v, want nil", err)
+			}
+		})
+	}
+
+	defaults := platform.DefaultTimeouts()
+	if defaults.ModelRouterRatingTimeout != 10*time.Second || defaults.ModelRouterRatingGrace != 600*time.Millisecond {
+		t.Fatalf("defaults %v, %v; want 10s, 600ms", defaults.ModelRouterRatingTimeout, defaults.ModelRouterRatingGrace)
+	}
+}
+
 // TestValidate_EvalLiveRunDeadline pins the review bench's live-run
 // deadline (technical plan §21.5): at least MinTimeoutMargin above
 // TurnDeadline, which each case runs under, and 320 minutes by default.

@@ -1,5 +1,5 @@
 {
-  "version": "1.56.0",
+  "version": "1.57.0",
   "surfaces": [
     {
       "path": "rest/v1/dtos.schema.json",
@@ -39,6 +39,11 @@
     "rest/v1/dtos.schema.json#/$defs/AddedModelProbe/properties/trigger",
     "rest/v1/dtos.schema.json#/$defs/PlatformSwitch/properties/name",
     "rest/v1/dtos.schema.json#/$defs/ModelRouter/properties/mode",
+    "rest/v1/dtos.schema.json#/$defs/TurnRouterRecord/properties/mode",
+    "rest/v1/dtos.schema.json#/$defs/TurnRouterRecord/properties/reason",
+    "rest/v1/dtos.schema.json#/$defs/SessionRoutingDecision/properties/mode",
+    "rest/v1/dtos.schema.json#/$defs/SessionRoutingDecision/properties/reason",
+    "rest/v1/dtos.schema.json#/$defs/SessionRoutingDecision/properties/source",
     "rest/v1/dtos.schema.json#/$defs/PlatformSwitch/properties/impliedOffBy",
     "rest/v1/dtos.schema.json#/$defs/Session/properties/status",
     "rest/v1/dtos.schema.json#/$defs/Plan/properties/status",

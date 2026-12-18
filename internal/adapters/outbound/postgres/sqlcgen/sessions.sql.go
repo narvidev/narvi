@@ -681,15 +681,35 @@ func (q *Queries) GetSessionStopRequestedAtForShare(ctx context.Context, id pgty
 }
 
 const getSessionWithCreator = `-- name: GetSessionWithCreator :one
-SELECT s.id, s.title, s.status, s.failure_reason, s.archived, s.spawn_source, s.created_by, s.created_at, s.updated_at, s.actor_epoch, s.repos, s.opencode_conversation_id, s.environment_id, s.provenance_tag, s.intent_decision, s.build_model_id, s.parent_session_id, s.spawn_depth, s.build_effort, s.epistemic_check_enabled, s.create_idempotency_key, s.create_request_sha256, s.stop_requested_at, s.agent_runtime, s.progress_observed_at, s.progress_observed_kind, s.added_model_probe_id, u.display_name AS creator_display_name
+SELECT s.id, s.title, s.status, s.failure_reason, s.archived, s.spawn_source, s.created_by, s.created_at, s.updated_at, s.actor_epoch, s.repos, s.opencode_conversation_id, s.environment_id, s.provenance_tag, s.intent_decision, s.build_model_id, s.parent_session_id, s.spawn_depth, s.build_effort, s.epistemic_check_enabled, s.create_idempotency_key, s.create_request_sha256, s.stop_requested_at, s.agent_runtime, s.progress_observed_at, s.progress_observed_kind, s.added_model_probe_id, u.display_name AS creator_display_name,
+    r.mode AS routing_mode,
+    r.reason AS routing_reason,
+    r.level AS routing_level,
+    r.pick_model AS routing_pick_model,
+    r.pick_effort AS routing_pick_effort,
+    r.pick_source AS routing_pick_source,
+    r.calibrated_distribution AS routing_calibrated,
+    r.late AS routing_late,
+    v.version AS routing_parameters_version
 FROM sessions s
 LEFT JOIN users u ON u.id = s.created_by
+LEFT JOIN session_routing r ON r.session_id = s.id
+LEFT JOIN model_router_parameters v ON v.id = r.parameters_id
 WHERE s.id = $1
 `
 
 type GetSessionWithCreatorRow struct {
-	Session            Session `json:"session"`
-	CreatorDisplayName *string `json:"creator_display_name"`
+	Session                  Session `json:"session"`
+	CreatorDisplayName       *string `json:"creator_display_name"`
+	RoutingMode              *string `json:"routing_mode"`
+	RoutingReason            *string `json:"routing_reason"`
+	RoutingLevel             *string `json:"routing_level"`
+	RoutingPickModel         *string `json:"routing_pick_model"`
+	RoutingPickEffort        *string `json:"routing_pick_effort"`
+	RoutingPickSource        *string `json:"routing_pick_source"`
+	RoutingCalibrated        []byte  `json:"routing_calibrated"`
+	RoutingLate              *bool   `json:"routing_late"`
+	RoutingParametersVersion *string `json:"routing_parameters_version"`
 }
 
 // Backs GET /api/sessions/{sessionID} (technical plan §13.3, §6.3): the
@@ -700,6 +720,10 @@ type GetSessionWithCreatorRow struct {
 // users row in the same snapshot, by the foreign key. users.display_name is
 // the only users column read: never the email, the role or the disabled
 // flag.
+//
+// The model router's record of the session (technical plan §50.6,
+// migrations/000212) comes in the same statement: NULL columns when the
+// router never considered it.
 func (q *Queries) GetSessionWithCreator(ctx context.Context, id pgtype.UUID) (GetSessionWithCreatorRow, error) {
 	row := q.db.QueryRow(ctx, getSessionWithCreator, id)
 	var i GetSessionWithCreatorRow
@@ -732,6 +756,15 @@ func (q *Queries) GetSessionWithCreator(ctx context.Context, id pgtype.UUID) (Ge
 		&i.Session.ProgressObservedKind,
 		&i.Session.AddedModelProbeID,
 		&i.CreatorDisplayName,
+		&i.RoutingMode,
+		&i.RoutingReason,
+		&i.RoutingLevel,
+		&i.RoutingPickModel,
+		&i.RoutingPickEffort,
+		&i.RoutingPickSource,
+		&i.RoutingCalibrated,
+		&i.RoutingLate,
+		&i.RoutingParametersVersion,
 	)
 	return i, err
 }

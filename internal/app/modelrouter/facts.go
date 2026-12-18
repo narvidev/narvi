@@ -1,6 +1,7 @@
 // Package modelrouter is the model router's app layer (technical plan
-// §50): what internal/domain/modelrouter needs read from the catalogue and
-// the runtime's declaration before a version may be saved.
+// §50): what internal/domain/modelrouter needs read from the catalogue,
+// the runtime's declaration and a session's credentials, and the rating
+// call through the control plane's model port.
 package modelrouter
 
 import (
@@ -12,6 +13,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	domain "github.com/narvidev/narvi/internal/domain/modelrouter"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 )
 
 // Facts reads, for each of models ("provider/model"), what
@@ -37,23 +39,87 @@ func Facts(ctx context.Context, resolver modelcatalog.Resolver, rows modelcatalo
 	}
 	out := make(map[string]domain.CandidateFacts, len(models))
 	for _, model := range models {
-		res, err := resolver.Resolve(ctx, rows, agentruntime.Pi, model)
+		f, _, err := candidateFacts(ctx, resolver, rows, have, model, "")
 		if err != nil {
-			return nil, fmt.Errorf("modelrouter: read %s: %w", model, err)
-		}
-		var f domain.CandidateFacts
-		provider, id, _ := strings.Cut(model, "/")
-		if generated, listed := modelcatalog.PiModelOf(provider, id); listed {
-			f = domain.CandidateFacts{Found: true, Active: true, Priced: generated.Cost != nil, Efforts: generated.Variants}
-		} else if res.Facts.Added != nil {
-			f = domain.CandidateFacts{Found: true, Active: res.Facts.Added.Active, Inactive: res.Facts.Added.Inactive, Priced: true, Efforts: res.Efforts}
-		}
-		if f.Found && f.Active {
-			if refusal, refused := agentruntime.CheckModel(have, res.Facts); refused {
-				f.Refusal = refusal.Why(agentruntime.Pi, have)
-			}
+			return nil, err
 		}
 		out[model] = f
 	}
 	return out, nil
+}
+
+// CredentialFacts is what the router knows of a session's provider
+// credentials when it picks (§50.5): for each provider its resolution
+// reaches, the kind of the credential it resolves to, and whether that
+// credential is a person's own.
+type CredentialFacts struct {
+	Kinds    map[providercredential.Provider]providercredential.Kind
+	Personal map[providercredential.Provider]bool
+}
+
+// PersonalFor reports whether model's provider resolves a person's own
+// credential for the session.
+func (c CredentialFacts) PersonalFor(model string) bool {
+	provider, ok := providercredential.ModelProvider(model)
+	return ok && c.Personal[provider]
+}
+
+// Candidates reads, for each of models, whether the router may pick it
+// for a session now (§50.5, S9): found, active and priced at the
+// resolver's pin; passing every arm of the runtime's model check with the
+// kind of the credential the session resolves for its provider; and that
+// credential not a person's own. Efforts and DefaultEffort are what the
+// model serves. A read that fails is returned.
+func Candidates(ctx context.Context, resolver modelcatalog.Resolver, rows modelcatalog.AddedReader, creds CredentialFacts, models []string) (map[string]domain.Candidate, error) {
+	have, ok := agentruntime.Declared(agentruntime.Pi)
+	if !ok {
+		return nil, errors.New("modelrouter: pi declares no capabilities")
+	}
+	out := make(map[string]domain.Candidate, len(models))
+	for _, model := range models {
+		var kind providercredential.Kind
+		if provider, ok := providercredential.ModelProvider(model); ok {
+			kind = creds.Kinds[provider]
+		}
+		f, defaultEffort, err := candidateFacts(ctx, resolver, rows, have, model, kind)
+		if err != nil {
+			return nil, err
+		}
+		out[model] = domain.Candidate{
+			Eligible:      f.Found && f.Active && f.Priced && f.Refusal == "" && !creds.PersonalFor(model),
+			Efforts:       f.Efforts,
+			DefaultEffort: defaultEffort,
+		}
+	}
+	return out, nil
+}
+
+// candidateFacts is one model's facts, the runtime's check run with kind
+// ("" for no credential read), and the effort a turn on it runs at when it
+// names none.
+func candidateFacts(ctx context.Context, resolver modelcatalog.Resolver, rows modelcatalog.AddedReader, have agentruntime.Capabilities, model string, kind providercredential.Kind) (domain.CandidateFacts, string, error) {
+	res, err := resolver.Resolve(ctx, rows, agentruntime.Pi, model)
+	if err != nil {
+		return domain.CandidateFacts{}, "", fmt.Errorf("modelrouter: read %s: %w", model, err)
+	}
+	var f domain.CandidateFacts
+	var defaultEffort string
+	provider, id, _ := strings.Cut(model, "/")
+	if generated, listed := modelcatalog.PiModelOf(provider, id); listed {
+		f = domain.CandidateFacts{Found: true, Active: true, Priced: generated.Cost != nil, Efforts: generated.Variants}
+		defaultEffort = generated.DefaultLevel
+	} else if res.Facts.Added != nil {
+		f = domain.CandidateFacts{Found: true, Active: res.Facts.Added.Active, Inactive: res.Facts.Added.Inactive, Priced: true, Efforts: res.Efforts}
+		if res.Added != nil {
+			defaultEffort = res.Added.Row.DefaultEffort
+		}
+	}
+	if f.Found && f.Active {
+		facts := res.Facts
+		facts.ResolvedKind = kind
+		if refusal, refused := agentruntime.CheckModel(have, facts); refused {
+			f.Refusal = refusal.Why(agentruntime.Pi, have)
+		}
+	}
+	return f, defaultEffort, nil
 }
