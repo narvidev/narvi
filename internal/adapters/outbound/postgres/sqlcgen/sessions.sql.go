@@ -246,7 +246,7 @@ func (q *Queries) GetSession(ctx context.Context, id pgtype.UUID) (Session, erro
 	return i, err
 }
 
-const getSessionActivityFacts = `-- name: GetSessionActivityFacts :one
+const getSessionActivityFacts = `-- name: GetSessionActivityFacts :many
 SELECT
     s.id AS session_id,
     s.status AS session_status,
@@ -387,12 +387,12 @@ LEFT JOIN LATERAL (
     FROM release_manifest_checks_running rcr
     WHERE rcr.session_id = s.id
 ) releaserunning ON true
-WHERE s.id = $2
+WHERE s.id = ANY($2::uuid[])
 `
 
 type GetSessionActivityFactsParams struct {
-	ReviewAutoRetriggerBudget int32       `json:"review_auto_retrigger_budget"`
-	SessionID                 pgtype.UUID `json:"session_id"`
+	ReviewAutoRetriggerBudget int32         `json:"review_auto_retrigger_budget"`
+	SessionIds                []pgtype.UUID `json:"session_ids"`
 }
 
 type GetSessionActivityFactsRow struct {
@@ -428,7 +428,12 @@ type GetSessionActivityFactsRow struct {
 }
 
 // Every fact GET /api/sessions/{sessionID}/status derives a session's
-// activity from (technical plan §43.20), in ONE statement and so one MVCC
+// activity from (technical plan §43.20), one row per session named in
+// session_ids (none for an id no session has, in no set order): the status
+// and result routes name one session, and GET /api/sessions names its
+// page's, so the one SQL text serves every read of a session's activity
+// and the list's values are the status route's, at the list's snapshot.
+// In ONE statement and so one MVCC
 // snapshot: two statements under READ COMMITTED could interleave with the
 // transaction that completes a plan-mode turn and inserts its plan
 // (sessionactor's recordPlanIfNeeded) and see "turn completed, no plan
@@ -453,7 +458,12 @@ type GetSessionActivityFactsRow struct {
 // workflow_advance_holds_session_idx); the escalation's
 // follow-up checks go by primary key, by session_id over turns, and by
 // workflow_run_id (workflow_step_runs_run_step_idx), and repo_settings and
-// repo_entitlement_revocations by their primary keys.
+// repo_entitlement_revocations by their primary keys. Over a list of ids
+// each lookup still runs once per session named, on its index, and the
+// read costs no more than one read per session would
+// (TestSessionActivityFacts_ManyIDsPlanOnIndexes, 200 ids among 4,000);
+// a relation read whole is one cheaper to read once than to probe per
+// session -- sandboxes, joined plainly, or the holds' EXISTS, hashed.
 //
 // escalated is the session's LIVE workflow escalation, never merely a run
 // in needs_review: nothing moves a run out of needs_review, and the next
@@ -555,41 +565,54 @@ type GetSessionActivityFactsRow struct {
 // is absent (its id is then NULL): an enum column from an outer-joined
 // subquery would be generated as a non-nullable type that cannot scan
 // NULL.
-func (q *Queries) GetSessionActivityFacts(ctx context.Context, arg GetSessionActivityFactsParams) (GetSessionActivityFactsRow, error) {
-	row := q.db.QueryRow(ctx, getSessionActivityFacts, arg.ReviewAutoRetriggerBudget, arg.SessionID)
-	var i GetSessionActivityFactsRow
-	err := row.Scan(
-		&i.SessionID,
-		&i.SessionStatus,
-		&i.SessionFailureReason,
-		&i.Archived,
-		&i.SandboxStatus,
-		&i.PrDeliveryStartedAt,
-		&i.ObservedAt,
-		&i.TurnCounts,
-		&i.InFlightTurnID,
-		&i.InFlightTurnStatus,
-		&i.InFlightDispatchedAt,
-		&i.LastRunTurnID,
-		&i.LastRunStatus,
-		&i.LastRunCompletedAt,
-		&i.NewestTurnID,
-		&i.AwaitingPlanID,
-		&i.AwaitingPlanSince,
-		&i.AwaitingStepID,
-		&i.AwaitingStepSince,
-		&i.EscalatedRunID,
-		&i.EscalatedRunSince,
-		&i.ArmedTimerNames,
-		&i.ArmedTimerFiresAt,
-		&i.ReviewRetriggerCanFire,
-		&i.ReviewRetriggerDroppedAt,
-		&i.ReviewRetriggerDroppedHeadSha,
-		&i.ReleaseCheckPendingSince,
-		&i.ReleaseCheckClaimedAt,
-		&i.WorkflowAdvanceHeld,
-	)
-	return i, err
+func (q *Queries) GetSessionActivityFacts(ctx context.Context, arg GetSessionActivityFactsParams) ([]GetSessionActivityFactsRow, error) {
+	rows, err := q.db.Query(ctx, getSessionActivityFacts, arg.ReviewAutoRetriggerBudget, arg.SessionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetSessionActivityFactsRow
+	for rows.Next() {
+		var i GetSessionActivityFactsRow
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.SessionStatus,
+			&i.SessionFailureReason,
+			&i.Archived,
+			&i.SandboxStatus,
+			&i.PrDeliveryStartedAt,
+			&i.ObservedAt,
+			&i.TurnCounts,
+			&i.InFlightTurnID,
+			&i.InFlightTurnStatus,
+			&i.InFlightDispatchedAt,
+			&i.LastRunTurnID,
+			&i.LastRunStatus,
+			&i.LastRunCompletedAt,
+			&i.NewestTurnID,
+			&i.AwaitingPlanID,
+			&i.AwaitingPlanSince,
+			&i.AwaitingStepID,
+			&i.AwaitingStepSince,
+			&i.EscalatedRunID,
+			&i.EscalatedRunSince,
+			&i.ArmedTimerNames,
+			&i.ArmedTimerFiresAt,
+			&i.ReviewRetriggerCanFire,
+			&i.ReviewRetriggerDroppedAt,
+			&i.ReviewRetriggerDroppedHeadSha,
+			&i.ReleaseCheckPendingSince,
+			&i.ReleaseCheckClaimedAt,
+			&i.WorkflowAdvanceHeld,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getSessionActorEpochForUpdate = `-- name: GetSessionActorEpochForUpdate :one

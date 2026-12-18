@@ -276,9 +276,14 @@ WHERE created_at >= $1
 GROUP BY (date_trunc('day', created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::timestamptz, status, failure_reason
 ORDER BY day;
 
--- name: GetSessionActivityFacts :one
+-- name: GetSessionActivityFacts :many
 -- Every fact GET /api/sessions/{sessionID}/status derives a session's
--- activity from (technical plan §43.20), in ONE statement and so one MVCC
+-- activity from (technical plan §43.20), one row per session named in
+-- session_ids (none for an id no session has, in no set order): the status
+-- and result routes name one session, and GET /api/sessions names its
+-- page's, so the one SQL text serves every read of a session's activity
+-- and the list's values are the status route's, at the list's snapshot.
+-- In ONE statement and so one MVCC
 -- snapshot: two statements under READ COMMITTED could interleave with the
 -- transaction that completes a plan-mode turn and inserts its plan
 -- (sessionactor's recordPlanIfNeeded) and see "turn completed, no plan
@@ -303,7 +308,12 @@ ORDER BY day;
 -- workflow_advance_holds_session_idx); the escalation's
 -- follow-up checks go by primary key, by session_id over turns, and by
 -- workflow_run_id (workflow_step_runs_run_step_idx), and repo_settings and
--- repo_entitlement_revocations by their primary keys.
+-- repo_entitlement_revocations by their primary keys. Over a list of ids
+-- each lookup still runs once per session named, on its index, and the
+-- read costs no more than one read per session would
+-- (TestSessionActivityFacts_ManyIDsPlanOnIndexes, 200 ids among 4,000);
+-- a relation read whole is one cheaper to read once than to probe per
+-- session -- sandboxes, joined plainly, or the holds' EXISTS, hashed.
 --
 -- escalated is the session's LIVE workflow escalation, never merely a run
 -- in needs_review: nothing moves a run out of needs_review, and the next
@@ -545,7 +555,7 @@ LEFT JOIN LATERAL (
     FROM release_manifest_checks_running rcr
     WHERE rcr.session_id = s.id
 ) releaserunning ON true
-WHERE s.id = sqlc.arg('session_id');
+WHERE s.id = ANY(sqlc.arg('session_ids')::uuid[]);
 
 -- name: RequestSessionStop :one
 -- A person's stop request on this session (technical plan §3.3, POST

@@ -125,7 +125,7 @@ func TestWorkflowAdvanceHolds_PlansReadOneSessionOrOnePage(t *testing.T) {
 						_, err := narvipg.NewSessionStore(nil).WithTx(tx).ActivityFacts(ctx, sessionID, budget)
 						return err
 					},
-					args: func(holdPlanProbe) string { return fmt.Sprintf("%d, '%s'::uuid", budget, sessionID.String()) },
+					args: func(holdPlanProbe) string { return fmt.Sprintf("%d, ARRAY['%s'::uuid]", budget, sessionID.String()) },
 				}
 			}
 			page := func(cursor narvipg.AdvanceHoldCursor, cursorSQL string) holdPlanStatement {

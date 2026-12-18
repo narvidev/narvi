@@ -350,7 +350,9 @@ func TestReviewRetriggerHold_PlansReadTheSessionsOwnTurns(t *testing.T) {
 				_, err := narvipg.NewSessionStore(nil).WithTx(tx).ActivityFacts(ctx, p.sessionID, budget)
 				return err
 			},
-			args: func(p holdPlanProbe) string { return fmt.Sprintf("%d, '%s'::uuid", budget, p.sessionID.String()) },
+			args: func(p holdPlanProbe) string {
+				return fmt.Sprintf("%d, ARRAY['%s'::uuid]", budget, p.sessionID.String())
+			},
 		},
 		{
 			name: "RequestStopOpenTurns", writesTurns: true,
