@@ -12639,7 +12639,8 @@ by tests, and nothing measured gates it.** The replacement is settled. No live r
 bench, no threshold and no case read "not measured" gates the flip of the default or OpenCode's
 removal, and the review's move to the engine (Step 281) waits on none either; the bench stays a
 tool in its own right. What the flip and the removal wait on is parity, Step 272's goal and its
-exit: OpenCode is removed from Narvi completely, and every capability and behaviour it serves has
+exit, and the removal follows as soon as parity is proven, with no window after the flip:
+OpenCode is removed from Narvi completely, and every capability and behaviour it serves has
 its equivalent on pi, proven by tests before its code is removed, among them pi declaring every
 capability §45.2 lists, §7's contract tests, Step 175's preservation criteria and the real-binary
 exit tests of Steps 139, 236, 253 and 257. A real-binary test runs the pinned pi in CI with no
