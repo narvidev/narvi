@@ -30,12 +30,12 @@ func GetSession(sessions *postgres.SessionStore) http.HandlerFunc {
 	}
 }
 
-// readableSession is GET /api/sessions/{sessionID}'s gate, behind the route
-// group's sign-in, and the gate of every read that shares it
-// (ListSessionTurns): 400 on a malformed path segment, 404 when the id
-// names no session, 500 on a failed read, each written to w with ok false.
-// Otherwise it returns the session and the request's context carrying its
-// id. Whoever may read a session passes it.
+// readableSession is sessionReadGate over the session alone, for the reads
+// that share GET /api/sessions/{sessionID}'s gate without its creator
+// (ListSessionTurns), behind the route group's sign-in: 400 on a malformed
+// path segment, 404 when the id names no session, 500 on a failed read,
+// each written to w with ok false. Otherwise it returns the session and the
+// request's context carrying its id. Whoever may read a session passes it.
 func readableSession(w http.ResponseWriter, r *http.Request, sessions *postgres.SessionStore) (sqlcgen.Session, context.Context, bool) {
 	return sessionReadGate(w, r, sessions.Get)
 }
