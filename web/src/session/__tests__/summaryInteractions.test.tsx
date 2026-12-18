@@ -174,6 +174,29 @@ describe("a Summary line's link lands on its event in the Timeline, and Back to 
     expect(landings).toEqual([`scroll ${summaryLineId(anchor)}`, `focus ${summaryLineId(anchor)}`])
   })
 
+  // MUTATION TEST: open a TurnCard on turn.open alone (useState(turn.open))
+  // and re-run -- an earlier, folded turn stays folded on the way back and
+  // its line is not drawn.
+  it('a line of an earlier turn, folded to its header: the turn opens again on the way back, the focus on the line', async () => {
+    const log = new SessionLog()
+    log.turn([{ text: 'Earlier.', calls: 1 }, { text: 'Earlier, step two.', calls: 1 }])
+    log.turn([{ text: 'Latest.', calls: 1 }])
+    const model = summaryOf(log)
+    const earlier = model.turns[1]
+    const row = earlier?.rows[1]
+    if (earlier === undefined || row === undefined || row.kind !== 'step') throw new Error('no earlier turn')
+    expect(earlier.open).toBe(false)
+    await show(summary(model, null))
+    expect(findId(drawn.tree, summaryLineId(row.step.anchor))).toBeNull()
+    landings.length = 0
+    // Back to the summary mounts the Summary afresh, as the view does.
+    await show(summary(model, null), 'timeline')
+    landings.length = 0
+    await show(summary(model, row.step.anchor), 'summary')
+    expect(findId(drawn.tree, summaryLineId(row.step.anchor))).not.toBeNull()
+    expect(landings).toEqual([`scroll ${summaryLineId(row.step.anchor)}`, `focus ${summaryLineId(row.step.anchor)}`])
+  })
+
   it("the turn's link lands on the turn", async () => {
     const log = foldedLog()
     const model = summaryOf(log)

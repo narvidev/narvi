@@ -554,7 +554,7 @@ export class DemoBackend {
     const index = model.turns.findIndex((t) => rowOf(t.turnRef)?.id === turnId)
     const turn = model.turns[index]
     if (turn === undefined) return { costUsd: null, summary: { text: null, truncated: false, cut: null } }
-    const reply = replyFromLog(turn)
+    const reply = replyFromLog(rec.events, turn, model.turns[index + 1])
     const chars = reply.text === null ? [] : [...reply.text]
     return {
       costUsd: stepCosts(rec.events).turnUsd(turn, model.turns[index + 1]),

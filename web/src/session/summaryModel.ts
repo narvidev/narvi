@@ -13,7 +13,9 @@
 import type { ListDecisionInboxResponse, ListSessionTurnsResponse, SessionOutcome, SessionOutcomeReview, SessionTurn } from '@narvi/contracts/rest-dtos'
 
 import type { EventEnvelope } from '../ws/types'
-import { asStepFinish } from './eventPayloads'
+import { asStepFinish, asToken } from './eventPayloads'
+import { partText, type CutFrame } from './tokenCut'
+import { classifyStepCost } from './costRollup'
 import { formatUsd } from './money'
 import type { Reader, SessionRights } from './sessionRights'
 import type { StatusChip } from './sessionStatus'
@@ -105,7 +107,16 @@ export type ForYouItem =
       inQueue: boolean
     }
 
-export type ForYouState = { state: 'reading' } | { state: 'not_read' } | { state: 'answered'; items: ForYouItem[] }
+/** Where a read stands: not answered yet, failed, or answered. */
+export type ReadState = 'pending' | 'failed' | 'answered'
+
+/**
+ * For you reads three things: the status read, the result read and who the
+ * reader is (GET /api/me). While any is pending it is reading; once none
+ * is, it lists what it can and names what could not be read, so it says
+ * nothing waits on the reader only when all three answered.
+ */
+export type ForYouState = { state: 'reading' } | { state: 'answered'; items: ForYouItem[]; unread: string[] }
 
 export interface SummaryModel {
   forYou: ForYouState
@@ -128,6 +139,8 @@ export interface SummaryInput {
   status: { state: 'pending' } | { state: 'failed' } | { state: 'answered'; activity: { inFlightTurn: { turnId: string } | null; pendingTurns: number; activity: string } }
   result: { state: 'pending' } | { state: 'failed' } | { state: 'answered'; outcome: SessionOutcome }
   reader: Reader | null
+  /** Where GET /api/me stands: reader is null while it is pending or when it failed. */
+  readerRead: ReadState
   /** The state panel's model at this moment: For you offers what it offers, under the same rules. */
   panel: PanelModel
   rights: Pick<SessionRights, 'prompt' | 'approvePlan'>
@@ -143,6 +156,8 @@ export interface SummaryInput {
   openTurnUsd: number | null
   /** A turn's priced spend from the stored step_finish events between its first event and the next turn's: null when none was priced. */
   turnUsd: (turn: TurnNode, next: TurnNode | undefined) => number | null
+  /** A turn's reply as the log holds it, by SessionOutcome.lastRun.summary's rule (replyFromLog): for a turn the result read does not name. */
+  replyOf: (turn: TurnNode, next: TurnNode | undefined) => SummaryReply
 }
 
 const ROLES_OFFERED_REVIEW = new Set(['member', 'maintainer', 'admin'])
@@ -210,10 +225,18 @@ export function panelItems(panel: PanelModel, rights: Pick<SessionRights, 'promp
 }
 
 function forYouOf(input: SummaryInput): ForYouState {
-  if (input.status.state === 'pending' || input.panel.key === 'history_loading' || input.panel.key === 'status_pending') return { state: 'reading' }
-  if (input.status.state === 'failed') return { state: 'not_read' }
-  const reviews = input.result.state === 'answered' ? reviewItems(input.result.outcome, input.reader, input.inbox) : []
-  return { state: 'answered', items: [...panelItems(input.panel, input.rights), ...reviews] }
+  const pending = input.status.state === 'pending' || input.result.state === 'pending' || input.readerRead === 'pending' || input.panel.key === 'history_loading' || input.panel.key === 'status_pending'
+  if (pending) return { state: 'reading' }
+  const unread: string[] = []
+  if (input.status.state === 'failed') unread.push("the session's state")
+  if (input.result.state === 'failed') unread.push("the session's result")
+  if (input.readerRead === 'failed') unread.push('who you are')
+  const known = input.readerRead === 'answered'
+  const items = [
+    ...(known && input.status.state === 'answered' ? panelItems(input.panel, input.rights) : []),
+    ...(known && input.result.state === 'answered' ? reviewItems(input.result.outcome, input.reader, input.inbox) : []),
+  ]
+  return { state: 'answered', items, unread }
 }
 
 /** The first sentence of a text, on one line: a step's line. A full stop after a digit ends no sentence: it numbers a list ("1. add a scope"). */
@@ -267,13 +290,34 @@ export function foldSteps(turn: TurnNode): SummaryRow[] {
   return rows
 }
 
-/** The reply as the log holds it, by SessionOutcome.lastRun.summary's rule: of the parts the turn streamed with any text, the one that opened last, at the frame tokenCut.ts reads. */
-export function replyFromLog(turn: TurnNode): SummaryReply {
-  let last: { text: string; cut: boolean } | null = null
-  for (const step of turn.steps) {
-    for (const part of step.tokens) if (part.text.trim() !== '') last = { text: part.text, cut: part.cut !== null }
+/**
+ * replyFromLog is a turn's reply as the log holds it, by the one rule the
+ * server reads a turn's final text with (plan.FinalText, which
+ * SessionOutcome.lastRun.summary reads): within the turn's window of the
+ * log, from its first event up to the next turn's, every token frame,
+ * every lane's, a sub-task's included; a part is read from its non-empty
+ * frames, untrimmed, at the frame tokenCut.ts's partText reads; and the
+ * reply is the part whose first frame in the window is newest, among the
+ * parts with text.
+ */
+export function replyFromLog(events: readonly EventEnvelope[], turn: Pick<TurnNode, 'firstEventId'>, next: Pick<TurnNode, 'firstEventId'> | undefined): SummaryReply {
+  const parts = new Map<string, { firstId: number; frames: CutFrame[] }>()
+  for (const event of events) {
+    if (event.id < turn.firstEventId || (next !== undefined && event.id >= next.firstEventId)) continue
+    const token = asToken(event)
+    if (token === null) continue
+    let part = parts.get(token.messageId)
+    if (part === undefined) {
+      part = { firstId: event.id, frames: [] }
+      parts.set(token.messageId, part)
+    }
+    part.firstId = Math.min(part.firstId, event.id)
+    if (token.text !== '') part.frames.push({ text: token.text, cut: token.cut ?? null })
   }
-  return last === null ? { text: null, truncated: false, cut: false } : { text: last.text, truncated: false, cut: last.cut }
+  let last: { firstId: number; frames: CutFrame[] } | null = null
+  for (const part of parts.values()) if (part.frames.length > 0 && (last === null || part.firstId > last.firstId)) last = part
+  const picked = last === null ? null : partText(last.frames)
+  return picked === null ? { text: null, truncated: false, cut: false } : { text: picked.text, truncated: false, cut: picked.cut !== null }
 }
 
 function logChip(turn: TurnNode): StatusChip {
@@ -333,7 +377,7 @@ export function buildSummary(input: SummaryInput): SummaryModel {
         ? { text: lastRun.summary.text, truncated: lastRun.summary.truncated, cut: lastRun.summary.cut !== null }
         : turn.live
           ? { text: null, truncated: false, cut: false }
-          : replyFromLog(turn)
+          : input.replyOf(turn, next)
     const prs: SummaryPr[] = turn.steps.flatMap((s) =>
       s.pullRequests.map((pr) => {
         const known = outcome?.pullRequests.find((p) => p.url === pr.url || (pr.repo !== null && p.repoFullName === pr.repo && p.number === pr.number)) ?? null
@@ -365,7 +409,7 @@ export function buildSummary(input: SummaryInput): SummaryModel {
 
   return {
     forYou: forYouOf(input),
-    results: resultsOf(input, rows, rankOf, truncated),
+    results: resultsOf(input, rows, rowOf, rankOf, truncated),
     cost: costOf(input, rankOf),
     queued,
     turns,
@@ -374,23 +418,38 @@ export function buildSummary(input: SummaryInput): SummaryModel {
   }
 }
 
-/** The turn that opened a pull request: the latest one dispatched before the session recorded it, by its rank, or by its time once the turns read is truncated. */
-function openedBy(createdAt: string, rows: readonly SessionTurn[], rankOf: (id: string) => number | null, truncated: boolean): Seg[] {
-  const at = Date.parse(createdAt)
-  let turn: SessionTurn | null = null
-  for (const row of rows) if (row.dispatchedAt !== null && Date.parse(row.dispatchedAt) <= at) turn = row
-  if (turn === null) return []
-  const rank = rankOf(turn.id)
+/** How a turn is named in a line: "turn N" by its rank, or, once the turns read is truncated, "the turn of 14:20" by its time; nothing when neither is known. */
+function turnWords(rank: number | null, at: string | null, truncated: boolean): Seg[] {
   if (rank !== null) return [` in turn ${rank}`]
-  return truncated ? [' by the turn of ', { nw: hoursMinutes(turn.createdAt) }] : []
+  return truncated && at !== null ? [' by the turn of ', { nw: hoursMinutes(at) }] : []
 }
 
-function resultsOf(input: SummaryInput, rows: readonly SessionTurn[], rankOf: (id: string) => number | null, truncated: boolean): Seg[][] {
+/**
+ * openedBy names the turn that opened a pull request: the turn whose step
+ * reported it in the log (its `artifact` event, StepNode.pullRequests), the
+ * exact turn; when the log names none (the session's delivery opened it
+ * after the turn ended), the latest turn the turns read lists as dispatched
+ * before the session recorded it.
+ */
+function openedBy(pr: { repoFullName: string; number: number; url: string; createdAt: string }, turns: readonly TurnNode[], rowOf: (ref: TurnNode['turnRef']) => SessionTurn | null, rows: readonly SessionTurn[], rankOf: (id: string) => number | null, truncated: boolean): Seg[] {
+  const reported = turns.find((t) => t.steps.some((s) => s.pullRequests.some((p) => p.url === pr.url || (p.repo === pr.repoFullName && p.number === pr.number))))
+  if (reported !== undefined) {
+    const row = rowOf(reported.turnRef)
+    return turnWords(row === null ? null : rankOf(row.id), row?.createdAt ?? reported.steps[0]?.startedAt ?? null, truncated)
+  }
+  const at = Date.parse(pr.createdAt)
+  let turn: SessionTurn | null = null
+  for (const row of rows) if (row.dispatchedAt !== null && Date.parse(row.dispatchedAt) <= at) turn = row
+  return turn === null ? [] : turnWords(rankOf(turn.id), turn.createdAt, truncated)
+}
+
+function resultsOf(input: SummaryInput, rows: readonly SessionTurn[], rowOf: (ref: TurnNode['turnRef']) => SessionTurn | null, rankOf: (id: string) => number | null, truncated: boolean): Seg[][] {
   if (input.result.state === 'pending') return [["Reading the session's result…"]]
   if (input.result.state === 'failed') return [["The session's result could not be read"]]
   const outcome = input.result.outcome
   const lines: Seg[][] = []
-  for (const pr of outcome.pullRequests) lines.push([`PR #${pr.number} opened`, ...openedBy(pr.createdAt, rows, rankOf, truncated), ' · ', { nw: pr.repoFullName }, ' · ', reviewChip(pr.review).label])
+  const turns = input.historyLoaded ? input.model.turns : []
+  for (const pr of outcome.pullRequests) lines.push([`PR #${pr.number} opened`, ...openedBy(pr, turns, rowOf, rows, rankOf, truncated), ' · ', { nw: pr.repoFullName }, ' · ', reviewChip(pr.review).label])
   const reviewed = outcome.reviewedPullRequest
   if (reviewed !== null) lines.push([`Reviews PR #${reviewed.number}`, ' · ', { nw: reviewed.repoFullName }, ' · ', reviewChip(reviewed.review).label])
   if (lines.length === 0) lines.push(['No pull request yet'])
@@ -417,11 +476,6 @@ function costOf(input: SummaryInput, rankOf: (id: string) => number | null): Seg
   return out
 }
 
-/** A step recorded unpriced: no usd figure, or a zero one for tokens spent (§25.15), counted apart and never as $0. */
-function unpriced(cost: { tokens: { input: number; output: number }; usd?: number | null }): boolean {
-  return cost.usd === null || cost.usd === undefined || (cost.usd === 0 && cost.tokens.input + cost.tokens.output > 0)
-}
-
 /**
  * stepCosts reads the stored step_finish events, every lane's (a
  * sub-task's spend is its turn's, as costRollup.ts counts it): how many
@@ -434,9 +488,10 @@ export function stepCosts(events: readonly EventEnvelope[]): { sessionUsd: numbe
   for (const event of events) {
     const finish = asStepFinish(event)
     if (finish === null) continue
-    const free = unpriced(finish.cost)
-    if (free) unpricedSteps += 1
-    finishes.push({ id: event.id, usd: free ? null : (finish.cost.usd ?? null) })
+    // The one rule the header and the rail read a step's cost by (costRollup.ts).
+    const pricing = classifyStepCost(finish.cost)
+    if (pricing.kind === 'unpriced') unpricedSteps += 1
+    finishes.push({ id: event.id, usd: pricing.kind === 'priced' ? pricing.usd : null })
   }
   const priced = finishes.filter((f) => f.usd !== null)
   return {

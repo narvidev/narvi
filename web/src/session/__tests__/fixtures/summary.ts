@@ -9,7 +9,7 @@ import type { EventEnvelope } from '../../../ws/types'
 import type { Reader } from '../../sessionRights'
 import { headerChip } from '../../sessionStatus'
 import { derivePanel } from '../../statePanelModel'
-import { buildSummary, stepCosts, type SummaryInput, type SummaryModel } from '../../summaryModel'
+import { buildSummary, replyFromLog, stepCosts, type SummaryInput, type SummaryModel } from '../../summaryModel'
 import { buildTimelineModel } from '../../timelineModel'
 import { activity, outcome, panelInput } from './statePanel'
 
@@ -24,6 +24,8 @@ export interface StepSpec {
   pr?: number
   /** Its priced cost; null for a step recorded unpriced. */
   usd?: number | null
+  /** Its last call gets no result: the turn ends before it returns. */
+  noResult?: boolean
 }
 
 export interface LoggedTurn {
@@ -63,6 +65,7 @@ export class SessionLog {
       for (let c = 0; c < (spec.calls ?? 0); c += 1) {
         const callId = this.next('call')
         this.push('tool_call', { messageId, callId, toolName: 'bash', input: { command: `SECRET-INPUT-${callId}` } })
+        if (spec.noResult === true && c === (spec.calls ?? 0) - 1) continue
         this.push('tool_result', { messageId, callId, output: { output: `SECRET-OUTPUT-${callId}` }, isError: spec.fail === true && c === (spec.calls ?? 0) - 1 })
       }
       if (spec.pr !== undefined) this.push('artifact', { messageId: this.next('art'), artifactType: 'pr', url: `https://github.example/acme/narvi/pull/${spec.pr}`, metadata: { repo: 'acme/narvi', number: spec.pr } })
@@ -70,6 +73,11 @@ export class SessionLog {
     }
     if (!options.open) this.push('execution_complete', { messageId: this.next('end'), ackId: 'x', outcome: options.outcome ?? 'completed', reason: options.reason ?? null, promptMessageId: prompt })
     return logged
+  }
+
+  /** event appends one event as the agent streams it: for a test that needs a shape the turn writer does not write. */
+  event(type: string, payload: Record<string, unknown>): void {
+    this.push(type, payload)
   }
 
   /** read is the turns read of this log's turns, oldest first, dispatched as they were written. */
@@ -122,6 +130,7 @@ export function summaryOf(log: SessionLog, input: Partial<SummaryInput> & { read
     status,
     result,
     reader: panelIn.reader,
+    readerRead: input.readerRead ?? 'answered',
     panel: input.panel ?? derivePanel(panelIn),
     rights: input.rights ?? panelIn.rights,
     inbox: input.inbox,
@@ -130,5 +139,6 @@ export function summaryOf(log: SessionLog, input: Partial<SummaryInput> & { read
     unpricedSteps: input.unpricedSteps ?? costs.unpricedSteps,
     openTurnUsd: input.openTurnUsd ?? null,
     turnUsd: input.turnUsd ?? costs.turnUsd,
+    replyOf: input.replyOf ?? ((turn, next) => replyFromLog(log.events, turn, next)),
   })
 }

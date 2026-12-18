@@ -154,3 +154,48 @@ describe("For you's actions are the panel's own, run through the panel's handler
     expect(shown).toContain('Nothing waits on you.')
   })
 })
+
+describe("For you's words while a read is missing", () => {
+  const log = new SessionLog()
+  log.turn([{ text: 'Ran out of time.' }], { outcome: 'failed', reason: 'timeout' })
+  const failed = activity({ activity: 'finished', lastRun: { turnId: 't1', outcome: 'failed', failureReason: 'timeout', finishedAt: null } })
+  const completed = activity({ activity: 'finished', lastRun: { turnId: 't1', outcome: 'completed', failureReason: null, finishedAt: null } })
+
+  it('says reading while the result or the reader is not read, never that nothing waits', () => {
+    const result = text(html(summaryOf(log, { status: { state: 'answered', activity: completed }, result: { state: 'pending' } })))
+    expect(result).toContain('Reading where the session stands…')
+    expect(result).not.toContain('Nothing waits on you.')
+    const reader = text(html(summaryOf(log, { status: { state: 'answered', activity: completed }, reader: null, readerRead: 'pending' })))
+    expect(reader).toContain('Reading where the session stands…')
+  })
+
+  it('names what could not be read, alone or beside what it can still show', () => {
+    const alone = text(html(summaryOf(log, { status: { state: 'answered', activity: completed }, result: { state: 'failed' } })))
+    expect(alone).toContain("The session's result could not be read: nothing here says what waits on you.")
+    expect(alone).not.toContain('Nothing waits on you.')
+    const beside = text(html(summaryOf(log, { status: { state: 'answered', activity: failed }, result: { state: 'failed' }, reader: READERS.creator })))
+    expect(beside).toContain('Resume turn')
+    expect(beside).toContain("The session's result could not be read: what else waits on you is not known.")
+    const state = text(html(summaryOf(log, { status: { state: 'failed' } })))
+    expect(state).toContain("The session's state could not be read: nothing here says what waits on you.")
+    const both = text(html(summaryOf(log, { status: { state: 'failed' }, result: { state: 'failed' }, reader: null, readerRead: 'failed' })))
+    expect(both).toContain("The session's state, the session's result and who you are could not be read")
+  })
+
+  it('says that nothing waits only once the status, the result and the reader answered', () => {
+    expect(text(html(summaryOf(log, { status: { state: 'answered', activity: completed } })))).toContain('Nothing waits on you.')
+  })
+})
+
+describe("the review item's link", () => {
+  // MUTATION TEST: drop isSafeHref from ReviewItem and re-run -- a
+  // javascript: URL from the result read becomes a link.
+  it('never links an address that is not http(s): it opens the review view instead', () => {
+    const log = new SessionLog()
+    log.turn([{ text: 'Opened.' }])
+    const result = { state: 'answered' as const, outcome: outcome({ pullRequests: [pullRequest({ url: 'javascript:alert(1)' })] }) }
+    const drawn = html(summaryOf(log, { result, reader: READERS.creator }))
+    expect(drawn).not.toContain('javascript:')
+    expect(text(drawn)).toContain('Open the review')
+  })
+})

@@ -59,7 +59,7 @@ import { headerChip, isStillBooting } from '../../session/sessionStatus'
 import { derivePanel, lastProgressEvent, timelineAnchor, type LogOpenTurn } from '../../session/statePanelModel'
 import { StatePanelView, StopSessionControl } from '../../session/StatePanel'
 import { ReadingSwitch, SessionSummary } from '../../session/SessionSummary'
-import { buildSummary, reviewAsksForAPerson, stepCosts } from '../../session/summaryModel'
+import { buildSummary, replyFromLog, reviewAsksForAPerson, stepCosts } from '../../session/summaryModel'
 import { Timeline, type TimelineResume } from '../../session/Timeline'
 import { buildTimelineModel, type TimelineModel } from '../../session/timelineModel'
 import { usePanelActions, useStopSession } from '../../session/useSessionActions'
@@ -336,6 +336,7 @@ function SessionWorkspaceOf({ sessionId, railUnderDetails }: { sessionId: string
     status: reads.status,
     result: reads.result,
     reader,
+    readerRead: meQuery.data !== undefined ? 'answered' : meQuery.isError ? 'failed' : 'pending',
     panel,
     rights,
     inbox: inboxQuery.isError ? undefined : inboxQuery.data,
@@ -344,6 +345,7 @@ function SessionWorkspaceOf({ sessionId, railUnderDetails }: { sessionId: string
     unpricedSteps: costs.unpricedSteps,
     openTurnUsd: newestTurn?.live ? costs.turnUsd(newestTurn, undefined) : null,
     turnUsd: costs.turnUsd,
+    replyOf: (turn, next) => replyFromLog(stream.events, turn, next),
   })
 
   const lockLine =

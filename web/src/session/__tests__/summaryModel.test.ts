@@ -8,10 +8,10 @@ import { describe, expect, it } from 'vitest'
 
 import type { SessionOutcomeReview } from '@narvi/contracts/rest-dtos'
 
-import { segText } from '../statePanelModel'
+import { derivePanel, segText } from '../statePanelModel'
 import { buildTimelineModel, MAX_RENDERED_TURNS } from '../timelineModel'
-import { foldSteps, reviewAsksForAPerson, reviewItems, stepCosts, type SummaryModel, type SummaryRow } from '../summaryModel'
-import { activity, ABSENT_REVIEW, needsAPerson, outcome, pullRequest, READERS } from './fixtures/statePanel'
+import { foldSteps, replyFromLog, reviewAsksForAPerson, reviewItems, stepCosts, type SummaryModel, type SummaryRow } from '../summaryModel'
+import { activity, ABSENT_REVIEW, needsAPerson, outcome, panelInput, pullRequest, READERS } from './fixtures/statePanel'
 import { inboxListing, SessionLog, summaryOf } from './fixtures/summary'
 
 const reviewedOutcome = (review: SessionOutcomeReview = needsAPerson()) => outcome({ reviewScope: 'produced', pullRequests: [pullRequest({ review })] })
@@ -123,7 +123,7 @@ describe('For you lists what the state panel says waits on this reader, with its
 
   it("says it is reading while the status read has not answered, and that the state could not be read when it failed, listing nothing", () => {
     expect(summaryOf(log, { status: { state: 'pending' } }).forYou).toEqual({ state: 'reading' })
-    expect(summaryOf(log, { status: { state: 'failed' } }).forYou).toEqual({ state: 'not_read' })
+    expect(summaryOf(log, { status: { state: 'failed' } }).forYou).toEqual({ state: 'answered', items: [], unread: ["the session's state"] })
   })
 })
 
@@ -325,5 +325,137 @@ describe('while the history loads, the Summary concludes nothing from the log', 
     expect(loading.hiddenTurns).toBe(0)
     expect(segText(loading.cost)).toBe("Reading the session's history…")
     expect(summaryOf(log).turns).toHaveLength(2)
+  })
+})
+
+describe('For you concludes nothing before the status, the result and the reader are read', () => {
+  const log = new SessionLog()
+  log.turn([{ text: 'Opened the pull request.', pr: 1204 }])
+  const finished = { state: 'answered' as const, activity: activity({ activity: 'finished', lastRun: { turnId: 't1', outcome: 'completed', failureReason: null, finishedAt: null } }) }
+  const failedRun = { state: 'answered' as const, activity: activity({ activity: 'finished', lastRun: { turnId: 't1', outcome: 'failed', failureReason: 'timeout', finishedAt: null } }) }
+  const reviewed = { state: 'answered' as const, outcome: reviewedOutcome() }
+
+  // MUTATION TEST: drop the result's or the reader's pending from forYouOf
+  // and re-run -- a member's needs_human pull request reads "Nothing waits
+  // on you." while the result or the reader is not read yet.
+  it.each([
+    ['the result read pending', { status: finished, result: { state: 'pending' as const }, reader: READERS.creator, readerRead: 'answered' as const }],
+    ['the reader pending', { status: finished, result: reviewed, reader: null, readerRead: 'pending' as const }],
+    ['the status read pending', { status: { state: 'pending' as const }, result: reviewed, reader: READERS.creator, readerRead: 'answered' as const }],
+  ])('reads while %s', (_case, input) => {
+    expect(summaryOf(log, input).forYou).toEqual({ state: 'reading' })
+  })
+
+  // MUTATION TEST: drop the failed reads from unread and re-run -- a failed
+  // result or reader read says nothing waits.
+  it('names the result read that failed, beside the items it can still show', () => {
+    const model = summaryOf(log, { status: failedRun, result: { state: 'failed' }, reader: READERS.creator, readerRead: 'answered' })
+    expect(model.forYou).toMatchObject({ state: 'answered', unread: ["the session's result"] })
+    expect(model.forYou.state === 'answered' ? model.forYou.items.map((i) => i.kind) : []).toEqual(['act'])
+  })
+
+  it('names the reader read that failed, and lists nothing that needs who the reader is', () => {
+    expect(summaryOf(log, { status: failedRun, result: reviewed, reader: null, readerRead: 'failed' }).forYou).toEqual({ state: 'answered', items: [], unread: ['who you are'] })
+  })
+
+  it('lists nothing and names nothing unread only once all three answered', () => {
+    expect(summaryOf(log, { status: finished, result: { state: 'answered', outcome: outcome() }, reader: READERS.creator, readerRead: 'answered' }).forYou).toEqual({ state: 'answered', items: [], unread: [] })
+  })
+
+  // MUTATION TEST: drop history_loading from forYouOf's guard and re-run --
+  // For you concludes while the history still loads.
+  it('reads while the history loads, every read answered', () => {
+    const loading = derivePanel(panelInput(finished, { extra: { historyLoaded: false } }))
+    expect(loading.key).toBe('history_loading')
+    expect(summaryOf(log, { status: finished, result: reviewed, reader: READERS.creator, panel: loading, historyLoaded: false }).forYou).toEqual({ state: 'reading' })
+  })
+})
+
+describe("the newest turn's chip is the status read's, where the log says otherwise", () => {
+  // MUTATION TEST: take the newest turn's chip from the log (logChip) and
+  // re-run -- the turn reads running while the status read says it failed.
+  it('a turn the log still shows open, the status read having said it failed, reads failed', () => {
+    const log = new SessionLog()
+    log.turn([{ text: 'Rendering the year.', calls: 1 }], { open: true })
+    const model = summaryOf(log, { status: { state: 'answered', activity: activity({ activity: 'finished', lastRun: { turnId: 't1', outcome: 'failed', failureReason: 'timeout', finishedAt: null } }) } })
+    expect(model.turns[0]?.chip).toEqual({ tone: 'crit', label: 'failed · timeout' })
+  })
+})
+
+describe("the reply by the server's rule (plan.FinalText)", () => {
+  // MUTATION TEST: skip sub-task frames, or trim a part's text, in
+  // replyFromLog and re-run.
+  it("reads a sub-task's part and a part of spaces, untrimmed: the part whose first frame is newest", () => {
+    const log = new SessionLog()
+    log.turn([{ text: 'The main lane answer.' }], { open: true })
+    log.event('token', { messageId: 'sub-part', subTaskId: 'sub1', text: 'The sub-task said this last.' })
+    const turn = buildTimelineModel(log.events).turns[0]!
+    expect(replyFromLog(log.events, turn, undefined)).toEqual({ text: 'The sub-task said this last.', truncated: false, cut: false })
+    log.event('token', { messageId: 'spaces', text: '   ' })
+    expect(replyFromLog(log.events, turn, undefined)).toEqual({ text: '   ', truncated: false, cut: false })
+  })
+
+  it('orders parts by their first frame, not their newest, and passes over a part with no text', () => {
+    const log = new SessionLog()
+    log.turn([{ text: 'Second part opened later.' }], { open: true })
+    log.event('token', { messageId: 'empty', text: '' })
+    // A later frame of an earlier part does not make it the last part.
+    const firstPart = log.events.find((e) => e.type === 'token')
+    if (firstPart === undefined) throw new Error('no token in the log')
+    log.event('token', { messageId: (firstPart.payload as { messageId: string }).messageId, text: 'Second part opened later, grown.' })
+    const turn = buildTimelineModel(log.events).turns[0]!
+    expect(replyFromLog(log.events, turn, undefined).text).toBe('Second part opened later, grown.')
+    log.event('token', { messageId: 'third', text: 'A newer part.' })
+    expect(replyFromLog(log.events, turn, undefined).text).toBe('A newer part.')
+  })
+
+  it('reads within the turn: up to the next turn, never its text', () => {
+    const log = new SessionLog()
+    log.turn([{ text: 'Turn one.' }])
+    log.turn([{ text: 'Turn two.' }])
+    const [t1, t2] = buildTimelineModel(log.events).turns
+    expect(replyFromLog(log.events, t1!, t2).text).toBe('Turn one.')
+  })
+})
+
+describe('the turn that opened a pull request, from the log', () => {
+  // MUTATION TEST: name the turn by the times alone (drop the artifact
+  // lookup in openedBy) and re-run -- turn 2 is named.
+  it('names the turn whose step reported it, where the times would name a later one', () => {
+    const log = new SessionLog()
+    log.turn([{ text: 'One.', pr: 1204 }])
+    log.turn([{ text: 'Two.' }])
+    // Recorded after turn 2 was dispatched: the times alone would say turn 2.
+    const model = summaryOf(log, { result: { state: 'answered', outcome: outcome({ pullRequests: [pullRequest({ createdAt: '2026-12-18T14:01:50Z' })] }) } })
+    expect(model.results.map(segText)).toEqual(['PR #1204 opened in turn 1 · acme/narvi · review: needs a person'])
+  })
+
+  it('falls back to the turn dispatched before the pull request was recorded, when the log names none', () => {
+    const log = new SessionLog()
+    log.turn([{ text: 'One.' }])
+    log.turn([{ text: 'Two.' }])
+    const model = summaryOf(log, { result: { state: 'answered', outcome: outcome({ pullRequests: [pullRequest({ createdAt: '2026-12-18T14:01:50Z' })] }) } })
+    expect(model.results.map(segText)).toEqual(['PR #1204 opened in turn 2 · acme/narvi · review: needs a person'])
+  })
+})
+
+describe('a step marked failed', () => {
+  // MUTATION TEST: read a call with no result as done in stepFailed and
+  // re-run.
+  it('marks a step whose call got no result in a turn that ended failed, and one whose call failed', () => {
+    const log = new SessionLog()
+    log.turn([{ text: 'Ran out of time.', calls: 1, noResult: true }, { text: 'Ok.', calls: 1 }], { outcome: 'failed', reason: 'timeout' })
+    log.turn([{ text: 'An error.', calls: 1, fail: true }, { text: 'Fine.', calls: 1 }])
+    const states = summaryOf(log).turns.map((t) => t.rows.map((r) => (r.kind === 'step' ? r.step.state : 'fold')))
+    expect(states).toEqual([
+      ['fail', 'done'],
+      ['fail', 'done'],
+    ])
+  })
+
+  it('reads a call with no result in the open turn as live work, never failed', () => {
+    const log = new SessionLog()
+    log.turn([{ text: 'Running.', calls: 1, noResult: true }], { open: true })
+    expect(summaryOf(log).turns[0]?.rows[0]).toMatchObject({ step: { state: 'live' } })
   })
 })

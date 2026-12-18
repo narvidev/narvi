@@ -110,10 +110,27 @@ function ReviewItem({ item, sessionId }: { item: Extract<ForYouItem, { kind: 're
   )
 }
 
+/** "A, B and C", the first capitalized. */
+function listed(names: readonly string[]): string {
+  const text = names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/**
+ * ForYou says what waits on the reader: reading while the status, the
+ * result or the reader is not read yet; what could not be read when a read
+ * failed, beside what it can still show; and that nothing waits only when
+ * all three answered.
+ */
 function ForYou({ model, run }: { model: SummaryModel['forYou']; run: ForYouActions }) {
   if (model.state === 'reading') return <p className="sline muted">Reading where the session stands…</p>
-  if (model.state === 'not_read') return <p className="sline muted">The session's state could not be read: nothing here says what waits on you.</p>
-  if (model.items.length === 0) return <p className="sline muted">Nothing waits on you.</p>
+  const unread =
+    model.unread.length === 0 ? null : (
+      <p className="sline muted">
+        {listed(model.unread)} could not be read: {model.items.length === 0 ? 'nothing here says what waits on you' : 'what else waits on you is not known'}.
+      </p>
+    )
+  if (model.items.length === 0) return unread ?? <p className="sline muted">Nothing waits on you.</p>
   const writes = model.items.some((i) => i.kind === 'act' && i.actions.some((a) => a.kind === 'approve' || a.kind === 'resume'))
   return (
     <>
@@ -137,6 +154,7 @@ function ForYou({ model, run }: { model: SummaryModel['forYou']; run: ForYouActi
           {run.actions.refusal}
         </p>
       )}
+      {unread}
     </>
   )
 }

@@ -40,6 +40,29 @@ export interface CostRollup {
   sessionOutputTokens: number
 }
 
+/** What a step_finish's cost means (technical plan §25.15): a figure added to the spend, a step whose tokens no price covers, or nothing. */
+export type StepPricing = { kind: 'priced'; usd: number } | { kind: 'unpriced' } | { kind: 'nothing' }
+
+/**
+ * classifyStepCost is the one rule for a step_finish's cost, the control
+ * plane's (turn.ClassifyStepCost, internal/domain/turn/stepcost.go), which
+ * every surface of the web reads a step's cost through -- the header, the
+ * rail and the Summary -- so one frame never says $0.00 in one place and
+ * unpriced in another: a cost above zero is priced; input or output tokens
+ * above zero with a cost of zero, none or below is unpriced, never $0 (a
+ * model with no price here reports zero on OpenCode and none on pi);
+ * no tokens with a cost of zero is a true $0, priced; no tokens with no
+ * figure, or a negative one, is nothing. Cached tokens are not tokens to
+ * the rule, and a negative figure is never added.
+ */
+export function classifyStepCost(cost: { tokens: { input: number; output: number }; usd?: number | null }): StepPricing {
+  const usd = cost.usd ?? null
+  if (usd !== null && usd > 0) return { kind: 'priced', usd }
+  if (cost.tokens.input > 0 || cost.tokens.output > 0) return { kind: 'unpriced' }
+  if (usd === 0) return { kind: 'priced', usd: 0 }
+  return { kind: 'nothing' }
+}
+
 export function buildCostRollup(events: readonly EventEnvelope[]): CostRollup {
   let sessionUsd = 0
   let sessionHasCost = false
@@ -57,10 +80,13 @@ export function buildCostRollup(events: readonly EventEnvelope[]): CostRollup {
       sessionOutputTokens += stepFinish.cost.tokens.output
       turnInputTokens += stepFinish.cost.tokens.input
       turnOutputTokens += stepFinish.cost.tokens.output
-      if (stepFinish.cost.usd != null) {
-        sessionUsd += stepFinish.cost.usd
+      // Priced spend only (classifyStepCost): a step recorded unpriced adds
+      // nothing, so a total of unpriced steps stays null, never $0.00.
+      const pricing = classifyStepCost(stepFinish.cost)
+      if (pricing.kind === 'priced') {
+        sessionUsd += pricing.usd
         sessionHasCost = true
-        turnUsd += stepFinish.cost.usd
+        turnUsd += pricing.usd
         turnHasCost = true
       }
       continue
