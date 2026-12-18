@@ -1622,8 +1622,12 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// against the pull request's diff; nil (GitHub outbound off) leaves
 	// every finding unanchored with no GitHub call, and the route stays
 	// mounted.
+	// guardCount (§33.6) records, once per case, the guards each host
+	// evaluates: the verdict endpoint's floors here, the Merge click's and
+	// the auto-merge worker's criteria through decisionInboxDeps below.
+	guardCount := guardcount.NewRecorder(pool)
 	router.Post("/sessions/{sessionID}/review/verdict",
-		httpapi.PostReviewVerdict(pool, sandboxStore, sessionStore, githubPRSessionStore, repoSettingsStore, reviewFindingStore, sentinelFixStore, outboxStore, reviewVerdictStore, turnStore, eventStore, cfg.GitHubBotHandle, cfg.GitHubOutbound, platformSwitches, sourceControl, findingRelocationResolver, cfg.Timeouts, cfg.ShadowMode, guardcount.NewRecorder(pool)))
+		httpapi.PostReviewVerdict(pool, sandboxStore, sessionStore, githubPRSessionStore, repoSettingsStore, reviewFindingStore, sentinelFixStore, outboxStore, reviewVerdictStore, turnStore, eventStore, cfg.GitHubBotHandle, cfg.GitHubOutbound, platformSwitches, sourceControl, findingRelocationResolver, cfg.Timeouts, cfg.ShadowMode, guardCount))
 
 	// workflow/step-outcome ("workflow execution engine", §25.6):
 	// the GENERIC step-outcome-posting tool -- deliberately mounted
@@ -2338,6 +2342,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		TokenEncryptionKey: cfg.TokenEncryptionKey,
 		Timeouts:           cfg.Timeouts,
 		ReviewVerdict:      reviewVerdictDeps,
+		GuardCount:         guardCount,
 	}
 
 	// githubOutboundAxis is §12.5's GitHub outbound axis, wired in ONE
