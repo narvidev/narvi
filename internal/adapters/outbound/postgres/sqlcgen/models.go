@@ -2352,6 +2352,7 @@ type ReviewFinding struct {
 	RubricBlocking        bool               `json:"rubric_blocking"`
 	CouldNotReadKind      *string            `json:"could_not_read_kind"`
 	CouldNotReadReference *string            `json:"could_not_read_reference"`
+	LastSeenHeadSha       *string            `json:"last_seen_head_sha"`
 }
 
 type ReviewVerdict struct {

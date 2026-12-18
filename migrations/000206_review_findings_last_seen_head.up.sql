@@ -1,0 +1,49 @@
+-- Technical plan §22.1.2 (a finding restated after its fix landed): the
+-- head of the commit each finding's latest publication was reviewed at.
+--
+--   - last_seen_head_sha: the head the publishing verdict's attributed
+--     turn was reviewed at (turns.review_head_sha, the head the verdict's
+--     review_verdicts row records), NULL when that turn recorded none.
+--     Like severity, it follows the finding's latest publication: the
+--     verdict endpoint's upsert writes it on the first publication and
+--     overwrites it on every re-report, NULL included, so an unknown head
+--     reads unknown rather than an older publication's.
+--
+-- The upsert also returns a restated finding whose status is fix_applied
+-- or fix_merged to open (queries/reviewfindings.sql): this column is the
+-- head that reopened it, and in general the head where the finding was
+-- last raised, which a later rule for a fix confirmed at a newer head
+-- reads. migrations/000046 named a column of this name and deliberately
+-- left it out, since no verdict carried a head then; the verdict endpoint
+-- has resolved one per attributed turn since migrations/000072.
+--
+-- # Existing rows
+--
+-- Every row that exists when this runs reads NULL, unknown, until a
+-- verdict publishes it again. Nothing is backfilled: review_verdicts
+-- records each verdict's head but not which findings it carried.
+--
+-- # Locks
+--
+-- ADD COLUMN with no default rewrites no row and takes ACCESS EXCLUSIVE on
+-- review_findings for the file's one implicit transaction, a catalog
+-- change; every read and upsert of the table waits for it. It names no
+-- other table.
+--
+-- # Rolling deploy
+--
+-- The previous binary names its columns (sqlc writes each SELECT * and
+-- RETURNING * out as a column list), so it neither reads nor writes this
+-- one: its inserts leave it NULL and its re-reports leave it as it was,
+-- and its upsert keeps a restated fix_applied or fix_merged finding's
+-- status, as before. A finding only it re-publishes during the rollout
+-- keeps the head a newer publication recorded.
+--
+-- # Rolling back
+--
+-- The previous binary cannot boot on this version ("no migration found for
+-- version 206"). With the control plane scaled to zero, either keep the
+-- column (`migrate force 205`; this file, run again, keeps its values) or
+-- run the down, which drops it. A finding this version reopened stays
+-- open either way.
+ALTER TABLE review_findings ADD COLUMN IF NOT EXISTS last_seen_head_sha TEXT;

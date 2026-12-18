@@ -866,7 +866,7 @@ func hasNonBlankArchDecision(decisions []ArchDecision) bool {
 // new timeout constant belongs here to chase it away.
 func BuildVerdict(in VerdictInput) (review.Verdict, review.ShippableAssessment) {
 	counterReviewForFloor := in.CounterReview
-	if in.ReviewDepth != reviewtriage.DepthDeep && in.CounterReview != review.CounterReviewSkipped {
+	if !CounterReviewEvaluated(in) {
 		counterReviewForFloor = review.CounterReviewDone
 	}
 	// Second substitution (§26.4) -- see this function's own doc
@@ -893,6 +893,16 @@ func BuildVerdict(in VerdictInput) (review.Verdict, review.ShippableAssessment) 
 		ProposedShippable: in.ProposedShippable,
 		Shippable:         shippable.Class(),
 	}, shippable
+}
+
+// CounterReviewEvaluated reports whether BuildVerdict gives the
+// counter-review floor the reviewer's own value, so the floor is evaluated:
+// on the deep path, or wherever the reviewer reported skipped. Everywhere
+// else BuildVerdict substitutes done (its first substitution), and the
+// floor, unable to refuse, is not evaluated (technical plan §33.6). It is
+// BuildVerdict's own condition, so the two cannot disagree.
+func CounterReviewEvaluated(in VerdictInput) bool {
+	return in.ReviewDepth == reviewtriage.DepthDeep || in.CounterReview == review.CounterReviewSkipped
 }
 
 // BuildFindings is BuildVerdict's own per-finding sibling (§8.2,
