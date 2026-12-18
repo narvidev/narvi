@@ -987,7 +987,7 @@ ORDER BY total_cost_usd DESC, runtime_name ASC NULLS LAST;
 -- through turns_session_id_dispatched_message_id_idx's leading session_id,
 -- as ListTurnsForSession finds them on every round of the session's actor.
 --
--- Each turn's model router record (technical plan §50.6, migrations/000213)
+-- Each turn's model router record (technical plan §50.6, migrations/000214)
 -- comes with it, the version it names read by its id, NULL for a turn that
 -- recorded none.
 SELECT newest.id, newest.status, newest.created_at, newest.dispatched_at, newest.dispatched_message_id, newest.model_id, newest.effort, newest.plan_mode, newest.runtime_name, newest.runtime_version,
@@ -1047,7 +1047,7 @@ FROM turn_step_costs
 WHERE turn_id = @turn_id;
 
 -- name: RecordTurnRouter :exec
--- A turn's model router record (technical plan §50.6, migrations/000213),
+-- A turn's model router record (technical plan §50.6, migrations/000214),
 -- written once at its first dispatch, in the dispatch round's transaction:
 -- a re-send or a re-enqueue keeps the first.
 UPDATE turns

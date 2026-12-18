@@ -12,7 +12,7 @@ import (
 
 // SessionRoutingStore is a thin, pass-through wrapper around the
 // session_routing queries (technical plan §50.3 to §50.6,
-// migrations/000213): what the model router decided for a session. Only
+// migrations/000214): what the model router decided for a session. Only
 // the session's actor writes it (internal/app/sessionactor/modelrouter.go),
 // in its own transactions (WithTx).
 type SessionRoutingStore struct {

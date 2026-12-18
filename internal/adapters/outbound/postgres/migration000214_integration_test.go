@@ -16,7 +16,7 @@ import (
 )
 
 // sessionRoutingMigration is session_routing's version.
-const sessionRoutingMigration = 213
+const sessionRoutingMigration = 214
 
 // TestMigrationSessionRouting_UpAndDown runs the migration through
 // golang-migrate against real Postgres, in a database of its own migrated

@@ -96,7 +96,7 @@ type GetSessionRoutingRow struct {
 	Overdue        bool           `json:"overdue"`
 }
 
-// session_routing (technical plan §50.3 to §50.6, migrations/000213): what
+// session_routing (technical plan §50.3 to §50.6, migrations/000214): what
 // the model router decided for a session. Written only by the session's
 // actor (internal/app/sessionactor/modelrouter.go), every instant on the
 // database's clock.
