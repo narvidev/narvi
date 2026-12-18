@@ -292,6 +292,9 @@ type AgentRuntime interface {
   digest after `sha256:` by their first seven characters, `dev` and `unknown` as they are. No job
   in this repository publishes the image: CI's `sandbox-image` job builds the builder stage with
   the commit it checked out and checks the binary reports it, `NARVI_AGENT_VERSION` set or not.
+- **Seen, not only emitted (amendment, Phase 29, Step 320).** An instrument that no alert, dashboard,
+  SLO or runbook reads is excused in writing or fails the build, and the traces this section names
+  are the request spans of §51.4 and Step 292's turn spans; §51 specifies both.
 
 ### 5.4 Timeout hierarchy (single source: `platform/timeouts.go`)
 One struct, validated at boot with the invariant chain asserted in a unit test:
@@ -638,6 +641,13 @@ session read names its creator. Filed in it later the same day, the owner having
 the defect: every row of the sessions list reads its session's activity, which the list read
 carries.
 *Exit: as the implementation plan's Phase 28 milestone states.*
+
+**Phase 29: Adopted on 2026-12-18 (Step 320; additive; see §51)**
+What an operator could not see, closed: every registered instrument read or excused in writing,
+every sensitive write audited, a turn's end, the spend, requests, refusals and outbound errors
+counted, requests traced, stalls and stopped loops measured, a sandbox's generations recorded, and
+the router's ratings counted once it enforces.
+*Exit: as the implementation plan's Phase 29 milestone states.*
 
 ## 11. Working conventions for the implementing agent
 
@@ -12768,6 +12778,8 @@ transitions, its activations as events, and metrics whose attributes are the run
 purpose, the trigger and the end state only, never a repository, a session, a skill's name or a
 version (§33.3's cardinality rule). Nothing leaves the sandbox through OTLP (§33.4): every fact is one
 the control plane already records. Step 293's cursor feed (§6.3) serves the same record.
+**Amended (Phase 29):** its metrics extend Step 320's `turn_end_total` and `turn_spend_usd_total`
+with its attributes rather than register second instruments of the same meaning (§51.3).
 
 **No content.** Every string in a turn's facts is an enum, an identifier bound by a pattern, a uuid
 or a hash: never a prompt, a response, a file's content, a tool's input or output, a secret or a
@@ -14155,3 +14167,207 @@ Words used in this section:
 Step 274, Phase 23, after Steps 273 and 211, in six pull requests: this section and the plan's
 amendments; the trigger and the versions, `enforcing` refused until the fourth; the rating and the
 shadow record; enforcing; the readout and the labels; the Settings card and the chip.
+
+## 51. Telemetry completeness: what an operator can see (new capability)
+
+On 2026-12-18 the owner asked whether this system's telemetry is complete, counting what later Steps
+schedule, and an audit of `main` (25984d4c) answered it against one test: every behavior this plan
+specifies, and every way it can fail, can be seen and measured by someone operating a deployment,
+either already shipped or scheduled in a Step. The reliability core passes it: spawn, boot, the
+watchdogs, the outbox, orphan reaping and false failures each have an instrument, an alert, a
+dashboard, a runbook, an SLO and the CI drift check (§33, Step 77), and the guards their readout
+(§33.6, Step 270). Five things fail it, none scheduled: most registered instruments are read by
+nothing; writes that change what a session can reach or what merges are not audited; nothing counts
+a turn's end or the spend where an alert reads it, so a model provider down or a run of failing turns
+is learned from the people whose turns fail; requests, refusals and outbound errors are counted
+nowhere and no span exists, although §5.3 names traces; and stalls (a turn stuck processing, a timer
+pump behind, a background loop stopped) and a sandbox's history are measured by nothing. The owner
+filed every gap the audit found as one Step, 320 (Phase 29); this section specifies it. What other
+Steps already schedule stays theirs: browser errors (Steps 185, 186), GitHub budgets (Step 194), the
+classifier's fallbacks (Step 249), the automations' audit (Step 264), the router's record (Step 274),
+the turn's facts, their export and their feed (Steps 291 to 293).
+
+### 51.1 Every instrument is read, or excused in writing
+
+The control plane registers 58 instrument names. An alert or a dashboard reads 20 of them, a runbook
+alone 2 (`cloud_identity_mint_total`, `turn_artifact_end_total`), and 36 nothing: the three §5.3
+names for the session actors (`session_actors_live`, `session_actor_hydrations`,
+`session_actor_lock_conn_lost`); the query pool's three (`db_pool_*`), whose saturation wedges a
+replica (Step 216); the five image-build instruments, one of them the streak Step 26 says alerts
+(`image_build_failure_streak`); the platform switches' refusals (`platform_switch_refused_total`),
+whose `unreadable` reason closes every surface at once; §35's eight lifetime and continuity counters;
+and sixteen more. `CheckDrift` (`internal/ops/drift.go`) fails a reader that names an instrument the
+code does not register, never an instrument nothing reads: that direction is where the drift went.
+
+- **The reverse check.** `internal/ops` fails the build on a registered instrument that no alert, no
+  dashboard panel, no SLO and no runbook `narvi-metrics` block names, unless
+  `deploy/observability/unread.json` lists it with a reason; and on an entry there naming an
+  instrument that is read or not registered.
+- **The readers.** A `control-plane` dashboard: actors, hydrations by outcome, lock-connection
+  losses, unknown timer kinds, the query pool, and the stall gauges and loop ticks of §51.5.
+  `sandbox-lifecycle` gains the runway gate, rotations, restores by provenance and by conversation,
+  fresh lineages and recaps, the boot-evidence fallback, demotions and the image builds.
+  `turns-and-delivery` gains turn ends and spend (§51.3), interruptions, sandboxes lost under a turn,
+  ends without the mandated artifact, prompt re-sends, review checkouts, the knowledge block's size
+  and the outbox by channel. `guards` gains `session_guard_refused_total` and
+  `platform_switch_refused_total`. A `security` dashboard: entitlement refusals, cloud-identity mints,
+  client-socket access checks, the push proxy, e-mail evidence and its fetch failures, Slack team
+  lookups, and the refusal counters of §51.4. Whether `contract_drift_detected`, `uploads_abandoned`
+  and `mcp_session_waits_active` get a panel or an excuse is decided at the Step.
+- **The alerts it adds on what exists.** `ImageBuildFailureStreakAny` (Step 26's streak alert),
+  `ActorLockConnLostAny`, `DBPoolSaturated` (acquires that waited while every connection was checked
+  out, over a window) and `PlatformSwitchUnreadableAny`. Each states its threshold's derivation, or
+  says it is chosen, as `alerts/reliability.json` does.
+- **The platform switches are guards.** §33.6 counts an operator switch (§40.2, §32) as a guard; the
+  registry lists the freeze and the cohort, not the switches §40.2's amendment added. Each becomes a
+  switch-family entry whose event counter is `platform_switch_refused_total`, its readout `appear`,
+  so `ScanGuardRegistry` keeps its counting sites honest.
+- **Every alert names a runbook.** `TestAlertRunbooksExist` refuses an empty one;
+  `AutoMergeAuthDeadLetterAny` and `AutomationDispatchDroppedAny` gain theirs, and every alert this
+  Step adds ships with one.
+- **The documents that count.** `docs/ONCALL.md` and `docs/PRODUCTION_CHECKLIST.md` state counts of
+  runbooks, dashboards and alert rules that drifted (eight, two and seven, against ten, three and
+  ten); they name the directories instead. §33's opening and Phase 10's say in the present tense
+  that nothing exports; they gain the as-shipped record of Steps 111 and 112.
+
+### 51.2 Every sensitive write is audited
+
+§13.3 writes `audit_log` in the transaction of every authorized state change. These writes write
+none: sandbox secrets at each scope (`internal/adapters/inbound/httpapi/sandboxsecrets.go`: create,
+update value, delete), provider credentials at each scope (`providercredentials.go`), the OpenCode
+config (`opencodeconfig.go`, which can name MCP servers injected into every session), repository
+settings (`reposettings.go`: the settings, auto-approval, the auto-merge toggle, automatic re-review,
+description autofix, review depth and the review cost budget) and workflow definitions
+(`workflowdefinitions.go`: create, replace, delete). After an incident nobody can say who turned
+auto-merge on for a repository or replaced a key, nor when. Step 264 owns the automations'
+management writes, and Step 209 audits a default account's choice.
+
+- **The rule.** Each write records one row through `auditlog.Record`, in its own transaction, its
+  actor the authenticated user, naming the scope, the target and what changed: a repository setting
+  by its field and its old and new value; a secret, a credential or an OpenCode config by its scope
+  and its name, never its value, a hash, a prefix or a length. The actions:
+  `sandbox_secret.created`, `.updated` and `.deleted`; `provider_credential.created`, `.updated` and
+  `.deleted`; `opencode_config.set` and `.deleted`; `repo_settings.updated`;
+  `workflow_definition.created`, `.updated` and `.deleted`.
+- **The check.** Every route the control plane registers with a writing method (`ScanRegisteredRoutes`,
+  `internal/ops/routes.go`) is bound to its audit action, or listed as exempt with a reason: a write
+  that changes no state, or a route a later Step owns, Step 264's automation routes until it ships. A
+  route bound to neither fails the build. How a route is bound to its action is decided at the Step.
+- **No value leaks.** A test plants a marker in a secret's, a credential's and an OpenCode config's
+  value and finds it in no audit row.
+
+### 51.3 A turn's end and the spend are counted
+
+A turn's end state and its failure reason are persisted and read by Analytics (§12.2, Step 120);
+nothing counts them where an alert can read them, so a model provider down, a key revoked or a model
+misconfigured is learned from the people whose turns fail. Spend is capped per session (§40.1) and
+summed per model on the Analytics screen; a burst of sessions each under its cap alerts nothing.
+
+- **`turn_end_total{outcome, reason, runtime}`**, added at each turn's end once it has committed, as
+  `turn_artifact_end_total` is: `outcome` the turn's terminal state, `reason` the closed
+  failure-reason enum (`none` on success), never a provider's message.
+- **`turn_spend_usd_total{runtime, model}`**, each priced step's cost added as §25.15 records it,
+  gated on the step's insert so a replay counts once (§33.3's second rule), and
+  `turn_unpriced_steps_total{runtime}`. A model id is exported only when the catalogue lists it,
+  `unlisted` otherwise (§46.5's rule).
+- **Alerts.** `TurnFailureShareHigh`: per reason, the share of ended turns that failed for it over a
+  window, with a minimum count, in `WatchdogFalseAlarmRateHigh`'s shape. `SpendRateHigh`: priced
+  spend over a window above a ceiling; whether the ceiling is an operator's setting or relative to the
+  trailing week is decided at the Step.
+- **One instrument per meaning.** Step 292's projection adds its attributes (purpose, trigger) to
+  these two instruments rather than register a second of the same meaning; §46.5's attribute list
+  bounds them both.
+
+### 51.4 Requests, refusals and outbound errors are counted, and requests traced
+
+§5.3 names traces; the tracer provider is installed (`internal/platform/otel.go`) and no span is
+ever started. No route has a request rate, an error rate or a latency, the webhooks and `/mcp`
+included. A rejected webhook signature (`internal/adapters/inbound/github/handler.go`,
+`slack/handler.go`, `linear/webhook.go`), an MCP bearer refused or braked (§43.16 to §43.19), a
+sandbox socket refused for a stale gen (`internal/adapters/inbound/wshub/sandbox.go`, §3.2) and a
+substrate refusal (§27.5, §27.6, whose runbook says no metric exists) each leave a log line only. A
+GitHub call that fails outside the auto-merge worker's authentication guard is counted nowhere; Step
+194 observes budgets, not errors. The outbox's instruments carry no channel, so `OutboxDeadLetterAny`
+cannot say whether Slack, Linear or GitHub is failing.
+
+- **Requests.** Every route is served through `otelhttp`, already in `go.mod`, its attributes the
+  method, the route's pattern (never the raw path, whose ids are unbounded) and the status class;
+  each request is a server span carrying the correlation id, never a body or a header.
+  `correlation_id` stays the join key across processes, and nothing leaves the sandbox (§33.4). Alert
+  `APIServerErrorShareHigh` on the share of 5xx answers, with a minimum count.
+- **Refusals.** `webhook_rejected_total{provider, reason}`, `mcp_refused_total{reason}` (beside the
+  WARN lines; never a token, a grant or a client id as an attribute),
+  `sandbox_ws_rejected_total{reason}` and `sandbox_capability_refused_total{capability}`, each reason
+  a closed list decided at the Step.
+- **Outbound.** `github_api_errors_total{op, class}`, `op` a closed list of the adapter's operations,
+  `class` one of rate-limited, server error, authentication or other; the outbox's three instruments
+  gain `channel`.
+- **Workflows.** `workflow_breaker_escalations_total{lane}` where the circuit breaker escalates
+  (`internal/app/workflowengine/advance.go`).
+- Which of these counters alert, and on what, is decided at the Step; each alert added ships with its
+  runbook (§51.1).
+
+### 51.5 Stalls, loops and a sandbox's history
+
+- **`sandbox_history` is written.** §3.2 sends a superseded generation's history to
+  `sandbox_history`; the table exists (migration 000007) and nothing writes or reads it, so a
+  session's successive gens are rebuilt from logs and events alone. Each gen a spawn, a restore, a
+  rotation or a fresh lineage supersedes leaves one row, in the transaction that supersedes it, with
+  its last status and, in a new nullable column, the trigger that replaced it.
+  `deploy/observability/queries/sandbox-history.sql` reads a session's gens in order, how long each
+  lived and why it was replaced.
+- **Stall gauges.** `turn_processing_oldest_seconds` and `session_timer_due_oldest_seconds`, read
+  from Postgres at collection under a timeout in `platform/timeouts.go`; a failed read records
+  nothing, never 0 (§21.5's rule). Alerts `TurnProcessingStuck`, past `TurnDeadline` by a derived
+  margin, and `TimerPumpBehind`, past a derived multiple of `TimerPumpInterval`. §9.3 scenario 1's
+  "no stuck processing" then has a signal outside its test.
+- **Loops.** `worker_ticks_total{worker, outcome}` at each tick of every loop the composition root
+  runs on an interval (the timer pump, the outbox pump, the reconciler, the image builder's pump, the
+  auto-merge worker, the release-review worker, the automation engine, the digest, ChatGPT-refresh
+  and model-probe loops, the upload sweep and the workflow release loop); alert `WorkerStalled` when
+  a worker has had no successful tick for a multiple of its own interval, read from
+  `platform/timeouts.go`. An `internal/ops` check fails on such a loop that counts no tick.
+- **Review latency.** `deploy/observability/queries/review-latency.sql`: from the turn that asked
+  for a review to the verdict posted, per path, over a window.
+- **Scenario 20's cap half.** Step 148 shipped the cap; `test/resilience/` holds the freeze half
+  alone, and its README says the cap half waits on Step 148. It is written, and the README corrected.
+
+### 51.6 The router's ratings, once it enforces
+
+§50.6 records each rating, and its readout shows the late, failed and invalid ones; nothing alerts,
+and once the trigger is `enforcing` a rater that is down sends every routed session to its fallback
+without a sound. `model_router_ratings_total{outcome, mode}` (`ok`, `late`, `failed`, `invalid`;
+`shadow`, `enforcing`) is added at each rating's answer or deadline, and
+`ModelRouterRatingFailureShareHigh` reads the share not `ok` where the mode is `enforcing`, with a
+minimum count. After Step 274's rating and enforcing pull requests.
+
+### 51.7 Invariants, and what this does not do
+
+- Every metric attribute is bounded: never a repository, a session, a user, a skill, a raw path, a
+  token, a grant or a client id (§33.3). No span and no attribute carries content (§5.3, §46.5).
+- Alerts stay CI-checked threshold documentation, evaluated by the operator's collector; no vendor is
+  pinned (§33.5). OTLP export stays opt-in (Step 111).
+- Counting is where the measure starts: whether a refusal or a failure was right stays a person's
+  reading (§33.6).
+- Not built here: browser errors and feedback (Steps 185, 186), GitHub budgets (Step 194), the
+  classifier's fallbacks (Step 249), the automations' audit (Step 264), the router's record and
+  readout (Step 274), the turn's facts, their export and their feed (Steps 291 to 293).
+
+### 51.8 What this changes elsewhere, stated rather than left to be noticed
+
+§3.2: `sandbox_history` gains its writer and the trigger column. §5.3: its traces are the request
+spans of §51.4 and Step 292's turn spans, and an instrument nothing reads is excused in writing or
+fails the build. §13.3: the writes of §51.2 join the audited actions. §33: its opening and Phase
+10's gain the as-shipped record of Steps 111 and 112, and §33.6's switch family gains the platform
+switches. §46.5 and Step 292: the projection extends the instruments of §51.3. §50.6: the ratings are
+counted, and alert once the router enforces.
+
+### 51.9 Phasing
+
+Step 320, Phase 29, in six pull requests: (1) the readers of what exists, the reverse check, the
+platform switches in the guard registry, the runbooks and the documents (§51.1); (2) the audited
+writes and their check (§51.2); (3) the turn's end and the spend (§51.3); (4) requests, refusals,
+outbound errors and the outbox's channel (§51.4); (5) stalls, loops, a sandbox's history, review
+latency and scenario 20's cap half (§51.5); (6) the router's ratings (§51.6), after Step 274's rating
+and enforcing pull requests. The first five wait on nothing and ship in any order; every instrument
+one of them adds ships with its reader, or the reverse check fails it.
