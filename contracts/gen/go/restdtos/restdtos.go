@@ -14999,7 +14999,9 @@ func (j *SendPromptToolRequest) UnmarshalJSON(value []byte) error {
 // view (§12.2 item 3's own "plan-model vs build-model split visible in header")
 // with no way to ever read back what CreateSessionRequest.buildModelId/buildEffort
 // had written. This is the exact same shape as createdBy/repos above: an addition
-// to a DTO that predates it, sourced from a column that already existed.
+// to a DTO that predates it, sourced from a column that already existed. creator
+// (§13.3) is a fourth addition, optional: the single read names who started the
+// session, and the other responses leave the key out (see its own description).
 type Session struct {
 	// Archived corresponds to the JSON schema field "archived".
 	Archived bool `json:"archived" yaml:"archived" mapstructure:"archived"`
@@ -15024,6 +15026,19 @@ type Session struct {
 
 	// Null for bot/automation-created sessions with no direct human user.
 	CreatedBy SessionCreatedBy `json:"createdBy" yaml:"createdBy" mapstructure:"createdBy"`
+
+	// Who started this session (technical plan §13.3, §6.3): the creator's user id
+	// and display name, and nothing else about their account (no email, role or
+	// disabled flag), read with the session in one statement. Every role that may
+	// read a session reads it, a viewer included, as a session's presence already
+	// names the people connected to it (§6.2). Carried by GET
+	// /api/sessions/{sessionID} and its MCP twin narvi_get_session alone, where the
+	// key is always present: null when createdBy is null, a session no person started
+	// or one whose creator's account was deleted (sessions.created_by is ON DELETE
+	// SET NULL, migrations/000004_sessions.up.sql). Every other response that carries
+	// a Session leaves the key out: GET /api/sessions and narvi_list_sessions, POST
+	// /api/sessions and narvi_create_session, a replayed create included.
+	Creator *SessionCreator `json:"creator,omitempty,omitzero" yaml:"creator,omitempty" mapstructure:"creator,omitempty"`
 
 	// Matches Postgres session_failure_reason exactly. Null except on a terminal
 	// non-completed path.
@@ -15848,6 +15863,48 @@ type SessionBuildModelId *string
 
 // Null for bot/automation-created sessions with no direct human user.
 type SessionCreatedBy *string
+
+// Who started this session (technical plan §13.3, §6.3): the creator's user id and
+// display name, and nothing else about their account (no email, role or disabled
+// flag), read with the session in one statement. Every role that may read a
+// session reads it, a viewer included, as a session's presence already names the
+// people connected to it (§6.2). Carried by GET /api/sessions/{sessionID} and its
+// MCP twin narvi_get_session alone, where the key is always present: null when
+// createdBy is null, a session no person started or one whose creator's account
+// was deleted (sessions.created_by is ON DELETE SET NULL,
+// migrations/000004_sessions.up.sql). Every other response that carries a Session
+// leaves the key out: GET /api/sessions and narvi_list_sessions, POST
+// /api/sessions and narvi_create_session, a replayed create included.
+type SessionCreator struct {
+	// The creator's display name as their account reads now (users.display_name),
+	// whether or not they are connected to the session, and also when their account
+	// is disabled: they did start the session.
+	DisplayName string `json:"displayName" yaml:"displayName" mapstructure:"displayName"`
+
+	// The creator's user id, createdBy's value.
+	UserId string `json:"userId" yaml:"userId" mapstructure:"userId"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionCreator) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["displayName"]; raw != nil && !ok {
+		return fmt.Errorf("field displayName in SessionCreator: required")
+	}
+	if _, ok := raw["userId"]; raw != nil && !ok {
+		return fmt.Errorf("field userId in SessionCreator: required")
+	}
+	type Plain SessionCreator
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = SessionCreator(plain)
+	return nil
+}
 
 type SessionFailureReason struct {
 	Value interface{}

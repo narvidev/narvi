@@ -10,6 +10,22 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.54.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §13.3, §6.3): `Session.creator`, optional,
+  `{ userId, displayName }` or null: who started the session, read with
+  the session in one statement. Carried by `GET /api/sessions/{sessionID}`
+  and its MCP twin `narvi_get_session` alone, where the key is always
+  present, null when `createdBy` is null (a session no person started, or
+  one whose creator's account was deleted). `GET /api/sessions`,
+  `POST /api/sessions` (a replayed create included), `narvi_list_sessions`
+  and `narvi_create_session` leave the key out. Every role that may read a
+  session reads it; no email, role or disabled flag is served. A property
+  added, not required: MINOR (row 2).
+- Changed (descriptions): `Session` names the addition. Row 35, PATCH.
+
 ## [1.53.0]
 
 ### rest/v1/dtos.schema.json
