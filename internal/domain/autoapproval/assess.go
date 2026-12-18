@@ -240,6 +240,10 @@ type MergeInput struct {
 // MergeAssessment lists every unmet merge criterion, in Criteria's order.
 type MergeAssessment struct {
 	Unmet []UnmetCriterion
+
+	// evaluated is every criterion AssessMerge read, in Criteria's order
+	// (Evaluated).
+	evaluated []Criterion
 }
 
 // The sentences of the criteria that are not ComputeEligible's. The
@@ -283,12 +287,54 @@ const (
 //   - the required checks are listed one by one only once the
 //     requirements were read.
 func AssessMerge(in MergeInput, cfg EligibilityConfig) MergeAssessment {
+	evaluated := evaluatedCriteria(in)
 	if entry, excluded := exclusion(in.Path); excluded {
-		return MergeAssessment{Unmet: []UnmetCriterion{entry}}
+		return MergeAssessment{Unmet: []UnmetCriterion{entry}, evaluated: evaluated}
 	}
 	unmet := assessPath(in.Path, in.Accepted)
 	unmet = append(unmet, assessEngine(in.Eligibility, in.Path.VerdictUnread, in.Path.FreshnessUnread, cfg, in.Accepted)...)
-	return MergeAssessment{Unmet: unmet}
+	return MergeAssessment{Unmet: unmet, evaluated: evaluated}
+}
+
+// evaluatedCriteria is every criterion AssessMerge reads for in, in
+// Criteria's order, by the same presuppositions AssessMerge lists them
+// under: the exclusions up to the first that holds, and nothing after one;
+// could_not_read_findings only once the findings were counted;
+// required_check only once the requirements were read; shippable only for
+// a verdict read and about this head (verdictAboutThisHead). Every other
+// criterion is read whenever no exclusion holds. It reads the facts alone
+// and decides nothing: a criterion listed unmet is always among them.
+func evaluatedCriteria(in MergeInput) []Criterion {
+	p := in.Path
+	exclusions := []struct {
+		criterion Criterion
+		holds     bool
+	}{
+		{CriterionDraft, p.Draft},
+		{CriterionSentinelFixFollowUp, p.SentinelFixFollowUp},
+		{CriterionHandoff, p.Handoff},
+		{CriterionReleaseCut, p.ReleaseCut},
+	}
+	var out []Criterion
+	for _, e := range exclusions {
+		out = append(out, e.criterion)
+		if e.holds {
+			return out
+		}
+	}
+	out = append(out, CriterionReviewDecision, CriterionChangesRequested, CriterionPlatformAuthored, CriterionOpenFindings)
+	if p.OpenFindings.Known {
+		out = append(out, CriterionCouldNotReadFindings)
+	}
+	out = append(out, CriterionNeedsHumanLabel, CriterionVerdictCurrent, CriterionCIRead, CriterionRequiredChecksRead)
+	if in.Eligibility.RequiredChecks.Known {
+		out = append(out, CriterionRequiredCheck)
+	}
+	out = append(out, CriterionCI)
+	if p.VerdictUnread == ReasonNone && verdictAboutThisHead(in.Eligibility) {
+		out = append(out, CriterionShippable)
+	}
+	return append(out, CriterionDiffSize, CriterionBlastRadiusRead, CriterionSensitivePath)
 }
 
 func exclusion(p PathFacts) (UnmetCriterion, bool) {
@@ -480,6 +526,14 @@ func legacyAnswer(unmet []UnmetCriterion) (eligible bool, reason Reason, viaAcce
 		}
 	}
 	return true, ReasonNone, false
+}
+
+// Evaluated returns every criterion AssessMerge read, in Criteria's order:
+// the population each criterion's refusals are counted against (technical
+// plan §33.6). Every criterion of Unmet is among them. The slice is a copy;
+// the zero value read none.
+func (a MergeAssessment) Evaluated() []Criterion {
+	return append([]Criterion(nil), a.evaluated...)
 }
 
 // Eligible reports whether no entry refuses: every entry, if any, is
