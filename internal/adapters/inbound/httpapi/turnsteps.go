@@ -11,6 +11,7 @@ import (
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/decisiontrace"
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -30,6 +31,9 @@ import (
 // whether the step's listing can be folded back (decisiontrace.Fold over
 // its lane). Bounded by platform.MaxTurnStepsListed: it reads one step more
 // than it serves, to learn whether any was left out, and drops the last.
+// trace says whether the session's runtime records manifests at all
+// (traceState): a turn on OpenCode reads not_declared, and is never
+// refused for it (technical plan §52.1).
 func ListTurnSteps(sessions *postgres.SessionStore, turns *postgres.TurnStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		session, ctx, ok := readableSession(w, r, sessions)
@@ -62,8 +66,25 @@ func ListTurnSteps(sessions *postgres.SessionStore, turns *postgres.TurnStore) h
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
+		resp.Trace = traceState(session.AgentRuntime)
 		writeJSON(w, http.StatusOK, resp)
 	}
+}
+
+// The values of ListTurnStepsResponse.trace.
+const (
+	traceDeclared    = "declared"
+	traceNotDeclared = "not_declared"
+)
+
+// traceState is whether runtime, a session's, records a manifest for each
+// model step: it declares agentruntime.DecisionTrace. A runtime this
+// release does not know declares nothing.
+func traceState(runtime string) string {
+	if c, ok := agentruntime.Declared(agentruntime.Name(runtime)); ok && c.Allows(agentruntime.DecisionTrace) {
+		return traceDeclared
+	}
+	return traceNotDeclared
 }
 
 // turnStepsToDTO serves at most limit of rows, which hold a turn's steps in

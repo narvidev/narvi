@@ -98,7 +98,8 @@ func (tp *tapped) write(t *testing.T, r *rig, name string) {
 // step_start, tool_call, tool_result and step_finish for the message
 // calling the tool, then step_start, token and step_finish, then one
 // execution_complete, completed, the order the session timeline reads
-// steps in; every payload
+// steps in, each step's step_manifest right after its step_finish
+// (technical plan §52.2); every payload
 // validates against events.schema.json; tool names are pi's own.
 func TestRealPi_AdapterPlainTurn(t *testing.T) {
 	r := newRig(t, func(n int, _ pitest.Request) []map[string]any {
@@ -125,7 +126,7 @@ func TestRealPi_AdapterPlainTurn(t *testing.T) {
 	for _, ev := range res.events {
 		kinds = append(kinds, strings.ToLower(typeName(ev)))
 	}
-	want := []string{"stepstart", "toolcall", "toolresult", "stepfinish", "stepstart", "token", "stepfinish", "executioncomplete"}
+	want := []string{"stepstart", "toolcall", "toolresult", "stepfinish", "stepmanifest", "stepstart", "token", "stepfinish", "stepmanifest", "executioncomplete"}
 	if !slices.Equal(kinds, want) {
 		t.Errorf("events = %v, want %v", kinds, want)
 	}
@@ -168,6 +169,8 @@ func typeName(v any) string {
 		return "Warning"
 	case sandboxws.ExecutionComplete:
 		return "ExecutionComplete"
+	case sandboxws.StepManifest:
+		return "StepManifest"
 	}
 	return "other"
 }

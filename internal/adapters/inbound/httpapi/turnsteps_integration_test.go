@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/inbound/auth"
@@ -25,7 +26,9 @@ import (
 // viewer included, reads them in lane and step order, each step's listing
 // said complete or not, every content digest served as the HMAC it was
 // stored as and never as the wire digest; a turn of another session reads
-// as unknown; and the route answers 401, 400 and 404 where the gate does.
+// as unknown; a session on pi reads trace declared, a turn on OpenCode no
+// step and trace not_declared (technical plan §52.1); and the route
+// answers 401, 400 and 404 where the gate does.
 func TestListTurnSteps(t *testing.T) {
 	ctx := context.Background()
 	r := newCreatorReadRig(t)
@@ -40,8 +43,15 @@ func TestListTurnSteps(t *testing.T) {
 
 	creator, _ := r.person(ctx, t, sqlcgen.UserRoleMember, "Creator", false)
 	_, viewer := r.person(ctx, t, sqlcgen.UserRoleViewer, "Viewer", true)
-	session := r.session(ctx, t, creator.ID)
-	other := r.session(ctx, t, creator.ID)
+	onRuntime := func(runtime string) pgtype.UUID {
+		row, err := r.sessions.Create(ctx, sqlcgen.CreateSessionParams{SpawnSource: sqlcgen.SessionSpawnSourceWeb, CreatedBy: creator.ID, Repos: []byte("[]"), AgentRuntime: runtime})
+		if err != nil {
+			t.Fatalf("create a session on %s: %v", runtime, err)
+		}
+		return row.ID
+	}
+	session := onRuntime("pi")
+	other := onRuntime("opencode")
 	turn, err := turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session, Status: sqlcgen.TurnStatusProcessing})
 	if err != nil {
 		t.Fatalf("create turn: %v", err)
@@ -105,8 +115,8 @@ func TestListTurnSteps(t *testing.T) {
 		{"main.2", "", true, true, keyer.Mac(wireDigest), keyer.Mac(wireDigest)},
 		{"sub.2", "sub_a", false, false, "", ""},
 	}
-	if len(resp.Steps) != len(wants) || resp.Truncated {
-		t.Fatalf("steps = %d (truncated %v), want %d", len(resp.Steps), resp.Truncated, len(wants))
+	if len(resp.Steps) != len(wants) || resp.Truncated || resp.Trace != "declared" {
+		t.Fatalf("steps = %d (truncated %v, trace %q), want %d, trace declared", len(resp.Steps), resp.Truncated, resp.Trace, len(wants))
 	}
 	for i, w := range wants {
 		s := resp.Steps[i]
@@ -153,5 +163,16 @@ func TestListTurnSteps(t *testing.T) {
 				t.Errorf("GET = %d %s, want %d", status, body, tc.want)
 			}
 		})
+	}
+
+	// A turn on OpenCode, which declares no decision_trace: no step, and
+	// the response says why.
+	status, body = creatorReadGet(t, server, path(other.String(), otherTurn.ID.String()), viewer)
+	var openCode restdtos.ListTurnStepsResponse
+	if err := json.Unmarshal(body, &openCode); status != http.StatusOK || err != nil {
+		t.Fatalf("GET an OpenCode turn's steps = %d %s (%v)", status, body, err)
+	}
+	if len(openCode.Steps) != 0 || openCode.Trace != "not_declared" {
+		t.Errorf("an OpenCode turn reads %d steps, trace %q; want none, not_declared", len(openCode.Steps), openCode.Trace)
 	}
 }
