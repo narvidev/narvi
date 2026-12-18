@@ -15,6 +15,7 @@ import (
 
 	"go.opentelemetry.io/otel"
 	colmetricpb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
+	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/proto"
 
@@ -298,6 +299,73 @@ func TestSetupOTel_OTLPEndpoint_MetricsArriveAtReceiver(t *testing.T) {
 		}
 	}
 	t.Fatalf("none of the %d received ExportMetricsServiceRequest(s) contained a %q counter with value %d: %+v", len(received), metricName, recordedValue, received)
+}
+
+// TestSetupOTel_OTLPEndpoint_SpansArriveAtReceiver is the trace half of
+// the test above: a span the control plane ends reaches the fake
+// collector's own POST /v1/traces route, decoded from the real protobuf
+// body. The trace exporter is built from the same base URL as the metric
+// exporter, with its own route joined on (otlpSignalURL); a URL handed to
+// WithEndpointURL with no path is sent to the collector's root instead,
+// which this receiver answers without recording.
+func TestSetupOTel_OTLPEndpoint_SpansArriveAtReceiver(t *testing.T) {
+	ctx := t.Context()
+
+	const spanName = "narvi-test-otlp-marker-span"
+
+	var mu sync.Mutex
+	var received []*coltracepb.ExportTraceServiceRequest
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/traces" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		var req coltracepb.ExportTraceServiceRequest
+		if err := proto.Unmarshal(body, &req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		received = append(received, &req)
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(receiver.Close)
+
+	shutdown, err := platform.SetupOTel(ctx, "narvi-test-otlp", receiver.URL)
+	if err != nil {
+		t.Fatalf("SetupOTel() error = %v, want nil", err)
+	}
+
+	_, span := otel.Tracer("test-otlp").Start(ctx, spanName)
+	span.End()
+
+	if err := shutdown(ctx); err != nil {
+		t.Fatalf("shutdown() error = %v, want nil", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(received) == 0 {
+		t.Fatal("fake OTLP receiver never received a POST /v1/traces -- the control plane's own spans never arrived")
+	}
+	for _, req := range received {
+		for _, rs := range req.GetResourceSpans() {
+			for _, ss := range rs.GetScopeSpans() {
+				for _, sp := range ss.GetSpans() {
+					if sp.GetName() == spanName {
+						return
+					}
+				}
+			}
+		}
+	}
+	t.Fatalf("none of the %d received ExportTraceServiceRequest(s) contained a %q span: %+v", len(received), spanName, received)
 }
 
 // TestSetupOTel_OTLPEndpoint_ShutdownDoesNotHangAgainstDeadCollector proves

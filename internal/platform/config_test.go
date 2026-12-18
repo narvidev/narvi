@@ -2404,12 +2404,10 @@ func TestLoadOTLPEndpoint(t *testing.T) {
 		{"carries a query string", "https://otel-collector.narvi.example.test?x=1"},
 		{"carries a fragment", "https://otel-collector.narvi.example.test#frag"},
 		// A bare trailing slash is a REAL path (url.Parse's own Path ==
-		// "/") that doubles up against each OTLP/HTTP exporter's own fixed
-		// "/v1/traces"/"/v1/metrics" suffix -- see
-		// canonicalOTLPEndpointURL's own doc comment, mirrors
-		// canonicalCloudIdentityIssuerURL's own identical trailing-slash
-		// case above exactly.
-		{"a bare trailing slash doubles up against each exporter's fixed suffix", "http://localhost:4318/"},
+		// "/"), refused so the canonical value stays the one
+		// "scheme://host" form SetupOTel joins each signal's route onto --
+		// see canonicalOTLPEndpointURL's own doc comment.
+		{"a bare trailing slash is a path", "http://localhost:4318/"},
 	}
 	for _, tc := range invalidCases {
 		t.Run(tc.name, func(t *testing.T) {

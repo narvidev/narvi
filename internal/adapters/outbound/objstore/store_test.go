@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -222,6 +223,73 @@ func TestStat_Success(t *testing.T) {
 	}
 	if info.ETag != "d41d8cd98f00b204e9800998ecf8427e" {
 		t.Errorf("ETag = %q, want unquoted %q", info.ETag, "d41d8cd98f00b204e9800998ecf8427e")
+	}
+}
+
+// --- Empty key: refused locally, never sent ---
+//
+// An empty BlobKey addresses the bucket itself, not an object: a DELETE
+// or HEAD of "/bucket/" is a bucket operation. BuildBlobKey never yields
+// one, and the SDK's own serializer no longer refuses it, so the adapter
+// refuses it itself, before any request is built, as a permanent error.
+func TestEmptyKey_RefusedLocallyAsPermanent(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	s, err := New(testConfig(srv.URL))
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	tests := []struct {
+		name string
+		op   ports.BlobOp
+		call func() error
+	}{
+		{"Stat", ports.BlobOpStat, func() error {
+			_, err := s.Stat(context.Background(), "")
+			return err
+		}},
+		{"Delete", ports.BlobOpDelete, func() error {
+			return s.Delete(context.Background(), "")
+		}},
+		{"PresignPut", ports.BlobOpPresignPut, func() error {
+			_, err := s.PresignPut(context.Background(), ports.PresignPutSpec{TTL: time.Minute})
+			return err
+		}},
+		{"PresignGet", ports.BlobOpPresignGet, func() error {
+			_, err := s.PresignGet(context.Background(), ports.PresignGetSpec{TTL: time.Minute})
+			return err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			before := requests.Load()
+			err := tt.call()
+			if got := requests.Load() - before; got != 0 {
+				t.Errorf("%s(\"\") sent %d request(s) to the backend, want none", tt.name, got)
+			}
+			var be *ports.BlobStoreError
+			if !errors.As(err, &be) {
+				t.Fatalf("%s(\"\") error = %v, want *ports.BlobStoreError", tt.name, err)
+			}
+			if be.Transient {
+				t.Errorf("%s(\"\") error.Transient = true, want false: an empty key never succeeds on retry", tt.name)
+			}
+			if be.Code != "EMPTY_KEY" {
+				t.Errorf("%s(\"\") error.Code = %q, want %q", tt.name, be.Code, "EMPTY_KEY")
+			}
+			if be.Op != tt.op {
+				t.Errorf("%s(\"\") error.Op = %q, want %q", tt.name, be.Op, tt.op)
+			}
+			if !errors.Is(err, errEmptyKey) {
+				t.Errorf("%s(\"\") error = %v, want it to wrap errEmptyKey", tt.name, err)
+			}
+		})
 	}
 }
 
