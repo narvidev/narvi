@@ -812,8 +812,9 @@ func buildPROpenItem(ctx context.Context, deps Deps, pr ports.OpenPR, repoFullNa
 			PlatformAuthored:   platformAuthorship(ctx, deps, pr.HTMLURL),
 			// A count that could not be read fails closed, listed unread.
 			// The inbox names no dismissed finding: each is listed until a
-			// person's click names it.
-			OpenFindings: findingCounts.fact(findingsErr == nil, nil),
+			// person's click names it, or the row's acceptance waives the
+			// rebuttals recorded at or before it.
+			OpenFindings: findingCounts.fact(findingsErr == nil, nil, acceptedAt),
 		}
 		row := assessRow(ctx, deps, repoFullName, pr, path, hasNeedsHuman, verdict, acceptanceID != "", token, now, appReads)
 		// T1 (round 4, adversarial review): the ONLY call to
@@ -1296,11 +1297,23 @@ func (b *codeOwnersBudget) take(ctx context.Context) bool {
 // eligibility input; UnverifiedAdditions is the display split of it
 // (openFindingCounts).
 func countOpenFindings(ctx context.Context, deps Deps, repoFullName string, prNumber int) (openFindingCounts, error) {
-	tally, err := appreviewverdict.CountOpenFindings(ctx, deps.ReviewFindings, repoFullName, int32(prNumber))
+	// appreviewverdict.CountOpenFindings' own read and tally, keeping the
+	// rows' rebuttal times for the dismissed findings an acceptance may
+	// waive (openFindingCounts.fact).
+	stored, err := appreviewverdict.ReadStoredFindings(ctx, deps.ReviewFindings, repoFullName, int32(prNumber))
 	if err != nil {
 		return openFindingCounts{}, err
 	}
-	return openFindingCountsFrom(tally), nil
+	counts := openFindingCountsFrom(reviewpost.TallyOpenFindings(stored))
+	if len(counts.Dismissed) > 0 {
+		counts.DismissedAt = make(map[string]time.Time, len(counts.Dismissed))
+		for _, s := range stored {
+			if !s.RebuttedAt.IsZero() {
+				counts.DismissedAt[s.IdentityHash] = s.RebuttedAt
+			}
+		}
+	}
+	return counts, nil
 }
 
 // openFindingCounts is countOpenFindings' result.
@@ -1328,6 +1341,10 @@ type openFindingCounts struct {
 	// count above, and the dismissed_findings criterion's input, which a
 	// person's click lifts by naming each one (fact).
 	Dismissed []string
+	// DismissedAt is when each dismissed finding was rebutted, by identity
+	// hash: an acceptance waives only the rebuttals recorded at or before
+	// it. A hash missing reads as rebutted after any acceptance.
+	DismissedAt map[string]time.Time
 }
 
 // fact is the counts as AssessMerge reads them (autoapproval.FindingsFact),
@@ -1336,11 +1353,16 @@ type openFindingCounts struct {
 // the could-not-read count for could_not_read_findings (§26.1), which
 // holds the pull request live, whatever class the latest verdict was
 // given, and the dismissed findings named does not name for
-// dismissed_findings. named is the click's list; the inbox and the worker
-// name none. known is false when the count could not be read; it fails
-// closed.
-func (c openFindingCounts) fact(known bool, named []string) autoapproval.FindingsFact {
-	return autoapproval.FindingsFact{Known: known, Blocking: c.Blocking, CouldNotRead: c.CouldNotRead, DismissedUnnamed: autoapproval.UnnamedDismissed(c.Dismissed, named)}
+// dismissed_findings, with those rebutted after acceptedAt, the applicable
+// acceptance's time (zero when none applies), which it cannot waive.
+// named is the click's list; the inbox and the worker name none. known is
+// false when the count could not be read; it fails closed.
+func (c openFindingCounts) fact(known bool, named []string, acceptedAt time.Time) autoapproval.FindingsFact {
+	f := autoapproval.FindingsFact{Known: known, Blocking: c.Blocking, CouldNotRead: c.CouldNotRead, DismissedUnnamed: autoapproval.UnnamedDismissed(c.Dismissed, named)}
+	if !acceptedAt.IsZero() {
+		f.DismissedAfterAcceptance = autoapproval.UnnamedDismissedAfter(c.Dismissed, named, c.DismissedAt, acceptedAt)
+	}
+	return f
 }
 
 // Displayed is the findings count the inbox shows: Blocking without the

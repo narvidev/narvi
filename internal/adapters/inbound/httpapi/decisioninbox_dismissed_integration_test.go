@@ -14,6 +14,7 @@ import (
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/domain/reviewpost"
 )
 
 // TestMergePullRequest_DismissedFindings drives the real inbox and Merge
@@ -22,8 +23,10 @@ import (
 // finding and its rebuttal offered for the confirmation, and its Merge
 // offered through it. A click that names nothing -- an older client's -- is
 // refused with a 409 naming the criterion, and nothing merges; a click
-// naming more than the bound is a 400; a click naming the finding merges,
-// and its audit row names what the person merged past.
+// naming more than the bound, or a name not shaped as an identity hash, is
+// a 400; a click naming the finding merges, and its audit row names what
+// the person merged past: the names that matched a dismissed finding, once
+// each.
 func TestMergePullRequest_DismissedFindings(t *testing.T) {
 	const htmlURL = "https://github.com/acme/widgets/pull/1238"
 	pr := ports.OpenPR{
@@ -44,7 +47,7 @@ func TestMergePullRequest_DismissedFindings(t *testing.T) {
 		t.Fatalf("arm live egress: %v", err)
 	}
 	findings := narvipg.NewReviewFindingStore(rig.pool)
-	const hash = "dismissed-1238"
+	hash := reviewpost.ComputeFindingIdentity(nil, "internal/auth/token.go", "Logs the refresh token.")
 	if _, err := findings.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
 		RepoFullName: "acme/widgets", PrNumber: 1238, IdentityHash: hash,
 		Severity: "high", FilePath: "internal/auth/token.go", Description: "Logs the refresh token.",
@@ -109,11 +112,19 @@ func TestMergePullRequest_DismissedFindings(t *testing.T) {
 	if status := post(&tooMany, nil); status != http.StatusBadRequest {
 		t.Errorf("a click naming 1001 findings: status %d, want %d", status, http.StatusBadRequest)
 	}
+	malformed := restdtos.MergePullRequestRequestDismissedFindings{hash, "not-an-identity-hash"}
+	if status := post(&malformed, nil); status != http.StatusBadRequest {
+		t.Errorf("a click naming a malformed hash: status %d, want %d", status, http.StatusBadRequest)
+	}
 	if len(fakeSCM.mergeCalls) != 0 {
 		t.Fatalf("MergePR called %d times before the finding was named, want 0", len(fakeSCM.mergeCalls))
 	}
 
-	named := restdtos.MergePullRequestRequestDismissedFindings{hash}
+	// A name repeated, and a well-formed name that matches no dismissed
+	// finding: the merge goes through, and the audit records only the
+	// finding the person named.
+	stranger := strings.Repeat("ab", 32)
+	named := restdtos.MergePullRequestRequestDismissedFindings{hash, stranger, hash}
 	var merged restdtos.MergePullRequestResponse
 	if status := post(&named, &merged); status != http.StatusOK || !merged.Merged || len(fakeSCM.mergeCalls) != 1 {
 		t.Fatalf("a click naming the finding: status %d, response %+v, MergePR calls %d; want one merge", status, merged, len(fakeSCM.mergeCalls))

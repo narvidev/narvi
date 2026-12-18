@@ -35,6 +35,12 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   optional boolean or null: the row's dismissed findings for the
   confirmation, and whether naming them is all a Merge click needs.
   Response properties added, not required: MINOR (row 2).
+- Changed (descriptions): `DecisionInboxItem.mergeableIfRequiredChecksPass`
+  is set with the row's dismissed findings aside, which the click names
+  through its confirmation; `MergePullRequestRequest.dismissedFindings`
+  says each name is a 64-character lowercase hex identity hash and that
+  the audit records the names that matched a dismissed finding. Row 35,
+  PATCH.
 ## [1.55.1]
 
 ### manifest.json

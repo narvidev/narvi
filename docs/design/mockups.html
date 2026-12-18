@@ -4906,7 +4906,9 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         row listing each dismissed finding, its file, its text, the rebuttal and who made it, with one button, "Merge with
         these 2 findings dismissed", whose click names each by its identity; the server refuses a click that leaves one
         unnamed (a finding rebutted after the confirmation opened, say), and the person opens it again. An acceptance of
-        the current verdict lets the click merge without naming; it never lets the worker. On the Code review view a
+        the current verdict lets the click merge without naming the rebuttals recorded before it, never a later one; it
+        never lets the worker. A rebutted finding that held nothing open (optional, a test suggestion) keeps its chip
+        and holds nothing. On the Code review view a
         dismissed finding carries one chip beside its status, "dismissed: holds auto-merge"; the posted comment counts
         them on one line that says the worker will not merge the pull request. Every string in the confirmation is shown
         as text.</p></div>

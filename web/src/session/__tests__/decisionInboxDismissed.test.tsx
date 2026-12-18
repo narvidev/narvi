@@ -14,9 +14,14 @@ import type * as ReactQuery from '@tanstack/react-query'
 
 import type { DecisionInboxItem, DismissedFinding, MergeCriterion, MergePullRequestRequest } from '@narvi/contracts/rest-dtos'
 
+import { ApiError } from '../../api/http'
+import { decisionInboxQueryKeys } from '../../api/queryKeys'
 import { DecisionInboxRow } from '../DecisionInboxView'
 
 const sent: MergePullRequestRequest[] = []
+// settledError, when set, is the error every useMutation in a render answers
+// with: the merge's POST refused.
+let settledError: unknown = null
 
 vi.mock('../../api/endpoints', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/endpoints')>()
@@ -33,19 +38,21 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
   const actual = await importOriginal<typeof ReactQuery>()
   return {
     ...actual,
-    useMutation: ((options: { mutationFn: () => unknown }) => ({
+    useMutation: ((options: { mutationFn: () => unknown; onError?: (error: unknown) => void }) => ({
       mutate: () => {
         void options.mutationFn()
+        if (settledError !== null) options.onError?.(settledError)
       },
       isPending: false,
-      isError: false,
-      error: null,
+      isError: settledError !== null,
+      error: settledError,
     })) as unknown as typeof actual.useMutation,
   }
 })
 
 afterEach(() => {
   sent.length = 0
+  settledError = null
 })
 
 const XSS_IMG = '<img src=x onerror=alert(1)>'
@@ -150,9 +157,13 @@ function ConfirmDriver({ item, run }: { item: DecisionInboxItem; run: { last: Re
   return null
 }
 
-function confirming(item: DecisionInboxItem): Resolved[] {
+function confirming(item: DecisionInboxItem, client: QueryClient = new QueryClient()): Resolved[] {
   const run = { last: [] as Resolved[] }
-  render(<ConfirmDriver item={item} run={run} />)
+  renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <ConfirmDriver item={item} run={run} />
+    </QueryClientProvider>,
+  )
   return run.last
 }
 
@@ -180,6 +191,8 @@ describe('a row held by its dismissed findings', () => {
     ])
     const buttons = find(dialog, (n) => n.tag === 'button').map(textOf)
     expect(buttons).toEqual(['Cancel', 'Merge with these 2 findings dismissed'])
+    const head = find(dialog, (n) => n.props.className === 'dlg-head')
+    expect(find(head, (n) => n.props.className === 'chip warn').map(textOf)).toEqual(['auto-merge held'])
     expect(find(tree, (n) => n.tag === 'button' && textOf(n) === 'Confirm merge')).toHaveLength(0)
   })
 
@@ -207,5 +220,26 @@ describe('a row held by its dismissed findings', () => {
     expect(find(tree, (n) => n.tag === 'img')).toHaveLength(0)
     expect(find(tree, (n) => n.props.dangerouslySetInnerHTML !== undefined)).toHaveLength(0)
     expect(find(tree, (n) => n.tag === 'li').map(textOf)[0]).toBe(`${XSS_IMG} ${XSS_IMG}rebutted by ${XSS_IMG}: ${XSS_IMG}`)
+  })
+})
+
+describe('a refused confirmation', () => {
+  it('lists, inside the confirmation, every criterion the 409 names, and re-reads the inbox', () => {
+    const still = 'this pull request has a dismissed review finding the merge does not name'
+    settledError = new ApiError(409, `this pull request does not meet the merge criteria: ${still}`, {
+      error: `this pull request does not meet the merge criteria: ${still}`,
+      unmetCriteria: [{ criterion: 'dismissed_findings', kind: 'needs_person', subject: null, reason: still, waived: false }],
+    })
+    const client = new QueryClient()
+    const invalidated = vi.spyOn(client, 'invalidateQueries')
+    const tree = confirming(prItem(), client)
+    const dialog = find(tree, (n) => n.tag === 'div' && n.props.role === 'dialog')
+    const alert = find(dialog, (n) => n.props.role === 'alert').map(textOf)
+    expect(alert).toEqual([`Not merged. What remains:${still}`])
+
+    // The refused click re-reads the inbox, so a finding rebutted meanwhile
+    // reaches the row and the next confirmation names it.
+    find(dialog, (n) => n.tag === 'button' && textOf(n) === 'Merge with these 2 findings dismissed')[0]!.props.onClick?.()
+    expect(invalidated).toHaveBeenCalledWith({ queryKey: decisionInboxQueryKeys.list() })
   })
 })

@@ -172,8 +172,8 @@ func TestDismissedFinding_HoldsTheWorkerUntilAPersonNamesIt(t *testing.T) {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		if tc.wantOK {
-			if !click.OK || click.ViaAcceptance || len(click.Assessment.Unmet) != 0 {
-				t.Errorf("%s: OK %v, via acceptance %v, listed %v; want merged, nothing listed", tc.name, click.OK, click.ViaAcceptance, listedCriteria(click.Assessment.Unmet))
+			if !click.OK || click.ViaAcceptance || len(click.Assessment.Unmet) != 0 || !slices.Equal(click.NamedDismissed, []string{h1, h2}) {
+				t.Errorf("%s: OK %v, via acceptance %v, listed %v, named %v; want merged, nothing listed, both named in the store's order", tc.name, click.OK, click.ViaAcceptance, listedCriteria(click.Assessment.Unmet), click.NamedDismissed)
 			}
 			continue
 		}
@@ -193,5 +193,92 @@ func TestDismissedFinding_HoldsTheWorkerUntilAPersonNamesIt(t *testing.T) {
 	worker, err = decisioninbox.RevalidateForAutoMerge(ctx, r.deps, getOpenPRHost{r.sourceControl}, nil, r.repoFullName, pr.Number, testBotToken)
 	if want := []string{"dismissed_findings/needs_person", "shippable/review"}; err != nil || worker.OK || !slices.Equal(listedCriteria(worker.Assessment.Unmet), want) {
 		t.Errorf("the worker with an acceptance on file: OK %v, err %v, listed %v; want refused, %v", worker.OK, err, listedCriteria(worker.Assessment.Unmet), want)
+	}
+}
+
+// TestDismissedFinding_RebuttedOptionalHoldsNothing is the owner's first
+// decision of 2026-12-18 through the real store, inbox, click and worker
+// (§26.1): a rebutted finding that held nothing open -- an optional low
+// rated under the rubric, a test suggestion -- keeps that standing, is not
+// dismissed, and holds nothing: the row is ready, offers no confirmation,
+// and the click and the worker both merge, as before its rebuttal.
+func TestDismissedFinding_RebuttedOptionalHoldsNothing(t *testing.T) {
+	pool := newTestPool(t)
+	ctx := context.Background()
+	r := newUnmetRig(ctx, t, pool, "dismissed-optional")
+	pr := r.eligiblePR(ctx, t, pool, r.actorGitHubID, r.repoFullName, 70)
+	findings := narvipg.NewReviewFindingStore(pool)
+	coverage := "coverage"
+	for _, p := range []sqlcgen.UpsertReviewFindingParams{
+		{IdentityHash: "optional", Severity: "low", FilePath: "internal/auth/token.go", Description: "A nit.", SeverityRubric: 2},
+		{IdentityHash: "suggestion", SentinelKind: &coverage, Severity: "low", FilePath: "internal/auth/token_test.go", Description: "A test may help."},
+	} {
+		p.RepoFullName, p.PrNumber = r.repoFullName, int32(pr.Number)
+		if _, err := findings.Upsert(ctx, p); err != nil {
+			t.Fatalf("seed %s: %v", p.IdentityHash, err)
+		}
+		head := pr.HeadSHA
+		if _, err := findings.MarkRebuttedAt(ctx, r.repoFullName, int32(pr.Number), p.IdentityHash, "Not worth it.", r.actor.ID, &head); err != nil {
+			t.Fatalf("rebut %s: %v", p.IdentityHash, err)
+		}
+	}
+
+	item := r.row(t, r.build(ctx, t, r.sourceControl), pr.Number)
+	if item.Kind != decisioninboxdomain.KindReadyToMerge || len(item.UnmetCriteria) != 0 || item.DismissedFindings != nil || item.DismissedMergeable {
+		t.Errorf("row: kind %s, listed %v, confirmation %+v; want ready, nothing listed, no confirmation", item.Kind, listedCriteria(item.UnmetCriteria), item.DismissedFindings)
+	}
+	click, err := decisioninbox.RevalidateForMerge(ctx, r.deps, r.sourceControl, r.actorGitHubID, r.repoFullName, pr.Number, "tok")
+	if err != nil || !click.OK || len(click.Assessment.Unmet) != 0 {
+		t.Errorf("a click naming none: OK %v, err %v, listed %v; want merged", click.OK, err, listedCriteria(click.Assessment.Unmet))
+	}
+	worker, err := decisioninbox.RevalidateForAutoMerge(ctx, r.deps, getOpenPRHost{r.sourceControl}, nil, r.repoFullName, pr.Number, testBotToken)
+	if err != nil || !worker.OK || len(worker.Assessment.Unmet) != 0 {
+		t.Errorf("the worker: OK %v, err %v, listed %v; want merged", worker.OK, err, listedCriteria(worker.Assessment.Unmet))
+	}
+}
+
+// TestDismissedFinding_AcceptanceWaivesOnlyEarlierRebuttals is the owner's
+// second decision of 2026-12-18 (§26.1, §21.1b): an acceptance waives the
+// rebuttals recorded at or before it, never one recorded after. A verdict
+// accepted while a finding is open leaves the click refused by the open
+// finding; once the finding is rebutted after the acceptance, a click that
+// names nothing is refused, dismissed_findings listed unwaived, the row
+// offering the confirmation, and a click naming the finding merges through
+// the acceptance. The worker is refused throughout.
+func TestDismissedFinding_AcceptanceWaivesOnlyEarlierRebuttals(t *testing.T) {
+	pool := newTestPool(t)
+	ctx := context.Background()
+	r := newUnmetRig(ctx, t, pool, "dismissed-after-acceptance")
+	pr := r.eligiblePR(ctx, t, pool, r.actorGitHubID, r.repoFullName, 80)
+	seedNotShippableAutoVerdict(ctx, t, pool, r.repoFullName, int32(pr.Number), pr.HeadSHA)
+	acceptLatestVerdict(ctx, t, pool, r.revalidateStores, r.repoFullName, pr.Number, r.actor.ID)
+	seedOpenFinding(ctx, t, pool, r.repoFullName, pr.Number)
+	hash := "open-" + fmt.Sprint(pr.Number)
+
+	click, err := decisioninbox.RevalidateForMerge(ctx, r.deps, r.sourceControl, r.actorGitHubID, r.repoFullName, pr.Number, "tok")
+	if want := []string{"open_findings/review", "shippable/review/waived"}; err != nil || click.OK || !slices.Equal(listedCriteria(click.Assessment.Unmet), want) {
+		t.Fatalf("the finding open: OK %v, err %v, listed %v; want refused, %v", click.OK, err, listedCriteria(click.Assessment.Unmet), want)
+	}
+
+	head := pr.HeadSHA
+	if _, err := narvipg.NewReviewFindingStore(pool).MarkRebuttedAt(ctx, r.repoFullName, int32(pr.Number), hash, "Not a defect.", r.actor.ID, &head); err != nil {
+		t.Fatalf("rebut the finding: %v", err)
+	}
+	held := []string{"dismissed_findings/needs_person", "shippable/review/waived"}
+	click, err = decisioninbox.RevalidateForMerge(ctx, r.deps, r.sourceControl, r.actorGitHubID, r.repoFullName, pr.Number, "tok")
+	if err != nil || click.OK || !slices.Equal(listedCriteria(click.Assessment.Unmet), held) {
+		t.Errorf("rebutted after the acceptance, a click naming nothing: OK %v, err %v, listed %v; want refused, %v", click.OK, err, listedCriteria(click.Assessment.Unmet), held)
+	}
+	item := r.row(t, r.build(ctx, t, r.sourceControl), pr.Number)
+	if got := listedCriteria(item.UnmetCriteria); !slices.Equal(got, held) || item.AcceptanceMergeable || !item.DismissedMergeable {
+		t.Errorf("row: listed %v, acceptance mergeable %v, confirmation mergeable %v; want %v, false, true", got, item.AcceptanceMergeable, item.DismissedMergeable, held)
+	}
+	click, err = decisioninbox.RevalidateForMergeNaming(ctx, r.deps, r.sourceControl, r.actorGitHubID, r.repoFullName, pr.Number, "tok", []string{hash})
+	if want := []string{"shippable/review/waived"}; err != nil || !click.OK || !click.ViaAcceptance || !slices.Equal(listedCriteria(click.Assessment.Unmet), want) {
+		t.Errorf("a click naming it: OK %v, via acceptance %v, err %v, listed %v; want merged through the acceptance, %v", click.OK, click.ViaAcceptance, err, listedCriteria(click.Assessment.Unmet), want)
+	}
+	worker, err := decisioninbox.RevalidateForAutoMerge(ctx, r.deps, getOpenPRHost{r.sourceControl}, nil, r.repoFullName, pr.Number, testBotToken)
+	if want := []string{"dismissed_findings/needs_person", "shippable/review"}; err != nil || worker.OK || !slices.Equal(listedCriteria(worker.Assessment.Unmet), want) {
+		t.Errorf("the worker: OK %v, err %v, listed %v; want refused, %v", worker.OK, err, listedCriteria(worker.Assessment.Unmet), want)
 	}
 }

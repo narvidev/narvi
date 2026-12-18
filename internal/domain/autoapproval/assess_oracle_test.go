@@ -27,7 +27,8 @@ import (
 //   - §26.1, the dismissed findings (a person's rebuttal): a path
 //     condition after those, refusing while any dismissed finding is one
 //     the merge does not name, lifted by an applicable acceptance as the
-//     class is. The auto-merge worker names none and honours no
+//     class is, but only for the rebuttals recorded at or before it (the
+//     owner's decision of 2026-12-18). The auto-merge worker names none and honours no
 //     acceptance, so it never merges such a pull request; a person's click
 //     merges it by naming every one. frozenMergeDecision gains that
 //     condition, and the grid a dimension that decides it; every case
@@ -127,7 +128,7 @@ func frozenMergeDecision(in MergeInput, cfg EligibilityConfig) (eligible, viaAcc
 	// §26.1 (on purpose, see the file's comment): a dismissed finding the
 	// merge does not name waits on a person who names it.
 	dismissed := p.OpenFindings.DismissedUnnamed > 0
-	if dismissed && !in.Accepted {
+	if dismissed && (!in.Accepted || p.OpenFindings.DismissedAfterAcceptance > 0) {
 		return false, false, CriterionDismissedFindings
 	}
 	if !e.VerdictAssessed {
@@ -225,6 +226,10 @@ func gridDimensions() []gridDimension {
 		{ // §26.1: the dismissed findings the merge does not name
 			{"none dismissed and unnamed", func(*MergeInput) {}},
 			{"one dismissed and unnamed", func(m *MergeInput) { m.Path.OpenFindings.DismissedUnnamed = 1 }},
+			{"one dismissed and unnamed, rebutted after the acceptance", func(m *MergeInput) {
+				m.Path.OpenFindings.DismissedUnnamed = 1
+				m.Path.OpenFindings.DismissedAfterAcceptance = 1
+			}},
 		},
 		{ // CI
 			{"CI passed", func(*MergeInput) {}},

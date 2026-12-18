@@ -214,7 +214,9 @@ type Item struct {
 	// click is what the read model does not read: with GitHub outbound off
 	// (Result.RequiredChecksNotRead), the checks its base branch requires
 	// (§21.2). Every other criterion -- the mandatory ones and the engine's,
-	// with the row's acceptance applied when it carries one -- holds. The
+	// with the row's acceptance applied when it carries one -- holds, the
+	// dismissed findings aside (§26.1), which the click names through its
+	// confirmation (DismissedFindings). The
 	// row stays needs_review, since the inbox cannot call it ready to
 	// merge; a client offers Merge on it, and the click reads the base's
 	// requirements itself, with the person's own token, and refuses,

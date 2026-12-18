@@ -310,6 +310,10 @@ function DismissedMergeDialog({
     <div className="dialog dismissed" role="dialog" aria-label={`Merge past ${n} dismissed finding${n === 1 ? '' : 's'}?`}>
       <div className="dlg-head">
         <b>{`Merge past ${n} dismissed finding${n === 1 ? '' : 's'}?`}</b>
+        <span className="chip warn">
+          <span className="dot" />
+          auto-merge held
+        </span>
       </div>
       <p className="ph">A person rebutted each of them; nothing showed the defect gone. The auto-merge worker never merges this pull request: you merge it by naming them.</p>
       <ul className="dlg-list">
@@ -354,6 +358,12 @@ function MergeButton({ item, canMerge, lead }: { item: DecisionInboxItem; canMer
         prNumber: item.prNumber ?? 0,
         ...(dismissed.length > 0 ? { dismissedFindings: dismissed.map((d) => d.identityHash) } : {}),
       }),
+    // A refused merge re-reads the inbox: a finding rebutted while the
+    // confirmation was open shows on the row, and the next confirmation
+    // names it (§26.1).
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: decisionInboxQueryKeys.list() })
+    },
     onSuccess: () => {
       setConfirming(false)
       void queryClient.invalidateQueries({ queryKey: decisionInboxQueryKeys.list() })

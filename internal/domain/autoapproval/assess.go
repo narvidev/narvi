@@ -2,6 +2,7 @@ package autoapproval
 
 import (
 	"strings"
+	"time"
 
 	"github.com/narvidev/narvi/internal/domain/review"
 )
@@ -209,6 +210,34 @@ type FindingsFact struct {
 	// inbox, which name none, and on a person's Merge click those its
 	// request does not name (UnnamedDismissed). CriterionDismissedFindings.
 	DismissedUnnamed int
+	// DismissedAfterAcceptance counts, of DismissedUnnamed, those rebutted
+	// after the acceptance the merge applies was recorded, or at a time not
+	// recorded (UnnamedDismissedAfter): an acceptance waives only the
+	// rebuttals it could have seen, so these must be named (the owner's
+	// decision of 2026-12-18). Zero when no acceptance applies.
+	DismissedAfterAcceptance int
+}
+
+// UnnamedDismissedAfter counts the dismissed findings named does not name
+// whose rebuttal, by rebuttedAt, was recorded after acceptedAt, or has no
+// time recorded: the DismissedAfterAcceptance of an acceptance recorded at
+// acceptedAt. A rebuttal recorded at the acceptance's instant or before is
+// one it could have seen.
+func UnnamedDismissedAfter(dismissed, named []string, rebuttedAt map[string]time.Time, acceptedAt time.Time) int {
+	set := make(map[string]bool, len(named))
+	for _, h := range named {
+		set[h] = true
+	}
+	n := 0
+	for _, h := range dismissed {
+		if set[h] {
+			continue
+		}
+		if at, ok := rebuttedAt[h]; !ok || at.IsZero() || at.After(acceptedAt) {
+			n++
+		}
+	}
+	return n
 }
 
 // UnnamedDismissed counts the dismissed findings, by identity hash, that
@@ -420,10 +449,12 @@ func assessPath(p PathFacts, accepted bool) []UnmetCriterion {
 	}
 	// The same for a dismissed finding the merge does not name: a person
 	// names it on the click, or an applicable acceptance is that person's
-	// decision; the worker names none and honours no acceptance.
+	// decision for the rebuttals it could have seen, never one recorded
+	// after it; the worker names none and honours no acceptance.
 	if p.OpenFindings.Known && p.OpenFindings.DismissedUnnamed > 0 {
 		_, waivable, _ := criterionRow(CriterionDismissedFindings)
-		unmet = append(unmet, UnmetCriterion{Criterion: CriterionDismissedFindings, Kind: CriterionKindNeedsPerson, Reason: ReasonDismissedFinding, Waived: waivable && accepted})
+		waived := waivable && accepted && p.OpenFindings.DismissedAfterAcceptance == 0
+		unmet = append(unmet, UnmetCriterion{Criterion: CriterionDismissedFindings, Kind: CriterionKindNeedsPerson, Reason: ReasonDismissedFinding, Waived: waived})
 	}
 	return unmet
 }

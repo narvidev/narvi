@@ -2,7 +2,9 @@ package autoapproval_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/narvidev/narvi/internal/domain/autoapproval"
 	"github.com/narvidev/narvi/internal/domain/review"
@@ -679,6 +681,8 @@ func TestAssessMerge_DismissedFindingsWaitOnANamingPerson(t *testing.T) {
 	t.Parallel()
 	cfg := autoapproval.DefaultEligibilityConfig()
 	dismissed := []string{"h1", "h2"}
+	acceptedAt := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	rebuttedAt := map[string]time.Time{"h1": acceptedAt.Add(-time.Hour), "h2": acceptedAt.Add(time.Minute)}
 	for _, tc := range []struct {
 		name         string
 		named        []string
@@ -692,15 +696,22 @@ func TestAssessMerge_DismissedFindingsWaitOnANamingPerson(t *testing.T) {
 		{"a click naming both", []string{"h1", "h2"}, false, false, true, false},
 		{"a click naming both, and a name that matches none", []string{"h2", "h9", "h1"}, false, false, true, false},
 		{"a click naming none, with an applicable acceptance", nil, true, true, true, true},
+		{"a click naming none, with an acceptance recorded before h2's rebuttal", nil, true, true, false, false},
+		{"a click naming h2, with an acceptance recorded before h2's rebuttal", []string{"h2"}, true, true, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			in := clearMerge()
 			in.Accepted = tc.accepted
 			in.Path.OpenFindings.DismissedUnnamed = autoapproval.UnnamedDismissed(dismissed, tc.named)
+			wantWaived := tc.accepted
+			if strings.Contains(tc.name, "before h2's rebuttal") {
+				in.Path.OpenFindings.DismissedAfterAcceptance = autoapproval.UnnamedDismissedAfter(dismissed, tc.named, rebuttedAt, acceptedAt)
+				wantWaived = tc.wantEligible
+			}
 			got := autoapproval.AssessMerge(in, cfg)
 			listed := len(got.Unmet) == 1 && got.Unmet[0].Criterion == autoapproval.CriterionDismissedFindings &&
-				got.Unmet[0].Kind == autoapproval.CriterionKindNeedsPerson && got.Unmet[0].Waived == tc.accepted
+				got.Unmet[0].Kind == autoapproval.CriterionKindNeedsPerson && got.Unmet[0].Waived == wantWaived
 			if listed != tc.wantListed || (!tc.wantListed && !got.Empty()) || got.Eligible() != tc.wantEligible || got.ViaAcceptance() != tc.wantVia {
 				t.Errorf("listed %+v: Eligible %v, ViaAcceptance %v; want listed %v, eligible %v, via acceptance %v",
 					got.Unmet, got.Eligible(), got.ViaAcceptance(), tc.wantListed, tc.wantEligible, tc.wantVia)
@@ -728,6 +739,31 @@ func TestUnnamedDismissed(t *testing.T) {
 	} {
 		if got := autoapproval.UnnamedDismissed(tc.dismissed, tc.named); got != tc.want {
 			t.Errorf("UnnamedDismissed(%v, %v) = %d, want %d", tc.dismissed, tc.named, got, tc.want)
+		}
+	}
+}
+
+// TestUnnamedDismissedAfter pins which unnamed rebuttals an acceptance
+// cannot have seen: one recorded after it, or with no time recorded; one
+// recorded at its instant or before it can be waived, and a named one is
+// never counted.
+func TestUnnamedDismissedAfter(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	rebutted := map[string]time.Time{"before": at.Add(-time.Second), "same": at, "after": at.Add(time.Second), "zero": {}}
+	for _, tc := range []struct {
+		dismissed, named []string
+		want             int
+	}{
+		{[]string{"before", "same"}, nil, 0},
+		{[]string{"after"}, nil, 1},
+		{[]string{"zero"}, nil, 1},
+		{[]string{"missing"}, nil, 1},
+		{[]string{"after", "before"}, []string{"after"}, 0},
+		{[]string{"after", "zero", "before"}, []string{"zero"}, 1},
+	} {
+		if got := autoapproval.UnnamedDismissedAfter(tc.dismissed, tc.named, rebutted, at); got != tc.want {
+			t.Errorf("UnnamedDismissedAfter(%v, %v) = %d, want %d", tc.dismissed, tc.named, got, tc.want)
 		}
 	}
 }

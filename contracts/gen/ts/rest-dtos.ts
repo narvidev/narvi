@@ -3256,7 +3256,7 @@ export interface DecisionInboxItem {
    */
   dismissedMergeable?: boolean | null;
   /**
-   * Technical plan §21.2: true on an ordinary pull-request row (never a handoff or a release cut) when the only thing keeping it from a Merge click is what the inbox does not read -- with this deployment's GitHub outbound off (ListDecisionInboxResponse.requiredChecksNotRead), the checks its base branch requires. Every other criterion holds, the row's acceptance applied when it carries one (acceptanceMergeable itself stays false, acceptanceMergeBlockedReason naming the unread requirements). The row stays needs_review, since the inbox cannot call it ready to merge; a client offers Merge on it, and the Merge endpoint reads the base's requirements itself, with the acting person's own GitHub credential, and refuses with 409, naming the check, when one is not met. False on every other pull-request row, and always false while GitHub outbound is on; null on a row that is not a pull request.
+   * Technical plan §21.2: true on an ordinary pull-request row (never a handoff or a release cut) when the only thing keeping it from a Merge click is what the inbox does not read -- with this deployment's GitHub outbound off (ListDecisionInboxResponse.requiredChecksNotRead), the checks its base branch requires. Every other criterion holds, the row's acceptance applied when it carries one (acceptanceMergeable itself stays false, acceptanceMergeBlockedReason naming the unread requirements), the dismissed findings (dismissed_findings) aside: the click names those through its confirmation (dismissedFindings). The row stays needs_review, since the inbox cannot call it ready to merge; a client offers Merge on it, and the Merge endpoint reads the base's requirements itself, with the acting person's own GitHub credential, and refuses with 409, naming the check, when one is not met. False on every other pull-request row, and always false while GitHub outbound is on; null on a row that is not a pull request.
    */
   mergeableIfRequiredChecksPass?: boolean | null;
   /**
@@ -3468,7 +3468,7 @@ export interface MergePullRequestRequest {
   repoFullName: string;
   prNumber: number;
   /**
-   * Technical plan 26.1: the identity hashes of the dismissed findings (rebutted by a person) this click names, from the row's dismissedFindings, after a person confirmed merging past each; at most 1000, the server answering 400 above that. While one of the pull request's dismissed findings is not named, the merge criterion dismissed_findings refuses the click (409, the criterion listed), unless an applicable acceptance waives it. A hash that matches no dismissed finding names nothing. Absent or null names none, as a client that predates it sends.
+   * Technical plan 26.1: the identity hashes of the dismissed findings (rebutted by a person) this click names, from the row's dismissedFindings, after a person confirmed merging past each: each a 64-character lowercase hex identity hash, at most 1000, the server answering 400 to any other shape or count, and a name repeated counting once. The merge's audit records the names that matched a dismissed finding. While one of the pull request's dismissed findings is not named, the merge criterion dismissed_findings refuses the click (409, the criterion listed), unless an applicable acceptance waives it. A hash that matches no dismissed finding names nothing. Absent or null names none, as a client that predates it sends.
    */
   dismissedFindings?: string[] | null;
 }

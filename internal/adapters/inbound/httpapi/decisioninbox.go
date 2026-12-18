@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -421,6 +422,10 @@ func dismissedFindingToDTO(d decisioninbox.DismissedFinding) restdtos.DismissedF
 // the schema names the bound, and the handler answers 400 above it.
 const maxNamedDismissedFindings = 1000
 
+// identityHashShape is a finding's identity hash
+// (reviewpost.ComputeFindingIdentity): a sha256 in lowercase hex.
+var identityHashShape = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 // MergePullRequest backs POST /api/decision-inbox/merge (§16.2's own
 // Merge endpoint; mockups.html decision 33: "Auto-approved still means
 // human-merged... The Merge button re-validates CI, approval state, and
@@ -489,14 +494,25 @@ func MergePullRequest(deps decisioninbox.Deps, sourceControl ports.SourceControl
 			return
 		}
 		// §26.1: the dismissed findings this click names, after a person
-		// confirmed merging past each; nil names none.
+		// confirmed merging past each; nil names none. Each is an identity
+		// hash, a name repeated counts once.
 		var namedDismissed []string
 		if req.DismissedFindings != nil {
-			namedDismissed = *req.DismissedFindings
-		}
-		if len(namedDismissed) > maxNamedDismissedFindings {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("dismissedFindings names at most %d findings", maxNamedDismissedFindings))
-			return
+			if len(*req.DismissedFindings) > maxNamedDismissedFindings {
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("dismissedFindings names at most %d findings", maxNamedDismissedFindings))
+				return
+			}
+			seen := make(map[string]bool, len(*req.DismissedFindings))
+			for _, h := range *req.DismissedFindings {
+				if !identityHashShape.MatchString(h) {
+					writeError(w, http.StatusBadRequest, "dismissedFindings names each finding by its identity hash: 64 lowercase hex characters")
+					return
+				}
+				if !seen[h] {
+					seen[h] = true
+					namedDismissed = append(namedDismissed, h)
+				}
+			}
 		}
 
 		// Cheap, role-only authz PRE-CHECK --
@@ -716,10 +732,11 @@ func MergePullRequest(deps decisioninbox.Deps, sourceControl ports.SourceControl
 			auditDetail["via_acceptance"] = true
 			auditDetail["acceptance_id"] = acceptanceID
 		}
-		// §26.1: the dismissed findings the person named merging past,
-		// absent when the click named none.
-		if len(namedDismissed) > 0 {
-			auditDetail["dismissed_findings"] = namedDismissed
+		// §26.1: the dismissed findings the person named merging past --
+		// the names that matched one the revalidation read, never a name
+		// matching none -- absent when the click named none of them.
+		if len(revalidated.NamedDismissed) > 0 {
+			auditDetail["dismissed_findings"] = revalidated.NamedDismissed
 		}
 		if err := auditlog.Record(ctx, auditLog, actorUserID, "merge_pr", "pull_request", fmt.Sprintf("%s#%d", req.RepoFullName, req.PrNumber), auditDetail); err != nil {
 			// The merge already succeeded on GitHub -- a logging failure
