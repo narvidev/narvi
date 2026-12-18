@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -198,7 +199,6 @@ func TestTranslate_Records(t *testing.T) {
 	want := []string{
 		"start msg1.p.1",
 		"token msg1.p.1.t1 Hel",
-		"token msg1.p.1.t1 Hello",
 		"token msg1.p.1.t1 Hello!",
 		"finish msg1.p.1 msg1.p.1.s",
 		"finish msg1.p.1 msg1.p.r1",
@@ -217,6 +217,154 @@ func TestTranslate_Records(t *testing.T) {
 		t.Errorf("outcome %+v, want completed", out)
 	}
 	checkSpend(t, ts, c.payloads(), 2.5)
+}
+
+// TestTranslate_TokenFrames: a text part reaches the sink in at most two
+// frames, as OpenCode's adapter sends it (§6.1, "Stored `token` frames"):
+// its text at its first non-empty delta, then its whole text at its
+// text_end, before any later part's; a part whose text_end never comes
+// gets its whole text once when its message ends, is left by a message pi
+// starts anew, or is cut short by the turn's end; a sub-agent's lane
+// sends the same frames under its subTaskId. Each row lists the frames
+// in the order they were sent, each as "<part> <text>".
+func TestTranslate_TokenFrames(t *testing.T) {
+	const start = `{"type":"message_start","message":{"role":"assistant","content":[]}}`
+	delta := func(i int, d string) string {
+		return `{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":` + strconv.Itoa(i) + `,"delta":"` + d + `"}}`
+	}
+	textEnd := func(i int, text string) string {
+		return `{"type":"message_update","assistantMessageEvent":{"type":"text_end","contentIndex":` + strconv.Itoa(i) + `,"content":"` + text + `"}}`
+	}
+	end := func(content string) string {
+		return `{"type":"message_end","message":{"role":"assistant","provider":"anthropic","model":"claude-haiku-4-5","stopReason":"stop","content":` + content + `,"usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2,"cost":{"total":0.01}}}}`
+	}
+	tests := []struct {
+		name  string
+		lines []string
+		// lane runs the lines on a sub-agent's lane; finalize ends the
+		// turn (the lane) after them, cut short.
+		lane, finalize bool
+		want           []string
+	}{
+		{
+			name:  "many deltas give one early frame and the whole text",
+			lines: []string{start, delta(0, "The "), delta(0, "quick "), delta(0, "brown "), delta(0, "fox"), textEnd(0, "The quick brown fox"), end(`[{"type":"text","text":"The quick brown fox"}]`)},
+			want:  []string{"t0 The ", "t0 The quick brown fox"},
+		},
+		{
+			name:  "the early frame waits for a non-empty delta",
+			lines: []string{start, delta(0, ""), delta(0, "ab"), delta(0, "cd"), textEnd(0, "abcd"), end(`[{"type":"text","text":"abcd"}]`)},
+			want:  []string{"t0 ab", "t0 abcd"},
+		},
+		{
+			name: "each part's whole text is sent at its own text_end",
+			lines: []string{
+				start, `{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","contentIndex":0,"delta":"hmm"}}`,
+				delta(1, "one "), delta(1, "two"), textEnd(1, "one two"),
+				delta(2, "three "), delta(2, "four"), textEnd(2, "three four"),
+				end(`[{"type":"thinking","thinking":"hmm"},{"type":"text","text":"one two"},{"type":"text","text":"three four"}]`),
+			},
+			want: []string{"t1 one ", "t1 one two", "t2 three ", "t2 three four"},
+		},
+		{
+			name:  "a single delta is one frame",
+			lines: []string{start, delta(0, "whole"), textEnd(0, "whole"), end(`[{"type":"text","text":"whole"}]`)},
+			want:  []string{"t0 whole"},
+		},
+		{
+			name:  "a part with no text_end gets its whole text at its message's end",
+			lines: []string{start, delta(0, "ab"), delta(0, "cd"), end(`[{"type":"text","text":"abcd"}]`)},
+			want:  []string{"t0 ab", "t0 abcd"},
+		},
+		{
+			name:  "a message end that holds no block for a streamed part keeps its streamed text",
+			lines: []string{start, delta(0, "ab"), delta(0, "cd"), end(`[]`)},
+			want:  []string{"t0 ab", "t0 abcd"},
+		},
+		{
+			name:  "a message end whose text block is empty keeps the streamed text",
+			lines: []string{start, delta(0, "ab"), delta(0, "cd"), end(`[{"type":"text","text":""}]`)},
+			want:  []string{"t0 ab", "t0 abcd"},
+		},
+		{
+			name:  "a message end's text is the part's last frame",
+			lines: []string{start, delta(0, "Hel"), delta(0, "lo"), textEnd(0, "Hello"), end(`[{"type":"text","text":"Hello!"}]`)},
+			want:  []string{"t0 Hel", "t0 Hello", "t0 Hello!"},
+		},
+		{
+			name:     "an aborted part gets its whole text once at the turn's end",
+			lines:    []string{start, delta(0, "par"), delta(0, "tial "), delta(0, "answer")},
+			finalize: true,
+			want:     []string{"t0 par", "t0 partial answer"},
+		},
+		{
+			name:  "a message pi starts anew sends the unended one's text first",
+			lines: []string{start, delta(0, "fir"), delta(0, "st"), start, delta(0, "second"), textEnd(0, "second"), end(`[{"type":"text","text":"second"}]`)},
+			want:  []string{"t0 fir", "t0 first", "t0 second"},
+		},
+		{
+			name:  "a sub-agent's lane",
+			lines: []string{start, delta(0, "su"), delta(0, "b "), delta(0, "answer"), textEnd(0, "sub answer"), end(`[{"type":"text","text":"sub answer"}]`)},
+			lane:  true,
+			want:  []string{"t0 su", "t0 sub answer"},
+		},
+		{
+			name:     "an aborted part on a sub-agent's lane",
+			lines:    []string{start, delta(0, "su"), delta(0, "b")},
+			lane:     true,
+			finalize: true,
+			want:     []string{"t0 su", "t0 sub"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &collector{}
+			turn := newTurnState(testCmd(), c.sink, "anthropic", "claude-haiku-4-5")
+			ts := turn
+			if tt.lane {
+				ts = turn.newLane(1, "sub-1")
+			}
+			for _, l := range tt.lines {
+				var rec record
+				if err := json.Unmarshal([]byte(l), &rec); err != nil {
+					t.Fatalf("%s: %v", l, err)
+				}
+				ts.handle(rec)
+			}
+			if tt.finalize {
+				ts.finalize(outcome{result: sandboxws.ExecutionCompleteOutcomeCancelled, reason: reasonStopped})
+			}
+			var got []string
+			lastToken, end := -1, -1
+			for i, p := range c.payloads() {
+				switch e := p.(type) {
+				case sandboxws.Token:
+					lastToken = i
+					wantLane := ts.prefix()
+					part := strings.TrimPrefix(e.MessageId, wantLane)
+					if dot := strings.LastIndexByte(part, '.'); dot < 0 || !strings.HasPrefix(e.MessageId, wantLane) {
+						t.Errorf("token under %q, want one of %s's parts", e.MessageId, wantLane)
+					} else {
+						part = part[dot+1:]
+					}
+					if tt.lane != (e.SubTaskId != nil && *e.SubTaskId == "sub-1") {
+						t.Errorf("token %q carries subTaskId %v, lane %v", e.Text, e.SubTaskId, tt.lane)
+					}
+					got = append(got, part+" "+e.Text)
+				case sandboxws.StepFinish, sandboxws.SubTaskFinish, sandboxws.ExecutionComplete:
+					if end < 0 {
+						end = i
+					}
+				}
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("frames =\n  %q\nwant\n  %q", got, tt.want)
+			}
+			if end >= 0 && lastToken > end {
+				t.Errorf("a token at %d follows the step's end at %d: %#v", lastToken, end, c.payloads())
+			}
+		})
+	}
 }
 
 func f64(v float64) *float64 { return &v }
