@@ -18,6 +18,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/app/autonomy"
 	"github.com/narvidev/narvi/internal/app/credentialscope"
+	"github.com/narvidev/narvi/internal/app/guardcount"
 	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/repoaccess"
@@ -685,8 +686,8 @@ func NewRegistry(
 	}
 	// The actors' session guard compares a session's no-progress window
 	// against the deployment's budget (technical plan §40.3's amendment),
-	// as the control plane's own guard does.
-	r.stores.sessionGuard.WithNoProgressBudget(timeouts.NoProgressBudget())
+	// and counts its bounds (§33.6), as the control plane's own guard does.
+	r.stores.sessionGuard.WithNoProgressBudget(timeouts.NoProgressBudget()).WithGuardCount(opt.GuardCount)
 	r.locks = newLockHolder(lifecycleCtx, pool, timeouts, r.onLockLost)
 	return r, nil
 }
@@ -812,6 +813,12 @@ type RegistryOptions struct {
 	// only the warm boot's questions move. Nil means a reader of
 	// NewRegistry's own sourceControl, built here.
 	RepoAccess *repoaccess.Reader
+
+	// GuardCount (technical plan §33.6) is the recorder the actors' session
+	// guard counts its bounds through, once per session, as the control
+	// plane's own guard does: production passes the control plane's one
+	// recorder. Nil counts nothing.
+	GuardCount *guardcount.Recorder
 }
 
 // Provider returns this Registry's own configured ports.SandboxProvider --

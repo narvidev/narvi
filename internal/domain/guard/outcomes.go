@@ -104,6 +104,27 @@ func SessionBoundOutcomes(f sessionguard.Facts, origin sessionguard.Origin, r *s
 	return out
 }
 
+// RefusalOutcomes is SessionBoundOutcomes for a refusal recorded apart from
+// the decision that made it, which knows the refusal and the session's
+// facts but not the turn's origin (turnguard's refusal record): the bound
+// that refused, and beside a no-progress refusal the spend cap, evaluated
+// when f shows the session capped. The refusal stands for the origin:
+// Decide refuses for the no-progress budget only an origin the budget
+// binds, and evaluates nothing after a cap refusal. Nil for no refusal.
+func RefusalOutcomes(f sessionguard.Facts, r *sessionguard.Refusal) []Outcome {
+	if r == nil {
+		return nil
+	}
+	var out []Outcome
+	if limit, _ := f.EffectiveCap(); limit != nil || r.Reason == sessionguard.ReasonSpendCap {
+		out = append(out, boundOutcome(SessionSpendCap, sessionguard.ReasonSpendCap, r))
+	}
+	if r.Reason == sessionguard.ReasonNoProgress {
+		out = append(out, boundOutcome(SessionNoProgress, sessionguard.ReasonNoProgress, r))
+	}
+	return out
+}
+
 func boundOutcome(key Key, reason sessionguard.Reason, r *sessionguard.Refusal) Outcome {
 	o := Outcome{Guard: key}
 	if r != nil && r.Reason == reason {

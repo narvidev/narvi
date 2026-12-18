@@ -14,8 +14,10 @@ import (
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/app/guardcount"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/sessionnotice"
+	"github.com/narvidev/narvi/internal/domain/guard"
 	"github.com/narvidev/narvi/internal/domain/sessionguard"
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -200,42 +202,86 @@ type Recorded struct {
 // notify false when it already tells the crossing another way in the same
 // transaction: a workflow run escalated with the guard's text. The warning
 // carries the session's sandbox gen, 0 with no sandbox.
+//
+// It also records the refusal's case (technical plan §33.6), counted right
+// after the record: the bound transaction's commit is the caller's, and a
+// caller that rolls it back leaves the counters ahead of the record by
+// this case.
 func (b *Bound) Record(ctx context.Context, sessionRow sqlcgen.Session, r *sessionguard.Refusal, notify bool) (Recorded, error) {
-	return b.record(ctx, sessionRow, r, notify, 0)
+	recorded, cases, err := b.record(ctx, sessionRow, r, notify, 0)
+	if err != nil {
+		return Recorded{}, err
+	}
+	cases.Count(ctx)
+	return recorded, nil
 }
 
 // record is Record, with the notice, when one is enqueued and hold is above
-// zero, held undelivered for hold (postgres.OutboxStore.HoldNew).
-func (b *Bound) record(ctx context.Context, sessionRow sqlcgen.Session, r *sessionguard.Refusal, notify bool, hold time.Duration) (Recorded, error) {
+// zero, held undelivered for hold (postgres.OutboxStore.HoldNew). It
+// returns the refusal's case, recorded and not counted yet (recordCase).
+func (b *Bound) record(ctx context.Context, sessionRow sqlcgen.Session, r *sessionguard.Refusal, notify bool, hold time.Duration) (Recorded, guardcount.Pending, error) {
 	if b == nil {
-		return Recorded{}, ErrNoGuard
+		return Recorded{}, guardcount.Pending{}, ErrNoGuard
 	}
 	text := sessionguard.Text(*r)
 	inserted, raw, err := b.appendWarning(ctx, sessionRow, WarningMessageID(*r), text)
 	if err != nil {
-		return Recorded{}, fmt.Errorf("turnguard: record the warning: %w", err)
+		return Recorded{}, guardcount.Pending{}, fmt.Errorf("turnguard: record the warning: %w", err)
 	}
 	out := Recorded{WarningInserted: inserted, Warning: raw}
-	if !inserted || !notify {
-		return out, nil
-	}
-	notice, enqueued, err := sessionnotice.EnqueueEntry(ctx, sessionnotice.Stores{
-		SlackThreadSessions: b.g.slack.WithTx(b.tx),
-		LinearAgentSessions: b.g.linear.WithTx(b.tx),
-		GitHubPRSessions:    b.g.github.WithTx(b.tx),
-		Outbox:              b.g.outbox.WithTx(b.tx),
-	}, sessionRow, NoticeKinds, text)
-	if err != nil {
-		return Recorded{}, fmt.Errorf("turnguard: enqueue the notice: %w", err)
-	}
-	if enqueued && hold > 0 {
-		if _, err := b.g.outbox.WithTx(b.tx).HoldNew(ctx, notice.ID, hold); err != nil {
-			return Recorded{}, fmt.Errorf("turnguard: hold the notice: %w", err)
+	if inserted && notify {
+		notice, enqueued, err := sessionnotice.EnqueueEntry(ctx, sessionnotice.Stores{
+			SlackThreadSessions: b.g.slack.WithTx(b.tx),
+			LinearAgentSessions: b.g.linear.WithTx(b.tx),
+			GitHubPRSessions:    b.g.github.WithTx(b.tx),
+			Outbox:              b.g.outbox.WithTx(b.tx),
+		}, sessionRow, NoticeKinds, text)
+		if err != nil {
+			return Recorded{}, guardcount.Pending{}, fmt.Errorf("turnguard: enqueue the notice: %w", err)
 		}
+		if enqueued && hold > 0 {
+			if _, err := b.g.outbox.WithTx(b.tx).HoldNew(ctx, notice.ID, hold); err != nil {
+				return Recorded{}, guardcount.Pending{}, fmt.Errorf("turnguard: hold the notice: %w", err)
+			}
+		}
+		out.NoticeEnqueued = enqueued
+		out.Notice = notice.ID
 	}
-	out.NoticeEnqueued = enqueued
-	out.Notice = notice.ID
-	return out, nil
+	return out, b.recordCase(ctx, sessionRow, r), nil
+}
+
+// recordCase records, once per session under the host turn_admitted
+// (technical plan §33.6), the bounds evaluated by the decision that
+// refused r. Every refusal path passes here, in the transaction that
+// commits the refusal's warning -- RecordRefusal's own where the refusing
+// transaction rolled back -- so a refusal is recorded whichever path made
+// it. In a savepoint of the bound transaction it reads the session's facts
+// again, for the spend cap evaluated beside a no-progress refusal
+// (guard.RefusalOutcomes), then records the case. A read or a record that
+// fails rolls back to the savepoint and is logged: nothing is counted, and
+// the refusal's warning and notice stand.
+func (b *Bound) recordCase(ctx context.Context, sessionRow sqlcgen.Session, r *sessionguard.Refusal) guardcount.Pending {
+	if b.g.guardCount == nil {
+		return guardcount.Pending{}
+	}
+	logger := platform.Logger(ctx)
+	sp, err := b.tx.Begin(ctx)
+	if err != nil {
+		logger.Warn("turnguard: begin the refusal's case record failed; the refusal is not counted and stands", "session_id", sessionRow.ID.String(), "error", err)
+		return guardcount.Pending{}
+	}
+	defer func() { _ = sp.Rollback(ctx) }()
+	facts, err := b.g.facts.WithTx(sp).Facts(ctx, sessionRow.ID, RepoFullNames(ctx, sessionRow))
+	if err != nil {
+		logger.Warn("turnguard: read the session's caps for the refusal's case failed; the refusal is not counted and stands", "session_id", sessionRow.ID.String(), "error", err)
+		return guardcount.Pending{}
+	}
+	cases := b.g.guardCount.Record(ctx, sp, guard.HostTurnAdmitted, guard.SessionSubject(sessionRow.ID.String()), guard.RefusalOutcomes(facts, r))
+	if err := sp.Commit(ctx); err != nil {
+		logger.Warn("turnguard: release the refusal's case record failed; the refusal is not counted and stands", "session_id", sessionRow.ID.String(), "error", err)
+		return guardcount.Pending{}
+	}
+	return cases
 }
 
 // answeredOnKey is the context key AnsweredOnChannel sets.
@@ -362,13 +408,15 @@ func (g *Guard) recordRefusal(ctx context.Context, sessionID pgtype.UUID, r *ses
 	if answer != nil {
 		hold = g.noticeHold
 	}
-	recorded, err := g.WithTx(tx, nil).record(ctx, sessionRow, r, true, hold)
+	recorded, cases, err := g.WithTx(tx, nil).record(ctx, sessionRow, r, true, hold)
 	if err != nil {
 		return Recorded{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Recorded{}, fmt.Errorf("turnguard: commit: %w", err)
 	}
+	// §33.6: the refusal's case is counted once it is committed.
+	cases.Count(ctx)
 	if answer != nil && recorded.NoticeEnqueued {
 		answer.mu.Lock()
 		answer.guard, answer.notice = g, recorded.Notice

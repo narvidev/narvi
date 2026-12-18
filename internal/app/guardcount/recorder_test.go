@@ -224,3 +224,63 @@ func TestRecorder_NeverFailsItsCaller(t *testing.T) {
 		t.Errorf("counted %d after a failed record, a case with no subject and a nil recorder, want nothing", after-before)
 	}
 }
+
+// sessionCase is a session's case at the host turn_admitted.
+var sessionCase = guard.SessionSubject("0b3c8f0e-6a4f-4f5e-9d0a-1c2b3d4e5f60")
+
+// TestRecorder_RecordCountsOnlyWhenTheHostCounts: a record in a host's
+// transaction writes what RecordAndCount writes, and counts nothing until
+// the host counts what it returned (once its transaction commits); a store
+// error, a case with no subject and a nil recorder return nothing to
+// count.
+func TestRecorder_RecordCountsOnlyWhenTheHostCounts(t *testing.T) {
+	spendCap, _ := guard.Lookup(guard.SessionSpendCap)
+	noProgress, _ := guard.Lookup(guard.SessionNoProgress)
+	host := string(guard.HostTurnAdmitted)
+	hostKey := set("host", host)
+	capEvaluated := set("guard", string(spendCap.Key), "host", host, "readout", string(spendCap.Readout))
+	noProgressRefused := set("guard", string(noProgress.Key), "host", host, "readout", string(noProgress.Readout), "reason", "no_progress")
+	read := func() [3]int64 {
+		e, f, h := points(t, "guard_cases_evaluated_total"), points(t, "guard_cases_refused_total"), points(t, "guard_host_cases_total")
+		return [3]int64{h[hostKey], e[capEvaluated], f[noProgressRefused]}
+	}
+	outcomes := []guard.Outcome{{Guard: guard.SessionSpendCap}, {Guard: guard.SessionNoProgress, Refused: true, Reason: "no_progress"}}
+	changes := []postgres.GuardCaseChange{{Guard: "*", Inserted: true}, {Guard: "session.spend_cap", Inserted: true}, {Guard: "session.no_progress", Inserted: true, RefusedReason: "no_progress"}}
+	for _, tc := range []struct {
+		name        string
+		store       *fakeStore
+		nilRecorder bool
+		subject     guard.Subject
+		writes      int
+		want        [3]int64 // host cases, cap evaluated, no-progress refused, once counted
+	}{
+		{"a first evaluation", &fakeStore{changes: changes}, false, sessionCase, 1, [3]int64{1, 1, 1}},
+		{"a store error", &fakeStore{changes: changes, err: errors.New("guard_cases unavailable")}, false, sessionCase, 1, [3]int64{}},
+		{"a session with no id", &fakeStore{changes: changes}, false, guard.SessionSubject(""), 0, [3]int64{}},
+		{"a nil recorder", &fakeStore{changes: changes}, true, sessionCase, 0, [3]int64{}},
+	} {
+		r := guardcount.NewRecorderWithStore(tc.store)
+		if tc.nilRecorder {
+			r = nil
+		}
+		before := read()
+		pending := r.Record(context.Background(), nil, guard.HostTurnAdmitted, tc.subject, outcomes)
+		if got := read(); got != before {
+			t.Errorf("%s: counted %v before the host counted, want nothing", tc.name, [3]int64{got[0] - before[0], got[1] - before[1], got[2] - before[2]})
+		}
+		if len(tc.store.got) != tc.writes {
+			t.Errorf("%s: wrote %d case(s), want %d", tc.name, len(tc.store.got), tc.writes)
+		}
+		pending.Count(context.Background())
+		after := read()
+		if got := [3]int64{after[0] - before[0], after[1] - before[1], after[2] - before[2]}; got != tc.want {
+			t.Errorf("%s: counted %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	var zero guardcount.Pending
+	before := read()
+	zero.Count(context.Background())
+	if read() != before {
+		t.Error("the zero Pending counted")
+	}
+}

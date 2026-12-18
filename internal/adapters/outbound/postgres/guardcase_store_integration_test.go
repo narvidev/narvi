@@ -103,3 +103,66 @@ func TestGuardCaseStore_ErrorRecordsNothing(t *testing.T) {
 		t.Errorf("%d rows written by a failed record, want 0", n)
 	}
 }
+
+// TestGuardCaseStore_WithTx_WritesInASavepoint: a store bound to a
+// caller's transaction writes in a savepoint of it. A record that fails --
+// its last write refused by the table's own check -- writes none of its
+// rows and leaves the transaction usable, so the caller's own statements
+// after it run and commit; a record that succeeds commits with the
+// transaction, and rolls back with it.
+func TestGuardCaseStore_WithTx_WritesInASavepoint(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	store := narvipg.NewGuardCaseStore(pool)
+	count := func(rev string) int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM guard_cases WHERE subject_rev = $1`, rev).Scan(&n); err != nil {
+			t.Fatalf("count guard_cases: %v", err)
+		}
+		return n
+	}
+
+	for _, tc := range []struct {
+		name   string
+		commit bool
+		want   map[string]int // rows by head once the transaction ended
+	}{
+		{"committed", true, map[string]int{"sha-failed-c": 0, "sha-ok-c": 2}},
+		{"rolled back", false, map[string]int{"sha-failed-r": 0, "sha-ok-r": 0}},
+	} {
+		suffix := map[bool]string{true: "c", false: "r"}[tc.commit]
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inTx := store.WithTx(tx)
+		if _, err := inTx.Record(ctx, guardCase("sha-failed-"+suffix, narvipg.GuardCaseWrite{Guard: "floor.premise"}, narvipg.GuardCaseWrite{Guard: ""})); err == nil {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("%s: Record with an empty guard succeeded, want the check's error", tc.name)
+		}
+		var one int
+		if err := tx.QueryRow(ctx, `SELECT 1`).Scan(&one); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("%s: the caller's transaction after a failed record: %v, want usable", tc.name, err)
+		}
+		got, err := inTx.Record(ctx, guardCase("sha-ok-"+suffix, narvipg.GuardCaseWrite{Guard: "floor.premise"}))
+		if err != nil || len(got) != 2 {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("%s: a record after the failed one: %+v, %v; want two rows inserted", tc.name, got, err)
+		}
+		if tc.commit {
+			err = tx.Commit(ctx)
+		} else {
+			err = tx.Rollback(ctx)
+		}
+		if err != nil {
+			t.Fatalf("%s: end the transaction: %v", tc.name, err)
+		}
+		for rev, want := range tc.want {
+			if n := count(rev); n != want {
+				t.Errorf("%s: %d rows at %s, want %d", tc.name, n, rev, want)
+			}
+		}
+	}
+}
