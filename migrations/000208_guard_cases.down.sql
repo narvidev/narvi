@@ -1,0 +1,13 @@
+-- Reverses the guard_cases up. With the table goes every case recorded:
+-- the readout's record of which guard each host evaluated and refused, by
+-- pull request and head or by session. The guard_cases_* counters a
+-- collector already scraped stay where they were exported.
+--
+-- RUN IT WITH THE CONTROL PLANE SCALED TO ZERO, then deploy a binary without
+-- this version. Against live pods of a binary that carries it, every
+-- recording fails with SQLSTATE 42P01 until the older binary replaces the
+-- pod -- logged and never failing the host (internal/app/guardcount), but
+-- counting nothing; and a pod that restarts first applies this version
+-- again at boot. Guarded: IF EXISTS, so it also runs when the table is
+-- already gone. It takes locks on this table alone.
+DROP TABLE IF EXISTS guard_cases;

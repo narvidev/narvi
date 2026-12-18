@@ -442,6 +442,7 @@ func TestGitHubIntegration_SensitiveGlobDiff_RoutesDeep_PersistsThroughVerdict(t
 		nil,
 		platform.DefaultTimeouts(),
 		false,
+		nil,
 	))
 	verdictServer := httptest.NewServer(verdictMux)
 	t.Cleanup(verdictServer.Close)
