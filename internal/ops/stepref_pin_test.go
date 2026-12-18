@@ -74,7 +74,7 @@ var stepRefPins = []stepRefPin{
 	{"docs/DECISIONS.md", "316", "the session read names its creator (shipped)"},
 	{"docs/DECISIONS.md", "314", "the Session view's state panel, its header chip and Stop session (shipped)"},
 	{"docs/DECISIONS.md", "315", "the Summary reading, with the timeline one gesture away"},
-	{"docs/DECISIONS.md", "317", "the sessions list carries each session's activity"},
+	{"docs/DECISIONS.md", "317", "the sessions list carries each session's activity (shipped)"},
 	{"docs/DECISIONS.md", "318", "the sessions list drawn with each session's activity (shipped)"},
 	{"docs/DECISIONS.md", "319", "every row of the sessions list shows its session's activity"},
 	{"docs/DECISIONS.md", "107", "mode A: arch-decisions block, mode buffer, write hygiene"},
