@@ -226,11 +226,14 @@ func transfer(ctx context.Context, sup *supervisor.Supervisor, sender, receiver 
 		})
 	}
 	if waitErr := g.Wait(); waitErr != nil {
+		// Both at once, so stopping them takes one grace, not two.
+		var stops errgroup.Group
 		for _, proc := range []*supervisor.Process{senderProc, receiverProc} {
 			if _, exited := proc.Exited(); !exited {
-				_ = proc.Stop(ctx, stopGrace)
+				stops.Go(func() error { return proc.Stop(ctx, stopGrace) })
 			}
 		}
+		_ = stops.Wait()
 		return fmt.Errorf("gitdir: transfer did not complete within %s (fetch: %q, upload-pack: %q): %w", timeout, receiverErr.String(), senderErr.String(), waitErr)
 	}
 

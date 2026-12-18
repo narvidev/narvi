@@ -55,9 +55,12 @@ func heldStderrCommand(t *testing.T, l gitdirtest.Layout, name string) (path str
 	}
 }
 
+// The grace lies above the supervisor's bound on a credentialed process's
+// output (platform.Timeouts.ProcessOutputWaitDelay, 2s), as Validate
+// requires of the production values.
 const (
 	heldTimeout = 5 * time.Second
-	heldGrace   = time.Second
+	heldGrace   = 4 * time.Second
 )
 
 // TestRuntimeRun_ReturnsWhileADescendantHoldsStderr: the runtime's
