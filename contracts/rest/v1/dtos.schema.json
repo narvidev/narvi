@@ -1508,7 +1508,7 @@
             "fix_applied",
             "fix_recorded"
           ],
-          "description": "Matches internal/domain/reviewpost.FindingStatus exactly."
+          "description": "Matches internal/domain/reviewpost.FindingStatus exactly. An open enum (manifest.json's openEnums): a later status is added without a MAJOR, and a consumer shows a value it does not know as it arrives."
         },
         "rebuttalText": {
           "type": [
@@ -1975,7 +1975,8 @@
         "suggestedFix": { "type": ["string", "null"] },
         "status": {
           "type": "string",
-          "enum": ["open", "rebutted", "fix_pending", "fix_open", "fix_merged", "fix_applied", "fix_recorded"]
+          "enum": ["open", "rebutted", "fix_pending", "fix_open", "fix_merged", "fix_applied", "fix_recorded"],
+          "description": "The finding's stored lifecycle status (internal/domain/reviewpost.FindingStatus). An open enum (manifest.json's openEnums): a later status is added without a MAJOR, and a consumer shows a value it does not know as it arrives."
         },
         "rebuttalText": { "type": ["string", "null"] },
         "startLine": {
@@ -1996,8 +1997,8 @@
         },
         "standing": {
           "type": "string",
-          "enum": ["blocking", "could_not_read", "optional", "suggestion", "resolved"],
-          "description": "Technical plan 26.1: what this finding holds, as the server's one predicate decides it (the same answer the verdict's class, the decision inbox, the Merge click and the auto-merge worker read): 'blocking' holds the pull request for its author; 'could_not_read' holds it for a person; 'optional' (a low finding rated under the severity rubric and never rated higher) and 'suggestion' (a coverage finding rated low and never rated higher) hold nothing; 'resolved' is rebutted or a fix that reached the head. An open enum: a consumer shows a value it does not know as it arrives."
+          "enum": ["blocking", "could_not_read", "optional", "suggestion", "resolved", "dismissed"],
+          "description": "Technical plan 26.1: what this finding holds, as the server's one predicate decides it (the same answer the verdict's class, the decision inbox, the Merge click and the auto-merge worker read): 'blocking' holds the pull request for its author; 'could_not_read' holds it for a person; 'optional' (a low finding rated under the severity rubric and never rated higher) and 'suggestion' (a coverage finding rated low and never rated higher) hold nothing; 'resolved' is a fix that reached the head or is in flight; 'dismissed' is a finding a person rebutted (status 'rebutted'): in no count, as a resolved one, though nothing showed the defect gone. An open enum: a consumer shows a value it does not know as it arrives."
         },
         "couldNotRead": {
           "anyOf": [{ "$ref": "#/$defs/FindingCouldNotRead" }, { "type": "null" }],
@@ -2757,7 +2758,8 @@
             "fix_merged",
             "fix_applied",
             "fix_recorded"
-          ]
+          ],
+          "description": "A reviewpost.FindingStatus. An open enum (manifest.json's openEnums): a later status is added without a MAJOR, and a consumer shows a value it does not know as it arrives."
         },
         "count": {
           "type": "integer"
@@ -2783,7 +2785,8 @@
             "fix_merged",
             "fix_applied",
             "fix_recorded"
-          ]
+          ],
+          "description": "A reviewpost.FindingStatus. An open enum (manifest.json's openEnums): a later status is added without a MAJOR, and a consumer shows a value it does not know as it arrives."
         },
         "count": {
           "type": "integer"

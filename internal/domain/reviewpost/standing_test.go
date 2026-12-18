@@ -11,8 +11,9 @@ import (
 // every status crossed with its kind, whether it names what the
 // reviewer could not read, every severity, the rubric version of its latest
 // publication and whether a rubric-rated publication ever gave it medium or
-// high. The precedence is resolved, suggestion (a coverage finding rated
-// exactly low), could-not-read, optional, blocking.
+// high. The precedence is dismissed (a rebutted finding) or resolved (any
+// other status that no longer blocks merge), suggestion (a coverage finding
+// rated exactly low), could-not-read, optional, blocking.
 func TestStanding(t *testing.T) {
 	t.Parallel()
 
@@ -53,6 +54,8 @@ func TestStanding(t *testing.T) {
 							}
 							var want reviewpost.Standing
 							switch {
+							case st.status == reviewpost.FindingStatusRebutted:
+								want = reviewpost.StandingDismissed
 							case !st.open:
 								want = reviewpost.StandingResolved
 							case k.kind != nil && *k.kind == coverage && sev == review.RiskLevelLow && !sticky:
@@ -88,10 +91,14 @@ func TestStanding_Precedence(t *testing.T) {
 		f    reviewpost.StoredFinding
 		want reviewpost.Standing
 	}{
-		{"a rebutted coverage finding is resolved, not a suggestion",
-			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelLow}, Status: reviewpost.FindingStatusRebutted}, reviewpost.StandingResolved},
-		{"a rebutted finding naming what was not read is resolved",
-			reviewpost.StoredFinding{Finding: reviewpost.Finding{Severity: review.RiskLevelHigh, CouldNotRead: notRead}, Status: reviewpost.FindingStatusRebutted}, reviewpost.StandingResolved},
+		{"a rebutted coverage finding is dismissed, not a suggestion",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelLow}, Status: reviewpost.FindingStatusRebutted}, reviewpost.StandingDismissed},
+		{"a rebutted finding naming what was not read is dismissed",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{Severity: review.RiskLevelHigh, CouldNotRead: notRead}, Status: reviewpost.FindingStatusRebutted}, reviewpost.StandingDismissed},
+		{"a rebutted high finding is dismissed, whatever the sticky flag",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{Severity: review.RiskLevelHigh}, Status: reviewpost.FindingStatusRebutted, SeverityRubric: 2, RubricBlocking: true}, reviewpost.StandingDismissed},
+		{"an applied fix naming what was not read is resolved, never dismissed",
+			reviewpost.StoredFinding{Finding: reviewpost.Finding{Severity: review.RiskLevelHigh, CouldNotRead: notRead}, Status: reviewpost.FindingStatusFixApplied}, reviewpost.StandingResolved},
 		{"a low coverage finding naming what was not read is still a suggestion",
 			reviewpost.StoredFinding{Finding: reviewpost.Finding{SentinelKind: &coverage, Severity: review.RiskLevelLow, CouldNotRead: notRead}, Status: reviewpost.FindingStatusOpen}, reviewpost.StandingSuggestion},
 		{"a high coverage finding naming what was not read holds for a person",

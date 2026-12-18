@@ -156,9 +156,13 @@ ORDER BY first_seen_at ASC;
 -- name: MarkReviewFindingRebutted :one
 -- The rebuttal endpoint's own write (POST .../findings/{identityHash}/rebut,
 -- maintainer+ only, authz.ActionEditReviewVerdict) -- sets status,
--- rebuttal_text, rebutted_by, rebutted_at together, atomically.
+-- rebuttal_text, rebutted_by, rebutted_at and rebutted_head_sha together,
+-- atomically. rebutted_head_sha (§26.1) is the head of the pull
+-- request's latest verdict when the person rebutted it, NULL when it had
+-- none or the caller does not know it; every rebuttal rewrites it.
 UPDATE review_findings
-SET status = 'rebutted', rebuttal_text = $4, rebutted_by = $5, rebutted_at = now()
+SET status = 'rebutted', rebuttal_text = $4, rebutted_by = $5, rebutted_at = now(),
+    rebutted_head_sha = sqlc.narg('rebutted_head_sha')
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
 RETURNING *;
 

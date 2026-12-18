@@ -228,7 +228,7 @@ func TestUpsertReviewFinding_RestatedAfterFixLanded(t *testing.T) {
 		{"the sentinel fix claimed, not landed", pending, &restated, reviewpost.FindingStatusFixPending, head("sha-after-revert"), reviewpost.StandingResolved, 0, 0},
 		{"the sentinel fix pull request open, not landed", fixOpen, &restated, reviewpost.FindingStatusFixOpen, head("sha-after-revert"), reviewpost.StandingResolved, 0, 0},
 		{"recorded in shadow, never committed", recorded, &restated, reviewpost.FindingStatusFixRecorded, head("sha-after-revert"), reviewpost.StandingBlocking, 1, 0},
-		{"rebutted", rebutted, &restated, reviewpost.FindingStatusRebutted, head("sha-after-revert"), reviewpost.StandingResolved, 0, 0},
+		{"rebutted", rebutted, &restated, reviewpost.FindingStatusRebutted, head("sha-after-revert"), reviewpost.StandingDismissed, 0, 0},
 		{"never fixed", stayOpen, &restated, reviewpost.FindingStatusOpen, head("sha-after-revert"), reviewpost.StandingBlocking, 1, 0},
 		{"applied, a later verdict restating another finding only", applied, nil, reviewpost.FindingStatusFixApplied, head("sha-first"), reviewpost.StandingResolved, 1, 0},
 	} {

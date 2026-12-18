@@ -2606,7 +2606,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		// the SAME instances every other caller above already uses --
 		// ApplySuggestion decrypts the ACTING (authenticated) maintainer's
 		// own GitHub token, never the session creator's.
-		r.Post("/{sessionID}/review/findings/{identityHash}/rebut", httpapi.RebutReviewFinding(sessionStore, githubPRSessionStore, reviewFindingStore, auditLogStore))
+		r.Post("/{sessionID}/review/findings/{identityHash}/rebut", httpapi.RebutReviewFinding(sessionStore, githubPRSessionStore, reviewVerdictDeps, reviewFindingStore, auditLogStore))
 		r.Post("/{sessionID}/review/findings/{identityHash}/apply-suggestion", httpapi.ApplySuggestion(sessionStore, githubPRSessionStore, reviewFindingStore, identityStore, sourceControl, cfg.TokenEncryptionKey, cfg.Timeouts))
 		// review (§26.1's merge readout, §12.2 item 2) -- the code-review
 		// view's own read model, see httpapi/reviewreadout.go's own doc

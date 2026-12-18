@@ -10,6 +10,32 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.55.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §26.1): `dismissed` to `ReviewReadoutFinding.standing`
+  (already an open enum): a finding a person rebutted (status `rebutted`),
+  which `resolved` named until now. It is in no count, as a resolved finding
+  is, and the verdict's class, the decision inbox, the Merge click and the
+  auto-merge worker answer for it exactly as before; the server lists it
+  apart because nothing showed the defect gone. An enum value added to an
+  open enum: MINOR (row 11).
+- Changed (descriptions): `ReviewReadoutFinding.standing` names `dismissed`
+  and says `resolved` is a fix that reached the head or is in flight;
+  `ReviewFinding.status`, `ReviewReadoutFinding.status`,
+  `ReviewAnalyticsFindingStatusCount.status` and
+  `ReviewAnalyticsFindingSourceCount.status` say they are open. Row 35,
+  PATCH.
+
+### manifest.json
+
+- Changed: the four finding-status enums, `ReviewFinding.status`,
+  `ReviewReadoutFinding.status`, `ReviewAnalyticsFindingStatusCount.status`
+  and `ReviewAnalyticsFindingSourceCount.status`, join `openEnums`. No value
+  is added to them here: opening an enum and using the opening are two
+  different PRs, so a later finding status is added to them as a MINOR.
+
 ## [1.54.0]
 
 ### rest/v1/dtos.schema.json

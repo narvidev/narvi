@@ -41,6 +41,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
+	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/app/shadowscm"
 	"github.com/narvidev/narvi/internal/domain/authz"
 	"github.com/narvidev/narvi/internal/domain/reposource"
@@ -137,7 +138,14 @@ func toIntPtr(v *int32) *int {
 // user_id set to the authenticated caller -- unlike the sentinel-auto-fix
 // merge's own NULL-actor audit row, §17.5, this IS a human-attributed
 // action).
-func RebutReviewFinding(sessions *postgres.SessionStore, prSessions *postgres.GitHubPRSessionStore, reviewFindings *postgres.ReviewFindingStore, auditLog *postgres.AuditLogStore) http.HandlerFunc {
+//
+// The rebuttal records its head (§26.1): the head of the pull request's
+// latest verdict (appreviewverdict.GetLatest), the verdict whose findings
+// the person was shown, read from the store and never from the code host;
+// NULL when the pull request has no verdict. A failed read fails the
+// request (500) before anything is written: a rebuttal is never recorded
+// with a head nobody read.
+func RebutReviewFinding(sessions *postgres.SessionStore, prSessions *postgres.GitHubPRSessionStore, reviewVerdictDeps appreviewverdict.Deps, reviewFindings *postgres.ReviewFindingStore, auditLog *postgres.AuditLogStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sessionID, prSession, identityHash, ok := findingRouteContext(w, r, sessions, prSessions)
 		if !ok {
@@ -158,7 +166,18 @@ func RebutReviewFinding(sessions *postgres.SessionStore, prSessions *postgres.Gi
 			return
 		}
 
-		finding, err := reviewFindings.MarkRebutted(ctx, prSession.RepoFullName, prSession.PrNumber, identityHash, req.RebuttalText, actorUserID)
+		latest, hasLatest, err := appreviewverdict.GetLatest(ctx, reviewVerdictDeps, prSession.RepoFullName, prSession.PrNumber)
+		if err != nil {
+			logger.Error("httpapi: read the latest review verdict for a rebuttal failed", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		var rebuttedHead *string
+		if hasLatest && latest.HeadSHA != "" {
+			rebuttedHead = &latest.HeadSHA
+		}
+
+		finding, err := reviewFindings.MarkRebuttedAt(ctx, prSession.RepoFullName, prSession.PrNumber, identityHash, req.RebuttalText, actorUserID, rebuttedHead)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				writeError(w, http.StatusNotFound, "no finding with this identity hash on this pull request")

@@ -42,6 +42,11 @@ type OpenFindingTally struct {
 	// exactly like any other blocking finding (§26.5), and the inbox shows
 	// them apart from its findings count, so it never exceeds Blocking.
 	UnverifiedAdditions int
+	// Dismissed lists, by identity hash in the store's order, the rebutted
+	// findings (StandingDismissed). Nothing in Open or Blocking counts
+	// them, and the verdict's class never reads them; the comment says
+	// how many there are. nil when there are none.
+	Dismissed []string
 }
 
 // Blocking is the author's blocking count, whatever the severities: the
@@ -56,7 +61,8 @@ func (t OpenFindingTally) Blocking() int {
 // findings" (§26.1): every row counted by its standing (StoredFinding.
 // Standing, §26.1) and its severity -- a blocking finding in the
 // author's count, a finding resting on what the reviewer could not read
-// apart, and a suggestion, an optional finding or a resolved one nowhere.
+// apart, a suggestion, an optional finding or a resolved one nowhere, and
+// a dismissed one in no count but listed by identity (Dismissed).
 // A verdict's class reads it inside the verdict's own transaction, after
 // the verdict's findings are upserted (BuildFindingsView, from the verdict
 // endpoint), and the decision inbox and the merge path read it live
@@ -76,6 +82,8 @@ func TallyOpenFindings(rows []StoredFinding) OpenFindingTally {
 			}
 		case StandingCouldNotRead:
 			countSeverity(&t.Open.CouldNotRead.High, &t.Open.CouldNotRead.Medium, &t.Open.CouldNotRead.Low, r.Severity)
+		case StandingDismissed:
+			t.Dismissed = append(t.Dismissed, r.IdentityHash)
 		}
 	}
 	return t
@@ -104,10 +112,10 @@ type FindingsView struct {
 	// and positions anchored them, in payload order.
 	Reported []Finding
 	// NotCounted holds, by IdentityHash, the stored row of each reported
-	// finding outside the author's blocking count -- resolved (rebutted
-	// earlier, or a fix already reaching the head), a suggestion, optional,
-	// or resting on what the reviewer could not read -- so the comment can
-	// mark it with its standing.
+	// finding outside the author's blocking count -- dismissed (rebutted
+	// earlier), resolved (a fix already reaching the head), a suggestion,
+	// optional, or resting on what the reviewer could not read -- so the
+	// comment can mark it with its standing.
 	NotCounted map[string]StoredFinding
 	// CarriedOver is every stored finding that holds the pull request
 	// (blocking, or resting on what the reviewer could not read) that this
