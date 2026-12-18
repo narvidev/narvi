@@ -270,8 +270,9 @@ func TestDispatch_ProbeTurnNeedsAGenThatDeclaresModels(t *testing.T) {
 // declaring the efforts the probe kept, never every declared one, with an
 // explicit effort -- the turn's, or the default when it names none. A turn
 // naming an effort the probe removed is refused at the gate, naming the
-// effort and the one level the model serves (Step 272's effort arm), where
-// it was dispatched before for the sandbox to refuse.
+// effort and the one level the model serves (the dispatch gate's effort
+// arm, technical plan §29.8), where it was dispatched before for the
+// sandbox to refuse.
 func TestDispatch_ProbeSessionAfterItsProbePassedServesTheKeptEfforts(t *testing.T) {
 	for _, tc := range []struct {
 		name, effort, wantEffort string
