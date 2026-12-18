@@ -489,10 +489,12 @@ type CreateTurnOptions struct {
 	// CheckSessionRuntime (technical plan §45.3, docs/DECISIONS.md) refuses
 	// with 422, before anything is written, a turn its session's runtime
 	// cannot serve: plan_mode for a plan-mode turn, then the model the
-	// turn will run on through the intrinsic arms of agentruntime.
-	// CheckModel (turnRuntimeRefusal). Both are read as the turn would be
-	// stored: the plan mode after the plan follow-up promotion, and the
-	// model after the workflow step's own model replaces the caller's
+	// turn will run on, at its effort, through the intrinsic arms of
+	// agentruntime.CheckModel (turnRuntimeRefusal; on a closed catalogue
+	// an effort the model does not serve is refused, and one that passes
+	// is stored under the runtime's name). They are read as the turn would
+	// be stored: the plan mode after the plan follow-up promotion, and the
+	// model and effort after the workflow step's own replace the caller's
 	// (workflowengine.ResolveStepForNewTurn), so a caller's model that
 	// would never run is never what refuses the turn. The refusal returns
 	// before the insert, and the transaction's rollback undoes the step
@@ -1024,15 +1026,19 @@ func createTurnLocked(ctx context.Context, pool *pgxpool.Pool, sessions *postgre
 		epistemicCheckSessionKnown = true
 
 		// CheckSessionRuntime's refusal (its doc comment): on the plan
-		// mode and the model the turn will be stored with, before the
-		// insert below; returning rolls back the step attempt the
-		// resolution above may have created.
+		// mode, the model and the effort the turn will be stored with,
+		// before the insert below; returning rolls back the step attempt
+		// the resolution above may have created. A turn that passes
+		// stores its effort under the runtime's name (storedEffort).
 		if checkSessionRuntime {
-			modelField := "modelId"
+			modelField, effortField := "modelId", "effort"
 			if effectiveModelID != nil && (modelID == nil || *effectiveModelID != *modelID) {
 				modelField = "the workflow step's model"
 			}
-			msg, err := turnRuntimeRefusal(ctx, sessions.RuntimeOffer(), sessions.WithTx(tx).ModelFacts, agentruntime.Name(sessionRow.AgentRuntime), effectiveModelID, planMode, modelField)
+			if effectiveEffort != nil && (effort == nil || *effectiveEffort != *effort) {
+				effortField = "the workflow step's effort"
+			}
+			msg, stored, err := turnRuntimeRefusal(ctx, sessions.RuntimeOffer(), sessions.WithTx(tx).ModelFacts, agentruntime.Name(sessionRow.AgentRuntime), effectiveModelID, effectiveEffort, planMode, modelField, effortField)
 			if err != nil {
 				logger.Error("httpapi: read the turn's model facts failed", "error", err)
 				return sqlcgen.Turn{}, false, &CreateTurnError{Status: http.StatusInternalServerError, Message: "internal error"}
@@ -1040,6 +1046,7 @@ func createTurnLocked(ctx context.Context, pool *pgxpool.Pool, sessions *postgre
 			if msg != "" {
 				return sqlcgen.Turn{}, false, &CreateTurnError{Status: http.StatusUnprocessableEntity, Message: msg}
 			}
+			effectiveEffort = stored
 		}
 	}
 

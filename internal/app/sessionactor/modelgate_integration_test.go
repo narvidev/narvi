@@ -23,6 +23,7 @@ import (
 
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/providercredential"
@@ -98,9 +99,15 @@ func modelGateSession(ctx context.Context, t *testing.T, pool *pgxpool.Pool, run
 // head a review session's turns record.
 func modelGateTurn(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID, model string, attempt bool) sqlcgen.Turn {
 	t.Helper()
+	return modelGateTurnAt(ctx, t, pool, sessionID, model, nil, attempt)
+}
+
+// modelGateTurnAt is modelGateTurn naming effort (none when nil).
+func modelGateTurnAt(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID, model string, effort *string, attempt bool) sqlcgen.Turn {
+	t.Helper()
 	params := sqlcgen.CreateTurnParams{
 		SessionID: sessionID, Status: sqlcgen.TurnStatusPending, Prompt: strPtr("do the work"),
-		ReviewHeadSha: strPtr("c0ffee"), IsReviewAttempt: attempt,
+		ReviewHeadSha: strPtr("c0ffee"), IsReviewAttempt: attempt, Effort: effort,
 	}
 	if model != "" {
 		params.ModelID = &model
@@ -110,6 +117,46 @@ func modelGateTurn(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessio
 		t.Fatalf("create pending turn: %v", err)
 	}
 	return created
+}
+
+// gateEffortLevels is model's levels in pi's generated catalogue, read
+// from it rather than written here, so a pi bump moves them.
+func gateEffortLevels(t *testing.T, model string) []string {
+	t.Helper()
+	provider, id, _ := strings.Cut(model, "/")
+	m, ok := modelcatalog.PiModelOf(provider, id)
+	if !ok {
+		t.Fatalf("pi's catalogue does not list %s", model)
+	}
+	return m.Variants
+}
+
+// gateUnservedEffort is a level pi serves for some model but not model.
+func gateUnservedEffort(t *testing.T, model string) string {
+	t.Helper()
+	served := gateEffortLevels(t, model)
+	for _, p := range modelcatalog.PiCatalog().Providers {
+		for _, m := range p.Models {
+			for _, level := range m.Variants {
+				if !slices.Contains(served, level) {
+					return level
+				}
+			}
+		}
+	}
+	t.Fatalf("every level of pi's catalogue is one %s serves", model)
+	return ""
+}
+
+// gateEffortReason is the dispatch refusal of effort on model.
+func gateEffortReason(t *testing.T, model, effort string) string {
+	t.Helper()
+	shown := "`" + effort + "`"
+	if effort == "" {
+		shown = `""`
+	}
+	return "this session's runtime `pi` cannot run the model `" + model + "`: it does not serve the effort " + shown +
+		" (it serves " + strings.Join(gateEffortLevels(t, model), ", ") + ")"
 }
 
 // TestDispatchGate_ModelTheRuntimeCannotRun is the runtime choice's exit
@@ -129,6 +176,12 @@ func TestDispatchGate_ModelTheRuntimeCannotRun(t *testing.T) {
 		googleReason   = "this session's runtime `pi` cannot run the model `" + modelGateGoogle + "`: it does not run provider `google`"
 		oauthReason    = "this session's runtime `pi` cannot run the model `" + modelGateOpenAI + "`: the credential this session resolves for `openai` is `oauth`, and `pi` accepts only `api_key` for it"
 	)
+	// The effort arm: an effort the turn's model does not serve, the empty
+	// one included, refused at the gate as a model is (technical plan
+	// §45.3, docs/DECISIONS.md).
+	unserved := gateUnservedEffort(t, runtimeTestPiModel)
+	unservedReason := gateEffortReason(t, runtimeTestPiModel, unserved)
+	emptyReason := gateEffortReason(t, runtimeTestPiModel, "")
 	for _, tc := range []struct {
 		name string
 		// kind is "web" or "review"; workflow attaches A to a workflow
@@ -141,8 +194,10 @@ func TestDispatchGate_ModelTheRuntimeCannotRun(t *testing.T) {
 		// OAuth credential the session resolves.
 		linked bool
 		modelA string // "" names none
-		modelB string // "" for no turn B
-		want   string
+		// effortA is turn A's effort, none when nil.
+		effortA *string
+		modelB  string // "" for no turn B
+		want    string
 	}{
 		{name: "unlisted", kind: "web", piModel: runtimeTestPiModel, modelA: modelGateUnlisted, modelB: runtimeTestPiModel, want: unlistedReason},
 		{name: "undeclared_provider", kind: "web", piModel: runtimeTestPiModel, edit: piRunsNoGoogle, modelA: modelGateGoogle, modelB: runtimeTestPiModel, want: googleReason},
@@ -150,6 +205,11 @@ func TestDispatchGate_ModelTheRuntimeCannotRun(t *testing.T) {
 		{name: "pi_default_model", kind: "web", piModel: modelGateOpenAI, linked: true, modelB: runtimeTestPiModel, want: oauthReason},
 		{name: "review_attempt", kind: "review", piModel: runtimeTestPiModel, edit: piRunsReviews, modelA: modelGateUnlisted, modelB: runtimeTestPiModel, want: unlistedReason},
 		{name: "workflow_step", kind: "web", workflow: true, piModel: runtimeTestPiModel, modelA: modelGateUnlisted, want: unlistedReason},
+		{name: "unserved_effort", kind: "web", piModel: runtimeTestPiModel, modelA: runtimeTestPiModel, effortA: &unserved, modelB: runtimeTestPiModel, want: unservedReason},
+		{name: "unserved_effort_on_pi_default_model", kind: "web", piModel: runtimeTestPiModel, effortA: &unserved, modelB: runtimeTestPiModel, want: unservedReason},
+		{name: "empty_effort", kind: "web", piModel: runtimeTestPiModel, modelA: runtimeTestPiModel, effortA: strPtr(""), modelB: runtimeTestPiModel, want: emptyReason},
+		{name: "review_attempt_effort", kind: "review", piModel: runtimeTestPiModel, edit: piRunsReviews, modelA: runtimeTestPiModel, effortA: &unserved, modelB: runtimeTestPiModel, want: unservedReason},
+		{name: "workflow_step_effort", kind: "web", workflow: true, piModel: runtimeTestPiModel, modelA: runtimeTestPiModel, effortA: &unserved, want: unservedReason},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -159,7 +219,7 @@ func TestDispatchGate_ModelTheRuntimeCannotRun(t *testing.T) {
 				creator = createLinkedMember(ctx, t, pool, "model-gate-"+tc.name)
 			}
 			sessionID := modelGateSession(ctx, t, pool, agentruntime.Pi, tc.kind, creator)
-			turnA := modelGateTurn(ctx, t, pool, sessionID, tc.modelA, tc.kind == "review")
+			turnA := modelGateTurnAt(ctx, t, pool, sessionID, tc.modelA, tc.effortA, tc.kind == "review")
 			var turnB sqlcgen.Turn
 			if tc.modelB != "" {
 				turnB = modelGateTurn(ctx, t, pool, sessionID, tc.modelB, false)
@@ -284,8 +344,11 @@ func TestDispatchGate_OpenCodeUnchanged(t *testing.T) {
 		name   string
 		linked bool
 		model  string
+		effort *string
 	}{
 		{name: "a provider outside the three", model: "otherlab/large-1"},
+		{name: "an effort pi's catalogue lists for no model", model: runtimeTestPiModel, effort: strPtr("none")},
+		{name: "the empty effort", model: runtimeTestPiModel, effort: strPtr("")},
 		{name: "an oauth winner for its oauth provider", linked: true, model: modelGateOpenAI},
 		{name: "a model its catalogue does not list", model: modelGateUnlisted},
 		{name: "a model naming no provider", model: "big-pickle"},
@@ -299,7 +362,7 @@ func TestDispatchGate_OpenCodeUnchanged(t *testing.T) {
 				creator = createLinkedMember(ctx, t, pool, "opencode-unchanged")
 			}
 			sessionID := modelGateSession(ctx, t, pool, agentruntime.OpenCode, "web", creator)
-			created := modelGateTurn(ctx, t, pool, sessionID, tc.model, false)
+			created := modelGateTurnAt(ctx, t, pool, sessionID, tc.model, tc.effort, false)
 			rig := newRuntimeRigWithOffer(ctx, t, pool, sessionID, modelGateOffer(t, runtimeTestPiModel, nil))
 			settle(ctx, t, rig.actor)
 
@@ -309,6 +372,46 @@ func TestDispatchGate_OpenCodeUnchanged(t *testing.T) {
 			}
 			if got.Status != sqlcgen.TurnStatusProcessing {
 				t.Fatalf("turn %s, want processing: OpenCode runs it as before", got.Status)
+			}
+			waitUntil(t, 5*time.Second, func() bool { return rig.commander.callCount() >= 1 })
+			if n := rig.commander.callCount(); n != 1 {
+				t.Fatalf("prompts sent %d, want 1", n)
+			}
+		})
+	}
+}
+
+// TestDispatchGate_ServedEffortRunsAsBefore: on pi, a turn at an effort
+// its model serves, at OpenCode's `none` where the model serves `off`, and
+// at no effort, passes the gate and is dispatched as before: the effort
+// arm refuses only an effort the model does not serve.
+func TestDispatchGate_ServedEffortRunsAsBefore(t *testing.T) {
+	levels := gateEffortLevels(t, runtimeTestPiModel)
+	if !slices.Contains(levels, "off") {
+		t.Fatalf("%s serves no `off`: pick a model that does", runtimeTestPiModel)
+	}
+	for _, tc := range []struct {
+		name   string
+		effort *string
+	}{
+		{name: "a served level", effort: &levels[len(levels)-1]},
+		{name: "none where off is served", effort: strPtr("none")},
+		{name: "no effort"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			pool := newTestPool(t)
+			sessionID := modelGateSession(ctx, t, pool, agentruntime.Pi, "web", pgtype.UUID{})
+			created := modelGateTurnAt(ctx, t, pool, sessionID, runtimeTestPiModel, tc.effort, false)
+			rig := newRuntimeRigWithOffer(ctx, t, pool, sessionID, modelGateOffer(t, runtimeTestPiModel, nil))
+			settle(ctx, t, rig.actor)
+
+			got, err := narvipg.NewTurnStore(pool).Get(ctx, created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != sqlcgen.TurnStatusProcessing {
+				t.Fatalf("turn %s, want processing: the gate passes an effort its model serves", got.Status)
 			}
 			waitUntil(t, 5*time.Second, func() bool { return rig.commander.callCount() >= 1 })
 			if n := rig.commander.callCount(); n != 1 {
