@@ -886,6 +886,13 @@ func PostReviewVerdict(
 				// (both NULL when it names nothing).
 				CouldNotReadKind:      couldNotReadKindColumn(f.CouldNotRead),
 				CouldNotReadReference: couldNotReadReferenceColumn(f.CouldNotRead),
+				// §22.1.2's amendment: the head this publication was
+				// reviewed at, NULL when the attributed turn recorded
+				// none. The upsert returns a restated fix_applied or
+				// fix_merged finding to open, whatever this verdict's
+				// turn (queries/reviewfindings.sql), and this is the
+				// head that reopened it.
+				LastSeenHeadSha: nonEmptyColumn(verdictHeadSHA),
 			}); upsertErr != nil {
 				logger.Error("httpapi: review-verdict: upsert review finding failed", "error", upsertErr)
 				writeError(w, http.StatusInternalServerError, "internal error")
@@ -898,8 +905,9 @@ func PostReviewVerdict(
 		// transaction. Every review_findings row of the pull request is read
 		// back AFTER this verdict's findings were upserted above -- so a
 		// first verdict's new findings count, a re-reported one counts at
-		// its latest severity (the upsert's own rule) and a rebutted one
-		// does not, and every finding an earlier verdict reported that is
+		// its latest severity (the upsert's own rule), a rebutted one
+		// does not, a restated one whose fix had landed counts again (the
+		// upsert reopened it), and every finding an earlier verdict reported that is
 		// still open counts too, though a re-review was told not to
 		// re-report it. The tally is the one the decision inbox and the
 		// merge path read live (reviewpost.TallyOpenFindings), and it

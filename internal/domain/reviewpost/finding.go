@@ -92,12 +92,17 @@ const (
 	FindingStatusFixOpen FindingStatus = "fix_open"
 	// FindingStatusFixMerged is a finding whose sentinel-auto-fix fix PR
 	// has been merge-gated in (§17.4) -- fully remediated by the
-	// automation.
+	// automation. A verdict that restates it returns it to
+	// FindingStatusOpen (§22.1.2's amendment): the fix did not hold.
 	FindingStatusFixMerged FindingStatus = "fix_merged"
 	// FindingStatusFixApplied is a finding a maintainer+ remediated via the
 	// manual apply-suggestion endpoint (§12.2 item 2) -- the OTHER
 	// mutually-exclusive remediation path from FindingStatusFixPending/
-	// FixOpen/FixMerged above.
+	// FixOpen/FixMerged above. A verdict that restates it returns it to
+	// FindingStatusOpen (§22.1.2's amendment): the applied suggestion did
+	// not fix the defect, or was reverted or dropped by a force push.
+	// The upsert decides it, atomically with the stored status
+	// (UpsertReviewFinding, queries/reviewfindings.sql).
 	FindingStatusFixApplied FindingStatus = "fix_applied"
 	// FindingStatusFixRecorded is a finding whose SuggestedFix was
 	// submitted through the manual apply-suggestion endpoint on a
@@ -178,7 +183,9 @@ func (s FindingStatus) BlocksMerge() bool {
 		// Rebutted (a maintainer answered it), fix_pending/fix_open/
 		// fix_merged/fix_applied (remediation is owned by another path,
 		// and really did reach the head). Each has an explicit
-		// resolution.
+		// resolution. A verdict restating a fix_merged or fix_applied
+		// finding stores it open again, so it blocks through the case
+		// above, never through this one.
 		return false
 	}
 }

@@ -7,14 +7,44 @@
 -- (internal/adapters/inbound/httpapi/reviewverdict.go) -- idempotent
 -- create-or-update keyed on (repo_full_name, pr_number, identity_hash),
 -- mirroring repo_settings'/github_pr_sessions' own established "INSERT
--- ... ON CONFLICT" idiom. Critically, ONLY last_seen_head_sha/last_seen_at
--- (and the latest-publication and live_seen_at columns below) are
--- overwritten on a re-report of the SAME identity -- status,
--- rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, and
--- fix_pr_number are all PRESERVED (never reset back to 'open'/NULL),
--- which is exactly what makes a finding re-reported on a LATER commit
--- still read as "already rebutted"/"already fix_open" rather than
--- silently reverting to looking brand new.
+-- ... ON CONFLICT" idiom. A re-report of the SAME identity overwrites
+-- last_seen_at, last_seen_head_sha and the latest-publication columns
+-- below, and ORs in live_seen_at and rubric_blocking. rebuttal_text,
+-- rebutted_by, rebutted_at, fix_child_session_id and fix_pr_number are
+-- always PRESERVED, and so is status, with one exception below: a finding
+-- re-reported on a LATER commit still reads as "already rebutted" or
+-- "already fix_open" rather than silently reverting to looking brand new.
+--
+-- The exception (§22.1.2's amendment, migrations/000206): a re-report of a
+-- finding whose status is fix_applied (apply-suggestion committed its
+-- suggested fix) or fix_merged (the sentinel fix merged) returns it to
+-- 'open'. Both claim a fix that reached the head, and the verdict that
+-- restates the finding says the defect is still there: the applied
+-- suggestion did not fix it, or the fix was reverted or dropped by a force
+-- push. Kept, those statuses would never block again (FindingStatus.
+-- BlocksMerge). Every verdict that restates the finding reopens it,
+-- whatever its turn: the endpoint cannot tell a whole re-review from a
+-- narrowed one yet (a follow-up mention's turn is never a review attempt,
+-- whether it asks for a whole review or a part), and reading the unknown
+-- as narrowed would leave a reverted fix non-blocking; a shadow verdict's
+-- findings count like a live one's. fix_pending and fix_open are kept:
+-- their fix has not landed. fix_recorded is kept: it already blocks, and
+-- its suggested fix was recorded, never committed. A verdict that does not
+-- restate a finding writes nothing to its row, so silence reopens nothing.
+-- A late write for the fix that preceded the reopen leaves the reopened
+-- row as is: MarkReviewFindingFixOpen and
+-- MarkReviewFindingsFixMergedByFixSession are guarded on the status they
+-- move from, which an open row is not. MarkReviewFindingFixApplied is
+-- unguarded, but apply-suggestion writes it only once its own commit of
+-- the suggestion landed, on the file as it read it after finding the row
+-- open (the contents API refuses a commit on a file changed since), so
+-- after a reopen it records a new application, never the old one.
+--
+-- last_seen_head_sha (migrations/000206) is the head the publishing
+-- verdict's attributed turn was reviewed at, NULL when that turn recorded
+-- none: it follows the latest publication like severity, NULL included,
+-- so it is the head that reopened a finding and, in general, the head
+-- where the finding was last raised.
 --
 -- reported_source/addition_check (§26.6's amendment, migrations/
 -- 000154_review_findings_source.up.sql) describe the finding's LATEST
@@ -29,8 +59,7 @@
 -- open finding at its stored severity (reviewpost.TallyOpenFindings, read
 -- right after these upserts in the same transaction), so a finding
 -- re-reported at another severity counts at the one the verdict's own
--- appendix shows. Status is still preserved, so this never reopens or
--- resolves anything.
+-- appendix shows. Severity alone never reopens or resolves anything.
 --
 -- live_seen_at (§30.8, migrations/000188) records that a verdict that was
 -- not suppressed in shadow published this finding: set when live_reported
@@ -54,15 +83,19 @@ INSERT INTO review_findings (
     file_path, line, description, suggested_fix,
     reported_source, addition_check, live_seen_at,
     severity_rubric, rubric_blocking,
-    could_not_read_kind, could_not_read_reference
+    could_not_read_kind, could_not_read_reference,
+    last_seen_head_sha
 )
 VALUES ($1, $2, $3, sqlc.narg('sentinel_kind'), $4, $5, sqlc.narg('line'), $6, sqlc.narg('suggested_fix'),
     sqlc.narg('reported_source'), sqlc.narg('addition_check'),
     CASE WHEN sqlc.arg('live_reported')::bool THEN now() END,
     sqlc.arg('severity_rubric'), sqlc.arg('rubric_blocking'),
-    sqlc.narg('could_not_read_kind'), sqlc.narg('could_not_read_reference'))
+    sqlc.narg('could_not_read_kind'), sqlc.narg('could_not_read_reference'),
+    sqlc.narg('last_seen_head_sha'))
 ON CONFLICT (repo_full_name, pr_number, identity_hash)
 DO UPDATE SET last_seen_at = now(),
+    status = CASE WHEN review_findings.status IN ('fix_applied', 'fix_merged') THEN 'open' ELSE review_findings.status END,
+    last_seen_head_sha = EXCLUDED.last_seen_head_sha,
     severity = EXCLUDED.severity,
     reported_source = EXCLUDED.reported_source,
     addition_check = EXCLUDED.addition_check,
