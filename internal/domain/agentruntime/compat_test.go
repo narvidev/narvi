@@ -1,6 +1,7 @@
 package agentruntime
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -24,6 +25,10 @@ func TestCheckModel(t *testing.T) {
 	// closed has neither open providers nor a closed catalogue.
 	closed := Capabilities{Providers: apiKeyOnly()}
 	oauth, apiKey := providercredential.KindOAuth, providercredential.KindAPIKey
+	str := func(s string) *string { return &s }
+	// haikuLevels stands for a model's levels as the resolver reads them:
+	// this package reads no catalogue.
+	haikuLevels := []string{"off", "minimal", "low", "medium", "high"}
 	tests := []struct {
 		name   string
 		have   Capabilities
@@ -32,6 +37,8 @@ func TestCheckModel(t *testing.T) {
 		wantPr providercredential.Provider
 		// wantInactive is a RefusalModelInactive's Inactive.
 		wantInactive string
+		// wantEffort is a RefusalEffortNotServed's effort.
+		wantEffort string
 	}{
 		{name: "empty model on pi", have: pi, facts: ModelFacts{}},
 		{name: "empty model on opencode", have: openCode, facts: ModelFacts{}},
@@ -62,6 +69,23 @@ func TestCheckModel(t *testing.T) {
 		{name: "added and active on an undeclared provider", have: anthropicOnly(), facts: ModelFacts{Model: "google/gemini-next", Added: &AddedFacts{Active: true}}, want: RefusalProviderNotRun, wantPr: providercredential.ProviderGoogle},
 		{name: "added and inactive, listed anyway", have: pi, facts: ModelFacts{Model: "anthropic/claude-haiku-4-5", Listed: true, ResolvedKind: apiKey, Added: &AddedFacts{Inactive: "retired"}}},
 		{name: "added and inactive on an open catalogue", have: openCode, facts: ModelFacts{Model: "anthropic/claude-next-1", Listed: true, Added: &AddedFacts{Inactive: "retired"}}},
+		// The effort arm (ResolveEffort over Levels), closed catalogues
+		// only, after every model arm.
+		{name: "a served effort on pi", have: pi, facts: ModelFacts{Model: "anthropic/claude-haiku-4-5", Listed: true, ResolvedKind: apiKey, Effort: str("high"), Levels: haikuLevels}},
+		{name: "no effort on pi", have: pi, facts: ModelFacts{Model: "anthropic/claude-haiku-4-5", Listed: true, Levels: haikuLevels}},
+		{name: "none translated where off is served", have: pi, facts: ModelFacts{Model: "anthropic/claude-haiku-4-5", Listed: true, Effort: str("none"), Levels: haikuLevels}},
+		{name: "an unserved effort on pi", have: pi, facts: ModelFacts{Model: "anthropic/claude-haiku-4-5", Listed: true, ResolvedKind: apiKey, Effort: str("max"), Levels: haikuLevels}, want: RefusalEffortNotServed, wantPr: providercredential.ProviderAnthropic, wantEffort: "max"},
+		{name: "the empty effort on pi", have: pi, facts: ModelFacts{Model: "anthropic/claude-haiku-4-5", Listed: true, Effort: str(""), Levels: haikuLevels}, want: RefusalEffortNotServed, wantPr: providercredential.ProviderAnthropic, wantEffort: ""},
+		{name: "none where off is not served", have: pi, facts: ModelFacts{Model: "anthropic/claude-next-1", Listed: true, Effort: str("none"), Levels: []string{"low", "high"}}, want: RefusalEffortNotServed, wantPr: providercredential.ProviderAnthropic, wantEffort: "none"},
+		{name: "an added model's kept efforts", have: pi, facts: ModelFacts{Model: "anthropic/claude-next-1", Effort: str("high"), Levels: []string{"low", "high"}, Added: &AddedFacts{Active: true}}},
+		{name: "an effort an added model's probe did not keep", have: pi, facts: ModelFacts{Model: "anthropic/claude-next-1", Effort: str("medium"), Levels: []string{"low", "high"}, Added: &AddedFacts{Active: true}}, want: RefusalEffortNotServed, wantPr: providercredential.ProviderAnthropic, wantEffort: "medium"},
+		{name: "any effort on an open catalogue", have: openCode, facts: ModelFacts{Model: "anthropic/claude-haiku-4-5", Listed: true, Effort: str("turbo")}},
+		{name: "any effort, no model known", have: pi, facts: ModelFacts{Effort: str("turbo")}},
+		// A model refusal wins over an effort refusal.
+		{name: "unlisted at an unserved effort", have: pi, facts: ModelFacts{Model: "anthropic/claude-nonexistent-9", Effort: str("turbo")}, want: RefusalNotInCatalogue, wantPr: providercredential.ProviderAnthropic},
+		{name: "inactive at an unserved effort", have: pi, facts: ModelFacts{Model: "anthropic/claude-next-1", Effort: str("turbo"), Added: &AddedFacts{Inactive: "probe_failed"}}, want: RefusalModelInactive, wantPr: providercredential.ProviderAnthropic, wantInactive: "probe_failed"},
+		{name: "undeclared provider at an unserved effort", have: anthropicOnly(), facts: ModelFacts{Model: "google/gemini-2.5-pro", Listed: true, Effort: str("turbo")}, want: RefusalProviderNotRun, wantPr: providercredential.ProviderGoogle},
+		{name: "oauth at an unserved effort", have: pi, facts: ModelFacts{Model: "openai/gpt-5.4", Listed: true, ResolvedKind: oauth, Effort: str("turbo"), Levels: []string{"low"}}, want: RefusalCredentialKind, wantPr: providercredential.ProviderOpenAI},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -88,6 +112,15 @@ func TestCheckModel(t *testing.T) {
 			}
 			if got.Inactive != tc.wantInactive {
 				t.Errorf("refusal names why inactive %q, want %q", got.Inactive, tc.wantInactive)
+			}
+			if tc.want != RefusalEffortNotServed {
+				if got.Effort != nil {
+					t.Errorf("a %s refusal names the effort %+v, want none", got.Reason, *got.Effort)
+				}
+				return
+			}
+			if got.Effort == nil || got.Effort.Effort != tc.wantEffort || got.Effort.Model != tc.facts.Model || !slices.Equal(got.Effort.Levels, tc.facts.Levels) {
+				t.Errorf("effort refusal %+v, want effort %q, model %q, levels %v", got.Effort, tc.wantEffort, tc.facts.Model, tc.facts.Levels)
 			}
 		})
 	}
@@ -171,6 +204,23 @@ func TestRuntimeModelMessage(t *testing.T) {
 			name: "credential kind, two accepted", runtime: OpenCode, have: twoKinds,
 			refusal: ModelRefusal{Reason: RefusalCredentialKind, Model: "openai/gpt-5.4", Provider: providercredential.ProviderOpenAI, Kind: providercredential.KindOAuth},
 			want:    "this session's runtime `opencode` cannot run the model `openai/gpt-5.4`: the credential this session resolves for `openai` is `oauth`, and `opencode` accepts only `api_key` or `token` for it",
+		},
+		{
+			name: "effort not served", runtime: Pi, have: pi,
+			refusal: ModelRefusal{Reason: RefusalEffortNotServed, Model: "anthropic/claude-haiku-4-5", Provider: providercredential.ProviderAnthropic,
+				Effort: &EffortRefusal{Effort: "max", Model: "anthropic/claude-haiku-4-5", Levels: []string{"off", "minimal", "low", "medium", "high"}}},
+			want: "this session's runtime `pi` cannot run the model `anthropic/claude-haiku-4-5`: it does not serve the effort `max` (it serves off, minimal, low, medium, high)",
+		},
+		{
+			name: "the empty effort", runtime: Pi, have: pi,
+			refusal: ModelRefusal{Reason: RefusalEffortNotServed, Model: "anthropic/claude-haiku-4-5", Provider: providercredential.ProviderAnthropic,
+				Effort: &EffortRefusal{Model: "anthropic/claude-haiku-4-5", Levels: []string{"off", "high"}}},
+			want: "this session's runtime `pi` cannot run the model `anthropic/claude-haiku-4-5`: it does not serve the effort \"\" (it serves off, high)",
+		},
+		{
+			name: "effort not served, nothing named", runtime: Pi, have: pi,
+			refusal: ModelRefusal{Reason: RefusalEffortNotServed, Model: "anthropic/claude-haiku-4-5"},
+			want:    "this session's runtime `pi` cannot run the model `anthropic/claude-haiku-4-5`: it does not serve the effort asked for",
 		},
 		{name: "no refusal", runtime: Pi, have: pi, refusal: ModelRefusal{}, want: ""},
 	} {

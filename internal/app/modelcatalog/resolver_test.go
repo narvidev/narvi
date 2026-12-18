@@ -53,6 +53,8 @@ func TestResolver(t *testing.T) {
 	t.Parallel()
 	const pin = "1.8.0"
 	listed := firstPiModel(t)
+	listedProvider, listedID, _ := strings.Cut(listed, "/")
+	generated, _ := PiModelOf(listedProvider, listedID)
 	for _, tc := range []struct {
 		name        string
 		runtime     agentruntime.Name
@@ -61,9 +63,12 @@ func TestResolver(t *testing.T) {
 		wantListed  bool
 		wantAdded   *agentruntime.AddedFacts
 		wantEfforts []string
-		wantReads   []string
+		// wantLevels are Facts.Levels: the one source of the levels the
+		// effort check and the router read.
+		wantLevels []string
+		wantReads  []string
 	}{
-		{name: "a generated model reads no added row", runtime: agentruntime.Pi, model: listed, wantListed: true,
+		{name: "a generated model reads no added row", runtime: agentruntime.Pi, model: listed, wantListed: true, wantLevels: generated.Variants,
 			rows: map[string]addedmodel.Stored{listed: storedNext(passed(pin, "medium"))}},
 		{name: "no model reads nothing", runtime: agentruntime.Pi, model: ""},
 		{name: "OpenCode reads nothing", runtime: agentruntime.OpenCode, model: "anthropic/claude-next-1", wantListed: true,
@@ -72,7 +77,7 @@ func TestResolver(t *testing.T) {
 		{name: "unlisted with no row", runtime: agentruntime.Pi, model: "anthropic/claude-other-9", wantReads: []string{"anthropic/claude-other-9"}},
 		{name: "active at this pin", runtime: agentruntime.Pi, model: "anthropic/claude-next-1",
 			rows:      map[string]addedmodel.Stored{"anthropic/claude-next-1": storedNext(passed(pin, "high", "medium", "low"))},
-			wantAdded: &agentruntime.AddedFacts{Active: true}, wantEfforts: []string{"low", "medium", "high"}, wantReads: []string{"anthropic/claude-next-1"}},
+			wantAdded: &agentruntime.AddedFacts{Active: true}, wantEfforts: []string{"low", "medium", "high"}, wantLevels: []string{"low", "medium", "high"}, wantReads: []string{"anthropic/claude-next-1"}},
 		{name: "passed at another pin only: runtime changed", runtime: agentruntime.Pi, model: "anthropic/claude-next-1",
 			rows:      map[string]addedmodel.Stored{"anthropic/claude-next-1": storedNext(passed("1.7.0", "medium"))},
 			wantAdded: &agentruntime.AddedFacts{Inactive: string(addedmodel.ReasonRuntimeChanged)}, wantReads: []string{"anthropic/claude-next-1"}},
@@ -98,6 +103,9 @@ func TestResolver(t *testing.T) {
 			}
 			if !slices.Equal(res.Efforts, tc.wantEfforts) {
 				t.Errorf("efforts %v, want %v", res.Efforts, tc.wantEfforts)
+			}
+			if !slices.Equal(res.Facts.Levels, tc.wantLevels) || (tc.wantLevels == nil) != (res.Facts.Levels == nil) {
+				t.Errorf("levels %v, want %v", res.Facts.Levels, tc.wantLevels)
 			}
 			if !slices.Equal(rows.reads, tc.wantReads) {
 				t.Errorf("reads %v, want %v", rows.reads, tc.wantReads)
