@@ -92,6 +92,11 @@ var deploySecretExtraVars = []string{
 	"NARVI_OIDC_ISSUER",
 	"NARVI_OIDC_CLIENT_ID",
 	"NARVI_OIDC_CLIENT_SECRET",
+	// The trace key (technical plan §52.3): unconditionally optional, never
+	// the subject of a MissingRequiredEnvError, so no probe finds it. Added
+	// by hand so a deployment sees where to set it: without it, a step's
+	// manifest keeps no digest of content.
+	"NARVI_TRACE_KEY",
 }
 
 // probeValuesByVar supplies a syntactically-valid placeholder for the

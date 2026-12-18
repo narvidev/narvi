@@ -313,6 +313,23 @@ it.
 {"name": "List a session's turns, with the model and runtime each ran on", "route": "GET /api/sessions/{sessionID}/turns"}
 ```
 
+A turn's model steps, each with its manifest: the units its request held
+when the model was called (Narvi's and pi's own text, the tool
+declarations, skills, instruction files, ADRs, files read, tool results),
+each by kind, origin and version, and the decision the step took, its tool
+calls normalised to a class and a target. No text is kept: a path is shown
+as written, a file by its git id, and a command line, an edit or a tool's
+result only as an HMAC under the deployment's `NARVI_TRACE_KEY` (or not at
+all when it is unset, `keyed: false`). Presence comes as each step's delta,
+the units that entered and left, with `complete` saying whether the step's
+listing can be rebuilt from its lane. Only a pi turn records steps; a turn
+on OpenCode has none. Readable by whoever may read the session; at most
+1000 steps, the first, with `truncated` set when later ones are left out.
+
+```json narvi-command
+{"name": "List a turn's steps, with what each step's context held and the decision it took", "route": "GET /api/sessions/{sessionID}/turns/{turnID}/steps"}
+```
+
 ```json narvi-command
 {"name": "Mint a live-session WebSocket token", "route": "POST /api/sessions/{sessionID}/ws-token"}
 ```

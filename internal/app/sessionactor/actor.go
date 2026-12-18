@@ -20,6 +20,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/repoaccess"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
+	"github.com/narvidev/narvi/internal/domain/decisiontrace"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -118,6 +119,10 @@ type Actor struct {
 	// comments (runtimegate.go, modelgate.go).
 	runtimeOffer           agentruntime.Offer
 	openCodeRuntimeVersion string
+
+	// traceKeyer -- see RegistryOptions.TraceKeyer's own doc comment
+	// (stepmanifest.go).
+	traceKeyer *decisiontrace.Keyer
 
 	// diffFetcher is §14.4's ("handoff-readiness sentinel", §14.4) own
 	// addition -- see Registry's own identical field doc comment

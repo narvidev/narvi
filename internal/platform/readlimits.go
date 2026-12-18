@@ -25,3 +25,16 @@ package platform
 // timeline ever mounts more: one read per refresh is what keeps the
 // timeline at one request.
 const MaxTurnsListed = 500
+
+// MaxTurnStepsListed is the most step manifests GET
+// /api/sessions/{sessionID}/turns/{turnID}/steps returns for one turn
+// (technical plan §52.3): the first this many, in lane and step order, with
+// the response's truncated set when the turn has more. The first and not
+// the last, because a step's listing is folded from its lane's rebased
+// step and every delta after it: dropping the start would leave the rest
+// incomplete. A count, not a size: a delta step is about a kilobyte of
+// JSON (the units that entered, the decision's actions); a rebased step
+// lists its whole context, and a lane rebases at its start and at each
+// compaction. A turn's model steps are bounded long before this by its
+// spend cap and its deadline (§40.1, §5.4).
+const MaxTurnStepsListed = 1000
