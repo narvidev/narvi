@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/narvidev/narvi/internal/sandboxagent/boot"
-	"github.com/narvidev/narvi/internal/sandboxagent/twouid"
+	"github.com/narvidev/narvi/internal/sandboxagent/gitdir/gitdirtest"
 )
 
 // lchownUID reports the on-disk owner of path via os.Lstat's own
@@ -71,10 +71,10 @@ func TestChownWorkspaceForRuntime_SelfUID_DoesNotError(t *testing.T) {
 // Needs: Linux, running as root -- an unprivileged caller cannot chown
 // ANY path to a uid other than its own current one at all (POSIX:
 // CAP_CHOWN required), so this property is undemonstrable without that
-// privilege. twouid.Require gates it, so CI's two-user step runs it and
-// fails rather than skips it there.
+// privilege. gitdirtest.Require gates it, so CI's two-uid step runs it
+// and fails rather than skips it there.
 func TestTwoUID_ChownWorkspaceForRuntime_ActuallyChangesOwnership(t *testing.T) {
-	runtimeID := twouid.Require(t)
+	runtimeID := gitdirtest.Require(t)
 
 	root := t.TempDir()
 	nested := filepath.Join(root, "repo1", "src", "pkg")

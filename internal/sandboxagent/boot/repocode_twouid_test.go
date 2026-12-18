@@ -14,36 +14,34 @@ import (
 
 	"github.com/narvidev/narvi/internal/domain/sandboxboot"
 	"github.com/narvidev/narvi/internal/sandboxagent/boot"
+	"github.com/narvidev/narvi/internal/sandboxagent/gitdir/gitdirtest"
 	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
-	"github.com/narvidev/narvi/internal/sandboxagent/twouid"
 )
 
 // The tests in this file need two users -- this process as root, as
 // sandbox-agent runs in production, and the agent runtime as another
-// uid -- and run in CI's two-user step (`make test-two-uid`). Elsewhere
+// uid -- and run in CI's two-uid step (`make test-two-uids`). Elsewhere
 // they skip.
 
 // twoUIDBoot is the layout a two-user boot runs in: a workspace both
 // users can enter, holding root-owned repositories as a clone leaves
 // them, and a home the runtime owns.
 type twoUIDBoot struct {
-	runtime      twouid.Identity
+	runtime      gitdirtest.Identity
+	layout       gitdirtest.Layout
 	workspaceDir string
 	identity     boot.RepoCodeIdentity
 }
 
 func newTwoUIDBoot(t *testing.T) twoUIDBoot {
 	t.Helper()
-	runtime := twouid.Require(t)
-	home := filepath.Join(twouid.Dir(t), "home")
-	if err := os.Mkdir(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	runtime.Give(t, home)
+	runtime := gitdirtest.Require(t)
+	layout := gitdirtest.NewLayout(t, runtime)
 	return twoUIDBoot{
 		runtime:      runtime,
-		workspaceDir: twouid.Dir(t),
-		identity:     boot.RepoCodeIdentity{Credential: runtime.Credential(), Home: home},
+		layout:       layout,
+		workspaceDir: layout.Dir(t, "boot-workspace"),
+		identity:     boot.RepoCodeIdentity{Credential: runtime.Credential(), Home: layout.Home},
 	}
 }
 
@@ -120,8 +118,8 @@ func readProbe(t *testing.T, results string) map[string]string {
 // this machine.
 func TestTwoUID_AHookReachesNothingOnlyRootMay(t *testing.T) {
 	b := newTwoUIDBoot(t)
-	private := twouid.Dir(t)
-	secretFile := filepath.Join(twouid.Dir(t), "credential")
+	private := b.layout.Dir(t, "private")
+	secretFile := filepath.Join(b.layout.Dir(t, "secret"), "credential")
 	if err := os.WriteFile(secretFile, []byte("root only"), 0o640); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +131,7 @@ func TestTwoUID_AHookReachesNothingOnlyRootMay(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	results := filepath.Join(twouid.Dir(t), "results")
+	results := filepath.Join(b.layout.Dir(t, "results"), "results")
 	repoDir := filepath.Join(b.workspaceDir, "repo")
 	writeScript(t, filepath.Join(repoDir, "start.sh"), probeScript(secretFile, private, results))
 
@@ -162,7 +160,7 @@ func TestTwoUID_AHookReachesNothingOnlyRootMay(t *testing.T) {
 		if err := os.WriteFile(results, nil, 0o666); err != nil {
 			t.Fatal(err)
 		}
-		b.runtime.Give(t, results)
+		gitdirtest.Chown(t, results, b.runtime)
 		cell := hookCell{mode: sandboxboot.BootModeSnapshotRestore}
 		if err := bootCell(t, b.workspaceDir, cell, b.identity, b.chown); err != nil {
 			t.Fatalf("RunBoot = %v, want nil", err)
@@ -234,7 +232,7 @@ func TestTwoUID_AnImageBuildsCacheDirsBecomeTheRuntimes(t *testing.T) {
 	if err := os.WriteFile(mounted, []byte("published"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	outside := twouid.Dir(t)
+	outside := b.layout.Outside
 	if err := os.Symlink(outside, filepath.Join(home, ".cache")); err != nil {
 		t.Fatal(err)
 	}

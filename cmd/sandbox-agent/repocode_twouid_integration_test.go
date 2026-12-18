@@ -14,9 +14,9 @@ import (
 	"github.com/narvidev/narvi/internal/platform"
 	"github.com/narvidev/narvi/internal/sandboxagent/boot"
 	"github.com/narvidev/narvi/internal/sandboxagent/gitdir"
+	"github.com/narvidev/narvi/internal/sandboxagent/gitdir/gitdirtest"
 	"github.com/narvidev/narvi/internal/sandboxagent/services"
 	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
-	"github.com/narvidev/narvi/internal/sandboxagent/twouid"
 )
 
 // TestTwoUID_ABootRunsTheRepositorysHooksAsTheRuntime: a fresh boot, through
@@ -24,13 +24,13 @@ import (
 // RuntimeUID and RuntimeGID -- the path production takes -- runs the
 // repository's setup.sh and start.sh with the runtime's uid, the runtime's
 // gid as their only group, and the runtime's home as HOME. Runs in CI's
-// two-user step (`make test-two-uid`), as root, with the runtime played by
+// two-uid step (`make test-two-uids`), as root, with the runtime played by
 // another uid.
 func TestTwoUID_ABootRunsTheRepositorysHooksAsTheRuntime(t *testing.T) {
-	runtimeID := twouid.Require(t)
+	runtimeID := gitdirtest.Require(t)
 	t.Setenv("GIT_SSL_NO_VERIFY", "true")
 
-	base := twouid.Dir(t)
+	base := gitdirtest.NewLayout(t, runtimeID).Dir(t, "boot")
 	workspaceDir := filepath.Join(base, "workspace")
 	if err := os.Mkdir(workspaceDir, 0o755); err != nil {
 		t.Fatal(err)
