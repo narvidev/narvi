@@ -123,6 +123,9 @@ func resolveCredentials(cfg Config) (aws.CredentialsProvider, error) {
 // "distinct from any transient failure". Any other failure is a typed
 // *ports.BlobStoreError classified by HTTP status class.
 func (s *Store) Stat(ctx context.Context, key ports.BlobKey) (ports.BlobInfo, error) {
+	if key == "" {
+		return ports.BlobInfo{}, emptyKeyError(ports.BlobOpStat)
+	}
 	ctx, cancel := context.WithTimeout(ctx, s.httpTimeout)
 	defer cancel()
 
@@ -155,6 +158,9 @@ func (s *Store) Stat(ctx context.Context, key ports.BlobKey) (ports.BlobInfo, er
 // blob_delete outbox entry must never itself become the reason a
 // delivery fails.
 func (s *Store) Delete(ctx context.Context, key ports.BlobKey) error {
+	if key == "" {
+		return emptyKeyError(ports.BlobOpDelete)
+	}
 	ctx, cancel := context.WithTimeout(ctx, s.httpTimeout)
 	defer cancel()
 

@@ -360,6 +360,42 @@ func TestPiDefaultLevel(t *testing.T) {
 	}
 }
 
+// TestPiModelOf: the generated catalogue's own entry, its price nil when
+// it is unpriced, nothing for a model it does not list, and a copy.
+func TestPiModelOf(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, provider, id string
+		wantOK, wantPriced bool
+	}{
+		{"a priced model", "anthropic", "claude-fable-5", true, true},
+		{"an unpriced model", "google", "gemma-4-26b-a4b-it", true, false},
+		{"an unlisted model", "openai", "no-such-model", false, false},
+		{"a model under another provider", "google", "gpt-5.4", false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := PiModelOf(tt.provider, tt.id)
+			if ok != tt.wantOK || (got.Cost != nil) != tt.wantPriced {
+				t.Fatalf("PiModelOf(%q, %q) = %+v, %v; want ok %v, priced %v", tt.provider, tt.id, got, ok, tt.wantOK, tt.wantPriced)
+			}
+			if ok && (got.ID != tt.id || len(got.Variants) == 0) {
+				t.Fatalf("PiModelOf(%q, %q) = %+v, want its own entry with its levels", tt.provider, tt.id, got)
+			}
+		})
+	}
+
+	first, _ := PiModelOf("anthropic", "claude-fable-5")
+	first.Variants[0] = "mutated"
+	first.Cost.Input = -1
+	again, _ := PiModelOf("anthropic", "claude-fable-5")
+	if again.Variants[0] == "mutated" || again.Cost.Input == -1 {
+		t.Fatal("PiModelOf returned the catalogue's own entry, not a copy")
+	}
+}
+
 // TestPiCatalog_ReturnsDefensiveCopy: as Catalog's, at every depth.
 func TestPiCatalog_ReturnsDefensiveCopy(t *testing.T) {
 	t.Parallel()

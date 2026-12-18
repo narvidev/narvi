@@ -123,3 +123,101 @@ RETURNING turned_off_at,
           turned_off_by,
           reason,
           GREATEST(0, floor(EXTRACT(EPOCH FROM (now() - turned_off_at))))::bigint AS off_seconds;
+
+-- The model router's trigger and its parameter versions (technical plan
+-- §50.1 and §50.2, migrations/000211): the trigger is a column set of the
+-- one platform_settings row, the versions rows of model_router_parameters,
+-- which no query here updates or deletes
+-- (TestModelRouterParametersAreAppendOnly). Only /api/model-router reads
+-- or writes them.
+
+-- name: GetModelRouter :one
+-- The trigger and the active version's id, with the display name of the
+-- administrator who last changed the trigger (NULL once that user is
+-- deleted, or before anyone changed it). pgx.ErrNoRows when the row is
+-- missing, which reads as the columns' defaults: shadow, never changed, no
+-- active version.
+SELECT
+    p.model_router_mode,
+    p.model_router_mode_changed_at,
+    p.model_router_mode_changed_by,
+    p.model_router_mode_reason,
+    p.model_router_parameters_id,
+    u.display_name AS model_router_mode_changed_by_display_name
+FROM platform_settings p
+LEFT JOIN users u ON u.id = p.model_router_mode_changed_by
+WHERE p.id = 1;
+
+-- name: LockModelRouter :one
+-- Locks the one platform_settings row for a change of the trigger or of the
+-- active version, inserting it at its defaults when it is missing, and
+-- returns what is in force. Of two changes at once, the second waits on the
+-- first's row lock and then reads what the first committed.
+INSERT INTO platform_settings (id) VALUES (1)
+ON CONFLICT (id) DO UPDATE SET id = platform_settings.id
+RETURNING model_router_mode, model_router_parameters_id;
+
+-- name: SetModelRouterMode :exec
+-- Sets the trigger, recording who (NULL for no user), when and why. Run
+-- under LockModelRouter's lock, by a caller that checked the mode changes.
+UPDATE platform_settings
+SET model_router_mode = sqlc.arg('mode'),
+    model_router_mode_changed_at = now(),
+    model_router_mode_changed_by = sqlc.narg('changed_by'),
+    model_router_mode_reason = sqlc.arg('reason'),
+    updated_at = now()
+WHERE id = 1;
+
+-- name: SetModelRouterParameters :exec
+-- Makes a version the active one. Run under LockModelRouter's lock.
+UPDATE platform_settings
+SET model_router_parameters_id = sqlc.arg('parameters_id'),
+    updated_at = now()
+WHERE id = 1;
+
+-- name: InsertModelRouterParameters :one
+-- Saves a version. When a version with the same content digest exists, it
+-- writes nothing and matches no row (pgx.ErrNoRows): the content already
+-- has a name.
+INSERT INTO model_router_parameters (version, content_sha256, content, note, created_by)
+VALUES (sqlc.arg('version'), sqlc.arg('content_sha256'), sqlc.arg('content'), sqlc.narg('note'), sqlc.narg('created_by'))
+ON CONFLICT (content_sha256) DO NOTHING
+RETURNING id, version, content_sha256, content, note, created_by, created_at;
+
+-- name: GetModelRouterParametersBySHA :one
+-- The version whose content has this digest. pgx.ErrNoRows when none.
+SELECT id, version, content_sha256, content, note, created_by, created_at
+FROM model_router_parameters
+WHERE content_sha256 = sqlc.arg('content_sha256');
+
+-- name: GetModelRouterParameters :one
+-- One version by id, with its creator's display name (NULL once that user
+-- is deleted). pgx.ErrNoRows when none.
+SELECT
+    v.id,
+    v.version,
+    v.content_sha256,
+    v.content,
+    v.note,
+    v.created_by,
+    v.created_at,
+    u.display_name AS created_by_display_name
+FROM model_router_parameters v
+LEFT JOIN users u ON u.id = v.created_by
+WHERE v.id = sqlc.arg('id');
+
+-- name: ListModelRouterParameters :many
+-- Every version, the newest first, with its creator's display name (NULL
+-- once that user is deleted).
+SELECT
+    v.id,
+    v.version,
+    v.content_sha256,
+    v.content,
+    v.note,
+    v.created_by,
+    v.created_at,
+    u.display_name AS created_by_display_name
+FROM model_router_parameters v
+LEFT JOIN users u ON u.id = v.created_by
+ORDER BY v.created_at DESC, v.id;
