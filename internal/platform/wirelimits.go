@@ -33,8 +33,8 @@ package platform
 // title and body (GitHub caps a body at 65,536 characters) and the review's
 // own instructions and context blocks. JSON encoding grows text: '<', '>'
 // and '&' become a 6-byte \u escape, as do the control characters
-// without a 2-byte escape and every byte of invalid UTF-8, so a
-// worst-case diff encodes to 6 x 4 MiB = 24 MiB. A prompt typed through
+// without a 2-byte escape (a byte of invalid UTF-8 becomes U+FFFD, 3
+// bytes), so a worst-case diff encodes to 6 x 4 MiB = 24 MiB. A prompt typed through
 // REST is bounded by its 1 MiB request body, so 6 MiB encoded. 32 MiB
 // covers the worst-case diff with 8 MiB for everything else in the frame;
 // a real diff, mostly plain code, encodes to a little more than its own
