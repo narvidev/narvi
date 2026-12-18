@@ -360,6 +360,14 @@ to adopt, and an entry that leaves with `reject` and a reason has done its job.
 | How the model router leaves shadow (the owner's) | **One trigger: a deployment-wide mode, `off` (the router does nothing), `shadow` (the default: it decides and records, and every turn runs on the model it would have run) or `enforcing` (a routed turn runs on the pick); a column of the `platform_settings` row that holds the freeze, changed by an administrator alone through a new action, `manage_model_router`, from an interactive session, an agent-held credential refused, with a required reason, in one audited write; read at each decision with no cache, so a flip needs no restart; a read that fails fails the dispatch round as the gate's other reads do, and is never read as enforcing** (2026-12-18, the owner): the parameters are tuned in shadow, then the trigger alone turns enforcing on. No live run, measured purpose or measured skill set gates it; a live run stamped with the active version is shown beside the trigger as information only, and none is made here. Rejected: a Step 268 platform switch, which only turns a surface off and never on beyond its configuration; an environment variable read at boot, which makes a flip a restart; a live run of Step 267's bench as the gate | Step 274, §50 |
 | Who sees the model router's decision on a session (the owner's) | **Everyone: a chip in the Session view's header, in shadow ("would run") and in enforcing, naming the level, the model and the effort; the calibration label select in its popover is an administrator's** (2026-12-18, the owner): models are not secret, as every turn's model is shown to every member. Rejected: the chip in shadow for administrators only | Step 274, §50 |
 | Whether the telemetry gaps of the 2026-12-18 audit are filed in the plan (the owner's) | **Yes, every gap, in one Step** (2026-12-18, the owner): an audit of `main` found the gaps §51 lists, none scheduled, and the owner asked for what is missing to be added in one Step. Its thresholds, closed lists and bindings are decided at the Step and recorded here before code | Step 320 |
+| Whether Narvi traces what was in context at each step of a turn, and measures what weighed (the owner's) | **Adopt** (2026-12-18), as Phase 30 and §52: the plan first; the first code Step records each step's manifest alone; the influence Steps wait on a feasibility measure whose thresholds §52.6 writes in advance. Rejected: the tracer as a tool beside Narvi, which the analysis of 2026-12-18 had proposed | Step 321, §52 |
+| What Narvi keeps of a step (the owner's) | **The exact provider request of each step of a pi turn, 14 days, opt-in per repository, read with a session's read rights; the step's manifest, which holds no text, as long as its turn** (2026-12-18, D-21). Rejected for the manifest: deletion after 180 days, counts alone kept | Step 322, Step 327, §52.3, §52.4 |
+| Who turns a repository's request store on (the owner's) | **A maintainer: the maintainer and admin roles, through a new action, `ActionConfigureRequestStore`, off by default, in one audited write; the same roles turn it off, which deletes the repository's stored requests in the same transaction; a session stores only when every repository it holds has it on** (2026-12-18). Rejected: administrators alone, the design's recommendation | Step 327, §52.4 |
+| Who measures influence on a decision (the owner's) | **Administrators alone, through the model relay with the deployment's credential, after a cost estimate and a confirmation; a step a personal credential served is never replayed, so a replay runs on the account that served the original** (2026-12-18). Rejected: any member | Step 331, §52.5 |
+| Whether Step 267's bench stays beside influence (the owner's) | **Yes: the bench stays a tool in its own right, and D-16 is amended so that influence on real decisions is a second measure beside it** (2026-12-18) | D-16, §46.1, §52.1 |
+| Where the feasibility measure runs (the owner's) | **On a development control plane the owner runs, the provider key in that environment's own variables, never committed and never a secret of this repository, the results committed under `evals/trace-feasibility/`** (2026-12-18). Rejected: waiting for a deployment that brings its own keys | Step 329, §52.6 |
+| The feasibility measure's continuation thresholds | **T1 to T6 of §52.6, written before the measure** (2026-12-18): stop when fewer than 18 of 30 decisions reproduce at the exact level and fewer than 21 of 30 at the class level, when a typical measure is expected to cost over $40, or when the planted rule is detected on fewer than 4 of 5 decisions; the others set defaults. Open to the owner's revision before the measure runs, never after it | Step 329, §52.6 |
+| The defaults decision tracing takes | **Accepted with the design** (2026-12-18), each recorded here by the pull request that builds it: the list §52.11 gives | §52.11 |
 
 ## Deferred — and what reopens each
 
@@ -820,6 +828,14 @@ promotion between tiers, comparisons across repositories and retirement campaign
 (§34.6.1). Rejected: a separate skill runner; a separate invocation registry; organisation-level
 features in this repository.
 
+**Amended (2026-12-18, the owner's).** "One bench" now reads: one bench for controlled comparisons,
+Step 267's; influence measured on real recorded decisions (§52.5) is a second measure beside it,
+answering another question (what weighed on this decision) with another estimand (one step, its
+history held fixed). Neither reads the other's results as its own, and a decision where a unit
+weighed becomes a bench case only by a person's hand. The other three conditions stand: a step's
+manifest is on the turn (D-19), nothing a turn's facts carry is content (§46.5), a skill is an
+instruction (D-17).
+
 ### D-17 - Whether a work session loads a repository's skills, and from where - **ADOPTED 2026-12-07** - see Step 290
 
 Raised on 2026-12-07.
@@ -897,6 +913,28 @@ would measure it.
 **Where a declared question meets it (2026-12-15).** §49.2's question carries at most four options as
 typed values, buttons that fill the composer and never send, so a filter, if adopted, sits between
 the declaration and its delivery and never rewrites them.
+
+### D-21 - Whether Narvi keeps the exact provider request of a step - **ADOPTED 2026-12-18** - see Steps 327, 322
+
+Raised on 2026-12-18.
+
+**The question.** Whether Narvi keeps the exact request each step of a turn sends to its model
+provider, for how long, who turns it on and who reads it, so that a step can be replayed with a skill,
+an instruction or an ADR removed and its influence on the decision measured.
+
+**Why it cannot be defaulted.** A stored request is a second copy of a session's content: whatever a
+tool printed, secrets included, and every file the agent read. A measure sends it again to a provider,
+many times. Without it, no decision can be replayed; kept forever, it is a store of secrets.
+
+**As adopted.** Kept 14 days after the turn's end; per repository, off by default, turned on and off by
+a maintainer or an administrator in one audited write, turning it off deleting the repository's stored
+requests at once; a session stores only when every repository it holds has it on; encrypted at rest
+under a key of its own, `NARVI_TRACE_KEY`, from which the decision's HMACs are also derived; read with a
+session's read rights; never in a turn's facts, the OTel projection, the cursor feed or a share
+snapshot. The step's manifest, which holds no text (kinds, paths, git ids, hashes of platform text and
+HMACs), is kept as long as its turn. A measure replays only a step a deployment credential served.
+§52.4 is authoritative. Rejected: no store, which makes a replay impossible; a store kept as long as
+the session; object storage in the first version; a store without its own key.
 
 ## Recording an outcome
 

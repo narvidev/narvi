@@ -649,6 +649,14 @@ counted, requests traced, stalls and stopped loops measured, a sandbox's generat
 the router's ratings counted once it enforces.
 *Exit: as the implementation plan's Phase 29 milestone states.*
 
+**Phase 30: Adopted on 2026-12-18 (Steps 321-332; additive; see §52)**
+Decision tracing: each step of a pi turn records what was in its context and the decision it took,
+with no text; a repository's maintainer may have the exact provider request of each step kept 14
+days; and, after a feasibility measure with thresholds written in advance, an administrator measures
+whether a skill, an instruction or an ADR weighed on one recorded decision, beside Step 267's bench
+(D-16 as amended, D-21).
+*Exit: as the implementation plan's Phase 30 milestone states.*
+
 ## 11. Working conventions for the implementing agent
 
 - Never put I/O, `time.Now()`, or randomness in `/internal/domain` — inject `Clock`/`IDGen`.
@@ -2725,6 +2733,11 @@ per-model attribution inside a sub-task fan-out, which remains §7.1's open debt
 transaction, and so do a turn's skill activations, keyed on their call id. The turn also records its
 delivered skill set, its purpose and, from Step 274, the router's record (§50). Skill telemetry and
 the router read one attribution, this one.
+
+**Amendment (§52.3):** a step's manifest and its stored request hang off the same `(session_id,
+stepId)` key, in tables of their own (`turn_step_manifests`, `turn_step_requests`), written in the
+event's transaction and attributed to the turn processing when the event lands. They are not columns
+of `turn_step_costs`, where a row with a NULL cost means unpriced.
 
 ## 26. Review as a merge readout (new capability)
 
@@ -12344,6 +12357,10 @@ CI, which no mock stands in for.
 load a skill on a runtime that does not declare it is refused at dispatch with the capability named;
 OpenCode never declares it.
 
+**Amendment (§52.1):** they also include `decision_trace`, declared by pi's adapter alone. Unlike
+`skills`, nothing is refused for its absence: a turn on a runtime that does not declare it records no
+manifest and reads `not_declared`.
+
 **Amendment (Step 211): the counter-reviewer.** A runtime's declaration also bounds the
 counter-reviewer's opposing model (§26.4): it is pinned only to a model of the runtime's own
 catalogue, of a provider the runtime declares, whose credential the session resolves of a kind the
@@ -12680,7 +12697,10 @@ retirement campaigns are an organisation's concern and are not built here; the c
 let anyone build them without this repository knowing it (§34.3, §34.4). Four conditions hold
 throughout:
 
-- **One bench.** Skills are measured by Step 267's bench, never by a second one.
+- **One bench.** Skills are measured by Step 267's bench, never by a second one. **Amended
+  (2026-12-18, the owner's, D-16):** the bench stays the one controlled comparison of two arms on
+  fixed cases; the influence of a unit on a real recorded decision (§52.5) is a second measure beside
+  it, with another estimand, and neither reads the other's results as its own.
 - **The turn is the record** (§25.15). What a turn did with its skills is written on it, never in a
   second registry.
 - **No content.** Nothing a turn's facts carry is a prompt, a response, a file, a tool's input or
@@ -12782,6 +12802,11 @@ request):** the runtime and its version are read back as written, a NULL as "not
   errors (the turn's end state), duration and cost from activation; what became of the work; the share of
   turns and of spend by purpose.
 
+**Amendment (§52.3):** a step's manifest labels a `SKILL.md` that bash read, by its read heuristic,
+as a skill unit flagged `heuristic`. That label is never an activation: an activation stays a `read`
+of a delivered skill's `SKILL.md`, and the rule above, that a skill read through another tool is not
+observed, stands for a turn's facts.
+
 ### 46.5 Export, and what it never carries
 
 The control plane projects the turn's facts to OTel: one span per turn, at the times of its
@@ -12811,9 +12836,16 @@ rule only stated is one this repository has seen pass while verifying nothing:
 4. each record checked against its schema before it is exported or served, since the generated types
    carry no pattern: a record that fails is dropped and counted, never sent.
 
+**Amendment (§52.9):** a step's manifest names paths, and a stored request holds content; neither is
+a turn's fact, and neither is projected, exported or served by the cursor feed. The second check also
+refuses the projection and the feed any import of the trace, influence or request-store packages, and
+the third plants a path, a command line and a request marker too.
+
 ### 46.6 The bench measures skills
 
-Step 267's bench, never a second one: the same harness, the same stamp, the same rule that a changed
+Step 267's bench, never a second one (**amended on 2026-12-18, D-16:** the bench stays the one
+controlled comparison; influence on a real recorded decision, §52.5, is a second measure beside it):
+the same harness, the same stamp, the same rule that a changed
 input reads "not measured" and never "no regression", the same ceiling, results and baselines as
 files.
 
@@ -14376,3 +14408,331 @@ outbound errors and the outbox's channel (§51.4); (5) stalls, loops, a sandbox'
 latency and scenario 20's cap half (§51.5); (6) the router's ratings (§51.6), after Step 274's rating
 and enforcing pull requests. The first five wait on nothing and ship in any order; every instrument
 one of them adds ships with its reader, or the reverse check fails it.
+
+## 52. Decision tracing: what was in context at each step, and what weighed (new capability)
+
+Problem this solves: nothing in Narvi says what an agent had in front of it when it took a decision,
+nor whether a skill, an instruction or an ADR changed that decision. §46.4 records that a skill was
+activated, never what else the model saw at that step; Step 267's bench compares two arms on fixed
+cases, never a decision a real session took. The owner decided on 2026-12-18 to trace decisions in
+Narvi itself, with a way to measure the influence of a skill, an instruction or an ADR on one
+decision (§52.11). Every column, table, event, route, action, constant, capability and test named
+below as new is **specified** here, not built. Nothing here depends on live traffic to be built or
+tested: every test runs against fakes; one run needs a real model, the feasibility measure (§52.6),
+and it gates the influence half.
+
+Words used in this section:
+
+- **A step**: one model call of a pi turn, the `stepId` pi's adapter mints for an assistant message
+  (`internal/adapters/outbound/pi/translate.go`, `openStep`). Compaction and usage entries are extra
+  steps with no request of their own.
+- **A unit**: a span of a step's request with one origin (§52.3).
+- **The manifest**: a step's units, its decision and its response's facts, with no text.
+- **The stored request**: a step's request bytes, kept 14 days where its repositories opted in (§52.4).
+- **A measure**: one administrator's influence run on one step (§52.5).
+
+### 52.1 Scope and conditions
+
+- **pi only.** A new runtime capability, `decision_trace` (§45.2), declared by pi's adapter. OpenCode
+  never declares it: a turn on OpenCode records no manifest and reads `not_declared`; it is never
+  refused, since tracing observes and requires nothing of a turn.
+- **The turn is the record** (§25.15, D-19). A manifest is written on a step's key, in the event's
+  transaction, attributed to the turn processing when it lands; no second registry.
+- **No content leaves.** A manifest, a stored request and a measure's results are never in a turn's
+  facts, the OTel projection, the cursor feed (§46.5) or a share snapshot (§47.2).
+- **Two measures, not one.** Step 267's bench stays the one controlled comparison of two arms on fixed
+  cases (§46.6); influence on a recorded decision (§52.5) is a second measure beside it, answering
+  another question with another estimand (D-16, as amended on 2026-12-18). Neither reads the other's
+  results as its own, and a decision where a unit weighed becomes a bench case only by a person's hand.
+
+### 52.2 Capture
+
+pi 1.8.0 exposes, to an extension, `before_provider_request`, whose event carries the provider payload
+after every other handler and may replace it, fired before the HTTP call and so before the assistant
+message's `message_start`; `before_agent_start`, which carries the rendered system prompt and its named
+sections and skills; the tool events `tool_call`, `tool_result` and `tool_execution_start`/`_end`; and
+`pi.appendEntry`, a custom session entry never sent to the model, which the RPC stream carries as
+`entry_appended`. A handler that throws is caught and the request goes on, so a capture that fails
+leaves the turn unchanged. pi's provider client rebuilds and re-sends the payload on one provider's
+fallback, so one assistant message can follow two payloads.
+
+- **Narvi's extension** (`piruntime/extension/`, still importing nothing of pi's) keeps, at
+  `before_agent_start`, the system prompt's section texts and the skills pi lists. At
+  `before_provider_request` it serialises the payload exactly as `JSON.stringify` does while recording
+  the byte range of every span: each system section and each skill's entry in it, each tool
+  declaration, each message and each content block in it, a tool result by its call id, a thinking
+  block as `thinking`, and anything else as `background`; it computes the payload's sha256, writes the
+  bytes to a spool file in its slot's private directory and appends one entry, `narvi.trace.v1`, with
+  the spans, the sha256 and whether the request declares a provider-executed tool. It returns nothing:
+  the payload is never changed. It labels the provider API families the model relay serves (Step
+  283's first providers); any other family yields one `background` span, marked not segmented.
+- **pi's adapter** in the sandbox agent keeps the latest `narvi.trace.v1` entry as pending, so a
+  rebuilt payload replaces the first; the next step it opens takes it, and a step opened with none
+  records `capture: missing`, never a guess. At each tool's end it records the path a `read` read and
+  its range, the path a bash command reads by a closed heuristic (`cat`, `head`, `tail`, `sed -n`,
+  `less`, `nl`, `git show <ref>:<path>`), flagged `heuristic`, and the git blob id of each file read at
+  that moment (files over 10 MiB read as `unread`); a file under a delivered skill's directory is
+  named by the delivered set (§46.2), never by the path the agent typed. At the step's end it joins
+  spans and tool facts into units and emits a new sandbox event, `step_manifest`, after the step's
+  `step_finish`, with the response's facts from `message_end`: the response's model, the effort the
+  provider applied, the stop reason, and whether the provider reported transforming the input.
+- **The control plane** consumes `step_manifest` and never stores it in `events` nor broadcasts it, as
+  it does an interrupted `execution_complete` (§35.4); an older control plane stores the unknown type
+  as a raw event, which is harmless during a rolling deploy.
+
+### 52.3 The step's manifest
+
+A unit has an origin key and a version:
+
+| Kind | Origin key | Version |
+|---|---|---|
+| `runtime_prompt` | pi's section name | pi's version and the section's sha256 |
+| `narvi_instructions` | `instructions` | the text's sha256 |
+| `tool_declarations` | the tool's name | sha256 |
+| `skill_listing`, `skill_body`, `skill_file` | the skill's name, and the file's path in it | the skill's tree id, and the file's blob id |
+| `instruction_file` | repository and path, base name `AGENTS.md`, `AGENTS.override.md` or `CLAUDE.md` | blob id |
+| `adr` | repository and path matching `docs/adr/**`, `docs/adrs/**`, `docs/decisions/**`, `adr/**`, `architecture/decisions/**`, `**/ADR-*.md` or `**/adr-*.md` | blob id |
+| `file` | repository and path | blob id, with `range` when partial and `heuristic` when read through bash |
+| `turn_prompt` | the turn | sha256; split into its layers from Step 326 |
+| `tool_result`, `subagent_result` | the tool's name and call id | an HMAC of the result |
+| `assistant`, `thinking`, `background` | position | none |
+
+pi starts with `--no-context-files` (`piruntime/launch.go`), so a repository's instruction file enters
+a step only once the agent has read it.
+
+**Presence** is stored as a delta per lane: the units that entered at a step and those that left, with
+a full listing marked `rebased` whenever a request is not the previous one plus a suffix (a compaction,
+a fresh process). The read folds it back to a full listing.
+
+**The decision** is the multiset of the step's tool calls, each normalised to a class and a target by
+one pure function, `decisiontrace.Normalize`: classes `read`, `search`, `list`, `edit`, `write`,
+`execute`, `delegate` and `other`, and `respond` for a step with no call; a bash command the read
+heuristic recognises is a `read` of its path. Paths are kept in clear; every free text (a command line,
+an edit's old and new text, a write's content, a search pattern, a sub-agent's prompt) is kept as an
+HMAC-SHA256 under the deployment's trace key: the adapter sends sha256 digests, the control plane
+stores HMAC(key, digest), so no text is stored and a short secret cannot be recovered by brute force.
+Two levels compare: `exact` (every field) and `class` (classes and paths). `NARVI_TRACE_KEY`, 32 bytes,
+optional: HKDF derives the HMAC key and the stored request's encryption key from it, each value stored
+with the key's id; without it, a manifest keeps classes and paths and omits free-text targets
+(`unkeyed`), and the request store cannot be turned on.
+
+**Storage.** A table, `turn_step_manifests`, keyed `(session_id, step_id)` like `turn_step_costs`,
+with the turn processing when the event lands; not a column of `turn_step_costs`, whose NULL cost
+means unpriced (§25.15). Replayed events write nothing twice. It carries the lane, the capture
+(`recorded`, `missing`), whether the request was segmented, the units entered and left, `rebased`,
+the decision at both levels, the response's model and effort, whether the input was transformed,
+whether provider-executed tools were declared, the key's id and the payload's sha256 and size.
+
+**Readers and retention.** `GET /api/sessions/{sessionID}/turns/{turnID}/steps`, a session read
+(`ActionViewSessions`). A manifest is kept as long as its turn (the owner's decision): sessions are
+archived, never deleted (§47.6), and the session's own events already keep the same paths and more.
+
+### 52.4 The stored request
+
+- **Who turns it on.** A repository's maintainer: `repo_settings.request_store_enabled`, off by
+  default, written through a new action, `ActionConfigureRequestStore`, allowed to the maintainer and
+  admin roles (§13.3; Narvi's roles are deployment-wide, and the maintainer role is the one that already
+  configures a repository's review settings), in one audited write, refused while `NARVI_TRACE_KEY` is
+  unset. The same roles turn it off, and turning it off deletes the repository's stored requests in
+  the same transaction and cancels any measure reading them.
+- **Which turns store.** A session stores its requests only when every repository it holds has the
+  store on, decided at each turn's dispatch and recorded on the turn (`turns.request_store`); the
+  sandbox agent learns it on the turn's command.
+- **What is stored.** The bytes the extension serialised, which the provider client sends. A provider
+  that continues a server-side thread sends only the part that is new (pi's own guide); Narvi gives pi
+  API keys only, and Step 322's real-binary test compares the captured bytes with the bytes a loopback
+  fake received, so a mismatch fails the build rather than being stored as exact.
+- **Layout and transport.** Per turn, content-addressed: the adapter cuts the spool bytes at the spans'
+  byte ranges into segments (the system text, each tool declaration, each message) and sends only the
+  segments the turn has not sent yet, as `request_segment` events of at most 512 KiB of data each,
+  under the 1 MiB event bound (`platform.MaxEventFrameBytes`); consumed, never stored in `events`.
+  `turn_request_segments(turn_id, sha256, ...)` holds each segment once per turn,
+  `turn_step_requests(session_id, step_id, ...)` the step's frame and ordered segment list;
+  reconstitution concatenates, byte for byte. A turn stores at most 64 MiB; later steps read
+  `not_stored: turn_budget`. Object storage (§28) is not used: it is optional per deployment.
+- **Size.** The fixed part of a pi 1.8.0 request, measured from the pinned package: about 1.7 KB of
+  pi's own system prompt, Narvi's instructions, and 4.9 KB for the seven tool declarations, some
+  2,300 tokens with `narvi_task`. pi's tools cut their output at 2,000 lines or 50 KB. Deduplicated
+  within a turn, a step adds its new messages, about 11 KB on the shape the 2026-12-18 analysis
+  measured outside Narvi; a 30-step turn whose first request holds 100k tokens stores about 0.7 MB,
+  against about 15 MB as full copies. Step 327 measures it on the rig and records the figure here.
+- **Encryption at rest.** AES-256-GCM per segment under the key derived from `NARVI_TRACE_KEY`, a
+  random nonce per row, the turn's id and the segment's sha256 as associated data: a database dump
+  without the key reads no plaintext. A backup keeps the ciphertext until the backup's own expiry.
+- **Retention.** 14 days after the turn's end (`RequestStoreRetention`, `internal/platform/timeouts.go`),
+  deleted by a sweep on its own interval (`RequestStoreSweepInterval`), a turn's segments and frames
+  together; manifests stay.
+- **Read.** `GET /api/sessions/{sessionID}/steps/{stepID}/request`, a session read, returns the
+  reconstituted bytes and the spans; not audited, as no session read is.
+- **The served credential.** The provider-credential delivery (`internal/adapters/inbound/httpapi/
+  providercredentialsdelivery.go`) records which credential row and scope it served each gen per
+  provider, `sandbox_gen_credentials`; nothing records it today.
+
+### 52.5 The influence measure
+
+**The estimand**, named wherever a score shows: the effect, on this one step's decision, of removing a
+unit from this step's request, everything else held as it was, the history included. A unit that
+entered several steps earlier may already have shaped the decisions the replay keeps, so a score is a
+lower bound of the unit's role in the session. Every result carries the number of steps since the unit
+entered, the launch warns above 3, and the aggregate never reads "never weighs" from these scores.
+
+**Who and how.** An administrator, from a step whose request is stored, through the model relay (Step
+283) with the deployment's credential, after an estimate and a confirmation:
+
+- **Preconditions**, each a `not_measured` reason with no spend: the request stored and unexpired
+  (`expired`, `not_stored`); a manifest recorded and segmented (`not_declared`); a deployment
+  credential served the gen, never a personal one (§45.1, `personal_credential`), so the replay runs on
+  the account that served the original; the response's model still listed and priced (`model_unavailable`,
+  `unpriced`); no provider-executed tool declared (`server_tools`); the trace key unchanged
+  (`key_rotated`); the original decision computable (`decision_cut`).
+- **Arms.** Each is the stored request parsed into an ordered tree, every thinking block removed (in
+  every arm, the baseline included), the mask's units replaced by a placeholder, `[removed for a
+  measurement]` (or deleted where §52.6's T6 says so and the structure allows), serialised by one
+  serialiser; the request's effort and cache markers unchanged. A response is read to the end of its
+  assistant message, its calls normalised as in §52.3, and never executed nor continued.
+- **Candidates.** By default every guidance unit present at the step: skill listings, bodies and files,
+  instruction files, ADRs, Narvi's instructions and, from Step 326, the turn prompt's layers; an
+  administrator may add any file or tool-result unit. Prior assistant messages and thinking never are.
+- **Order.** A baseline of K0 = 32 replays, shared by every mask; `unstable` when its rate is under 0.5
+  at the chosen level; one mask removing every candidate, K = 16 replays; if that difference's interval
+  spans zero, the measure stops; otherwise halves in request order, recursing only into a half that
+  moves, a unit alone at the leaf; a group that moves while none of its halves does reads
+  `group_effect`. Each mask's first replay is sent alone, then the rest at most
+  `MaxInfluenceParallelReplays` (4) at a time; one measure at a time per deployment.
+- **Statistics.** Fisher's exact test, one-sided, Holm's correction over the measure's planned
+  comparisons at a family level of 0.10; each unit's difference with a 90% Newcombe hybrid score
+  interval; with each score, the smallest drop it could detect with 80% power at its K0, K and base
+  rate, computed exactly by enumeration. A pure function in `internal/domain/influence`. At K0 = 32 and
+  K = 16 that drop is 0.25 at a base rate of 1, 0.38 at 0.9 and 0.42 at 0.75; at K = 8 throughout it
+  would be 0.59, 0.70 and 0.68.
+- **Results per unit.** `measured` (the difference, its interval, the detectable drop); `group_effect`;
+  `inconclusive` when the interval spans zero and a drop of 0.3 had under 80% power; `unstable`;
+  `not_measured` with its reason (above, plus `ceiling`, `cancelled`, `provider_error`). The level is
+  `exact` or `class`, chosen at launch; the base rate is reported at both.
+- **Cost.** Estimated from the step's recorded tokens (Step 291) and Step 273's checked prices: per mask,
+  one cache write of the context, K minus 1 cache reads and K outputs at the recorded output times the
+  measured ratio (§52.6, T3); shown as an expected figure and a ceiling (the worst case, 2n minus 2 masks
+  for n candidates). The ceiling the administrator confirms is the measure's hard cap, enforced by the
+  relay's reservations. The cost is recorded on the measure, outside the session's spend and
+  `turns.cost_usd`, as the router's rater's is (§50.9); §40.1's cap never counts it.
+- **The relay** gains a second scope kind beside the engine attempt, `influence_measure`: an in-process
+  caller, the step's response model only, the deployment's credential only, each call's output capped
+  and its maximum cost reserved, the measure's confirmed ceiling.
+- **Routes.** `POST /api/sessions/{sessionID}/steps/{stepID}/influence/estimate` and `POST .../influence`
+  (administrators; the second takes the estimate's id and the confirmed ceiling, 409 when the estimate is
+  stale), `GET .../influence` (a session read), `POST .../influence/{measureID}/cancel` (administrators);
+  an audit row at launch and at cancel. Tables `influence_measures`, `influence_results`,
+  `influence_replays`. The launch's refusals and the ceiling are counted on the measure, not entries of
+  Step 270's registry, whose families decide merges and bound sessions.
+
+### 52.6 The feasibility measure
+
+Before any influence Step is built, a feasibility measure answers whether influence would mostly read
+`unstable`, and what it costs. `narvi-eval trace feasibility` reads stored requests exported through
+§52.4's read route, calls the provider with a key from its own environment (no relay, no sandbox, no
+tool executed), prints its estimate before the first call, stops at the ceiling given and writes its
+results as files. It runs once, on a development control plane the owner runs, with Steps 322, 327 and
+328 built and the store on for the repositories used, the provider key in that environment's own
+variables, never committed and never a secret of this repository; its results are committed under
+`evals/trace-feasibility/` (the owner's decision). About 2,000 replays.
+
+**Sample**, chosen by rule before any replay: 30 recorded decisions from at least 5 sessions; at least 10
+steps where a skill, an instruction file or an ADR entered at that step or in the 3 before; at least 8
+`edit` or `write`; at least 5 `execute`; at least 5 `respond` or other; the rest drawn at random from the
+sessions' steps with a recorded seed.
+
+**Measured**: M1, each decision's base rate over K0 = 32 replays, thinking removed, at both levels; M2,
+their distribution; M3, each replay's output tokens, thinking included, over the recorded step's; M4,
+the real cost of each baseline and mask against the estimate; M5, on 10 decisions, a planted neutral
+system sentence removed by placeholder and by deletion, K = 16 each; M6, on 5 decisions, a planted rule
+that forces another first action, under the all-candidates mask, K = 16; M7, reported only, on 10
+decisions, the base rate with prior thinking kept, unmodified.
+
+**Thresholds, written before the measure:**
+
+- **T1** (stop or level): continue at the `exact` level when at least 18 of 30 decisions have a base
+  rate of 0.5 or more there; otherwise at the `class` level when at least 21 of 30 do there; otherwise
+  **stop**.
+- **T2**: a median base rate under 0.75 at the chosen level raises the defaults to K0 = 48 and K = 32,
+  and T4 is checked again with them.
+- **T3**: the estimate's output term takes the measured median ratio and its ceiling the measured p90
+  ratio; not a stop.
+- **T4** (stop): the estimate within 25% of the real cost for at least 80% of the masks, or the estimate
+  is corrected before Step 331; **stop** when the expected cost of a typical measure (a baseline, the
+  all-candidates mask and two masks per level for ten candidates, at the sample's median context and
+  T2's defaults) exceeds $40.
+- **T5** (stop): the all-candidates mask detects the planted rule on at least 4 of 5 decisions, or
+  **stop**, the replay not seeing what the request holds.
+- **T6**: the placeholder kept when the two removals differ by at most 0.1 on at least 8 of 10;
+  deletion the default where the structure allows otherwise; not a stop.
+
+On a stop, Steps 330 to 332 move to the Deferred table of docs/DECISIONS.md with the measured figures,
+and what reopens them is the threshold that stopped them.
+
+### 52.7 The aggregate
+
+Per unit, by origin key then version: its presence over every traced pi step (the steps, turns and
+sessions it was in, the steps where it entered, first and last seen), with the coverage share (steps
+with a manifest over all steps); and, where measured, its influence (the decisions measured, the
+results by kind, each measured effect with its interval and its steps since entry), its basis stated:
+decisions chosen by administrators, not a random sample. No mean weight across decisions. Per
+deployment, filtered by repository, `GET /api/decision-trace/units` under `ActionViewAnalytics`,
+computed by a pure fold from the manifests and the measures; exported nowhere.
+
+### 52.8 What a person sees
+
+The Session view gives each model step a Context entry, in both readings: the units present grouped by
+kind, each with its path, short version and the step it entered, and the step's decision. A step with
+no manifest says why: on OpenCode (`not_declared`), `missing`, or recorded before tracing. An
+administrator's "Measure influence" opens a dialog with the candidates, the level, the expected cost and
+the ceiling, the model and the credential named, the number of times the stored request is sent to the
+provider, and, above 3 steps since a unit entered, the estimand's warning; results show as chips with
+the interval and the detectable drop. An aggregate page sits under Analytics. Mockups decision 81 draws
+them (Step 323), the next free number when this section was written.
+
+### 52.9 Invariants
+
+- A manifest holds no text: kinds, paths, git ids, hashes of platform text and HMACs only.
+- Every byte of a recorded request belongs to a labelled span or a span declared `background`.
+- A stored request is reconstituted byte for byte, and is never kept past 14 days after its turn's end,
+  nor once its repository turns the store off.
+- No replay executes a tool, runs under a personal credential, or passes its confirmed ceiling.
+- Thinking is removed in every arm of a measure, the baseline included.
+- §46.5's four checks hold: `narvichecks` refuses the OTel projection and the cursor feed any import of
+  the trace, influence or request-store packages, and the planted-marker test adds a path, a command
+  line and a request marker and finds none in any span, metric or feed record.
+
+### 52.10 What this does not do
+
+A measure across steps, the fix for the estimand's lower bound; random masks, which a binary outcome
+makes weak; a judge for decisions that are text; the review engine's CI runs on pi (Steps 279 and 281
+run another extension); OpenCode; routing live work sessions through the relay, which no decision asks
+for; a viewer of a stored request's text in the web (a download only).
+
+### 52.11 Decisions and defaults
+
+- **Decided by the owner on 2026-12-18**: the exact provider request of each step of a pi turn kept 14
+  days, opt-in per repository, read with a session's read rights, the manifest kept as long as its turn
+  (D-21); a repository's maintainer turns the store on; administrators alone launch a measure, through
+  the relay with the deployment's credential, after an estimate and a confirmation; Step 267's bench
+  stays, and D-16 is amended so that influence on real decisions is a second measure beside it; the plan
+  first, the manifest alone in the first code Step, the influence Steps after a feasibility measure
+  whose thresholds are written above; that measure run on a development control plane the owner runs.
+  **Rejected**: the tracer as a tool beside Narvi; influence measured by any member; the bench as the
+  only measure.
+- **Accepted with the design on 2026-12-18**, each recorded in docs/DECISIONS.md by the pull request that
+  builds it: the capture in the extension and the adapter, `entry_appended` carrying the spans and the
+  latest pending trace taking the step; the manifest's table on §25.15's key, outside `events`; the
+  units' kinds and two-level identity; presence as a delta; the decision's classes, its HMACs and its two
+  levels; `NARVI_TRACE_KEY`; `decision_trace`, pi only, never refused; the request store per turn,
+  content-addressed, in Postgres, encrypted, bounded per turn; the served credential's record; the
+  estimand; K0 = 32 and K = 16; Fisher's test with Holm's correction and Newcombe's interval; the result
+  kinds; the relay's measure scope; the estimate and the hard ceiling; the measure's cost outside the
+  session's spend; one measure at a time; the aggregate with its basis; the lists of instruction files and
+  ADR paths; the launch's refusals outside Step 270's registry.
+
+### 52.12 Phasing
+
+Phase 30, Steps 321 to 332: this section first; the manifest; the drawing; the presence aggregate; its
+web; the prompt's layers; the stored request; the replay core and the feasibility tool; the feasibility
+measure; then, on a continue, the relay's measure scope, the measure and its web.
