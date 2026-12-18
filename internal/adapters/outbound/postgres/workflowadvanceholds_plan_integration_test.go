@@ -16,7 +16,7 @@ import (
 
 const (
 	// heldFactsMaxBuffers bounds what the session status's read of the
-	// session's holds (GetSessionActivityFacts' EXISTS) reads of
+	// session's holds (GetSessionActivityFacts' held lookup) reads of
 	// workflow_advance_holds: one descent of workflow_advance_holds_session_idx
 	// -- a root and a leaf on the tables below -- and, for a session that
 	// holds an advance, the heap page of its row. A scan of the table reads
@@ -38,8 +38,8 @@ const (
 // a scan of the table would read tens or hundreds of them (on a table of a
 // page or two the planner rightly reads it whole):
 //
-//   - the session status's facts (GetSessionActivityFacts), whose EXISTS
-//     reads whether the session holds an advance (technical plan §43.20):
+//   - the session status's facts (GetSessionActivityFacts), whose held
+//     lookup reads whether the session holds an advance (technical plan §43.20):
 //     for a session that holds one and for one that does not, it must read
 //     at most heldFactsMaxBuffers of the table, through
 //     workflow_advance_holds_session_idx, and no more on the larger table

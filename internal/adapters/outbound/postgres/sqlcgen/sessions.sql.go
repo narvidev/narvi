@@ -276,9 +276,7 @@ SELECT
     COALESCE(reretrigger.dropped_head_sha, '')::text AS review_retrigger_dropped_head_sha,
     releasepending.pending_since::timestamptz AS release_check_pending_since,
     releaserunning.claimed_at::timestamptz AS release_check_claimed_at,
-    EXISTS (
-        SELECT 1 FROM workflow_advance_holds h WHERE h.session_id = s.id
-    )::boolean AS workflow_advance_held
+    COALESCE(held.held, false)::boolean AS workflow_advance_held
 FROM sessions s
 LEFT JOIN sandboxes sb ON sb.session_id = s.id
 LEFT JOIN LATERAL (
@@ -387,6 +385,12 @@ LEFT JOIN LATERAL (
     FROM release_manifest_checks_running rcr
     WHERE rcr.session_id = s.id
 ) releaserunning ON true
+LEFT JOIN LATERAL (
+    SELECT true AS held
+    FROM workflow_advance_holds h
+    WHERE h.session_id = s.id
+    LIMIT 1
+) held ON true
 WHERE s.id = ANY($2::uuid[])
 `
 
@@ -463,7 +467,7 @@ type GetSessionActivityFactsRow struct {
 // read costs no more than one read per session would
 // (TestSessionActivityFacts_ManyIDsPlanOnIndexes, 200 ids among 4,000);
 // a relation read whole is one cheaper to read once than to probe per
-// session -- sandboxes, joined plainly, or the holds' EXISTS, hashed.
+// session -- sandboxes, joined plainly, which a custom plan may hash.
 //
 // escalated is the session's LIVE workflow escalation, never merely a run
 // in needs_review: nothing moves a run out of needs_review, and the next
@@ -546,9 +550,11 @@ type GetSessionActivityFactsRow struct {
 // next attempt creates a turn with no new input, so the handler reads it
 // as scheduled work too, never settled. The hold is written in the
 // transaction that ends the step's turn and deleted in the one that
-// applies the advance, so no snapshot sees neither. An EXISTS over
-// workflow_advance_holds_session_idx: one descent, however many holds
-// other sessions have.
+// applies the advance, so no snapshot sees neither. A lateral lookup of
+// one row on workflow_advance_holds_session_idx: one descent per session
+// named, however many holds other sessions have. Never an EXISTS in the
+// select list: over a list of ids a generic plan expects several sessions
+// and may hash an EXISTS, reading the whole table for one session.
 //
 // pr_delivery_started_at is the push and pull request a completed turn
 // handed off and that have not finished (migrations/000145): the handler

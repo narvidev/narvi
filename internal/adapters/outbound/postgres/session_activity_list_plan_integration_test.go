@@ -32,13 +32,14 @@ const (
 var factsLookupRelations = []string{
 	"sessions", "turns", "plans", "workflow_runs", "workflow_step_runs", "workflow_definitions",
 	"session_timers", "github_pr_sessions", "repo_settings", "release_manifest_pending", "release_manifest_checks_running",
+	"workflow_advance_holds",
 }
 
 // factsProbeBuffers is about what one index probe reads (a descent and a
 // heap page): a relation outside factsLookupRelations may be read whole --
-// sandboxes, joined plainly; workflow_advance_holds, an EXISTS the planner
-// may hash; repo_entitlement_revocations, a handful of rows -- only while
-// that costs less than probing it once per session named.
+// sandboxes, joined plainly, which a custom plan may hash;
+// repo_entitlement_revocations, a handful of rows -- only while that costs
+// less than probing it once per session named.
 const factsProbeBuffers = 3
 
 // TestSessionActivityFacts_ManyIDsPlanOnIndexes: the facts statement over
