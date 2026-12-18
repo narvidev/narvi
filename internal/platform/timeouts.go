@@ -809,6 +809,23 @@ type Timeouts struct {
 	// distinct subsystem, never reused across the two.
 	ProcessStopGracePeriod time.Duration
 
+	// ProcessOutputWaitDelay bounds how long sandbox-agent's supervisor
+	// waits, once a process it started under another uid's credential (the
+	// agent runtime's, technical plan §30.5) has exited, for that
+	// process's captured stdout and stderr to close
+	// (exec.Cmd.WaitDelay): past it, the supervisor closes them itself and
+	// the process's result carries exec.ErrWaitDelay. A process run as the
+	// runtime runs the runtime's own configuration (a git filter, a
+	// fsmonitor or alternate-refs command), which can start a descendant
+	// in a session of its own that keeps the output open; without this
+	// bound the wait, and every step built on it, lasts as long as that
+	// descendant. Not specified in the plan; chosen as 2s: a process's own
+	// output is closed the moment it exits, so anything still holding it
+	// two seconds later is such a descendant. Strictly below
+	// ProcessStopGracePeriod, so a stop that kills the process sees it
+	// reaped within its own grace.
+	ProcessOutputWaitDelay time.Duration
+
 	// SupervisorShutdownTimeout is the outer bound across ALL of
 	// sandbox-agent's supervised processes during its own bounded
 	// shutdown (Supervisor.StopAll), distinct from the per-process
@@ -4997,6 +5014,7 @@ func DefaultTimeouts() Timeouts {
 
 		HookTimeout:               10 * time.Minute, // not specified; chosen generously (setup.sh may install deps)
 		ProcessStopGracePeriod:    10 * time.Second, // not specified; chosen
+		ProcessOutputWaitDelay:    2 * time.Second,  // not specified; chosen, see the field's doc comment
 		SupervisorShutdownTimeout: 30 * time.Second, // not specified; chosen
 		RepoSHADiscoveryTimeout:   5 * time.Second,  // not specified; chosen
 
@@ -6000,6 +6018,13 @@ func (t Timeouts) Validate() error {
 			GreaterValue: t.StopGrace,
 		})
 	}
+	// A stopped process is reaped once its captured output closes, which
+	// ProcessOutputWaitDelay bounds for a process run under another uid;
+	// the stop's grace lies strictly above it. See ProcessOutputWaitDelay's
+	// doc comment.
+	mustBePositive("ProcessOutputWaitDelay", t.ProcessOutputWaitDelay)
+	strictlyBelow("ProcessStopGracePeriod > ProcessOutputWaitDelay",
+		"ProcessOutputWaitDelay", t.ProcessOutputWaitDelay, "ProcessStopGracePeriod", t.ProcessStopGracePeriod)
 	strictlyBelow("MCPWaitMaxDuration > MCPWaitPollInterval",
 		"MCPWaitPollInterval", t.MCPWaitPollInterval, "MCPWaitMaxDuration", t.MCPWaitMaxDuration)
 	if t.MCPWaitPollInterval > t.MCPStatusDelayFloor {

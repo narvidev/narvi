@@ -32,12 +32,15 @@ const SESSION = vi.hoisted(() => 'sess-1')
 
 // A static render has no router: the route reads SESSION as its param,
 // and a <Link> renders as a bare anchor.
+// The route's search parameters (readingState.ts): none, the Summary by default, unless a test names a reading.
+const routeSearch = vi.hoisted(() => ({ value: {} as { reading?: 'summary' | 'timeline' | 'details'; event?: string }, navigate: (() => Promise.resolve()) as (options: unknown) => Promise<void> }))
+
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof ReactRouter>()
   const { createElement } = await import('react')
   return {
     ...actual,
-    createFileRoute: () => (options: object) => ({ options, useParams: () => ({ sessionId: SESSION }) }),
+    createFileRoute: () => (options: object) => ({ options, useParams: () => ({ sessionId: SESSION }), useSearch: () => routeSearch.value, useNavigate: () => routeSearch.navigate }),
     useParams: () => ({ sessionId: SESSION }),
     Link: ({ children }: { children?: ReactNode }) => createElement('a', null, children),
   }

@@ -487,6 +487,42 @@ func EnvAllowingLoopbackHTTP(base []string) []string {
 	return append(Env(base), "GIT_ALLOW_PROTOCOL="+AllowedProtocol+":http")
 }
 
+// Store names sandbox-agent's private repository for one session repo
+// (technical plan §30.5): a bare repository under the git-dir
+// root, written and read by sandbox-agent alone, which the runtime's uid
+// cannot reach. Every network git command runs against it, never against
+// the runtime's tree, and objects cross between the two only through
+// internal/sandboxagent/gitdir.Transfer.
+type Store struct {
+	GitDir string
+}
+
+// Args returns git's arguments for a command against the store:
+// --git-dir naming it, then hardeningFlags, then rest. The store's own
+// config is sandbox-agent's, so the flags are defence in depth here, as
+// they are everywhere since the split git-dir; they are still the one list
+// every root git invocation carries.
+func (s Store) Args(rest ...string) []string {
+	args := append([]string{"--git-dir=" + s.GitDir}, hardeningFlags()...)
+	return append(args, rest...)
+}
+
+// BridgeProtocol is the one transport the two ends of
+// internal/sandboxagent/gitdir.Transfer may use: git's "fd" remote helper,
+// which speaks git's protocol over file descriptors the caller hands it.
+const BridgeProtocol = "fd"
+
+// EnvBridge is Env with GIT_ALLOW_PROTOCOL replaced by BridgeProtocol
+// alone, appended last so it wins (exec.Cmd keeps the last value of a
+// duplicated key). A bridge command reaches no network: with https alone
+// it fails ("transport 'fd' not allowed"), and with anything beside fd a
+// runtime-written url.<x>.insteadOf could rewrite "fd::3" into another
+// transport. GIT_ALLOW_PROTOCOL overrides every protocol.<name>.allow
+// value, hardeningFlags' included.
+func EnvBridge(base []string) []string {
+	return append(Env(base), "GIT_ALLOW_PROTOCOL="+BridgeProtocol)
+}
+
 // RemoteProxyArg returns the -c override that closes remote.<remoteName>.
 // proxy for one already-validated (reposource.ValidateRemoteName) git
 // remote name.

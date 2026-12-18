@@ -19,7 +19,7 @@
 // feature (§18.1).
 //
 // anthropic.go implements the real Anthropic adapter against
-// github.com/anthropics/anthropic-sdk-go's structured-output feature
+// github.com/anthropics/anthropic-sdk-go/v2's structured-output feature
 // (output_config.format, a JSON schema forcing the exact IntentDecision-
 // shaped output) rather than free-text JSON + hand-parsing. Extended
 // thinking is deliberately never enabled — intent classification is a

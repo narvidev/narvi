@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/anthropics/anthropic-sdk-go"
-	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
 
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/platform"
@@ -36,9 +36,12 @@ var supportedModels = map[string]anthropic.Model{
 	"claude-opus-4-8":           anthropic.ModelClaudeOpus4_8,
 	"claude-opus-4-7":           anthropic.ModelClaudeOpus4_7,
 	"claude-opus-4-6":           anthropic.ModelClaudeOpus4_6,
-	"claude-opus-4-5":           anthropic.ModelClaudeOpus4_5,
-	"claude-opus-4-5-20251101":  anthropic.ModelClaudeOpus4_5_20251101,
-	"claude-fable-5":            anthropic.ModelClaudeFable5,
+	// The SDK marks claude-opus-4-5 deprecated (end of life on
+	// 2027-01-22). The API still serves it until then, so a configured
+	// value keeps working; dropping it is a separate change.
+	"claude-opus-4-5":          anthropic.ModelClaudeOpus4_5,          //nolint:staticcheck // SA1019, see above
+	"claude-opus-4-5-20251101": anthropic.ModelClaudeOpus4_5_20251101, //nolint:staticcheck // SA1019, see above
+	"claude-fable-5":           anthropic.ModelClaudeFable5,
 }
 
 // modelPrice is one modelPricing entry: $/1,000,000 tokens, input and
@@ -115,7 +118,7 @@ func costUSD(model string, usage ports.CompletionUsage) (cost float64, ok bool) 
 }
 
 // anthropicAdapter implements ports.LLM against the real Anthropic
-// Messages API, via github.com/anthropics/anthropic-sdk-go. Deliberately
+// Messages API, via github.com/anthropics/anthropic-sdk-go/v2. Deliberately
 // NOT bound to a single fixed model at construction -- ports.
 // CompletionRequest.Model is a genuine PER-CALL parameter (§4.3: this
 // port is shaped for reuse by the future model catalog/code-review work
@@ -151,6 +154,10 @@ func newAnthropicAdapter(cfg Config) *anthropicAdapter {
 		}
 	}
 
+	// The SDK (v2, API version 2026-10-21) sends the key as
+	// "Authorization: Bearer <key>". Passing it explicitly also keeps the
+	// SDK from reading any other credential from the environment or from
+	// a profile on disk.
 	opts := []option.RequestOption{option.WithAPIKey(cfg.APIKey)}
 	if cfg.BaseURL != "" {
 		opts = append(opts, option.WithBaseURL(cfg.BaseURL))
@@ -177,7 +184,7 @@ func newAnthropicAdapter(cfg Config) *anthropicAdapter {
 // Audit fix L18: on success, also reads the real usage block every
 // Anthropic Messages API response carries (resp.Usage.InputTokens/
 // OutputTokens — verified against the actual pinned SDK version this
-// module depends on, github.com/anthropics/anthropic-sdk-go, not assumed)
+// module depends on, github.com/anthropics/anthropic-sdk-go/v2, not assumed)
 // and computes CompletionResponse.CostUSD from modelPricing above. Usage/
 // CostUSD are new; every existing behavior (the raw JSON returned, every
 // error path/Code) is unchanged.

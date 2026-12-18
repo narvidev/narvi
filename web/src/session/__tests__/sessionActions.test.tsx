@@ -503,6 +503,32 @@ describe('a request with no answer is given up after a named delay', () => {
     expect(latest('reads').status.state).toBe('answered')
   })
 
+  // MUTATION TEST: set REQUEST_TIMEOUT_MS to any other value and re-run.
+  it('REQUEST_TIMEOUT_MS is 15 s, the delay §12.2 item 1 names', () => {
+    expect(REQUEST_TIMEOUT_MS).toBe(15_000)
+  })
+
+  // MUTATION TEST: drop the RequestTimeoutError check from
+  // retryUnlessTimeout and re-run -- the client's own rule (three retries)
+  // reads the status again on its own, and the read stays pending past the
+  // delay instead of being said as failed.
+  it('a status read given up after REQUEST_TIMEOUT_MS is not retried on its own, under the client retry rule the app runs with', async () => {
+    // The app's client keeps TanStack Query's own retry rule (main.tsx: new QueryClient()).
+    await act(async () => root.unmount())
+    client = new QueryClient()
+    root = createRoot(headlessContainer().container)
+    vi.mocked(getSessionActivity).mockReturnValue(new Promise(() => {}))
+    await show(<TimeoutProbe />)
+    expect(statusReads()).toBe(1)
+    await advance(REQUEST_TIMEOUT_MS)
+    await advance(0)
+    // Long past every retry delay the client's rule would wait (1, 2 and 4 s).
+    await advance(30_000)
+    await show(<TimeoutProbe />)
+    expect(statusReads()).toBe(1)
+    expect(latest('reads').status.state).toBe('failed')
+  })
+
   it('an action that never answers is said so after REQUEST_TIMEOUT_MS, its mark released and the session read again', async () => {
     vi.mocked(getSessionActivity).mockResolvedValueOnce(COMPLETED).mockResolvedValue(RUNNING)
     vi.mocked(createTurn).mockReturnValue(new Promise(() => {}))
@@ -514,7 +540,8 @@ describe('a request with no answer is given up after a named delay', () => {
     await advance(0)
     await advance(0)
     await show(<TimeoutProbe />)
-    expect(latest('send').refusal).toBe(`No answer: no answer within ${REQUEST_TIMEOUT_MS / 1000} s. The session's state is read again.`)
+    // Said once: "No answer within 15 s", never "No answer: no answer within 15 s".
+    expect(latest('send').refusal).toBe(`No answer within ${REQUEST_TIMEOUT_MS / 1000} s. The session's state is read again.`)
     expect(latest('reads').awaitingAction).toBe(false)
     expect(headerChip(latest('reads').status).label).toBe('running')
   })
