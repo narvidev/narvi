@@ -31,16 +31,19 @@
   height: 100%;
   min-height: 0;
 }
+/* no rail beside the centre column: while the session loads, and while the
+   rail's content is under Details (mockups decision 70); the centre track
+   never widens past the window either */
 .app.no-rail {
   display: grid;
-  grid-template-columns: 268px 1fr;
+  grid-template-columns: 268px minmax(0, 1fr);
   height: 100%;
   min-height: 0;
 }
 @media (max-width: 980px) {
   .app,
   .app.no-rail {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   /* under 981px a card's header line and a toolbar wrap (mockups) */
   .who,
@@ -3154,4 +3157,278 @@
   margin: 0;
   font-size: var(--text-label);
   color: var(--muted);
+}
+
+/* ---- the readings (mockups decisions 69 and 70) ---- */
+/* the switch above the reading: Summary, Timeline, and Details while the
+   rail's content is under it; Back to the summary beside it while the
+   Timeline shows an anchored event */
+.svswitch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--ground);
+}
+.themeseg {
+  display: inline-flex;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  overflow: hidden;
+  flex: none;
+}
+.themeseg button {
+  border: none;
+  background: var(--field);
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: var(--text-label);
+  font-weight: 600;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.themeseg button + button {
+  border-left: 1px solid var(--line-strong);
+}
+/* selected: --ink words over a 2px accent underline, never a tinted fill */
+.themeseg button[aria-pressed='true'] {
+  color: var(--ink);
+  background: linear-gradient(var(--accent), var(--accent)) bottom / 100% 2px no-repeat var(--field);
+}
+.themeseg button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.svswitch .back {
+  padding: 4px 2px;
+}
+
+/* the Summary (decision 69): it scrolls in the centre column as the
+   Timeline does */
+.r-sum {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  background: var(--surface);
+}
+.r-sum > .card {
+  margin: 0;
+}
+.lbl {
+  margin: 0 0 6px;
+  font-family: var(--mono);
+  font-size: var(--text-label);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.stand {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.fy {
+  display: flex;
+  align-items: center;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  font-size: var(--text-body);
+}
+.fy + .fy {
+  margin-top: 8px;
+}
+.fy .why {
+  flex-basis: 100%;
+  font-size: var(--text-label);
+  color: var(--muted);
+}
+.fy a:not(.btn) {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.fy .btn {
+  padding: 4px 11px;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.43;
+}
+.sline {
+  margin: 0;
+  font-size: var(--text-body);
+}
+.sline + .sline {
+  margin-top: 4px;
+}
+.r-sum .muted {
+  color: var(--muted);
+}
+.sturn {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.th {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.th b {
+  font-size: var(--text-body);
+  font-weight: 700;
+}
+.th time,
+.th .cost {
+  white-space: nowrap;
+}
+.th time {
+  font-family: var(--mono);
+  font-size: var(--text-label);
+  color: var(--muted);
+}
+.th .spacer {
+  flex: 1;
+}
+.slines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.slines li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: var(--text-body);
+}
+.slines .st {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  font-family: var(--mono);
+  font-size: var(--text-label);
+  border: 1px solid currentColor;
+  align-self: center;
+}
+.slines .st.done {
+  color: var(--ok);
+}
+.slines .st.live {
+  color: var(--spark);
+}
+.slines .st.fail {
+  color: var(--crit);
+}
+.slines .sx {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.slines .fold,
+.tf .fold {
+  padding: 0 2px;
+  white-space: nowrap;
+}
+.slines .fold-row {
+  padding: 0 0 0 22px;
+}
+.reply {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--ground);
+  font-size: var(--text-body);
+}
+.reply p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.reply .fold {
+  margin-top: 6px;
+}
+.tf {
+  display: flex;
+  align-items: center;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  border-top: 1px dashed var(--line);
+  padding-top: 8px;
+  font-family: var(--mono);
+  font-size: var(--text-label);
+  color: var(--muted);
+}
+.tf .spacer {
+  flex: 1;
+}
+.fl {
+  margin: 0;
+  font-size: var(--text-body);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.fl b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.sturn > .turn-open {
+  align-self: flex-start;
+}
+/* where a link lands: the focus on the anchored element of the Timeline
+   (decision 69), drawn as the mockups' anchor, an accent rule */
+.timeline [tabindex='-1']:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Details (decision 70): the rail's content in the reading's place, while
+   keeping the rail would leave the centre column under 760px; under the
+   981px breakpoint too, where the rail beside is hidden */
+.app .rail.rail-details {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  border-left: none;
+  background: var(--surface);
+}
+
+/* the sync and connection banners overlay the top of the reading: they
+   take no height, so their coming and going never moves a reader on an
+   anchored event (§12.2 item 1); the banner keeps its own look */
+.svswitch-wrap {
+  position: relative;
+}
+.sync-overlay {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 2;
+}
+
+/* while the Session view shows, the page keeps its scrollbar's gutter
+   whether or not it scrolls: the rail's place is measured on the view's
+   grid (railPlacement.ts), and a classic scrollbar that came and went with
+   the rail would move the grid across the 760px rule and back without end */
+:root:has(.svswitch-wrap) {
+  scrollbar-gutter: stable;
 }

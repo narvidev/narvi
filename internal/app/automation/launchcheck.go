@@ -97,6 +97,10 @@ func (e *Engine) checkLaunch(ctx context.Context, automationRow sqlcgen.Automati
 	if err != nil {
 		return launchRefusal{}, false, fmt.Errorf("automation: launch check: %w", err)
 	}
+	// No effort is checked here: an automation stores a model and no
+	// effort, so its run asks for the model's default level, which always
+	// exists (docs/DECISIONS.md). The effort arm, and the strike rule for a
+	// refused stored effort, are wired when an automation stores one.
 	refusal, refused := agentruntime.CheckModel(have, facts)
 	if !refused && agentruntime.KindsMatter(have, facts.Model) {
 		repoURLs := make([]string, len(req.Repos))

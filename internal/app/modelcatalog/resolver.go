@@ -70,12 +70,24 @@ type Resolution struct {
 // under that name, read through rows, active or not and why
 // (addedmodel.Status at r.Pin); nil when there is none. A read that fails
 // is returned, never taken as a verdict. rows is read only then.
+//
+// Facts.Levels are the levels pi serves for the model, the one source the
+// effort check (agentruntime.CheckModel, ResolveEffort) and the model
+// router read: a generated model's variants, or the efforts an active
+// model added in Settings serves at the pin (Efforts); nil otherwise, and
+// on a runtime whose catalogue is open.
 func (r Resolver) Resolve(ctx context.Context, rows AddedReader, runtime agentruntime.Name, model string) (Resolution, error) {
 	out := Resolution{Facts: agentruntime.ModelFacts{Model: model, Listed: Lists(runtime, model)}}
-	if model == "" || out.Facts.Listed || runtime != agentruntime.Pi {
+	if model == "" || runtime != agentruntime.Pi {
 		return out, nil
 	}
 	provider, id, ok := strings.Cut(model, "/")
+	if out.Facts.Listed {
+		if generated, listed := PiModelOf(provider, id); listed {
+			out.Facts.Levels = generated.Variants
+		}
+		return out, nil
+	}
 	if !ok || provider == "" || id == "" {
 		return out, nil
 	}
@@ -90,6 +102,7 @@ func (r Resolver) Resolve(ctx context.Context, rows AddedReader, runtime agentru
 	out.Facts.Added = &agentruntime.AddedFacts{Active: active, Inactive: string(reason)}
 	out.Added = &stored
 	out.Efforts = efforts
+	out.Facts.Levels = efforts
 	return out, nil
 }
 

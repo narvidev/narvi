@@ -81,11 +81,23 @@ async function playedOut(): Promise<{ logs: Map<string, EventEnvelope[]>; turns:
     const logs = new Map<string, EventEnvelope[]>()
     const turns = new Map<string, SessionTurn[]>()
     for (const seed of SESSION_SEEDS) {
-      const page = await endpoints.listSessionEvents(seed.session.id, { limit: 200 })
-      expect(page.nextCursor).toBeNull()
-      logs.set(seed.session.id, envelopes(page.events))
+      // Every page of the log, as the app's stream reads it; every session's
+      // fits one page of 200 but the long one, whose turns outnumber what
+      // the turns read lists.
+      const long = seed.session.id === SESSION_IDS.long
+      const events: EventEnvelope[] = []
+      let cursor: string | undefined
+      let pages = 0
+      do {
+        const page = await endpoints.listSessionEvents(seed.session.id, cursor === undefined ? { limit: 200 } : { limit: 200, cursor })
+        events.push(...envelopes(page.events))
+        cursor = page.nextCursor ?? undefined
+        pages += 1
+      } while (cursor !== undefined)
+      expect(pages > 1).toBe(long)
+      logs.set(seed.session.id, events)
       const read = await endpoints.listSessionTurns(seed.session.id)
-      expect(read.truncated).toBe(false)
+      expect(read.truncated).toBe(long)
       turns.set(seed.session.id, read.turns)
     }
     return { logs, turns }
@@ -156,7 +168,13 @@ describe('demo scripts', () => {
   it.each(SESSION_SEEDS.map((s) => [s.session.title ?? s.session.id, s.session.id] as const))('%s: every turn card shows its runtime line, and every turn ended', (_title, id) => {
     const shown = shownLines(id)
     expect(shown.length).toBeGreaterThan(0)
-    expect(shown.filter((line) => line === null)).toEqual([])
+    // Every card the turns read holds shows its line: the long session's
+    // read holds its newest 500 turns, so its oldest card, and it alone,
+    // shows none.
+    const unread = Math.max(0, shown.length - (turnsRead.get(id) ?? []).length)
+    expect(shown.slice(unread).filter((line) => line === null)).toEqual([])
+    expect(shown.slice(0, unread).filter((line) => line !== null)).toEqual([])
+    expect(unread).toBe(id === SESSION_IDS.long ? 1 : 0)
     expect((turnsRead.get(id) ?? []).filter((t) => !['completed', 'failed', 'cancelled'].includes(t.status))).toEqual([])
   })
 

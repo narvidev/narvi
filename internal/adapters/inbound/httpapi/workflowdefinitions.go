@@ -415,7 +415,10 @@ func stepRequiresOutcome(s restdtos.WorkflowStepDefinition) bool {
 // read through facts, refused when it is not active -- is refused, naming
 // the step, the model and each runtime's reason (stepModelRefusal).
 // Returns a caller-facing message naming which rule broke, or "" when
-// steps is executable; a read that fails is returned.
+// steps is executable; a read that fails is returned. A step's effort is
+// checked with its model, or with each runtime's default model when it
+// names none: on a closed catalogue, an effort the model does not serve
+// is that runtime's refusal.
 func validateStepsForWrite(ctx context.Context, lane workflow.Lane, steps []restdtos.WorkflowStepDefinition, offer agentruntime.Offer, facts modelFactsFunc) (string, error) {
 	for _, s := range steps {
 		var u pgtype.UUID
@@ -445,10 +448,10 @@ func validateStepsForWrite(ctx context.Context, lane workflow.Lane, steps []rest
 		return err.Error(), nil
 	}
 	for _, s := range steps {
-		if s.ModelId == nil {
+		if s.ModelId == nil && s.Effort == nil {
 			continue
 		}
-		msg, err := stepModelRefusal(ctx, facts, offer, *s.ModelId)
+		msg, err := stepModelRefusal(ctx, facts, offer, derefString((*string)(s.ModelId)), (*string)(s.Effort))
 		if err != nil {
 			return "", err
 		}

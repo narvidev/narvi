@@ -16,6 +16,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -23,6 +25,7 @@ import (
 
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 )
 
@@ -311,6 +314,134 @@ func sdkSendPromptRuntimeRefused(t *testing.T, rig *oauthRouterRig) {
 	for name, session := range map[string]pgtype.UUID{"MCP": mcpSession, "REST": restSession} {
 		if turns, audited := sessionTurns(ctx, t, rig, session); len(turns) != 0 || audited != 0 {
 			t.Fatalf("%s: turns %v with %d turn.create audit row(s), want none", name, turns, audited)
+		}
+	}
+}
+
+// twinEffortLevels is model's levels in pi's generated catalogue, read
+// from it rather than written here, so a pi bump moves them.
+func twinEffortLevels(t *testing.T, model string) []string {
+	t.Helper()
+	provider, id, _ := strings.Cut(model, "/")
+	m, ok := modelcatalog.PiModelOf(provider, id)
+	if !ok {
+		t.Fatalf("pi's catalogue does not list %s", model)
+	}
+	return m.Variants
+}
+
+// twinUnservedEffort is a level pi serves for some model but not model.
+func twinUnservedEffort(t *testing.T, model string) string {
+	t.Helper()
+	served := twinEffortLevels(t, model)
+	for _, p := range modelcatalog.PiCatalog().Providers {
+		for _, m := range p.Models {
+			for _, level := range m.Variants {
+				if !slices.Contains(served, level) {
+					return level
+				}
+			}
+		}
+	}
+	t.Fatalf("every level of pi's catalogue is one %s serves", model)
+	return ""
+}
+
+// sdkEffortRefusedLikeREST is TestOAuth_ProductionRouter's
+// Effort_RefusedLikeREST_SDKClient, on a router whose default is pi with
+// claude-haiku-4-5 as its default model (technical plan §45.3 and §29.8,
+// docs/DECISIONS.md): an effort the model does not serve is refused by
+// each MCP twin with a tool error carrying REST's 422 text, the field, the
+// effort, the model and the levels it serves named, as REST refuses the
+// same body -- narvi_create_session's effort, narvi_send_prompt's effort
+// on the model it names, and narvi_request_plan_revision's empty effort on
+// the default model -- and nothing is created, queued or audited.
+func sdkEffortRefusedLikeREST(t *testing.T, rig *oauthRouterRig) {
+	ctx := oauthTestCtx(t)
+	const model = "anthropic/claude-haiku-4-5"
+	unserved := twinUnservedEffort(t, model)
+	refusal := func(field, effort string) string {
+		shown := "`" + effort + "`"
+		if effort == "" {
+			shown = `""`
+		}
+		return field + ": this session's runtime `pi` cannot run the model `" + model + "`: it does not serve the effort " + shown +
+			" (it serves " + strings.Join(twinEffortLevels(t, model), ", ") + ")"
+	}
+	flow := rig.connectSDKClientAs(ctx, t, sqlcgen.UserRoleMember, nil)
+
+	// narvi_create_session and POST /api/sessions.
+	sessionsBefore, auditsBefore := rig.writesOf(ctx, t, flow.member)
+	args := createArguments("go", "4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c7d")
+	args["modelId"], args["effort"] = model, unserved
+	res, err := flow.session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "narvi_create_session", Arguments: args})
+	text := toolErrorText(t, res, err)
+	var rest restError
+	body := []byte(fmt.Sprintf(`{"spawnSource":"web","title":"Delegated","prompt":"go","repos":[{"name":"widgets","url":"https://github.com/%s","branch":null}],"modelId":%q,"effort":%q,"planMode":false,"idempotencyKey":"5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e"}`, createRepo, model, unserved))
+	if status := rig.doJSON(t, http.MethodPost, "/api/sessions", body, &rest, flow.cookie); status != http.StatusUnprocessableEntity {
+		t.Fatalf("REST create at effort %s: status %d body %v, want 422", unserved, status, rest)
+	}
+	if want := refusal("effort", unserved); rest.Error != want || text != rest.Error {
+		t.Fatalf("create refusals %q (MCP) and %q (REST), want both %q", text, rest.Error, want)
+	}
+	if s, a := rig.writesOf(ctx, t, flow.member); s != sessionsBefore || a != auditsBefore {
+		t.Fatalf("refused creates wrote %d sessions and %d audit rows, want none", s-sessionsBefore, a-auditsBefore)
+	}
+
+	// narvi_send_prompt and narvi_request_plan_revision, and their route.
+	openCode, _ := agentruntime.Declared(agentruntime.OpenCode)
+	pi, _ := agentruntime.Declared(agentruntime.Pi)
+	offer, err := agentruntime.NewOffer(agentruntime.Pi, map[agentruntime.Name]agentruntime.Offered{
+		agentruntime.OpenCode: {Capabilities: openCode},
+		agentruntime.Pi:       {Capabilities: pi, DefaultModel: model},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newPiSession := func() pgtype.UUID {
+		session, err := narvipg.NewSessionStore(rig.pool).WithRuntimeOffer(offer).Create(ctx, sqlcgen.CreateSessionParams{SpawnSource: sqlcgen.SessionSpawnSourceWeb, CreatedBy: flow.member.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session.ID
+	}
+	for _, tc := range []struct {
+		tool, field string
+		arguments   func(session pgtype.UUID) map[string]any
+		restBody    string
+		want        string
+	}{
+		{
+			tool: "narvi_send_prompt",
+			arguments: func(session pgtype.UUID) map[string]any {
+				return map[string]any{"sessionId": session.String(), "prompt": "go", "modelId": model, "effort": unserved}
+			},
+			restBody: fmt.Sprintf(`{"prompt":"go","modelId":%q,"effort":%q,"planMode":false}`, model, unserved),
+			want:     refusal("effort", unserved),
+		},
+		{
+			tool: "narvi_request_plan_revision",
+			arguments: func(session pgtype.UUID) map[string]any {
+				return map[string]any{"sessionId": session.String(), "feedback": "shorter", "effort": ""}
+			},
+			restBody: `{"prompt":"shorter","modelId":null,"effort":"","planMode":true}`,
+			want:     refusal("effort", ""),
+		},
+	} {
+		mcpSession, restSession := newPiSession(), newPiSession()
+		res, err := flow.session.CallTool(ctx, &sdkmcp.CallToolParams{Name: tc.tool, Arguments: tc.arguments(mcpSession)})
+		text := toolErrorText(t, res, err)
+		var rest restError
+		if status := rig.doJSON(t, http.MethodPost, "/api/sessions/"+restSession.String()+"/turns", []byte(tc.restBody), &rest, flow.cookie); status != http.StatusUnprocessableEntity {
+			t.Fatalf("%s's route: status %d body %v, want 422", tc.tool, status, rest)
+		}
+		if rest.Error != tc.want || text != rest.Error {
+			t.Fatalf("%s: refusals %q (MCP) and %q (REST), want both %q", tc.tool, text, rest.Error, tc.want)
+		}
+		for name, session := range map[string]pgtype.UUID{"MCP": mcpSession, "REST": restSession} {
+			if turns, audited := sessionTurns(ctx, t, rig, session); len(turns) != 0 || audited != 0 {
+				t.Fatalf("%s over %s: turns %v with %d turn.create audit row(s), want none", tc.tool, name, turns, audited)
+			}
 		}
 	}
 }

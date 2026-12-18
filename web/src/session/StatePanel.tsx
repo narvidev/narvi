@@ -116,55 +116,82 @@ export interface StatePanelViewProps {
   actions: PanelActionsState
   stop: StopSessionState
   onReadAgain: () => void
+  /** Opens the Timeline on an element (Jump to live, Open call, Open turn, Open failure); the panel scrolls to it in place when none is given. */
+  onOpen?: (elementId: string) => void
+}
+
+export interface PanelActionButtonProps {
+  action: PanelAction
+  sessionId: string
+  targets: PanelTargets
+  actions: PanelActionsState
+  stop: StopSessionState
+  onReadAgain: () => void
+  onOpen?: (elementId: string) => void
+}
+
+/**
+ * PanelActionButton is one of the panel's actions, as the panel offers it:
+ * a link for what opens another view, a button for the rest, those that
+ * write run through usePanelActions, so the Summary's For you, which offers
+ * the panel's own actions, sends and reads back exactly as the panel does.
+ */
+export function PanelActionButton({ action: a, sessionId, targets, actions, stop, onReadAgain, onOpen }: PanelActionButtonProps) {
+  const cls = a.kind === 'stop' ? 'btn danger' : a.filled ? 'btn primary' : 'btn'
+  const open = (id: string | null): void => {
+    if (id === null) return
+    if (onOpen !== undefined) onOpen(id)
+    else reveal(id)
+  }
+  switch (a.kind) {
+    case 'open_plan':
+      return (
+        <Link to="/session/$sessionId/plan" params={{ sessionId }} className={cls}>
+          {a.label}
+        </Link>
+      )
+    case 'open_runs':
+      return (
+        <Link to="/session/$sessionId/runs" params={{ sessionId }} className={cls}>
+          {a.label}
+        </Link>
+      )
+    case 'open_pr':
+      return a.href !== undefined && isSafeHref(a.href) ? (
+        <a className={cls} href={a.href} target="_blank" rel="noreferrer noopener">
+          {a.label}
+        </a>
+      ) : null
+    case 'stop':
+      return stop.confirming === 'panel' ? null : (
+        <button type="button" className={cls} onClick={() => stop.ask('panel')}>
+          {a.label}
+        </button>
+      )
+    default: {
+      const run = (): void => {
+        if (a.kind === 'approve' && targets.planId !== null) actions.approve(targets.planId)
+        else if (a.kind === 'resume') actions.resume()
+        else if (a.kind === 'read_again') onReadAgain()
+        else if (a.kind === 'reply') reveal(COMPOSER_FIELD_ID)
+        else if (a.kind === 'open_call') open(targets.openCallId ?? targets.liveTurnId)
+        else if (a.kind === 'open_failure') open(targets.failureId)
+        else open(targets.liveTurnId)
+      }
+      const writes = a.kind === 'approve' || a.kind === 'resume'
+      return (
+        <button type="button" className={cls} disabled={writes && actions.pending} onClick={run}>
+          {writes && actions.pending ? `${a.label}…` : a.label}
+        </button>
+      )
+    }
+  }
 }
 
 /** StatePanelView renders the panel's model: what happened, then what happens next, who may act and the actions on one row, one filled at most. */
-export function StatePanelView({ sessionId, model, targets, actions, stop, onReadAgain }: StatePanelViewProps) {
+export function StatePanelView({ sessionId, model, targets, actions, stop, onReadAgain, onOpen }: StatePanelViewProps) {
   function button(a: PanelAction) {
-    const cls = a.kind === 'stop' ? 'btn danger' : a.filled ? 'btn primary' : 'btn'
-    switch (a.kind) {
-      case 'open_plan':
-        return (
-          <Link key={a.kind} to="/session/$sessionId/plan" params={{ sessionId }} className={cls}>
-            {a.label}
-          </Link>
-        )
-      case 'open_runs':
-        return (
-          <Link key={a.kind} to="/session/$sessionId/runs" params={{ sessionId }} className={cls}>
-            {a.label}
-          </Link>
-        )
-      case 'open_pr':
-        return a.href !== undefined && isSafeHref(a.href) ? (
-          <a key={a.kind} className={cls} href={a.href} target="_blank" rel="noreferrer noopener">
-            {a.label}
-          </a>
-        ) : null
-      case 'stop':
-        return stop.confirming === 'panel' ? null : (
-          <button key={a.kind} type="button" className={cls} onClick={() => stop.ask('panel')}>
-            {a.label}
-          </button>
-        )
-      default: {
-        const run = (): void => {
-          if (a.kind === 'approve' && targets.planId !== null) actions.approve(targets.planId)
-          else if (a.kind === 'resume') actions.resume()
-          else if (a.kind === 'read_again') onReadAgain()
-          else if (a.kind === 'reply') reveal(COMPOSER_FIELD_ID)
-          else if (a.kind === 'open_call') reveal(targets.openCallId ?? targets.liveTurnId)
-          else if (a.kind === 'open_failure') reveal(targets.failureId)
-          else reveal(targets.liveTurnId)
-        }
-        const writes = a.kind === 'approve' || a.kind === 'resume'
-        return (
-          <button key={a.kind} type="button" className={cls} disabled={writes && actions.pending} onClick={run}>
-            {writes && actions.pending ? `${a.label}…` : a.label}
-          </button>
-        )
-      }
-    }
+    return <PanelActionButton key={a.kind} action={a} sessionId={sessionId} targets={targets} actions={actions} stop={stop} onReadAgain={onReadAgain} onOpen={onOpen} />
   }
 
   return (

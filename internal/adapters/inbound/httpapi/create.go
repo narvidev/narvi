@@ -144,6 +144,12 @@ type ChildSessionOptions struct {
 	// The rollout and entitlement gates label their refusals with the same
 	// value.
 	SpawnSource sqlcgen.SessionSpawnSource
+
+	// entryEfforts, when non-nil, are the efforts this session stores in
+	// place of req's: the runtime's names on a closed catalogue, as
+	// checkRuntimeUpFront returns them. Set by CreateSessionCore alone,
+	// after that check; every other caller stores req's as given.
+	entryEfforts *entryEfforts
 }
 
 // spawnSourceFor is the source a create records and labels its refusals
@@ -153,6 +159,24 @@ func (opts ChildSessionOptions) spawnSourceFor(req restdtos.CreateSessionRequest
 		return opts.SpawnSource
 	}
 	return sqlcgen.SessionSpawnSource(req.SpawnSource)
+}
+
+// storedEffort is the first turn's effort the session stores: the
+// entry's (entryEfforts) when CreateSessionCore checked it, req's
+// otherwise.
+func (opts ChildSessionOptions) storedEffort(req restdtos.CreateSessionRequest) *string {
+	if opts.entryEfforts != nil {
+		return opts.entryEfforts.effort
+	}
+	return (*string)(req.Effort)
+}
+
+// storedBuildEffort is storedEffort for the session's build effort.
+func (opts ChildSessionOptions) storedBuildEffort(req restdtos.CreateSessionRequest) *string {
+	if opts.entryEfforts != nil {
+		return opts.entryEfforts.buildEffort
+	}
+	return (*string)(req.BuildEffort)
 }
 
 // childSessionOptionsFrom returns opts[0] if the caller supplied one, or
@@ -1139,7 +1163,7 @@ func CreateSessionOnTx(ctx context.Context, tx pgx.Tx, sessions *postgres.Sessio
 		BuildModelID: (*string)(req.BuildModelId),
 		// (§29.8): build_effort mirrors build_model_id's own
 		// shape/storage convention exactly, one field over.
-		BuildEffort: (*string)(req.BuildEffort),
+		BuildEffort: opts.storedBuildEffort(req),
 		// ParentSessionID/SpawnDepth (§17.2, migrations/000045):
 		// zero values (pgtype.UUID{}, int32(0)) for every ordinary
 		// session -- see ChildSessionOptions' own doc comment.
@@ -1214,7 +1238,7 @@ func CreateSessionOnTx(ctx context.Context, tx pgx.Tx, sessions *postgres.Sessio
 			Status:                  sqlcgen.TurnStatusPending,
 			Prompt:                  &firstTurnPrompt,
 			ModelID:                 (*string)(req.ModelId),
-			Effort:                  (*string)(req.Effort),
+			Effort:                  opts.storedEffort(req),
 			PlanMode:                req.PlanMode,
 			ReviewHeadSha:           opts.ReviewHeadSHA,
 			ReviewDepth:             opts.ReviewDepth,
@@ -1369,9 +1393,14 @@ func CreateSessionCore(ctx context.Context, pool *pgxpool.Pool, sessions *postgr
 	// refused here: CreateSessionOnTx's other callers -- a review session,
 	// a sentinel fix, an automation, a child -- never are, since their
 	// turns meet the dispatch gate, the check's authority.
-	if verr := checkRuntimeUpFront(ctx, sessions.RuntimeOffer(), sessions.ModelFacts, req); verr != nil {
+	efforts, verr := checkRuntimeUpFront(ctx, sessions.RuntimeOffer(), sessions.ModelFacts, req)
+	if verr != nil {
 		return sqlcgen.Session{}, verr
 	}
+	// The efforts the session stores, the runtime's names on a closed
+	// catalogue; req itself is left as received, so its idempotency hash
+	// is the request's.
+	options.entryEfforts = &efforts
 
 	// §31.4 (Defect-1 audit fix): resolved with NO transaction open --
 	// see ResolveRepoEntitlement's own doc comment (repoentitlementgate.go)

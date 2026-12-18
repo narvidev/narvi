@@ -180,3 +180,35 @@ describe('the demo stop route', () => {
     expect((await refusal(() => endpoints.stopSession('00000000-0000-4000-8000-000000000000')))?.status).toBe(404)
   })
 })
+
+describe("the demo's data for the Session view's Summary (§12.2 item 1)", () => {
+  // MUTATION TEST: put costUsd and summary back to null in result() and
+  // re-run -- the Summary's reply and Cost read nothing for any run.
+  it("names the last run's reply, its last text part, and its priced spend, as the result read carries them", async () => {
+    open('admin')
+    const result = await endpoints.getSessionResult(SESSION_IDS.folded)
+    expect(result.lastRun?.summary).toEqual({
+      text: 'Opened acme/payroll-api#1221: a timed-out export call is tried once more with the same idempotency key, and the tests cover a timeout followed by a success and two timeouts in a row.',
+      truncated: false,
+      cut: null,
+    })
+    // Six small steps and two medium ones (./sessions.ts).
+    expect(result.lastRun?.costUsd).toBeCloseTo(6 * 0.0384 + 2 * 0.1026, 6)
+  })
+
+  it("offers the folded session's pull request for review, current, and no decision inbox lists it", async () => {
+    open('member')
+    const result = await endpoints.getSessionResult(SESSION_IDS.folded)
+    expect(result.pullRequests).toHaveLength(1)
+    expect(result.pullRequests[0]).toMatchObject({ repoFullName: 'acme/payroll-api', number: 1221, review: { state: 'assessed', verdict: { shippable: 'needs_human', riskLevel: 'medium' }, freshness: { state: 'current' } } })
+    const inbox = await endpoints.listDecisionInbox()
+    expect(inbox.items.filter((i) => i.prNumber === 1221)).toEqual([])
+  })
+
+  it('reads the long session\'s turns truncated, its newest 500 listed', async () => {
+    open('admin')
+    const read = await endpoints.listSessionTurns(SESSION_IDS.long)
+    expect(read.truncated).toBe(true)
+    expect(read.turns).toHaveLength(500)
+  })
+})
