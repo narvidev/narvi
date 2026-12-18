@@ -171,6 +171,26 @@ func listActivityCases() []listActivityCase {
 			want:       `{"activity":"queued","awaiting":null,"lastRun":{"failureReason":null,"outcome":"completed"}}`,
 		},
 		{
+			// A completed turn's push and pull request under way count only
+			// while the delivery's stamp is within MCPStatusDeliveryWindow
+			// of the snapshot: a bound the list reads from the same timeouts
+			// as the status route.
+			name: "a completed turn delivering its pull request",
+			seed: func(ctx context.Context, t *testing.T, r *listActivityRig, s pgtype.UUID) {
+				r.turnTo(ctx, t, r.newTurn(ctx, t, s, false), toCompleted...)
+				r.derive(ctx, t, s, sqlcgen.SessionStatusCompleted, nil)
+				sandboxes := postgres.NewSandboxStore(r.pool)
+				if _, err := sandboxes.Create(ctx, s); err != nil {
+					t.Fatalf("create the sandbox: %v", err)
+				}
+				if err := sandboxes.StartPRDelivery(ctx, s); err != nil {
+					t.Fatalf("stamp the delivery: %v", err)
+				}
+			},
+			wantStatus: "completed",
+			want:       `{"activity":"delivering","awaiting":null,"lastRun":{"failureReason":null,"outcome":"completed"}}`,
+		},
+		{
 			name: "a plan awaiting approval after its turn completed",
 			seed: func(ctx context.Context, t *testing.T, r *listActivityRig, s pgtype.UUID) {
 				planTurn := r.newTurn(ctx, t, s, true)
