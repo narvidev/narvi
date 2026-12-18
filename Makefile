@@ -1,4 +1,4 @@
-.PHONY: build vet fmt tidy lint lint-web-assets test test-integration \
+.PHONY: build vet fmt tidy lint lint-web-assets test test-two-uid test-integration \
 	test-integration-group-1 test-integration-group-2 test-integration-group-3 test-integration-group-4 \
 	test-integration-postgres test-integration-postgres-floor \
 	contracts-generate contracts-check contracts-compat eval-triage eval-live-import lint-skills pi-catalog \
@@ -37,6 +37,35 @@ lint:
 
 test:
 	go test -race ./...
+
+# test-two-uid runs the tests that need two users (TestTwoUID_*,
+# internal/sandboxagent/twouid): this process as root, as sandbox-agent
+# runs in production, and the agent runtime as another uid (technical
+# plan §30.5). Each package in TWO_UID_PACKAGES is compiled as the
+# invoking user into TWO_UID_BIN_DIR, a directory every user can enter,
+# and its TestTwoUID_ tests run as root through sudo, with
+# NARVI_TEST_REQUIRE_TWO_UIDS=1 so a test that cannot get two users fails
+# instead of skipping. The target fails unless each package passed at
+# least one TestTwoUID_ test and failed or skipped none. CI's checks job
+# runs it on Linux; a package with such tests adds itself to the list.
+TWO_UID_PACKAGES := ./internal/sandboxagent/boot
+TWO_UID_BIN_DIR ?= /tmp/narvi-two-uid
+
+test-two-uid:
+	@set -eu; \
+	mkdir -p "$(TWO_UID_BIN_DIR)/root-home"; chmod 0755 "$(TWO_UID_BIN_DIR)"; \
+	for pkg in $(TWO_UID_PACKAGES); do \
+		bin="$(TWO_UID_BIN_DIR)/$$(echo "$$pkg" | tr '/.' '__').test"; \
+		go test -c -race -o "$$bin" "$$pkg"; \
+		chmod 0755 "$$bin"; \
+		status=0; \
+		( cd "$$pkg" && sudo env NARVI_TEST_REQUIRE_TWO_UIDS=1 HOME="$(TWO_UID_BIN_DIR)/root-home" PATH="$$PATH" \
+			"$$bin" -test.run '^TestTwoUID_' -test.v -test.count=1 ) > "$$bin.log" 2>&1 || status=$$?; \
+		cat "$$bin.log"; \
+		if [ "$$status" -ne 0 ]; then echo "$$pkg: the two-user tests failed"; exit 1; fi; \
+		if ! grep -q -- '--- PASS: TestTwoUID_' "$$bin.log"; then echo "$$pkg: no TestTwoUID_ test passed"; exit 1; fi; \
+		if grep -q -E -- '--- (FAIL|SKIP)' "$$bin.log"; then echo "$$pkg: a two-user test failed or skipped"; exit 1; fi; \
+	done
 
 # test-integration runs with -p 1 (serialize package test binaries) --
 # deliberately, not for correctness but for HOST RESOURCE CONTENTION: every

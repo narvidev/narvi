@@ -243,6 +243,13 @@ jobs:
       - name: Test
         run: make test
 
+      # The tests that need two users (technical plan §30.5): root, as
+      # sandbox-agent runs in production, and the agent runtime as another
+      # uid. Unprivileged, `make test` skips them; here they run as root
+      # through sudo and fail instead of skipping (Makefile, test-two-uid).
+      - name: Test with two users
+        run: make test-two-uid
+
       # The review bench (evals/README.md, §21.5) replays each case at the
       # depth its stored triage signals give it, and those signals are left
       # out of the case hash; this step keeps them what production's

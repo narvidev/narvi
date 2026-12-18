@@ -699,7 +699,7 @@ func runSpawnedSetupHook(t *testing.T, workspaceDir string, env []string, probeF
 
 		start := time.Now()
 		err = boot.RunHooks(context.Background(), supervisor.New(), workspaceDir, repos, sandboxboot.BootModeBuild, nil, nil, env,
-			func(_, _, _ string, _, _ bool, _ float64) {}, spawnedHookTimeout, time.Second, time.Millisecond)
+			func(_, _, _ string, _, _ bool, _ float64) {}, spawnedHookTimeout, time.Second, time.Millisecond, testRepoCodeIdentity())
 		if !errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
