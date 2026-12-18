@@ -865,8 +865,11 @@ func PostReviewVerdict(
 
 		findingsTx := reviewFindings.WithTx(tx)
 		findingIdentityHashes := make([]string, 0, len(findings))
+		// §21.5: the identities this verdict's upserts created, recorded
+		// in its history as each finding's first publication.
+		firstPublished := make(map[string]bool, len(findings))
 		for _, f := range findings {
-			if _, upsertErr := findingsTx.Upsert(ctx, sqlcgen.UpsertReviewFindingParams{
+			if _, inserted, upsertErr := findingsTx.UpsertPublication(ctx, sqlcgen.UpsertReviewFindingParams{
 				RepoFullName: prSession.RepoFullName,
 				PrNumber:     prSession.PrNumber,
 				IdentityHash: f.IdentityHash,
@@ -903,6 +906,8 @@ func PostReviewVerdict(
 				logger.Error("httpapi: review-verdict: upsert review finding failed", "error", upsertErr)
 				writeError(w, http.StatusInternalServerError, "internal error")
 				return
+			} else if inserted {
+				firstPublished[f.IdentityHash] = true
 			}
 			findingIdentityHashes = append(findingIdentityHashes, f.IdentityHash)
 		}
@@ -1003,12 +1008,31 @@ func PostReviewVerdict(
 		// the stored class (verdict.Shippable, that assessment's Class)
 		// and the stored blockers come from one computation (Header).
 		verdictHeader := appreviewverdict.Header{WhyLine: req.Summary, Assessment: shippable}
+		//
+		// §21.5 (migrations/000207): the row also records the verdict's
+		// kind, §21.1b's one rule applied once, here, to the turn the
+		// verdict is attributed to (the reminded one for a reminder); and
+		// right after it, in this transaction, the verdict's finding
+		// history: one row per finding it reported and per stored finding
+		// it counted without restating, from the view and the stored rows
+		// the class was just computed from. Both only record: nothing in
+		// this request reads them, and a verdict that gets no row (no head)
+		// writes no history.
 		if verdictHeadSHA == "" {
 			logger.Warn("httpapi: review-verdict: no review head sha on record, skipping review_verdicts insert", "repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
-		} else if _, insertErr := appreviewverdict.Insert(ctx, reviewVerdicts.WithTx(tx), repoSettings.WithTx(tx), platformShadow, prSession.RepoFullName, prSession.PrNumber, verdictHeadSHA, sessionID, verdict, input.Digest, reviewDepth, input.CounterReview, input.FactCheck, input.FactCheckKilled, secondFactCheck, archDecisionTags, archDecisionRoots, knowledgeMode, knowledgeInfluenced, verdictContext, attemptID, counterReviewRecord, verdictHeader); insertErr != nil {
-			logger.Error("httpapi: review-verdict: insert review_verdicts row failed", "error", insertErr)
-			writeError(w, http.StatusInternalServerError, "internal error")
-			return
+		} else {
+			kind := reviewverdict.KindOf("", attributed.IsReviewAttempt)
+			record, insertErr := appreviewverdict.Insert(ctx, reviewVerdicts.WithTx(tx), repoSettings.WithTx(tx), platformShadow, prSession.RepoFullName, prSession.PrNumber, verdictHeadSHA, sessionID, verdict, input.Digest, reviewDepth, input.CounterReview, input.FactCheck, input.FactCheckKilled, secondFactCheck, archDecisionTags, archDecisionRoots, knowledgeMode, knowledgeInfluenced, verdictContext, attemptID, counterReviewRecord, verdictHeader, kind)
+			if insertErr != nil {
+				logger.Error("httpapi: review-verdict: insert review_verdicts row failed", "error", insertErr)
+				writeError(w, http.StatusInternalServerError, "internal error")
+				return
+			}
+			if historyErr := appreviewverdict.InsertVerdictFindings(ctx, reviewVerdicts.WithTx(tx), record.ID, reviewpost.VerdictFindings(findingsView, storedFindings, firstPublished)); historyErr != nil {
+				logger.Error("httpapi: review-verdict: insert the verdict's finding history failed", "error", historyErr)
+				writeError(w, http.StatusInternalServerError, "internal error")
+				return
+			}
 		}
 
 		// The review's own GitHub-native result surface (§8.2/§21.1/

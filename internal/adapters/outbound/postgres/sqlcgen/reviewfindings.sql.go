@@ -622,7 +622,7 @@ DO UPDATE SET last_seen_at = now(),
     rubric_blocking = review_findings.rubric_blocking OR EXCLUDED.rubric_blocking,
     could_not_read_kind = EXCLUDED.could_not_read_kind,
     could_not_read_reference = EXCLUDED.could_not_read_reference
-RETURNING id, repo_full_name, pr_number, identity_hash, sentinel_kind, severity, file_path, line, description, suggested_fix, status, rebuttal_text, rebutted_by, rebutted_at, fix_child_session_id, fix_pr_number, first_seen_at, last_seen_at, reported_source, addition_check, live_seen_at, severity_rubric, rubric_blocking, could_not_read_kind, could_not_read_reference, last_seen_head_sha
+RETURNING review_findings.id, review_findings.repo_full_name, review_findings.pr_number, review_findings.identity_hash, review_findings.sentinel_kind, review_findings.severity, review_findings.file_path, review_findings.line, review_findings.description, review_findings.suggested_fix, review_findings.status, review_findings.rebuttal_text, review_findings.rebutted_by, review_findings.rebutted_at, review_findings.fix_child_session_id, review_findings.fix_pr_number, review_findings.first_seen_at, review_findings.last_seen_at, review_findings.reported_source, review_findings.addition_check, review_findings.live_seen_at, review_findings.severity_rubric, review_findings.rubric_blocking, review_findings.could_not_read_kind, review_findings.could_not_read_reference, review_findings.last_seen_head_sha, (xmax = 0)::bool AS inserted
 `
 
 type UpsertReviewFindingParams struct {
@@ -643,6 +643,11 @@ type UpsertReviewFindingParams struct {
 	CouldNotReadKind      *string `json:"could_not_read_kind"`
 	CouldNotReadReference *string `json:"could_not_read_reference"`
 	LastSeenHeadSha       *string `json:"last_seen_head_sha"`
+}
+
+type UpsertReviewFindingRow struct {
+	ReviewFinding ReviewFinding `json:"review_finding"`
+	Inserted      bool          `json:"inserted"`
 }
 
 // Queries backing ReviewFindingStore ("sentinels + suggestions",
@@ -723,7 +728,12 @@ type UpsertReviewFindingParams struct {
 // could_not_read_kind and could_not_read_reference (§26.1, migrations/
 // 000205) follow the latest publication, like severity: both set when it
 // named what the reviewer could not read, both NULL when it named nothing.
-func (q *Queries) UpsertReviewFinding(ctx context.Context, arg UpsertReviewFindingParams) (ReviewFinding, error) {
+//
+// inserted (§21.5, migrations/000207) is true exactly when this call created
+// the row, the "(xmax = 0) AS inserted" idiom of
+// queries/automationinvocations.sql: the verdict endpoint records it as the
+// finding's first publication in its history (review_verdict_findings).
+func (q *Queries) UpsertReviewFinding(ctx context.Context, arg UpsertReviewFindingParams) (UpsertReviewFindingRow, error) {
 	row := q.db.QueryRow(ctx, upsertReviewFinding,
 		arg.RepoFullName,
 		arg.PrNumber,
@@ -743,34 +753,35 @@ func (q *Queries) UpsertReviewFinding(ctx context.Context, arg UpsertReviewFindi
 		arg.CouldNotReadReference,
 		arg.LastSeenHeadSha,
 	)
-	var i ReviewFinding
+	var i UpsertReviewFindingRow
 	err := row.Scan(
-		&i.ID,
-		&i.RepoFullName,
-		&i.PrNumber,
-		&i.IdentityHash,
-		&i.SentinelKind,
-		&i.Severity,
-		&i.FilePath,
-		&i.Line,
-		&i.Description,
-		&i.SuggestedFix,
-		&i.Status,
-		&i.RebuttalText,
-		&i.RebuttedBy,
-		&i.RebuttedAt,
-		&i.FixChildSessionID,
-		&i.FixPrNumber,
-		&i.FirstSeenAt,
-		&i.LastSeenAt,
-		&i.ReportedSource,
-		&i.AdditionCheck,
-		&i.LiveSeenAt,
-		&i.SeverityRubric,
-		&i.RubricBlocking,
-		&i.CouldNotReadKind,
-		&i.CouldNotReadReference,
-		&i.LastSeenHeadSha,
+		&i.ReviewFinding.ID,
+		&i.ReviewFinding.RepoFullName,
+		&i.ReviewFinding.PrNumber,
+		&i.ReviewFinding.IdentityHash,
+		&i.ReviewFinding.SentinelKind,
+		&i.ReviewFinding.Severity,
+		&i.ReviewFinding.FilePath,
+		&i.ReviewFinding.Line,
+		&i.ReviewFinding.Description,
+		&i.ReviewFinding.SuggestedFix,
+		&i.ReviewFinding.Status,
+		&i.ReviewFinding.RebuttalText,
+		&i.ReviewFinding.RebuttedBy,
+		&i.ReviewFinding.RebuttedAt,
+		&i.ReviewFinding.FixChildSessionID,
+		&i.ReviewFinding.FixPrNumber,
+		&i.ReviewFinding.FirstSeenAt,
+		&i.ReviewFinding.LastSeenAt,
+		&i.ReviewFinding.ReportedSource,
+		&i.ReviewFinding.AdditionCheck,
+		&i.ReviewFinding.LiveSeenAt,
+		&i.ReviewFinding.SeverityRubric,
+		&i.ReviewFinding.RubricBlocking,
+		&i.ReviewFinding.CouldNotReadKind,
+		&i.ReviewFinding.CouldNotReadReference,
+		&i.ReviewFinding.LastSeenHeadSha,
+		&i.Inserted,
 	)
 	return i, err
 }

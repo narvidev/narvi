@@ -146,9 +146,11 @@
   .sess:hover{background:var(--surface)}
   .sess.active{border-color:var(--line);box-shadow:inset 2px 0 0 var(--accent)}
   .sess .t{font-weight:600;font-size:var(--text-body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .sess .m{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:var(--text-label)}
+  .sess .m{display:flex;flex-wrap:wrap;align-items:center;gap:3px 6px;color:var(--muted);font-size:var(--text-label)}
+  /* a state chip and its time share a line (decision 66) */
+  .sess .mg{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
   .boot-mini{height:3px;border-radius:2px;background:var(--line);margin-top:4px;overflow:hidden}
-  .boot-mini i{display:block;height:100%;width:56%;background:var(--muted);border-radius:2px}
+  .boot-mini i{display:block;height:100%;width:50%;background:var(--muted);border-radius:2px}
 
   /* main */
   .main{display:flex;flex-direction:column;min-width:0;background:var(--ground)}
@@ -1119,6 +1121,7 @@
 
     <!-- ================= VIEW SL : SESSIONS LIST ================= -->
     <div class="view" id="v-sessions">
+    <div class="specnote">its status chips specified in §12.2 item 1 as Phase 28 amends it (Steps 317 and 319), not built · each row shows its session's activity, the chip the Session view's header shows (decision 1) · the web reads each row's chip from <code>Session.status</code> and <code>Session.sandboxStatus</code> until Step 319 ships</div>
     <div class="app one">
       <section class="main">
         <div class="toolbar">
@@ -1132,8 +1135,8 @@
           <tbody>
             <tr>
               <td><b>Investigate slow boot on payroll monorepo</b>
-                <div class="boot-mini" role="progressbar" aria-valuenow="2" aria-valuemin="0" aria-valuemax="4" style="max-width:120px"><i style="width:50%"></i></div></td>
-              <td><span class="chip warn"><span class="dot"></span>booting 2/4</span></td>
+                <div class="boot-mini" role="progressbar" aria-label="Sandbox boot" title="Sandbox boot: stage 2 of 4" aria-valuenow="2" aria-valuemin="0" aria-valuemax="4" style="max-width:120px"><i style="width:50%"></i></div></td>
+              <td><span class="chip warn"><span class="dot"></span>queued</span></td>
               <td class="trig">acme/payroll</td>
               <td><span class="srctag" title="Started from Slack"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.3 3.8c0-.83.67-1.5 1.5-1.5h6.4c.83 0 1.5.67 1.5 1.5v4.4c0 .83-.67 1.5-1.5 1.5H6l-2.4 2.1v-2.1H3.8c-.83 0-1.5-.67-1.5-1.5V3.8Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg> Slack</span></td>
               <td class="trig">opencode</td>
@@ -1173,9 +1176,9 @@
             </tr>
             <tr>
               <td><b style="color:var(--muted);font-weight:600">(untitled session)</b></td>
-              <td><span class="chip neutral"><span class="dot"></span>created</span></td>
+              <td><span class="chip neutral"><span class="dot"></span>idle</span></td>
               <td class="trig">acme/storefront-web</td>
-              <td><span class="srctag" title="Started from an MCP client"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M5.2 1.6v2.6M8.8 1.6v2.6M7 9.6v2.8" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><path d="M3.4 4.2h7.2v1.8a3.6 3.6 0 0 1-7.2 0V4.2Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg> MCP</span></td>
+              <td><span class="srctag" title="Started from the web app"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="5.6" stroke="currentColor" stroke-width="1.2"/><path d="M1.6 7h10.8M7 1.4c1.8 1.8 1.8 9.4 0 11.2M7 1.4c-1.8 1.8-1.8 9.4 0 11.2" stroke="currentColor" stroke-width="1.1"/></svg> web</span></td>
               <td class="trig">opencode</td>
               <td class="num">2 d ago</td>
             </tr>
@@ -1194,7 +1197,7 @@
 
     <!-- ================= VIEW 1 : SESSION ================= -->
     <div class="view" id="v-session" data-frame="1440">
-    <div class="specnote">specified in §12.2 item 1 as Phase 28 amends it (Steps 313 to 316), not built · drawn ahead of the code from its routes and wording · the web shows the session as decision 4 did until Steps 314 and 315 ship</div>
+    <div class="specnote">specified in §12.2 item 1 as Phase 28 amends it (Steps 313 to 316, with Steps 317 and 319 for the sidebar's chips), not built · drawn ahead of the code from its routes and wording · the web shows the session as decision 4 did until Steps 314 and 315 ship</div>
     <div class="svbar">
       <span>window</span>
       <span class="themeseg" role="group" aria-label="Window width">
@@ -1216,34 +1219,29 @@
         </div>
         <div class="sess active">
           <span class="t">Add retry with backoff to scheduler sweep</span>
-          <span class="m"><span class="chip run"><span class="dot"></span>running</span>
-            <span class="srcicon" title="Started from the web app"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="5.6" stroke="currentColor" stroke-width="1.2"/><path d="M1.6 7h10.8M7 1.4c1.8 1.8 1.8 9.4 0 11.2M7 1.4c-1.8 1.8-1.8 9.4 0 11.2" stroke="currentColor" stroke-width="1.1"/></svg></span>
-            acme/narvi · 2 min</span>
+          <span class="m"><span class="mg"><span class="chip run"><span class="dot"></span>running</span><span>2 min</span></span>
+            <span class="mg"><span class="srcicon" title="Started from the web app"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="5.6" stroke="currentColor" stroke-width="1.2"/><path d="M1.6 7h10.8M7 1.4c1.8 1.8 1.8 9.4 0 11.2M7 1.4c-1.8 1.8-1.8 9.4 0 11.2" stroke="currentColor" stroke-width="1.1"/></svg></span>acme/narvi</span></span>
         </div>
         <div class="sess">
           <span class="t">Investigate slow boot on payroll monorepo</span>
-          <span class="m"><span class="chip warn"><span class="dot"></span>booting 2/4</span>
-            <span class="srcicon" title="Started from Slack"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.3 3.8c0-.83.67-1.5 1.5-1.5h6.4c.83 0 1.5.67 1.5 1.5v4.4c0 .83-.67 1.5-1.5 1.5H6l-2.4 2.1v-2.1H3.8c-.83 0-1.5-.67-1.5-1.5V3.8Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg></span>
-            acme/payroll · 1&nbsp;min</span>
-          <div class="boot-mini" role="progressbar" aria-valuenow="56" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+          <span class="m"><span class="mg"><span class="chip warn"><span class="dot"></span>queued</span><span>1 min</span></span>
+            <span class="mg"><span class="srcicon" title="Started from Slack"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.3 3.8c0-.83.67-1.5 1.5-1.5h6.4c.83 0 1.5.67 1.5 1.5v4.4c0 .83-.67 1.5-1.5 1.5H6l-2.4 2.1v-2.1H3.8c-.83 0-1.5-.67-1.5-1.5V3.8Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg></span>acme/payroll</span></span>
+          <div class="boot-mini" role="progressbar" aria-label="Sandbox boot" title="Sandbox boot: stage 2 of 4" aria-valuenow="2" aria-valuemin="0" aria-valuemax="4"><i style="width:50%"></i></div>
         </div>
         <div class="sess">
           <span class="t">Bump pgx to v5.6 across services</span>
-          <span class="m"><span class="chip ok"><span class="dot"></span>completed</span>
-            <span class="srcicon" title="Started from Linear"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><rect x="1.8" y="2.4" width="10.4" height="9.2" rx="1.4" stroke="currentColor" stroke-width="1.1"/><path d="M4 5.8h6M4 8.2h3.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg></span>
-            acme/narvi · 1 d</span>
+          <span class="m"><span class="mg"><span class="chip ok"><span class="dot"></span>completed</span><span>1 d</span></span>
+            <span class="mg"><span class="srcicon" title="Started from Linear"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><rect x="1.8" y="2.4" width="10.4" height="9.2" rx="1.4" stroke="currentColor" stroke-width="1.1"/><path d="M4 5.8h6M4 8.2h3.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg></span>acme/narvi</span></span>
         </div>
         <div class="sess">
           <span class="t">Refactor webhook dedupe claims</span>
-          <span class="m"><span class="chip neutral"><span class="dot"></span>cancelled</span>
-            <span class="srcicon" title="Started from GitHub"><svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></span>
-            acme/narvi · 1 h</span>
+          <span class="m"><span class="mg"><span class="chip neutral"><span class="dot"></span>cancelled</span><span>1 h</span></span>
+            <span class="mg"><span class="srcicon" title="Started from GitHub"><svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></span>acme/narvi</span></span>
         </div>
         <div class="sess">
           <span class="t">Add e2e coverage for plan mode</span>
-          <span class="m"><span class="chip crit"><span class="dot"></span>failed · timeout</span>
-            <span class="srcicon" title="Started from the web app"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="5.6" stroke="currentColor" stroke-width="1.2"/><path d="M1.6 7h10.8M7 1.4c1.8 1.8 1.8 9.4 0 11.2M7 1.4c-1.8 1.8-1.8 9.4 0 11.2" stroke="currentColor" stroke-width="1.1"/></svg></span>
-            acme/narvi · 3 h</span>
+          <span class="m"><span class="mg"><span class="chip crit"><span class="dot"></span>failed · timeout</span><span>3 h</span></span>
+            <span class="mg"><span class="srcicon" title="Started from the web app"><svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="5.6" stroke="currentColor" stroke-width="1.2"/><path d="M1.6 7h10.8M7 1.4c1.8 1.8 1.8 9.4 0 11.2M7 1.4c-1.8 1.8-1.8 9.4 0 11.2" stroke="currentColor" stroke-width="1.1"/></svg></span>acme/narvi</span></span>
         </div>
       </nav>
 
@@ -4108,10 +4106,20 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         created (Step 314). In the sessions list the open
         session's row shows the header's chip, since the view holds that session's status read, and every other row the
         list's own, <code>Session.status</code> and the sandbox's status as <code>GET /<wbr>api/<wbr>sessions</code> serves them
-        (Step 314).</p></div>
+        (Step 314). Amended on 2026-12-18 by Step 318, which adds no decision: the other rows no longer show
+        <code>Session.status</code> and the sandbox's status. Every row of the sessions list, in the Sessions view and in the
+        Session view's sidebar, shows the chip of its session's activity as <code>GET /<wbr>api/<wbr>sessions</code> will
+        serve it (<code>Session.activity</code>: <code>activity</code>, <code>awaiting.kind</code> and the last run's
+        <code>outcome</code> and <code>failureReason</code>, Step 317), in the header's words and by the header's derivation
+        (Step 319), the open session's row the header's own chip (Step 314); no row shows <code>Session.status</code>, and a row
+        served without the activity says status not read (Step 319). A session with no turn reads idle, never created, a word
+        the activity never gives; a session whose sandbox boots reads queued, as its header does, the boot's progression kept
+        as the row's bar (decision 2) and never in the chip's words, so <code>booting</code> above is no longer a chip.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">2</span><b>Boot is a progression, not a spinner</b></div>
         <p>Cold starts can take minutes. Phases and real durations are shown — a slow boot is distinguishable
-        from a dead one.</p></div>
+        from a dead one. Amended on 2026-12-18 by Step 318, which adds no decision: in the sessions list the progression is
+        the row's bar, its value the sandbox's stage reached (2 of 4), beside the chip queued, the header's word; it is never
+        the chip's words (decision 1).</p></div>
       <div class="dcard"><div class="dh"><span class="mk">3</span><b>Every failure is actionable</b></div>
         <p>Persisted reason (<code>heartbeat_silence</code>, not "something went wrong") and a one-click resume
         that replays the same conversation on a fresh sandbox — work is never lost, and the UI says so. Amended on 2026-12-17 by decision 67: the persisted reason is

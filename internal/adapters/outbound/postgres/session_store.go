@@ -146,6 +146,15 @@ func (s *SessionStore) Get(ctx context.Context, id pgtype.UUID) (sqlcgen.Session
 	return s.q.GetSession(ctx, id)
 }
 
+// GetWithCreator fetches a session and its creator's display name in one
+// statement (technical plan §13.3, §6.3) -- pgx.ErrNoRows when id names no
+// session, as Get. CreatorDisplayName is nil exactly when created_by is
+// NULL: no person started the session, or its creator was deleted (ON
+// DELETE SET NULL).
+func (s *SessionStore) GetWithCreator(ctx context.Context, id pgtype.UUID) (sqlcgen.GetSessionWithCreatorRow, error) {
+	return s.q.GetSessionWithCreator(ctx, id)
+}
+
 // GetByCreateIdempotencyKey fetches the session createdBy created with key
 // (technical plan §43.8, migrations/000150) -- pgx.ErrNoRows when that user
 // has created none with it.

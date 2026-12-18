@@ -119,6 +119,10 @@ type Record struct {
 	// value is what a row stored before the migration reads back as, "not
 	// recorded" (ReadoutHeader).
 	Header ReadoutHeader
+	// Kind (§21.1b, §21.5) is the verdict's kind as the verdict endpoint
+	// recorded it (KindOf, migrations/000207). Empty for a row stored
+	// before the column, "recorded before the column".
+	Kind Kind
 }
 
 // Context is the review-context snapshot (§21.1's amendment) a review

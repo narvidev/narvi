@@ -680,6 +680,62 @@ func (q *Queries) GetSessionStopRequestedAtForShare(ctx context.Context, id pgty
 	return stop_requested_at, err
 }
 
+const getSessionWithCreator = `-- name: GetSessionWithCreator :one
+SELECT s.id, s.title, s.status, s.failure_reason, s.archived, s.spawn_source, s.created_by, s.created_at, s.updated_at, s.actor_epoch, s.repos, s.opencode_conversation_id, s.environment_id, s.provenance_tag, s.intent_decision, s.build_model_id, s.parent_session_id, s.spawn_depth, s.build_effort, s.epistemic_check_enabled, s.create_idempotency_key, s.create_request_sha256, s.stop_requested_at, s.agent_runtime, s.progress_observed_at, s.progress_observed_kind, s.added_model_probe_id, u.display_name AS creator_display_name
+FROM sessions s
+LEFT JOIN users u ON u.id = s.created_by
+WHERE s.id = $1
+`
+
+type GetSessionWithCreatorRow struct {
+	Session            Session `json:"session"`
+	CreatorDisplayName *string `json:"creator_display_name"`
+}
+
+// Backs GET /api/sessions/{sessionID} (technical plan §13.3, §6.3): the
+// session and its creator's display name in ONE statement, so one
+// snapshot. LEFT JOIN, never INNER: created_by is NULL for a session no
+// person started, and ON DELETE SET NULL (migrations/000004_sessions.up.sql)
+// turns a deleted creator into NULL too; a non-NULL created_by has its
+// users row in the same snapshot, by the foreign key. users.display_name is
+// the only users column read: never the email, the role or the disabled
+// flag.
+func (q *Queries) GetSessionWithCreator(ctx context.Context, id pgtype.UUID) (GetSessionWithCreatorRow, error) {
+	row := q.db.QueryRow(ctx, getSessionWithCreator, id)
+	var i GetSessionWithCreatorRow
+	err := row.Scan(
+		&i.Session.ID,
+		&i.Session.Title,
+		&i.Session.Status,
+		&i.Session.FailureReason,
+		&i.Session.Archived,
+		&i.Session.SpawnSource,
+		&i.Session.CreatedBy,
+		&i.Session.CreatedAt,
+		&i.Session.UpdatedAt,
+		&i.Session.ActorEpoch,
+		&i.Session.Repos,
+		&i.Session.OpencodeConversationID,
+		&i.Session.EnvironmentID,
+		&i.Session.ProvenanceTag,
+		&i.Session.IntentDecision,
+		&i.Session.BuildModelID,
+		&i.Session.ParentSessionID,
+		&i.Session.SpawnDepth,
+		&i.Session.BuildEffort,
+		&i.Session.EpistemicCheckEnabled,
+		&i.Session.CreateIdempotencyKey,
+		&i.Session.CreateRequestSha256,
+		&i.Session.StopRequestedAt,
+		&i.Session.AgentRuntime,
+		&i.Session.ProgressObservedAt,
+		&i.Session.ProgressObservedKind,
+		&i.Session.AddedModelProbeID,
+		&i.CreatorDisplayName,
+	)
+	return i, err
+}
+
 const listChildSessionIDs = `-- name: ListChildSessionIDs :many
 SELECT id FROM sessions
 WHERE parent_session_id = $1

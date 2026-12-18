@@ -328,6 +328,12 @@ The BFF-facing routes: sessions CRUD/create, events, artifacts, secrets, environ
 **Amendment (§46.5):** `GET /api/turn-facts?after=<cursor>` serves a turn's facts (§46.9),
 read-only, under an RBAC action and a token scope of their own, with no content.
 
+**Amendment (§13.3, Step 316):** `GET /api/sessions/:id` names the session's creator:
+`Session.creator`, `{ userId, displayName }`, read with the session in one statement, the key always
+present there and null when `created_by` is NULL (a session no person started, or one whose creator
+was deleted). Every other response that carries a `Session` (the list, the create and its replay,
+and their MCP twins) leaves the key out.
+
 ### 6.4 Sandbox boot contract
 Boot modes: `build | fresh | repo_image | snapshot_restore` (env `NARVI_BOOT_MODE`). Hook policy: `setup.sh` runs only in fresh/build (fatal only in build); `start.sh` runs in all non-build modes (primary repo fatal, secondaries warn). Multi-repo ordered clones under `/workspace/{name}` + generated `AGENTS.md` manifest. Tunnel URLs delivered via provider; sandbox env persisted to `/workspace/.env.sandbox`.
 
@@ -908,6 +914,8 @@ Roles (global, one per user): **admin > maintainer > member > viewer**.
 | Edit review verdicts; re-trigger reviews; auto-approval eligibility config (§21) | ✓ | ✓ | — | — |
 | Integrations, global secrets, prompt-template activation, members & roles, per-repo auto-merge toggle (§21), sentinel auto-fix toggle (§17 — stricter than auto-merge since it ends in an unattended merge with no per-repo arming step, not a human Merge click), per-repo automatic re-review opt-in toggle (§24 — off by default, same admin-only row as the other automation-enabling toggles here), and — §40 — the per-repo autonomy level, spend cap and session-bound extension, and the platform-wide freeze (the level is a ceiling on the toggles in this row, so it is gated at least as strictly as any of them) | ✓ | — | — | — |
 | Revoke a repository's eligibility for new sessions, and restore it (§31.4) | ✓ | — | — | — |
+
+Reading a session names its creator (§6.3): `GET /api/sessions/:id`, and so MCP `narvi_get_session`, serves the creator's user id and display name, and nothing else of their account, to every role, a viewer included, whether or not the creator is connected and when their account is disabled. It shows no reader a kind of data it could not already see: every role that reads a session already sees, through its presence, the display names of the people connected to it (§6.2), and the creator's user id as `Session.createdBy`; what is new is the creator's name when they are not connected.
 
 Revoking a repository's eligibility and restoring it are one admin-only action (`manage_repo_entitlement`), its status read included; a revocation binds every session-creation surface, pull-request mentions included, and the pending turns of the repository's existing sessions. It names the repository by its name, so a rename or transfer on the code host needs the new name revoked too (§31.4).
 
@@ -1659,6 +1667,25 @@ review actually did, has no record precise enough to argue from, and three rules
 
 Phasing: Steps 206-208, Phase 21. They wait on no Phase 11 row; a fact a Phase 11 row adds (Steps 199
 and 201) appears in the readouts once recorded.
+
+**Each verdict's kind and each finding's presence in it (amendment, Step 207).** The verdict endpoint
+records, in the verdict's own transaction, the verdict's kind (`review_verdicts.kind`, migration
+`000207`) by §21.1b's one rule applied to the turn the verdict is attributed to: `whole` for a review
+attempt, and, until a turn records its review mode (Step 212), `unknown` for any other turn, since a
+follow-up mention is never a review attempt whether it asks for the whole pull request or a part; a
+reader that needs a whole verdict never counts `unknown`, nor a row recorded before the column (NULL).
+Right after the verdict's row it records the verdict's finding history (`review_verdict_findings`):
+one row per finding the verdict reported and per stored finding it counted without restating it
+(carried over), with the severity it published or counted, the stored status and the standing the
+tally read then, a reported finding's source and addition check, and whether this verdict first
+published the finding. A finding neither reported nor held has no row, never a "dropped" one, since a
+verdict is told not to restate an open finding; Step 238's typed outcome adds what a verdict says of
+a finding it does not report. Every verdict with a row records both, shadow, reminder and
+counter-review additions included, each marked by its row or its source; a verdict whose turn
+recorded no head gets no row and records neither. Nothing is backfilled, and a finding's history is
+complete exactly when it holds the finding's first publication. Nothing that decides or answers reads
+either yet. Each fact-check run's counts and the counter-review's removals come later, from the
+engine's run record (Steps 276 and 278).
 
 **Amendment (§46.6):** the bench that measures a review prompt, model or runtime (Step 267) also
 measures skills. There is one bench, one stamp and one rule for what is not measured.
@@ -3491,8 +3518,10 @@ As shipped:
 - **Storage.** `review_verdicts.additions_fact_check`/`additions_fact_check_killed`/
   `additions_check` record the second run apart from the first; `review_findings.reported_source`/
   `addition_check` record each finding's source and resolution (migration `000154`). The server
-  cannot see whether the diff disproved an addition -- `sub_task_finish` carries no content -- so
-  "an addition the diff disproves is not published" rests on the instruction, with the reviewer's
+  does not read whether the diff disproved an addition: `sub_task_finish` carries no content, and
+  the sub-task's own `tool_result`, stored since Step 229, has no fixed format until Step 236's,
+  which closes inside Step 278, whose run record Step 207 reads for each run's counts. So "an
+  addition the diff disproves is not published" rests on the instruction, with the reviewer's
   reported kill count recorded beside the run.
 
 ### 26.7 Per-review cost budget with look-ahead (Step 69 design, Step 70 wiring)

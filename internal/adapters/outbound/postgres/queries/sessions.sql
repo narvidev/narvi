@@ -76,6 +76,20 @@ WHERE created_by = $1 AND create_idempotency_key = $2;
 SELECT * FROM sessions
 WHERE id = $1;
 
+-- name: GetSessionWithCreator :one
+-- Backs GET /api/sessions/{sessionID} (technical plan §13.3, §6.3): the
+-- session and its creator's display name in ONE statement, so one
+-- snapshot. LEFT JOIN, never INNER: created_by is NULL for a session no
+-- person started, and ON DELETE SET NULL (migrations/000004_sessions.up.sql)
+-- turns a deleted creator into NULL too; a non-NULL created_by has its
+-- users row in the same snapshot, by the foreign key. users.display_name is
+-- the only users column read: never the email, the role or the disabled
+-- flag.
+SELECT sqlc.embed(s), u.display_name AS creator_display_name
+FROM sessions s
+LEFT JOIN users u ON u.id = s.created_by
+WHERE s.id = $1;
+
 -- name: BumpActorEpoch :one
 -- Increments a session's actor_epoch and returns the new value. Called
 -- once, at acquisition time, when an actor takes ownership of a session

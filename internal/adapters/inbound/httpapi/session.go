@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"log/slog"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 )
@@ -75,6 +77,44 @@ func sessionRowToDTO(s sqlcgen.Session, sandboxStatus *sqlcgen.SandboxStatus) re
 		// since migrations/000192, so every session served names one.
 		Runtime: s.AgentRuntime,
 	}
+}
+
+// sessionReadDTO is GET /api/sessions/{sessionID}'s body (technical plan
+// §13.3, §6.3): restdtos.Session with its creator, whose key is always
+// present there, null when no person is named. The generated
+// restdtos.Session.Creator is omitempty, which every other response that
+// carries a Session needs (the key absent: the list, the create and its
+// replay, through sessionToDTO and sessionRowToDTO, which never set it), so
+// this read shadows it with a field of its own that is not: encoding/json
+// keeps the shallower of two fields of one name. Written, never decoded
+// (the embedded struct's UnmarshalJSON would ignore Creator).
+type sessionReadDTO struct {
+	restdtos.Session
+	Creator *restdtos.SessionCreator `json:"creator"`
+}
+
+// sessionReadToDTO converts GetSessionWithCreator's row into
+// sessionReadDTO: the session as sessionToDTO converts it, and its creator.
+func sessionReadToDTO(row sqlcgen.GetSessionWithCreatorRow) sessionReadDTO {
+	return sessionReadDTO{
+		Session: sessionToDTO(row.Session),
+		Creator: sessionCreatorDTO(row.Session.CreatedBy, row.CreatorDisplayName),
+	}
+}
+
+// sessionCreatorDTO names a session's creator by user id and display name,
+// and by nothing else of their account: nil (null on the wire) when
+// created_by is NULL, a session no person started or one whose creator was
+// deleted. A disabled creator is still named: they did start the session
+// (docs/DECISIONS.md). A non-NULL created_by with no display name cannot
+// come out of GetSessionWithCreator's one statement, the foreign key
+// holding the users row; it reads as no creator rather than a fabricated
+// name.
+func sessionCreatorDTO(createdBy pgtype.UUID, displayName *string) *restdtos.SessionCreator {
+	if !createdBy.Valid || displayName == nil {
+		return nil
+	}
+	return &restdtos.SessionCreator{UserId: createdBy.String(), DisplayName: *displayName}
 }
 
 // decodeSessionRepos unmarshals sessions.repos' own raw jsonb bytes

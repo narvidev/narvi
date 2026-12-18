@@ -485,7 +485,7 @@ func (s *scenario20) armedMergeCandidate(ctx context.Context, t *testing.T) *sce
 	}
 	verdict.Shippable = review.ComputeShippable(verdict.RiskLevel, verdict.TestsCoverage, verdict.Premise, review.DescriptionAdequacyOK, review.CounterReviewDone, review.OpenFindings{Known: true}, review.ContestedPointsNone).Class()
 	verdictContext := reviewverdict.Context{BaseRef: scenario20BaseRef, BaseSHA: scenario20BaseSHA, PolicyVersion: autoapproval.CurrentPolicyVersion}
-	if _, err := appreviewverdict.Insert(ctx, narvipg.NewReviewVerdictStore(s.h.Pool), repoSettings, false, repoFullName, number, head, pgtype.UUID{}, verdict, reviewpost.Digest{Summary: "Scenario 20 verdict."}, "", review.CounterReviewDone, reviewpost.FactCheckDone, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, verdictContext, pgtype.UUID{}, reviewverdict.CounterReviewRecord{}, appreviewverdict.Header{}); err != nil {
+	if _, err := appreviewverdict.Insert(ctx, narvipg.NewReviewVerdictStore(s.h.Pool), repoSettings, false, repoFullName, number, head, pgtype.UUID{}, verdict, reviewpost.Digest{Summary: "Scenario 20 verdict."}, "", review.CounterReviewDone, reviewpost.FactCheckDone, 0, reviewpost.SecondFactCheck{}, nil, nil, "", false, verdictContext, pgtype.UUID{}, reviewverdict.CounterReviewRecord{}, appreviewverdict.Header{}, ""); err != nil {
 		t.Fatalf("seed the auto-approved verdict: %v", err)
 	}
 	if _, err := repoSettings.UpsertAutoMergeToggle(ctx, repoFullName, true); err != nil {
