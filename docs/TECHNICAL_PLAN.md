@@ -666,7 +666,7 @@ Design mockups of twenty-two views exist (app shell, decision inbox/home, sessio
 5. **Settings**: sectioned nav (general, environments, members & access, secrets, integrations, models, prompt templates, image builds). Environments: ordered repo cards with prebuilt-image status (fingerprint, build duration, drift-check countdown, failed-rebuild state showing backoff + base-image fallback + reason), and a sentinel auto-fix toggle (per repo, off by default, §17). Members & access (§13): role management per member, linked-identity chips (github/slack/linear with pending + resend), audit-log view. Secrets: table with scope chips and per-target resolution display (order: automation → environment → repo → global, "this value wins"). Prompt templates: versioned classifier templates, editable, assembled-prompt preview, shadow-mode divergence metric + Activate.
 6. **Analytics**: my-sessions/all + date-range filters; KPI tiles (sessions, success rate, **false failures** = watchdog kills later proven alive with target 0, cost + median per session, boot p95 with sparkline); sessions-per-day stacked by outcome (status colors, legend + hover, 2px spacers); cost-by-model horizontal bars, and cost-by-runtime bars beside them, turns with no recorded runtime as "not recorded" (§45.3), every cost figure priced spend only: a step recorded unpriced is in none of them, never as $0 (§40.1's fourth item; owner, 2026-12-14); Review finding outcomes (accepted/rebutted/dismissed — fed by §21's read model; precision computed only over definitively-resolved findings, dismiss-rate reported separately); top typed failure reasons linked to sessions.
 7. **Sign-in** (§13.1): "Continue with GitHub" primary + "Continue with SSO (OIDC)" secondary; identity auto-link status panel (github/slack verified, linear pending with in-channel link); allowlist note; mention that the GitHub token also drives PR attribution.
-8. **Decision inbox — the home view** (§16): sectioned queue (Ready to merge / Needs your review / Awaiting your approval / Needs attention) with per-row inline actions: Merge on a ready-to-merge row, and on a needs-review row that an acceptance or the base branch's required checks let through; Open review on a needs-review row, or Open release review on a release cut, when its review session is known, and Open on GitHub otherwise; Open on GitHub on a handoff row (§14.4), its only action, since no endpoint assigns a handoff to engineering (Step 124 left "Assign to engineering" unbuilt: the domain has no engineering queue for it to target); Approve & build on a plan, or Open when its text was cut on its way from the sandbox; Resume on a failed session or an auto-paused automation; and a dead-lettered delivery shows its last error. Assignment provenance printed on every row, age with stale highlighting, repo filter only (the inbox is inherently scoped to the signed-in user — a "Mine" filter there would be redundant), median time-to-decision in the toolbar. Sessions list becomes the second tab.
+8. **Decision inbox — the home view** (§16): sectioned queue (Ready to merge / Needs your review / Awaiting your approval / Needs attention) with per-row inline actions: Merge on a ready-to-merge row, and on a needs-review row that an acceptance or the base branch's required checks let through; Open review on a needs-review row, or Open release review on a release cut, when its review session is known, and Open on GitHub otherwise; Open on GitHub on a handoff row (§14.4), its only action, since no endpoint assigns a handoff to engineering (Step 124 left "Assign to engineering" unbuilt: the domain has no engineering queue for it to target); Approve & build on a plan, or Open when its text was cut on its way from the sandbox; Resume on a failed session or an auto-paused automation; and a dead-lettered delivery shows its last error. Assignment provenance printed on every row, age with stale highlighting, repo filter only (the inbox is inherently scoped to the signed-in user — a "Mine" filter there would be redundant), median time-to-decision in the toolbar. Sessions list becomes the second tab. **Amended (Phase 27, §49.2):** a fifth section, Waiting for your answer (`awaiting_answer`), ranked right after Ready to merge, drawn in the mockups by Step 309 (decision 79) and built by Step 311.
 9. **Release review** (§15): manifest table of constituent PRs (review state, CI at merge SHA, flags for admin overrides / red-at-merge / unreviewed reverts), aggregate-diff trigger banner showing why the conditional pass fired, composition findings with Block release / Acknowledge & ship actions.
 
 ### 12.3 UX items to land with the UI
@@ -7586,6 +7586,25 @@ whose evaluation does not wait on an operator's setting; everything else appears
 read (the owner's decisions of 2026-12-18). Counting is where the measure starts: whether a
 refusal was right stays a person's reading.
 
+**Guard readout.** Three counters carry the count, meter `narvi/guardcount`, unit `{case}`:
+`guard_host_cases_total{host}`, the cases each host ran, the denominator;
+`guard_cases_evaluated_total{guard, host, readout}`; and `guard_cases_refused_total{guard, host,
+reason, readout}`, each added at a case's first evaluation or first refusal, every registered series
+starting at 0. The case itself lives in `guard_cases`, one row per host, case and guard beside the
+host's own row. `deploy/observability/` holds the readout: the alert `GuardNeverEvaluated`
+(`alerts/guards.json`, warning), which fires for a guard whose registry readout is `alert` when its
+host ran at least 20 cases in 7 days and the guard was evaluated in none; a dashboard
+(`dashboards/guards.json`) plotting each case counter by guard and host, the share of its evaluated
+cases each guard refused, and each switch's event counter; and the case query
+(`queries/guard-cases.sql`), which reads `guard_cases` over the window and the minimum it is given,
+classifies every registered guard at each host by `guard.Classify` and lists its last refused cases,
+the one place a person reads which pull request or session a guard refused. The query counts the
+cases first evaluated in the window and the refusals of those cases alone, so it is exact where a
+counter's increase over the same window is not; `docs/runbooks/guard-readout.md` says how to read
+each state. Its list of registered guards is read against the registry by `internal/ops`'
+`TestGuardReadout_CoversRegistry`, so a guard the registry gains fails the build until the readout
+reads it.
+
 Phasing: Step 270. The registry and the build-time check come first, counting nothing; then the case
 record (`guard_cases`), written by a verdict posted right after its transaction commits, never inside
 it, so no recording can fail a verdict; then the merge criteria, recorded by the Merge click and the
@@ -8899,6 +8918,13 @@ not change. The adapter-local review budget (§26.7) reads OpenCode's in-sandbox
 step leaves at zero, and is outside this item. None of the four is closed here, the fourth is only
 told; each is named so nobody reads the cap as a hard ceiling on a bill.
 
+**Counted as guards.** The cap and the no-progress budget (§40.3) are two of §33.6's registered
+guards, `session.spend_cap` and `session.no_progress`, whose host is a turn admitted: each is
+counted once per session in `guard_cases`, an admission's in the admitting transaction and a
+refusal's where every refusal is recorded, each in a savepoint, while `session_guard_refused_total`
+keeps counting every refusal. The budget's "never evaluated" alerts; the cap only appears on the
+guard readout, since no cap is set by default and its evaluation waits on an operator's setting.
+
 ### 40.2 The freeze: no new automatic action starts
 
 **What exists.** `auto_merge_enabled` is per repository (§21.2). `NARVI_ROLLOUT_MODE` (§32) gates the
@@ -9058,6 +9084,10 @@ configuration, off since when, by whom and why, or off because GitHub outbound i
 cannot read as every surface off, never on; an administrator turns off a switch that is on, with a
 required reason, and clears a runtime off after a confirmation naming what clearing returns to. A previous binary never reads the table: a rolling
 deploy's old replicas ignore a runtime off, and a rollback lifts every one.
+
+**Counted as a switch.** The freeze is one of §33.6's registered switches, `switch.autonomy_freeze`:
+its refusals stay counted per held action by `autonomy_freeze_skip_total`, it is never counted by
+case, and it only appears on the guard readout, since it refuses exactly while an operator holds it.
 
 ### 40.3 Session bounds: turns and wall-clock
 
@@ -13430,9 +13460,15 @@ What exists today, read in the code:
 - **The domain.** `internal/domain/turn` gains `Origin`, `Origin.IsPersonLane()` and
   `RequestView(origin, requestTrigger, requestText, requestedBy)`, pure and table-driven: the one place
   that says what a turn's request card shows. A person lane shows its author and its words, or, for a
-  click with no words, a line naming the act (an approved plan or step, a re-review asked for); the
-  automation lane shows its configured prompt and names the automation; a system turn never shows
-  text, only a fixed line built from its origin.
+  click with no words, a line naming the act its origin gives (an approved plan or step); the review
+  button and a GitHub label record their words, which stay in `TurnRequest.text`, as a resumed turn's
+  do; the automation lane shows its configured prompt and names the automation; a system turn never shows
+  text, only a fixed line built from its origin. `TurnRequest` does not carry the trigger, so the web
+  draws a click's card from what it carries: the act its origin names when it has no text (an approved
+  plan or step), and otherwise the words recorded under the person who clicked, the review button's
+  and a GitHub label's fixed lines among them, as for a resumed turn. A line naming the act from its
+  trigger would need a field on this DTO, a MINOR change to Step 301's route or a later Step's, not
+  Step 310's, which touches only the web (mockups decision 73).
 - **The routes.** One MINOR `/contracts` change (`contracts/COMPATIBILITY.md` rows 32 and 41):
 
 ```
@@ -13495,8 +13531,8 @@ Rights and the security lens:
 What consumes it: the Session view's timeline, one request card per mounted turn with the author, the
 time and the text, a lane chip when the origin is not `web`, the system line for a system turn,
 "request not recorded" for an older turn, and "Show all" on a truncated text, which reads the
-per-turn route. The mockups draw only the person's card; the other variants are drawn first
-(Step 309). Once Phase 28 redraws the view, the card heads each turn in both of its readings, the
+per-turn route. Step 309 drew the other variants in the mockups beside the person's card (mockups
+decision 73), not built. Once Phase 28 redraws the view, the card heads each turn in both of its readings, the
 Summary and the timeline (Steps 309, 310).
 
 ### 49.2 A question waiting on a person
@@ -13677,7 +13713,8 @@ Rights and the security lens:
 
 What consumes it: the Session view, with a question card under the agent's last message ("Waiting for
 your answer", the text, the option buttons), the composer's placeholder reading "Answer" and the
-header's activity chip; and the inbox's fifth family. None is drawn yet (Step 309). Once Phase 28
+header's activity chip; and the inbox's fifth family. Step 309 drew them in the mockups (decisions 74 to
+77 and 79), not built. Once Phase 28
 redraws the view, the question is also a state of its panel, reported after a plan, a workflow step
 and an escalation, and an answer under the Summary's For you (Steps 309, 311).
 
@@ -13745,7 +13782,7 @@ Rights and the security lens:
 
 What consumes it: a "Linked sessions" block in the Session view's rail ("Fix session for this review",
 "Review of the pull request this session opened", and their reverses), each a link to the other
-session with its status. Not drawn yet (Step 309).
+session with its status. Drawn in the mockups by Step 309 (decision 78), not built.
 
 ### 49.4 The agent's reply at a turn's end on Slack and Linear
 

@@ -728,7 +728,7 @@
                 },
                 "kind": {
                   "description": "'plan': a plan awaiting approval (id is the plan's, decided through POST /api/sessions/{sessionID}/plans/{planId}/approve or reject); 'workflow_step': a workflow step awaiting a decision (id is the step run's); 'workflow_escalation': a custom workflow's run escalated for review (id is the run's), reported until a turn is created on the session after it escalated: while it is the session's newest workflow run and no turn other than the run's own attempts has been created since. New work sent to the session answers it; a turn created before the escalation never does, whether it is still queued, running or has ended (such as one queued behind the turn whose end escalated the run, or one sent while a step awaited the decision that escalated it), so while such a turn runs, activity says running and awaiting still reports the escalation. A built-in workflow's escalation is never reported: no person or route can act on it, and when its turn failed or was stopped, lastRun already says so.",
-                  "enum": [
+                  "examples": [
                     "plan",
                     "workflow_step",
                     "workflow_escalation"
@@ -1043,7 +1043,7 @@
                 },
                 "kind": {
                   "description": "'plan': a plan awaiting approval (id is the plan's, decided through POST /api/sessions/{sessionID}/plans/{planId}/approve or reject); 'workflow_step': a workflow step awaiting a decision (id is the step run's); 'workflow_escalation': a custom workflow's run escalated for review (id is the run's), reported until a turn is created on the session after it escalated: while it is the session's newest workflow run and no turn other than the run's own attempts has been created since. New work sent to the session answers it; a turn created before the escalation never does, whether it is still queued, running or has ended (such as one queued behind the turn whose end escalated the run, or one sent while a step awaited the decision that escalated it), so while such a turn runs, activity says running and awaiting still reports the escalation. A built-in workflow's escalation is never reported: no person or route can act on it, and when its turn failed or was stopped, lastRun already says so.",
-                  "enum": [
+                  "examples": [
                     "plan",
                     "workflow_step",
                     "workflow_escalation"
