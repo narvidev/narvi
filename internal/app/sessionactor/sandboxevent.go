@@ -748,8 +748,9 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 		// cmd.Type's own value, not a chain of unrelated conditions.
 		switch cmd.Type {
 		case "execution_complete":
-			// A REAL execution_complete completes whichever turn is
-			// currently Processing (§3.3) -- see completeProcessingTurn's
+			// A REAL execution_complete completes the turn currently
+			// Processing, unless it names another prompt than that turn's
+			// (§3.3, endsAnotherPrompt) -- see completeProcessingTurn's
 			// own doc comment (pushpr.go) for the full reasoning, including
 			// why no synthetic execution_complete is ever appended on this
 			// path. inserted (this function's own appendRawEvent result,
