@@ -135,6 +135,10 @@ type plantCase struct {
 	control []string
 }
 
+// plantCases are the entries a publish (a fetch into the runtime's tree)
+// writes through. packed-refs is not one: a publish updates a loose ref
+// and never rewrites packed-refs, whoever writes, so its case belongs with
+// the operation that does (a stash pop), when local git moves.
 func plantCases(store githarden.Store) []plantCase {
 	fetch := []string{"fetch", "-q", store.GitDir, "+refs/remotes/origin/main:refs/remotes/origin/main"}
 	return []plantCase{
@@ -166,16 +170,6 @@ func plantCases(store githarden.Store) []plantCase {
 			control: fetch,
 			plant: func(t *testing.T, _ twoUIDRig, workTree, target string) {
 				moveAndLink(t, filepath.Join(workTree, ".git", "refs", "remotes"), target)
-			},
-		},
-		{
-			name:    "packed-refs",
-			control: []string{"pack-refs", "--all"},
-			plant: func(t *testing.T, _ twoUIDRig, workTree, target string) {
-				if err := os.WriteFile(target, []byte("# pack-refs with: peeled fully-peeled sorted \n"), 0o600); err != nil {
-					t.Fatalf("write %s: %v", target, err)
-				}
-				replaceWithLink(t, filepath.Join(workTree, ".git", "packed-refs"), target)
 			},
 		},
 	}

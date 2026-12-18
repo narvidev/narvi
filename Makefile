@@ -43,9 +43,11 @@ test:
 # §30.5): only then can a test tell a write sandbox-agent's git made from
 # one the runtime's made. Each package's test binary is built as the
 # invoking user and run under sudo with NARVI_TEST_REQUIRE_TWO_UIDS=1, so
-# a test that cannot get two uids fails instead of skipping; a run that
-# printed a SKIP or no PASS fails too. CI's checks job runs it on Linux;
-# under a plain `go test` those tests skip.
+# a test that cannot get two uids fails instead of skipping. The binary
+# lists the tests TWO_UID_TESTS names (-test.list): none is a failure, and
+# so is any of them that did not print its own PASS line, a SKIP
+# included. CI's checks job runs it on Linux; under a plain `go test`
+# those tests skip.
 TWO_UID_PACKAGES := ./internal/sandboxagent/gitdir
 TWO_UID_TESTS := ^(TestPlantedSymlink_|TestTwoUID_)
 
@@ -55,13 +57,16 @@ test-two-uids:
 	for pkg in $(TWO_UID_PACKAGES); do \
 		bin="$$dir/$$(basename "$$pkg").test"; \
 		go test -c -race -o "$$bin" "$$pkg"; \
+		names="$$("$$bin" -test.list '$(TWO_UID_TESTS)')"; \
+		if [ -z "$$names" ]; then echo "$$pkg: no test matches $(TWO_UID_TESTS)"; exit 1; fi; \
 		status=0; \
 		(cd "$$pkg" && sudo env NARVI_TEST_REQUIRE_TWO_UIDS=1 HOME="$$dir/home" PATH="$$PATH" \
 			"$$bin" -test.run '$(TWO_UID_TESTS)' -test.v -test.count=1) > "$$bin.log" 2>&1 || status=$$?; \
 		cat "$$bin.log"; \
 		if [ "$$status" -ne 0 ]; then echo "$$pkg: the two-uid tests failed"; exit 1; fi; \
-		if grep -q -- '--- SKIP' "$$bin.log"; then echo "$$pkg: a two-uid test skipped"; exit 1; fi; \
-		if ! grep -q -- '^--- PASS' "$$bin.log"; then echo "$$pkg: no two-uid test ran"; exit 1; fi; \
+		for name in $$names; do \
+			grep -q "^--- PASS: $$name (" "$$bin.log" || { echo "$$pkg: $$name did not pass"; exit 1; }; \
+		done; \
 	done
 
 # test-integration runs with -p 1 (serialize package test binaries) --

@@ -45,8 +45,15 @@ func runAsRuntime(t *testing.T, rt gitdir.Runtime, workTree string, args ...stri
 func TestRuntimeGitEnv_IsAnAllowlist(t *testing.T) {
 	l := gitdirtest.NewLayout(t, gitdirtest.Self())
 	workTree := newWorkTree(t, l, "repo")
-	t.Setenv("NARVI_SESSION_CONFIG", "the sandbox's bearer")
-	t.Setenv("NARVI_TEST_SENTINEL", "sandbox-agent's own")
+	sentinels := map[string]string{
+		"NARVI_SESSION_CONFIG":    "the sandbox's bearer",
+		"NARVI_TEST_SENTINEL":     "sandbox-agent's own",
+		"GIT_ASKPASS":             "/bin/false",
+		"GIT_NARVI_TEST_SENTINEL": "a git variable of sandbox-agent's",
+	}
+	for name, value := range sentinels {
+		t.Setenv(name, value)
+	}
 
 	out, result := runAsRuntime(t, runtimeFor(l, gitdirtest.Self()), workTree, "-c", "alias.envdump=!env", "envdump")
 	if result.ExitCode != 0 {
@@ -73,13 +80,24 @@ func TestRuntimeGitEnv_IsAnAllowlist(t *testing.T) {
 	if path := os.Getenv("PATH"); got["PATH"] != path && !strings.HasSuffix(got["PATH"], ":"+path) {
 		t.Errorf("PATH = %q, want sandbox-agent's %q", got["PATH"], path)
 	}
-	// What the child may hold beyond the allowlist: what its own shell
-	// and git set for themselves, and on macOS what CoreFoundation sets in
-	// every process that loads it.
-	ownNames := map[string]bool{"HOME": true, "PATH": true, "LC_ALL": true, "PWD": true, "OLDPWD": true, "SHLVL": true, "_": true, "__CF_USER_TEXT_ENCODING": true}
+	for name := range sentinels {
+		if value, leaked := got[name]; leaked {
+			t.Errorf("sandbox-agent's %s reached the runtime-uid git (%q)", name, value)
+		}
+	}
+	// Nothing else of sandbox-agent's environment reaches it either. Its
+	// own names aside, the child may hold what its shell and git set for
+	// themselves (git sets GIT_PREFIX and GIT_EXEC_PATH for an alias), and
+	// on macOS what CoreFoundation sets in every process that loads it; no
+	// other GIT_ variable is exempt.
+	ownNames := map[string]bool{
+		"HOME": true, "PATH": true, "LC_ALL": true, "GIT_CEILING_DIRECTORIES": true, "GIT_TERMINAL_PROMPT": true,
+		"PWD": true, "OLDPWD": true, "SHLVL": true, "_": true, "GIT_PREFIX": true, "GIT_EXEC_PATH": true,
+		"__CF_USER_TEXT_ENCODING": true,
+	}
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
-		if ownNames[name] || strings.HasPrefix(name, "GIT_") {
+		if ownNames[name] {
 			continue
 		}
 		if _, leaked := got[name]; leaked {

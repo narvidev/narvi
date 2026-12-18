@@ -741,21 +741,22 @@ jobs:
         with:
           fetch-depth: 0
 
-      # internal/sandboxagent/gitdir/ is here because its bridge runs the
-      # image's own git (the smoke check below): a change to either is a
-      # change to what that check proves.
-      - name: Check for deploy/sandbox-image/, piruntime/ or internal/sandboxagent/gitdir/ changes
+      # internal/sandboxagent/gitdir/, githarden/ and supervisor/ are here
+      # because the bridge they make up runs the image's own git (the check
+      # below): a change to any of them is a change to what it proves.
+      - name: Check for changes to the image, the runtime or sandbox-agent's git bridge
         id: changes
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          if git diff --name-only "$BASE" "$HEAD" -- deploy/sandbox-image/ piruntime/ internal/sandboxagent/gitdir/ | grep -q .; then
+          paths=(deploy/sandbox-image/ piruntime/ internal/sandboxagent/gitdir/ internal/sandboxagent/githarden/ internal/sandboxagent/supervisor/)
+          if git diff --name-only "$BASE" "$HEAD" -- "${paths[@]}" | grep -q .; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"
-            echo "No changes under deploy/sandbox-image/, piruntime/ or internal/sandboxagent/gitdir/ -- skipping the image build/smoke check."
+            echo "No changes under ${paths[*]} -- skipping the image build/smoke check."
           fi
 
       - name: Build runtime-base (debian-slim + apt/iptables + Docker CLI/engine)
@@ -792,9 +793,14 @@ jobs:
             mkdir -p /tmp/home
             git version
             cd /tmp
-            HOME=/tmp/home ./gitdir.test -test.run "^(TestTransfer_|TestEnsureStore_|TestRuntime|TestLocalGit_|TestPlantedSymlink_|TestTwoUID_)" -test.v -test.count=1 > /tmp/bridge.log 2>&1 || { cat /tmp/bridge.log; exit 1; }
+            tests="^(TestTransfer_|TestEnsureStore_|TestRuntime|TestLocalGit_|TestPlantedSymlink_|TestTwoUID_)"
+            names="$(./gitdir.test -test.list "$tests")"
+            if [ -z "$names" ]; then echo "no bridge test matches $tests"; exit 1; fi
+            HOME=/tmp/home ./gitdir.test -test.run "$tests" -test.v -test.count=1 > /tmp/bridge.log 2>&1 || { cat /tmp/bridge.log; exit 1; }
             cat /tmp/bridge.log
-            if grep -q -- "--- SKIP" /tmp/bridge.log; then echo "a bridge test skipped in the image"; exit 1; fi
+            for name in $names; do
+              grep -q "^--- PASS: $name (" /tmp/bridge.log || { echo "$name did not pass in the image"; exit 1; }
+            done
           ' < "$RUNNER_TEMP/gitdir.test"
 
       - name: Smoke-check dockerd starts and becomes ready

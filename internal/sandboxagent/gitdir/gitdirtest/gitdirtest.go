@@ -86,7 +86,13 @@ func (id Identity) Credential() *syscall.Credential {
 // uids, and otherwise skips the test, or fails it under RequireEnv.
 func Require(t testing.TB) Identity {
 	t.Helper()
-	d := Decide(runtime.GOOS, os.Geteuid(), os.Getenv(RequireEnv) == requireEnvEnabled)
+	return require(t, Decide(runtime.GOOS, os.Geteuid(), os.Getenv(RequireEnv) == requireEnvEnabled))
+}
+
+// require acts on d: it fails t, skips it, or returns the runtime's
+// identity.
+func require(t testing.TB, d Decision) Identity {
+	t.Helper()
 	switch {
 	case d.Fail:
 		t.Fatalf("this test needs two uids and %s=1 requires it: %s", RequireEnv, d.Reason)

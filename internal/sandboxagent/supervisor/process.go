@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"syscall"
 	"time"
@@ -74,10 +75,15 @@ func (p *Process) Exited() (ExitResult, bool) {
 // If the leader is still running: signals SIGTERM to the group, then
 // waits up to grace (or until ctx is done, or until the leader itself
 // exits, whichever comes first). It then UNCONDITIONALLY escalates to
-// SIGKILL on the whole group and blocks until the background reap
-// goroutine observes the leader's own exit -- SIGKILL cannot be caught or
-// ignored, so this final wait is provably bounded by the OS, not by this
-// code.
+// SIGKILL on the whole group and waits, up to grace again, for the
+// background reap goroutine to observe the leader's own exit. SIGKILL
+// cannot be caught or ignored, but the reap also waits for the output the
+// process's writers copy, and a descendant in a session of its own, out of
+// the group's reach, can hold it open: that wait is bounded only by the
+// spawn's WaitDelay (Spec.WaitDelay), and a process spawned with none could
+// otherwise hold Stop for as long as the descendant lives. Past the second
+// grace Stop returns an error naming the group; the reap goes on in the
+// background.
 //
 // The sweep runs even when the leader exits before grace elapses: doneCh
 // is closed by a single reap of the leader alone, and carries no
@@ -140,12 +146,18 @@ func (p *Process) Stop(ctx context.Context, grace time.Duration) error {
 	// treated as benign inside signalGroup) is intentionally not
 	// propagated: whether or not the signal actually delivered, the
 	// background reap goroutine launched at Spawn time will still observe
-	// the process's eventual exit and close doneCh, so blocking
-	// unconditionally below remains correct either way.
+	// the process's eventual exit and close doneCh. The wait for it is
+	// bounded all the same: see this method's doc comment.
 	_ = signalGroup(p.pgid, syscall.SIGKILL)
 
-	<-p.doneCh
-	return nil
+	reaped := time.NewTimer(grace)
+	defer reaped.Stop()
+	select {
+	case <-p.doneCh:
+		return nil
+	case <-reaped.C:
+		return fmt.Errorf("supervisor: process group %d killed but not reaped within %s: a process outside the group still holds its output", p.pgid, grace)
+	}
 }
 
 // signalGroup sends sig to the entire process group led by pgid (POSIX
