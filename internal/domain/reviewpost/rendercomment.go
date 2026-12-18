@@ -324,6 +324,12 @@ func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment
 			fmt.Fprintf(&b, withheldCouldNotReadLine+"\n", withheldCouldNotRead, severityCounts(review.OpenFindings{High: cnr.High, Medium: cnr.Medium, Low: cnr.Low}))
 		}
 	}
+	// §26.1: the rebutted findings, dismissed by a person (StandingDismissed),
+	// are in no count; one line gives their number, never their text, so it
+	// reads the same on a live delivery.
+	if dismissed := len(findings.Tally.Dismissed); dismissed > 0 {
+		fmt.Fprintf(&b, "\n"+dismissedLine+"\n", dismissed)
+	}
 	b.WriteString("\n</details>\n\n")
 
 	fmt.Fprintf(&b, "_Posted via Narvi's server-side verdict tool_ · labels synced: `%s`\n\n", syncedLabel)
@@ -391,6 +397,11 @@ const withheldLine = "- %d more counted in this verdict (%s); their text is not 
 // blocker, and decided by a person, as their note says when quoted.
 const withheldCouldNotReadLine = "- %d more resting on what the reviewer could not read (%s), counted in this verdict for a person to decide; their text is not shown in this comment."
 
+// dismissedLine is the comment's one line for the pull request's dismissed
+// findings (StandingDismissed, §26.1), with their number: server text built
+// from a count alone.
+const dismissedLine = "**Dismissed (%d):** rebutted by a person; not counted in this verdict."
+
 // severityCounts renders counts as their non-zero tiers, highest first
 // ("1 high, 2 low").
 func severityCounts(c review.OpenFindings) string {
@@ -430,10 +441,10 @@ func carriedOverNote(f StoredFinding) string {
 
 // notCountedNote marks a reported finding outside the author's blocking
 // count with its standing (§26.1), so a reader sees why the
-// open-findings blocker leaves it out: rebutted earlier or a fix already on
-// its way, a test suggestion, an optional finding, or a claim resting on
-// what the reviewer could not read, which a person decides. A finding in
-// the author's count gets no mark.
+// open-findings blocker leaves it out: rebutted earlier (dismissed) or a fix
+// already on its way, a test suggestion, an optional finding, or a claim
+// resting on what the reviewer could not read, which a person decides. A
+// finding in the author's count gets no mark.
 func (v FindingsView) notCountedNote(f Finding) string {
 	row, ok := v.NotCounted[f.IdentityHash]
 	if !ok {

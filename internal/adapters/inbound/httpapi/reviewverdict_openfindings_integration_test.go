@@ -472,15 +472,19 @@ func TestPostReviewVerdict_CouldNotReadHoldsForAPerson(t *testing.T) {
 		{IdentityHash: "blocking", Severity: "medium", FilePath: "b.go", Description: "blocking"},
 		{IdentityHash: "optional", Severity: "low", FilePath: "c.go", Description: "optional", SeverityRubric: 2},
 		{IdentityHash: "suggestion", SentinelKind: &coverage, Severity: "low", FilePath: "d_test.go", Description: "suggestion"},
-		{IdentityHash: "resolved", Severity: "high", FilePath: "e.go", Description: "resolved", ReportedSource: &rebuttedSource},
+		{IdentityHash: "dismissed", Severity: "high", FilePath: "e.go", Description: "dismissed", ReportedSource: &rebuttedSource},
+		{IdentityHash: "resolved", Severity: "high", FilePath: "f.go", Description: "resolved"},
 	} {
 		p.RepoFullName, p.PrNumber = repoFullName, prNumber
 		if _, err := store.Upsert(ctx, p); err != nil {
 			t.Fatalf("seed %s: %v", p.IdentityHash, err)
 		}
 	}
-	if _, err := store.MarkRebutted(ctx, repoFullName, prNumber, "resolved", "Not a defect.", pgtype.UUID{}); err != nil {
+	if _, err := store.MarkRebutted(ctx, repoFullName, prNumber, "dismissed", "Not a defect.", pgtype.UUID{}); err != nil {
 		t.Fatalf("rebut: %v", err)
+	}
+	if _, err := store.MarkFixApplied(ctx, repoFullName, prNumber, "resolved"); err != nil {
+		t.Fatalf("apply the fix: %v", err)
 	}
 	_, token := rig.createAuthenticatedUser(ctx, t)
 	var readout restdtos.ReviewReadout
@@ -492,6 +496,7 @@ func TestPostReviewVerdict_CouldNotReadHoldsForAPerson(t *testing.T) {
 		"blocking":   restdtos.ReviewReadoutFindingStandingBlocking,
 		"optional":   restdtos.ReviewReadoutFindingStandingOptional,
 		"suggestion": restdtos.ReviewReadoutFindingStandingSuggestion,
+		"dismissed":  restdtos.ReviewReadoutFindingStandingDismissed,
 		"resolved":   restdtos.ReviewReadoutFindingStandingResolved,
 	}
 	if len(readout.Findings) != len(want) {

@@ -14,11 +14,13 @@ import (
 // TestFindingStandingSchema_MatchesTheDomainAndStaysOpen pins the wire
 // enums a finding's standing reaches (§26.1) against what the server sends:
 // FindingCouldNotRead.kind is reviewpost's four kinds, the ones
-// ValidateFindingInput admits; ReviewReadoutFinding.standing is the five
-// standings StoredFinding.Standing returns; and ShippableBlocker.input names
-// every input ComputeShippable can raise a blocker for, in its order,
-// could_not_read included. kind, standing and input are open enums
-// (manifest.json's openEnums), so a later value is added without a MAJOR.
+// ValidateFindingInput admits; ReviewReadoutFinding.standing is the six
+// standings StoredFinding.Standing returns, dismissed included; and
+// ShippableBlocker.input names every input ComputeShippable can raise a
+// blocker for, in its order, could_not_read included. kind, standing and
+// input are open enums (manifest.json's openEnums), so a later value is
+// added without a MAJOR; so are the four finding-status enums, which name
+// every reviewpost.FindingStatus, so a later status is too.
 func TestFindingStandingSchema_MatchesTheDomainAndStaysOpen(t *testing.T) {
 	t.Parallel()
 
@@ -59,9 +61,26 @@ func TestFindingStandingSchema_MatchesTheDomainAndStaysOpen(t *testing.T) {
 		string(reviewpost.StandingOptional),
 		string(reviewpost.StandingSuggestion),
 		string(reviewpost.StandingResolved),
+		string(reviewpost.StandingDismissed),
 	}
 	if got := schema.Defs["ReviewReadoutFinding"].Properties["standing"].Enum; !slices.Equal(got, standings) {
 		t.Errorf("ReviewReadoutFinding.standing enum = %v, want %v", got, standings)
+	}
+
+	statuses := []string{
+		string(reviewpost.FindingStatusOpen),
+		string(reviewpost.FindingStatusRebutted),
+		string(reviewpost.FindingStatusFixPending),
+		string(reviewpost.FindingStatusFixOpen),
+		string(reviewpost.FindingStatusFixMerged),
+		string(reviewpost.FindingStatusFixApplied),
+		string(reviewpost.FindingStatusFixRecorded),
+	}
+	statusDefs := []string{"ReviewFinding", "ReviewReadoutFinding", "ReviewAnalyticsFindingStatusCount", "ReviewAnalyticsFindingSourceCount"}
+	for _, def := range statusDefs {
+		if got := schema.Defs[def].Properties["status"].Enum; !slices.Equal(got, statuses) {
+			t.Errorf("%s.status enum = %v, want %v", def, got, statuses)
+		}
 	}
 
 	// Every input raised at once, so the assessment names them all, in
@@ -82,11 +101,15 @@ func TestFindingStandingSchema_MatchesTheDomainAndStaysOpen(t *testing.T) {
 	if err := json.NewDecoder(strings.NewReader(contracts.ManifestJSON)).Decode(&manifest); err != nil {
 		t.Fatalf("parse manifest.json: %v", err)
 	}
-	for _, pointer := range []string{
+	pointers := []string{
 		"rest/v1/dtos.schema.json#/$defs/FindingCouldNotRead/properties/kind",
 		"rest/v1/dtos.schema.json#/$defs/ReviewReadoutFinding/properties/standing",
 		"rest/v1/dtos.schema.json#/$defs/ShippableBlocker/properties/input",
-	} {
+	}
+	for _, def := range statusDefs {
+		pointers = append(pointers, "rest/v1/dtos.schema.json#/$defs/"+def+"/properties/status")
+	}
+	for _, pointer := range pointers {
 		if !slices.Contains(manifest.OpenEnums, pointer) {
 			t.Errorf("manifest.json's openEnums lacks %s: a value added later would grade MAJOR", pointer)
 		}

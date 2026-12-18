@@ -179,6 +179,65 @@ func TestRenderVerdictComment_NotCountedFindingsMarked(t *testing.T) {
 	}
 }
 
+// TestRenderVerdictComment_DismissedFindingsCounted proves the comment
+// gives the pull request's dismissed findings (rebutted, §26.1) one line
+// with their number, the reported and the unreported alike, and never
+// their text: a live comment carries the same line, a dismissed finding
+// only shadow reviews recorded included. A pull request with none, or with
+// a fix that reached the head only, gets no such line, and the class
+// counts none of them.
+func TestRenderVerdictComment_DismissedFindingsCounted(t *testing.T) {
+	in := validInput()
+	in.Findings = []reviewpost.FindingInput{{Severity: review.RiskLevelHigh, FilePath: "a.go", Description: "Rebutted earlier."}}
+	restated := reviewpost.BuildFindings(in)[0]
+	open := stored("c1", reviewpost.FindingStatusOpen, review.RiskLevelLow, "", "")
+	open.LiveReported = true
+	rows := []reviewpost.StoredFinding{
+		open,
+		stored("c2", reviewpost.FindingStatusRebutted, review.RiskLevelHigh, "", ""),
+		{Finding: restated, Status: reviewpost.FindingStatusRebutted, LiveReported: true},
+		stored("c4", reviewpost.FindingStatusFixApplied, review.RiskLevelHigh, "", ""),
+	}
+	const line = "\n**Dismissed (2):** rebutted by a person; not counted in this verdict.\n\n</details>\n"
+
+	verdict, _, got := renderBuilt(in, rows)
+	if verdict.Shippable != review.ShippableNeedsHuman || verdict.RiskLevel != review.RiskLevelLow {
+		t.Errorf("Shippable %q, RiskLevel %q; want needs_human at low: only the open low finding counts", verdict.Shippable, verdict.RiskLevel)
+	}
+	for _, want := range []string{
+		line,
+		"    - open findings `1 low` (needs_human)\n",
+		"- [general/high] `a.go`: Rebutted earlier. _(rebutted earlier; not counted)_\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("RenderVerdictComment() missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "c2.go") || strings.Contains(got, "c4.go") {
+		t.Errorf("a dismissed or resolved finding the verdict did not report was quoted:\n%s", got)
+	}
+
+	view := reviewpost.BuildFindingsView(reviewpost.BuildFindings(in), rows)
+	in.OpenFindings = view.Tally.Open
+	liveVerdict, liveAssessment := reviewpost.BuildVerdict(in)
+	live := reviewpost.RenderVerdictComment(liveVerdict, liveAssessment, view.ForLiveDelivery(), in.Digest, in.Summary, "narvi-bot", reviewpost.RiskLabel(liveVerdict.RiskLevel), reviewpost.CounterReviewFamily{})
+	if !strings.Contains(live, line) || strings.Contains(live, "c2.go") {
+		t.Errorf("the live comment lacks the dismissed line or quotes a dismissed finding:\n%s", live)
+	}
+
+	for _, tc := range []struct {
+		name string
+		rows []reviewpost.StoredFinding
+	}{
+		{"nothing stored", nil},
+		{"a fix that reached the head only", []reviewpost.StoredFinding{stored("c4", reviewpost.FindingStatusFixApplied, review.RiskLevelHigh, "", "")}},
+	} {
+		if _, _, body := renderBuilt(validInput(), tc.rows); strings.Contains(body, "Dismissed") {
+			t.Errorf("%s: a dismissed line was rendered:\n%s", tc.name, body)
+		}
+	}
+}
+
 // TestRenderVerdictComment_AutoVerdictBytesUnchanged proves an auto
 // verdict with nothing open, nothing carried over and nothing uncounted
 // renders, through BuildVerdict and BuildFindingsView, byte for byte the

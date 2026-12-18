@@ -809,7 +809,7 @@ export interface ReviewFinding {
   description: string;
   suggestedFix: string | null;
   /**
-   * Matches internal/domain/reviewpost.FindingStatus exactly.
+   * Matches internal/domain/reviewpost.FindingStatus exactly. An open enum (manifest.json's openEnums): a later status is added without a MAJOR, and a consumer shows a value it does not know as it arrives.
    */
   status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded';
   rebuttalText: string | null;
@@ -1115,6 +1115,9 @@ export interface ReviewReadoutFinding {
   line: number | null;
   description: string;
   suggestedFix: string | null;
+  /**
+   * The finding's stored lifecycle status (internal/domain/reviewpost.FindingStatus). An open enum (manifest.json's openEnums): a later status is added without a MAJOR, and a consumer shows a value it does not know as it arrives.
+   */
   status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded';
   rebuttalText: string | null;
   /**
@@ -1134,9 +1137,9 @@ export interface ReviewReadoutFinding {
    */
   additionCheck: string | null;
   /**
-   * Technical plan 26.1: what this finding holds, as the server's one predicate decides it (the same answer the verdict's class, the decision inbox, the Merge click and the auto-merge worker read): 'blocking' holds the pull request for its author; 'could_not_read' holds it for a person; 'optional' (a low finding rated under the severity rubric and never rated higher) and 'suggestion' (a coverage finding rated low and never rated higher) hold nothing; 'resolved' is rebutted or a fix that reached the head. An open enum: a consumer shows a value it does not know as it arrives.
+   * Technical plan 26.1: what this finding holds, as the server's one predicate decides it (the same answer the verdict's class, the decision inbox, the Merge click and the auto-merge worker read): 'blocking' holds the pull request for its author; 'could_not_read' holds it for a person; 'optional' (a low finding rated under the severity rubric and never rated higher) and 'suggestion' (a coverage finding rated low and never rated higher) hold nothing; 'resolved' is a fix that reached the head or is in flight; 'dismissed' is a finding a person rebutted (status 'rebutted'): in no count, as a resolved one, though nothing showed the defect gone. An open enum: a consumer shows a value it does not know as it arrives.
    */
-  standing: 'blocking' | 'could_not_read' | 'optional' | 'suggestion' | 'resolved';
+  standing: 'blocking' | 'could_not_read' | 'optional' | 'suggestion' | 'resolved' | 'dismissed';
   /**
    * Technical plan 26.1: what the finding's claim rests on that the reviewer could not read, as its latest publication named it; absent or null when nothing.
    */
@@ -1653,6 +1656,9 @@ export interface ReviewAnalyticsTagCount {
  * via the `definition` "ReviewAnalyticsFindingStatusCount".
  */
 export interface ReviewAnalyticsFindingStatusCount {
+  /**
+   * A reviewpost.FindingStatus. An open enum (manifest.json's openEnums): a later status is added without a MAJOR, and a consumer shows a value it does not know as it arrives.
+   */
   status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded';
   count: number;
 }
@@ -1667,6 +1673,9 @@ export interface ReviewAnalyticsFindingSourceCount {
    * 'primary', 'counter_review' (an addition the server counted as checked), 'counter_review_unverified' (an addition it could not: counted apart), or 'not_recorded' (a finding last published with no source recorded: before sources were recorded, or by a turn whose prompt was rendered before they were). The source is self-reported by the reviewer. Unconstrained here, like ReviewReadoutVerdict.counterReview, so a later bucket is not a breaking change.
    */
   source: string;
+  /**
+   * A reviewpost.FindingStatus. An open enum (manifest.json's openEnums): a later status is added without a MAJOR, and a consumer shows a value it does not know as it arrives.
+   */
   status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded';
   count: number;
 }
