@@ -156,7 +156,11 @@ import (
 // -- see Header for what is stored and why a stored class and its stored
 // blockers cannot disagree. Its zero value persists two NULLs, "not
 // recorded".
-func Insert(ctx context.Context, store *postgres.ReviewVerdictStore, repoSettings *postgres.RepoSettingsStore, platformShadow bool, repoFullName string, prNumber int32, headSHA string, sessionID pgtype.UUID, verdict review.Verdict, digest reviewpost.Digest, reviewPath reviewtriage.ReviewDepth, counterReview review.CounterReviewStatus, factCheck reviewpost.FactCheckStatus, factCheckKilled int, secondFactCheck reviewpost.SecondFactCheck, archDecisionTags, archDecisionRoots []string, knowledgeMode string, knowledgeInfluenced bool, verdictContext reviewverdict.Context, attemptID pgtype.UUID, counterReviewRecord reviewverdict.CounterReviewRecord, header Header) (reviewverdict.Record, error) {
+//
+// kind (§21.1b, §21.5) is the verdict's kind, reviewverdict.KindOf of the
+// turn the verdict is attributed to, persisted onto review_verdicts.kind
+// (migrations/000207); empty persists NULL, "recorded before the column".
+func Insert(ctx context.Context, store *postgres.ReviewVerdictStore, repoSettings *postgres.RepoSettingsStore, platformShadow bool, repoFullName string, prNumber int32, headSHA string, sessionID pgtype.UUID, verdict review.Verdict, digest reviewpost.Digest, reviewPath reviewtriage.ReviewDepth, counterReview review.CounterReviewStatus, factCheck reviewpost.FactCheckStatus, factCheckKilled int, secondFactCheck reviewpost.SecondFactCheck, archDecisionTags, archDecisionRoots []string, knowledgeMode string, knowledgeInfluenced bool, verdictContext reviewverdict.Context, attemptID pgtype.UUID, counterReviewRecord reviewverdict.CounterReviewRecord, header Header, kind reviewverdict.Kind) (reviewverdict.Record, error) {
 	if headSHA == "" {
 		return reviewverdict.Record{}, fmt.Errorf("reviewverdict: insert: refusing to persist a verdict with no known head sha for %s#%d", repoFullName, prNumber)
 	}
@@ -270,6 +274,8 @@ func Insert(ctx context.Context, store *postgres.ReviewVerdictStore, repoSetting
 		// assessment (Header.columns); two NULLs when not recorded.
 		WhyLine:           whyLine,
 		ShippableBlockers: blockersJSON,
+		// §21.5: the verdict's kind, NULL when the caller names none.
+		Kind: nonEmptyStringPtr(string(kind)),
 	})
 	if err != nil {
 		return reviewverdict.Record{}, err

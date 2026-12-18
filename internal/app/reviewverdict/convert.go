@@ -202,7 +202,17 @@ func recordFromRow(row sqlcgen.ReviewVerdict) reviewverdict.Record {
 		Context:         contextFromRow(row),
 		AttemptID:       attemptIDFromRow(row.AttemptID),
 		Header:          readoutHeaderFromRow(row),
+		Kind:            kindFromRow(row),
 	}
+}
+
+// kindFromRow reads review_verdicts.kind (migrations/000207): empty for a
+// row stored before the column.
+func kindFromRow(row sqlcgen.ReviewVerdict) reviewverdict.Kind {
+	if row.Kind == nil {
+		return ""
+	}
+	return reviewverdict.Kind(*row.Kind)
 }
 
 // blockerJSON is one element of review_verdicts.shippable_blockers

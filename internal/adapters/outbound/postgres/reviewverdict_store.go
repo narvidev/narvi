@@ -50,6 +50,13 @@ func (s *ReviewVerdictStore) Insert(ctx context.Context, arg sqlcgen.InsertRevie
 	return s.q.InsertReviewVerdict(ctx, arg)
 }
 
+// InsertFinding appends one row of a verdict's finding history (§21.5) --
+// see InsertReviewVerdictFinding's own generated doc comment. Called in the
+// verdict's own transaction (WithTx), right after Insert.
+func (s *ReviewVerdictStore) InsertFinding(ctx context.Context, arg sqlcgen.InsertReviewVerdictFindingParams) error {
+	return s.q.InsertReviewVerdictFinding(ctx, arg)
+}
+
 // ExistsForAttempt reports whether ANY review_verdicts row has ever been
 // posted for attemptID -- see ExistsReviewVerdictForAttempt's own
 // generated doc comment. The review's own GitHub-native result surface's

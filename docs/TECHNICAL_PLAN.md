@@ -1660,6 +1660,25 @@ review actually did, has no record precise enough to argue from, and three rules
 Phasing: Steps 206-208, Phase 21. They wait on no Phase 11 row; a fact a Phase 11 row adds (Steps 199
 and 201) appears in the readouts once recorded.
 
+**Each verdict's kind and each finding's presence in it (amendment, Step 207).** The verdict endpoint
+records, in the verdict's own transaction, the verdict's kind (`review_verdicts.kind`, migration
+`000207`) by §21.1b's one rule applied to the turn the verdict is attributed to: `whole` for a review
+attempt, and, until a turn records its review mode (Step 212), `unknown` for any other turn, since a
+follow-up mention is never a review attempt whether it asks for the whole pull request or a part; a
+reader that needs a whole verdict never counts `unknown`, nor a row recorded before the column (NULL).
+Right after the verdict's row it records the verdict's finding history (`review_verdict_findings`):
+one row per finding the verdict reported and per stored finding it counted without restating it
+(carried over), with the severity it published or counted, the stored status and the standing the
+tally read then, a reported finding's source and addition check, and whether this verdict first
+published the finding. A finding neither reported nor held has no row, never a "dropped" one, since a
+verdict is told not to restate an open finding; Step 238's typed outcome adds what a verdict says of
+a finding it does not report. Every verdict with a row records both, shadow, reminder and
+counter-review additions included, each marked by its row or its source; a verdict whose turn
+recorded no head gets no row and records neither. Nothing is backfilled, and a finding's history is
+complete exactly when it holds the finding's first publication. Nothing that decides or answers reads
+either yet. Each fact-check run's counts and the counter-review's removals come later, from the
+engine's run record (Steps 276 and 278).
+
 **Amendment (§46.6):** the bench that measures a review prompt, model or runtime (Step 267) also
 measures skills. There is one bench, one stamp and one rule for what is not measured.
 
@@ -3491,8 +3510,10 @@ As shipped:
 - **Storage.** `review_verdicts.additions_fact_check`/`additions_fact_check_killed`/
   `additions_check` record the second run apart from the first; `review_findings.reported_source`/
   `addition_check` record each finding's source and resolution (migration `000154`). The server
-  cannot see whether the diff disproved an addition -- `sub_task_finish` carries no content -- so
-  "an addition the diff disproves is not published" rests on the instruction, with the reviewer's
+  does not read whether the diff disproved an addition: `sub_task_finish` carries no content, and
+  the sub-task's own `tool_result`, stored since Step 229, has no fixed format until Step 236's,
+  which closes inside Step 278, whose run record Step 207 reads for each run's counts. So "an
+  addition the diff disproves is not published" rests on the instruction, with the reviewer's
   reported kill count recorded beside the run.
 
 ### 26.7 Per-review cost budget with look-ahead (Step 69 design, Step 70 wiring)

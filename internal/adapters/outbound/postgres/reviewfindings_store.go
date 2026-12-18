@@ -42,7 +42,19 @@ func (s *ReviewFindingStore) WithTx(tx pgx.Tx) *ReviewFindingStore {
 // generated doc comment for exactly which columns are preserved vs.
 // overwritten on a re-report of the same identity.
 func (s *ReviewFindingStore) Upsert(ctx context.Context, arg sqlcgen.UpsertReviewFindingParams) (sqlcgen.ReviewFinding, error) {
-	return s.q.UpsertReviewFinding(ctx, arg)
+	row, _, err := s.UpsertPublication(ctx, arg)
+	return row, err
+}
+
+// UpsertPublication is Upsert, also reporting whether this call created
+// the row (§21.5): the verdict endpoint records that as the finding's first
+// publication in its history.
+func (s *ReviewFindingStore) UpsertPublication(ctx context.Context, arg sqlcgen.UpsertReviewFindingParams) (sqlcgen.ReviewFinding, bool, error) {
+	row, err := s.q.UpsertReviewFinding(ctx, arg)
+	if err != nil {
+		return sqlcgen.ReviewFinding{}, false, err
+	}
+	return row.ReviewFinding, row.Inserted, nil
 }
 
 // Get fetches one finding by its own (repoFullName, prNumber, identityHash)
