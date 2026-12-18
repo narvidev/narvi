@@ -179,10 +179,10 @@ type Recap struct {
 
 // EncodedLen is the length of s as JSON encodes it inside a string, the
 // quotes left out: encoding/json's defaults, which the prompt's encoding
-// uses, so '<', '>' and '&' count six bytes each, as do U+2028, U+2029,
-// every control character without a short escape and every byte of
-// invalid UTF-8. A text split at line breaks encodes to the sum of its
-// parts.
+// uses, so '<', '>' and '&' count six bytes each, as do U+2028, U+2029
+// and every control character without a short escape, and every byte of
+// invalid UTF-8 counts three, written as U+FFFD. A text split at line
+// breaks encodes to the sum of its parts.
 func EncodedLen(s string) int {
 	encoded, _ := json.Marshal(s) // a string always encodes
 	return len(encoded) - len(`""`)

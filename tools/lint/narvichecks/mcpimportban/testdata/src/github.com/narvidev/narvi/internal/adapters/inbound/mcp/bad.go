@@ -19,16 +19,16 @@ import (
 	"os/exec"             // want `importing "os/exec" is not on the allow-list for internal/adapters/inbound/mcp`
 
 	"github.com/golang-migrate/migrate/v4/database/postgres" // want `importing "github.com/golang-migrate/migrate/v4/database/postgres" is not on the allow-list for internal/adapters/inbound/mcp`
-	"github.com/jackc/pgx/v5"                                 // want `importing "github.com/jackc/pgx/v5" is not on the allow-list for internal/adapters/inbound/mcp`
-	"github.com/jackc/pgx/v5/pgxpool"                         // want `importing "github.com/jackc/pgx/v5/pgxpool" is not on the allow-list for internal/adapters/inbound/mcp`
-	_ "github.com/jackc/pgx/v5/stdlib"                        // want `importing "github.com/jackc/pgx/v5/stdlib" is not on the allow-list for internal/adapters/inbound/mcp`
+	"github.com/jackc/pgx/v5"                                // want `importing "github.com/jackc/pgx/v5" is not on the allow-list for internal/adapters/inbound/mcp`
+	"github.com/jackc/pgx/v5/pgxpool"                        // want `importing "github.com/jackc/pgx/v5/pgxpool" is not on the allow-list for internal/adapters/inbound/mcp`
+	_ "github.com/jackc/pgx/v5/stdlib"                       // want `importing "github.com/jackc/pgx/v5/stdlib" is not on the allow-list for internal/adapters/inbound/mcp`
 
 	narvipostgres "github.com/narvidev/narvi/internal/adapters/outbound/postgres" // want `importing "github.com/narvidev/narvi/internal/adapters/outbound/postgres" is not on the allow-list for internal/adapters/inbound/mcp`
-	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"    // want `importing "github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen" is not on the allow-list for internal/adapters/inbound/mcp`
-	"github.com/narvidev/narvi/internal/adapters/outbound/somestore"           // want `importing "github.com/narvidev/narvi/internal/adapters/outbound/somestore" is not on the allow-list for internal/adapters/inbound/mcp`
-	"github.com/narvidev/narvi/internal/app/actorauthz"                        // want `importing "github.com/narvidev/narvi/internal/app/actorauthz" is not on the allow-list for internal/adapters/inbound/mcp`
-	"github.com/narvidev/narvi/internal/app/modelcatalog"                      // want `importing "github.com/narvidev/narvi/internal/app/modelcatalog" is not on the allow-list for internal/adapters/inbound/mcp`
-	"github.com/narvidev/narvi/internal/domain/authz"                         // want `importing "github.com/narvidev/narvi/internal/domain/authz" is not on the allow-list for internal/adapters/inbound/mcp`
+	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"       // want `importing "github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen" is not on the allow-list for internal/adapters/inbound/mcp`
+	"github.com/narvidev/narvi/internal/adapters/outbound/somestore"              // want `importing "github.com/narvidev/narvi/internal/adapters/outbound/somestore" is not on the allow-list for internal/adapters/inbound/mcp`
+	"github.com/narvidev/narvi/internal/app/actorauthz"                           // want `importing "github.com/narvidev/narvi/internal/app/actorauthz" is not on the allow-list for internal/adapters/inbound/mcp`
+	"github.com/narvidev/narvi/internal/app/modelcatalog"                         // want `importing "github.com/narvidev/narvi/internal/app/modelcatalog" is not on the allow-list for internal/adapters/inbound/mcp`
+	"github.com/narvidev/narvi/internal/domain/authz"                             // want `importing "github.com/narvidev/narvi/internal/domain/authz" is not on the allow-list for internal/adapters/inbound/mcp`
 
 	"github.com/narvidev/narvi/contracts/gen/go/clientws" // want `importing "github.com/narvidev/narvi/contracts/gen/go/clientws" is not on the allow-list for internal/adapters/inbound/mcp`
 )

@@ -384,7 +384,8 @@ func TestOrigin_AbsentOriginCrossSiteFetchMetadataRefused(t *testing.T) {
 // TestNewHandler_InnerCrossOriginProtection_RefusesCrossSite pins the fix
 // for round 2 review finding N19: NewHandler's OWN doc comment calls its
 // returned handler "Origin-protected" as a second, defense-in-depth
-// layer (StreamableHTTPOptions.CrossOriginProtection), independent of
+// layer (the http.CrossOriginProtection middleware newHandler wraps
+// around the SDK's handler), independent of
 // RequireTrustedOrigin mounted in front of it in every other test in this
 // file. None of those other tests can tell that inner layer apart from
 // "no protection at all", because RequireTrustedOrigin's own 403 always
@@ -394,9 +395,8 @@ func TestOrigin_AbsentOriginCrossSiteFetchMetadataRefused(t *testing.T) {
 // package's own mcp_test parity rig, integration_test.go's
 // newMCPTestRig, used to do before this fix), so a cross-site Origin
 // reaching this handler is refused ONLY if the inner layer itself is
-// still there. Setting NewHandler's own StreamableHTTPOptions.
-// CrossOriginProtection to nil (go-sdk v1.8.0: nil means "no protection
-// applied") would make this exact request succeed instead, failing this
+// still there. Dropping that wrapping (returning the SDK's handler
+// unwrapped) would make this exact request succeed instead, failing this
 // test.
 func TestNewHandler_InnerCrossOriginProtection_RefusesCrossSite(t *testing.T) {
 	cfg := testConfig(testPublicBaseURL)
