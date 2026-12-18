@@ -4944,6 +4944,22 @@ type DecisionInboxItem struct {
 	// could not be determined.
 	CouldNotReadFindings DecisionInboxItemCouldNotReadFindings `json:"couldNotReadFindings,omitempty,omitzero" yaml:"couldNotReadFindings,omitempty" mapstructure:"couldNotReadFindings,omitempty"`
 
+	// Technical plan 26.1: this pull request's dismissed findings (rebutted by a
+	// person), oldest first, for the confirmation its Merge opens: a person merges
+	// past them by naming each (MergePullRequestRequest.dismissedFindings). While one
+	// is not named, the merge criterion dismissed_findings refuses the click, and the
+	// auto-merge worker, which names none, never merges the pull request. Null on a
+	// row with none, on every row that is not an ordinary pull request, and when the
+	// details could not be read (the criterion still lists them).
+	DismissedFindings *DecisionInboxItemDismissedFindings `json:"dismissedFindings,omitempty,omitzero" yaml:"dismissedFindings,omitempty" mapstructure:"dismissedFindings,omitempty"`
+
+	// Technical plan 26.1: true on a pull-request row with dismissed findings when
+	// every merge criterion that refuses it is dismissed_findings: a Merge click that
+	// names each of dismissedFindings would merge it. The row stays needs_review; a
+	// client offers Merge through the confirmation, and the click re-checks
+	// everything. False or null otherwise; null from a server that predates it.
+	DismissedMergeable DecisionInboxItemDismissedMergeable `json:"dismissedMergeable,omitempty,omitzero" yaml:"dismissedMergeable,omitempty" mapstructure:"dismissedMergeable,omitempty"`
+
 	// When this row first became a pending decision -- the ranking (§16.1: 'by
 	// decision cost then age') and staleness reference point. For a PR row this is an
 	// APPROXIMATION (the PR's own GitHub creation time, not the instant it became
@@ -5305,6 +5321,22 @@ type DecisionInboxItemCompositionReviewed *bool
 // could_not_read blocker. Optional; set when findings is, null when the count
 // could not be determined.
 type DecisionInboxItemCouldNotReadFindings *int
+
+// Technical plan 26.1: this pull request's dismissed findings (rebutted by a
+// person), oldest first, for the confirmation its Merge opens: a person merges
+// past them by naming each (MergePullRequestRequest.dismissedFindings). While one
+// is not named, the merge criterion dismissed_findings refuses the click, and the
+// auto-merge worker, which names none, never merges the pull request. Null on a
+// row with none, on every row that is not an ordinary pull request, and when the
+// details could not be read (the criterion still lists them).
+type DecisionInboxItemDismissedFindings []DismissedFinding
+
+// Technical plan 26.1: true on a pull-request row with dismissed findings when
+// every merge criterion that refuses it is dismissed_findings: a Merge click that
+// names each of dismissedFindings would merge it. The row stays needs_review; a
+// client offers Merge through the confirmation, and the click re-checks
+// everything. False or null otherwise; null from a server that predates it.
+type DecisionInboxItemDismissedMergeable *bool
 
 // Matches Postgres session_failure_reason -- kind=needs_attention, a failed
 // session, only.
@@ -5871,6 +5903,73 @@ func (j *Digest) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("field %s length: must be >= %d", "summary", 1)
 	}
 	*j = Digest(plain)
+	return nil
+}
+
+// Technical plan 26.1: one dismissed finding (rebutted by a person) as the
+// decision inbox's Merge confirmation lists it.
+type DismissedFinding struct {
+	// The finding's text as last published: reviewer text, shown as plain text.
+	Description string `json:"description" yaml:"description" mapstructure:"description"`
+
+	// FilePath corresponds to the JSON schema field "filePath".
+	FilePath string `json:"filePath" yaml:"filePath" mapstructure:"filePath"`
+
+	// The finding's identity hash, the name a Merge click sends back
+	// (MergePullRequestRequest.dismissedFindings).
+	IdentityHash string `json:"identityHash" yaml:"identityHash" mapstructure:"identityHash"`
+
+	// The rebuttal's text, null when none was recorded.
+	RebuttalText DismissedFindingRebuttalText `json:"rebuttalText" yaml:"rebuttalText" mapstructure:"rebuttalText"`
+
+	// The rebutting user's id, null when none was recorded or the account is gone.
+	RebuttedBy DismissedFindingRebuttedBy `json:"rebuttedBy" yaml:"rebuttedBy" mapstructure:"rebuttedBy"`
+
+	// The rebutting user's display name as their account reads now, null with
+	// rebuttedBy.
+	RebuttedByName DismissedFindingRebuttedByName `json:"rebuttedByName" yaml:"rebuttedByName" mapstructure:"rebuttedByName"`
+}
+
+// The rebuttal's text, null when none was recorded.
+type DismissedFindingRebuttalText *string
+
+// The rebutting user's id, null when none was recorded or the account is gone.
+type DismissedFindingRebuttedBy *string
+
+// The rebutting user's display name as their account reads now, null with
+// rebuttedBy.
+type DismissedFindingRebuttedByName *string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DismissedFinding) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["description"]; raw != nil && !ok {
+		return fmt.Errorf("field description in DismissedFinding: required")
+	}
+	if _, ok := raw["filePath"]; raw != nil && !ok {
+		return fmt.Errorf("field filePath in DismissedFinding: required")
+	}
+	if _, ok := raw["identityHash"]; raw != nil && !ok {
+		return fmt.Errorf("field identityHash in DismissedFinding: required")
+	}
+	if _, ok := raw["rebuttalText"]; raw != nil && !ok {
+		return fmt.Errorf("field rebuttalText in DismissedFinding: required")
+	}
+	if _, ok := raw["rebuttedBy"]; raw != nil && !ok {
+		return fmt.Errorf("field rebuttedBy in DismissedFinding: required")
+	}
+	if _, ok := raw["rebuttedByName"]; raw != nil && !ok {
+		return fmt.Errorf("field rebuttedByName in DismissedFinding: required")
+	}
+	type Plain DismissedFinding
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = DismissedFinding(plain)
 	return nil
 }
 
@@ -7883,6 +7982,7 @@ const MergeCriterionCriterionCi MergeCriterionCriterion = "ci"
 const MergeCriterionCriterionCiRead MergeCriterionCriterion = "ci_read"
 const MergeCriterionCriterionCouldNotReadFindings MergeCriterionCriterion = "could_not_read_findings"
 const MergeCriterionCriterionDiffSize MergeCriterionCriterion = "diff_size"
+const MergeCriterionCriterionDismissedFindings MergeCriterionCriterion = "dismissed_findings"
 const MergeCriterionCriterionDraft MergeCriterionCriterion = "draft"
 const MergeCriterionCriterionHandoff MergeCriterionCriterion = "handoff"
 const MergeCriterionCriterionNeedsHumanLabel MergeCriterionCriterion = "needs_human_label"
@@ -7907,6 +8007,7 @@ var enumValues_MergeCriterionCriterion = []interface{}{
 	"platform_authored",
 	"open_findings",
 	"could_not_read_findings",
+	"dismissed_findings",
 	"needs_human_label",
 	"verdict_current",
 	"ci_read",
@@ -8013,12 +8114,32 @@ func (j *MergeCriterion) UnmarshalJSON(value []byte) error {
 // mockups.html decision 33: 'Auto-approved still means human-merged...
 // re-validates CI, approval state, and RBAC server-side at click time').
 type MergePullRequestRequest struct {
+	// Technical plan 26.1: the identity hashes of the dismissed findings (rebutted by
+	// a person) this click names, from the row's dismissedFindings, after a person
+	// confirmed merging past each; at most 1000, the server answering 400 above that.
+	// While one of the pull request's dismissed findings is not named, the merge
+	// criterion dismissed_findings refuses the click (409, the criterion listed),
+	// unless an applicable acceptance waives it. A hash that matches no dismissed
+	// finding names nothing. Absent or null names none, as a client that predates it
+	// sends.
+	DismissedFindings *MergePullRequestRequestDismissedFindings `json:"dismissedFindings,omitempty,omitzero" yaml:"dismissedFindings,omitempty" mapstructure:"dismissedFindings,omitempty"`
+
 	// PrNumber corresponds to the JSON schema field "prNumber".
 	PrNumber int `json:"prNumber" yaml:"prNumber" mapstructure:"prNumber"`
 
 	// RepoFullName corresponds to the JSON schema field "repoFullName".
 	RepoFullName string `json:"repoFullName" yaml:"repoFullName" mapstructure:"repoFullName"`
 }
+
+// Technical plan 26.1: the identity hashes of the dismissed findings (rebutted by
+// a person) this click names, from the row's dismissedFindings, after a person
+// confirmed merging past each; at most 1000, the server answering 400 above that.
+// While one of the pull request's dismissed findings is not named, the merge
+// criterion dismissed_findings refuses the click (409, the criterion listed),
+// unless an applicable acceptance waives it. A hash that matches no dismissed
+// finding names nothing. Absent or null names none, as a client that predates it
+// sends.
+type MergePullRequestRequestDismissedFindings []string
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *MergePullRequestRequest) UnmarshalJSON(value []byte) error {

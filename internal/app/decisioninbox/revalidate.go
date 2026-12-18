@@ -57,6 +57,17 @@ import (
 // The answer is a RevalidateResult (see its doc comment): OK with the
 // head to merge, or a refusal naming every unmet criterion.
 func RevalidateForMerge(ctx context.Context, deps Deps, sourceControl ports.SourceControl, actorGitHubID, repoFullName string, prNumber int, token string) (RevalidateResult, error) {
+	return RevalidateForMergeNaming(ctx, deps, sourceControl, actorGitHubID, repoFullName, prNumber, token, nil)
+}
+
+// RevalidateForMergeNaming is RevalidateForMerge for a click that names
+// dismissedFindings, the identity hashes of the dismissed findings (§26.1)
+// the person confirmed merging past. A dismissed finding the click does
+// not name refuses it (autoapproval.CriterionDismissedFindings), unless an
+// applicable acceptance waives that criterion; a name that matches no
+// dismissed finding names nothing. RevalidateForMerge names none, as a
+// click from a client that predates the confirmation does.
+func RevalidateForMergeNaming(ctx context.Context, deps Deps, sourceControl ports.SourceControl, actorGitHubID, repoFullName string, prNumber int, token string, dismissedFindings []string) (RevalidateResult, error) {
 	prs, truncated, err := sourceControl.ListOpenPRsForUser(ctx, ports.ListOpenPRsForUserSpec{GitHubExternalID: actorGitHubID, Token: token})
 	if err != nil {
 		return RevalidateResult{}, err
@@ -86,7 +97,7 @@ func RevalidateForMerge(ctx context.Context, deps Deps, sourceControl ports.Sour
 		return RevalidateResult{Reason: "this pull request is no longer open, or no longer assigned to you"}, nil
 	}
 
-	return revalidateCore(ctx, deps, sourceControl, nil, token, repoFullName, prNumber, *target, true, guard.HostMergeClick)
+	return revalidateCore(ctx, deps, sourceControl, nil, token, repoFullName, prNumber, *target, true, dismissedFindings, guard.HostMergeClick)
 }
 
 // RevalidateForAutoMerge is RevalidateForMerge's own machine-initiated
@@ -190,7 +201,9 @@ func RevalidateForAutoMerge(ctx context.Context, deps Deps, sourceControl ports.
 		return RevalidateResult{Reason: "this pull request is no longer open"}, nil
 	}
 
-	return revalidateCore(ctx, deps, sourceControl, memo, botToken, repoFullName, prNumber, target, false, guard.HostAutoMergeTick)
+	// The worker names no dismissed finding: a pull request that has one
+	// never merges unattended (§26.1).
+	return revalidateCore(ctx, deps, sourceControl, memo, botToken, repoFullName, prNumber, target, false, nil, guard.HostAutoMergeTick)
 }
 
 // RevalidateResult is a revalidation's answer. OK is true only when the
@@ -291,10 +304,14 @@ const (
 // class, the diff size) never merges unattended on the strength of an
 // acceptance nobody re-confirmed at click time.
 //
+// named is the dismissed findings the person's click names
+// (RevalidateForMergeNaming): nil from the worker, which names none, so a
+// pull request with a dismissed finding never merges unattended.
+//
 // host is the counted host the re-validation runs for (§33.6): the Merge
 // click or the auto-merge tick, under which deps.GuardCount records the
 // criteria each assessment read.
-func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceControl, memo *RequiredChecksMemo, token string, repoFullName string, prNumber int, target ports.OpenPR, honorAcceptance bool, host guard.Host) (RevalidateResult, error) {
+func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceControl, memo *RequiredChecksMemo, token string, repoFullName string, prNumber int, target ports.OpenPR, honorAcceptance bool, named []string, host guard.Host) (RevalidateResult, error) {
 	hasNeedsHuman, _, isHandoffPR := classifyPRLabels(target.Labels)
 	path := autoapproval.PathFacts{Draft: target.Draft, Handoff: isHandoffPR}
 	if !path.Draft {
@@ -338,8 +355,9 @@ func revalidateCore(ctx context.Context, deps Deps, sourceControl ports.SourceCo
 	}
 	// The merge gate's own counts (openFindingCounts.fact): an unverified
 	// addition blocks merge like any other open finding, and a finding
-	// resting on what the reviewer could not read holds it for a person.
-	path.OpenFindings = findingCounts.fact(true)
+	// resting on what the reviewer could not read holds it for a person,
+	// and a dismissed finding the click does not name holds it too.
+	path.OpenFindings = findingCounts.fact(true, named)
 
 	record, hasVerdict, err := appreviewverdict.GetLatest(ctx, deps.ReviewVerdict, repoFullName, int32(prNumber))
 	if err != nil {

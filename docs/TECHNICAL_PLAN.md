@@ -2893,12 +2893,29 @@ rebuttal's own write, the head of the pull request's latest verdict, the verdict
 person was shown (`review_findings.rebutted_head_sha`, migration `000209`), NULL when the pull
 request has none; a failed read of it refuses the rebuttal, and every rebuttal rewrites it. The
 review readout serves `dismissed`, and the four finding-status enums are open, so a status added
-later is a MINOR (contracts 1.55.0). This first part decides nothing: the class, the decision inbox,
-a person's Merge click and the auto-merge worker answer for a pull request with a rebutted finding
-exactly as before. The later parts keep a dismissed finding's pull request from the auto-merge
-worker until a person's click names the finding, and let a later whole verdict confirm a finding
-fixed, the head recorded here being one of that confirmation's baselines. The decisions are recorded
-in `docs/DECISIONS.md`.
+later is a MINOR (contracts 1.55.0). That first part decided nothing: the class, the decision inbox,
+a person's Merge click and the auto-merge worker answered for a pull request with a rebutted finding
+exactly as before.
+
+The second part makes a dismissal hold the pull request. A merge criterion, `dismissed_findings` (a
+path criterion after `could_not_read_findings`, `needs_person`, waivable by an applicable acceptance),
+is unmet while the live tally lists a dismissed finding the merge does not name
+(`FindingsFact.DismissedUnnamed`, from `autoapproval.UnnamedDismissed`); a count not read is named
+once, by `open_findings`. The auto-merge worker and the inbox name none, so the worker never merges
+such a pull request, and the acceptance it never honours cannot change that. A person's Merge click
+names them (`MergePullRequestRequest.dismissedFindings`, `RevalidateForMergeNaming`): a click that
+leaves one unnamed is refused with a 409 listing the criterion, a click naming each merges, and an
+applicable acceptance lets the click merge without naming; the merge's audit row records the names.
+The inbox row lists the criterion ("N dismissed findings"), serves the dismissed findings with their
+rebuttal and its author (`DecisionInboxItem.dismissedFindings`), and says whether naming them is all
+the click needs (`dismissedMergeable`); its Merge opens a confirmation listing each, with one button,
+"Merge with these N findings dismissed", and the Code review view gives a dismissed finding the chip
+"dismissed: holds auto-merge" (mockups decision 80). The comment's line adds that the worker will not
+merge the pull request. Step 270's registry counts the criterion at both merge hosts
+(`criterion.dismissed_findings`). Every other answer of the class, the inbox, the click and the worker
+is unchanged (contracts 1.56.0). A later part lets a whole verdict confirm a finding fixed, the head a
+rebuttal records being one of that confirmation's baselines. The decisions are recorded in
+`docs/DECISIONS.md`.
 
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the
 blockers.** Item 1's header is complete only on the posted comment. The why-line

@@ -105,18 +105,22 @@ const CORE_ROUTES: readonly DemoRoute[] = [
     // for a pull request addressed to them, which every listed one is here.
     const refused = forbidden(ctx, 'merge_pr', true)
     if (refused) return refused
-    const { repoFullName, prNumber } = body<MergePullRequestRequest>(ctx)
+    const { repoFullName, prNumber, dismissedFindings } = body<MergePullRequestRequest>(ctx)
     const row = ctx.backend.readForMerge((item) => item.repoFullName === repoFullName && item.prNumber === prNumber)
     if (row === null) return fail(404, 'pull request not found in your decision inbox')
     // The server's refusal when the merge criteria refuse (decisioninbox.go):
     // every criterion that refused in the text, and the whole list, the
     // waived entries included, beside it.
-    const unmet = row.unmetCriteria ?? []
+    // A dismissed finding the click names no longer refuses it (§26.1): the
+    // criterion stands while one is not named.
+    const named = new Set(dismissedFindings ?? [])
+    const allNamed = (row.dismissedFindings ?? []).every((d) => named.has(d.identityHash))
+    const unmet = (row.unmetCriteria ?? []).filter((entry) => !(allNamed && entry.criterion === 'dismissed_findings'))
     const refusing = unmet.filter((entry) => !entry.waived)
     if (refusing.length > 0) {
       return failWith(409, `this pull request does not meet the merge criteria: ${refusing.map((entry) => entry.reason).join('; ')}`, { unmetCriteria: unmet })
     }
-    if (row.kind !== 'ready_to_merge' && row.acceptanceMergeable !== true && row.mergeableIfRequiredChecksPass !== true) {
+    if (row.kind !== 'ready_to_merge' && row.acceptanceMergeable !== true && row.mergeableIfRequiredChecksPass !== true && row.dismissedMergeable !== true) {
       return fail(409, 'this pull request is not ready to merge')
     }
     ctx.backend.removeInboxRows((item) => item === row)

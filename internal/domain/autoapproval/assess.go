@@ -37,6 +37,14 @@ const (
 	// post of an older attempt, or a post whose turn had no head) is
 	// counted here too.
 	CriterionCouldNotReadFindings Criterion = "could_not_read_findings"
+	// CriterionDismissedFindings is the findings a person rebutted
+	// (§26.1, the dismissed standing) that the merge does not name: a
+	// rebuttal says a person answered the finding, not that the defect is
+	// gone, so the auto-merge worker, which names none, never merges such
+	// a pull request, and a person's Merge click merges it only by naming
+	// every one. An applicable acceptance lifts it on the click, as it
+	// lifts the class.
+	CriterionDismissedFindings Criterion = "dismissed_findings"
 
 	// The engine's criteria, in ComputeEligible's order.
 
@@ -67,10 +75,11 @@ const (
 // criterionTable is the one place a criterion's order, part and
 // waivability live. The waivable set is §21.1b's: an applicable
 // acceptance lifts the verdict's class and the diff size, the two
-// judgment-shaped criteria, and the findings resting on what the reviewer
-// could not read (§26.1), the claims a person decides -- and nothing
-// else. The auto-merge worker never honours an acceptance, so it never
-// merges past any of them.
+// judgment-shaped criteria, the findings resting on what the reviewer
+// could not read (§26.1), the claims a person decides, and the dismissed
+// findings the merge does not name -- and nothing else. The auto-merge
+// worker never honours an acceptance, so it never merges past any of
+// them.
 var criterionTable = [...]struct {
 	criterion Criterion
 	part      criterionPart
@@ -85,6 +94,7 @@ var criterionTable = [...]struct {
 	{CriterionPlatformAuthored, partPath, false},
 	{CriterionOpenFindings, partPath, false},
 	{CriterionCouldNotReadFindings, partPath, true},
+	{CriterionDismissedFindings, partPath, true},
 	{CriterionNeedsHumanLabel, partEngine, false},
 	{CriterionVerdictCurrent, partEngine, false},
 	{CriterionCIRead, partEngine, false},
@@ -193,6 +203,31 @@ type FindingsFact struct {
 	// never in it: CriterionCouldNotReadFindings, which only a person
 	// lifts.
 	CouldNotRead int
+	// DismissedUnnamed counts the dismissed findings (§26.1, a person's
+	// rebuttal) the merge does not name, from the same live tally:
+	// every one on the auto-merge worker's tick and in the decision
+	// inbox, which name none, and on a person's Merge click those its
+	// request does not name (UnnamedDismissed). CriterionDismissedFindings.
+	DismissedUnnamed int
+}
+
+// UnnamedDismissed counts the dismissed findings, by identity hash, that
+// named does not list: the click's DismissedUnnamed. Each dismissed
+// finding is named by its own hash or not at all; a name that matches no
+// dismissed finding names nothing, and a hash repeated in dismissed is
+// counted each time.
+func UnnamedDismissed(dismissed, named []string) int {
+	set := make(map[string]bool, len(named))
+	for _, h := range named {
+		set[h] = true
+	}
+	n := 0
+	for _, h := range dismissed {
+		if !set[h] {
+			n++
+		}
+	}
+	return n
 }
 
 // PathFacts are the facts the merge paths apply around the engine (doc.go).
@@ -261,6 +296,7 @@ const (
 	ReasonOpenFinding              Reason = "this pull request has an open, unresolved review finding"
 	ReasonOpenFindingsUnread       Reason = "this pull request's open review findings could not be counted"
 	ReasonCouldNotReadFinding      Reason = "this pull request has an open review finding resting on what the reviewer could not read, which a person decides"
+	ReasonDismissedFinding         Reason = "this pull request has a dismissed review finding the merge does not name: the auto-merge worker never merges it, and a person merges it by naming each dismissed finding"
 
 	// The four ways CriterionCI is unmet. ComputeEligible and
 	// ComputeEligibleWithAcceptance report each as ReasonCINotGreen.
@@ -299,7 +335,8 @@ func AssessMerge(in MergeInput, cfg EligibilityConfig) MergeAssessment {
 // evaluatedCriteria is every criterion AssessMerge reads for in, in
 // Criteria's order, by the same presuppositions AssessMerge lists them
 // under: the exclusions up to the first that holds, and nothing after one;
-// could_not_read_findings only once the findings were counted;
+// could_not_read_findings and dismissed_findings only once the findings
+// were counted;
 // required_check only once the requirements were read; shippable only for
 // a verdict read and about this head (verdictAboutThisHead). Every other
 // criterion is read whenever no exclusion holds. It reads the facts alone
@@ -324,7 +361,7 @@ func evaluatedCriteria(in MergeInput) []Criterion {
 	}
 	out = append(out, CriterionReviewDecision, CriterionChangesRequested, CriterionPlatformAuthored, CriterionOpenFindings)
 	if p.OpenFindings.Known {
-		out = append(out, CriterionCouldNotReadFindings)
+		out = append(out, CriterionCouldNotReadFindings, CriterionDismissedFindings)
 	}
 	out = append(out, CriterionNeedsHumanLabel, CriterionVerdictCurrent, CriterionCIRead, CriterionRequiredChecksRead)
 	if in.Eligibility.RequiredChecks.Known {
@@ -380,6 +417,13 @@ func assessPath(p PathFacts, accepted bool) []UnmetCriterion {
 	if p.OpenFindings.Known && p.OpenFindings.CouldNotRead > 0 {
 		_, waivable, _ := criterionRow(CriterionCouldNotReadFindings)
 		unmet = append(unmet, UnmetCriterion{Criterion: CriterionCouldNotReadFindings, Kind: CriterionKindNeedsPerson, Reason: ReasonCouldNotReadFinding, Waived: waivable && accepted})
+	}
+	// The same for a dismissed finding the merge does not name: a person
+	// names it on the click, or an applicable acceptance is that person's
+	// decision; the worker names none and honours no acceptance.
+	if p.OpenFindings.Known && p.OpenFindings.DismissedUnnamed > 0 {
+		_, waivable, _ := criterionRow(CriterionDismissedFindings)
+		unmet = append(unmet, UnmetCriterion{Criterion: CriterionDismissedFindings, Kind: CriterionKindNeedsPerson, Reason: ReasonDismissedFinding, Waived: waivable && accepted})
 	}
 	return unmet
 }

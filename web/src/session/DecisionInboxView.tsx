@@ -96,11 +96,11 @@
 // server-composed or third-party string render below must add it here IN
 // THE SAME CHANGE, named by symbol (never paraphrased), or this list
 // drifts a third time.
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 
-import type { AutonomyFreeze, DecisionInboxHeldWorkflowAdvance, DecisionInboxItem } from '@narvi/contracts/rest-dtos'
+import type { AutonomyFreeze, DecisionInboxHeldWorkflowAdvance, DecisionInboxItem, DismissedFinding } from '@narvi/contracts/rest-dtos'
 
 import { approvePlan, createTurn, listDecisionInbox, mergePullRequest, resumeAutomation } from '../api/endpoints'
 import { ApiError } from '../api/http'
@@ -110,6 +110,8 @@ import { AUTO_PAUSE_THRESHOLD } from './automationFormat'
 import {
   canMergeDecisionInboxItem,
   canMergeIfRequiredChecksPass,
+  canMergeNamingDismissed,
+  dismissedMergeButtonText,
   canMergeViaAcceptance,
   formatAgeSeconds,
   formatDecisionLatencySeconds,
@@ -280,11 +282,77 @@ function ReleaseChips({ item }: { item: DecisionInboxItem }) {
  * client gates on). A refused click lists under the buttons every criterion
  * that refused it (MergeRefusal), in place of the one error sentence.
  */
+/**
+ * DismissedMergeDialog is the confirmation a Merge opens on a row with
+ * dismissed findings (technical plan §26.1, mockups decision 80): each
+ * dismissed finding -- its file, its text, the rebuttal and who made it --
+ * and one button that merges naming every one. Every string from the server
+ * goes through T: reviewer text, a person's rebuttal, a display name.
+ */
+function DismissedMergeDialog({
+  findings,
+  lead,
+  pending,
+  onConfirm,
+  onCancel,
+  children,
+}: {
+  findings: readonly DismissedFinding[]
+  lead: boolean
+  pending: boolean
+  onConfirm: () => void
+  onCancel: () => void
+  children?: ReactNode
+}) {
+  const n = findings.length
+  return (
+    <div className="dialog dismissed" role="dialog" aria-label={`Merge past ${n} dismissed finding${n === 1 ? '' : 's'}?`}>
+      <div className="dlg-head">
+        <b>{`Merge past ${n} dismissed finding${n === 1 ? '' : 's'}?`}</b>
+      </div>
+      <p className="ph">A person rebutted each of them; nothing showed the defect gone. The auto-merge worker never merges this pull request: you merge it by naming them.</p>
+      <ul className="dlg-list">
+        {findings.map((d) => (
+          <li key={d.identityHash}>
+            <code>
+              <T text={d.filePath} />
+            </code>{' '}
+            <T text={d.description} />
+            <span className="dlg-note">
+              {'rebutted by '}
+              <T text={d.rebuttedByName ?? 'an unrecorded author'} />
+              {d.rebuttalText !== null ? ': ' : ''}
+              {d.rebuttalText !== null && <T text={d.rebuttalText} />}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <div className="btnrow">
+        <button type="button" className="btn" disabled={pending} onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="button" className={lead ? 'btn primary' : 'btn'} disabled={pending} onClick={onConfirm}>
+          {pending ? 'Merging…' : dismissedMergeButtonText(n)}
+        </button>
+      </div>
+      {children}
+    </div>
+  )
+}
+
 function MergeButton({ item, canMerge, lead }: { item: DecisionInboxItem; canMerge: boolean; lead: boolean }) {
   const [confirming, setConfirming] = useState(false)
   const queryClient = useQueryClient()
+  // §26.1: a row's dismissed findings are named back on the click, once a
+  // person confirmed each in the dialog below.
+  const dismissed = item.dismissedFindings ?? []
   const mutation = useMutation({
-    mutationFn: () => mergePullRequest({ repoFullName: item.repoFullName ?? '', prNumber: item.prNumber ?? 0 }),
+    mutationFn: () =>
+      mergePullRequest({
+        repoFullName: item.repoFullName ?? '',
+        prNumber: item.prNumber ?? 0,
+        ...(dismissed.length > 0 ? { dismissedFindings: dismissed.map((d) => d.identityHash) } : {}),
+      }),
     onSuccess: () => {
       setConfirming(false)
       void queryClient.invalidateQueries({ queryKey: decisionInboxQueryKeys.list() })
@@ -308,6 +376,18 @@ function MergeButton({ item, canMerge, lead }: { item: DecisionInboxItem; canMer
   }
 
   const blockedByChangesRequested = item.hasChangesRequested === true
+
+  if (confirming && dismissed.length > 0) {
+    return (
+      <DismissedMergeDialog findings={dismissed} lead={lead} pending={mutation.isPending} onConfirm={() => mutation.mutate()} onCancel={() => setConfirming(false)}>
+        {mutation.isError && (
+          <span className="qwhy" role="alert" style={{ paddingLeft: 0, flexDirection: 'column', alignItems: 'flex-start' }}>
+            <MergeRefusal error={mutation.error} />
+          </span>
+        )}
+      </DismissedMergeDialog>
+    )
+  }
 
   if (confirming) {
     return (
@@ -540,8 +620,14 @@ export function DecisionInboxRow({ item, canMerge, lead = false }: { item: Decis
         server's own answer, like acceptanceMergeable; the Merge endpoint
         refuses, naming the check, when one is unmet.
       */}
+      {/*
+        canMergeNamingDismissed (technical plan §26.1): a row whose only
+        refusing criterion is dismissed_findings offers Merge, which opens
+        the confirmation listing each dismissed finding; the click names
+        them, and the server re-checks everything.
+      */}
       {(item.kind === 'ready_to_merge' ||
-        (kind === 'pr' && item.kind === 'needs_review' && (canMergeViaAcceptance(item) || canMergeIfRequiredChecksPass(item)))) && (
+        (kind === 'pr' && item.kind === 'needs_review' && (canMergeViaAcceptance(item) || canMergeIfRequiredChecksPass(item) || canMergeNamingDismissed(item)))) && (
         <MergeButton item={item} canMerge={canMerge} lead={lead} />
       )}
       {kind === 'pr' && item.kind === 'needs_review' && !canMergeViaAcceptance(item) && canMergeIfRequiredChecksPass(item) && (

@@ -203,6 +203,62 @@ func (q *Queries) ListOpenAndRebuttedReviewFindings(ctx context.Context, arg Lis
 	return items, nil
 }
 
+const listRebuttedReviewFindingsWithRebutter = `-- name: ListRebuttedReviewFindingsWithRebutter :many
+SELECT f.identity_hash, f.file_path, f.description, f.rebuttal_text, f.rebutted_by,
+       u.display_name AS rebutted_by_name
+FROM review_findings f
+LEFT JOIN users u ON u.id = f.rebutted_by
+WHERE f.repo_full_name = $1 AND f.pr_number = $2 AND f.status = 'rebutted'
+ORDER BY f.first_seen_at ASC
+`
+
+type ListRebuttedReviewFindingsWithRebutterParams struct {
+	RepoFullName string `json:"repo_full_name"`
+	PrNumber     int32  `json:"pr_number"`
+}
+
+type ListRebuttedReviewFindingsWithRebutterRow struct {
+	IdentityHash   string      `json:"identity_hash"`
+	FilePath       string      `json:"file_path"`
+	Description    string      `json:"description"`
+	RebuttalText   *string     `json:"rebuttal_text"`
+	RebuttedBy     pgtype.UUID `json:"rebutted_by"`
+	RebuttedByName *string     `json:"rebutted_by_name"`
+}
+
+// The dismissed findings of one pull request (§26.1: status rebutted, the
+// dismissed standing), with who rebutted each, for the confirmation the
+// decision inbox's Merge opens: the rebutting user's display name as it
+// reads now, NULL when no user is recorded or the account is gone. Display
+// data only; the merge criterion reads the count (ListAllReviewFindingsForPR).
+// Oldest first, as the tally lists them.
+func (q *Queries) ListRebuttedReviewFindingsWithRebutter(ctx context.Context, arg ListRebuttedReviewFindingsWithRebutterParams) ([]ListRebuttedReviewFindingsWithRebutterRow, error) {
+	rows, err := q.db.Query(ctx, listRebuttedReviewFindingsWithRebutter, arg.RepoFullName, arg.PrNumber)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRebuttedReviewFindingsWithRebutterRow
+	for rows.Next() {
+		var i ListRebuttedReviewFindingsWithRebutterRow
+		if err := rows.Scan(
+			&i.IdentityHash,
+			&i.FilePath,
+			&i.Description,
+			&i.RebuttalText,
+			&i.RebuttedBy,
+			&i.RebuttedByName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReviewFindingStatusesInWindow = `-- name: ListReviewFindingStatusesInWindow :many
 SELECT status, reported_source, addition_check FROM review_findings
 WHERE repo_full_name = $1 AND first_seen_at > $2

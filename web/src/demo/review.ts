@@ -37,9 +37,11 @@ function finding(fields: Partial<ReviewReadoutFinding> & Pick<ReviewReadoutFindi
 /**
  * demoStanding is the demo's stand-in for the server's standing of a
  * finding with no sentinel kind, no could-not-read field and no rubric
- * version: an open finding blocks, any other status is resolved.
+ * version: an open finding blocks, a rebutted one is dismissed (technical
+ * plan §26.1), any other status is resolved.
  */
 function demoStanding(status: ReviewReadoutFinding['status']): ReviewReadoutFinding['standing'] {
+  if (status === 'rebutted') return 'dismissed'
   return status === 'open' || status === 'fix_recorded' ? 'blocking' : 'resolved'
 }
 

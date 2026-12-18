@@ -2559,6 +2559,53 @@
   overflow-wrap: anywhere;
 }
 
+/* ---- the Merge confirmation for dismissed findings (technical plan §26.1,
+ * mockups.html decision 80): the mockup's .dialog, at level 2, on its own
+ * line under the row, listing each dismissed finding and one button. ---- */
+.dialog {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dialog .dlg-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dialog .dlg-head b {
+  font-size: var(--text-body);
+}
+.dialog .ph {
+  color: var(--muted);
+  font-size: var(--text-label);
+  margin: 0;
+  font-family: var(--mono);
+}
+.dialog.dismissed {
+  flex-basis: 100%;
+  margin-left: 92px;
+}
+.dlg-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--text-label);
+  overflow-wrap: anywhere;
+}
+.dlg-note {
+  display: block;
+  color: var(--muted);
+  font-family: var(--mono);
+}
+
 /* ---- workflow canvas editor (§25.12, mockups.html's own v-workflow) ----
    Ported from mockups.html's own .wf-prefixed and .lockicon rules
    (colors/text-sizes/spacing mapped onto tokens.css, structural one-off
