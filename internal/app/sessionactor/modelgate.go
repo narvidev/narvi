@@ -8,13 +8,18 @@
 // the session resolves for that provider -- the one the sandbox's delivery
 // would give it (credentialscope.Scope.Winners) -- may be of a kind the
 // runtime does not accept (pi takes API keys only, and never sees an
-// OAuth credential). Such a turn would only fail inside the sandbox, after
-// a spawn, with nothing named; it is refused before anything is spawned or
-// sent for it instead, through the dispatch gate's one refusal
-// (dispatchrefusal.go): failed, never_started, its terminal event and a
-// session warning naming the model and the runtime, a review attempt's
-// check closed not assessed with runtime_model, a workflow run escalated.
-// It never runs on another model in its place.
+// OAuth credential), or, on a closed catalogue, the effort the turn names
+// may be one the model does not serve (agentruntime.ResolveEffort over
+// the levels the resolver reads; an OpenCode name with an equivalent
+// passes, and no effort is the model's default). Such a turn would only
+// fail inside the sandbox, after a spawn, with nothing named; it is
+// refused before anything is spawned or sent for it instead, through the
+// dispatch gate's one refusal (dispatchrefusal.go): failed, never_started,
+// its terminal event and a session warning naming the model and the
+// runtime (and the effort and the levels the model serves), a review
+// attempt's check closed not assessed with runtime_model, a workflow run
+// escalated. It never runs on another model, or at another effort, in its
+// place.
 //
 // It runs after the capability arm and before the personal-link arm. The
 // credential kind is read only when the runtime restricts the kinds of the
@@ -64,9 +69,15 @@ func (a *Actor) modelRefusal(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.
 	if err != nil {
 		return dispatchRefusal{}, false, fmt.Errorf("sessionactor: model gate: %w", err)
 	}
+	// The turn's effort, checked against the levels the resolver read for
+	// its model (the effort arm, closed catalogues only). An effort stored
+	// under OpenCode's name is read through its translation; the row is
+	// left as stored.
+	facts.Effort = target.Effort
 	if !facts.Listed && runtime == agentruntime.Pi && sessionRow.AddedModelProbeID.Valid {
 		// A probe session's turn on its probed model, while its probe runs
-		// (probegate.go): admitted although its model is not active yet.
+		// (probegate.go): admitted although its model is not active yet,
+		// at the effort probeAdmits checked against the declared ones.
 		// Every other arm still applies.
 		probed, ok, err := a.readProbedModel(ctx, tx, sessionRow)
 		if err != nil {
@@ -74,6 +85,7 @@ func (a *Actor) modelRefusal(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.
 		}
 		if ok && probeAdmits(probed, target) {
 			facts.Listed = true
+			facts.Levels = probed.row.DeclaredEfforts
 		}
 	}
 	refusal, refused := agentruntime.CheckModel(have, facts)
@@ -96,8 +108,17 @@ func (a *Actor) modelRefusal(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.
 		notAssessed: reviewcheck.NotAssessedRuntimeModel,
 		log:         "sessionactor: turn refused: its session's runtime cannot run its model",
 		logAttrs: []any{"runtime", string(runtime), "model", facts.Model, "named_by_turn", turnModel != "",
-			"cause", string(refusal.Reason), "refusal", string(reviewcheck.NotAssessedRuntimeModel)},
+			"cause", string(refusal.Reason), "refusal", string(reviewcheck.NotAssessedRuntimeModel), "effort", refusedEffort(refusal)},
 	}, true, nil
+}
+
+// refusedEffort is the effort refusal names, for the log; "" for a
+// refusal of the model itself.
+func refusedEffort(refusal agentruntime.ModelRefusal) string {
+	if refusal.Effort == nil {
+		return ""
+	}
+	return refusal.Effort.Effort
 }
 
 // modelResolver is the resolver the dispatch reads a turn's model

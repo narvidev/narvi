@@ -4886,6 +4886,29 @@ explicit effort, its default when the turn names none; `GET /api/models` lists t
 `settingsModels`, with their kept efforts as `variants`, and the composer offers them on a pi
 session alone (Step 273).
 
+**Amendment (2026-12-18, Step 272's first pull request, docs/DECISIONS.md): on a closed catalogue,
+an effort is checked against the model's levels.** "Narvi validates nothing but nullability" holds
+for an open catalogue only (OpenCode, whose own names Narvi never checks). On a closed one (pi), one
+pure rule, `agentruntime.ResolveEffort`, says what an effort name means on a model: none is the
+model's default level; a level the model serves passes; an OpenCode name with an equivalent the
+model serves is translated (`none` is `off`; OpenCode's other names are pi's); anything else, the
+empty string included, is refused, naming the effort, the model and the levels it serves, never
+clamped to a nearby level. The levels are read in one place, `modelcatalog.Resolver` (the
+generated catalogue's `variants`, or the efforts a model added in Settings serves at the pin),
+which the model router reads too. `agentruntime.CheckModel` runs it as its last arm,
+`effort_not_served`, after every model arm, so a model refusal is named first. The dispatch gate
+refuses such a turn as it refuses a model (`never_started`, the warning naming the effort, the
+model and the levels, a review's check closed with `runtime_model`, a workflow run escalated); the
+entries refuse it earlier, with 422 at session create (`effort`, `buildEffort`, a build effort
+checked whenever one is named), turn create and its MCP twins, and with 400 at a workflow
+definition's save when no offered runtime serves the step's effort on its model (each runtime's
+default model for a step naming none). An entry that passes stores the runtime's name (`off` for
+`none`) on a session or a turn; a workflow step, bound to no runtime, stores its effort as named,
+and the gate reads a row stored earlier through the same translation. An automation stores no
+effort, so its run asks for the model's default level, which always exists, and its launch check
+has no effort to read until an automation stores one. No contract changes:
+`effort` stays `string|null`, and `runtime_model` names the refusal on a review's check.
+
 Data-model threading, mirroring `model_id`'s own established pair (the same precedent style Step
 61 cites for `plan_mode`):
 
@@ -12733,6 +12756,16 @@ adapter's own real-binary tests already do. Then OpenCode goes in full: its adap
 supervisor, its config delivery, its hand-kept catalogue snapshot, its CI installs, its place in
 the sandbox image, the bench's read-only OpenCode executor, and every section that names it as
 the runtime.
+
+**Amendment (2026-12-18, Step 272's first pull request, docs/DECISIONS.md): an effort its model
+does not serve is refused where it enters and at dispatch.** `CheckModel` gains the effort arm
+Step 211 left to this Step (§29.8's amendment has the rule): `ModelFacts.Effort` and
+`ModelFacts.Levels`, the levels filled by `modelcatalog.Resolver`, the one source the model router
+reads too, and `effort_not_served` after every model arm, on a closed catalogue only, so OpenCode's
+sessions pass it. The dispatch gate, session and turn creation with their MCP twins, and a workflow
+definition's save run it; an automation stores no effort, so its launch check has none to read.
+The sandbox agent still resolves the effort alone until Step 272's second pull request runs the
+same function there, before pi starts.
 
 ### 45.4 Phasing
 
