@@ -10,6 +10,22 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.55.1]
+
+### manifest.json
+
+- Changed: `SessionActivity.awaiting.kind` and `DecisionInboxItem.kind`
+  join `openEnums`. No value is added to them here: opening an enum and
+  using the opening are two different PRs ("Relaxations"), so a later gate
+  kind and a later inbox kind are each added as a MINOR. No schema file
+  changed, and no row of the rule table grades an `openEnums` entry, so
+  the bump is a PATCH.
+- The MCP tools publish an open enum open (technical plan §43.10):
+  `narvi_get_session_status` and `narvi_wait_for_session` now publish
+  `SessionActivity.awaiting.kind` with its values as `examples` in place of
+  `enum` (`internal/adapters/inbound/mcp/testdata/tools.golden.json`); no
+  other tool changed. `DecisionInboxItem.kind` reaches no tool.
+
 ## [1.55.0]
 
 ### rest/v1/dtos.schema.json
