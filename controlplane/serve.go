@@ -795,6 +795,12 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	if err != nil {
 		return nil, err
 	}
+	// guardCount (§33.6) records, once per case, the guards each host
+	// evaluates: the session guard's bounds, in the actors' guard (through
+	// RegistryOptions below) and the control plane's own (sessionGuard);
+	// the verdict endpoint's floors; the Merge click's and the auto-merge
+	// worker's criteria through decisionInboxDeps.
+	guardCount := guardcount.NewRecorder(pool)
 	registry, err := sessionactor.NewRegistry(ctx, pool, cfg.Timeouts, hub, commander, sandboxProvider, cfg.PublicBaseURL,
 		sourceControl, cfg.TokenEncryptionKey, cfg.ImageRuntimeIdentity, sourceControl, cfg.EpistemicCheckDefault,
 		sessionactor.RegistryOptions{
@@ -832,6 +838,9 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 			RuntimeOffer:           runtimeOffer,
 			OpenCodeRuntimeVersion: cfg.OpenCodeRuntimeVersion,
 			SandboxBaseImage:       cfg.SandboxBaseImage,
+			// GuardCount (§33.6): the actors' session guard counts its
+			// bounds through the control plane's one recorder.
+			GuardCount: guardCount,
 			// PlatformShadow (§30.8): this Registry's own storeBundle
 			// constructs its OWN *postgres.OutboxStore (newStoreBundle,
 			// registry.go), separate from the outboxStore variable below --
@@ -866,7 +875,8 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// compares it (sessionactor.NewRegistry).
 	sessionGuard := turnguard.New(pool, hub, cfg.ShadowMode).
 		WithNoticeHold(cfg.Timeouts.SessionGuardNoticeHold).
-		WithNoProgressBudget(cfg.Timeouts.NoProgressBudget())
+		WithNoProgressBudget(cfg.Timeouts.NoProgressBudget()).
+		WithGuardCount(guardCount)
 
 	// The one session store every creation path inserts through
 	// (httpapi.CreateSessionOnTx, from the API, an automation, a review, a
@@ -1621,11 +1631,8 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// cfg.GitHubOutbound anchors findings
 	// against the pull request's diff; nil (GitHub outbound off) leaves
 	// every finding unanchored with no GitHub call, and the route stays
-	// mounted.
-	// guardCount (§33.6) records, once per case, the guards each host
-	// evaluates: the verdict endpoint's floors here, the Merge click's and
-	// the auto-merge worker's criteria through decisionInboxDeps below.
-	guardCount := guardcount.NewRecorder(pool)
+	// mounted. guardCount records the floors each verdict evaluated
+	// (§33.6).
 	router.Post("/sessions/{sessionID}/review/verdict",
 		httpapi.PostReviewVerdict(pool, sandboxStore, sessionStore, githubPRSessionStore, repoSettingsStore, reviewFindingStore, sentinelFixStore, outboxStore, reviewVerdictStore, turnStore, eventStore, cfg.GitHubBotHandle, cfg.GitHubOutbound, platformSwitches, sourceControl, findingRelocationResolver, cfg.Timeouts, cfg.ShadowMode, guardCount))
 

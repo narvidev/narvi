@@ -34,6 +34,12 @@
 // progress (technical plan §40.3's amendment): the guard records it on the
 // session, in the act's own transaction, as the start of the session's
 // no-progress window (Guard.Admit).
+//
+// Its two bounds are counted once per session (technical plan §33.6): an
+// admission records the bounds it evaluated in the caller's transaction
+// (admit), a refusal where every refusal is recorded (Bound.record), each
+// in a savepoint, so a record that fails changes nothing the guard answers
+// or writes.
 package turnguard
 
 import (
@@ -53,7 +59,9 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/app/guardcount"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/domain/guard"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/sessionguard"
 	"github.com/narvidev/narvi/internal/platform"
@@ -139,6 +147,9 @@ type Guard struct {
 	// budget is the no-progress budget Decide compares a session's window
 	// against (platform.Timeouts.NoProgressBudget).
 	budget sessionguard.NoProgressBudget
+	// guardCount records the bounds each decision evaluated, once per
+	// session (technical plan §33.6); nil records nothing.
+	guardCount *guardcount.Recorder
 }
 
 // New builds a Guard on pool. broadcaster delivers the warning
@@ -180,6 +191,16 @@ func (g *Guard) WithNoticeHold(hold time.Duration) *Guard {
 func (g *Guard) WithNoProgressBudget(budget sessionguard.NoProgressBudget) *Guard {
 	if g != nil {
 		g.budget = budget
+	}
+	return g
+}
+
+// WithGuardCount sets the recorder g counts its bounds through, once per
+// session, under the host turn_admitted (technical plan §33.6), and
+// returns g. A Guard built by New counts nothing; nil counts nothing.
+func (g *Guard) WithGuardCount(r *guardcount.Recorder) *Guard {
+	if g != nil {
+		g.guardCount = r
 	}
 	return g
 }
@@ -250,6 +271,14 @@ func (g *Guard) admit(ctx context.Context, tx pgx.Tx, sessionID pgtype.UUID, ori
 			return sqlcgen.Session{}, sessionguard.Facts{}, sessionguard.Admission{}, nil, fmt.Errorf("turnguard: record a person's resumption of the session: %w", err)
 		}
 	}
+	// §33.6: the bounds Decide evaluated for this admission, recorded once
+	// per session in tx -- in a savepoint of it, so a record that fails
+	// rolls back alone and the admission stands -- and counted right after,
+	// tx's commit being its caller's: a caller that then rolls tx back
+	// leaves the counters ahead of the record by this case. A refusal is
+	// recorded where every refusal path records it (Bound.record), since a
+	// refusing transaction is often rolled back.
+	g.guardCount.Record(ctx, tx, guard.HostTurnAdmitted, guard.SessionSubject(sessionID.String()), guard.SessionBoundOutcomes(facts, origin, nil)).Count(ctx)
 	return sessionRow, facts, admission, refusal, nil
 }
 

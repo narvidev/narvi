@@ -7569,7 +7569,10 @@ Phasing: Step 270. The registry and the build-time check come first, counting no
 record (`guard_cases`), written by a verdict posted right after its transaction commits, never inside
 it, so no recording can fail a verdict; then the merge criteria, recorded by the Merge click and the
 auto-merge worker's tick right after each re-validation's assessment, a tick repeated on one head
-being one case; then the session bounds and the readout files.
+being one case; then the session bounds, once per session: an admission's in the admitting
+transaction and a refusal's where every refusal path records it, which outlives a refusing
+transaction rolled back, each in a savepoint, so a recording that fails rolls back alone and the
+guard answers and writes as it would without it; then the readout files.
 
 ## 34. Extension & licensing boundaries
 

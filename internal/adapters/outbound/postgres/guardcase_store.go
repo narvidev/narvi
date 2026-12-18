@@ -40,20 +40,30 @@ type GuardCaseChange struct {
 
 // GuardCaseStore records guard cases.
 type GuardCaseStore struct {
-	pool *pgxpool.Pool
+	// db is the pool, or the caller's transaction WithTx was given.
+	db txBeginner
 }
 
 // NewGuardCaseStore builds a GuardCaseStore on pool.
 func NewGuardCaseStore(pool *pgxpool.Pool) *GuardCaseStore {
-	return &GuardCaseStore{pool: pool}
+	return &GuardCaseStore{db: pool}
 }
 
-// Record writes every one of c's writes in one transaction of its own, and
-// returns the rows it changed: none for a case already recorded as it is,
-// so counting the changes counts each case once. An error records nothing.
+// WithTx returns a GuardCaseStore whose Record writes in a savepoint of tx:
+// what it writes commits or rolls back with tx, and a statement of its own
+// that fails rolls back to the savepoint and leaves tx usable, so a host
+// that records in its own transaction is never failed by the record.
+func (s *GuardCaseStore) WithTx(tx pgx.Tx) *GuardCaseStore {
+	return &GuardCaseStore{db: tx}
+}
+
+// Record writes every one of c's writes in one transaction of its own (a
+// savepoint, on a store bound by WithTx), and returns the rows it changed:
+// none for a case already recorded as it is, so counting the changes counts
+// each case once. An error records nothing.
 func (s *GuardCaseStore) Record(ctx context.Context, c GuardCase) ([]GuardCaseChange, error) {
 	var changes []GuardCaseChange
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		q := sqlcgen.New(tx)
 		for _, w := range c.Writes {
 			var reason *string
