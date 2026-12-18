@@ -3377,3 +3377,11 @@
   right: 0;
   z-index: 2;
 }
+
+/* while the Session view shows, the page keeps its scrollbar's gutter
+   whether or not it scrolls: the rail's place is measured on the view's
+   grid (railPlacement.ts), and a classic scrollbar that came and went with
+   the rail would move the grid across the 760px rule and back without end */
+:root:has(.svswitch-wrap) {
+  scrollbar-gutter: stable;
+}

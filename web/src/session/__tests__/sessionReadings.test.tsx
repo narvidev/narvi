@@ -288,3 +288,13 @@ describe('the sync banner takes no height over the reading', () => {
     expect(/\.sync-overlay \{[^}]*position: absolute;[^}]*top: 100%;/.test(css)).toBe(true)
   })
 })
+
+describe("the rail's place holds still beside a classic scrollbar", () => {
+  // MUTATION TEST: drop the scrollbar-gutter rule and re-run. Measured in the
+  // browser: without it, a short session at a 1300 to 1314 px window with a
+  // 15 px scrollbar moved the rail beside and under Details without end.
+  it('keeps the page\'s scrollbar gutter while the Session view shows', () => {
+    const css = readFileSync(new URL('../../styles/session.css', import.meta.url), 'utf8')
+    expect(/:root:has\(\.svswitch-wrap\) \{\s*scrollbar-gutter: stable;\s*\}/.test(css)).toBe(true)
+  })
+})
