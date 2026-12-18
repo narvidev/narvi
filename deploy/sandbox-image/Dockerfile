@@ -56,7 +56,7 @@
 # directive (Go's own module-scoped tool-dependency mechanism, backing
 # `go tool go-jsonschema`/`go tool sqlc`, Makefile) requires a matching
 # or newer Go toolchain to even parse.
-FROM golang:1.26-bookworm AS builder
+FROM golang:1.27-bookworm AS builder
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
