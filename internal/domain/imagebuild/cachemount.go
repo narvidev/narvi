@@ -106,10 +106,13 @@ import (
 // writable layer.
 //
 // Every path is a home-relative cache directory at its package manager's
-// OWN documented default, assuming the build sandbox runs as root — the
-// ordinary convention for a from-scratch build container ($HOME=/root). A
-// repo whose build environment overrides that default (a non-root build
-// user, an explicit env override redirecting the cache elsewhere) simply
+// OWN documented default, under RuntimeHome: a repository's setup.sh runs
+// as the agent runtime at an image build too, with the runtime's home as
+// HOME (§6.4, §30.5), so that home is where its package managers cache.
+// sandbox-agent gives the runtime these directories before the build's
+// hooks run (internal/sandboxagent/boot.PrepareRuntimeCacheDirs). A repo
+// whose build environment overrides that default (an explicit env
+// override redirecting the cache elsewhere) simply
 // gets no benefit from the corresponding path being mounted, exactly as
 // harmlessly as an unused ecosystem's own path above — never a build
 // failure, just a smaller accelerator win for that one repo. Like every
@@ -165,18 +168,32 @@ import (
 // (an audit-remediation finding: "WellKnownCachePaths is an
 // exported mutable slice handed across the port on every build").
 var wellKnownCachePaths = []string{
-	"/root/.npm/_cacache",
-	"/root/.cache/yarn",
-	"/root/.local/share/pnpm/store",
-	"/root/.cache/pip",
-	"/root/go/pkg/mod",
-	"/root/.cache/go-build",
-	"/root/.cargo/registry",
-	"/root/.cache/composer",
-	"/root/.bundle/cache",
-	"/root/.m2/repository",
-	"/root/.gradle/caches",
+	RuntimeHome + "/.npm/_cacache",
+	RuntimeHome + "/.cache/yarn",
+	RuntimeHome + "/.local/share/pnpm/store",
+	RuntimeHome + "/.cache/pip",
+	RuntimeHome + "/go/pkg/mod",
+	RuntimeHome + "/.cache/go-build",
+	RuntimeHome + "/.cargo/registry",
+	RuntimeHome + "/.cache/composer",
+	RuntimeHome + "/.bundle/cache",
+	RuntimeHome + "/.m2/repository",
+	RuntimeHome + "/.gradle/caches",
 }
+
+// RuntimeHome is the agent runtime's home directory in a sandbox whose
+// workspace is the default /workspace: the directory
+// internal/sandboxagent/boot.RuntimeHomePath names for it, which a test
+// there pins equal to this constant. Every cache path above lies under it.
+const RuntimeHome = "/.narvi-runtime-home"
+
+// cacheLayout names where the cache paths live. It is hashed into
+// CacheVolumeKey, so moving the paths starts a new lineage: a build never
+// mounts a version published from the earlier layout, whose files sit at
+// other paths and belong to another user. "runtime-home" is the layout
+// above, under RuntimeHome; the earlier one, under /root, hashed no layout
+// at all.
+const cacheLayout = "runtime-home"
 
 // WellKnownCachePaths returns the fixed, closed set of cache directories
 // documented on the package-level var above. Every call returns a FRESH
@@ -230,13 +247,26 @@ func WellKnownCachePaths() []string {
 // how "point at an earlier good version" is realized operationally in this
 // codebase today.
 //
-// A plain SHA-256 hex digest over base and runtimeVersion, NUL-separated
+// # The layout is hashed in, not passed in
+//
+// cacheLayout is a constant, not an argument: it changes only when this
+// file moves the paths, and then every key changes at once, by design.
+// The versions published under a key of the earlier layout are never
+// mounted again: their bookkeeping rows stay in image_cache_versions
+// (PruneCacheVersions runs per key, for a key a build publishes to, and
+// no build publishes to the old keys any more), and their bytes stay
+// wherever the provider keeps them, exactly as for a version this
+// control plane has pruned. The first build under each new key mounts
+// nothing and publishes the new lineage's first version.
+//
+// A plain SHA-256 hex digest over the layout, base and runtimeVersion, NUL-separated
 // (mirroring Fingerprint's own writeField/collision-avoidance reasoning:
 // base="a"+runtimeVersion="bc" must never collide with base="ab"+
 // runtimeVersion="c") — not cryptographically sensitive, a deterministic
 // cache key exactly like Fingerprint itself, not a secret.
 func CacheVolumeKey(base, runtimeVersion string) string {
 	h := sha256.New()
+	writeField(h, cacheLayout)
 	writeField(h, base)
 	writeField(h, runtimeVersion)
 	return hex.EncodeToString(h.Sum(nil))

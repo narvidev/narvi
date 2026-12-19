@@ -71,6 +71,12 @@ type Config struct {
 	// SubAgents bounds each turn's sub-agents, validated at the sandbox
 	// agent's boot; zero is piruntime.DefaultSubAgentBounds.
 	SubAgents piruntime.SubAgentBounds
+	// Skills is the session's delivered set (technical plan §46.2): a
+	// file read under one of its directories is that skill's unit in a
+	// step's manifest (trace.go). The session's delivery of its skills
+	// (§46.2) fills it; until it does nothing does, and no skill is
+	// labelled.
+	Skills []DeliveredSkill
 	// Logger receives the adapter's logs; nil is slog's default.
 	Logger *slog.Logger
 }
@@ -145,6 +151,11 @@ type Adapter struct {
 	statsMu sync.Mutex
 	stats   Stats
 
+	// trace is what every lane traces its steps with (trace.go): the
+	// workspace, the delivered skills and the tool facts, which outlive a
+	// turn and a process.
+	trace *traceEnv
+
 	group errgroup.Group
 }
 
@@ -163,7 +174,10 @@ func newAdapter(cfg Config, spawn spawner) *Adapter {
 	if cfg.SubAgents == (piruntime.SubAgentBounds{}) {
 		cfg.SubAgents = piruntime.DefaultSubAgentBounds()
 	}
-	return &Adapter{cfg: cfg, spawn: spawn, log: log, stats: Stats{Resolutions: map[Resolution]int64{}}}
+	return &Adapter{
+		cfg: cfg, spawn: spawn, log: log, stats: Stats{Resolutions: map[Resolution]int64{}},
+		trace: newTraceEnv(cfg.WorkDir, cfg.Skills),
+	}
 }
 
 // RuntimeName implements the sandbox agent's runtime adapter: "pi".
@@ -320,6 +334,7 @@ func (a *Adapter) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink port
 	}
 	ts := newTurnState(cmd, sink, provider, model)
 	ts.effort, ts.bounds, ts.drain, ts.models = effort, a.cfg.SubAgents, a.drainSubAgents, entries
+	ts.trace = newLaneTrace(a.trace)
 	if !idOK {
 		ts.finalize(failed(fmt.Sprintf("pi: the conversation id %q is not a session id pi accepts", id)))
 		return "", nil

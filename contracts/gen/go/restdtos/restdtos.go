@@ -7555,10 +7555,18 @@ func (j *ListSessionsToolRequest) UnmarshalJSON(value []byte) error {
 // index order, a rebased step replacing the listing. Bounded by
 // platform.MaxTurnStepsListed: past it the response holds the first
 // MaxTurnStepsListed steps and truncated is true. A turn on a runtime that records
-// no manifest (OpenCode) has no step here.
+// no manifest (OpenCode) has no step here, and trace says so.
 type ListTurnStepsResponse struct {
 	// Steps corresponds to the JSON schema field "steps".
 	Steps []TurnStep `json:"steps" yaml:"steps" mapstructure:"steps"`
+
+	// Technical plan §52.1: whether the session's runtime records a manifest for each
+	// model step. declared: it declares the decision_trace capability (pi), so a
+	// model step with no manifest here was not recorded (a turn run before tracing,
+	// or an event lost). not_declared: it does not (OpenCode), and none of the turn's
+	// steps is ever here; the turn ran all the same, since tracing is never a reason
+	// to refuse one. A pattern, not an enum: a later value is read, never refused.
+	Trace string `json:"trace" yaml:"trace" mapstructure:"trace"`
 
 	// True when the turn has more recorded steps than platform.MaxTurnStepsListed,
 	// and the last are left out.
@@ -7574,6 +7582,9 @@ func (j *ListTurnStepsResponse) UnmarshalJSON(value []byte) error {
 	if _, ok := raw["steps"]; raw != nil && !ok {
 		return fmt.Errorf("field steps in ListTurnStepsResponse: required")
 	}
+	if _, ok := raw["trace"]; raw != nil && !ok {
+		return fmt.Errorf("field trace in ListTurnStepsResponse: required")
+	}
 	if _, ok := raw["truncated"]; raw != nil && !ok {
 		return fmt.Errorf("field truncated in ListTurnStepsResponse: required")
 	}
@@ -7581,6 +7592,9 @@ func (j *ListTurnStepsResponse) UnmarshalJSON(value []byte) error {
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
+	}
+	if matched, _ := regexp.MatchString(`^[a-z_]{1,32}$`, string(plain.Trace)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Trace", `^[a-z_]{1,32}$`)
 	}
 	*j = ListTurnStepsResponse(plain)
 	return nil

@@ -12,6 +12,7 @@ import (
 
 	"github.com/narvidev/narvi/contracts"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/sandbox"
 )
 
@@ -24,8 +25,9 @@ import (
 //     (reportedSnapshotProvenance) in the statement that records the
 //     snapshot, keyed by its id (UpdateSandboxSnapshotID). Never a version
 //     the control plane holds.
-//   - Before every restore, tryPlanSpawn decides on it
-//     (sandbox.EvaluateSnapshotRestore): compatible restores; unknown
+//   - Before every restore, tryPlanSpawn decides on it, against the
+//     session's runtime too (sandbox.EvaluateSnapshotRestore: a snapshot
+//     minted under another runtime is refused): compatible restores; unknown
 //     restores too, counted as unknown; incompatible is refused visibly --
 //     the sandbox spawns fresh, the snapshot is cleared, and one persisted
 //     session warning names it (recordSnapshotRefusal), once the claim has
@@ -135,12 +137,14 @@ func snapshotMintedAt(row sqlcgen.Sandbox) pgtype.Timestamptz {
 }
 
 // restoreFloor is what a snapshot's provenance is measured against: the
-// domain's floors and this binary's own protocol.
-func restoreFloor() sandbox.RestoreFloor {
+// domain's floors, this binary's own protocol, and the agent runtime the
+// restoring session runs (sessions.agent_runtime).
+func restoreFloor(sessionRuntime agentruntime.Name) sandbox.RestoreFloor {
 	return sandbox.RestoreFloor{
 		AgentProtocol:        sandbox.MinRestorableAgentProtocol,
 		RuntimeVersion:       sandbox.MinRestorableRuntimeVersion,
 		ControlPlaneProtocol: contracts.Version,
+		SessionRuntime:       sessionRuntime,
 	}
 }
 
@@ -163,14 +167,15 @@ type snapshotRefusal struct {
 	clear      bool
 }
 
-// evaluateSnapshotRestore decides the restore of row's snapshot, snapshotID
-// (sandbox.EvaluateSnapshotRestore), and returns the decision, and the
-// refusal when the snapshot is not restored.
-func evaluateSnapshotRestore(row sqlcgen.Sandbox, snapshotID string) (*snapshotRestoreDecision, *snapshotRefusal) {
+// evaluateSnapshotRestore decides the restore of row's snapshot, snapshotID,
+// into a session that runs sessionRuntime (sandbox.EvaluateSnapshotRestore),
+// and returns the decision, and the refusal when the snapshot is not
+// restored.
+func evaluateSnapshotRestore(row sqlcgen.Sandbox, snapshotID string, sessionRuntime agentruntime.Name) (*snapshotRestoreDecision, *snapshotRefusal) {
 	decision := &snapshotRestoreDecision{
 		snapshotID: snapshotID,
 		provenance: snapshotProvenance(row),
-		floor:      restoreFloor(),
+		floor:      restoreFloor(sessionRuntime),
 	}
 	decision.verdict = sandbox.EvaluateSnapshotRestore(decision.provenance, decision.floor)
 	if decision.verdict.Restore {
@@ -229,6 +234,12 @@ func snapshotProvenanceRefusalWarning(snapshotID string, mintedAt pgtype.Timesta
 		why = fmt.Sprintf("that snapshot holds a sandbox agent built for protocol %s, and this control plane restores snapshots from protocol %s on.", p.AgentProtocol, floor.AgentProtocol)
 	case sandbox.ReasonRuntimeBelowFloor:
 		why = fmt.Sprintf("that snapshot holds agent runtime %s, older than the %s this control plane restores.", p.RuntimeVersion, floor.RuntimeVersion)
+	case sandbox.ReasonRuntimeOther:
+		held := fmt.Sprintf("that snapshot was taken under the agent runtime %s", p.SnapshotRuntime())
+		if p.RuntimeName == "" {
+			held = fmt.Sprintf("that snapshot records no agent runtime, so it was taken under %s, which every agent ran before it named its runtime", p.SnapshotRuntime())
+		}
+		return freshInsteadOfSnapshot(snapshotID, mintedAt) + held + fmt.Sprintf(", and this session runs on %s: a snapshot is never restored into another runtime, whose agent could not resume its conversation. ", floor.SessionRuntime) + snapshotRefusalLost
 	default:
 		why = "nothing readable was recorded of the sandbox agent that snapshot holds, and this control plane does not restore such a snapshot."
 	}
@@ -328,7 +339,7 @@ func (a *Actor) logSnapshotRestore(ctx context.Context, plan *spawnPlan) {
 		"snapshot_provenance_recorded", d.provenance.Recorded,
 		"snapshot_agent_protocol", d.provenance.AgentProtocol, "snapshot_runtime_version", d.provenance.RuntimeVersion,
 		"snapshot_runtime_name", d.provenance.RuntimeName,
-		"floor_agent_protocol", d.floor.AgentProtocol, "floor_runtime_version", d.floor.RuntimeVersion,
+		"floor_agent_protocol", d.floor.AgentProtocol, "floor_runtime_version", d.floor.RuntimeVersion, "session_runtime", string(d.floor.SessionRuntime),
 		"control_plane_protocol", d.floor.ControlPlaneProtocol,
 		"provenance", string(d.verdict.State), "reason", string(d.verdict.Reason),
 	}

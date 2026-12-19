@@ -38,8 +38,14 @@
 //     cancelled, or aborted with the turn, is an error result. Only a
 //     primary process's allowlist names the tool; a sub-agent's never does,
 //     and its dialogs are answered cancelled.
+//   - Every provider request is traced (trace.ts, technical plan §52.2): at
+//     `before_provider_request` it is serialised as the provider client
+//     sends it, its spans labelled, and one `narvi.trace.v1` entry appended
+//     with no text in it; the payload is never changed. A sub-agent runs
+//     the same extension, so its requests are traced in its lane.
 
 import { block, check, guards, loadPatterns, patternsFile } from "./sentinelfix.ts";
+import { registerTrace } from "./trace.ts";
 
 type Mode = "plan" | "build" | "sentinel_fix";
 
@@ -127,13 +133,23 @@ interface CacheWarmingAction {
 	action: "warm" | "stop";
 }
 
+interface ProviderRequestEvent {
+	payload: unknown;
+}
+
+interface ProviderRequestContext {
+	model?: { api?: unknown };
+}
+
 interface ExtensionAPI {
 	registerFlag(name: string, options: FlagOptions): void;
 	getFlag(name: string): string | boolean | undefined;
 	on(event: "session_start", handler: (event: unknown, ctx: Context) => void): void;
 	on(event: "cache_warming_decision", handler: () => CacheWarmingAction): void;
 	on(event: "tool_call", handler: (event: ToolCallEvent, ctx: Context) => ToolCallBlock | undefined): void;
+	on(event: "before_provider_request", handler: (event: ProviderRequestEvent, ctx: ProviderRequestContext) => undefined): void;
 	registerTool(tool: ToolDefinition): void;
+	appendEntry(customType: string, data?: unknown): void;
 }
 
 function modeOf(value: string | boolean | undefined): Mode | undefined {
@@ -185,6 +201,8 @@ export default function narvi(pi: ExtensionAPI): void {
 	});
 
 	pi.on("cache_warming_decision", () => ({ action: "stop" }));
+
+	registerTrace(pi);
 
 	// The sentinel fix's patterns, read at the first edit or write a
 	// sentinel_fix process checks, and again after a failed read.

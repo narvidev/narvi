@@ -3,11 +3,11 @@ package boot_test
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"syscall"
 	"testing"
 
 	"github.com/narvidev/narvi/internal/sandboxagent/boot"
+	"github.com/narvidev/narvi/internal/sandboxagent/gitdir/gitdirtest"
 )
 
 // lchownUID reports the on-disk owner of path via os.Lstat's own
@@ -60,26 +60,21 @@ func TestChownWorkspaceForRuntime_SelfUID_DoesNotError(t *testing.T) {
 	}
 }
 
-// TestChownWorkspaceForRuntime_ActuallyChangesOwnership is this
+// TestTwoUID_ChownWorkspaceForRuntime_ActuallyChangesOwnership is this
 // function's own real, EXECUTED proof that every entry in a nested tree
 // is genuinely re-owned: run as root (uid 0), a fresh tree's every entry
-// starts owned by uid 0 -- after ChownWorkspaceForRuntime(root, 65534,
-// 65534), every single one (root dir, nested dirs, the file) must report
-// owner 65534, a REAL, observable change unavailable to the self-uid
-// test above.
+// starts owned by uid 0 -- after ChownWorkspaceForRuntime(root, runtime
+// uid, runtime gid), every single one (root dir, nested dirs, the file)
+// must report the runtime's uid, a REAL, observable change unavailable to
+// the self-uid test above.
 //
 // Needs: Linux, running as root -- an unprivileged caller cannot chown
 // ANY path to a uid other than its own current one at all (POSIX:
 // CAP_CHOWN required), so this property is undemonstrable without that
-// privilege. Same gate/reasoning as
-// internal/sandboxagent/supervisor's own requireLinuxRoot.
-func TestChownWorkspaceForRuntime_ActuallyChangesOwnership(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skipf("requires linux; running on %s", runtime.GOOS)
-	}
-	if os.Geteuid() != 0 {
-		t.Skip("requires running as root (euid 0): chowning to a DIFFERENT uid/gid requires CAP_CHOWN, which a non-root test process does not have")
-	}
+// privilege. gitdirtest.Require gates it, so CI's two-uid step runs it
+// and fails rather than skips it there.
+func TestTwoUID_ChownWorkspaceForRuntime_ActuallyChangesOwnership(t *testing.T) {
+	runtimeID := gitdirtest.Require(t)
 
 	root := t.TempDir()
 	nested := filepath.Join(root, "repo1", "src", "pkg")
@@ -91,7 +86,7 @@ func TestChownWorkspaceForRuntime_ActuallyChangesOwnership(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	const targetUID, targetGID = 65534, 65534
+	targetUID, targetGID := runtimeID.UID, runtimeID.GID
 	for _, p := range []string{root, filepath.Join(root, "repo1"), nested, filePath} {
 		if got := lchownUID(t, p); got != 0 {
 			t.Fatalf("precondition failed: owner of %s = %d, want 0 (root) before ChownWorkspaceForRuntime runs", p, got)
@@ -104,7 +99,7 @@ func TestChownWorkspaceForRuntime_ActuallyChangesOwnership(t *testing.T) {
 
 	for _, p := range []string{root, filepath.Join(root, "repo1"), nested, filePath} {
 		if got := lchownUID(t, p); got != targetUID {
-			t.Errorf("owner of %s = %d, want %d", p, got, uint32(targetUID))
+			t.Errorf("owner of %s = %d, want %d", p, got, targetUID)
 		}
 	}
 }
