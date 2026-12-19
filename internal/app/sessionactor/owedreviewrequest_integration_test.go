@@ -377,7 +377,8 @@ func TestReviewContext_APersonsMovedRequestIsOwedInTheDispatchingTransaction(t *
 // deleting the row and the timer in the same transaction, attributed to
 // the requester in the audit log. The repository has not opted into the
 // automatic re-review, and the budget is spent: neither decides a person's
-// request, and no slot is spent.
+// request, and no slot is spent. The re-run records the identities its
+// already-answered block lists (turns.review_given_findings).
 func TestOwedReviewRequest_ReRunsForTheNewHeadOnThePersonsPath(t *testing.T) {
 	ctx := context.Background()
 	pool := newTestPool(t)
@@ -394,6 +395,13 @@ func TestOwedReviewRequest_ReRunsForTheNewHeadOnThePersonsPath(t *testing.T) {
 	auth := &fakeReviewRequestAuthorizer{allowed: true}
 	rig := newOwedRig(ctx, t, pool, f.sessionID, movedReader(f), auth)
 
+	// A finding of the pull request, listed in the re-run's
+	// already-answered block (§22.1.2's amendment).
+	const answered = "abababababababababababababababababababababababababababababababab"
+	if _, err := narvipg.NewReviewFindingStore(pool).Upsert(ctx, sqlcgen.UpsertReviewFindingParams{RepoFullName: f.repoFullName, PrNumber: f.prNumber, IdentityHash: answered, Severity: "high", FilePath: "internal/foo/bar.go", Description: "Logs the token."}); err != nil {
+		t.Fatalf("seed a finding: %v", err)
+	}
+
 	endRunningTurn(ctx, t, f, rig)
 	assertContextMoved(ctx, t, f, rig, attempt)
 	owed := assertOwed(ctx, t, f, attempt, 1)
@@ -404,6 +412,9 @@ func TestOwedReviewRequest_ReRunsForTheNewHeadOnThePersonsPath(t *testing.T) {
 		t.Fatalf("re-runs = %d, want 1", len(runs))
 	}
 	rerun := runs[0]
+	if len(rerun.ReviewGivenFindings) != 1 || rerun.ReviewGivenFindings[0] != answered {
+		t.Fatalf("re-run's given set = %v, want [%s], the finding its already-answered block lists", rerun.ReviewGivenFindings, answered)
+	}
 	if rerun.RequestTrigger == nil || *rerun.RequestTrigger != turn.RequestTriggerButton || rerun.RequestedBy != requester ||
 		rerun.RequestText == nil || *rerun.RequestText != owedButtonText || rerun.ContextMoves == nil || *rerun.ContextMoves != 1 || !rerun.IsReviewAttempt {
 		t.Fatalf("re-run = %+v, want the button's request by %v, its text, one move", rerun, requester)

@@ -1,0 +1,61 @@
+-- Technical plan §22.1.2 and §21.5 (Step 238): what a review turn was given
+-- in its already-answered block, and what a verdict stated about it.
+--
+--   - turns.review_given_findings: the identity hashes of the findings the
+--     turn's already-answered block listed, in the block's order, written
+--     once, when the turn is inserted, by every lane that composes a review
+--     turn's prompt with that block (the GitHub mention and label, the
+--     web re-review button, the automatic re-review and the re-run of a
+--     request owed to a person); an empty array when the block listed none
+--     (no finding, a read that failed). NULL is a turn that records no set:
+--     one no review lane composed (a reminder among them, whose verdict is
+--     matched against the reminded turn's set), and every turn that exists
+--     when this runs. The verdict endpoint matches a posted outcome's id
+--     against the set of the turn the verdict is attributed to, and ignores
+--     every outcome of a turn whose set is NULL or empty. A structured
+--     record rather than the stored prompt's text: the block carries
+--     reviewer text (descriptions, rebuttals) that can hold a line shaped
+--     like an entry, and a column cannot be forged by text.
+--   - review_verdict_findings.outcome: the outcome the verdict stated for
+--     the finding, `fixed`, matched against its turn's set; NULL when it
+--     stated none. Recorded on the finding's row whatever its presence, and
+--     on a row of a third presence, `answered`, for a finding the turn was
+--     given that the verdict stated an outcome for and neither reported nor
+--     carried over (presence is text with no CHECK, so the new value needs
+--     no constraint change). It records what the verdict said; nothing reads
+--     it to decide anything. Go writes the values; no CHECK, so a later
+--     outcome needs no migration.
+--
+-- # Existing rows
+--
+-- Every turn and every history row that exists when this runs reads NULL:
+-- no record says which findings an earlier turn was given, and no earlier
+-- verdict could state an outcome. Nothing is backfilled; parsing the stored
+-- prompts would read reviewer text as data.
+--
+-- # Locks
+--
+-- Two ADD COLUMNs with no default, catalog changes that rewrite and read no
+-- row: ACCESS EXCLUSIVE on turns and on review_verdict_findings for the
+-- file's one implicit transaction. Each waits behind any open transaction
+-- that has read or written its table (a dispatch, a verdict post), and
+-- every new read and write of the two tables queues behind it, an instant
+-- once granted.
+--
+-- # Rolling deploy
+--
+-- The previous binary names its columns (sqlc writes each SELECT * and
+-- RETURNING * out as a column list), so it neither reads nor writes either
+-- one: a review turn it inserts during the rollout records no set (NULL),
+-- so every outcome a verdict of that turn states is ignored, and a verdict
+-- it posts records no outcome. Both are the fail-safe reading.
+--
+-- # Rolling back
+--
+-- The previous binary cannot boot on this version ("no migration found for
+-- version 213"). With the control plane scaled to zero, either keep both
+-- columns (`migrate force 212`; this file, run again, keeps them and their
+-- values) or run the down, which drops both with what they recorded; no
+-- status, standing or verdict changes either way.
+ALTER TABLE turns ADD COLUMN IF NOT EXISTS review_given_findings TEXT[];
+ALTER TABLE review_verdict_findings ADD COLUMN IF NOT EXISTS outcome TEXT;

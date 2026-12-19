@@ -35,7 +35,8 @@ import (
 // light-path budget (1.25, written out). Dropping any block, rendering the
 // default configuration instead of the repository's, or composing
 // anything else, fails it; the review bench hashes this same composition
-// (internal/evalbench).
+// (internal/evalbench). The turn records the identities its block lists
+// (turns.review_given_findings, §22.1.2's amendment).
 func TestRetriggerReview_PromptIsTheSharedComposition(t *testing.T) {
 	fetcher := &fakeReviewContextFetcher{
 		diff: "diff --git a/internal/live.go b/internal/live.go\n--- a/internal/live.go\n+++ b/internal/live.go\n+hello\n",
@@ -102,8 +103,13 @@ func TestRetriggerReview_PromptIsTheSharedComposition(t *testing.T) {
 	}
 	var prompt string
 	var depth *string
-	if err := rig.pool.QueryRow(ctx, `SELECT prompt, review_depth FROM turns WHERE session_id = $1`, session.ID).Scan(&prompt, &depth); err != nil {
+	var given []string
+	if err := rig.pool.QueryRow(ctx, `SELECT prompt, review_depth, review_given_findings FROM turns WHERE session_id = $1`, session.ID).Scan(&prompt, &depth, &given); err != nil {
 		t.Fatalf("query turn: %v", err)
+	}
+	// §22.1.2's amendment: the turn records the identities its block lists.
+	if len(given) != 1 || given[0] != finding.IdentityHash {
+		t.Errorf("turn's given set = %v, want [%s], the finding its already-answered block lists", given, finding.IdentityHash)
 	}
 	if depth == nil || *depth != string(domainreviewtriage.DepthLight) {
 		t.Fatalf("turn's review depth = %v, want light (a one-file diff with no deep signal)", depth)

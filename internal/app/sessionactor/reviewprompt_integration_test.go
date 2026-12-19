@@ -34,7 +34,8 @@ import (
 // the three blocks, the lane's base text, and the context the lane
 // fetched with ApplyReviewDepth at the turn's depth. Dropping any block,
 // or composing anything else, fails it; the review bench hashes this same
-// composition (internal/evalbench).
+// composition (internal/evalbench). The turn records the identities its
+// block lists (turns.review_given_findings, §22.1.2's amendment).
 func TestReviewRetriggerDebounceTimer_PromptIsTheSharedComposition(t *testing.T) {
 	ctx := context.Background()
 	pool := newTestPool(t)
@@ -96,6 +97,10 @@ func TestReviewRetriggerDebounceTimer_PromptIsTheSharedComposition(t *testing.T)
 	}
 	if got, wantPrompt := *turns[0].Prompt, reviewcontext.ComposeReviewTurnPrompt(want, autoRetriggerPromptText, prCtx); got != wantPrompt {
 		t.Errorf("prompt is not the shared composition of all three blocks: %s", firstDifference(got, wantPrompt))
+	}
+	// §22.1.2's amendment: the turn records the identities its block lists.
+	if given := turns[0].ReviewGivenFindings; len(given) != 1 || given[0] != finding.IdentityHash {
+		t.Errorf("turn's given set = %v, want [%s], the finding its already-answered block lists", given, finding.IdentityHash)
 	}
 }
 

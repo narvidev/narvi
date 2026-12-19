@@ -10946,6 +10946,22 @@ type PostReviewVerdictRequest struct {
 	// FilesChanged corresponds to the JSON schema field "filesChanged".
 	FilesChanged int `json:"filesChanged" yaml:"filesChanged" mapstructure:"filesChanged"`
 
+	// §22.1.2's amendment: what this review states, after checking at its head, about
+	// findings its turn's already-answered block listed -- one entry per finding it
+	// found fixed, by the 12-character id the block shows it with. OPTIONAL: absent,
+	// null or empty states none, and a verdict is never refused for leaving it out.
+	// Refused (400) only when malformed
+	// (internal/domain/reviewpost.ValidateVerdictInput): an id that is not 12
+	// lowercase hexadecimal characters, an outcome other than 'fixed', an id named
+	// twice, or more than 200 entries. The server never takes an identity from this
+	// field: each id is matched against the identities the turn was given
+	// (turns.review_given_findings, the reminded turn's for a reminder), and an id
+	// that names none of them, or two, is ignored and logged. A matched outcome is
+	// recorded in the verdict's finding history (review_verdict_findings.outcome);
+	// nothing that decides reads it yet: no status, standing, class, count or
+	// eligibility answer changes with it.
+	FindingOutcomes *PostReviewVerdictRequestFindingOutcomes `json:"findingOutcomes,omitempty,omitzero" yaml:"findingOutcomes,omitempty" mapstructure:"findingOutcomes,omitempty"`
+
 	// §8.2's own additive extension (§8.2/§17/§22.1): zero or more per-finding typed
 	// fields, alongside the verdict's own aggregate fields above. OPTIONAL --
 	// absent/empty means this verdict reports no individual findings, exactly like
@@ -11121,6 +11137,22 @@ func (j *PostReviewVerdictRequestFactCheck) UnmarshalJSON(value []byte) error {
 	*j = PostReviewVerdictRequestFactCheck(v)
 	return nil
 }
+
+// §22.1.2's amendment: what this review states, after checking at its head, about
+// findings its turn's already-answered block listed -- one entry per finding it
+// found fixed, by the 12-character id the block shows it with. OPTIONAL: absent,
+// null or empty states none, and a verdict is never refused for leaving it out.
+// Refused (400) only when malformed
+// (internal/domain/reviewpost.ValidateVerdictInput): an id that is not 12
+// lowercase hexadecimal characters, an outcome other than 'fixed', an id named
+// twice, or more than 200 entries. The server never takes an identity from this
+// field: each id is matched against the identities the turn was given
+// (turns.review_given_findings, the reminded turn's for a reminder), and an id
+// that names none of them, or two, is ignored and logged. A matched outcome is
+// recorded in the verdict's finding history (review_verdict_findings.outcome);
+// nothing that decides reads it yet: no status, standing, class, count or
+// eligibility answer changes with it.
+type PostReviewVerdictRequestFindingOutcomes []PostedFindingOutcome
 
 type PostReviewVerdictRequestPremise string
 
@@ -11656,6 +11688,46 @@ func (j *PostedFindingCouldNotRead) UnmarshalJSON(value []byte) error {
 // finding re-reported at a shifted line number is still recognized as the same
 // finding (§22.1).
 type PostedFindingLine *int
+
+// One entry of PostReviewVerdictRequest.findingOutcomes (§22.1.2's amendment): the
+// outcome a review states for one finding its already-answered block listed. Never
+// an identity hash: the server resolves the id against the set the turn was given.
+type PostedFindingOutcome struct {
+	// The 12 lowercase hexadecimal characters the already-answered block lists the
+	// finding with (the leading part of its identity hash). Deliberately
+	// unconstrained here, like PostedFinding.sentinelKind:
+	// internal/domain/reviewpost.ValidateVerdictInput refuses any other shape with
+	// its own 400 message (ErrInvalidFindingOutcomeID).
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// The outcome stated: 'fixed', the defect the finding describes is gone at the
+	// verdict's head, checked there. The closed list is enforced at the application
+	// layer (internal/domain/reviewpost.ValidateVerdictInput's
+	// ErrInvalidFindingOutcome), not as a schema enum, like
+	// PostReviewVerdictRequest.counterReview; a later value is a MINOR.
+	Outcome string `json:"outcome" yaml:"outcome" mapstructure:"outcome"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *PostedFindingOutcome) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in PostedFindingOutcome: required")
+	}
+	if _, ok := raw["outcome"]; raw != nil && !ok {
+		return fmt.Errorf("field outcome in PostedFindingOutcome: required")
+	}
+	type Plain PostedFindingOutcome
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = PostedFindingOutcome(plain)
+	return nil
+}
 
 // Null for an ordinary (non-sentinel) risk-map finding. One of
 // 'coverage'/'docs_drift' when present (§17.1: only these two sentinels can ever
@@ -21233,9 +21305,8 @@ func (j *WorkflowDefinitionEditRefusal) UnmarshalJSON(value []byte) error {
 type WorkflowDefinitionLane string
 
 const WorkflowDefinitionLanePlan WorkflowDefinitionLane = "plan"
-const WorkflowDefinitionLaneRequest WorkflowDefinitionLane = "request"
 
-type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
+type ModelRouterParametersCalibration_0 = ModelRouterCalibration
 
 type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
 
@@ -21266,6 +21337,7 @@ func (j *WorkflowDefinitionLane) UnmarshalJSON(value []byte) error {
 }
 
 const WorkflowDefinitionLaneReview WorkflowDefinitionLane = "review"
+const WorkflowDefinitionLaneRequest WorkflowDefinitionLane = "request"
 
 type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
 
@@ -21690,6 +21762,8 @@ func (j *WorkflowEdge) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type ModelRouterModeChange_0 = ModelRouterLastChange
+
 // One explicit (from step, outcome) -> to step routing rule (§25.10's 'Edges'
 // entity; one workflow_edges row). Named WorkflowEdge rather than the plan's bare
 // 'Edges'/'Edge': restdtos is a flat namespace and an unprefixed generated 'Edge'
@@ -21715,8 +21789,6 @@ type WorkflowEdge struct {
 const WorkflowEdgeOnStatusBlocked WorkflowEdgeOnStatus = "blocked"
 const WorkflowEdgeOnStatusNeedsFix WorkflowEdgeOnStatus = "needs_fix"
 const WorkflowEdgeOnStatusOk WorkflowEdgeOnStatus = "ok"
-
-type ModelRouterModeChange_0 = ModelRouterLastChange
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowEdgeOnStatus) UnmarshalJSON(value []byte) error {
@@ -21814,9 +21886,9 @@ type WorkflowStepDefinitionCanvasPosition struct {
 	Y float64 `json:"y" yaml:"y" mapstructure:"y"`
 }
 
-type ModelRouterParametersCalibration_0 = ModelRouterCalibration
-
 type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
+
+type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
 
 // §25.15: this attempt's own running cost total in USD, joined from turns.cost_usd
 // through turnId -- accumulated onto the turn as its own step_finish events land

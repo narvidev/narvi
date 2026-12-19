@@ -422,6 +422,9 @@ func TestRenderTurnPrompt_VerdictToolJSONShapeMatchesContract(t *testing.T) {
 		`"factCheckKilled"`, `"counterReview"`, `"contestedPoints"`,
 		// (§26.6's amendment): every finding names its source.
 		`"source"`,
+		// (§22.1.2's amendment): the outcomes stated for findings the
+		// already-answered block listed.
+		`"findingOutcomes"`, `"id"`, `"outcome"`, `"fixed"`,
 	}
 	for _, want := range fieldsAndEnums {
 		if !strings.Contains(got, want) {
@@ -470,7 +473,9 @@ func TestRenderTurnPrompt_VerdictToolJSONShapeMatchesContract(t *testing.T) {
 	*additionsFactCheck = "done"
 	additionsFactCheckKilled := restdtos.PostReviewVerdictRequestAdditionsFactCheckKilled(new(int))
 	*additionsFactCheckKilled = 1
+	findingOutcomes := restdtos.PostReviewVerdictRequestFindingOutcomes{{Id: "0123456789ab", Outcome: "fixed"}}
 	example := restdtos.PostReviewVerdictRequest{
+		FindingOutcomes:          &findingOutcomes,
 		BlastRadius:              []restdtos.PostReviewVerdictRequestBlastRadiusElem{restdtos.PostReviewVerdictRequestBlastRadiusElemAuth},
 		DocsDrift:                restdtos.PostReviewVerdictRequestDocsDriftNone,
 		FilesChanged:             1,
@@ -517,6 +522,7 @@ func TestRenderTurnPrompt_VerdictToolJSONShapeMatchesContract(t *testing.T) {
 		`"descriptionAdequacy"`, `"adequacyExplanation"`, `"proposedBody"`,
 		`"factCheck"`, `"factCheckKilled"`, `"counterReview"`, `"contestedPoints"`,
 		`"source"`, `"additionsFactCheck"`, `"additionsFactCheckKilled"`,
+		`"findingOutcomes"`, `"id"`, `"outcome"`,
 	} {
 		if !strings.Contains(string(raw), wantKey) {
 			t.Errorf("marshaled restdtos.PostReviewVerdictRequest = %s, want it to contain key %q", raw, wantKey)
@@ -1295,6 +1301,45 @@ func TestPromptInstructsFindingSource(t *testing.T) {
 		prompt := review.RenderTurnPrompt("review this", review.PreFetchedContext{DeepPath: deep})
 		if n := strings.Count(prompt, review.FindingSourceFieldMarker); n != 1 {
 			t.Errorf("deep=%v: the prompt carries the source marker %d times, want once, on the finding object's source line", deep, n)
+		}
+	}
+}
+
+// TestRenderTurnPrompt_FindingOutcomesIsOptionalOnEveryPath pins the
+// verdict body's findingOutcomes entry (§22.1.2's amendment): rendered on
+// the light path, the deep path and in the verdict reminder, listed among
+// the optional top-level fields, between "findings" and "digest", naming
+// the 12-character id and the one outcome, fixed.
+func TestRenderTurnPrompt_FindingOutcomesIsOptionalOnEveryPath(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		prompt string
+		clause string
+	}{
+		{"light", review.RenderTurnPrompt("", review.PreFetchedContext{}), `"findings", "findingOutcomes" and "counterReview", which are optional`},
+		{"deep", review.RenderTurnPrompt("", review.PreFetchedContext{DeepPath: true}), `"findings", "findingOutcomes", "counterReview", "additionsFactCheck" and "additionsFactCheckKilled", which are optional`},
+		{"the reminder", review.RenderVerdictReminderPrompt(false), `"findings", "findingOutcomes" and "counterReview", which are optional`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if !strings.Contains(tc.prompt, review.FindingOutcomesFieldLine) {
+				t.Errorf("the verdict body has no findingOutcomes entry:\n%s", tc.prompt)
+			}
+			if !strings.Contains(tc.prompt, tc.clause) {
+				t.Errorf("findingOutcomes is not listed among the optional fields (%q):\n%s", tc.clause, tc.prompt)
+			}
+			findings, outcomes, digest := strings.Index(tc.prompt, `  "findings": [`), strings.Index(tc.prompt, review.FindingOutcomesFieldLine), strings.Index(tc.prompt, `  "digest": {`)
+			if findings < 0 || outcomes <= findings || digest <= outcomes {
+				t.Errorf("findingOutcomes at %d, want between findings (%d) and digest (%d)", outcomes, findings, digest)
+			}
+		})
+	}
+	line := review.FindingOutcomesFieldLine
+	for _, want := range []string{`"id": "<the 12-character id`, `"outcome": "fixed"`, "OPTIONAL", "never an entry for a finding you did not check"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("the findingOutcomes entry does not say %q: %s", want, line)
 		}
 	}
 }
