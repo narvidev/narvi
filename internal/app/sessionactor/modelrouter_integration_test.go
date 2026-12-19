@@ -5,6 +5,7 @@ package sessionactor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	appmodelrouter "github.com/narvidev/narvi/internal/app/modelrouter"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/modelrouter"
@@ -79,7 +81,9 @@ func routerParams() modelrouter.Parameters {
 }
 
 // setRouter sets the trigger to mode and, when params is not nil, saves
-// and activates it as the version; it returns the version's id.
+// and activates it as the version, with a global Anthropic key for its
+// models to resolve (a model no credential resolves for is never picked);
+// it returns the version's id.
 func setRouter(ctx context.Context, t *testing.T, pool *pgxpool.Pool, mode modelrouter.Mode, params *modelrouter.Parameters) pgtype.UUID {
 	t.Helper()
 	var id pgtype.UUID
@@ -95,6 +99,7 @@ func setRouter(ctx context.Context, t *testing.T, pool *pgxpool.Pool, mode model
 		if err := pool.QueryRow(ctx, `INSERT INTO model_router_parameters (version, content_sha256, content) VALUES ($1, $2, $3) RETURNING id`, version, sha, content).Scan(&id); err != nil {
 			t.Fatalf("save the version: %v", err)
 		}
+		globalProviderCredential(ctx, t, pool, sqlcgen.ProviderCredentialProviderAnthropic)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE platform_settings SET model_router_mode = $1, model_router_parameters_id = $2 WHERE id = 1`, string(mode), id); err != nil {
 		t.Fatalf("set the trigger: %v", err)
@@ -432,7 +437,8 @@ func TestModelRouter_ExclusionsAreRecorded(t *testing.T) {
 
 // TestModelRouter_LostAnswerIsDecidedLate: a session whose rating started
 // long ago and never answered (its actor stopped with the answer) is
-// decided late at its next dispatch, at the no-rating level.
+// decided late by the actor that takes it over, at the no-rating level, and
+// its turn dispatched then follows that pick.
 func TestModelRouter_LostAnswerIsDecidedLate(t *testing.T) {
 	ctx := context.Background()
 	pool := newTestPool(t)
@@ -526,5 +532,264 @@ func TestModelRouter_ConsiderationFailureNeverFailsTheTurn(t *testing.T) {
 	}
 	if llm.callCount() != 0 {
 		t.Fatalf("%d rating calls after a failed consideration, want none", llm.callCount())
+	}
+}
+
+// xsAnswer is a rating sure the work is XS.
+const xsAnswer = `{"XS":1,"S":0,"M":0,"L":0,"XL":0}`
+
+// shortRouterTimeouts bounds a rating at 400 ms and its grace at 100 ms, so
+// a deadline passes within a test.
+func shortRouterTimeouts() platform.Timeouts {
+	t := platform.DefaultTimeouts()
+	t.ModelRouterRatingTimeout = 400 * time.Millisecond
+	t.ModelRouterRatingGrace = 100 * time.Millisecond
+	return t
+}
+
+// assertDecidedLate: the session is decided late at L's pick with no
+// answer recorded, and its first turn follows that pick.
+func assertDecidedLate(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID, turnID pgtype.UUID) {
+	t.Helper()
+	row := waitDecided(ctx, t, pool, sessionID)
+	if row.Reason == nil || *row.Reason != string(modelrouter.ReasonRatingLate) || row.PickModel == nil || *row.PickModel != "anthropic/claude-sonnet-5" || row.AnsweredAt.Valid {
+		t.Fatalf("routing = reason %v, pick %v, answered %v; want decided late at L's pick, no answer recorded", orNil(row.Reason), orNil(row.PickModel), row.AnsweredAt.Valid)
+	}
+	waitUntil(t, 10*time.Second, func() bool {
+		got, err := narvipg.NewTurnStore(pool).Get(ctx, turnID)
+		return err == nil && got.RouterPickModel != nil && *got.RouterPickModel == "anthropic/claude-sonnet-5"
+	})
+}
+
+// TestModelRouter_LostRatingIsDecidedAtTheDeadline (A6): a rating that
+// never answers is decided late at the deadline, with no new turn: by the
+// actor holding the session, its rater still silent; and by an actor that
+// takes the session over after the one that started the rating stopped
+// with it, at once when the deadline has passed.
+func TestModelRouter_LostRatingIsDecidedAtTheDeadline(t *testing.T) {
+	t.Run("by the actor holding the session", func(t *testing.T) {
+		ctx := context.Background()
+		pool := newTestPool(t)
+		p := routerParams()
+		setRouter(ctx, t, pool, modelrouter.ModeShadow, &p)
+		sessionID, first := routerSession(ctx, t, pool, sqlcgen.CreateSessionParams{}, agentruntime.Pi)
+		// A rater that never answers: its call outlives every bound.
+		llm := &routerLLM{answer: xsAnswer, release: make(chan struct{})}
+		rig := newRouterRig(ctx, t, pool, sessionID, llm, shortRouterTimeouts())
+		settle(ctx, t, rig.actor)
+		assertRunsAsOnMain(ctx, t, pool, rig, first.ID)
+		sent := rig.commander.callCount()
+
+		assertDecidedLate(ctx, t, pool, sessionID, first.ID)
+		if llm.callCount() != 1 || rig.commander.callCount() != sent {
+			t.Fatalf("%d rating calls, %d commands sent after the first dispatch; want the one call and nothing more sent", llm.callCount(), rig.commander.callCount()-sent)
+		}
+	})
+
+	t.Run("by an actor taking the session over", func(t *testing.T) {
+		ctx := context.Background()
+		pool := newTestPool(t)
+		p := routerParams()
+		setRouter(ctx, t, pool, modelrouter.ModeShadow, &p)
+		sessionID, first := routerSession(ctx, t, pool, sqlcgen.CreateSessionParams{}, agentruntime.Pi)
+		silent := &routerLLM{answer: xsAnswer, release: make(chan struct{})}
+		stopped := newRouterRig(ctx, t, pool, sessionID, silent, platform.DefaultTimeouts())
+		settle(ctx, t, stopped.actor)
+		assertRunsAsOnMain(ctx, t, pool, stopped, first.ID)
+		if err := stopped.registry.Shutdown(); err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatalf("Shutdown: %v", err)
+		}
+		if row, ok := readRouting(ctx, t, pool, sessionID); !ok || row.DecidedAt.Valid || row.AnsweredAt.Valid {
+			t.Fatalf("routing after the stop = %+v (present %v), want a rating started and never answered", row, ok)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE session_routing SET rating_started_at = now() - interval '1 hour' WHERE session_id = $1`, sessionID); err != nil {
+			t.Fatal(err)
+		}
+
+		llm := &routerLLM{answer: xsAnswer}
+		rig := newRouterRig(ctx, t, pool, sessionID, llm, platform.DefaultTimeouts())
+		settle(ctx, t, rig.actor)
+		assertDecidedLate(ctx, t, pool, sessionID, first.ID)
+		if llm.callCount() != 0 || rig.commander.callCount() != 0 {
+			t.Fatalf("%d rating calls, %d commands sent by the new actor; want none of either", llm.callCount(), rig.commander.callCount())
+		}
+	})
+}
+
+// TestModelRouter_OffStopsWritesInFlight (S4): once the trigger is off,
+// neither a rating's answer nor the deadline writes anything; back on, the
+// deadline decides the session.
+func TestModelRouter_OffStopsWritesInFlight(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	p := routerParams()
+	versionID := setRouter(ctx, t, pool, modelrouter.ModeShadow, &p)
+	sessionID, first := routerSession(ctx, t, pool, sqlcgen.CreateSessionParams{}, agentruntime.Pi)
+	// A rating in flight, as an actor that stopped with it left it.
+	if _, err := pool.Exec(ctx, `INSERT INTO session_routing (session_id, mode, parameters_id, rater_model, rating_started_at) VALUES ($1, 'shadow', $2, 'anthropic/rater-small', now())`, sessionID, versionID); err != nil {
+		t.Fatalf("seed a rating in flight: %v", err)
+	}
+	llm := &routerLLM{answer: xsAnswer}
+	rig := newRouterRig(ctx, t, pool, sessionID, llm, platform.DefaultTimeouts())
+	settle(ctx, t, rig.actor)
+	assertRunsAsOnMain(ctx, t, pool, rig, first.ID)
+
+	if _, err := pool.Exec(ctx, `UPDATE platform_settings SET model_router_mode = 'off' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if err := rig.actor.Send(ctx, RatingAnswered{Outcome: appmodelrouter.RateOutcome{Status: modelrouter.RatingAnswered, Raw: map[modelrouter.Level]float64{"XS": 1, "S": 0, "M": 0, "L": 0, "XL": 0}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE session_routing SET rating_started_at = now() - interval '1 hour' WHERE session_id = $1`, sessionID); err != nil {
+		t.Fatal(err)
+	}
+	if err := rig.actor.Send(ctx, routerDeadlinePassed{}); err != nil {
+		t.Fatal(err)
+	}
+	barrier(ctx, t, rig.actor)
+	if row, ok := readRouting(ctx, t, pool, sessionID); !ok || row.AnsweredAt.Valid || row.DecidedAt.Valid {
+		t.Fatalf("routing with the trigger off = answered %v, decided %v; want neither written", row.AnsweredAt.Valid, row.DecidedAt.Valid)
+	}
+	if got, err := narvipg.NewTurnStore(pool).Get(ctx, first.ID); err != nil || got.RouterPickModel != nil {
+		t.Fatalf("turn pick with the trigger off = %v (err %v), want none", orNil(got.RouterPickModel), err)
+	}
+
+	if _, err := pool.Exec(ctx, `UPDATE platform_settings SET model_router_mode = 'shadow' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if err := rig.actor.Send(ctx, routerDeadlinePassed{}); err != nil {
+		t.Fatal(err)
+	}
+	assertDecidedLate(ctx, t, pool, sessionID, first.ID)
+	if llm.callCount() != 0 {
+		t.Fatalf("%d rating calls for a session considered already, want none", llm.callCount())
+	}
+}
+
+// TestModelRouter_RefusedTurnIsNeverRated: a first turn the dispatch round
+// refuses before it starts (here a person's stop) is never rated; the
+// session is considered at the first turn it does dispatch.
+func TestModelRouter_RefusedTurnIsNeverRated(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	p := routerParams()
+	setRouter(ctx, t, pool, modelrouter.ModeShadow, &p)
+	sessionID, first := routerSession(ctx, t, pool, sqlcgen.CreateSessionParams{}, agentruntime.Pi)
+	if _, err := pool.Exec(ctx, `UPDATE turns SET stop_requested_at = now() WHERE id = $1`, first.ID); err != nil {
+		t.Fatalf("flag the turn's stop: %v", err)
+	}
+	llm := &routerLLM{answer: xsAnswer}
+	rig := newRouterRig(ctx, t, pool, sessionID, llm, platform.DefaultTimeouts())
+	settle(ctx, t, rig.actor)
+
+	if got, err := narvipg.NewTurnStore(pool).Get(ctx, first.ID); err != nil || got.DispatchedAt.Valid || got.RouterMode != nil {
+		t.Fatalf("the stopped turn = dispatched %v, router mode %v (err %v); want never dispatched, no record", got.DispatchedAt.Valid, got.RouterMode, err)
+	}
+	if _, ok := readRouting(ctx, t, pool, sessionID); ok || llm.callCount() != 0 {
+		t.Fatalf("routing present %v, %d rating calls; want the session not considered and nothing rated", ok, llm.callCount())
+	}
+
+	next, err := narvipg.NewTurnStore(pool).Create(ctx, sqlcgen.CreateTurnParams{
+		SessionID: sessionID, Status: sqlcgen.TurnStatusPending, Prompt: strPtr("Add a test for the flag"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settle(ctx, t, rig.actor)
+	assertRunsAsOnMain(ctx, t, pool, rig, next.ID)
+	row := waitDecided(ctx, t, pool, sessionID)
+	if row.Reason == nil || *row.Reason != string(modelrouter.ReasonRated) || llm.callCount() != 1 {
+		t.Fatalf("routing reason %v, %d rating calls; want the turn that dispatched rated once", orNil(row.Reason), llm.callCount())
+	}
+}
+
+// TestModelRouter_SessionThatRanBeforeIsNeverConsidered: a session whose
+// first turn ran while the trigger was off is never considered once it is
+// on: no rating, no session record, and its later turns read
+// session_not_routed.
+func TestModelRouter_SessionThatRanBeforeIsNeverConsidered(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	p := routerParams()
+	versionID := setRouter(ctx, t, pool, modelrouter.ModeShadow, &p)
+	if _, err := pool.Exec(ctx, `UPDATE platform_settings SET model_router_mode = 'off' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	sessionID, first := routerSession(ctx, t, pool, sqlcgen.CreateSessionParams{}, agentruntime.Pi)
+	llm := &routerLLM{answer: xsAnswer}
+	rig := newRouterRig(ctx, t, pool, sessionID, llm, platform.DefaultTimeouts())
+	settle(ctx, t, rig.actor)
+	assertRunsAsOnMain(ctx, t, pool, rig, first.ID)
+
+	if _, err := pool.Exec(ctx, `UPDATE platform_settings SET model_router_mode = 'shadow', model_router_parameters_id = $1 WHERE id = 1`, versionID); err != nil {
+		t.Fatal(err)
+	}
+	// The first turn ends; the next one is dispatched with the trigger on.
+	if _, err := pool.Exec(ctx, `UPDATE turns SET status = 'completed' WHERE id = $1`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	next, err := narvipg.NewTurnStore(pool).Create(ctx, sqlcgen.CreateTurnParams{
+		SessionID: sessionID, Status: sqlcgen.TurnStatusPending, Prompt: strPtr("Add a test for the flag"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settle(ctx, t, rig.actor)
+	assertRunsAsOnMain(ctx, t, pool, rig, next.ID)
+	if _, ok := readRouting(ctx, t, pool, sessionID); ok || llm.callCount() != 0 {
+		t.Fatalf("routing present %v, %d rating calls; want a session that ran before never considered", ok, llm.callCount())
+	}
+	got, err := narvipg.NewTurnStore(pool).Get(ctx, next.ID)
+	if err != nil || got.RouterReason == nil || *got.RouterReason != string(modelrouter.TurnSessionNotRouted) || got.RouterPickModel != nil {
+		t.Fatalf("the later turn's record = reason %v, pick %v (err %v); want session_not_routed, no pick", orNil(got.RouterReason), orNil(got.RouterPickModel), err)
+	}
+}
+
+// TestModelRouter_RedispatchKeepsThePick (S11): a turn re-enqueued on a new
+// gen is sent again naming no model, and keeps the record its first
+// dispatch wrote.
+func TestModelRouter_RedispatchKeepsThePick(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	p := routerParams()
+	setRouter(ctx, t, pool, modelrouter.ModeShadow, &p)
+	sessionID, first := routerSession(ctx, t, pool, sqlcgen.CreateSessionParams{}, agentruntime.Pi)
+	llm := &routerLLM{answer: xsAnswer}
+	rig := newRouterRig(ctx, t, pool, sessionID, llm, platform.DefaultTimeouts())
+	settle(ctx, t, rig.actor)
+	assertRunsAsOnMain(ctx, t, pool, rig, first.ID)
+	waitDecided(ctx, t, pool, sessionID)
+	var before sqlcgen.Turn
+	waitUntil(t, 10*time.Second, func() bool {
+		got, err := narvipg.NewTurnStore(pool).Get(ctx, first.ID)
+		before = got
+		return err == nil && got.RouterPickModel != nil
+	})
+
+	// A respawn happened: the turn's gen is behind the live sandbox's.
+	sandboxes := narvipg.NewSandboxStore(pool)
+	tokenHash := "irrelevant-token-hash"
+	if _, err := sandboxes.UpsertForSpawn(ctx, sqlcgen.UpsertSandboxForSpawnParams{SessionID: sessionID, TokenHash: &tokenHash}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sandboxes.UpdateStatus(ctx, sqlcgen.UpdateSandboxStatusParams{SessionID: sessionID, Status: sqlcgen.SandboxStatusReady}); err != nil {
+		t.Fatal(err)
+	}
+	markRepoHooksCapable(ctx, t, pool, sessionID)
+	stateGenRuntime(ctx, t, pool, sessionID, string(agentruntime.Pi))
+	sent := rig.commander.callCount()
+	settle(ctx, t, rig.actor)
+	waitUntil(t, 10*time.Second, func() bool { return rig.commander.callCount() > sent })
+
+	after := assertRunsAsOnMain(ctx, t, pool, rig, first.ID)
+	if orNil(after.RouterMode) != orNil(before.RouterMode) || orNil(after.RouterReason) != orNil(before.RouterReason) ||
+		orNil(after.RouterPickModel) != orNil(before.RouterPickModel) || orNil(after.RouterPickEffort) != orNil(before.RouterPickEffort) ||
+		orNil(after.RouterRanModel) != orNil(before.RouterRanModel) || after.RouterParametersID != before.RouterParametersID {
+		t.Fatalf("the re-sent turn's record = %v %v %v %v %v; want the first dispatch's %v %v %v %v %v",
+			orNil(after.RouterMode), orNil(after.RouterReason), orNil(after.RouterPickModel), orNil(after.RouterPickEffort), orNil(after.RouterRanModel),
+			orNil(before.RouterMode), orNil(before.RouterReason), orNil(before.RouterPickModel), orNil(before.RouterPickEffort), orNil(before.RouterRanModel))
+	}
+	if llm.callCount() != 1 {
+		t.Fatalf("%d rating calls, want the session rated once", llm.callCount())
 	}
 }

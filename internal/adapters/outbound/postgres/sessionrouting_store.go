@@ -29,9 +29,10 @@ func (s *SessionRoutingStore) WithTx(tx pgx.Tx) *SessionRoutingStore {
 	return &SessionRoutingStore{q: s.q.WithTx(tx)}
 }
 
-// Get returns the session's record, and whether it is overdue: undecided,
-// unanswered, its rating started more than overdueSeconds ago.
-// pgx.ErrNoRows when the router never considered the session.
+// Get returns the session's record, whether it is overdue (undecided,
+// unanswered, its rating started more than overdueSeconds ago) and the
+// microseconds until it would be. pgx.ErrNoRows when the router never
+// considered the session.
 func (s *SessionRoutingStore) Get(ctx context.Context, sessionID pgtype.UUID, overdueSeconds float64) (sqlcgen.GetSessionRoutingRow, error) {
 	return s.q.GetSessionRouting(ctx, sqlcgen.GetSessionRoutingParams{SessionID: sessionID, OverdueSeconds: overdueSeconds})
 }

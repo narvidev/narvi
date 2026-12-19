@@ -116,6 +116,9 @@ func TestCandidates(t *testing.T) {
 	oauthOpenAI := appmodelrouter.CredentialFacts{Kinds: map[providercredential.Provider]providercredential.Kind{
 		providercredential.ProviderOpenAI: providercredential.KindOAuth,
 	}}
+	anthropicOnly := appmodelrouter.CredentialFacts{Kinds: map[providercredential.Provider]providercredential.Kind{
+		providercredential.ProviderAnthropic: providercredential.KindAPIKey,
+	}}
 	personalAnthropic := appmodelrouter.CredentialFacts{
 		Kinds:    apiKeys.Kinds,
 		Personal: map[providercredential.Provider]bool{providercredential.ProviderAnthropic: true},
@@ -136,6 +139,8 @@ func TestCandidates(t *testing.T) {
 		{name: "a credential of a kind pi does not take", model: "openai/chat-latest", creds: oauthOpenAI, wantDefault: "medium", wantEffortsOK: true},
 		{name: "the same model on an API key", model: "openai/chat-latest", creds: apiKeys, wantEligible: true, wantDefault: "medium", wantEffortsOK: true},
 		{name: "a person's own credential", model: "anthropic/claude-fable-5", creds: personalAnthropic, wantDefault: "medium", wantEffortsOK: true},
+		{name: "no credential resolved for the model's provider", model: "openai/chat-latest", creds: anthropicOnly, wantDefault: "medium", wantEffortsOK: true},
+		{name: "no credential at all", model: "anthropic/claude-fable-5", creds: appmodelrouter.CredentialFacts{}, wantDefault: "medium", wantEffortsOK: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := appmodelrouter.Candidates(context.Background(), resolver, rows, tc.creds, []string{tc.model})

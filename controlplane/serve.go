@@ -471,6 +471,19 @@ func slackInstallationTeamToWarm(stage platform.Stage, slackIngressEnabled bool,
 	return client
 }
 
+// modelRouterRaterConfig is the model router's rater client (technical
+// plan §50.4): the deployment's key, one attempt per call, so
+// ModelRouterRatingTimeout bounds the whole call and the decision's
+// deadline holds.
+func modelRouterRaterConfig(cfg *platform.Config) llm.Config {
+	return llm.Config{
+		Provider:      llm.ProviderAnthropic,
+		APIKey:        cfg.AnthropicAPIKey,
+		Timeout:       cfg.Timeouts.ModelRouterRatingTimeout,
+		SingleAttempt: true,
+	}
+}
+
 // newAppIdentityLinkDeps builds the one identitylink.Deps value Build
 // threads into every Slack/Linear ingress and the magic-link consume route
 // (§13.2), from the SAME stores every other §13.1/§13.2 caller uses. It
@@ -816,14 +829,11 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		sessionactor.RegistryOptions{
 			// ModelRouterRater (technical plan §50.4): the model router's
 			// rating calls, on the deployment's key, through a client of
-			// their own bounded by ModelRouterRatingTimeout. A version's
+			// their own making one attempt per call, so
+			// ModelRouterRatingTimeout bounds the whole call. A version's
 			// rater names a provider this port runs (the model router's
 			// routes refuse any other when it is saved).
-			ModelRouterRater: llm.New(llm.Config{
-				Provider: llm.ProviderAnthropic,
-				APIKey:   cfg.AnthropicAPIKey,
-				Timeout:  cfg.Timeouts.ModelRouterRatingTimeout,
-			}),
+			ModelRouterRater:  llm.New(modelRouterRaterConfig(cfg)),
 			GitHubOutbound:    cfg.GitHubOutbound,
 			Switches:          platformSwitches,
 			GitHubBotHandle:   cfg.GitHubBotHandle,

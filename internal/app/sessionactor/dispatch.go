@@ -629,11 +629,6 @@ func (a *Actor) planDispatch(ctx context.Context, check *reviewContextCheck) (*s
 			return fmt.Errorf("sessionactor: list turns: %w", err)
 		}
 
-		// Technical plan §50.4: the model router considers the session's
-		// first turn here, before its sandbox is planned, under a savepoint
-		// whose failure changes nothing below (modelrouter.go).
-		a.considerRouting(ctx, tx, sessionRow, turns)
-
 		// Technical plan §3.3's stop, the dispatch gate: a pending turn a
 		// person's stop flagged is cancelled here instead of dispatched.
 		// The stop timer cancels it too, but a dispatch can run first --
@@ -691,6 +686,14 @@ func (a *Actor) planDispatch(ctx context.Context, check *reviewContextCheck) (*s
 			}
 			if closed {
 				return nil
+			}
+			// Technical plan §50.4: the model router considers the session
+			// at the first turn it dispatches, here, once that turn passed
+			// the stop gate, the dispatch refusals and the guard above and
+			// before its sandbox is planned, under a savepoint whose failure
+			// changes nothing below (modelrouter.go).
+			if target, ok := findTurnByID(turns, pendingID); ok {
+				a.considerRouting(ctx, tx, sessionRow, turns, target)
 			}
 		}
 		if !hasPending {

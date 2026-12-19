@@ -4,14 +4,17 @@
 -- database's clock.
 
 -- name: GetSessionRouting :one
--- The session's record, and whether it is overdue: undecided, unanswered,
--- and its rating started more than overdue_seconds ago, so an answer lost
--- with an actor that stopped is decided late rather than never.
--- pgx.ErrNoRows when the router never considered the session.
+-- The session's record, whether it is overdue (undecided, unanswered, and
+-- its rating started more than overdue_seconds ago, so an answer lost with
+-- an actor that stopped is decided late rather than never), and how many
+-- microseconds remain until it would be, 0 once it is or when no rating is
+-- pending. pgx.ErrNoRows when the router never considered the session.
 SELECT
     sqlc.embed(r),
     (r.decided_at IS NULL AND r.answered_at IS NULL AND r.rating_started_at IS NOT NULL
-        AND r.rating_started_at < now() - make_interval(secs => sqlc.arg('overdue_seconds')::float8))::boolean AS overdue
+        AND r.rating_started_at < now() - make_interval(secs => sqlc.arg('overdue_seconds')::float8))::boolean AS overdue,
+    COALESCE(GREATEST(0, EXTRACT(EPOCH FROM
+        (r.rating_started_at + make_interval(secs => sqlc.arg('overdue_seconds')::float8) - now())) * 1000000), 0)::bigint AS until_overdue_us
 FROM session_routing r
 WHERE r.session_id = sqlc.arg('session_id');
 

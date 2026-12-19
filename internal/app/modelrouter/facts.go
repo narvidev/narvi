@@ -70,9 +70,10 @@ func (c CredentialFacts) PersonalFor(model string) bool {
 // Candidates reads, for each of models, whether the router may pick it
 // for a session now (§50.5, S9): found, active and priced at the
 // resolver's pin; passing every arm of the runtime's model check with the
-// kind of the credential the session resolves for its provider; and that
-// credential not a person's own. Efforts and DefaultEffort are what the
-// model serves. A read that fails is returned.
+// kind of the credential the session resolves for its provider; a
+// credential resolved for that provider at all, or the turn would fail in
+// the sandbox; and that credential not a person's own. Efforts and
+// DefaultEffort are what the model serves. A read that fails is returned.
 func Candidates(ctx context.Context, resolver modelcatalog.Resolver, rows modelcatalog.AddedReader, creds CredentialFacts, models []string) (map[string]domain.Candidate, error) {
 	have, ok := agentruntime.Declared(agentruntime.Pi)
 	if !ok {
@@ -84,12 +85,13 @@ func Candidates(ctx context.Context, resolver modelcatalog.Resolver, rows modelc
 		if provider, ok := providercredential.ModelProvider(model); ok {
 			kind = creds.Kinds[provider]
 		}
+		credentialed := kind != ""
 		f, defaultEffort, err := candidateFacts(ctx, resolver, rows, have, model, kind)
 		if err != nil {
 			return nil, err
 		}
 		out[model] = domain.Candidate{
-			Eligible:      f.Found && f.Active && f.Priced && f.Refusal == "" && !creds.PersonalFor(model),
+			Eligible:      f.Found && f.Active && f.Priced && f.Refusal == "" && credentialed && !creds.PersonalFor(model),
 			Efforts:       f.Efforts,
 			DefaultEffort: defaultEffort,
 		}

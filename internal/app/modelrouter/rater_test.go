@@ -81,6 +81,13 @@ func TestRater_Rate(t *testing.T) {
 			if err := json.Unmarshal(req.ResponseSchema, &schema); err != nil || len(schema.Required) != 5 || schema.AdditionalProperties {
 				t.Fatalf("response schema = %s (err %v), want the five levels required and nothing else", req.ResponseSchema, err)
 			}
+			// Structured outputs refuse numeric constraints: a schema naming
+			// one would fail every rating.
+			for _, keyword := range []string{"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"} {
+				if strings.Contains(string(req.ResponseSchema), `"`+keyword+`"`) {
+					t.Fatalf("response schema = %s, names %s: structured outputs refuse numeric constraints", req.ResponseSchema, keyword)
+				}
+			}
 		})
 	}
 }

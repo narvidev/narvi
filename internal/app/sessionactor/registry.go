@@ -1142,11 +1142,15 @@ func (r *Registry) HasGitHubOutboundSwitch() bool {
 
 // Shutdown cancels every live actor's run loop (each releases its
 // advisory lock and evicts itself as it exits, per Actor.shutdown), waits
-// for all of them to finish, then closes the lock connection for good.
+// for all of them to finish, then for the model router's rating calls,
+// then closes the lock connection for good. The actors first: an actor is
+// what starts a rating call (routerTasks.Go), so once they have all ended
+// no call can start while that wait runs; a call ending after the cancel
+// drops its outcome rather than spawn an actor (startRating).
 func (r *Registry) Shutdown() error {
 	r.cancel()
-	_ = r.routerTasks.Wait()
 	err := r.group.Wait()
+	_ = r.routerTasks.Wait()
 	r.locks.Close()
 	return err
 }

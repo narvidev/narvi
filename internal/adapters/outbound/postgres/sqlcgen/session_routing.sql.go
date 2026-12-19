@@ -81,7 +81,9 @@ const getSessionRouting = `-- name: GetSessionRouting :one
 SELECT
     r.session_id, r.mode, r.parameters_id, r.considered_at, r.reason, r.rater_model, r.rating_started_at, r.answered_at, r.answer, r.latency_ms, r.cost_usd, r.raw_distribution, r.late, r.ready_at, r.decided_at, r.level, r.calibrated_distribution, r.pick_model, r.pick_effort, r.pick_source, r.default_cause,
     (r.decided_at IS NULL AND r.answered_at IS NULL AND r.rating_started_at IS NOT NULL
-        AND r.rating_started_at < now() - make_interval(secs => $1::float8))::boolean AS overdue
+        AND r.rating_started_at < now() - make_interval(secs => $1::float8))::boolean AS overdue,
+    COALESCE(GREATEST(0, EXTRACT(EPOCH FROM
+        (r.rating_started_at + make_interval(secs => $1::float8) - now())) * 1000000), 0)::bigint AS until_overdue_us
 FROM session_routing r
 WHERE r.session_id = $2
 `
@@ -94,16 +96,18 @@ type GetSessionRoutingParams struct {
 type GetSessionRoutingRow struct {
 	SessionRouting SessionRouting `json:"session_routing"`
 	Overdue        bool           `json:"overdue"`
+	UntilOverdueUs int64          `json:"until_overdue_us"`
 }
 
 // session_routing (technical plan §50.3 to §50.6, migrations/000214): what
 // the model router decided for a session. Written only by the session's
 // actor (internal/app/sessionactor/modelrouter.go), every instant on the
 // database's clock.
-// The session's record, and whether it is overdue: undecided, unanswered,
-// and its rating started more than overdue_seconds ago, so an answer lost
-// with an actor that stopped is decided late rather than never.
-// pgx.ErrNoRows when the router never considered the session.
+// The session's record, whether it is overdue (undecided, unanswered, and
+// its rating started more than overdue_seconds ago, so an answer lost with
+// an actor that stopped is decided late rather than never), and how many
+// microseconds remain until it would be, 0 once it is or when no rating is
+// pending. pgx.ErrNoRows when the router never considered the session.
 func (q *Queries) GetSessionRouting(ctx context.Context, arg GetSessionRoutingParams) (GetSessionRoutingRow, error) {
 	row := q.db.QueryRow(ctx, getSessionRouting, arg.OverdueSeconds, arg.SessionID)
 	var i GetSessionRoutingRow
@@ -130,6 +134,7 @@ func (q *Queries) GetSessionRouting(ctx context.Context, arg GetSessionRoutingPa
 		&i.SessionRouting.PickSource,
 		&i.SessionRouting.DefaultCause,
 		&i.Overdue,
+		&i.UntilOverdueUs,
 	)
 	return i, err
 }

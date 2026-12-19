@@ -99,14 +99,14 @@ func TestSessionRoutingStore_WritesOnce(t *testing.T) {
 	if _, err := routing.Insert(ctx, sqlcgen.InsertSessionRoutingParams{SessionID: lost.ID, Mode: "shadow", RaterModel: strRouting("anthropic/rater")}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := routing.Get(ctx, lost.ID, 60); err != nil || got.Overdue {
-		t.Fatalf("a rating started now = overdue %v (err %v), want not overdue", got.Overdue, err)
+	if got, err := routing.Get(ctx, lost.ID, 60); err != nil || got.Overdue || got.UntilOverdueUs <= 50_000_000 || got.UntilOverdueUs > 60_000_000 {
+		t.Fatalf("a rating started now = overdue %v in %d us (err %v), want not overdue, nearly the whole 60 s bound left", got.Overdue, got.UntilOverdueUs, err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE session_routing SET rating_started_at = now() - interval '2 minutes' WHERE session_id = $1`, lost.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := routing.Get(ctx, lost.ID, 60); err != nil || !got.Overdue {
-		t.Fatalf("a rating started 2 minutes ago, 60 s bound = overdue %v (err %v), want overdue", got.Overdue, err)
+	if got, err := routing.Get(ctx, lost.ID, 60); err != nil || !got.Overdue || got.UntilOverdueUs != 0 {
+		t.Fatalf("a rating started 2 minutes ago, 60 s bound = overdue %v in %d us (err %v), want overdue, nothing left", got.Overdue, got.UntilOverdueUs, err)
 	}
 
 	// A turn's record is written once; the picks fill only the turns

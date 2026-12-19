@@ -3023,13 +3023,15 @@ type Timeouts struct {
 	AddedModelProbeMaxInconclusive int
 
 	// ModelRouterRatingTimeout bounds the model router's one rating call
-	// per session (technical plan §50.4): the client timeout of the
-	// control plane's model port the rater calls through, configured on the
-	// client, never raced against a second context deadline (§18.1). A
-	// call that does not answer within it fails, and the session is routed
-	// at the version's no-rating level. An answer that never arrives
-	// (its actor stopped) is decided late once this and
-	// ModelRouterRatingGrace have passed since the call started. 10 s, as
+	// per session (technical plan §50.4): the request timeout of the
+	// control plane's model port the rater calls through, configured on a
+	// client of its own that makes one attempt per call (never retried),
+	// so it bounds the whole call; never raced against a second context
+	// deadline (§18.1). A call that does not answer within it fails, and
+	// the session is routed at the version's no-rating level. An answer
+	// that never arrives (its actor stopped, or the process) is decided
+	// late once this and ModelRouterRatingGrace have passed since the call
+	// started, by the actor holding the session then (A6). 10 s, as
 	// IntentClassifierLLMTimeout's call over a short prompt. Validate keeps
 	// it positive and above ModelRouterRatingGrace.
 	ModelRouterRatingTimeout time.Duration

@@ -88,6 +88,11 @@ func TestRate(t *testing.T) {
 		{name: "a negative value", rating: answered(dist(1.1, -0.1, 0, 0, 0)), want: "L", wantReason: modelrouter.ReasonRatingInvalid},
 		{name: "a value not finite", rating: answered(dist(math.NaN(), 0, 0, 0, 0)), want: "L", wantReason: modelrouter.ReasonRatingInvalid},
 		{name: "a sum too far from 1", rating: answered(dist(0.9, 0.15, 0, 0, 0)), want: "L", wantReason: modelrouter.ReasonRatingInvalid},
+		{name: "a sum of exactly 0.98 is accepted", rating: answered(dist(0.05, 0.15, 0.5, 0.25, 0.03)), want: "L", wantReason: modelrouter.ReasonRated},
+		{name: "a single 0.98 is accepted", rating: answered(dist(0.98, 0, 0, 0, 0)), want: "XS", wantReason: modelrouter.ReasonRated},
+		{name: "a sum of exactly 1.02 is accepted", rating: answered(dist(0.5, 0.52, 0, 0, 0)), want: "S", wantReason: modelrouter.ReasonRated},
+		{name: "a sum just under 0.98 is refused", rating: answered(dist(0.9799, 0, 0, 0, 0)), want: "L", wantReason: modelrouter.ReasonRatingInvalid},
+		{name: "a sum just over 1.02 is refused", rating: answered(dist(0.5, 0.5201, 0, 0, 0)), want: "L", wantReason: modelrouter.ReasonRatingInvalid},
 		{name: "nothing stated", rating: answered(nil), want: "L", wantReason: modelrouter.ReasonRatingInvalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -132,9 +137,20 @@ func TestDecide(t *testing.T) {
 		{name: "the level's model", rating: xs,
 			candidates: map[string]modelrouter.Candidate{"openai/small": ok, "anthropic/fallback": ok},
 			want:       modelrouter.Decision{Reason: modelrouter.ReasonRated, Level: "XS", PickModel: "openai/small", PickEffort: "low", Source: modelrouter.SourceLevel}},
-		{name: "the level's model at its default effort when it no longer serves the level's", rating: xs,
+		{name: "a level's model that no longer serves the level's effort gives way to the fallback", rating: xs,
+			candidates: map[string]modelrouter.Candidate{"openai/small": narrow, "anthropic/fallback": ok},
+			want:       modelrouter.Decision{Reason: modelrouter.ReasonRated, Level: "XS", PickModel: "anthropic/fallback", PickEffort: "low", Source: modelrouter.SourceFallback}},
+		{name: "and to the default when the fallback cannot be picked", rating: xs,
+			candidates: map[string]modelrouter.Candidate{"openai/small": narrow, "anthropic/fallback": notOK},
+			want:       modelrouter.Decision{Reason: modelrouter.ReasonRated, Level: "XS", PickModel: def, Source: modelrouter.SourceDefault, Cause: modelrouter.CauseNotEligible}},
+		{name: "a level with no starting effort runs at the runtime's default level", rating: xs,
+			edit: func(p *modelrouter.Parameters) {
+				pick := p.Levels["XS"]
+				pick.Effort = ""
+				p.Levels["XS"] = pick
+			},
 			candidates: map[string]modelrouter.Candidate{"openai/small": narrow},
-			want:       modelrouter.Decision{Reason: modelrouter.ReasonRated, Level: "XS", PickModel: "openai/small", PickEffort: "high", Source: modelrouter.SourceLevel}},
+			want:       modelrouter.Decision{Reason: modelrouter.ReasonRated, Level: "XS", PickModel: "openai/small", Source: modelrouter.SourceLevel}},
 		{name: "the fallback when the model cannot be picked", rating: xs,
 			candidates: map[string]modelrouter.Candidate{"openai/small": notOK, "anthropic/fallback": ok},
 			want:       modelrouter.Decision{Reason: modelrouter.ReasonRated, Level: "XS", PickModel: "anthropic/fallback", PickEffort: "low", Source: modelrouter.SourceFallback}},

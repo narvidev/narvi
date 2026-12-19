@@ -134,12 +134,17 @@ type Rating struct {
 }
 
 // rawSumTolerance is how far the stated distribution's sum may stray from
-// 1 before it is refused rather than renormalised.
-const rawSumTolerance = 0.02
+// 1 before it is refused rather than renormalised: a sum from 0.98 to 1.02
+// inclusive is accepted. rawSumSlack absorbs the rounding of the float sum,
+// so a sum stated as exactly 0.98 or 1.02 is not refused for it.
+const (
+	rawSumTolerance = 0.02
+	rawSumSlack     = 1e-9
+)
 
 // Rate reads a rating into a level (§50.4): a failed or late rating, a
 // distribution that is not one (a level missing, a value negative or not
-// finite, a sum outside 1 plus or minus rawSumTolerance) and an
+// finite, a sum outside 0.98 to 1.02) and an
 // uncalibrated version give p.NoRatingLevel with their reason; otherwise
 // the distribution is renormalised, each level's probability multiplied
 // by its calibration factor and renormalised again, and the upper-tail
@@ -162,7 +167,7 @@ func Rate(r Rating, p Parameters) (level Level, calibrated map[Level]float64, re
 		}
 		sum += v
 	}
-	if len(r.Raw) != len(levels) || math.Abs(sum-1) > rawSumTolerance {
+	if len(r.Raw) != len(levels) || math.Abs(sum-1) > rawSumTolerance+rawSumSlack {
 		return p.NoRatingLevel, nil, ReasonRatingInvalid
 	}
 	if p.Calibration == nil {
@@ -227,12 +232,13 @@ type DecideInput struct {
 	Default    string
 }
 
-// Decide is a routed session's decision (§50.4, §50.5): the level Rate
-// gives, then the level's model at its starting effort, or at its default
-// effort when it no longer serves that one; when the model cannot be
-// picked, the level's fallback likewise; and otherwise the default model
-// at the runtime's default level. An unmapped level goes straight to the
-// default. A session never ends with no model to run.
+// Decide is a routed session's decision (§50.4, §50.5, A7): the level Rate
+// gives, then the level's model at its starting effort; when that model
+// cannot be picked, or no longer serves that effort (S9: every arm of the
+// runtime's check, the effort's included), the level's fallback, at that
+// effort or at its own default when it does not serve it; and otherwise
+// the default model at the runtime's default level. An unmapped level goes
+// straight to the default. A session never ends with no model to run.
 func Decide(in DecideInput) Decision {
 	level, calibrated, reason := Rate(in.Rating, in.Params)
 	d := Decision{Reason: reason, Level: level, Calibrated: calibrated}
@@ -241,8 +247,8 @@ func Decide(in DecideInput) Decision {
 		d.PickModel, d.Source, d.Cause = in.Default, SourceDefault, CauseLevelUnmapped
 		return d
 	}
-	if c, ok := in.Candidates[pick.Model]; ok && c.Eligible {
-		d.PickModel, d.PickEffort, d.Source = pick.Model, effortFor(c, pick.Effort), SourceLevel
+	if c, ok := in.Candidates[pick.Model]; ok && c.Eligible && serves(c, pick.Effort) {
+		d.PickModel, d.PickEffort, d.Source = pick.Model, pick.Effort, SourceLevel
 		return d
 	}
 	if pick.Fallback != "" {
@@ -253,6 +259,12 @@ func Decide(in DecideInput) Decision {
 	}
 	d.PickModel, d.Source, d.Cause = in.Default, SourceDefault, CauseNotEligible
 	return d
+}
+
+// serves reports whether c runs at effort; "" is the runtime's default
+// level, which every model serves.
+func serves(c Candidate, effort string) bool {
+	return effort == "" || slices.Contains(c.Efforts, effort)
 }
 
 // effortFor is want when c serves it, c's default effort otherwise.

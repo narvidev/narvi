@@ -114,17 +114,18 @@ func RatingMessage(in RateInput) string {
 	return b.String()
 }
 
-// ratingSchema is the answer's shape: one probability per level, each from
-// 0 to 1. The code fixes it; the instruction is the version's.
+// ratingSchema is the answer's shape: one number per level, all required,
+// nothing else. The code fixes it; the instruction is the version's. It
+// names no numeric bound (minimum, maximum): structured outputs refuse
+// numeric constraints, and Rate refuses a negative value or a sum outside
+// 0.98 to 1.02 on its own, so the range is stated in each description.
 var ratingSchema = func() json.RawMessage {
 	props := map[string]any{}
 	required := []string{}
 	for _, l := range domain.Levels() {
 		props[string(l)] = map[string]any{
 			"type":        "number",
-			"minimum":     0,
-			"maximum":     1,
-			"description": "The probability that the requested work is at level " + string(l) + ". The five sum to 1.",
+			"description": "The probability, from 0 to 1, that the requested work is at level " + string(l) + ". The five sum to 1.",
 		}
 		required = append(required, string(l))
 	}
