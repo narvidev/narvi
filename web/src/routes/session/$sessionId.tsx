@@ -17,7 +17,8 @@
 // The redrawn view (§12.2 item 1, mockups decisions 67 to 71) reads where the session stands from the
 // status and result reads (useSessionReads), never from the event log alone;
 // its header's chip and the open row of the sidebar come from the session's
-// activity (sessionStatus.ts's headerChip); a state panel sits above the
+// activity (sessionStatus.ts's headerChip), every other row from the
+// activity the list read carries (sessionRowView); a state panel sits above the
 // conversation (statePanel.ts, StatePanel.tsx); the rail follows mockups
 // decision 71's order, with Stop session while a turn is open; and the
 // composer's status line sits above its field.
@@ -110,12 +111,12 @@ function latest(...isoTimes: (string | null | undefined)[]): number | null {
  * and the session's own part is mounted afresh for each, keyed by its id,
  * so an open confirmation, a stop's answer, an action in flight and the
  * composer's draft never show on the next session. The list's open row
- * shows the header's chip, read from the session's reads in the cache.
+ * shows the header's chip, over the session's status read in the cache.
  */
 function SessionWorkspace() {
   const { sessionId } = Route.useParams()
   const loaded = useQuery({ queryKey: sessionQueryKeys.detail(sessionId), queryFn: ({ signal }) => getSession(sessionId, signal), enabled: false }).isSuccess
-  const openChip = headerChip(useCachedStatusRead(sessionId))
+  const openRead = useCachedStatusRead(sessionId)
   // Where the rail goes, measured on this grid and its list as drawn, again
   // whenever either changes size: the rail stays beside the centre column
   // until keeping it would leave that column under 760 px. A grid not laid
@@ -123,7 +124,7 @@ function SessionWorkspace() {
   const { ref: grid, underDetails: railUnderDetails } = useRailPlacement()
   return (
     <div ref={grid} className={loaded && !railUnderDetails ? 'app' : 'app no-rail'}>
-      <SessionSidebar openChip={openChip} />
+      <SessionSidebar openRead={openRead} />
       <SessionWorkspaceOf key={sessionId} sessionId={sessionId} railUnderDetails={railUnderDetails} />
     </div>
   )

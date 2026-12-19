@@ -7,10 +7,14 @@
 // without opening one first.
 //
 // Deliberately reuses listSessions/sessionListQueryKeys and
-// deriveStatusChip/deriveBootProgress/SourceIcon -- the SAME data source
-// and status taxonomy SessionSidebar.tsx already established (decision 1:
-// "statuses that tell the truth") -- rather than a second, independently-
-// drifting read of the same table. This is a plain table layout
+// sessionRowView/SourceIcon -- the SAME data source and the same row
+// derivation SessionSidebar.tsx draws with (decision 1: "statuses that tell
+// the truth"): each row's chip is the Session view header's, over the
+// activity GET /api/sessions serves with the row (Session.activity, §12.2
+// item 1, §43.20), as of the list's last read, every 15 s; the boot's
+// progression is the row's bar while that activity is queued (decision 2);
+// a row served without the activity says status not read; no row reads
+// Session.status. This is a plain table layout
 // (AutomationsView.tsx's own `.atable` precedent), not a copy of the
 // sidebar's own narrow-rail markup, since a full page has the width to
 // show more per row (repo, source, updated) without truncating.
@@ -27,7 +31,7 @@ import { Link } from '@tanstack/react-router'
 import { listSessions } from '../api/endpoints'
 import { sessionListQueryKeys } from '../api/queryKeys'
 import { formatRelativeTime } from './relativeTime'
-import { deriveBootProgress, deriveStatusChip } from './sessionStatus'
+import { listedStatusRead, sessionRowView } from './sessionStatus'
 import { SourceIcon } from './SourceIcon'
 
 type Filter = 'mine' | 'all'
@@ -83,8 +87,7 @@ export function SessionsListView() {
               </thead>
               <tbody>
                 {query.data.sessions.map((session) => {
-                  const chip = deriveStatusChip(session, session.sandboxStatus)
-                  const boot = deriveBootProgress(session.sandboxStatus)
+                  const { chip, boot } = sessionRowView(listedStatusRead(session), session.sandboxStatus)
                   const primaryRepo = session.repos[0]
                   return (
                     <tr key={session.id}>
@@ -93,7 +96,7 @@ export function SessionsListView() {
                           {session.title ?? '(untitled session)'}
                         </Link>
                         {boot !== null && (
-                          <div className="boot-mini" role="progressbar" aria-valuenow={boot.index} aria-valuemin={0} aria-valuemax={boot.total} style={{ maxWidth: 120 }}>
+                          <div className="boot-mini" role="progressbar" aria-label="Sandbox boot" title={`Sandbox boot: stage ${boot.index} of ${boot.total}`} aria-valuenow={boot.index} aria-valuemin={0} aria-valuemax={boot.total} style={{ maxWidth: 120 }}>
                             <i style={{ width: `${Math.round((boot.index / boot.total) * 100)}%` }} />
                           </div>
                         )}

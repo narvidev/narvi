@@ -1,7 +1,8 @@
 // sessionViewWiring.test.tsx -- the Session view's route rendered whole
 // (§12.2 item 1): the header's chip and the open session's row in the
 // sessions list come from the status read, never from Session.status; the
-// other rows keep the list's own chip; the state panel sits between the
+// other rows show the chip the header would show for the same four inputs,
+// from the list's own activity; the state panel sits between the
 // header and the conversation; Stop session shows in the rail while a turn
 // is open, to a reader who may stop, and not once none is.
 //
@@ -15,7 +16,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type * as ReactRouter from '@tanstack/react-router'
 
-import type { Member, Plan, Session, SessionActivity, SessionOutcome } from '@narvi/contracts/rest-dtos'
+import type { Member, Plan, Session, SessionActivity, SessionListActivity, SessionOutcome } from '@narvi/contracts/rest-dtos'
 
 import { ApiError } from '../../api/http'
 import { authQueryKeys, planQueryKeys, sessionListQueryKeys, sessionQueryKeys } from '../../api/queryKeys'
@@ -24,9 +25,11 @@ import type { SessionActionMark } from '../useSessionReads'
 // FileRoutesByPath, which only the app's own program includes otherwise.
 import type {} from '../../routeTree.gen'
 import { Route } from '../../routes/session/$sessionId'
+import { SessionsListView } from '../SessionsListView'
 import type { SessionStreamSnapshot } from '../../ws/sessionStream'
 import type { EventEnvelope } from '../../ws/types'
 import { activity, outcome, REVIEWED } from './fixtures/statePanel'
+import { chipsIn, ROW_CASES } from './fixtures/listRows'
 
 const SESSION = vi.hoisted(() => 'sess-open')
 
@@ -142,7 +145,7 @@ function railSession(html: string): string {
 }
 
 describe('the header chip, from the session activity alone', () => {
-  // MUTATION TEST: give SessionHeader deriveStatusChip(session) and re-run
+  // MUTATION TEST: give SessionHeader a chip from Session.status and re-run
   // -- a first turn running reads created.
   it('a first turn running reads running, never created', () => {
     const html = render({ session: session({ status: 'created' }), status: RUNNING })
@@ -177,11 +180,11 @@ describe('the header chip, from the session activity alone', () => {
 })
 
 describe("the sessions list: the open session's row shows the header's chip", () => {
-  // MUTATION TEST: stop passing the header's chip to SessionSidebar and
-  // re-run -- the open row reads Session.status, created.
-  it("shows the header's chip on the open row while another row shows the list's own", () => {
-    const other = session({ id: 'sess-other', title: 'Another session', status: 'active', sandboxStatus: 'booting' })
-    const open = session({ status: 'created', sandboxStatus: 'ready' })
+  // MUTATION TEST: stop passing the header's read to SessionSidebar and
+  // re-run -- the open row reads the list's activity, queued.
+  it("shows the header's chip on the open row while another row shows the list's own activity", () => {
+    const other = session({ id: 'sess-other', title: 'Another session', status: 'active', sandboxStatus: 'booting', activity: { activity: 'queued', awaiting: null, lastRun: null } })
+    const open = session({ status: 'created', sandboxStatus: 'ready', activity: { activity: 'queued', awaiting: null, lastRun: null } })
     const html = render({ status: RUNNING, list: [open, other] })
     const sidebar = /<nav class="sidebar"[^>]*>([\s\S]*?)<\/nav>/.exec(html)?.[1] ?? ''
     const rows = sidebar.split('<span class="t">').slice(1)
@@ -189,7 +192,63 @@ describe("the sessions list: the open session's row shows the header's chip", ()
     const otherRow = rows.find((r) => r.startsWith('Another session')) ?? ''
     expect(openRow).toContain('>running<')
     expect(openRow).not.toContain('>created<')
-    expect(otherRow).toContain('>booting 3/4<')
+    expect(openRow).not.toContain('>queued<')
+    expect(otherRow).toContain('>queued<')
+    expect(otherRow).toContain('aria-valuenow="3"')
+    expect(otherRow).not.toContain('booting 3/4')
+  })
+})
+
+/** The header's chip: its tone and its words. */
+function headerChipOf(html: string): { tone: string; label: string } | null {
+  const head = /<header class="sess-head">([\s\S]*?)<\/header>/.exec(html)?.[1] ?? ''
+  return chipsIn(head)[0] ?? null
+}
+
+/** The status read's answer carrying the four inputs, and the rest at plain values. */
+function statusWith(inputs: SessionListActivity): SessionActivity {
+  return activity({
+    activity: inputs.activity,
+    settled: inputs.activity === 'idle' || inputs.activity === 'awaiting_approval' || inputs.activity === 'finished',
+    awaiting: inputs.awaiting === null ? null : { kind: inputs.awaiting.kind, id: 'gate-1', since: '2026-12-18T14:20:00Z' },
+    lastRun: inputs.lastRun === null ? null : { turnId: 't0', outcome: inputs.lastRun.outcome, failureReason: inputs.lastRun.failureReason, finishedAt: '2026-12-18T14:20:00Z' },
+  })
+}
+
+// Every chip word the derivation gives, each as four inputs.
+const FOUR_INPUTS: { name: string; inputs: SessionListActivity }[] = [
+  ...ROW_CASES.map((c) => ({ name: c.name, inputs: c.activity })),
+  { name: 'delivering', inputs: { activity: 'delivering', awaiting: null, lastRun: { outcome: 'completed', failureReason: null } } },
+  { name: 'scheduled', inputs: { activity: 'scheduled', awaiting: null, lastRun: { outcome: 'completed', failureReason: null } } },
+  { name: 'a workflow step awaiting', inputs: { activity: 'awaiting_approval', awaiting: { kind: 'workflow_step' }, lastRun: null } },
+  { name: 'an escalation reported behind a running turn', inputs: { activity: 'running', awaiting: { kind: 'workflow_escalation' }, lastRun: null } },
+  { name: 'finished with no turn run', inputs: { activity: 'finished', awaiting: null, lastRun: null } },
+  { name: 'finished, completed', inputs: { activity: 'finished', awaiting: null, lastRun: { outcome: 'completed', failureReason: null } } },
+  { name: 'failed with no reason', inputs: { activity: 'finished', awaiting: null, lastRun: { outcome: 'failed', failureReason: null } } },
+  { name: 'failed, never started', inputs: { activity: 'finished', awaiting: null, lastRun: { outcome: 'failed', failureReason: 'never_started' } } },
+]
+
+describe('a row and the header given the same four inputs show the same chip', () => {
+  // MUTATION TEST: give SessionSidebar.tsx or SessionsListView.tsx a
+  // derivation of its own (a case analysis over activity) that says one word
+  // otherwise, and re-run -- the row and the header disagree.
+  it.each(FOUR_INPUTS)('$name', ({ inputs }) => {
+    const other = session({ id: 'sess-other', title: 'Another session', status: 'created', sandboxStatus: 'ready', activity: inputs })
+    const html = render({ status: statusWith(inputs), list: [session(), other] })
+    const header = headerChipOf(html)
+    expect(header).not.toBeNull()
+    const sidebar = /<nav class="sidebar"[^>]*>([\s\S]*?)<\/nav>/.exec(html)?.[1] ?? ''
+    const otherRow = sidebar.split('<span class="t">').slice(1).find((r) => r.startsWith('Another session')) ?? ''
+    expect(chipsIn(otherRow)).toEqual([header])
+
+    const client = new QueryClient()
+    client.setQueryData(sessionListQueryKeys.list('mine'), { sessions: [other] })
+    const list = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <SessionsListView />
+      </QueryClientProvider>,
+    )
+    expect(chipsIn(list)).toEqual([header])
   })
 })
 

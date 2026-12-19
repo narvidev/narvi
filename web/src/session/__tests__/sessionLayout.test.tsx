@@ -24,7 +24,7 @@ import { sessionQueryKeys } from '../../api/queryKeys'
 // FileRoutesByPath, which only the app's own program includes otherwise.
 import type {} from '../../routeTree.gen'
 import { Route } from '../../routes/session/$sessionId'
-import type { StatusChip } from '../sessionStatus'
+import { headerChip, type StatusReadState } from '../sessionStatus'
 import { activity } from './fixtures/statePanel'
 import { headlessContainer, nodesIn, resolve, type Resolved } from './fixtures/headless'
 
@@ -119,11 +119,11 @@ describe('a move to another session keeps the sessions list, and mounts the sess
     expect(nodesIn([b.layout], 'SessionSidebar')).toHaveLength(1)
   })
 
-  it("gives the list's open row the chip of the session open, read from the cache", async () => {
+  it("gives the list's open row the status read of the session open, from the cache", async () => {
     client.setQueryData(sessionQueryKeys.activity('sess-a'), activity({ activity: 'running', settled: false, inFlightTurn: { turnId: 't1', state: 'processing', dispatchedAt: null } }))
     const a = await show('sess-a')
-    expect(typeof a.sidebar === 'string' ? null : (a.sidebar.props.openChip as StatusChip).label).toBe('running')
+    expect(typeof a.sidebar === 'string' ? null : headerChip(a.sidebar.props.openRead as StatusReadState).label).toBe('running')
     const b = await show('sess-b')
-    expect(typeof b.sidebar === 'string' ? null : (b.sidebar.props.openChip as StatusChip).label).toBe('reading status')
+    expect(typeof b.sidebar === 'string' ? null : headerChip(b.sidebar.props.openRead as StatusReadState).label).toBe('reading status')
   })
 })
