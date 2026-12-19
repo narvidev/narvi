@@ -309,6 +309,13 @@ func TestSharedFileSymlinks_SurviveRealGitMaintenanceOperations(t *testing.T) {
 		t.Fatalf("gitdir.Seed: %v", err)
 	}
 
+	// Production runs only network commands on the agent git-dir, and none
+	// reads its HEAD, which stays the one git init gave it (master or main,
+	// by the git's own default). This test runs local maintenance through
+	// it, a commit included, so it points that HEAD at the runtime's branch
+	// itself.
+	runGitForRunTest(t, wt, "--git-dir", repo.GitDir, "symbolic-ref", "HEAD", "refs/heads/main")
+
 	packedRefsPath := filepath.Join(repo.GitDir, "packed-refs")
 	indexPath := filepath.Join(repo.GitDir, "index")
 	assertSymlink(t, packedRefsPath, "Seed")
