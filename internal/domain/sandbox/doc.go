@@ -20,7 +20,8 @@
 //     lifetime.go; §35.2). Its durations live in platform/timeouts.go.
 //   - The restore decision on a snapshot's recorded provenance
 //     (EvaluateSnapshotRestore, provenance.go; §35.5b): compatible,
-//     incompatible or unknown, against the restore floors.
+//     incompatible or unknown, against the restore floors and the
+//     session's runtime (a snapshot minted under another is refused).
 //   - The pre-dispatch runway gate (EvaluateRunway and RotationThreshold,
 //     runway.go; §35.3): pass, hold, rotate, retire or suspect a live
 //     sandbox against its lifetime deadline, and give up a snapshot that is

@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 )
 
 // A restore brings back the sandbox-agent binary and the agent runtime the
@@ -59,7 +61,8 @@ const (
 // it spawned (technical plan §45.3), keyed to the snapshot on its own:
 // empty when the agent reported none, or one ValidRuntimeName refuses, and
 // when the binary that recorded the snapshot recorded no name, even with
-// Recorded true. Nothing here decides a restore on it.
+// Recorded true. A restore reads it through ranUnder: empty is OpenCode,
+// the runtime every agent ran before it stated one.
 type SnapshotProvenance struct {
 	Recorded       bool
 	AgentProtocol  string
@@ -83,12 +86,14 @@ func ValidRuntimeName(name string) bool {
 }
 
 // RestoreFloor is what a snapshot's provenance is measured against: the
-// floors above, and the control plane's own protocol, whose MAJOR a
-// restorable agent must share.
+// floors above, the control plane's own protocol, whose MAJOR a
+// restorable agent must share, and the agent runtime the restoring session
+// runs (sessions.agent_runtime), which the snapshot's must be.
 type RestoreFloor struct {
 	AgentProtocol        string
 	RuntimeVersion       string
 	ControlPlaneProtocol string
+	SessionRuntime       agentruntime.Name
 }
 
 // ProvenanceState is a restore's state.
@@ -128,7 +133,28 @@ const (
 	// ReasonRuntimeBelowFloor means the agent runtime's version is below the
 	// runtime floor.
 	ReasonRuntimeBelowFloor ProvenanceReason = "runtime_below_floor"
+	// ReasonRuntimeOther means the snapshot was minted under another agent
+	// runtime than the one the restoring session runs, a snapshot recording
+	// none read as OpenCode's.
+	ReasonRuntimeOther ProvenanceReason = "runtime_other"
 )
+
+// ranUnder is the agent runtime a snapshot or a session names, read as a
+// gen's stated runtime is read (turn.RuntimeGateFacts.Ran): an unstated one
+// is OpenCode, the runtime every agent ran before it stated one, so a
+// snapshot is never read as minted under pi unless its agent said so.
+func ranUnder(name string) agentruntime.Name {
+	if name == "" {
+		return agentruntime.OpenCode
+	}
+	return agentruntime.Name(name)
+}
+
+// SnapshotRuntime is the agent runtime p's snapshot was minted under, as a
+// restore reads it (ranUnder): OpenCode when nothing names one.
+func (p SnapshotProvenance) SnapshotRuntime() agentruntime.Name {
+	return ranUnder(p.RuntimeName)
+}
 
 // RestoreVerdict is EvaluateSnapshotRestore's answer: the state, whether
 // the snapshot is restored, and why the state is what it is.
@@ -141,6 +167,14 @@ type RestoreVerdict struct {
 // EvaluateSnapshotRestore decides the restore of a snapshot whose recorded
 // provenance is p (technical plan §35.5b):
 //
+//   - incompatible, refused, first: a snapshot minted under another agent
+//     runtime than the session runs (floor.SessionRuntime), each read
+//     through ranUnder, so a snapshot recording no runtime is OpenCode's
+//     and is refused to a pi session whatever else it records. A pi agent
+//     on an OpenCode snapshot's filesystem would run with OpenCode's
+//     leftovers in its workspace and home, and the conversation the
+//     snapshot holds is one the session's runtime cannot resume; the
+//     session starts a fresh lineage instead;
 //   - unknown, restored (RestoreWhenProvenanceUnknown): nothing recorded,
 //     no protocol reported, or one that does not parse;
 //   - incompatible, refused: a protocol of another MAJOR than the control
@@ -161,6 +195,8 @@ func EvaluateSnapshotRestore(p SnapshotProvenance, floor RestoreFloor) RestoreVe
 		return RestoreVerdict{State: ProvenanceIncompatible, Restore: false, Reason: reason}
 	}
 	switch {
+	case p.SnapshotRuntime() != ranUnder(string(floor.SessionRuntime)):
+		return refused(ReasonRuntimeOther)
 	case !p.Recorded:
 		return unknown(ReasonNotRecorded)
 	case p.AgentProtocol == "":

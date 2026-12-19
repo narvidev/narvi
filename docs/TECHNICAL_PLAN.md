@@ -8334,8 +8334,8 @@ reported none, `snapshot_minted_at` (the database's `now()`), and `snapshot_prov
 snapshot id they describe (migration `000170`); and the runtime's name,
 `snapshot_runtime_name`, NULL when the agent reported none or one outside the contract's pattern,
 under a key of its own, `snapshot_runtime_name_recorded_id` (migration `000189`), since the
-previous binary's statement moves `snapshot_provenance_id` and not the name; no restore is decided on
-the name yet. Each counts only while its key is the row's `snapshot_id`, so a snapshot recorded without them — before the record existed, or by the previous
+previous binary's statement moves `snapshot_provenance_id` and not the name; a restore is decided on
+it since Step 272's fifth pull request (the amendment below). Each counts only while its key is the row's `snapshot_id`, so a snapshot recorded without them — before the record existed, or by the previous
 control-plane binary during a rolling deploy, whose statement moves `snapshot_id` alone — reads
 "provenance unknown", never another snapshot's provenance. A spawn, restore or resume claim leaves
 them as they are, so a restored gen's row keeps describing the snapshot it came from; and that gen
@@ -8390,6 +8390,23 @@ their refusal is decided once §35.5's recap exists, from
 `sandbox_snapshot_restore_total{provenance="unknown"}`, `snapshot_minted_at` and
 `sandbox_restore_conversation_total`. Steps 136 and 139
 carry this.
+
+**Amendment (2026-12-18, Step 272's fifth pull request, docs/DECISIONS.md): a snapshot minted under
+another runtime is never restored as is.** `EvaluateSnapshotRestore` reads the restoring session's
+runtime (`RestoreFloor.SessionRuntime`, from `sessions.agent_runtime`) and, before every other arm,
+compares it with the runtime the snapshot was minted under (`SnapshotProvenance.RuntimeName`), each
+read as a gen's stated runtime is read (§45.3): one that names none is OpenCode, the runtime every
+agent ran before it named its runtime. When they differ the snapshot is incompatible, reason
+`runtime_other`, whatever its protocol and version, and refused as any incompatible snapshot is:
+the sandbox spawns fresh, the snapshot and its provenance are cleared, the one `continuity` warning
+names the runtime the snapshot was taken under and the session's, the session's conversation id is
+forgotten (the snapshot's conversation is one the session's runtime could not resume), and the new
+gen is marked a fresh lineage, so its first turn carries §35.5's recap. A pi agent restored onto an
+OpenCode snapshot's filesystem would run with OpenCode's leftovers in its workspace and home. A
+snapshot that records no runtime is therefore refused to a pi session and decided as before for an
+OpenCode one, so every snapshot taken before migration 000189 stays restorable for the OpenCode
+sessions it belongs to until OpenCode's removal. Step 255's refresh, where a provider declares it,
+will turn this refusal into a refresh; until then it is a refusal everywhere.
 
 ### 35.6 One stored row per distinct frame of a text part
 §6.1 pins the `token` event as cumulative text keyed by `messageId`. This section was written on

@@ -1555,11 +1555,12 @@ func (a *Actor) tryPlanSpawn(
 	}
 
 	// Technical plan §35.5b: a restore that is still a restore is decided
-	// on what the snapshot holds, as the agent that minted it reported it.
-	// Compatible and unknown restore; incompatible spawns fresh, and the
-	// Spawn arm writes the warning and clears the snapshot.
+	// on what the snapshot holds, as the agent that minted it reported it,
+	// the runtime it was minted under included, which must be the
+	// session's. Compatible and unknown restore; incompatible spawns fresh,
+	// and the Spawn arm writes the warning and clears the snapshot.
 	if action.Kind == sandbox.SpawnActionRestore {
-		restoreDecision, refusal = evaluateSnapshotRestore(sandboxRow, action.SnapshotImageID)
+		restoreDecision, refusal = evaluateSnapshotRestore(sandboxRow, action.SnapshotImageID, sessionAgentRuntime(sessionRow))
 		if refusal != nil {
 			action = sandbox.SpawnAction{Kind: sandbox.SpawnActionSpawn}
 		}
