@@ -3,12 +3,13 @@ package services
 import (
 	"errors"
 	"fmt"
-	"os"
+	"io/fs"
 	"path/filepath"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/narvidev/narvi/internal/domain/servicemanifest"
+	"github.com/narvidev/narvi/internal/sandboxagent/nofollow"
 )
 
 // manifestRelPath is where a services.yml lives within a repo, relative to
@@ -16,43 +17,41 @@ import (
 // repo").
 const manifestRelPath = ".narvi/services.yml"
 
-// Locate reports the path to <repoDir>/.narvi/services.yml and whether it
-// exists. A genuine stat error other than "does not exist" (e.g.
-// permission denied) is a real error, propagated as-is -- mirroring
-// internal/sandboxagent/boot/hooks.go's own hookScriptPresent, which draws
-// exactly this same distinction for setup.sh/start.sh.
-func Locate(repoDir string) (path string, found bool, err error) {
-	path = filepath.Join(repoDir, filepath.FromSlash(manifestRelPath))
-
-	_, statErr := os.Stat(path)
-	if statErr == nil {
-		return path, true, nil
-	}
-	if errors.Is(statErr, os.ErrNotExist) {
-		return path, false, nil
-	}
-	return path, false, statErr
-}
-
-// Load reads the manifest at path, unmarshals its YAML into a
-// servicemanifest.RawManifest (this package owns that impure step -- the
-// domain package itself never touches YAML, see
+// Read reads <workspaceDir>/<repoName>/.narvi/services.yml, unmarshals its
+// YAML into a servicemanifest.RawManifest (this package owns that impure
+// step -- the domain package itself never touches YAML, see
 // internal/domain/servicemanifest's own doc.go), and validates the result
 // via servicemanifest.Validate.
-func Load(path string) (servicemanifest.Manifest, error) {
-	data, err := os.ReadFile(path)
+//
+// found is false, with no error, when there is no manifest: the
+// repository, its .narvi directory or the file does not exist -- the
+// routine case of a repo that keeps to the setup.sh/start.sh contract.
+// Any other failure is a real error, propagated: an entry that cannot be
+// read, one that is not a regular file (a link, at the file or at a
+// directory on the way, a FIFO, a directory), malformed YAML, or a
+// manifest servicemanifest.Validate refuses. The file is read without
+// following a link anywhere below workspaceDir (nofollow.ReadFile). found
+// is false whenever err is not nil.
+func Read(workspaceDir, repoName string) (manifest servicemanifest.Manifest, found bool, err error) {
+	rel := filepath.Join(repoName, filepath.FromSlash(manifestRelPath))
+	path := filepath.Join(workspaceDir, rel)
+
+	data, err := nofollow.ReadFile(workspaceDir, rel)
+	if errors.Is(err, fs.ErrNotExist) {
+		return servicemanifest.Manifest{}, false, nil
+	}
 	if err != nil {
-		return servicemanifest.Manifest{}, fmt.Errorf("services: read %s: %w", path, err)
+		return servicemanifest.Manifest{}, false, fmt.Errorf("services: read %s: %w", path, err)
 	}
 
 	var raw servicemanifest.RawManifest
 	if err := yaml.Unmarshal(data, &raw); err != nil {
-		return servicemanifest.Manifest{}, fmt.Errorf("services: parse yaml %s: %w", path, err)
+		return servicemanifest.Manifest{}, false, fmt.Errorf("services: parse yaml %s: %w", path, err)
 	}
 
-	manifest, err := servicemanifest.Validate(raw)
+	manifest, err = servicemanifest.Validate(raw)
 	if err != nil {
-		return servicemanifest.Manifest{}, fmt.Errorf("services: validate %s: %w", path, err)
+		return servicemanifest.Manifest{}, false, fmt.Errorf("services: validate %s: %w", path, err)
 	}
-	return manifest, nil
+	return manifest, true, nil
 }

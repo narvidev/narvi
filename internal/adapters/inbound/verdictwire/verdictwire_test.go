@@ -56,6 +56,10 @@ const fullBody = `{
 		{"severity": "high", "filePath": "a/b.go", "line": 12, "description": "x", "suggestedFix": "diff", "source": "primary"},
 		{"severity": "low", "filePath": "c.go", "description": "y", "sentinelKind": "coverage", "source": "counter_review"},
 		{"severity": "medium", "filePath": "d.go", "line": 0, "description": "z"}
+	],
+	"findingOutcomes": [
+		{"id": "0123456789ab", "outcome": "fixed"},
+		{"id": "NOT-AN-ID", "outcome": "still_present"}
 	]
 }`
 
@@ -148,7 +152,24 @@ func TestToVerdictInput(t *testing.T) {
 					{Severity: review.RiskLevelLow, FilePath: "c.go", Description: "y", SentinelKind: &coverage, Source: reviewpost.FindingSourceCounterReview},
 					{Severity: review.RiskLevelMedium, FilePath: "d.go", Line: ptr(0), Description: "z"},
 				},
+				// Forwarded as posted; validation refuses the second.
+				FindingOutcomes: []reviewpost.FindingOutcome{
+					{ID: "0123456789ab", Outcome: reviewpost.OutcomeFixed},
+					{ID: "NOT-AN-ID", Outcome: "still_present"},
+				},
 			},
+		},
+		{
+			name:  "findingOutcomes null",
+			body:  strings.Replace(happyBody, `"factCheck": "done"`, `"findingOutcomes": null, "factCheck": "done"`, 1),
+			facts: verdictwire.ServerFacts{ReviewDepth: reviewtriage.DepthLight, SourceInstructed: true},
+			want:  happyInput(verdictwire.ServerFacts{ReviewDepth: reviewtriage.DepthLight, SourceInstructed: true}),
+		},
+		{
+			name:  "findingOutcomes empty",
+			body:  strings.Replace(happyBody, `"factCheck": "done"`, `"findingOutcomes": [], "factCheck": "done"`, 1),
+			facts: verdictwire.ServerFacts{ReviewDepth: reviewtriage.DepthLight, SourceInstructed: true},
+			want:  happyInput(verdictwire.ServerFacts{ReviewDepth: reviewtriage.DepthLight, SourceInstructed: true}),
 		},
 	}
 	for _, tc := range tests {
@@ -191,6 +212,11 @@ func TestDecode_RefusesWhatTheEndpointRefusesAtDecode(t *testing.T) {
 		{name: "negative filesChanged", body: `{"riskLevel":"low","premise":"ok","blastRadius":[],"filesChanged":-1,"testsCoverage":"adequate","docsDrift":"none","proposedShippable":"auto","summary":"x",` + digest + `,"factCheck":"done","factCheckKilled":0}`, decodeRefuses: true},
 		{name: "whitespace-only digest summary decodes, validation refuses", body: `{"riskLevel":"low",` + base + `,"summary":"x","digest":{"summary":"   ","descriptionAdequacy":"ok","adequacyExplanation":"x"},"factCheck":"done","factCheckKilled":0}`, validateErr: reviewpost.ErrEmptyDigestSummary},
 		{name: "valid", body: `{"riskLevel":"low",` + base + `,"summary":"x",` + digest + `,"factCheck":"done","factCheckKilled":0}`},
+		{name: "a finding outcome with no id", body: `{"riskLevel":"low",` + base + `,"summary":"x",` + digest + `,"factCheck":"done","factCheckKilled":0,"findingOutcomes":[{"outcome":"fixed"}]}`, decodeRefuses: true},
+		{name: "a finding outcome carrying an identity hash decodes, the hash dropped", body: `{"riskLevel":"low",` + base + `,"summary":"x",` + digest + `,"factCheck":"done","factCheckKilled":0,"findingOutcomes":[{"id":"0123456789ab","outcome":"fixed","identityHash":"x"}]}`},
+		{name: "a malformed finding outcome id decodes, validation refuses", body: `{"riskLevel":"low",` + base + `,"summary":"x",` + digest + `,"factCheck":"done","factCheckKilled":0,"findingOutcomes":[{"id":"0123","outcome":"fixed"}]}`, validateErr: reviewpost.ErrInvalidFindingOutcomeID},
+		{name: "an unknown finding outcome decodes, validation refuses", body: `{"riskLevel":"low",` + base + `,"summary":"x",` + digest + `,"factCheck":"done","factCheckKilled":0,"findingOutcomes":[{"id":"0123456789ab","outcome":"gone"}]}`, validateErr: reviewpost.ErrInvalidFindingOutcome},
+		{name: "a valid finding outcome", body: `{"riskLevel":"low",` + base + `,"summary":"x",` + digest + `,"factCheck":"done","factCheckKilled":0,"findingOutcomes":[{"id":"0123456789ab","outcome":"fixed"}]}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

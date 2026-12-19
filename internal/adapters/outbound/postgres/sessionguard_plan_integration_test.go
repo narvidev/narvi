@@ -22,19 +22,20 @@ import (
 
 // guardPlanLatestVersion is the migration the session guard's plan test
 // migrates to: the latest whose columns, tables or indexes the statements
-// it measures depend on -- the model router's columns of turns
-// (sessionRoutingMigration), the latest columns of turns, which
-// ListTurnsForSession's whole turn rows name, which come after the guard's
-// read of the session's no-progress window from
-// sessions.progress_observed_at (sessionProgressObservedMigration), which
-// comes after its read of unpriced steps through
-// turn_step_costs_unpriced_session_idx (unpricedStepsIndexMigration),
-// which comes after turns.unpriced_steps (turnUnpricedStepsMigration), and
-// after workflow_advance_holds, which GetSessionActivityFacts reads, and
-// the review checkout's columns (reviewCheckoutGenMigration) -- which is
-// past the one that builds turns_session_dispatched_idx
-// (sessionDispatchedMigration), so the test takes that index away and
-// builds it again itself. A migration that adds a column to turns moves it.
+// it measures depend on -- the guard's read of the session's no-progress
+// window from sessions.progress_observed_at
+// (sessionProgressObservedMigration), which comes after its read of
+// unpriced steps through turn_step_costs_unpriced_session_idx
+// (unpricedStepsIndexMigration), which comes after turns.unpriced_steps
+// (turnUnpricedStepsMigration), and after workflow_advance_holds, which
+// GetSessionActivityFacts reads, and the review checkout's columns
+// (reviewCheckoutGenMigration) -- and set to the latest columns of turns,
+// the model router's (sessionRoutingMigration), after
+// turns.review_given_findings (findingOutcomesMigration), which
+// ListTurnsForSession's whole turn rows name; all of them past the one that
+// builds turns_session_dispatched_idx (sessionDispatchedMigration), so the
+// test takes that index away and builds it again itself. A migration that
+// adds a column to turns moves it.
 const guardPlanLatestVersion = sessionRoutingMigration
 
 // guardReadFixedBuffers and guardReadBuffersPerTurn bound what the session
@@ -532,7 +533,7 @@ func TestSessionGuardFacts_ReadsTheSessionsOwnTurns(t *testing.T) {
 				return err
 			},
 			args: func(p guardPlanProbe) string {
-				return fmt.Sprintf("'%s'::uuid, 'pending', NULL, NULL, false, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, false, NULL, NULL, NULL, NULL, NULL", p.sessionID.String())
+				return fmt.Sprintf("'%s'::uuid, 'pending', NULL, NULL, false, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, false, NULL, NULL, NULL, NULL, NULL, NULL", p.sessionID.String())
 			},
 		},
 		{

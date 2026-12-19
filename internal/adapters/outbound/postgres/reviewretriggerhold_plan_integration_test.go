@@ -28,7 +28,8 @@ import (
 // after workflow_advance_holds, which GetSessionActivityFacts reads, and
 // the review checkout's columns (reviewCheckoutGenMigration) -- and set to
 // the latest migration of turns (sessionRoutingMigration, the model
-// router's record), which is past the latest of sandboxes
+// router's record, after turns.review_given_findings in
+// findingOutcomesMigration), which is past the latest of sandboxes
 // (sandboxCounterReviewPinMigration), so a statement that returns a whole
 // turn row, as ListTurnsForSession does, or comes to return a whole sandbox
 // row, names only columns that exist. A migration that adds a column to

@@ -665,6 +665,21 @@ func PostReviewVerdict(
 			return
 		}
 
+		// §22.1.2's amendment: the outcomes this verdict states, resolved
+		// against the set of findings the attributed turn was given in its
+		// already-answered block (turns.review_given_findings, the reminded
+		// turn's for a reminder, NULL on a turn inserted before the record).
+		// They are only recorded, in the verdict's history below: no status,
+		// standing, class, count or comment reads them. An outcome naming no
+		// finding the turn was given, or two, is ignored, logged here with
+		// its id, and recorded nowhere.
+		matchedOutcomes, ignoredOutcomes := reviewpost.MatchOutcomes(input.FindingOutcomes, attributed.ReviewGivenFindings)
+		if len(ignoredOutcomes) > 0 {
+			logger.Warn("httpapi: review-verdict: ignoring finding outcomes that name no finding the verdict's turn was given, or more than one; they are recorded nowhere",
+				"ignored", len(ignoredOutcomes), "ignored_ids", ignoredOutcomes,
+				"repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
+		}
+
 		// Technical plan §45.2, §26.4: what the posting gen was told of its
 		// counter-reviewer, recorded with that gen when it was configured
 		// (sessionactor's spawn, migrations/000195), read from the sandbox
@@ -1035,9 +1050,11 @@ func PostReviewVerdict(
 		// right after it, in this transaction, the verdict's finding
 		// history: one row per finding it reported and per stored finding
 		// it counted without restating, from the view and the stored rows
-		// the class was just computed from. Both only record: nothing in
-		// this request reads them, and a verdict that gets no row (no head)
-		// writes no history.
+		// the class was just computed from, each with the outcome the
+		// verdict stated for it, and one answered row per other finding the
+		// turn was given that it stated an outcome for (§22.1.2's
+		// amendment). Both only record: nothing in this request reads them,
+		// and a verdict that gets no row (no head) writes no history.
 		if verdictHeadSHA == "" {
 			logger.Warn("httpapi: review-verdict: no review head sha on record, skipping review_verdicts insert", "repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
 		} else {
@@ -1049,7 +1066,7 @@ func PostReviewVerdict(
 				writeError(w, http.StatusInternalServerError, "internal error")
 				return
 			}
-			if historyErr := appreviewverdict.InsertVerdictFindings(ctx, reviewVerdicts.WithTx(tx), record.ID, reviewpost.VerdictFindings(findingsView, storedFindings, firstPublished)); historyErr != nil {
+			if historyErr := appreviewverdict.InsertVerdictFindings(ctx, reviewVerdicts.WithTx(tx), record.ID, reviewpost.VerdictFindings(findingsView, storedFindings, firstPublished, matchedOutcomes)); historyErr != nil {
 				logger.Error("httpapi: review-verdict: insert the verdict's finding history failed", "error", historyErr)
 				writeError(w, http.StatusInternalServerError, "internal error")
 				return

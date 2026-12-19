@@ -47,6 +47,26 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   `SessionRoutingDecision.source` join `openEnums`, so a later value is a
   MINOR change.
 
+## [1.60.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §22.1.2, §21.5): `PostReviewVerdictRequest.findingOutcomes`,
+  optional array of `PostedFindingOutcome` or null: what a review states,
+  after checking at its head, about findings its turn's already-answered
+  block listed, one entry per finding it found fixed. Refused (400) only when
+  malformed: an id that is not 12 lowercase hexadecimal characters, an
+  outcome other than `fixed`, an id named twice, more than 200 entries;
+  never refused for being absent. Each id is matched against the identities
+  the turn was given and an id naming none of them, or two, is ignored and
+  logged. A matched outcome is recorded in the verdict's finding history;
+  nothing that decides reads it. A request property added, not required:
+  MINOR (row 2).
+- Added: `PostedFindingOutcome` (`id`, `outcome`, both required), one entry
+  of that list; `outcome` is an unconstrained string whose closed list
+  (`fixed`) the server enforces, so a later value is MINOR. A definition
+  added: MINOR (row 32).
+
 ## [1.59.0]
 
 ### rest/v1/dtos.schema.json
