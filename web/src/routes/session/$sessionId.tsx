@@ -57,7 +57,7 @@ import { SessionRail } from '../../session/SessionRail'
 import { deriveSessionRights, reviewSessionKnowledge, whoMayLine } from '../../session/sessionRights'
 import { SessionSidebar } from '../../session/SessionSidebar'
 import { headerChip, isStillBooting } from '../../session/sessionStatus'
-import { derivePanel, lastProgressEvent, timelineAnchor, type LogOpenTurn } from '../../session/statePanelModel'
+import { derivePanel, HISTORY_NOT_READ_IN_FULL, lastProgressEvent, timelineAnchor, type LogOpenTurn } from '../../session/statePanelModel'
 import { StatePanelView, StopSessionControl } from '../../session/StatePanel'
 import { ReadingSwitch, SessionSummary } from '../../session/SessionSummary'
 import { buildSummary, mayBeOfferedReview, replyFromLog, reviewAsksForAPerson, stepCosts } from '../../session/summaryModel'
@@ -168,6 +168,11 @@ function SessionWorkspaceOf({ sessionId, railUnderDetails }: { sessionId: string
   const [loadedFor, setLoadedFor] = useState<string | null>(null)
   if (stream.syncState === 'complete' && loadedFor !== sessionId) setLoadedFor(sessionId)
   const historyLoaded = loadedFor === sessionId || stream.syncState === 'complete'
+  // The history's read stopped short of its end on an open socket (the
+  // stream's 'failed'), before it was ever read to its end: the panel and
+  // the Summary say so rather than that it is loading, and conclude nothing
+  // from the log; the next live event, or a reconnect, reads on.
+  const historyFailed = !historyLoaded && stream.syncState === 'failed'
   const endedTurns = model.turns.reduce((n, t) => (t.outcome !== null ? n + 1 : n), 0)
   const reads = useSessionReads(sessionId, endedTurns, historyLoaded)
   const activity = reads.status.state === 'answered' ? reads.status.activity : null
@@ -225,6 +230,7 @@ function SessionWorkspaceOf({ sessionId, railUnderDetails }: { sessionId: string
   const actions = usePanelActions(sessionId)
   const panel = derivePanel({
     historyLoaded,
+    historyFailed,
     eventCount: stream.events.length,
     status: reads.status,
     result: reads.result,
@@ -320,12 +326,14 @@ function SessionWorkspaceOf({ sessionId, railUnderDetails }: { sessionId: string
   const backToSummary = anchored === null ? null : (): void => goBack(backStep(anchored, fromLine.current))
   // A reading lands on its anchored event, or gives the focus back to a
   // line, once the view above it has its first answered state: the history
-  // read to its end, the status and the result reads past pending. The
-  // state panel then has the height of a known state, and the end of the
-  // loading no longer moves the reader. Latched for this session's view: a
-  // read made again later lands nothing anew.
+  // read to its end, or its read stopped short of it (the reading then
+  // lands on what was read, the banner saying the rest could not be), the
+  // status and the result reads past pending. The state panel then has the
+  // height of a known state, and the end of the loading no longer moves the
+  // reader. Latched for this session's view: a read made again later lands
+  // nothing anew.
   const [settled, setSettled] = useState(false)
-  if (!settled && historyLoaded && reads.status.state !== 'pending' && reads.result.state !== 'pending') setSettled(true)
+  if (!settled && (historyLoaded || historyFailed) && reads.status.state !== 'pending' && reads.result.state !== 'pending') setSettled(true)
 
   // Whether a pull request offered for review is in the reader's queue is
   // the decision inbox's to say: read only when one is offered, to a role
@@ -341,6 +349,7 @@ function SessionWorkspaceOf({ sessionId, railUnderDetails }: { sessionId: string
   const newestTurn = model.turns[model.turns.length - 1]
   const summary = buildSummary({
     historyLoaded,
+    historyFailed,
     model,
     turnsRead,
     status: reads.status,
@@ -429,6 +438,11 @@ function SessionWorkspaceOf({ sessionId, railUnderDetails }: { sessionId: string
                     Syncing session history…
                   </div>
                 )}
+                {stream.syncState === 'failed' && (
+                  <div className="sync-banner" role="status">
+                    {HISTORY_NOT_READ_IN_FULL}
+                  </div>
+                )}
                 {(stream.connectionStatus === 'reconnecting' || stream.connectionStatus === 'closed') && (
                   <div className="sync-banner sync-banner-warn" role="status">
                     {stream.connectionStatus === 'reconnecting' ? 'Reconnecting…' : 'Disconnected — reconnecting shortly.'}
@@ -457,6 +471,7 @@ function SessionWorkspaceOf({ sessionId, railUnderDetails }: { sessionId: string
                 focusAnchor={search.event ?? null}
                 landReady={settled}
                 historyLoaded={historyLoaded}
+                historyFailed={historyFailed}
                 notices={model.errors}
                 onOpenEvent={openEvent}
                 onOpenTimeline={() => void navigate({ search: { reading: 'timeline' }, resetScroll: false })}
@@ -469,7 +484,7 @@ function SessionWorkspaceOf({ sessionId, railUnderDetails }: { sessionId: string
               hasOpenTurn={hasOpenTurn}
               mayPrompt={rights.prompt}
               mayNotWrite={rights.prompt ? null : whoMayLine('write', reader, creatorName, rights, false)}
-              historyLoading={!historyLoaded}
+              historyLoading={!historyLoaded && !historyFailed}
               lockLine={lockLine}
             />
           </>

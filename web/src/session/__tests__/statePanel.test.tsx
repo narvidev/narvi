@@ -80,6 +80,23 @@ describe('the panel in each state (decision 67)', () => {
     expect(model.actions).toEqual([])
   })
 
+  // MUTATION TEST: drop derivePanel's history_failed branch and re-run --
+  // a history whose read stopped short says it is still loading.
+  it('a history whose read stopped short of its end: says so, counts the events read, concludes nothing', () => {
+    const model = derivePanel({ ...panelInput(running), historyLoaded: false, historyFailed: true })
+    expect(model.key).toBe('history_failed')
+    const t = text(model)
+    expect(t).toContain('History not read in full')
+    expect(t).toContain("The session's history could not be read in full")
+    expect(t).toContain('412 events read')
+    expect(t).toContain('Nothing is concluded until the history is complete.')
+    expect(t).not.toContain('Loading history')
+    expect(model.tone).toBe('neutral')
+    expect(model.actions).toEqual([])
+    // Read to its end once, the history stays loaded: a later pass that stops short changes nothing here.
+    expect(derivePanel({ ...panelInput(running), historyFailed: true }).key).toBe('live')
+  })
+
   it('a failed status read said as such, never finished, with Read again', () => {
     const model = derivePanel(panelInput({ state: 'failed', failedAt: NOW }))
     expect(model.key).toBe('status_failed')
@@ -93,6 +110,7 @@ describe('the panel in each state (decision 67)', () => {
 
   it('a failed status read is said as such even while the history loads', () => {
     expect(derivePanel({ ...panelInput({ state: 'failed', failedAt: NOW }), historyLoaded: false }).key).toBe('status_failed')
+    expect(derivePanel({ ...panelInput({ state: 'failed', failedAt: NOW }), historyLoaded: false, historyFailed: true }).key).toBe('status_failed')
   })
 
   it('a status read not answered yet concludes nothing', () => {

@@ -2,8 +2,8 @@
 // mockups decisions 67 and 68), as a pure model: what happened,
 // what happens next, who may act and the actions, for each
 // SessionActivity.activity, each awaiting.kind and each lastRun.outcome,
-// while the history loads, while the status read has not answered, and when
-// it failed. The state is read, never inferred: it comes from GET
+// while the history loads, when its read stopped short of its end, while the
+// status read has not answered, and when it failed. The state is read, never inferred: it comes from GET
 // /api/sessions/{sessionID}/status (SessionActivity) and GET
 // /api/sessions/{sessionID}/result (SessionOutcome). The event log only
 // names what the state already says -- the open turn's calls, the call
@@ -24,6 +24,9 @@ import { RESUME_EXPLANATION } from './resume'
  * docs/DECISIONS.md, open to the owner's revision).
  */
 export const NO_RECENT_EVENT_MS = 60_000
+
+/** What the panel, the Summary and the sync banner say when the history's read stopped short of its end, in the words of the view's other failed reads. */
+export const HISTORY_NOT_READ_IN_FULL = "The session's history could not be read in full"
 
 
 export type PanelTone = 'live' | 'ok' | 'warn' | 'crit' | 'neutral'
@@ -57,6 +60,7 @@ export interface PanelAction {
 /** Which of the panel's states the model is: what the tests name. */
 export type PanelStateKey =
   | 'history_loading'
+  | 'history_failed'
   | 'status_failed'
   | 'status_pending'
   | 'idle'
@@ -102,6 +106,8 @@ export interface LogOpenTurn {
 export interface PanelInput {
   /** True once the history has been read to its end at least once (the stream's first complete sync). */
   historyLoaded: boolean
+  /** True when the history, never read to its end yet, stopped being read short of it (the stream's 'failed'): what the log holds is all there is until a live event or a reconnect reads on. */
+  historyFailed: boolean
   eventCount: number
   status: { state: 'pending' } | { state: 'failed'; failedAt: number } | { state: 'answered'; activity: SessionActivity }
   result: { state: 'pending' } | { state: 'failed' } | { state: 'answered'; outcome: SessionOutcome }
@@ -257,9 +263,9 @@ function action(kind: PanelActionKind, label: string, filled = false, href?: str
 
 /**
  * derivePanel is the panel for one moment. Precedence: a failed status read
- * first (it is actionable, Read again), then a history still loading (the
- * panel concludes nothing), then a status read not answered yet, then the
- * activity the read answered.
+ * first (it is actionable, Read again), then a history not read to its end,
+ * still loading or read short of it (the panel concludes nothing), then a
+ * status read not answered yet, then the activity the read answered.
  */
 export function derivePanel(input: PanelInput): PanelModel {
   const { status, rights, reader, creatorName } = input
@@ -275,6 +281,19 @@ export function derivePanel(input: PanelInput): PanelModel {
       next: ['Nothing here says it finished: the history below is what has loaded.'],
       who: null,
       actions: [action('read_again', 'Read again')],
+    }
+  }
+  if (!input.historyLoaded && input.historyFailed) {
+    return {
+      key: 'history_failed',
+      tone: 'neutral',
+      mark: '?',
+      overline: 'History not read in full',
+      fact: [HISTORY_NOT_READ_IN_FULL],
+      when: [{ nw: `${input.eventCount} event${input.eventCount === 1 ? '' : 's'}` }, ' read'],
+      next: ['Nothing is concluded until the history is complete.'],
+      who: null,
+      actions: [],
     }
   }
   if (!input.historyLoaded) {

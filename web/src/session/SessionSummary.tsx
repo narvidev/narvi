@@ -14,7 +14,7 @@ import { browserDocument, useLandOnce, type FocusDocument } from './anchorFocus'
 import { formatUsd } from './money'
 import type { Reading } from './readingState'
 import { PanelActionButton, type PanelTargets } from './StatePanel'
-import type { Seg } from './statePanelModel'
+import { HISTORY_NOT_READ_IN_FULL, type Seg } from './statePanelModel'
 import { firstSentence, hoursMinutes, summaryLineId, type ForYouItem, type SummaryModel, type SummaryRow, type SummaryStep, type SummaryTurn } from './summaryModel'
 import type { TimelineNotice } from './timelineModel'
 import { isSafeHref } from './urlSafety'
@@ -304,6 +304,8 @@ export interface SessionSummaryProps {
   landReady?: boolean
   /** False until the history has been read to its end once: no turn is said missing before. */
   historyLoaded: boolean
+  /** True when the history, never read to its end yet, stopped being read short of it: said where the Summary would say it is reading it. */
+  historyFailed?: boolean
   /** The errors the log reports (timelineModel.ts), shown above the turns as the Timeline shows them. */
   notices: readonly TimelineNotice[]
   onOpenEvent: (anchor: string) => void
@@ -313,7 +315,7 @@ export interface SessionSummaryProps {
 }
 
 /** SessionSummary is the Summary reading: For you, Results and Cost, the queued turns, then the turns latest first, the last one open. */
-export function SessionSummary({ model, run, focusAnchor, landReady = true, historyLoaded, notices, onOpenEvent, onOpenTimeline, focusDocument = browserDocument }: SessionSummaryProps) {
+export function SessionSummary({ model, run, focusAnchor, landReady = true, historyLoaded, historyFailed = false, notices, onOpenEvent, onOpenTimeline, focusDocument = browserDocument }: SessionSummaryProps) {
   useLandOnce(focusAnchor === null || !landReady ? null : summaryLineId(focusAnchor), focusDocument)
   return (
     <div className="r-sum" aria-label="Summary">
@@ -365,7 +367,7 @@ export function SessionSummary({ model, run, focusAnchor, landReady = true, hist
       {model.turns.map((turn) => (
         <TurnCard key={turn.key} turn={turn} focusAnchor={focusAnchor} onOpenEvent={onOpenEvent} />
       ))}
-      {model.turns.length === 0 && model.queued.length === 0 && <p className="fl">{historyLoaded ? 'No turn has run yet.' : "Reading the session's history…"}</p>}
+      {model.turns.length === 0 && model.queued.length === 0 && <p className="fl">{historyLoaded ? 'No turn has run yet.' : historyFailed ? HISTORY_NOT_READ_IN_FULL : "Reading the session's history…"}</p>}
 
       {model.hiddenTurns > 0 && (
         <p className="fl">

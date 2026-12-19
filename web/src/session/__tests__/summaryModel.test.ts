@@ -326,6 +326,18 @@ describe('while the history loads, the Summary concludes nothing from the log', 
     expect(segText(loading.cost)).toBe("Reading the session's history…")
     expect(summaryOf(log).turns).toHaveLength(2)
   })
+
+  // MUTATION TEST: say the cost as reading whether or not the history's read
+  // failed (drop historyFailed from costOf) and re-run -- the Summary says
+  // it is reading a history nothing reads.
+  it('says the history could not be read in full once its read stopped short, still drawing no turn and no spend', () => {
+    const log = new SessionLog()
+    log.turn([{ text: 'One.', usd: 0.5 }])
+    log.turn([{ text: 'Two, its end never read.', usd: 0.25 }], { open: true })
+    const failed = summaryOf(log, { historyLoaded: false, historyFailed: true })
+    expect(failed.turns).toEqual([])
+    expect(segText(failed.cost)).toBe("The session's history could not be read in full")
+  })
 })
 
 describe('For you concludes nothing before the status, the result and the reader are read', () => {
@@ -360,6 +372,18 @@ describe('For you concludes nothing before the status, the result and the reader
 
   it('lists nothing and names nothing unread only once all three answered', () => {
     expect(summaryOf(log, { status: finished, result: { state: 'answered', outcome: outcome() }, reader: READERS.creator, readerRead: 'answered' }).forYou).toEqual({ state: 'answered', items: [], unread: [] })
+  })
+
+  // MUTATION TEST: drop the history from forYouOf's unread and re-run --
+  // For you says nothing waits, concluded from a log never read to its end.
+  it('names the history as not read once its read stopped short, never saying nothing waits', () => {
+    const failed = derivePanel(panelInput(finished, { extra: { historyLoaded: false, historyFailed: true } }))
+    expect(failed.key).toBe('history_failed')
+    expect(summaryOf(log, { status: finished, result: { state: 'answered', outcome: outcome() }, reader: READERS.creator, panel: failed, historyLoaded: false, historyFailed: true }).forYou).toEqual({
+      state: 'answered',
+      items: [],
+      unread: ["the session's history"],
+    })
   })
 
   // MUTATION TEST: drop history_loading from forYouOf's guard and re-run --
