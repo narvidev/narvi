@@ -86,16 +86,18 @@ func TestTwoUID_AnImageBuildCleansWhatItsSetupLeft(t *testing.T) {
 	}
 
 	repoDir := filepath.Join(workspaceDir, "app")
+	// Ownership first: the test's own git below runs as root, and a status
+	// may refresh the index.
+	if owned := gitdirtest.RootOwned(t, repoDir); len(owned) != 0 {
+		t.Errorf("root owns %v in the repository the image would snapshot", owned)
+	}
 	if _, err := os.Lstat(filepath.Join(repoDir, "node_modules")); err == nil {
 		t.Errorf("node_modules, setup.sh's output, survived the image build's clean")
 	}
 	if data, err := os.ReadFile(filepath.Join(repoDir, "README.md")); err != nil || string(data) != "committed\n" {
 		t.Errorf("README.md = %q (%v) after the clean, want the committed content", data, err)
 	}
-	if status := strings.TrimSpace(mustRunGit(t, repoDir, "-c", "safe.directory=*", "status", "--porcelain")); status != "" {
+	if status := strings.TrimSpace(mustRunGit(t, repoDir, "--no-optional-locks", "-c", "safe.directory=*", "status", "--porcelain")); status != "" {
 		t.Errorf("git status after the image build = %q, want a clean tree", status)
-	}
-	if owned := gitdirtest.RootOwned(t, repoDir); len(owned) != 0 {
-		t.Errorf("root owns %v in the repository the image would snapshot", owned)
 	}
 }
