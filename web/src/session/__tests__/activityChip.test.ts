@@ -74,7 +74,7 @@ describe("deriveActivityChip -- decision 1's words, from the activity alone", ()
 })
 
 describe('headerChip -- no state claimed until the status read answers', () => {
-  // MUTATION TEST: return deriveStatusChip(session) when the read has not
+  // MUTATION TEST: return a chip from Session.status when the read has not
   // answered and re-run -- the pending and failed reads claim a state.
   it('says reading status until the read answers, and status not read when it failed', () => {
     expect(headerChip({ state: 'pending' })).toEqual(READING_STATUS_CHIP)
