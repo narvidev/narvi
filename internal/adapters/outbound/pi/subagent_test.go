@@ -412,7 +412,7 @@ func TestSubAgent_ModelRefusedFailsOnlyTheRequest(t *testing.T) {
 		}
 	}
 	answers := r.primary().dialogAnswers()
-	if len(answers) != 1 || answers[0].fields["value"] != `{"ok":false,"text":"`+failModel+`"}` {
+	if len(answers) != 1 || answers[0].fields["value"] != `{"ok":false,"text":"narvi_task: the sub-agent's model anthropic/claude-haiku-4-5 at effort `+piDefaultLevel(t, "anthropic/claude-haiku-4-5")+` was refused"}` {
 		t.Errorf("answers %+v", answers)
 	}
 	if subs := r.subs(); len(subs) != 1 || !subs[0].isStopped() {
