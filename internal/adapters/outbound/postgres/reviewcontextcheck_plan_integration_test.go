@@ -555,7 +555,7 @@ func TestReviewContextCheck_PlansReadTheSessionsOwnTurns(t *testing.T) {
 					_, err := narvipg.NewSessionStore(nil).WithTx(tx).ActivityFacts(ctx, p.sessionID, budget)
 					return err
 				},
-				args: func(p holdPlanProbe) string { return fmt.Sprintf("%d, %s", budget, uuidArg(p)) },
+				args: func(p holdPlanProbe) string { return fmt.Sprintf("%d, ARRAY[%s]", budget, uuidArg(p)) },
 			},
 			before: preparedStatement("GetSessionActivityFacts",
 				before159(t, facts, "GetSessionActivityFacts", map[string]int{
@@ -564,8 +564,8 @@ func TestReviewContextCheck_PlansReadTheSessionsOwnTurns(t *testing.T) {
 					"    COALESCE(reretrigger.dropped_head_sha, '')::text AS review_retrigger_dropped_head_sha,\n":                                                                                                                     1,
 					",\n    max(gps.auto_retrigger_dropped_at) AS dropped_at,\n    (array_agg(gps.auto_retrigger_dropped_head_sha ORDER BY gps.auto_retrigger_dropped_at DESC NULLS LAST, gps.pr_number DESC))[1] AS dropped_head_sha": 1,
 				}),
-				func(p holdPlanProbe) []any { return []any{budget, p.sessionID} },
-				func(p holdPlanProbe) string { return fmt.Sprintf("%d, %s", budget, uuidArg(p)) }),
+				func(p holdPlanProbe) []any { return []any{budget, []pgtype.UUID{p.sessionID}} },
+				func(p holdPlanProbe) string { return fmt.Sprintf("%d, ARRAY[%s]", budget, uuidArg(p)) }),
 		},
 		{
 			changed: holdPlanStatement{
