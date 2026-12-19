@@ -95,7 +95,7 @@ export function Composer({
   sessionRuntime: string
   sandboxStatus: string | null
   hasOpenTurn: boolean
-  /** True until the session's history has been read to its end. */
+  /** True while the session's history is being read, before it was read to its end once; false once its read stopped short of it. */
   historyLoading?: boolean
   /** Why Send is locked while hasOpenTurn, in the status line's words ("Turn 3 is open: Send unlocks when it ends"); null for a plain one. */
   lockLine?: string | null

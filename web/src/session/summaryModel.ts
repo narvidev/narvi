@@ -19,7 +19,7 @@ import { classifyStepCost } from './costRollup'
 import { formatUsd } from './money'
 import type { Reader, SessionRights } from './sessionRights'
 import type { StatusChip } from './sessionStatus'
-import { reviewChip, type PanelAction, type PanelModel, type Seg } from './statePanelModel'
+import { HISTORY_NOT_READ_IN_FULL, reviewChip, type PanelAction, type PanelModel, type Seg } from './statePanelModel'
 import { MAX_RENDERED_TURNS } from './timelineModel'
 import type { StepNode, TimelineModel, TurnNode } from './timelineModel'
 import { indexSessionTurns } from './turnRuntime'
@@ -133,6 +133,8 @@ export interface SummaryModel {
 export interface SummaryInput {
   /** True once the history has been read to its end: until then the log is partial, and the Summary concludes nothing from it, as the panel concludes nothing. */
   historyLoaded: boolean
+  /** True when the history, never read to its end yet, stopped being read short of it: the Summary says so where it would say it is reading it, and still concludes nothing from the log. */
+  historyFailed: boolean
   model: TimelineModel
   /** The turns read; undefined before it answers or when it failed. */
   turnsRead: ListSessionTurnsResponse | undefined
@@ -236,6 +238,7 @@ function forYouOf(input: SummaryInput): ForYouState {
   if (input.status.state === 'failed') unread.push("the session's state")
   if (input.result.state === 'failed') unread.push("the session's result")
   if (input.readerRead === 'failed') unread.push('who you are')
+  if (!input.historyLoaded && input.historyFailed) unread.push("the session's history")
   const known = input.readerRead === 'answered'
   const items = [
     ...(known && input.status.state === 'answered' ? panelItems(input.panel, input.rights) : []),
@@ -462,7 +465,7 @@ function resultsOf(input: SummaryInput, rows: readonly SessionTurn[], rowOf: (re
 }
 
 function costOf(input: SummaryInput, rankOf: (id: string) => number | null): Seg[] {
-  if (!input.historyLoaded) return ["Reading the session's history…"]
+  if (!input.historyLoaded) return [input.historyFailed ? HISTORY_NOT_READ_IN_FULL : "Reading the session's history…"]
   const out: Seg[] = input.sessionUsd === null ? [{ nw: 'cost not reported yet' }] : [{ nw: formatUsd(input.sessionUsd) }, ' this session']
   if (input.unpricedSteps > 0) out.push(' and ', { nw: `${input.unpricedSteps} step${input.unpricedSteps === 1 ? '' : 's'} unpriced` })
   const status = input.status
