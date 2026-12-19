@@ -302,3 +302,33 @@ func TestRenderAlreadyAnsweredFacts_PathVocabularyReconciliation(t *testing.T) {
 		})
 	}
 }
+
+// TestRenderAlreadyAnsweredFacts_StatesTheOutcomeRule pins the block's
+// rule (§22.1.2's amendment): at its head, before the delimited data, it
+// tells the reviewer to state "fixed" in findingOutcomes, by the id each
+// finding is listed with, only after checking at this head, to state
+// nothing for a finding still present, and to re-check one an earlier
+// review found fixed; every finding is listed with that id.
+func TestRenderAlreadyAnsweredFacts_StatesTheOutcomeRule(t *testing.T) {
+	hash := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	got := reviewpost.RenderAlreadyAnsweredFacts([]reviewpost.ReconciledFinding{
+		{IdentityHash: hash, FilePath: "a.go", Description: "x", Status: reviewpost.FindingStatusOpen},
+	}, nil, false)
+	head, _, ok := strings.Cut(got, "<already_answered_findings>")
+	if !ok {
+		t.Fatalf("no delimited block:\n%s", got)
+	}
+	for _, want := range []string{
+		`state it in your verdict's "findingOutcomes" with the finding's id as listed and the outcome "fixed"`,
+		`never state "fixed" for a finding you did not check at this head`,
+		"if the defect is still present, state nothing for it",
+		"A finding listed with status fixed was found fixed by an earlier review: check it again at this head, and if the defect is back, report it again as a finding.",
+	} {
+		if !strings.Contains(head, want) {
+			t.Errorf("the block's head does not say %q:\n%s", want, head)
+		}
+	}
+	if !strings.Contains(got, "id: "+hash[:reviewpost.FindingOutcomeIDLen]+")") {
+		t.Errorf("the finding is not listed by its %d-character id:\n%s", reviewpost.FindingOutcomeIDLen, got)
+	}
+}

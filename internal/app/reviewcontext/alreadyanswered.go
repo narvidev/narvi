@@ -77,20 +77,30 @@ type FindingsFetcher interface {
 // authoritative-or-absent, never partial). Every real caller already has
 // this value in hand at the SAME point it has changedPaths -- both come
 // from the SAME review.PreFetchedContext.
-func FetchAlreadyAnswered(ctx context.Context, logger *slog.Logger, fetcher FindingsFetcher, repoFullName string, prNumber int32, changedPaths []string, diffTruncated bool) string {
+//
+// given (§22.1.2's amendment) is the second result: the identity hashes of
+// the findings the block lists, in the block's order, never nil -- empty
+// when the block is empty (no fetcher, a failed read, no finding). Every
+// caller records it on the turn it inserts with this block in its prompt
+// (turns.review_given_findings), and the verdict endpoint matches the
+// outcomes that turn's verdict states against it: a structured record of
+// what the turn was given, never parsed back out of the prompt's text.
+func FetchAlreadyAnswered(ctx context.Context, logger *slog.Logger, fetcher FindingsFetcher, repoFullName string, prNumber int32, changedPaths []string, diffTruncated bool) (block string, given []string) {
 	if fetcher == nil {
-		return ""
+		return "", []string{}
 	}
 
 	rows, err := fetcher.ListOpenAndRebutted(ctx, repoFullName, prNumber)
 	if err != nil {
 		logger.Warn("reviewcontext: fetch already-answered findings failed, review turn will carry no reconciliation facts",
 			"error", err, "repo_full_name", repoFullName, "pr_number", prNumber)
-		return ""
+		return "", []string{}
 	}
 
 	findings := make([]reviewpost.ReconciledFinding, len(rows))
+	given = make([]string, len(rows))
 	for i, row := range rows {
+		given[i] = row.IdentityHash
 		var sentinelKind *reviewpost.SentinelKind
 		if row.SentinelKind != nil {
 			k := reviewpost.SentinelKind(*row.SentinelKind)
@@ -106,5 +116,5 @@ func FetchAlreadyAnswered(ctx context.Context, logger *slog.Logger, fetcher Find
 		}
 	}
 
-	return reviewpost.RenderAlreadyAnsweredFacts(findings, changedPaths, diffTruncated)
+	return reviewpost.RenderAlreadyAnsweredFacts(findings, changedPaths, diffTruncated), given
 }

@@ -27,14 +27,15 @@ import (
 // (sessionProgressObservedMigration), which comes after its read of
 // unpriced steps through turn_step_costs_unpriced_session_idx
 // (unpricedStepsIndexMigration), which comes after turns.unpriced_steps
-// (turnUnpricedStepsMigration), the latest
-// column of turns, which ListTurnsForSession's whole turn rows name, and
-// after workflow_advance_holds, which GetSessionActivityFacts reads, and
-// the review checkout's columns (reviewCheckoutGenMigration) -- which is
-// past the one that builds turns_session_dispatched_idx
-// (sessionDispatchedMigration), so the test takes that index away and
-// builds it again itself. A migration that adds a column to turns moves it.
-const guardPlanLatestVersion = sessionProgressObservedMigration
+// (turnUnpricedStepsMigration), and after workflow_advance_holds, which
+// GetSessionActivityFacts reads, and the review checkout's columns
+// (reviewCheckoutGenMigration) -- and set to the latest column of turns,
+// turns.review_given_findings (findingOutcomesMigration), which
+// ListTurnsForSession's whole turn rows name; all of them past the one that
+// builds turns_session_dispatched_idx (sessionDispatchedMigration), so the
+// test takes that index away and builds it again itself. A migration that
+// adds a column to turns moves it.
+const guardPlanLatestVersion = findingOutcomesMigration
 
 // guardReadFixedBuffers and guardReadBuffersPerTurn bound what the session
 // guard's read (GetSessionGuardFacts) reads: a fixed number of key and claim
@@ -531,7 +532,7 @@ func TestSessionGuardFacts_ReadsTheSessionsOwnTurns(t *testing.T) {
 				return err
 			},
 			args: func(p guardPlanProbe) string {
-				return fmt.Sprintf("'%s'::uuid, 'pending', NULL, NULL, false, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, false, NULL, NULL, NULL, NULL, NULL", p.sessionID.String())
+				return fmt.Sprintf("'%s'::uuid, 'pending', NULL, NULL, false, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, false, NULL, NULL, NULL, NULL, NULL, NULL", p.sessionID.String())
 			},
 		},
 		{
