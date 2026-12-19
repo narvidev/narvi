@@ -14310,6 +14310,19 @@ Words used in this section:
   compared on like sessions. What the picks would have cost reads "not measured" until Step 291
   records a turn's tokens.
 
+- **As shipped (the Step's third pull request):** `session_routing` and the turns' `router_*`
+  columns (migration `000214`); a session is considered at the first turn it dispatches, once that
+  turn passed the stop gate, the dispatch refusals and the session guard, inside the dispatch
+  evaluation's transaction under a savepoint, and no active version is tried before a person's
+  credential, so a session no version could route reads no credential; the rating is one request,
+  never retried, its schema naming no numeric bound; the decision's deadline runs from the
+  session's first dispatch (`ready_at`), and a rating that never answers is decided late by an
+  in-actor deadline, armed again by an actor taking the session over; with the trigger off, an
+  answer or a deadline in flight writes nothing; a candidate no credential resolves for is never
+  picked; a turn dispatched before its session's decision lands gets the pick written when it lands;
+  a calibration label's columns come with the readout. `Session.routing` and `SessionTurn.router`
+  serve the records (contracts 1.62.0).
+
 ### 50.7 What a person sees
 
 - Settings, Models, gains a model router card: the three-state trigger, with a reason and a

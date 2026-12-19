@@ -589,3 +589,15 @@ func (s *TurnStore) MarkPromptReconnectAnswered(ctx context.Context, id pgtype.U
 func (s *TurnStore) CountPricedSteps(ctx context.Context, turnID pgtype.UUID) (int32, error) {
 	return s.q.CountTurnPricedSteps(ctx, turnID)
 }
+
+// RecordRouter writes a turn's model router record (technical plan §50.6),
+// once: a turn that recorded one keeps it.
+func (s *TurnStore) RecordRouter(ctx context.Context, arg sqlcgen.RecordTurnRouterParams) error {
+	return s.q.RecordTurnRouter(ctx, arg)
+}
+
+// FillRouterPicks writes a session's pick onto its turns dispatched
+// before the decision landed and following it.
+func (s *TurnStore) FillRouterPicks(ctx context.Context, sessionID pgtype.UUID, pickModel, pickEffort *string) error {
+	return s.q.FillTurnRouterPicks(ctx, sqlcgen.FillTurnRouterPicksParams{SessionID: sessionID, PickModel: pickModel, PickEffort: pickEffort})
+}

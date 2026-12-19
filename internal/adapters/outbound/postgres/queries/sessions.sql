@@ -85,9 +85,24 @@ WHERE id = $1;
 -- users row in the same snapshot, by the foreign key. users.display_name is
 -- the only users column read: never the email, the role or the disabled
 -- flag.
-SELECT sqlc.embed(s), u.display_name AS creator_display_name
+--
+-- The model router's record of the session (technical plan §50.6,
+-- migrations/000214) comes in the same statement: NULL columns when the
+-- router never considered it.
+SELECT sqlc.embed(s), u.display_name AS creator_display_name,
+    r.mode AS routing_mode,
+    r.reason AS routing_reason,
+    r.level AS routing_level,
+    r.pick_model AS routing_pick_model,
+    r.pick_effort AS routing_pick_effort,
+    r.pick_source AS routing_pick_source,
+    r.calibrated_distribution AS routing_calibrated,
+    r.late AS routing_late,
+    v.version AS routing_parameters_version
 FROM sessions s
 LEFT JOIN users u ON u.id = s.created_by
+LEFT JOIN session_routing r ON r.session_id = s.id
+LEFT JOIN model_router_parameters v ON v.id = r.parameters_id
 WHERE s.id = $1;
 
 -- name: BumpActorEpoch :one

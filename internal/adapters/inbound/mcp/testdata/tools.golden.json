@@ -295,6 +295,35 @@
           ],
           "type": "object"
         },
+        "ModelRouterCalibration": {
+          "additionalProperties": false,
+          "description": "One calibration factor per level, each above 0 and at most 100 (technical plan §50.4).",
+          "properties": {
+            "L": {
+              "type": "number"
+            },
+            "M": {
+              "type": "number"
+            },
+            "S": {
+              "type": "number"
+            },
+            "XL": {
+              "type": "number"
+            },
+            "XS": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "XS",
+            "S",
+            "M",
+            "L",
+            "XL"
+          ],
+          "type": "object"
+        },
         "Session": {
           "additionalProperties": false,
           "description": "Mirrors the sessions table (migrations/000004_sessions.up.sql). status/failureReason/spawnSource enums match session_status/session_failure_reason/session_spawn_source exactly. repos/sandboxStatus (§12.2 item 1's own GET /api/sessions list endpoint) are two additions to a DTO that otherwise predates them. buildModelId/buildEffort (§12.2 item 3, the plan-mode UI) are a THIRD, read-only addition: sessions.build_model_id/build_effort (migrations/000034_plan_mode.up.sql, 000063_turn_session_effort.up.sql) were write-only via CreateSessionRequest before this -- set once at session-creation time (meaningful only when planMode was true) and never surfaced back on any GET response, which left the plan-mode view (§12.2 item 3's own \"plan-model vs build-model split visible in header\") with no way to ever read back what CreateSessionRequest.buildModelId/buildEffort had written. This is the exact same shape as createdBy/repos above: an addition to a DTO that predates it, sourced from a column that already existed. creator (§13.3) is a fourth addition, optional: the single read names who started the session, and the other responses leave the key out (see its own description). activity (§43.20) is a fifth, optional: the list carries each row's activity, and the other responses leave the key out (see its own description).",
@@ -379,6 +408,17 @@
                 "$ref": "#/$defs/AutomationReposElem"
               },
               "type": "array"
+            },
+            "routing": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionRoutingDecision"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "OPTIONAL (technical plan §50.3 to §50.6): what the model router decided for this session, carried by GET /api/sessions/{sessionID} and its MCP twin narvi_get_session alone, where the key is always present, null when the router never considered the session (the trigger was off at its first turn). The other responses leave the key out. Readable by every role that may read the session."
             },
             "runtime": {
               "description": "The agent runtime this session runs on (technical plan §45.3, sessions.agent_runtime), resolved once when the session is created and never changed: the runtime POST /api/sessions or narvi_create_session named (CreateSessionRequest.runtime, an administrator's choice when it is not the default), and otherwise the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT). Every session has one: a session created before migration 000190 ran on OpenCode and reads as opencode (migration 000191). A pattern, not an enum, as TurnFacts.runtimeName, so a runtime added or removed changes no schema; this release's runtimes are opencode and pi.",
@@ -537,6 +577,118 @@
             "activity",
             "awaiting",
             "lastRun"
+          ],
+          "type": "object"
+        },
+        "SessionRoutingDecision": {
+          "additionalProperties": false,
+          "description": "What the model router decided for a session (technical plan §50.3 to §50.5), considered once at its first turn.",
+          "properties": {
+            "calibrated": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModelRouterCalibration"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The calibrated distribution the level was read from; null when the rating was not usable."
+            },
+            "late": {
+              "description": "Whether the rating answered after the decision's deadline, and was recorded but not applied.",
+              "type": "boolean"
+            },
+            "level": {
+              "description": "The level the session was rated at, or taken without a usable rating; null when it was not routed, or is not decided yet.",
+              "enum": [
+                "XS",
+                "S",
+                "M",
+                "L",
+                "XL",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mode": {
+              "description": "The trigger when the session was considered. An open enum.",
+              "examples": [
+                "shadow",
+                "enforcing"
+              ],
+              "type": "string"
+            },
+            "parametersVersion": {
+              "description": "The version the session was considered under; null when none was active.",
+              "pattern": "^rp-[0-9a-f]{12}$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pickEffort": {
+              "description": "The pick's effort; null for the runtime's default level, or no pick.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pickModel": {
+              "description": "The model the session's turns naming none follow, \"provider/model\": the level's, its fallback's, or the default the turn would have run; null when not routed or not decided yet.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "description": "Why the session was routed as it was, or not routed: review, child_session, explicit_choice, runtime_not_routed, no_parameters and personal_credential are not routed; rated, rating_late, rating_failed, rating_invalid and uncalibrated are routed. Null while its rating is in flight. An open enum.",
+              "examples": [
+                "review",
+                "child_session",
+                "explicit_choice",
+                "runtime_not_routed",
+                "no_parameters",
+                "personal_credential",
+                "rated",
+                "rating_late",
+                "rating_failed",
+                "rating_invalid",
+                "uncalibrated",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source": {
+              "description": "Where the pick came from; null when there is no pick. An open enum.",
+              "examples": [
+                "level",
+                "fallback",
+                "default",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "mode",
+            "reason",
+            "level",
+            "pickModel",
+            "pickEffort",
+            "source",
+            "parametersVersion",
+            "calibrated",
+            "late"
           ],
           "type": "object"
         }
@@ -597,6 +749,35 @@
           ],
           "type": "object"
         },
+        "ModelRouterCalibration": {
+          "additionalProperties": false,
+          "description": "One calibration factor per level, each above 0 and at most 100 (technical plan §50.4).",
+          "properties": {
+            "L": {
+              "type": "number"
+            },
+            "M": {
+              "type": "number"
+            },
+            "S": {
+              "type": "number"
+            },
+            "XL": {
+              "type": "number"
+            },
+            "XS": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "XS",
+            "S",
+            "M",
+            "L",
+            "XL"
+          ],
+          "type": "object"
+        },
         "Session": {
           "additionalProperties": false,
           "description": "Mirrors the sessions table (migrations/000004_sessions.up.sql). status/failureReason/spawnSource enums match session_status/session_failure_reason/session_spawn_source exactly. repos/sandboxStatus (§12.2 item 1's own GET /api/sessions list endpoint) are two additions to a DTO that otherwise predates them. buildModelId/buildEffort (§12.2 item 3, the plan-mode UI) are a THIRD, read-only addition: sessions.build_model_id/build_effort (migrations/000034_plan_mode.up.sql, 000063_turn_session_effort.up.sql) were write-only via CreateSessionRequest before this -- set once at session-creation time (meaningful only when planMode was true) and never surfaced back on any GET response, which left the plan-mode view (§12.2 item 3's own \"plan-model vs build-model split visible in header\") with no way to ever read back what CreateSessionRequest.buildModelId/buildEffort had written. This is the exact same shape as createdBy/repos above: an addition to a DTO that predates it, sourced from a column that already existed. creator (§13.3) is a fourth addition, optional: the single read names who started the session, and the other responses leave the key out (see its own description). activity (§43.20) is a fifth, optional: the list carries each row's activity, and the other responses leave the key out (see its own description).",
@@ -681,6 +862,17 @@
                 "$ref": "#/$defs/AutomationReposElem"
               },
               "type": "array"
+            },
+            "routing": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionRoutingDecision"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "OPTIONAL (technical plan §50.3 to §50.6): what the model router decided for this session, carried by GET /api/sessions/{sessionID} and its MCP twin narvi_get_session alone, where the key is always present, null when the router never considered the session (the trigger was off at its first turn). The other responses leave the key out. Readable by every role that may read the session."
             },
             "runtime": {
               "description": "The agent runtime this session runs on (technical plan §45.3, sessions.agent_runtime), resolved once when the session is created and never changed: the runtime POST /api/sessions or narvi_create_session named (CreateSessionRequest.runtime, an administrator's choice when it is not the default), and otherwise the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT). Every session has one: a session created before migration 000190 ran on OpenCode and reads as opencode (migration 000191). A pattern, not an enum, as TurnFacts.runtimeName, so a runtime added or removed changes no schema; this release's runtimes are opencode and pi.",
@@ -839,6 +1031,118 @@
             "activity",
             "awaiting",
             "lastRun"
+          ],
+          "type": "object"
+        },
+        "SessionRoutingDecision": {
+          "additionalProperties": false,
+          "description": "What the model router decided for a session (technical plan §50.3 to §50.5), considered once at its first turn.",
+          "properties": {
+            "calibrated": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModelRouterCalibration"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The calibrated distribution the level was read from; null when the rating was not usable."
+            },
+            "late": {
+              "description": "Whether the rating answered after the decision's deadline, and was recorded but not applied.",
+              "type": "boolean"
+            },
+            "level": {
+              "description": "The level the session was rated at, or taken without a usable rating; null when it was not routed, or is not decided yet.",
+              "enum": [
+                "XS",
+                "S",
+                "M",
+                "L",
+                "XL",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mode": {
+              "description": "The trigger when the session was considered. An open enum.",
+              "examples": [
+                "shadow",
+                "enforcing"
+              ],
+              "type": "string"
+            },
+            "parametersVersion": {
+              "description": "The version the session was considered under; null when none was active.",
+              "pattern": "^rp-[0-9a-f]{12}$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pickEffort": {
+              "description": "The pick's effort; null for the runtime's default level, or no pick.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pickModel": {
+              "description": "The model the session's turns naming none follow, \"provider/model\": the level's, its fallback's, or the default the turn would have run; null when not routed or not decided yet.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "description": "Why the session was routed as it was, or not routed: review, child_session, explicit_choice, runtime_not_routed, no_parameters and personal_credential are not routed; rated, rating_late, rating_failed, rating_invalid and uncalibrated are routed. Null while its rating is in flight. An open enum.",
+              "examples": [
+                "review",
+                "child_session",
+                "explicit_choice",
+                "runtime_not_routed",
+                "no_parameters",
+                "personal_credential",
+                "rated",
+                "rating_late",
+                "rating_failed",
+                "rating_invalid",
+                "uncalibrated",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source": {
+              "description": "Where the pick came from; null when there is no pick. An open enum.",
+              "examples": [
+                "level",
+                "fallback",
+                "default",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "mode",
+            "reason",
+            "level",
+            "pickModel",
+            "pickEffort",
+            "source",
+            "parametersVersion",
+            "calibrated",
+            "late"
           ],
           "type": "object"
         }
@@ -2390,6 +2694,35 @@
           ],
           "type": "object"
         },
+        "ModelRouterCalibration": {
+          "additionalProperties": false,
+          "description": "One calibration factor per level, each above 0 and at most 100 (technical plan §50.4).",
+          "properties": {
+            "L": {
+              "type": "number"
+            },
+            "M": {
+              "type": "number"
+            },
+            "S": {
+              "type": "number"
+            },
+            "XL": {
+              "type": "number"
+            },
+            "XS": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "XS",
+            "S",
+            "M",
+            "L",
+            "XL"
+          ],
+          "type": "object"
+        },
         "Session": {
           "additionalProperties": false,
           "description": "Mirrors the sessions table (migrations/000004_sessions.up.sql). status/failureReason/spawnSource enums match session_status/session_failure_reason/session_spawn_source exactly. repos/sandboxStatus (§12.2 item 1's own GET /api/sessions list endpoint) are two additions to a DTO that otherwise predates them. buildModelId/buildEffort (§12.2 item 3, the plan-mode UI) are a THIRD, read-only addition: sessions.build_model_id/build_effort (migrations/000034_plan_mode.up.sql, 000063_turn_session_effort.up.sql) were write-only via CreateSessionRequest before this -- set once at session-creation time (meaningful only when planMode was true) and never surfaced back on any GET response, which left the plan-mode view (§12.2 item 3's own \"plan-model vs build-model split visible in header\") with no way to ever read back what CreateSessionRequest.buildModelId/buildEffort had written. This is the exact same shape as createdBy/repos above: an addition to a DTO that predates it, sourced from a column that already existed. creator (§13.3) is a fourth addition, optional: the single read names who started the session, and the other responses leave the key out (see its own description). activity (§43.20) is a fifth, optional: the list carries each row's activity, and the other responses leave the key out (see its own description).",
@@ -2474,6 +2807,17 @@
                 "$ref": "#/$defs/AutomationReposElem"
               },
               "type": "array"
+            },
+            "routing": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionRoutingDecision"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "OPTIONAL (technical plan §50.3 to §50.6): what the model router decided for this session, carried by GET /api/sessions/{sessionID} and its MCP twin narvi_get_session alone, where the key is always present, null when the router never considered the session (the trigger was off at its first turn). The other responses leave the key out. Readable by every role that may read the session."
             },
             "runtime": {
               "description": "The agent runtime this session runs on (technical plan §45.3, sessions.agent_runtime), resolved once when the session is created and never changed: the runtime POST /api/sessions or narvi_create_session named (CreateSessionRequest.runtime, an administrator's choice when it is not the default), and otherwise the deployment's default runtime (NARVI_AGENT_RUNTIME_DEFAULT). Every session has one: a session created before migration 000190 ran on OpenCode and reads as opencode (migration 000191). A pattern, not an enum, as TurnFacts.runtimeName, so a runtime added or removed changes no schema; this release's runtimes are opencode and pi.",
@@ -2632,6 +2976,118 @@
             "activity",
             "awaiting",
             "lastRun"
+          ],
+          "type": "object"
+        },
+        "SessionRoutingDecision": {
+          "additionalProperties": false,
+          "description": "What the model router decided for a session (technical plan §50.3 to §50.5), considered once at its first turn.",
+          "properties": {
+            "calibrated": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModelRouterCalibration"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The calibrated distribution the level was read from; null when the rating was not usable."
+            },
+            "late": {
+              "description": "Whether the rating answered after the decision's deadline, and was recorded but not applied.",
+              "type": "boolean"
+            },
+            "level": {
+              "description": "The level the session was rated at, or taken without a usable rating; null when it was not routed, or is not decided yet.",
+              "enum": [
+                "XS",
+                "S",
+                "M",
+                "L",
+                "XL",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mode": {
+              "description": "The trigger when the session was considered. An open enum.",
+              "examples": [
+                "shadow",
+                "enforcing"
+              ],
+              "type": "string"
+            },
+            "parametersVersion": {
+              "description": "The version the session was considered under; null when none was active.",
+              "pattern": "^rp-[0-9a-f]{12}$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pickEffort": {
+              "description": "The pick's effort; null for the runtime's default level, or no pick.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pickModel": {
+              "description": "The model the session's turns naming none follow, \"provider/model\": the level's, its fallback's, or the default the turn would have run; null when not routed or not decided yet.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "description": "Why the session was routed as it was, or not routed: review, child_session, explicit_choice, runtime_not_routed, no_parameters and personal_credential are not routed; rated, rating_late, rating_failed, rating_invalid and uncalibrated are routed. Null while its rating is in flight. An open enum.",
+              "examples": [
+                "review",
+                "child_session",
+                "explicit_choice",
+                "runtime_not_routed",
+                "no_parameters",
+                "personal_credential",
+                "rated",
+                "rating_late",
+                "rating_failed",
+                "rating_invalid",
+                "uncalibrated",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source": {
+              "description": "Where the pick came from; null when there is no pick. An open enum.",
+              "examples": [
+                "level",
+                "fallback",
+                "default",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "mode",
+            "reason",
+            "level",
+            "pickModel",
+            "pickEffort",
+            "source",
+            "parametersVersion",
+            "calibrated",
+            "late"
           ],
           "type": "object"
         }

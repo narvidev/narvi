@@ -3022,6 +3022,28 @@ type Timeouts struct {
 	// Validate keeps it at least 1.
 	AddedModelProbeMaxInconclusive int
 
+	// ModelRouterRatingTimeout bounds the model router's one rating call
+	// per session (technical plan §50.4): the request timeout of the
+	// control plane's model port the rater calls through, configured on a
+	// client of its own that makes one attempt per call (never retried),
+	// so it bounds the whole call; never raced against a second context
+	// deadline (§18.1). A call that does not answer within it fails, and
+	// the session is routed at the version's no-rating level. An answer
+	// that never arrives (its actor stopped, or the process) is decided
+	// late once this and ModelRouterRatingGrace have passed since the call
+	// started, by the actor holding the session then (A6). 10 s, as
+	// IntentClassifierLLMTimeout's call over a short prompt. Validate keeps
+	// it positive and above ModelRouterRatingGrace.
+	ModelRouterRatingTimeout time.Duration
+	// ModelRouterRatingGrace is how long after a session's first turn is
+	// dispatched its rating may still decide the session (§50.4): an
+	// answer after it is recorded late and never applied, and the session
+	// is routed at the no-rating level. In shadow nothing waits for it; it
+	// says what enforcing would have decided at the same instant. 600 ms:
+	// the rating runs while the sandbox boots, and a warm sandbox waits at
+	// most this long. Validate keeps it positive.
+	ModelRouterRatingGrace time.Duration
+
 	// EvalLiveRunDeadline bounds a live run of the review bench
 	// (technical plan §21.5, internal/evalbench's RunLive): past it, no
 	// case starts and the case in flight is cut, reading not measured
@@ -5155,10 +5177,12 @@ func DefaultTimeouts() Timeouts {
 
 		AutomationDispatchThrottleWindow: 5 * time.Minute, // D8 audit fix; mirrors CircuitBreakerWindow's own identical value -- U2 audit fix: now Validate()-required to be > 0, see that field's own doc comment
 
-		AddedModelProbePumpInterval:        30 * time.Second, // §45.3; chosen: a probe starts within half a minute of its write
-		AddedModelProbeDeadline:            90 * time.Minute, // §45.3; chosen above FirstConnectBudget + TurnDeadline (64m) with margin -- see field doc comment
-		AddedModelProbeInconclusiveBackoff: 10 * time.Minute, // §45.3; chosen
-		AddedModelProbeMaxInconclusive:     3,                // §45.3; chosen
+		AddedModelProbePumpInterval:        30 * time.Second,       // §45.3; chosen: a probe starts within half a minute of its write
+		AddedModelProbeDeadline:            90 * time.Minute,       // §45.3; chosen above FirstConnectBudget + TurnDeadline (64m) with margin -- see field doc comment
+		AddedModelProbeInconclusiveBackoff: 10 * time.Minute,       // §45.3; chosen
+		AddedModelProbeMaxInconclusive:     3,                      // §45.3; chosen
+		ModelRouterRatingTimeout:           10 * time.Second,       // §50.4; chosen, as IntentClassifierLLMTimeout
+		ModelRouterRatingGrace:             600 * time.Millisecond, // §50.4; the owner's design's figure
 
 		EvalLiveRunDeadline: 320 * time.Minute, // §21.5; chosen: five TurnDeadlines and a margin, under the live workflow's job timeout -- see field doc comment
 		EvalLiveStopDrain:   30 * time.Second,  // §21.5; chosen: the bound the adapter gives one request, the abort's included -- see field doc comment
@@ -5716,6 +5740,20 @@ func (t Timeouts) Validate() error {
 	countMustBePositive("AddedModelProbeMaxInconclusive", t.AddedModelProbeMaxInconclusive)
 	check("AddedModelProbeDeadline > FirstConnectBudget + TurnDeadline",
 		"AddedModelProbeDeadline", t.AddedModelProbeDeadline, "FirstConnectBudget+TurnDeadline", t.FirstConnectBudget+t.TurnDeadline)
+
+	// §50.4, the model router's rating: both bounds positive, and the grace
+	// below the call's own bound, or no answer could ever be late and
+	// enforcing would wait out the whole call. No margin: they are seconds
+	// and a fraction of one, not the minutes MinTimeoutMargin separates.
+	mustBePositive("ModelRouterRatingTimeout", t.ModelRouterRatingTimeout)
+	mustBePositive("ModelRouterRatingGrace", t.ModelRouterRatingGrace)
+	if t.ModelRouterRatingGrace > 0 && t.ModelRouterRatingTimeout > 0 && t.ModelRouterRatingGrace >= t.ModelRouterRatingTimeout {
+		errs = append(errs, &TimeoutInvariantError{
+			Chain:       "ModelRouterRatingTimeout > ModelRouterRatingGrace",
+			LesserField: "ModelRouterRatingGrace", LesserValue: t.ModelRouterRatingGrace,
+			GreaterField: "ModelRouterRatingTimeout", GreaterValue: t.ModelRouterRatingTimeout,
+		})
+	}
 
 	// §21.5, the review bench's live run: one case running to its own
 	// TurnDeadline never reads as the run's deadline
