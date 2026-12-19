@@ -5,8 +5,11 @@
 // ALLOW-LIST of the packages that may import the trace's domain package,
 // internal/domain/decisiontrace: the composition root, the store that
 // writes and reads the table, the session actor that records a manifest,
-// and the HTTP adapter that serves a turn's steps to a session's reader.
-// Any other importer -- a projection, a feed, an exporter, the MCP bridge --
+// the HTTP adapter that serves a turn's steps to a session's reader, and
+// pi's adapter in the sandbox agent, which builds each step's manifest and
+// sends it to the control plane as the step_manifest event (technical
+// plan §52.2), the one path a manifest takes into the system. Any other
+// importer -- a projection, a feed, an exporter, the MCP bridge --
 // is reported, so a new path out of the system is a reviewed change to
 // this list, never a quiet import.
 //
@@ -32,7 +35,8 @@ content; it is read by a session's reader through its own route and is
 never projected, exported or fed out (§46.5). Importing
 github.com/narvidev/narvi/internal/domain/decisiontrace is allowed only
 in controlplane, internal/adapters/outbound/postgres,
-internal/app/sessionactor, internal/adapters/inbound/httpapi and the
+internal/app/sessionactor, internal/adapters/inbound/httpapi,
+internal/adapters/outbound/pi (which builds the manifest it sends) and the
 package itself, and in _test.go files. A new consumer is added to the
 allow-list by a reviewed change, never by an import.`
 
@@ -52,6 +56,7 @@ var allowedPackages = map[string]bool{
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres": true,
 	"github.com/narvidev/narvi/internal/app/sessionactor":           true,
 	"github.com/narvidev/narvi/internal/adapters/inbound/httpapi":   true,
+	"github.com/narvidev/narvi/internal/adapters/outbound/pi":       true,
 	bannedImportPath: true,
 }
 

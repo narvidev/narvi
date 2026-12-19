@@ -12419,7 +12419,9 @@ OpenCode never declares it.
 
 **Amendment (§52.1):** they also include `decision_trace`, declared by pi's adapter alone. Unlike
 `skills`, nothing is refused for its absence: a turn on a runtime that does not declare it records no
-manifest and reads `not_declared`.
+manifest and reads `not_declared`. As built (Step 322): `agentruntime.DecisionTrace`, which `Needs`
+never asks for, and `ListTurnStepsResponse.trace`, `declared` or `not_declared` from the session's
+runtime.
 
 **Amendment (Step 211): the counter-reviewer.** A runtime's declaration also bounds the
 counter-reviewer's opposing model (§26.4): it is pinned only to a model of the runtime's own
@@ -14575,6 +14577,41 @@ fallback, so one assistant message can follow two payloads.
   it does an interrupted `execution_complete` (§35.4); an older control plane stores the unknown type
   as a raw event, which is harmless during a rolling deploy.
 
+**As built (Step 322's second pull request, pi 1.10.0).** The hook is `before_provider_request`
+(pi-coding-agent `dist/core/extensions/runner.js`, `emitBeforeProviderRequest`: a handler that
+returns `undefined` leaves the payload as pi built it, and one that throws is reported and skipped),
+called from pi-ai's send loop (`dist/api/anthropic-messages.js`, the `onPayload` call, which rebuilds
+and calls it again on the strict-tools fallback). `piruntime/extension/trace.ts` labels one provider
+API family, `anthropic-messages`: its body is what the Anthropic SDK sends, the payload with `stream`
+set as pi-ai sets it, a deprecated `output_format` moved and `betas`, `user_profile_id` and
+`workspace_id` taken out (`@anthropic-ai/sdk` `resources/beta/messages/messages.js`, `create`), then
+`JSON.stringify` (`internal/request-options.js`). Step 283 has not named its first providers; this is
+the family pi runs Anthropic's models through and the one the rig's loopback fake serves, and any
+other family is recorded as one unsegmented unit with no digest, its bytes not this file's to know.
+The serialiser writes what `JSON.stringify` writes, and the result is compared with
+`JSON.stringify` itself, a difference recording the request unsegmented: "exactly" holds by check,
+not by care. A span is a section of pi's system text (each tagged `<name>` section, Narvi's
+`addendum` as `narvi_instructions`, each skill's entry in `<skills>`), a tool declaration, or a
+message's content block; bytes no span covers are the request's frame (punctuation, keys, request
+parameters). Each span carries a sha256 of what it holds, computed so a block that only lost pi's
+moving cache marker, or a text sent once as a block and once as a string, keeps its digest. With
+Anthropic's message threads (on by default for `api.anthropic.com`), pi-ai may send only the new part
+of a request and a thread reference; the recorded request is the full one the model reads. The
+`before_agent_start` hook is not used: the request carries pi's rendered sections. No spool file is
+written: nothing reads one before the stored request (Step 327), which writes it. In the adapter
+(`internal/adapters/outbound/pi/trace.go`), a compaction drops a pending entry (its summary request is
+no step's), and an entry that does not hold together (spans out of order, a kind or a reference
+outside its pattern) is dropped, the step reading `capture: missing`. Tool facts are kept for the
+adapter's life, by call id, at most 8,192, so a later turn's request, or a process started anew on
+the session, still names the files its history read. A file is hashed only inside the workspace,
+through `os.Root`, so a path or a symlink leading out of it is never followed, or inside a delivered
+skill's directory, opened without blocking (a FIFO is no file), and never over 10 MiB; a read through
+`git show REF:path` keeps its path with no version, since only git names the ref's blob and the
+adapter, which runs as root, never runs git in a repository the agent controls. `Config.Skills`, the
+delivered set (name, `SKILL.md` path, tree id), names a skill's units; Step 290 fills it. The
+manifest is sent after its step's `step_finish`, a step calling tools once they have returned; one
+over the event bound, less 64 KiB, or that does not validate, goes as one unsegmented unit.
+
 ### 52.3 The step's manifest
 
 A unit has an origin key and a version:
@@ -14647,6 +14684,30 @@ turn's facts are walked, and admits text only in the two path fields, with their
 composition root, the store, the session actor and the HTTP adapter, so a projection, a feed or
 the MCP bridge that imports it fails the build; and the actor's tests plant a command line and
 find neither it nor its wire digest in the stored row, nor anything in the session's events.
+
+**As built (Step 322's second pull request, pi's half).** Pi's adapter sends the event, and
+`traceimportban` admits it (`internal/adapters/outbound/pi`), the one producer of a manifest. A
+tool result is joined with its call's facts into units: a `read` of one file is that file's unit (an
+`instruction_file`, an `adr` or a `file` by its path from its repository's root, the repository being
+the workspace's top-level directory holding a `.git`), a bash read the heuristic recognised one unit
+per file, flagged `heuristic` and, for `head`, `tail` and `sed -n`, `partial`; a file under a
+delivered skill's directory, through whatever path the agent typed, is `skill_body` (its `SKILL.md`,
+the skill's tree id) or `skill_file` (`<skill>/<path>`, its blob id); a `narvi_task` result is a
+`subagent_result` and any other a `tool_result`, by `<tool>:<call id>`, their version the span's digest
+the control plane keys. Spans of one system kind and one name are one unit. A unit's identity in its
+lane is its fields and its span's digest, which the wire never carries; the listing is a delta when
+the step's message units extend the previous step's in order, a full listing (`rebased`) otherwise,
+and a step whose capture is missing or unsegmented breaks the chain without forgetting the listing,
+so the next full listing keeps each unit's ordinal and the step it entered at. A turn on a runtime
+that does not declare `decision_trace` reads `ListTurnStepsResponse.trace` `not_declared`
+(contracts 1.59.0). The real-binary tests run the pinned pi against pitest's fake:
+`TestTrace_ManifestMatchesTheRequestTheProviderReceived`, `TestTrace_PayloadUnchangedByTheHook` (the
+same turn with the extension and with the extension less its hook: the provider receives the same
+bytes), `TestTrace_EveryByteLabelled`, `TestTrace_PlantedMarkersLabelledAtTheirStep`,
+`TestTrace_DeltaFoldsToTheFullListing_RealPi` (a compaction included) and
+`TestTrace_RebuiltPayloadIsTheOneRecorded` (the strict-tools fallback); the adapter's golden
+manifests are delivered to the real consumer by
+`TestHandleSandboxEvent_StepManifest_AsThePiAdapterSendsIt`.
 
 ### 52.4 The stored request
 
