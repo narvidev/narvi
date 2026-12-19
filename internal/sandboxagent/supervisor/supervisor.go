@@ -114,6 +114,9 @@ type Supervisor struct {
 	// spawnCalls counts every Spawn call, failed ones included -- see
 	// SpawnCount. Guarded by mu.
 	spawnCalls int
+	// observe, when set, sees every Spec Spawn is handed -- see Observe.
+	// Guarded by mu.
+	observe func(Spec)
 
 	// group exists solely so the per-process background reap goroutine
 	// (launched in Spawn) has an errgroup.Group.Go call site to go
@@ -152,7 +155,11 @@ func New() *Supervisor {
 func (s *Supervisor) Spawn(spec Spec) (*Process, error) {
 	s.mu.Lock()
 	s.spawnCalls++
+	observe := s.observe
 	s.mu.Unlock()
+	if observe != nil {
+		observe(spec)
+	}
 
 	cmd := exec.Command(spec.Path, spec.Args...)
 	cmd.Dir = spec.Dir
@@ -205,6 +212,20 @@ func (s *Supervisor) SpawnCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.spawnCalls
+}
+
+// Observe makes fn see every Spec Spawn is handed from now on, before the
+// process starts, whether or not it starts; nil stops it. fn must not call
+// back into this Supervisor.
+//
+// Production never calls it. It exists so a test can assert who a command
+// runs as -- that every local git command carries the runtime's
+// credential, say (technical plan §30.5) -- which a one-uid test cannot
+// read off the process it ran.
+func (s *Supervisor) Observe(fn func(Spec)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.observe = fn
 }
 
 // StopAll bounds a graceful-then-forceful shutdown of every process this

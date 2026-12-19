@@ -3718,9 +3718,10 @@ type Timeouts struct {
 	// so a gen whose checkouts fail once its ref has caught up is retired
 	// before the bound, whatever lag re-fetches came first; and below
 	// TurnDeadline, so a checkout that never answers costs less than one
-	// turn's own deadline. Not specified in the plan; 15 minutes, the
-	// first whole minute that clears the ceiling (13m40s with these
-	// defaults) and the margin.
+	// turn's own deadline. Not specified in the plan; 15 minutes, chosen
+	// when the ceiling was 13m40s as the first whole minute that cleared
+	// it and the margin, and kept since local git runs as the runtime
+	// (§30.5), which leaves the ceiling at 9m40s with these defaults.
 	ReviewCheckoutTimeout time.Duration
 
 	// ReviewCheckoutRefLagWindow is how long after a review turn's first
@@ -4809,7 +4810,7 @@ func (t Timeouts) PreEvidenceAgentBootCeiling() time.Duration {
 // fails when the two drift apart.
 const (
 	ReviewCheckoutNetworkGitSteps = 1
-	ReviewCheckoutLocalGitSteps   = 18
+	ReviewCheckoutLocalGitSteps   = 12
 )
 
 // ReviewCheckoutAttemptCeiling is the longest one review checkout can run
@@ -4818,7 +4819,7 @@ const (
 // is killed: ReviewCheckoutNetworkGitSteps fetch at GitFetchStepTimeout,
 // and ReviewCheckoutLocalGitSteps local steps at GitSyncStepTimeout. The
 // agent's other work -- re-owning the worktree, writing the reply --
-// spawns no git and takes a small fraction of MinTimeoutMargin. 13m40s
+// spawns no git and takes a small fraction of MinTimeoutMargin. 9m40s
 // with these defaults. ReviewCheckoutTimeout must outlast it.
 func (t Timeouts) ReviewCheckoutAttemptCeiling() time.Duration {
 	step := func(timeout time.Duration) time.Duration { return timeout + t.ProcessStopGracePeriod }
@@ -5215,7 +5216,7 @@ func DefaultTimeouts() Timeouts {
 
 		ReviewContextMoveMaxConsecutive: 3, // §24.9; not specified, chosen -- a count of automatic attempts in a row that met a moved context, see field doc comment
 
-		ReviewCheckoutTimeout:              15 * time.Minute, // §21.1; not specified, chosen -- the first whole minute above ReviewCheckoutAttemptCeiling (13m40s) plus a re-fetch and the margin, see field doc comment
+		ReviewCheckoutTimeout:              15 * time.Minute, // §21.1; not specified, chosen -- above ReviewCheckoutAttemptCeiling (9m40s) plus a re-fetch and the margin, see field doc comment
 		ReviewCheckoutRefLagWindow:         1 * time.Minute,  // §21.1; not specified, chosen -- how long a ref may lag a push, see field doc comment
 		ReviewCheckoutRefetchInterval:      10 * time.Second, // §21.1; not specified, chosen -- the spacing of a re-fetch, doubled for each failed send, see field doc comment
 		ReviewCheckoutFailuresBeforeRetire: 3,                // §21.1; not specified, chosen -- a count of failed checkouts of one turn on one gen, see field doc comment

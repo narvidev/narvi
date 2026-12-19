@@ -48,6 +48,7 @@ import (
 	"github.com/narvidev/narvi/internal/platform"
 	"github.com/narvidev/narvi/internal/sandboxagent/gitclone"
 	"github.com/narvidev/narvi/internal/sandboxagent/gitdir"
+	"github.com/narvidev/narvi/internal/sandboxagent/gitdir/gitdirtest"
 	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
 	"github.com/narvidev/narvi/internal/sandboxagent/wsbridge"
 )
@@ -148,6 +149,13 @@ type promptSeen struct {
 	status    string
 }
 
+// checkoutRuntimeOf is the runtime a checkoutAgent's local git runs as:
+// this process's own uid, a home beside the workspace (technical plan
+// §30.5).
+func checkoutRuntimeOf(layout gitdir.Layout) gitdir.Runtime {
+	return gitdir.Runtime{Credential: gitdirtest.Self().Credential(), Home: layout.WorkspaceDir + ".home", WorkspaceDir: layout.WorkspaceDir}
+}
+
 // checkoutAgent is a sandbox-agent whose checkout is the real one: its
 // CheckoutHandler runs gitclone.CheckoutPullRef off the read loop, one at
 // a time, and answers with a checkout_result, as cmd/sandbox-agent does.
@@ -195,7 +203,7 @@ func (a *checkoutAgent) HandleCheckout(_ context.Context, cmd sandboxws.Checkout
 		}
 		a.checkoutMu.Lock()
 		defer a.checkoutMu.Unlock()
-		out := gitclone.CheckoutPullRef(a.ctx, supervisor.New(), a.layout, nil, nil, a.repo, cmd.Repos[0].Ref, cmd.Repos[0].Sha, nil,
+		out := gitclone.CheckoutPullRef(a.ctx, supervisor.New(), a.layout, checkoutRuntimeOf(a.layout), nil, a.repo, cmd.Repos[0].Ref, cmd.Repos[0].Sha, nil,
 			a.timeouts.GitFetchStepTimeout, a.timeouts.GitSyncStepTimeout, a.timeouts.ProcessStopGracePeriod)
 		entry := sandboxws.CheckoutResultReposElem{Name: cmd.Repos[0].Name, Outcome: sandboxws.CheckoutResultReposElemOutcome(out.Outcome)}
 		if out.HeadSHA != "" {
@@ -344,7 +352,7 @@ func newScenario24Rig(ctx context.Context, t *testing.T) *scenario24Rig {
 	// The boot: a review session's repo carries the pull request's ref, so
 	// the workspace is the base repository at the ref's tip.
 	rig.layout = gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
-	results, err := gitclone.CloneAll(ctx, supervisor.New(), rig.layout, nil, nil,
+	results, err := gitclone.CloneAll(ctx, supervisor.New(), rig.layout, checkoutRuntimeOf(rig.layout), nil,
 		[]sessionconfig.SessionConfigReposElem{rig.repo}, nil, h.Timeouts.RepoCloneTimeout, h.Timeouts.ProcessStopGracePeriod)
 	if err != nil || len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("boot clone = %+v, %v", results, err)

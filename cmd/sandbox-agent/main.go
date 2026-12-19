@@ -396,10 +396,11 @@ type commandHandler struct {
 	sup      *supervisor.Supervisor
 
 	// layout/cred (§30.5) are run()'s own already-built
-	// gitdir.Layout/*syscall.Credential -- threaded in so pushOneRepo/
-	// headSHA can route their own git invocations through the SAME
-	// agent-owned git-dir every other sandbox-agent git command now uses,
-	// rather than the runtime-owned worktree .git directly.
+	// gitdir.Layout/*syscall.Credential: the push runs through the
+	// agent-owned git-dir (layout), and every local git command -- the
+	// head sha a push reports, a non-origin remote's url, the checkout
+	// command's local steps -- runs as the runtime (cred, through
+	// gitRuntimeFor).
 	layout gitdir.Layout
 	cred   *syscall.Credential
 
@@ -598,11 +599,11 @@ func (h *commandHandler) HandlePush(_ context.Context, cmd sandboxws.Push) {
 // fields (remote, in addition to name/branch). See reposource's own
 // package doc comment for the full reasoning.
 //
-// Both this function's own `git push` and headSHA's `git rev-parse HEAD`
-// below go through githarden.Args like every other git invocation here,
-// plus githarden.Env (GIT_ALLOW_PROTOCOL) and, for push specifically,
-// githarden.RemoteProxyArg -- and that is the whole of the hardening
-// either gets. No attributes override precedes them: one was tried for
+// This function's own `git push` goes through githarden.Args, on the
+// agent-owned git-dir, plus githarden.Env (GIT_ALLOW_PROTOCOL) and
+// githarden.RemoteProxyArg -- and that is the whole of the hardening it
+// gets. headSHA's `git rev-parse HEAD` and a non-origin remote's url are
+// local reads, run as the runtime on its own .git. No attributes override precedes them: one was tried for
 // the content-filter class, measured, and withdrawn as net-negative --
 // see githarden's own doc comment for why, and for the two further
 // command classes (merge drivers, the uploadpack/receivepack transport
@@ -659,6 +660,7 @@ func (h *commandHandler) pushOneRepo(repoSpec sandboxws.PushReposElem, viaContro
 	}
 
 	repo := h.layout.Repo(repoSpec.Name)
+	rt := gitRuntimeFor(h.cfg, h.cred)
 
 	credHelperArg, err := gitclone.CredHelperGitArg()
 	if err != nil {
@@ -689,12 +691,12 @@ func (h *commandHandler) pushOneRepo(repoSpec sandboxws.PushReposElem, viaContro
 		// itself added this remote during the session (an ordinary,
 		// unprivileged `git remote add` the runtime is free to run), its
 		// URL exists ONLY in the RUNTIME's own worktree config -- read it
-		// there, AS THE RUNTIME's OWN IDENTITY (gitdir.RuntimeGit, never
+		// there, AS THE RUNTIME's OWN IDENTITY (gitdir.Runtime.Run, never
 		// sandbox-agent's own), validate it exactly like every other
 		// git-subprocess-bound value this codebase accepts from a
 		// less-trusted source (reposource.ValidateRepoURL), and push BY
 		// THAT URL directly instead of by name.
-		runtimeURL, err := readRuntimeRemoteURL(h.runCtx, h.sup, repo, h.cred, remote, h.timeouts.RepoSHADiscoveryTimeout, h.timeouts.ProcessStopGracePeriod)
+		runtimeURL, err := readRuntimeRemoteURL(h.runCtx, h.sup, rt, repo.WorkTree, remote, h.timeouts.RepoSHADiscoveryTimeout, h.timeouts.ProcessStopGracePeriod)
 		if err != nil {
 			return "", fmt.Errorf("resolve remote %q url from runtime config: %w", remote, err)
 		}
@@ -750,7 +752,7 @@ func (h *commandHandler) pushOneRepo(repoSpec sandboxws.PushReposElem, viaContro
 		// the remote asks for its credential as before the push endpoint.
 		Env: remotePushEnv(),
 	}
-	result, err := gitdir.Run(h.runCtx, h.sup, repo, h.cred, spec, h.timeouts.RepoCloneTimeout, h.timeouts.ProcessStopGracePeriod)
+	result, err := gitdir.RunNetwork(h.runCtx, h.sup, repo, spec, h.timeouts.RepoCloneTimeout, h.timeouts.ProcessStopGracePeriod)
 	if err != nil {
 		return "", fmt.Errorf("git push %s: %w", repoSpec.Name, err)
 	}
@@ -761,7 +763,7 @@ func (h *commandHandler) pushOneRepo(repoSpec sandboxws.PushReposElem, viaContro
 		return "", fmt.Errorf("git push %s: exited %d: %s", repoSpec.Name, result.ExitCode, strings.TrimSpace(stderr.String()))
 	}
 
-	sha, err := h.headSHA(repo)
+	sha, err := h.headSHA(rt, repo.WorkTree)
 	if err != nil {
 		return "", fmt.Errorf("determine head sha for %s: %w", repoSpec.Name, err)
 	}
@@ -800,7 +802,7 @@ func (h *commandHandler) pushOneRepoViaControlPlane(repoSpec sandboxws.PushRepos
 		// NARVI_SESSION_CONFIG from this environment.
 		Env: env,
 	}
-	result, err := gitdir.Run(h.runCtx, h.sup, repo, h.cred, spec, h.timeouts.RepoCloneTimeout, h.timeouts.ProcessStopGracePeriod)
+	result, err := gitdir.RunNetwork(h.runCtx, h.sup, repo, spec, h.timeouts.RepoCloneTimeout, h.timeouts.ProcessStopGracePeriod)
 	if err != nil {
 		return "", fmt.Errorf("git push %s through the control plane: %w", repoSpec.Name, err)
 	}
@@ -810,31 +812,31 @@ func (h *commandHandler) pushOneRepoViaControlPlane(repoSpec sandboxws.PushRepos
 	if result.ExitCode != 0 {
 		return "", fmt.Errorf("git push %s through the control plane: exited %d: %s", repoSpec.Name, result.ExitCode, strings.TrimSpace(stderr.String()))
 	}
-	sha, err := h.headSHA(repo)
+	sha, err := h.headSHA(gitRuntimeFor(h.cfg, h.cred), repo.WorkTree)
 	if err != nil {
 		return "", fmt.Errorf("determine head sha for %s: %w", repoSpec.Name, err)
 	}
 	return sha, nil
 }
 
-// runtimeGitFunc indirects gitdir.RuntimeGit through a package-level
+// runtimeGitFunc indirects gitdir.Runtime.Run through a package-level
 // variable -- its default, production value -- solely so a test
-// (push_nonorigin_test.go's own TestReadRuntimeRemoteURL_PassesHandlerCredential)
-// can substitute a spy that records the *syscall.Credential actually
-// passed by readRuntimeRemoteURL, below. Round-2 review (R3): no existing
-// test could tell a nil cred (sandbox-agent's own identity) apart from the
-// runtime's -- this is the minimal seam that makes that identity
-// observable without requiring the real, privileged uid drop
-// runtimeCredentialFor(cfg) would need in a real, unprivileged spawn.
-var runtimeGitFunc = gitdir.RuntimeGit
+// (push_nonorigin_test.go's own TestReadRuntimeRemoteURL_RunsAsTheRuntime)
+// can substitute a spy that records the gitdir.Runtime readRuntimeRemoteURL
+// actually runs as. A one-uid test cannot tell the runtime's credential
+// from sandbox-agent's own by running git; this seam makes it observable.
+var runtimeGitFunc = func(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, cmd gitdir.LocalGit, timeout, stopGrace time.Duration) (supervisor.ExitResult, error) {
+	return rt.Run(ctx, sup, cmd, timeout, stopGrace)
+}
 
-// readRuntimeRemoteURL reads remote.<remote>.url from repo.WorkTree's own
-// RUNTIME-owned config, AS THE RUNTIME's OWN IDENTITY (gitdir.RuntimeGit,
-// via runtimeGitFunc above) -- see pushOneRepo's own doc comment for why
-// this exists at all (a remote the agent never itself configured).
-func readRuntimeRemoteURL(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, remote string, timeout, stopGrace time.Duration) (string, error) {
+// readRuntimeRemoteURL reads remote.<remote>.url from workTree's own
+// RUNTIME-owned config, AS THE RUNTIME (gitdir.Runtime.Run, via
+// runtimeGitFunc above) -- see pushOneRepo's own doc comment for why this
+// exists at all (a remote the agent never itself configured).
+func readRuntimeRemoteURL(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, workTree, remote string, timeout, stopGrace time.Duration) (string, error) {
 	var stdout bytes.Buffer
-	result, err := runtimeGitFunc(ctx, sup, cred, repo.WorkTree, &stdout, nil, timeout, stopGrace, "config", "--get", "remote."+remote+".url")
+	cmd := gitdir.LocalGit{WorkTree: workTree, Args: []string{"config", "--get", "remote." + remote + ".url"}, Stdout: &stdout}
+	result, err := runtimeGitFunc(ctx, sup, rt, cmd, timeout, stopGrace)
 	if err != nil {
 		return "", err
 	}
@@ -844,37 +846,18 @@ func readRuntimeRemoteURL(ctx context.Context, sup *supervisor.Supervisor, repo 
 	return strings.TrimSpace(stdout.String()), nil
 }
 
-// headSHA runs `git rev-parse HEAD` against repo and returns its trimmed
+// headSHA runs `git rev-parse HEAD` in workTree and returns its trimmed
 // stdout -- a very minor, sub-second local git-plumbing call (matching
 // platform.Timeouts.RepoSHADiscoveryTimeout's own existing "boot
 // fingerprint" precedent exactly, reused rather than duplicated for a
-// materially identical class of operation), through gitdir.Run -- the SAME
-// choke point (SyncHeadIn/SyncHeadOut bracket around the hardened spawn,
-// via h.sup, never a bare exec.Command) every other sandbox-agent git
-// invocation now uses. The SyncHeadIn bracket is REQUIRED here, not merely
-// consistent style: without it, the agent-owned HEAD this "HEAD" argument
-// resolves against could be stale relative to whatever branch pushOneRepo's
-// own `git push` (and, before it, the runtime's own prior commits) actually
-// left checked out -- measured directly.
-func (h *commandHandler) headSHA(repo githarden.Repo) (string, error) {
+// materially identical class of operation), as the runtime on its own .git
+// (gitdir.Runtime.Run): HEAD is the runtime's own file, read by the
+// runtime's own git, so it is whatever branch or commit the runtime last
+// left checked out.
+func (h *commandHandler) headSHA(rt gitdir.Runtime, workTree string) (string, error) {
 	var stdout bytes.Buffer
-	spec := supervisor.Spec{
-		Path:   "git",
-		Args:   githarden.Args(repo, "rev-parse", "HEAD"),
-		Stdout: &stdout,
-		// Unlike pushOneRepo's own git push Spawn call just above (which
-		// deliberately keeps full env inheritance -- see its own comment),
-		// this is a purely local, no-network, no-credential-helper
-		// plumbing command: no `-c credential.helper=...` flag is ever set
-		// for it, so it has no structural need for NARVI_SESSION_CONFIG
-		// (the sandbox's own plaintext bearer token) at all. Tightened for
-		// defense in depth. Wrapped in githarden.Env so GIT_ALLOW_PROTOCOL
-		// still applies -- every hardened invocation builds its own env
-		// through Env, regardless of which other filtering it also needs,
-		// so the value can never drift or be forgotten at one call site.
-		Env: githarden.Env(supervisor.EnvWithout(boot.SessionConfigEnvVar)),
-	}
-	result, err := gitdir.Run(h.runCtx, h.sup, repo, h.cred, spec, h.timeouts.RepoSHADiscoveryTimeout, h.timeouts.ProcessStopGracePeriod)
+	result, err := rt.Run(h.runCtx, h.sup, gitdir.LocalGit{WorkTree: workTree, Args: []string{"rev-parse", "HEAD"}, Stdout: &stdout},
+		h.timeouts.RepoSHADiscoveryTimeout, h.timeouts.ProcessStopGracePeriod)
 	if err != nil {
 		return "", fmt.Errorf("spawn git rev-parse HEAD: %w", err)
 	}
@@ -1462,9 +1445,9 @@ func run() error {
 	timeouts := platform.DefaultTimeouts()
 
 	// ctx/stop and sup are created earlier than they used to be --
-	// BEFORE the first boot-fingerprint log below -- so that §30.5's
-	// own warm-mode Seed loop (immediately below) has both available. This
-	// reordering has no other behavior change: neither signal.NotifyContext
+	// BEFORE the first boot-fingerprint log below -- so that the
+	// fingerprint's own repo-SHA reads (immediately below) have both
+	// available. This reordering has no other behavior change: neither signal.NotifyContext
 	// nor supervisor.New() has any side effect of its own, so moving their
 	// construction a few lines earlier in this function's own life changes
 	// nothing about when signals actually start being caught or processes
@@ -1484,42 +1467,21 @@ func run() error {
 	layout := gitdir.Layout{Root: cfg.GitDirRoot, WorkspaceDir: cfg.WorkspaceDir}
 	runtimeCredential := runtimeCredentialFor(cfg)
 
-	// §30.5: on a WARM boot (repo_image/snapshot_restore), real
-	// repos already exist on disk BEFORE gitclone.SyncAll ever runs --
-	// baked into the image or restored from a snapshot. The very first
-	// boot-fingerprint log below (§5.3: "sandbox-agent logs a boot
-	// fingerprint first") already reads real repo SHAs off that pre-existing
-	// workspace via boot.DiscoverRepoSHAs, which now ALWAYS routes through
-	// an agent-owned git-dir (internal/sandboxagent/gitdir) -- so every such
-	// repo's git-dir must already be seeded before that first log line, not
-	// merely before SyncAll's own later per-repo Seed call. A cold boot
-	// (fresh/build) has nothing on disk yet at this point: the loop below
-	// finds no wt/.git for any repo and is a complete no-op.
-	//
 	// §5.3: "sandbox-agent logs a boot fingerprint first" -- this MUST be
 	// the very first LOGGED line this binary emits, on EVERY path,
-	// including a fatal EnsureRoot/primary-Seed failure: an operator
-	// staring at a failed boot needs agent_version/image_digest/boot_mode
-	// to identify which image or snapshot produced it just as much as one
-	// staring at a healthy one does. bootFingerprintAndSeed therefore runs
-	// EnsureRoot/seedWarmBootRepos FIRST but SILENTLY -- collecting a
-	// fatal error and any secondary-repo warnings without logging either
-	// -- then always logs the fingerprint, then logs the warnings, and
-	// only then returns the fatal error (if any) for run() to propagate. A
-	// fatal EnsureRoot failure skips repo discovery entirely (empty
-	// repo_shas, no git spawned against the rejected root); a fatal primary
-	// failure still produces a well-formed fingerprint line, but with
-	// repo_shas restricted to exactly the repos seedWarmBootRepos itself
-	// (re-)seeded THIS boot BEFORE the failure -- for a primary failure
-	// (position 0), that set is always empty, since nothing was seeded yet
-	// -- never a repo merely left on disk from an earlier boot (see
-	// bootFingerprintAndSeed's own doc comment for why the fix threads a
-	// positive allowlist into boot.CollectFingerprint rather than relying
-	// on DiscoverRepoSHAs' plain os.Stat gate to notice). openCodeVersion is necessarily "" here (§7's own
-	// discovery requires the OpenCode server to already be running, which
-	// hasn't happened yet) -- see the supplementary fingerprint log below,
-	// once it has.
-	if err := bootFingerprintAndSeed(ctx, sup, cfg, layout, runtimeCredential, timeouts, logger); err != nil {
+	// including a fatal EnsureRoot failure: an operator staring at a failed
+	// boot needs agent_version/image_digest/boot_mode to identify which
+	// image or snapshot produced it just as much as one staring at a
+	// healthy one does. bootFingerprint therefore runs EnsureRoot FIRST but
+	// SILENTLY, then always logs the fingerprint, and only then returns
+	// EnsureRoot's error (if any) for run() to propagate. On a WARM boot
+	// (repo_image/snapshot_restore) real repos already exist on disk; their
+	// SHAs are read as the runtime, on the runtime's own .git (technical
+	// plan §30.5), so nothing needs seeding first. openCodeVersion is
+	// necessarily "" here (§7's own discovery requires the OpenCode server
+	// to already be running, which hasn't happened yet) -- see the
+	// supplementary fingerprint log below, once it has.
+	if err := bootFingerprint(ctx, sup, cfg, gitRuntimeFor(cfg, runtimeCredential), timeouts, logger); err != nil {
 		return err
 	}
 
@@ -2015,7 +1977,7 @@ func run() error {
 			// once more is known" pattern §6.4 already established for
 			// repo_shas (see runBootSequence's own post-clone fingerprint
 			// log).
-			postSpawnFingerprint := boot.CollectFingerprint(ctx, sup, cfg, layout, runtimeCredential, nil, timeouts.RepoSHADiscoveryTimeout, timeouts.ProcessStopGracePeriod, result.Version)
+			postSpawnFingerprint := boot.CollectFingerprint(ctx, sup, cfg, gitRuntimeFor(cfg, runtimeCredential), timeouts.RepoSHADiscoveryTimeout, timeouts.ProcessStopGracePeriod, result.Version)
 			slog.Info("sandbox-agent: boot fingerprint (post-opencode-spawn)",
 				"opencode_version", postSpawnFingerprint.OpenCodeVersion)
 
@@ -2522,145 +2484,40 @@ func run() error {
 	return stopErr
 }
 
-// warmBootSecondaryFailedMsg is warmBootSeedWarning.msg for a secondary
-// repo's failed Seed call (seedWarmBootRepos, below) -- named as a const
-// purely so the log message itself lives in one place rather than being
-// duplicated at both the append site and any test asserting on it. It is
-// NOT used to decide which repos the fingerprint may discover against
-// (that decision is now the positive "seeded this boot" set
-// seedWarmBootRepos returns, below -- see bootFingerprintAndSeed's own doc
-// comment for why matching on this message was insufficient: a repo never
-// even ATTEMPTED this boot, such as every repo after a failed PRIMARY,
-// produced no warning at all, so nothing could be excluded by matching on
-// one).
-const warmBootSecondaryFailedMsg = "sandbox-agent: warm-boot git-dir seed: secondary repo failed, continuing (will be reported by sync)"
-
 // bootCompleteLogMsg is what run() logs once boot has fully finished -- after
 // runBootSequence and the post-boot ChownWorkspaceForRuntime pass, right
 // after bridge.MarkBootComplete -- and shuttingDownLogMsg what it logs when it
 // begins its supervised shutdown, which before boot completes means boot
 // failed. Not every failed boot logs it: one that fails before the
 // supervised group starts (opencode failing to spawn, say) returns from
-// run() without it. Named, like warmBootSecondaryFailedMsg above, so the
-// tests that wait on them (push_integration_test.go's waitForBootComplete)
+// run() without it. Named so the tests that wait on them (push_integration_test.go's waitForBootComplete)
 // read the messages run() actually logs rather than copies that can drift.
 const (
 	bootCompleteLogMsg = "sandbox-agent: boot sequence complete"
 	shuttingDownLogMsg = "sandbox-agent: shutting down"
 )
 
-// warmBootSeedWarning is one non-fatal outcome of seedWarmBootRepos' own
-// loop (an invalid repo name, or a secondary repo's failed Seed call) --
-// captured rather than logged directly, so bootFingerprintAndSeed can log
-// the §5.3 fingerprint line BEFORE any of these, never after (see its own
-// doc comment).
-type warmBootSeedWarning struct {
-	msg  string
-	repo string
-	err  error
-}
-
-// bootFingerprintAndSeed runs run()'s own warm-boot git-dir seeding step
-// and then always collects and logs the §5.3 boot fingerprint as the
-// first thing this function (and therefore run()) logs -- on EVERY path,
-// including a fatal gitdir.EnsureRoot or primary-repo Seed failure. Before
-// this function existed, EnsureRoot/seedWarmBootRepos ran inline in run(),
-// ahead of the fingerprint log, and returned straight out of run() on a
-// fatal error -- silently skipping the fingerprint line the operator needs
-// most on a failed boot (agent_version/image_digest/boot_mode identify
-// which image or snapshot produced the failure) -- and a secondary-repo
-// warning logged before the fingerprint broke the "first LOGGED line"
-// invariant even on a successful boot. Fixed here by collecting BOTH the
-// fatal error and every non-fatal warning from seedWarmBootRepos WITHOUT
-// logging anything, computing+logging the fingerprint unconditionally,
-// THEN logging the warnings, and only THEN returning the fatal error (if
-// any) for run() to propagate. A fatal EnsureRoot failure never calls
-// boot.CollectFingerprint at all (repo_shas is simply empty, and no git
-// runs against the rejected root -- see the rootRejected branch below).
-//
-// The fingerprint's own repo_shas is restricted to exactly the repos
-// seedWarmBootRepos itself (re-)seeded THIS boot -- seededRepos, its first
-// return value, threaded straight into boot.CollectFingerprint's own
-// allowed parameter. This is a POSITIVE allowlist, not a post-hoc
-// exclusion: DiscoverRepoSHAs' os.Stat gate has no notion of "seeded this
-// boot", only "a git-dir is present" on disk (which a warm boot's
-// repo_image/snapshot_restore layout can satisfy from a PRIOR boot even
-// for a repo this boot never touched), so the allowlist is applied inside
-// DiscoverRepoSHAs itself, before either os.Stat call and before any git
-// spawn -- never after the fact by matching a warning message. Earlier
-// revisions tried exactly that (matching warmBootSecondaryFailedMsg) and
-// it only ever covered an ATTEMPTED-and-failed secondary: a fatal PRIMARY
-// Seed failure makes seedWarmBootRepos return immediately with no warning
-// for the primary and no attempt at any later repo, so nothing was ever
-// excluded and CollectFingerprint still spawned git through every stale,
-// un-revalidated agent git-dir on disk. With the positive allowlist, a
-// fatal primary-repo Seed failure now yields an EMPTY repo_shas (seededRepos
-// is empty at that point -- nothing had been (re-)seeded yet), and THIS
-// call spawns no git against a repo outside seededRepos.
-//
-// This allowlist only covers this one call, though -- it says nothing
-// about the LATER boot.CollectFingerprint calls in this same boot (the
-// post-opencode-spawn call in run(), and the post-clone call in
-// runBootSequence), both of which pass allowed=nil and so rely on
-// DiscoverRepoSHAs' plain os.Stat(repo.GitDir) gate alone. That gate is
-// only safe because gitdir.Seed itself now removes repo.GitDir as its
-// very first action, before any guard that could refuse the call (see
-// Seed's own doc comment in internal/sandboxagent/gitdir/seed.go): a
-// refused Seed -- this boot, for whatever reason -- always leaves
-// repo.GitDir absent, so os.Stat fails and every later discovery call,
-// allowlisted or not, skips that repo.
-//
-// What that guarantee covers, precisely: every repo in THIS boot's own
-// SessionConfig.Repos, because Seed is attempted on each of them (a repo
-// with no <wt>/.git is never seeded but is also never discovered, since
-// DiscoverRepoSHAs gates on <wt>/.git too). It does NOT by itself cover a
-// /workspace directory whose name is absent from this boot's config but
-// which an EARLIER boot seeded: nothing here removes that agent git-dir.
-// That case is excluded by construction rather than by this code -- a
-// snapshot_restore boot restores the same session, whose repo list is
-// written once and never updated, and a repo_image boot only ever matches
-// an image built for an identical repo set (§19.1) -- and the runtime
-// cannot create an agent git-dir itself, since the root is agent-owned
-// and 0700. If either of those invariants ever changes, stale agent
-// git-dirs for dropped repos must be pruned under the root after
-// EnsureRoot.
+// bootFingerprint checks the git-dir root and then always collects and
+// logs the §5.3 boot fingerprint as the first thing this function (and
+// therefore run()) logs -- on EVERY path, including a fatal
+// gitdir.EnsureRoot failure, whose error it returns only after the
+// fingerprint line. The fingerprint's repo_shas are read as the runtime,
+// on the runtime's own .git (boot.DiscoverRepoSHAs), so they depend on
+// nothing under the git-dir root: a rejected root still yields a
+// well-formed fingerprint, with whatever repo SHAs the workspace holds.
 //
 // Factored out of run() specifically so this ordering is unit-testable
 // (capturing slog output) without booting the whole process -- see
-// main_test.go's own TestBootFingerprintAndSeed_* cases.
-func bootFingerprintAndSeed(ctx context.Context, sup *supervisor.Supervisor, cfg boot.Config, layout gitdir.Layout, runtimeCredential *syscall.Credential, timeouts platform.Timeouts, logger *slog.Logger) error {
-	var warnings []warmBootSeedWarning
-	var seedErr error
-	var seededRepos map[string]bool // nil unless warm-boot seeding was attempted this boot (cfg.SessionConfig != nil) -- nil means "no allowlist" to boot.CollectFingerprint, i.e. this function's own pre-Step behavior, for the (seed-less) callers that never populate it.
-	rootRejected := false
+// bootfingerprint_test.go.
+func bootFingerprint(ctx context.Context, sup *supervisor.Supervisor, cfg boot.Config, rt gitdir.Runtime, timeouts platform.Timeouts, logger *slog.Logger) error {
+	var rootErr error
 	if cfg.SessionConfig != nil {
 		if err := gitdir.EnsureRoot(cfg.GitDirRoot); err != nil {
-			seedErr = fmt.Errorf("sandbox-agent: ensure git-dir root: %w", err)
-			rootRejected = true
-		} else {
-			seededRepos, warnings, seedErr = seedWarmBootRepos(ctx, sup, cfg, layout, runtimeCredential, timeouts.GitSyncStepTimeout, timeouts.ProcessStopGracePeriod)
+			rootErr = fmt.Errorf("sandbox-agent: ensure git-dir root: %w", err)
 		}
 	}
 
-	// gitdir.EnsureRoot's own doc comment: a rejected root (symlink, wrong
-	// owner, group/other-writable) "must not be used". boot.CollectFingerprint
-	// globs layout.WorkspaceDir and, via DiscoverRepoSHAs, os.Stats and
-	// spawns hardened git against layout.Repo(name).GitDir for whatever it
-	// finds there -- i.e. still under the very root EnsureRoot just refused.
-	// A rejected root must not be read from OR written to (SyncHeadIn writes
-	// HEAD before any rev-parse), so on rootRejected the fingerprint is
-	// built directly, with no repo discovery and no git spawned at all,
-	// rather than by calling CollectFingerprint.
-	var fingerprint sandboxboot.BootFingerprint
-	if rootRejected {
-		fingerprint = sandboxboot.BootFingerprint{
-			AgentVersion: cfg.AgentVersion,
-			ImageDigest:  cfg.ImageDigest,
-			BootMode:     cfg.BootMode,
-		}
-	} else {
-		fingerprint = boot.CollectFingerprint(ctx, sup, cfg, layout, runtimeCredential, seededRepos, timeouts.RepoSHADiscoveryTimeout, timeouts.ProcessStopGracePeriod, "")
-	}
+	fingerprint := boot.CollectFingerprint(ctx, sup, cfg, rt, timeouts.RepoSHADiscoveryTimeout, timeouts.ProcessStopGracePeriod, "")
 
 	logger.Info("sandbox-agent: boot fingerprint",
 		"agent_version", fingerprint.AgentVersion,
@@ -2669,85 +2526,7 @@ func bootFingerprintAndSeed(ctx context.Context, sup *supervisor.Supervisor, cfg
 		"repo_shas", fingerprint.RepoSHAs,
 	)
 
-	for _, w := range warnings {
-		logger.Warn(w.msg, "repo", w.repo, "error", w.err)
-	}
-
-	return seedErr
-}
-
-// seedWarmBootRepos runs bootFingerprintAndSeed's own pre-fingerprint
-// gitdir.Seed loop for a WARM boot (repo_image/snapshot_restore): every
-// session repo that already has an on-disk <wt>/.git gets its agent-owned
-// git-dir (re-)seeded before boot.CollectFingerprint (§5.3's own "first
-// logged line") and wsbridge.New ever run, since DiscoverRepoSHAs already
-// routes through the agent-owned git-dir. Criticality mirrors
-// gitclone.SyncAll's OWN policy exactly (sync.go: "position 0 = primary"
-// -- a primary failure is fatal, a secondary failure is a warning, never
-// fatal): reusing that same split here, rather than inventing a second
-// one, is the fix for the finding that this loop used to return fatally
-// from run() on ANY repo's Seed failure, including a secondary one
-// SyncAll's own later per-repo Seed call would only have warned about.
-//
-// Its first return value is the POSITIVE set of repo names whose agent
-// git-dir this call actually (re-)seeded successfully THIS boot -- always
-// non-nil (even when empty), built up incrementally as each repo's Seed
-// call succeeds, so a fatal primary-repo failure returns it before ANY
-// entry was ever added. bootFingerprintAndSeed threads it straight into
-// boot.CollectFingerprint's own allowed parameter, so the fingerprint's
-// repo_shas can never include a repo this exact call did not vouch for --
-// see that function's own doc comment for why a name never even attempted
-// (e.g. every repo after a failed primary) needs the SAME treatment as one
-// that was attempted and failed, and why matching a warning message after
-// the fact could not give it to them.
-//
-// Every non-fatal outcome (an invalid repo name, a secondary repo's
-// failed Seed call) is returned as a warmBootSeedWarning rather than
-// logged directly here -- logging is the caller's job (bootFingerprintAndSeed,
-// above), specifically so the §5.3 fingerprint line can always be logged
-// first, ahead of any of these.
-//
-// Factored out of run() specifically so this policy is unit-testable
-// without booting the whole process (seedwarmboot_test.go's own
-// TestSeedWarmBootRepos_PrimaryFailureIsFatal/SecondaryFailureContinues).
-func seedWarmBootRepos(ctx context.Context, sup *supervisor.Supervisor, cfg boot.Config, layout gitdir.Layout, runtimeCredential *syscall.Credential, gitSyncStepTimeout, stopGrace time.Duration) (map[string]bool, []warmBootSeedWarning, error) {
-	seeded := make(map[string]bool)
-	var warnings []warmBootSeedWarning
-	for i, r := range cfg.SessionConfig.Repos {
-		primary := i == 0
-		if err := reposource.ValidateRepoName(r.Name); err != nil {
-			// Left for gitclone.CloneAll/SyncAll's own validateRepoSpec to
-			// report properly, with the full session-config context this
-			// early warm-boot loop does not have reason to duplicate.
-			warnings = append(warnings, warmBootSeedWarning{
-				msg:  "sandbox-agent: warm-boot git-dir seed: invalid repo name, skipping (will be reported by clone/sync)",
-				repo: r.Name,
-				err:  err,
-			})
-			continue
-		}
-		wt := filepath.Join(cfg.WorkspaceDir, r.Name)
-		if _, statErr := os.Stat(filepath.Join(wt, ".git")); statErr != nil {
-			// No pre-existing checkout for this repo -- the common cold-boot
-			// case, or a repo newly added to this session's own repo list
-			// since the image/snapshot was last built. gitclone.CloneAll/
-			// SyncAll will seed it in its own turn.
-			continue
-		}
-		if err := gitdir.Seed(ctx, sup, layout.Repo(r.Name), r.Url, runtimeCredential, gitSyncStepTimeout, stopGrace); err != nil {
-			if primary {
-				return seeded, warnings, fmt.Errorf("sandbox-agent: seed git-dir for %s (warm boot): %w", r.Name, err)
-			}
-			warnings = append(warnings, warmBootSeedWarning{
-				msg:  warmBootSecondaryFailedMsg,
-				repo: r.Name,
-				err:  err,
-			})
-			continue
-		}
-		seeded[r.Name] = true
-	}
-	return seeded, warnings, nil
+	return rootErr
 }
 
 // logImageManifest logs whatever boot.LoadImageManifest(boot.ImageManifestPath)
@@ -2974,6 +2753,11 @@ func runBootSequence(
 	onHookRerunTiming boot.OnHookRerunTiming,
 	onManifest func(manifest string) error,
 ) error {
+	// Every local git command this boot runs -- the clone's and sync's
+	// local steps, the fingerprint, the ladder's diff, the build's clean --
+	// runs as the runtime, on its own .git (technical plan §30.5).
+	rt := gitRuntimeFor(cfg, cred)
+
 	// §30.4(3)'s own boot-time credential-cache purge, unconditional,
 	// every mode -- run BEFORE anything in this boot sequence has a chance
 	// to write a fresh credential into cfg.CredentialCacheDir. This is
@@ -3040,9 +2824,10 @@ func runBootSequence(
 		}
 
 		// chownRepo re-owns one repo's own worktree for the isolated agent
-		// runtime (§30.5) immediately after gitclone seeds its agent
-		// git-dir -- see gitclone.CloneAll's own doc comment for why this
-		// is threaded in as a plain func rather than that package
+		// runtime (§30.5) after sandbox-agent's own git wrote into it (the
+		// clone, a boot fetch) and before the runtime's git runs there --
+		// see gitclone.CloneAll's and SyncAll's own doc comments for why
+		// this is threaded in as a plain func rather than that package
 		// importing boot directly.
 		chownRepo := func(dir string) error {
 			return boot.ChownWorkspaceForRuntime(dir, cfg.RuntimeUID, cfg.RuntimeGID)
@@ -3050,7 +2835,7 @@ func runBootSequence(
 
 		switch cfg.BootMode {
 		case sandboxboot.BootModeRepoImage, sandboxboot.BootModeSnapshotRestore:
-			results, syncErr := gitclone.SyncAll(ctx, sup, layout, cred, cfg.SessionConfig.Repos, pathScope,
+			results, syncErr := gitclone.SyncAll(ctx, sup, layout, rt, chownRepo, cfg.SessionConfig.Repos, pathScope,
 				cfg.SessionConfig.SessionId, timeouts.GitFetchStepTimeout, timeouts.GitSyncStepTimeout, timeouts.ProcessStopGracePeriod, onGitSync,
 				onGitFetchTiming, onGitCheckoutTiming)
 			if syncErr != nil {
@@ -3070,7 +2855,7 @@ func runBootSequence(
 			// already rejected anything outside the four §6.4 values by the
 			// time cfg reaches here, so falling through to the existing,
 			// pre-existing behavior is the correct, conservative default).
-			results, cloneErr := gitclone.CloneAll(ctx, sup, layout, cred, chownRepo, cfg.SessionConfig.Repos, pathScope,
+			results, cloneErr := gitclone.CloneAll(ctx, sup, layout, rt, chownRepo, cfg.SessionConfig.Repos, pathScope,
 				timeouts.RepoCloneTimeout, timeouts.ProcessStopGracePeriod)
 			if cloneErr != nil {
 				return fmt.Errorf("clone repos: %w", cloneErr)
@@ -3114,7 +2899,7 @@ func runBootSequence(
 		// (run()'s own separate "post-opencode-spawn" supplementary line
 		// already covers that field, logged before runBootSequence is ever
 		// called).
-		postCloneFingerprint := boot.CollectFingerprint(ctx, sup, cfg, layout, cred, nil, timeouts.RepoSHADiscoveryTimeout, timeouts.ProcessStopGracePeriod, "")
+		postCloneFingerprint := boot.CollectFingerprint(ctx, sup, cfg, rt, timeouts.RepoSHADiscoveryTimeout, timeouts.ProcessStopGracePeriod, "")
 		slog.Info("sandbox-agent: boot fingerprint (post-clone)",
 			"repo_shas", postCloneFingerprint.RepoSHAs,
 		)
@@ -3158,7 +2943,7 @@ func runBootSequence(
 		// unable to drift. See ComputeSetupRerunLadder's own doc comment
 		// for why a scoped session must always resolve the digest tier to
 		// ineligible.
-		setupRerunLadder = boot.ComputeSetupRerunLadder(ctx, sup, layout, cred, manifest, manifestFound, len(pathScope) > 0, cfg.WorkspaceDir, postCloneFingerprint.RepoSHAs, timeouts.RepoSHADiscoveryTimeout, timeouts.ProcessStopGracePeriod)
+		setupRerunLadder = boot.ComputeSetupRerunLadder(ctx, sup, rt, manifest, manifestFound, len(pathScope) > 0, cfg.WorkspaceDir, postCloneFingerprint.RepoSHAs, timeouts.RepoSHADiscoveryTimeout, timeouts.ProcessStopGracePeriod)
 	}
 
 	// §27.5: dockerd is supervised ONCE per boot, before RunBoot's
@@ -3242,7 +3027,7 @@ func runBootSequence(
 		for i, r := range repos {
 			repoNames[i] = r.Name
 		}
-		if err := gitclone.CleanForImageBuild(ctx, sup, layout, cred, repoNames, cfg.CredentialCacheDir,
+		if err := gitclone.CleanForImageBuild(ctx, sup, rt, repoNames, cfg.CredentialCacheDir,
 			timeouts.GitSyncStepTimeout, timeouts.ProcessStopGracePeriod); err != nil {
 			return fmt.Errorf("clean workspace before snapshot: %w", err)
 		}
@@ -3302,4 +3087,11 @@ func runtimeCredentialFor(cfg boot.Config) *syscall.Credential {
 		Gid:         cfg.RuntimeGID,
 		NoSetGroups: cfg.RuntimeUID == selfUID && cfg.RuntimeGID == selfGID,
 	}
+}
+
+// gitRuntimeFor is who sandbox-agent's local git runs as (technical plan
+// §30.5): the runtime's credential (runtimeCredentialFor), its home, and
+// the workspace, the commands' ceiling.
+func gitRuntimeFor(cfg boot.Config, cred *syscall.Credential) gitdir.Runtime {
+	return gitdir.Runtime{Credential: cred, Home: boot.RuntimeHomePath(cfg.WorkspaceDir), WorkspaceDir: cfg.WorkspaceDir}
 }
