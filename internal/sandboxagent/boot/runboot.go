@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/narvidev/narvi/internal/domain/sandboxboot"
+	"github.com/narvidev/narvi/internal/platform"
 	"github.com/narvidev/narvi/internal/sandboxagent/services"
 	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
 )
@@ -53,10 +53,9 @@ import (
 //
 // secretEnv (§27.1, adversarial-review HIGH fix) is zero or more
 // already-built "NAME=VALUE" entries -- a session's own resolved general
-// sandbox_secrets rows -- passed straight through to runRepoHooks for the
-// hook-contract branch, and appended to services.Run's own env for the
-// services.yml branch (both AFTER supervisor.EnvWithout(SessionConfigEnvVar),
-// exactly mirroring that call's own existing append shape) -- §27.1's own
+// sandbox_secrets rows -- in the environment of both branches, hooks and
+// services.yml commands alike (RepoCodeEnv: after
+// supervisor.EnvWithout(SessionConfigEnvVar), before the runtime's HOME) -- §27.1's own
 // two remaining named spawn targets besides opencode serve (threaded at
 // its own call site, cmd/sandbox-agent/main.go, since RunBoot has no
 // opencode-serve call of its own). See runHook's/RunHooks' own doc
@@ -81,28 +80,45 @@ func RunBoot(
 	reporter services.ProgressReporter,
 	onHookRerunTiming OnHookRerunTiming,
 	hookTimeout, stopGrace, readinessTimeout, readinessPollInterval, setupRetryDelay time.Duration,
-	// runtimeCredential is the identity services.yml commands run under.
+	// identity is who every repository's code runs as, in every boot
+	// mode: its hooks and its services.yml commands alike
+	// (RepoCodeIdentity, §30.5). Refused with ErrNoRepoCodeIdentity,
+	// before anything runs, when repos is not empty and it names no
+	// credential or no home: repository code never falls back to this
+	// process's own identity.
+	identity RepoCodeIdentity,
+	// chownWorkspace re-owns repoDir to the runtime before its hooks run
+	// and before its services.yml commands start.
 	//
-	// NOT the setup hooks. They still run as sandbox-agent, and this
-	// parameter's doc used to claim otherwise -- runRepoHooks does not
-	// take a credential at all. Written down as the gap it is: a
-	// repository-authored setup.sh executes with this process's own
-	// identity, and the control for that is the credential's own read-only
-	// scope (§30.4), not this parameter.
-	runtimeCredential *syscall.Credential,
-	// chownWorkspace re-owns repoDir to the runtime before any
-	// services.yml command starts.
-	//
-	// Required, and the ordering is the point. services.Run drops those
-	// commands to runtimeCredential, but every writer before it --
-	// gitclone, the setup hooks -- ran as sandbox-agent, so the tree is
-	// root-owned 0755. A dropped process could read it and not write it,
-	// so an ordinary services.yml command that writes inside its own
-	// checkout (a dev server's build cache, a watcher, a code generator)
-	// failed with EACCES. Nil in tests that never reach the services
-	// branch.
+	// Required, and the ordering is the point. Hooks and services.yml
+	// commands run as the runtime, but the writers before them -- gitclone
+	// above all -- ran as sandbox-agent, so parts of the tree can be
+	// root-owned. A process running as the runtime could read them and
+	// not write them, so an ordinary hook or service that writes inside
+	// its own checkout (a dependency install, a dev server's build cache,
+	// a code generator) would fail with EACCES. Nil in tests that never
+	// need it.
 	chownWorkspace func(repoDir string) error,
 ) error {
+	if len(repos) == 0 {
+		return nil
+	}
+	if err := identity.validate(); err != nil {
+		return err
+	}
+	env := RepoCodeEnv(secretEnv, identity.Home)
+	hookAs := hookRunAs{cred: identity.Credential, env: env}
+
+	// An image build's cache mounts, before the first setup.sh that would
+	// use them. Not fatal: a cache the runtime cannot write costs that
+	// build its cache, or fails a package manager that insists on one,
+	// which the hook's own failure and output then report.
+	if len(identity.CacheDirs) > 0 {
+		if err := PrepareRuntimeCacheDirs(identity.Home, identity.CacheDirs, identity.Credential.Uid, identity.Credential.Gid); err != nil {
+			platform.Logger(ctx).Warn("boot: could not give the runtime every build cache directory", "error", err)
+		}
+	}
+
 	for _, repo := range repos {
 		repoDir := filepath.Join(workspaceDir, repo.Name)
 
@@ -112,7 +128,16 @@ func RunBoot(
 		}
 
 		if !found {
-			if err := runRepoHooks(ctx, sup, workspaceDir, repo, mode, workspaceMoved, ladder, secretEnv, onHookRerunTiming, hookTimeout, stopGrace, setupRetryDelay); err != nil {
+			// Before the first hook, as before the first service below:
+			// see chownWorkspace's own parameter doc. Only when the
+			// repository has a hook script at all: one with none runs
+			// nothing, and the post-boot pass re-owns it anyway.
+			if chownWorkspace != nil && hasHookScript(repoDir) {
+				if err := chownWorkspace(repoDir); err != nil {
+					return fmt.Errorf("boot: re-own %s for the runtime before running its hooks: %w", repo.Name, err)
+				}
+			}
+			if err := runRepoHooks(ctx, sup, workspaceDir, repo, mode, workspaceMoved, ladder, hookAs, onHookRerunTiming, hookTimeout, stopGrace, setupRetryDelay); err != nil {
 				return err
 			}
 			continue
@@ -123,16 +148,15 @@ func RunBoot(
 			return fmt.Errorf("boot: load services.yml for %s: %w", repo.Name, err)
 		}
 
-		// supervisor.EnvWithout(SessionConfigEnvVar): a repo's own
-		// services.yml command has no more legitimate need to see the
-		// sandbox's own plaintext bearer token than its setup.sh/start.sh
-		// sibling does (runRepoHooks' own runHook call, same reasoning) --
-		// see services.Run's own doc comment for why this package computes
-		// the exclusion itself rather than services.Run importing this
-		// package back (which would create an import cycle, since this
-		// package already imports services). secretEnv is appended on top
-		// of that filtered base -- §27.1's own explicit "services.yml
-		// services" spawn target.
+		// env is RepoCodeEnv, the hooks' own: a repo's services.yml command
+		// has no more legitimate need to see the sandbox's own plaintext
+		// bearer token than its setup.sh/start.sh sibling does, and the
+		// same need for the runtime's home as HOME -- see services.Run's
+		// own doc comment for why this package computes the exclusion
+		// itself rather than services.Run importing this package back
+		// (which would create an import cycle, since this package already
+		// imports services). secretEnv is part of it -- §27.1's own
+		// explicit "services.yml services" spawn target.
 		// Before the drop, not after boot: see chownWorkspace's own
 		// parameter doc. Idempotent, and the post-boot chown still runs
 		// for everything written after this point.
@@ -142,9 +166,24 @@ func RunBoot(
 			}
 		}
 
-		if err := services.Run(ctx, sup, repoDir, manifest, append(supervisor.EnvWithout(SessionConfigEnvVar), secretEnv...), reporter, readinessTimeout, readinessPollInterval, runtimeCredential); err != nil {
+		if err := services.Run(ctx, sup, repoDir, manifest, env, reporter, readinessTimeout, readinessPollInterval, identity.Credential); err != nil {
 			return fmt.Errorf("boot: services.yml supervision for %s failed: %w", repo.Name, err)
 		}
 	}
 	return nil
+}
+
+// hasHookScript reports whether repoDir holds any of the hook scripts a
+// boot can run (setup.sh, sync.sh, start.sh). A stat that fails for any
+// reason other than absence counts as present: the caller then re-owns
+// the repository, which is never wrong, and runRepoHooks reports the stat
+// failure itself.
+func hasHookScript(repoDir string) bool {
+	for _, hook := range []sandboxboot.Hook{sandboxboot.HookSetup, sandboxboot.HookDelta, sandboxboot.HookStart} {
+		present, err := hookScriptPresent(filepath.Join(repoDir, string(hook)))
+		if present || err != nil {
+			return true
+		}
+	}
+	return false
 }

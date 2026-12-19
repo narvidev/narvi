@@ -344,6 +344,8 @@ Boot modes: `build | fresh | repo_image | snapshot_restore` (env `NARVI_BOOT_MOD
 
 **Amendment (Step 204): a review session whose head is not in its base repository boots without the repository's hooks, so code the pull request brings never runs at boot.** SESSION_CONFIG's `skipRepoHooks` (contracts 1.28.0) is true for a pull request's review session whose head is not known to be a branch of its base repository (`reposource.ReviewSessionSkipsRepoHooks`: the claim's `head_in_base` record and the spec, §27.1, §30.4), decided from the claim each time the control plane assembles the document for a spawn or a restore; a claim that cannot be read counts as not in the base. The sandbox agent then runs, in every boot mode, nothing the checked-out tree provides: none of `setup.sh`, `sync.sh` and `start.sh`, and none of the services `.narvi/services.yml` declares, for every repo; its `AGENTS.md` says so, so the agent does not take a missing dependency or service for one the repository never declared. Those are everything the agent executes from the tree at boot: git runs hardened (no hooks, no repository-configured filter or merge driver, no fsmonitor), the dependency-digest ladder only reads lockfiles and runs git, `dockerd` is the image's binary, and `opencode serve` runs from the workspace root, outside every repo, with its configuration only in the slots the agent writes (§27.2), so it loads no configuration from a repo's tree. A same-repository pull request's review session whose claim records the head in the base, and every other session, run the hooks as before; one opened before that record existed skips them until a mention records it (§27.1). What an agent can do is not what a boot did, so the control plane records both. Every ready of a current agent advertises `capabilities.skipRepoHooks` (`sandboxes.skip_repo_hooks_gen`, migration `000174`), whatever its SESSION_CONFIG said; each gen also records what it was told (`sandboxes.skip_repo_hooks_told_gen`, migration `000175`), written in the transaction that spawns or restores it and carried by a resume. The session actor sends a turn of such a session only to a gen that was told to skip the hooks and advertised it honours that (`turn.DecideRepoHooksGate`). A gen that was not told -- one the previous binary spawned, which never writes the key -- ran the hooks, so it is retired at once, its snapshot cleared, and the next gen spawns fresh, told. A told gen whose agent predates the key ran them too: with a snapshot it is retired and the snapshot cleared, and a fresh one has its turn refused, naming the remedy -- rebuild the sandbox image. A told gen that has sent no ready yet is waited for (`RepoHooksReadyRecheckInterval`). A gen the gate retires is retired at once, even mid-snapshot: the snapshot in progress is forgotten, so its late report matches nothing, and no snapshot that never reports holds the session. That gate only ever sees a gen after its boot, so a restore is decided before it: a restore brings back the agent a snapshot holds, and each snapshot records whether the gen that minted it skipped the hooks (`sandboxes.snapshot_skipped_repo_hooks_id`, the snapshot's own id when it did, keyed as the rest of its provenance is, §35.5b, so a snapshot minted by a binary that does not write it never reads an earlier snapshot's record as its own). A restore crosses no boundary of the hooks (`sandbox.DecideRepoHooksRestore`): a session that skips them restores only a snapshot of an agent of protocol 1.28.0 or later whose gen skipped them -- not an older or unknown agent, whatever `RestoreWhenProvenanceUnknown` says, nor a gen that ran them -- and a session that runs them restores no snapshot while the record names any: one whose gen skipped them never ran `setup.sh`, which a restore does not run, and one the record does not name may descend from it, minted from a restore of it by the previous release, which never writes the record. This release's mint and clear keep the record on the live snapshot or NULL, so only such a snapshot pays that fresh spawn. Either way the sandbox spawns fresh, the snapshot is cleared, and one warning says why; a rotation's restore (§35.3) is decided the same way. The gate runs before §35.3's runway gate, and both before the review checkout, so a gen that ran the hooks is retired, never rotated: a rotation would snapshot its filesystem and carry it forward. Deploy prerequisite: the sandbox image and every repo image carry an agent built since this release before it deploys.
 
+**Amendment (Step 333): a repository's hooks run as the agent runtime, in every boot mode.** `setup.sh`, `sync.sh` and `start.sh` run with the runtime's credential (`runtimeCredentialFor`, §30.5), as the commands `.narvi/services.yml` declares already did: at a fresh boot, a repo image's boot, a snapshot's restore, and an image build alike, an image build's `setup.sh` included, and so does every process a hook leaves running. Both get one environment (`boot.RepoCodeEnv`): sandbox-agent's own without the session configuration, then the sandbox secrets (§27.1), then the runtime's home as `HOME`, last, so no secret can move it. `RunBoot` takes that identity as one value (`boot.RepoCodeIdentity`) and refuses to run any repository's code without a credential and a home (`boot.ErrNoRepoCodeIdentity`); it re-owns a repository to the runtime before its hooks, as before its services (§30.5). What a hook may do is what the runtime may: write its repository and the runtime's home; not install system packages, write outside the workspace and that home, bind a port below 1024, or reach Docker's socket, which is sandbox-agent's (§27.5). System packages come with the sandbox's base image; `docs/environments.md` says so to repository authors. An image build gives the runtime, before its `setup.sh`, the package-manager cache directories it mounts under that home (§19.1). `skipRepoHooks` (the amendment above) keeps its meaning: whether a repository's hooks run at all, with the session's secrets.
+
 **Amendment (§46.2):** SESSION_CONFIG's `skills[]` names the skills a session loads, each by name
 and tree id, read from the default branch at the commit recorded on the session. The sandbox agent
 writes them read-only outside the repository's tree and passes each to the runtime explicitly; the
@@ -1224,7 +1226,7 @@ Baked into the image at build time:
 
 **Build-time dependency cache: a named gap, now on its third implementation.** Item 2 above says `setup.sh`'s real payload is the warm dependency caches, and §19.4's rerun contract leans on the same property from the other end ("`npm ci`/`pip install`/`cargo build` against a warm cache is seconds, not minutes"). Both statements are about caches *inside an already-built image*. Neither says anything about the build itself — and before this design, nothing carried a package cache *between* builds: every build started from `Base` and re-downloaded every dependency over the network. Two consequences followed. A build's duration, and more importantly its *failure probability*, scaled with a repo's total dependency count rather than with whatever actually changed. And because the unit of caching was the whole image, a build that died on one transient registry error discarded all of its work, including the parts that had already succeeded. §19.2's refresh pump turns this from a per-Environment annoyance into a steady-state cost, since it rebuilds every `ready` image whenever its repos' tips move.
 
-**Current design: immutable versioned cache snapshots — the third iteration, kept honest by recording why the first two failed.** Every successful build publishes a brand-new, immutable, distinctly-numbered version under a cache key (`domain/imagebuild.CacheVolumeKey(Base, RuntimeVersion)` — never repo content, so a cache stays shared across every repo set built from the same base/runtime, same reasoning as before). A build mounts exactly *one* specific, already-published version read-only (`ports.CacheMount.MountVersion`) and, if it succeeds, publishes a distinct new one (`ports.CacheMount.PublishVersion`) — never the same identifier as what it mounted. There is no shared *mutable* state anywhere in this design, so there is no write window for a concurrent reader to observe, at any point, not merely a narrow one: **a lock is meaningless, not merely unnecessary**, because there is nothing left for a lock to guard. Rotating away a bad version falls out of ordinary version history — an operator escaping a corrupted or oversized version does so by removing its row from this control plane's own version bookkeeping, which makes the next-most-recent, still-good version the one new builds resolve — never a second, parallel rotation mechanism. `domain/imagebuild.WellKnownCachePaths()` (npm's `_cacache`, pip's HTTP cache, Go's module and build caches, Cargo's registry, and siblings for Yarn/pnpm/Composer/Bundler/Maven/Gradle) is unchanged: still the fixed, package-manager-agnostic set of paths a version's mount and publish apply to. `ports.ImageSpec.CacheMount{Key, MountVersion, PublishVersion, Paths}` and `ports.BuildOutcome.PublishedCacheVersion` (BuildImage's new success-path return value, confirming whether an eventual successful call genuinely still carried the mount) are the enforceable expression of this — see those types' own doc comments (`internal/app/ports/createspec.go`, `internal/app/ports/refs.go`) for the full contract, including the honestly-named build-service obligations this repository's own Go code cannot itself verify (never mutate a published version's bytes; never let a version become mountable by anyone else's request until, and only if, the build that named it as its own `PublishVersion` reports success).
+**Current design: immutable versioned cache snapshots — the third iteration, kept honest by recording why the first two failed.** Every successful build publishes a brand-new, immutable, distinctly-numbered version under a cache key (`domain/imagebuild.CacheVolumeKey(Base, RuntimeVersion)` — never repo content, so a cache stays shared across every repo set built from the same base/runtime, same reasoning as before). A build mounts exactly *one* specific, already-published version read-only (`ports.CacheMount.MountVersion`) and, if it succeeds, publishes a distinct new one (`ports.CacheMount.PublishVersion`) — never the same identifier as what it mounted. There is no shared *mutable* state anywhere in this design, so there is no write window for a concurrent reader to observe, at any point, not merely a narrow one: **a lock is meaningless, not merely unnecessary**, because there is nothing left for a lock to guard. Rotating away a bad version falls out of ordinary version history — an operator escaping a corrupted or oversized version does so by removing its row from this control plane's own version bookkeeping, which makes the next-most-recent, still-good version the one new builds resolve — never a second, parallel rotation mechanism. `domain/imagebuild.WellKnownCachePaths()` (npm's `_cacache`, pip's HTTP cache, Go's module and build caches, Cargo's registry, and siblings for Yarn/pnpm/Composer/Bundler/Maven/Gradle) is unchanged: still the fixed, package-manager-agnostic set of paths a version's mount and publish apply to. Since Step 333 those paths lie under the agent runtime's home (`imagebuild.RuntimeHome`, `/.narvi-runtime-home`, the home of a sandbox whose workspace is the default `/workspace`), not root's: a build's `setup.sh` runs as the runtime with that home as `HOME` (§6.4). Before the build's hooks, sandbox-agent gives the runtime each directory from that home down to each path (`boot.PrepareRuntimeCacheDirs`, every directory opened without following a link), and nothing inside the last one, where a mounted version's files sit. The move restarted every lineage: `CacheVolumeKey` hashes a layout name (`runtime-home`) before base and runtime version, so no build mounts a version published at the earlier `/root` paths. Those versions are never read again; their rows in this control plane's bookkeeping stay inert, since `PruneCacheVersions` runs per key, for a key a build publishes to, and their bytes stay wherever the provider keeps them, as for any version this control plane has pruned. The first build under each new key mounts nothing and publishes that lineage's first version. `ports.ImageSpec.CacheMount{Key, MountVersion, PublishVersion, Paths}` and `ports.BuildOutcome.PublishedCacheVersion` (BuildImage's new success-path return value, confirming whether an eventual successful call genuinely still carried the mount) are the enforceable expression of this — see those types' own doc comments (`internal/app/ports/createspec.go`, `internal/app/ports/refs.go`) for the full contract, including the honestly-named build-service obligations this repository's own Go code cannot itself verify (never mutate a published version's bytes; never let a version become mountable by anyone else's request until, and only if, the build that named it as its own `PublishVersion` reports success).
 
 **What the first two attempts got wrong, briefly, because it is exactly the mistake the third attempt exists to not repeat.** The first implementation mounted one shared, persistent volume read-write and skipped a lock on the claim that every well-known cache path is a package manager's own "content-addressed" cache, so two concurrent writers could only ever collide harmlessly. Checked against each package manager's own real, documented on-disk layout, that premise was false for nearly every path mounted: Go's module cache ships its own `cache/lock` file and mutable `@v/list`/per-module `.lock` files precisely because concurrent access is not safe without coordination; Gradle's `caches/modules-2` is binary metadata mutated in place, guarded by a lock living inside the mounted directory; npm/pip key their caches by request URL rather than response content and mutate/append in place; Composer, Bundler, and Yarn are similar. The second implementation mounted that same shared volume read-only for a build's duration, with exactly one write-back merged in after success, and reasoned "nothing writes while a build can observe it, so no lock is needed." That reasoning was itself incomplete, not merely superseded: the write-back was *itself* an unguarded writer into a volume other builds could be reading from at that exact moment — narrowing the write window from "the whole build" to "one write-back" is not the same as removing it, and a lock-free write into state a concurrent reader can observe is the identical hazard the first attempt had, just smaller. This third design does not narrow the window further; it removes it, by making every write create a new, distinctly-addressed, immutable object rather than ever touching one that already exists.
 
@@ -1275,6 +1277,7 @@ Today's policy — `repo_image` skips `setup.sh` entirely (`EvaluateHook`, `hook
 - `EvaluateHook` gains a `workspaceMoved bool` input alongside `(mode, hook, primary)`. Policy: for `HookSetup` in `BootModeRepoImage` with `workspaceMoved`, `ShouldRun: true, FatalOnFailure: false`; `HookStart`'s existing policy is unaffected.
 - `workspaceMoved` per repo = (post-`SyncAll` checked-out SHA ≠ the manifest's `built_repo_shas[name]`, §19.1) — computed locally by sandbox-agent from `/narvi/image-manifest.json`. SHA equality is the *entire* cheap dependency-diff check; nothing finer-grained is built. Narvi cannot know which files are setup-relevant for arbitrary repos, and guessing (lockfile globs, ecosystem conventions) would be exactly the kind of second, magical decision path this system avoids everywhere else. SHA-equal skips (the old exact-match case falls out as a pure optimization — zero regression for a session that does land on an unmoved image); SHA-moved reruns.
 - This imposes an explicit contract on user repos: **`setup.sh` must be idempotent and incremental** — the same property package managers already provide (`npm ci`/`pip install`/`cargo build` against a warm cache is seconds, not minutes). Document this as a named requirement in the environments docs, next to the delta-script contract §19.6 adds.
+- A rerun runs as the agent runtime, as every hook does (§6.4, Step 333's amendment), with the runtime's home as `HOME`: the package-manager caches it reads and fills are the runtime's, under that home.
 - Non-fatal is the correct severity: a failed rerun on an otherwise-warm workspace still leaves a mostly-working tree and a running agent that can diagnose the gap — strictly better than failing the boot, and consistent with the existing "never block a spawn" invariant (§10 Phase 2).
 
 **This "fast because warm" expectation is not free — it needs monitoring, not just trust.** A real setup script does more than package installs (it may provision local service stacks, run codegen, seed local state), and those parts are not necessarily warm-cache no-ops even when the package-manager portion is. Combined with the fact that Narvi's `workspaceMoved` predicate (SHA inequality) fires on essentially *every* warm boot — the §19.2 staleness window plus any branch delta makes an exact SHA match the exception, not the rule — a slow rerun would silently erode the exact latency win this design exists to deliver, non-fatally and therefore invisibly unless it is measured. §19.5's rerun-duration telemetry exists specifically to catch this before it becomes an incident; §19.6's graduated ladder (Step 43) is the shipped, ungated response to this exact risk — see §19.9 for why it does not wait on this telemetry to ship, and why the telemetry instead becomes the post-ship confirmation and tuning signal for it.
@@ -1313,7 +1316,7 @@ One gap this surfaces, not yet closed: `snapshot_restore` can restore a *scoped*
 
 ### 19.8 A recorded invariant, not a Step: user-configurable environment variables
 
-Narvi has no per-scope, user-configurable environment variable surface today — `SessionConfig` carries no user env map, hooks run with sandbox-agent's own inherited environment minus `NARVI_SESSION_CONFIG` (`supervisor.EnvWithout`, `hooks.go:141`, `env.go:21-37`), and `ImageSpec` carries nothing but `{Base, Repos, RuntimeVersion}`. Nothing here proposes building that surface — it belongs to a separate feature, if and when one is scoped. This is recorded now, before any such surface exists, purely because it interacts directly with this design's own fingerprint invariant:
+Narvi has no per-scope, user-configurable environment variable surface today — `SessionConfig` carries no user env map, hooks run with sandbox-agent's own inherited environment minus `NARVI_SESSION_CONFIG`, with the runtime's home as `HOME` (`boot.RepoCodeEnv`, `supervisor.EnvWithout`), and `ImageSpec` carries nothing but `{Base, Repos, RuntimeVersion}`. Nothing here proposes building that surface — it belongs to a separate feature, if and when one is scoped. This is recorded now, before any such surface exists, purely because it interacts directly with this design's own fingerprint invariant:
 
 **Decision rule for whenever such a surface is designed**: user-configurable environment variables must be either (a) session-boot-time injection only, never passed to `BuildImage`, or (b) if build-time parity is genuinely wanted, a canonical digest of the build-time environment must join the fingerprint inputs (§19.1) — never injected into a build silently. *(2026-08-06: that separate feature is now scoped — §27.1 builds the surface and adopts exactly rule (a), boot-time injection only, with the consequence for secret-requiring `setup.sh` builds named honestly in §27.8; §27.1's own name validation enforces the `NARVI_*` reservation below.)* The reason is structural, not stylistic: §19.1 keys images on content alone and shares one image across every Environment with the same repo set; a scope-bound env value baked into a shared image without joining the key would leak one scope's configured values into every other same-repo-set Environment's sandbox. A corollary for §19.4: `workspaceMoved` (SHA inequality) is a *complete* rerun predicate only while build inputs stay content-only — a build-affecting input invisible to any SHA (an env var change with no accompanying commit) would create a baked-versus-boot divergence that SHA equality alone could never detect. If build-time env vars are ever added, the §19.1 manifest is the natural carrier: bake an env digest beside `built_repo_shas`, and extend `workspaceMoved` to "SHA moved OR env-digest moved." Separately: the `NARVI_*` env-var namespace (already established — `NARVI_BOOT_MODE`, `NARVI_SESSION_CONFIG` carrying the sandbox's own plaintext bearer token, `boot/config.go:33-40`) must be reserved and excluded before any user-settable env surface ships, the same way `hooks.go:141` already excludes `NARVI_SESSION_CONFIG` from every hook's own environment today.
 
@@ -4183,6 +4186,12 @@ existing port, not a new mechanism**:
   the same process-supervision table as everything else (§14.2's own "no new supervision code
   path" rule), with a named `boot_progress` phase; the CLI/engine binaries come from the toolchain
   image (§27.7) and the daemon simply never starts when the flag is off.
+- **Who reaches the daemon.** `dockerd` runs as sandbox-agent, and its socket is sandbox-agent's.
+  The agent runtime runs under another uid (§30.5), and so, since Step 333, does every
+  repository's code at boot, its hooks and its `services.yml` commands alike (§6.4): none of
+  them reaches the socket. Which code in a session may use Docker, and through what, so that
+  reaching it does not undo §30.5's boundary, is designed separately (Step 334); until then the
+  flag starts a daemon nothing in the session uses.
 
 ### 27.6 Egress: what §4.1 already covers, and the sandbox-side gap
 
@@ -4885,6 +4894,29 @@ the way a model allowlist would. On pi (§45.3), a model's efforts are the gener
 explicit effort, its default when the turn names none; `GET /api/models` lists those models as
 `settingsModels`, with their kept efforts as `variants`, and the composer offers them on a pi
 session alone (Step 273).
+
+**Amendment (2026-12-18, Step 272's first pull request, docs/DECISIONS.md): on a closed catalogue,
+an effort is checked against the model's levels.** "Narvi validates nothing but nullability" holds
+for an open catalogue only (OpenCode, whose own names Narvi never checks). On a closed one (pi), one
+pure rule, `agentruntime.ResolveEffort`, says what an effort name means on a model: none is the
+model's default level; a level the model serves passes; an OpenCode name with an equivalent the
+model serves is translated (`none` is `off`; OpenCode's other names are pi's); anything else, the
+empty string included, is refused, naming the effort, the model and the levels it serves, never
+clamped to a nearby level. The levels are read in one place, `modelcatalog.Resolver` (the
+generated catalogue's `variants`, or the efforts a model added in Settings serves at the pin),
+which the model router reads too. `agentruntime.CheckModel` runs it as its last arm,
+`effort_not_served`, after every model arm, so a model refusal is named first. The dispatch gate
+refuses such a turn as it refuses a model (`never_started`, the warning naming the effort, the
+model and the levels, a review's check closed with `runtime_model`, a workflow run escalated); the
+entries refuse it earlier, with 422 at session create (`effort`, `buildEffort`, a build effort
+checked whenever one is named), turn create and its MCP twins, and with 400 at a workflow
+definition's save when no offered runtime serves the step's effort on its model (each runtime's
+default model for a step naming none). An entry that passes stores the runtime's name (`off` for
+`none`) on a session or a turn; a workflow step, bound to no runtime, stores its effort as named,
+and the gate reads a row stored earlier through the same translation. An automation stores no
+effort, so its run asks for the model's default level, which always exists, and its launch check
+has no effort to read until an automation stores one. No contract changes:
+`effort` stays `string|null`, and `runtime_model` names the refusal on a review's check.
 
 Data-model threading, mirroring `model_id`'s own established pair (the same precedent style Step
 61 cites for `plan_mode`):
@@ -5637,10 +5669,11 @@ layer), not this Step's.
 
 **Preserving the workspace tree means re-owning it — and the re-own walk is root acting on a tree
 the runtime can change under it.** Everything sandbox-agent writes into the workspace (the clone,
-setup hooks, the generated manifest and config) is written as sandbox-agent, so the runtime keeps
+the generated manifest and config) is written as sandbox-agent, so the runtime keeps
 working access only because sandbox-agent, as root, re-owns the tree to the runtime's uid
 (`boot.ChownWorkspaceForRuntime`, `internal/sandboxagent/boot/workspaceowner.go`): per freshly
-cloned repository, per repository that has `services.yml` commands just before they start, and over
+cloned repository, per repository just before its hooks run or its `services.yml` commands start
+(both run as the runtime, §6.4), and over
 the whole workspace after boot, before the first prompt. The later passes run while `services.yml` processes
 are already running as the runtime uid and writing in the tree, so the walk must hold against a
 writer that swaps any directory for a symlink at any instant. A path-based walk does not:
@@ -5683,7 +5716,7 @@ answer within `platform.HardLinkProbeTimeout`) is inconclusive, and `fs.protecte
 decides, bounded only at `1`. The setting alone is not enough: gVisor, which Modal sandboxes run on
 by default, publishes no `/proc/sys/fs/protected_hardlinks` and enforces the rule unconditionally.
 The verdict is logged once, at INFO. Bounded, a hard-linked entry is re-owned like any other, as a
-package store linked into `node_modules` by a root-run setup hook, or a build's hard-linked outputs,
+package store linked into `node_modules` by a setup hook, or a build's hard-linked outputs,
 need. Not bounded, the walk leaves every non-directory entry with more than one link to its owner,
 and each walk that left any logs once, at WARN, how many it left that the runtime does not already
 own, naming at most five, relative to the root. Only there does a race remain: the link count is read
@@ -12385,7 +12418,9 @@ OpenCode never declares it.
 
 **Amendment (§52.1):** they also include `decision_trace`, declared by pi's adapter alone. Unlike
 `skills`, nothing is refused for its absence: a turn on a runtime that does not declare it records no
-manifest and reads `not_declared`.
+manifest and reads `not_declared`. As built (Step 322): `agentruntime.DecisionTrace`, which `Needs`
+never asks for, and `ListTurnStepsResponse.trace`, `declared` or `not_declared` from the session's
+runtime.
 
 **Amendment (Step 211): the counter-reviewer.** A runtime's declaration also bounds the
 counter-reviewer's opposing model (§26.4): it is pinned only to a model of the runtime's own
@@ -12716,6 +12751,16 @@ adapter's own real-binary tests already do. Then OpenCode goes in full: its adap
 supervisor, its config delivery, its hand-kept catalogue snapshot, its CI installs, its place in
 the sandbox image, the bench's read-only OpenCode executor, and every section that names it as
 the runtime.
+
+**Amendment (2026-12-18, Step 272's first pull request, docs/DECISIONS.md): an effort its model
+does not serve is refused where it enters and at dispatch.** `CheckModel` gains the effort arm
+Step 211 left to this Step (§29.8's amendment has the rule): `ModelFacts.Effort` and
+`ModelFacts.Levels`, the levels filled by `modelcatalog.Resolver`, the one source the model router
+reads too, and `effort_not_served` after every model arm, on a closed catalogue only, so OpenCode's
+sessions pass it. The dispatch gate, session and turn creation with their MCP twins, and a workflow
+definition's save run it; an automation stores no effort, so its launch check has none to read.
+The sandbox agent still resolves the effort alone until Step 272's second pull request runs the
+same function there, before pi starts.
 
 ### 45.4 Phasing
 
@@ -14531,6 +14576,41 @@ fallback, so one assistant message can follow two payloads.
   it does an interrupted `execution_complete` (§35.4); an older control plane stores the unknown type
   as a raw event, which is harmless during a rolling deploy.
 
+**As built (Step 322's second pull request, pi 1.10.0).** The hook is `before_provider_request`
+(pi-coding-agent `dist/core/extensions/runner.js`, `emitBeforeProviderRequest`: a handler that
+returns `undefined` leaves the payload as pi built it, and one that throws is reported and skipped),
+called from pi-ai's send loop (`dist/api/anthropic-messages.js`, the `onPayload` call, which rebuilds
+and calls it again on the strict-tools fallback). `piruntime/extension/trace.ts` labels one provider
+API family, `anthropic-messages`: its body is what the Anthropic SDK sends, the payload with `stream`
+set as pi-ai sets it, a deprecated `output_format` moved and `betas`, `user_profile_id` and
+`workspace_id` taken out (`@anthropic-ai/sdk` `resources/beta/messages/messages.js`, `create`), then
+`JSON.stringify` (`internal/request-options.js`). Step 283 has not named its first providers; this is
+the family pi runs Anthropic's models through and the one the rig's loopback fake serves, and any
+other family is recorded as one unsegmented unit with no digest, its bytes not this file's to know.
+The serialiser writes what `JSON.stringify` writes, and the result is compared with
+`JSON.stringify` itself, a difference recording the request unsegmented: "exactly" holds by check,
+not by care. A span is a section of pi's system text (each tagged `<name>` section, Narvi's
+`addendum` as `narvi_instructions`, each skill's entry in `<skills>`), a tool declaration, or a
+message's content block; bytes no span covers are the request's frame (punctuation, keys, request
+parameters). Each span carries a sha256 of what it holds, computed so a block that only lost pi's
+moving cache marker, or a text sent once as a block and once as a string, keeps its digest. With
+Anthropic's message threads (on by default for `api.anthropic.com`), pi-ai may send only the new part
+of a request and a thread reference; the recorded request is the full one the model reads. The
+`before_agent_start` hook is not used: the request carries pi's rendered sections. No spool file is
+written: nothing reads one before the stored request (Step 327), which writes it. In the adapter
+(`internal/adapters/outbound/pi/trace.go`), a compaction drops a pending entry (its summary request is
+no step's), and an entry that does not hold together (spans out of order, a kind or a reference
+outside its pattern) is dropped, the step reading `capture: missing`. Tool facts are kept for the
+adapter's life, by call id, at most 8,192, so a later turn's request, or a process started anew on
+the session, still names the files its history read. A file is hashed only inside the workspace,
+through `os.Root`, so a path or a symlink leading out of it is never followed, or inside a delivered
+skill's directory, opened without blocking (a FIFO is no file), and never over 10 MiB; a read through
+`git show REF:path` keeps its path with no version, since only git names the ref's blob and the
+adapter, which runs as root, never runs git in a repository the agent controls. `Config.Skills`, the
+delivered set (name, `SKILL.md` path, tree id), names a skill's units; Step 290 fills it. The
+manifest is sent after its step's `step_finish`, a step calling tools once they have returned; one
+over the event bound, less 64 KiB, or that does not validate, goes as one unsegmented unit.
+
 ### 52.3 The step's manifest
 
 A unit has an origin key and a version:
@@ -14603,6 +14683,30 @@ turn's facts are walked, and admits text only in the two path fields, with their
 composition root, the store, the session actor and the HTTP adapter, so a projection, a feed or
 the MCP bridge that imports it fails the build; and the actor's tests plant a command line and
 find neither it nor its wire digest in the stored row, nor anything in the session's events.
+
+**As built (Step 322's second pull request, pi's half).** Pi's adapter sends the event, and
+`traceimportban` admits it (`internal/adapters/outbound/pi`), the one producer of a manifest. A
+tool result is joined with its call's facts into units: a `read` of one file is that file's unit (an
+`instruction_file`, an `adr` or a `file` by its path from its repository's root, the repository being
+the workspace's top-level directory holding a `.git`), a bash read the heuristic recognised one unit
+per file, flagged `heuristic` and, for `head`, `tail` and `sed -n`, `partial`; a file under a
+delivered skill's directory, through whatever path the agent typed, is `skill_body` (its `SKILL.md`,
+the skill's tree id) or `skill_file` (`<skill>/<path>`, its blob id); a `narvi_task` result is a
+`subagent_result` and any other a `tool_result`, by `<tool>:<call id>`, their version the span's digest
+the control plane keys. Spans of one system kind and one name are one unit. A unit's identity in its
+lane is its fields and its span's digest, which the wire never carries; the listing is a delta when
+the step's message units extend the previous step's in order, a full listing (`rebased`) otherwise,
+and a step whose capture is missing or unsegmented breaks the chain without forgetting the listing,
+so the next full listing keeps each unit's ordinal and the step it entered at. A turn on a runtime
+that does not declare `decision_trace` reads `ListTurnStepsResponse.trace` `not_declared`
+(contracts 1.59.0). The real-binary tests run the pinned pi against pitest's fake:
+`TestTrace_ManifestMatchesTheRequestTheProviderReceived`, `TestTrace_PayloadUnchangedByTheHook` (the
+same turn with the extension and with the extension less its hook: the provider receives the same
+bytes), `TestTrace_EveryByteLabelled`, `TestTrace_PlantedMarkersLabelledAtTheirStep`,
+`TestTrace_DeltaFoldsToTheFullListing_RealPi` (a compaction included) and
+`TestTrace_RebuiltPayloadIsTheOneRecorded` (the strict-tools fallback); the adapter's golden
+manifests are delivered to the real consumer by
+`TestHandleSandboxEvent_StepManifest_AsThePiAdapterSendsIt`.
 
 ### 52.4 The stored request
 

@@ -82,10 +82,11 @@ type OnHookRerunTiming func(repo, hook, bootMode string, workspaceMoved, failed 
 //   - ShouldRun but the script is absent on disk: skipped silently -- a
 //     repo without a start.sh/setup.sh is normal and expected, not an
 //     error or even a warning.
-//   - ShouldRun and present: spawned directly via sup (Dir =
-//     workspaceDir/repo.Name, Path = the script's absolute path -- run
-//     directly as an executable, never wrapped in "sh -c"; the script
-//     itself is expected to carry a shebang), waited on bounded by
+//   - ShouldRun and present: spawned directly via sup as the runtime
+//     (identity, below; Dir = workspaceDir/repo.Name, Path = the script's
+//     absolute path -- run directly as an executable, never wrapped in
+//     "sh -c"; the script itself is expected to carry a shebang), waited
+//     on bounded by
 //     hookTimeout; a hook still running when that bound expires is
 //     stopped (bounded by stopGrace) and the timeout itself is treated as
 //     a failure.
@@ -123,7 +124,7 @@ type OnHookRerunTiming func(repo, hook, bootMode string, workspaceMoved, failed 
 // adversarial-review HIGH fix) is zero or more already-built "NAME=VALUE"
 // entries -- a session's own resolved general sandbox_secrets rows --
 // appended to every spawned hook's own env, AFTER supervisor.EnvWithout
-// (runHook's own call site, below), exactly mirroring
+// (RepoCodeEnv), exactly mirroring
 // opencodeproc.Spawn's own providerCredentialEnv/sandboxSecretEnv append
 // pattern. Threaded explicitly (never os.Setenv onto sandbox-agent's own
 // process -- see opencodeproc.Spawn's own doc comment for the full "why")
@@ -134,6 +135,10 @@ type OnHookRerunTiming func(repo, hook, bootMode string, workspaceMoved, failed 
 // resolved secret's own name/value. Nil/empty (the overwhelming common
 // case: no sandbox secret configured at any scope for this session)
 // changes nothing from this parameter's own pre-existing absence.
+//
+// identity is who every hook runs as (RepoCodeIdentity): the runtime's
+// credential, in every boot mode, and the runtime's home as HOME. A
+// missing one is refused with ErrNoRepoCodeIdentity before any hook runs.
 func RunHooks(
 	ctx context.Context,
 	sup *supervisor.Supervisor,
@@ -145,9 +150,17 @@ func RunHooks(
 	secretEnv []string,
 	onHookRerunTiming OnHookRerunTiming,
 	hookTimeout, stopGrace, setupRetryDelay time.Duration,
+	identity RepoCodeIdentity,
 ) error {
+	if len(repos) == 0 {
+		return nil
+	}
+	if err := identity.validate(); err != nil {
+		return err
+	}
+	as := hookRunAs{cred: identity.Credential, env: RepoCodeEnv(secretEnv, identity.Home)}
 	for _, repo := range repos {
-		if err := runRepoHooks(ctx, sup, workspaceDir, repo, mode, workspaceMoved, ladder, secretEnv, onHookRerunTiming, hookTimeout, stopGrace, setupRetryDelay); err != nil {
+		if err := runRepoHooks(ctx, sup, workspaceDir, repo, mode, workspaceMoved, ladder, as, onHookRerunTiming, hookTimeout, stopGrace, setupRetryDelay); err != nil {
 			return err
 		}
 	}
@@ -181,7 +194,7 @@ func runRepoHooks(
 	mode sandboxboot.BootMode,
 	workspaceMoved map[string]bool,
 	ladder map[string]SetupRerunLadder,
-	secretEnv []string,
+	as hookRunAs,
 	onHookRerunTiming OnHookRerunTiming,
 	hookTimeout, stopGrace, setupRetryDelay time.Duration,
 ) error {
@@ -216,7 +229,7 @@ func runRepoHooks(
 		// through to the plain runHook call below, completely unchanged
 		// from before this Step.
 		if hook == sandboxboot.HookSetup && mode == sandboxboot.BootModeRepoImage && moved {
-			runSetupRerunLadder(ctx, sup, workspaceDir, repo, ladderFor(ladder, repo.Name), moved, secretEnv, onHookRerunTiming, hookTimeout, stopGrace, setupRetryDelay)
+			runSetupRerunLadder(ctx, sup, workspaceDir, repo, ladderFor(ladder, repo.Name), moved, as, onHookRerunTiming, hookTimeout, stopGrace, setupRetryDelay)
 			continue
 		}
 
@@ -237,7 +250,7 @@ func runRepoHooks(
 		}
 
 		start := time.Now()
-		tail, runErr := runHook(ctx, sup, scriptPath, repoDir, secretEnv, hookTimeout, stopGrace)
+		tail, runErr := runHook(ctx, sup, scriptPath, repoDir, as, hookTimeout, stopGrace)
 		onHookRerunTiming(repo.Name, string(hook), string(mode), moved, runErr != nil, time.Since(start).Seconds())
 
 		if runErr != nil {
@@ -334,7 +347,7 @@ func runRepoHooks(
 // every other path through this function (the digest skip, the delta
 // tier, and a full-setup.sh attempt that succeeds on its first try never
 // consult it at all).
-func runSetupRerunLadder(ctx context.Context, sup *supervisor.Supervisor, workspaceDir string, repo RepoInfo, ladder SetupRerunLadder, moved bool, secretEnv []string, onHookRerunTiming OnHookRerunTiming, hookTimeout, stopGrace, setupRetryDelay time.Duration) {
+func runSetupRerunLadder(ctx context.Context, sup *supervisor.Supervisor, workspaceDir string, repo RepoInfo, ladder SetupRerunLadder, moved bool, as hookRunAs, onHookRerunTiming OnHookRerunTiming, hookTimeout, stopGrace, setupRetryDelay time.Duration) {
 	logger := platform.Logger(ctx)
 	repoDir := filepath.Join(workspaceDir, repo.Name)
 
@@ -368,7 +381,7 @@ func runSetupRerunLadder(ctx context.Context, sup *supervisor.Supervisor, worksp
 	// HookStart, so a future edit to the row is no longer silently ignored.
 	deltaPolicy := sandboxboot.EvaluateHook(sandboxboot.BootModeRepoImage, sandboxboot.HookDelta, repo.Primary, moved)
 	if deltaPolicy.ShouldRun && ladder.DeltaEligible {
-		ran, ok := runNamedHookNonFatal(ctx, sup, repoDir, repo.Name, string(sandboxboot.HookDelta), sandboxboot.BootModeRepoImage, moved, secretEnv, onHookRerunTiming, hookTimeout, stopGrace)
+		ran, ok := runNamedHookNonFatal(ctx, sup, repoDir, repo.Name, string(sandboxboot.HookDelta), sandboxboot.BootModeRepoImage, moved, as, onHookRerunTiming, hookTimeout, stopGrace)
 		if ran {
 			logger.Info("boot: setup-rerun ladder decision",
 				"repo", repo.Name, "tier", "delta", "outcome", string(RerunReasonDelta), "succeeded", ok)
@@ -391,7 +404,7 @@ func runSetupRerunLadder(ctx context.Context, sup *supervisor.Supervisor, worksp
 
 	logger.Info("boot: setup-rerun ladder decision",
 		"repo", repo.Name, "tier", "full", "outcome", string(RerunReasonFull))
-	ran, ok := runNamedHookNonFatal(ctx, sup, repoDir, repo.Name, string(sandboxboot.HookSetup), sandboxboot.BootModeRepoImage, moved, secretEnv, onHookRerunTiming, hookTimeout, stopGrace)
+	ran, ok := runNamedHookNonFatal(ctx, sup, repoDir, repo.Name, string(sandboxboot.HookSetup), sandboxboot.BootModeRepoImage, moved, as, onHookRerunTiming, hookTimeout, stopGrace)
 	if !ran || ok {
 		// ran == false: no setup.sh on disk at all (routine, silent,
 		// nothing to retry). ok == true: the first attempt already
@@ -430,7 +443,7 @@ func runSetupRerunLadder(ctx context.Context, sup *supervisor.Supervisor, worksp
 	// a second failure therefore still warns and continues, identical in
 	// severity to today's single-attempt behavior, never escalated to
 	// fatal.
-	runNamedHookNonFatal(ctx, sup, repoDir, repo.Name, string(sandboxboot.HookSetup), sandboxboot.BootModeRepoImage, moved, secretEnv, onHookRerunTiming, hookTimeout, stopGrace)
+	runNamedHookNonFatal(ctx, sup, repoDir, repo.Name, string(sandboxboot.HookSetup), sandboxboot.BootModeRepoImage, moved, as, onHookRerunTiming, hookTimeout, stopGrace)
 }
 
 // waitSetupRetryDelay waits d, honoring ctx cancellation -- mirrors
@@ -469,7 +482,7 @@ func waitSetupRetryDelay(ctx context.Context, d time.Duration) bool {
 // succeeded. onHookRerunTiming is only ever called when ran is true,
 // exactly mirroring runRepoHooks' own existing "absent hook reports
 // nothing" behavior.
-func runNamedHookNonFatal(ctx context.Context, sup *supervisor.Supervisor, repoDir, repoName, scriptName string, mode sandboxboot.BootMode, moved bool, secretEnv []string, onHookRerunTiming OnHookRerunTiming, hookTimeout, stopGrace time.Duration) (ran, ok bool) {
+func runNamedHookNonFatal(ctx context.Context, sup *supervisor.Supervisor, repoDir, repoName, scriptName string, mode sandboxboot.BootMode, moved bool, as hookRunAs, onHookRerunTiming OnHookRerunTiming, hookTimeout, stopGrace time.Duration) (ran, ok bool) {
 	scriptPath := filepath.Join(repoDir, scriptName)
 
 	present, statErr := hookScriptPresent(scriptPath)
@@ -483,7 +496,7 @@ func runNamedHookNonFatal(ctx context.Context, sup *supervisor.Supervisor, repoD
 	}
 
 	start := time.Now()
-	tail, runErr := runHook(ctx, sup, scriptPath, repoDir, secretEnv, hookTimeout, stopGrace)
+	tail, runErr := runHook(ctx, sup, scriptPath, repoDir, as, hookTimeout, stopGrace)
 	onHookRerunTiming(repoName, scriptName, string(mode), moved, runErr != nil, time.Since(start).Seconds())
 
 	if runErr != nil {
@@ -529,25 +542,24 @@ func hookScriptPresent(scriptPath string) (bool, error) {
 // never lose a buffer that was never inside the cancelled operation to
 // begin with.
 //
-// secretEnv (§27.1, adversarial-review HIGH fix) is appended
-// after supervisor.EnvWithout, exactly mirroring opencodeproc.Spawn's own
-// pattern -- see RunHooks' own doc comment for the full "why threaded,
-// never os.Setenv" reasoning. A repo's own setup.sh/start.sh IS one of the
-// three spawn targets §27.1 names, so this is the exact seam that must
-// carry it.
-func runHook(ctx context.Context, sup *supervisor.Supervisor, scriptPath, dir string, secretEnv []string, hookTimeout, stopGrace time.Duration) (*outputTail, error) {
+// as is who the hook runs as and with what environment: the runtime's
+// credential and RepoCodeEnv (no session configuration, the sandbox
+// secrets of §27.1, the runtime's home as HOME), the same for every hook
+// of the boot, whatever its mode, and the same as a services.yml
+// command's. Every hook spawn goes through here, the setup-rerun
+// ladder's included, and one with no credential is refused rather than
+// run as this process.
+func runHook(ctx context.Context, sup *supervisor.Supervisor, scriptPath, dir string, as hookRunAs, hookTimeout, stopGrace time.Duration) (*outputTail, error) {
 	tail := newOutputTail()
+	if as.cred == nil {
+		return tail, fmt.Errorf("spawn %s: %w", scriptPath, ErrNoRepoCodeIdentity)
+	}
 
 	proc, err := sup.Spawn(supervisor.Spec{
-		Path: scriptPath,
-		Dir:  dir,
-		// A repo's own setup.sh/start.sh comes from the SESSION'S OWN
-		// REPO -- it has no legitimate need to see the sandbox's own
-		// plaintext bearer token (NARVI_SESSION_CONFIG) either, so it is
-		// excluded here exactly like opencodeproc.Spawn's own call.
-		// secretEnv is then appended on top of that filtered base --
-		// §27.1's own explicit "hooks" spawn target.
-		Env: append(supervisor.EnvWithout(SessionConfigEnvVar), secretEnv...),
+		Path:       scriptPath,
+		Dir:        dir,
+		Env:        as.env,
+		Credential: as.cred,
 		// tail captures BOTH streams into one combined, bounded,
 		// ANSI-stripped tail (§19.5(a)) -- a single io.Writer used for both
 		// fields is safe: outputTail.Write is mutex-guarded against

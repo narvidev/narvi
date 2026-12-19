@@ -46,11 +46,16 @@ const (
 	SentinelFixRestriction Capability = "sentinel_fix_restriction"
 	// Skills: the runtime loads the skills a session delivers (§46.2).
 	Skills Capability = "skills"
+	// DecisionTrace: each model step of a turn records what was in its
+	// context and the decision it took (§52.1). It observes and requires
+	// nothing of a turn: Needs never asks for it, so a runtime that does
+	// not declare it runs every turn, recording no manifest.
+	DecisionTrace Capability = "decision_trace"
 )
 
 // AllCapabilities is every capability, sorted.
 var AllCapabilities = []Capability{
-	Compaction, CostPerStep, PlanMode, Resume, ReviewSubAgents,
+	Compaction, CostPerStep, DecisionTrace, PlanMode, Resume, ReviewSubAgents,
 	SentinelFixRestriction, Skills, SubTasks, VerdictTool,
 }
 
@@ -102,8 +107,11 @@ func apiKeyOnly() map[providercredential.Provider][]providercredential.Kind {
 // mode; sentinel_fix_restriction is Narvi's extension's path check on a
 // sentinel fix's edit and write, its sub-agents' included; skills joins
 // once a session loads skills (§46.2), and the review capabilities come
-// from the review engine's passes on pi, never from this adapter. pi's
-// catalogue is closed: it runs only the models it lists.
+// from the review engine's passes on pi, never from this adapter.
+// decision_trace is pi's alone: Narvi's extension and pi's adapter record
+// each step's manifest (§52.2), and OpenCode, inside whose process Narvi
+// has no code, never declares it. pi's catalogue is closed: it runs only
+// the models it lists.
 func declared() map[Name]Capabilities {
 	openCodeProviders := apiKeyOnly()
 	openCodeProviders[providercredential.ProviderOpenAI] = []providercredential.Kind{providercredential.KindAPIKey, providercredential.KindOAuth}
@@ -114,7 +122,7 @@ func declared() map[Name]Capabilities {
 			OpenProviders: true,
 		},
 		Pi: {
-			Allow:           sorted(Compaction, CostPerStep, PlanMode, Resume, SentinelFixRestriction, SubTasks),
+			Allow:           sorted(Compaction, CostPerStep, DecisionTrace, PlanMode, Resume, SentinelFixRestriction, SubTasks),
 			Providers:       apiKeyOnly(),
 			ClosedCatalogue: true,
 		},

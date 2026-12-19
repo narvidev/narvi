@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
+
+	"github.com/narvidev/narvi/internal/platform"
 )
 
 // Spec describes one command to spawn under supervision.
@@ -89,6 +91,19 @@ type Spec struct {
 	// own tests exercise exactly that combination to prove the plumbing
 	// unprivileged; see credential_test.go.
 	Credential *syscall.Credential
+
+	// WaitDelay bounds how long the reap waits, once the process has
+	// exited, for the Stdout and Stderr writers it copies into (any that
+	// is not an *os.File) to see the end of their pipes (exec.Cmd's own
+	// WaitDelay): a descendant the process started in a session of its own
+	// can hold them open long after the process is gone, and the reap,
+	// Wait and Stop would last as long as it does. Past the bound the pipes
+	// are closed and the result carries exec.ErrWaitDelay. Zero means no
+	// bound, every existing caller's behaviour, except for a process run
+	// under a Credential: one runs another uid's code and configuration,
+	// so it always gets one, platform.Timeouts.ProcessOutputWaitDelay
+	// unless this names another.
+	WaitDelay time.Duration
 }
 
 // Supervisor tracks a set of concurrently-running Processes, each spawned
@@ -147,6 +162,7 @@ func (s *Supervisor) Spawn(spec Spec) (*Process, error) {
 	cmd.Stdin = spec.Stdin
 	cmd.ExtraFiles = spec.ExtraFiles
 	cmd.SysProcAttr = sysProcAttrFor(spec)
+	cmd.WaitDelay = waitDelayFor(spec)
 
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("supervisor: start %s: %w", spec.Path, err)
@@ -232,6 +248,19 @@ func (s *Supervisor) StopAll(ctx context.Context, grace time.Duration) error {
 // only thing a regression would actually break: that the credential a
 // caller supplied is the one handed to the kernel, and that a caller who
 // supplied none gets no credential rather than a defaulted one.
+// credentialedWaitDelay is the WaitDelay of a process run under a
+// Credential that names none of its own.
+var credentialedWaitDelay = platform.DefaultTimeouts().ProcessOutputWaitDelay
+
+// waitDelayFor is the exec.Cmd.WaitDelay spec gets: its own, or for a
+// process run under a Credential with none, credentialedWaitDelay.
+func waitDelayFor(spec Spec) time.Duration {
+	if spec.WaitDelay > 0 || spec.Credential == nil {
+		return spec.WaitDelay
+	}
+	return credentialedWaitDelay
+}
+
 func sysProcAttrFor(spec Spec) *syscall.SysProcAttr {
 	attr := &syscall.SysProcAttr{Setpgid: true}
 	if spec.Credential != nil {
