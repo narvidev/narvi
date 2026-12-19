@@ -31,6 +31,7 @@ GET /api/autonomy
 GET /api/capabilities
 GET /api/cloud-identity-bindings
 GET /api/decision-inbox
+GET /api/decision-trace/units
 GET /api/environments
 GET /api/environments/{environmentID}/cloud-identity-bindings
 GET /api/environments/{environmentID}/cluster-binding

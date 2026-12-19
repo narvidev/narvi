@@ -502,6 +502,147 @@ export interface TurnStepAction {
   hmac?: string;
 }
 /**
+ * GET /api/decision-trace/units (technical plan §52.7): each unit's presence across the deployment's sessions, by origin then version, folded from the step manifests of the newest turns. Gated by authz.ActionViewAnalytics (every role). Optional query parameters: repo (owner/name), the sessions one of whose repositories it is; kind, the units of that kind alone. Only units whose origin outlives one request are counted (runtime_prompt, narvi_instructions, tool_declarations, skill_listing, skill_body, skill_file, instruction_file, adr, file), so every version served is a git id or a sha256 of platform text, never a keyed digest of content. Bounded: the newest platform.MaxDecisionTraceTurnsFolded turns of the scope at most, whole, while their manifests stay within platform.MaxDecisionTraceStepsFolded; at most platform.MaxDecisionTraceOriginsListed origins, the most present first, each with at most platform.MaxDecisionTraceVersionsListed versions, the most recently seen first. No influence is measured here.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "DecisionTraceUnitsResponse".
+ */
+export interface DecisionTraceUnitsResponse {
+  coverage: DecisionTraceCoverage;
+  /**
+   * The turns folded, on any runtime.
+   */
+  turns: number;
+  /**
+   * When the oldest turn folded was created; null when no turn was.
+   */
+  since: string | null;
+  /**
+   * True when the scope holds older turns than those folded, left out by the bound on turns or on manifests.
+   */
+  truncated: boolean;
+  /**
+   * The origins, by the steps they were in (most first), then by when they were last seen (latest first), then by kind, repository and origin.
+   */
+  origins: DecisionTraceOrigin[];
+  /**
+   * Every origin the turns folded held; origins lists the first platform.MaxDecisionTraceOriginsListed of them.
+   */
+  originCount: number;
+}
+/**
+ * Technical plan §52.7: what the presence counts are over, among the steps of the turns folded.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "DecisionTraceCoverage".
+ */
+export interface DecisionTraceCoverage {
+  /**
+   * Every step of the turns folded, on any runtime: those with a manifest and those with a cost and no manifest (OpenCode's, which records none).
+   */
+  steps: number;
+  /**
+   * Those with a manifest.
+   */
+  traced: number;
+  /**
+   * Those whose listing the counts read: a manifest whose request was recorded and segmented and whose listing could be rebuilt. A missing capture, an unsegmented request, a listing whose lane lacks a step, and the manifests of a turn past platform.MaxTurnStepsListed are traced and not folded.
+   */
+  folded: number;
+  /**
+   * folded over steps, from 0 to 1; null when there is no step.
+   */
+  share: number | null;
+}
+/**
+ * Technical plan §52.7: one origin (a kind, a repository for a file, and a path, a skill's name, a section's name or a tool's name), its presence over all its versions, and each version's.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "DecisionTraceOrigin".
+ */
+export interface DecisionTraceOrigin {
+  /**
+   * The units' kind; a pattern, not an enum, so a later kind is shown as is.
+   */
+  kind: string;
+  /**
+   * The repository a file belongs to, as its manifest named it.
+   */
+  repo?: string;
+  /**
+   * A path relative to its repository, a skill's name (and a file's path in it), a section's name or a tool's name.
+   */
+  origin?: string;
+  /**
+   * The steps folded whose context held it.
+   */
+  steps: number;
+  /**
+   * The turns those steps belong to.
+   */
+  turns: number;
+  /**
+   * The sessions those turns belong to.
+   */
+  sessions: number;
+  /**
+   * The steps it entered at: held by the step and not by the step before it in its lane, or by a lane's first step. A step after one whose request was not seen is never counted as an entry, since the unit may have entered at either.
+   */
+  entered: number;
+  /**
+   * When the earliest of those steps was recorded.
+   */
+  firstSeen: string;
+  /**
+   * When the latest of those steps was recorded.
+   */
+  lastSeen: string;
+  /**
+   * Every version seen; versions lists the first platform.MaxDecisionTraceVersionsListed of them.
+   */
+  versionCount: number;
+  /**
+   * The versions, by when they were last seen (latest first), then by the steps they were in, then by version.
+   */
+  versions: DecisionTraceVersion[];
+}
+/**
+ * Technical plan §52.7: one version of an origin and its presence.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "DecisionTraceVersion".
+ */
+export interface DecisionTraceVersion {
+  /**
+   * A git blob or tree id, or a sha256 of pi's or Narvi's own text; absent when the manifest named none (a file too large to hash).
+   */
+  version?: string;
+  /**
+   * The steps folded whose context held it.
+   */
+  steps: number;
+  /**
+   * The turns those steps belong to.
+   */
+  turns: number;
+  /**
+   * The sessions those turns belong to.
+   */
+  sessions: number;
+  /**
+   * The steps it entered at: held by the step and not by the step before it in its lane, or by a lane's first step. A step after one whose request was not seen is never counted as an entry, since the unit may have entered at either.
+   */
+  entered: number;
+  /**
+   * When the earliest of those steps was recorded.
+   */
+  firstSeen: string;
+  /**
+   * When the latest of those steps was recorded.
+   */
+  lastSeen: string;
+}
+/**
  * §6.2: per-participant, hashed at rest, short-lived (expiresAt states when; mint one right before each connection), minted via POST /api/sessions/:id/ws-token.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
