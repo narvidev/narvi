@@ -522,7 +522,9 @@ func TestSessionGuardFacts_ReadsTheSessionsOwnTurns(t *testing.T) {
 				_, err := narvipg.NewSessionStore(nil).WithTx(tx).ActivityFacts(ctx, p.sessionID, budget)
 				return err
 			},
-			args: func(p guardPlanProbe) string { return fmt.Sprintf("%d, '%s'::uuid", budget, p.sessionID.String()) },
+			args: func(p guardPlanProbe) string {
+				return fmt.Sprintf("%d, ARRAY['%s'::uuid]", budget, p.sessionID.String())
+			},
 		},
 		{
 			// A turn inserted pending: its row's first entry in the index.
