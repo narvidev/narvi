@@ -3027,16 +3027,7 @@ func runBootSequence(
 		for i, r := range repos {
 			repoNames[i] = r.Name
 		}
-		// The build's setup hook ran as this process (boot.RunBoot), so
-		// what it left may be root's: CleanForImageBuild re-owns each repo
-		// for the runtime before the runtime's git cleans it. Once the
-		// repository's hooks run as the runtime, after a re-own of their
-		// own, pass nil here: a second walk of the same tree finds nothing
-		// to re-own.
-		reownForClean := func(dir string) error {
-			return boot.ChownWorkspaceForRuntime(dir, cfg.RuntimeUID, cfg.RuntimeGID)
-		}
-		if err := gitclone.CleanForImageBuild(ctx, sup, rt, reownForClean, repoNames, cfg.CredentialCacheDir,
+		if err := gitclone.CleanForImageBuild(ctx, sup, rt, repoNames, cfg.CredentialCacheDir,
 			timeouts.GitSyncStepTimeout, timeouts.ProcessStopGracePeriod); err != nil {
 			return fmt.Errorf("clean workspace before snapshot: %w", err)
 		}

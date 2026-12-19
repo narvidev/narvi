@@ -720,7 +720,7 @@ func TestCleanForImageBuild_DiscardsUntrackedAndTrackedResidue(t *testing.T) {
 
 	sup := supervisor.New()
 	credentialCacheDir := filepath.Join(t.TempDir(), "credentials")
-	if err := gitclone.CleanForImageBuild(context.Background(), sup, selfRuntime(workspaceDir), nil, []string{"repo1"}, credentialCacheDir,
+	if err := gitclone.CleanForImageBuild(context.Background(), sup, selfRuntime(workspaceDir), []string{"repo1"}, credentialCacheDir,
 		testSyncStepTimeout, testStopGrace); err != nil {
 		t.Fatalf("CleanForImageBuild() error = %v, want nil", err)
 	}
@@ -753,7 +753,7 @@ func TestCleanForImageBuild_FailureIsFatal(t *testing.T) {
 
 	sup := supervisor.New()
 	credentialCacheDir := filepath.Join(t.TempDir(), "credentials")
-	err := gitclone.CleanForImageBuild(context.Background(), sup, selfRuntime(workspaceDir), nil, []string{"nonexistent-repo"}, credentialCacheDir,
+	err := gitclone.CleanForImageBuild(context.Background(), sup, selfRuntime(workspaceDir), []string{"nonexistent-repo"}, credentialCacheDir,
 		testSyncStepTimeout, testStopGrace)
 	if err == nil {
 		t.Fatal("CleanForImageBuild() error = nil, want a fatal error for a nonexistent repo directory")
@@ -789,7 +789,7 @@ func TestCleanForImageBuild_MaliciousRepoNameRejectedBeforeAnySpawn(t *testing.T
 
 	sup := supervisor.New()
 	credentialCacheDir := filepath.Join(t.TempDir(), "credentials")
-	err := gitclone.CleanForImageBuild(context.Background(), sup, selfRuntime(workspaceDir), nil, []string{"../escaped-outside-workspace"}, credentialCacheDir,
+	err := gitclone.CleanForImageBuild(context.Background(), sup, selfRuntime(workspaceDir), []string{"../escaped-outside-workspace"}, credentialCacheDir,
 		testSyncStepTimeout, testStopGrace)
 	if err == nil {
 		t.Fatal("CleanForImageBuild() error = nil, want a fatal validation error for the malicious repo name")
@@ -824,7 +824,7 @@ func TestCleanForImageBuild_PurgesCredentialCache(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	if err := gitclone.CleanForImageBuild(context.Background(), sup, selfRuntime(workspaceDir), nil, []string{"repo1"}, credentialCacheDir,
+	if err := gitclone.CleanForImageBuild(context.Background(), sup, selfRuntime(workspaceDir), []string{"repo1"}, credentialCacheDir,
 		testSyncStepTimeout, testStopGrace); err != nil {
 		t.Fatalf("CleanForImageBuild() error = %v, want nil", err)
 	}

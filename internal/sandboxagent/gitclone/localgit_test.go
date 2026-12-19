@@ -225,7 +225,7 @@ func TestLocalGit_EverySpecRunsAsTheRuntime(t *testing.T) {
 			workspaceDir := t.TempDir()
 			initRepo(t, filepath.Join(workspaceDir, "repo1"))
 			rt := selfRuntime(workspaceDir)
-			if err := gitclone.CleanForImageBuild(ctx, sup, rt, nil, []string{"repo1"}, filepath.Join(t.TempDir(), "credentials"), testSyncStepTimeout, testStopGrace); err != nil {
+			if err := gitclone.CleanForImageBuild(ctx, sup, rt, []string{"repo1"}, filepath.Join(t.TempDir(), "credentials"), testSyncStepTimeout, testStopGrace); err != nil {
 				t.Fatalf("CleanForImageBuild() = %v", err)
 			}
 			return rt
@@ -316,7 +316,7 @@ func TestLocalGit_AMissingDotGitNeverReachesAnEnclosingRepository(t *testing.T) 
 		t.Fatalf("control: plain git found no enclosing repository, so this test proves nothing")
 	}
 
-	err := gitclone.CleanForImageBuild(context.Background(), supervisor.New(), selfRuntime(workspaceDir), nil, []string{"repo1"}, filepath.Join(t.TempDir(), "credentials"), testSyncStepTimeout, testStopGrace)
+	err := gitclone.CleanForImageBuild(context.Background(), supervisor.New(), selfRuntime(workspaceDir), []string{"repo1"}, filepath.Join(t.TempDir(), "credentials"), testSyncStepTimeout, testStopGrace)
 
 	if err == nil {
 		t.Errorf("CleanForImageBuild() of a repo with no .git succeeded, want a failure")
@@ -420,41 +420,6 @@ func TestSparseCheckout_RuntimeWithALinkedWorktree_StillApplies(t *testing.T) {
 	}
 	if got := strings.TrimSpace(gitOutput(t, repoDir, "config", "--type=bool", "core.sparseCheckout")); got != "false" {
 		t.Errorf("the runtime's core.sparseCheckout = %q after an unscoped boot, want false", got)
-	}
-}
-
-// TestCleanForImageBuild_ReownsEachRepoBeforeItsClean: the image-build
-// clean hands each repo to the runtime before the runtime's clean runs in
-// it, since the build's setup hook ran as sandbox-agent before it.
-func TestCleanForImageBuild_ReownsEachRepoBeforeItsClean(t *testing.T) {
-	t.Parallel()
-
-	workspaceDir := t.TempDir()
-	for _, name := range []string{"repo1", "repo2"} {
-		initRepo(t, filepath.Join(workspaceDir, name))
-	}
-	sup := supervisor.New()
-	var mu sync.Mutex
-	var events []string
-	sup.Observe(func(spec supervisor.Spec) {
-		mu.Lock()
-		defer mu.Unlock()
-		events = append(events, "git "+gitSubcommand(spec.Args)+" "+filepath.Base(spec.Args[1]))
-	})
-	chown := func(dir string) error {
-		mu.Lock()
-		defer mu.Unlock()
-		events = append(events, "re-own "+filepath.Base(dir))
-		return nil
-	}
-
-	if err := gitclone.CleanForImageBuild(context.Background(), sup, selfRuntime(workspaceDir), chown, []string{"repo1", "repo2"}, filepath.Join(t.TempDir(), "credentials"), testSyncStepTimeout, testStopGrace); err != nil {
-		t.Fatalf("CleanForImageBuild() = %v", err)
-	}
-
-	want := []string{"re-own repo1", "git clean repo1", "git checkout repo1", "re-own repo2", "git clean repo2", "git checkout repo2"}
-	if !slices.Equal(events, want) {
-		t.Errorf("events = %v, want %v", events, want)
 	}
 }
 

@@ -450,27 +450,6 @@ func TestTwoUID_StashResolvesAnIdentityWithAnEmptyHome(t *testing.T) {
 	}
 }
 
-// TestTwoUID_CleanForImageBuild_RemovesRootHookOutput: an image build's
-// setup hook ran as root and left a directory of its own, with a file in
-// it, in the repo. The image-build clean re-owns the repo first, so the
-// runtime's `clean -fdx` removes both, and the image is clean.
-func TestTwoUID_CleanForImageBuild_RemovesRootHookOutput(t *testing.T) {
-	b := newTwoUIDBoot(t, gitdirtest.Require(t))
-	workTree := b.tree(t, "built")
-	gitdirtest.Chown(t, workTree, b.id)
-	// The hook's output, as root, after the repo became the runtime's.
-	twoUIDWrite(t, filepath.Join(workTree, "node_modules", "pkg", "index.js"), "built\n")
-
-	err := gitclone.CleanForImageBuild(context.Background(), supervisor.New(), b.rt, b.chown, []string{"built"}, filepath.Join(b.l.Root, "credentials"), testSyncStepTimeout, testStopGrace)
-
-	if err != nil {
-		t.Fatalf("CleanForImageBuild() = %v, want the hook's output cleaned", err)
-	}
-	if _, statErr := os.Lstat(filepath.Join(workTree, "node_modules")); statErr == nil {
-		t.Errorf("node_modules survived the image-build clean")
-	}
-}
-
 // TestTwoUID_SyncAll_LeavesNothingRootOwnedAfterTheBootFetch: a warm
 // boot's fetch, still root's through the shared agent git-dir, writes the
 // objects and refs it brings into the runtime's tree; the boot re-owns the

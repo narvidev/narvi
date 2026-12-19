@@ -1121,12 +1121,9 @@ func checkoutBase(ctx context.Context, sup *supervisor.Supervisor, repoName stri
 // directly against the real git binary: this is not theoretical).
 //
 // Both steps run as the runtime, rt, on its own .git (technical plan
-// §30.5), after chownRepo re-owns the repo for it: the build's setup hook
-// ran before this, as sandbox-agent, and whatever it left in a directory of
-// its own making the runtime's `clean -fdx` could not remove -- the image
-// would not be clean. chownRepo nil skips the re-own (a caller whose
-// runtime is this process's own uid, or whose hooks ran as the runtime
-// after a re-own of their own: two walks of one tree for nothing).
+// §30.5). They need no re-own first: the build's setup.sh ran as the
+// runtime too, after the boot re-owned the repo before its hooks (§6.4),
+// so nothing it left is sandbox-agent's.
 //
 // credentialCacheDir (§30.4(2)) is boot.Config.CredentialCacheDir --
 // purged (credentials.Cache.PurgeAll) AFTER every repo tree is cleaned,
@@ -1145,7 +1142,7 @@ func checkoutBase(ctx context.Context, sup *supervisor.Supervisor, repoName stri
 // primary fix leaves no token file behind at all. A purge failure is
 // fatal, matching every other failure in this function's own loop above:
 // a workspace this function cannot fully clean is not safe to snapshot.
-func CleanForImageBuild(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, chownRepo func(dir string) error, repoNames []string, credentialCacheDir string, timeout, stopGrace time.Duration) error {
+func CleanForImageBuild(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, repoNames []string, credentialCacheDir string, timeout, stopGrace time.Duration) error {
 	for _, name := range repoNames {
 		if err := reposource.ValidateRepoName(name); err != nil {
 			return fmt.Errorf("gitclone: invalid repo name %q before image-build clean (fatal): %w", name, err)
@@ -1153,11 +1150,6 @@ func CleanForImageBuild(ctx context.Context, sup *supervisor.Supervisor, rt gitd
 
 		workTree := workTreeOf(rt, name)
 
-		if chownRepo != nil {
-			if err := chownRepo(workTree); err != nil {
-				return fmt.Errorf("gitclone: re-own %s for the runtime before snapshot (fatal): %w", name, err)
-			}
-		}
 		if _, err := localGitStep(ctx, sup, rt, workTree, []string{"clean", "-fdx"}, timeout, stopGrace); err != nil {
 			return fmt.Errorf("gitclone: clean %s before snapshot (fatal): %w", name, err)
 		}
