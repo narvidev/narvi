@@ -56,6 +56,9 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -64,6 +67,7 @@ import (
 	"github.com/narvidev/narvi/internal/platform"
 	"github.com/narvidev/narvi/internal/sandboxagent/boot"
 	"github.com/narvidev/narvi/internal/sandboxagent/credentials"
+	"github.com/narvidev/narvi/internal/sandboxagent/nofollow"
 )
 
 // openCodeEnvironmentConfigPath is where sandbox-agent writes the
@@ -214,15 +218,15 @@ func fetchOpenCodeConfig(ctx context.Context, cfg boot.Config, timeouts platform
 // -- the production call site (run(), main.go) passes os.UserHomeDir()'s
 // own result and the openCodeEnvironmentConfigPath constant.
 func applyOpenCodeConfig(delivery credentials.OpenCodeConfigDelivery, fetchOK bool, homeDir, environmentConfigPath string) []string {
-	globalPath := filepath.Join(homeDir, openCodeGlobalConfigRelPath)
+	environmentDir, environmentName := filepath.Dir(environmentConfigPath), filepath.Base(environmentConfigPath)
 
 	switch {
 	case len(delivery.Global) > 0:
-		writeOpenCodeConfigDoc(delivery.Global, globalPath, "global")
+		writeOpenCodeConfigDoc(delivery.Global, homeDir, openCodeGlobalConfigRelPath, "global")
 	case fetchOK:
 		// Case 2 above: a successful, authoritative "nothing configured"
 		// answer -- any stale file from a prior boot must go.
-		removeStaleOpenCodeConfigDoc(globalPath, "global")
+		removeStaleOpenCodeConfigDoc(homeDir, openCodeGlobalConfigRelPath, "global")
 		// fetchOK == false (case 3): deliberately no branch at all --
 		// leave whatever is on disk untouched. There is no env var for
 		// the global scope, so there is nothing further to decide here.
@@ -230,12 +234,12 @@ func applyOpenCodeConfig(delivery credentials.OpenCodeConfigDelivery, fetchOK bo
 
 	switch {
 	case len(delivery.Environment) > 0:
-		if writeOpenCodeConfigDoc(delivery.Environment, environmentConfigPath, "environment") {
+		if writeOpenCodeConfigDoc(delivery.Environment, environmentDir, environmentName, "environment") {
 			return []string{openCodeConfigEnvVar + "=" + environmentConfigPath}
 		}
 		return nil
 	case fetchOK:
-		removeStaleOpenCodeConfigDoc(environmentConfigPath, "environment")
+		removeStaleOpenCodeConfigDoc(environmentDir, environmentName, "environment")
 		return nil
 	default:
 		// Case 3 above: keep whatever is on disk from a prior boot
@@ -254,17 +258,16 @@ func applyOpenCodeConfig(delivery credentials.OpenCodeConfigDelivery, fetchOK bo
 	}
 }
 
-// writeOpenCodeConfigDoc writes doc to path (creating its parent
-// directory first), returning whether the write fully succeeded. Any
-// failure is logged (Warn, scope-labeled) and non-fatal -- matches this
-// feature's whole "warn and continue" posture (§27.1, applied identically
-// here per §27.2's own framing).
-func writeOpenCodeConfigDoc(doc []byte, path, scope string) bool {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		slog.Warn("sandbox-agent: create opencode config dir failed, skipping this document", "scope", scope, "path", filepath.Dir(path), "error", err)
-		return false
-	}
-	if err := os.WriteFile(path, doc, 0o644); err != nil {
+// writeOpenCodeConfigDoc writes doc to base/rel (creating its missing
+// directories first), returning whether the write fully succeeded, and
+// follows no link below base (nofollow.WriteFile): a new file replaces
+// whatever entry has the document's name. Any failure is logged (Warn,
+// scope-labeled) and non-fatal -- matches this feature's whole "warn and
+// continue" posture (§27.1, applied identically here per §27.2's own
+// framing).
+func writeOpenCodeConfigDoc(doc []byte, base, rel, scope string) bool {
+	path := filepath.Join(base, rel)
+	if err := nofollow.WriteFile(base, rel, doc, 0o644); err != nil {
 		slog.Warn("sandbox-agent: write opencode config failed, skipping this document", "scope", scope, "path", path, "error", err)
 		return false
 	}
@@ -272,7 +275,8 @@ func writeOpenCodeConfigDoc(doc []byte, path, scope string) bool {
 	return true
 }
 
-// removeStaleOpenCodeConfigDoc removes path if it exists -- adversarial-
+// removeStaleOpenCodeConfigDoc removes base/rel if it exists, the entry
+// itself and following no link below base (nofollow.Remove) -- adversarial-
 // review MEDIUM fix (configuration revocation), applyOpenCodeConfig's own
 // doc comment case 2. Absence is the overwhelming common case (a session
 // that has never had a document at this scope, or already had it
@@ -280,9 +284,10 @@ func writeOpenCodeConfigDoc(doc []byte, path, scope string) bool {
 // A genuine removal failure (e.g. permission denied) is logged (Warn) and
 // non-fatal -- the stale file simply stays, exactly as if this fix did
 // not run; a future boot gets another chance.
-func removeStaleOpenCodeConfigDoc(path, scope string) {
-	if err := os.Remove(path); err != nil {
-		if os.IsNotExist(err) {
+func removeStaleOpenCodeConfigDoc(base, rel, scope string) {
+	path := filepath.Join(base, rel)
+	if err := nofollow.Remove(base, rel); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
 			return
 		}
 		slog.Warn("sandbox-agent: remove stale opencode config failed", "scope", scope, "path", path, "error", err)
@@ -298,4 +303,29 @@ func removeStaleOpenCodeConfigDoc(path, scope string) {
 func openCodeConfigFileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// workspaceOpenCodeConfigName is the workspace's own OpenCode
+// configuration, the one opencode serve loads from its working directory.
+const workspaceOpenCodeConfigName = "opencode.json"
+
+// mergeWorkspaceOpenCodeConfig reads workspaceDir's opencode.json (none
+// is an empty document), passes it through merge, and writes the result
+// back, 0644, following no link below workspaceDir (nofollow.ReadFile,
+// nofollow.WriteFile): a link at that name is neither read nor written
+// through, and the new file replaces it. Its error names the step that
+// failed; the caller logs it and goes on (§17.2, §26.4).
+func mergeWorkspaceOpenCodeConfig(workspaceDir string, merge func(existing []byte) ([]byte, error)) error {
+	existing, err := nofollow.ReadFile(workspaceDir, workspaceOpenCodeConfigName)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("read the existing %s: %w", workspaceOpenCodeConfigName, err)
+	}
+	merged, err := merge(existing)
+	if err != nil {
+		return fmt.Errorf("merge into %s: %w", workspaceOpenCodeConfigName, err)
+	}
+	if err := nofollow.WriteFile(workspaceDir, workspaceOpenCodeConfigName, merged, 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", workspaceOpenCodeConfigName, err)
+	}
+	return nil
 }
