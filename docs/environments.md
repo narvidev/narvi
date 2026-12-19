@@ -11,6 +11,17 @@ Every repo may define, at its root:
 
 Both are optional, closed-vocabulary hook names (`internal/domain/sandboxboot.Hook`) — there is no third hook, and no way to register an arbitrary script name.
 
+## Who a hook runs as
+
+Every hook (`setup.sh`, `start.sh` and the optional `sync.sh` below) runs as the sandbox's agent runtime user, never as root, in every boot mode, an image build included: the same user as the agent itself and as the commands a `.narvi/services.yml` declares (`docs/TECHNICAL_PLAN.md` §6.4, §30.5). In practice:
+
+- A hook can write its own repository and its home directory (`$HOME`), where package managers keep their caches. Installing into a project directory or a virtual environment works: `npm ci`, `pnpm install`, `pip install` into a venv, `cargo build`, `go build`, code generation.
+- A hook cannot install system packages, write under `/usr/local` or `/etc`, bind a port below 1024, or start a service that needs root. System packages and system services belong in the sandbox's base image, not in a hook.
+- A hook cannot reach Docker, even in a session that asks for it: the Docker daemon's socket is not the runtime user's. Docker for a session's own code is designed separately.
+- Whatever a hook leaves running, a `start.sh`'s background services for instance, keeps running as that same user.
+- `$HOME` is the runtime user's home, not `/root`, at every boot and at an image build; the build-time dependency cache (`docs/TECHNICAL_PLAN.md` §19.1) lives under it. A cache built before hooks ran as this user is not reused: the first image build after that change starts its cache afresh.
+- `NARVI_BOOT_MODE` tells a hook which boot it runs in: `build`, `fresh`, `repo_image` or `snapshot_restore`.
+
 ## Requirement: `setup.sh` must be idempotent and incremental
 
 **This is a named, first-class requirement, not an implementation detail buried in a Go doc comment.**
@@ -41,7 +52,7 @@ Section §19.6 of `docs/TECHNICAL_PLAN.md` (Step 43) adds two additional, automa
 
 Every shared image's own `/narvi/image-manifest.json` now also carries a `dependency_manifest_digests` map, alongside `built_repo_shas` — one digest per repo. See `docs/TECHNICAL_PLAN.md` §19.1 item 4 for the exact algorithm (this is the canonical, byte-for-byte specification an external build-time producer must match); in short: the repo's own working tree is walked recursively — skipping `.git`, `node_modules`, `vendor`, `bower_components`, `dist`, `build`, `target`, `.venv`/`venv`, and `__pycache__` at any depth — every file whose basename is one of the known dependency-lockfile names (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `requirements.txt`, `Pipfile.lock`, `poetry.lock`, `go.sum`, `Cargo.lock`, `Gemfile.lock`, `composer.lock`) is hashed individually, and those per-file hashes are folded — each one keyed by its own **repo-relative path**, not just its basename, in sorted order — into one digest per repo. Folding the path means adding, removing, *or relocating* a manifest changes the digest, even when every remaining byte stays identical.
 
-At boot, sandbox-agent recomputes the same digest against the checked-out tree. `setup.sh` is skipped entirely only when **both** of the following hold: the recomputed digest matches the baked value, **and** `setup.sh` itself is byte-identical between the image's own built SHA and the current checkout (the same check tier 2 below uses) — a digest match alone proves only that the dependency-manifest surface is unchanged, never that `setup.sh`'s own non-package-manager work (`apt-get install`, codegen, seeding local state, …) is a no-op, so it can never license the skip by itself.
+At boot, sandbox-agent recomputes the same digest against the checked-out tree. `setup.sh` is skipped entirely only when **both** of the following hold: the recomputed digest matches the baked value, **and** `setup.sh` itself is byte-identical between the image's own built SHA and the current checkout (the same check tier 2 below uses) — a digest match alone proves only that the dependency-manifest surface is unchanged, never that `setup.sh`'s own non-package-manager work (codegen, seeding local state, …) is a no-op, so it can never license the skip by itself.
 
 This tier needs nothing from a repo author: it is fully automatic. Three cases fall through to the next tier, never a silent skip: an unreadable, missing, or unrecognized digest (an older image built before this tier existed, for example); a repo whose checked-out tree has **zero** recognized manifests anywhere (an ecosystem this tier doesn't recognize — Maven/Gradle, bun, uv, deno, mix, Swift, pubspec, .NET, … — a scan that finds no evidence is never treated as a match); and a **scoped** Environment's own boot (§19.7) — sparse-checkout can remove manifests from the working tree that the (always-unscoped, §19.1) baked digest accounted for, so a scoped boot never trusts this tier at all, regardless of what its own truncated tree happens to contain.
 

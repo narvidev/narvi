@@ -157,7 +157,7 @@ func TestRunBoot_MixedManifestAndHookFallback(t *testing.T) {
 	}
 
 	err := boot.RunBoot(context.Background(), sup, workspaceDir, repos, sandboxboot.BootModeFresh, nil,
-		nil, nil, reporter.report, noopHookRerunTiming, 5*time.Second, time.Second, testReadinessTimeout, testReadinessPollInterval, time.Millisecond, nil, nil)
+		nil, nil, reporter.report, noopHookRerunTiming, 5*time.Second, time.Second, testReadinessTimeout, testReadinessPollInterval, time.Millisecond, testIdentity(), nil)
 	if err != nil {
 		t.Fatalf("RunBoot(, nil) error = %v, want nil", err)
 	}
@@ -183,7 +183,7 @@ func TestRunBoot_AbsentManifestFallsBackToHooks(t *testing.T) {
 	repos := []boot.RepoInfo{{Name: "repo-a", Primary: true}}
 
 	err := boot.RunBoot(context.Background(), sup, workspaceDir, repos, sandboxboot.BootModeFresh, nil,
-		nil, nil, noopReporter, noopHookRerunTiming, 5*time.Second, time.Second, testReadinessTimeout, testReadinessPollInterval, time.Millisecond, nil, nil)
+		nil, nil, noopReporter, noopHookRerunTiming, 5*time.Second, time.Second, testReadinessTimeout, testReadinessPollInterval, time.Millisecond, testIdentity(), nil)
 	if err != nil {
 		t.Fatalf("RunBoot(, nil) error = %v, want nil", err)
 	}
@@ -214,7 +214,7 @@ func TestRunBoot_MalformedManifestIsAFatalError(t *testing.T) {
 	repos := []boot.RepoInfo{{Name: "repo-a", Primary: true}}
 
 	err := boot.RunBoot(context.Background(), sup, workspaceDir, repos, sandboxboot.BootModeFresh, nil,
-		nil, nil, noopReporter, noopHookRerunTiming, 5*time.Second, time.Second, testReadinessTimeout, testReadinessPollInterval, time.Millisecond, nil, nil)
+		nil, nil, noopReporter, noopHookRerunTiming, 5*time.Second, time.Second, testReadinessTimeout, testReadinessPollInterval, time.Millisecond, testIdentity(), nil)
 	if err == nil {
 		t.Fatal("RunBoot(, nil) error = nil, want an error for a malformed services.yml")
 	}
@@ -254,7 +254,7 @@ func TestRunBoot_FatalFailureInRepoAStopsBeforeRepoB(t *testing.T) {
 	}
 
 	err := boot.RunBoot(context.Background(), sup, workspaceDir, repos, sandboxboot.BootModeFresh, nil,
-		nil, nil, noopReporter, noopHookRerunTiming, 5*time.Second, time.Second, testReadinessTimeout, testReadinessPollInterval, time.Millisecond, nil, nil)
+		nil, nil, noopReporter, noopHookRerunTiming, 5*time.Second, time.Second, testReadinessTimeout, testReadinessPollInterval, time.Millisecond, testIdentity(), nil)
 	if err == nil {
 		t.Fatal("RunBoot(, nil) error = nil, want a fatal error (repo-a's primary service crashed)")
 	}
@@ -301,7 +301,7 @@ func TestRunBoot_ChownsBeforeStartingServices(t *testing.T) {
 		func(e services.BootProgressEvent) { order = append(order, "service:"+string(e.Phase)) },
 		func(_, _, _ string, _, _ bool, _ float64) {},
 		time.Second, time.Second, 2*time.Second, 20*time.Millisecond, time.Millisecond,
-		nil, chown)
+		testIdentity(), chown)
 
 	if len(order) == 0 {
 		t.Fatal("neither the chown nor any service phase ran; this test cannot observe the ordering it exists to pin")

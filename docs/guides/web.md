@@ -323,7 +323,8 @@ result only as an HMAC under the deployment's `NARVI_TRACE_KEY` (or not at
 all when it is unset, `keyed: false`). Presence comes as each step's delta,
 the units that entered and left, with `complete` saying whether the step's
 listing can be rebuilt from its lane. Only a pi turn records steps; a turn
-on OpenCode has none. Readable by whoever may read the session; at most
+on OpenCode has none, and `trace` says which: `declared` on pi,
+`not_declared` on OpenCode. Readable by whoever may read the session; at most
 1000 steps, the first, with `truncated` set when later ones are left out.
 
 ```json narvi-command

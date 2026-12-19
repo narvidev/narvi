@@ -35,7 +35,7 @@ func TestDeclared(t *testing.T) {
 		{
 			name:  Pi,
 			ok:    true,
-			allow: []Capability{Compaction, CostPerStep, PlanMode, Resume, SentinelFixRestriction, SubTasks},
+			allow: []Capability{Compaction, CostPerStep, DecisionTrace, PlanMode, Resume, SentinelFixRestriction, SubTasks},
 			providers: map[providercredential.Provider][]providercredential.Kind{
 				providercredential.ProviderAnthropic: api,
 				providercredential.ProviderGoogle:    api,
@@ -139,7 +139,7 @@ func TestNeeds(t *testing.T) {
 		{"a review", TurnFacts{Review: true}, with(VerdictTool, ReviewSubAgents, SubTasks)},
 		{"a session with skills", TurnFacts{Skills: true}, with(Skills)},
 		{"a plan-mode sentinel fix", TurnFacts{PlanMode: true, SentinelFix: true}, with(PlanMode, SentinelFixRestriction)},
-		{"everything", TurnFacts{PlanMode: true, SentinelFix: true, Review: true, Skills: true}, AllCapabilities},
+		{"everything", TurnFacts{PlanMode: true, SentinelFix: true, Review: true, Skills: true}, slices.DeleteFunc(slices.Clone(AllCapabilities), func(c Capability) bool { return c == DecisionTrace })},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -148,6 +148,27 @@ func TestNeeds(t *testing.T) {
 				t.Errorf("Needs(%+v) = %v, want %v", tc.facts, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestNeeds_NeverAsksForDecisionTrace: tracing observes and requires
+// nothing of a turn (technical plan §52.1), so no turn needs it, and a
+// turn on a runtime that does not declare it, OpenCode's, is never refused
+// for it, whatever the turn.
+func TestNeeds_NeverAsksForDecisionTrace(t *testing.T) {
+	t.Parallel()
+	openCode, _ := Declared(OpenCode)
+	if openCode.Allows(DecisionTrace) {
+		t.Fatal("OpenCode declares decision_trace; only pi's adapter records a step's manifest")
+	}
+	for mask := range 16 {
+		facts := TurnFacts{PlanMode: mask&1 != 0, SentinelFix: mask&2 != 0, Review: mask&4 != 0, Skills: mask&8 != 0}
+		if need := Needs(facts); slices.Contains(need, DecisionTrace) {
+			t.Errorf("Needs(%+v) = %v asks for decision_trace", facts, need)
+		}
+		if missing := Missing(Needs(facts), openCode); slices.Contains(missing, DecisionTrace) {
+			t.Errorf("a turn %+v on OpenCode is refused for decision_trace: %v", facts, missing)
+		}
 	}
 }
 
