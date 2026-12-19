@@ -234,11 +234,30 @@ func (s *SessionStore) UpdateIntentDecisionIfNull(ctx context.Context, id pgtype
 // the debounce's fire compares with (sessionactor.ReviewAutoRetriggerBudget,
 // passed in because this package cannot import that one): the statement
 // reads the debounce as able to insert a turn only below it. Backs GET
-// /api/sessions/{sessionID}/status. pgx.ErrNoRows when the session does
-// not exist.
+// /api/sessions/{sessionID}/status and the result route. pgx.ErrNoRows
+// when the session does not exist. It is ActivityFactsFor naming one
+// session: the same statement, byte for byte, the list sends for its page.
 func (s *SessionStore) ActivityFacts(ctx context.Context, id pgtype.UUID, reviewAutoRetriggerBudget int32) (sqlcgen.GetSessionActivityFactsRow, error) {
+	rows, err := s.ActivityFactsFor(ctx, []pgtype.UUID{id}, reviewAutoRetriggerBudget)
+	if err != nil {
+		return sqlcgen.GetSessionActivityFactsRow{}, err
+	}
+	for _, row := range rows {
+		if row.SessionID == id {
+			return row, nil
+		}
+	}
+	return sqlcgen.GetSessionActivityFactsRow{}, pgx.ErrNoRows
+}
+
+// ActivityFactsFor reads the activity facts of every session in ids in
+// ONE statement (GetSessionActivityFacts), one row per session that
+// exists, in no set order, an id no session has reading no row. Backs GET
+// /api/sessions, which names its page's ids inside the transaction that
+// read the page (ListSessions' handler), and ActivityFacts.
+func (s *SessionStore) ActivityFactsFor(ctx context.Context, ids []pgtype.UUID, reviewAutoRetriggerBudget int32) ([]sqlcgen.GetSessionActivityFactsRow, error) {
 	return s.q.GetSessionActivityFacts(ctx, sqlcgen.GetSessionActivityFactsParams{
-		SessionID:                 id,
+		SessionIds:                ids,
 		ReviewAutoRetriggerBudget: reviewAutoRetriggerBudget,
 	})
 }

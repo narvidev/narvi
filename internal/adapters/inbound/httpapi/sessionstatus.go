@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
@@ -337,14 +338,72 @@ func activityInput(facts sqlcgen.GetSessionActivityFactsRow, bounds statusBounds
 	}, dueIn, nil
 }
 
+// activityReading is one facts row read by the rule every read of a
+// session's activity shares (technical plan §43.20): the status route, which
+// renders it as restdtos.SessionActivity (sessionActivityToDTO), and the
+// sessions list, which renders the status chip's inputs from it as
+// restdtos.SessionListActivity (listActivityDTO). Each value is computed
+// here once, so the two can differ only in the generated type they are
+// copied into.
+type activityReading struct {
+	// input is activityInput's, and scheduledDueIn how long until the
+	// scheduled work it counts comes due.
+	input          session.ActivityInput
+	scheduledDueIn time.Duration
+	// activity is session.DeriveActivity over input.
+	activity session.Activity
+	// gate is the human gate open on the session, nil for none.
+	gate *activityGate
+	// lastRun is the session's last run, nil when no turn ran.
+	lastRun *activityLastRun
+}
+
+// activityGate is the human gate a facts row reports open, whatever the
+// activity: its kind -- SessionActivity.awaiting.kind's value, which the
+// list's twin enum shares (TestSessionListActivity_EnumsMatchTheirTwins) --
+// what it names and since when.
+type activityGate struct {
+	kind  restdtos.SessionActivityAwaitingKind
+	id    pgtype.UUID
+	since time.Time
+}
+
+// activityLastRun is the last run a facts row reports: the newest terminal
+// turn that ran, its outcome (the turn's terminal state) and the failure
+// reason lastRunFailureReasonValue allows.
+type activityLastRun struct {
+	turnID        pgtype.UUID
+	outcome       string
+	failureReason *string
+	finishedAt    *time.Time
+}
+
+// readActivity reads one facts row by the one rule: the activity from
+// activityInput and session.DeriveActivity, the open gate (openGate) and
+// the last run (lastRunOf). sessions.status is not an input, and the error
+// is a row this build cannot decode.
+func readActivity(facts sqlcgen.GetSessionActivityFactsRow, bounds statusBounds) (activityReading, error) {
+	in, scheduledDueIn, err := activityInput(facts, bounds)
+	if err != nil {
+		return activityReading{}, err
+	}
+	return activityReading{
+		input:          in,
+		scheduledDueIn: scheduledDueIn,
+		activity:       session.DeriveActivity(in),
+		gate:           openGate(facts),
+		lastRun:        lastRunOf(facts),
+	}, nil
+}
+
 // sessionActivityToDTO derives the activity and the suggested delay from
 // one facts row and renders restdtos.SessionActivity.
 func sessionActivityToDTO(facts sqlcgen.GetSessionActivityFactsRow, delays session.DelayTable, bounds statusBounds) (restdtos.SessionActivity, error) {
-	in, scheduledDueIn, err := activityInput(facts, bounds)
+	reading, err := readActivity(facts, bounds)
 	if err != nil {
 		return restdtos.SessionActivity{}, err
 	}
-	activity := session.DeriveActivity(in)
+	in, scheduledDueIn, activity := reading.input, reading.scheduledDueIn, reading.activity
 
 	var sandboxState *sandbox.State
 	var sandboxStatus *restdtos.SessionActivitySandboxStatus
@@ -361,9 +420,9 @@ func sessionActivityToDTO(facts sqlcgen.GetSessionActivityFactsRow, delays sessi
 		Settled:                activity.Settled(),
 		PendingTurns:           in.TurnCounts[turn.StatePending],
 		InFlightTurn:           inFlightTurnDTO(facts),
-		Awaiting:               awaitingDTO(facts),
+		Awaiting:               awaitingDTO(reading.gate),
 		Escalation:             escalationDTO(facts),
-		LastRun:                lastRunDTO(facts),
+		LastRun:                lastRunDTO(reading.lastRun),
 		ReviewRetriggerDropped: reviewRetriggerDroppedDTO(facts),
 		SandboxStatus:          sandboxStatus,
 		Archived:               facts.Archived,
@@ -396,33 +455,29 @@ func inFlightTurnDTO(facts sqlcgen.GetSessionActivityFactsRow) *restdtos.Session
 	return out
 }
 
-// awaitingDTO reports the human gate open on the session, whatever the
+// openGate reports the human gate open on the session, whatever the
 // activity: a plan first, then a workflow step, then an escalated run --
 // which the facts row carries only while that escalation is still open
-// (GetSessionActivityFacts' escalated lookup).
-func awaitingDTO(facts sqlcgen.GetSessionActivityFactsRow) *restdtos.SessionActivityAwaiting {
+// (GetSessionActivityFacts' escalated lookup). nil when none is.
+func openGate(facts sqlcgen.GetSessionActivityFactsRow) *activityGate {
 	switch {
 	case facts.AwaitingPlanID.Valid:
-		return &restdtos.SessionActivityAwaiting{
-			Kind:  restdtos.SessionActivityAwaitingKindPlan,
-			Id:    facts.AwaitingPlanID.String(),
-			Since: facts.AwaitingPlanSince.Time,
-		}
+		return &activityGate{kind: restdtos.SessionActivityAwaitingKindPlan, id: facts.AwaitingPlanID, since: facts.AwaitingPlanSince.Time}
 	case facts.AwaitingStepID.Valid:
-		return &restdtos.SessionActivityAwaiting{
-			Kind:  restdtos.SessionActivityAwaitingKindWorkflowStep,
-			Id:    facts.AwaitingStepID.String(),
-			Since: facts.AwaitingStepSince.Time,
-		}
+		return &activityGate{kind: restdtos.SessionActivityAwaitingKindWorkflowStep, id: facts.AwaitingStepID, since: facts.AwaitingStepSince.Time}
 	case facts.EscalatedRunID.Valid:
-		return &restdtos.SessionActivityAwaiting{
-			Kind:  restdtos.SessionActivityAwaitingKindWorkflowEscalation,
-			Id:    facts.EscalatedRunID.String(),
-			Since: facts.EscalatedRunSince.Time,
-		}
+		return &activityGate{kind: restdtos.SessionActivityAwaitingKindWorkflowEscalation, id: facts.EscalatedRunID, since: facts.EscalatedRunSince.Time}
 	default:
 		return nil
 	}
+}
+
+// awaitingDTO is SessionActivity.awaiting: openGate's gate on the wire.
+func awaitingDTO(gate *activityGate) *restdtos.SessionActivityAwaiting {
+	if gate == nil {
+		return nil
+	}
+	return &restdtos.SessionActivityAwaiting{Kind: gate.kind, Id: gate.id.String(), Since: gate.since}
 }
 
 // escalationDTO reports the session's open workflow escalation whatever
@@ -441,18 +496,37 @@ func escalationDTO(facts sqlcgen.GetSessionActivityFactsRow) *restdtos.SessionAc
 	}
 }
 
-func lastRunDTO(facts sqlcgen.GetSessionActivityFactsRow) *restdtos.SessionActivityLastRun {
+// lastRunOf reports the facts row's last run: the newest terminal turn
+// that ran, its outcome, the failure reason lastRunFailureReasonValue
+// allows, and when it ended. nil when no turn has.
+func lastRunOf(facts sqlcgen.GetSessionActivityFactsRow) *activityLastRun {
 	if !facts.LastRunTurnID.Valid {
 		return nil
 	}
-	out := &restdtos.SessionActivityLastRun{
-		TurnId:        facts.LastRunTurnID.String(),
-		Outcome:       restdtos.SessionActivityLastRunOutcome(facts.LastRunStatus),
-		FailureReason: lastRunFailureReason(facts),
+	out := &activityLastRun{
+		turnID:        facts.LastRunTurnID,
+		outcome:       facts.LastRunStatus,
+		failureReason: lastRunFailureReasonValue(facts),
 	}
 	if facts.LastRunCompletedAt.Valid {
 		at := facts.LastRunCompletedAt.Time
-		out.FinishedAt = &at
+		out.finishedAt = &at
+	}
+	return out
+}
+
+// lastRunDTO is SessionActivity.lastRun: lastRunOf's run on the wire.
+func lastRunDTO(run *activityLastRun) *restdtos.SessionActivityLastRun {
+	if run == nil {
+		return nil
+	}
+	out := &restdtos.SessionActivityLastRun{
+		TurnId:     run.turnID.String(),
+		Outcome:    restdtos.SessionActivityLastRunOutcome(run.outcome),
+		FinishedAt: run.finishedAt,
+	}
+	if run.failureReason != nil {
+		out.FailureReason = &restdtos.SessionActivityLastRunFailureReason{Value: *run.failureReason}
 	}
 	return out
 }
@@ -476,23 +550,14 @@ func reviewRetriggerDroppedDTO(facts sqlcgen.GetSessionActivityFactsRow) *restdt
 	}
 }
 
-// lastRunFailureReason is SessionActivity.lastRun.failureReason:
-// lastRunFailureReasonValue, on the wire.
-func lastRunFailureReason(facts sqlcgen.GetSessionActivityFactsRow) *restdtos.SessionActivityLastRunFailureReason {
-	reason := lastRunFailureReasonValue(facts)
-	if reason == nil {
-		return nil
-	}
-	return &restdtos.SessionActivityLastRunFailureReason{Value: *reason}
-}
-
 // lastRunFailureReasonValue is sessions.failure_reason, and only when it
 // can describe nothing but the last run: a turn row has no reason column,
 // and the session's reason is that of whichever turn its status was last
 // derived from. So it is given only when the last run is the session's
 // newest turn, did not complete, and the session's recorded outcome is
 // that very outcome (failed or cancelled); nil otherwise. The one rule for
-// both the status's lastRun and the result's (sessionresult.go).
+// the status's lastRun, the list's (lastRunOf) and the result's
+// (sessionresult.go).
 func lastRunFailureReasonValue(facts sqlcgen.GetSessionActivityFactsRow) *string {
 	if !facts.LastRunTurnID.Valid || facts.LastRunTurnID != facts.NewestTurnID || facts.SessionFailureReason == nil {
 		return nil
