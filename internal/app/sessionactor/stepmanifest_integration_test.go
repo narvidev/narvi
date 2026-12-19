@@ -12,6 +12,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -241,5 +243,118 @@ func TestHandleSandboxEvent_StepManifest_RefusedRecordsNothing(t *testing.T) {
 				t.Errorf("%d events stored, want none", n)
 			}
 		})
+	}
+}
+
+// TestHandleSandboxEvent_StepManifest_AsThePiAdapterSendsIt: the manifests
+// pi's adapter sends for a fixed turn (its golden file,
+// internal/adapters/outbound/pi/testdata/step_manifests.jsonl, which the
+// adapter's own test holds it to), delivered twice each to the real
+// consumer: each is recorded once on the processing turn, keyed, the
+// missing capture as missing, the lane's listings folding back complete;
+// the command the turn ran is stored neither as text nor as the digest the
+// wire carried; nothing reaches the session's events.
+func TestHandleSandboxEvent_StepManifest_AsThePiAdapterSendsIt(t *testing.T) {
+	ctx := context.Background()
+	keyer, err := decisiontrace.NewKeyer([]byte(strings.Repeat("k", decisiontrace.KeyBytes)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, sessionID, turnID, a := manifestRig(ctx, t, keyer)
+	data, err := os.ReadFile(filepath.Join("..", "..", "adapters", "outbound", "pi", "testdata", "step_manifests.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wireDigests []string
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	for _, line := range lines {
+		var evt sandboxws.StepManifest
+		if err := json.Unmarshal([]byte(line), &evt); err != nil {
+			t.Fatalf("the adapter's manifest does not decode: %v\n%s", err, line)
+		}
+		for _, act := range evt.Decision {
+			if act.Digest != nil {
+				wireDigests = append(wireDigests, *act.Digest)
+			}
+		}
+		evt.SessionId, evt.Gen = sessionID.String(), 1
+		raw, err := json.Marshal(evt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if out := sendSandboxEventForTest(ctx, t, a, SandboxEvent{Type: "step_manifest", Gen: 1, MessageID: evt.MessageId, Raw: raw}); !out.Persisted {
+				t.Fatalf("%s: not persisted", evt.StepId)
+			}
+		}
+	}
+	if len(wireDigests) == 0 {
+		t.Fatal("the golden turn's decisions carry no digest: the check below would prove nothing")
+	}
+	rows, err := pool.Query(ctx, `SELECT turn_id, step_index, capture, rebased, entered, left_ordinals, key_id, m::text FROM turn_step_manifests m WHERE session_id = $1 ORDER BY step_index`, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type stored struct {
+		turn    pgtype.UUID
+		index   int32
+		capture string
+		rebased bool
+		entered []byte
+		left    []int32
+		keyID   *string
+		text    string
+	}
+	var got []stored
+	for rows.Next() {
+		var s stored
+		if err := rows.Scan(&s.turn, &s.index, &s.capture, &s.rebased, &s.entered, &s.left, &s.keyID, &s.text); err != nil {
+			rows.Close()
+			t.Fatal(err)
+		}
+		got = append(got, s)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(lines) {
+		t.Fatalf("%d manifests recorded for %d sent twice each, want %d", len(got), len(lines), len(lines))
+	}
+	var deltas []decisiontrace.Delta
+	for _, s := range got {
+		var units []decisiontrace.Unit
+		if err := json.Unmarshal(s.entered, &units); err != nil {
+			t.Fatal(err)
+		}
+		left := make([]int, len(s.left))
+		for i, o := range s.left {
+			left[i] = int(o)
+		}
+		deltas = append(deltas, decisiontrace.Delta{Index: int(s.index), Rebased: s.rebased, Entered: units, Left: left})
+		switch {
+		case s.turn != turnID:
+			t.Errorf("step %d is not on the processing turn", s.index)
+		case s.keyID == nil || *s.keyID != keyer.ID():
+			t.Errorf("step %d is not keyed with the trace key", s.index)
+		case strings.Contains(s.text, "PLANTED-SECRET"):
+			t.Errorf("step %d stores the command's text: %s", s.index, s.text)
+		}
+		for _, d := range wireDigests {
+			if strings.Contains(s.text, d) {
+				t.Errorf("step %d stores a wire digest as sent: %s", s.index, s.text)
+			}
+		}
+	}
+	if got[2].capture != "missing" {
+		t.Errorf("the third step reads %s, want missing", got[2].capture)
+	}
+	for _, f := range decisiontrace.Fold(deltas) {
+		if f.Index != 3 && !f.Complete {
+			t.Errorf("step %d's listing does not fold back complete", f.Index)
+		}
+	}
+	if n := countStoredEvents(ctx, t, pool, sessionID); n != 0 {
+		t.Errorf("%d step_manifest events stored, want none", n)
 	}
 }

@@ -60,3 +60,19 @@ func TestTurnStepsToDTO(t *testing.T) {
 		t.Error("a stored decision that does not decode was served")
 	}
 }
+
+// TestTraceState: a session's runtime records manifests when it declares
+// decision_trace, pi's alone; OpenCode and a runtime this release does not
+// know read not_declared.
+func TestTraceState(t *testing.T) {
+	for runtime, want := range map[string]string{
+		"pi":       traceDeclared,
+		"opencode": traceNotDeclared,
+		"claude":   traceNotDeclared,
+		"":         traceNotDeclared,
+	} {
+		if got := traceState(runtime); got != want {
+			t.Errorf("traceState(%q) = %q, want %q", runtime, got, want)
+		}
+	}
+}

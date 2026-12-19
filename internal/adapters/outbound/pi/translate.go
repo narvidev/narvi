@@ -61,14 +61,24 @@ type message struct {
 	ResponseModel string          `json:"responseModel"`
 	ResponseID    string          `json:"responseId"`
 	ToolCallID    string          `json:"toolCallId"`
+	// ProviderThinkingLevel is the effort the provider applied, and
+	// Diagnostics what the provider client reported of the request
+	// (pi-ai's AssistantMessage): what a step's manifest records.
+	ProviderThinkingLevel string `json:"providerThinkingLevel"`
+	Diagnostics           []struct {
+		Type string `json:"type"`
+	} `json:"diagnostics"`
 }
 
 // block is one content block of an assistant message.
 type block struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
-	// ID is a toolCall block's call id.
-	ID string `json:"id"`
+	// ID is a toolCall block's call id, Name its tool and Arguments its
+	// input.
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
 }
 
 // usageEntry is a usage entry pi appends to the session (entry_appended):
@@ -91,6 +101,8 @@ type assistant struct {
 	// lastUsage is its last cumulative message_update usage, recorded
 	// unpriced if the message never ends (decision 18).
 	lastUsage *usage
+	// trace is its step's tracing from its opening (trace.go).
+	trace stepOpening
 }
 
 // heldFinish is an ended assistant message's step_finish, held until the
@@ -102,6 +114,9 @@ type heldFinish struct {
 	cost sandboxws.StepFinishCost
 	// open are the call ids whose tool_execution_end has not arrived.
 	open map[string]bool
+	// draft is its step's tracing, its manifest sent after its
+	// step_finish; nil when the lane is not traced.
+	draft *stepDraft
 }
 
 // extraStep is spend that belongs to no assistant message's step -- a
@@ -186,6 +201,11 @@ type turnState struct {
 	// out is a sub-agent lane's outcome, once finalized.
 	out  outcome
 	done chan struct{}
+
+	// trace is the lane's decision tracing (trace.go), nil when the lane
+	// is not traced: a sub-agent's lane has its own, over the adapter's
+	// facts.
+	trace *laneTrace
 }
 
 func newTurnState(cmd sandboxws.Prompt, sink ports.EventSink, provider, model string) *turnState {
@@ -197,10 +217,14 @@ func newTurnState(cmd sandboxws.Prompt, sink ports.EventSink, provider, model st
 
 // newLane is the translation of the turn's n-th sub-agent, subTaskID.
 func (ts *turnState) newLane(n int, subTaskID string) *turnState {
-	return &turnState{
+	lane := &turnState{
 		cmd: ts.cmd, provider: ts.provider, model: ts.model, effort: ts.effort, models: ts.models,
 		lane: "s" + strconv.Itoa(n), parent: ts, subTaskID: subTaskID, done: make(chan struct{}),
 	}
+	if ts.trace != nil {
+		lane.trace = newLaneTrace(ts.trace.env)
+	}
+	return lane
 }
 
 // emit sends one event to the sink, classified; the caller holds mu. A
@@ -245,6 +269,9 @@ func withSubTask(payload any, subTaskID string) any {
 		return e
 	case sandboxws.ToolResult:
 		e.SubTaskId = sandboxws.ToolResultSubTaskId(&id)
+		return e
+	case sandboxws.StepManifest:
+		e.SubTaskId = sandboxws.StepManifestSubTaskId(&id)
 		return e
 	}
 	return payload
@@ -303,7 +330,11 @@ func (ts *turnState) handle(rec record) (settled, aborted bool) {
 		ts.toolStart(rec)
 	case "tool_execution_end":
 		ts.toolEnd(rec)
+	case "compaction_start":
+		// A compaction's summary request is no step's.
+		ts.trace.dropPending()
 	case "compaction_end":
+		ts.trace.dropPending()
 		ts.compactionEnd(rec)
 	case "entry_appended":
 		ts.entryAppended(rec)
@@ -326,6 +357,7 @@ func (ts *turnState) releaseHeld() {
 	h := ts.held
 	ts.held = nil
 	ts.stepFinish(h.id, h.id+".s", h.cost)
+	ts.emitManifest(h.id, h.draft)
 	ts.fileExtraSteps()
 }
 
@@ -388,7 +420,7 @@ func (ts *turnState) messageStart(rec record) {
 func (ts *turnState) openStep() {
 	ts.seq++
 	id := ts.prefix() + strconv.Itoa(ts.seq)
-	ts.cur = &assistant{id: id, texts: map[int]string{}, sent: map[int]string{}}
+	ts.cur = &assistant{id: id, texts: map[int]string{}, sent: map[int]string{}, trace: ts.trace.open()}
 	ts.lastID = id
 	ts.emit(sandboxws.StepStart{Type: "step_start", MessageId: id, SessionId: ts.cmd.SessionId, Gen: ts.cmd.Gen, StepId: id + ".s"})
 }
@@ -485,10 +517,15 @@ func (ts *turnState) messageEnd(rec record) {
 		}
 		cost := stepCost(u, m.Provider, m.Model, endedWithoutUsage(m.StopReason, u), ts.models)
 		ts.spend(cost)
+		var draft *stepDraft
+		if ts.trace != nil {
+			draft = &stepDraft{step: ts.cur.trace, calls: callsOf(blocks), response: responseOf(m)}
+		}
 		if len(calls) > 0 {
-			ts.held = &heldFinish{id: ts.cur.id, cost: cost, open: calls}
+			ts.held = &heldFinish{id: ts.cur.id, cost: cost, open: calls, draft: draft}
 		} else {
 			ts.stepFinish(ts.cur.id, ts.cur.id+".s", cost)
+			ts.emitManifest(ts.cur.id, draft)
 		}
 		// A message that ended well supersedes a retry that gave up
 		// before it: pi recovered (an overflow compacted and retried, for
@@ -524,6 +561,7 @@ func (ts *turnState) toolStart(rec record) {
 	if ts.parent == nil && rec.ToolName == piruntime.SubAgentTool && rec.ToolCallID != "" {
 		ts.taskCalls[rec.ToolCallID] = &taskCall{messageID: owner}
 	}
+	ts.trace.started(rec.ToolCallID, rec.ToolName, rec.Args)
 	ts.emit(sandboxws.ToolCall{
 		Type: "tool_call", MessageId: owner, SessionId: ts.cmd.SessionId, Gen: ts.cmd.Gen,
 		CallId: rec.ToolCallID, ToolName: rec.ToolName, Input: input,
@@ -531,6 +569,8 @@ func (ts *turnState) toolStart(rec record) {
 }
 
 func (ts *turnState) toolEnd(rec record) {
+	// What the tool read, hashed at its end, before anything else runs.
+	ts.trace.ended(rec.ToolCallID, rec.IsError, rec.Result)
 	var result struct {
 		Content json.RawMessage `json:"content"`
 		Details json.RawMessage `json:"details"`
@@ -588,9 +628,12 @@ func (ts *turnState) compactionEnd(rec record) {
 	}
 }
 
-// entryAppended records a usage entry inside the turn as a step of its
-// own; reports whether rec was one.
+// entryAppended keeps a trace entry as the lane's pending one (trace.go),
+// and records a usage entry inside the turn as a step of its own.
 func (ts *turnState) entryAppended(rec record) {
+	if ts.trace.appended(rec) {
+		return
+	}
 	e, ok := usageEntryOf(rec)
 	if !ok {
 		return

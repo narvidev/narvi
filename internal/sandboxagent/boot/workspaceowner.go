@@ -46,12 +46,13 @@ import (
 // Credential from (boot.Config.RuntimeUID/RuntimeGID).
 //
 // Why this exists at all: the clone (internal/sandboxagent/gitclone.
-// CloneAll), every repo-configured setup hook, and the generated AGENTS.md
-// manifest and opencode.json config are written by sandbox-agent's OWN
-// process, under its own identity (supervisor.Spec's nil-Credential
-// default; see supervisor.Spec.Credential's own doc comment for why that
-// is correct, not an oversight). services.yml commands are the exception:
-// RunBoot drops them to the runtime's credential. Left untouched, what
+// CloneAll) and the generated AGENTS.md manifest and opencode.json config
+// are written by sandbox-agent's OWN process, under its own identity
+// (supervisor.Spec's nil-Credential default; see supervisor.Spec.
+// Credential's own doc comment for why that is correct, not an
+// oversight). A repository's own code is the exception: RunBoot runs its
+// hooks and its services.yml commands with the runtime's credential
+// (RepoCodeIdentity). Left untouched, what
 // sandbox-agent wrote would stay owned by sandbox-agent's own uid with an
 // ordinary umask -- world or group READABLE in the common case, but not
 // group/other WRITABLE -- which would leave the isolated runtime able to
@@ -61,13 +62,13 @@ import (
 //
 // It can run several times per boot, and never on a tree it can assume is
 // quiet. Its callers are gitclone.CloneAll's chownRepo (per freshly cloned
-// repo), RunBoot's chownWorkspace (per repo that has services.yml commands,
-// just before they start) and run()'s post-boot pass over the whole
-// workspace in cmd/sandbox-agent, which precedes the WS bridge ever letting
-// a "prompt" reach the runtime. By RunBoot's pass for a repo, the
-// services.yml processes of the repos before it are already running as
-// the runtime uid; by the post-boot pass all of them are, alongside
-// opencode serve. Those processes own what the earlier passes handed
+// repo), RunBoot's chownWorkspace (per repo, just before its hooks run or
+// its services.yml commands start) and run()'s post-boot pass over the
+// whole workspace in cmd/sandbox-agent, which precedes the WS bridge ever
+// letting a "prompt" reach the runtime. By RunBoot's pass for a repo, the
+// services.yml processes, and whatever the hooks started, of the repos
+// before it are already running as the runtime uid; by the post-boot pass
+// all of them are, alongside opencode serve. Those processes own what the earlier passes handed
 // them, and write in it while this walks it: lock and temp files created
 // and removed, cache directories reset -- and, if a repo's own services.yml
 // is hostile, a directory swapped for a symlink.

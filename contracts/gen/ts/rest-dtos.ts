@@ -303,7 +303,7 @@ export interface ListSessionTurnsResponse {
   truncated: boolean;
 }
 /**
- * GET /api/sessions/{sessionID}/turns/{turnID}/steps (technical plan §52.3): the manifest of each model step of the turn, as the pi adapter recorded it -- what was in the step's request, unit by unit, and the decision it took, with no text. Behind the same gate as GET /api/sessions/{sessionID}: whoever may read the session may read its steps. Ordered by lane (the main lane, null, first, then each sub-task lane by id) and by index. Presence is served as each step's delta (entered and left), the way it is stored, so a turn's response grows with its units rather than with steps times units; a reader folds a lane's deltas in index order, a rebased step replacing the listing. Bounded by platform.MaxTurnStepsListed: past it the response holds the first MaxTurnStepsListed steps and truncated is true. A turn on a runtime that records no manifest (OpenCode) has no step here.
+ * GET /api/sessions/{sessionID}/turns/{turnID}/steps (technical plan §52.3): the manifest of each model step of the turn, as the pi adapter recorded it -- what was in the step's request, unit by unit, and the decision it took, with no text. Behind the same gate as GET /api/sessions/{sessionID}: whoever may read the session may read its steps. Ordered by lane (the main lane, null, first, then each sub-task lane by id) and by index. Presence is served as each step's delta (entered and left), the way it is stored, so a turn's response grows with its units rather than with steps times units; a reader folds a lane's deltas in index order, a rebased step replacing the listing. Bounded by platform.MaxTurnStepsListed: past it the response holds the first MaxTurnStepsListed steps and truncated is true. A turn on a runtime that records no manifest (OpenCode) has no step here, and trace says so.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "ListTurnStepsResponse".
@@ -314,6 +314,10 @@ export interface ListTurnStepsResponse {
    * True when the turn has more recorded steps than platform.MaxTurnStepsListed, and the last are left out.
    */
   truncated: boolean;
+  /**
+   * Technical plan §52.1: whether the session's runtime records a manifest for each model step. declared: it declares the decision_trace capability (pi), so a model step with no manifest here was not recorded (a turn run before tracing, or an event lost). not_declared: it does not (OpenCode), and none of the turn's steps is ever here; the turn ran all the same, since tracing is never a reason to refuse one. A pattern, not an enum: a later value is read, never refused.
+   */
+  trace: string;
 }
 /**
  * Technical plan §52.3: one model step's manifest (turn_step_manifests). Every digest of content it held arrived as a hex sha256 and was stored as an HMAC under the deployment's trace key, or dropped when no key was configured (keyed false).

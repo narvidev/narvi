@@ -10,7 +10,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
-## [1.59.0]
+## [1.60.0]
 
 ### rest/v1/dtos.schema.json
 
@@ -29,6 +29,23 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   of that list; `outcome` is an unconstrained string whose closed list
   (`fixed`) the server enforces, so a later value is MINOR. A definition
   added: MINOR (row 32).
+
+## [1.59.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §52.1): `ListTurnStepsResponse.trace`, required,
+  whether the session's runtime records a manifest for each model step:
+  `declared` for a runtime that declares the `decision_trace` capability
+  (pi), `not_declared` for one that does not (OpenCode), whose turns have
+  no step here and are never refused for it. A string bound by a pattern,
+  not an enum, as the manifest's other open lists, so a later value is
+  read and never refused. A property added to a platform-produced shape,
+  required, grades MINOR (row 3). The pi adapter now sends the
+  `step_manifest` event 1.58.0 added (Step 322's second pull request); its
+  schema is unchanged.
+
+No MCP tool's schema changed: none embeds a turn's steps.
 
 ## [1.58.0]
 
