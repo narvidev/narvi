@@ -504,15 +504,24 @@ var capabilityBehaviour = map[agentruntime.Capability]string{
 	agentruntime.CostPerStep:            "TestRealPi_CostPerMessageNeverCumulative",
 	agentruntime.SubTasks:               "TestRealPi_SubAgentInPlanModeHoldsNoEditWrite",
 	agentruntime.SentinelFixRestriction: "TestRealPi_SentinelBlocks",
+	agentruntime.DecisionTrace:          "TestTrace_ManifestMatchesTheRequestTheProviderReceived",
 }
 
 // TestCapabilities_EachHasItsBehaviour: every capability pi declares has a
-// real-binary test of its behaviour in this package, and nothing else is
-// declared.
+// real-binary test of its behaviour in this package (a realpi*_integration
+// test file), and nothing else is declared.
 func TestCapabilities_EachHasItsBehaviour(t *testing.T) {
-	src, err := os.ReadFile("realpi_integration_test.go")
-	if err != nil {
-		t.Fatal(err)
+	files, err := filepath.Glob("realpi*_integration_test.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no real-binary test file: %v", err)
+	}
+	var src []byte
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src = append(src, b...)
 	}
 	declared := newAdapter(Config{}, nil).Capabilities().Allow
 	for _, c := range declared {
@@ -522,7 +531,7 @@ func TestCapabilities_EachHasItsBehaviour(t *testing.T) {
 			continue
 		}
 		if !strings.Contains(string(src), "func "+test+"(") {
-			t.Errorf("pi declares %s, pinned by %s, which realpi_integration_test.go does not define", c, test)
+			t.Errorf("pi declares %s, pinned by %s, which no realpi*_integration_test.go defines", c, test)
 		}
 	}
 	if len(declared) != len(capabilityBehaviour) {
