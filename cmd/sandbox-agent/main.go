@@ -1717,17 +1717,8 @@ func run() error {
 		// post-hoc diff-scope check is the OTHER, independent layer that
 		// still applies regardless).
 		if cfg.SessionConfig.CapabilityRestricted {
-			configPath := filepath.Join(cfg.WorkspaceDir, "opencode.json")
-			existing, readErr := os.ReadFile(configPath)
-			if readErr != nil && !os.IsNotExist(readErr) {
-				slog.Warn("sandbox-agent: read existing opencode.json for sentinel-fix agent merge failed, proceeding without a restricted agent config", "error", readErr)
-			} else {
-				merged, mergeErr := opencode.MergeSentinelFixAgentConfig(existing)
-				if mergeErr != nil {
-					slog.Warn("sandbox-agent: merge sentinel-fix agent config failed, proceeding without a restricted agent config", "error", mergeErr)
-				} else if writeErr := os.WriteFile(configPath, merged, 0o644); writeErr != nil {
-					slog.Warn("sandbox-agent: write sentinel-fix agent config failed, proceeding without a restricted agent config", "error", writeErr)
-				}
+			if err := mergeWorkspaceOpenCodeConfig(cfg.WorkspaceDir, opencode.MergeSentinelFixAgentConfig); err != nil {
+				slog.Warn("sandbox-agent: sentinel-fix agent config failed, proceeding without a restricted agent config", "error", err)
 			}
 		}
 
@@ -1756,21 +1747,14 @@ func run() error {
 		// simply cannot spawn these three sub-agents", never a boot
 		// failure.
 		{
-			configPath := filepath.Join(cfg.WorkspaceDir, "opencode.json")
-			existing, readErr := os.ReadFile(configPath)
-			if readErr != nil && !os.IsNotExist(readErr) {
-				slog.Warn("sandbox-agent: read existing opencode.json for review sub-agents merge failed, proceeding without them", "error", readErr)
-			} else {
-				var counterReviewerModel string
-				if cfg.SessionConfig.ReviewCounterReviewerModel != nil {
-					counterReviewerModel = *cfg.SessionConfig.ReviewCounterReviewerModel
-				}
-				merged, mergeErr := opencode.MergeReviewSubAgentsConfig(existing, counterReviewerModel)
-				if mergeErr != nil {
-					slog.Warn("sandbox-agent: merge review sub-agents config failed, proceeding without them", "error", mergeErr)
-				} else if writeErr := os.WriteFile(configPath, merged, 0o644); writeErr != nil {
-					slog.Warn("sandbox-agent: write review sub-agents config failed, proceeding without them", "error", writeErr)
-				}
+			var counterReviewerModel string
+			if cfg.SessionConfig.ReviewCounterReviewerModel != nil {
+				counterReviewerModel = *cfg.SessionConfig.ReviewCounterReviewerModel
+			}
+			if err := mergeWorkspaceOpenCodeConfig(cfg.WorkspaceDir, func(existing []byte) ([]byte, error) {
+				return opencode.MergeReviewSubAgentsConfig(existing, counterReviewerModel)
+			}); err != nil {
+				slog.Warn("sandbox-agent: review sub-agents config failed, proceeding without them", "error", err)
 			}
 		}
 
