@@ -1,37 +1,23 @@
-// Package gitdir builds and maintains the AGENT-OWNED git-dir
-// (§30.5) requires every sandbox-agent git invocation to use instead of a
-// runtime-owned worktree's own ".git" -- see internal/sandboxagent/
-// githarden's own top doc comment for why: a repository the runtime owns
-// is a repository the runtime can plant a filter/merge driver, a hook, or
-// a transport command into, and have it run AS SANDBOX-AGENT the next time
-// this codebase's own git touches that same directory.
+// Package gitdir holds where sandbox-agent's git runs, and as whom
+// (technical plan §30.5).
 //
-// The shape, measured directly against the real git binary rather than
-// assumed (see Seed's own doc comment for the exact sequence):
+// Local git -- status, stash, checkout, sparse-checkout, clean, the index
+// plumbing of a pull request checkout, rev-parse, diff -- runs as the
+// runtime, on the runtime's own .git (Runtime.Run): `git -C <work tree>`
+// with the runtime's uid and gid, its home, and an allowlisted
+// environment. Whatever the runtime planted in its repository (a symlink
+// at any depth under .git, a filter, a merge driver, core.fsmonitor) acts
+// only with the runtime's own rights, so a redirected write lands where
+// the runtime could already write.
 //
-//   - config and hooks/ are REAL, agent-owned files/directories --
-//     nothing the runtime ever wrote can be read from them.
-//   - objects, refs, packed-refs, logs, info, and the index are SYMLINKED
-//     to the runtime worktree's own .git -- this is data that carries no
-//     command, so sharing it keeps a runtime commit pushable by
-//     sandbox-agent and vice versa. objects/refs/index/logs/info are
-//     directory or file symlinks to the corresponding path under
-//     <worktree>/.git; alternates (objects/info/alternates) was measured
-//     and rejected -- it does not make agent-written objects visible to
-//     the runtime's own git (a real, both-ways requirement here).
-//   - HEAD is the one piece kept as a REAL agent-owned file, synced BOTH
-//     ways by SyncHeadIn/SyncHeadOut below, because git refuses a
-//     symlinked HEAD outright ("fatal: not a git repository").
-//   - core.sparseCheckout/core.sparseCheckoutCone is the one per-side
-//     config bool mirrored into the runtime's own config after every
-//     agent-side `sparse-checkout set|disable`, and imported from it at
-//     Seed time -- everything else in the runtime's own .git/config never
-//     needs to be read at all.
-//
-// Run, below, is the one choke point every agent git invocation in this
-// codebase is expected to go through, so no call site can forget the
-// SyncHeadIn/SyncHeadOut bracket a bare githarden.Spec call would silently
-// skip.
+// Network git -- the cold clone, the boot and checkout fetches, ls-remote,
+// the pushes -- still runs as sandbox-agent, root in production, against
+// an AGENT-OWNED git-dir (Seed, RunNetwork): config and hooks its own,
+// objects, refs, packed-refs, logs, info and the index symlinked to the
+// runtime worktree's .git, so what a fetch brings is the runtime's and
+// what the runtime commits is pushable. The private store (EnsureStore)
+// and the pipe between it and the runtime's tree (Transfer) are where
+// those commands go next; the agent git-dir goes with the last of them.
 package gitdir
 
 import (
@@ -45,9 +31,8 @@ import (
 // pair. Root is boot.Config.GitDirRoot; WorkspaceDir is boot.Config.
 // WorkspaceDir. Deliberately plain strings, not a *boot.Config: this
 // package must not import internal/sandboxagent/boot (boot itself imports
-// this package, for the boot-time Seed loop and the fingerprint/
-// deps-ladder git calls this Step routes through it -- an import the other
-// direction would cycle).
+// this package, for the fingerprint and deps-ladder git calls it runs as
+// the runtime -- an import the other direction would cycle).
 type Layout struct {
 	Root         string
 	WorkspaceDir string
@@ -56,7 +41,7 @@ type Layout struct {
 // Repo builds the githarden.Repo pair for one repository name: WorkTree
 // under l.WorkspaceDir (matching every other call site's own
 // filepath.Join(workspaceDir, name) convention -- gitclone.CloneAll/
-// SyncAll, cmd/sandbox-agent's own pushOneRepo/headSHA), and GitDir under
+// SyncAll, cmd/sandbox-agent's own pushOneRepo), and GitDir under
 // l.Root, at the SAME leaf name -- so a git-dir never collides across
 // repos and never has to be invented or looked up separately from the
 // worktree it belongs to.

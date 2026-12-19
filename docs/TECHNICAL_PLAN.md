@@ -5660,11 +5660,15 @@ layer), not this Step's.
 
 **Preserving the workspace tree means re-owning it — and the re-own walk is root acting on a tree
 the runtime can change under it.** Everything sandbox-agent writes into the workspace (the clone,
-setup hooks, the generated manifest and config) is written as sandbox-agent, so the runtime keeps
-working access only because sandbox-agent, as root, re-owns the tree to the runtime's uid
-(`boot.ChownWorkspaceForRuntime`, `internal/sandboxagent/boot/workspaceowner.go`): per freshly
-cloned repository, per repository that has `services.yml` commands just before they start, and over
-the whole workspace after boot, before the first prompt. The later passes run while `services.yml` processes
+a boot or checkout fetch, setup hooks, the generated manifest and config) is written as
+sandbox-agent, so the runtime keeps working access only because sandbox-agent, as root, re-owns the
+tree to the runtime's uid (`boot.ChownWorkspaceForRuntime`,
+`internal/sandboxagent/boot/workspaceowner.go`): per freshly cloned repository, per repository right
+after a fetch of sandbox-agent's wrote into it and before the runtime's own git runs there (a warm
+boot's sync, a pull request checkout), per repository before an image build's clean, per repository
+that has `services.yml` commands just before they start, and over the whole workspace after boot,
+before the first prompt. Every local git command sandbox-agent runs in a repository runs as the
+runtime, on the runtime's own `.git` (`gitdir.Runtime`), so it writes nothing the runtime could not. The later passes run while `services.yml` processes
 are already running as the runtime uid and writing in the tree, so the walk must hold against a
 writer that swaps any directory for a symlink at any instant. A path-based walk does not:
 `filepath.WalkDir` with `Lchown` resolves every parent component again at each call (`Lchown`

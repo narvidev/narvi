@@ -246,9 +246,10 @@ func (l Layout) SharedShape(t testing.TB, workTree, agentDir string) {
 	}
 }
 
-// SharedGit runs git as root through a SharedShape git-dir, the way
-// gitdir.Run runs every command, returning its error (a control may write
-// its target and still fail).
+// SharedGit runs git as root through a SharedShape git-dir, the way the
+// shared agent git-dir ran every command before local git moved to the
+// runtime, returning its error (a control may write its target and still
+// fail).
 func (l Layout) SharedGit(workTree, agentDir string, args ...string) (string, error) {
 	return l.TryGit(workTree, append([]string{"-C", workTree, "--git-dir=" + agentDir, "--work-tree=" + workTree}, args...)...)
 }

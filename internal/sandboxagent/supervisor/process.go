@@ -161,14 +161,27 @@ func (p *Process) Stop(ctx context.Context, grace time.Duration) error {
 }
 
 // signalGroup sends sig to the entire process group led by pgid (POSIX
-// killpg semantics: the negative of the leader's pid). syscall.ESRCH (no
-// such process -- it already exited) is a benign no-op, never an error to
-// propagate; any other failure is returned as-is.
+// killpg semantics: the negative of the leader's pid). A group with no
+// process left to signal is stopped, not an error (groupGone); any other
+// failure is returned as-is.
 func signalGroup(pgid int, sig syscall.Signal) error {
-	if err := syscall.Kill(-pgid, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
+	if err := syscall.Kill(-pgid, sig); err != nil && !groupGone(err) {
 		return err
 	}
 	return nil
+}
+
+// groupGone reports whether err, from kill(2) on a process group, means
+// the group holds no process this one may signal: ESRCH, no process at
+// all, and EPERM, which is how macOS answers for a group whose only
+// members have exited and wait to be reaped (measured: about half of
+// 2000 such signals, sent while the leader was a zombie, failed with
+// EPERM; none once it was reaped, which fails with ESRCH). A live member
+// this process could signal makes the call succeed instead, and
+// sandbox-agent, root in production, may signal every process, so EPERM
+// never hides one it could have stopped.
+func groupGone(err error) bool {
+	return errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM)
 }
 
 // exitResultFromWaitErr converts the error cmd.Wait() returned (nil on a

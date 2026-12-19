@@ -105,7 +105,7 @@ func TestSyncAll_CleanTree_CreatesSessionBranchFromHead(t *testing.T) {
 
 	var events []gitSyncEvent
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, sessionID,
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, sessionID,
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, recordingOnGitSync(&events), noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil {
 		t.Fatalf("SyncAll() error = %v, want nil", err)
@@ -162,7 +162,7 @@ func TestSyncAll_DirtyTree_StashCheckoutPop_PreservesEditsByteForByte(t *testing
 
 	var events []gitSyncEvent
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, sessionID,
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, sessionID,
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, recordingOnGitSync(&events), noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil {
 		t.Fatalf("SyncAll() error = %v, want nil", err)
@@ -239,7 +239,7 @@ func TestResilienceScenario11_DirtyWorkingTree_RelaunchWithDifferentBranch_ZeroL
 
 	var events []gitSyncEvent
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, "resilience-session-11",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, "resilience-session-11",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, recordingOnGitSync(&events), noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil {
 		t.Fatalf("SyncAll() error = %v, want nil", err)
@@ -318,7 +318,7 @@ func TestSyncAll_UntrackedFileOnly_StashCheckoutPop_PreservesEditsByteForByte(t 
 
 	var events []gitSyncEvent
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, "session-untracked-only",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, "session-untracked-only",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, recordingOnGitSync(&events), noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil {
 		t.Fatalf("SyncAll() error = %v, want nil (an untracked-only tree must not be a fatal failure)", err)
@@ -379,7 +379,7 @@ func TestSyncAll_StagedChange_StashCheckoutPop_PreservesStagedStatus(t *testing.
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, "session-staged",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, "session-staged",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil {
 		t.Fatalf("SyncAll() error = %v, want nil", err)
@@ -430,7 +430,7 @@ func TestSyncAll_BranchAlreadyExists_PlainCheckout(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, "session-x",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, "session-x",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil {
 		t.Fatalf("SyncAll() error = %v, want nil", err)
@@ -480,7 +480,7 @@ func TestSyncAll_PopFailureDetectedNotFatal(t *testing.T) {
 
 	var events []gitSyncEvent
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, "session-y",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, "session-y",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, recordingOnGitSync(&events), noopGitFetchTiming, noopGitCheckoutTiming)
 	if err == nil {
 		t.Fatal("SyncAll() error = nil, want a fatal error (primary repo's pop failed)")
@@ -533,7 +533,7 @@ func TestSyncAll_PrimaryFailureStopsImmediately(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, "session-z",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, "session-z",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err == nil {
 		t.Fatal("SyncAll() error = nil, want a fatal error for the failed primary repo")
@@ -560,7 +560,7 @@ func TestSyncAll_SecondaryFailureContinues(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, "session-w",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, "session-w",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil {
 		t.Fatalf("SyncAll() error = %v, want nil (a secondary failure is a warning, not fatal)", err)
@@ -594,7 +594,7 @@ func TestSyncAll_MaliciousRepoNameRejectedBeforeAnySpawn(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, "session-v",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, "session-v",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err == nil {
 		t.Fatal("SyncAll() error = nil, want a fatal validation error for the malicious repo name")
@@ -633,7 +633,7 @@ func TestSyncAll_MaliciousBranchRejectedBeforeAnySpawn(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, "session-u",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, "session-u",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err == nil {
 		t.Fatal("SyncAll() error = nil, want a fatal validation error for the malicious branch")
@@ -719,15 +719,8 @@ func TestCleanForImageBuild_DiscardsUntrackedAndTrackedResidue(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	cleanLayout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}
-	if err := gitdir.EnsureRoot(cleanLayout.Root); err != nil {
-		t.Fatalf("gitdir.EnsureRoot() error = %v", err)
-	}
-	if err := gitdir.Seed(context.Background(), sup, cleanLayout.Repo("repo1"), "https://example.invalid/repo1.git", nil, testSyncStepTimeout, testStopGrace); err != nil {
-		t.Fatalf("gitdir.Seed() error = %v", err)
-	}
 	credentialCacheDir := filepath.Join(t.TempDir(), "credentials")
-	if err := gitclone.CleanForImageBuild(context.Background(), sup, cleanLayout, nil, []string{"repo1"}, credentialCacheDir,
+	if err := gitclone.CleanForImageBuild(context.Background(), sup, selfRuntime(workspaceDir), nil, []string{"repo1"}, credentialCacheDir,
 		testSyncStepTimeout, testStopGrace); err != nil {
 		t.Fatalf("CleanForImageBuild() error = %v, want nil", err)
 	}
@@ -760,7 +753,7 @@ func TestCleanForImageBuild_FailureIsFatal(t *testing.T) {
 
 	sup := supervisor.New()
 	credentialCacheDir := filepath.Join(t.TempDir(), "credentials")
-	err := gitclone.CleanForImageBuild(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, []string{"nonexistent-repo"}, credentialCacheDir,
+	err := gitclone.CleanForImageBuild(context.Background(), sup, selfRuntime(workspaceDir), nil, []string{"nonexistent-repo"}, credentialCacheDir,
 		testSyncStepTimeout, testStopGrace)
 	if err == nil {
 		t.Fatal("CleanForImageBuild() error = nil, want a fatal error for a nonexistent repo directory")
@@ -796,7 +789,7 @@ func TestCleanForImageBuild_MaliciousRepoNameRejectedBeforeAnySpawn(t *testing.T
 
 	sup := supervisor.New()
 	credentialCacheDir := filepath.Join(t.TempDir(), "credentials")
-	err := gitclone.CleanForImageBuild(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, []string{"../escaped-outside-workspace"}, credentialCacheDir,
+	err := gitclone.CleanForImageBuild(context.Background(), sup, selfRuntime(workspaceDir), nil, []string{"../escaped-outside-workspace"}, credentialCacheDir,
 		testSyncStepTimeout, testStopGrace)
 	if err == nil {
 		t.Fatal("CleanForImageBuild() error = nil, want a fatal validation error for the malicious repo name")
@@ -831,14 +824,7 @@ func TestCleanForImageBuild_PurgesCredentialCache(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	cleanLayout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}
-	if err := gitdir.EnsureRoot(cleanLayout.Root); err != nil {
-		t.Fatalf("gitdir.EnsureRoot() error = %v", err)
-	}
-	if err := gitdir.Seed(context.Background(), sup, cleanLayout.Repo("repo1"), "https://example.invalid/repo1.git", nil, testSyncStepTimeout, testStopGrace); err != nil {
-		t.Fatalf("gitdir.Seed() error = %v", err)
-	}
-	if err := gitclone.CleanForImageBuild(context.Background(), sup, cleanLayout, nil, []string{"repo1"}, credentialCacheDir,
+	if err := gitclone.CleanForImageBuild(context.Background(), sup, selfRuntime(workspaceDir), nil, []string{"repo1"}, credentialCacheDir,
 		testSyncStepTimeout, testStopGrace); err != nil {
 		t.Fatalf("CleanForImageBuild() error = %v, want nil", err)
 	}
@@ -910,7 +896,7 @@ func TestSyncAll_FullUnscopedCheckoutOnDisk_ReAppliesSparseCheckout(t *testing.T
 	pathScope := []string{"/apps/web/*"}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, pathScope, "session-scoped-image",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, pathScope, "session-scoped-image",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil {
 		t.Fatalf("SyncAll() error = %v, want nil", err)
@@ -946,7 +932,7 @@ func TestSyncAll_InvalidPathScopeRejectedBeforeAnySync(t *testing.T) {
 	pathScope := []string{"../escape"}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, pathScope, "session-invalid-scope",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, pathScope, "session-invalid-scope",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err == nil {
 		t.Fatal("SyncAll() error = nil, want a fatal validation error for the invalid path scope")
@@ -1025,7 +1011,7 @@ func TestSyncAll_DirtyOutOfScopeFile_SparseCheckoutDetectsAndFailsLoudly(t *test
 
 	var events []gitSyncEvent
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, pathScope, "session-dirty-out-of-scope",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, pathScope, "session-dirty-out-of-scope",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, recordingOnGitSync(&events), noopGitFetchTiming, noopGitCheckoutTiming)
 	if err == nil {
 		t.Fatal("SyncAll() error = nil, want a fatal error -- a dirty out-of-scope file must be detected, never silently accepted")
@@ -1086,7 +1072,7 @@ func TestSyncAll_SparseCheckoutFailure_PrimaryStopsImmediately(t *testing.T) {
 	pathScope := []string{"/apps/web/*"}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, pathScope, "session-sparse-primary",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, pathScope, "session-sparse-primary",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err == nil {
 		t.Fatal("SyncAll() error = nil, want a fatal error for the primary repo's sparse-checkout failure")
@@ -1115,7 +1101,7 @@ func TestSyncAll_SparseCheckoutFailure_SecondaryContinues(t *testing.T) {
 	pathScope := []string{"/apps/web/*"}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, pathScope, "session-sparse-secondary",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, pathScope, "session-sparse-secondary",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil {
 		t.Fatalf("SyncAll() error = %v, want nil (a secondary sparse-checkout failure is a warning, not fatal)", err)
@@ -1200,7 +1186,7 @@ func TestSyncAll_StashPopFailure_StillReAppliesSparseCheckout(t *testing.T) {
 	pathScope := []string{"/apps/web/*"}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, pathScope, "session-pop-fail-scope",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, pathScope, "session-pop-fail-scope",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err == nil {
 		t.Fatal("SyncAll() error = nil, want a fatal error (primary repo's pop failed)")
@@ -1389,7 +1375,7 @@ func TestSyncAll_FetchSucceeds_BranchExistsOnOrigin_PrefersOriginTrackingBranch(
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, "session-fetch-branch-on-origin",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, "session-fetch-branch-on-origin",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil {
 		t.Fatalf("SyncAll() error = %v, want nil", err)
@@ -1415,18 +1401,15 @@ func TestSyncAll_FetchSucceeds_BranchExistsOnOrigin_PrefersOriginTrackingBranch(
 	}
 }
 
-// TestSyncAll_FreshBranchFromOrigin_MirrorsUpstreamTrackingOntoRuntime
-// proves the fix directly: `checkout -b <branch> origin/<branch> --`,
-// run through the agent-owned git-dir, makes git's own
-// branch.autoSetupMerge write branch.<branch>.remote/.merge into the
-// AGENT's own config -- invisible to the runtime and wiped by Seed on
-// the next boot unless gitdir.MirrorBranchUpstream copies it onto the
-// runtime's own .git/config too. Same fixture as
-// TestSyncAll_FetchSucceeds_BranchExistsOnOrigin_PrefersOriginTrackingBranch
-// above (a target branch that exists on origin but not locally), but
-// this test asserts on the runtime repo's OWN config afterward, not just
-// on the checked-out content.
-func TestSyncAll_FreshBranchFromOrigin_MirrorsUpstreamTrackingOntoRuntime(t *testing.T) {
+// TestCheckoutB_TrackingConfigIsTheRuntimesOwn: a boot's `checkout -b
+// <branch> origin/<branch> --` runs as the runtime on its own .git, so the
+// tracking configuration git's branch.autoSetupMerge sets
+// (branch.<branch>.remote/.merge) is in the runtime's own config -- read
+// here with a plain `git -C repoDir` -- and a second warm boot, which
+// finds the branch local and checks it out plainly, keeps it. Same fixture
+// as TestSyncAll_FetchSucceeds_BranchExistsOnOrigin_PrefersOriginTrackingBranch
+// above (a target branch that exists on origin but not locally).
+func TestCheckoutB_TrackingConfigIsTheRuntimesOwn(t *testing.T) {
 	t.Parallel()
 
 	workspaceDir := t.TempDir()
@@ -1444,51 +1427,47 @@ func TestSyncAll_FreshBranchFromOrigin_MirrorsUpstreamTrackingOntoRuntime(t *tes
 		{Name: "repo1", Url: originURL, Branch: &targetBranch},
 	}
 
-	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, "session-mirror-upstream",
-		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
-	if err != nil {
-		t.Fatalf("SyncAll() error = %v, want nil", err)
-	}
-	if results[0].Err != nil {
-		t.Fatalf("results[0].Err = %v, want nil", results[0].Err)
-	}
+	for boot := 1; boot <= 2; boot++ {
+		sup := supervisor.New()
+		results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, "session-tracking",
+			testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
+		if err != nil {
+			t.Fatalf("boot %d: SyncAll() error = %v, want nil", boot, err)
+		}
+		if results[0].Err != nil {
+			t.Fatalf("boot %d: results[0].Err = %v, want nil", boot, results[0].Err)
+		}
 
-	// The proof: the RUNTIME's own .git/config (read directly with a
-	// plain `git -C repoDir`, never through the agent-owned git-dir) must
-	// carry the SAME upstream tracking git itself would have set had this
-	// checkout run directly against the runtime's own .git, pre-§30.5.
-	gotRemote := strings.TrimSpace(gitOutput(t, repoDir, "config", "--get", "branch."+targetBranch+".remote"))
-	if gotRemote != "origin" {
-		t.Errorf("runtime branch.%s.remote = %q, want \"origin\"", targetBranch, gotRemote)
-	}
-	gotMerge := strings.TrimSpace(gitOutput(t, repoDir, "config", "--get", "branch."+targetBranch+".merge"))
-	wantMerge := "refs/heads/" + targetBranch
-	if gotMerge != wantMerge {
-		t.Errorf("runtime branch.%s.merge = %q, want %q", targetBranch, gotMerge, wantMerge)
-	}
+		gotRemote := strings.TrimSpace(gitOutput(t, repoDir, "config", "--get", "branch."+targetBranch+".remote"))
+		if gotRemote != "origin" {
+			t.Errorf("boot %d: runtime branch.%s.remote = %q, want \"origin\"", boot, targetBranch, gotRemote)
+		}
+		gotMerge := strings.TrimSpace(gitOutput(t, repoDir, "config", "--get-all", "branch."+targetBranch+".merge"))
+		wantMerge := "refs/heads/" + targetBranch
+		if gotMerge != wantMerge {
+			t.Errorf("boot %d: runtime branch.%s.merge = %q, want %q", boot, targetBranch, gotMerge, wantMerge)
+		}
 
-	// `git status -sb` is the end-to-end proof a real `git pull`/`git
-	// push` on the runtime side would rely on: it must name the upstream,
-	// not just "## <branch>" with nothing after it.
-	statusOut := gitOutput(t, repoDir, "status", "-sb")
-	if !strings.Contains(statusOut, "...origin/"+targetBranch) {
-		t.Errorf("git status -sb = %q, want it to report tracking against origin/%s", statusOut, targetBranch)
+		// `git status -sb` is the end-to-end proof a real `git pull`/`git
+		// push` on the runtime side would rely on: it must name the
+		// tracked branch, not just "## <branch>" with nothing after it.
+		statusOut := gitOutput(t, repoDir, "status", "-sb")
+		if !strings.Contains(statusOut, "...origin/"+targetBranch) {
+			t.Errorf("boot %d: git status -sb = %q, want it to report tracking against origin/%s", boot, statusOut, targetBranch)
+		}
 	}
 }
 
-// TestSyncAll_FreshBranchFromOrigin_StaleMultiValuedRuntimeMergeKey_MirrorSucceeds
+// TestSyncAll_FreshBranchFromOrigin_StaleMultiValuedRuntimeMergeKey_Replaced
 // reproduces R4's own concrete trigger directly, end to end: the RUNTIME's
 // own .git/config already holds TWO branch.<target>.merge entries -- e.g.
 // left behind by a branch the runtime deleted with `git update-ref -d`,
-// which does not clean up config -- before this checkout ever runs. A
-// plain `git config branch.<target>.merge <val>` (the pre-fix write)
-// exits 5 ("cannot overwrite multiple values with a single value") against
-// exactly this shape; real git's own `checkout -b`, by contrast, tolerates
-// it (it just appends a third value with a warning). MirrorBranchUpstream
-// must tolerate it too -- via `git config --replace-all` -- so the mirror
-// write no longer fails where plain git itself would have succeeded.
-func TestSyncAll_FreshBranchFromOrigin_StaleMultiValuedRuntimeMergeKey_MirrorSucceeds(t *testing.T) {
+// which does not clean up config -- before this checkout ever runs. git's
+// own `checkout -b` tolerates that shape but keeps the stale values; the
+// checkout must neither fail on it nor leave the branch tracking several
+// branches: it ends tracking exactly the one the checkout set
+// (checkoutBranch's clearStaleTracking).
+func TestSyncAll_FreshBranchFromOrigin_StaleMultiValuedRuntimeMergeKey_Replaced(t *testing.T) {
 	t.Parallel()
 
 	workspaceDir := t.TempDir()
@@ -1512,7 +1491,7 @@ func TestSyncAll_FreshBranchFromOrigin_StaleMultiValuedRuntimeMergeKey_MirrorSuc
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, "session-mirror-multivalued",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, "session-mirror-multivalued",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil {
 		t.Fatalf("SyncAll() error = %v, want nil -- a stale multi-valued runtime merge key must not fail the checkout", err)
@@ -1527,8 +1506,8 @@ func TestSyncAll_FreshBranchFromOrigin_StaleMultiValuedRuntimeMergeKey_MirrorSuc
 		t.Errorf("checked-out branch = %q, want %q", head, targetBranch)
 	}
 
-	// The mirror write must have REPLACED the stale values, not merely
-	// appended a third one: exactly one value, the new one.
+	// The stale values must be REPLACED, not merely appended to: exactly
+	// one value, the new one.
 	gotMergeAll := strings.TrimSpace(gitOutput(t, repoDir, "config", "--get-all", "branch."+targetBranch+".merge"))
 	wantMerge := "refs/heads/" + targetBranch
 	if gotMergeAll != wantMerge {
@@ -1567,7 +1546,7 @@ func TestSyncAll_FetchSucceeds_InventedBranchNotOnOrigin_FallsBackToOriginDefaul
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, sessionID,
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, sessionID,
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil {
 		t.Fatalf("SyncAll() error = %v, want nil", err)
@@ -1630,7 +1609,7 @@ func TestSyncAll_FetchFails_InventedBranchNil_DegradesAndFallsBackToHead(t *test
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, sessionID,
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, sessionID,
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil {
 		t.Fatalf("SyncAll() error = %v, want nil (degrade-and-proceed, not fatal)", err)
@@ -1705,7 +1684,7 @@ func TestSyncAll_FetchSucceeds_InventedBranchNotOnOrigin_NoDegradeWarningLogged(
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, sessionID,
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, sessionID,
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil {
 		t.Fatalf("SyncAll() error = %v, want nil", err)
@@ -1823,7 +1802,7 @@ func TestSyncAll_DefaultBranchFetchFailsIndependently_LogsWarningEvenWhenTargetF
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, "session-default-branch-fetch-fails",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, "session-default-branch-fetch-fails",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil {
 		t.Fatalf("SyncAll() error = %v, want nil (the EXPLICIT target branch's own fetch succeeded)", err)
@@ -1894,7 +1873,7 @@ func TestSyncAll_FetchFails_BranchResolvableLocally_DegradesAndLogsWarning(t *te
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, "session-fetch-degrade-warn",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, "session-fetch-degrade-warn",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil {
 		t.Fatalf("SyncAll() error = %v, want nil (degrade-and-proceed, not fatal)", err)
@@ -1956,7 +1935,7 @@ func TestSyncAll_FetchFails_ExplicitBranchNotLocalNotFetchable_PrimaryFatal(t *t
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, "session-fetch-hard-fail-primary",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, "session-fetch-hard-fail-primary",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err == nil {
 		t.Fatal("SyncAll() error = nil, want a fatal error (primary repo's fetch failed with no degrade allowed)")
@@ -2013,7 +1992,7 @@ func TestSyncAll_FetchFails_ExplicitBranchNotLocalNotFetchable_SecondaryWarnCont
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, "session-fetch-hard-fail-secondary",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, "session-fetch-hard-fail-secondary",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil {
 		t.Fatalf("SyncAll() error = %v, want nil (a secondary repo's fatal fetch failure is a warning, not fatal for the whole loop)", err)
@@ -2100,7 +2079,7 @@ func TestSyncAll_ScopedBakedThenUnscopedSession_DisablesSparseCheckout(t *testin
 
 	sup := supervisor.New()
 	// pathScope is nil: THIS session is unscoped.
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, "session-unscoped-after-scoped-bake",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, "session-unscoped-after-scoped-bake",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil {
 		t.Fatalf("SyncAll() error = %v, want nil", err)
@@ -2139,7 +2118,7 @@ func TestSyncAll_NeverSparse_UnscopedSession_NoDisableAttempted(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, "session-never-sparse",
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, "session-never-sparse",
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil {
 		t.Fatalf("SyncAll() error = %v, want nil", err)
@@ -2204,7 +2183,7 @@ func TestSyncAll_RelaysGitFetchAndCheckoutTiming(t *testing.T) {
 	var fetchCalls []gitFetchTimingEvent
 	var checkoutCalls []gitCheckoutTimingEvent
 	sup := supervisor.New()
-	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, repos, nil, sessionID,
+	results, err := gitclone.SyncAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, sessionID,
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {},
 		recordingOnGitFetchTiming(&fetchCalls), recordingOnGitCheckoutTiming(&checkoutCalls))
 	if err != nil {
