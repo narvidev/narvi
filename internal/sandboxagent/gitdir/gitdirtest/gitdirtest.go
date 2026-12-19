@@ -177,6 +177,20 @@ func NewLayout(t testing.TB, id Identity) Layout {
 	return l
 }
 
+// Dir makes a new directory named name directly under Root, root's and
+// 0755, so both users can enter it but only root can write in it, and
+// returns its path: what a test that needs more than Layout's own
+// directories lays out for itself.
+func (l Layout) Dir(t testing.TB, name string) string {
+	t.Helper()
+	dir := filepath.Join(l.Root, name)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatalf("Mkdir %s: %v", dir, err)
+	}
+	mustChmod(t, dir, 0o755)
+	return dir
+}
+
 // Git runs git as the test process (root) in dir and returns its trimmed
 // stdout, failing the test on any error. Its environment names this
 // layout's global config (every directory is safe, a fixed identity), no

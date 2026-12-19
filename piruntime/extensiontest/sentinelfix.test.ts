@@ -323,7 +323,7 @@ describe("the tool_call handler", () => {
 });
 
 describe("an unreadable list", () => {
-	// The extension's two files copied beside a list that cannot be used:
+	// The extension's code copied beside a list that cannot be used:
 	// every edit and write is blocked, with the reason; bash still runs.
 	const variants: [string, string | undefined][] = [
 		["missing", undefined],
@@ -334,7 +334,7 @@ describe("an unreadable list", () => {
 		test(`${name}: edit and write blocked, bash runs`, async () => {
 			const dir = join(scratch, `ext-${name.replaceAll(" ", "-")}`);
 			mkdirSync(dir);
-			for (const file of ["index.ts", "sentinelfix.ts"]) {
+			for (const file of ["index.ts", "sentinelfix.ts", "trace.ts"]) {
 				copyFileSync(join(extensionDir, file), join(dir, file));
 			}
 			if (content !== undefined) {

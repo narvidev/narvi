@@ -41,14 +41,16 @@ test:
 # test-two-uids runs, as root, the tests that need sandbox-agent (root)
 # and the agent runtime (another uid) to be two users (technical plan
 # §30.5): only then can a test tell a write sandbox-agent's git made from
-# one the runtime's made. Each package's test binary is built as the
-# invoking user and run under sudo with NARVI_TEST_REQUIRE_TWO_UIDS=1, so
-# a test that cannot get two uids fails instead of skipping. The binary
+# one the runtime's made, or a hook that ran as root from one that ran as
+# the runtime. Each package's test binary is built, with the integration
+# build tag, as the invoking user and run under sudo with
+# NARVI_TEST_REQUIRE_TWO_UIDS=1, so a test that cannot get two uids fails
+# instead of skipping. The binary
 # lists the tests TWO_UID_TESTS names (-test.list): none is a failure, and
 # so is any of them that did not print its own PASS line, a SKIP
 # included. CI's checks job runs it on Linux; under a plain `go test`
 # those tests skip.
-TWO_UID_PACKAGES := ./internal/sandboxagent/gitdir ./internal/sandboxagent/gitclone
+TWO_UID_PACKAGES := ./internal/sandboxagent/gitdir ./internal/sandboxagent/gitclone ./internal/sandboxagent/boot ./cmd/sandbox-agent
 TWO_UID_TESTS := ^(TestPlantedSymlink_|TestTwoUID_)
 
 test-two-uids:
@@ -56,7 +58,7 @@ test-two-uids:
 	mkdir "$$dir/home"; \
 	for pkg in $(TWO_UID_PACKAGES); do \
 		bin="$$dir/$$(basename "$$pkg").test"; \
-		go test -c -race -o "$$bin" "$$pkg"; \
+		go test -c -race -tags=integration -o "$$bin" "$$pkg"; \
 		names="$$("$$bin" -test.list '$(TWO_UID_TESTS)')"; \
 		if [ -z "$$names" ]; then echo "$$pkg: no test matches $(TWO_UID_TESTS)"; exit 1; fi; \
 		status=0; \
