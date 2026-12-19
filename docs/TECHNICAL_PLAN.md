@@ -12779,6 +12779,21 @@ definition's save run it; an automation stores no effort, so its launch check ha
 The sandbox agent still resolves the effort alone until Step 272's second pull request runs the
 same function there, before pi starts.
 
+**Amendment (2026-12-19, Step 272's second pull request, docs/DECISIONS.md): the sandbox agent
+resolves a turn's effort before pi starts.** The pi adapter runs `agentruntime.ResolveEffort` on
+the turn's model before it starts or reuses a pi process, over the levels pi serves for that model:
+the generated catalogue's, or the turn's declared models' entry's (Step 273). No effort is the
+model's default level; OpenCode's `none` runs as `off` where the model serves `off`; anything
+else, the empty string included, ends the turn `failed` with the refusal `effort_not_applied`,
+naming the effort, the model and the levels it serves, and a model pi knows from neither ends it
+`model_refused`, each before any process starts and before anything is sent. `SetModel` is then
+always given a level, so a level the pi process or its session file kept from an earlier turn never
+applies; a sub-agent runs at the turn's resolved model and effort, and one pi refuses fails its own
+`narvi_task` request alone, its answer naming that model and effort. A turn so refused ends
+`failed`, not `never_started`: it is Processing from its dispatch commit, and the dispatch gate,
+which runs the same rule, refuses the same effort `never_started` earlier, so only a catalogue skew
+between the control plane and the agent reaches this refusal (docs/DECISIONS.md).
+
 ### 45.4 Phasing
 
 Steps 209-211, Phase 21: accounts and the adapter in either order, then the choice. Step 210 comes after Step 271 (Phase 23, D-14).
