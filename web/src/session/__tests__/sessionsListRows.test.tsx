@@ -20,7 +20,7 @@ import type * as ReactRouter from '@tanstack/react-router'
 import type { Session } from '@narvi/contracts/rest-dtos'
 
 import { ApiError } from '../../api/http'
-import { sessionListQueryKeys } from '../../api/queryKeys'
+import { sessionListQueryKeys, sessionQueryKeys } from '../../api/queryKeys'
 import { SessionSidebar } from '../SessionSidebar'
 import { SessionsListView } from '../SessionsListView'
 import type { ViewStatusRead } from '../sessionStatus'
@@ -158,6 +158,26 @@ describe("the open session's row shows the header's chip", () => {
     open.sessionId = 'sess-elsewhere'
     const html = renderSidebar({ sessions: [openSession] }, { state: 'answered', activity: activity({ activity: 'running', settled: false }) })
     expect(chipsIn(sidebarRow(html, 'The open session'))).toEqual([{ tone: 'warn', label: 'queued' }])
+  })
+})
+
+describe("the Sessions list view's rows take the list read, never a status read in the cache", () => {
+  // MUTATION TEST: have SessionsListView.tsx draw a row from the status
+  // read the Session view left in the cache for its session (openRowView
+  // over sessionQueryKeys.activity) and re-run -- the row reads running,
+  // with no bar, where the list says queued on a booting sandbox.
+  it('a session whose status read is in the cache, saying otherwise, shows the list read', () => {
+    const queued = listed({ id: 'sess-cached', title: 'Cached elsewhere', status: 'created', sandboxStatus: 'connecting', activity: { activity: 'queued', awaiting: null, lastRun: null } })
+    const client = clientWith({ sessions: [queued] })
+    client.setQueryData(sessionQueryKeys.activity('sess-cached'), activity({ sessionId: 'sess-cached', activity: 'running', settled: false, sandboxStatus: 'ready' }))
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <SessionsListView />
+      </QueryClientProvider>,
+    )
+    const row = listViewRow(html, 'Cached elsewhere')
+    expect(chipsIn(row)).toEqual([{ tone: 'warn', label: 'queued' }])
+    expect(bootIn(row)).toBe(2)
   })
 })
 

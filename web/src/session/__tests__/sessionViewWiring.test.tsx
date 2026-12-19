@@ -216,6 +216,7 @@ function statusWith(inputs: SessionListActivity): SessionActivity {
 }
 
 // Every chip word the derivation gives, each as four inputs.
+type SessionListActivityKind = NonNullable<SessionListActivity['awaiting']>['kind']
 const FOUR_INPUTS: { name: string; inputs: SessionListActivity }[] = [
   ...ROW_CASES.map((c) => ({ name: c.name, inputs: c.activity })),
   { name: 'delivering', inputs: { activity: 'delivering', awaiting: null, lastRun: { outcome: 'completed', failureReason: null } } },
@@ -226,12 +227,19 @@ const FOUR_INPUTS: { name: string; inputs: SessionListActivity }[] = [
   { name: 'finished, completed', inputs: { activity: 'finished', awaiting: null, lastRun: { outcome: 'completed', failureReason: null } } },
   { name: 'failed with no reason', inputs: { activity: 'finished', awaiting: null, lastRun: { outcome: 'failed', failureReason: null } } },
   { name: 'failed, never started', inputs: { activity: 'finished', awaiting: null, lastRun: { outcome: 'failed', failureReason: 'never_started' } } },
+  // awaiting.kind is an open enum: a kind this client predates (question, the
+  // next one) reaches the rows as it reaches the header.
+  { name: 'awaiting a kind this client predates', inputs: { activity: 'awaiting_approval', awaiting: { kind: 'question' as SessionListActivityKind }, lastRun: { outcome: 'completed', failureReason: null } } },
+  { name: 'a kind this client predates reported behind a running turn', inputs: { activity: 'running', awaiting: { kind: 'question' as SessionListActivityKind }, lastRun: null } },
 ]
 
 describe('a row and the header given the same four inputs show the same chip', () => {
   // MUTATION TEST: give SessionSidebar.tsx or SessionsListView.tsx a
   // derivation of its own (a case analysis over activity) that says one word
-  // otherwise, and re-run -- the row and the header disagree.
+  // otherwise, and re-run -- the row and the header disagree. And have
+  // listedStatusRead refuse an awaiting.kind this client predates (status
+  // not read on the rows alone) and re-run -- the two predated-kind cases
+  // disagree.
   it.each(FOUR_INPUTS)('$name', ({ inputs }) => {
     const other = session({ id: 'sess-other', title: 'Another session', status: 'created', sandboxStatus: 'ready', activity: inputs })
     const html = render({ status: statusWith(inputs), list: [session(), other] })
