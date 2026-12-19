@@ -276,9 +276,14 @@ WHERE created_at >= $1
 GROUP BY (date_trunc('day', created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::timestamptz, status, failure_reason
 ORDER BY day;
 
--- name: GetSessionActivityFacts :one
+-- name: GetSessionActivityFacts :many
 -- Every fact GET /api/sessions/{sessionID}/status derives a session's
--- activity from (technical plan §43.20), in ONE statement and so one MVCC
+-- activity from (technical plan §43.20), one row per session named in
+-- session_ids (none for an id no session has, in no set order): the status
+-- and result routes name one session, and GET /api/sessions names its
+-- page's, so the one SQL text serves every read of a session's activity
+-- and the list's values are the status route's, at the list's snapshot.
+-- In ONE statement and so one MVCC
 -- snapshot: two statements under READ COMMITTED could interleave with the
 -- transaction that completes a plan-mode turn and inserts its plan
 -- (sessionactor's recordPlanIfNeeded) and see "turn completed, no plan
@@ -303,7 +308,12 @@ ORDER BY day;
 -- workflow_advance_holds_session_idx); the escalation's
 -- follow-up checks go by primary key, by session_id over turns, and by
 -- workflow_run_id (workflow_step_runs_run_step_idx), and repo_settings and
--- repo_entitlement_revocations by their primary keys.
+-- repo_entitlement_revocations by their primary keys. Over a list of ids
+-- each lookup still runs once per session named, on its index, and the
+-- read costs no more than one read per session would
+-- (TestSessionActivityFacts_ManyIDsPlanOnIndexes, 200 ids among 4,000);
+-- a relation read whole is one cheaper to read once than to probe per
+-- session -- sandboxes, joined plainly, which a custom plan may hash.
 --
 -- escalated is the session's LIVE workflow escalation, never merely a run
 -- in needs_review: nothing moves a run out of needs_review, and the next
@@ -386,9 +396,11 @@ ORDER BY day;
 -- next attempt creates a turn with no new input, so the handler reads it
 -- as scheduled work too, never settled. The hold is written in the
 -- transaction that ends the step's turn and deleted in the one that
--- applies the advance, so no snapshot sees neither. An EXISTS over
--- workflow_advance_holds_session_idx: one descent, however many holds
--- other sessions have.
+-- applies the advance, so no snapshot sees neither. A lateral lookup of
+-- one row on workflow_advance_holds_session_idx: one descent per session
+-- named, however many holds other sessions have. Never an EXISTS in the
+-- select list: over a list of ids a generic plan expects several sessions
+-- and may hash an EXISTS, reading the whole table for one session.
 --
 -- pr_delivery_started_at is the push and pull request a completed turn
 -- handed off and that have not finished (migrations/000145): the handler
@@ -434,9 +446,7 @@ SELECT
     COALESCE(reretrigger.dropped_head_sha, '')::text AS review_retrigger_dropped_head_sha,
     releasepending.pending_since::timestamptz AS release_check_pending_since,
     releaserunning.claimed_at::timestamptz AS release_check_claimed_at,
-    EXISTS (
-        SELECT 1 FROM workflow_advance_holds h WHERE h.session_id = s.id
-    )::boolean AS workflow_advance_held
+    COALESCE(held.held, false)::boolean AS workflow_advance_held
 FROM sessions s
 LEFT JOIN sandboxes sb ON sb.session_id = s.id
 LEFT JOIN LATERAL (
@@ -545,7 +555,13 @@ LEFT JOIN LATERAL (
     FROM release_manifest_checks_running rcr
     WHERE rcr.session_id = s.id
 ) releaserunning ON true
-WHERE s.id = sqlc.arg('session_id');
+LEFT JOIN LATERAL (
+    SELECT true AS held
+    FROM workflow_advance_holds h
+    WHERE h.session_id = s.id
+    LIMIT 1
+) held ON true
+WHERE s.id = ANY(sqlc.arg('session_ids')::uuid[]);
 
 -- name: RequestSessionStop :one
 -- A person's stop request on this session (technical plan §3.3, POST

@@ -10,7 +10,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
-## [1.61.0]
+## [1.62.0]
 
 ### rest/v1/dtos.schema.json
 
@@ -34,6 +34,42 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   `authz.ActionViewAnalytics`. A route added grades MINOR (row 41).
 
 No MCP tool's schema changed: none embeds the aggregate.
+
+## [1.61.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §43.20, §12.2 item 1): `$defs/SessionListActivity`,
+  `{ activity, awaiting, lastRun }`, `awaiting` being `{ kind }` or null and
+  `lastRun` `{ outcome, failureReason }` or null: the status chip's inputs,
+  each with the values and the rule of the `SessionActivity` field of the
+  same name. A named definition, since an inline object would generate a Go
+  type named as `SessionActivity`'s, whose schema and generated types are
+  unchanged. A `$defs` entry added: MINOR (row 32).
+- Added: `Session.activity`, optional, a `$ref` to `SessionListActivity`.
+  `GET /api/sessions` and its MCP twin `narvi_list_sessions` set it on
+  every row, equal to what `GET /api/sessions/{sessionID}/status` answers
+  for that session at the list's own snapshot; `GET /api/sessions/{sessionID}`,
+  `narvi_get_session`, `POST /api/sessions` (a replayed create included) and
+  `narvi_create_session` leave the key out. A property added, not required:
+  MINOR (row 2).
+- Changed (descriptions): `Session` names the addition, and
+  `Session.status` names the list's activity beside the status route.
+  Row 35, PATCH.
+
+### manifest.json
+
+- Changed: `SessionListActivity.awaiting.kind` joins `openEnums` in the PR
+  that creates it, as its twin `SessionActivity.awaiting.kind` is open, so a
+  later gate kind is added to both as a MINOR. The list's `activity`,
+  `lastRun.outcome` and `lastRun.failureReason` stay closed, as their twins
+  are; a contracts test (`TestSessionListActivity_EnumsMatchTheirTwins`)
+  fails when one of the four differs from its twin in values or openness.
+- The MCP tool `narvi_list_sessions` publishes the new field
+  (`internal/adapters/inbound/mcp/testdata/tools.golden.json`), the list's
+  `awaiting.kind` open, its values as `examples`; `narvi_get_session` and
+  `narvi_create_session` publish it too, since they share the `Session`
+  definition, and never set it.
 
 ## [1.60.0]
 
