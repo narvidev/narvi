@@ -38,3 +38,35 @@ const MaxTurnsListed = 500
 // compaction. A turn's model steps are bounded long before this by its
 // spend cap and its deadline (§40.1, §5.4).
 const MaxTurnStepsListed = 1000
+
+// The bounds of GET /api/decision-trace/units (technical plan §52.7), the
+// aggregate of each unit's presence across a deployment's sessions. It is
+// recomputed on each request from the step manifests, so these bound the
+// work one request can do rather than page a stored result.
+//
+// MaxDecisionTraceTurnsFolded is the most turns it reads: the newest of its
+// scope, whole, on any runtime. MaxDecisionTraceStepsFolded is the most
+// step manifests it reads among them: it stops before a turn whose
+// manifests (each turn's first MaxTurnStepsListed at most) would pass it,
+// and says older turns were left out. A manifest holds at most
+// decisiontrace.MaxUnitsPerStep units (its validation at write), and the
+// fold touches each step's delta and its listing once, so a request does
+// at most MaxDecisionTraceStepsFolded times three times that many unit
+// operations, and on the shape Step 322's adapter sends (tens of units a
+// step) a few hundred thousand. 10,000 manifests are some 300 turns of 30
+// model steps.
+const (
+	MaxDecisionTraceTurnsFolded = 1000
+	MaxDecisionTraceStepsFolded = 10000
+)
+
+// MaxDecisionTraceOriginsListed is the most origins GET
+// /api/decision-trace/units serves, the most present first, and
+// MaxDecisionTraceVersionsListed the most versions it serves of each, the
+// most recently seen first; each origin says how many versions it has, and
+// the response how many origins. Together they keep a response under some
+// 3 MB even with paths at their 1000-byte bound.
+const (
+	MaxDecisionTraceOriginsListed  = 500
+	MaxDecisionTraceVersionsListed = 20
+)

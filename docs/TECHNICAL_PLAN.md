@@ -331,6 +331,10 @@ The BFF-facing routes: sessions CRUD/create, events, artifacts, secrets, environ
 **Amendment (§46.5):** `GET /api/turn-facts?after=<cursor>` serves a turn's facts (§46.9),
 read-only, under an RBAC action and a token scope of their own, with no content.
 
+**Amendment (§52.7, Step 324):** `GET /api/decision-trace/units` serves each unit's presence across
+the deployment's sessions, by origin then version, under `ActionViewAnalytics`, filtered by `repo`
+and `kind`, bounded as §52.7 says, with no text.
+
 **Amendment (§13.3, Step 316):** `GET /api/sessions/:id` names the session's creator:
 `Session.creator`, `{ userId, displayName }`, read with the session in one statement, the key always
 present there and null when `created_by` is NULL (a session no person started, or one whose creator
@@ -14859,6 +14863,35 @@ results by kind, each measured effect with its interval and its steps since entr
 decisions chosen by administrators, not a random sample. No mean weight across decisions. Per
 deployment, filtered by repository, `GET /api/decision-trace/units` under `ActionViewAnalytics`,
 computed by a pure fold from the manifests and the measures; exported nowhere.
+
+**As built (Step 324, presence alone; no influence field until Step 332).** The fold is
+`decisiontrace.Aggregator`, pure, fed one turn at a time (a session's turns together, so a unit's
+sessions are counted once each), each lane's steps in index order. It counts only the kinds whose
+origin outlives one request and whose version is public (`decisiontrace.Aggregated`: `runtime_prompt`,
+`narvi_instructions`, `tool_declarations`, the three skill kinds, `instruction_file`, `adr`, `file`): a
+turn's prompt, a tool's or a sub-agent's result, the assistant's text, thinking and background spans
+are positions in one request, their versions keyed content, and are never aggregated, so the route
+serves no keyed digest and no text. Per origin (kind, repository, origin) and per version: the steps,
+turns and sessions whose context held it, the steps it entered at, first and last seen (the recording
+time of those steps). A step is folded when its manifest was recorded and segmented and its listing
+is complete (a full listing, or a delta on a known listing with no step missing since); a missing
+capture or an unsegmented request is not folded and keeps the listing for the step after, as the
+adapter keeps each unit's ordinal across it. A unit enters at a step only when its lane's previous step
+was folded and did not hold it, or at a lane's first step: after a step whose request was not seen it
+may have entered at either, and is not counted as entering. The coverage is every step of the turns
+read on any runtime (their manifests, and their cost rows with no manifest, OpenCode's all of theirs),
+those with a manifest, and those folded; the share is folded over every step. `repo` keeps the
+sessions one of whose repositories' clone URLs reads, as `reposource.ParseOwnerRepo` reads it, as that
+full name, without case (`ListDecisionTraceTurns`); `kind` keeps one kind. Bounds, the aggregate being
+recomputed on each request rather than paged: the newest `platform.MaxDecisionTraceTurnsFolded` (1000)
+turns of the scope at most, whole, while their manifests (each turn's first `MaxTurnStepsListed`) stay
+within `platform.MaxDecisionTraceStepsFolded` (10,000), read one turn at a time; a manifest holds at
+most `decisiontrace.MaxUnitsPerStep` units and a lane whose listing would pass that bound is unknown
+until its next full listing, so a request does at most 10,000 times three times that many unit
+operations; it serves the `platform.MaxDecisionTraceOriginsListed` (500) most present origins, each
+with its `platform.MaxDecisionTraceVersionsListed` (20) most recently seen versions, and says what it
+left out (`truncated`, `since`, `originCount`, `versionCount`). Contracts 1.60.0
+(`DecisionTraceUnitsResponse`, MINOR).
 
 ### 52.8 What a person sees
 
