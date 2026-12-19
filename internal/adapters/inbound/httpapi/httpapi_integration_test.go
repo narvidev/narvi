@@ -222,6 +222,12 @@ type testRig struct {
 	// immediately above.
 	positionResolver *findingposition.Resolver
 
+	// fileReader (§22.1.2) is review/verdict's code-host read of
+	// a finding's file at a head, behind a confirmed fix: nil by default,
+	// so no fix is ever confirmed (an unread fact never confirms). A test
+	// that confirms one sets a fake through newTestRig's mutate func.
+	fileReader appreviewverdict.FileContentReader
+
 	// guardCount (§33.6) is review/verdict's case recorder: a real one on
 	// this rig's pool by default, so every verdict a test posts records
 	// its floors as production does. A test that proves counting never
@@ -821,7 +827,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	// review/verdict ("server-side verdict", §8.2/§5.2) is mounted
 	// the SAME way -- see reviewverdict.go's own doc comment.
 	router.Post("/sessions/{sessionID}/review/verdict",
-		httpapi.PostReviewVerdict(rig.pool, rig.sandboxes, rig.sessions, rig.prSessions, rig.repoSettings, rig.reviewFindings, rig.sentinelFixes, rig.outbox, rig.reviewVerdicts, rig.turns, rig.events, rig.botHandle, rig.outbound, rig.githubSwitches, rig.diffFetcher, rig.positionResolver, platform.DefaultTimeouts(), false, rig.guardCount))
+		httpapi.PostReviewVerdict(rig.pool, rig.sandboxes, rig.sessions, rig.prSessions, rig.repoSettings, rig.reviewFindings, rig.sentinelFixes, rig.outbox, rig.reviewVerdicts, rig.turns, rig.events, rig.botHandle, rig.outbound, rig.githubSwitches, rig.diffFetcher, rig.positionResolver, rig.fileReader, platform.DefaultTimeouts(), false, rig.guardCount))
 	// workflow/step-outcome ("workflow execution engine", §25.6)
 	// is mounted the SAME way -- see workflowstepoutcome.go's own doc
 	// comment.

@@ -1662,6 +1662,21 @@ only fall, and the class is never laxer than it; a finding resolved later leaves
 once and the class at the next whole verdict. Both stay required: the class answers "was
 anything open when this was reviewed", the live count "is anything open now".
 
+**A fix a later whole review confirms stops blocking, until it lapses (amendment, Step 238).** A
+finding leaves the open-findings count without anyone's ruling when a later whole verdict confirms it
+fixed (§22.1.2): its status becomes `fixed`, which `FindingStatus.BlocksMerge` reads as not blocking
+and `StoredFinding.Standing` as `resolved`, so the class, the decision inbox, a person's Merge click
+and the auto-merge worker, which all read the one tally, stop counting it, and a rebutted finding so
+confirmed is no longer dismissed, so `dismissed_findings` stops holding the worker on it. The
+confirmation is decided in the verdict's own transaction, before the tally its class reads, and it
+lapses there too: a verdict posted at a head where a verdict stated the finding returns it to `open`,
+whatever the verdict's kind, as a restatement does through the upsert, so a head that returns to
+stated code is judged before anything can merge on it (every merge needs a verdict at the current
+head). An applied suggestion (`fix_applied`) and a merged sentinel fix (`fix_merged`) lapse by the same
+rule. That is the whole change to what may merge: a pull request with no finding confirmed, applied or
+merged answers every criterion as before, and the policy version is not bumped, since no input of the
+class or floor changes. The decisions are recorded in `docs/DECISIONS.md`.
+
 ### 21.3 Deterministic digest
 A daily digest is **entirely deterministic, never LLM-narrated** — it renders from the same `review_verdicts`/analytics read model above via a template, not a model call; a digest is a compliance/status artifact, and a fixed rendering is easier to trust and to test than a fresh narration every day. Scope is **per-repo/per-channel from day one**, built entirely from EXISTING session-thread association tables (`slack_thread_sessions`/`linear_agent_sessions`, joined through `github_pr_sessions`) rather than inventing a second, separate repo↔channel mechanism: every Slack channel or Linear organization that has recently threaded a review session for a repo receives that repo's own digest — a **repo-level fan-out to every such channel**, not the decision inbox's own per-person, identity-graph-backed assignment scoping (§16.2's CODEOWNERS-through-the-identity-graph provenance) — that per-user scoping is **not built** for the digest; a channel's digest shows every repo it has recently discussed, not what any one person's own inbox would show. Sending is **claim-before-act per (date, channel)**: a `digest_send_state(date, channel)` row plus `SELECT ... FOR UPDATE SKIP LOCKED` (the same idiom §5.1 already uses for PR-mention coalescing) guarantees at-most-one send per channel per day even with concurrent ticks — no separate storage-layer serialization mechanism needed, Postgres already does this.
 
@@ -1811,12 +1826,40 @@ outcome other than `fixed`, an id named twice, more than 200 entries), never for
 matches each id against the set of the turn the verdict is attributed to (the reminded turn's for a
 reminder), and an id naming none of them, or two, is ignored, logged with the id, and recorded
 nowhere. A matched outcome is recorded in the verdict's finding history (§21.5). Outcomes are
-recorded, never acted on: no status, standing, class, count, eligibility answer or comment reads
-them, and a verdict answers and stores the same with them as without, but for the recorded outcomes.
-A later part lets a whole verdict's confirmation move a finding to a status of its own, `fixed`,
-under guards of its own. No live run measured the prompt change on this repository (the owner's
+recorded, never acted on, in that part: no status, standing, class, count, eligibility answer or
+comment read them, and a verdict answered and stored the same with them as without, but for the
+recorded outcomes.
+The next amendment lets a whole verdict's confirmation move a finding to a status of its own,
+`fixed`, under guards of its own. No live run measured the prompt change on this repository (the owner's
 decision of 2026-12-17); its hashes are in `evals/prompt-hashes.json`. The decisions are recorded in
 `docs/DECISIONS.md`.
+
+**A fix a later whole review confirms stops blocking, until it lapses (amendment, Step 238).** A
+finding moves to a status of its own, `fixed`, which no longer blocks, when a whole verdict
+(`review_verdicts.kind`, never `unknown` or NULL) states the outcome `fixed` for it (so its turn was
+given it), does not also report it, finds it `open`, `rebutted` or `fix_recorded`, finds its history
+complete (a row of it records its first publication, §21.5), is posted at a known head where no
+verdict stated it, and the code under it changed: its file, read through the code host
+(`SourceControl.GetFileContent`, the bot credential, a per-read timeout, a few reads at once), differs
+by blob at the verdict's head from every baseline -- the head where it was last raised
+(`last_seen_head_sha`) and, for a rebutted finding, the head the rebuttal recorded -- or is gone at
+the head. A baseline not recorded, a read that fails or times out, GitHub outbound off, and a file
+absent at a baseline (a wrong path, or a commit the code host no longer serves) are unread facts, and
+an unread fact never confirms. The reads are made before the verdict's transaction; inside it, the
+decision (`reviewpost.DecideFindingStatuses`, pure) uses a read only while the row's status and
+baselines are those it was judged for, and each write is guarded on them, so a rebuttal landing in
+between changes nothing it did not decide. The confirming head is recorded
+(`review_findings.fixed_head_sha`, migration `000214`) while the status is `fixed`. A confirmation
+lapses: a verdict that restates the finding reopens it (the upsert, as for an applied or merged fix);
+a verdict posted at a head where any verdict stated it, judged over the whole history, reopens it
+whatever its kind, and does the same to an applied or merged fix; the next review is given it again,
+marked fixed, and asked to check it at its head, its silence or a second `fixed` leaving it as it is;
+a rebuttal makes it rebutted again, the confirming head cleared. The comment lists the findings a
+verdict confirmed ("Confirmed fixed by this review", their text only where a live verdict reported
+them, §30.8) and counts the outcomes it stated for findings it was not given; the review readout
+serves `fixedHeadSha`, and the Code review view's status chip reads "fixed at" its short form
+(mockups decision 81). The four finding-status enums gain `fixed` (contracts 1.62.0). The decisions
+are recorded in `docs/DECISIONS.md`.
 
 ### 22.2 Repo-scoped learned patterns
 A repo-scoped table holds maintainer-taught false-positive descriptions: free-text patterns a maintainer teaches once, so the same class of non-issue doesn't need re-litigating on every subsequent review. Capture is via an explicit `false positive: <reason>` command on a PR thread, **dispatch-before-router** — it reuses the existing `Authorize` write-permission gate (§13.3, Step 39) directly, the same check any other state-changing actor command goes through, rather than inventing a parallel permission model for this one command.
@@ -2992,7 +3035,8 @@ the click needs (`dismissedMergeable`); its Merge opens a confirmation listing e
 merge the pull request. Step 270's registry counts the criterion at both merge hosts
 (`criterion.dismissed_findings`). Every other answer of the class, the inbox, the click and the worker
 is unchanged (contracts 1.57.0). A later part lets a whole verdict confirm a finding fixed, the head a
-rebuttal records being one of that confirmation's baselines. The decisions are recorded in
+rebuttal records being one of that confirmation's baselines (§22.1.2): a rebutted finding so
+confirmed is no longer dismissed. The decisions are recorded in
 `docs/DECISIONS.md`.
 
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the

@@ -3357,6 +3357,15 @@
             constants and was regenerated in this PR.</p>
           </div>
 
+          <div class="card finding">
+            <div class="who"><b>A delivery with no signature header is treated as unsigned instead of refused.</b>
+              <span class="chip warn" style="margin-left:auto"><span class="dot"></span>medium</span>
+              <span class="chip ok"><span class="dot"></span>fixed at 7c41e9a</span>
+              <span class="mk" title="Decision 81">81</span></div>
+            <span class="loc">internal/webhooks/routes.go:44</span>
+            <p>A delivery with no signature header is treated as unsigned instead of refused.</p>
+          </div>
+
           <div class="card finding high">
             <div class="who"><b>The check trusts the signing library to refuse an empty secret. If it does not, a deployment with…</b>
               <span class="chip crit" style="margin-left:auto"><span class="dot"></span>high</span>
@@ -4912,6 +4921,13 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         dismissed finding carries one chip beside its status, "dismissed: holds auto-merge"; the posted comment counts
         them on one line that says the worker will not merge the pull request. Every string in the confirmation is shown
         as text.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">81</span><b>A fix a later whole review confirms stops blocking</b></div>
+        <p>Decided by the owner on 2026-12-18 (Step 238). A finding stops blocking without anyone's ruling when a later whole
+        review, given it among the findings already answered, states it fixed after checking at its head, and the file
+        under it changed since the head where it was raised. Its status chip reads "fixed at" that review's short head, in
+        the calm tone of a fix that landed, and the posted comment lists it under "Confirmed fixed by this review". The
+        confirmation lapses: the next review checks it again and a restatement makes it open, a head back where it was
+        stated makes it open, and a rebuttal makes it rebutted. Silence never confirms anything.</p></div>
     </div>
 
     <h2>Session</h2>
