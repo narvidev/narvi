@@ -3,6 +3,7 @@ package reviewcontext_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,22 +26,58 @@ func (f *fakeFindingsFetcher) ListOpenAndRebutted(_ context.Context, _ string, _
 	return f.rows, nil
 }
 
-func TestFetchAlreadyAnswered_NilFetcher_ReturnsEmpty(t *testing.T) {
+// TestFetchAlreadyAnswered_DegradesToEmpty: with no fetcher, or a read
+// that fails, the block is empty and the turn is given no finding -- an
+// empty set, never nil, so the turn records that it was given none.
+func TestFetchAlreadyAnswered_DegradesToEmpty(t *testing.T) {
 	t.Parallel()
 
-	got := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), nil, "acme/widgets", 7, []string{"a.go"}, false)
-	if got != "" {
-		t.Errorf("FetchAlreadyAnswered() = %q, want empty for a nil fetcher", got)
+	for _, tc := range []struct {
+		name    string
+		fetcher reviewcontext.FindingsFetcher
+	}{
+		{"a nil fetcher", nil},
+		{"a read that fails", &fakeFindingsFetcher{listErr: errors.New("db exploded")}},
+		{"no finding", &fakeFindingsFetcher{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, given := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), tc.fetcher, "acme/widgets", 7, []string{"a.go"}, false)
+			if got != "" {
+				t.Errorf("FetchAlreadyAnswered() block = %q, want empty", got)
+			}
+			if given == nil || len(given) != 0 {
+				t.Errorf("FetchAlreadyAnswered() given = %#v, want an empty, non-nil set", given)
+			}
+		})
 	}
 }
 
-func TestFetchAlreadyAnswered_FetchErrorDegradesToEmpty(t *testing.T) {
+// TestFetchAlreadyAnswered_ReturnsTheListedIdentities pins the given set
+// (§22.1.2's amendment): the identity hashes of every finding the block
+// lists, in the block's order -- a retired finding included, since it is
+// listed -- each shown in the block by the 12-character id an outcome names
+// it with.
+func TestFetchAlreadyAnswered_ReturnsTheListedIdentities(t *testing.T) {
 	t.Parallel()
 
-	fetcher := &fakeFindingsFetcher{listErr: errors.New("db exploded")}
-	got := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, []string{"a.go"}, false)
-	if got != "" {
-		t.Errorf("FetchAlreadyAnswered() = %q, want empty on a fetch error", got)
+	first := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	second := "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	rebuttal := "Bounded by the caller."
+	fetcher := &fakeFindingsFetcher{
+		rows: []sqlcgen.ReviewFinding{
+			{IdentityHash: second, FilePath: "internal/stale.go", Description: "A finding on a file that left the diff.", Status: "open"},
+			{IdentityHash: first, FilePath: "internal/live.go", Description: "A rebutted finding.", Status: "rebutted", RebuttalText: &rebuttal},
+		},
+	}
+	got, given := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, []string{"internal/live.go"}, false)
+	if want := []string{second, first}; !slices.Equal(given, want) {
+		t.Errorf("given = %v, want %v", given, want)
+	}
+	for _, hash := range given {
+		if !strings.Contains(got, "id: "+hash[:12]+")") {
+			t.Errorf("the block does not list %s by its 12-character id; block:\n%s", hash, got)
+		}
 	}
 }
 
@@ -61,7 +98,7 @@ func TestFetchAlreadyAnswered_ThreadsChangedPathsIntoRetirement(t *testing.T) {
 		},
 	}
 
-	got := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, []string{"internal/live.go"}, false)
+	got, _ := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, []string{"internal/live.go"}, false)
 
 	if !strings.Contains(got, "internal/stale.go") || !strings.Contains(got, "internal/live.go") {
 		t.Fatalf("FetchAlreadyAnswered() dropped a finding instead of noting retirement; got:\n%s", got)
@@ -101,7 +138,7 @@ func TestFetchAlreadyAnswered_NilChangedPathsNeverRetires(t *testing.T) {
 		},
 	}
 
-	got := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, nil, false)
+	got, _ := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, nil, false)
 	if strings.Contains(got, "RETIRED:") {
 		t.Errorf("FetchAlreadyAnswered() = %q, want no RETIRED marker when changedPaths is nil (no reliable diff data)", got)
 	}
@@ -126,7 +163,7 @@ func TestFetchAlreadyAnswered_DiffTruncatedNeverRetires(t *testing.T) {
 	// changedPaths reflects only the truncated diff's own captured
 	// prefix -- internal/auth/token.go is genuinely still changed, it
 	// simply never made it into this partial list.
-	got := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, []string{"vendor/aaa_padding_asset.bin"}, true)
+	got, _ := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, []string{"vendor/aaa_padding_asset.bin"}, true)
 	if strings.Contains(got, "RETIRED:") {
 		t.Errorf("FetchAlreadyAnswered() = %q, want no RETIRED marker when diffTruncated is true", got)
 	}

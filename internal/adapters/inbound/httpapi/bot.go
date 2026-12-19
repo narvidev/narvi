@@ -152,6 +152,9 @@ func CreateSessionForBot(ctx context.Context, pool *pgxpool.Pool, sessions *post
 // reviewDepthDecision's own identical "non-nil ONLY for github/
 // coalesce.go's own REUSE-path caller" shape, one field further -- see
 // CreateTurnOptions.ReviewVerdictContext's own doc comment (turn.go).
+// reviewGivenFindings (§22.1.2's amendment) is the identities the turn's
+// already-answered block lists, from the same caller -- see
+// CreateTurnOptions.ReviewGivenFindings' own doc comment (turn.go).
 //
 // isReviewAttempt (migrations/000133_turns_is_review_attempt.up.sql,
 // finding A4) is REQUIRED, not bundled into reviewHeadSHA's own
@@ -178,8 +181,8 @@ func CreateSessionForBot(ctx context.Context, pool *pgxpool.Pool, sessions *post
 // and the lane's own text --
 // see CreateTurnOptions.RequestTrigger/RequestText's own doc comment
 // (turn.go); with them the turn records actorUserID as its requester.
-func CreateTurnForBot(ctx context.Context, pool *pgxpool.Pool, sessions *postgres.SessionStore, turns *postgres.TurnStore, plans *postgres.PlanStore, intentSvc *intentclassifier.Service, auditLog *postgres.AuditLogStore, registry *sessionactor.Registry, guard *turnguard.Guard, sessionID pgtype.UUID, prompt string, modelID *string, planMode bool, epistemicCheckDefault bool, actorUserID pgtype.UUID, reviewHeadSHA *string, classifyText *string, effort *string, reviewDepth *string, reviewDepthDecision []byte, reviewKnowledgeMode *string, reviewKnowledgeDecision []byte, reviewVerdictContextJSON []byte, isReviewAttempt bool, requestTrigger *string, requestText *string) (sqlcgen.Turn, error) {
-	created, _, cerr := createTurnLocked(ctx, pool, sessions, turns, plans, intentSvc, auditLog, registry, guard, sessionID, prompt, modelID, planMode, epistemicCheckDefault, actorUserID, AlwaysQueue, CreateTurnOptions{ReviewHeadSHA: reviewHeadSHA, ClassifyText: classifyText, Effort: effort, ReviewDepth: reviewDepth, ReviewDepthDecision: reviewDepthDecision, ReviewKnowledgeMode: reviewKnowledgeMode, ReviewKnowledgeDecision: reviewKnowledgeDecision, ReviewVerdictContext: reviewVerdictContextJSON, IsReviewAttempt: isReviewAttempt, RequestTrigger: requestTrigger, RequestText: requestText})
+func CreateTurnForBot(ctx context.Context, pool *pgxpool.Pool, sessions *postgres.SessionStore, turns *postgres.TurnStore, plans *postgres.PlanStore, intentSvc *intentclassifier.Service, auditLog *postgres.AuditLogStore, registry *sessionactor.Registry, guard *turnguard.Guard, sessionID pgtype.UUID, prompt string, modelID *string, planMode bool, epistemicCheckDefault bool, actorUserID pgtype.UUID, reviewHeadSHA *string, classifyText *string, effort *string, reviewDepth *string, reviewDepthDecision []byte, reviewKnowledgeMode *string, reviewKnowledgeDecision []byte, reviewVerdictContextJSON []byte, reviewGivenFindings []string, isReviewAttempt bool, requestTrigger *string, requestText *string) (sqlcgen.Turn, error) {
+	created, _, cerr := createTurnLocked(ctx, pool, sessions, turns, plans, intentSvc, auditLog, registry, guard, sessionID, prompt, modelID, planMode, epistemicCheckDefault, actorUserID, AlwaysQueue, CreateTurnOptions{ReviewHeadSHA: reviewHeadSHA, ClassifyText: classifyText, Effort: effort, ReviewDepth: reviewDepth, ReviewDepthDecision: reviewDepthDecision, ReviewKnowledgeMode: reviewKnowledgeMode, ReviewKnowledgeDecision: reviewKnowledgeDecision, ReviewVerdictContext: reviewVerdictContextJSON, ReviewGivenFindings: reviewGivenFindings, IsReviewAttempt: isReviewAttempt, RequestTrigger: requestTrigger, RequestText: requestText})
 	if cerr != nil {
 		// %w, NOT %s (a follow-up fix, Finding 1): cerr's own
 		// Error() method returns exactly cerr.Message, so this produces the

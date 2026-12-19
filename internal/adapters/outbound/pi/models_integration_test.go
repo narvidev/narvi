@@ -102,8 +102,9 @@ func TestRealPi_AddedModelTurnIsPriced(t *testing.T) {
 // TestRealPi_HiddenLevelIsRefused: a level the entry does not offer, one
 // pi offers by default (medium) or one it offers only when mapped (xhigh),
 // is not applied: the turn ends failed with refusal effort_not_applied
-// before any request; a level it offers, xhigh included, applies. The log
-// records whether pi 1.8.0 refused the hidden level or moved it to another.
+// before any request; a level it offers, xhigh included, applies. The
+// adapter refuses such a level before pi starts (the effort rule run in
+// the sandbox); the log says which refused it.
 func TestRealPi_HiddenLevelIsRefused(t *testing.T) {
 	r := newRig(t, nil)
 	for _, tc := range []struct {
@@ -135,11 +136,14 @@ func TestRealPi_HiddenLevelIsRefused(t *testing.T) {
 			if ec.Outcome != sandboxws.ExecutionCompleteOutcomeFailed || ec.Refusal == nil || *ec.Refusal != sandboxws.ExecutionCompleteRefusalEffortNotApplied || sent != 0 {
 				t.Fatalf("outcome %s (%v), refusal %v, %d requests; want failed, effort_not_applied, none sent", ec.Outcome, derefString(ec.Reason), deref(ec.Refusal), sent)
 			}
-			how := "moved it to another level and reported success"
-			if strings.Contains(derefString(ec.Reason), "refused set_thinking_level") {
-				how = "refused set_thinking_level"
+			how := "pi moved it to another level and reported success"
+			switch reason := derefString(ec.Reason); {
+			case strings.Contains(reason, "does not serve the effort"):
+				how = "the adapter refused it before pi started"
+			case strings.Contains(reason, "refused set_thinking_level"):
+				how = "pi refused set_thinking_level"
 			}
-			t.Logf("pi, asked for hidden level %s: %s (%s)", tc.effort, how, derefString(ec.Reason))
+			t.Logf("hidden level %s: %s (%s)", tc.effort, how, derefString(ec.Reason))
 		})
 	}
 }

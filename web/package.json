@@ -19,7 +19,7 @@
   "dependencies": {
     "@tanstack/react-query": "^5.108.8",
     "@tanstack/react-router": "^1.171.0",
-    "@xyflow/react": "^12.12.1",
+    "@xyflow/react": "^13.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
