@@ -173,6 +173,17 @@ function seedReviews(startMs: number): Map<string, StoredReview> {
             sentinelKind: null,
             status: 'fix_merged',
           }),
+          // §22.1.2: a finding a later whole review confirmed fixed, after the
+          // file under it changed since the head where it was raised.
+          finding({
+            identityHash: 'a2f6c8e0d317',
+            severity: 'medium',
+            filePath: 'src/webhooks/routes.ts',
+            line: 44,
+            description: 'A delivery with no signature header was treated as unsigned instead of being refused.',
+            status: 'fixed',
+            fixedHeadSha: REVIEW_HEAD,
+          }),
           finding({
             identityHash: '3e5b0d9a6c21',
             severity: 'low',

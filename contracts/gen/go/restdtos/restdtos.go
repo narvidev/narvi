@@ -13731,6 +13731,7 @@ const ReviewAnalyticsFindingSourceCountStatusFixMerged ReviewAnalyticsFindingSou
 const ReviewAnalyticsFindingSourceCountStatusFixOpen ReviewAnalyticsFindingSourceCountStatus = "fix_open"
 const ReviewAnalyticsFindingSourceCountStatusFixPending ReviewAnalyticsFindingSourceCountStatus = "fix_pending"
 const ReviewAnalyticsFindingSourceCountStatusFixRecorded ReviewAnalyticsFindingSourceCountStatus = "fix_recorded"
+const ReviewAnalyticsFindingSourceCountStatusFixed ReviewAnalyticsFindingSourceCountStatus = "fixed"
 const ReviewAnalyticsFindingSourceCountStatusOpen ReviewAnalyticsFindingSourceCountStatus = "open"
 const ReviewAnalyticsFindingSourceCountStatusRebutted ReviewAnalyticsFindingSourceCountStatus = "rebutted"
 
@@ -13742,6 +13743,7 @@ var enumValues_ReviewAnalyticsFindingSourceCountStatus = []interface{}{
 	"fix_merged",
 	"fix_applied",
 	"fix_recorded",
+	"fixed",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -13808,6 +13810,7 @@ const ReviewAnalyticsFindingStatusCountStatusFixMerged ReviewAnalyticsFindingSta
 const ReviewAnalyticsFindingStatusCountStatusFixOpen ReviewAnalyticsFindingStatusCountStatus = "fix_open"
 const ReviewAnalyticsFindingStatusCountStatusFixPending ReviewAnalyticsFindingStatusCountStatus = "fix_pending"
 const ReviewAnalyticsFindingStatusCountStatusFixRecorded ReviewAnalyticsFindingStatusCountStatus = "fix_recorded"
+const ReviewAnalyticsFindingStatusCountStatusFixed ReviewAnalyticsFindingStatusCountStatus = "fixed"
 const ReviewAnalyticsFindingStatusCountStatusOpen ReviewAnalyticsFindingStatusCountStatus = "open"
 const ReviewAnalyticsFindingStatusCountStatusRebutted ReviewAnalyticsFindingStatusCountStatus = "rebutted"
 
@@ -13819,6 +13822,7 @@ var enumValues_ReviewAnalyticsFindingStatusCountStatus = []interface{}{
 	"fix_merged",
 	"fix_applied",
 	"fix_recorded",
+	"fixed",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -14077,6 +14081,7 @@ const ReviewFindingStatusFixMerged ReviewFindingStatus = "fix_merged"
 const ReviewFindingStatusFixOpen ReviewFindingStatus = "fix_open"
 const ReviewFindingStatusFixPending ReviewFindingStatus = "fix_pending"
 const ReviewFindingStatusFixRecorded ReviewFindingStatus = "fix_recorded"
+const ReviewFindingStatusFixed ReviewFindingStatus = "fixed"
 const ReviewFindingStatusOpen ReviewFindingStatus = "open"
 const ReviewFindingStatusRebutted ReviewFindingStatus = "rebutted"
 
@@ -14088,6 +14093,7 @@ var enumValues_ReviewFindingStatus = []interface{}{
 	"fix_merged",
 	"fix_applied",
 	"fix_recorded",
+	"fixed",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -14266,6 +14272,13 @@ type ReviewReadoutFinding struct {
 	// FilePath corresponds to the JSON schema field "filePath".
 	FilePath string `json:"filePath" yaml:"filePath" mapstructure:"filePath"`
 
+	// Technical plan 22.1.2: the head of the whole review that confirmed this finding
+	// fixed, present only while its status is 'fixed', absent or null otherwise. A
+	// later verdict that restates the finding, or is posted at a head where it was
+	// stated, ends the confirmation, and a rebuttal makes it rebutted again; the
+	// field goes with the status.
+	FixedHeadSha ReviewReadoutFindingFixedHeadSha `json:"fixedHeadSha,omitempty,omitzero" yaml:"fixedHeadSha,omitempty" mapstructure:"fixedHeadSha,omitempty"`
+
 	// IdentityHash corresponds to the JSON schema field "identityHash".
 	IdentityHash string `json:"identityHash" yaml:"identityHash" mapstructure:"identityHash"`
 
@@ -14295,10 +14308,11 @@ type ReviewReadoutFinding struct {
 	// its author; 'could_not_read' holds it for a person; 'optional' (a low finding
 	// rated under the severity rubric and never rated higher) and 'suggestion' (a
 	// coverage finding rated low and never rated higher) hold nothing; 'resolved' is
-	// a fix that reached the head or is in flight; 'dismissed' is a finding a person
-	// rebutted (status 'rebutted'): in no count, as a resolved one, though nothing
-	// showed the defect gone. An open enum: a consumer shows a value it does not know
-	// as it arrives.
+	// a fix that reached the head or is in flight, or one a later whole review
+	// confirmed fixed (status 'fixed'); 'dismissed' is a finding a person rebutted
+	// (status 'rebutted'): in no count, as a resolved one, though nothing showed the
+	// defect gone. An open enum: a consumer shows a value it does not know as it
+	// arrives.
 	Standing ReviewReadoutFindingStanding `json:"standing" yaml:"standing" mapstructure:"standing"`
 
 	// §22.1.1's own content-anchored position, re-resolved at read time against the
@@ -14362,6 +14376,13 @@ func (j *ReviewReadoutFindingCouldNotRead) UnmarshalJSON(value []byte) error {
 	*j = ReviewReadoutFindingCouldNotRead(plain)
 	return nil
 }
+
+// Technical plan 22.1.2: the head of the whole review that confirmed this finding
+// fixed, present only while its status is 'fixed', absent or null otherwise. A
+// later verdict that restates the finding, or is posted at a head where it was
+// stated, ends the confirmation, and a rebuttal makes it rebutted again; the field
+// goes with the status.
+type ReviewReadoutFindingFixedHeadSha *string
 
 type ReviewReadoutFindingLine *int
 
@@ -14454,6 +14475,7 @@ const ReviewReadoutFindingStatusFixMerged ReviewReadoutFindingStatus = "fix_merg
 const ReviewReadoutFindingStatusFixOpen ReviewReadoutFindingStatus = "fix_open"
 const ReviewReadoutFindingStatusFixPending ReviewReadoutFindingStatus = "fix_pending"
 const ReviewReadoutFindingStatusFixRecorded ReviewReadoutFindingStatus = "fix_recorded"
+const ReviewReadoutFindingStatusFixed ReviewReadoutFindingStatus = "fixed"
 const ReviewReadoutFindingStatusOpen ReviewReadoutFindingStatus = "open"
 const ReviewReadoutFindingStatusRebutted ReviewReadoutFindingStatus = "rebutted"
 
@@ -14465,6 +14487,7 @@ var enumValues_ReviewReadoutFindingStatus = []interface{}{
 	"fix_merged",
 	"fix_applied",
 	"fix_recorded",
+	"fixed",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -22493,8 +22516,6 @@ type WorkflowStepRunDecision struct {
 	Value interface{}
 }
 
-type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
-
 // MarshalJSON implements json.Marshaler.
 func (j *WorkflowStepRunDecision) MarshalJSON() ([]byte, error) {
 	return json.Marshal(j.Value)
@@ -22504,57 +22525,6 @@ var enumValues_WorkflowStepRunDecision = []interface{}{
 	"approve",
 	"reject",
 	"revise",
-	nil,
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepRunOutcomeStatus) UnmarshalJSON(value []byte) error {
-	var v struct {
-		Value interface{}
-	}
-	if err := json.Unmarshal(value, &v.Value); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowStepRunOutcomeStatus {
-		if reflect.DeepEqual(v.Value, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunOutcomeStatus, v.Value)
-	}
-	*j = WorkflowStepRunOutcomeStatus(v)
-	return nil
-}
-
-// §25.15: this attempt's own dispatched model, joined from turns.model_id through
-// turnId -- not a new fact, since §25.6 makes a workflow step an ordinary turn and
-// turns.model_id has persisted the dispatched model since migration 000018. Null
-// means 'inherited whatever the session would use today' (the step definition's
-// own model_id was NULL, §25.8's zero-config default), or that turnId itself is
-// still null -- never a placeholder for 'not loaded yet'.
-type WorkflowStepRunModelId *string
-
-type WorkflowStepRunOutcomeStatus struct {
-	Value interface{}
-}
-
-type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
-
-type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
-
-type ModelRouterParametersCalibration_0 = ModelRouterCalibration
-
-type ModelRouterModeChange_0 = ModelRouterLastChange
-
-type PostedFindingCouldNotRead_0 = FindingCouldNotRead
-
-var enumValues_WorkflowStepRunOutcomeStatus = []interface{}{
-	"ok",
-	"needs_fix",
-	"blocked",
 	nil,
 }
 
@@ -22580,10 +22550,104 @@ func (j *WorkflowStepRunDecision) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// §25.15: this attempt's own dispatched model, joined from turns.model_id through
+// turnId -- not a new fact, since §25.6 makes a workflow step an ordinary turn and
+// turns.model_id has persisted the dispatched model since migration 000018. Null
+// means 'inherited whatever the session would use today' (the step definition's
+// own model_id was NULL, §25.8's zero-config default), or that turnId itself is
+// still null -- never a placeholder for 'not loaded yet'.
+type WorkflowStepRunModelId *string
+
+type WorkflowStepRunOutcomeStatus struct {
+	Value interface{}
+}
+
 // MarshalJSON implements json.Marshaler.
 func (j *WorkflowStepRunOutcomeStatus) MarshalJSON() ([]byte, error) {
 	return json.Marshal(j.Value)
 }
+
+var enumValues_WorkflowStepRunOutcomeStatus = []interface{}{
+	"ok",
+	"needs_fix",
+	"blocked",
+	nil,
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepRunOutcomeStatus) UnmarshalJSON(value []byte) error {
+	var v struct {
+		Value interface{}
+	}
+	if err := json.Unmarshal(value, &v.Value); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepRunOutcomeStatus {
+		if reflect.DeepEqual(v.Value, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunOutcomeStatus, v.Value)
+	}
+	*j = WorkflowStepRunOutcomeStatus(v)
+	return nil
+}
+
+// The posted outcome's advisory free-text summary -- never re-parsed as structured
+// data once posted (§25.6), same discipline as PostReviewVerdictRequest.summary.
+type WorkflowStepRunOutcomeSummary *string
+
+type WorkflowStepRunStatus string
+
+const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
+
+type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
+
+type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
+
+// The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
+// sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
+// exists before any turn does.
+type WorkflowStepRunTurnId *string
+
+type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepRunStatus {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunStatus, v)
+	}
+	*j = WorkflowStepRunStatus(v)
+	return nil
+}
+
+const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
+
+type ModelRouterParametersCalibration_0 = ModelRouterCalibration
+
+var enumValues_WorkflowStepRunStatus = []interface{}{
+	"awaiting_decision",
+	"running",
+	"completed",
+	"failed",
+	"cancelled",
+}
+
+type ModelRouterModeChange_0 = ModelRouterLastChange
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
@@ -22642,49 +22706,10 @@ func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
-// sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
-// exists before any turn does.
-type WorkflowStepRunTurnId *string
+type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
+
+type PostedFindingCouldNotRead_0 = FindingCouldNotRead
 
 const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
 const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
 const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
-const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
-const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
-
-type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowStepRunStatus {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunStatus, v)
-	}
-	*j = WorkflowStepRunStatus(v)
-	return nil
-}
-
-var enumValues_WorkflowStepRunStatus = []interface{}{
-	"awaiting_decision",
-	"running",
-	"completed",
-	"failed",
-	"cancelled",
-}
-
-type WorkflowStepRunStatus string
-
-// The posted outcome's advisory free-text summary -- never re-parsed as structured
-// data once posted (§25.6), same discipline as PostReviewVerdictRequest.summary.
-type WorkflowStepRunOutcomeSummary *string

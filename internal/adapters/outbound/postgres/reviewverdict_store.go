@@ -57,6 +57,18 @@ func (s *ReviewVerdictStore) InsertFinding(ctx context.Context, arg sqlcgen.Inse
 	return s.q.InsertReviewVerdictFinding(ctx, arg)
 }
 
+// ListFindingStatementHistory reads, for each of identityHashes, the heads
+// of every verdict of repoFullName#prNumber that reported it and whether
+// its history is complete (the lapse and the confirmation, technical
+// plan §22.1.2). An identity with no history row is absent.
+func (s *ReviewVerdictStore) ListFindingStatementHistory(ctx context.Context, repoFullName string, prNumber int32, identityHashes []string) ([]sqlcgen.ListFindingStatementHistoryRow, error) {
+	return s.q.ListFindingStatementHistory(ctx, sqlcgen.ListFindingStatementHistoryParams{
+		RepoFullName:   repoFullName,
+		PrNumber:       prNumber,
+		IdentityHashes: identityHashes,
+	})
+}
+
 // ExistsForAttempt reports whether ANY review_verdicts row has ever been
 // posted for attemptID -- see ExistsReviewVerdictForAttempt's own
 // generated doc comment. The review's own GitHub-native result surface's

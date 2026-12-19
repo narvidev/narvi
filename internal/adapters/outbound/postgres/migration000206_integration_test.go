@@ -206,6 +206,14 @@ func TestUpsertReviewFinding_RestatedAfterFixLanded(t *testing.T) {
 		}
 	}
 	stayOpen := func(*testing.T, int32, pgtype.UUID) {}
+	// confirmed: a later whole review confirmed the fix (§22.1.2), the
+	// verdict endpoint's guarded write.
+	confirmed := func(t *testing.T, pr int32, _ pgtype.UUID) {
+		fixedHead, lastSeen := "sha-confirmed", "sha-first"
+		if moved, err := findings.MarkFixed(ctx, sqlcgen.MarkReviewFindingFixedParams{RepoFullName: repo, PrNumber: pr, IdentityHash: refoundHash, FixedHeadSha: &fixedHead, FromStatus: "open", LastSeenHeadSha: &lastSeen}); err != nil || !moved {
+			t.Fatalf("confirm the fix: moved %v, %v", moved, err)
+		}
+	}
 
 	for i, tc := range []struct {
 		name  string
@@ -231,6 +239,8 @@ func TestUpsertReviewFinding_RestatedAfterFixLanded(t *testing.T) {
 		{"rebutted", rebutted, &restated, reviewpost.FindingStatusRebutted, head("sha-after-revert"), reviewpost.StandingDismissed, 0, 0},
 		{"never fixed", stayOpen, &restated, reviewpost.FindingStatusOpen, head("sha-after-revert"), reviewpost.StandingBlocking, 1, 0},
 		{"applied, a later verdict restating another finding only", applied, nil, reviewpost.FindingStatusFixApplied, head("sha-first"), reviewpost.StandingResolved, 1, 0},
+		{"confirmed fixed, restated", confirmed, &restated, reviewpost.FindingStatusOpen, head("sha-after-revert"), reviewpost.StandingBlocking, 1, 0},
+		{"confirmed fixed, a later verdict restating another finding only", confirmed, nil, reviewpost.FindingStatusFixed, head("sha-first"), reviewpost.StandingResolved, 1, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pr := int32(i + 1)

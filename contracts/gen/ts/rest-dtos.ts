@@ -1030,7 +1030,7 @@ export interface ReviewFinding {
   /**
    * Matches internal/domain/reviewpost.FindingStatus exactly. An open enum (manifest.json's openEnums): a later status is added without a MAJOR, and a consumer shows a value it does not know as it arrives.
    */
-  status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded';
+  status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded' | 'fixed';
   rebuttalText: string | null;
 }
 /**
@@ -1337,7 +1337,7 @@ export interface ReviewReadoutFinding {
   /**
    * The finding's stored lifecycle status (internal/domain/reviewpost.FindingStatus). An open enum (manifest.json's openEnums): a later status is added without a MAJOR, and a consumer shows a value it does not know as it arrives.
    */
-  status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded';
+  status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded' | 'fixed';
   rebuttalText: string | null;
   /**
    * §22.1.1's own content-anchored position, re-resolved at read time against the diff at the latest verdict's own headSha. 0 means explicitly unanchored -- never a guessed line number; a client must render this distinctly from a real match, never silently as line 0.
@@ -1356,13 +1356,17 @@ export interface ReviewReadoutFinding {
    */
   additionCheck: string | null;
   /**
-   * Technical plan 26.1: what this finding holds, as the server's one predicate decides it (the same answer the verdict's class, the decision inbox, the Merge click and the auto-merge worker read): 'blocking' holds the pull request for its author; 'could_not_read' holds it for a person; 'optional' (a low finding rated under the severity rubric and never rated higher) and 'suggestion' (a coverage finding rated low and never rated higher) hold nothing; 'resolved' is a fix that reached the head or is in flight; 'dismissed' is a finding a person rebutted (status 'rebutted'): in no count, as a resolved one, though nothing showed the defect gone. An open enum: a consumer shows a value it does not know as it arrives.
+   * Technical plan 26.1: what this finding holds, as the server's one predicate decides it (the same answer the verdict's class, the decision inbox, the Merge click and the auto-merge worker read): 'blocking' holds the pull request for its author; 'could_not_read' holds it for a person; 'optional' (a low finding rated under the severity rubric and never rated higher) and 'suggestion' (a coverage finding rated low and never rated higher) hold nothing; 'resolved' is a fix that reached the head or is in flight, or one a later whole review confirmed fixed (status 'fixed'); 'dismissed' is a finding a person rebutted (status 'rebutted'): in no count, as a resolved one, though nothing showed the defect gone. An open enum: a consumer shows a value it does not know as it arrives.
    */
   standing: 'blocking' | 'could_not_read' | 'optional' | 'suggestion' | 'resolved' | 'dismissed';
   /**
    * Technical plan 26.1: what the finding's claim rests on that the reviewer could not read, as its latest publication named it; absent or null when nothing.
    */
   couldNotRead?: FindingCouldNotRead | null;
+  /**
+   * Technical plan 22.1.2: the head of the whole review that confirmed this finding fixed, present only while its status is 'fixed', absent or null otherwise. A later verdict that restates the finding, or is posted at a head where it was stated, ends the confirmation, and a rebuttal makes it rebutted again; the field goes with the status.
+   */
+  fixedHeadSha?: string | null;
 }
 /**
  * One prior verdict on this PR, summarized for the merge readout's own 'History' rail (§26.1 item 5) -- never the full ReviewReadoutVerdict shape, which only the latest verdict needs in full.
@@ -1878,7 +1882,7 @@ export interface ReviewAnalyticsFindingStatusCount {
   /**
    * A reviewpost.FindingStatus. An open enum (manifest.json's openEnums): a later status is added without a MAJOR, and a consumer shows a value it does not know as it arrives.
    */
-  status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded';
+  status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded' | 'fixed';
   count: number;
 }
 /**
@@ -1895,7 +1899,7 @@ export interface ReviewAnalyticsFindingSourceCount {
   /**
    * A reviewpost.FindingStatus. An open enum (manifest.json's openEnums): a later status is added without a MAJOR, and a consumer shows a value it does not know as it arrives.
    */
-  status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded';
+  status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded' | 'fixed';
   count: number;
 }
 /**

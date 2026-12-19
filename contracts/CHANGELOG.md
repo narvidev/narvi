@@ -10,6 +10,25 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.62.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §22.1.2, §21.2): `fixed` to the four finding-status
+  enums (`ReviewFinding`, `ReviewReadoutFinding`,
+  `ReviewAnalyticsFindingStatusCount` and `ReviewAnalyticsFindingSourceCount`,
+  each `/properties/status`, open since 1.55.0): a finding a later whole
+  review confirmed fixed, after the code under it changed since the head
+  where it was last raised. It no longer blocks, and lapses back to `open`
+  when a verdict restates it or is posted at a head where it was stated. An
+  enum value added to an open enum: MINOR (row 11).
+- Added: `ReviewReadoutFinding.fixedHeadSha`, optional string or null: the
+  head of the review that confirmed the finding fixed, present only while
+  its status is `fixed`. A response property added, not required: MINOR
+  (row 2).
+- Changed (description): `ReviewReadoutFinding.standing` says `resolved`
+  also covers a finding confirmed fixed. Row 35, PATCH.
+
 ## [1.61.0]
 
 ### rest/v1/dtos.schema.json
