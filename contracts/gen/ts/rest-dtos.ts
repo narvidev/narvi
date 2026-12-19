@@ -991,6 +991,10 @@ export interface PostReviewVerdictRequest {
    * §26.6's amendment: the count of counter-review additions the second fact-check run removed as provably wrong from the diff alone -- self-reported, and 0 or absent unless additionsFactCheck is 'done' (ErrAdditionsFactCheckKilledWithoutRun). Recorded apart from factCheckKilled.
    */
   additionsFactCheckKilled?: number | null;
+  /**
+   * §22.1.2's amendment: what this review states, after checking at its head, about findings its turn's already-answered block listed -- one entry per finding it found fixed, by the 12-character id the block shows it with. OPTIONAL: absent, null or empty states none, and a verdict is never refused for leaving it out. Refused (400) only when malformed (internal/domain/reviewpost.ValidateVerdictInput): an id that is not 12 lowercase hexadecimal characters, an outcome other than 'fixed', an id named twice, or more than 200 entries. The server never takes an identity from this field: each id is matched against the identities the turn was given (turns.review_given_findings, the reminded turn's for a reminder), and an id that names none of them, or two, is ignored and logged. A matched outcome is recorded in the verdict's finding history (review_verdict_findings.outcome); nothing that decides reads it yet: no status, standing, class, count or eligibility answer changes with it.
+   */
+  findingOutcomes?: PostedFindingOutcome[] | null;
 }
 /**
  * One finding's own typed fields, as posted by the verdict-posting tool call (§8.2 -- NEVER carries an identity hash (server-computed, internal/domain/reviewpost.ComputeFindingIdentity, never client-supplied -- the same 'don't trust the model with anything authoritative' discipline as PostReviewVerdictRequest.proposedShippable).
@@ -1101,6 +1105,22 @@ export interface ArchDecision {
    * How this decision conforms to (or diverges from) the repo's own established conventions.
    */
   conventionConformance?: string | null;
+}
+/**
+ * One entry of PostReviewVerdictRequest.findingOutcomes (§22.1.2's amendment): the outcome a review states for one finding its already-answered block listed. Never an identity hash: the server resolves the id against the set the turn was given.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "PostedFindingOutcome".
+ */
+export interface PostedFindingOutcome {
+  /**
+   * The 12 lowercase hexadecimal characters the already-answered block lists the finding with (the leading part of its identity hash). Deliberately unconstrained here, like PostedFinding.sentinelKind: internal/domain/reviewpost.ValidateVerdictInput refuses any other shape with its own 400 message (ErrInvalidFindingOutcomeID).
+   */
+  id: string;
+  /**
+   * The outcome stated: 'fixed', the defect the finding describes is gone at the verdict's head, checked there. The closed list is enforced at the application layer (internal/domain/reviewpost.ValidateVerdictInput's ErrInvalidFindingOutcome), not as a schema enum, like PostReviewVerdictRequest.counterReview; a later value is a MINOR.
+   */
+  outcome: string;
 }
 /**
  * One review_findings row's own REST wire shape (migrations/000046_review_findings.up.sql) -- returned by the rebut and apply-suggestion endpoints (§8.2 so a caller can confirm the resulting state.

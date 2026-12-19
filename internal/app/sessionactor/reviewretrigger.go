@@ -221,6 +221,11 @@ type reviewRetriggerDecision struct {
 	// (the Enqueue branch); nil otherwise, exactly like
 	// reviewDepthDecisionJSON.
 	knowledgeDecisionJSON []byte
+
+	// givenFindings (§22.1.2's amendment) is the identities the composed
+	// prompt's already-answered block lists, set with knowledgeDecisionJSON
+	// and recorded on the inserted turn (turns.review_given_findings).
+	givenFindings []string
 }
 
 type reviewRetriggerAction int
@@ -301,6 +306,7 @@ func (a *Actor) handleReviewRetriggerDebounceTimer(ctx context.Context) error {
 			decision.reviewDepthDecisionJSON = composed.reviewDepthDecisionJSON
 			decision.triageModelID, decision.triageEffort = composed.modelID, composed.effort
 			decision.knowledgeDecisionJSON = composed.knowledgeDecisionJSON
+			decision.givenFindings = composed.givenFindings
 		}
 	}
 
@@ -328,6 +334,10 @@ type composedReviewTurn struct {
 	modelID                 *string
 	effort                  *string
 	knowledgeDecisionJSON   []byte
+	// givenFindings (§22.1.2's amendment) is the identities the prompt's
+	// already-answered block lists (reviewcontext.FetchAlreadyAnswered's
+	// second result), recorded on the turn inserted with this prompt.
+	givenFindings []string
 }
 
 // composeReviewTurn decides the depth of a review turn this package
@@ -439,7 +449,7 @@ func (a *Actor) composeReviewTurn(ctx context.Context, repoFullName string, prNu
 	// block's own doc comment) -- reviewCtx.DeepPath/
 	// ReviewCostBudgetUSD must already reflect the FLOORED depth
 	// this turn is about to persist before its own prompt renders.
-	out.prompt, out.knowledgeDecisionJSON = a.composeAutoRetriggerPrompt(ctx, repoFullName, prNumber, reviewCtx, baseText, archTagStrings, archRoots)
+	out.prompt, out.knowledgeDecisionJSON, out.givenFindings = a.composeAutoRetriggerPrompt(ctx, repoFullName, prNumber, reviewCtx, baseText, archTagStrings, archRoots)
 	out.reviewCtx = reviewCtx
 	return out
 }
@@ -998,8 +1008,10 @@ func (a *Actor) reviewSessionHasAwaitingApprovalPlan(ctx context.Context, tx pgx
 // a.stores.reviewVerdict is nil, or on a marshal failure) for the caller
 // to persist onto decision.knowledgeDecisionJSON, exactly like
 // reviewDepthDecisionJSON's own identical "computed here, stored on
-// decision" shape.
-func (a *Actor) composeAutoRetriggerPrompt(ctx context.Context, repoFullName string, prNumber int32, reviewCtx review.PreFetchedContext, baseText string, archTags, archRoots []string) (string, []byte) {
+// decision" shape; and (§22.1.2's amendment) the identities the
+// already-answered block lists, for the turn inserted with this prompt to
+// record (turns.review_given_findings).
+func (a *Actor) composeAutoRetriggerPrompt(ctx context.Context, repoFullName string, prNumber int32, reviewCtx review.PreFetchedContext, baseText string, archTags, archRoots []string) (string, []byte, []string) {
 	var blocks reviewcontext.ReviewPromptBlocks
 	advisory := reviewcontext.FetchFalsePositivePatterns(ctx, a.logger, a.stores.falsePositivePattern, repoFullName)
 	blocks.Advisory = advisory
@@ -1032,8 +1044,9 @@ func (a *Actor) composeAutoRetriggerPrompt(ctx context.Context, repoFullName str
 	// (§31.2's own "instrumented trigger"): the token gauge, mirrors
 	// handler.go's own identical call site.
 	reviewcontext.RecordKnowledgeBlockTokens(ctx, advisory, archBlock)
-	blocks.AlreadyAnswered = reviewcontext.FetchAlreadyAnswered(ctx, a.logger, a.stores.reviewFinding, repoFullName, prNumber, reviewCtx.ChangedPaths, reviewCtx.DiffTruncated)
-	return reviewcontext.ComposeReviewTurnPrompt(blocks, baseText, reviewCtx), knowledgeDecisionJSON
+	var givenFindings []string
+	blocks.AlreadyAnswered, givenFindings = reviewcontext.FetchAlreadyAnswered(ctx, a.logger, a.stores.reviewFinding, repoFullName, prNumber, reviewCtx.ChangedPaths, reviewCtx.DiffTruncated)
+	return reviewcontext.ComposeReviewTurnPrompt(blocks, baseText, reviewCtx), knowledgeDecisionJSON, givenFindings
 }
 
 // insertAutoRetriggerTurn is §24.3 step 4's own turn creation -- CANNOT
@@ -1141,6 +1154,9 @@ func (a *Actor) insertAutoRetriggerTurn(ctx context.Context, tx pgx.Tx, decision
 		ReviewKnowledgeMode:     &knowledgeMode,
 		ReviewKnowledgeDecision: decision.knowledgeDecisionJSON,
 		ReviewVerdictContext:    reviewVerdictContextJSON,
+		// ReviewGivenFindings (§22.1.2's amendment): the identities the
+		// prompt's already-answered block lists, composed in phase 2.
+		ReviewGivenFindings: decision.givenFindings,
 		// IsReviewAttempt: true (finding A4) -- §24's own automatic
 		// push-triggered retrigger is, by construction, always a genuine
 		// review attempt.

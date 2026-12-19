@@ -2,9 +2,10 @@ package gitclone
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/narvidev/narvi/internal/sandboxagent/nofollow"
 )
 
 // agentsManifestFilename is the fixed name §6.4 pins for the generated
@@ -83,11 +84,11 @@ func RenderAgentsManifest(results []CloneResult, degradeNotes []string) string {
 }
 
 // WriteAgentsManifest writes RenderAgentsManifest's text as
-// workspaceDir/AGENTS.md.
+// workspaceDir/AGENTS.md, 0644, without following a link: a new file
+// replaces whatever entry has that name (nofollow.WriteFile).
 func WriteAgentsManifest(workspaceDir string, results []CloneResult, degradeNotes []string) error {
-	path := filepath.Join(workspaceDir, agentsManifestFilename)
-	if err := os.WriteFile(path, []byte(RenderAgentsManifest(results, degradeNotes)), 0o644); err != nil {
-		return fmt.Errorf("gitclone: write %s: %w", path, err)
+	if err := nofollow.WriteFile(workspaceDir, agentsManifestFilename, []byte(RenderAgentsManifest(results, degradeNotes)), 0o644); err != nil {
+		return fmt.Errorf("gitclone: write %s: %w", filepath.Join(workspaceDir, agentsManifestFilename), err)
 	}
 	return nil
 }

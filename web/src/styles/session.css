@@ -2767,10 +2767,14 @@
 }
 /* The canvas library's own chrome, in the product's palette: its zoom
    controls are field-level buttons on a --line-strong edge floating with the
-   shadow, its dot grid the mockups' .wfcanvas dots, its handles a steel
-   mark, and its attribution --muted words on the canvas's own level. */
+   shadow, its dot grid the mockups' .wfcanvas dots on no fill of its own
+   (the canvas shows .wfmain's --surface, in both themes), its handles a
+   steel mark, and its attribution --muted words on the canvas's own level.
+   The library picks its own dark defaults from the theme (a #141414 fill,
+   #555 dots), so the fill and the dots are set here, not left to it. */
 .react-flow.wfcanvas-wrap {
-  --xy-background-pattern-dots-color: color-mix(in srgb, var(--line-strong) 55%, transparent);
+  --xy-background-color: transparent;
+  --xy-background-pattern-color: color-mix(in srgb, var(--line-strong) 55%, transparent);
   --xy-controls-button-background-color: var(--field);
   --xy-controls-button-background-color-hover: var(--field);
   --xy-controls-button-color: var(--ink);
