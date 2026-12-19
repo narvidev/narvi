@@ -2593,7 +2593,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		// alongside POST / above; chi disambiguates the two by method,
 		// and separately from GET /{sessionID} below by the literal "/"
 		// path never matching that param segment.
-		r.Get("/", httpapi.ListSessions(sessionStore))
+		r.Get("/", httpapi.ListSessions(pool, sessionStore, cfg.Timeouts))
 		r.Get("/{sessionID}", httpapi.GetSession(sessionStore))
 		// status (technical plan §43.20): what the session's work is doing
 		// now, derived from its turn queue in one snapshot, and a suggested
@@ -3448,7 +3448,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		CreateBrake:   mcpauth.NewRateLimiter(cfg.Timeouts.MCPCreateSessionRateInterval, cfg.Timeouts.MCPCreateSessionRateBurst),
 	}, mcpadapter.Twins{
 		ListModels:       httpapi.GetModelCatalog(modelCatalogDeps),
-		ListSessions:     httpapi.ListSessions(sessionStore),
+		ListSessions:     httpapi.ListSessions(pool, sessionStore, cfg.Timeouts),
 		GetSession:       httpapi.GetSession(sessionStore),
 		GetSessionStatus: httpapi.GetSessionStatus(sessionStore, sessionWaiter, cfg.Timeouts),
 		ListEvents:       httpapi.ListEvents(sessionStore, eventStore),

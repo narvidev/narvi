@@ -50,7 +50,7 @@ func newListSessionsTestRig(t *testing.T) *listSessionsTestRig {
 	router := chi.NewRouter()
 	router.Route("/api/sessions", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessions, users))
-		r.Get("/", httpapi.ListSessions(sessions))
+		r.Get("/", httpapi.ListSessions(pool, sessions, platform.DefaultTimeouts()))
 	})
 
 	server := httptest.NewServer(router)
