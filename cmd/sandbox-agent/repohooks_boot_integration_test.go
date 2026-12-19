@@ -123,7 +123,7 @@ func bootWithRepoHooks(t *testing.T, mode sandboxboot.BootMode, serverURL string
 	noopFetchTiming := func(string, float64, bool) {}
 	noopCheckoutTiming := func(string, float64, bool) {}
 	noopHookTiming := func(string, string, string, bool, bool, float64) {}
-	return runBootSequence(ctx, sup, cfg, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, platform.DefaultTimeouts(), nil, nil,
+	return runBootSequence(ctx, sup, cfg, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, runtimeCredentialFor(cfg), platform.DefaultTimeouts(), nil, nil,
 		noopProgress, noopGitSync, noopFetchTiming, noopCheckoutTiming, noopHookTiming, nil)
 }
 

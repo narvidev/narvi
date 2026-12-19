@@ -1,6 +1,8 @@
 package imagebuild_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 
@@ -245,6 +247,48 @@ func TestPruneCacheVersions_NeverMutatesInput(t *testing.T) {
 	for i := range versions {
 		if versions[i] != original[i] {
 			t.Fatalf("PruneCacheVersions mutated its input in place: got %v, want unchanged %v", versions, original)
+		}
+	}
+}
+
+// TestWellKnownCachePaths_AllUnderTheRuntimesHome: a repository's setup.sh
+// runs as the agent runtime at an image build too, with the runtime's home
+// as HOME, so every mounted cache path lies under that home, and none
+// under root's.
+func TestWellKnownCachePaths_AllUnderTheRuntimesHome(t *testing.T) {
+	t.Parallel()
+
+	for _, p := range imagebuild.WellKnownCachePaths() {
+		if !strings.HasPrefix(p, imagebuild.RuntimeHome+"/") {
+			t.Errorf("WellKnownCachePaths() entry %q is not under the runtime's home %q", p, imagebuild.RuntimeHome)
+		}
+		if strings.HasPrefix(p, "/root/") {
+			t.Errorf("WellKnownCachePaths() entry %q is under root's home", p)
+		}
+	}
+}
+
+// TestCacheVolumeKey_StartsANewLineageForTheMovedPaths: the key of a
+// (base, runtimeVersion) differs from the one the same pair had while the
+// paths lay under root's home (the digest of base and runtimeVersion
+// alone), so no build mounts a version published at the old paths.
+func TestCacheVolumeKey_StartsANewLineageForTheMovedPaths(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct{ base, runtimeVersion string }{
+		{"registry.example/sandbox@sha256:aaaa", "v1.2.3"},
+		{"", ""},
+		{"base", "runtime"},
+	}
+	for _, tc := range cases {
+		h := sha256.New()
+		for _, field := range []string{tc.base, tc.runtimeVersion} {
+			_, _ = h.Write([]byte(field))
+			_, _ = h.Write([]byte{0})
+		}
+		earlier := hex.EncodeToString(h.Sum(nil))
+		if got := imagebuild.CacheVolumeKey(tc.base, tc.runtimeVersion); got == earlier {
+			t.Errorf("CacheVolumeKey(%q, %q) = %q, the key of the earlier layout: the moved paths must start a new lineage", tc.base, tc.runtimeVersion, got)
 		}
 	}
 }

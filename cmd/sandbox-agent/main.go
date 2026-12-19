@@ -165,6 +165,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/opencode"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
+	"github.com/narvidev/narvi/internal/domain/imagebuild"
 	"github.com/narvidev/narvi/internal/domain/providercredential"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/sandboxboot"
@@ -2356,14 +2357,14 @@ func run() error {
 	// (TECHNICAL_PLAN.md §30.5): once boot itself succeeded, re-own
 	// cfg.WorkspaceDir to the isolated agent runtime's own uid/gid --
 	// BEFORE anything below marks the sandbox ready to receive a
-	// "prompt" command. gitclone.CloneAll, the repo setup hooks and the
-	// AGENTS.md/opencode.json writers folded into runBootSequence all ran
-	// as sandbox-agent's own identity, never the runtime's.
+	// "prompt" command. gitclone.CloneAll and the AGENTS.md/opencode.json
+	// writers folded into runBootSequence ran as sandbox-agent's own
+	// identity, never the runtime's.
 	//
-	// services.yml is the exception, and this comment used to include it
-	// in that list wrongly: those commands ARE dropped to the runtime,
-	// which is why RunBoot re-owns each repo before starting them. This
-	// pass is still needed for everything written after that point, and
+	// A repository's hooks and services.yml commands are the exception:
+	// they run as the runtime, which is why RunBoot re-owns each repo
+	// before running them. This pass is still needed for everything
+	// written after that point, and
 	// is idempotent over what RunBoot already did -- see
 	// boot.ChownWorkspaceForRuntime's own doc
 	// comment for why leaving that unfixed would leave the runtime
@@ -3162,9 +3163,10 @@ func runBootSequence(
 
 	// §27.5: dockerd is supervised ONCE per boot, before RunBoot's
 	// own per-repo loop -- a session-level daemon, not scoped to any one
-	// repo, so a repo's own services.yml (started inside RunBoot below)
-	// can rely on it already being up if its own commands need Docker.
-	// Gated on cfg.SessionConfig.Docker being true (nil-SessionConfig dev/
+	// repo. Its socket is this process's: a repository's hooks and
+	// services.yml commands run as the runtime (RunBoot, below) and do not
+	// reach it; who in a session may reach Docker is designed separately
+	// (§27.5). Gated on cfg.SessionConfig.Docker being true (nil-SessionConfig dev/
 	// CI boots, and every Docker-false session, never call RunDocker at
 	// all -- "the daemon simply never starts when the flag is off",
 	// §27.5's own wording). env mirrors RunBoot's own identical
@@ -3206,10 +3208,10 @@ func runBootSequence(
 	} else if err := boot.RunBoot(ctx, sup, cfg.WorkspaceDir, repos, cfg.BootMode, workspaceMoved, setupRerunLadder, secretEnv, reportBootProgress, onHookRerunTiming,
 		timeouts.HookTimeout, timeouts.ProcessStopGracePeriod,
 		timeouts.ServiceReadinessTimeout, timeouts.ServiceReadinessPollInterval,
-		timeouts.SetupRerunRetryBackoff, cred,
-		// Re-own each repo before its own services.yml commands start,
-		// because those are dropped to the runtime uid and every writer
-		// before them ran as this process. Guarded exactly like the
+		timeouts.SetupRerunRetryBackoff, repoCodeIdentity(cfg, cred),
+		// Re-own each repo before its hooks run and before its
+		// services.yml commands start, because those run as the runtime
+		// and writers before them ran as this process. Guarded exactly like the
 		// post-boot chown below: with no live session there is no runtime
 		// to re-own anything for.
 		func(repoDir string) error {
@@ -3262,10 +3264,23 @@ const repoHooksSkippedNote = "repository hooks: this session booted without the 
 	"and no service .narvi/services.yml declares was started -- because its pull request's head is not in its base repository, " +
 	"so code the pull request brings never runs at boot. Dependencies they would install and services they would start are absent."
 
+// repoCodeIdentity is who a repository's own code runs as at this boot
+// (boot.RepoCodeIdentity): the runtime's credential and home, in every
+// boot mode, an image build included. An image build also gives the
+// runtime the package-manager cache directories the build mounts under
+// that home (§19.1), so its setup.sh can use them.
+func repoCodeIdentity(cfg boot.Config, cred *syscall.Credential) boot.RepoCodeIdentity {
+	identity := boot.RepoCodeIdentity{Credential: cred, Home: boot.RuntimeHomePath(cfg.WorkspaceDir)}
+	if cfg.BootMode == sandboxboot.BootModeBuild {
+		identity.CacheDirs = imagebuild.WellKnownCachePaths()
+	}
+	return identity
+}
+
 // runtimeCredentialFor builds the identity every customer-influenced
 // process runs under (§30.5): the agent runtime itself, and the
-// services.yml commands and setup hooks that come from the customer's own
-// repository.
+// services.yml commands and the hooks (setup.sh, sync.sh, start.sh) that
+// come from the customer's own repository, in every boot mode.
 //
 // One function rather than a literal at each site, because the
 // NoSetGroups condition below is subtle enough to get wrong in a copy, and
