@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/sandbox"
 )
 
@@ -123,25 +124,70 @@ func TestValidRuntimeName(t *testing.T) {
 	}
 }
 
-// TestEvaluateSnapshotRestore_DecidesNothingOnTheRuntimeName pins that the
-// runtime's name a snapshot records is recorded only: whatever it says, the
-// verdict is the one its protocol and version give.
-func TestEvaluateSnapshotRestore_DecidesNothingOnTheRuntimeName(t *testing.T) {
+// TestEvaluateSnapshotRestore_RuntimeArm is the runtime arm of technical
+// plan §35.5b: a snapshot minted under another agent runtime than the
+// restoring session runs is refused, before every other arm, each name
+// read with an unstated one as OpenCode's; a snapshot of the session's own
+// runtime is decided by its protocol and version, as before.
+func TestEvaluateSnapshotRestore_RuntimeArm(t *testing.T) {
 	t.Parallel()
-	floor := sandbox.RestoreFloor{AgentProtocol: sandbox.MinRestorableAgentProtocol, ControlPlaneProtocol: "1.37.0"}
-	for _, p := range []sandbox.SnapshotProvenance{
-		{},
-		{Recorded: true},
-		{Recorded: true, AgentProtocol: "1.30.0"},
-		{Recorded: true, AgentProtocol: "1.37.0", RuntimeVersion: "1.14.19"},
+	floorFor := func(runtime agentruntime.Name) sandbox.RestoreFloor {
+		return sandbox.RestoreFloor{AgentProtocol: sandbox.MinRestorableAgentProtocol, ControlPlaneProtocol: "1.37.0", SessionRuntime: runtime}
+	}
+	named := func(p sandbox.SnapshotProvenance, name string) sandbox.SnapshotProvenance {
+		p.RuntimeName = name
+		return p
+	}
+	current := sandbox.SnapshotProvenance{Recorded: true, AgentProtocol: "1.37.0", RuntimeVersion: "1.10.0"}
+	old := sandbox.SnapshotProvenance{Recorded: true, AgentProtocol: "1.30.0"}
+	refused := sandbox.RestoreVerdict{State: sandbox.ProvenanceIncompatible, Restore: false, Reason: sandbox.ReasonRuntimeOther}
+	compatible := sandbox.RestoreVerdict{State: sandbox.ProvenanceCompatible, Restore: true}
+	notRecorded := sandbox.RestoreVerdict{State: sandbox.ProvenanceUnknown, Restore: sandbox.RestoreWhenProvenanceUnknown, Reason: sandbox.ReasonNotRecorded}
+	belowFloor := sandbox.RestoreVerdict{State: sandbox.ProvenanceIncompatible, Restore: false, Reason: sandbox.ReasonBelowFloor}
+
+	for _, tc := range []struct {
+		name    string
+		p       sandbox.SnapshotProvenance
+		session agentruntime.Name
+		want    sandbox.RestoreVerdict
+	}{
+		{"pi's snapshot into a pi session", named(current, "pi"), agentruntime.Pi, compatible},
+		{"OpenCode's snapshot into an OpenCode session", named(current, "opencode"), agentruntime.OpenCode, compatible},
+		{"OpenCode's snapshot into a pi session", named(current, "opencode"), agentruntime.Pi, refused},
+		{"pi's snapshot into an OpenCode session", named(current, "pi"), agentruntime.OpenCode, refused},
+		{"an unknown runtime's snapshot into a pi session", named(current, "unknown-runtime"), agentruntime.Pi, refused},
+		{"no runtime recorded reads as OpenCode: restored to an OpenCode session", current, agentruntime.OpenCode, compatible},
+		{"no runtime recorded reads as OpenCode: refused to a pi session", current, agentruntime.Pi, refused},
+		{"nothing recorded at all, an OpenCode session: unknown, as before", sandbox.SnapshotProvenance{}, agentruntime.OpenCode, notRecorded},
+		{"nothing recorded at all, a pi session: refused, never unknown", sandbox.SnapshotProvenance{}, agentruntime.Pi, refused},
+		{"no session runtime reads as OpenCode", named(current, "opencode"), "", compatible},
+		{"no session runtime, pi's snapshot", named(current, "pi"), "", refused},
+		{"the runtime arm first: another runtime below the floor", named(old, "opencode"), agentruntime.Pi, refused},
+		{"the session's runtime below the floor: the floor's refusal", named(old, "pi"), agentruntime.Pi, belowFloor},
 	} {
-		want := sandbox.EvaluateSnapshotRestore(p, floor)
-		for _, name := range []string{"opencode", "pi", "unknown-runtime"} {
-			named := p
-			named.RuntimeName = name
-			if got := sandbox.EvaluateSnapshotRestore(named, floor); got != want {
-				t.Errorf("EvaluateSnapshotRestore(%+v) = %+v, want %+v, as without a name", named, got, want)
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := sandbox.EvaluateSnapshotRestore(tc.p, floorFor(tc.session)); got != tc.want {
+				t.Errorf("EvaluateSnapshotRestore(%+v, session %q) = %+v, want %+v", tc.p, tc.session, got, tc.want)
 			}
+		})
+	}
+}
+
+// TestSnapshotRuntime pins how a restore reads a snapshot's runtime: the
+// name it records, OpenCode when it records none.
+func TestSnapshotRuntime(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		want agentruntime.Name
+	}{
+		{"", agentruntime.OpenCode},
+		{"opencode", agentruntime.OpenCode},
+		{"pi", agentruntime.Pi},
+	} {
+		if got := (sandbox.SnapshotProvenance{RuntimeName: tc.name}).SnapshotRuntime(); got != tc.want {
+			t.Errorf("SnapshotRuntime of %q = %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }

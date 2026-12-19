@@ -23,6 +23,7 @@ import (
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/continuity"
 	plandomain "github.com/narvidev/narvi/internal/domain/plan"
 	"github.com/narvidev/narvi/internal/domain/review"
@@ -164,6 +165,9 @@ type lineageRigOptions struct {
 	seed func(ctx context.Context, t *testing.T, rig *lineageRig)
 	// broadcaster receives what the actor sends open pages; none when nil.
 	broadcaster ports.EventBroadcaster
+	// offer is the deployment's runtime offer; the registry's default when
+	// nil.
+	offer *agentruntime.Offer
 }
 
 func newLineageRig(ctx context.Context, t *testing.T, opts lineageRigOptions) *lineageRig {
@@ -195,7 +199,14 @@ func newLineageRig(ctx context.Context, t *testing.T, opts lineageRigOptions) *l
 	if opts.seed != nil {
 		opts.seed(ctx, t, rig)
 	}
-	r, err := NewRegistry(ctx, pool, platform.DefaultTimeouts(), opts.broadcaster, rig.commander, rig.provider, "http://localhost:8080", nil, nil, "", nil, false)
+	var registryOpts []RegistryOptions
+	if opts.offer != nil {
+		registryOpts = append(registryOpts, RegistryOptions{
+			GitHubBotHandle: "narvi-bot", GitHubOutbound: platform.MustNewGitHubOutboundConfig("test-token"),
+			RuntimeOffer: *opts.offer, OpenCodeRuntimeVersion: runtimeTestOpenCodeVersion,
+		})
+	}
+	r, err := NewRegistry(ctx, pool, platform.DefaultTimeouts(), opts.broadcaster, rig.commander, rig.provider, "http://localhost:8080", nil, nil, "", nil, false, registryOpts...)
 	if err != nil {
 		t.Fatalf("NewRegistry: %v", err)
 	}

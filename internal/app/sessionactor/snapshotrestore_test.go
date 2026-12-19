@@ -11,6 +11,7 @@ import (
 
 	"github.com/narvidev/narvi/contracts"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/sandbox"
 	"github.com/narvidev/narvi/internal/domain/turn"
 )
@@ -139,8 +140,8 @@ func TestSnapshotProvenance(t *testing.T) {
 // floors, and this binary's own protocol -- never the agent's.
 func TestRestoreFloor(t *testing.T) {
 	t.Parallel()
-	got := restoreFloor()
-	want := sandbox.RestoreFloor{AgentProtocol: sandbox.MinRestorableAgentProtocol, RuntimeVersion: sandbox.MinRestorableRuntimeVersion, ControlPlaneProtocol: contracts.Version}
+	got := restoreFloor(agentruntime.Pi)
+	want := sandbox.RestoreFloor{AgentProtocol: sandbox.MinRestorableAgentProtocol, RuntimeVersion: sandbox.MinRestorableRuntimeVersion, ControlPlaneProtocol: contracts.Version, SessionRuntime: agentruntime.Pi}
 	if got != want {
 		t.Fatalf("restoreFloor() = %+v, want %+v", got, want)
 	}
@@ -185,6 +186,20 @@ func TestSnapshotRefusalWarnings(t *testing.T) {
 			warning: snapshotProvenanceRefusalWarning("snap-9", minted, sandbox.SnapshotProvenance{Recorded: true, AgentProtocol: "1.25.0", RuntimeVersion: "1.13.2"},
 				sandbox.RestoreVerdict{State: sandbox.ProvenanceIncompatible, Reason: sandbox.ReasonRuntimeBelowFloor}, floor),
 			want: []string{"holds agent runtime 1.13.2, older than the 1.14.0"},
+		},
+		{
+			name: "another runtime's snapshot",
+			warning: snapshotProvenanceRefusalWarning("snap-9", minted, sandbox.SnapshotProvenance{Recorded: true, AgentProtocol: "1.37.0", RuntimeName: "opencode"},
+				sandbox.RestoreVerdict{State: sandbox.ProvenanceIncompatible, Reason: sandbox.ReasonRuntimeOther}, sandbox.RestoreFloor{SessionRuntime: agentruntime.Pi}),
+			want: []string{"snap-9 (taken 2026-09-30 12:05 UTC)", "taken under the agent runtime opencode", "this session runs on pi", "never restored into another runtime", "not in the new sandbox"},
+			not:  []string{"rebuild the sandbox image", "records no agent runtime"},
+		},
+		{
+			name: "a snapshot recording no runtime, into a pi session",
+			warning: snapshotProvenanceRefusalWarning("snap-9", pgtype.Timestamptz{}, sandbox.SnapshotProvenance{},
+				sandbox.RestoreVerdict{State: sandbox.ProvenanceIncompatible, Reason: sandbox.ReasonRuntimeOther}, sandbox.RestoreFloor{SessionRuntime: agentruntime.Pi}),
+			want: []string{"from its last snapshot, snap-9: ", "records no agent runtime, so it was taken under opencode", "this session runs on pi"},
+			not:  []string{"rebuild the sandbox image", "(taken"},
 		},
 		{
 			name:    "the shadow downgrade",
@@ -243,13 +258,13 @@ func TestEvaluateSnapshotRestore_RefusalClearsOnlyOnProvenance(t *testing.T) {
 	row := func(protocol string) sqlcgen.Sandbox {
 		return sqlcgen.Sandbox{SnapshotID: s("snap-1"), SnapshotProvenanceID: s("snap-1"), SnapshotAgentProtocol: s(protocol)}
 	}
-	if d, r := evaluateSnapshotRestore(row("1.24.0"), "snap-1"); r == nil || !r.clear || r.snapshotID != "snap-1" || d.verdict.Restore {
+	if d, r := evaluateSnapshotRestore(row("1.24.0"), "snap-1", agentruntime.OpenCode); r == nil || !r.clear || r.snapshotID != "snap-1" || d.verdict.Restore {
 		t.Errorf("a protocol below the floor: decision %+v, refusal %+v; want refused and cleared", d, r)
 	}
-	if d, r := evaluateSnapshotRestore(row(contracts.Version), "snap-1"); r != nil || d.verdict.State != sandbox.ProvenanceCompatible {
+	if d, r := evaluateSnapshotRestore(row(contracts.Version), "snap-1", agentruntime.OpenCode); r != nil || d.verdict.State != sandbox.ProvenanceCompatible {
 		t.Errorf("this binary's protocol: decision %+v, refusal %+v; want restored as compatible", d, r)
 	}
-	if d, r := evaluateSnapshotRestore(sqlcgen.Sandbox{SnapshotID: s("snap-1")}, "snap-1"); r != nil || d.verdict.State != sandbox.ProvenanceUnknown {
+	if d, r := evaluateSnapshotRestore(sqlcgen.Sandbox{SnapshotID: s("snap-1")}, "snap-1", agentruntime.OpenCode); r != nil || d.verdict.State != sandbox.ProvenanceUnknown {
 		t.Errorf("nothing recorded: decision %+v, refusal %+v; want restored as unknown", d, r)
 	}
 	if r := shadowRestoreRefusal(row("1.25.0"), "snap-1"); r.clear {
