@@ -453,19 +453,11 @@ func TestModelRouter_LostAnswerIsDecidedLate(t *testing.T) {
 	settle(ctx, t, rig.actor)
 
 	assertRunsAsOnMain(ctx, t, pool, rig, first.ID)
-	row, ok := readRouting(ctx, t, pool, sessionID)
-	if !ok || row.Reason == nil || *row.Reason != string(modelrouter.ReasonRatingLate) || row.PickModel == nil || *row.PickModel != "anthropic/claude-sonnet-5" || row.AnsweredAt.Valid {
-		t.Fatalf("routing = %+v (reason %v); want decided late at L's pick, no answer recorded", row, orNil(row.Reason))
-	}
+	// The deadline the new actor armed fires in turn with its mailbox, so
+	// the decision may land after the dispatch round: wait for it.
+	assertDecidedLate(ctx, t, pool, sessionID, first.ID)
 	if llm.callCount() != 0 {
 		t.Fatalf("%d rating calls for a session considered already, want none", llm.callCount())
-	}
-	got, err := narvipg.NewTurnStore(pool).Get(ctx, first.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.RouterPickModel == nil || *got.RouterPickModel != "anthropic/claude-sonnet-5" {
-		t.Fatalf("turn pick = %v, want L's", orNil(got.RouterPickModel))
 	}
 }
 
