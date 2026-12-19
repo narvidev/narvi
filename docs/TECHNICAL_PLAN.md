@@ -344,7 +344,7 @@ Boot modes: `build | fresh | repo_image | snapshot_restore` (env `NARVI_BOOT_MOD
 
 **Amendment (Step 204): a review session whose head is not in its base repository boots without the repository's hooks, so code the pull request brings never runs at boot.** SESSION_CONFIG's `skipRepoHooks` (contracts 1.28.0) is true for a pull request's review session whose head is not known to be a branch of its base repository (`reposource.ReviewSessionSkipsRepoHooks`: the claim's `head_in_base` record and the spec, §27.1, §30.4), decided from the claim each time the control plane assembles the document for a spawn or a restore; a claim that cannot be read counts as not in the base. The sandbox agent then runs, in every boot mode, nothing the checked-out tree provides: none of `setup.sh`, `sync.sh` and `start.sh`, and none of the services `.narvi/services.yml` declares, for every repo; its `AGENTS.md` says so, so the agent does not take a missing dependency or service for one the repository never declared. Those are everything the agent executes from the tree at boot: git runs hardened (no hooks, no repository-configured filter or merge driver, no fsmonitor), the dependency-digest ladder only reads lockfiles and runs git, `dockerd` is the image's binary, and `opencode serve` runs from the workspace root, outside every repo, with its configuration only in the slots the agent writes (§27.2), so it loads no configuration from a repo's tree. A same-repository pull request's review session whose claim records the head in the base, and every other session, run the hooks as before; one opened before that record existed skips them until a mention records it (§27.1). What an agent can do is not what a boot did, so the control plane records both. Every ready of a current agent advertises `capabilities.skipRepoHooks` (`sandboxes.skip_repo_hooks_gen`, migration `000174`), whatever its SESSION_CONFIG said; each gen also records what it was told (`sandboxes.skip_repo_hooks_told_gen`, migration `000175`), written in the transaction that spawns or restores it and carried by a resume. The session actor sends a turn of such a session only to a gen that was told to skip the hooks and advertised it honours that (`turn.DecideRepoHooksGate`). A gen that was not told -- one the previous binary spawned, which never writes the key -- ran the hooks, so it is retired at once, its snapshot cleared, and the next gen spawns fresh, told. A told gen whose agent predates the key ran them too: with a snapshot it is retired and the snapshot cleared, and a fresh one has its turn refused, naming the remedy -- rebuild the sandbox image. A told gen that has sent no ready yet is waited for (`RepoHooksReadyRecheckInterval`). A gen the gate retires is retired at once, even mid-snapshot: the snapshot in progress is forgotten, so its late report matches nothing, and no snapshot that never reports holds the session. That gate only ever sees a gen after its boot, so a restore is decided before it: a restore brings back the agent a snapshot holds, and each snapshot records whether the gen that minted it skipped the hooks (`sandboxes.snapshot_skipped_repo_hooks_id`, the snapshot's own id when it did, keyed as the rest of its provenance is, §35.5b, so a snapshot minted by a binary that does not write it never reads an earlier snapshot's record as its own). A restore crosses no boundary of the hooks (`sandbox.DecideRepoHooksRestore`): a session that skips them restores only a snapshot of an agent of protocol 1.28.0 or later whose gen skipped them -- not an older or unknown agent, whatever `RestoreWhenProvenanceUnknown` says, nor a gen that ran them -- and a session that runs them restores no snapshot while the record names any: one whose gen skipped them never ran `setup.sh`, which a restore does not run, and one the record does not name may descend from it, minted from a restore of it by the previous release, which never writes the record. This release's mint and clear keep the record on the live snapshot or NULL, so only such a snapshot pays that fresh spawn. Either way the sandbox spawns fresh, the snapshot is cleared, and one warning says why; a rotation's restore (§35.3) is decided the same way. The gate runs before §35.3's runway gate, and both before the review checkout, so a gen that ran the hooks is retired, never rotated: a rotation would snapshot its filesystem and carry it forward. Deploy prerequisite: the sandbox image and every repo image carry an agent built since this release before it deploys.
 
-**Amendment (Step 333): a repository's hooks run as the agent runtime, in every boot mode.** `setup.sh`, `sync.sh` and `start.sh` run with the runtime's credential (`runtimeCredentialFor`, §30.5), as the commands `.narvi/services.yml` declares already did: at a fresh boot, a repo image's boot, a snapshot's restore, and an image build alike, an image build's `setup.sh` included, and so does every process a hook leaves running. Both get one environment (`boot.RepoCodeEnv`): sandbox-agent's own without the session configuration, then the sandbox secrets (§27.1), then the runtime's home as `HOME`, last, so no secret can move it. `RunBoot` takes that identity as one value (`boot.RepoCodeIdentity`) and refuses to run any repository's code without a credential and a home (`boot.ErrNoRepoCodeIdentity`); it re-owns a repository to the runtime before its hooks, as before its services (§30.5). What a hook may do is what the runtime may: write its repository and the runtime's home; not install system packages, write outside the workspace and that home, bind a port below 1024, or reach Docker's socket, which is sandbox-agent's (§27.5). System packages come with the sandbox's base image; `docs/environments.md` says so to repository authors. An image build gives the runtime, before its `setup.sh`, the package-manager cache directories it mounts under that home (§19.1). `skipRepoHooks` (the amendment above) keeps its meaning: whether a repository's hooks run at all, with the session's secrets.
+**Amendment (Step 333): a repository's hooks run as the agent runtime, in every boot mode.** `setup.sh`, `sync.sh` and `start.sh` run with the runtime's credential (`runtimeCredentialFor`, §30.5), as the commands `.narvi/services.yml` declares already did: at a fresh boot, a repo image's boot, a snapshot's restore, and an image build alike, an image build's `setup.sh` included, and so does every process a hook leaves running. Both get one environment (`boot.RepoCodeEnv`): sandbox-agent's own without the session configuration, then the sandbox secrets (§27.1), then the runtime's home as `HOME`, last, so no secret can move it. `RunBoot` takes that identity as one value (`boot.RepoCodeIdentity`) and refuses to run any repository's code without a credential and a home (`boot.ErrNoRepoCodeIdentity`); it re-owns a repository to the runtime before its hooks, as before its services (§30.5). What a hook may do is what the runtime may: write its repository and the runtime's home; not install system packages, write outside the workspace and that home, bind a port below 1024, or reach Docker's socket, which is sandbox-agent's (§27.5). System packages come with the sandbox's base image; `docs/environments.md` says so to repository authors. An image build gives the runtime, before its `setup.sh`, the package-manager cache directories it mounts under that home (§19.1). `skipRepoHooks` (the amendment above) keeps its meaning: whether a repository's hooks run at all, with the session's secrets. sandbox-agent's own files in the workspace and the runtime's home -- the generated `AGENTS.md`, the workspace's `opencode.json`, OpenCode's global configuration, a repository's `.narvi/services.yml` -- are read and written following no link below the directory they are under (`internal/sandboxagent/nofollow`): a read refuses a link or anything but a regular file, and a write puts a new file in place, replacing whatever entry had the name.
 
 **Amendment (§46.2):** SESSION_CONFIG's `skills[]` names the skills a session loads, each by name
 and tree id, read from the default branch at the commit recorded on the session. The sandbox agent
@@ -999,6 +999,7 @@ Today's boot contract is one `setup.sh` (bake-time) + one `start.sh` (one servic
 - Each service's `readiness` (port poll or HTTP check) becomes a **named `boot_progress` phase** over the existing event (§6.1) — this is what lets the UI show granular boot phases (mockup decision #2) instead of one spinner, for free.
 - `criticality: primary | secondary` carries the same fatal/warn semantics `start.sh` already has today — just per-service instead of per-repo.
 - **Backward compatible, no forced migration**: if `services.yml` is absent, `sandbox-agent` falls back to the current `setup.sh`/`start.sh` contract unchanged (§6.4).
+- `.narvi/services.yml` is read as a regular file, following no link from the workspace down (`services.Read`, `internal/sandboxagent/nofollow`): a link at the file, at `.narvi` or at the repository, a FIFO or any other kind of entry there fails the boot, as a malformed manifest does.
 - `setup.sh` semantics don't change: genuinely expensive steps stay baked into the image at build time (§8.5-note). A mock server regenerated from a static spec file is cheap enough (sub-second) to run live at every boot instead of being baked — staying in sync with `contracts/api/*` at HEAD matters more than the negligible regen cost.
 
 ### 14.3 Mocking strategy
@@ -1706,7 +1707,10 @@ one row per finding the verdict reported and per stored finding it counted witho
 tally read then, a reported finding's source and addition check, and whether this verdict first
 published the finding. A finding neither reported nor held has no row, never a "dropped" one, since a
 verdict is told not to restate an open finding; Step 238's typed outcome adds what a verdict says of
-a finding it does not report. Every verdict with a row records both, shadow, reminder and
+a finding it does not report: each row carries the outcome the verdict stated for its finding
+(`outcome`, migration `000213`), and a finding the verdict's turn was given in its already-answered
+block, that it stated an outcome for and neither reported nor carried over, gets a row of a third
+presence, `answered` (§22.1.2). Every verdict with a row records both, shadow, reminder and
 counter-review additions included, each marked by its row or its source; a verdict whose turn
 recorded no head gets no row and records neither. Nothing is backfilled, and a finding's history is
 complete exactly when it holds the finding's first publication. Nothing that decides or answers reads
@@ -1787,6 +1791,32 @@ the fix landed and posts after it restates the finding at its own, older head an
 the recorded head shows and which holds the pull request until a person rebuts it; and no path writes
 `fix_merged` to a finding yet (the merge gate marks the `sentinel_fixes` row only), so that half of
 the rule waits for a writer.
+
+**A review states which answered findings it found fixed (amendment, Step 238).** The
+already-answered block opens with one rule: for each finding it lists, whatever its status, a review
+that checked at its head that the defect is gone states it in the verdict's `findingOutcomes`
+(`PostReviewVerdictRequest.findingOutcomes`, contracts 1.60.0), each entry the 12-character id the
+block shows the finding with and the outcome `fixed`, the list's one value; it never states `fixed`
+without checking, states nothing for a finding still present, and checks again a finding an earlier
+review found fixed, reporting it again if the defect is back. The verdict tool's JSON body names the
+field, optional, on both paths and in the verdict reminder; the severity rubric is not bumped, since
+it versions what a severity means and this changes none. What a turn was given is a structured
+record, never parsed back out of its prompt, whose block carries reviewer text that can hold a line
+shaped like an entry: every lane that composes the block into a review turn's prompt records the
+identities it lists, in its order, on the turn (`turns.review_given_findings`, migration `000213`),
+an empty array when it lists none; a turn no lane composed, a verdict reminder's among them, and
+every turn inserted before the column record none (NULL). The verdict endpoint refuses
+`findingOutcomes` only when malformed (an id that is not 12 lowercase hexadecimal characters, an
+outcome other than `fixed`, an id named twice, more than 200 entries), never for being absent; it
+matches each id against the set of the turn the verdict is attributed to (the reminded turn's for a
+reminder), and an id naming none of them, or two, is ignored, logged with the id, and recorded
+nowhere. A matched outcome is recorded in the verdict's finding history (§21.5). Outcomes are
+recorded, never acted on: no status, standing, class, count, eligibility answer or comment reads
+them, and a verdict answers and stores the same with them as without, but for the recorded outcomes.
+A later part lets a whole verdict's confirmation move a finding to a status of its own, `fixed`,
+under guards of its own. No live run measured the prompt change on this repository (the owner's
+decision of 2026-12-17); its hashes are in `evals/prompt-hashes.json`. The decisions are recorded in
+`docs/DECISIONS.md`.
 
 ### 22.2 Repo-scoped learned patterns
 A repo-scoped table holds maintainer-taught false-positive descriptions: free-text patterns a maintainer teaches once, so the same class of non-issue doesn't need re-litigating on every subsequent review. Capture is via an explicit `false positive: <reason>` command on a PR thread, **dispatch-before-router** — it reuses the existing `Authorize` write-permission gate (§13.3, Step 39) directly, the same check any other state-changing actor command goes through, rather than inventing a parallel permission model for this one command.
@@ -8330,8 +8360,8 @@ reported none, `snapshot_minted_at` (the database's `now()`), and `snapshot_prov
 snapshot id they describe (migration `000170`); and the runtime's name,
 `snapshot_runtime_name`, NULL when the agent reported none or one outside the contract's pattern,
 under a key of its own, `snapshot_runtime_name_recorded_id` (migration `000189`), since the
-previous binary's statement moves `snapshot_provenance_id` and not the name; no restore is decided on
-the name yet. Each counts only while its key is the row's `snapshot_id`, so a snapshot recorded without them — before the record existed, or by the previous
+previous binary's statement moves `snapshot_provenance_id` and not the name; a restore is decided on
+it since Step 272's fifth pull request (the amendment below). Each counts only while its key is the row's `snapshot_id`, so a snapshot recorded without them — before the record existed, or by the previous
 control-plane binary during a rolling deploy, whose statement moves `snapshot_id` alone — reads
 "provenance unknown", never another snapshot's provenance. A spawn, restore or resume claim leaves
 them as they are, so a restored gen's row keeps describing the snapshot it came from; and that gen
@@ -8386,6 +8416,23 @@ their refusal is decided once §35.5's recap exists, from
 `sandbox_snapshot_restore_total{provenance="unknown"}`, `snapshot_minted_at` and
 `sandbox_restore_conversation_total`. Steps 136 and 139
 carry this.
+
+**Amendment (2026-12-18, Step 272's fifth pull request, docs/DECISIONS.md): a snapshot minted under
+another runtime is never restored as is.** `EvaluateSnapshotRestore` reads the restoring session's
+runtime (`RestoreFloor.SessionRuntime`, from `sessions.agent_runtime`) and, before every other arm,
+compares it with the runtime the snapshot was minted under (`SnapshotProvenance.RuntimeName`), each
+read as a gen's stated runtime is read (§45.3): one that names none is OpenCode, the runtime every
+agent ran before it named its runtime. When they differ the snapshot is incompatible, reason
+`runtime_other`, whatever its protocol and version, and refused as any incompatible snapshot is:
+the sandbox spawns fresh, the snapshot and its provenance are cleared, the one `continuity` warning
+names the runtime the snapshot was taken under and the session's, the session's conversation id is
+forgotten (the snapshot's conversation is one the session's runtime could not resume), and the new
+gen is marked a fresh lineage, so its first turn carries §35.5's recap. A pi agent restored onto an
+OpenCode snapshot's filesystem would run with OpenCode's leftovers in its workspace and home. A
+snapshot that records no runtime is therefore refused to a pi session and decided as before for an
+OpenCode one, so every snapshot taken before migration 000189 stays restorable for the OpenCode
+sessions it belongs to until OpenCode's removal. Step 255's refresh, where a provider declares it,
+will turn this refusal into a refresh; until then it is a refusal everywhere.
 
 ### 35.6 One stored row per distinct frame of a text part
 §6.1 pins the `token` event as cumulative text keyed by `messageId`. This section was written on
@@ -12761,6 +12808,21 @@ sessions pass it. The dispatch gate, session and turn creation with their MCP tw
 definition's save run it; an automation stores no effort, so its launch check has none to read.
 The sandbox agent still resolves the effort alone until Step 272's second pull request runs the
 same function there, before pi starts.
+
+**Amendment (2026-12-19, Step 272's second pull request, docs/DECISIONS.md): the sandbox agent
+resolves a turn's effort before pi starts.** The pi adapter runs `agentruntime.ResolveEffort` on
+the turn's model before it starts or reuses a pi process, over the levels pi serves for that model:
+the generated catalogue's, or the turn's declared models' entry's (Step 273). No effort is the
+model's default level; OpenCode's `none` runs as `off` where the model serves `off`; anything
+else, the empty string included, ends the turn `failed` with the refusal `effort_not_applied`,
+naming the effort, the model and the levels it serves, and a model pi knows from neither ends it
+`model_refused`, each before any process starts and before anything is sent. `SetModel` is then
+always given a level, so a level the pi process or its session file kept from an earlier turn never
+applies; a sub-agent runs at the turn's resolved model and effort, and one pi refuses fails its own
+`narvi_task` request alone, its answer naming that model and effort. A turn so refused ends
+`failed`, not `never_started`: it is Processing from its dispatch commit, and the dispatch gate,
+which runs the same rule, refuses the same effort `never_started` earlier, so only a catalogue skew
+between the control plane and the agent reaches this refusal (docs/DECISIONS.md).
 
 ### 45.4 Phasing
 

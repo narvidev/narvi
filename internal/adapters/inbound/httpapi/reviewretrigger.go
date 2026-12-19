@@ -373,8 +373,13 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 		// here -- prCtx.ChangedPaths is only known now, after the diff
 		// fetch above, and §22.1.2's retirement check needs it. Its place
 		// in the text is the composition's, not this fetch's.
+		// givenFindings (§22.1.2's amendment): the identities the block
+		// lists, recorded on the turn inserted below, so its verdict is
+		// matched against what it was given; empty when no block is
+		// fetched.
+		givenFindings := []string{}
 		if reviewFindings != nil {
-			blocks.AlreadyAnswered = reviewcontext.FetchAlreadyAnswered(ctx, logger, reviewFindings, prSession.RepoFullName, prSession.PrNumber, prCtx.ChangedPaths, prCtx.DiffTruncated)
+			blocks.AlreadyAnswered, givenFindings = reviewcontext.FetchAlreadyAnswered(ctx, logger, reviewFindings, prSession.RepoFullName, prSession.PrNumber, prCtx.ChangedPaths, prCtx.DiffTruncated)
 		}
 		prompt := reviewcontext.PrependReviewBlocks(blocks, manualRetriggerPromptText)
 		if havePrCtx {
@@ -457,7 +462,7 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 		// composed from that sentence again
 		// (internal/app/sessionactor's owedreviewrequest.go).
 		requestTrigger, requestText := turn.RequestTriggerButton, manualRetriggerPromptText
-		created, _, cerr := CreateTurnCore(ctx, pool, sessions, turns, plans, nil, auditLog, registry, guard, sessionID, prompt, triageModelID, false, false, actorUserID, AlwaysQueue, CreateTurnOptions{ReviewHeadSHA: reviewHeadSHA, Effort: triageEffort, ReviewDepth: &reviewDepthStr, ReviewDepthDecision: triageRecordJSON, ReviewKnowledgeMode: &knowledgeMode, ReviewKnowledgeDecision: knowledgeDecisionJSON, ReviewVerdictContext: reviewVerdictContextJSON, IsReviewAttempt: true, RequestTrigger: &requestTrigger, RequestText: &requestText})
+		created, _, cerr := CreateTurnCore(ctx, pool, sessions, turns, plans, nil, auditLog, registry, guard, sessionID, prompt, triageModelID, false, false, actorUserID, AlwaysQueue, CreateTurnOptions{ReviewHeadSHA: reviewHeadSHA, Effort: triageEffort, ReviewDepth: &reviewDepthStr, ReviewDepthDecision: triageRecordJSON, ReviewKnowledgeMode: &knowledgeMode, ReviewKnowledgeDecision: knowledgeDecisionJSON, ReviewVerdictContext: reviewVerdictContextJSON, ReviewGivenFindings: givenFindings, IsReviewAttempt: true, RequestTrigger: &requestTrigger, RequestText: &requestText})
 		if cerr != nil {
 			logger.Error("httpapi: retrigger review (create turn) failed", "status", cerr.Status, "message", cerr.Message)
 			writeCreateTurnError(w, cerr)

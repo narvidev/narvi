@@ -92,6 +92,16 @@ func ToVerdictInput(req restdtos.PostReviewVerdictRequest, facts ServerFacts) re
 	for _, f := range req.Findings {
 		input.Findings = append(input.Findings, findingFromWire(f))
 	}
+	// §22.1.2's amendment: the outcomes the reviewer states for findings
+	// its turn's already-answered block listed, forwarded as posted. Absent
+	// or null converts to nil, a verdict that states none;
+	// reviewpost.ValidateVerdictInput refuses a malformed list, and the
+	// endpoint matches the rest against the set the turn was given.
+	if req.FindingOutcomes != nil {
+		for _, o := range *req.FindingOutcomes {
+			input.FindingOutcomes = append(input.FindingOutcomes, reviewpost.FindingOutcome{ID: o.Id, Outcome: reviewpost.Outcome(o.Outcome)})
+		}
+	}
 	return input
 }
 

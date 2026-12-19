@@ -62,12 +62,18 @@ const (
 	refuseNoTurn      = "narvi_task: no turn is running"
 	refuseCall        = "narvi_task: the request names no narvi_task call of this turn that is waiting for a sub-agent"
 	failStart         = "narvi_task: the sub-agent could not start"
-	failModel         = "narvi_task: the sub-agent's model was refused"
 	failPrompt        = "narvi_task: the sub-agent's prompt was refused"
 	failExited        = "narvi_task: the sub-agent's process exited"
 	failLastText      = "narvi_task: the sub-agent finished but its answer could not be read; check what it changed before running it again"
 	noText            = "(the sub-agent ended without a text answer)"
 )
+
+// failModel is the answer of a sub-agent whose model or effort pi refused:
+// it names both, the turn's own, so the primary is told which effort and
+// model a sub-agent cannot run.
+func failModel(provider, model, effort string) string {
+	return fmt.Sprintf("narvi_task: the sub-agent's model %s/%s at effort %s was refused", provider, model, effort)
+}
 
 func refuseAtOnce(n int) string {
 	return fmt.Sprintf("narvi_task: at most %d sub-agents run at once; wait for one to finish", n)
@@ -281,7 +287,7 @@ func (a *Adapter) runSubAgent(sa *subAgent) {
 	if err := l.p.SetModel(sa.ctx, sa.ts.provider, sa.ts.model, sa.ts.effort); err != nil {
 		a.log.Warn("pi: a sub-agent's model was refused", "subTaskId", sa.id, "error", err)
 		a.retire(context.Background(), l)
-		a.endUnannounced(sa, failModel)
+		a.endUnannounced(sa, failModel(sa.ts.provider, sa.ts.model, sa.ts.effort))
 		return
 	}
 	if !a.announce(sa) {
