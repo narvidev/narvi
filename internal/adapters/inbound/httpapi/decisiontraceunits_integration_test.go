@@ -112,9 +112,12 @@ func TestListDecisionTraceUnits(t *testing.T) {
 			decisiontrace.Unit{Ordinal: 4, Kind: decisiontrace.KindFile, Origin: "main.go", Repo: "app", Version: blobMain},
 			decisiontrace.Unit{Ordinal: 5, Kind: decisiontrace.KindToolResult, Origin: "read:call_1", Version: wireDigest}),
 	)
-	runTurn(app, nil, manifest("a2.1", 1, true, readDecl(1), adr(2)))
+	// Another session's turn between the app session's two, so the newest
+	// turns first interleave the sessions: the route feeds the aggregate
+	// each session's turns together.
 	runTurn(session("pi", "https://github.com/acme/other"), nil, manifest("b1.1", 1, true, readDecl(1),
 		decisiontrace.Unit{Ordinal: 2, Kind: decisiontrace.KindFile, Origin: "lib.go", Repo: "other", Version: blobLib}))
+	runTurn(app, nil, manifest("a2.1", 1, true, readDecl(1), adr(2)))
 	runTurn(session("opencode", "https://github.com/acme/app/"), []string{"c1.1", "c1.2", "c1.3"})
 
 	get := func(t *testing.T, query, cookie string) (int, []byte, restdtos.DecisionTraceUnitsResponse) {

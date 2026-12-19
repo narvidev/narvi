@@ -52,7 +52,7 @@ const MaxTurnStepsListed = 1000
 // decisiontrace.MaxUnitsPerStep units (its validation at write), and the
 // fold touches each step's delta and its listing once, so a request does
 // at most MaxDecisionTraceStepsFolded times three times that many unit
-// operations, and on the shape Step 322's adapter sends (tens of units a
+// operations, and on the shape pi's adapter sends (§52.3: tens of units a
 // step) a few hundred thousand. 10,000 manifests are some 300 turns of 30
 // model steps.
 const (

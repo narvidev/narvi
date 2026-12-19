@@ -14899,7 +14899,8 @@ may have entered at either, and is not counted as entering. The coverage is ever
 read on any runtime (their manifests, and their cost rows with no manifest, OpenCode's all of theirs),
 those with a manifest, and those folded; the share is folded over every step. `repo` keeps the
 sessions one of whose repositories' clone URLs reads, as `reposource.ParseOwnerRepo` reads it, as that
-full name, without case (`ListDecisionTraceTurns`); `kind` keeps one kind. Bounds, the aggregate being
+full name, without case (`ListDecisionTraceTurns`, which leaves out a turn ended for a reason of its own,
+§24.9, since it never ran); `kind` keeps one kind. Bounds, the aggregate being
 recomputed on each request rather than paged: the newest `platform.MaxDecisionTraceTurnsFolded` (1000)
 turns of the scope at most, whole, while their manifests (each turn's first `MaxTurnStepsListed`) stay
 within `platform.MaxDecisionTraceStepsFolded` (10,000), read one turn at a time; a manifest holds at

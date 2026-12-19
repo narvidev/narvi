@@ -29,7 +29,7 @@ var (
 // ListDecisionTraceUnits backs GET /api/decision-trace/units (technical
 // plan §52.7): each unit's presence across the deployment's sessions, by
 // origin then version, folded by decisiontrace.Aggregator from the step
-// manifests Step 322 records. It reads and never writes.
+// manifests §52.3 records. It reads and never writes.
 //
 // Gated by authz.ActionViewAnalytics (every role, a viewer included), as
 // the other analytics reads: a manifest names paths and git ids, which the
@@ -45,7 +45,7 @@ var (
 // Bounded (platform.MaxDecisionTraceTurnsFolded and its siblings): it
 // reads the newest turns of its scope, whole, while their manifests stay
 // within the step budget (chooseTraceTurns), one turn's manifests at a time
-// through the read Step 322's per-turn route uses, and serves the most
+// through the read the per-turn route of §52.3 uses, and serves the most
 // present origins; truncated and originCount say what was left out. A
 // cursor is not offered: the aggregate is recomputed on each request, and a
 // cursor over it would skip or repeat origins as their counts move.

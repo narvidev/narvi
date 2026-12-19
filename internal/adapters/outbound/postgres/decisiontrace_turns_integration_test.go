@@ -98,7 +98,8 @@ func TestListDecisionTraceTurns_RepositoryScope(t *testing.T) {
 }
 
 // TestListDecisionTraceTurns_NewestFirstWithTheirCounts: the newest turns
-// come first, at most max_turns of them; a turn's traced steps are its
+// come first, at most max_turns of them, a turn that never ran (ended
+// context_moved) left out; a turn's traced steps are its
 // manifests, its untraced steps those with a cost and no manifest, so an
 // OpenCode turn's steps are all untraced and a step with both counts once.
 func TestListDecisionTraceTurns_NewestFirstWithTheirCounts(t *testing.T) {
@@ -148,6 +149,16 @@ func TestListDecisionTraceTurns_NewestFirstWithTheirCounts(t *testing.T) {
 		if _, err := pool.Exec(ctx, `UPDATE turns SET status = 'completed', created_at = $2 WHERE id = $1`, turn.ID, base.Add(time.Duration(i)*time.Minute)); err != nil {
 			t.Fatal(err)
 		}
+	}
+
+	// The newest turn ended context_moved: it never ran (§24.9), and takes
+	// no place among the turns read.
+	moved, err := turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionID, Status: sqlcgen.TurnStatusFailed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE turns SET end_reason = 'context_moved', created_at = $2 WHERE id = $1`, moved.ID, base.Add(time.Hour)); err != nil {
+		t.Fatal(err)
 	}
 
 	rows, err := turns.ListDecisionTraceTurns(ctx, "", 10)

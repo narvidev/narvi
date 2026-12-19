@@ -16,14 +16,15 @@ WITH recent AS (
     SELECT t.id, t.session_id, t.created_at
     FROM turns AS t
     JOIN sessions AS s ON s.id = t.session_id
-    WHERE $1::text = ''
-       OR EXISTS (
-           SELECT 1
-           FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.repos) = 'array' THEN s.repos ELSE '[]'::jsonb END) AS r(repo)
-           WHERE lower(regexp_replace(
-                     btrim(substring(r.repo->>'url' from '^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]*([^?#]*)'), '/'),
-                     '\.git$', '')) = lower($1::text)
-       )
+    WHERE t.end_reason IS NULL
+      AND ($1::text = ''
+           OR EXISTS (
+               SELECT 1
+               FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.repos) = 'array' THEN s.repos ELSE '[]'::jsonb END) AS r(repo)
+               WHERE lower(regexp_replace(
+                         btrim(substring(r.repo->>'url' from '^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]*([^?#]*)'), '/'),
+                         '\.git$', '')) = lower($1::text)
+           ))
     ORDER BY t.created_at DESC, t.id DESC
     LIMIT $2
 )
@@ -66,7 +67,9 @@ type ListDecisionTraceTurnsRow struct {
 // traced plus untraced is every step of the turn. Both counts run on the
 // turn's indexes (turn_step_manifests_turn, turn_step_costs_turn_id_idx)
 // for the max_turns turns alone; finding them sorts the scope's turns by
-// creation (a top-N sort, no index on turns.created_at).
+// creation (a top-N sort, no index on turns.created_at). A turn ended for
+// a reason of its own (end_reason, §24.9: context_moved) never ran and has
+// no step, so it takes no place among them.
 func (q *Queries) ListDecisionTraceTurns(ctx context.Context, arg ListDecisionTraceTurnsParams) ([]ListDecisionTraceTurnsRow, error) {
 	rows, err := q.db.Query(ctx, listDecisionTraceTurns, arg.Repo, arg.MaxTurns)
 	if err != nil {
