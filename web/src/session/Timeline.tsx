@@ -54,23 +54,30 @@ function formatDuration(startIso: string, endIso: string): string {
 // of an ended turn without a result never got one -- its turn was cancelled,
 // timed out or lost its sandbox, and a result the agent sends after that is
 // not stored (technical plan §6.1) -- so it reads "no result", never ✓.
-type ToolCallState = 'running' | 'done' | 'err' | 'none'
+// While the history is not read to its end, the last turn the log shows open
+// may have ended past the cut: its call without a result says neither
+// running nor no result, only the mark of a call with no state.
+type ToolCallState = 'running' | 'done' | 'err' | 'none' | 'unread'
+
+/** How a turn stands as the log shows it: open, ended, or open in a log not read to its end, which says neither. */
+type TurnState = 'live' | 'ended' | 'unread'
 
 const TOOL_CALL_GLYPH: Record<ToolCallState, { className: string; glyph: string }> = {
   running: { className: 'live', glyph: '●' },
   done: { className: 'done', glyph: '✓' },
   err: { className: 'err', glyph: '✕' },
   none: { className: 'none', glyph: '–' },
+  unread: { className: 'none', glyph: '–' },
 }
 
-function toolCallState(tc: ToolCallNode, turnLive: boolean): ToolCallState {
-  if (tc.result === null) return turnLive ? 'running' : 'none'
+function toolCallState(tc: ToolCallNode, turnState: TurnState): ToolCallState {
+  if (tc.result === null) return turnState === 'live' ? 'running' : turnState === 'ended' ? 'none' : 'unread'
   return tc.result.isError ? 'err' : 'done'
 }
 
-function ToolCallRow({ tc, turnLive }: { tc: ToolCallNode; turnLive: boolean }) {
+function ToolCallRow({ tc, turnState }: { tc: ToolCallNode; turnState: TurnState }) {
   const [open, setOpen] = useState(false)
-  const state = toolCallState(tc, turnLive)
+  const state = toolCallState(tc, turnState)
   const { className, glyph } = TOOL_CALL_GLYPH[state]
   return (
     // The id is where the state panel's Open call goes (StatePanel.tsx).
@@ -113,7 +120,7 @@ function SubTaskLanes({ subTasks }: { subTasks: SubTaskNode[] }) {
   )
 }
 
-function ToolCallList({ toolCalls, turnLive }: { toolCalls: ToolCallNode[]; turnLive: boolean }) {
+function ToolCallList({ toolCalls, turnState }: { toolCalls: ToolCallNode[]; turnState: TurnState }) {
   const [expanded, setExpanded] = useState(false)
   const HEAD = 2
   const TAIL = 1
@@ -121,7 +128,7 @@ function ToolCallList({ toolCalls, turnLive }: { toolCalls: ToolCallNode[]; turn
     return (
       <>
         {toolCalls.map((tc) => (
-          <ToolCallRow key={tc.callId || tc.messageId} tc={tc} turnLive={turnLive} />
+          <ToolCallRow key={tc.callId || tc.messageId} tc={tc} turnState={turnState} />
         ))}
       </>
     )
@@ -132,22 +139,22 @@ function ToolCallList({ toolCalls, turnLive }: { toolCalls: ToolCallNode[]; turn
   return (
     <>
       {head.map((tc) => (
-        <ToolCallRow key={tc.callId || tc.messageId} tc={tc} turnLive={turnLive} />
+        <ToolCallRow key={tc.callId || tc.messageId} tc={tc} turnState={turnState} />
       ))}
       <button type="button" className="fold" onClick={() => setExpanded(true)}>
         ▸ {hidden} more tool call{hidden === 1 ? '' : 's'}
       </button>
       {tail.map((tc) => (
-        <ToolCallRow key={tc.callId || tc.messageId} tc={tc} turnLive={turnLive} />
+        <ToolCallRow key={tc.callId || tc.messageId} tc={tc} turnState={turnState} />
       ))}
     </>
   )
 }
 
-// live marks the card the turn is streaming into (its last step); turnLive
+// live marks the card the turn is streaming into (its last step); turnState
 // is whether its turn is still running at all, which every tool call of
 // every step of the turn reads its state from.
-function StepCard({ step, live, turnLive }: { step: StepNode; live: boolean; turnLive: boolean }) {
+function StepCard({ step, live, turnState }: { step: StepNode; live: boolean; turnState: TurnState }) {
   const tokenText = step.tokens.map((t) => t.text).join('\n\n')
   return (
     // The id is where the Summary's line for this step opens the Timeline (summaryModel.ts's anchorOf).
@@ -160,7 +167,7 @@ function StepCard({ step, live, turnLive }: { step: StepNode; live: boolean; tur
           </time>}
       </div>
       <div className="steps">
-        <ToolCallList toolCalls={step.toolCalls} turnLive={turnLive} />
+        <ToolCallList toolCalls={step.toolCalls} turnState={turnState} />
         {step.cost && (
           <div className="step-sum">
             {step.toolCalls.length} call{step.toolCalls.length === 1 ? '' : 's'} · {`${step.cost.inputTokens + step.cost.outputTokens}\u00a0tokens`}
@@ -257,19 +264,25 @@ export interface TimelineResume {
 /**
  * Timeline draws the newest MAX_RENDERED_TURNS turns. `anchor`, the event the
  * route's search parameters name, gets the focus once it is drawn, and once
- * only (anchorFocus.ts): a live event arriving after moves nothing.
+ * only (anchorFocus.ts): a live event arriving after moves nothing. While the
+ * log is not read to its end (`logWhole` false), no turn is drawn streaming:
+ * a cut log can stop mid-turn, and the view's banner says the history is
+ * not read in full.
  */
 export function Timeline({
   sessionId,
   turns,
   resume,
   anchor = null,
+  logWhole = true,
   focusDocument = browserDocument,
 }: {
   sessionId: string
   turns: TurnNode[]
   resume: TimelineResume
   anchor?: string | null
+  /** False while the history is not read to its end. */
+  logWhole?: boolean
   /** The document the anchor is looked up in: the browser's. */
   focusDocument?: () => FocusDocument | undefined
 }) {
@@ -280,18 +293,21 @@ export function Timeline({
   return (
     <div className="timeline">
       {hiddenCount > 0 && <div className="resumed-note">{hiddenCount} earlier turns not shown in this view</div>}
-      {shown.map((turn) => (
-        // The id is where the state panel's Jump to live, Open turn and Open failure go (StatePanel.tsx).
-        <div key={turn.firstEventId} className="turn-block" id={`turn-${turn.firstEventId}`} tabIndex={-1}>
-          <TurnRuntimeLine line={runtimeLine(turn)} />
-          {turn.steps.map((step, i) => (
-            <StepCard key={step.stepId} step={step} live={turn.live && i === turn.steps.length - 1} turnLive={turn.live} />
-          ))}
-          {/* Sub-tasks that found no spawning tool call: lanes of the turn itself, never dropped (timelineModel.ts). */}
-          {turn.subTasks.length > 0 && <SubTaskLanes subTasks={turn.subTasks} />}
-          <FailureCard sessionId={sessionId} turn={turn} resume={resume} />
-        </div>
-      ))}
+      {shown.map((turn) => {
+        const turnState: TurnState = !turn.live ? 'ended' : logWhole ? 'live' : 'unread'
+        return (
+          // The id is where the state panel's Jump to live, Open turn and Open failure go (StatePanel.tsx).
+          <div key={turn.firstEventId} className="turn-block" id={`turn-${turn.firstEventId}`} tabIndex={-1}>
+            <TurnRuntimeLine line={runtimeLine(turn)} />
+            {turn.steps.map((step, i) => (
+              <StepCard key={step.stepId} step={step} live={turnState === 'live' && i === turn.steps.length - 1} turnState={turnState} />
+            ))}
+            {/* Sub-tasks that found no spawning tool call: lanes of the turn itself, never dropped (timelineModel.ts). */}
+            {turn.subTasks.length > 0 && <SubTaskLanes subTasks={turn.subTasks} />}
+            <FailureCard sessionId={sessionId} turn={turn} resume={resume} />
+          </div>
+        )
+      })}
     </div>
   )
 }

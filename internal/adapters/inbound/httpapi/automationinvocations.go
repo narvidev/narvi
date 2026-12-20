@@ -28,6 +28,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -99,10 +100,10 @@ func ListAutomationInvocations(automations *postgres.AutomationStore, invocation
 // mirrors automationToDTO's own "explicit conversions for enum/nullability-
 // representation mismatches" shape (automations.go).
 func automationInvocationToDTO(inv sqlcgen.AutomationInvocation, runRows []sqlcgen.AutomationRun) restdtos.AutomationInvocation {
-	var closedAt restdtos.AutomationInvocationClosedAt
+	var closedAt *time.Time
 	if inv.ClosedAt.Valid {
 		t := inv.ClosedAt.Time
-		closedAt = restdtos.AutomationInvocationClosedAt(&t)
+		closedAt = &t
 	}
 
 	runWire := make([]restdtos.AutomationRun, len(runRows))
@@ -143,16 +144,16 @@ func automationRunToDTO(run sqlcgen.AutomationRun) restdtos.AutomationRun {
 		sessionID = restdtos.AutomationRunSessionId(&s)
 	}
 
-	var runningAt restdtos.AutomationRunRunningAt
+	var runningAt *time.Time
 	if run.RunningAt.Valid {
 		t := run.RunningAt.Time
-		runningAt = restdtos.AutomationRunRunningAt(&t)
+		runningAt = &t
 	}
 
-	var completedAt restdtos.AutomationRunCompletedAt
+	var completedAt *time.Time
 	if run.CompletedAt.Valid {
 		t := run.CompletedAt.Time
-		completedAt = restdtos.AutomationRunCompletedAt(&t)
+		completedAt = &t
 	}
 
 	// failureReason (§3.5, §45.3): why the run failed before any session

@@ -8,8 +8,8 @@ import (
 
 // TestClearInterruptedOperation: every entry an interrupted operation
 // leaves under a worktree's .git is removed, and nothing else ever is, even
-// when the worktree's .git has been swapped for a symlink after gitdir.Run's
-// own check: out of the workspace, or to another repo's .git inside it.
+// when the worktree's .git has been swapped for a symlink after any earlier
+// check: out of the workspace, or to another repo's .git inside it.
 func TestClearInterruptedOperation(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

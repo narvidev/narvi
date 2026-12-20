@@ -286,11 +286,24 @@ guesses: `SessionStream` always runs at least one `fetch_history` backfill
 pass after every subscribe (initial connect or reconnect), walking forward
 from the log's own highest known id until the server itself returns
 `nextCursor: null` — proof, from the server, that no gap remains as of
-that round-trip. `syncState` (`idle` / `syncing` / `complete`) surfaces
-this honestly: it is forced back to `syncing` the instant the connection
-is anything other than `open` (a disconnect means this client can no
-longer vouch for completeness), and only becomes `complete` once a real
-`fetch_history` round-trip confirms it. A consumer that ignores `syncState`
+that round-trip. `syncState` (`idle` / `syncing` / `complete` / `failed`)
+surfaces this honestly: it is forced back to `syncing` the instant the
+connection is anything other than `open` (a disconnect means this client
+can no longer vouch for completeness), and only becomes `complete` once a
+real `fetch_history` round-trip confirms it. A pass whose `fetch_history`
+gets no reply in time while the connection stays open ends as `failed`,
+never `complete`: the gap may remain and no pass is reading it, until the
+next live broadcast, a reconnect or `readAgain()` starts one, which can
+still reach `complete`. The Session view says such a history could not be
+read in full, in a banner that takes its place in the flow under the
+reading switch with Read again (`readAgain()`, which starts nothing while
+a pass is in flight or the connection is not open), and in its Summary,
+its composer and its rail's cost; its state panel says it with Read again
+only while the status read has not answered, and otherwise keeps the
+session's state and actions. A log not read to its end decides no turn
+running (no Send lock, no open call, no quiet, no streaming card) and
+gives no cost; the view lands an anchored reading on what was read. A
+consumer that ignores `syncState`
 can still render a confidently-wrong "N events" count; one that checks it
 never has to.
 

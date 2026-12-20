@@ -26,34 +26,44 @@ export function laneLabel(lane: string): string {
 /** EDGE_STATUSES is WorkflowEdge.onStatus's own closed 3-value vocabulary (§25.4: onStatus is the ONLY thing an edge may condition on) -- every onStatus <select> in this screen is built from this list, never a free-text input, so an edge cannot be drawn against a status the engine does not recognize. */
 export const EDGE_STATUSES: readonly WorkflowEdge['onStatus'][] = ['ok', 'needs_fix', 'blocked']
 
-/** edgeStatusTone maps an onStatus value to this codebase's own chip-tone vocabulary (ok/warn/crit), matching mockups.html's own e-ok/e-fix/e-blocked stroke colors on the canvas. */
-export function edgeStatusTone(status: string): 'ok' | 'warn' | 'crit' | 'neutral' {
+/** EdgeStatusLook is how one onStatus value is drawn: its chip tone, the design token behind that tone, and the dash pattern of its edge on the canvas (undefined: a solid line). */
+export interface EdgeStatusLook {
+  tone: 'ok' | 'warn' | 'crit' | 'neutral'
+  colorVar: string
+  dashArray: string | undefined
+}
+
+/**
+ * edgeStatusLook is the one place an onStatus value is mapped to its look,
+ * as mockups.html's .wfedges draws it: e-ok solid in --ok, e-fix dashed 5/4
+ * in --warn, e-blocked dotted 2/4 in --crit. A status outside the closed
+ * vocabulary (the form cannot draw one, a server answer could carry one)
+ * keeps the neutral tone and a solid line: no colour and no pattern claims a
+ * meaning the status does not have.
+ */
+export function edgeStatusLook(status: string): EdgeStatusLook {
   switch (status) {
     case 'ok':
-      return 'ok'
+      return { tone: 'ok', colorVar: 'var(--ok)', dashArray: undefined }
     case 'needs_fix':
-      return 'warn'
+      return { tone: 'warn', colorVar: 'var(--warn)', dashArray: '5 4' }
     case 'blocked':
-      return 'crit'
+      return { tone: 'crit', colorVar: 'var(--crit)', dashArray: '2 4' }
     default:
-      return 'neutral'
+      // The neutral tone's token: it also colors the edge's label, which is
+      // text, so never --faint (decision 65).
+      return { tone: 'neutral', colorVar: 'var(--neutral)', dashArray: undefined }
   }
+}
+
+/** edgeStatusTone maps an onStatus value to this codebase's own chip-tone vocabulary (ok/warn/crit), matching mockups.html's own e-ok/e-fix/e-blocked stroke colors on the canvas. */
+export function edgeStatusTone(status: string): EdgeStatusLook['tone'] {
+  return edgeStatusLook(status).tone
 }
 
 /** edgeStatusColorVar maps an onStatus value to the design-token CSS custom property backing its chip tone (tokens.css) -- used for the canvas's own edge stroke/marker color, which is drawn as raw SVG rather than a `.chip` element and so needs the token VALUE, not just the tone class name. */
 export function edgeStatusColorVar(status: string): string {
-  switch (status) {
-    case 'ok':
-      return 'var(--ok)'
-    case 'needs_fix':
-      return 'var(--warn)'
-    case 'blocked':
-      return 'var(--crit)'
-    default:
-      // The neutral tone's token, as edgeStatusTone gives: it also colors the
-      // edge's label, which is text, so never --faint (decision 65).
-      return 'var(--neutral)'
-  }
+  return edgeStatusLook(status).colorVar
 }
 
 export interface DefinitionBindingSummary {

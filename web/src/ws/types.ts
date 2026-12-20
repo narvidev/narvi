@@ -44,6 +44,12 @@ export type ConnectionStatus = 'idle' | 'connecting' | 'open' | 'reconnecting' |
 //   - 'complete': a fetch_history call has returned nextCursor: null,
 //     proving (as of that round-trip) there is no gap left between the
 //     log's own highest id and the session's true history.
+//   - 'failed': a backfill pass stopped short on an open connection (its
+//     fetch_history got no reply within the transport's
+//     fetchHistoryTimeoutMs): the log holds what was read before it, a gap
+//     may remain after it, and no pass is reading it now. Never 'complete':
+//     the next pass (a live broadcast, or the backfill a reconnect starts)
+//     can still reach nextCursor: null and prove it.
 // A consumer that renders "N events" without checking this can render a
 // confidently-wrong number; see sessionStream.ts's own top comment.
-export type SyncState = 'idle' | 'syncing' | 'complete'
+export type SyncState = 'idle' | 'syncing' | 'complete' | 'failed'

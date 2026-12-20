@@ -50,7 +50,7 @@ test:
 # so is any of them that did not print its own PASS line, a SKIP
 # included. CI's checks job runs it on Linux; under a plain `go test`
 # those tests skip.
-TWO_UID_PACKAGES := ./internal/sandboxagent/gitdir ./internal/sandboxagent/boot ./cmd/sandbox-agent
+TWO_UID_PACKAGES := ./internal/sandboxagent/gitdir ./internal/sandboxagent/gitclone ./internal/sandboxagent/boot ./cmd/sandbox-agent
 TWO_UID_TESTS := ^(TestPlantedSymlink_|TestTwoUID_)
 
 test-two-uids:
@@ -386,12 +386,15 @@ dev:
 # contracts/node_modules to already be installed (`cd contracts && npm ci`).
 #
 # The go-jsonschema runs are followed by ./tools/contractspatch, which turns
-# the DEFINED pointer types go-jsonschema emits for nullable properties
-# (`type AutomationLastRunAt *time.Time`) into type ALIASES. A defined type
-# whose underlying type is a pointer has an empty method set and cannot be
-# given one (Go forbids a pointer receiver base type), so such a field never
-# reaches time.Time's own UnmarshalJSON and fails to decode any non-null
-# value. See that command's package comment for the full writeup;
+# any DEFINED pointer type go-jsonschema emits for a nullable property with a
+# non-basic pointee (v0.23 emitted `type AutomationLastRunAt *time.Time`) into
+# a type ALIAS. A defined type whose underlying type is a pointer has an empty
+# method set and cannot be given one (Go forbids a pointer receiver base
+# type), so such a field never reaches its pointee's own UnmarshalJSON and
+# fails to decode any non-null value. Since v0.24 go-jsonschema types nullable
+# date-time fields as inline *time.Time, so the patch rewrites nothing in
+# today's output and stays as the guard for any other non-basic pointee. See
+# that command's package comment for the full writeup;
 # contracts/contractstest/restdtos_test.go's TestAutomationRoundTrip and
 # TestShadowLedgerSummaryRoundTrip for the behavioral regression tests; and
 # contracts/contractstest/genshape_test.go for the structural guard that

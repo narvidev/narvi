@@ -312,10 +312,9 @@ func branchNameProblem(name string) string {
 // ValidateBranchName reports whether git itself accepts name as a branch
 // name: exactly `git check-ref-format --branch` (see validateRef). Use it
 // for a name read back from git's own state that never becomes a refspec
-// -- the branch a HEAD file names (gitdir.SyncHeadIn/SyncHeadOut), which
-// the agent runtime may have created with any name git allows, "+wip"
-// included. Use ValidateBranch for a name that reaches git as an argument
-// or a refspec.
+// -- the branch a HEAD file names, which the agent runtime may have
+// created with any name git allows, "+wip" included. Use ValidateBranch
+// for a name that reaches git as an argument or a refspec.
 func ValidateBranchName(name string) error {
 	return validateRef("branch", name)
 }

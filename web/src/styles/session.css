@@ -2638,13 +2638,15 @@
    own read-only indicator (the mockup's canvas never had to draw one). The
    mockup's own version-history rail (.wfvhist/.wfvrow), repo-scope top
    selector (.wfrepo/.wfsep/.wfrepo-head), circuit-breaker stepper
-   (.stepper/.stepbtn), and HITL-gate/terminal-node/flow-tag canvas
-   annotations (.hitlnode/.termnode/.flowtag) are NOT ported: none of them
+   (.stepper/.stepbtn), and HITL-gate/terminal-node canvas annotations
+   (.hitlnode/.termnode) are NOT ported: none of them
    are backed by a real field on the wire (WorkflowDefinition.version is an
    edit counter with no retrievable history, §25.11; there is no
    loopguard.MaxAttempts DTO to edit) or by anything this screen draws
    (WorkflowEditorView.tsx renders explicit edges only, never a fabricated
-   HITL/terminal node) -- see that file's own top doc comment. */
+   HITL/terminal node) -- see that file's own top doc comment. The edges
+   and their .flowtag labels are SVG the canvas library draws, so their look
+   is set on each edge (workflowGraphModel.ts's stepsToEdges), not here. */
 .wftoolbar {
   display: flex;
   align-items: center;
@@ -3453,4 +3455,14 @@
    the rail would move the grid across the 760px rule and back without end */
 :root:has(.svswitch-wrap) {
   scrollbar-gutter: stable;
+}
+
+/* the history's read stopped short: its banner stays until a read reaches
+   the end, so it takes its place in the flow under the reading switch, with
+   Read again beside its words, rather than covering the reading's top */
+.sync-banner-held {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-6);
 }
