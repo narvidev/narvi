@@ -14,7 +14,8 @@ package main
 import (
 	"context"
 	"fmt"
-	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -34,10 +35,17 @@ var hookMarkers = []string{"setup-ran", "start-ran", "sync-ran", "service-ran"}
 
 // seedHookRepos serves two repositories: "app", whose setup.sh, start.sh
 // and sync.sh each write a marker into markerDir, and "svc", whose
-// .narvi/services.yml declares one service that writes a marker and only
-// then listens on servicePort, its readiness -- so a boot that started it
-// has its marker. It returns the server's base URL.
-func seedHookRepos(t *testing.T, markerDir string, servicePort int) string {
+// .narvi/services.yml declares one service that writes a marker, its
+// readiness a health URL this test serves that answers only once that
+// marker exists -- so a boot that started it has its marker. It returns
+// the server's base URL.
+//
+// A port readiness would let any listener stand in for the service: a port
+// the test picked and released can be bound by another socket before the
+// service binds it (this test's own git server, or a package's tests run
+// beside it), the boot then reads the service as up before it has written
+// its marker, and the service itself cannot bind.
+func seedHookRepos(t *testing.T, markerDir string) string {
 	t.Helper()
 	reposParent := t.TempDir()
 	commit := func(name string, files map[string]string) {
@@ -71,13 +79,30 @@ func seedHookRepos(t *testing.T, markerDir string, servicePort int) string {
 		"start.sh":  hook("start-ran"),
 		"sync.sh":   hook("sync-ran"),
 	})
+	serviceMarker := filepath.Join(markerDir, "service-ran")
 	commit("svc", map[string]string{
 		"README.md": "svc\n",
-		".narvi/services.yml": fmt.Sprintf("services:\n  - name: marker\n    cmd: %q\n    readiness:\n      port: %d\n    criticality: primary\n",
-			fmt.Sprintf(`touch '%s' && exec python3 -c "import socket,time;s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(('127.0.0.1', %d));s.listen(1);time.sleep(30)"`,
-				filepath.Join(markerDir, "service-ran"), servicePort), servicePort),
+		".narvi/services.yml": fmt.Sprintf("services:\n  - name: marker\n    cmd: %q\n    readiness:\n      health: %q\n    criticality: primary\n",
+			fmt.Sprintf(`touch '%s' && exec sleep 30`, serviceMarker), fileReadinessURL(t, serviceMarker)),
 	})
 	return startGitHTTPServer(t, reposParent).URL
+}
+
+// fileReadinessURL is a health URL the test serves, answering 200 once path
+// exists and 503 before: a readiness only the service that writes path can
+// satisfy, as internal/sandboxagent/services' own test helper of the same
+// name. The server listens for the whole test.
+func fileReadinessURL(t *testing.T, path string) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := os.Stat(path); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL + "/ready"
 }
 
 // bootWithRepoHooks runs one real boot of the two repositories in mode,
@@ -168,7 +193,7 @@ func TestRunBootSequence_AReviewSessionWhoseHeadIsNotInItsBaseRunsNoRepositoryHo
 		for _, m := range modes {
 			t.Run(s.name+", "+string(m.mode), func(t *testing.T) {
 				markerDir := t.TempDir()
-				serverURL := seedHookRepos(t, markerDir, freeTCPPort(t))
+				serverURL := seedHookRepos(t, markerDir)
 
 				if err := bootWithRepoHooks(t, m.mode, serverURL, s.skip); err != nil {
 					t.Fatalf("runBootSequence(%s) = %v, want nil", m.mode, err)
@@ -188,15 +213,4 @@ func TestRunBootSequence_AReviewSessionWhoseHeadIsNotInItsBaseRunsNoRepositoryHo
 			})
 		}
 	}
-}
-
-// freeTCPPort is a port nothing listens on now, for the service to bind.
-func freeTCPPort(t *testing.T) int {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = listener.Close() }()
-	return listener.Addr().(*net.TCPAddr).Port
 }
